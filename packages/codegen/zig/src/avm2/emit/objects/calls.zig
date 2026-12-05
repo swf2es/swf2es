@@ -14,6 +14,7 @@ const refs = @import("../refs.zig");
 const values = @import("../values.zig");
 const objects = @import("../objects.zig");
 const properties = @import("properties.zig");
+const bytes = @import("bytes.zig");
 const u = objects.u;
 const stringMethod = properties.stringMethod;
 const receiver = properties.receiver;
@@ -262,6 +263,13 @@ pub fn virtual(em: *MethodEmitter, disp: u32, src: i32, argc: u32, m: i32) Error
         try args(em, src + 1, argc);
         try out.text(")");
         return;
+    }
+
+    // A ByteArray's read or write of a fixed size, in place; a static
+    // initializer, which runs once, calls.
+    const access = bytes.accessOf(em, disp, m, src + 1, argc);
+    if (access >= 0 and !em.staticInit) {
+        return bytes.inPlace(em, access, disp, src);
     }
 
     try em.member(src);

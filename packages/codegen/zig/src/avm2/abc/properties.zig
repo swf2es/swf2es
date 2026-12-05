@@ -619,8 +619,23 @@ pub fn callSuper(bd: *BodyDecoder, opcode: Op, mn: u32, argc: u32) Error!void {
     }
 }
 
-/// As Verifier's OP_getsuper.
+/// Whether method m, signed here, takes `argc` arguments (MethodSignature::argcOk).
+fn takes(bd: *BodyDecoder, m: u32, argc: u32) Error!bool {
+    const domain = bd.domain;
+    const traits = &domain.traits;
+    var diag: Diagnostics = .{};
+    traits.sign(domain, m, &diag) catch |err| return bd.linkFailed(err, &diag);
+
+    const count = traits.paramCount.get(m);
+    const required = count - traits.optionalCount.get(m);
+    return argc >= required and (argc <= count or domain.allowsExtraArgs(m));
+}
+
+/// As Verifier's OP_getsuper, bound as CodegenLIR binds it: the base's
+/// slot read in place, and its getter, where it takes no arguments, called
+/// directly (OP_callsuperid); any other name by name.
 pub fn getSuper(bd: *BodyDecoder, mn: u32) Error!void {
+    const traits = &bd.domain.traits;
     const n = try propertyDepth(bd, mn, 1);
 
     const obj = bd.peek(n);
@@ -631,5 +646,60 @@ pub fn getSuper(bd: *BodyDecoder, mn: u32) Error!void {
     const propType = try readBinding(bd, base, b);
 
     try bd.checkNull(obj);
+    const kind = b.kind;
+    if (kind == .variable or kind == .constant) {
+        bd.popPush(n, propType, notNullIf(bd, propType));
+        return bd.emitOn(.getslot, @bitCast(obj), @bitCast(obj), 1, b.index(), 0, 0);
+    }
+
+    if (kind == .get or kind == .get_set) {
+        const getter = traits.dispatch.get(traits.dispatchStart.get(base.index()) + b.index());
+        if (getter >= 0 and try takes(bd, @intCast(getter), 0)) {
+            try coerceArgs(bd, @intCast(getter), 0);
+
+            bd.popPush(n, propType, notNullIf(bd, propType));
+            return bd.emitOn(.ir_call_super, @bitCast(obj), @bitCast(obj), 1, b.index(), 0, getter);
+        }
+    }
+
     return bd.popPush(n, propType, notNullIf(bd, propType));
+}
+
+/// As Verifier's OP_setsuper, bound as CodegenLIR binds it: the base's var
+/// written in place, its value coerced to the slot's type, and its setter,
+/// where it takes one argument, called directly with it coerced
+/// (OP_callsuperid). A const and an accessor with no setter the JIT leaves
+/// unwritten, with no error, which the IR tells the emitter by b: the
+/// interpreter, which runs static initializers, throws (1074). It runs a
+/// method too whose frame is too large for the JIT (CodegenLIR::jitWillFail,
+/// over about 2,048 entries), one the JIT failed on, and one under OSR
+/// until it is compiled, and throws there: none of those is modelled, and
+/// their writes are dropped as the JIT's. Any other name by name.
+pub fn setSuper(bd: *BodyDecoder, mn: u32) Error!void {
+    const traits = &bd.domain.traits;
+    const n = try propertyDepth(bd, mn, 2);
+
+    const obj = bd.peek(n);
+    const base = try coerceSuper(bd, obj);
+
+    try bd.checkNull(obj);
+    const b = try binding(bd, base, mn);
+
+    const propType = try readBinding(bd, base, b);
+
+    switch (b.kind) {
+        .variable => {
+            try bd.coerce(bd.peek(1), propType);
+            return bd.emitOn(.setslot, ir_.no_register, @bitCast(obj), 2, b.index(), 0, 0);
+        },
+        .constant, .get => return bd.emitOn(.setsuper, ir_.no_register, @bitCast(obj), n, mn, ir_.setsuper_dropped, bd.rowC),
+        .set, .get_set => {
+            const setter = traits.dispatch.get(traits.dispatchStart.get(base.index()) + b.index() + 1);
+            if (setter >= 0 and try takes(bd, @intCast(setter), 1)) {
+                try coerceArgs(bd, @intCast(setter), 1);
+                return bd.emitOn(.ir_call_super, ir_.no_register, @bitCast(obj), 2, b.index() + 1, 1, setter);
+            }
+        },
+        else => {},
+    }
 }

@@ -26,10 +26,13 @@ pub fn saveEntry(bd: *BodyDecoder, t: u32) Error!void {
         const capacity = @max(bd.entryUsed + size, bd.entryType.len * 2);
         const types = try bd.gpa.alloc(TypeId, capacity);
         const flags = try bd.gpa.alloc(Flags, capacity);
+        const known = try bd.gpa.alloc(TypeId, capacity);
         @memcpy(types[0..bd.entryUsed], bd.entryType[0..bd.entryUsed]);
         @memcpy(flags[0..bd.entryUsed], bd.entryFlags[0..bd.entryUsed]);
+        @memcpy(known[0..bd.entryUsed], bd.entryKnown[0..bd.entryUsed]);
         bd.entryType = types;
         bd.entryFlags = flags;
+        bd.entryKnown = known;
     }
 
     const at = bd.entryUsed;
@@ -37,6 +40,7 @@ pub fn saveEntry(bd: *BodyDecoder, t: u32) Error!void {
     bd.entryUsed += size;
     @memcpy(bd.entryType[at..][0..size], bd.valueType[0..size]);
     @memcpy(bd.entryFlags[at..][0..size], bd.valueFlags[0..size]);
+    @memcpy(bd.entryKnown[at..][0..size], bd.knownType[0..size]);
 }
 
 /// Make known target t's entry state the current one.
@@ -50,6 +54,7 @@ pub fn loadEntry(bd: *BodyDecoder, t: u32) void {
     const size = bd.frameSize;
     @memcpy(bd.valueType[0..size], bd.entryType[at..][0..size]);
     @memcpy(bd.valueFlags[0..size], bd.entryFlags[at..][0..size]);
+    @memcpy(bd.knownType[0..size], bd.entryKnown[at..][0..size]);
 }
 
 /// Put known target t on the work list unless it is there already.
@@ -202,6 +207,7 @@ pub fn throwsAt(bd: *BodyDecoder, pc: u32) Error!void {
         const firstType = bd.typeOf(base);
         const firstFlags = bd.valueFlags[base];
         const firstOrigin = bd.origin[base];
+        const firstKnown = bd.knownType[base];
         const ty = bd.handlerTypeAt(i);
         bd.setValue(base, ty, .{ .not_null = bd.domain.typeNotNull(ty) });
         bd.stack = 1;
@@ -212,6 +218,7 @@ pub fn throwsAt(bd: *BodyDecoder, pc: u32) Error!void {
                 bd.scope = scope;
                 bd.setValue(base, firstType, firstFlags);
                 bd.origin[base] = firstOrigin;
+                bd.knownType[base] = firstKnown;
             }
 
             try handlerEdge(bd, pc, to);
@@ -225,16 +232,19 @@ fn saveCurrent(bd: *BodyDecoder) Error!void {
     if (bd.savedType.len < bd.frameSize) {
         bd.savedType = try bd.gpa.alloc(TypeId, bd.frameSize);
         bd.savedFlags = try bd.gpa.alloc(Flags, bd.frameSize);
+        bd.savedKnown = try bd.gpa.alloc(TypeId, bd.frameSize);
     }
 
     @memcpy(bd.savedType[0..bd.frameSize], bd.valueType[0..bd.frameSize]);
     @memcpy(bd.savedFlags[0..bd.frameSize], bd.valueFlags[0..bd.frameSize]);
+    @memcpy(bd.savedKnown[0..bd.frameSize], bd.knownType[0..bd.frameSize]);
 }
 
 fn restoreCurrent(bd: *BodyDecoder) void {
     bd.localsVersion += 1;
     @memcpy(bd.valueType[0..bd.frameSize], bd.savedType[0..bd.frameSize]);
     @memcpy(bd.valueFlags[0..bd.frameSize], bd.savedFlags[0..bd.frameSize]);
+    @memcpy(bd.knownType[0..bd.frameSize], bd.savedKnown[0..bd.frameSize]);
 }
 
 /// Whether the depths arriving match the target's; avmplus' messages name the arriving first.

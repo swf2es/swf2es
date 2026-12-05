@@ -4,7 +4,7 @@
 //
 // Translated from avmplus' core/ByteArrayGlue.cpp, this file is subject to
 // the Mozilla Public License, v. 2.0: http://mozilla.org/MPL/2.0/.
-import type { AsObject } from "../descriptors.js";
+import type { AsObject, Method } from "../descriptors.js";
 import type { Runtime } from "../runtime.js";
 import {
   canShareMemory,
@@ -45,6 +45,92 @@ export function byteArrayCapacity(rt: Runtime): number {
 }
 
 /**
+ * ByteArray's reads and writes of a fixed number of bytes. A compiled
+ * module does them in place where the bytes, or the room for them, are
+ * there already, rather than call the natives (the compiler's
+ * emit/objects/bytes.zig, whose table has the same names: a unit test
+ * holds the two together).
+ */
+export const FIXED_SIZE = [
+  "readBoolean",
+  "readByte",
+  "readUnsignedByte",
+  "readShort",
+  "readUnsignedShort",
+  "readInt",
+  "readUnsignedInt",
+  "readFloat",
+  "readDouble",
+  "writeBoolean",
+  "writeByte",
+  "writeShort",
+  "writeInt",
+  "writeUnsignedInt",
+  "writeFloat",
+  "writeDouble",
+];
+
+/** Each runtime's natives of those names, as bytearray.ts makes them. */
+const fixedSize = new WeakSet<Method>();
+
+export function fixedSizeNatives(natives: Method[]): void {
+  for (const native of natives) {
+    fixedSize.add(native);
+  }
+}
+
+/** A method on a prototype, by its dispatch id (traits.ts's methodKey). */
+const METHOD_KEY = /^\$m\d+$/;
+
+/** The value of the property `key` that `proto` has or inherits, an accessor's undefined. */
+function inherited(proto: object, key: string): unknown {
+  for (let p: object | null = proto; p !== null; p = Object.getPrototypeOf(p)) {
+    const own = Object.getOwnPropertyDescriptor(p, key);
+    if (own) {
+      return own.value;
+    }
+  }
+
+  return undefined;
+}
+
+/** By prototype, whether its objects have every fixed-size native a class above them has. */
+const unshadowed = new WeakMap<object, boolean>();
+
+/**
+ * Whether `owner`'s class overrides none of the fixed-size natives: a
+ * method is on a prototype by its dispatch id (`$m12`), and a class below
+ * ByteArray that overrides it has its own under the same key. A class has
+ * all its methods before it has an instance, so the answer is its
+ * prototype's for good.
+ */
+function hasFixedSize(owner: AsObject): boolean {
+  const proto = Object.getPrototypeOf(owner);
+  if (proto === null) {
+    return false;
+  }
+
+  let whole = unshadowed.get(proto);
+  if (whole === undefined) {
+    whole = true;
+    for (let p = proto; p !== null && whole; p = Object.getPrototypeOf(p)) {
+      for (const key of Object.getOwnPropertyNames(p)) {
+        // A method's key alone, and its value as a property holds it: an accessor is not run.
+        const native = METHOD_KEY.test(key) ? Object.getOwnPropertyDescriptor(p, key)?.value : null;
+        if (fixedSize.has(native) && inherited(proto, key) !== native) {
+          whole = false;
+          break;
+        }
+      }
+    }
+
+    unshadowed.set(proto, whole);
+  }
+
+  return whole;
+}
+
+/**
  * A ByteArray's state: its buffer, as long as its capacity, and its length
  * and position. A read or write takes its offset first: growing replaces
  * the buffer and its view.
@@ -59,14 +145,35 @@ export function byteArrayCapacity(rt: Runtime): number {
  * small integers of them itself.
  */
 export class Bytes {
+  /** Replaced by setBuffer, wrap and adopt alone, which keep `room` with it. */
   buffer: Uint8Array = new Uint8Array(0);
   view = new DataView(this.buffer.buffer);
   length = 0;
   position = 0;
   littleEndian = false;
+  /**
+   * Whether a compiled module may read and write the bytes in place, as
+   * the fixed-size natives do: its owner's class overrides none of them.
+   * Such a module reads this field, `room`, `buffer`, `view`, `length`,
+   * `position` and `littleEndian` by name, and writes `position` and
+   * `length`, which no tool sees it do: rename none of them without the
+   * compiler's emit/objects/bytes.zig.
+   */
+  readonly direct: boolean;
+  /**
+   * How far a write past the length may go by storing the length alone,
+   * a module's in place or shortWrite's: the buffer's length where the
+   * length is the field alone, which no worker shares, the domain memory
+   * is not told of, and nothing but the buffer bounds; else 0, and such a
+   * write goes through extend.
+   */
+  room = 0;
   /** As ByteArray's constructor: ByteArray.defaultObjectEncoding when it is made. */
   objectEncoding: number;
-  /** Whether it is the domain memory, which it then tells when its buffer or length changes. */
+  /**
+   * Whether it is the domain memory, which it then tells when its buffer
+   * or length changes; set by `subscribe`.
+   */
   subscribed = false;
   /**
    * Whether `shareable` was set true, which cannot be undone: the
@@ -90,6 +197,8 @@ export class Bytes {
     readonly owner: AsObject,
   ) {
     this.objectEncoding = rt.defaultObjectEncoding;
+    this.direct = hasFixedSize(owner);
+    this.settle();
     let runtime = runtimeCapacity.get(rt);
     if (!runtime) {
       runtime = { bytes: 0 };
@@ -100,13 +209,45 @@ export class Bytes {
     collected.register(this, this.capacity);
   }
 
+  /** Whether more than its buffer bounds its length, so that a write past the end has to ask. */
+  protected bounded(): boolean {
+    return false;
+  }
+
+  /** `room`, after what it follows changed. */
+  private settle(): void {
+    const plain = this.shared === null && !this.subscribed && !this.bounded();
+    this.room = plain ? this.buffer.length : 0;
+  }
+
+  /** Made the domain memory, or no longer it. */
+  subscribe(subscribed: boolean): void {
+    this.subscribed = subscribed;
+    this.settle();
+  }
+
   /** Its buffer replaced by `next`, its runtime's capacity count with it. */
   setBuffer(next: Uint8Array<ArrayBuffer>): void {
+    this.use(next, new DataView(next.buffer));
+  }
+
+  /**
+   * Bytes it did not make, all of them its own from now on and its length:
+   * `data`, read through `view`, which a caller that has one already gives.
+   */
+  wrap(data: Uint8Array, view = new DataView(data.buffer, data.byteOffset, data.byteLength)): void {
+    this.use(data, view);
+    this.length = data.length;
+  }
+
+  /** `next`, read through `view`, as its buffer: its runtime's capacity count and `room` with it. */
+  private use(next: Uint8Array, view: DataView): void {
     const { runtime, own } = this.capacity;
     runtime.bytes += next.length - own.bytes;
     own.bytes = next.length;
     this.buffer = next;
-    this.view = new DataView(next.buffer);
+    this.view = view;
+    this.settle();
   }
 
   get available(): number {
@@ -299,6 +440,7 @@ export class Bytes {
   adopt(memory: SharedBytesMemory): void {
     this.shared = memory;
     this.shareable = true;
+    this.settle();
     const words = new Int32Array(memory.meta);
     this.sharedWords = words;
     Object.defineProperty(this, "length", {
@@ -414,15 +556,21 @@ export class Bytes {
   /** As requestBytesForShortWrite: the offset of `n` bytes to write, the length grown to hold them. */
   shortWrite(n: number): number {
     const at = this.position;
-    if (at >= this.length || at + n > this.length) {
-      if (at + n > 0xffffffff) {
-        throw this.rt.error("flash.errors::MemoryError", 1000);
-      }
+    const end = at + n;
+    if (end > this.length) {
+      if (end <= this.room) {
+        // Raising the length is storing it, which is all extend would do.
+        this.length = end >>> 0;
+      } else {
+        if (end > 0xffffffff) {
+          throw this.rt.error("flash.errors::MemoryError", 1000);
+        }
 
-      this.extend(at + n);
+        this.extend(end);
+      }
     }
 
-    this.position = (at + n) >>> 0;
+    this.position = end >>> 0;
     return at;
   }
 

@@ -921,7 +921,7 @@
   "avm2/class_methods": {"matched":5,"lines":5,"traced":5,"error":null},
   "avm2/class_object_properties": {"matched":10,"lines":10,"traced":10,"error":null},
   "avm2/class_singleton": {"matched":18,"lines":18,"traced":18,"error":null},
-  "avm2/class_supercalls_errors": {"matched":30,"lines":35,"traced":35,"error":null},
+  "avm2/class_supercalls_errors": {"matched":35,"lines":35,"traced":35,"error":null},
   "avm2/class_supercalls_mismatched": {"matched":26,"lines":26,"traced":26,"error":null},
   "avm2/class_superclass_wrong_order": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm2/class_to_locale_string": {"matched":2,"lines":2,"traced":2,"error":null},

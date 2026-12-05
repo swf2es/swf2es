@@ -133,6 +133,9 @@ node tests/player/precompiled.ts    # AOT modules played in Chrome, imported und
                               # without 'unsafe-eval' too (part of pnpm test)
 node tests/player/resize.ts         # filters inside filters drawn while the renderer is resized
                               # in Chrome (part of pnpm test)
+node tests/player/halved-draws.ts [--gpu]   # draws into bitmaps at 2 and 4 samples a side halved
+                              # exactly, a half up, and the same after other draws as alone, whatever
+                              # pooled textures they land in (part of pnpm test)
 node tests/player/redraw.ts         # a drawing cleared and drawn again every frame keeps one
                               # frame's geometries, not one for each frame (part of pnpm test)
 node tests/player/device-text-scale.ts [--write DIR]   # device text on a stage shown at 0.9 to 2
@@ -302,6 +305,9 @@ node tests/bench/vector/run.ts [<dir A> <dir B>] [runs]   # indexed reads, write
 node tests/bench/primitives/run.ts [<dir A> <dir B>] [runs]   # the methods of String, int and
                               # Number on values typed as them (charCodeAt, charAt, indexOf,
                               # substring, toString, toFixed), as the ones above
+node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's reads and writes of a
+                              # fixed size on values typed ByteArray (each method, vertices,
+                              # varints, growth, appends, an overriding subclass), as the ones above
 node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [bench...]
                               # the enumeration and dictionary benchmarks as SWFs, timed in swf2es
                               # and Ruffle's web build (DIR, or RUFFLE) in Chrome and in adl -nodebug
