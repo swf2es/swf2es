@@ -6,7 +6,8 @@ swf2es's WebAssembly modules, built with the repository's pinned Zig:
   wrapper over an instance of its own: double-precision libtess2 fill
   tessellation (`Tessellator`), a shape layer's lines built in one call
   (`LineBuilder`), BitmapData's filters and pixel operations (`BitmapKernel`),
-  and whole-level DXT1/DXT5 texture encoding (`DxtEncoder`).
+  whole-level DXT1/DXT5 texture encoding (`DxtEncoder`), and triangles
+  rasterized as the GPU draws them into a BitmapData (`RasterKernel`).
 - `@swf2es/native/compress`: synchronous zlib and LZMA, and the PNG and
   JPEG encoders' passes over a bitmap.
 - `@swf2es/native/mp3`: synchronous MP3 frame decoding with minimp3.
@@ -166,6 +167,66 @@ and checks ownership, rejection and traps; `native-blur.test.ts` holds
 pixel operations to theirs (`pixels-reference.ts`), bit for bit, onto
 their own bitmaps too and across bands, and a band that traps. The player's references
 (`apply-filter`, `convolution`) hold it to Flash's own pixels.
+
+## raster
+
+`RasterKernel` draws triangles on the CPU as the renderer's WebGL backend
+draws them into a BitmapData: `begin(target)` names the bitmap's size, its
+samples a side of a pixel (1, 2 or 4), the fill program's view and unit, and
+what it is cleared to; `fill(positions, colors, indices, rows, row, flags)`
+names a geometry of the renderer's, in draw order, under a row of its
+`Rows` (the transform and the colour transform), snapped to quarter pixels
+with `RASTER_SNAP`; and `finish(into)` draws them and writes the bitmap's
+pixels, premultiplied ARGB, or returns false where the module could not
+take the draw. The arrays are read by `finish`, copied into the module
+once, and none is kept. It is one call into the module a draw
+(`src/render/raster.zig`): the vertices go through the fill program's
+vertex arithmetic, each triangle is clipped and set up once, and the
+target is filled a band of rows at a time, small enough to stay in cache,
+its samples composited source over in draw order and halved to a sample a
+pixel as each band ends.
+
+Its arithmetic is that of SwiftShader, Chrome's software GL, which the
+tests draw with, sample for sample:
+
+- a vertex is placed in f32 and rounded, ties to even, to a 16th of a
+  sample, SwiftShader's 4 sub-pixel bits (`new RasterKernel({ subpixelBits:
+  8 })` keeps a 256th, as most GPUs do);
+- a triangle that leaves the target is clipped to it in clip space, in
+  f32, and the polygon left is filled, its new vertices rounded as any,
+  which moves its edges by up to a sub-pixel unit;
+- coverage is the top-left rule in integers, so triangles that share an
+  edge cover each sample once. Not so where a side of the target cut
+  them: a sliver between two triangles may turn over as its cut is
+  rounded, and a sample by it is then drawn by both, as SwiftShader draws
+  it (a GPU with a guard band does not);
+- a colour is interpolated between the vertices by the triangle's plane
+  equations in f32, taken through the colour transform, premultiplied and
+  blended source over, and rounded to a byte once, ties to even. Three
+  equal colours do not interpolate to exactly that colour, which shows
+  where a channel lies on a half, as under a colour transform that halves
+  alpha: a fill of one colour is drawn as that colour only where the
+  interpolation's error, bounded for each triangle, cannot reach a
+  rounding, and sample by sample elsewhere (`{ exact: true }` shades every
+  sample so, for tests);
+- the halving rounds the mean of four samples to nearest, a half up.
+  SwiftShader's, a linear texture read between four texels, rounds a half
+  up or down by where the pixel lies, which the kernel does not follow.
+
+`node tests/player/raster-kernel.ts [--gpu] [cases]` holds it to the WebGL
+backend's snapshot in Chrome on random scenes: every sample's bytes the
+GPU's before the halving, and each halved channel within its halves' two
+roundings. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+known without a GPU: meshes whose triangles share edges cover each sample
+once, as the top-left rule read a sample at a time in whole numbers, and
+those a side of the target cuts do but within two sub-pixel units of a cut
+triangle's edge; flat
+fills blend as whole-number source over; a draw halved is its samples
+halved; every draw is the same shaded sample by sample; and malformed
+draws, through the wrapper and as random words given to the module, are
+refused or drawn without a trap. `node --test
+tests/unit/native-raster.test.ts` reads small cases, and `zig build test`
+runs `raster.zig`'s own.
 
 ## DXT encoding
 
