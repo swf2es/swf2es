@@ -32,6 +32,13 @@ export interface MeasureTarget {
   height: number;
   scale: number;
   resolution: number;
+  /**
+   * Its pixels a side of a pixel its filters run at, where that is more
+   * than one: the samples of a draw into a bitmap, whose filtered layers
+   * are halved to the bitmap's pixels before their chains run. A filtered
+   * layer then covers whole such pixels, and is padded in them.
+   */
+  filterPixel?: number;
 }
 
 /** A hair, which keeps a padded edge on the pixel it lies on at any resolution. */
@@ -357,7 +364,10 @@ export function measureLayers(
  * edge lies on and is as many pixels wide as the object, rounded up, as
  * adl's is: a square of 10 at x + 0.3 covers x to x + 10, one of 10.9 at x
  * covers x to x + 11. Padded by the reach, a pixel at least, its edge
- * texels are clear, which the filters' clamped reads take past it.
+ * texels are clear, which the filters' clamped reads take past it. On a
+ * target whose filters run at pixels of several of its own
+ * (MeasureTarget.filterPixel), all of it is in those, the rectangle whole
+ * ones.
  */
 export function filteredRect(
   area: ArrayLike<number>,
@@ -370,6 +380,36 @@ export function filteredRect(
   objects: Float64Array | null = null,
   solid = false,
 ): void {
+  const f = target.filterPixel ?? 1;
+  if (f > 1) {
+    // Measured in the pixels its filters run at, as a target of them would have it: then every
+    // edge lies on one, and the layer halves to them whole.
+    for (let k = 0; k < 4; k++) {
+      coarseArea[k] = area[at + k] / f;
+    }
+
+    coarse.width = target.width / f;
+    coarse.height = target.height / f;
+    coarse.scale = target.scale / f;
+    coarse.resolution = target.resolution;
+    filteredRect(coarseArea, 0, pad, coarse, out, to, whole, objects, solid);
+    // Its object's rectangle too, written where the area has a size.
+    const placed =
+      objects !== null &&
+      whole !== NO_WHOLE &&
+      coarseArea[2] > coarseArea[0] &&
+      coarseArea[3] > coarseArea[1];
+
+    for (let k = 0; k < 4; k++) {
+      out[to + k] *= f;
+      if (placed) {
+        objects[to + k] *= f;
+      }
+    }
+
+    return;
+  }
+
   const res = target.resolution;
   let x0 = area[at] / res;
   let y0 = area[at + 1] / res;
@@ -440,6 +480,10 @@ export function filteredRect(
   out[to + 2] = Math.ceil(x1 * res - TEXEL_SNAP) - left;
   out[to + 3] = Math.ceil(y1 * res - TEXEL_SNAP) - top;
 }
+
+/** A filtered layer's area and target in the pixels its filters run at (MeasureTarget.filterPixel). */
+const coarseArea = new Float64Array(4);
+const coarse: MeasureTarget = { width: 0, height: 0, scale: 1, resolution: 1 };
 
 /** What wholeBitmap gives, read before it is asked again. */
 const bitmap = [0, 0, 0, 0];

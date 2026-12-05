@@ -13,6 +13,7 @@ const fixture =
     "Profiles",
     "AGALProfiles",
     "AGALStandard",
+    "BranchTextures",
     "TextureFormats",
     "MultipleTargets",
     "AGALValidation",
@@ -94,7 +95,9 @@ writeFileSync(
           ? 90000
           : fixture.startsWith("BackBuffer")
             ? 20000
-            : ["AGALStandard", "TextureFormats", "MultipleTargets"].includes(fixture)
+            : ["AGALStandard", "BranchTextures", "TextureFormats", "MultipleTargets"].includes(
+                  fixture,
+                )
               ? 6000
               : 2000
       });

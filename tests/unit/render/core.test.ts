@@ -1101,6 +1101,33 @@ test("a solid layer starts on the stage pixel its object starts on, as wide as i
   assert.deepEqual([...out], [48, 48, 68, 68]);
 });
 
+test("a draw's filtered layer covers whole pixels of the bitmap, padded in them", () => {
+  const out = new Int32Array(4);
+  const objects = new Float64Array(4);
+  // A draw at 4 samples a pixel each way, its filters run at the bitmap's pixels.
+  const target = { width: 400, height: 400, scale: 4, resolution: 1, filterPixel: 4 };
+  // From 15.3 to 25.3 pixels across, 15.6 to 25.6 down, padded 3 pixels: solid, 12 to 28 each
+  // way, as a stage of 4 texels a pixel has it.
+  const area = Float64Array.of(15.3 * 4, 15.6 * 4, 25.3 * 4, 25.6 * 4);
+  filteredRect(area, 0, 3, target, out, 0, NO_WHOLE, null, true);
+  assert.deepEqual([...out], [48, 48, 64, 64]);
+  // Not solid, out to the pixels its edges lie in, 15 to 26, where such a stage's layer runs
+  // out to the samples: every side a multiple of 4, for the layer to halve to the pixels whole.
+  filteredRect(area, 0, 3, target, out, 0);
+  assert.deepEqual([...out], [48, 48, 68, 68]);
+  // Cut to the target before it is padded, past which the padding may reach.
+  filteredRect(Float64Array.of(-9, 2, 30, 30), 0, 2, target, out, 0);
+  assert.deepEqual([...out], [-8, -8, 48, 48]);
+  // A whole layer's object in the target's pixels, as its rectangle is.
+  filteredRect(area, 0, 1, target, out, 0, WHOLE_SMOOTH, objects);
+  assert.deepEqual([...objects], [60, 60, 44, 44]);
+  assert.deepEqual([...out], [56, 56, 52, 52]);
+  // Nothing drawn in it: no rectangle, and its object left as it was.
+  filteredRect(Float64Array.of(8, 8, 8, 8), 0, 3, target, out, 0, WHOLE_SMOOTH, objects);
+  assert.deepEqual([...out], [0, 0, 0, 0]);
+  assert.deepEqual([...objects], [60, 60, 44, 44]);
+});
+
 test("a solid layer says so on its push, a kept or held one in its mode operand", () => {
   const geometries = new Geometries();
   const rows = new Rows();

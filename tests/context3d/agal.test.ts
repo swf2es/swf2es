@@ -664,17 +664,18 @@ test("each profile takes the AGAL versions AIR gives it, version 0 as 1", () => 
   }
 });
 
-test("conditionals predicate writes, and texture reads in them happen for every pixel", () => {
+test("conditionals predicate writes, and a texture read that takes derivatives is made for every pixel", () => {
   const rows = [
     [0, 0x020f0000, 0xe4000000, 1, 0, 0], // mov ft0, fc0
     [0x1e, 0, 0x00000000, 4, 0x55000000, 1], // ifg v0.x, fc0.y
-    [0x28, 0x020f0000, 0xe4000000, 4, 0, 5], // tex ft0, v0, fs0
+    [0x28, 0x020f0000, 0xe4000000, 4, 0, 0x02000005], // tex ft0, v0, fs0 <miplinear>
     [0x20, 0, 0, 0, 0, 0], // els
     [0x27, 0, 0xff000000, 2, 0, 0], // kil ft0.w
     [0x21, 0, 0, 0, 0, 0], // eif
     [0, 0x030f0000, 0xe4000000, 2, 0, 0],
   ];
-  const { source } = translate(program(2, true, rows), "fragment", "standard");
+  const { source, level } = translate(program(2, true, rows), "fragment", "standard");
+  assert.equal(level, 0);
   assert.match(source, /bool c\d+ = v0\.xxxx\.x > fc0\.yyyy\.x;/);
   assert.match(
     source,
@@ -693,6 +694,141 @@ test("conditionals predicate writes, and texture reads in them happen for every 
     () => translate(program(2, true, inside), "fragment", "standard"),
     (e) => e instanceof Context3DError && e.reason === "agalTemporaryRead",
   );
+});
+
+/** A fragment program reading `sampler` (its two words) from v0 in the if branch of a conditional. */
+function branchRead(low: number, high: number): Uint8Array {
+  return program(2, true, [
+    [0, 0x020f0000, 0xe4000000, 1, 0, 0], // mov ft0, fc0
+    [0x1e, 0, 0x00000000, 4, 0x55000000, 1], // ifg v0.x, fc0.y
+    [0x28, 0x020f0000, 0xe4000000, 4, low, high], // tex ft0, v0, fs
+    [0x21, 0, 0, 0, 0, 0], // eif
+    [0, 0x030f0000, 0xe4000000, 2, 0, 0],
+  ]);
+}
+
+test("a conditional's texture read stays in its branch where the sampler takes no derivatives", () => {
+  for (const cube of [false, true]) {
+    const lanes = cube ? "xyz" : "xy";
+    for (let filter = 0; filter <= 5; filter++) {
+      for (let mip = 0; mip <= 2; mip++) {
+        for (const ignore of [false, true]) {
+          for (const raw of [0, 12, -8]) {
+            const low = ((raw & 255) << 16) | 3;
+            const high =
+              5 | (cube ? 0x1000 : 0) | (ignore ? 0x40000 : 0) | (mip << 24) | (filter << 28);
+            const { source, level } = translate(branchRead(low, high), "fragment", "standard");
+            // No mip level to choose, one filter either side of level 0, the state its own.
+            if (mip === 0 && filter <= 1 && !ignore) {
+              assert.equal(level, 1 << 3);
+              assert.ok(
+                source.includes(
+                  `if (p31) { t0.xyzw = textureLod(fs3, v0.xyzw.${lanes}, 0.0).xyzw; }`,
+                ),
+                source,
+              );
+              assert.doesNotMatch(source, /texture\(|vec4 h\d/);
+            } else {
+              const bias = raw === 0 ? "" : `, ${(raw / 8).toFixed(3)}`;
+              assert.equal(level, 0);
+              assert.ok(
+                source.includes(
+                  `vec4 h0 = texture(fs3, v0.xyzw.${lanes}${bias});\n  if (p31) { t0.xyzw = h0.xyzw; }`,
+                ),
+                source,
+              );
+              assert.doesNotMatch(source, /textureLod|textureGrad/);
+            }
+
+            // Told the sampler's state takes derivatives after all, as any other reads it.
+            const derived = translate(branchRead(low, high), "fragment", "standard", 1 << 3);
+            assert.equal(derived.level, 0);
+            assert.doesNotMatch(derived.source, /textureLod|textureGrad/);
+            assert.match(derived.source, /vec4 h0 = texture\(fs3, /);
+            // Another sampler's state is not this one's.
+            assert.equal(
+              translate(branchRead(low, high), "fragment", "standard", ~(1 << 3)).source,
+              source,
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a read outside conditionals is as before, whatever its sampler", () => {
+  const rows = [
+    [0x28, 0x020f0000, 0xe4000000, 4, 0, 5], // tex ft0, v0, fs0
+    [0x1e, 0, 0x00000000, 4, 0x55000000, 1], // ifg v0.x, fc0.y
+    [0x28, 0x020f0000, 0xe4000001, 4, 0, 5], // tex ft0, v1, fs0
+    [0x21, 0, 0, 0, 0, 0], // eif
+    [0, 0x030f0000, 0xe4000000, 2, 0, 0],
+  ];
+  const { source, level } = translate(program(2, true, rows), "fragment", "standard");
+  assert.equal(level, 1);
+  assert.ok(source.includes("t0.xyzw = texture(fs0, v0.xyzw.xy).xyzw;"), source);
+  assert.ok(
+    source.includes("if (p31) { t0.xyzw = textureLod(fs0, v1.xyzw.xy, 0.0).xyzw; }"),
+    source,
+  );
+  const flat = translate(program(2, true, [rows[0], rows[4]]), "fragment", "standard");
+  assert.equal(flat.level, 0);
+  assert.equal(
+    translate(program(2, true, [rows[0], rows[4]]), "fragment", "standard", 1).source,
+    flat.source,
+  );
+});
+
+test("a shader picking one of four textures reads one, and all four once a state takes derivatives", () => {
+  // As a multi-texture batch picks its atlas: fc0 holds the indices, v1.x the quad's.
+  const tex = (slot: number) => [0x28, 0x020f0000, 0xe4000000, 4, slot, 5];
+  const ifl = (lane: number) => [0x1f, 0, 0x00000001, 4, lane * 0x55000000, 1];
+  const els = [0x20, 0, 0, 0, 0, 0];
+  const eif = [0x21, 0, 0, 0, 0, 0];
+  const rows = [
+    [0, 0x020f0000, 0xe4000001, 1, 0, 0], // mov ft0, fc1
+    ifl(1),
+    ifl(0),
+    tex(0),
+    els,
+    tex(1),
+    eif,
+    els,
+    ifl(2),
+    tex(2),
+    els,
+    tex(3),
+    eif,
+    eif,
+    [0, 0x030f0000, 0xe4000000, 2, 0, 0],
+  ];
+  const picked = translate(program(2, true, rows), "fragment", "standard");
+  assert.equal(picked.level, 0b1111);
+  assert.deepEqual(
+    picked.source.match(
+      /if \(p\d+\) \{ t0\.xyzw = textureLod\(fs\d, v0\.xyzw\.xy, 0\.0\)\.xyzw; \}/g,
+    )?.length,
+    4,
+  );
+  assert.doesNotMatch(picked.source, /texture\(/);
+  // Nested predicates carry their parents', so a read runs in its own branch alone.
+  assert.match(picked.source, /bool p55 = p31 && c55;/);
+  assert.match(picked.source, /bool p103 = p31 && !c55;/);
+
+  const one = translate(program(2, true, rows), "fragment", "standard", 0b0100);
+  assert.equal(one.level, 0b1011);
+  assert.match(
+    one.source,
+    /vec4 h0 = texture\(fs2, v0\.xyzw\.xy\);\n {2}if \(p\d+\) \{ t0\.xyzw = h0\.xyzw; \}/,
+  );
+  assert.equal(one.source.match(/textureLod\(/g)?.length, 3);
+
+  const all = translate(program(2, true, rows), "fragment", "standard", 0b1111);
+  assert.equal(all.level, 0);
+  assert.equal(all.source.match(/vec4 h\d = texture\(fs\d, v0\.xyzw\.xy\);/g)?.length, 4);
+  assert.doesNotMatch(all.source, /textureLod/);
+  assert.deepEqual(all.samplers, picked.samplers);
 });
 
 test("derivatives, depth and colour outputs of AGAL 2", () => {

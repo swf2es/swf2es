@@ -213,6 +213,7 @@ export async function shaderFixture(
     | "Profiles"
     | "AGALProfiles"
     | "AGALStandard"
+    | "BranchTextures"
     | "TextureFormats"
     | "MultipleTargets",
   /** Whether the context offers S3TC; without it, compressed textures decode on the CPU. */

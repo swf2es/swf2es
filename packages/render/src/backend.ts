@@ -26,6 +26,13 @@ export interface Target {
    * read once in: a pixel of the screen, or a BitmapData's draw's sample.
    */
   pixel: number;
+  /**
+   * Target pixels a side of a pixel its filters run at: 1, or the samples
+   * of a draw into a bitmap at a texel a pixel, a power of two, whose
+   * filtered layers are halved to the bitmap's pixels before their chains
+   * run, as Flash filters them (planChain).
+   */
+  filterPixel: number;
 }
 
 /**

@@ -3,9 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  BACK_PASS,
   BOX_PASS,
   FilterPlan,
   GLOW_PASS,
+  HALVE_PASS,
   INPUT_BLUR,
   MATRIX_PASS,
   NO_BLUR,
@@ -125,4 +127,56 @@ test("every filter shader reads its input and its blur as the runner can keep th
     const reads = source.replaceAll("texture(uTexture,", "").replaceAll("texture(uBlurred,", "");
     assert.doesNotMatch(reads, /\b(texture\w*|texelFetch\w*)\s*\(\s*u(Texture|Blurred)\b/, name);
   }
+});
+
+test("a draw's layer of 4 samples a pixel is halved to its pixels, filtered there and drawn back", () => {
+  const filters = new Filters();
+  filters.add(BLUR, [4, 4, 1, 1]);
+  filters.add(COLOR_MATRIX, new Array(20).fill(0));
+  const plan = new FilterPlan();
+  planChain(plan, filters, filters.close(), 40, 32, 1, () => true, undefined, null, 4);
+  // Halved twice, as the draw's output is; the blur's two runs and the matrix over the bitmap's
+  // 10 by 8 pixels; then each texel of the layer its pixel's.
+  assert.deepEqual(passes(plan), [
+    [HALVE_PASS, 0, 1, NO_BLUR],
+    [HALVE_PASS, 1, 2, NO_BLUR],
+    [BOX_PASS, 2, 4, NO_BLUR],
+    [BOX_PASS, 4, 3, NO_BLUR],
+    [MATRIX_PASS, 3, 5, NO_BLUR],
+    [BACK_PASS, 5, 6, NO_BLUR],
+  ]);
+  const sizes = plan.passes
+    .slice(0, plan.count)
+    .map((p) => [p.readWidth, p.readHeight, p.width, p.height]);
+  assert.deepEqual(sizes, [
+    [40, 32, 20, 16],
+    [20, 16, 10, 8],
+    [10, 8, 10, 8],
+    [10, 8, 10, 8],
+    [10, 8, 10, 8],
+    [10, 8, 40, 32],
+  ]);
+  assert.equal(plan.result, 6);
+  assert.deepEqual([plan.slotWidth[6], plan.slotHeight[6]], [40, 32]);
+  // The blur as wide in the bitmap's pixels as its filter says, a texel a step.
+  const blur = plan.passes[2];
+  const names = plan.uniformName.slice(blur.first, blur.end);
+  assert.deepEqual(names, ["uDirection", "uWidth"]);
+  assert.equal(plan.values[plan.uniformAt[blur.first + 1]], 4);
+  // Drawn back by a pass of its own, which is told nothing: its sizes say how many times over.
+  const back = plan.passes[5];
+  assert.equal(back.kernel, null);
+  assert.equal(back.end, back.first);
+});
+
+test("a chain that changes nothing still leaves a draw's layer as its pixels", () => {
+  const filters = new Filters();
+  filters.add(BLUR, [1, 1, 1, 1]);
+  const plan = new FilterPlan();
+  planChain(plan, filters, filters.close(), 40, 32, 1, () => true, undefined, null, 2);
+  assert.deepEqual(passes(plan), [
+    [HALVE_PASS, 0, 1, NO_BLUR],
+    [BACK_PASS, 1, 2, NO_BLUR],
+  ]);
+  assert.equal(plan.result, 2);
 });
