@@ -24,6 +24,7 @@ const Origin = code.Origin;
 pub inline fn setValue(self: *BodyDecoder, i: u32, ty: TypeId, flags: Flags) void {
     self.valueType[i] = ty;
     self.valueFlags[i] = flags;
+    self.knownType[i] = .any;
     if (i < self.localCount) {
         self.localsVersion += 1;
         self.localWrites[i] +%= 1;
@@ -103,6 +104,7 @@ pub fn pushNullish(self: *BodyDecoder, ty: TypeId) void {
 pub fn pushLocal(self: *BodyDecoder, a: u32) void {
     const i = self.stackBase() + self.stack;
     self.setValue(i, self.typeOf(a), self.valueFlags[a].known());
+    self.knownType[i] = self.knownType[a];
     self.origin[i] = .of(a, .copy);
     self.originWrite[i] = self.localWrites[a];
 }
@@ -165,16 +167,24 @@ pub inline fn mergeRange(self: *BodyDecoder, at: u32, from: u32, to: u32) Reject
 
         const entryType = self.entryType[at + i];
         const valueType = self.valueType[i];
+        const entryKnown = self.entryKnown[at + i];
         const mergedFlags = entryFlags.merge(flags);
         // Most merges meet the same type, which stays.
-        if (valueType == entryType and mergedFlags == entryFlags) {
+        if (valueType == entryType and mergedFlags == entryFlags and self.knownType[i] == entryKnown) {
             continue;
         }
 
         const merged = types.commonBase(self.domain, entryType, valueType);
-        if (merged != entryType or mergedFlags != entryFlags) {
+        // What a * here is known to be of: the same join, of what each
+        // side is known to be of or else is.
+        const mergedKnown = if (merged != .any)
+            .any
+        else
+            self.keepable(types.commonBase(self.domain, if (entryType == .any) entryKnown else entryType, self.knownOf(i)));
+        if (merged != entryType or mergedFlags != entryFlags or mergedKnown != entryKnown) {
             self.entryType[at + i] = merged;
             self.entryFlags[at + i] = mergedFlags;
+            self.entryKnown[at + i] = mergedKnown;
             changed = true;
         }
     }
@@ -197,9 +207,17 @@ pub fn popPush(self: *BodyDecoder, n: u32, ty: TypeId, flags: Flags) void {
 /// As Verifier::emitCoerce: value i becomes `type`, still null or not.
 pub fn coerce(self: *BodyDecoder, i: u32, ty: TypeId) Error!void {
     const changes = self.typeOf(i) != ty;
+    if (ty == .any) {
+        return self.untype(i);
+    }
+
+    if (changes) {
+        try self.narrow(i);
+    }
+
     // A coercion of a value neither null nor undefined is not either.
     self.setValue(i, ty, self.valueFlags[i].known());
-    if (self.emitPass and changes and ty != .any) {
+    if (self.emitPass and changes) {
         try self.emit(.ir_coerce, @intCast(i), @intCast(i), 1, 0, 0, typeOperand(ty), self.pc);
     }
 }
@@ -207,6 +225,57 @@ pub fn coerce(self: *BodyDecoder, i: u32, ty: TypeId) Error!void {
 /// As FrameState::setType from a conversion instruction: value i becomes `type`, without IR of its own.
 pub fn retype(self: *BodyDecoder, i: u32, ty: TypeId) void {
     self.setValue(i, ty, self.valueFlags[i].known());
+}
+
+/// retype for an instruction that only converts value i, to `type`: what
+/// the value is known to be of is told first, for its row.
+pub fn convert(self: *BodyDecoder, i: u32, ty: TypeId) Error!void {
+    try self.narrow(i);
+    self.retype(i, ty);
+}
+
+/// Value i becomes *, as a coerce_a makes it, which changes no value:
+/// what it was stays known.
+pub fn untype(self: *BodyDecoder, i: u32) void {
+    const known = self.keepable(self.knownOf(i));
+    self.setValue(i, .any, self.valueFlags[i].known());
+    self.knownType[i] = known;
+}
+
+/// What value i is known to be of: its type, or for a * what a coerce_a left known.
+pub inline fn knownOf(self: *const BodyDecoder, i: u32) TypeId {
+    const ty = self.valueType[i];
+    return if (ty == .any) self.knownType[i] else ty;
+}
+
+/// `type` as what a * may be known to be of, or * for none: not a float,
+/// which a register holds raw where it is typed one and boxed where it
+/// is *.
+pub inline fn keepable(self: *const BodyDecoder, ty: TypeId) TypeId {
+    return if (ty.isBuiltin(self.domain.floatType)) .any else ty;
+}
+
+/// Value `to`, just set as a copy of value `from`, is known to be of what that one is.
+pub inline fn copyKnown(self: *BodyDecoder, to: u32, from: u32) void {
+    self.knownType[to] = self.knownType[from];
+}
+
+/// Before a conversion of value i: where the verifier has it *, and it
+/// is known to be of a type, a row that tells the emitter so, the
+/// register's type from there to the conversion's own row. It is an
+/// ir_coerce to *, which converts nothing and writes no code, typed as
+/// what the value is known to be of; the conversion after it is then one
+/// from that type, and no code where that changes nothing.
+pub fn narrow(self: *BodyDecoder, i: u32) Error!void {
+    const known = self.knownType[i];
+    if (!self.emitPass or !self.writesIr or known == .any or self.valueType[i] != .any) {
+        return;
+    }
+
+    const ir = &self.ir;
+    const row = try ir.add(.ir_coerce, @intCast(i), @intCast(i), 1, 0, 0, typeOperand(.any), self.pc);
+    ir.type[row] = known;
+    ir.notNull[row] = self.valueFlags[i].not_null;
 }
 
 /// As Verifier::emitCheckNull: value i is known not null from here on. The

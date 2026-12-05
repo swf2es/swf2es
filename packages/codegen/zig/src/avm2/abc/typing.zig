@@ -44,6 +44,7 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
         .pushnamespace => return bd.push(domain.namespaceType, .{ .not_null = true }),
         .setlocal => {
             bd.setValue(a, bd.typeOf(top), bd.valueFlags[top].known());
+            bd.copyKnown(a, top);
             return;
         },
         .getlocal => return bd.pushLocal(a),
@@ -120,29 +121,13 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
             const t = try p.typeName(bd, a);
 
             bd.rowC = ir_.typeOperand(t);
-            bd.retype(top, t);
-            return;
+            return if (t == .any) bd.untype(top) else bd.convert(top, t);
         },
-        .convert_b, .coerce_b => {
-            bd.retype(top, domain.booleanType);
-            return;
-        },
-        .coerce_o => {
-            bd.retype(top, domain.objectType());
-            return;
-        },
-        .coerce_a => {
-            bd.retype(top, .any);
-            return;
-        },
-        .convert_i, .coerce_i => {
-            bd.retype(top, domain.intType);
-            return;
-        },
-        .convert_u, .coerce_u => {
-            bd.retype(top, domain.uintType);
-            return;
-        },
+        .convert_b, .coerce_b => return bd.convert(top, domain.booleanType),
+        .coerce_o => return bd.convert(top, domain.objectType()),
+        .coerce_a => return bd.untype(top),
+        .convert_i, .coerce_i => return bd.convert(top, domain.intType),
+        .convert_u, .coerce_u => return bd.convert(top, domain.uintType),
         .convert_f => {
             if (domain.floatType == .any) {
                 return bd.fail(.kClassNotFoundError);
@@ -155,14 +140,8 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
             bd.retype(top, numericType(bd, bd.typeOf(top)));
             return;
         },
-        .convert_d, .coerce_d => {
-            bd.retype(top, domain.numberType);
-            return;
-        },
-        .coerce_s => {
-            bd.retype(top, domain.stringType);
-            return;
-        },
+        .convert_d, .coerce_d => return bd.convert(top, domain.numberType),
+        .coerce_s => return bd.convert(top, domain.stringType),
         .iftrue, .iffalse => {
             try bd.coerce(top, domain.booleanType);
             return;
@@ -225,15 +204,7 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
         .applytype => return bd.popPush(a +% 1, .any, .{ .not_null = true }),
         .callsuper, .callsupervoid => return p.callSuper(bd, opcode, a, b),
         .getsuper => return p.getSuper(bd, a),
-        .setsuper => {
-            const n = try p.propertyDepth(bd, a, 2);
-
-            const obj = bd.peek(n);
-            _ = try p.coerceSuper(bd, obj);
-
-            try bd.checkNull(obj);
-            return;
-        },
+        .setsuper => return p.setSuper(bd, a),
         .constructsuper => {
             const obj = bd.peek(a +% 1);
             const base = try p.coerceSuper(bd, obj);
@@ -330,6 +301,7 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
         .dup => {
             const i = bd.stackBase() + bd.stack;
             _ = bd.push(bd.typeOf(top), bd.valueFlags[top].known());
+            bd.copyKnown(i, top);
             bd.origin[i] = bd.origin[top];
             bd.originWrite[i] = bd.originWrite[top];
             return;
@@ -338,8 +310,12 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
             const below = bd.peek(2);
             const ty = bd.typeOf(top);
             const flags = bd.valueFlags[top].known();
+            const known = bd.knownType[top];
+            const knownBelow = bd.knownType[below];
             bd.setValue(top, bd.typeOf(below), bd.valueFlags[below].known());
             bd.setValue(below, ty, flags);
+            bd.knownType[top] = knownBelow;
+            bd.knownType[below] = known;
             return;
         },
         .lessthan, .greaterthan, .lessequals, .greaterequals => {
@@ -470,6 +446,7 @@ pub fn typeAt(bd: *BodyDecoder, pc: u32, opcode: Op, a: u32, b: u32, scope: u32)
 
     if (opcode.setLocalN()) |local| {
         bd.setValue(local, bd.typeOf(top), bd.valueFlags[top].known());
+        bd.copyKnown(local, top);
     } else if (opcode.getLocalN()) |local| {
         return bd.pushLocal(local);
     }

@@ -5,7 +5,9 @@
 // either (its length set, written past, swapped with
 // atomicCompareAndSwapLength), the atomics on it, domain memory over it on
 // both sides, compressed and cleared for both; and one a worker made
-// shareable, set on the primordial. The background worker runs
+// shareable, set on the primordial. Each side reads what the other wrote
+// by the reads and writes of a fixed size, which the compiler does in
+// place, one of them across the end. The background worker runs
 // this same code, createWorkerFromPrimordial's, and prints nothing.
 import flash.system.Worker;
 import flash.system.WorkerDomain;
@@ -55,6 +57,30 @@ function next(ba:ByteArray, at:int):void
 	ba.atomicCompareAndSwapIntAt(at, now, now + 1);
 }
 
+function putFixed(b:ByteArray, at:int):void
+{
+	b.position = at;
+	b.writeInt(-2);
+	b.writeShort(0x1234);
+	b.writeByte(0x99);
+	b.writeBoolean(true);
+	b.writeFloat(1.5);
+	b.writeDouble(-2.25);
+	b.writeUnsignedInt(0xFEDCBA98);
+}
+
+function getFixed(b:ByteArray, at:int):String
+{
+	b.position = at;
+	return [b.readInt(), b.readShort(), b.readUnsignedByte(), b.readBoolean(), b.readFloat(), b.readDouble(), b.readUnsignedInt()].join(" ");
+}
+
+function lastInt(b:ByteArray):int
+{
+	b.position = b.length - 4;
+	return b.readInt();
+}
+
 var me:Worker = Worker.current;
 if (me.isPrimordial)
 {
@@ -84,6 +110,8 @@ if (me.isPrimordial)
 			}));
 	ba.position = 16;
 	print("seen " + ba.length + " " + ba.readUTFBytes(11) + " " + ba[3000] + " " + plain.length);
+	print("fixed " + getFixed(ba, 100) + " " + ba.position);
+	putFixed(ba, 200);
 
 	// Domain memory over it here, the worker's over it there.
 	Domain.currentDomain.domainMemory = ba;
@@ -93,7 +121,7 @@ if (me.isPrimordial)
 			{
 				return step(ba, 4) == 2;
 			}));
-	print("memory " + li32(68) + " " + li32(5000) + " " + ba.length);
+	print("memory " + li32(68) + " " + li32(5000) + " " + ba.length + " " + ba[300]);
 	Domain.currentDomain.domainMemory = null;
 
 	// The worker grows it with atomicCompareAndSwapLength, a second swap from the old length fails.
@@ -103,6 +131,7 @@ if (me.isPrimordial)
 				return step(ba, 4) == 3;
 			}));
 	print("swapped " + ba.length + " " + ba.atomicCompareAndSwapLength(6000, 7000) + " " + ba.length);
+	print("written across the end " + lastInt(ba) + " " + ba.position + " " + ba.bytesAvailable);
 
 	// Compressed here, seen compressed there; the worker answers with its uncompress.
 	ba.length = 1000;
@@ -147,12 +176,14 @@ else
 	shared.position = 21;
 	shared.writeUTFBytes(mine ? " there" : " other");
 	shared[3000] = 7;
+	putFixed(shared, 100);
 	shared.atomicCompareAndSwapIntAt(4, 0, 1);
 
 	waitFor(function():Boolean
 		{
 			return step(shared, 0) == 1;
 		});
+	shared[300] = getFixed(shared, 200) == getFixed(shared, 100) ? 1 : 2;
 	Domain.currentDomain.domainMemory = shared;
 	si32(li32(64) + 1, 68);
 	shared.length = 6000;
@@ -165,6 +196,8 @@ else
 		});
 	Domain.currentDomain.domainMemory = null;
 	shared.atomicCompareAndSwapLength(6000, 8000);
+	shared.position = 7998;
+	shared.writeInt(0x0A0B0C0D);
 	shared.atomicCompareAndSwapIntAt(4, 2, 3);
 
 	waitFor(function():Boolean

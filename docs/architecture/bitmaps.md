@@ -160,7 +160,13 @@ lines are built at the draw's own scale, and the whole is rendered n
 times larger, so curves are no finer than on the stage. The samples are
 halved on the GPU till a sample a pixel, and only the final pixels are
 read back; a snapshot is composited unscaled at a whole pixel, which
-copies each pixel straight.
+copies each pixel straight. Each halving is exact: a pixel's four
+premultiplied bytes fetched, summed and a half rounded up, floor((sum +
+2) / 4), so 4 × 4 samples are two such halvings, not one division by 16,
+and a draw's bytes follow neither the driver nor which pooled texture it
+lands in (`tests/player/halved-draws.ts`). One linear read at the corner
+the four share weighs them by a float the texture's size and the driver
+decide, and a sum that is a half then rounds either way.
 
 Filters in a draw run at the bitmap's pixels, not at its samples, as adl
 filters what it draws into a bitmap at every quality

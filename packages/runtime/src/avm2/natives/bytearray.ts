@@ -24,7 +24,14 @@ import type { IndexHook } from "../hooks.js";
 import type { Runtime } from "../runtime.js";
 import type { Traits } from "../traits.js";
 import { fromCodes, fromUtf8, utf8 } from "../utf8.js";
-import { Bytes, bytesOf, copyBytes, GLOBAL_MEMORY_MIN_SIZE } from "./bytes.js";
+import {
+  Bytes,
+  bytesOf,
+  copyBytes,
+  FIXED_SIZE,
+  fixedSizeNatives,
+  GLOBAL_MEMORY_MIN_SIZE,
+} from "./bytes.js";
 import { type Natives, registerNativeClass } from "./define.js";
 
 const kAMF0 = 0;
@@ -568,6 +575,8 @@ export function byteArrayNatives(rt: Runtime): Natives {
   }
 
   registerNativeClass(natives, "flash.utils::ByteArray", ByteArrayNatives);
+  const members = ByteArrayNatives.prototype as unknown as Record<string, Method>;
+  fixedSizeNatives(FIXED_SIZE.map((name) => members[name]));
 
   // flash.utils' ObjectOutput and ObjectInput, what writeExternal and
   // readExternal are given: the ByteArray's own writes and reads, in the
@@ -682,7 +691,7 @@ export function setDomainMemory(rt: Runtime, v: Value): void {
   const previous: AsObject | null = rt.memoryProvider;
   if (v === null || v === undefined) {
     if (previous) {
-      bytesOf(rt, previous).subscribed = false;
+      bytesOf(rt, previous).subscribe(false);
     }
 
     rt.memoryProvider = null;
@@ -696,10 +705,10 @@ export function setDomainMemory(rt: Runtime, v: Value): void {
     throw rt.error("Error", 1504);
   }
 
-  b.subscribed = true;
+  b.subscribe(true);
   b.notify();
   if (previous && previous !== v) {
-    bytesOf(rt, previous).subscribed = false;
+    bytesOf(rt, previous).subscribe(false);
   }
 
   rt.memoryProvider = v;
