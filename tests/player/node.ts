@@ -3,9 +3,10 @@
 // as run.ts builds them (jobs.ts), played as the test page plays them
 // (play.ts), each frame left undrawn, as a host leaves a frame it does not
 // draw, and BitmapData's draws of display objects drawn on the CPU
-// (@swf2es/player/cpu), what it does not draw yet drawn as nothing. Every traced case runs, and must trace as Flash did,
-// but those in NOT_IN_NODE, whose traces depend on what node lacks: they
-// must not, so that one node has learnt to play is taken off the list.
+// (@swf2es/player/cpu), what it does not draw yet drawn as nothing. Every
+// traced case runs, and must trace as Flash did, but those in NOT_IN_NODE,
+// whose traces depend on what node lacks: they must not, so that one node
+// has learnt to play is taken off the list.
 // The CPU drawer's slices take cases off it as node learns to draw them
 // (docs/cpu-raster.md, section 6).
 //
@@ -28,7 +29,7 @@ import {
   Scripting,
   type SocketHost,
 } from "@swf2es/player";
-import { cpuDrawer } from "@swf2es/player/cpu";
+import { type CpuDrawer, cpuDrawer } from "@swf2es/player/cpu";
 import { nodeWorkerHost } from "@swf2es/player-hosts/node";
 import { cases } from "./cases.ts";
 import { buildJobs, type CaseJob, traced, traceLines, traceMismatch } from "./jobs.ts";
@@ -51,14 +52,17 @@ const SOUND =
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
   "bitmap-rects":
-    "traces pixels of bitmaps drawn into bitmaps, which the CPU drawer draws as nothing till bitmap fills (slice 2a)",
+    "traces pixels of bitmaps drawn into bitmaps, which the CPU drawer draws as nothing " +
+    "till bitmap fills (slice 2a)",
   "draw-erase": IMAGES,
   "draw-root-blend":
-    "traces pixels of draws in blend modes, which the CPU drawer draws as nothing till blend layers (slice 4a)",
+    "traces pixels of draws in blend modes, which the CPU drawer draws as nothing " +
+    "till blend layers (slice 4a)",
   "hidden-render-groups":
     "traces pixels of a masked draw, which the CPU drawer draws as nothing till masks (slice 3a)",
   "line-close":
-    "traces pixels of a draw with bitmap and gradient fills, which the CPU drawer draws as nothing till paint (phase 2)",
+    "traces pixels of a draw with bitmap and gradient fills, which the CPU drawer draws " +
+    "as nothing till paint (phase 2)",
   "bitmap-encode-jpeg": IMAGES,
   "bitmap-symbols": IMAGES,
   "loader-image-alpha": IMAGES,
@@ -128,17 +132,20 @@ function caseFetch(job: CaseJob): FetchHost {
 /** Sockets that never answer, as the page's are without a server's script. */
 const silentSockets: SocketHost = { connect: () => ({ send() {}, close() {} }) };
 
+/** The player a case plays and the drawer it draws with, for the caller to stop and destroy. */
+interface Playing {
+  player: Player | null;
+  drawer: CpuDrawer | null;
+}
+
 let avm1Codegen: ReturnType<typeof createCodegen> | null = null;
 
 /**
  * Play `job` in node, its traces into `trace`: what stopped it, if
- * anything. Its player goes into `playing`, for the caller to stop.
+ * anything. Its player and drawer go into `playing`, for the caller to stop
+ * and let go of.
  */
-async function play(
-  job: CaseJob,
-  trace: string[],
-  playing: { player: Player | null },
-): Promise<string | null> {
+async function play(job: CaseJob, trace: string[], playing: Playing): Promise<string | null> {
   const uncaught: unknown[] = [];
   const stop = () => {
     if (uncaught.length > 0) {
@@ -178,9 +185,10 @@ async function play(
 
     const player = new Player(job.swf, scripting, avm1);
     playing.player = player;
-    // Draws on the CPU, as a node host draws them: one drawer for AS3's and AVM1's, let go of
-    // with the player.
+    // Draws on the CPU, as a node host draws them: one drawer for AS3's and AVM1's, which the
+    // caller destroys once the case is done, as the player's destroy leaves it to its host.
     const d = cpuDrawer();
+    playing.drawer = d;
     if (scripting) {
       scripting.drawer = d;
     }
@@ -202,7 +210,7 @@ async function play(
 /** What `job` traced in node, and what stopped it: "timeout" if it played past TIMEOUT. */
 async function playInTime(job: CaseJob): Promise<{ trace: string[]; error: string | null }> {
   const trace: string[] = [];
-  const playing: { player: Player | null } = { player: null };
+  const playing: Playing = { player: null, drawer: null };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<string>((resolve) => {
     timer = setTimeout(() => resolve("timeout"), TIMEOUT);
@@ -213,6 +221,9 @@ async function playInTime(job: CaseJob): Promise<{ trace: string[]; error: strin
   if (error === "timeout") {
     playing.player?.destroy();
   }
+
+  // Its kernel's and tessellator's instances let go of, which nothing draws with any more.
+  playing.drawer?.destroy();
 
   return { trace: trace.slice(), error };
 }
