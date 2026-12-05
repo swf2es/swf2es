@@ -54,6 +54,10 @@ and the player's paths in this document are relative to it:
   (`sounds.ts`).
 - `input/`: the pointer (`pointer.ts`), its hit test (`hit-test.ts`) and
   drags (`drag.ts`), and the keyboard.
+- `cpu/`: the CPU drawer (`@swf2es/player/cpu`, `cpuDrawer`): a
+  `RenderView` of no canvas over render's CPU backend, BitmapData's draws
+  of display objects for a host with no GPU; the one part of the player
+  that imports `@swf2es/render/cpu`.
 - `scene/`: the view that drives `@swf2es/render` (`view.ts`,
   `RenderView`, `@swf2es/player/scene`: the display list's walk, its
   passes for `BitmapData.draw` and 3D objects, the canvas and its

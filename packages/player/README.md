@@ -28,6 +28,12 @@ player.tick(); // the next frame
 player.destroy();
 ```
 
+`BitmapData.draw` of a display object needs a drawer. In node,
+`cpuDrawer()` from `@swf2es/player/cpu` draws on the CPU (solid fills and
+lines so far; what it cannot draw yet it draws as nothing and counts in
+`unsupported`): set it as `scripting.drawer`, and as `player.avm1.drawer`
+for an AVM1 SWF.
+
 `@swf2es/player/libraries` gives the ABCs a SWF's ActionScript 3 links
 against without the rest of the player: `builtinLibrary` (avmplus'
 builtin.abc), `playerglobalLibrary`, swf2es's own playerglobal, and

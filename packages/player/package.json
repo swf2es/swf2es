@@ -36,6 +36,10 @@
       "types": "./dist/playerglobal/context3d.d.ts",
       "default": "./dist/playerglobal/context3d.js"
     },
+    "./cpu": {
+      "types": "./dist/cpu/index.d.ts",
+      "default": "./dist/cpu/index.js"
+    },
     "./libraries": {
       "types": "./dist/playerglobal/libraries.d.ts",
       "default": "./dist/playerglobal/libraries.js"

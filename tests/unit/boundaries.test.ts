@@ -164,6 +164,38 @@ test("only render's src/cpu/ imports native", () => {
   assert.deepEqual(readJsonc("render/tsconfig.webgl.json").include, ["src/webgl"]);
 });
 
+// The player's CPU drawer (@swf2es/player/cpu) is its one part that imports render's CPU backend,
+// so that neither its index, nor its scene entry, which pages load, nor the workers' tree pulls it
+// in (build-thread.test.ts).
+test("only the player's src/cpu/ imports render's CPU backend", () => {
+  const src = fileURLToPath(new URL("player/src/", root));
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts"));
+  const importers = files.filter((file) =>
+    /(?:from|import)\s*\(?\s*"@swf2es\/render\/cpu["/]/.test(readFileSync(join(src, file), "utf8")),
+  );
+  assert.deepEqual(importers, ["cpu/drawer.ts"]);
+
+  // Nor through src/cpu/ by a relative path.
+  const throughCpu = files.filter((file) => {
+    if (file.startsWith("cpu/")) {
+      return false;
+    }
+
+    const source = readFileSync(join(src, file), "utf8");
+    return [...source.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]*)"/g)].some(([, specifier]) =>
+      relative(src, join(src, dirname(file), specifier))
+        .replaceAll("\\", "/")
+        .startsWith("cpu/"),
+    );
+  });
+  assert.deepEqual(throughCpu, []);
+
+  const exports = readJson("player/package.json").exports;
+  assert.equal(exports["./cpu"].default, "./dist/cpu/index.js");
+});
+
 // Inside the player, playerglobal/ is AS3's bindings only: it imports the
 // player, and the player imports it once, where Scripting registers its
 // natives and hooks (docs/architecture/player.md, "Source layout").
