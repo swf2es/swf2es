@@ -83,6 +83,14 @@ const CPU_CASES = [
   "bitmap-rects",
   "draw-erase",
   "avm1-draw-erase",
+  // The rest of the cases whose every draw the CPU takes by now, drawn as their references.
+  "scale9-changes",
+  "hidden-strokes",
+  "line-order",
+  "line-close-probes",
+  "filter-distances",
+  "displacement-draw",
+  "avm1-drawing-swf8",
 ];
 
 /**
