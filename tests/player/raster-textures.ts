@@ -12,11 +12,21 @@
 // but the stage's pixel is found by; several fills, textured and not, over
 // one another; and a texture named again by later draws, changed between
 // them, which the kernel must copy in again by its version alone, or
-// dropped.
+// dropped. One texture in eight is of one colour and no bytes, as a
+// BitmapData just made is (Textures.addFilled): the GPU clears it, and the
+// kernel holds it as one texel.
 //
 // The samples themselves, a layer 1, 2 or 4 times the bitmap's size not yet
 // halved, must be the GPU's byte for byte, for every sampler; and the
 // pixels halved from them the GPU's too.
+//
+// Each scene is drawn by the CPU backend as well (@swf2es/render/cpu), from
+// registries of its own given what the GPU's are, as a view of its own
+// has them: the same scene list, rows and commands through its `supports`,
+// its flags, its textures by the registry's lists and the uStage it sets.
+// Its samples and its pixels must be the GPU's too, none of the scenes
+// left out or refused, and its textures copied in as often as the kernel
+// driven by hand copies them.
 //
 // A mesh of textured triangles that share edges, translucent, must cover
 // each sample once: every sample of it one layer of the texture's one
@@ -53,6 +63,19 @@ interface Result {
   /** Textures copied into the kernel's instance, and draws that named one it held already. */
   refreshed: number;
   reused: number;
+  /** Scenes whose texture is of one colour and no bytes, and the samples the GPU drew in them. */
+  solidCases: number;
+  solidDrawn: number;
+  /**
+   * The CPU backend's: its samples' and its halved pixels' channels that are
+   * not the GPU's, the scenes it left out or refused, and the textures it
+   * and the kernel driven by hand copied in.
+   */
+  backendWrong: number;
+  backendHalvedWrong: number;
+  backendLeftOut: number;
+  backendCopies: number;
+  kernelCopies: number;
   examples: string[];
 }
 
@@ -67,12 +90,18 @@ const { value, exception } = await withPage(
     const { WebGLBackend } = await import("/render/webgl/index.js");
     const { RasterKernel, RASTER_SNAP, RASTER_SMOOTH, RASTER_REPEAT, RASTER_MIRROR } =
       await import("@swf2es/native/render");
+    const { CpuBackend } = await import("/render/cpu/index.js");
     const backend = WebGLBackend.onCanvas(undefined, { antialias: false, stencil: true, alpha: true });
     const gl = backend.gl;
     const names = gl.getExtension("WEBGL_debug_renderer_info");
     const renderer = String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     const subpixelBits = gl.getParameter(gl.SUBPIXEL_BITS);
     const kernel = new RasterKernel({ subpixelBits: subpixelBits === 4 ? 4 : 8 });
+    // The CPU backend, and the registries of a view of its own: what the GPU's are given, given.
+    const cpu = new CpuBackend({ subpixelBits: subpixelBits === 4 ? 4 : 8 });
+    const cpuGeometries = new R.Geometries();
+    const cpuTextures = new R.Textures();
+    const cpuKeeps = new R.Keeps();
     const geometries = new R.Geometries();
     const rows = new R.Rows();
     const scene = new R.SceneList();
@@ -84,12 +113,20 @@ const { value, exception } = await withPage(
     let seed = 7;
     const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
     const below = (n) => Math.floor(rand() * n);
+    // Which textures are of one colour is drawn from numbers of its own, so the scenes are
+    // otherwise what they were before any was.
+    let solidSeed = 11;
+    const solidBelow = (n) =>
+      Math.floor(((solidSeed = (Math.imul(solidSeed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * n);
     const WRAPS = ["clamp", "repeat", "mirror"];
     const WRAP_BITS = [R.CLAMP, R.REPEAT, R.MIRROR];
     const RASTER_BITS = [0, RASTER_REPEAT, RASTER_MIRROR];
 
-    /** A texture of random premultiplied texels: some clear, some opaque, a few of one colour. */
-    function textureOf(kind) {
+    /**
+     * A texture of random premultiplied texels: some clear, some opaque, a few of one colour;
+     * or, unless bytes are asked for, one in eight of one colour and no bytes at all.
+     */
+    function textureOf(kind, bytes) {
       const side = () => {
         switch (below(6)) {
           case 0:
@@ -122,8 +159,20 @@ const { value, exception } = await withPage(
         pixels[i + 3] = a;
       }
 
-      return { width, height, pixels, version: 1 };
+      if (!bytes && solidBelow(8) === 0) {
+        const a = kind === "mesh" ? 1 + solidBelow(255) : [255, 1 + solidBelow(255)][solidBelow(2)];
+        const channel = () => Math.round((solidBelow(256) * a) / 255);
+        const fill = ((a << 24) | (channel() << 16) | (channel() << 8) | channel()) >>> 0;
+        return { width, height, pixels: null, fill, version: 1 };
+      }
+
+      return { width, height, pixels, fill: 0, version: 1 };
     }
+
+    /** A texture added to a registry as it is: its bytes, a copy the registry's own, or its one colour. */
+    const addTo = (registry, texture) => texture.pixels
+      ? registry.add(texture.width, texture.height, texture.pixels.slice())
+      : registry.addFilled(texture.width, texture.height, texture.fill);
 
     /** A fill: stage points, taken back through its row, each vertex' texel, its colours and row. */
     function fillOf(w, h, texture, kind) {
@@ -273,7 +322,8 @@ const { value, exception } = await withPage(
     const result = { renderer, subpixelBits, cases: ${cases}, channels: 0, wrong: 0, furthest: 0, wrongCases: 0,
       drawn: 0, drawnCases: 0,
       halved: 0, halvedWrong: 0, kinds: {}, meshes: 0, meshSamples: 0, meshWrong: 0, refreshed: 0, reused: 0,
-      examples: [] };
+      solidCases: 0, solidDrawn: 0, backendWrong: 0, backendHalvedWrong: 0, backendLeftOut: 0,
+      backendCopies: 0, kernelCopies: 0, examples: [] };
     // A few textures live at a time, each named by several scenes, and changed now and then.
     const live = [];
     for (let k = 0; k < ${cases}; k++) {
@@ -288,26 +338,34 @@ const { value, exception } = await withPage(
       if (kind !== "mesh" && live.length && rand() < 0.5) {
         texture = live[below(live.length)];
         if (rand() < 0.3) {
-          // Changed where it is: the registry told, and the kernel by the version alone.
-          const next = textureOf(kind);
-          texture.pixels = rand() < 0.5 && next.pixels.length >= texture.pixels.length
-            ? next.pixels.slice(0, texture.pixels.length)
-            : next.pixels;
-          if (texture.pixels === next.pixels) {
+          // Changed where it is: the registries told, and the kernel by the version alone. One
+          // of one colour is given bytes, of another size.
+          const next = textureOf(kind, true);
+          const resized = !(rand() < 0.5 && texture.pixels && next.pixels.length >= texture.pixels.length);
+          texture.pixels = resized ? next.pixels : next.pixels.slice(0, texture.pixels.length);
+          if (resized) {
             texture.width = next.width;
             texture.height = next.height;
           }
 
+          texture.fill = 0;
           texture.version++;
           textures.set(texture.handle.id, texture.width, texture.height, texture.pixels.slice());
+          cpuTextures.set(texture.handle.id, texture.width, texture.height, texture.pixels.slice());
         }
       } else {
-        texture = textureOf(kind);
-        texture.handle = textures.add(texture.width, texture.height, texture.pixels.slice());
+        texture = textureOf(kind, false);
+        texture.handle = addTo(textures, texture);
+        const twin = addTo(cpuTextures, texture);
+        if (twin.id !== texture.handle.id || twin.generation !== texture.handle.generation) {
+          throw new Error("case " + k + ": the two registries' textures are not one another's");
+        }
+
         live.push(texture);
         if (live.length > 6) {
           const gone = live.splice(below(live.length - 1), 1)[0];
           textures.remove(gone.handle.id);
+          cpuTextures.remove(gone.handle.id);
           kernel.dropTexture(gone.handle.id);
         }
       }
@@ -329,6 +387,12 @@ const { value, exception } = await withPage(
       for (const fill of fills) {
         const handle = geometries.add({ positions: fill.positions, texels: fill.texels, colors: fill.colors,
           indices: fill.indices });
+        const twin = cpuGeometries.add({ positions: fill.positions, texels: fill.texels, colors: fill.colors,
+          indices: fill.indices });
+        if (twin.id !== handle.id) {
+          throw new Error("case " + k + ": the two registries' geometries are not one another's");
+        }
+
         ids.push(handle.id);
         const row = rows.add(fill.m[0], fill.m[1], fill.m[2], fill.m[3], fill.m[4], fill.m[5], fill.ct);
         rowOf.push(row);
@@ -351,13 +415,20 @@ const { value, exception } = await withPage(
         commands, scene, rows, geometries, textures, filters, keeps, target, width, height, samples);
       const samples = snapshot(w * n, h * n, 1);
       const pixels = n > 1 ? snapshot(w, h, n) : samples;
+      // The same commands by the CPU backend, from its own registries.
+      const leftOut = cpu.unsupported + cpu.refused;
+      const cpuSnapshot = (width, height, samples) => cpu.snapshot(
+        commands, scene, rows, cpuGeometries, cpuTextures, filters, cpuKeeps, target, width, height, samples);
+      const cpuSamples = cpuSnapshot(w * n, h * n, 1);
+      const cpuPixels = n > 1 ? cpuSnapshot(w, h, n) : cpuSamples;
+      result.backendLeftOut += cpu.unsupported + cpu.refused - leftOut;
 
       // The view and the stage's place the backend's drawInto sets for that target.
       const view = [(2 * target.scale) / target.width, (2 * target.scale) / target.height,
         -1 + (2 * target.x) / target.width, -(1 - (2 * target.y) / target.height)];
       const stage = [-target.x, -target.y, 1, 1 / target.scale];
       const named = { id: texture.handle.id, generation: texture.handle.generation, version: texture.version,
-        width: texture.width, height: texture.height, pixels: texture.pixels, fill: 0 };
+        width: texture.width, height: texture.height, pixels: texture.pixels, fill: texture.fill };
       const raster = (width, height, grid) => {
         const out = new Uint32Array(width * height);
         kernel.begin({ width, height, samples: grid, view, unit: target.scale / target.pixel, clear: 0, stage });
@@ -391,21 +462,35 @@ const { value, exception } = await withPage(
       const ownPixels = raster(w, h, n);
       for (const id of ids) {
         geometries.remove(id);
+        cpuGeometries.remove(id);
       }
 
       geometries.endFrame();
+      cpuGeometries.endFrame();
 
       let wrong = 0;
       let furthest = 0;
       let drawn = 0;
+      let backendWrong = 0;
       for (let i = 0; i < own.length; i++) {
         wrong += own[i] !== samples[i] ? 1 : 0;
         furthest = Math.max(furthest, Math.abs(own[i] - samples[i]));
         drawn += (i & 3) === 3 && samples[i] !== 0 ? 1 : 0;
+        backendWrong += cpuSamples[i] !== samples[i] ? 1 : 0;
       }
 
       result.drawn += drawn;
       result.drawnCases += drawn ? 1 : 0;
+      result.backendWrong += backendWrong;
+      if (texture.pixels === null) {
+        result.solidCases++;
+        result.solidDrawn += drawn;
+      }
+
+      if (backendWrong && !wrong && result.examples.length < 6) {
+        result.examples.push("case " + k + " (" + kind + ", " + w + "x" + h + " at " + n + "): " + backendWrong +
+          " channels of the CPU backend's are not the GPU's, where the kernel's driven by hand are");
+      }
 
       const name = (kind === "stage" ? "stage, " : "") + (smooth ? "smoothed, " : "unsmoothed, ") + WRAPS[wrap];
       const stats = (result.kinds[name] ??= [0, 0, 0]);
@@ -448,9 +533,12 @@ const { value, exception } = await withPage(
       for (let i = 0; i < pixels.length && n > 1; i++) {
         result.halved++;
         result.halvedWrong += !wrong && (ownPixels[i] !== pixels[i] || pixels[i] !== halved[i]) ? 1 : 0;
+        result.backendHalvedWrong += !backendWrong && cpuPixels[i] !== pixels[i] ? 1 : 0;
       }
     }
 
+    result.backendCopies = cpu.textureCopies;
+    result.kernelCopies = kernel.textureCopies;
     return result;
   })()`),
   gpu,
@@ -461,7 +549,10 @@ if (exception) {
 
 const result = value as Result;
 console.log(
-  `raster kernel's textures: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, the furthest by ${result.furthest}, in ${result.wrongCases} scenes, ${result.drawn} samples drawn in ${result.drawnCases}; ${result.halvedWrong} of ${result.halved} halved channels differ; ${result.meshWrong} of ${result.meshSamples} samples of ${result.meshes} meshes not one layer; ${result.refreshed} textures copied in, ${result.reused} held already`,
+  `raster kernel's textures: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, the furthest by ${result.furthest}, in ${result.wrongCases} scenes, ${result.drawn} samples drawn in ${result.drawnCases}; ${result.halvedWrong} of ${result.halved} halved channels differ; ${result.meshWrong} of ${result.meshSamples} samples of ${result.meshes} meshes not one layer; ${result.refreshed} textures copied in, ${result.reused} held already; ${result.solidCases} scenes of a texture of one colour and no bytes, ${result.solidDrawn} samples drawn in them`,
+);
+console.log(
+  `  through the CPU backend: ${result.backendWrong} sample channels and ${result.backendHalvedWrong} halved channels differ, ${result.backendLeftOut} scenes left out or refused, ${result.backendCopies} textures copied in for the kernel's ${result.kernelCopies} driven by hand`,
 );
 for (const [kind, [count, wrong, furthest]] of Object.entries(result.kinds).sort()) {
   console.log(`  ${kind}: ${count} scenes, ${wrong} channels differ, the furthest by ${furthest}`);
@@ -474,10 +565,22 @@ for (const example of result.examples) {
 assert.ok(result.meshSamples > 10000, "meshes were drawn");
 assert.ok(result.drawnCases > result.cases * 0.8, "most scenes drew something");
 assert.ok(result.reused > 100 && result.refreshed > 100, "textures were held, and copied in again");
+assert.ok(
+  result.solidCases * 20 > result.cases && result.solidDrawn > result.cases * 10,
+  "textures of one colour were drawn",
+);
+assert.equal(result.backendLeftOut, 0, "the CPU backend drew every scene");
+assert.equal(
+  result.backendCopies,
+  result.kernelCopies,
+  "and copied a texture in only as it changed",
+);
 if (!gpu) {
   assert.match(result.renderer, /SwiftShader/, "software GL is SwiftShader");
   assert.equal(result.subpixelBits, 4);
   assert.equal(result.wrong, 0, "the kernel's samples are the GPU's, whatever the sampler");
   assert.equal(result.halvedWrong, 0, "and its pixels the GPU's");
   assert.equal(result.meshWrong, 0, "a textured mesh covers each of its samples once");
+  assert.equal(result.backendWrong, 0, "the CPU backend's samples are the GPU's");
+  assert.equal(result.backendHalvedWrong, 0, "and its pixels");
 }

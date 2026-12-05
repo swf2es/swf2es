@@ -267,7 +267,8 @@ textures of 1 to 756 texels a side read every way, about them, across
 their edges, far past them, a hair either side of an edge, and at the
 stage's pixel on targets moved and zoomed, under colour transforms, with
 textures named again, changed and dropped between draws, some of one
-colour and no bytes. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+colour and no bytes; and it draws each scene through `@swf2es/render`'s CPU
+backend too, from registries of its own, to the same bytes. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
