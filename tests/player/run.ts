@@ -74,7 +74,16 @@ if (drawer && update) {
  * drawer alone (--drawer cpu): each slice of docs/cpu-raster.md adds those
  * whose draws it teaches the CPU.
  */
-const CPU_CASES = ["draw-objects", "draw-scroll", "draw-idle"];
+const CPU_CASES = [
+  "draw-objects",
+  "draw-scroll",
+  "draw-idle",
+  // Slice 2a, bitmaps and bitmap fills, and its two erase cases.
+  "bitmap-placement",
+  "bitmap-rects",
+  "draw-erase",
+  "avm1-draw-erase",
+];
 
 /**
  * The cases that draw display objects into bitmaps, which --drawer check

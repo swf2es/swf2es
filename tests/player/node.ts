@@ -51,18 +51,15 @@ const SOUND =
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "bitmap-rects":
-    "traces pixels of bitmaps drawn into bitmaps, which the CPU drawer draws as nothing " +
-    "till bitmap fills (slice 2a)",
-  "draw-erase": IMAGES,
+  "draw-erase": `its draws trace as Flash's, but its last line is of a PNG loaded back: ${IMAGES}`,
   "draw-root-blend":
     "traces pixels of draws in blend modes, which the CPU drawer draws as nothing " +
     "till blend layers (slice 4a)",
   "hidden-render-groups":
     "traces pixels of a masked draw, which the CPU drawer draws as nothing till masks (slice 3a)",
   "line-close":
-    "traces pixels of a draw with bitmap and gradient fills, which the CPU drawer draws " +
-    "as nothing till paint (phase 2)",
+    "traces pixels of a draw with a gradient fill, which the CPU drawer draws as nothing " +
+    "till gradients (slice 2b)",
   "bitmap-encode-jpeg": IMAGES,
   "bitmap-symbols": IMAGES,
   "loader-image-alpha": IMAGES,
