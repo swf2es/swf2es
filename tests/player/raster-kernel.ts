@@ -18,7 +18,8 @@
 // many went which way is printed.
 //
 // --gpu runs on the machine's GPU, whose rasterizer is another: it reports
-// how far the two are apart and asserts nothing.
+// how far the two are apart, a rounding's one or a sample's coverage, and
+// asserts nothing.
 //
 //   node tests/player/raster-kernel.ts [--gpu] [cases, 4000]
 import assert from "node:assert/strict";
@@ -28,9 +29,10 @@ interface Result {
   renderer: string;
   subpixelBits: number;
   cases: number;
-  /** The samples' channels compared, and those that differ. */
+  /** The samples' channels compared, those that differ, and those that do by more than one. */
   channels: number;
   wrong: number;
+  far: number;
   wrongCases: number;
   /** The halved pixels' channels: all, those with a half at a halving, and the GPU's of those below the kernel's. */
   halved: number;
@@ -192,7 +194,7 @@ const { value, exception } = await withPage(
       return out;
     }
 
-    const result = { renderer, subpixelBits, cases: ${cases}, channels: 0, wrong: 0, wrongCases: 0,
+    const result = { renderer, subpixelBits, cases: ${cases}, channels: 0, wrong: 0, far: 0, wrongCases: 0,
       halved: 0, ties: 0, tiesDown: 0, outside: 0, kinds: {}, examples: [] };
     for (let k = 0; k < ${cases}; k++) {
       const n = 1 << (k % 3);
@@ -258,6 +260,7 @@ const { value, exception } = await withPage(
       let wrong = 0;
       for (let i = 0; i < own.length; i++) {
         wrong += own[i] !== samples[i] ? 1 : 0;
+        result.far += Math.abs(own[i] - samples[i]) > 1 ? 1 : 0;
       }
 
       const stats = (result.kinds[KINDS[kind]] ??= [0, 0]);
@@ -303,7 +306,7 @@ if (exception) {
 const result = value as Result;
 const share = (part: number, whole: number) => `${((part / (whole || 1)) * 100).toFixed(2)} %`;
 console.log(
-  `raster kernel: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, in ${result.wrongCases} scenes; of ${result.halved} halved channels ${result.ties} had a half at a halving, the GPU's below the kernel's in ${result.tiesDown} (${share(result.tiesDown, result.ties)}), ${result.outside} past either rounding`,
+  `raster kernel: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, ${result.far} by more than one, in ${result.wrongCases} scenes; of ${result.halved} halved channels ${result.ties} had a half at a halving, the GPU's below the kernel's in ${result.tiesDown} (${share(result.tiesDown, result.ties)}), ${result.outside} past either rounding`,
 );
 for (const [kind, [count, wrong]] of Object.entries(result.kinds)) {
   console.log(`  ${kind}: ${count} scenes, ${wrong} channels differ`);
