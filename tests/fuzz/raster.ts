@@ -1,0 +1,882 @@
+// Random draws through the raster kernel (raster.zig, by RasterKernel) against what is known of
+// them without it. Meshes whose triangles share edges, a triangle split again and again at points
+// near its edges and corners, and jittered grids, under rows that scale, turn and mirror them,
+// snapped or not: where a mesh lies within the target, each sample is covered as a sample-by-sample
+// reading of the top-left rule covers it, in whole numbers on the sub-pixel grid, so once by a mesh
+// that is still one on that grid, and by a split triangle's parts as by the triangle whole. Where
+// it crosses the target's sides or lies far past them, the triangles cut by a side are drawn as
+// SwiftShader draws them, from the cut's corners rounded to the grid anew, which moves an edge by
+// up to a sub-pixel unit: a sample is covered as the rule covers it by the triangles uncut unless
+// it lies within two units of a cut triangle's edge, where a sliver between two triangles may
+// turn over and leave the sample to both, and none well within the mesh is left out. Flat fills
+// over one another are the whole-number source over of their bytes. Scenes of several fills, of one colour and of three, through colour transforms, halved
+// from 2 and 4 samples a side are the same scene's samples halved here; and every draw is the same
+// with each sample shaded on its own (the kernel's `exact`), at 4 sub-pixel bits and at 8. Last,
+// numbers that are none, positions past any target, indices past the vertices, and params of
+// random words given to the module itself: refused or drawn, never a trap.
+// Run with: node tests/fuzz/raster.ts [cases, 2000] [seed, 1]
+import assert from "node:assert/strict";
+import {
+  RASTER_SNAP,
+  RasterKernel,
+  type RasterTarget,
+} from "../../packages/native/dist/render/index.js";
+import { renderInstance } from "../../packages/native/dist/render/module.js";
+
+const cases = Number(process.argv[2] ?? 2000);
+const seed = Number(process.argv[3] ?? 1);
+let state = seed;
+function random(): number {
+  state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+
+  return state / 2 ** 32;
+}
+
+function below(n: number): number {
+  return Math.floor(random() * n);
+}
+
+const f = Math.fround;
+function roundEven(x: number): number {
+  const r = Math.round(x);
+
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+interface Fill {
+  positions: Float32Array;
+  colors: Uint32Array;
+  indices: Uint32Array;
+  row: Float32Array;
+  flags: number;
+}
+
+const kernels = [
+  { bits: 4, plain: new RasterKernel(), exact: new RasterKernel({ exact: true }) },
+  {
+    bits: 8,
+    plain: new RasterKernel({ subpixelBits: 8 }),
+    exact: new RasterKernel({ subpixelBits: 8, exact: true }),
+  },
+];
+
+function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32Array {
+  const out = new Uint32Array(target.width * target.height);
+  kernel.begin(target);
+  for (const fill of fills) {
+    kernel.fill(fill.positions, fill.colors, fill.indices, fill.row, 0, fill.flags);
+  }
+
+  assert.ok(kernel.finish(out), "the kernel refused a draw");
+
+  return out;
+}
+
+/** A target of a `w` by `h` bitmap's samples themselves, `n` a side of a pixel, not halved. */
+function samplesOf(w: number, h: number, n: number, clear = 0): RasterTarget {
+  return {
+    width: w * n,
+    height: h * n,
+    samples: 1,
+    view: [2 / w, 2 / h, -1, -1],
+    unit: 1,
+    clear,
+  };
+}
+
+function identity(): Float32Array {
+  const row = new Float32Array(16);
+  row[0] = 1;
+  row[3] = 1;
+  row.fill(1, 8, 12);
+
+  return row;
+}
+
+/** A row that scales, turns, moves and, at times, mirrors. */
+function turned(): Float32Array {
+  const row = identity();
+  const turn = random() * Math.PI * 2;
+  const sx = (0.5 + random() * 1.5) * (random() < 0.3 ? -1 : 1);
+  const sy = 0.5 + random() * 1.5;
+  row[0] = Math.cos(turn) * sx;
+  row[1] = Math.sin(turn) * sx;
+  row[2] = -Math.sin(turn) * sy;
+  row[3] = Math.cos(turn) * sy;
+  row[4] = (random() - 0.5) * 20;
+  row[5] = (random() - 0.5) * 20;
+
+  return row;
+}
+
+/** Stage points as the positions that the row takes to them. */
+function under(row: Float32Array, points: number[]): Float32Array {
+  const [a, b, c, d, tx, ty] = row;
+  const det = a * d - b * c;
+  const out = new Float32Array(points.length);
+  for (let i = 0; i < points.length; i += 2) {
+    const x = points[i] - tx;
+    const y = points[i + 1] - ty;
+    out[i] = (d * x - c * y) / det;
+    out[i + 1] = (a * y - b * x) / det;
+  }
+
+  return out;
+}
+
+/**
+ * A fill's vertices as the fill program and the rasterizer place them, in f32: on the stage,
+ * and on the target in sub-pixel units from its first sample's centre; and whether all lie
+ * within the target, so that no triangle of them is clipped.
+ */
+function place(target: RasterTarget, bits: number, fill: Fill) {
+  const count = fill.colors.length;
+  const stage = new Float64Array(count * 2);
+  const at = new Float64Array(count * 2);
+  const m = fill.row;
+  const unit = f(target.unit);
+  const view = Float32Array.from(target.view);
+  const size = [target.width * target.samples, target.height * target.samples];
+  const units = 2 ** bits;
+  let inside = true;
+  for (let i = 0; i < count * 2; i++) {
+    const k = i & 1;
+    const x = fill.positions[i - k];
+    const y = fill.positions[i - k + 1];
+    let p = f(f(f(m[k] * x) + f(m[2 + k] * y)) + m[4 + k]);
+    if (fill.flags & RASTER_SNAP) {
+      p = f(roundEven(f(f(p * unit) * 4)) / f(unit * 4));
+    }
+
+    const clip = f(f(p * view[k]) + view[2 + k]);
+    inside &&= clip >= -1 && clip <= 1;
+    const half = f(f(0.5 * size[k]) * units);
+    stage[i] = p;
+    at[i] = roundEven(f(f(half - units / 2) + f(clip * half)));
+  }
+
+  return { stage, at, inside };
+}
+
+/** Twice a triangle's area on the sub-pixel grid, signed, in whole numbers. */
+function area(at: Float64Array, a: number, b: number, c: number): number {
+  const [x0, y0, x1, y1, x2, y2] = [
+    at[a * 2],
+    at[a * 2 + 1],
+    at[b * 2],
+    at[b * 2 + 1],
+    at[c * 2],
+    at[c * 2 + 1],
+  ];
+
+  return (y0 - y2) * x1 + (y2 - y1) * x0 + (y1 - y0) * x2;
+}
+
+/** Whether the rasterizer, which finds it in f32, takes a triangle for the way round it is. */
+function oriented(at: Float64Array, a: number, b: number, c: number): boolean {
+  const [x0, y0, x1, y1, x2, y2] = [
+    at[a * 2],
+    at[a * 2 + 1],
+    at[b * 2],
+    at[b * 2 + 1],
+    at[c * 2],
+    at[c * 2 + 1],
+  ];
+  const single = f(f(f(f(y0 - y2) * x1) + f(f(y2 - y1) * x0)) + f(f(y1 - y0) * x2));
+
+  return single > 0 === area(at, a, b, c) > 0;
+}
+
+/**
+ * The samples a triangle covers by the top-left rule, read a sample at a time: a sample's
+ * centre is covered where its row crosses two of the edges, each taken from its upper end down
+ * to, not at, its lower one, and it lies at or past the left crossing and before the right one.
+ * All in whole numbers. A triangle the rasterizer takes for the other way round, one too thin
+ * for f32 to tell, covers nothing, as it draws nothing of it.
+ */
+function cover(
+  counts: Uint8Array,
+  width: number,
+  height: number,
+  bits: number,
+  at: Float64Array,
+  a: number,
+  b: number,
+  c: number,
+): void {
+  if (area(at, a, b, c) === 0 || !oriented(at, a, b, c)) {
+    return;
+  }
+
+  const units = 2 ** bits;
+  const corners = [a, b, c];
+  const ys = corners.map((v) => at[v * 2 + 1]);
+  const xs = corners.map((v) => at[v * 2]);
+  const top = Math.max(0, Math.floor(Math.min(...ys) / units));
+  const bottom = Math.min(height - 1, Math.ceil(Math.max(...ys) / units));
+  const first = Math.max(0, Math.floor(Math.min(...xs) / units));
+  const last = Math.min(width - 1, Math.ceil(Math.max(...xs) / units));
+  for (let y = top; y <= bottom; y++) {
+    const py = y * units;
+    // Each crossing's x as a fraction: its numerator and its denominator, which is above 0.
+    const crossings: number[] = [];
+    for (let e = 0; e < 3; e++) {
+      const from = corners[e];
+      const to = corners[(e + 1) % 3];
+      const down = at[from * 2 + 1] < at[to * 2 + 1];
+      const upper = down ? from : to;
+      const lower = down ? to : from;
+      const y0 = at[upper * 2 + 1];
+      const y1 = at[lower * 2 + 1];
+      if (py < y0 || py >= y1) {
+        continue;
+      }
+
+      const x0 = at[upper * 2];
+      crossings.push(x0 * (y1 - y0) + (at[lower * 2] - x0) * (py - y0), y1 - y0);
+    }
+
+    if (crossings.length !== 4) {
+      assert.equal(crossings.length, 0, "a row crosses two of a triangle's edges, or none");
+      continue;
+    }
+
+    const swap = crossings[0] * crossings[3] > crossings[2] * crossings[1];
+    const [ln, ld, rn, rd] = swap
+      ? [crossings[2], crossings[3], crossings[0], crossings[1]]
+      : crossings;
+    for (let x = first; x <= last; x++) {
+      const px = x * units;
+      if (ln <= px * ld && px * rd < rn) {
+        counts[y * width + x]++;
+      }
+    }
+  }
+}
+
+/** A triangle split at points within its parts, often by an edge or a corner: thin parts that share edges. */
+function split(points: number[], corners: number[]): number[] {
+  const triangles = [0, 1, 2];
+  points.push(...corners);
+  const splits = [0, 1, 2, 3, 4, 6, 10][below(7)];
+  for (let s = 0; s < splits; s++) {
+    const t = below(triangles.length / 3) * 3;
+    const [a, b, c] = triangles.slice(t, t + 3);
+    const weights = [random(), random(), random()];
+    for (let k = 0; k < 3; k++) {
+      if (random() < 0.15) {
+        weights[k] *= 10 ** -(1 + below(3));
+      }
+    }
+
+    const sum = weights[0] + weights[1] + weights[2];
+    const p = points.length / 2;
+    for (let k = 0; k < 2; k++) {
+      points.push(
+        (points[a * 2 + k] * weights[0] +
+          points[b * 2 + k] * weights[1] +
+          points[c * 2 + k] * weights[2]) /
+          sum,
+      );
+    }
+
+    triangles.splice(t, 3, a, b, p, b, c, p, c, a, p);
+  }
+
+  return triangles;
+}
+
+/** A grid of points each moved within its cell, its cells cut one diagonal or the other. */
+function grid(points: number[], x: number, y: number, w: number, h: number): number[] {
+  const cols = 1 + below(5);
+  const rows = 1 + below(5);
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= cols; i++) {
+      // Less than a quarter of a cell each way, which leaves every cell convex.
+      points.push(
+        x + ((i + (random() - 0.5) * 0.4) * w) / cols,
+        y + ((j + (random() - 0.5) * 0.4) * h) / rows,
+      );
+    }
+  }
+
+  const triangles: number[] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const a = j * (cols + 1) + i;
+      const [b, c, d] = [a + 1, a + cols + 2, a + cols + 1];
+      triangles.push(...(random() < 0.5 ? [a, b, c, a, c, d] : [a, b, d, b, c, d]));
+    }
+  }
+
+  return triangles;
+}
+
+/** A translucent white, whose one layer is a pixel no two layers are. */
+const LAYER = 0x55ffffff;
+const ONCE = 0x55555555;
+const stats = {
+  within: 0,
+  sound: 0,
+  whole: 0,
+  crossing: 0,
+  crossingSound: 0,
+  once: 0,
+  deep: 0,
+  moved: 0,
+  twice: 0,
+  blends: 0,
+  blended: 0,
+  scenes: 0,
+  halved: 0,
+  odd: 0,
+  words: 0,
+  taken: 0,
+};
+
+function mesh(round: number): void {
+  const { bits, plain } = kernels[round % 3 === 0 ? 1 : 0];
+  const n = 1 << below(3);
+  const w = 4 + below(Math.floor(44 / n));
+  const h = 4 + below(Math.floor(44 / n));
+  const target = samplesOf(w, h, n);
+  const width = w * n;
+  const height = h * n;
+
+  // Within the target, across its sides, or far past them.
+  const reach = [0, 0, 0, 1, 20][below(5)];
+  const spot = (size: number) => (random() * (1 + 2 * reach) - reach) * size;
+  const points: number[] = [];
+  const whole = random() < 0.7;
+  let triangles: number[];
+  if (whole) {
+    const corners = [spot(w), spot(h), spot(w), spot(h), spot(w), spot(h)];
+    if (random() < 0.2) {
+      // On the sub-pixel grid, or on pixels' corners and centres, where edges meet samples.
+      const step = [1, 2, 16, 64][below(4)];
+      corners.forEach((v, i) => {
+        corners[i] = Math.round(v * step) / step;
+      });
+    }
+
+    triangles = split(points, corners);
+  } else {
+    const [x, y] = [spot(w), spot(h)];
+    const across = reach ? w * (1 + reach) : w - x;
+    const down = reach ? h * (1 + reach) : h - y;
+    triangles = grid(points, x, y, random() * across, random() * down);
+  }
+
+  const row = random() < 0.5 ? identity() : turned();
+  const fill: Fill = {
+    positions: under(row, points),
+    colors: new Uint32Array(points.length / 2).fill(LAYER),
+    indices: Uint32Array.from(triangles),
+    row,
+    flags: random() < 0.25 ? RASTER_SNAP : 0,
+  };
+  const out = draw(plain, target, [fill]);
+  const placed = place(target, bits, fill);
+  const { at } = placed;
+
+  // Still a mesh on the sub-pixel grid: no triangle turned over by its vertices' rounding, and
+  // none that the rasterizer takes for turned over.
+  let sound = true;
+  let sign = 0;
+  for (let t = 0; t < triangles.length; t += 3) {
+    const [a, b, c] = triangles.slice(t, t + 3);
+    const twice = area(at, a, b, c);
+    if (twice !== 0) {
+      sound &&= oriented(at, a, b, c) && (sign === 0 || sign === Math.sign(twice));
+      sign = Math.sign(twice);
+    }
+  }
+
+  if (placed.inside) {
+    stats.within++;
+    const counts = new Uint8Array(width * height);
+    for (let t = 0; t < triangles.length; t += 3) {
+      cover(counts, width, height, bits, at, triangles[t], triangles[t + 1], triangles[t + 2]);
+    }
+
+    for (let i = 0; i < counts.length; i++) {
+      if (sound) {
+        assert.ok(counts[i] <= 1, `round ${round}: the rule covers sample ${i} twice`);
+      }
+
+      if (counts[i] <= 1) {
+        assert.equal(out[i], counts[i] ? ONCE : 0, `round ${round}: sample ${i}`);
+        stats.once += counts[i];
+      } else {
+        assert.ok(out[i] !== 0 && out[i] !== ONCE, `round ${round}: sample ${i} of two layers`);
+      }
+    }
+
+    if (sound) {
+      stats.sound++;
+    }
+
+    if (sound && whole) {
+      // The parts together are the triangle they were split from.
+      const all = new Uint8Array(width * height);
+      cover(all, width, height, bits, at, 0, 1, 2);
+      assert.deepEqual(counts, all, `round ${round}: a split triangle's parts`);
+      stats.whole++;
+    }
+
+    return;
+  }
+
+  // Across the target's sides: the triangles with a vertex on a side or past it are cut by it,
+  // and the cut's corners rounded anew, so their edges lie up to a unit from where the vertices'
+  // own rounding has them.
+  stats.crossing++;
+  const units = 2 ** bits;
+  const past = (v: number) =>
+    at[v * 2] <= -units / 2 ||
+    at[v * 2] >= (width - 0.5) * units ||
+    at[v * 2 + 1] <= -units / 2 ||
+    at[v * 2 + 1] >= (height - 0.5) * units;
+  const cut: number[] = [];
+  const counts = new Uint8Array(width * height);
+  for (let t = 0; t < triangles.length; t += 3) {
+    const [a, b, c] = triangles.slice(t, t + 3);
+    cover(counts, width, height, bits, at, a, b, c);
+    if (past(a) || past(b) || past(c)) {
+      cut.push(a, b, b, c, c, a);
+    }
+  }
+
+  /** Whether a sample's centre lies within two sub-pixel units of a cut triangle's edge. */
+  const byCut = (x: number, y: number) => {
+    const [px, py] = [x * units, y * units];
+    for (let e = 0; e < cut.length; e += 2) {
+      const [ax, ay] = [at[cut[e] * 2], at[cut[e] * 2 + 1]];
+      const [dx, dy] = [at[cut[e + 1] * 2] - ax, at[cut[e + 1] * 2 + 1] - ay];
+      const length = dx * dx + dy * dy;
+      const along = length
+        ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / length))
+        : 0;
+      if (Math.hypot(ax + dx * along - px, ay + dy * along - py) <= 2) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const { stage } = placed;
+  const turn = Math.sign(
+    (stage[2] - stage[0]) * (stage[5] - stage[1]) - (stage[4] - stage[0]) * (stage[3] - stage[1]),
+  );
+  stats.crossingSound += sound ? 1 : 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const pixel = out[i];
+      const layers = pixel === 0 ? 0 : pixel === ONCE ? 1 : 2;
+      if (sound) {
+        assert.ok(counts[i] <= 1, `round ${round}: the rule covers sample ${x},${y} twice`);
+      }
+
+      if (layers !== Math.min(counts[i], 2)) {
+        assert.ok(byCut(x, y), `round ${round}: sample ${x},${y} of ${counts[i]} layers`);
+        stats.moved++;
+        stats.twice += layers === 2 && counts[i] < 2 ? 1 : 0;
+      }
+
+      stats.once += layers === 1 ? 1 : 0;
+      if (!sound || !whole || turn === 0) {
+        continue;
+      }
+
+      // A sample a sample or more within each of the triangle's edges is covered.
+      const px = (x + 0.5) / n;
+      const py = (y + 0.5) / n;
+      let deep = true;
+      for (let e = 0; e < 3; e++) {
+        const [ax, ay] = [stage[e * 2], stage[e * 2 + 1]];
+        const [bx, by] = [stage[((e + 1) % 3) * 2], stage[((e + 1) % 3) * 2 + 1]];
+        const distance =
+          (turn * ((bx - ax) * (py - ay) - (px - ax) * (by - ay))) / Math.hypot(bx - ax, by - ay);
+        deep &&= distance >= 1 / n;
+      }
+
+      if (deep) {
+        assert.ok(layers > 0, `round ${round}: sample ${x},${y} within the mesh left out`);
+        stats.deep++;
+      }
+    }
+  }
+}
+
+/** Flat fills over one another without a colour transform: source over in whole numbers. */
+function blends(round: number): void {
+  const { bits, plain, exact } = kernels[round % 3 === 0 ? 1 : 0];
+  const n = 1 << below(3);
+  const w = 4 + below(Math.floor(40 / n));
+  const h = 4 + below(Math.floor(40 / n));
+  const width = w * n;
+  const height = h * n;
+  const translucent = () => {
+    const alpha = below(256);
+    const part = () => below(alpha + 1);
+
+    return ((alpha << 24) | (part() << 16) | (part() << 8) | part()) >>> 0;
+  };
+  const clear = [0, 0xff000000 | below(1 << 24), translucent()][below(3)] >>> 0;
+  const target = samplesOf(w, h, n, clear);
+  const expected = new Uint32Array(width * height).fill(clear);
+  const fills: Fill[] = [];
+  for (let k = 1 + below(4); k > 0; k--) {
+    // Within the target's samples' centres, so that none is clipped.
+    const spot = (size: number) => 0.5 + random() * (size - 1);
+    const points: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      points.push(spot(w), spot(h));
+    }
+
+    const alpha = [255, 255, 128, below(256)][below(4)];
+    const color = ((alpha << 24) | below(1 << 24)) >>> 0;
+    const fill: Fill = {
+      positions: Float32Array.from(points),
+      colors: new Uint32Array(9).fill(color),
+      indices: Uint32Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+      row: identity(),
+      flags: 0,
+    };
+    fills.push(fill);
+    const { at, inside } = place(target, bits, fill);
+    assert.ok(inside);
+    for (let t = 0; t < 9; t += 3) {
+      const counts = new Uint8Array(width * height);
+      cover(counts, width, height, bits, at, t, t + 1, t + 2);
+      for (let i = 0; i < counts.length; i++) {
+        if (!counts[i]) {
+          continue;
+        }
+
+        // The colour's red is its lowest byte, the pixel's blue; the sum over 255 is never a half.
+        const d = expected[i];
+        const over = (c: number, shift: number) =>
+          Math.round((c * alpha + ((d >>> shift) & 0xff) * (255 - alpha)) / 255) << shift;
+        expected[i] =
+          (over(255, 24) |
+            over(color & 0xff, 16) |
+            over((color >>> 8) & 0xff, 8) |
+            over((color >>> 16) & 0xff, 0)) >>>
+          0;
+        stats.blended++;
+      }
+    }
+  }
+
+  assert.deepEqual(draw(plain, target, fills), expected, `round ${round}: flat fills blended`);
+  assert.deepEqual(draw(exact, target, fills), expected, `round ${round}: sample by sample`);
+  stats.blends++;
+}
+
+/** Fills of every kind: triangles within, across and along the target, colours and rows of all sorts. */
+function scene(w: number, h: number, odd: boolean): Fill[] {
+  const fills: Fill[] = [];
+  const most = 3.4028234663852886e38;
+  const oddities = [Number.NaN, Infinity, -Infinity, most, -most, 1e20, -1e20, 1e-40, 0, 2 ** 31];
+  for (let k = 1 + below(3); k > 0; k--) {
+    const triangles = 1 + below(5);
+    const positions = new Float32Array(triangles * 6);
+    const reach = [0, 1, 1, 10][below(4)];
+    for (let i = 0; i < positions.length; i++) {
+      const size = i & 1 ? h : w;
+      positions[i] = (random() * (1 + 2 * reach) - reach) * size;
+      if (random() < 0.2) {
+        positions[i] = Math.round(positions[i] * 4) / 4;
+      }
+    }
+
+    // The last fill's triangles are slivers: a third vertex by the line of the first two.
+    for (let t = 0; t < positions.length && k === 1; t += 6) {
+      const along = random() * 1.4 - 0.2;
+      for (let c = 0; c < 2; c++) {
+        const from = positions[t + c];
+        positions[t + 4 + c] =
+          from + (positions[t + 2 + c] - from) * along + (random() - 0.5) * 0.3;
+      }
+    }
+
+    for (let i = 0; i < positions.length && odd; i++) {
+      if (random() < 0.1) {
+        positions[i] = oddities[below(oddities.length)];
+      }
+    }
+
+    const kind = below(4);
+    const colors = new Uint32Array(triangles * 3);
+    for (let i = 0; i < colors.length; i += 3) {
+      const alpha = [255, 128, below(256), below(256)][kind];
+      const color = ((alpha << 24) | below(1 << 24)) >>> 0;
+      colors[i] = color;
+      colors[i + 1] = kind === 3 ? (random() * 2 ** 32) >>> 0 : color;
+      colors[i + 2] = kind === 3 ? (random() * 2 ** 32) >>> 0 : color;
+    }
+
+    const indices = Uint32Array.from(colors, (_, i) => i);
+    if (odd) {
+      for (let i = 0; i < indices.length; i++) {
+        if (random() < 0.1) {
+          indices[i] = random() < 0.5 ? below(colors.length) : (random() * 2 ** 32) >>> 0;
+        }
+      }
+    }
+
+    const row = random() < 0.3 ? turned() : identity();
+    switch (below(4)) {
+      case 0:
+        break;
+      case 1:
+        // Half alpha, where a blend lies on a rounding's turn again and again.
+        row[11] = 0.5;
+        break;
+      default:
+        for (let i = 8; i < 12; i++) {
+          row[i] = random() * 2;
+          row[i + 4] = (random() - 0.5) * 0.6;
+        }
+    }
+
+    if (odd) {
+      for (let i = 0; i < 16; i++) {
+        if (random() < 0.08) {
+          row[i] = random() < 0.5 ? oddities[below(oddities.length)] : (random() - 0.5) * 1e6;
+        }
+      }
+    }
+
+    fills.push({
+      positions,
+      colors,
+      indices: odd && random() < 0.3 ? indices.subarray(0, below(indices.length + 1)) : indices,
+      row,
+      flags: random() < 0.25 ? RASTER_SNAP : 0,
+    });
+  }
+
+  return fills;
+}
+
+/** `n` samples a side of each of `w` by `h` pixels halved, and halved again, each mean a half up. */
+function halve(samples: Uint32Array, w: number, h: number, n: number): Uint32Array {
+  let from = samples;
+  for (let side = n; side > 1; side /= 2) {
+    const width = (w * side) / 2;
+    const into = new Uint32Array(width * ((h * side) / 2));
+    for (let i = 0; i < into.length; i++) {
+      const at = Math.floor(i / width) * 4 * width + (i % width) * 2;
+      let pixel = 0;
+      for (let shift = 0; shift < 32; shift += 8) {
+        const sum =
+          ((from[at] >>> shift) & 0xff) +
+          ((from[at + 1] >>> shift) & 0xff) +
+          ((from[at + 2 * width] >>> shift) & 0xff) +
+          ((from[at + 2 * width + 1] >>> shift) & 0xff);
+        pixel |= ((sum + 2) >> 2) << shift;
+      }
+
+      into[i] = pixel >>> 0;
+    }
+
+    from = into;
+  }
+
+  return from;
+}
+
+function scenes(round: number, odd: boolean): void {
+  const { plain, exact } = kernels[round % 3 === 0 ? 1 : 0];
+  const n = 1 << below(3);
+  const w = 1 + below(Math.floor(64 / n));
+  const h = 1 + below(Math.floor(48 / n));
+  const clear = [0, 0xff336699, 0x80402010][below(3)];
+  const fills = scene(w, h, odd);
+  const target: RasterTarget = {
+    width: w,
+    height: h,
+    samples: n,
+    view: [2 / w, 2 / h, -1, -1],
+    unit: 1,
+    clear,
+  };
+  if (odd && random() < 0.2) {
+    const values = [Number.NaN, Infinity, 0, -1, 1e30, 1e-30];
+    target.unit = values[below(values.length)];
+    (target.view as number[])[below(4)] = values[below(values.length)];
+  }
+
+  const samples = { ...target, width: w * n, height: h * n, samples: 1 };
+  const out = draw(plain, target, fills);
+  assert.deepEqual(out, halve(draw(plain, samples, fills), w, h, n), `round ${round}: halved`);
+  assert.deepEqual(out, draw(exact, target, fills), `round ${round}: sample by sample`);
+  assert.ok(plain.held && exact.held, `round ${round}: a trap`);
+  if (odd) {
+    stats.odd++;
+  } else {
+    stats.scenes++;
+    stats.halved += n > 1 ? 1 : 0;
+  }
+}
+
+/** What is no draw is refused, and the instance kept: nothing of it reached the module's memory. */
+function refusals(): void {
+  const kernel = kernels[0].plain;
+  const out = new Uint32Array(64);
+  const good: RasterTarget = {
+    width: 8,
+    height: 8,
+    samples: 1,
+    view: [0.25, 0.25, -1, -1],
+    unit: 1,
+    clear: 0,
+  };
+  const triangle: Fill = {
+    positions: Float32Array.of(0, 0, 8, 0, 0, 8),
+    colors: new Uint32Array(3).fill(0xffffffff),
+    indices: Uint32Array.of(0, 1, 2),
+    row: identity(),
+    flags: 0,
+  };
+  const attempt = (target: RasterTarget, fill: Fill, row = 0, into = out) => {
+    kernel.begin(target);
+    kernel.fill(fill.positions, fill.colors, fill.indices, fill.row, row, fill.flags);
+
+    return kernel.finish(into);
+  };
+  assert.ok(attempt(good, triangle));
+  assert.ok(out[0] === 0xffffffff && out[63] === 0);
+  out.fill(7);
+  for (const target of [
+    { ...good, samples: 3 },
+    { ...good, samples: 0 },
+    { ...good, width: 0 },
+    { ...good, height: -8 },
+    { ...good, width: 8.5 },
+    { ...good, width: 40000, height: 1 },
+    { ...good, width: Number.NaN },
+  ]) {
+    assert.ok(!attempt(target, triangle, 0, new Uint32Array(40000)), JSON.stringify(target));
+  }
+
+  assert.ok(!attempt(good, { ...triangle, positions: new Float32Array(5) }));
+  assert.ok(!attempt(good, { ...triangle, flags: 2 }));
+  assert.ok(!attempt(good, triangle, 1));
+  assert.ok(!attempt(good, triangle, -1));
+  assert.ok(!attempt(good, triangle, 0, new Uint32Array(63)));
+  assert.ok(out.every((pixel) => pixel === 7));
+  assert.ok(kernel.held, "a refusal let the instance go");
+
+  // A draw begun and not finished is dropped by the next.
+  kernel.begin(good);
+  kernel.fill(triangle.positions, triangle.colors, triangle.indices, triangle.row, 0, 0);
+  kernel.begin(good);
+  assert.ok(kernel.finish(out));
+  assert.ok(out.every((pixel) => pixel === 0));
+}
+
+interface Module {
+  memory: WebAssembly.Memory;
+  resetArena(bytes: number): number;
+  rasterDraw(params: number): number;
+}
+
+const module = renderInstance(() => {
+  throw new Error("the raster kernel takes no tessellator");
+}) as unknown as Module;
+
+/** Params and blocks of random words, their addresses within the input or anywhere: no trap. */
+function words(): void {
+  const length = 256 + below(400);
+  const input = module.resetArena(length * 4);
+  assert.ok(input);
+  const memory = new Uint32Array(module.memory.buffer);
+  const floats = new Float32Array(module.memory.buffer);
+  const base = input >> 2;
+  const word = () => (random() * 2 ** 32) >>> 0;
+  // An address within the input, on a word or not, or anywhere at all.
+  const address = () => {
+    const kind = random();
+    if (kind < 0.95) {
+      return input + below(length - 100) * 4;
+    }
+
+    return kind < 0.98 ? input + below(length * 4) : word();
+  };
+  for (let i = 0; i < length; i++) {
+    memory[base + i] = random() < 0.5 ? word() : below(64);
+    if (random() < 0.3) {
+      floats[base + i] = (random() - 0.5) * 100;
+    }
+  }
+
+  const fills = random() < 0.8 ? below(4) : word();
+  const plausible = random() < 0.9;
+  if (plausible) {
+    memory[base] = 1 + below(40);
+    memory[base + 1] = 1 + below(40);
+    memory[base + 2] = random() < 0.97 ? 1 << below(3) : below(8);
+    memory[base + 3] = random() < 0.97 ? 4 << below(2) : below(16);
+    floats[base + 4] = 2 / memory[base];
+    floats[base + 5] = 2 / memory[base + 1];
+    floats[base + 6] = -1;
+    floats[base + 7] = -1;
+    floats[base + 8] = 1;
+    memory[base + 10] = random() < 0.97 ? below(2) : word();
+    memory[base + 11] = random() < 0.97 ? input + 52 : address();
+    memory[base + 12] = fills;
+    for (let k = 0; k < fills && k < 4; k++) {
+      const at = base + 13 + k * 7;
+      for (let i = 0; i < 4; i++) {
+        memory[at + i] = address();
+      }
+
+      memory[at + 4] = random() < 0.97 ? below(12) : word();
+      memory[at + 5] = random() < 0.97 ? below(24) : word();
+      memory[at + 6] = random() < 0.97 ? below(2) : word();
+    }
+  }
+
+  const [width, height] = [memory[base], memory[base + 1]];
+  const out = module.rasterDraw(random() < 0.95 ? input : address());
+  stats.words++;
+  if (out) {
+    assert.ok(
+      out + width * height * 4 <= module.memory.buffer.byteLength,
+      "pixels past the memory",
+    );
+    stats.taken++;
+  }
+}
+
+refusals();
+for (let round = 0; round < cases; round++) {
+  switch (round % 8) {
+    case 4:
+    case 5:
+      scenes(round, false);
+      break;
+    case 6:
+      blends(round);
+      break;
+    case 7:
+      scenes(round, true);
+      words();
+      break;
+    default:
+      mesh(round);
+  }
+}
+
+// Enough of each, that none of the above holds of nothing.
+assert.ok(stats.sound * 2 > stats.within, `${stats.sound} of ${stats.within} meshes sound`);
+assert.ok(stats.crossingSound * 2 > stats.crossing);
+assert.ok(stats.taken * 4 > stats.words, `${stats.taken} of ${stats.words} random params taken`);
+console.log(
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within two sub-pixel units of a cut triangle's edge, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn, without a trap`,
+);
