@@ -106,6 +106,16 @@ test("a texture limit below the draw's samples takes fewer, as on a GPU", () => 
   const c = fine.snapshot(shape, identity, 20, 20, 1);
   assert.notDeepEqual(a, b);
   assert.deepEqual(b, c);
+  assert.equal(coarse.refused, 0);
+
+  // Past it even at a sample a pixel: drawn as nothing, as on a GPU, and counted as refused.
+  const store = new BitmapStore(30, 10, true, 0xff00ff00);
+  const wide = { a: 2.5, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  drawDisplayObject(coarse, store, square(), wide, null, "normal", null, 4);
+  assert.ok(store.pixels.every((p) => p === 0xff00ff00));
+  assert.deepEqual(Array.from(new Set(coarse.snapshot(shape, identity, 21, 4, 1))), [0]);
+  assert.equal(coarse.refused, 2);
+  assert.equal(coarse.unsupported, 0);
   fine.destroy();
   coarse.destroy();
 });
@@ -176,28 +186,34 @@ var b = new flash.display.BitmapData(40, 30, true, 0);
 `;
 
 test("AVM1's BitmapData.draw draws through the same drawer", async () => {
-  const { lines, drawer } = await avm1Play(`${px}b.draw(this);
+  const { lines, drawer, player } = await avm1Play(`${px}b.draw(this);
 trace(px(b, 15, 10) + " " + px(b, 5, 5) + " " + px(b, 30, 10));`);
   assert.deepEqual(lines, [`${RED} 0 0`]);
   assert.equal(drawer.unsupported, 0);
+  player.destroy();
+  drawer.destroy();
 });
 
 test("a draw in a blend mode is drawn as nothing, and counted", async () => {
-  const { lines, drawer } = await avm1Play(`${px}a.blendMode = "multiply";
+  const { lines, drawer, player } = await avm1Play(`${px}a.blendMode = "multiply";
 b.draw(this); trace(px(b, 15, 10));`);
   assert.deepEqual(lines, ["0"]);
   assert.equal(drawer.unsupported, 1);
+  player.destroy();
+  drawer.destroy();
 });
 
-test("device text, which no canvas rasterizes in node, is left out, the rest drawn, and counted", async () => {
-  const { lines, drawer } = await avm1Play(`${px}this.createTextField("t", 5, 0, 0, 40, 20);
+test("device text, with no canvas in node, is left out, the rest drawn, and counted", async () => {
+  const { lines, drawer, player } = await avm1Play(`${px}this.createTextField("t", 5, 0, 0, 40, 20);
 t.text = "WWWW"; b.draw(t); trace(px(b, 2, 5));
 b.draw(this); trace(px(b, 15, 10));`);
   assert.deepEqual(lines, ["0", `${RED}`]);
   assert.equal(drawer.unsupported, 2);
+  player.destroy();
+  drawer.destroy();
 });
 
-test("the player tells the drawer its frames, which let the kernel's instance go once idle", async () => {
+test("the player tells the drawer its frames; idle, its kernel's instance goes", async () => {
   const { player, drawer, told } = await avm1Play(`${px}b.draw(this);`);
   assert.ok(drawer.held);
   const before = told.frames;

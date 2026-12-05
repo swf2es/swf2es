@@ -596,14 +596,18 @@ WebGL view does (`drawAlone`). Its `drawInto` is always false, so that
 `drawObject` composites its `snapshot` into the store through the store's
 pixels with Flash's floored source over, as every draw with a colour
 transform or blend mode goes on the GPU too. What the backend refuses is
-drawn as nothing and counted (`unsupported`, `refused`), as is a draw whose
-device text was left out: no document makes the canvas it is rasterized on
-in node (`TextItems`, `undrawnTexts`). Its texture limit is the kernel's
-32768 samples unless given another. With no stage frames, the player's
-frames reach it through `Drawer.frame`: each ends the view's registries'
+drawn as nothing and counted (`unsupported`), as is a draw whose device
+text was left out: no document makes the canvas it is rasterized on in
+node (`TextItems`, `undrawnTexts`). Its texture limit is the kernel's 32768
+samples unless given another; a draw past it even at a sample a pixel, or
+one the kernel cannot take, is drawn as nothing and counted (`refused`).
+With no stage frames, the player's frames reach it through `Drawer.frame`,
+once each frame played (`Player.tick`): each ends the view's registries'
 frame (`RenderView.endFrame`), so that what no draw used lately is let go
-of, and after 120 frames with no draw its kernel's instance goes, as the
-draw kernel's does (`bitmap/kernel.ts`).
+of, and after 120 frames with no draw (its own `IDLE_FRAMES`, about 5
+seconds at 24 frames a second) its kernel's instance goes. The draw
+kernel's idle count (`bitmap/kernel.ts`) is the same number, but counts a
+host's `advance` calls, which may play several frames each.
 
 ## Alongside
 

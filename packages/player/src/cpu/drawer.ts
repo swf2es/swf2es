@@ -7,8 +7,12 @@ import { RenderView } from "../scene/view.js";
 type Affine = { a: number; b: number; c: number; d: number; tx: number; ty: number };
 
 /**
- * How many frames a drawer keeps its kernel's instance without drawing, as
- * the player keeps its draw kernel's (bitmap/kernel.ts, DRAW_IDLE_FRAMES).
+ * How many frames a drawer keeps its kernel's instance without drawing:
+ * about 5 seconds at 24 frames a second, so that a SWF drawing every few
+ * frames, or in bursts a second apart, keeps it, and one done drawing gives
+ * its memory back soon. Counted in frames played (Player.tick), where the
+ * draw kernel's DRAW_IDLE_FRAMES counts a host's advance calls, several
+ * frames each at times: the same number, not the same rule.
  */
 const IDLE_FRAMES = 120;
 
@@ -43,7 +47,12 @@ export class CpuDrawer implements Drawer {
   private readonly view: RenderView;
   /** Draws that left something out or were drawn as nothing, for what the CPU does not draw. */
   private undrawn = 0;
-  /** Whether it drew since the last frame, and the frames since it last drew while it held an instance. */
+  /** Draws wider or taller than the texture limit even at a sample a pixel, drawn as nothing. */
+  private tooLarge = 0;
+  /**
+   * Whether it drew since the last frame, and the frames since it last drew
+   * while it held an instance.
+   */
   private busy = false;
   private idleFrames = 0;
 
@@ -52,7 +61,9 @@ export class CpuDrawer implements Drawer {
       textureLimit: options.textureLimit,
       subpixelBits: options.subpixelBits,
     });
-    // The stage's size, colour and samples are a stage frame's, which it never draws.
+    // The stage's size, colour and samples are a stage frame's, which it never draws. Its
+    // quality stays HIGH: in a draw only a filtered layer's whole-pixel smoothing reads it
+    // (WHOLE_ALIASED at LOW), so filters (phase 4) will need the player's quality passed in.
     this.view = new RenderView({ width: 1, height: 1, backend: this.backend });
   }
 
@@ -66,9 +77,13 @@ export class CpuDrawer implements Drawer {
     return this.undrawn;
   }
 
-  /** Draws the raster kernel could not take, out of memory or past its limits, drawn as nothing. */
+  /**
+   * Draws drawn as nothing as too large: wider or taller than the texture
+   * limit even at a sample a pixel, or what the raster kernel could not
+   * take, out of memory or past its own limits.
+   */
   get refused(): number {
-    return this.backend.refused;
+    return this.tooLarge + this.backend.refused;
   }
 
   /** Whether the raster kernel holds an instance, with its memory, till idle (`frame`). */
@@ -85,6 +100,12 @@ export class CpuDrawer implements Drawer {
     samples: number,
   ): Uint32Array {
     const backend = this.backend;
+    // As the view's drawAlone refuses it: clear, which it would give back uncounted.
+    if (width > 0 && height > 0 && Math.max(width, height) > backend.textureLimit) {
+      this.tooLarge++;
+      return new Uint32Array(width * height);
+    }
+
     const unsupported = backend.unsupported;
     const texts = this.view.undrawnTexts;
     this.busy = true;
