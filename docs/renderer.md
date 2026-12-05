@@ -577,9 +577,13 @@ is drawn as nothing, for the caller to draw elsewhere or count.
 `snapshot` gives RGBA bytes as the interface says; `snapshotArgb` gives the
 kernel's premultiplied ARGB words, as BitmapData holds its pixels, with no
 swap there and back. It draws no stage frame (`execute` presents
-nothing), holds no texture, and is never lost or stale; it takes what the
-registries list as added and removed, reading each geometry's arrays from
-its registry as it draws. `tests/unit/render/cpu-backend.test.ts` draws
+nothing), holds no texture, and is never lost or stale. Its texture limit
+is the kernel's 32768 samples a side unless its `textureLimit` option names
+a GPU's, as a view that draws on both passes, so that `drawAlone` takes the
+same samples whichever draws. It takes what the registries list as added
+and removed (unless `drainsRegistries` is false, for a view whose GPU
+backend takes them), reading each geometry's arrays from its registry as
+it draws. `tests/unit/render/cpu-backend.test.ts` draws
 scene lists built by hand through it.
 
 ## Alongside

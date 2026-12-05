@@ -27,6 +27,7 @@ import {
   RADIAL_FILL,
   REPEAT,
   Rows,
+  RUN,
   SceneList,
   SHADED,
   SMOOTH,
@@ -274,7 +275,9 @@ test("CLEAR clears to its premultiplied colour, and what was drawn before it goe
 
 test("it draws what the kernel draws given the WebGL backend's view, rows and flags", () => {
   // Random fills under random rows, colour transforms and snapping, at each grid, on a target
-  // whose origin is moved: each the kernel's own draw with the view drawInto sets.
+  // whose origin is moved, every other one a stage shown twice as large (drawAlone's zoom: its
+  // scale twice its pixel, which a snapped fill's quarters are of): each the kernel's own draw
+  // with the view and unit drawInto sets.
   let seed = 7;
   const rand = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -314,12 +317,18 @@ test("it draws what the kernel draws given the WebGL backend's view, rows and fl
               bAdd: 20,
               aAdd: Math.round(rand() * 40 - 20),
             };
-      const snap = rand() < 0.3;
+      const snap = rand() < (k & 1 ? 0.7 : 0.3);
       fill(f, data, m, ct, snap ? SNAP : 0);
       named.push({ data, row: f.rows.count - 1, snap });
     }
 
-    const target = { ...drawTarget(width, height, n), x: rand() * 4 - 2, y: rand() * 4 - 2 };
+    const zoom = k & 1 ? 2 : 1;
+    const target = {
+      ...drawTarget(width, height, n),
+      scale: n * zoom,
+      x: rand() * 4 - 2,
+      y: rand() * 4 - 2,
+    };
     const drawn = draw(f, width, height, n, 0, target);
 
     const view = [
@@ -329,7 +338,7 @@ test("it draws what the kernel draws given the WebGL backend's view, rows and fl
       -1 + (2 * target.y) / target.height,
     ];
     const own = new Uint32Array(width * height);
-    kernel.begin({ width, height, samples: n, view, unit: 1, clear: 0 });
+    kernel.begin({ width, height, samples: n, view, unit: zoom, clear: 0 });
     for (const { data, row, snap } of named) {
       kernel.fill(
         data.positions,
@@ -415,6 +424,43 @@ test("each draw and frame takes what the registries added and removed", () => {
     drawTarget(1, 1),
   );
   assert.deepEqual(f.geometries.removed, []);
+});
+
+test("a run leaves out its entries that are no draw, and draws whose geometry is gone", () => {
+  const f = frame();
+  fill(f, rectangle(0, 0, 1, 1));
+  f.scene.marker(MASK_BEGIN);
+  f.geometries.remove(fill(f, rectangle(0, 0, 3, 1)));
+  fill(f, rectangle(2, 0, 3, 1));
+  f.commands.push(CLEAR, f.commands.param4(0, 0, 0, 0));
+  f.commands.push(RUN, 0, f.scene.length, NORMAL);
+  assert.ok(f.backend.supports(f.commands, f.scene, f.geometries));
+  const drawn = f.backend.snapshotArgb(
+    f.commands,
+    f.scene,
+    f.rows,
+    f.geometries,
+    f.textures,
+    f.filters,
+    f.keeps,
+    drawTarget(3, 1),
+    3,
+    1,
+    1,
+  );
+  assert.deepEqual(Array.from(drawn), [WHITE, 0, WHITE]);
+});
+
+test("its texture limit may be a GPU's, and another backend may take the registries' lists", () => {
+  const f = frame({ textureLimit: 8192, drainsRegistries: false });
+  assert.equal(f.backend.textureLimit, 8192);
+  for (const textureLimit of [0, 1.5, 32769]) {
+    assert.throws(() => new CpuBackend({ textureLimit }), RangeError);
+  }
+
+  const id = fill(f, rectangle(0, 0, 1, 1));
+  assert.deepEqual(draw(f, 1, 1), [WHITE]);
+  assert.deepEqual(f.geometries.added, [id]);
 });
 
 test("it is never lost nor stale, and holds no textures", () => {

@@ -16,6 +16,23 @@ import type { Textures } from "../textures.js";
  */
 const TEXTURE_LIMIT = 32768;
 
+export interface CpuBackendOptions extends RasterKernelOptions {
+  /**
+   * The largest target side it says it draws (Backend.textureLimit), in
+   * samples: the kernel's 32768 by default. A view that draws on a GPU as
+   * well passes the GPU's, so that a draw takes the same samples on either:
+   * at SwiftShader's 8192, a bitmap of 2049 to 8192 pixels a side is drawn
+   * at 2 samples on the GPU, and would be at 4 here. Never past 32768.
+   */
+  textureLimit?: number;
+  /**
+   * Whether it takes what the registries list as added and removed, as a
+   * backend that alone draws a view's frames must (true by default); false
+   * where another backend of the same view takes them.
+   */
+  drainsRegistries?: boolean;
+}
+
 /**
  * A backend that draws on the CPU (the CPU rasterizer's design, #1013):
  * BitmapData's draws in native's raster kernel (RasterKernel), one call
@@ -32,12 +49,13 @@ export class CpuBackend implements Backend {
   samples = 1;
   readonly lost = false;
   readonly stale = false;
-  readonly textureLimit = TEXTURE_LIMIT;
+  readonly textureLimit: number;
   /** Draws the kernel could not take, out of memory or past its limits, drawn as nothing. */
   refused = 0;
   private width = 0;
   private height = 0;
   private readonly kernel: RasterKernel;
+  private readonly drains: boolean;
   /** The fill program's uView for the draw begun, as the WebGL backend's drawInto sets it. */
   private readonly view = new Float32Array(4);
   private unit = 1;
@@ -45,9 +63,16 @@ export class CpuBackend implements Backend {
   private drawHeight = 0;
   private drawSamples = 1;
 
-  /** `options` are the raster kernel's: SwiftShader's 4 sub-pixel bits by default. */
-  constructor(options: RasterKernelOptions = {}) {
-    this.kernel = new RasterKernel(options);
+  /** The raster kernel's options among `options`: SwiftShader's 4 sub-pixel bits by default. */
+  constructor(options: CpuBackendOptions = {}) {
+    const { textureLimit = TEXTURE_LIMIT, drainsRegistries = true, ...kernel } = options;
+    if (!Number.isInteger(textureLimit) || textureLimit < 1 || textureLimit > TEXTURE_LIMIT) {
+      throw new RangeError(`texture limit ${textureLimit} is not from 1 to ${TEXTURE_LIMIT}`);
+    }
+
+    this.textureLimit = textureLimit;
+    this.drains = drainsRegistries;
+    this.kernel = new RasterKernel(kernel);
   }
 
   get targetWidth(): number {
@@ -90,7 +115,7 @@ export class CpuBackend implements Backend {
     keeps: Keeps,
     _target: Target,
   ): void {
-    take(geometries, textures, keeps);
+    this.take(geometries, textures, keeps);
   }
 
   /**
@@ -100,7 +125,10 @@ export class CpuBackend implements Backend {
    * sample the stage's pixel, and whose geometries' arrays are held or
    * whose geometries are gone (the GPU draws nothing for those). False for
    * any other command or flag, and for a geometry whose arrays its registry
-   * let go of once a GPU copied them (Geometries.release).
+   * let go of once a GPU copied them (Geometries.release). What it accepts
+   * the kernel may still refuse whole, as it reads the arrays: a fill whose
+   * colours are not half its positions, an input past its 48 MiB, memory
+   * it runs out of; such a draw is drawn as nothing and counted (refused).
    */
   supports(commands: Commands, scene: SceneList, geometries: Geometries): boolean {
     const ops = commands.ops;
@@ -188,7 +216,7 @@ export class CpuBackend implements Backend {
     height: number,
     samples: number,
   ): Uint32Array {
-    take(geometries, textures, keeps);
+    this.take(geometries, textures, keeps);
     const pixels = new Uint32Array(Math.max(0, width) * Math.max(0, height));
     if (pixels.length === 0 || !this.supports(commands, scene, geometries)) {
       return pixels;
@@ -262,7 +290,7 @@ export class CpuBackend implements Backend {
     _opaque: boolean,
     _margin?: number,
   ): boolean {
-    take(geometries, textures, keeps);
+    this.take(geometries, textures, keeps);
     return false;
   }
 
@@ -312,7 +340,7 @@ export class CpuBackend implements Backend {
     _height: number,
     _samples: number,
   ): void {
-    take(geometries, textures, keeps);
+    this.take(geometries, textures, keeps);
   }
 
   /** Not kept: advanced text, which reads them, is not supported. */
@@ -321,6 +349,28 @@ export class CpuBackend implements Backend {
   /** The kernel's instance let go of, and its memory with it. */
   destroy(): void {
     this.kernel.release();
+  }
+
+  /**
+   * What the registries added, changed and removed since a backend last
+   * looked, taken: the CPU reads a geometry's arrays from its registry as it
+   * draws, and keeps no copy to update. Unless another backend takes them.
+   */
+  private take(geometries: Geometries, textures: Textures, keeps: Keeps): void {
+    // TODO(cpu-raster phase 5): a view holding both backends must not let this one empty the
+    // lists, or the GPU's atlas and textures never see what was added and removed: it is made
+    // with drainsRegistries false, or the lists are shared between the two.
+    if (!this.drains) {
+      return;
+    }
+
+    geometries.added.length = 0;
+    geometries.updated.length = 0;
+    geometries.flattened.length = 0;
+    geometries.removed.length = 0;
+    textures.pending.length = 0;
+    textures.removed.length = 0;
+    keeps.removed.length = 0;
   }
 
   /** The kernel's draw begun over, cleared to `clear`, premultiplied ARGB, with no fills. */
@@ -370,21 +420,6 @@ function runSupported(
   }
 
   return true;
-}
-
-/**
- * What the registries added, changed and removed since a backend last
- * looked, taken: the CPU reads a geometry's arrays from its registry as it
- * draws, and keeps no copy to update.
- */
-function take(geometries: Geometries, textures: Textures, keeps: Keeps): void {
-  geometries.added.length = 0;
-  geometries.updated.length = 0;
-  geometries.flattened.length = 0;
-  geometries.removed.length = 0;
-  textures.pending.length = 0;
-  textures.removed.length = 0;
-  keeps.removed.length = 0;
 }
 
 /** A clear colour's channel, 0 to 1, as a byte: GL's conversion of a float to a normalized byte. */
