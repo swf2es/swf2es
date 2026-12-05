@@ -3,11 +3,13 @@
 // (composite.ts). AS3's BitmapData.draw and AVM1's share it.
 
 import { bounds } from "../display/bounds.js";
+import { Container } from "../display/container.js";
 import { type DisplayObject, pickWork } from "../display/display.js";
 import { transformRect } from "../display/geometry.js";
 import { drawnAsStage } from "../display/perspective.js";
 import { VideoObject } from "../display/videoobject.js";
 import type { Drawer } from "../hosts.js";
+import { filtersPadding } from "../scene/filters.js";
 import { BitmapStore } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
 import type { PixelRect } from "./pixel-rect.js";
@@ -50,18 +52,24 @@ function drawObject(
   samples: number,
 ): void {
   // Only the part the object can reach: its bounds through the matrix, a
-  // pixel wider for anti-aliasing, within the clip and the bitmap; the
-  // snapshot's cost is then the object's size, not the bitmap's.
+  // pixel wider for anti-aliasing and as far as its filters draw past it,
+  // within the clip and the bitmap; the snapshot's cost is then the
+  // object's size, not the bitmap's.
   const local = bounds(d, true);
   if (!local) {
     return;
   }
 
   const reach = transformRect(local, m);
-  const x0 = Math.max(0, Math.floor(reach.xMin) - 1, r ? r.x : 0);
-  const y0 = Math.max(0, Math.floor(reach.yMin) - 1, r ? r.y : 0);
-  const x1 = Math.min(store.width, Math.ceil(reach.xMax) + 1, r ? r.x + r.width : store.width);
-  const y1 = Math.min(store.height, Math.ceil(reach.yMax) + 1, r ? r.y + r.height : store.height);
+  const past = 1 + filtersReach(d);
+  const x0 = Math.max(0, Math.floor(reach.xMin) - past, r ? r.x : 0);
+  const y0 = Math.max(0, Math.floor(reach.yMin) - past, r ? r.y : 0);
+  const x1 = Math.min(store.width, Math.ceil(reach.xMax) + past, r ? r.x + r.width : store.width);
+  const y1 = Math.min(
+    store.height,
+    Math.ceil(reach.yMax) + past,
+    r ? r.y + r.height : store.height,
+  );
   if (x1 <= x0 || y1 <= y0) {
     return;
   }
@@ -96,6 +104,24 @@ function drawObject(
     const plain = blend === "normal" && (!c || unchanging(c));
     drawer.drawn?.(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples, plain, before, solid);
   }
+}
+
+/**
+ * How far past `d`'s bounds its filters, and those of what it holds, draw
+ * in a bitmap, in the bitmap's pixels, which a draw filters at whatever
+ * its matrix: each object's padding (filtersPadding) past the furthest of
+ * those in it. A glow drawn into a bitmap is drawn whole, as adl draws it.
+ */
+function filtersReach(d: DisplayObject): number {
+  let within = 0;
+  if (d instanceof Container) {
+    const children = d.children;
+    for (let i = 0; i < children.length; i++) {
+      within = Math.max(within, filtersReach(children[i]));
+    }
+  }
+
+  return d.filters.length > 0 ? within + filtersPadding(d.filters, 1) : within;
 }
 
 /** Whether `c` leaves every colour as it is, as a layer's own colour transform often does. */

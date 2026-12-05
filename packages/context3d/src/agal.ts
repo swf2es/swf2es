@@ -29,6 +29,13 @@ export interface ShaderSource {
   samplers: SamplerSource[];
   /** Colour outputs a fragment program writes, oc0 up: 1 to 4. */
   outputs: number;
+  /**
+   * The samplers a conditional reads inside its branch, at level 0 alone: right while their
+   * state filters between no mip levels and is not anisotropic, as their flags say. A draw
+   * that finds another state there (setSamplerStateAt after setProgram) needs the program
+   * translated again with them in `derivatives`.
+   */
+  level: number;
 }
 
 /** The registers each AGAL version has, and how long its programs may be. */
@@ -108,6 +115,8 @@ export function translate(
   bytes: Uint8Array,
   stage: ProgramType,
   profile: Profile = "baseline",
+  /** The samplers whose reads in conditionals take derivatives whatever their flags say. */
+  derivatives = 0,
 ): ShaderSource {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 31 || (bytes.length - 7) % 24 !== 0) {
@@ -168,6 +177,7 @@ export function translate(
   let varyings: Uint8Array = new Uint8Array(limits.varyings);
   const blocks: Block[] = [];
   let hoisted = 0;
+  let level = 0;
   const readTemporary = (index: number, mask: number): void => {
     if (!temporaries[index]) {
       throw new Context3DError("agalTemporaryRead", "AGAL temporary read before writing");
@@ -533,6 +543,8 @@ export function translate(
     }
 
     let expression: string;
+    // A texture read that takes derivatives: made before its branch, not in it.
+    let derived = false;
     switch (opcode) {
       case 0:
         expression = a;
@@ -690,8 +702,20 @@ export function translate(
 
         samplers.set(index, { index, format, filter, wrap, mip, cube, ignore, bias });
         names.set(`fs${index}`, `uniform ${cube ? "samplerCube" : "sampler2D"} fs${index};`);
+        const coordinate = `${a}.${cube ? "xyz" : "xy"}`;
+        // With no mip level to choose and one filter whether it magnifies or minifies, a
+        // read takes no derivatives, and neither bias nor footprint matters: level 0 gives
+        // the same texels. Anisotropic filtering spreads its samples by the derivatives
+        // even at one level, and ignoresampler leaves the state to setSamplerStateAt.
+        if (block && mip === 0 && filter <= 1 && !ignore && !(derivatives & (1 << index))) {
+          level |= 1 << index;
+          expression = `textureLod(fs${index}, ${coordinate}, 0.0)`;
+          break;
+        }
+
         // Bias stays in the shader even when ignoresampler preserves runtime state.
-        expression = `texture(fs${index}, ${a}.${cube ? "xyz" : "xy"}${bias === 0 ? "" : `, ${bias.toFixed(3)}`})`;
+        derived = true;
+        expression = `texture(fs${index}, ${coordinate}${bias === 0 ? "" : `, ${bias.toFixed(3)}`})`;
         break;
       }
       case 0x29:
@@ -721,9 +745,11 @@ export function translate(
     // including overlapping temporary registers in matrix operations.
     if (!block) {
       lines.push(`${target}.${lanes} = ${expression}.${lanes};`);
-    } else if (opcode === 0x28) {
+    } else if (derived) {
       // A texture read's derivatives are taken outside the branch, where every pixel of a
-      // quad computes them.
+      // quad computes them: every branch's texture is read for every pixel. textureGrad
+      // with dFdx and dFdy from out here would read one, but not the same texels on every
+      // GPU, nor a cube's on any.
       const value = `h${hoisted++}`;
       lines.push(`vec4 ${value} = ${expression};`);
       lines.push(`if (${block.predicate}) { ${target}.${lanes} = ${value}.${lanes}; }`);
@@ -816,5 +842,6 @@ void main() {
     indirect,
     samplers: [...samplers.values()],
     outputs: count,
+    level,
   };
 }

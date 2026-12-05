@@ -148,7 +148,8 @@ through the matrix into a texture of the bitmap's size and reads it back
 synchronously, as WebGL's readPixels allows, to composite as a bitmap
 source is; without a renderer, as in node, drawing a display object is
 not supported. The snapshot renders only the object's bounds through
-the matrix, a pixel wider, within the clip and the bitmap, so its cost is
+the matrix, a pixel wider and as far as its filters and those of what it
+holds pad them, within the clip and the bitmap, so its cost is
 the object's size, not the bitmap's; at 4 × 4 samples a pixel averaged
 down, as Flash covers edges at its high quality (`drawWithQuality` takes
 1, 2 or 4 for low, medium and high), in a pass of the stage's view of
@@ -160,6 +161,19 @@ times larger, so curves are no finer than on the stage. The samples are
 halved on the GPU till a sample a pixel, and only the final pixels are
 read back; a snapshot is composited unscaled at a whole pixel, which
 copies each pixel straight.
+
+Filters in a draw run at the bitmap's pixels, not at its samples, as adl
+filters what it draws into a bitmap at every quality
+(`filters-draw-quality`): a filtered object's layer covers whole pixels,
+is drawn at the samples, halved to the pixels as the draw's output is,
+filtered there at a unit a pixel, and drawn back a texel a pixel, which
+the draw's own halving gives back as it is (`planChain`'s `pixel`, the
+target's `filterPixel`). Filtered at the samples and averaged, a blur
+came out a pixel's box wider than adl's, a gradient bevel up to 19 a
+channel off; a colour matrix taking alpha away took less of an edge
+pixel covered in part, 24 off; and a convolution, whose taps are texels,
+read samples for pixels, 120 off. A draw followed at the display's
+resolution (below) filters as the stage shown that much larger does.
 
 Each rule of a draw is Flash's
 as the `draw-bitmaps` and `draw-objects` cases trace and draw it under

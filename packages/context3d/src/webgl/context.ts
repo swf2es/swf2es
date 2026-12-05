@@ -41,6 +41,7 @@ import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import {
   type CopyProgram,
   createCopyProgram,
+  deriveSamplers,
   type ProgramState,
   uploadProgram,
 } from "./programs.js";
@@ -704,6 +705,8 @@ export class WebGLContext3D implements Context3D {
       samplers: [],
       samplerMask: 0,
       samplersSet: false,
+      level: 0,
+      agal: null,
       vertexVersions: new Float64Array(0),
       fragmentVersions: new Float64Array(0),
       vertexValues: new Uint32Array(0),
@@ -748,6 +751,8 @@ export class WebGLContext3D implements Context3D {
         state.fragment.length = 0;
         state.samplers.length = 0;
         state.samplerMask = 0;
+        state.level = 0;
+        state.agal = null;
         state.vertexVersions = new Float64Array(0);
         state.fragmentVersions = new Float64Array(0);
         state.vertexValues = new Uint32Array(0);
@@ -1660,6 +1665,31 @@ export class WebGLContext3D implements Context3D {
     }
   }
 
+  /**
+   * A program whose conditionals read samplers at level 0 alone, held to the samplers' state:
+   * one that now filters between mip levels or is anisotropic has it linked again to read
+   * them so, once, and it stays so whatever their state comes to. One that does not link so
+   * is not tried again.
+   */
+  private relinkForSamplerStates(state: ProgramState): void {
+    let mask = 0;
+    for (let i = 0; i < state.samplers.length; i++) {
+      const slot = state.samplers[i].source.index;
+      const sampler = this.samplerStates[slot];
+      if (state.level & (1 << slot) && (sampler >>> 5 !== 0 || ((sampler >>> 2) & 7) > 1)) {
+        mask |= 1 << slot;
+      }
+    }
+
+    if (!mask) {
+      return;
+    }
+
+    // As an upload: the program it replaces may be the one current.
+    this.drawState.forget();
+    deriveSamplers(this.gl, state, mask);
+  }
+
   setVertex(index: number, buffer: Buffer3D | null, offset: number, format: VertexFormat): void {
     this.alive();
     range(index, 1, VERTEX_SLOTS);
@@ -1754,6 +1784,9 @@ export class WebGLContext3D implements Context3D {
     const state = this.program(this.selected);
     if (this.textureMask & ~state.samplerMask) {
       throw new TextureBindingError("unused");
+    }
+    if (state.level) {
+      this.relinkForSamplerStates(state);
     }
 
     for (let i = 0; i < state.samplers.length; i++) {

@@ -97,12 +97,7 @@ export function planFilters(
 ): FilterPlan | null {
   const planned: Planned[] = [];
   for (const record of records) {
-    const kind = kindOf(record);
-    // A displacement whose map is gone leaves the object be, as does a ShaderFilter never set.
-    if ((kind === DISPLACEMENT && !mapOf(record)) || (kind === SHADER && !record.shaderUse)) {
-      continue;
-    }
-
+    const kind = drawnKind(record);
     if (kind > 0) {
       const wanted = paddingOf(kind, record, units);
       planned.push({ record, kind, wanted, padding: Math.min(wanted, cap), inset: 0 });
@@ -131,6 +126,34 @@ export function planFilters(
     whole: planned.some((p) => p.kind === SHADER),
     solid: planned.every((p) => p.padding === p.wanted && evenGrowth(p.kind, p.record)),
   };
+}
+
+/**
+ * How far `records` pad past their object altogether at `units` of the
+ * target to a stage pixel, as planFilters pads them, uncut: for what needs
+ * their reach without their passes, as BitmapData.draw's area does.
+ */
+export function filtersPadding(records: readonly FilterRecord[], units: number): number {
+  let padding = 0;
+  for (const record of records) {
+    const kind = drawnKind(record);
+    if (kind > 0) {
+      padding += paddingOf(kind, record, units);
+    }
+  }
+
+  return padding;
+}
+
+/**
+ * The kind of pass `record` is drawn by, 0 for none: a displacement whose
+ * map is gone leaves the object be, as does a ShaderFilter never set.
+ */
+function drawnKind(record: FilterRecord): number {
+  const kind = kindOf(record);
+  return (kind === DISPLACEMENT && !mapOf(record)) || (kind === SHADER && !record.shaderUse)
+    ? 0
+    : kind;
 }
 
 /** The texture of a gradient of `previous`'s with the same colours, if any. */

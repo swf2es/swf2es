@@ -57,6 +57,7 @@ const names = [
   "textures-cube-changing",
   "textures-uploading",
   "textures-uploading-zero",
+  "textures-branches",
   "targets",
   "indirect",
   "indirect-changing",

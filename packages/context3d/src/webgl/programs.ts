@@ -1,4 +1,4 @@
-import { type SamplerSource, translate } from "../agal.js";
+import { type SamplerSource, type ShaderSource, translate } from "../agal.js";
 import type { Profile } from "../backend.js";
 import { linkProgram as link, ShaderError } from "../device/programs.js";
 import { Context3DError } from "../errors.js";
@@ -17,11 +17,30 @@ export interface ProgramState {
   samplers: { source: SamplerSource; location: WebGLUniformLocation | null }[];
   samplerMask: number;
   samplersSet: boolean;
+  /** The samplers its conditionals read at level 0 alone (ShaderSource.level). */
+  level: number;
+  /**
+   * What it was translated from, where a sampler state may yet ask for another translation
+   * or has asked for one, which the same program uploaded again keeps.
+   */
+  agal: ProgramSource | null;
   vertexVersions: Float64Array;
   fragmentVersions: Float64Array;
   vertexValues: Uint32Array;
   fragmentValues: Uint32Array;
   vertexVersion: number;
+}
+
+/** A program's vertex shader and its fragment program, for translating the latter again. */
+interface ProgramSource {
+  vertex: ShaderSource;
+  fragment: Uint8Array;
+  profile: Profile;
+  /**
+   * The samplers read with derivatives though their flags ask for none, and those it was
+   * tried with, whether or not that linked.
+   */
+  derivatives: number;
 }
 
 export interface CopyProgram {
@@ -39,7 +58,13 @@ export function uploadProgram(
 ): void {
   // Translate both before allocating anything on the GPU.
   const vs = translate(vertex, "vertex", profile);
-  const fs = translate(fragment, "fragment", profile);
+  // The fragment program it already is keeps the samplers its draws found with mip levels or
+  // anisotropy: an engine that uploads its programs again and again links each once, not
+  // once here and once more at its next draw.
+  const kept = state.agal;
+  const same = kept !== null && kept.profile === profile && equal(kept.fragment, fragment);
+  const derivatives = same ? kept.derivatives : 0;
+  const fs = translate(fragment, "fragment", profile, derivatives);
   for (let i = 0; i < fs.varyings.length; i++) {
     if (fs.varyings[i] & ~(vs.varyings[i] ?? 0)) {
       throw new Context3DError(
@@ -57,6 +82,59 @@ export function uploadProgram(
     }
   }
 
+  install(gl, state, vs, fs);
+  // The bytes are the caller's, which may write them again.
+  state.agal =
+    fs.level || derivatives
+      ? { vertex: vs, fragment: same ? kept.fragment : fragment.slice(), profile, derivatives }
+      : null;
+}
+
+function equal(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * The program linked again with the samplers of `mask` read as any state reads them, with
+ * derivatives: a draw found them filtering between mip levels or anisotropic, which their
+ * flags said they were not (ShaderSource.level). Its uniforms start afresh, as an upload's.
+ */
+export function deriveSamplers(
+  gl: WebGL2RenderingContext,
+  state: ProgramState,
+  mask: number,
+): void {
+  const agal = state.agal;
+  if (!agal) {
+    return;
+  }
+
+  const derivatives = agal.derivatives | mask;
+  const fs = translate(agal.fragment, "fragment", agal.profile, derivatives);
+  // Before it is linked: one that does not link is not compiled again at every draw, and
+  // goes on reading level 0.
+  agal.derivatives = derivatives;
+  state.level &= ~mask;
+  install(gl, state, agal.vertex, fs);
+}
+
+/** `state` as the program of `vs` and `fs`, linked; the program it was if they do not link. */
+function install(
+  gl: WebGL2RenderingContext,
+  state: ProgramState,
+  vs: ShaderSource,
+  fs: ShaderSource,
+): void {
   const handle = linkProgram(gl, vs.source, fs.source);
   if (state.handle && gl.getParameter(gl.CURRENT_PROGRAM) === state.handle) {
     gl.useProgram(null);
@@ -79,6 +157,7 @@ export function uploadProgram(
   state.samplers = [];
   state.samplerMask = 0;
   state.samplersSet = false;
+  state.level = fs.level;
   for (let i = 0; i < vs.constants.length; i++) {
     const index = vs.constants[i];
     state.vertex[index] = gl.getUniformLocation(handle, `vc${index}`);

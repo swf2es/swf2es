@@ -324,12 +324,15 @@ export class FilterLayers {
     drawing: boolean,
   ): FilterPlan | null {
     const records = o.filters;
-    // A stage scaled to nothing filters at a unit a pixel rather than not at all.
-    const units = filterUnits ?? (Number.isFinite(scale) && scale > 0 ? scale : 1);
+    const units = unitsOf(filterUnits, scale);
     const kept = this.filterPlans.get(o);
-    // A draw for BitmapData plans at its own units, leaving the stage's plans be.
+    // A draw for BitmapData plans at its own units, leaving the stage's plans be: the stage's
+    // only where it is of these filters at these units, as a draw of what the stage shows as it
+    // is finds it. Filters set since the stage's last frame are not the ones it planned.
     if (drawing) {
-      return kept?.units === units
+      return kept &&
+        kept.units === units &&
+        (kept.records === records || sameFilterRecords(records, kept.records))
         ? kept.plan
         : planFilters(records, units, Number.POSITIVE_INFINITY, kept?.plan ?? null);
     }
@@ -357,6 +360,9 @@ export class FilterLayers {
    * to the target, as PixiJS's filter system measures it (measure.ts in
    * @swf2es/render). Only a padding past what fits round the whole target asks
    * for the area. `textureLimit` is the view's, the largest texture side the context makes.
+   * The padding is in the pixels the filters run at, each several of the
+   * target's in a draw into a bitmap (MeasureTarget.filterPixel), where the
+   * layer's texture takes that many texels for each.
    */
   fitFilters(
     o: DisplayObject,
@@ -367,10 +373,11 @@ export class FilterLayers {
     target: MeasureTarget,
     resolution: number,
     scale: number,
+    filterUnits: number | null,
     drawing: boolean,
     textureLimit: number,
   ): FilterPlan {
-    const res = resolution;
+    const res = resolution * (target.filterPixel ?? 1);
     const width = target.width / res;
     const height = target.height / res;
     if (plan.padding <= filterRoom(textureLimit, res, width, height)) {
@@ -378,7 +385,7 @@ export class FilterLayers {
     }
 
     const area = this.drawn;
-    drawnArea(scene, rows, this.geometries, from, scale * res, area);
+    drawnArea(scene, rows, this.geometries, from, scale * resolution, area);
     const room = filterRoom(
       textureLimit,
       res,
@@ -386,13 +393,18 @@ export class FilterLayers {
       Math.min(area[3] / res, height) - Math.max(area[1] / res, 0),
     );
     const cap = paddingCap(plan.wanted, room);
-    const kept = this.filterPlans.get(o);
-    if (cap === Number.POSITIVE_INFINITY || !kept) {
+    if (cap === Number.POSITIVE_INFINITY) {
       return plan;
     }
 
+    // A draw for BitmapData's own plan, at its own units, which the stage's kept plan is not at.
     if (drawing) {
-      return planFilters(kept.records, kept.units, cap, plan) ?? plan;
+      return planFilters(o.filters, unitsOf(filterUnits, scale), cap, plan) ?? plan;
+    }
+
+    const kept = this.filterPlans.get(o);
+    if (!kept) {
+      return plan;
     }
 
     if (kept.cap !== cap || !kept.capped) {
@@ -560,6 +572,15 @@ function drawnWithin(scene: SceneList, layer: number): boolean {
   }
 
   return true;
+}
+
+/**
+ * The units filters are worked out at: `filterUnits` where a pass has its
+ * own, else the scale; a stage scaled to nothing filters at a unit a pixel
+ * rather than not at all.
+ */
+function unitsOf(filterUnits: number | null, scale: number): number {
+  return filterUnits ?? (Number.isFinite(scale) && scale > 0 ? scale : 1);
 }
 
 /**

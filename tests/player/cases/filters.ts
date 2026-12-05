@@ -632,6 +632,24 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 20,
   },
   {
+    // Filtered objects drawn into bitmaps at low, medium and high quality, at 1, 2 and 4 samples
+    // a pixel each way (scripts/FiltersDrawQuality.as): adl filters them at the bitmap's pixels
+    // at each, as the renderer does, halving a filtered layer to them before its chain runs.
+    // BitmapData's own draws, where "filters", "bevel-draw" and the like are the stage's frames,
+    // which the test page draws at its samples and averages. Into opaque bitmaps and, a row a
+    // quality, transparent ones, whose alpha goes through the halving and back premultiplied.
+    name: "filters-draw-quality",
+    swf: (abc) => bare(abc, 1, "FiltersDrawQuality", 526, 592),
+    script: "FiltersDrawQuality",
+    frames: 1,
+    capture: [1],
+    // The passes' rounding against adl's, alike at every quality: within 3 a channel. Filtered at
+    // the samples and averaged, medium was up to 96 off and high 120, in the convolution, whose
+    // taps then read samples for pixels; the blurs, a pixel's box wider than adl's, up to 19.
+    tolerance: 3,
+    maxOutliers: 0,
+  },
+  {
     // Filtered objects in filtered objects: the renderer draws the inner ones a level before
     // the outer, side by side, and composites them into the outer's content.
     name: "filters-nested",

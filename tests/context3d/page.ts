@@ -2,6 +2,7 @@
 
 export { backBufferLimit } from "./checks/back-buffer.ts";
 export { bitmapUploads } from "./checks/bitmap-uploads.ts";
+export { branchReads } from "./checks/branch-reads.ts";
 export { bufferBytes, vertexFormats } from "./checks/buffers.ts";
 export { byteBudgets } from "./checks/byte-budgets.ts";
 export { closeComposition, composition, compositionStep } from "./checks/composition.ts";
