@@ -18,18 +18,12 @@
 //   node tests/player/run.ts --update [case...]   draw the references again in Flash
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import {
-  HARNESS_SWF_VERSION,
-  plainFileName,
-  rootJobProblem,
-  runFlash,
-} from "../../oracle/flash.ts";
+import { plainFileName, runFlash } from "../../oracle/flash.ts";
 import { isAs3, readSwf } from "../../packages/format/dist/index.js";
-import { cases, type PlayerCase } from "./cases.ts";
+import { cases } from "./cases.ts";
 import { runPlayer } from "./chrome.ts";
 import { compareImages, decodePng, differenceImage, encodePng } from "./image.ts";
-import { libraryAbcs } from "./libraries.ts";
-import { compiler, compileScripts } from "./scripts.ts";
+import { buildJobs, traced, traceLines, traceMismatch, traceReference } from "./jobs.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -50,26 +44,8 @@ const chosen = cases
   .filter((_, i) => i % shards === shard - 1);
 const gaps = update || names.length || shard > 1 ? [] : cases.filter((c) => c.gap);
 const reference = (name: string, frame: number) => `${here}references/${name}/frame-${frame}.png`;
-const traceReference = (name: string) => `${here}references/${name}/trace.txt`;
 
-// The scripted cases' ABCs, compiled in the oracle's container, and each case's SWF;
-// the libraries the page serves them with, fetched if missing.
-const scripts = compileScripts([
-  ...new Set([...chosen, ...gaps].flatMap((c) => (c.script ? [c.script] : []))),
-]);
-if (scripts.size || chosen.some((c) => c.build)) {
-  libraryAbcs();
-}
-const compile = compiler();
-const swfOf = (c: PlayerCase): Uint8Array => {
-  if (c.build) {
-    return c.build(compile);
-  }
-
-  return typeof c.swf === "function"
-    ? c.swf(scripts.get(c.script ?? "") as Uint8Array)
-    : (c.swf as Uint8Array);
-};
+const { jobs, scripts } = buildJobs(chosen, gaps);
 /** Whether `swf` is an AVM1 SWF; one that does not read is not. */
 const isAvm1 = (swf: Uint8Array): boolean => {
   try {
@@ -78,30 +54,6 @@ const isAvm1 = (swf: Uint8Array): boolean => {
     return false;
   }
 };
-const traced = (c: PlayerCase) => Boolean(c.script || c.build || c.traced);
-for (const c of cases) {
-  if (c.root && (c.capture.length || !traced(c))) {
-    throw new Error(`${c.name}: a case run as the root is traced and captures no frames`);
-  }
-}
-
-// A case's files are served beside it (files below), its SWF at a URL there.
-const jobs = chosen.map((c) => {
-  const swf = swfOf(c);
-  // As Flash would refuse it: an AS3 SWF of two frames at least.
-  const problem = c.root ? rootJobProblem({ swf, frames: c.frames, capture: c.capture }) : null;
-  if (problem) {
-    throw new Error(`${c.name}: ${problem}`);
-  }
-
-  // A root case's from its own SWF, as the player derives it.
-  const apiVersion: "root" | number = c.root ? "root" : HARNESS_SWF_VERSION;
-  const url = c.files ? `/files/${c.name}/${c.name}.swf` : undefined;
-  return { ...c, swf, apiVersion, url };
-});
-for (const c of gaps) {
-  swfOf(c);
-}
 
 if (update) {
   // The harness loads each SWF with a Loader, where an AVM1 SWF runs as an
@@ -162,18 +114,9 @@ if (update) {
     }
 
     rmSync(`${here}out/${c.name}`, { recursive: true, force: true });
-    if (traced(c)) {
-      const expected = readFileSync(traceReference(c.name), "utf8")
-        .replace(/\n$/, "")
-        .split(/\r|\n/);
-      const got = r.trace;
-      const at = got.findIndex((line, i) => line !== expected[i]);
-      if (at >= 0 || got.length !== expected.length) {
-        const i = at < 0 ? Math.min(got.length, expected.length) : at;
-        problems.push(
-          `trace line ${i + 1}: ${JSON.stringify(got[i] ?? "(end)")}, Flash ${JSON.stringify(expected[i] ?? "(end)")}`,
-        );
-      }
+    const traceDiffers = traced(c) ? traceMismatch(traceLines(c.name), r.trace) : null;
+    if (traceDiffers) {
+      problems.push(traceDiffers);
     }
 
     for (const frame of c.capture) {
