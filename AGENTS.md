@@ -77,6 +77,10 @@ node tests/fuzz/atf.ts [cases, 2000] [seed, 1]   # malformed ATF textures: their
                               # each level decoded is its size
 node tests/fuzz/tessellate.ts [cases, 2000] [seed, 1]   # native fills match independent point
                               # coverage under both winding rules, including crossing contours
+node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triangles: meshes cover
+                              # each sample once, as the top-left rule read a sample at a time,
+                              # flat fills blend as whole numbers, halved as their samples halved
+                              # here, the same shaded sample by sample; malformed draws never trap
 node tests/fuzz/domains.ts [steps, 3000] [seed, 1]   # drops, evictions, revivals and rebuilds of
                               # application domains change no module against a reference
 node tests/fuzz/recovery.ts [seeds, 20] [first seed, 1] [steps, 300]   # panics injected into
@@ -144,6 +148,9 @@ node tests/player/draw-counts.ts [--update] [--gpu] [--runs N] [case...]   # GL 
                               # draw-counts.json, which may only go down (part of pnpm test)
 node tests/player/context-loss.ts   # a WebGL context lost and given back mid-play draws the same
                               # in Chrome (part of pnpm test)
+node tests/player/raster-kernel.ts [--gpu] [cases, 4000]   # the raster kernel against the WebGL
+                              # backend's snapshot in Chrome: on SwiftShader its samples byte for
+                              # byte, and halved within the halves' two roundings (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/radial-place.ts [--gpu]   # radial gradients' places as the fill program finds

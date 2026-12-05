@@ -1,8 +1,9 @@
 // The render module's wrappers, each over an instance of its own: fills
 // (Tessellator), a layer's lines (LineBuilder, also a Tessellator's
 // `tessellate.lines`) and BitmapData's CPU filters and pixel operations
-// (BitmapKernel), BitmapData.draw of a bitmap (DrawKernel), and DXT1/DXT5
-// texture encoding (DxtEncoder).
+// (BitmapKernel), BitmapData.draw of a bitmap (DrawKernel), DXT1/DXT5
+// texture encoding (DxtEncoder), and triangles rasterized as the GPU draws
+// them into a BitmapData (RasterKernel).
 export {
   BitmapKernel,
   type BitmapKernelOptions,
@@ -29,6 +30,12 @@ export {
 } from "./draw-kernel.js";
 export { DxtEncoder } from "./dxt-encoder.js";
 export { LineBuilder, type LineBuilderOptions, type LineGeometry } from "./lines.js";
+export {
+  RASTER_SNAP,
+  RasterKernel,
+  type RasterKernelOptions,
+  type RasterTarget,
+} from "./raster-kernel.js";
 export {
   type FillGeometry,
   type FillTessellate,
