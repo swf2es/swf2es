@@ -308,9 +308,12 @@ resolve gives it back exactly.
 
 That is adl's arithmetic: Flash filters a draw's layers at whole pixels.
 Today the GPU path runs `FilterPlan`'s passes at n units a pixel (in a
-draw the target's scale is n, `drawAlone`) and averages them, which the
-cases' comments put at "within 12 a channel" of adl (`bevel-draw`,
-`gradient-draw`, `filters`). The GPU path moves to whole pixels too, in a
+draw the target's scale is n, `drawAlone`) and averages them; slice D1
+measured that at up to 128 a channel from adl at MEDIUM and HIGH
+(`filters-draw-quality`, #1318). (The `filters`, `bevel-draw` and
+`gradient-draw` cases' "within 12" is the stage's error, not a draw's:
+the test page captures the stage at n samples, so those cases never
+reach `drawAlone`.) The GPU path moves to whole pixels too, in a
 slice of its own on `dev` before slice 4c (section 6, slice D1; section
 7, decision 10), so that both paths filter the same pixels, each within
 about a level of adl, and section 5's filter bound can be tight. Running
@@ -400,12 +403,16 @@ expected to confirm is 1 a channel between the CPU and the GPU, with
 outliers only where a case's comment names a difference of the GPU's
 passes from adl other than sampling: the corners of a bevel at 45°, where
 adl reads its offset a 256th further out (`gradient-draw` allows 5). Before
-D1 the GPU filters the samples, and the two differed by about as much as
-the GPU differed from adl: 12 a channel. Two tests hold it:
+D1 the GPU filtered the samples, up to 128 a channel from adl in a
+draw at MEDIUM or HIGH (the convolution; 6 to 24 for the others). Two tests hold it:
 
-- Against Flash: under `?drawer=cpu` every filtered draw case (`filters`,
-  `bevel-draw`, `gradient-draw`, `convolution-draw`, `displacement-draw`,
-  `filter-masks`) passes its references at its own tolerance and outliers.
+- Against Flash: under `?drawer=cpu` every case that draws filtered
+  objects into bitmaps (`filters-draw-quality`, at 3 a channel with no
+  outliers since D1, and the drawn cells of `filter-masks` and
+  `filtered-colors`) passes its references at its own tolerance and
+  outliers. The stage filter cases (`filters`, `bevel-draw`,
+  `gradient-draw`, `convolution-draw`) are stage captures, which the CPU
+  drawer never draws.
   Where the CPU comes closer, the case records a tighter `cpuTolerance`,
   so that the CPU cannot drift back.
 - Against the GPU: the checking drawer compares a draw with a FILTER or
@@ -508,12 +515,11 @@ output is composited into the n-sample target a texel a pixel, nearest, so
 the final resolve gives it back unchanged. Stage frames, 3D objects'
 bitmaps (`filterUnits`) and display-resolution draws (`drawTexels`, which
 draws as the stage would at its zoom) keep filtering as they do. The
-references do not move: they are adl's. The cases' tolerances do:
-`filters` (8 now), `bevel-draw` (12), `gradient-draw` (12, 5 outliers),
-`convolution-draw` (3; its 10 outliers are adl reading memory past its
-bitmap and stay) and `filter-masks` (4) are tightened to what the change
-measures, and their comments say why; `displacement-draw` stays at 0.
-A new case, `filters-draw-quality`, draws filtered objects into bitmaps
+references do not move: they are adl's. (The first draft also meant to
+tighten `filters`, `bevel-draw`, `gradient-draw`, `convolution-draw` and
+`filter-masks`; they are stage captures, which the test page draws at n
+samples without `drawAlone`, so D1 leaves them byte for byte as they
+were, and their tolerances stay.) A new case, `filters-draw-quality`, draws filtered objects into bitmaps
 at the low, medium and high qualities (n = 1, 2 and 4), its references
 drawn locally with adl (`node tests/player/run.ts --update`), so that
 the whole-pixel rule is held at every sample count. Accepted when those
