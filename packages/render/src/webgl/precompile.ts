@@ -19,7 +19,16 @@ interface Job {
   /** The texture units its samplers read, 0 besides, which its warming draw binds a texel to. */
   units: readonly number[];
   made: (program: WebGLProgram) => void;
+  /** Told before its warming draw, with it in use, to set what that draw reads by; if any. */
+  warm: (() => void) | null;
   pending: PendingProgram | null;
+}
+
+/** A program linked and not yet drawn with. */
+interface Warming {
+  program: WebGLProgram;
+  units: readonly number[];
+  warm: (() => void) | null;
 }
 
 /**
@@ -50,7 +59,7 @@ export class ProgramQueue {
   /** Not begun, begun and not yet asked after, linked and not yet drawn with. */
   private readonly waiting: Job[] = [];
   private readonly begun: Job[] = [];
-  private readonly warming: { program: WebGLProgram; units: readonly number[] }[] = [];
+  private readonly warming: Warming[] = [];
   /** The target of a texel the warming draws go into, and the texel their samplers read. */
   private framebuffer: WebGLFramebuffer | null = null;
   private target: WebGLTexture | null = null;
@@ -67,7 +76,9 @@ export class ProgramQueue {
   /**
    * Program `key` of GLSL `vertex` and `fragment` to be made ahead, `made`
    * told it once it is linked (step or take), with it in use. Its samplers
-   * read `units`.
+   * read `units`. `warm` is called before its warming draw, with it in
+   * use, for a program that reads its input by uniforms: a frame may have
+   * drawn with it since it was linked, and left a draw's.
    */
   add(
     key: string,
@@ -75,8 +86,9 @@ export class ProgramQueue {
     fragment: string,
     units: readonly number[],
     made: (program: WebGLProgram) => void,
+    warm: (() => void) | null = null,
   ): void {
-    this.waiting.push({ key, vertex, fragment, units, made, pending: null });
+    this.waiting.push({ key, vertex, fragment, units, made, warm, pending: null });
   }
 
   /** Whether any program is still to be linked or warmed. */
@@ -123,11 +135,7 @@ export class ProgramQueue {
     }
 
     for (let k = 0; k < WARMS_A_FRAME && this.warming.length > 0; k++) {
-      const { program, units } = this.warming.shift() as {
-        program: WebGLProgram;
-        units: readonly number[];
-      };
-      this.warm(program, units);
+      this.warm(this.warming.shift() as Warming);
     }
   }
 
@@ -176,7 +184,7 @@ export class ProgramQueue {
     this.state.useProgram(program);
     job.made(program);
     if (warm) {
-      this.warming.push({ program, units: job.units });
+      this.warming.push({ program, units: job.units, warm: job.warm });
     }
 
     return true;
@@ -185,9 +193,9 @@ export class ProgramQueue {
   /**
    * `program` drawn with once, a triangle into a target of a texel, its
    * samplers reading another, with no attributes, blending, stencil nor
-   * scissor, as the filters' passes draw.
+   * scissor, as the filters' passes draw; its owner told first (add).
    */
-  private warm(program: WebGLProgram, units: readonly number[]): void {
+  private warm({ program, units, warm }: Warming): void {
     const gl = this.gl;
     const state = this.state;
     // Bound again after, as the frame left it for what reads it.
@@ -207,6 +215,7 @@ export class ProgramQueue {
     state.setBlend(null);
     state.scissor(null);
     state.useProgram(program);
+    warm?.();
     state.bindVertexArray(null);
     // Unit 0 too, which a sampler its owner sets only as it draws reads till then.
     state.bindTexture(0, this.texel);

@@ -110,6 +110,11 @@ pub fn typeOperand(t: TypeId) i32 {
     return @backingInt(t);
 }
 
+/// Operand b of a setsuper whose write avmplus' JIT drops: of a const, or
+/// of an accessor with no setter (properties.zig's setSuper). Any other
+/// setsuper has 0 there.
+pub const setsuper_dropped: u32 = 1;
+
 /// No register: the dst of an instruction that writes none, the src of
 /// one that reads none. Registers are i32, as the emitters count with them.
 pub const no_register: i32 = -1;

@@ -142,6 +142,9 @@ pub const MethodEmitter = struct {
     usesSup: bool = false,
     /// Whether the method constructs a class in place, in the temporaries `$c` and `$o`.
     constructsInPlace: bool = false,
+    /// Whether the method reads or writes a ByteArray's bytes in place, in
+    /// the temporaries `$y`, `$p`, `$q` and `$v`.
+    bytesInPlace: bool = false,
     /// Whether the method being written has an entry for bound calls.
     bound: bool = false,
     /// The functions the method creates, in pairs with their scope chains' indices.
@@ -313,6 +316,7 @@ pub const MethodEmitter = struct {
         self.usesScope = false;
         self.usesSup = false;
         self.constructsInPlace = false;
+        self.bytesInPlace = false;
         try self.prologue(m, global, flags);
         // A method that sets the default XML namespace gives its caller's
         // back when it returns or throws.
@@ -411,12 +415,14 @@ pub const MethodEmitter = struct {
 
     /// The checks on entry, written first in the method once its code shows
     /// which it needs (method.ts tells which), and before them the
-    /// temporaries of the classes it constructs in place.
+    /// temporaries of the classes it constructs in place, and of the
+    /// ByteArrays it reads and writes in place.
     pub fn checkEntry(self: *MethodEmitter) Error!void {
         const temporaries: []const u8 = if (self.constructsInPlace) "var $c, $o;\n" else "";
+        const bytes: []const u8 = if (self.bytesInPlace) "var $y, $p, $q, $v;\n" else "";
         // A method with an entry for bound calls leaves the count to that entry.
         const entry = try self.entryCheck(if (self.bound) "" else self.argsTest);
-        const check = try std.mem.concat(self.gpa, u8, &.{ temporaries, entry });
+        const check = try std.mem.concat(self.gpa, u8, &.{ temporaries, bytes, entry });
         if (check.len == 0) {
             return;
         }
@@ -745,6 +751,8 @@ pub const MethodEmitter = struct {
     // Registers read and written, and texts held for them (method/registers.zig).
     pub const space = method_registers.space;
     pub const reg = method_registers.reg;
+    pub const heldLength = method_registers.heldLength;
+    pub const regAgain = method_registers.regAgain;
     pub const member = method_registers.member;
     pub const checkedRead = method_registers.checkedRead;
     pub const unpend = method_registers.unpend;

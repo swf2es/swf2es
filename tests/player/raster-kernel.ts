@@ -11,15 +11,15 @@
 // the same rows.
 //
 // The samples themselves, a layer 1, 2 or 4 times the bitmap's size not yet
-// halved, must be the GPU's byte for byte. Halved, a channel whose four
-// samples' mean is no half must be too; one whose mean is a half SwiftShader
-// rounds either way, by where the pixel lies, where the kernel rounds up, so
-// there the GPU's byte is the kernel's or one below it at each halving. How
-// many went which way is printed.
+// halved, must be the GPU's byte for byte. Halved, each pixel must be its
+// four samples' premultiplied bytes summed, floor((sum + 2) / 4), at each
+// halving, on the GPU as in the kernel: a half rounded up, which the scenes
+// meet often (how often is printed), and so where the samples agree the
+// kernel's pixels are the GPU's.
 //
 // --gpu runs on the machine's GPU, whose rasterizer is another: it reports
-// how far the two are apart, a rounding's one or a sample's coverage, and
-// asserts nothing.
+// how far the samples are apart, a rounding's one or a sample's coverage,
+// and asserts only the halving, which is integer arithmetic on any GPU.
 //
 //   node tests/player/raster-kernel.ts [--gpu] [cases, 4000]
 import assert from "node:assert/strict";
@@ -34,12 +34,11 @@ interface Result {
   wrong: number;
   far: number;
   wrongCases: number;
-  /** The halved pixels' channels: all, those with a half at a halving, and the GPU's of those below the kernel's. */
+  /** The halved pixels' channels, and those not their GPU samples halved as the kernel halves. */
   halved: number;
+  halvedWrong: number;
+  /** The channels of every halving whose four bytes' mean was a half. */
   ties: number;
-  tiesDown: number;
-  /** Those past what either rounding of the halves gives. */
-  outside: number;
   kinds: Record<string, [cases: number, wrong: number]>;
   examples: string[];
 }
@@ -181,21 +180,22 @@ const { value, exception } = await withPage(
       return { positions, colors, indices: Uint32Array.from(indices), m, ct, snap: rand() < 0.25 };
     }
 
-    /** The samples' channels halved, a half rounded up or down: RGBA bytes. */
-    function halve(samples, width, height, up) {
+    /** The samples' channels halved, a half rounded up: RGBA bytes. */
+    function halve(samples, width, height) {
       const w = width / 2;
       const out = new Uint8Array(w * (height / 2) * 4);
       for (let i = 0; i < out.length; i++) {
         const at = (Math.floor(i / (w * 4)) * 2 * width + (Math.floor(i / 4) % w) * 2) * 4 + (i & 3);
         const sum = samples[at] + samples[at + 4] + samples[at + width * 4] + samples[at + width * 4 + 4];
-        out[i] = (sum + (up ? 2 : 1)) >> 2;
+        result.ties += (sum & 3) === 2 ? 1 : 0;
+        out[i] = (sum + 2) >> 2;
       }
 
       return out;
     }
 
     const result = { renderer, subpixelBits, cases: ${cases}, channels: 0, wrong: 0, far: 0, wrongCases: 0,
-      halved: 0, ties: 0, tiesDown: 0, outside: 0, kinds: {}, examples: [] };
+      halved: 0, halvedWrong: 0, ties: 0, kinds: {}, examples: [] };
     for (let k = 0; k < ${cases}; k++) {
       const n = 1 << (k % 3);
       const w = 2 + below(Math.floor(96 / n));
@@ -275,22 +275,24 @@ const { value, exception } = await withPage(
           " channels, the first at " + at + ", " + own[at] + " for the GPU's " + samples[at]);
       }
 
-      // Halved from the GPU's own samples, a half up at every halving and down at every one.
-      let up = samples;
-      let down = samples;
+      // The GPU's own samples halved as the kernel halves its own, a half up at every halving.
+      let halved = samples;
       for (let side = n; side > 1; side /= 2) {
-        up = halve(up, w * side, h * side, true);
-        down = halve(down, w * side, h * side, false);
+        halved = halve(halved, w * side, h * side);
       }
 
       for (let i = 0; i < pixels.length && n > 1; i++) {
         result.halved++;
-        result.ties += up[i] !== down[i] ? 1 : 0;
-        result.tiesDown += pixels[i] < up[i] ? 1 : 0;
-        result.outside += pixels[i] < down[i] || pixels[i] > up[i] ? 1 : 0;
-        // The kernel's own halving is of its own samples, a half up.
-        if (!wrong && ownPixels[i] !== up[i]) {
-          throw new Error("case " + k + ": the kernel halved to " + ownPixels[i] + ", not " + up[i]);
+        if (pixels[i] !== halved[i]) {
+          result.halvedWrong++;
+          if (result.examples.length < 4) {
+            result.examples.push("case " + k + " (" + KINDS[kind] + ", " + w + "x" + h + " at " + n +
+              "): the GPU halved channel " + i + " to " + pixels[i] + ", not " + halved[i]);
+          }
+        }
+
+        if (!wrong && ownPixels[i] !== pixels[i]) {
+          throw new Error("case " + k + ": the kernel halved to " + ownPixels[i] + ", the GPU to " + pixels[i]);
         }
       }
     }
@@ -304,9 +306,8 @@ if (exception) {
 }
 
 const result = value as Result;
-const share = (part: number, whole: number) => `${((part / (whole || 1)) * 100).toFixed(2)} %`;
 console.log(
-  `raster kernel: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, ${result.far} by more than one, in ${result.wrongCases} scenes; of ${result.halved} halved channels ${result.ties} had a half at a halving, the GPU's below the kernel's in ${result.tiesDown} (${share(result.tiesDown, result.ties)}), ${result.outside} past either rounding`,
+  `raster kernel: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, ${result.far} by more than one, in ${result.wrongCases} scenes; ${result.halvedWrong} of ${result.halved} halved channels not their samples halved, ${result.ties} halvings' channels a half`,
 );
 for (const [kind, [count, wrong]] of Object.entries(result.kinds)) {
   console.log(`  ${kind}: ${count} scenes, ${wrong} channels differ`);
@@ -316,10 +317,10 @@ for (const example of result.examples) {
   console.log(`  ${example}`);
 }
 
+assert.equal(result.halvedWrong, 0, "the GPU halves its samples as the kernel does, a half up");
+assert.ok(result.ties > 1000, "halves were met");
 if (!gpu) {
   assert.match(result.renderer, /SwiftShader/, "software GL is SwiftShader");
   assert.equal(result.subpixelBits, 4);
   assert.equal(result.wrong, 0, "the kernel's samples are the GPU's");
-  assert.equal(result.outside, 0, "a halved channel is one of its halves' two roundings");
-  assert.ok(result.ties > 1000 && result.tiesDown > 0, "halves were met, and went both ways");
 }

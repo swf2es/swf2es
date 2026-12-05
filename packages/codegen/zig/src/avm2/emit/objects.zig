@@ -304,6 +304,15 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
             try out.text(")");
         },
         .callsuper, .callsupervoid, .getsuper, .setsuper => {
+            // A write avmplus' JIT drops is no code; its interpreter, which
+            // runs static initializers, writes by name, and throws (1074).
+            // The other methods it interprets (properties.zig's setSuper)
+            // are compiled here like any, and drop it.
+            if (op == .setsuper and ir.b[i] == ir_.setsuper_dropped and !em.staticInit) {
+                em.kept = true;
+                return true;
+            }
+
             const argc: u32 = switch (op) {
                 .getsuper => 0,
                 .setsuper => 1,

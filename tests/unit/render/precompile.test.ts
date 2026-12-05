@@ -184,6 +184,31 @@ test("a program needed first is finished at once, waiting for its link, and not 
   assert.deepEqual(fresh.made, ["c"]);
 });
 
+test("a program's owner is told before its warming draw, and not where it is taken at once", () => {
+  const { gl, log } = fakeGl(false);
+  const queue = new ProgramQueue(gl, new GlState(gl));
+  for (const name of ["a", "b"]) {
+    queue.add(
+      name,
+      "vertex",
+      name,
+      [4],
+      () => log.push(`made ${name}`),
+      () => log.push(`warm ${name}`),
+    );
+  }
+
+  queue.step();
+  queue.step();
+  assert.deepEqual(log, ["link a", "status a", "made a", "warm a", "draw"]);
+  log.length = 0;
+  // Needed by a frame: drawn with by it, as it tells it, and never warmed.
+  assert.equal(queue.take("b"), true);
+  queue.step();
+  assert.deepEqual(log, ["link b", "status b", "made b"]);
+  assert.equal(queue.busy, false);
+});
+
 test("a program that does not link is left to its owner, which links it to say why", () => {
   const { gl } = fakeGl(false);
   const { queue, made } = queued(gl, ["bad", "a"]);

@@ -33,6 +33,34 @@ pub fn reg(self: *MethodEmitter, r: i32) Error!void {
     try self.read(r);
 }
 
+/// How long the text held for register r is, 0 if none is: reading the
+/// register writes the text out, and an instruction that reads it in two
+/// places may rather bind a long one first.
+pub fn heldLength(self: *const MethodEmitter, r: i32) u32 {
+    const from = self.copyOf[@intCast(r)].orRegister(r);
+    if (!from.isRegister() or self.held[@intCast(from.register())] == 0) {
+        return 0;
+    }
+
+    const c: u32 = @intCast(from.register());
+    return self.heldEnd[c] - self.heldAt[c];
+}
+
+/// Register r as read by an instruction that reads it once more after, in
+/// another branch of what it writes: a text held for it stays held for
+/// that read, which a held text allows, giving the same value anywhere.
+pub fn regAgain(self: *MethodEmitter, r: i32) Error!void {
+    if (self.heldLength(r) == 0) {
+        return self.reg(r);
+    }
+
+    const c: u32 = @intCast(self.copyOf[@intCast(r)].orRegister(r).register());
+    const out = &self.out;
+    try out.byte('(');
+    try out.append(&self.heldText, self.heldAt[c], self.heldEnd[c] - self.heldAt[c]);
+    try out.byte(')');
+}
+
 /// Register r as read before a `.`; a constant in parentheses, as `void 0.x` does not parse.
 pub fn member(self: *MethodEmitter, r: i32) Error!void {
     if (r == self.pendingNull or self.copyOf[@intCast(r)].isConstant()) {

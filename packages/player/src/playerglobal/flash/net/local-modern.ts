@@ -6,6 +6,10 @@ import { MAX_DEPTH } from "../../../avm1/amf.js";
 import { LOCAL_MESSAGE_LIMIT } from "../../../localconnection.js";
 
 class MessageBytes extends avm2.Bytes {
+  protected override bounded(): boolean {
+    return true;
+  }
+
   override setLength(length: number, fromSetter = false): void {
     if (length > LOCAL_MESSAGE_LIMIT) {
       throw new RangeError("LocalConnection message too large");
@@ -144,18 +148,14 @@ export function readModernValues(rt: avm2.Runtime, data: Uint8Array<ArrayBuffer>
     bytes = avm2.bytesOf(rt, owner);
   }
 
-  bytes.buffer = data;
-  bytes.view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  bytes.length = data.length;
+  bytes.wrap(data);
   const reader = new MessageReader(rt, bytes);
   try {
     return reader.value().$a;
   } finally {
     if (!reader.escaped) {
-      bytes.buffer = empty;
-      bytes.view = emptyView;
+      bytes.wrap(empty, emptyView);
       bytes.position = 0;
-      bytes.length = 0;
       if (pool.length < 2) {
         pool.push(bytes);
       }

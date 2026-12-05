@@ -113,12 +113,42 @@ function withinRects(fragment: string): string {
   return reads.slice(0, end) + READS + reads.slice(end);
 }
 
-/** The input as it is, read where the vertex shader says: halved, at a corner four texels share. */
+/** The input as it is, read where the vertex shader says. */
 const COPY = `in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
 void main(void) {
   finalColor = texture(uTexture, vTextureCoord);
+}`;
+
+/**
+ * The input at half its size each way (halve, HALVE_PASS): each texel the
+ * mean of the four it covers, their premultiplied bytes summed and a half
+ * rounded up, floor((sum + 2) / 4), as the CPU rasterizer will halve.
+ * Fetched texel by texel within the input's rectangle, a texel past its
+ * edge the edge's: one linear read at the corner the four share weighs them
+ * by the float the corner's coordinate comes to, which the texture's size
+ * and the driver decide, and a sum that is a half then rounds either way.
+ * Each texel's bytes are rounded to whole numbers before they are summed,
+ * which is exact at any precision a sampler reads at, 16-bit floats too:
+ * summed as floats at a sampler's own, low, four texels came out a level
+ * off on an RTX 4060. The sampler's high precision is kept besides.
+ */
+const HALVE = `precision highp int;
+out vec4 finalColor;
+uniform highp sampler2D uTexture;
+uniform vec4 uTextureRect;
+uniform vec2 uOutputAt;
+ivec4 bytes(ivec2 at) {
+  return ivec4(round(texelFetch(uTexture, at, 0) * 255.0));
+}
+void main(void) {
+  ivec2 first = ivec2(uTextureRect.xy);
+  ivec2 last = first + ivec2(uTextureRect.zw) - 1;
+  ivec2 at = first + 2 * ivec2(gl_FragCoord.xy - uOutputAt);
+  ivec4 sum = bytes(min(at, last)) + bytes(min(at + ivec2(1, 0), last))
+    + bytes(min(at + ivec2(0, 1), last)) + bytes(min(at + 1, last));
+  finalColor = vec4((sum + 2) >> 2) / 255.0;
 }`;
 
 /**
@@ -135,20 +165,27 @@ void main(void) {
   finalColor = texture(uTexture, texel * uInputPixel.zw);
 }`;
 
-/** Every pass a chain may run, by name, and its fragment shader: all linked ahead (ProgramQueue). */
-const PASSES: readonly (readonly [string, string])[] = [
-  ["copy", COPY],
-  ["back", BACK],
-  ["box", shaders.BOX],
-  ["shrink", shaders.SHRINK],
-  ["readBack", shaders.READ_BACK],
-  ["glow", shaders.GLOW],
-  ["bevel", shaders.BEVEL],
-  ["gradient", shaders.GRADIENT],
-  ["colorMatrix", shaders.MATRIX],
-  ["convolution", shaders.CONVOLUTION],
-  ["displacement", shaders.DISPLACE],
-];
+/**
+ * Every pass a chain may run, by name, and its fragment shader, reading its
+ * input within its rectangle: all linked ahead (ProgramQueue).
+ */
+const PASSES = {
+  copy: withinRects(COPY),
+  // Its fetches are within the rectangle as written.
+  halve: HALVE,
+  back: withinRects(BACK),
+  box: withinRects(shaders.BOX),
+  shrink: withinRects(shaders.SHRINK),
+  readBack: withinRects(shaders.READ_BACK),
+  glow: withinRects(shaders.GLOW),
+  bevel: withinRects(shaders.BEVEL),
+  gradient: withinRects(shaders.GRADIENT),
+  colorMatrix: withinRects(shaders.MATRIX),
+  convolution: withinRects(shaders.CONVOLUTION),
+  displacement: withinRects(shaders.DISPLACE),
+} as const;
+
+type PassName = keyof typeof PASSES;
 
 interface Pass {
   program: WebGLProgram;
@@ -169,7 +206,7 @@ export class FilterRunner<T extends FilterTarget> {
   private readonly gl: WebGL2RenderingContext;
   private readonly state: GlState;
   private readonly host: FilterHost<T>;
-  private readonly passes = new Map<string, Pass>();
+  private readonly passes = new Map<PassName, Pass>();
   /** The kernel image units a kernel's pass has bound so far. */
   private samplers = 0;
   /** Whether a kernel's fragment shader links (planChain's `links`), linking it now if not yet. */
@@ -196,13 +233,14 @@ export class FilterRunner<T extends FilterTarget> {
     this.gl = gl;
     this.state = state;
     this.host = host;
-    for (const [name, fragment] of PASSES) {
+    for (const name of Object.keys(PASSES) as PassName[]) {
       queue.add(
         `filter:${name}`,
         VERTEX,
-        HEADER + withinRects(fragment),
+        HEADER + PASSES[name],
         [INPUT_UNIT, BLURRED_UNIT, EXTRA_UNIT],
         (program) => this.made(name, program),
+        () => this.warm(name),
       );
     }
   }
@@ -242,14 +280,14 @@ export class FilterRunner<T extends FilterTarget> {
 
   /**
    * `input`'s first `width` by `height` texels at half the size each way,
-   * each texel the mean of the four it covers, read once linearly at the
-   * corner they share: a target the host lends, which the caller gives
-   * back. Not a filter's pass, so at a texel a unit.
+   * each texel the mean of the four it covers, a half rounded up (HALVE): a
+   * target the host lends, which the caller gives back. Not a filter's
+   * pass, so at a texel a unit.
    */
   halve(input: T, width: number, height: number): T {
     this.resolution = 1;
     const out = this.host.take(width, height);
-    this.draw(this.use("copy", COPY), input, width * 2, height * 2, out, width, height);
+    this.draw(this.use("halve"), input, width * 2, height * 2, out, width, height);
     return out;
   }
 
@@ -315,7 +353,7 @@ export class FilterRunner<T extends FilterTarget> {
     // A kernel that will not link was left out as the chain was planned (links).
     const program =
       pass.program === KERNEL_PASS
-        ? (this.kernel(pass.kernel as string) ?? this.use("copy", COPY))
+        ? (this.kernel(pass.kernel as string) ?? this.use("copy"))
         : this.program(pass.program);
     this.samplers = 0;
     for (let u = pass.first; u < pass.end; u++) {
@@ -477,27 +515,27 @@ export class FilterRunner<T extends FilterTarget> {
   private program(id: number): Pass {
     switch (id) {
       case BOX_PASS:
-        return this.use("box", shaders.BOX);
+        return this.use("box");
       case SHRINK_PASS:
-        return this.use("shrink", shaders.SHRINK);
+        return this.use("shrink");
       case READ_BACK_PASS:
-        return this.use("readBack", shaders.READ_BACK);
+        return this.use("readBack");
       case GLOW_PASS:
-        return this.use("glow", shaders.GLOW);
+        return this.use("glow");
       case BEVEL_PASS:
-        return this.use("bevel", shaders.BEVEL);
+        return this.use("bevel");
       case GRADIENT_PASS:
-        return this.use("gradient", shaders.GRADIENT);
+        return this.use("gradient");
       case MATRIX_PASS:
-        return this.use("colorMatrix", shaders.MATRIX);
+        return this.use("colorMatrix");
       case CONVOLUTION_PASS:
-        return this.use("convolution", shaders.CONVOLUTION);
+        return this.use("convolution");
       case DISPLACE_PASS:
-        return this.use("displacement", shaders.DISPLACE);
+        return this.use("displacement");
       case HALVE_PASS:
-        return this.use("copy", COPY);
+        return this.use("halve");
       case BACK_PASS:
-        return this.use("back", BACK);
+        return this.use("back");
     }
 
     throw new Error(`no filter pass ${id}`);
@@ -551,7 +589,7 @@ export class FilterRunner<T extends FilterTarget> {
     this.set(pass, "uInputPixel", 4, input.width, input.height, 1 / input.width, 1 / input.height);
     this.set(pass, "uCoord", 2, readWidth / input.width, readHeight / input.height);
     this.set(pass, "uTextureRect", 4, input.x ?? 0, input.y ?? 0, input.width, input.height);
-    // A kernel's alone: the others need not be told.
+    // A kernel's and the halving's alone: the others need not be told.
     if (this.at(pass, "uOutputAt")) {
       this.set(pass, "uOutputAt", 2, x, y);
     }
@@ -560,14 +598,14 @@ export class FilterRunner<T extends FilterTarget> {
   }
 
   /**
-   * The pass of `fragment`, in use: linked ahead (ProgramQueue), its link
+   * Pass `name` of PASSES, in use: linked ahead (ProgramQueue), its link
    * finished now if it is not yet, or linked now where it would not link
    * ahead, which throws why.
    */
-  private use(name: string, fragment: string): Pass {
+  private use(name: PassName): Pass {
     let pass = this.passes.get(name);
     if (!pass && !this.queue.take(`filter:${name}`)) {
-      const program = linkProgram(this.gl, VERTEX, HEADER + withinRects(fragment));
+      const program = linkProgram(this.gl, VERTEX, HEADER + PASSES[name]);
       this.state.useProgram(program);
       this.made(name, program);
     }
@@ -577,8 +615,23 @@ export class FilterRunner<T extends FilterTarget> {
     return pass;
   }
 
+  /**
+   * Pass `name`, in use, told the texel its warming draw reads and the one
+   * it draws into (ProgramQueue), as a draw tells it its input's rectangle
+   * and its output's corner: the halving fetches its input's texels by
+   * them, and those of no draw yet, or of one since it was linked, are not
+   * the texel's.
+   */
+  private warm(name: PassName): void {
+    const pass = this.passes.get(name) as Pass;
+    this.set(pass, "uTextureRect", 4, 0, 0, 1, 1);
+    if (this.at(pass, "uOutputAt")) {
+      this.set(pass, "uOutputAt", 2, 0, 0);
+    }
+  }
+
   /** Pass `name` of `program`, linked and in use, its samplers told their units. */
-  private made(name: string, program: WebGLProgram): void {
+  private made(name: PassName, program: WebGLProgram): void {
     const gl = this.gl;
     this.passes.set(name, { program, uniforms: new Map(), told: new Map() });
     gl.uniform1i(gl.getUniformLocation(program, "uTexture"), INPUT_UNIT);

@@ -283,8 +283,16 @@ pub const BodyDecoder = struct {
     /// The current values: locals, then maxScope scope entries, then the stack.
     valueType: []TypeId = &.{},
     valueFlags: []Flags = &.{},
+    /// By value: the type a value the verifier has as * is known to be of,
+    /// as it was before a coerce_a made it *, on every path here; * for
+    /// none. avmplus' verifier forgets it, and so does every decision
+    /// here that follows the verifier's types: only a conversion of the
+    /// value reads it, to write no code where it changes nothing
+    /// (frame.zig's narrow).
+    knownType: []TypeId = &.{},
     entryType: []TypeId = &.{},
     entryFlags: []Flags = &.{},
+    entryKnown: []TypeId = &.{},
     entryUsed: u32 = 0,
     /// By stack value, what it tells of a local in the block being walked,
     /// with that local's count of writes then.
@@ -327,6 +335,7 @@ pub const BodyDecoder = struct {
     // edges are followed from its entry state instead.
     savedType: []TypeId = &.{},
     savedFlags: []Flags = &.{},
+    savedKnown: []TypeId = &.{},
 
     // A decode a part at a time (begin, then proceed until it gives the
     // Code): how far it got. A part pauses only before an instruction,
@@ -755,11 +764,13 @@ pub const BodyDecoder = struct {
             const gpa = self.gpa;
             self.valueType = try memory.allocZeroed(gpa, TypeId, self.frameSize);
             self.valueFlags = try memory.allocZeroed(gpa, Flags, self.frameSize);
+            self.knownType = try gpa.alloc(TypeId, self.frameSize);
             self.origin = try memory.allocZeroed(gpa, Origin, self.frameSize);
             self.originWrite = try memory.allocZeroed(gpa, u32, self.frameSize);
             self.localWrites = try memory.allocZeroed(gpa, u32, self.frameSize);
         }
 
+        @memset(self.knownType[0..self.frameSize], .any);
         const m = self.global;
         const count = traits.paramCount.get(m);
         self.setValue(0, traits.receiverType.get(m), .{ .not_null = true });
@@ -800,6 +811,12 @@ pub const BodyDecoder = struct {
     pub const popPush = code_frame.popPush;
     pub const coerce = code_frame.coerce;
     pub const retype = code_frame.retype;
+    pub const convert = code_frame.convert;
+    pub const untype = code_frame.untype;
+    pub const knownOf = code_frame.knownOf;
+    pub const keepable = code_frame.keepable;
+    pub const copyKnown = code_frame.copyKnown;
+    pub const narrow = code_frame.narrow;
     pub const checkNull = code_frame.checkNull;
     pub const peekType = code_frame.peekType;
     pub const emitOn = code_frame.emitOn;

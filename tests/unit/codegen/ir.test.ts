@@ -144,3 +144,58 @@ test("a handler sees a local as it was where its range threw", { skip }, () => {
   const before = [...GET_X, ...GET_X, JUMP, ...s24(5), POP, ...GET_X, RETURNVOID];
   assert.equal(checks(before, { exceptions: [[4, 8, 12, 0, 0]] }), 1);
 });
+
+const PUSHSTRING = 0x2c;
+const DUP = 0x2a;
+const SWAP = 0x2b;
+const CONVERT_I = 0x73;
+const COERCE_A = 0x82;
+/** An int made untyped, and a String: pushstring 1 is "x". */
+const ANY_INT = [PUSHBYTE, 1, COERCE_A];
+const ANY_STRING = [PUSHSTRING, 1, COERCE_A];
+
+/**
+ * The rows that tell what an untyped register is known to be of, each as
+ * its register and that type, in a script initializer with `code`.
+ */
+function known(code: number[]): string[] {
+  return ir(script(code)).flatMap((line) => {
+    const row = line.match(/ = coerce (\w+) \* : (.+)$/);
+    return row ? [`${row[1]} ${row[2]}`] : [];
+  });
+}
+
+test("what a coerce_a made untyped is still known where it is converted", { skip }, () => {
+  assert.deepEqual(known([...ANY_INT, CONVERT_I, POP, RETURNVOID]), ["s0 int!"]);
+  // Through a local, and not once the local is killed or set to what was never typed.
+  assert.deepEqual(known([...ANY_INT, SETLOCAL1, GETLOCAL1, CONVERT_I, POP, RETURNVOID]), [
+    "s0 int!",
+  ]);
+  const killed = [...ANY_INT, SETLOCAL1, KILL, 1, GETLOCAL1, CONVERT_I, POP, RETURNVOID];
+  assert.deepEqual(known(killed), []);
+  // l1 is the untyped global's x.
+  const untyped = [...ANY_INT, SETLOCAL1, GETLOCAL0, GETPROPERTY, 1, SETLOCAL1];
+  assert.deepEqual(known([...untyped, GETLOCAL1, CONVERT_I, POP, RETURNVOID]), []);
+});
+
+test("dup and swap carry what a value is known to be of", { skip }, () => {
+  const twice = [CONVERT_I, POP, CONVERT_I, POP, RETURNVOID];
+  assert.deepEqual(known([...ANY_INT, DUP, ...twice]), ["s1 int!", "s0 int!"]);
+  assert.deepEqual(known([...ANY_INT, ...ANY_STRING, SWAP, ...twice]), ["s1 int!", "s0 String!"]);
+});
+
+test("where paths join, what is known joins as the verifier joins types", { skip }, () => {
+  // 1: iftrue +7 to 12, the other value; 8: jump over it to the conversion.
+  const joined = (one: number[], other: number[]) =>
+    known([
+      ...[PUSHTRUE, IFTRUE, ...s24(7), ...one, JUMP, ...s24(other.length)],
+      ...[...other, CONVERT_I, POP, RETURNVOID],
+    ]);
+  assert.deepEqual(joined(ANY_INT, [PUSHBYTE, 2, COERCE_A]), ["s0 int!"]);
+  // One side still typed: the join is untyped, and known as both are.
+  assert.deepEqual(joined(ANY_INT, [PUSHBYTE, 2]), ["s0 int!"]);
+  // An int and a String are an Object, as Verifier::findCommonBase has them.
+  assert.deepEqual(joined(ANY_INT, ANY_STRING), ["s0 Object!"]);
+  // Nothing is known of one side: nothing is of the join.
+  assert.deepEqual(joined(ANY_INT, [GETLOCAL0, GETPROPERTY, 1]), []);
+});

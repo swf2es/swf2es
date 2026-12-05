@@ -158,7 +158,20 @@ Each method goes through the same steps, in `codegen`:
    void, as a native's result, may be anything) or tested true where a
    branch goes on, on every path in; a handler gets the locals as they were where its range threw.
    That takes away only checks that cannot fail, and changes no type the
-   verifier sees. A second pass walks the blocks in code order
+   verifier sees. Nor does what a frame state keeps of an untyped value:
+   the type it had before a `coerce_a` made it `*`. ASC writes `a || b`,
+   `a && b` and `c ? a : b` with a `coerce_a` on one branch only, so the
+   verifier joins the two as `*`, and the conversion after the join, to
+   the type of what is assigned, is one from `*`: a call of the runtime
+   for a class, though both branches hold one. What a `*` is known to be
+   of is joined where control flow joins by the verifier's own rule
+   (`findCommonBase`: a class with the same class, a base they share,
+   `null` with a class; `int` with `uint` is `Object`), and copied with the
+   value through locals, `dup` and `swap`. Only a conversion reads it: the
+   row before a conversion's tells the emitter the register's type, and
+   the conversion is then one from that type, no code where it changes
+   nothing. A `float` is never kept, which a register holds raw where it is
+   typed one and boxed where it is `*`. A second pass walks the blocks in code order
    with their final states; there `newclass` and `newfunction` capture the
    scope chains the methods they create run in, and the same pass will
    write the IR, so what is compiled is exactly what was verified. An ABC's
@@ -315,6 +328,22 @@ its arguments are coerced at the call site and the base's method called
 directly, `sup.$it.proto.$b<id>.call(this, ...)` (`$m<id>` for a method
 with no entry for bound calls). Any other count, and a name bound to
 anything else, goes by name through `rt.callSuper`, as before.
+
+`getsuper` and `setsuper` are bound the same way, as avmplus' JIT binds
+them: a name the base class binds to a slot is read as a field, and a var
+written as one, its value coerced to the slot's type; a getter that takes
+no arguments, and a setter that takes one, is the base's method called
+directly, the setter's argument coerced at the call site. A write of a
+const, or of an accessor with no setter, is no code at all: avmplus' JIT
+drops it without an error, where its interpreter, which runs the static
+initializers, throws ReferenceError 1074, as `rt.setSuper` does there.
+avmshell interprets other methods too, which throw there the same and
+are not modelled, their writes dropped here: one whose frame is too large
+for the JIT to be tried on (`CodegenLIR::jitWillFail`, over about 2,048
+entries), one its JIT failed on, and one under OSR until it is compiled,
+which the oracle's avmshell has off.
+Any other name, a method's among them, goes by name through `rt.getSuper`
+and `rt.setSuper`.
 
 A class's instance initializer has the two entries too, under the same
 rule, and the runtime keeps the second as `$binit` beside `$init`.
@@ -593,7 +622,29 @@ the prototype has it for good once the class is set up, and is not
 there to read it from when the module loads. A String's `length`, its
 only getter, is read from the string itself, and its `AS3::charAt` and
 `AS3::charCodeAt` by a number, or by nothing, are the string's own
-methods, as the natives call them. A method's own scope
+methods, as the natives call them. A `flash.utils.ByteArray`'s reads and
+writes of a fixed size (`readFloat`, `writeInt`, `readUnsignedByte` and the
+rest of `emit/objects/bytes.zig`'s table) are written in place on a value
+typed ByteArray or a class below it: a read as `(($y = b.$bytes)?.direct
+=== true && ($p = $y.position) + 4 <= $y.length ? ($y.position = $p + 4,
+$y.view.getFloat32($p, $y.littleEndian)) : b.$m5())`, and a write as
+`(($y = b.$bytes)?.direct === true && (($q = ($p = $y.position) + 4) <=
+$y.length || $q <= $y.room && ($y.length = $q, true)) ? ($y.position = $q,
+$y.view.setInt32($p, v, $y.littleEndian)) : b.$m12(v))`. That is what the
+native does, on the ByteArray's own buffer and view, where a read's bytes
+are all below the length and where a write's are, or the buffer has the
+room for them; where they are not, the native is called, which throws the
+EOFError or grows the ByteArray. The runtime's `direct` is false for a
+ByteArray whose class overrides one of those methods, which is then called
+as before, and its `room` is the buffer's length only while raising the
+length is no more than storing it: 0 for bytes a worker shares, whose
+length is the shared memory's, for the domain memory, which is told when
+its length changes, and for a buffer something else bounds. The native's
+own write takes the room the same way. A write's value is in both
+branches: a held text of over 32 bytes is bound first, `($v = ..., ...)`,
+which its being pure allows, and a shorter one is written twice, which
+measured faster than binding it. A
+method's own scope
 registers and the chain it captured are passed to the runtime together
 when it looks a name up or creates a function or class, with a bit per
 scope for the with scopes.

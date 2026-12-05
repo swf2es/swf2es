@@ -314,10 +314,7 @@ export function byteArrayHooks(s: Scripting): Record<string, avm2.ClassHook> {
         const o = avm2.byteArrayHook.create(traits, rt);
         const data = s.symbols.binarySymbol(traits);
         if (data) {
-          const b = avm2.bytesOf(rt, o);
-          b.buffer = data;
-          b.view = new DataView(data.buffer);
-          b.length = data.length;
+          avm2.bytesOf(rt, o).wrap(data);
         }
 
         return o;
