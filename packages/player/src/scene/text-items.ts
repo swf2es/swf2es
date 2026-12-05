@@ -96,6 +96,8 @@ export class TextItems {
   /** The frame the glyph atlas filled in, after which it is emptied; -1 while it has room. */
   private fullAt = -1;
   private runsRasterized = 0;
+  /** Device text's runs left out for want of a document to make the canvas they are rasterized on. */
+  undrawnRuns = 0;
 
   constructor(
     private readonly geometries: Geometries,
@@ -212,6 +214,12 @@ export class TextItems {
    * drawn, for every colour it is drawn in. Null for nothing to draw.
    */
   private deviceRun(item: DeviceItem, resolution: number): DeviceRun | null {
+    // Rasterized on a canvas, which only a document makes: in node or Deno it is not drawn.
+    if (typeof document === "undefined") {
+      this.undrawnRuns++;
+      return null;
+    }
+
     // The atlas that filled in a frame before is emptied as this one starts, before any run on it
     // is drawn, which leaves them stale with its generation.
     if (this.fullAt >= 0 && this.fullAt !== this.textures.frame) {
