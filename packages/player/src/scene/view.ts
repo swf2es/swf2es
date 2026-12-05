@@ -296,7 +296,16 @@ export class RenderView implements Drawer {
   /** The stage's frames drawn. */
   private frames = 0;
   /** Where a frame is drawn, filled in as it is. */
-  private target = { width: 0, height: 0, scale: 1, x: 0, y: 0, resolution: 1, pixel: 1 };
+  private target = {
+    width: 0,
+    height: 0,
+    scale: 1,
+    x: 0,
+    y: 0,
+    resolution: 1,
+    pixel: 1,
+    filterPixel: 1,
+  };
   /**
    * What BitmapData.draw draws alone, while it is drawn (snapshot), and the
    * matrix it is drawn through, after its scroll's shift.
@@ -312,7 +321,11 @@ export class RenderView implements Drawer {
   private walkedTop: DisplayObject | null = null;
   /** The stores shown at display resolution, under RenderViewOptions' `bitmapResolution`; null without. */
   private readonly displayBitmaps: DisplayBitmaps | null;
-  /** Target pixels a pixel of what filters run on, where not the scale: in a 3D object's bitmap. */
+  /**
+   * The filters' units a pixel of what they run on, where not the scale: a
+   * 3D object's bitmap's texels, and 1 in a draw into a bitmap at a texel a
+   * pixel, whose filters run at the bitmap's pixels (drawAlone).
+   */
   private filterUnits: number | null = null;
   private drawMatrix: Matrix = IDENTITY;
   /**
@@ -1550,6 +1563,7 @@ export class RenderView implements Drawer {
         this.target,
         this.resolution,
         this.scale,
+        this.filterUnits,
         this.drawRoot !== null,
         this.backend.textureLimit,
       );
@@ -2019,6 +2033,7 @@ export class RenderView implements Drawer {
       y: 0,
       resolution: 1,
       pixel: samples,
+      filterPixel: 1,
     };
     this.scene = pass.scene;
     this.rows = pass.rows;
@@ -2088,8 +2103,9 @@ export class RenderView implements Drawer {
    * `samples` a side and averaged, as Flash covers edges (4 at its high
    * quality). Built at the draw's own
    * scale, a hairline a pixel of the bitmap, then drawn `samples` times
-   * larger, filters and device text at that many units a pixel; no flag of
-   * any object is cleared, nor an output kept, which are the stage's.
+   * larger, device text at that many units a pixel, filters at the
+   * bitmap's own pixels (drawAlone); no flag of any object is cleared, nor
+   * an output kept, which are the stage's.
    */
   snapshot(
     o: DisplayObject,
@@ -2305,6 +2321,11 @@ export class RenderView implements Drawer {
     const stage = this.passState();
     this.scene = this.drawScene;
     this.rows = this.drawRows;
+    // Flash filters what it draws into a bitmap at the bitmap's pixels, whatever it samples their
+    // edges at: at a texel a pixel a filtered layer is drawn at the samples, halved to the pixels
+    // as the draw is, and filtered there, at a unit a pixel (WebGLBackend, planChain). At a zoom
+    // it is the stage shown that much larger, filtered as that is.
+    const whole = zoom === 1;
     this.target = {
       width: width * n,
       height: height * n,
@@ -2313,7 +2334,9 @@ export class RenderView implements Drawer {
       y: 0,
       resolution: 1,
       pixel: n,
+      filterPixel: whole ? n : 1,
     };
+    this.filterUnits = whole ? 1 : null;
     this.scale = n * zoom;
     this.resolution = 1;
     this.screenScale = zoom;

@@ -71,6 +71,55 @@ function shaders(
   return [make(false), make(true)];
 }
 
+/** The textures a branching fragment program picks from, as many as AGAL 2 has samplers. */
+const PICKED = 16;
+
+/**
+ * AGAL 2 programs that draw one of sixteen textures, picked as a multi-texture batch picks
+ * its atlas: by conditionals halving the range a vertex's index lies in, four deep. The
+ * index is the vertex's z, (index + 0.5) / 16, and fc0 to fc3 hold the bounds between.
+ */
+function pickingShaders(): [Uint8Array, Uint8Array] {
+  const vertex = [
+    [0x18, 0x030f0000, 0xe4000000, 0, 0xe4000000, 1], // m44 op, va0, vc0
+    [0, 0x040f0000, 0xe4000000, 0, 0, 0], // mov v0, va0
+  ];
+  const fragment = [[0, 0x020f0000, 0xe4000004, 1, 0, 0]]; // mov ft0, fc4
+  const tex = (slot: number) => fragment.push([0x28, 0x020f0000, 0xe4000000, 4, slot, 5]);
+  const pick = (count: number, first: number) => {
+    if (count === 1) {
+      tex(first);
+      return;
+    }
+
+    const half = Math.ceil(count / 2);
+    const bound = first + half - 1;
+    // ifl v0.z, the bound after texture `bound`
+    fragment.push([0x1f, 0, 0xaa000000, 4, ((bound & 3) * 0x55000000) | (bound >> 2), 1]);
+    pick(half, first);
+    fragment.push([0x20, 0, 0, 0, 0, 0]);
+    pick(count - half, first + half);
+    fragment.push([0x21, 0, 0, 0, 0, 0]);
+  };
+  pick(PICKED, 0);
+  fragment.push([0, 0x030f0000, 0xe4000000, 2, 0, 0]); // mov oc, ft0
+  return [vertex, fragment].map((rows, stage) => {
+    const bytes = new Uint8Array(7 + rows.length * 24);
+    const view = new DataView(bytes.buffer);
+    bytes[0] = 0xa0;
+    view.setUint32(1, 2, true);
+    bytes[5] = 0xa1;
+    bytes[6] = stage;
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = 0; j < 6; j++) {
+        view.setUint32(7 + i * 24 + j * 4, rows[i][j], true);
+      }
+    }
+
+    return bytes;
+  }) as [Uint8Array, Uint8Array];
+}
+
 export function bench(name: string, options: Options): Result {
   const canvas = document.createElement("canvas");
   const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
@@ -79,6 +128,10 @@ export function bench(name: string, options: Options): Result {
   }
 
   const context = new WebGLContext3D(gl);
+  const picking = name === "textures-branches";
+  if (picking) {
+    context.profile = "standard";
+  }
   context.configure(512, 384, false, options.samples);
   context.setDepth(false, "always");
   const debug = gl.getExtension("WEBGL_debug_renderer_info");
@@ -96,7 +149,11 @@ export function bench(name: string, options: Options): Result {
   for (let i = 0; i < options.draws; i++) {
     const x = -0.98 + (i % 64) * (1.96 / 64);
     const y = -0.98 + Math.floor(i / 64) * (1.96 / rows);
-    vertex.set([x, y, 0.5, 1, x + 0.018, y, 0.5, 1, x, y + 0.018, 0.5, 1], i * 12);
+    // A picking program's triangles are 128 pixels a leg, so that what a pixel costs shows,
+    // and carry the texture each reads.
+    const leg = picking ? 0.5 : 0.018;
+    const z = picking ? ((i % PICKED) + 0.5) / PICKED : 0.5;
+    vertex.set([x, y, z, 1, x + leg, y, z, 1, x, y + (leg * 4) / 3, z, 1], i * 12);
     index.set([i * 3, i * 3 + 1, i * 3 + 2], i * 3);
   }
 
@@ -116,10 +173,24 @@ export function bench(name: string, options: Options): Result {
   const stateSetters = name.startsWith("states");
   const stateChanges = name === "states-changing";
   const stateEnabled = name === "states-enabled";
-  const source = shaders(indirect, textured, cube, slot);
-  const textures = textured
-    ? [context.createTexture(4, 4, cube), context.createTexture(4, 4, cube)]
+  const source = picking ? pickingShaders() : shaders(indirect, textured, cube, slot);
+  const textures =
+    textured && !picking
+      ? [context.createTexture(4, 4, cube), context.createTexture(4, 4, cube)]
+      : [];
+  const picked = picking
+    ? Array.from({ length: PICKED }, () => context.createTexture(256, 256))
     : [];
+  for (let i = 0; i < picked.length; i++) {
+    // A colour for each texture and a line for each row, so a wrong pick or texel shows.
+    const pixels = new Uint32Array(256 * 256);
+    for (let at = 0; at < pixels.length; at++) {
+      pixels[at] = 0xff000000 | ((i * 16 + 8) << 16) | ((at >> 8) << 8) | (at & 255);
+    }
+
+    picked[i].upload(pixels);
+    context.setTexture(i, picked[i]);
+  }
   const uploadedPixels = new Uint32Array(16).fill(0xff00ff00);
   for (let i = 0; i < textures.length; i++) {
     for (let face = 0; face < (cube ? 6 : 1); face++) {
@@ -132,7 +203,7 @@ export function bench(name: string, options: Options): Result {
       }
     }
   }
-  if (textured) {
+  if (textured && !picking) {
     context.setTexture(slot, textures[0]);
   }
   const programs = Array.from(
@@ -171,6 +242,15 @@ export function bench(name: string, options: Options): Result {
 
   context.setConstants("vertex", 0, matrix, 4);
   context.setConstants("fragment", 0, material, 8);
+  if (picking) {
+    const bounds = new Float32Array(20);
+    for (let i = 0; i < PICKED; i++) {
+      bounds[i] = (i + 1) / PICKED;
+    }
+
+    bounds[19] = 1;
+    context.setConstants("fragment", 0, bounds, 5);
+  }
   if (indirect) {
     context.setConstants("vertex", 1, material, 1);
   }

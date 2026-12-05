@@ -1,5 +1,6 @@
 import { type GlState, linkProgram } from "@swf2es/context3d/device";
 import {
+  BACK_PASS,
   BEVEL_PASS,
   BOX_PASS,
   CONVOLUTION_PASS,
@@ -9,6 +10,7 @@ import {
   FLOATS,
   GLOW_PASS,
   GRADIENT_PASS,
+  HALVE_PASS,
   IVEC4S,
   KERNEL_PASS,
   type KernelObject,
@@ -119,9 +121,24 @@ void main(void) {
   finalColor = texture(uTexture, vTextureCoord);
 }`;
 
+/**
+ * The input over a frame a whole number of times its size (BACK_PASS): each
+ * texel that of the one it lies in, read at its centre, which a linear read
+ * gives as it is.
+ */
+const BACK = `in vec2 vTextureCoord;
+out vec4 finalColor;
+uniform sampler2D uTexture;
+uniform vec4 uInputPixel;
+void main(void) {
+  vec2 texel = floor(vTextureCoord * uInputPixel.xy) + 0.5;
+  finalColor = texture(uTexture, texel * uInputPixel.zw);
+}`;
+
 /** Every pass a chain may run, by name, and its fragment shader: all linked ahead (ProgramQueue). */
 const PASSES: readonly (readonly [string, string])[] = [
   ["copy", COPY],
+  ["back", BACK],
   ["box", shaders.BOX],
   ["shrink", shaders.SHRINK],
   ["readBack", shaders.READ_BACK],
@@ -194,8 +211,8 @@ export class FilterRunner<T extends FilterTarget> {
    * Chain `chain` of `filters` run over `input`'s first `width` by `height`
    * texels: the target its last pass drew into, `input` itself where none
    * changed it. Every other target, `input` too where it was replaced, goes
-   * back to the host. `object` is where the layer's object lies in it
-   * (planChain).
+   * back to the host. `object` is where the layer's object lies in it, and
+   * `pixel` its texels a side to a pixel its filters run at (planChain).
    */
   run(
     filters: Filters,
@@ -205,9 +222,21 @@ export class FilterRunner<T extends FilterTarget> {
     height: number,
     resolution: number,
     object: KernelObject | null = null,
+    pixel = 1,
   ): T {
     const plan = this.plan;
-    planChain(plan, filters, chain, width, height, resolution, this.hasTexture, this.links, object);
+    planChain(
+      plan,
+      filters,
+      chain,
+      width,
+      height,
+      resolution,
+      this.hasTexture,
+      this.links,
+      object,
+      pixel,
+    );
     return this.execute(plan, input);
   }
 
@@ -465,6 +494,10 @@ export class FilterRunner<T extends FilterTarget> {
         return this.use("convolution", shaders.CONVOLUTION);
       case DISPLACE_PASS:
         return this.use("displacement", shaders.DISPLACE);
+      case HALVE_PASS:
+        return this.use("copy", COPY);
+      case BACK_PASS:
+        return this.use("back", BACK);
     }
 
     throw new Error(`no filter pass ${id}`);

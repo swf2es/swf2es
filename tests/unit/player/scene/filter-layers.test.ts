@@ -1,6 +1,7 @@
 // A filtered object's output under its own mask (FilterLayers.keptOutput), frame after frame
 // without a renderer: composited again while the mask clips what it clipped, wherever the two
-// stand, and made anew whenever what the mask clips could differ.
+// stand, and made anew whenever what the mask clips could differ. And the plan a draw takes
+// (FilterLayers.filterPlan).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -542,4 +543,33 @@ test("a timeline's place that moves a mask and changes its colour or ratio makes
   );
   // Moved; moved and coloured; moved; moved and blended further; moved.
   assert.deepEqual(kept, [true, false, true, false, true]);
+});
+
+test("a draw plans the filters an object has now, the stage's plan only where it is theirs", () => {
+  const textures = new Textures();
+  const layers = new FilterLayers(new Geometries(), textures, new Keeps(), new Paints(textures));
+  const o = new Container();
+  o.filters = [{ ...filterDefaults("glow"), blurX: 4, blurY: 4, quality: 1 }];
+  const stage = layers.filterPlan(o, null, 1, false);
+  assert.ok(stage);
+
+  // A draw at the bitmap's pixels on a stage shown as it is has the stage's units, and its plan:
+  // of the same records, or of ones set again with the same values.
+  assert.equal(layers.filterPlan(o, 1, 4, true), stage);
+  o.filters = [{ ...filterDefaults("glow"), blurX: 4, blurY: 4, quality: 1 }];
+  assert.equal(layers.filterPlan(o, 1, 4, true), stage);
+
+  // Filters set since the stage's last frame are the draw's to plan: a wider glow pads further.
+  o.filters = [{ ...filterDefaults("glow"), blurX: 40, blurY: 40, quality: 3 }];
+  const wide = planFilters(o.filters, 1);
+  assert.ok(wide);
+  const drawn = layers.filterPlan(o, 1, 4, true);
+  assert.ok(drawn);
+  assert.notEqual(drawn, stage);
+  assert.equal(drawn.padding, wide.padding);
+  assert.ok(drawn.padding > stage.padding);
+
+  // The stage's plan is left as it was, for the stage's next frame to find the change itself.
+  o.filters = [{ ...filterDefaults("glow"), blurX: 4, blurY: 4, quality: 1 }];
+  assert.equal(layers.filterPlan(o, 1, 4, true), stage);
 });

@@ -32,7 +32,7 @@ comma-separated subset of `static`, `transform`, `material`, `all-changing`,
 `indices-uploading-bytes`, `states`, `states-enabled`, `states-changing`,
 `targets`, `textures`, `textures-changing`,
 `textures-cube`, `textures-cube-changing`, `textures-uploading`,
-`textures-uploading-zero`, `indirect` and `indirect-changing`. The controls include unchanged constants, all
+`textures-uploading-zero`, `textures-branches`, `indirect` and `indirect-changing`. The controls include unchanged constants, all
 registers changing, program/target switches and indirect vertex addressing. `bindings` switches buffers, strides and offsets every draw;
 `attributes` switches programs with different active vertex inputs. Every frame
 checks GL errors and context loss. Results are JSON on stdout; progress goes to stderr.
@@ -56,6 +56,9 @@ blend/cull changes, clears, failed resize, presentation and MSAA seeding.
 The texture controls use sampler unit 3, retaining or alternating its texture on
 each draw. The cube variants exercise the same two patterns. The upload controls
 replace the sampled image on every draw, using unit 3 or unit 0 respectively.
+`textures-branches` is the one control whose cost is the pixels': triangles 128 pixels
+a leg, each reading one of sixteen textures that an AGAL 2 fragment program picks by
+conditionals, as a multi-texture batch picks its atlas.
 `checks/texture-bindings.ts` checks pixels and binding counts across uploads,
 encoder callbacks, 2D/cube and sampler changes, missing mips, disposal, resize and
 MSAA seeding.
@@ -118,6 +121,7 @@ node tests/context3d/oracle.ts --bestresolution
 node tests/context3d/oracle.ts --profiles
 node tests/context3d/oracle.ts --agalprofiles
 node tests/context3d/oracle.ts --agalstandard
+node tests/context3d/oracle.ts --branchtextures
 node tests/context3d/oracle.ts --textureformats
 node tests/context3d/oracle.ts --multipletargets
 # Requires a reference driver that implements pixel-shader predication:

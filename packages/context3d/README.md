@@ -138,8 +138,25 @@ AGAL 2 adds `ddx` and `ddy` (fragment programs, not in conditionals; `ddy` grows
 down the target, as AIR's), and the conditionals `ife`, `ine`, `ifg` and `ifl`
 (scalar operands, compared as `==`, `!=`, `>` and `<`), `els` and `eif`, at most
 four deep. Both branches run for every pixel and only their writes are
-predicated, as Direct3D's predication runs them, so derivatives stay defined:
-nothing branches in GLSL. AIR's rules hold: no output written in a conditional
+predicated, as Direct3D's predication runs them, so derivatives stay defined.
+A texture read is the one thing kept to its branch, where it takes no
+derivatives: with a sampler that filters between no mip levels and is not
+anisotropic it reads level 0 (`textureLod`), the same texels whatever its bias,
+so a shader that picks one texture of sixteen reads one and not all sixteen.
+A sampler with mip levels or anisotropy to filter by, or `ignoresampler`, is
+read for every pixel before its branch, as before: `textureGrad` with the
+derivatives from out there would read one texture too, but not the same texels
+on every GPU, and not a cube's on any. The state is the draw's, not the
+program's flags alone: where `setSamplerStateAt` after `setProgram` gives such a
+sampler mip levels or anisotropy, the draw links the program again to read it
+for every pixel, once, and it stays so (`BranchTextures.as` holds each state's
+reads to AIR's). That link is synchronous, in the middle of a frame, and made at
+most once for each sampler of a program: the same fragment program uploaded
+again keeps what its draws found, and one that does not link so is not tried
+again. `translate()` itself knows no state: whoever calls it directly must
+honour `ShaderSource.level`, the mask of the samplers whose GLSL is right only
+while they filter between no mip levels and are not anisotropic, and translate
+again with them in `derivatives` once they do. AIR's rules hold: no output written in a conditional
 (#3751), no empty branch (#3748), a texture read in one takes a varying alone
 (#3741), and after `eif` a temporary counts as written where the `els` branch
 wrote it, or, with no `els`, where it was before the `if`. `od` writes the

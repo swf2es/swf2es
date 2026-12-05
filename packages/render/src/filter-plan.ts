@@ -35,6 +35,10 @@ export const CONVOLUTION_PASS = 8;
 export const DISPLACE_PASS = 9;
 /** A Pixel Bender kernel's pass, its program FilterPass.kernel. */
 export const KERNEL_PASS = 10;
+/** The input at half its size each way, each texel the mean of the four it covers. */
+export const HALVE_PASS = 11;
+/** The input over a frame a whole number of times its size, each texel that of the one it lies in. */
+export const BACK_PASS = 12;
 
 /**
  * How a uniform's values are set: one to four floats, an array of vec4s, a
@@ -252,6 +256,14 @@ export interface KernelObject {
  * input as it is, as one that changes nothing does; `links` whether a
  * kernel's pass's fragment shader links, as one that does not leaves it
  * too; `object` where the layer's object lies in it.
+ *
+ * A layer of `pixel` texels a side to a pixel its filters run at (a draw
+ * into a bitmap, at its samples: Target.filterPixel), a power of two and
+ * its sides multiples of it, is halved to those pixels first, as the
+ * draw's output is halved; the chain runs over them, at `resolution` of
+ * them a unit; and its output is drawn back over the layer's frame, each
+ * texel its pixel's, which the draw's own halving then gives back as it
+ * is. Flash filters what it draws into a bitmap at the bitmap's pixels.
  */
 export function planChain(
   plan: FilterPlan,
@@ -263,13 +275,34 @@ export function planChain(
   hasTexture: (id: number) => boolean,
   links: (fragment: string) => boolean = () => true,
   object: KernelObject | null = null,
+  pixel = 1,
 ): void {
   plan.reset(width, height, resolution);
+  let w = width;
+  let h = height;
+  let within = object;
+
+  for (let k = pixel; k > 1; k /= 2) {
+    w = Math.ceil(w / 2);
+    h = Math.ceil(h / 2);
+    const half = plan.slot(w, h);
+    plan.pass(HALVE_PASS, plan.result, w * 2, h * 2, half, w, h);
+    plan.result = half;
+  }
+
+  if (pixel > 1 && object) {
+    coarseObject.x = object.x / pixel;
+    coarseObject.y = object.y / pixel;
+    coarseObject.width = object.width / pixel;
+    coarseObject.height = object.height / pixel;
+    within = coarseObject;
+  }
+
   const end = filters.chains[chain + 1];
   for (let i = filters.chains[chain]; i < end; i++) {
     plan.result =
       filters.kind[i] === SHADER
-        ? shader(plan, filters, i, plan.result, width, height, hasTexture, links, object)
+        ? shader(plan, filters, i, plan.result, w, h, hasTexture, links, within)
         : planFilter(
             plan,
             filters.kind[i],
@@ -277,12 +310,21 @@ export function planChain(
             filters.start[i],
             filters.texture[i],
             plan.result,
-            width,
-            height,
+            w,
+            h,
             hasTexture,
           );
   }
+
+  if (pixel > 1) {
+    const out = plan.slot(width, height);
+    plan.pass(BACK_PASS, plan.result, w, h, out, width, height);
+    plan.result = out;
+  }
 }
+
+/** A layer's object in the pixels its filters run at (planChain's `pixel`). */
+const coarseObject: KernelObject = { x: 0, y: 0, width: 0, height: 0 };
 
 /** One filter, its values from `v[at]`, over slot `input`: the slot it drew into, or `input`. */
 function planFilter(

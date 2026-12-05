@@ -252,7 +252,8 @@ test("a Shape drawn into a BitmapData is walked and planned, its commands handed
   assert.deepEqual(snapshot.params, into.params);
   assert.deepEqual(snapshot.entries, into.entries);
 
-  // Over the square's bounds a pixel wider each way, within the bitmap, at 4 samples a side.
+  // Over the square's bounds a pixel wider each way, within the bitmap, at 4 samples a side,
+  // its filters at the bitmap's pixels.
   assert.equal(snapshot.width, 12);
   assert.equal(snapshot.height, 12);
   assert.equal(snapshot.samples, 4);
@@ -264,6 +265,7 @@ test("a Shape drawn into a BitmapData is walked and planned, its commands handed
     y: 0,
     resolution: 1,
     pixel: 4,
+    filterPixel: 4,
   });
 
   // Cleared to transparent, then the one fill drawn in the normal mode.

@@ -632,6 +632,7 @@ export class WebGLBackend implements Backend {
               open.height,
               target.resolution,
               open.object,
+              target.filterPixel,
             );
           }
 
