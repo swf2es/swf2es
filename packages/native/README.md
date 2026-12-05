@@ -71,9 +71,11 @@ libtess2 is under SGI Free Software License B, and jxrlib is under the BSD
 2-Clause License; lyon, the crates it uses and Rust's core and alloc,
 in the render module through swf2es/tessellate's archive, under the MIT
 License (`src/render/lyon/LICENSE.third-party`, the release's notices); and those of the code derived from FFmpeg's Nellymoser
-decoder (`src/audio/nellymoser.zig`), under the MIT License, and of the code
+decoder (`src/audio/nellymoser.zig`), under the MIT License, of the code
 derived from SVG 1.1's feTurbulence (`src/render/pixels.zig`'s
-perlinNoise), under the W3C Software and Document License.
+perlinNoise), under the W3C Software and Document License, and of the
+clipping and plane setup translated from SwiftShader
+(`src/render/raster.zig`), under the Apache License 2.0.
 
 ## bitmap
 

@@ -37,9 +37,24 @@
 //!   way, by where the pixel lies, which nothing here follows.
 //!
 //! The clipping (Clip) and the planes' setup and reading (Setup, Exact)
-//! repeat SwiftShader's (its Clipper.cpp, SetupRoutine.cpp and
-//! QuadRasterizer.cpp, under the Apache License 2.0) operation for
-//! operation, as rounding as it does requires.
+//! are translated from SwiftShader's src/Device/Clipper.cpp,
+//! src/Pipeline/SetupRoutine.cpp and src/Device/QuadRasterizer.cpp,
+//! operation for operation, as rounding as it does requires. Each of the
+//! three carries this notice:
+//!
+//! Copyright 2016 The SwiftShader Authors. All Rights Reserved.
+//!
+//! Licensed under the Apache License, Version 2.0 (the "License");
+//! you may not use this file except in compliance with the License.
+//! You may obtain a copy of the License at
+//!
+//!    http://www.apache.org/licenses/LICENSE-2.0
+//!
+//! Unless required by applicable law or agreed to in writing, software
+//! distributed under the License is distributed on an "AS IS" BASIS,
+//! WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//! See the License for the specific language governing permissions and
+//! limitations under the License.
 const std = @import("std");
 const builtin = @import("builtin");
 
