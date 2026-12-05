@@ -50,6 +50,8 @@ export class CpuBackend implements Backend {
   readonly lost = false;
   readonly stale = false;
   readonly textureLimit: number;
+  /** Draws whose commands ask for more than it draws (`supports`), drawn as nothing. */
+  unsupported = 0;
   /** Draws the kernel could not take, out of memory or past its limits, drawn as nothing. */
   refused = 0;
   private width = 0;
@@ -73,6 +75,20 @@ export class CpuBackend implements Backend {
     this.textureLimit = textureLimit;
     this.drains = drainsRegistries;
     this.kernel = new RasterKernel(kernel);
+  }
+
+  /** Whether the kernel holds an instance, with its memory, which a draw makes as it needs one. */
+  get held(): boolean {
+    return this.kernel.held;
+  }
+
+  /**
+   * The kernel's instance let go of, and its memory with it, for the next
+   * draw to make another: what holds the backend calls it once draws stop
+   * coming, as the player lets its draw kernel go once idle.
+   */
+  release(): void {
+    this.kernel.release();
   }
 
   get targetWidth(): number {
@@ -201,7 +217,7 @@ export class CpuBackend implements Backend {
    * The commands drawn as `snapshot` draws them, as the kernel writes them:
    * premultiplied ARGB words, as BitmapData holds its pixels, with no swap
    * to RGBA and back. Clear where `supports` refuses the commands, or the
-   * kernel the draw (refused).
+   * kernel the draw, each counted (unsupported, refused).
    */
   snapshotArgb(
     commands: Commands,
@@ -218,7 +234,12 @@ export class CpuBackend implements Backend {
   ): Uint32Array {
     this.take(geometries, textures, keeps);
     const pixels = new Uint32Array(Math.max(0, width) * Math.max(0, height));
-    if (pixels.length === 0 || !this.supports(commands, scene, geometries)) {
+    if (pixels.length === 0) {
+      return pixels;
+    }
+
+    if (!this.supports(commands, scene, geometries)) {
+      this.unsupported++;
       return pixels;
     }
 
@@ -346,9 +367,9 @@ export class CpuBackend implements Backend {
   /** Not kept: advanced text, which reads them, is not supported. */
   uploadOutlines(_data: Float32Array, _count: number, _epoch: number): void {}
 
-  /** The kernel's instance let go of, and its memory with it. */
+  /** The kernel's instance let go of, and its memory with it, as `release` lets it go. */
   destroy(): void {
-    this.kernel.release();
+    this.release();
   }
 
   /**
