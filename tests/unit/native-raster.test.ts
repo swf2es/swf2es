@@ -154,9 +154,13 @@ test("what is no draw is refused, and its pixels left as they were", () => {
   const fill = rectangle(0, 0, 1, 1);
   const colors = new Uint32Array(4).fill(WHITE);
   const out = new Uint32Array(4).fill(7);
+  // Two rows, so that half a row lies within them.
+  const rows = new Float32Array(32);
+  rows.set(row());
+  rows.set(row(), 16);
   const attempt = (into: RasterTarget, positions = fill.positions, at = 0, flags = 0) => {
     kernel.begin(into);
-    kernel.fill(positions, colors, fill.indices, row(), at, flags);
+    kernel.fill(positions, colors, fill.indices, rows, at, flags);
 
     return kernel.finish(out);
   };
@@ -165,7 +169,9 @@ test("what is no draw is refused, and its pixels left as they were", () => {
   assert.ok(!attempt(target(1.5, 2)), "half a pixel");
   assert.ok(!attempt(target(4, 2)), "more pixels than the array holds");
   assert.ok(!attempt(target(2, 2), new Float32Array(6)), "positions for three of four vertices");
-  assert.ok(!attempt(target(2, 2), fill.positions, 1), "a row past the rows");
+  assert.ok(!attempt(target(2, 2, 2.5)), "two and a half samples a side");
+  assert.ok(!attempt(target(2, 2), fill.positions, 2), "a row past the rows");
+  assert.ok(!attempt(target(2, 2), fill.positions, 0.5), "half a row");
   assert.ok(!attempt(target(2, 2), fill.positions, 0, 2), "a flag that is none");
   assert.deepEqual(Array.from(out), [7, 7, 7, 7]);
 

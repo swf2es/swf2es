@@ -4,7 +4,9 @@
 // the pixels taken at the end. The fills' arrays are read then, not when
 // they are named, so a draw copies its geometry into the module once and
 // keeps none of it after. Its own instance, as each of the module's
-// wrappers has, let go of after a draw that grew it past KEEP_BYTES.
+// wrappers has: one that a draw grew past KEEP_BYTES is held, with its
+// memory, until the next draw begins, which lets go of it and makes another
+// (or until `release`).
 import { renderInstance } from "./module.js";
 
 interface RasterExports {
@@ -54,7 +56,7 @@ const FILL = 28;
 const ROW_FLOATS = 16;
 /** The most a draw copies in; the module's memory holds its pixels and what it sets up besides. */
 const INPUT_BYTES = 48 << 20;
-/** The memory an instance keeps after a draw; past it, the instance is let go of. */
+/** The memory an instance goes on with; one grown past it is let go of as the next draw starts. */
 const KEEP_BYTES = 16 << 20;
 
 export class RasterKernel {
@@ -108,7 +110,8 @@ export class RasterKernel {
     this.forget();
     this.width = target.width;
     this.height = target.height;
-    this.samples = target.samples;
+    // No whole number, it would be another as a word: 0, which the module refuses.
+    this.samples = target.samples >>> 0 === target.samples ? target.samples : 0;
     this.view[0] = target.view[0] as number;
     this.view[1] = target.view[1] as number;
     this.view[2] = target.view[2] as number;
@@ -132,7 +135,8 @@ export class RasterKernel {
     flags: number,
   ): void {
     const at = row * ROW_FLOATS;
-    if (positions.length !== colors.length * 2 || !(at >= 0 && at + ROW_FLOATS <= rows.length)) {
+    const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
+    if (positions.length !== colors.length * 2 || !whole) {
       this.invalid = true;
       return;
     }
@@ -251,6 +255,8 @@ export class RasterKernel {
     this.colors.length = 0;
     this.indices.length = 0;
     this.rows.length = 0;
+    this.rowAt.length = 0;
+    this.fillFlags.length = 0;
   }
 
   /**
