@@ -66,6 +66,7 @@ const NOT_IN_NODE: Record<string, string> = {
   "filter-distances": DRAWS,
   "filter-masks": DRAWS,
   "filtered-colors": DRAWS,
+  "filters-draw-quality": DRAWS,
   "hidden-render-groups": DRAWS,
   "hidden-strokes": DRAWS,
   "line-close": DRAWS,
