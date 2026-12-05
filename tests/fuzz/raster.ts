@@ -13,15 +13,22 @@
 // are the whole-number source over of their bytes. Scenes of several fills, of one colour and of
 // three, through colour transforms, halved from 2 and 4 samples a side are the same scene's
 // samples halved here; and every draw is the same with each sample shaded on its own (the
-// kernel's `exact`), at 4 sub-pixel bits and at 8. Last,
-// numbers that are none, positions past any target, indices past the vertices, and params of
-// random words given to the module itself: refused or drawn, never a trap.
+// kernel's `exact`), at 4 sub-pixel bits and at 8; some of their fills read textures, of any
+// size and bytes, smoothed or not and wrapped each way, at texels within them, far past them or
+// the stage's pixel, textures held from draws before, changed and let go of. Last,
+// numbers that are none, positions and texels past any target or texture, indices past the
+// vertices, and params of random words given to the module itself, its textures' addresses
+// within what it keeps or anywhere: refused or drawn, never a trap.
 // Run with: node tests/fuzz/raster.ts [cases, 2000] [seed, 1]
 import assert from "node:assert/strict";
 import {
+  RASTER_MIRROR,
+  RASTER_REPEAT,
+  RASTER_SMOOTH,
   RASTER_SNAP,
   RasterKernel,
   type RasterTarget,
+  type RasterTexture,
 } from "../../packages/native/dist/render/index.js";
 import { renderInstance } from "../../packages/native/dist/render/module.js";
 
@@ -51,6 +58,8 @@ interface Fill {
   indices: Uint32Array;
   row: Float32Array;
   flags: number;
+  texels?: Float32Array;
+  texture?: RasterTexture;
 }
 
 const kernels = [
@@ -66,7 +75,16 @@ function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32
   const out = new Uint32Array(target.width * target.height);
   kernel.begin(target);
   for (const fill of fills) {
-    kernel.fill(fill.positions, fill.colors, fill.indices, fill.row, 0, fill.flags);
+    kernel.fill(
+      fill.positions,
+      fill.colors,
+      fill.indices,
+      fill.row,
+      0,
+      fill.flags,
+      fill.texels ?? null,
+      fill.texture ?? null,
+    );
   }
 
   assert.ok(kernel.finish(out), "the kernel refused a draw");
@@ -690,16 +708,71 @@ function scene(w: number, h: number, odd: boolean): Fill[] {
       }
     }
 
-    fills.push({
+    const fill: Fill = {
       positions,
       colors,
       indices: odd && random() < 0.3 ? indices.subarray(0, below(indices.length + 1)) : indices,
       row,
       flags: random() < 0.25 ? RASTER_SNAP : 0,
-    });
+    };
+    if (random() < 0.4) {
+      textured(fill, odd, oddities);
+    }
+
+    fills.push(fill);
   }
 
   return fills;
+}
+
+/** The textures' ids, few, so that a scene's are often ones the kernels hold; and versions given. */
+const TEXTURE_IDS = 5;
+let versions = 0;
+const sampling = [0, RASTER_REPEAT, RASTER_MIRROR, RASTER_REPEAT | RASTER_MIRROR];
+
+/**
+ * `fill` given a texture, of bytes of any sort or of one colour, read at
+ * texels within it, far past it, at the stage's pixel or, odd, at numbers
+ * that are none.
+ */
+function textured(fill: Fill, odd: boolean, oddities: number[]): void {
+  const width = 1 + below(random() < 0.9 ? 9 : 300);
+  const height = 1 + below(9);
+  const pixels = new Uint8Array(width * height * 4);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = random() < 0.3 ? [0, 255][below(2)] : below(256);
+  }
+
+  fill.texture = {
+    id: below(TEXTURE_IDS),
+    generation: below(2),
+    version: versions++,
+    width,
+    height,
+    pixels: random() < 0.85 ? pixels : null,
+    fill: (random() * 2 ** 32) >>> 0,
+  };
+  fill.flags |= sampling[below(4)] | (random() < 0.5 ? RASTER_SMOOTH : 0);
+  if (random() < 0.1) {
+    return;
+  }
+
+  const texels = new Float32Array(fill.positions.length);
+  const reach = [1, 1, 3, 1e4, 1e9][below(5)];
+  const onStage = random() < 0.15;
+  for (let i = 0; i < texels.length; i += 2) {
+    texels[i] = (random() * 2 - 0.5) * reach * width;
+    texels[i + 1] = (random() * 2 - 0.5) * reach * height;
+    if (onStage && random() < 0.8) {
+      texels[i] = -1e30;
+    }
+
+    if (odd && random() < 0.1) {
+      texels[i + below(2)] = oddities[below(oddities.length)];
+    }
+  }
+
+  fill.texels = texels;
 }
 
 /** `n` samples a side of each of `w` by `h` pixels halved, and halved again, each mean a half up. */
@@ -750,6 +823,18 @@ function scenes(round: number, odd: boolean): void {
     (target.view as number[])[below(4)] = values[below(values.length)];
   }
 
+  if (random() < 0.3) {
+    target.stage = [random() * 8 - 4, random() * 8 - 4, 1, [1, 0.5, random() * 2][below(3)]];
+    if (odd && random() < 0.3) {
+      (target.stage as number[])[below(4)] = [Number.NaN, Infinity, -1e30, 0][below(4)];
+    }
+  }
+
+  // A texture let go of now and then: the next scene to name its id copies it in anew.
+  if (random() < 0.2) {
+    plain.dropTexture(below(TEXTURE_IDS));
+  }
+
   const samples = { ...target, width: w * n, height: h * n, samples: 1 };
   const out = draw(plain, target, fills);
   assert.deepEqual(out, halve(draw(plain, samples, fills), w, h, n), `round ${round}: halved`);
@@ -784,7 +869,16 @@ function refusals(): void {
   };
   const attempt = (target: RasterTarget, fill: Fill, row = 0, into = out) => {
     kernel.begin(target);
-    kernel.fill(fill.positions, fill.colors, fill.indices, fill.row, row, fill.flags);
+    kernel.fill(
+      fill.positions,
+      fill.colors,
+      fill.indices,
+      fill.row,
+      row,
+      fill.flags,
+      fill.texels ?? null,
+      fill.texture ?? null,
+    );
 
     return kernel.finish(into);
   };
@@ -804,7 +898,34 @@ function refusals(): void {
   }
 
   assert.ok(!attempt(good, { ...triangle, positions: new Float32Array(5) }));
-  assert.ok(!attempt(good, { ...triangle, flags: 2 }));
+  assert.ok(!attempt(good, { ...triangle, flags: 16 }));
+  const texture: RasterTexture = {
+    id: 99,
+    generation: 1,
+    version: 1,
+    width: 2,
+    height: 2,
+    pixels: new Uint8Array(16),
+    fill: 0,
+  };
+  const texels = new Float32Array(6);
+  assert.ok(attempt(good, { ...triangle, texels, texture }));
+  out.fill(7);
+  assert.ok(!attempt(good, { ...triangle, texels: new Float32Array(4), texture }));
+  for (const other of [
+    { width: 0 },
+    { height: -1 },
+    { width: 2.5 },
+    { width: 3 },
+    { width: 32768, height: 1, pixels: null },
+    { width: Number.NaN },
+  ]) {
+    assert.ok(
+      !attempt(good, { ...triangle, texels, texture: { ...texture, ...other } }),
+      JSON.stringify(other),
+    );
+  }
+
   assert.ok(!attempt(good, triangle, 1));
   assert.ok(!attempt(good, triangle, -1));
   assert.ok(!attempt(good, triangle, 0, new Uint32Array(63)));
@@ -823,15 +944,23 @@ interface Module {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
+  rasterKeep(bytes: number): number;
 }
 
 const module = renderInstance(() => {
   throw new Error("the raster kernel takes no tessellator");
 }) as unknown as Module;
 
-/** Params and blocks of random words, their addresses within the input or anywhere: no trap. */
+/**
+ * Params and blocks of random words, their addresses within the input or
+ * anywhere, their textures' within the bytes the instance keeps, past them
+ * or anywhere: no trap.
+ */
 function words(): void {
   const length = 256 + below(400);
+  const keeping = [0, 256, below(4096)][below(3)];
+  const kept = module.rasterKeep(keeping);
+  assert.ok(kept);
   const input = module.resetArena(length * 4);
   assert.ok(input);
   const memory = new Uint32Array(module.memory.buffer);
@@ -867,17 +996,36 @@ function words(): void {
     floats[base + 7] = -1;
     floats[base + 8] = 1;
     memory[base + 10] = random() < 0.97 ? below(2) : word();
-    memory[base + 11] = random() < 0.97 ? input + 52 : address();
+    memory[base + 11] = random() < 0.97 ? input + 68 : address();
     memory[base + 12] = fills;
+    for (let i = 13; i < 17; i++) {
+      floats[base + i] = random() < 0.9 ? [0, 1, 0.5][below(3)] : (random() - 0.5) * 1e9;
+    }
+
     for (let k = 0; k < fills && k < 4; k++) {
-      const at = base + 13 + k * 7;
+      const at = base + 17 + k * 11;
       for (let i = 0; i < 4; i++) {
         memory[at + i] = address();
       }
 
       memory[at + 4] = random() < 0.97 ? below(12) : word();
       memory[at + 5] = random() < 0.97 ? below(24) : word();
-      memory[at + 6] = random() < 0.97 ? below(2) : word();
+      memory[at + 6] = random() < 0.97 ? below(16) : word();
+      // Texels in the input or none, and a texture within what is kept, across its end or
+      // anywhere, of a size that fits there or not.
+      memory[at + 7] = random() < 0.5 ? 0 : address();
+      const side = () => (random() < 0.9 ? 1 + below(8) : random() < 0.5 ? 0 : word());
+      const where = random();
+      let texture = 0;
+      if (where > 0.95) {
+        texture = random() < 0.5 ? address() : word();
+      } else if (where > 0.7) {
+        texture = kept + below(keeping + 8);
+      }
+
+      memory[at + 8] = texture;
+      memory[at + 9] = side();
+      memory[at + 10] = side();
     }
   }
 

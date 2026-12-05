@@ -204,11 +204,15 @@ W3C Software and Document License:
 https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document
 `;
 
-/** raster.zig's clipping and planes, translated from SwiftShader, which ships no NOTICE file. */
-const SWIFTSHADER_RASTER = `src/render/raster.zig's clipping of a triangle to the target and its setup
-and reading of a triangle's planes are translated from SwiftShader's
-src/Device/Clipper.cpp, src/Pipeline/SetupRoutine.cpp and
-src/Device/QuadRasterizer.cpp, https://swiftshader.googlesource.com/SwiftShader,
+/**
+ * raster.zig's clipping, planes and texture reading, translated from SwiftShader, which ships no
+ * NOTICE file.
+ */
+const SWIFTSHADER_RASTER = `src/render/raster.zig's clipping of a triangle to the target, its setup
+and reading of a triangle's planes, and its reading of a texture are
+translated from SwiftShader's src/Device/Clipper.cpp,
+src/Pipeline/SetupRoutine.cpp, src/Device/QuadRasterizer.cpp and
+src/Pipeline/SamplerCore.cpp, https://swiftshader.googlesource.com/SwiftShader,
 each of which carries this notice:
 
 Copyright 2016 The SwiftShader Authors. All Rights Reserved.

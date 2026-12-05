@@ -32,15 +32,23 @@
 //!   colour, so a fill is drawn as one colour only where the difference
 //!   cannot reach a rounding (Transform.window), and sample by sample
 //!   elsewhere.
+//! - A textured fill's texel is its vertices' interpolated as a colour is,
+//!   divided by the texture's size, and the texture read there as
+//!   SwiftShader reads an RGBA8 one (Sampler): unsmoothed, the coordinate
+//!   kept as 16 bits of a turn of the texture, so a texel of a texture
+//!   wider than 256 is found to a part of itself only; smoothed, the four
+//!   texels about it mixed in f32 by weights that are floats too, no
+//!   8-bit fractions. A texel that samples the stage's pixel is the one
+//!   under the sample's centre (TARGET_TEXEL in render's geometry.ts).
 //! - The resolve halves n times a side, each halving the mean of four
-//!   bytes rounded to nearest, a half up. SwiftShader rounds a half either
-//!   way, by where the pixel lies, which nothing here follows.
+//!   bytes rounded to nearest, a half up, as the GPU path's does.
 //!
-//! The clipping (Clip) and the planes' setup and reading (Setup, Exact)
-//! are translated from SwiftShader's src/Device/Clipper.cpp,
-//! src/Pipeline/SetupRoutine.cpp and src/Device/QuadRasterizer.cpp,
+//! The clipping (Clip), the planes' setup and reading (Setup, Exact) and
+//! the texture's reading (Sampler) are translated from SwiftShader's
+//! src/Device/Clipper.cpp, src/Pipeline/SetupRoutine.cpp,
+//! src/Device/QuadRasterizer.cpp and src/Pipeline/SamplerCore.cpp,
 //! operation for operation, as rounding as it does requires. Each of the
-//! three carries this notice:
+//! four carries this notice:
 //!
 //! Copyright 2016 The SwiftShader Authors. All Rights Reserved.
 //!
@@ -67,15 +75,30 @@ const input = if (builtin.target.cpu.arch.isWasm()) @import("bitmap.zig") else s
 };
 const arena = if (builtin.target.cpu.arch.isWasm()) @import("arena.zig") else struct {
     pub const allocator = std.testing.allocator;
+
+    pub fn keeps(_: usize, _: u64) bool {
+        return true;
+    }
 };
 
 /// A fill's flag: its vertices placed on quarters of a pixel (scene.ts, SNAP).
 pub const SNAP: u32 = 1;
+/// A textured fill's flags, how its texture is read (scene.ts, SMOOTH, REPEAT and MIRROR):
+/// the four texels about a place mixed, and past its edges repeated or mirrored, else its
+/// edge's texels. Repeated where both are set, as the GPU path's sampler is.
+pub const SMOOTH: u32 = 2;
+pub const REPEAT: u32 = 4;
+pub const MIRROR: u32 = 8;
+const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR;
+/// A texel's u at or below which a vertex samples the stage's pixel (geometry.ts, TARGET_TEXEL, halved).
+const stage_texel: f32 = -5e29;
 /// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour.
 pub const EXACT: u32 = 1;
 
 /// The widest and tallest target in samples: a side of 8192 pixels at 4 samples.
 const max_side = 32768;
+/// The widest and tallest texture: its texels' places are found in 16-bit whole numbers.
+const max_texture = 32767;
 /// The sub-pixel units no vertex of a polygon on a target is past: a target's side is 2^23 of them at most.
 const sane = 1 << 28;
 /// Samples a band holds, about 256 KiB of them, so that a band's passes stay in cache.
@@ -90,6 +113,10 @@ const unit_round: f32 = 1.0 / 16777216.0;
 /// The floats SwiftShader takes a normalized byte and a 16-bit channel by.
 const inv_255: f32 = 1.0 / 255.0;
 const inv_65535: f32 = 1.0 / 65535.0;
+/// And a texel's byte, which it holds as a 16-bit channel's high byte.
+const inv_ff00: f32 = 1.0 / 65280.0;
+/// The float below 1, which SwiftShader keeps a texture's coordinate under.
+const below_one: f32 = @bitCast(@as(u32, 0x3f7fffff));
 
 const CLIP_RIGHT: u8 = 1;
 const CLIP_TOP: u8 = 2;
@@ -113,17 +140,33 @@ pub const Target = struct {
     /// What the target is cleared to: premultiplied ARGB.
     clear: u32 = 0,
     flags: u32 = 0,
+    /// The stage fill program's uStage: a sample's centre to the stage's pixels, its x and
+    /// its y each moved by the first two, the y first scaled by the third, then both scaled
+    /// by the fourth.
+    stage: [4]f32 = .{ 0, 0, 1, 1 },
+};
+
+/// A texture: premultiplied RGBA bytes, red first, a row at a time from the top.
+pub const Texture = struct {
+    texels: []const u8,
+    width: u32,
+    height: u32,
 };
 
 /// A geometry drawn under a row: positions two floats a vertex, colours
 /// straight RGBA with red lowest, indices three a triangle, and the row's
-/// 16 floats (rows.ts): the transform, then the colour transform.
+/// 16 floats (rows.ts): the transform, then the colour transform. With a
+/// texture, its texels' colours times the vertices', read where the
+/// vertices' texels say, two floats a vertex in the texture's texels, or
+/// at its first texel's corner with none.
 pub const Fill = struct {
     positions: []const f32,
     colors: []const u32,
     indices: []const u32,
     row: *const [16]f32,
     flags: u32 = 0,
+    texels: []const f32 = &.{},
+    texture: ?Texture = null,
 };
 
 /// The target in samples, and the numbers SwiftShader places a vertex on it by.
@@ -359,6 +402,241 @@ const Exact = struct {
     }
 };
 
+/// A float as an int, towards zero, as SSE converts one: the least int for what is none or past an int.
+fn truncated(x: f32) i32 {
+    if (!(x >= -2147483648.0 and x < 2147483648.0)) return std.math.minInt(i32);
+
+    return @intFromFloat(x);
+}
+
+const Wrap = enum { clamp, repeat, mirror };
+
+/// A texture read as SwiftShader reads an RGBA8 one through textureLod, at
+/// a coordinate of 0 to 1 across it.
+///
+/// Unsmoothed, by its 16-bit path: the coordinate times 65536 cut to a
+/// whole number, its low 16 bits a place across the texture (flipped on
+/// every other turn where it mirrors, held within one turn where it
+/// clamps), and the texel that place times the size, over 65536, cut again.
+/// A coordinate below nothing by less than a 65536th is so the first
+/// texel's, not the last's, and a texture wider than 65536 texels' worth of
+/// places, as none is, would skip texels.
+///
+/// Smoothed, in floats (ANGLE asks SwiftShader for its precise filtering):
+/// the coordinate taken into one turn, times the size, less a half, its
+/// whole part the first texel and what is left the second's weight, each
+/// pair of texels mixed as `a + f * (b - a)`, across and then down.
+///
+/// A texel's byte is a 16-bit channel's high byte, so a channel is
+/// `byte * 256` times the float nearest 1 / 65280.
+const Sampler = struct {
+    texels: [*]const u8,
+    width: i32,
+    height: i32,
+    fw: f32,
+    fh: f32,
+    wrap: Wrap,
+    smooth: bool,
+
+    fn of(texture: *const Texture, flags: u32) Sampler {
+        return .{
+            .texels = texture.texels.ptr,
+            .width = @intCast(texture.width),
+            .height = @intCast(texture.height),
+            .fw = @floatFromInt(texture.width),
+            .fh = @floatFromInt(texture.height),
+            .wrap = if (flags & REPEAT != 0) .repeat else if (flags & MIRROR != 0) .mirror else .clamp,
+            .smooth = flags & SMOOTH != 0,
+        };
+    }
+
+    /// Coordinate `u`'s place across the texture, 0 to 65535.
+    fn turn(u: f32, wrap: Wrap) u32 {
+        switch (wrap) {
+            .clamp => {
+                // Not a number is 0: SSE's maximum gives its second operand.
+                const low: f32 = if (u > 0.0) u else 0.0;
+                const within: f32 = if (low < 65535.0 / 65536.0) low else 65535.0 / 65536.0;
+                return @as(u32, @bitCast(truncated(within * 65536.0))) & 0xffff;
+            },
+            .mirror => {
+                const whole: u32 = @bitCast(truncated(u * 65536.0));
+                // The bit that counts turns, spread over the word: an odd turn runs back.
+                const flip: u32 = @bitCast(@as(i32, @bitCast(whole << 15)) >> 31);
+                return (whole ^ flip) & 0xffff;
+            },
+            .repeat => return @as(u32, @bitCast(truncated(u * 65536.0))) & 0xffff,
+        }
+    }
+
+    /// The two texels about coordinate `u` of `size`, and the second's weight.
+    fn about(u: f32, size: i32, wrap: Wrap) struct { i32, i32, f32 } {
+        var c = u;
+        switch (wrap) {
+            .clamp => {
+                c = if (c > 0.0) c else 0.0;
+                c = if (c < below_one) c else below_one;
+            },
+            .mirror => {
+                c = c * 0.5;
+                c = 2.0 * @abs(c - roundEven(c));
+                c = if (c < below_one) c else below_one;
+            },
+            .repeat => {
+                c = c - @floor(c);
+                c = if (c < below_one) c else below_one;
+            },
+        }
+
+        c = c * @as(f32, @floatFromInt(size));
+        c -= 0.5;
+        const whole = @floor(c);
+        var first = truncated(whole);
+        var second = first +% 1;
+        if (wrap == .repeat) {
+            if (first < 0) first = size - 1;
+            if (second >= size) second = 0;
+        } else {
+            first = @max(first, 0);
+            second = @min(second, size - 1);
+        }
+
+        // Within the texture whatever the coordinate was, as SwiftShader's are for any that is a number.
+        return .{ std.math.clamp(first, 0, size - 1), std.math.clamp(second, 0, size - 1), c - whole };
+    }
+
+    /// Texel (x, y)'s bytes as the 16-bit channels SwiftShader widens them to, in a pixel's byte order.
+    inline fn texel(s: *const Sampler, x: i32, y: i32) F4 {
+        const at = (@as(usize, @intCast(y)) * @as(usize, @intCast(s.width)) + @as(usize, @intCast(x))) * 4;
+        const wide = I4{ s.texels[at + 2], s.texels[at + 1], s.texels[at], s.texels[at + 3] } * @as(I4, @splat(256));
+        return @floatFromInt(wide);
+    }
+
+    /// The texture at (tx, ty) in its texels, which the shader divides by its size: its
+    /// premultiplied colour, 0 to 1 a channel, in a pixel's byte order.
+    fn read(s: *const Sampler, tx: f32, ty: f32) F4 {
+        const u = tx / s.fw;
+        const v = ty / s.fh;
+        if (!s.smooth) {
+            const x = (turn(u, s.wrap) * @as(u32, @intCast(s.width))) >> 16;
+            const y = (turn(v, s.wrap) * @as(u32, @intCast(s.height))) >> 16;
+            return s.texel(@intCast(x), @intCast(y)) * @as(F4, @splat(inv_ff00));
+        }
+
+        const x0, const x1, const fu = about(u, s.width, s.wrap);
+        const y0, const y1, const fv = about(v, s.height, s.wrap);
+        const c00 = s.texel(x0, y0);
+        const c10 = s.texel(x1, y0);
+        const c01 = s.texel(x0, y1);
+        const c11 = s.texel(x1, y1);
+        const upper = c00 + @as(F4, @splat(fu)) * (c10 - c00);
+        const lower = c01 + @as(F4, @splat(fu)) * (c11 - c01);
+        return (upper + @as(F4, @splat(fv)) * (lower - upper)) * @as(F4, @splat(inv_ff00));
+    }
+};
+
+/// A fill's vertex's texel as the vertex shader passes it on: its own, or
+/// where it samples the stage's pixel its place on the stage, which only a
+/// triangle whose last vertex does not sample it reads.
+fn texelOf(t: *const Target, fill: *const Fill, vertex: u32) [2]f32 {
+    if (fill.texels.len == 0) return .{ 0, 0 };
+
+    const u = fill.texels[vertex * 2];
+    if (!(u <= stage_texel)) return .{ u, fill.texels[vertex * 2 + 1] };
+
+    const m = fill.row;
+    const ax = fill.positions[vertex * 2];
+    const ay = fill.positions[vertex * 2 + 1];
+    var px = (m[0] * ax + m[2] * ay) + m[4];
+    var py = (m[1] * ax + m[3] * ay) + m[5];
+    if (fill.flags & SNAP != 0) {
+        const quarter = t.unit * 4.0;
+        px = roundEven(px * t.unit * 4.0) / quarter;
+        py = roundEven(py * t.unit * 4.0) / quarter;
+    }
+
+    return .{ px, py };
+}
+
+/// A textured triangle's planes, its colours' and its texels', and a sample
+/// shaded by them as the fill program's fragment shader shades it: the
+/// texel's colour made straight, times the vertices', through the row's
+/// colour transform; a clear texel draws nothing.
+const Textured = struct {
+    planes: Exact,
+    ta: [2]f32,
+    tb: [2]f32,
+    tc: [2]f32,
+    /// The row's part of the texels' planes, and its sample row's centre.
+    td: [2]f32 = undefined,
+    fy: f32 = undefined,
+    sampler: Sampler,
+    /// Whether the texel is the stage's pixel under the sample, and the target's uStage.
+    on_stage: bool,
+    stage: [4]f32,
+
+    fn of(v: *const Viewport, t: *const Target, fill: *const Fill, poly: *const Poly, colors: [3]u32, transform: Transform, texture: *const Texture) Textured {
+        const s = Setup.of(v, &poly.p0, poly.first);
+        const corners = [3]u32{ fill.indices[poly.tri], fill.indices[poly.tri + 1], fill.indices[poly.tri + 2] };
+        // The last vertex, GL's provoking one, says whether the triangle samples the stage.
+        const on_stage = fill.texels.len != 0 and fill.texels[corners[2] * 2] <= stage_texel;
+        const t0 = texelOf(t, fill, corners[poly.first]);
+        const t1 = texelOf(t, fill, corners[(poly.first + 1) % 3]);
+        const t2 = texelOf(t, fill, corners[(poly.first + 2) % 3]);
+        return .{
+            .planes = Exact.of(v, &poly.p0, poly.first, colors, transform),
+            .ta = .{
+                (t0[0] * s.m[0][0] + t1[0] * s.m[1][0]) + t2[0] * s.m[2][0],
+                (t0[1] * s.m[0][0] + t1[1] * s.m[1][0]) + t2[1] * s.m[2][0],
+            },
+            .tb = .{
+                (t0[0] * s.m[0][1] + t1[0] * s.m[1][1]) + t2[0] * s.m[2][1],
+                (t0[1] * s.m[0][1] + t1[1] * s.m[1][1]) + t2[1] * s.m[2][1],
+            },
+            .tc = t0,
+            .sampler = Sampler.of(texture, fill.flags),
+            .on_stage = on_stage,
+            .stage = t.stage,
+        };
+    }
+
+    fn row(e: *Textured, y: i32) void {
+        e.planes.row(y);
+        const yf = @as(f32, @floatFromInt(y)) - e.planes.y0;
+        e.td = .{ e.tc[0] + yf * e.tb[0], e.tc[1] + yf * e.tb[1] };
+        e.fy = @as(f32, @floatFromInt(y)) + 0.5;
+    }
+
+    /// Sample x of the row over `d`.
+    inline fn sample(e: *const Textured, x: i32, d: u32) u32 {
+        const xf = @as(f32, @floatFromInt(x)) - e.planes.x0;
+        const w = xf * e.planes.wa + e.planes.dw;
+        const rhw = 1.0 / w;
+        const color = (@as(F4, @splat(xf)) * e.planes.a + e.planes.dv) * @as(F4, @splat(rhw));
+        var tx: f32 = undefined;
+        var ty: f32 = undefined;
+        if (e.on_stage) {
+            // The stage's pixel under the sample's centre, a sixty-fourth on (stageFillFragment).
+            const fx = ((@as(f32, @floatFromInt(x)) + 0.5) + e.stage[0]) * e.stage[3];
+            const fy = (e.stage[1] + e.stage[2] * e.fy) * e.stage[3];
+            tx = @floor(fx + 1.0 / 64.0) + 0.5;
+            ty = @floor(fy + 1.0 / 64.0) + 0.5;
+        } else {
+            tx = (xf * e.ta[0] + e.td[0]) * rhw;
+            ty = (xf * e.ta[1] + e.td[1]) * rhw;
+        }
+
+        const texel = e.sampler.read(tx, ty);
+        const alpha = texel[3];
+        if (alpha == 0.0) return d;
+
+        var straight_color = texel / @as(F4, @splat(alpha)) * color;
+        straight_color[3] = alpha * color[3];
+        const s = e.planes.transform.shade(straight_color);
+        return pack(over(s, @splat(1.0 - s[3]), d));
+    }
+};
+
 /// What is left of a triangle to fill: a polygon on the target, in sub-pixel units.
 const Poly = struct {
     /// The triangle's own vertices, unclipped, which its colours' planes are set up from.
@@ -526,7 +804,8 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
             .clipped = false,
             .forward = false,
             .first = 0,
-            .flat = fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
+            // A textured one's colour is each sample's own.
+            .flat = fill.texture == null and fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
         };
 
         // Which way round, from the triangle's own vertices, in f32 as SwiftShader finds it:
@@ -689,7 +968,7 @@ const Flat = struct {
 };
 
 /// The polygon's part within the band filled, source over what is there.
-fn fillPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, exact_only: bool) void {
+fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, exact_only: bool) void {
     const from = @max(poly.y_min, band.top);
     const to = @min(poly.y_max, band.bottom);
     if (from >= to) return;
@@ -712,6 +991,22 @@ fn fillPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: 
         fill.colors[fill.indices[poly.tri + 1]],
         fill.colors[fill.indices[poly.tri + 2]],
     };
+    if (fill.texture) |*texture| {
+        var textured = Textured.of(v, into, fill, poly, colors, transform, texture);
+        var y = from;
+        while (y < to) : (y += 1) {
+            const at: usize = @intCast(y - band.top);
+            const l = band.left[at];
+            const r = band.right[at];
+            if (l >= r) continue;
+
+            textured.row(y);
+            for (band.row(y)[@intCast(l)..@intCast(r)], 0..) |*d, k| d.* = textured.sample(l + @as(i32, @intCast(k)), d.*);
+        }
+
+        return;
+    }
+
     const flat: ?Flat = if (poly.flat and !exact_only) Flat.of(&transform, colors[0], poly.drift) else null;
     var exact: ?Exact = null;
     var y = from;
@@ -815,7 +1110,13 @@ pub fn draw(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: 
     var triangles: usize = 0;
     var most: usize = 0;
     for (fills) |*fill| {
-        if (fill.positions.len != fill.colors.len * 2 or fill.flags & ~SNAP != 0) return error.InvalidParams;
+        if (fill.positions.len != fill.colors.len * 2 or fill.flags & ~fill_flags != 0) return error.InvalidParams;
+        if (fill.texels.len != 0 and fill.texels.len != fill.positions.len) return error.InvalidParams;
+        if (fill.texture) |texture| {
+            if (texture.width == 0 or texture.height == 0 or texture.width > max_texture or texture.height > max_texture) return error.InvalidParams;
+            if (texture.texels.len != @as(u64, texture.width) * texture.height * 4) return error.InvalidParams;
+        }
+
         triangles += fill.indices.len / 3;
         most = @max(most, fill.colors.len);
     }
@@ -904,7 +1205,7 @@ pub fn draw(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: 
         band.bottom = @intCast((first + count) * n);
         const samples = band.samples[0 .. count * n * width];
         @memset(samples, t.clear);
-        for (refs[starts[b]..starts[b + 1]]) |index| fillPoly(&v, &scene, fills, &band, &polys[index], exact_only);
+        for (refs[starts[b]..starts[b + 1]]) |index| fillPoly(&v, t, &scene, fills, &band, &polys[index], exact_only);
 
         // Halved till a sample a pixel, then the pixels out.
         var side = n;
@@ -926,9 +1227,12 @@ const Params = extern struct {
     /// Its FillParams, `fill_count` of them.
     fills: u32,
     fill_count: u32,
+    stage: [4]f32,
 };
 
-/// A fill's blocks: positions, colours, indices and the row's 16 floats.
+/// A fill's blocks: positions, colours, indices and the row's 16 floats;
+/// and, each 0 for none, its texels, in the input as those are, and its
+/// texture's bytes, among what the instance keeps (rasterKeep).
 const FillParams = extern struct {
     positions: u32,
     colors: u32,
@@ -937,6 +1241,10 @@ const FillParams = extern struct {
     vertex_count: u32,
     index_count: u32,
     flags: u32,
+    texels: u32,
+    texture: u32,
+    texture_width: u32,
+    texture_height: u32,
 };
 
 /// The draw the Params at `address` in the input describe: its pixels'
@@ -956,6 +1264,9 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         if (r.vertex_count > std.math.maxInt(u32) / 8 or r.index_count > std.math.maxInt(u32) / 4) return 0;
         if (!input.holds(r.positions, r.vertex_count * 8, 4) or !input.holds(r.colors, r.vertex_count * 4, 4)) return 0;
         if (!input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return 0;
+        if (r.texels != 0 and !input.holds(r.texels, r.vertex_count * 8, 4)) return 0;
+        const texture_bytes = @as(u64, r.texture_width) * r.texture_height * 4;
+        if (r.texture != 0 and (texture_bytes == 0 or !arena.keeps(r.texture, texture_bytes))) return 0;
         // No pointer is made of an address that may be 0, as an empty block's may.
         fill.* = .{
             .positions = if (r.vertex_count == 0) &.{} else @as([*]const f32, @ptrFromInt(r.positions))[0 .. r.vertex_count * 2],
@@ -963,6 +1274,12 @@ fn rasterDraw(address: usize) callconv(.c) usize {
             .indices = if (r.index_count == 0) &.{} else @as([*]const u32, @ptrFromInt(r.indices))[0..r.index_count],
             .row = @ptrFromInt(r.row),
             .flags = r.flags,
+            .texels = if (r.texels == 0 or r.vertex_count == 0) &.{} else @as([*]const f32, @ptrFromInt(r.texels))[0 .. r.vertex_count * 2],
+            .texture = if (r.texture == 0) null else .{
+                .texels = @as([*]const u8, @ptrFromInt(r.texture))[0..@intCast(texture_bytes)],
+                .width = r.texture_width,
+                .height = r.texture_height,
+            },
         };
     }
 
@@ -975,15 +1292,25 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         .unit = p.unit,
         .clear = p.clear,
         .flags = p.flags,
+        .stage = p.stage,
     };
     const out = arena.allocator.alloc(u32, @as(usize, p.width) * p.height) catch return 0;
     draw(arena.allocator, &t, fills, out, band_samples) catch return 0;
     return @intFromPtr(out.ptr);
 }
 
+/// The instance's first `bytes` kept from draw to draw, for the textures
+/// raster-kernel.ts writes there, more or fewer than before, those kept
+/// before staying where they are: their address, or 0 where memory runs
+/// out. What a draw's input and output were is let go of.
+fn rasterKeep(bytes: usize) callconv(.c) usize {
+    return arena.keep(bytes);
+}
+
 comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&rasterDraw, .{ .name = "rasterDraw" });
+        @export(&rasterKeep, .{ .name = "rasterKeep" });
     }
 }
 
@@ -1348,4 +1675,220 @@ test "the halving rounds each channel's mean to nearest, a half up" {
     halve(&two, 2, 2, 2);
     // 3.5: 4.
     try testing.expectEqual(@as(u32, 4), two[0]);
+}
+
+/// One textured fill drawn, as drawOne draws an untextured one.
+fn drawTextured(t: *const Target, positions: []const f32, colors: []const u32, texels: []const f32, row: *const [16]f32, flags: u32, texture: Texture, out: []u32) !void {
+    const fill: Fill = .{ .positions = positions, .colors = colors, .indices = &quad, .row = row, .flags = flags, .texels = texels, .texture = texture };
+    try draw(testing.allocator, t, &.{fill}, out, band_samples);
+}
+
+const white4: [4]u32 = @splat(white);
+/// Two texels, red then blue, and what they are drawn as.
+const red_blue = [8]u8{ 255, 0, 0, 255, 0, 0, 255, 255 };
+const opaque_red: u32 = 0xffff0000;
+const opaque_blue: u32 = 0xff0000ff;
+
+test "a textured fill is its texture's texels, made straight, times its vertices' colours" {
+    // Opaque red, green at half alpha, a clear texel, and an opaque dark one.
+    const bytes = [16]u8{ 255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 0, 0, 10, 20, 30, 255 };
+    const texture: Texture = .{ .texels = &bytes, .width = 2, .height = 2 };
+    var out: [4]u32 = undefined;
+    var t = target(2, 2, 1);
+    const where = rectangle(0, 0, 2, 2);
+    try drawTextured(&t, &where, &white4, &where, &identity, 0, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_red, 0x80008000, 0, 0xff0a141e }, &out);
+
+    // A clear texel leaves what is under it, whatever the row's colour transform adds.
+    t.clear = 0xff112233;
+    var row = identity;
+    row[15] = 0.5;
+    try drawTextured(&t, &where, &white4, &where, &row, 0, texture, &out);
+    try testing.expectEqual(@as(u32, 0xff112233), out[2]);
+
+    // Vertices at half alpha: alpha 128 of the opaque texel, and its red times it.
+    t.clear = 0;
+    const half: [4]u32 = @splat(0x80ffffff);
+    try drawTextured(&t, &where, &half, &where, &identity, 0, texture, &out);
+    try testing.expectEqual(@as(u32, 0x80800000), out[0]);
+    // And through a row that keeps a quarter of the red.
+    row = identity;
+    row[8] = 0.25;
+    try drawTextured(&t, &where, &white4, &where, &row, 0, texture, &out);
+    try testing.expectEqual(@as(u32, 0xff400000), out[0]);
+
+    // With no texels a fill reads its texture's first corner.
+    try drawTextured(&t, &where, &white4, &.{}, &identity, 0, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_red, opaque_red, opaque_red }, &out);
+}
+
+test "past its edges a texture is clamped, repeated or mirrored" {
+    // Six samples over texels -2 to 4 of a texture of two.
+    const texture: Texture = .{ .texels = &red_blue, .width = 2, .height = 1 };
+    var out: [6]u32 = undefined;
+    const t = target(6, 1, 1);
+    const where = rectangle(0, 0, 6, 1);
+    const texels = [8]f32{ -2, 0, 4, 0, 4, 1, -2, 1 };
+    inline for (.{ 0, SMOOTH }) |smooth| {
+        try drawTextured(&t, &where, &white4, &texels, &identity, smooth, texture, &out);
+        try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_red, opaque_red, opaque_blue, opaque_blue, opaque_blue }, &out);
+        try drawTextured(&t, &where, &white4, &texels, &identity, smooth | REPEAT, texture, &out);
+        try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_blue, opaque_red, opaque_blue, opaque_red, opaque_blue }, &out);
+        try drawTextured(&t, &where, &white4, &texels, &identity, smooth | MIRROR, texture, &out);
+        try testing.expectEqualSlices(u32, &.{ opaque_blue, opaque_red, opaque_red, opaque_blue, opaque_blue, opaque_red }, &out);
+        // Repeated where both are asked for, as the GPU path's sampler is.
+        try drawTextured(&t, &where, &white4, &texels, &identity, smooth | REPEAT | MIRROR, texture, &out);
+        try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_blue, opaque_red, opaque_blue, opaque_red, opaque_blue }, &out);
+    }
+}
+
+test "a smoothed texture mixes the texels about a place, past an edge as it wraps" {
+    const texture: Texture = .{ .texels = &red_blue, .width = 2, .height = 1 };
+    var out: [1]u32 = undefined;
+    const t = target(1, 1, 1);
+    const where = rectangle(0, 0, 1, 1);
+    // The one sample at texel 0.75 across: a quarter of the way from the first's centre.
+    const between = [8]f32{ 0.25, 0, 1.25, 0, 1.25, 1, 0.25, 1 };
+    try drawTextured(&t, &where, &white4, &between, &identity, SMOOTH, texture, &out);
+    try testing.expectEqual(@as(u32, 0xffbf0040), out[0]);
+    try drawTextured(&t, &where, &white4, &between, &identity, 0, texture, &out);
+    try testing.expectEqual(opaque_red, out[0]);
+
+    // At 0.25, a quarter before the first's centre: the last texel's quarter where it repeats,
+    // the first alone where it is clamped or mirrored.
+    const before = [8]f32{ -0.25, 0, 0.75, 0, 0.75, 1, -0.25, 1 };
+    try drawTextured(&t, &where, &white4, &before, &identity, SMOOTH | REPEAT, texture, &out);
+    try testing.expectEqual(@as(u32, 0xffbf0040), out[0]);
+    try drawTextured(&t, &where, &white4, &before, &identity, SMOOTH, texture, &out);
+    try testing.expectEqual(opaque_red, out[0]);
+    try drawTextured(&t, &where, &white4, &before, &identity, SMOOTH | MIRROR, texture, &out);
+    try testing.expectEqual(opaque_red, out[0]);
+
+    // At 1.75, a quarter past the last's centre: the first texel's quarter where it repeats,
+    // the last alone else.
+    const after = [8]f32{ 1.25, 0, 2.25, 0, 2.25, 1, 1.25, 1 };
+    try drawTextured(&t, &where, &white4, &after, &identity, SMOOTH | REPEAT, texture, &out);
+    try testing.expectEqual(@as(u32, 0xff4000bf), out[0]);
+    try drawTextured(&t, &where, &white4, &after, &identity, SMOOTH, texture, &out);
+    try testing.expectEqual(opaque_blue, out[0]);
+    try drawTextured(&t, &where, &white4, &after, &identity, SMOOTH | MIRROR, texture, &out);
+    try testing.expectEqual(opaque_blue, out[0]);
+}
+
+test "a smoothed texel's weight is a float's, not a fraction of 256" {
+    // A 512th past the first texel's centre of two: the second's weight is that.
+    const first, const second, const weight = Sampler.about((0.5 + 1.0 / 512.0) / 2.0, 2, .clamp);
+    try testing.expectEqual(@as(i32, 0), first);
+    try testing.expectEqual(@as(i32, 1), second);
+    try testing.expectEqual(@as(f32, 1.0 / 512.0), weight);
+
+    // The edges' texels twice where it is clamped or mirrored, the other edge's where it repeats.
+    try testing.expectEqual(.{ @as(i32, 0), @as(i32, 0), @as(f32, 0.5) }, Sampler.about(0, 4, .clamp));
+    try testing.expectEqual(.{ @as(i32, 3), @as(i32, 0), @as(f32, 0.5) }, Sampler.about(0, 4, .repeat));
+    try testing.expectEqual(.{ @as(i32, 0), @as(i32, 0), @as(f32, 0.5) }, Sampler.about(0, 4, .mirror));
+    // The far edge is the float below 1, so its weight is short of a half by the size's rounding.
+    const short = below_one * 4.0 - 0.5 - 3.0;
+    try testing.expectEqual(.{ @as(i32, 3), @as(i32, 3), short }, Sampler.about(2, 4, .clamp));
+    try testing.expectEqual(.{ @as(i32, 3), @as(i32, 3), short }, Sampler.about(1, 4, .mirror));
+    // No number is the first texel's clamped, and within the texture whatever wraps it.
+    const nan = std.math.nan(f32);
+    try testing.expectEqual(@as(i32, 0), Sampler.about(nan, 4, .clamp)[0]);
+    inline for (.{ Wrap.repeat, Wrap.mirror }) |wrap| {
+        const a, const b, _ = Sampler.about(nan, 4, wrap);
+        try testing.expect(a >= 0 and a < 4 and b >= 0 and b < 4);
+    }
+}
+
+test "an unsmoothed texel is found from 16 bits of a turn of the texture, cut towards zero" {
+    // Every texel's centre is its own, at any width.
+    for ([_]u32{ 1, 2, 3, 255, 256, 257, 1000, 4096, 32767 }) |width| {
+        var x: u32 = 0;
+        while (x < width) : (x += @max(1, width / 97)) {
+            const u = (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(width));
+            inline for (.{ Wrap.clamp, Wrap.repeat, Wrap.mirror }) |wrap| {
+                try testing.expectEqual(x, (Sampler.turn(u, wrap) * width) >> 16);
+            }
+        }
+    }
+
+    // A third of a turn is 21845 of 65536 places, which times three is short of the second
+    // texel: a place on a texel's edge may be the texel's before it.
+    try testing.expectEqual(@as(u32, 0), (Sampler.turn(1.0 / 3.0, .repeat) * 3) >> 16);
+    // Less than a place below nothing is the first place, not the last, where it repeats;
+    // and a whole place below it the last.
+    try testing.expectEqual(@as(u32, 0), Sampler.turn(-0.5 / 65536.0, .repeat));
+    try testing.expectEqual(@as(u32, 65535), Sampler.turn(-1.0 / 65536.0, .repeat));
+    // Clamped, the last place is the most; mirrored, an odd turn runs back.
+    try testing.expectEqual(@as(u32, 65535), Sampler.turn(7, .clamp));
+    try testing.expectEqual(@as(u32, 0), Sampler.turn(-7, .clamp));
+    try testing.expectEqual(@as(u32, 0), Sampler.turn(std.math.nan(f32), .clamp));
+    try testing.expectEqual(@as(u32, 65535 - 16384), Sampler.turn(1.25, .mirror));
+    try testing.expectEqual(@as(u32, 16384), Sampler.turn(2.25, .mirror));
+    try testing.expectEqual(@as(u32, 16383), Sampler.turn(-0.25, .mirror));
+}
+
+test "a triangle whose last vertex samples the stage reads the stage's pixel under each sample" {
+    // Sixteen texels, each its own: opaque_red its column, green its row.
+    var bytes: [64]u8 = undefined;
+    for (0..16) |i| bytes[i * 4 ..][0..4].* = .{ @intCast((i % 4) * 16), @intCast((i / 4) * 16), 0, 255 };
+    const texture: Texture = .{ .texels = &bytes, .width = 4, .height = 4 };
+    var out: [64]u32 = undefined;
+    var t = target(8, 8, 1);
+    const where = rectangle(0, 0, 8, 8);
+    const on_stage: [8]f32 = @splat(-1e30);
+    try drawTextured(&t, &where, &white4, &on_stage, &identity, REPEAT, texture, &out);
+    for (0..8) |y| {
+        for (0..8) |x| try testing.expectEqual(0xff000000 | @as(u32, @intCast(((x % 4) * 16) << 16 | ((y % 4) * 16) << 8)), out[y * 8 + x]);
+    }
+
+    // A stage shown twice as large, and moved by two samples: a stage's pixel is two samples
+    // a side, the first of them the target's third.
+    t.stage = .{ -2, -2, 1, 0.5 };
+    try drawTextured(&t, &where, &white4, &on_stage, &identity, REPEAT, texture, &out);
+    for (0..8) |y| {
+        for (0..8) |x| {
+            const sx = ((x + 6) / 2) % 4;
+            const sy = ((y + 6) / 2) % 4;
+            try testing.expectEqual(0xff000000 | @as(u32, @intCast((sx * 16) << 16 | (sy * 16) << 8)), out[y * 8 + x]);
+        }
+    }
+
+    // The last vertex, GL's provoking one, says which a triangle is. With texel (0, 0) there
+    // and the others on the stage, their texels are their places, so a sample's is its x part
+    // way along the first edge alone: the first row's texel of its column.
+    t.stage = .{ 0, 0, 1, 1 };
+    const colors: [3]u32 = @splat(white);
+    const corner = [6]f32{ 0, 0, 4, 0, 0, 4 };
+    var mixed: Fill = .{ .positions = &corner, .colors = &colors, .indices = &.{ 0, 1, 2 }, .row = &identity, .flags = 0, .texels = &.{ -1e30, 0, -1e30, 0, 0, 0 }, .texture = texture };
+    try draw(testing.allocator, &t, &.{mixed}, &out, band_samples);
+    try testing.expectEqual(@as(u32, 0xff000000), out[0]);
+    try testing.expectEqual(@as(u32, 0xff100000), out[1]);
+    try testing.expectEqual(@as(u32, 0xff000000), out[8]);
+    try testing.expectEqual(@as(u32, 0xff100000), out[9]);
+    // The other way about, the stage's pixel whatever the others' texels are.
+    mixed.texels = &.{ 0, 0, 0, 0, -1e30, 0 };
+    try draw(testing.allocator, &t, &.{mixed}, &out, band_samples);
+    try testing.expectEqual(@as(u32, 0xff101000), out[9]);
+}
+
+test "a texture of no size, of bytes that are not its size's or past the limit, and texels not its vertices' draw nothing" {
+    var out: [4]u32 = undefined;
+    const t = target(2, 2, 1);
+    const where = rectangle(0, 0, 2, 2);
+    const bytes = [8]u8{ 255, 0, 0, 255, 0, 0, 255, 255 };
+    const refused = [_]Texture{
+        .{ .texels = &bytes, .width = 0, .height = 1 },
+        .{ .texels = &bytes, .width = 2, .height = 0 },
+        .{ .texels = &bytes, .width = 1, .height = 1 },
+        .{ .texels = &bytes, .width = 2, .height = 2 },
+        .{ .texels = &bytes, .width = max_texture + 1, .height = 1 },
+    };
+    for (refused) |texture| {
+        try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, &where, &identity, 0, texture, &out));
+    }
+
+    const texture: Texture = .{ .texels = &bytes, .width = 2, .height = 1 };
+    try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, where[0..6], &identity, 0, texture, &out));
+    try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, &where, &identity, 16, texture, &out));
+    try drawTextured(&t, &where, &white4, &where, &identity, SMOOTH | MIRROR | SNAP, texture, &out);
 }

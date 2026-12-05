@@ -181,7 +181,24 @@ names a geometry of the renderer's, in draw order, under a row of its
 with `RASTER_SNAP`; and `finish(into)` draws them and writes the bitmap's
 pixels, premultiplied ARGB, or returns false where the module could not
 take the draw. The arrays are read by `finish`, copied into the module
-once, and none is kept. An instance a draw grew past 16 MiB is kept while
+once, and none is kept.
+
+A fill given `texels` and a `RasterTexture` besides is a bitmap fill: its
+texture's premultiplied RGBA bytes (or the one colour of a texture of no
+pixels) read at each sample's texel, made straight, times the vertices'
+colours, as the fill program's fragment shader has it; nearest or, with
+`RASTER_SMOOTH`, the four texels about it mixed, and past its edges
+clamped, or repeated or mirrored with `RASTER_REPEAT` and `RASTER_MIRROR`.
+A vertex whose texel is the renderer's `TARGET_TEXEL` samples the stage's
+pixel under each sample, by the target's `stage` (the stage fill program's
+`uStage`). The instance keeps a copy of each texture a draw named, by its
+`id`, and a later draw copies its pixels in again only where its
+`generation`, `version` or size is another (`holdsTexture`), until
+`dropTexture(id)` or the instance goes: the copies are a cache, and the
+caller keeps the pixels of whatever it may name again. A draw that runs
+out of memory holding other draws' textures lets those go and runs again.
+
+An instance a draw grew past 16 MiB is kept while
 draws as large follow, which would each grow a new one's memory again, and
 let go of as the first draw needing at most 8 MiB, or under a quarter of
 what it holds, begins, or by `release()`. It is one call into the module a draw
@@ -214,14 +231,33 @@ tests draw with, sample for sample:
   interpolation's error, bounded for each triangle, cannot reach a
   rounding, and sample by sample elsewhere (`{ exact: true }` shades every
   sample so, for tests);
-- the halving rounds the mean of four samples to nearest, a half up.
-  SwiftShader's, a linear texture read between four texels, rounds a half
-  up or down by where the pixel lies, which the kernel does not follow.
+- a texture is read as SwiftShader's sampler reads an RGBA8 one through
+  `textureLod` (its `SamplerCore.cpp`). Unsmoothed, a coordinate is cut,
+  towards zero, to 16 bits of a turn of the texture, and the texel is that
+  place times the size cut again: a place just below nothing is the first
+  texel, not the last, where it repeats, and one exactly on a texel's edge
+  may be the texel before (a third of the way across three texels is).
+  Smoothed, the coordinate is taken into one turn in f32, kept under 1,
+  and the four texels about it are mixed as `a + f * (b - a)`, across and
+  then down, with `f` the f32 fraction itself, not 8 bits of it, on
+  channels held as `byte * 256` and normalized after the mixing by the
+  float nearest 1/65280. A texel's colour is made straight by a division
+  by its alpha, not by a product with the reciprocal;
+- the stage's pixel under a sample is `floor(f + 1/64) + 0.5` of the
+  sample's centre taken to the stage (`stageFillFragment`), and a triangle
+  samples it or not by its last vertex, GL's provoking one;
+- the halving rounds the mean of four samples to nearest, a half up, in
+  whole numbers, as the WebGL backend halves a draw's samples.
 
 `node tests/player/raster-kernel.ts [--gpu] [cases]` holds it to the WebGL
 backend's snapshot in Chrome on random scenes: every sample's bytes the
-GPU's before the halving, and each halved channel within its halves' two
-roundings. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+GPU's before the halving, and each halved pixel's after it.
+`node tests/player/raster-textures.ts [--gpu] [cases]` does so for
+textured fills: random
+textures of 1 to 756 texels a side read every way, about them, across
+their edges, far past them, a hair either side of an edge, and at the
+stage's pixel on targets moved and zoomed, under colour transforms, with
+textures named again, changed and dropped between draws. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
