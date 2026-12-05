@@ -67,9 +67,40 @@ export interface RunOptions {
   isolated?: boolean;
   /** More switches for Chrome. */
   args?: string[];
+  /**
+   * What draws BitmapData's draws of display objects (page.ts's ?drawer):
+   * the CPU's drawer, or both it and the GPU's, each draw compared; the
+   * stage's WebGL view by default.
+   */
+  drawer?: "cpu" | "check";
 }
 
 const QUALITIES = ["low", "medium", "high", "best"];
+
+/** A draw the CPU's drawer and the GPU's drew apart, under the `drawer` option's check (check-drawer.ts). */
+export interface DrawMismatch {
+  /** Which draw of the run, from 1. */
+  draw: number;
+  width: number;
+  height: number;
+  samples: number;
+  outliers: number;
+  maxDifference: number;
+  /** Each drawer's pixels as premultiplied RGBA, for the first few mismatches. */
+  gpu?: Uint8Array;
+  cpu?: Uint8Array;
+}
+
+/** What the CPU's drawer drew under the `drawer` option (page.ts's DrawerRun). */
+export interface DrawerResult {
+  /** Draws asked of the checking drawer, and of those, those compared; 0 under cpu. */
+  draws: number;
+  compared: number;
+  /** Draws the CPU left something out of, and those it refused, not compared. */
+  unsupported: number;
+  refused: number;
+  mismatches: DrawMismatch[];
+}
 
 export interface PlayerResult {
   images: Map<number, Uint8Array>;
@@ -77,6 +108,8 @@ export interface PlayerResult {
   trace: string[];
   /** What drew: the GL renderer's name. */
   gl: string;
+  /** What the CPU's drawer drew, under the `drawer` option. */
+  drawer: DrawerResult | null;
   /** What stopped the player, if anything. */
   error: string | null;
 }
@@ -166,7 +199,7 @@ export async function withPage<T>(
   gpu = false,
   options: RunOptions = {},
 ): Promise<T> {
-  const { timeout, mounts, csp, page = "", isolated = true, args = [] } = options;
+  const { timeout, mounts, csp, page = "", isolated = true, args = [], drawer } = options;
   const { server, url } = await serve(mounts, csp, isolated);
   const profile = mkdtempSync(join(tmpdir(), "swf2es-chrome-"));
   let chrome: ChildProcess | null = null;
@@ -245,10 +278,12 @@ export async function withPage<T>(
     // brings a crashed page back in a new renderer.
     const fresh = async () => {
       // The checked build's tests have the player check its own shortcuts
-      // too, and SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal (page.ts).
+      // too, SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal, and the drawer
+      // option draws BitmapData's draws on the CPU (page.ts).
       const flags = [
         ...(process.env.SWF2ES_CHECKED ? ["checked"] : []),
         ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
+        ...(drawer ? [`drawer=${drawer}`] : []),
       ];
       await devtools.send("Page.navigate", {
         url: `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`,
@@ -324,6 +359,22 @@ function within<T>(answer: Promise<T>, ms: number, late: string): Promise<T> {
   return Promise.race([answer, expired]).finally(() => clearTimeout(timer));
 }
 
+/** DrawerResult as the page answers it, each mismatch's pixels in base64. */
+interface PageDrawerResult extends Omit<DrawerResult, "mismatches"> {
+  mismatches: (Omit<DrawMismatch, "gpu" | "cpu"> & { gpu?: string; cpu?: string })[];
+}
+
+function drawerResult({ mismatches, ...counts }: PageDrawerResult): DrawerResult {
+  const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
+  return {
+    ...counts,
+    mismatches: mismatches.map(({ gpu, cpu, ...m }) => ({
+      ...m,
+      ...(gpu && cpu ? { gpu: bytes(gpu), cpu: bytes(cpu) } : {}),
+    })),
+  };
+}
+
 /**
  * Run each job in the player, in one browser. With a timeout, in ms, a
  * job's script that runs longer is stopped, its error "timeout", and the
@@ -352,6 +403,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               images: Record<string, string>;
               trace: string[];
               gl: string;
+              drawer: PageDrawerResult | null;
               error: string | null;
             }
           | undefined;
@@ -416,6 +468,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           images,
           trace: value?.trace ?? [],
           gl: value?.gl ?? "unknown",
+          drawer: value?.drawer ? drawerResult(value.drawer) : null,
           error,
         };
         results.push(result);

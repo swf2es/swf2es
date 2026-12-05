@@ -25,6 +25,7 @@ import {
   airLibrary,
   Container,
   type DisplayObject,
+  type Drawer,
   type FetchHost,
   type FetchProgress,
   type FetchRequest,
@@ -68,6 +69,7 @@ import {
   SUB_RUN_INTS,
   walkCensus,
 } from "./census.ts";
+import { CheckingDrawer, type CountingDrawer, type DrawChecks } from "./check-drawer.ts";
 import {
   avm1Options,
   describe,
@@ -128,12 +130,100 @@ if (new URLSearchParams(location.search).has("checked")) {
   RenderView.checkSpans = true;
 }
 
+// What draws BitmapData's draws of display objects in runSwf: the stage's WebGL view, as a host
+// has it, by default; under ?drawer=cpu the CPU's drawer (@swf2es/player/cpu), the stage still
+// drawn by WebGL, so that a case's references hold its draws; under ?drawer=check both, each draw
+// compared and the GPU's kept (check-drawer.ts). chrome.ts's `drawer` option sets it.
+const DRAWER = new URLSearchParams(location.search).get("drawer") ?? "gpu";
+if (!["gpu", "cpu", "check"].includes(DRAWER)) {
+  throw new Error(`?drawer=${DRAWER}: not gpu, cpu or check`);
+}
+
+/** What the drawer drew under ?drawer=cpu or check: DrawChecks, each mismatch's pixels as RGBA in base64. */
+interface DrawerRun extends Omit<DrawChecks, "mismatches"> {
+  mismatches: (Omit<DrawChecks["mismatches"][number], "gpu" | "cpu"> & {
+    gpu?: string;
+    cpu?: string;
+  })[];
+}
+
+/**
+ * The drawer of BitmapData's draws for `surface`'s page under DRAWER, and the
+ * CPU's drawer it draws with, if any, for the caller to destroy.
+ */
+async function drawerFor(
+  surface: RenderView,
+): Promise<{ drawer: Drawer; cpu: CountingDrawer | null; checking: CheckingDrawer | null }> {
+  if (DRAWER === "gpu") {
+    return { drawer: surface, cpu: null, checking: null };
+  }
+
+  // The GPU's texture limit, at most the CPU's, so that a draw takes the same samples on either.
+  const { cpuDrawer } = await import("@swf2es/player/cpu");
+  const gl = surface.gl;
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  const cpu = cpuDrawer({ textureLimit: Math.min(limit, 32768) });
+  if (DRAWER === "cpu") {
+    return { drawer: cpu, cpu, checking: null };
+  }
+
+  const checking = new CheckingDrawer(surface, cpu);
+  return { drawer: checking, cpu, checking };
+}
+
+/** Premultiplied ARGB words as RGBA bytes, in base64, for node to write as a PNG (run.ts). */
+function rgbaBase64(words: Uint32Array): string {
+  const bytes = new Uint8Array(words.length * 4);
+  for (let i = 0, at = 0; i < words.length; i++, at += 4) {
+    const pixel = words[i];
+    bytes[at] = pixel >>> 16;
+    bytes[at + 1] = pixel >>> 8;
+    bytes[at + 2] = pixel;
+    bytes[at + 3] = pixel >>> 24;
+  }
+
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+
+  return btoa(text);
+}
+
+/** What `cpu` and `checking` came to, as runSwf answers it. */
+function drawerRun(cpu: CountingDrawer | null, checking: CheckingDrawer | null): DrawerRun | null {
+  if (!cpu) {
+    return null;
+  }
+
+  if (!checking) {
+    return {
+      draws: 0,
+      compared: 0,
+      unsupported: cpu.unsupported,
+      refused: cpu.refused,
+      mismatches: [],
+    };
+  }
+
+  const { mismatches, ...counts } = checking.checks;
+  return {
+    ...counts,
+    mismatches: mismatches.map(({ gpu, cpu, ...m }) => ({
+      ...m,
+      ...(gpu && cpu ? { gpu: rgbaBase64(gpu), cpu: rgbaBase64(cpu) } : {}),
+    })),
+  };
+}
+
 interface Run {
   images: Record<number, string>;
   /** What the SWF's scripts traced, a line each. */
   trace: string[];
   /** What drew: the GL renderer's name. */
   gl: string;
+  /** What the CPU's drawer drew, under ?drawer=cpu or check. */
+  drawer: DrawerRun | null;
   error: string | null;
 }
 
@@ -576,6 +666,8 @@ async function runSwf(
   const trace: string[] = [];
   let gl = "none";
   let scripting: Scripting | null = null;
+  let cpu: CountingDrawer | null = null;
+  let checking: CheckingDrawer | null = null;
   const uncaught: unknown[] = [];
   // A run ends at the first error nothing caught, after the frame it came in.
   const stopOnUncaught = () => {
@@ -610,12 +702,14 @@ async function runSwf(
     output.height = Math.round(player.height * shownAt);
     document.body.replaceChildren(output);
     // BitmapData.draw of a display object renders with it, from the document class on.
+    const drawers = await drawerFor(surface);
+    ({ cpu, checking } = drawers);
     if (scripting) {
-      scripting.drawer = surface;
+      scripting.drawer = drawers.drawer;
     }
 
     if (player.avm1) {
-      player.avm1.drawer = surface;
+      player.avm1.drawer = drawers.drawer;
     }
 
     await player.start();
@@ -660,9 +754,11 @@ async function runSwf(
       }
     });
     surface.destroy();
-    return { images, trace, gl, error: null };
+    return { images, trace, gl, drawer: drawerRun(cpu, checking), error: null };
   } catch (e) {
-    return { images, trace, gl, error: describe(e, scripting) };
+    return { images, trace, gl, drawer: drawerRun(cpu, checking), error: describe(e, scripting) };
+  } finally {
+    cpu?.destroy();
   }
 }
 
