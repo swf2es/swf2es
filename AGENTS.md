@@ -325,15 +325,14 @@ of its own.
   method's output never depends on what was compiled before it.
   `codegen.wasm` may import only `env.abort`; a unit test enforces this.
 - **Package boundaries.** `native` and `context3d` depend on nothing, `format` on `native`,
-  `render` on `context3d` and, in `render/cpu` alone, `native`, `codegen` and `runtime` on
-  `format`, `cli` on `format`, `codegen`,
-  `runtime` and `player` (its libraries alone), `player` on `format`, `codegen`, `runtime`,
-  `context3d`, `native` and `render`, `player-hosts` on `player`, `web` on
-  `codegen`, `format`, `player` and `player-hosts`, and `swf2es`, the browser build,
-  on `codegen`, `player-hosts` and `web`, which it bundles. `codegen` never imports the
-  runtime implementation. `native`, `format`, `codegen`, `runtime`, `context3d`'s and
-  `render`'s cores, and `render/cpu` load no DOM or node types. Apps
-  (`apps/*`) may use any package; no package may use an app.
+  `render` on `context3d` (and `native`, in `render/cpu` alone), `codegen` and `runtime` on
+  `format`, `cli` on `format`, `codegen`, `runtime` and `player` (its libraries alone),
+  `player` on `format`, `codegen`, `runtime`, `context3d`, `native` and `render`,
+  `player-hosts` on `player`, `web` on `codegen`, `format`, `player` and `player-hosts`, and
+  `swf2es`, the browser build, on `codegen`, `player-hosts` and `web`, which it bundles.
+  `codegen` never imports the runtime implementation. `native`, `format`, `codegen`,
+  `runtime`, `context3d`'s and `render`'s cores, and `render/cpu` load no DOM or node types.
+  Apps (`apps/*`) may use any package; no package may use an app.
   `tests/unit/boundaries.test.ts` checks this; change the table there only
   together with docs/architecture/overview.md.
 - **The Tamarin baseline is avmshell's behaviour**, failures included:

@@ -150,6 +150,14 @@ test("only render's src/cpu/ imports native", () => {
     [],
   );
 
+  // Nor through src/cpu/ by a relative path.
+  const throughCpu = files.filter(
+    (file) =>
+      !file.startsWith("cpu/") &&
+      /(?:from|import)\s*\(?\s*"\.\.?\/cpu\//.test(readFileSync(join(src, file), "utf8")),
+  );
+  assert.deepEqual(throughCpu, []);
+
   // Its tsconfig builds src/cpu alone, and the core's and the WebGL backend's take none of it.
   assert.deepEqual(readJsonc("render/tsconfig.cpu.json").include, ["src/cpu"]);
   assert.deepEqual(readJsonc("render/tsconfig.core.json").include, ["src/*.ts"]);

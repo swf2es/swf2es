@@ -116,7 +116,7 @@ over the builtins, then each conformance case (also compiled with asc's
 | `codegen` | bytecode → IR → ES modules, in Zig (`zig/src/`)                 | format                    |
 | `runtime` | AS3 and AVM1 language semantics called by generated code        | format                    |
 | `context3d` | Stage3D's renderer contracts, AGAL translation and optional WebGL2 backend; the WebGL 2 device layer it shares with `render` | — |
-| `render`  | the renderer ([renderer.md](../renderer.md)): scene list, planner, WebGL 2 backend and CPU backend | context3d, and native for the CPU backend alone (`@swf2es/render/cpu`) |
+| `render`  | the renderer ([renderer.md](../renderer.md)): scene list, planner, WebGL 2 backend and CPU backend | context3d (and native, in `@swf2es/render/cpu` alone) |
 | `player`  | display list, timeline, playerglobal, and the view that drives `render` | format, codegen, context3d, native, render, runtime |
 | `cli`     | the `swf2es` command: a SWF's modules ahead of time, ABCs run as avmshell runs them | format, codegen, player (its libraries alone, `@swf2es/player/libraries`), runtime |
 | `player-hosts` | optional hosts for the player: Node TCP and TLS, a WebSocket relay, an IndexedDB module cache, modules compiled ahead of time, Stage3D canvas layers, Web Worker and node threads for `flash.system.Worker` | player |
