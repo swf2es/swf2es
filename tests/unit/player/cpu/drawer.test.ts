@@ -1,16 +1,19 @@
 // The CPU drawer (@swf2es/player/cpu, the CPU rasterizer's design, #1013,
-// slice 1d): BitmapData's draws of display objects on the CPU in node, what
-// it does not draw yet drawn as nothing and counted, its kernel's instance
-// let go of once draws stop coming, as the player's frames tell it.
+// slices 1d and 2a): BitmapData's draws of display objects on the CPU in
+// node, bitmaps and bitmap fills among them, read from their stores as they
+// are now; what it does not draw yet drawn as nothing and counted, its
+// kernel's instance let go of once draws stop coming, as the player's
+// frames tell it.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
-import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore, type GpuCopy } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
 import { CpuDrawer, cpuDrawer } from "../../../../packages/player/dist/cpu/index.js";
+import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import type { Paint } from "../../../../packages/player/dist/display/shapes.js";
@@ -92,6 +95,126 @@ test("what the CPU backend does not draw yet is drawn as nothing and counted", (
   drawDisplayObject(drawer, store, square(), identity, null, "normal", null, 4);
   assert.equal(store.pixels[5 * 20 + 5], RED);
   assert.equal(drawer.unsupported, 1);
+  drawer.destroy();
+});
+
+const BLUE = 0xff0000ff;
+const GREEN = 0xff00ff00;
+
+/** A 2 by 2 store: red and blue above, green and half-transparent white below. */
+function quarters(): BitmapStore {
+  const store = new BitmapStore(2, 2, true, 0);
+  store.pixels.set([RED, BLUE, GREEN, 0x80808080]);
+  return store;
+}
+
+test("a Bitmap and a bitmap fill are drawn from their stores' pixels", () => {
+  const drawer = cpuDrawer();
+  const source = quarters();
+  const into = new BitmapStore(4, 4, true, 0);
+  // A texel a pixel, a pixel right and down.
+  const moved = { ...identity, tx: 1, ty: 1 };
+  drawDisplayObject(drawer, into, new BitmapObject(source), moved, null, "normal", null, 4);
+  assert.deepEqual(Array.from(into.pixels.subarray(4, 12)), [
+    ...[0, RED, BLUE, 0],
+    ...[0, GREEN, 0x80808080, 0],
+  ]);
+
+  // Twice as large, unsmoothed: each texel four pixels. Then a fill of it, repeated over a
+  // square from (2, 3): the texture's corner is the shape's origin, so the square begins
+  // at the texture's first column and second row.
+  const twice = new BitmapStore(4, 4, true, 0);
+  const doubled = { ...identity, a: 2, d: 2 };
+  drawDisplayObject(drawer, twice, new BitmapObject(source), doubled, null, "normal", null, 4);
+  assert.deepEqual(Array.from(twice.pixels.subarray(0, 4)), [RED, RED, BLUE, BLUE]);
+  assert.deepEqual(Array.from(twice.pixels.subarray(8, 12)), [
+    GREEN,
+    GREEN,
+    0x80808080,
+    0x80808080,
+  ]);
+  const tiled = new BitmapStore(6, 6, true, 0);
+  const fill: Paint = {
+    type: "image",
+    image: source,
+    matrix: identity,
+    repeat: true,
+    smooth: false,
+  };
+  drawDisplayObject(drawer, tiled, square(fill), identity, null, "normal", null, 4);
+  const half = 0x80808080;
+  assert.deepEqual(Array.from(tiled.pixels.subarray(18, 24)), [0, 0, GREEN, half, GREEN, half]);
+  assert.deepEqual(Array.from(tiled.pixels.subarray(24, 30)), [0, 0, RED, BLUE, RED, BLUE]);
+  assert.deepEqual(Array.from(tiled.pixels.subarray(0, 18)), new Array(18).fill(0));
+
+  // A store still the one colour it was made of is a texture of no pixels.
+  const plain = new BitmapStore(3, 3, false, 0x336699);
+  const over = new BitmapStore(3, 3, true, 0);
+  drawDisplayObject(drawer, over, new BitmapObject(plain), identity, null, "normal", null, 4);
+  assert.ok(over.pixels.every((pixel) => pixel === 0xff336699));
+  assert.equal(drawer.unsupported, 0);
+  assert.equal(drawer.refused, 0);
+  drawer.destroy();
+});
+
+test("a store's pixels changed since it was drawn are the next draw's", () => {
+  const drawer = cpuDrawer();
+  const source = quarters();
+  const bitmap = new BitmapObject(source);
+  const draw = () => {
+    const into = new BitmapStore(2, 2, true, 0);
+    drawDisplayObject(drawer, into, bitmap, identity, null, "normal", null, 4);
+    return Array.from(into.pixels);
+  };
+  assert.deepEqual(draw(), [RED, BLUE, GREEN, 0x80808080]);
+  source.setPixel32(0, 0, BLUE);
+  assert.deepEqual(draw(), [BLUE, BLUE, GREEN, 0x80808080]);
+  source.fillRect({ x: 0, y: 0, width: 2, height: 2 }, GREEN);
+  assert.deepEqual(draw(), [GREEN, GREEN, GREEN, GREEN]);
+  drawer.destroy();
+});
+
+test("a store a GPU's draw left newest on the GPU is read back for the CPU's draw of it", () => {
+  // As under the page's ?drawer=check, where the GPU's drawer draws into a store's texture and
+  // leaves the pixels there (drawnOnGpu), and the CPU's drawer, a view of its own, next draws
+  // an object that shows that store: its texture is made of the store's texels, which the
+  // store reads back from the GPU's copy, once for each draw into it.
+  const drawer = cpuDrawer();
+  const source = quarters();
+  const bitmap = new BitmapObject(source);
+  const draw = () => {
+    const into = new BitmapStore(2, 2, true, 0);
+    drawDisplayObject(drawer, into, bitmap, identity, null, "normal", null, 4);
+    return Array.from(into.pixels);
+  };
+  assert.deepEqual(draw(), [RED, BLUE, GREEN, 0x80808080]);
+
+  let reads = 0;
+  let onGpu = Uint32Array.of(GREEN, GREEN, BLUE, BLUE);
+  const copy: GpuCopy = {
+    version: 0,
+    read: () => {
+      reads++;
+      return onGpu.slice();
+    },
+    copy: () => false,
+    fill: () => false,
+    destroy: () => {},
+  };
+  source.drawnOnGpu(copy);
+  assert.ok(source.newerOnGpu);
+  assert.deepEqual(draw(), [GREEN, GREEN, BLUE, BLUE]);
+  assert.equal(reads, 1);
+  assert.ok(!source.newerOnGpu);
+  // Drawn again with nothing drawn into it since, it is not read again.
+  assert.deepEqual(draw(), [GREEN, GREEN, BLUE, BLUE]);
+  assert.equal(reads, 1);
+
+  onGpu = Uint32Array.of(RED, RED, RED, RED);
+  source.drawnOnGpu(copy);
+  assert.deepEqual(draw(), [RED, RED, RED, RED]);
+  assert.equal(reads, 2);
+  assert.equal(drawer.unsupported, 0);
   drawer.destroy();
 });
 

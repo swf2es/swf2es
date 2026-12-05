@@ -1,8 +1,8 @@
 {
   "avm1-draw-erase": 11,
   "avm1-drawing-swf8": 33,
-  "bitmap-placement": 0,
-  "bitmap-rects": 0,
+  "bitmap-placement": 1,
+  "bitmap-rects": 230,
   "blend-nested-invert": 0,
   "displacement-draw": 3,
   "draw-erase": 14,
@@ -23,6 +23,6 @@
   "line-order": 1,
   "scale9-changes": 3,
   "text-advanced-draw": 0,
-  "text-autosize-text-later": 0,
+  "text-autosize-text-later": 2,
   "three-d-mixed": 0
 }

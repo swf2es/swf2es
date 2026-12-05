@@ -69,9 +69,9 @@ export class CpuDrawer implements Drawer {
 
   /**
    * Draws that drew less than asked: those that asked for what the CPU
-   * backend does not draw yet (masks, layers, filters, textures, gradients
-   * and the rest), drawn as nothing; and those whose device text was left
-   * out, which no canvas rasterizes in node, drawn without it.
+   * backend does not draw yet (masks, layers, filters, gradients and the
+   * rest), drawn as nothing; and those whose device text was left out,
+   * which no canvas rasterizes in node, drawn without it.
    */
   get unsupported(): number {
     return this.undrawn;
