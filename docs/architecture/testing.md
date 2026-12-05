@@ -140,6 +140,25 @@ docs/cpu-raster.md that draws them, those that decode PNG, GIF or JPEG
 images, and one that waits for a sound's end. They run too, and must still
 differ: one that passes fails the run until it is taken off the list.
 
+In Chrome, the page draws BitmapData's draws of display objects on the CPU
+too under a flag (`page.ts`'s `?drawer`, `run.ts --drawer`), the stage
+still drawn by WebGL. Under `cpu` the CPU's drawer draws them alone, so
+that a case's references hold its draws: `run.ts` plays `CPU_CASES`, the
+cases whose draws the slices of docs/cpu-raster.md have taught the CPU so
+far. Under `check` both drawers draw each one (`check-drawer.ts`): the
+GPU's pixels are kept, so the frames are those of a run without the flag,
+and the CPU's are compared with them by the image tests' rule
+(`compare.ts`) at section 5's tolerance, 0 for the solid fills and colour
+transforms it draws yet. A draw drawn apart fails its case, its two
+snapshots and their difference written to `out/<case>/draw-<n>.*`; one the
+CPU leaves out or refuses is counted, not compared. `run.ts` plays
+`CHECK_CASES`, every case that draws display objects into bitmaps, and
+fails one that draws and is not listed, or is listed and draws nothing, so
+that a run of every case (`--drawer check --all`) keeps the list whole.
+The CPU's kernel matches SwiftShader byte for byte, so on CI's renderer
+the comparison is exact; both runs are part of `pnpm test` (about 25
+seconds).
+
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig
 modules built again and held to their digests, and the generated code held
