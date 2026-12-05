@@ -39,3 +39,8 @@ test("the worker script's modules import one another by relative paths within th
     assert.doesNotMatch(source, /sourceMappingURL/, file);
   }
 });
+
+test("the tree holds no CPU backend, which no worker imports", () => {
+  assert.ok(existsSync(join(tree, "render/index.js")), "no dist/thread/: pnpm build");
+  assert.ok(!existsSync(join(tree, "render/cpu")), "render/cpu is in the workers' tree");
+});

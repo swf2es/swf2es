@@ -5,8 +5,8 @@
 // they are named, so a draw copies its geometry into the module once and
 // keeps none of it after. Its own instance, as each of the module's
 // wrappers has: one that a draw grew past KEEP_BYTES is held, with its
-// memory, until the next draw begins, which lets go of it and makes another
-// (or until `release`).
+// memory, while large draws follow it, and let go of as the first draw
+// far smaller begins, which makes another (or by `release`).
 import { renderInstance } from "./module.js";
 
 interface RasterExports {
@@ -56,7 +56,10 @@ const FILL = 28;
 const ROW_FLOATS = 16;
 /** The most a draw copies in; the module's memory holds its pixels and what it sets up besides. */
 const INPUT_BYTES = 48 << 20;
-/** The memory an instance goes on with; one grown past it is let go of as the next draw starts. */
+/**
+ * The memory an instance goes on with; one grown past it is let go of as a
+ * draw far smaller starts (room).
+ */
 const KEEP_BYTES = 16 << 20;
 
 export class RasterKernel {
@@ -187,7 +190,7 @@ export class RasterKernel {
       return false;
     }
 
-    const input = this.room(bytes);
+    const input = this.room(bytes, bytes + pixels * 4);
     if (!input) {
       return false;
     }
@@ -260,16 +263,24 @@ export class RasterKernel {
   }
 
   /**
-   * An input of `bytes` in an arena reset for the draw, or 0: an instance
-   * made where there is none, one grown past KEEP_BYTES made anew.
+   * An input of `bytes` in an arena reset for a draw that takes about
+   * `need` bytes of memory with its pixels, or 0: an instance made where
+   * there is none, one grown past KEEP_BYTES made anew for a draw far
+   * smaller than it.
    */
-  private room(bytes: number): number {
+  private room(bytes: number, need: number): number {
     if (this.broken) {
       return 0;
     }
 
-    // Grown past what it keeps by a large draw before, it goes, and its memory with it.
-    if (this.wasm && this.wasm.memory.buffer.byteLength > KEEP_BYTES) {
+    // Grown past what it keeps by a large draw before, it goes, and its memory with it, once a
+    // draw comes that needs half what it keeps, or a quarter of what it holds. Not before: a
+    // large draw in a new instance spends about a quarter of a millisecond a MiB growing its
+    // memory again, 17 ms of a 4096 by 4096 draw's 50 at a sample a pixel, every time a run of
+    // them repeats it. Nor at what it keeps: `need` leaves out the module's own memory, so
+    // draws needing just under it grow a new instance past it, each to be let go of again.
+    const held = this.wasm ? this.wasm.memory.buffer.byteLength : 0;
+    if (held > KEEP_BYTES && (need <= KEEP_BYTES / 2 || need < held / 4)) {
       this.release();
     }
 

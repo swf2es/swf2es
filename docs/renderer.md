@@ -560,6 +560,32 @@ surfaces draw on canvases of their own below the stage's for now; once
 they share the stage's context, the single state cache is what lets them
 compose with the display list without copies.
 
+**The CPU backend** (`@swf2es/render/cpu`, `CpuBackend`) executes the
+same commands on the CPU, for BitmapData's draws where there is no GPU or
+its result would only be read back (the CPU rasterizer's design, #1013).
+Each draw is one call into native's raster kernel (`RasterKernel`,
+`@swf2es/native/render`), which works SwiftShader's arithmetic: the view
+and unit the WebGL backend's `drawInto` sets for a draw's layer, each
+fill's geometry under its row, snapped where `SNAP` says, and the target
+halved from its samples as `drawSampled` halves it. So far it draws CLEAR
+and RUN of untextured fills, under their rows' transforms and colour
+transforms; `supports` says whether a frame's commands ask for no more
+(no mask, layer, filter, kept or held output, texture, mesh, plane,
+shader fill, radial gradient, advanced text or stage-pixel fill, and no
+geometry whose arrays a GPU's copy let go of), and a draw that asks more
+is drawn as nothing, for the caller to draw elsewhere or count.
+`snapshot` gives RGBA bytes as the interface says; `snapshotArgb` gives the
+kernel's premultiplied ARGB words, as BitmapData holds its pixels, with no
+swap there and back. It draws no stage frame (`execute` presents
+nothing), holds no texture, and is never lost or stale. Its texture limit
+is the kernel's 32768 samples a side unless its `textureLimit` option names
+a GPU's, as a view that draws on both passes, so that `drawAlone` takes the
+same samples whichever draws. It takes what the registries list as added
+and removed (unless `drainsRegistries` is false, for a view whose GPU
+backend takes them), reading each geometry's arrays from its registry as
+it draws. `tests/unit/render/cpu-backend.test.ts` draws
+scene lists built by hand through it.
+
 ## Alongside
 
 - **Filters and blend modes** are the passes the planner emits: blur,
@@ -599,12 +625,14 @@ compose with the display list without copies.
 
 ## Package
 
-`@swf2es/render` depends on `context3d` alone and knows nothing about
-AS3, timelines or display objects, as codegen knows nothing about the
-runtime. The player depends on it and feeds it scene lists. Like
-context3d, its core (scene list, registries, planner, command buffer)
-loads no DOM types, and its WebGL backend is a sub-path
-(`@swf2es/render/webgl`); `tests/unit/boundaries.test.ts` and
+`@swf2es/render` depends on `context3d`, and on `native` for its CPU
+backend alone, and knows nothing about AS3, timelines or display objects,
+as codegen knows nothing about the runtime. The player depends on it and
+feeds it scene lists. Like context3d, its core (scene list, registries,
+planner, command buffer) loads no DOM types, and its WebGL backend is a
+sub-path (`@swf2es/render/webgl`); so is its CPU backend
+(`@swf2es/render/cpu`), the only part that imports `native`, which loads
+no DOM or node types either; `tests/unit/boundaries.test.ts` and
 [architecture/overview.md](architecture/overview.md#packages) hold it to that.
 
 ## Measuring
