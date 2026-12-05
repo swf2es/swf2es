@@ -183,7 +183,8 @@ pixels, premultiplied ARGB, or returns false where the module could not
 take the draw. The arrays are read by `finish`, copied into the module
 once, and none is kept. An instance a draw grew past 16 MiB is kept while
 draws as large follow, which would each grow a new one's memory again, and
-let go of as the first draw that fits in 16 MiB begins, or by `release()`. It is one call into the module a draw
+let go of as the first draw needing at most 8 MiB, or under a quarter of
+what it holds, begins, or by `release()`. It is one call into the module a draw
 (`src/render/raster.zig`): the vertices go through the fill program's
 vertex arithmetic, each triangle is clipped and set up once, and the
 target is filled a band of rows at a time, small enough to stay in cache,

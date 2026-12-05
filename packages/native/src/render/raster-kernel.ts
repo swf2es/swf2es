@@ -6,7 +6,7 @@
 // keeps none of it after. Its own instance, as each of the module's
 // wrappers has: one that a draw grew past KEEP_BYTES is held, with its
 // memory, while large draws follow it, and let go of as the first draw
-// that fits in KEEP_BYTES begins, which makes another (or by `release`).
+// far smaller begins, which makes another (or by `release`).
 import { renderInstance } from "./module.js";
 
 interface RasterExports {
@@ -58,7 +58,7 @@ const ROW_FLOATS = 16;
 const INPUT_BYTES = 48 << 20;
 /**
  * The memory an instance goes on with; one grown past it is let go of as a
- * draw that fits in it starts.
+ * draw far smaller starts (room).
  */
 const KEEP_BYTES = 16 << 20;
 
@@ -265,8 +265,8 @@ export class RasterKernel {
   /**
    * An input of `bytes` in an arena reset for a draw that takes about
    * `need` bytes of memory with its pixels, or 0: an instance made where
-   * there is none, one grown past KEEP_BYTES made anew for a draw that fits
-   * in it.
+   * there is none, one grown past KEEP_BYTES made anew for a draw far
+   * smaller than it.
    */
   private room(bytes: number, need: number): number {
     if (this.broken) {
@@ -274,10 +274,13 @@ export class RasterKernel {
     }
 
     // Grown past what it keeps by a large draw before, it goes, and its memory with it, once a
-    // draw comes that needs no more than it keeps. Not before: a large draw in a new instance
-    // spends about a quarter of a millisecond a MiB growing its memory again, 17 ms of a
-    // 4096 by 4096 draw's 50 at a sample a pixel, every time a run of them repeats it.
-    if (this.wasm && this.wasm.memory.buffer.byteLength > KEEP_BYTES && need <= KEEP_BYTES) {
+    // draw comes that needs half what it keeps, or a quarter of what it holds. Not before: a
+    // large draw in a new instance spends about a quarter of a millisecond a MiB growing its
+    // memory again, 17 ms of a 4096 by 4096 draw's 50 at a sample a pixel, every time a run of
+    // them repeats it. Nor at what it keeps: `need` leaves out the module's own memory, so
+    // draws needing just under it grow a new instance past it, each to be let go of again.
+    const held = this.wasm ? this.wasm.memory.buffer.byteLength : 0;
+    if (held > KEEP_BYTES && (need <= KEEP_BYTES / 2 || need < held / 4)) {
       this.release();
     }
 
