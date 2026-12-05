@@ -7,6 +7,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GeometryTally } from "./census.ts";
+import type { DrawChecks } from "./check-drawer.ts";
 import { serve } from "./serve.ts";
 
 export interface PlayerJob {
@@ -67,9 +68,22 @@ export interface RunOptions {
   isolated?: boolean;
   /** More switches for Chrome. */
   args?: string[];
+  /**
+   * What draws BitmapData's draws of display objects (page.ts's ?drawer):
+   * the CPU's drawer, or both it and the GPU's, each draw compared; the
+   * stage's WebGL view by default.
+   */
+  drawer?: "cpu" | "check";
 }
 
 const QUALITIES = ["low", "medium", "high", "best"];
+
+/**
+ * What BitmapData's draws of display objects came to (check-drawer.ts):
+ * how many, and under the `drawer` option's check how they compared, each
+ * mismatch's pixels as premultiplied RGBA bytes.
+ */
+export type DrawerResult = DrawChecks<Uint8Array>;
 
 export interface PlayerResult {
   images: Map<number, Uint8Array>;
@@ -77,6 +91,8 @@ export interface PlayerResult {
   trace: string[];
   /** What drew: the GL renderer's name. */
   gl: string;
+  /** What BitmapData's draws came to; null where the page drew none, having stopped first. */
+  drawer: DrawerResult | null;
   /** What stopped the player, if anything. */
   error: string | null;
 }
@@ -166,7 +182,7 @@ export async function withPage<T>(
   gpu = false,
   options: RunOptions = {},
 ): Promise<T> {
-  const { timeout, mounts, csp, page = "", isolated = true, args = [] } = options;
+  const { timeout, mounts, csp, page = "", isolated = true, args = [], drawer } = options;
   const { server, url } = await serve(mounts, csp, isolated);
   const profile = mkdtempSync(join(tmpdir(), "swf2es-chrome-"));
   let chrome: ChildProcess | null = null;
@@ -245,10 +261,12 @@ export async function withPage<T>(
     // brings a crashed page back in a new renderer.
     const fresh = async () => {
       // The checked build's tests have the player check its own shortcuts
-      // too, and SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal (page.ts).
+      // too, SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal, and the drawer
+      // option draws BitmapData's draws on the CPU (page.ts).
       const flags = [
         ...(process.env.SWF2ES_CHECKED ? ["checked"] : []),
         ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
+        ...(drawer ? [`drawer=${drawer}`] : []),
       ];
       await devtools.send("Page.navigate", {
         url: `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`,
@@ -324,6 +342,19 @@ function within<T>(answer: Promise<T>, ms: number, late: string): Promise<T> {
   return Promise.race([answer, expired]).finally(() => clearTimeout(timer));
 }
 
+/** What the page answers of its draws, each mismatch's pixels in base64, as DrawerResult. */
+function drawerResult({ mismatches, ...counts }: DrawChecks<string>): DrawerResult {
+  const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
+
+  return {
+    ...counts,
+    mismatches: mismatches.map(({ gpu, cpu, ...m }) => ({
+      ...m,
+      ...(gpu && cpu ? { gpu: bytes(gpu), cpu: bytes(cpu) } : {}),
+    })),
+  };
+}
+
 /**
  * Run each job in the player, in one browser. With a timeout, in ms, a
  * job's script that runs longer is stopped, its error "timeout", and the
@@ -352,6 +383,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               images: Record<string, string>;
               trace: string[];
               gl: string;
+              drawer: DrawChecks<string> | null;
               error: string | null;
             }
           | undefined;
@@ -416,6 +448,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           images,
           trace: value?.trace ?? [],
           gl: value?.gl ?? "unknown",
+          drawer: value?.drawer ? drawerResult(value.drawer) : null,
           error,
         };
         results.push(result);
