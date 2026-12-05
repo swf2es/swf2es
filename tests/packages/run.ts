@@ -218,6 +218,23 @@ console.log(JSON.stringify(failures));`,
   assert.ok(specifiers.length > 20, `${specifiers.length} export paths`);
 });
 
+test("the installed player's CPU drawer is made over render's CPU backend and native's kernels", () => {
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { CpuDrawer, cpuDrawer } from "@swf2es/player/cpu";
+const drawer = cpuDrawer();
+console.log(drawer instanceof CpuDrawer, drawer.unsupported, drawer.refused, drawer.held);
+drawer.destroy();`,
+    ],
+    { cwd: project, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "true 0 0 false");
+});
+
 test("every source map of the installed packages finds its sources", () => {
   const missing: string[] = [];
   let maps = 0;

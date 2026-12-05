@@ -385,6 +385,12 @@ export interface Drawer {
     before: number,
     solid: number | null,
   ): void;
+  /**
+   * A frame played by a player that draws with it, told once a frame: for a
+   * drawer that draws no stage frames, as the CPU drawer
+   * (`@swf2es/player/cpu`), to let go of what it holds idle.
+   */
+  frame?(): void;
 }
 
 /**

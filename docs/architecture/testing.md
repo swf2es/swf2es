@@ -128,14 +128,16 @@ the SWF is recorded by `--update` beside its frames, and the player's
 must match it line for line, as the conformance cases must match
 avmshell's.
 
-The same traces are checked in node, with no browser and no renderer
+The same traces are checked in node, with no browser and no GPU
 (`tests/player/node.ts`): every traced case is built as `run.ts` builds
 it (`jobs.ts`) and played as the page plays it (`play.ts`, which the page
-shares), each frame left undrawn, and its trace held to Flash's. The
-cases whose traces need what node lacks are listed in the runner, each
-with why: those that draw display objects into bitmaps, until the CPU
-drawer (docs/cpu-raster.md), those that decode PNG, GIF or JPEG images,
-and one that waits for a sound's end. They run too, and must still
+shares), each frame left undrawn, its draws into bitmaps drawn on the CPU
+(`@swf2es/player/cpu`), and its trace held to Flash's. The cases whose
+traces need what node lacks are listed in the runner, each with why: those
+that trace pixels of draws the CPU drawer does not draw yet (bitmaps,
+gradients, masks, blend modes), each naming the slice of
+docs/cpu-raster.md that draws them, those that decode PNG, GIF or JPEG
+images, and one that waits for a sound's end. They run too, and must still
 differ: one that passes fails the run until it is taken off the list.
 
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the

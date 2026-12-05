@@ -573,18 +573,41 @@ transforms; `supports` says whether a frame's commands ask for no more
 (no mask, layer, filter, kept or held output, texture, mesh, plane,
 shader fill, radial gradient, advanced text or stage-pixel fill, and no
 geometry whose arrays a GPU's copy let go of), and a draw that asks more
-is drawn as nothing, for the caller to draw elsewhere or count.
-`snapshot` gives RGBA bytes as the interface says; `snapshotArgb` gives the
-kernel's premultiplied ARGB words, as BitmapData holds its pixels, with no
-swap there and back. It draws no stage frame (`execute` presents
+is drawn as nothing and counted (`unsupported`; one the kernel refuses,
+`refused`), for the caller to draw elsewhere or count.
+`snapshot` gives RGBA bytes as the interface says; `snapshotArgb`, which
+`Backend` has as optional and `RenderView.snapshot` takes where a backend
+has it, gives the kernel's premultiplied ARGB words, as BitmapData holds
+its pixels, with no swap there and back. It draws no stage frame (`execute` presents
 nothing), holds no texture, and is never lost or stale. Its texture limit
 is the kernel's 32768 samples a side unless its `textureLimit` option names
 a GPU's, as a view that draws on both passes, so that `drawAlone` takes the
 same samples whichever draws. It takes what the registries list as added
 and removed (unless `drainsRegistries` is false, for a view whose GPU
 backend takes them), reading each geometry's arrays from its registry as
-it draws. `tests/unit/render/cpu-backend.test.ts` draws
+it draws. The kernel's instance is made by a draw and kept till `release`
+(or a draw far smaller than a large one before). `tests/unit/render/cpu-backend.test.ts` draws
 scene lists built by hand through it.
+
+**The CPU drawer** (`@swf2es/player/cpu`, `cpuDrawer()`) is the player's
+`Drawer` over it, for hosts with no GPU, such as node: a `RenderView` of no
+canvas holding a `CpuBackend`, which walks and plans each draw as the
+WebGL view does (`drawAlone`). Its `drawInto` is always false, so that
+`drawObject` composites its `snapshot` into the store through the store's
+pixels with Flash's floored source over, as every draw with a colour
+transform or blend mode goes on the GPU too. What the backend refuses is
+drawn as nothing and counted (`unsupported`), as is a draw whose device
+text was left out: no document makes the canvas it is rasterized on in
+node (`TextItems`, `undrawnTexts`). Its texture limit is the kernel's 32768
+samples unless given another; a draw past it even at a sample a pixel, or
+one the kernel cannot take, is drawn as nothing and counted (`refused`).
+With no stage frames, the player's frames reach it through `Drawer.frame`,
+once each frame played (`Player.tick`): each ends the view's registries'
+frame (`RenderView.endFrame`), so that what no draw used lately is let go
+of, and after 120 frames with no draw (its own `IDLE_FRAMES`, about 5
+seconds at 24 frames a second) its kernel's instance goes. The draw
+kernel's idle count (`bitmap/kernel.ts`) is the same number, but counts a
+host's `advance` calls, which may play several frames each.
 
 ## Alongside
 

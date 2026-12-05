@@ -383,6 +383,7 @@ test("what it does not support, or the kernel cannot take, is drawn as nothing",
   fill(f, rectangle(0, 0, 2, 1));
   fill(f, rectangle(0, 0, 2, 1), undefined, null, SMOOTH);
   assert.deepEqual(draw(f, 2, 1), [0, 0]);
+  assert.equal(f.backend.unsupported, 1);
   assert.equal(f.backend.refused, 0);
 
   // Three samples a side, which no grid has.
@@ -390,6 +391,7 @@ test("what it does not support, or the kernel cannot take, is drawn as nothing",
   fill(odd, rectangle(0, 0, 2, 1));
   assert.deepEqual(draw(odd, 2, 1, 3, 0xff00ff00), [0, 0]);
   assert.equal(odd.backend.refused, 1);
+  assert.equal(odd.backend.unsupported, 0);
   assert.deepEqual(draw(odd, 2, 1, 2), [WHITE, WHITE]);
   assert.deepEqual(draw(odd, 0, 4), []);
 });
@@ -461,6 +463,20 @@ test("its texture limit may be a GPU's, and another backend may take the registr
   const id = fill(f, rectangle(0, 0, 1, 1));
   assert.deepEqual(draw(f, 1, 1), [WHITE]);
   assert.deepEqual(f.geometries.added, [id]);
+});
+
+test("its kernel's instance is made by a draw and let go of by release, for the next to make again", () => {
+  const f = frame();
+  assert.equal(f.backend.held, false);
+  fill(f, rectangle(0, 0, 1, 1));
+  assert.deepEqual(draw(f, 1, 1), [WHITE]);
+  assert.equal(f.backend.held, true);
+  f.backend.release();
+  assert.equal(f.backend.held, false);
+  assert.deepEqual(draw(f, 1, 1), [WHITE]);
+  assert.equal(f.backend.held, true);
+  f.backend.destroy();
+  assert.equal(f.backend.held, false);
 });
 
 test("it is never lost nor stale, and holds no textures", () => {

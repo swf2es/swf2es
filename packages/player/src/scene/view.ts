@@ -538,6 +538,14 @@ export class RenderView implements Drawer {
     return this.textItems.rasterized;
   }
 
+  /**
+   * How many runs of device text it left out for want of a canvas to
+   * rasterize them on, as in node, where no document makes one.
+   */
+  get undrawnTexts(): number {
+    return this.textItems.undrawnRuns;
+  }
+
   /** The canvas made `width` by `height` stage pixels at `resolution` canvas pixels each. */
   resize(width: number, height: number, resolution = this.resolution): void {
     this.width = width;
@@ -705,13 +713,24 @@ export class RenderView implements Drawer {
       this.keeps,
       target,
     );
+    this.endFrame();
+    this.drawnRoot = root;
+    this.drawnQuality = this.stageQuality;
+    this.inputsInto(this.drawnInputs);
+  }
+
+  /**
+   * A frame ended: what no frame and no draw into BitmapData used for the
+   * registries' idle frames let go of. `render` calls it after the stage's
+   * frame; whatever holds a view that draws BitmapData's draws alone, as the
+   * CPU drawer's does, calls it each frame, or the registries keep all it
+   * ever drew.
+   */
+  endFrame(): void {
     this.geometries.endFrame();
     this.parts.endFrame();
     this.textures.endFrame();
     this.keeps.endFrame();
-    this.drawnRoot = root;
-    this.drawnQuality = this.stageQuality;
-    this.inputsInto(this.drawnInputs);
   }
 
   /**
@@ -2114,9 +2133,27 @@ export class RenderView implements Drawer {
     height: number,
     samples = 4,
   ): Uint32Array {
-    const pixels = this.drawAlone(o, m, width, height, samples, (n) =>
-      argbOf(
-        this.backend.snapshot(
+    const backend = this.backend;
+    const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
+      // ARGB as the backend has it where it does (the CPU's), else its RGBA swapped.
+      if (backend.snapshotArgb) {
+        return backend.snapshotArgb(
+          this.commands,
+          this.scene,
+          this.rows,
+          this.geometries,
+          this.textures,
+          this.filters,
+          this.keeps,
+          this.target,
+          width,
+          height,
+          n,
+        );
+      }
+
+      return argbOf(
+        backend.snapshot(
           this.commands,
           this.scene,
           this.rows,
@@ -2129,8 +2166,8 @@ export class RenderView implements Drawer {
           height,
           n,
         ),
-      ),
-    );
+      );
+    });
     return pixels ?? new Uint32Array(Math.max(0, width * height));
   }
 

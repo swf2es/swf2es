@@ -40,7 +40,9 @@ test("the worker script's modules import one another by relative paths within th
   }
 });
 
-test("the tree holds no CPU backend, which no worker imports", () => {
+test("the tree holds no CPU backend nor CPU drawer, which no worker imports", () => {
   assert.ok(existsSync(join(tree, "render/index.js")), "no dist/thread/: pnpm build");
   assert.ok(!existsSync(join(tree, "render/cpu")), "render/cpu is in the workers' tree");
+  assert.ok(existsSync(join(tree, "player/player.js")), "no player in the tree");
+  assert.ok(!existsSync(join(tree, "player/cpu")), "player/cpu is in the workers' tree");
 });
