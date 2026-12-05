@@ -448,9 +448,16 @@ fn place(v: *const Viewport, t: *const Target, fill: *const Fill, out: *const Ve
     }
 }
 
+/// The most vertices a triangle cut by four sides has. A cut keeps the
+/// vertices inside and adds two where the polygon leaves, each time past a
+/// vertex of its own, so one vertex at most for every two it had: 3, then
+/// 4, 6, 9 and 13. A convex polygon leaves once and ends at 7, but one cut
+/// in f32 is not held to be convex.
+const clip_points = 16;
+
 /// A polygon in clip space, cut by the target's four sides in turn.
 const Clip = struct {
-    points: [2][8][3]f32 = undefined,
+    points: [2][clip_points][3]f32 = undefined,
     n: usize = 0,
     side: usize = 0,
 
@@ -532,7 +539,7 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
         const y2: f32 = @floatFromInt(poly.p0[1][1]);
         poly.forward = ((y0 - y2) * x1 + (y2 - y1) * x0) + (y1 - y0) * x2 > 0;
 
-        var points: [8][2]i32 = undefined;
+        var points: [clip_points][2]i32 = undefined;
         var n: usize = 3;
         if (any != CLIP_FINITE) {
             var clip: Clip = .{ .n = 3 };
@@ -837,21 +844,33 @@ pub fn draw(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: 
         }
     }
 
-    // Each band's polygons, in draw order: counted, then placed.
+    // Each band's polygons, in draw order: counted, then placed. Counted as changes, one more
+    // from a polygon's first band and one fewer past its last, so that many polygons over many
+    // bands are counted before any of them is placed; what a band starts at is a u32, and a draw
+    // of more places than that holds is refused before any is allocated.
     const band_px: usize = @max(1, @min(t.height, budget / (width * n)));
     const band_rows = band_px * n;
     const bands = (t.height + band_px - 1) / band_px;
-    const starts = try gpa.alloc(u32, bands + 1);
+    const starts = try gpa.alloc(u32, bands + 2);
     defer gpa.free(starts);
     @memset(starts, 0);
     const polys = scene.polys[0..scene.count];
     for (polys) |*p| {
         const from = @as(usize, @intCast(p.y_min)) / band_rows;
         const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
-        for (from..last + 1) |b| starts[b + 1] += 1;
+        starts[from + 1] +%= 1;
+        starts[last + 2] -%= 1;
     }
 
-    for (0..bands) |b| starts[b + 1] += starts[b];
+    var within: u32 = 0;
+    var total: u64 = 0;
+    for (0..bands) |b| {
+        within +%= starts[b + 1];
+        total += within;
+        starts[b + 1] = @truncate(total);
+    }
+
+    if (total > std.math.maxInt(u32)) return error.OutOfMemory;
     const refs = try gpa.alloc(u32, starts[bands]);
     defer gpa.free(refs);
     const next = try gpa.alloc(u32, bands);
@@ -1294,6 +1313,26 @@ test "a mesh's triangles cover its samples once each, wherever it lies" {
         try testing.expectEqual(@as(u32, 0x55555555), out[hub]);
         try testing.expect(covered > 0);
     }
+}
+
+test "a draw of more places in its bands than a u32 counts is refused" {
+    // 131,073 triangles down the whole of a target of 32,768 rows, a row a band: 2^32 and
+    // 32,768 places, which wrapped would be 32,768.
+    const triangles = 131073;
+    const indices = try testing.allocator.alloc(u32, triangles * 3);
+    defer testing.allocator.free(indices);
+    for (indices, 0..) |*index, i| index.* = @intCast(i % 3);
+    const t = target(2, max_side, 1);
+    const out = try testing.allocator.alloc(u32, 2 * max_side);
+    defer testing.allocator.free(out);
+    const positions = [6]f32{ 0, 0, 2, 0, 0, max_side };
+    const colors: [3]u32 = @splat(0xffffffff);
+    const fill: Fill = .{ .positions = &positions, .colors = &colors, .indices = indices, .row = &identity, .flags = 0 };
+    try testing.expectError(error.OutOfMemory, draw(testing.allocator, &t, &.{fill}, out, 1));
+    // One alone is drawn.
+    const one: Fill = .{ .positions = &positions, .colors = &colors, .indices = indices[0..3], .row = &identity, .flags = 0 };
+    try draw(testing.allocator, &t, &.{one}, out, 1);
+    try testing.expectEqual(@as(u32, 0xffffffff), out[0]);
 }
 
 test "the halving rounds each channel's mean to nearest, a half up" {
