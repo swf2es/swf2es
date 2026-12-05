@@ -14,23 +14,30 @@
 // header (apiVersion "root"). adl runs it in AIR's series, the page in
 // Flash Player's unless the case is `air`.
 //
-// With --drawer, BitmapData's draws of display objects are drawn on the CPU
-// (docs/cpu-raster.md, section 5), the stage still by WebGL: under cpu by
-// the CPU's drawer alone, so that the references hold its draws, the cases
-// in CPU_CASES; under check by both drawers, the GPU's pixels kept and
-// every draw the CPU takes compared with them at check-drawer.ts's
-// tolerance, the cases in CHECK_CASES. Named cases, or --all for every
-// case, are played instead. A draw the two drew apart fails its case, its
-// pixels in out/<case>/draw-<n>.*.
+// Every run counts each case's BitmapData draws of display objects, and
+// fails a case that draws and is not in CHECK_CASES, or is in it and draws
+// nothing, so that the list stays whole.
+//
+// With --drawer, those draws are drawn on the CPU (docs/cpu-raster.md,
+// section 5), the stage still by WebGL: under cpu by the CPU's drawer
+// alone, so that the references hold its draws, the cases in CPU_CASES,
+// which must leave none out; under check by both drawers, the GPU's pixels
+// kept and every draw the CPU takes compared with them at check-drawer.ts's
+// tolerance, the cases in CHECK_CASES, each comparing no fewer draws than
+// its floor in check-floors.json (--update-floors raises the floors to what
+// the run compared, and lowers none). Named cases, or --all for every case,
+// are played instead. A draw the two drew apart fails its case, its pixels
+// in out/<case>/draw-<n>.*.
 //
 //   node tests/player/run.ts [--shard i/n] [case...]   check (the i-th of n parts)
-//   node tests/player/run.ts --drawer cpu|check [--all] [case...]   the same, drawn on the CPU
+//   node tests/player/run.ts --drawer cpu|check [--all] [--update-floors] [case...]
 //   node tests/player/run.ts --update [case...]   draw the references again in Flash
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { plainFileName, runFlash } from "../../oracle/flash.ts";
 import { isAs3, readSwf } from "../../packages/format/dist/index.js";
 import { cases } from "./cases.ts";
+import { KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
 import { type DrawerResult, runPlayer } from "./chrome.ts";
 import { compareImages, decodePng, differenceImage, encodePng, type Image } from "./image.ts";
 import { buildJobs, traced, traceLines, traceMismatch, traceReference } from "./jobs.ts";
@@ -46,9 +53,16 @@ if (!(Number.isInteger(shard) && Number.isInteger(shards) && shard >= 1 && shard
 }
 
 const drawerAt = args.indexOf("--drawer");
-const drawer = drawerAt < 0 ? undefined : args[drawerAt + 1];
-if (drawer !== undefined && drawer !== "cpu" && drawer !== "check") {
-  throw new Error(`--drawer takes cpu or check, not ${drawer}`);
+const drawerArg = drawerAt < 0 ? undefined : args[drawerAt + 1];
+if (drawerAt >= 0 && drawerArg !== "cpu" && drawerArg !== "check") {
+  throw new Error(`--drawer takes cpu or check, not ${drawerArg}`);
+}
+
+const drawer = drawerArg as "cpu" | "check" | undefined;
+
+const updateFloors = args.includes("--update-floors");
+if (updateFloors && drawer !== "check") {
+  throw new Error("--update-floors takes the draws --drawer check compares");
 }
 
 if (drawer && update) {
@@ -65,9 +79,9 @@ const CPU_CASES = ["draw-objects", "draw-scroll", "draw-idle"];
 /**
  * The cases that draw display objects into bitmaps, which --drawer check
  * plays: every one, whatever the CPU draws of it yet, so that each slice
- * sees what it compares grow. A check run fails a case that draws and is
- * not listed, and one listed that draws nothing, so that a run of every
- * case (--all) keeps the list whole.
+ * sees what it compares grow. Every run fails a case that draws and is not
+ * listed, and one listed that draws nothing, so that CI's runs of every
+ * case keep the list whole.
  */
 const CHECK_CASES = [
   "avm1-draw-erase",
@@ -114,9 +128,24 @@ const chosen = cases
   )
   .filter((_, i) => i % shards === shard - 1);
 const gaps = update || names.length || shard > 1 || drawer ? [] : cases.filter((c) => c.gap);
-for (const name of listed) {
+for (const name of [...CPU_CASES, ...CHECK_CASES]) {
   if (!cases.some((c) => c.name === name && !c.gap)) {
-    throw new Error(`--drawer ${drawer}'s list: no case ${name}, or one marked as a gap`);
+    throw new Error(`CPU_CASES or CHECK_CASES: no case ${name}, or one marked as a gap`);
+  }
+}
+
+/**
+ * The fewest draws each case of CHECK_CASES compares under --drawer check,
+ * so that the check cannot come to compare nothing unnoticed: the floors
+ * only go up, as the CPU draws more (--update-floors).
+ */
+const floorsPath = `${here}check-floors.json`;
+const floors = (
+  existsSync(floorsPath) ? JSON.parse(readFileSync(floorsPath, "utf8")) : {}
+) as Record<string, number>;
+for (const name of Object.keys(floors)) {
+  if (!CHECK_CASES.includes(name)) {
+    throw new Error(`check-floors.json: ${name} is not in CHECK_CASES`);
   }
 }
 const reference = (name: string, frame: number) => `${here}references/${name}/frame-${frame}.png`;
@@ -183,6 +212,7 @@ if (update) {
   const results = await runPlayer(jobs, { mounts: [["/files/", files]], drawer });
   let failed = 0;
   const drawn = { compared: 0, unsupported: 0, refused: 0, mismatches: 0 };
+  const raised: string[] = [];
   for (const [i, c] of chosen.entries()) {
     const r = results[i];
     const problems: string[] = [];
@@ -225,12 +255,33 @@ if (update) {
       }
     }
 
-    if (drawer === "check" && !r.error) {
-      const draws = r.drawer?.draws ?? 0;
-      if (draws > 0 && !CHECK_CASES.includes(c.name)) {
+    if (r.drawer && !r.error) {
+      const { draws, compared, unsupported, refused } = r.drawer;
+      if (draws > 0 && !CHECK_CASES.includes(c.name) && !c.gap) {
         problems.push(`draws ${draws} display objects into bitmaps: add it to CHECK_CASES`);
       } else if (draws === 0 && CHECK_CASES.includes(c.name)) {
         problems.push("draws no display object into a bitmap: take it off CHECK_CASES");
+      }
+
+      if (drawer === "cpu" && CPU_CASES.includes(c.name) && (unsupported > 0 || refused > 0)) {
+        problems.push(
+          `the CPU drew ${unsupported} draws without what it does not draw yet, ` +
+            `and refused ${refused}: a case of CPU_CASES must have it draw them all`,
+        );
+      }
+
+      const floor = floors[c.name];
+      if (drawer === "check" && CHECK_CASES.includes(c.name)) {
+        if (floor === undefined && !updateFloors) {
+          problems.push("no floor in check-floors.json: run with --update-floors to add it");
+        } else if (floor !== undefined && compared < floor) {
+          problems.push(`${compared} draws compared, below its floor of ${floor}`);
+        } else if (compared !== floor) {
+          raised.push(`${c.name}: ${compared} draws compared, its floor ${floor ?? "none"}`);
+          if (updateFloors) {
+            floors[c.name] = compared;
+          }
+        }
       }
     }
 
@@ -250,13 +301,30 @@ if (update) {
     }
   }
 
+  if (updateFloors) {
+    const sorted = Object.fromEntries(Object.entries(floors).sort(([a], [b]) => (a < b ? -1 : 1)));
+    writeFileSync(floorsPath, `${JSON.stringify(sorted, null, 2)}\n`);
+    console.log(`wrote ${floorsPath}`);
+  }
+
+  if (raised.length > 0) {
+    console.log(
+      `above their floors in check-floors.json, ` +
+        `${updateFloors ? "raised to them" : "which --update-floors raises"}:\n  ` +
+        raised.join("\n  "),
+    );
+  }
+
   if (drawer === "check") {
     console.log(
-      `${drawn.compared} draws compared, ${drawn.mismatches} drawn apart; ${drawn.unsupported} the CPU does not draw yet and ${drawn.refused} it refused, not compared`,
+      `${drawn.compared} draws compared at a tolerance of ${TOLERANCE}, ` +
+        `${drawn.mismatches} drawn apart; ${drawn.unsupported} the CPU does not draw yet ` +
+        `and ${drawn.refused} it refused, not compared`,
     );
   } else if (drawer === "cpu") {
     console.log(
-      `${drawn.unsupported} draws the CPU does not draw yet, drawn as nothing, and ${drawn.refused} it refused`,
+      `${drawn.unsupported} draws the CPU does not draw yet, drawn as nothing, ` +
+        `and ${drawn.refused} it refused`,
     );
   }
 
@@ -268,14 +336,20 @@ if (update) {
 
 /**
  * The draws the CPU's drawer and the GPU's drew apart in case `name`
- * (--drawer check), each as a problem, the first few's pixels written to
- * out/<name>/draw-<n>.gpu.png, .cpu.png and .difference.png.
+ * (--drawer check), each as a problem, the pixels of the first few no
+ * larger than KEPT_PIXELS written to out/<name>/draw-<n>.gpu.png, .cpu.png
+ * and .difference.png.
  */
 function drawerProblems(name: string, result: DrawerResult): string[] {
   const problems: string[] = [];
   for (const m of result.mismatches) {
+    const unkept =
+      !m.gpu && m.width * m.height > KEPT_PIXELS
+        ? `; its pixels not kept, past ${KEPT_PIXELS} of them`
+        : "";
     problems.push(
-      `draw ${m.draw}, ${m.width}×${m.height} at ${m.samples} samples: the CPU's ${m.outliers} outliers from the GPU's, max difference ${m.maxDifference}`,
+      `draw ${m.draw}, ${m.width}×${m.height} at ${m.samples} samples: the CPU's ${m.outliers} ` +
+        `outliers from the GPU's, max difference ${m.maxDifference}${unkept}`,
     );
     if (!m.gpu || !m.cpu) {
       continue;

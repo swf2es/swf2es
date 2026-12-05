@@ -53,7 +53,8 @@ node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrom
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
 node tests/player/run.ts --drawer cpu|check [--all | case...]   # BitmapData's draws on the CPU:
                               # cpu, by it alone vs the references (CPU_CASES); check, by it and
-                              # the GPU, each draw compared (CHECK_CASES); --all every case (pnpm test)
+                              # the GPU, each draw compared (CHECK_CASES, check-floors.json; pnpm
+                              # test runs both lists); --all plays every case instead, locally
 node tests/player/node.ts [case...]   # the player's traced cases in node, no browser, vs
                               # Flash's traces; those it lists as needing what node lacks must
                               # differ, so that one that passes comes off the list (pnpm test)
