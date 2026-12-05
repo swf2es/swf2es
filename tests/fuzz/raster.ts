@@ -8,11 +8,12 @@
 // SwiftShader draws them, from the cut's corners rounded to the grid anew, which moves an edge by
 // up to a sub-pixel unit: a sample is covered as the rule covers it by the triangles uncut unless
 // it lies within one and a half units of an edge that a side cut, where a sliver between two
-// triangles may turn over and leave the sample to both, and none well within the mesh is left
-// out. Flat fills over one another are the whole-number source over of their bytes. Scenes of
-// several fills, of one colour and of three, through colour transforms, halved
-// from 2 and 4 samples a side are the same scene's samples halved here; and every draw is the same
-// with each sample shaded on its own (the kernel's `exact`), at 4 sub-pixel bits and at 8. Last,
+// triangles may turn over and leave the sample to both, and none well within the mesh and not
+// by such an edge is left out. Flat fills over one another, of triangles that are no slivers,
+// are the whole-number source over of their bytes. Scenes of several fills, of one colour and of
+// three, through colour transforms, halved from 2 and 4 samples a side are the same scene's
+// samples halved here; and every draw is the same with each sample shaded on its own (the
+// kernel's `exact`), at 4 sub-pixel bits and at 8. Last,
 // numbers that are none, positions past any target, indices past the vertices, and params of
 // random words given to the module itself: refused or drawn, never a trap.
 // Run with: node tests/fuzz/raster.ts [cases, 2000] [seed, 1]
@@ -512,13 +513,18 @@ function mesh(round: number): void {
         deep &&= distance >= 1 / n;
       }
 
-      if (deep) {
+      // Unless by an edge a side cut: two vertices that round to one point leave the mesh one on
+      // the grid, but the cut is made of them as they were, and its parts lie apart by it.
+      if (deep && !byCut(x, y)) {
         assert.ok(layers > 0, `round ${round}: sample ${x},${y} within the mesh left out`);
         stats.deep++;
       }
     }
   }
 }
+
+/** The most a triangle's longest edge's square is of twice its area, for it to be no sliver. */
+const THIN = 8;
 
 /** Flat fills over one another without a colour transform: source over in whole numbers. */
 function blends(round: number): void {
@@ -551,14 +557,37 @@ function blends(round: number): void {
     const fill: Fill = {
       positions: Float32Array.from(points),
       colors: new Uint32Array(9).fill(color),
-      indices: Uint32Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+      indices: new Uint32Array(0),
       row: identity(),
       flags: 0,
     };
     fills.push(fill);
     const { at, inside } = place(target, bits, fill);
     assert.ok(inside);
+
+    // No slivers: a colour is interpolated between a triangle's vertices even where they are one
+    // colour, further from it the thinner the triangle, and a blend lies as near a half as a
+    // 510th. In 800,000 of these stacks with slivers the kernel was one off, as SwiftShader is,
+    // in two, on triangles whose longest edge's square was 300 times twice their area and more.
+    const wide: number[] = [];
     for (let t = 0; t < 9; t += 3) {
+      let longest = 0;
+      for (let e = 0; e < 3; e++) {
+        const [from, to] = [t + e, t + ((e + 1) % 3)];
+        longest = Math.max(
+          longest,
+          (at[from * 2] - at[to * 2]) ** 2 + (at[from * 2 + 1] - at[to * 2 + 1]) ** 2,
+        );
+      }
+
+      if (longest <= THIN * Math.abs(area(at, t, t + 1, t + 2))) {
+        wide.push(t, t + 1, t + 2);
+      }
+    }
+
+    fill.indices = Uint32Array.from(wide);
+    for (let i = 0; i < wide.length; i += 3) {
+      const t = wide[i];
       const counts = new Uint8Array(width * height);
       cover(counts, width, height, bits, at, t, t + 1, t + 2);
       for (let i = 0; i < counts.length; i++) {

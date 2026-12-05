@@ -221,8 +221,8 @@ GPU's before the halving, and each halved channel within its halves' two
 roundings. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
-those a side of the target cuts do but within two sub-pixel units of a cut
-triangle's edge; flat
+those a side of the target cuts do but within a sub-pixel unit and a half
+of an edge it cut; flat
 fills blend as whole-number source over; a draw halved is its samples
 halved; every draw is the same shaded sample by sample; and malformed
 draws, through the wrapper and as random words given to the module, are
