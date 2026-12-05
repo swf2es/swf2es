@@ -1,0 +1,135 @@
+---
+// Starlight's hero, which only the home page has: its title, tagline and actions in white on
+// the logo's blue, ribbons of dots drifting behind them, with the release the site ships
+// above. While the hero is under the header, the header is see-through (site.css).
+import { base, facts, REPOSITORY } from "../../site.ts";
+import Ribbons from "./Ribbons.astro";
+
+const {
+  title = "",
+  tagline = "",
+  actions = [],
+} = Astro.locals.starlightRoute.entry.data.hero ?? {};
+const href = (link: string) => (/^(https?:)?\//.test(link) ? link : `${base}${link}`);
+---
+
+<section class="hero">
+  <Ribbons />
+  <div class="copy">
+    <a class="release" href={`${REPOSITORY}/tags`}>
+      <span class="badge">Latest</span>
+      <span>swf2es {facts.version}</span>
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path d="M3 8h10m0 0-4-4m4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"></path>
+      </svg>
+    </a>
+    <h1 id="_top" set:html={title} />
+    {tagline && <p class="tagline" set:html={tagline} />}
+    <div class="actions">
+      {
+        actions.map(({ text, link, variant }) => (
+          <a class:list={["button", { quiet: variant !== "primary" }]} href={href(link)}>
+            {text}
+          </a>
+        ))
+      }
+    </div>
+  </div>
+</section>
+<script is:inline>
+  // Before the first paint, so that the header never shows solid over the hero first.
+  (() => {
+    const hero = document.currentScript.previousElementSibling;
+    const root = document.documentElement;
+    const update = () => {
+      // The header as drawn, which Starlight's --sl-nav-height sets, as the ribbons read it.
+      const header = document.querySelector("header.header")?.offsetHeight ?? 0;
+      root.toggleAttribute("data-over-hero", hero.getBoundingClientRect().bottom > header);
+    };
+    update();
+    addEventListener("scroll", update, { passive: true });
+    addEventListener("resize", update);
+  })();
+</script>
+
+<style>
+  /* It starts under the header, which shows the ribbons through it. */
+  .hero {
+    position: relative;
+    display: flex;
+    min-height: clamp(36rem, 88svh, 54rem);
+    margin-top: calc(-1 * var(--sl-nav-height));
+    padding-top: var(--sl-nav-height);
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: var(--swf2es-ink);
+  }
+
+  .copy {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 4rem 1rem;
+    text-align: center;
+  }
+
+  .release {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.1875rem 0.625rem 0.1875rem 0.1875rem;
+    border: 1px solid rgb(255 255 255 / 0.4);
+    border-radius: 999px;
+    color: #fff;
+    font-size: 0.8125rem;
+    text-decoration: none;
+    transition: border-color 0.15s ease;
+  }
+
+  .release:hover {
+    border-color: #fff;
+  }
+
+  .badge {
+    padding: 0.0625rem 0.5rem;
+    border-radius: 999px;
+    background: #fff;
+    color: var(--swf2es-ink);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  h1 {
+    margin: 1.5rem 0 0;
+    color: #fff;
+    font-size: clamp(2.5rem, 5.6vw, 4.5rem);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.04;
+  }
+
+  .tagline {
+    max-width: 40rem;
+    margin: 1.25rem 0 0;
+    color: rgb(255 255 255 / 0.88);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.625rem;
+    margin-top: 2rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .release {
+      transition: none;
+    }
+  }
+</style>

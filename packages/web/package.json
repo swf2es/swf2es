@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/web",
-  "version": "0.1.23",
+  "version": "0.1.47",
   "description": "Plays SWFs on any web page: the <swf2es-player> element, replaceFlash and ExternalInterface",
   "keywords": [
     "swf",
@@ -11,7 +11,7 @@
     "actionscript",
     "player"
   ],
-  "homepage": "https://swf2es.github.io/swf2es/",
+  "homepage": "https://swf2es.dev/",
   "bugs": "https://github.com/swf2es/swf2es/issues",
   "repository": {
     "type": "git",
@@ -24,6 +24,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./plugin": {
+      "types": "./dist/plugin.d.ts",
+      "default": "./dist/plugin.js"
     }
   },
   "files": [

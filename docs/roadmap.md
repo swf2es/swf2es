@@ -7,7 +7,7 @@ links; how much of AS3 and Flash's behaviour it matches, in
 
 ## Where it stands
 
-- **The compiler** (`codegen`, AssemblyScript to `codegen.wasm`) parses,
+- **The compiler** (`codegen`, Zig to `codegen.wasm`) parses,
   links and verifies ABCs with avmplus' VerifyErrors, and compiles them
   to ES modules, structured where the control flow allows, the same in
   the browser as ahead of time. It compiles AVM1 action blocks to
@@ -81,7 +81,8 @@ order:
   verification ([benchmarks.md](benchmarks.md));
 - the dispatcher emitter, then structured control flow, source maps and
   the runtime's hot paths; type references that do not depend on the
-  order methods compile in, and lazy compilation;
+  order methods compile in, and lazy compilation, since removed for
+  modules written a part at a time;
 - JSON through the host's own, faster AMF3, unrolled loops, inline
   caches for untyped property access;
 - the player: display list, timeline, playerglobal of its own (AS3 of

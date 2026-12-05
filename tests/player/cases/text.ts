@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
-import { bare, type PlayerCase, probeFont, stemFont } from "./common.ts";
+import { as1, bare, cornerFont, type PlayerCase, probeFont, stemFont } from "./common.ts";
 
 function loadedFont(compile: Compile): Uint8Array {
   const inner = w.swf({
@@ -490,6 +490,285 @@ function textLayout(abc: Uint8Array): Uint8Array {
   });
 }
 
+// Input fields in Probe scrolled by their carets (scripts/TextInputScroll.as).
+function textInputScroll(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 220,
+    height: 110,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      probeFont(1),
+      w.doAbc(abc, "TextInputScroll"),
+      w.symbolClass([[0, "TextInputScroll"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// Fields in Probe scrolled sideways, down and both, by script and by a caret
+// (scripts/TextScrollHits.as): what the hit tests give for each.
+function textScrollHits(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 330,
+    height: 200,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      probeFont(1),
+      w.doAbc(abc, "TextScrollHits"),
+      w.symbolClass([[0, "TextScrollHits"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// The text hit tests at their edges (scripts/TextHitEdges.as), with two
+// fields in Probe placed from DefineEditText tags whose bounds start 2 pixels
+// before their origins, 10 after and at them.
+function textHitEdges(abc: Uint8Array): Uint8Array {
+  const edit = (id: number, at: [number, number]) =>
+    w.editText(id, "ab\rab", 1200, 1000, 0, {
+      at,
+      font: 1,
+      fontHeight: 400,
+      multiline: true,
+      readOnly: true,
+      useOutlines: true,
+    });
+  return w.swf({
+    width: 240,
+    height: 100,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      probeFont(1),
+      edit(2, [-40, -40]),
+      edit(3, [200, 200]),
+      edit(4, [0, 0]),
+      w.doAbc(abc, "TextHitEdges"),
+      w.symbolClass([[0, "TextHitEdges"]]),
+      w.place({ depth: 1, character: 2, name: "inset", matrix: { tx: 400, ty: 400 } }),
+      w.place({ depth: 2, character: 3, name: "outset", matrix: { tx: 1800, ty: 400 } }),
+      w.place({ depth: 3, character: 4, name: "flush", matrix: { tx: 3200, ty: 400 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// Fields in Probe whose scroll scripts, text and carets change
+// (scripts/TextScrollEvents.as): when each dispatches Event.SCROLL.
+function textScrollEvents(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 160,
+    height: 80,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      probeFont(1),
+      w.doAbc(abc, "TextScrollEvents"),
+      w.symbolClass([[0, "TextScrollEvents"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// TextScrollEvents' changes in AVM1, a frame each: when a field calls its
+// onScroller and broadcasts it to its listeners.
+function avm1TextScroller(): Uint8Array {
+  return w.swf({
+    version: 8,
+    width: 160,
+    height: 80,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      probeFont(1),
+      as1(
+        `function field(name, depth, x, y, type) {
+  createTextField(name, depth, x, y, 60, 50);
+  var t = _root[name];
+  t.type = type;
+  t.embedFonts = true;
+  t.multiline = true;
+  t.border = true;
+  t.setNewTextFormat(new TextFormat("Probe", 20));
+  t.text = "ab\rba\raab\rbba\rab\rba\rccc\rab\raaaaaaaaaabbbbbbbbbbaaaaaaaaaa";
+  t.onScroller = function (f) {
+    trace("  onScroller " + this._name + " " + (f == this) + " during " + step + " " + state(this) + " args " + arguments.length);
+  };
+  return t;
+}
+function state(t) {
+  return t.scroll + "/" + t.maxscroll + " " + t.hscroll + "/" + t.maxhscroll;
+}
+function at(label) {
+  step = label;
+  trace("step " + label + " " + state(input));
+}
+var step = "";
+var input = field("input", 1, 10, 10, "input");
+var dynamic = field("dynamic", 2, 80, 10, "dynamic");
+var listener = {};
+listener.onScroller = function (f) {
+  trace("  listener onScroller " + f._name + " during " + step);
+};
+input.addListener(listener);
+at("constructed");
+var frames = 0;
+onEnterFrame = function () {
+  frames++;
+  at("frame " + frames);
+  if (frames == 1) {
+    at("scroll 3");
+    input.scroll = 3;
+  } else if (frames == 2) {
+    at("scroll 3 again");
+    input.scroll = 3;
+  } else if (frames == 3) {
+    at("hscroll 10");
+    input.hscroll = 10;
+  } else if (frames == 4) {
+    at("text with a line more");
+    input.replaceText(0, 0, "a\r");
+  } else if (frames == 5) {
+    at("format bigger");
+    input.setTextFormat(new TextFormat("Probe", 30));
+  } else if (frames == 6) {
+    at("scroll 2 and 3 in a frame");
+    input.scroll = 2;
+    input.scroll = 3;
+  } else if (frames == 7) {
+    at("text shorter");
+    input.text = "ab";
+  } else if (frames == 8) {
+    at("text longer then scroll 4");
+    input.text = "ab\rba\raab\rbba\rab\rba\rccc\rab\raaaaaaaaaabbbbbbbbbbaaaaaaaaaa";
+    input.scroll = 4;
+  } else if (frames == 9) {
+    at("focus and caret at the end");
+    Selection.setFocus(input);
+    Selection.setSelection(input.length, input.length);
+  } else if (frames == 10) {
+    at("dynamic scroll 4");
+    dynamic.scroll = 4;
+  } else if (frames == 11) {
+    at("width shrunk");
+    input._width = 30;
+  } else if (frames == 12) {
+    delete onEnterFrame;
+  }
+};`,
+        8,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// AVM1 input fields in Probe scrolled to their carets by the focus, which
+// selects all their text, as TextInputScroll's: hscroll and maxhscroll in
+// twips, as Flash gives them for a field of embedded fonts. adl's AVM1
+// moves no caret for Selection.setSelection or replaceSel, though Flash
+// Player 32's does, so those are left to the web test's typing.
+function avm1TextInputScroll(): Uint8Array {
+  return w.swf({
+    version: 8,
+    width: 220,
+    height: 110,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      probeFont(1),
+      as1(
+        `function field(name, depth, x, y, w, h, multiline, wrap) {
+  createTextField(name, depth, x, y, w, h);
+  var t = _root[name];
+  t.type = "input";
+  t.embedFonts = true;
+  t.multiline = multiline;
+  t.wordWrap = wrap;
+  t.border = true;
+  t.setNewTextFormat(new TextFormat("Probe", 20));
+  return t;
+}
+function show(label, t) {
+  trace(label + " h " + t.hscroll + " " + t.maxhscroll + " v " + t.scroll + " " + t.maxscroll + " " + t.bottomScroll);
+}
+var line = field("line", 1, 10, 10, 60, 30, false, false);
+var lines = field("lines", 2, 80, 10, 60, 50, true, false);
+var wrapped = field("wrapped", 3, 150, 10, 60, 50, true, true);
+var dynamic = field("dynamic", 4, 10, 70, 60, 30, false, false);
+var s = "aaaaaaaaaaaaaaaaaaaa";
+line.text = s;
+show("text", line);
+line.hscroll = 1000;
+show("hscroll 1000", line);
+line.hscroll = 100000;
+show("hscroll 100000", line);
+line.hscroll = -5;
+show("hscroll -5", line);
+Selection.setFocus(line);
+show("focused", line);
+line.hscroll = 30;
+show("hscroll 30", line);
+lines.text = "a\rb\rc\rabcabcabcab\ra\rb\rc";
+show("lines", lines);
+Selection.setFocus(lines);
+show("lines focused", lines);
+wrapped.text = s + s;
+Selection.setFocus(wrapped);
+show("wrapped focused", wrapped);
+Selection.setFocus(line);
+show("line focused again", line);
+dynamic.text = s;
+dynamic.type = "dynamic";
+show("dynamic", dynamic);
+dynamic.hscroll = 100000;
+show("dynamic hscroll 100000", dynamic);
+// The frames are drawn without the focus, whose selection adl's hidden window does not draw.
+Selection.setFocus(null);
+show("unfocused", line);
+var frame = 0;
+onEnterFrame = function () {
+  frame++;
+  show("frame " + frame, line);
+  if (frame == 1) {
+    line.text = s + "aaaa";
+    show("longer", line);
+  } else if (frame == 2) {
+    line.text = "aaaaaaa";
+    show("shorter", line);
+  } else if (frame == 3) {
+    delete onEnterFrame;
+  }
+};
+`,
+        8,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // Text in Stem with advanced anti-aliasing (scripts/TextAdvanced.as).
 function textAdvanced(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -546,6 +825,25 @@ function textAdvancedMirrored(abc: Uint8Array): Uint8Array {
       stemFont(1),
       w.doAbc(abc, "TextAdvancedMirrored"),
       w.symbolClass([[0, "TextAdvancedMirrored"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// Corner drawn with advanced anti-aliasing (scripts/TextAdvancedEmptyEdges.as).
+function textAdvancedEmptyEdges(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 200,
+    height: 70,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      cornerFont(1),
+      w.doAbc(abc, "TextAdvancedEmptyEdges"),
+      w.symbolClass([[0, "TextAdvancedEmptyEdges"]]),
       w.showFrame(),
       w.end(),
     ],
@@ -917,6 +1215,18 @@ export const textCases: PlayerCase[] = [
     tolerance: 8,
     maxOutliers: 0,
   },
+  // Fonts converted for Flash often start and end each contour with an
+  // empty line. Saffron's outline took it as the edge nearest the pixels
+  // past that corner, half covered them: a speck by each glyph.
+  {
+    name: "text-advanced-empty-edges",
+    swf: textAdvancedEmptyEdges,
+    script: "TextAdvancedEmptyEdges",
+    frames: 1,
+    capture: [1],
+    tolerance: 8,
+    maxOutliers: 0,
+  },
   {
     name: "text-advanced-mirrored",
     swf: textAdvancedMirrored,
@@ -985,6 +1295,67 @@ export const textCases: PlayerCase[] = [
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
+  },
+  // An input field's scroll as a script moves its caret or changes its text:
+  // scrollH and scrollV follow the caret, and the text is drawn scrolled.
+  {
+    name: "text-scroll-hits",
+    swf: textScrollHits,
+    script: "TextScrollHits",
+    frames: 3,
+    // Before the input field has the focus, whose caret adl's hidden window does not draw.
+    capture: [1],
+    // The borders' bottom right corners, a pixel of each of ten fields.
+    tolerance: 64,
+    maxOutliers: 30,
+  },
+  {
+    name: "text-hit-edges",
+    swf: textHitEdges,
+    script: "TextHitEdges",
+    frames: 1,
+    capture: [1],
+    tolerance: 64,
+    maxOutliers: 12,
+  },
+  {
+    name: "text-scroll-events",
+    swf: textScrollEvents,
+    script: "TextScrollEvents",
+    frames: 5,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-text-scroller",
+    swf: avm1TextScroller(),
+    traced: true,
+    frames: 13,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "text-input-scroll",
+    swf: textInputScroll,
+    script: "TextInputScroll",
+    frames: 4,
+    capture: [2, 3, 4],
+    // A glyph's edge between Flash's 4 by 4 samples, and 12 channels of the
+    // borders' corners; a field scrolled a step off moves hundreds.
+    tolerance: 64,
+    maxOutliers: 12,
+  },
+  // The same in AVM1: hscroll and scroll after the focus.
+  {
+    name: "avm1-text-input-scroll",
+    swf: avm1TextInputScroll(),
+    traced: true,
+    frames: 4,
+    capture: [2, 3, 4],
+    tolerance: 64,
+    maxOutliers: 12,
   },
   {
     name: "text-natives",

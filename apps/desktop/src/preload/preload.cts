@@ -2,9 +2,12 @@
 // each checked again by the main process. A sandboxed preload is a
 // CommonJS script that may require only Electron's renderer modules.
 import type {
+  CaptureKind,
+  CapturePermission,
   ConnectionEvents,
   DesktopApi,
   LibraryName,
+  NetworkProgress,
   NetworkResponse,
   OpenedMovie,
   SocketEvent,
@@ -18,11 +21,152 @@ let nextWebSocket = 1;
 let nextRequest = 1;
 /** The requests waiting for their response, by number. */
 const responses = new Map<number, (response: NetworkResponse) => void>();
-ipcRenderer.on("net:response", (_event, id: number, response: NetworkResponse) =>
-  responses.get(id)?.(response),
-);
+/**
+ * Those told of as they come: who hears of it, and its body so far, held
+ * at twice its size at most: in one buffer of the length told (up to a
+ * bound until more comes), or as its pieces, joined once at the end, where
+ * none was told or more came, as player's responseBytes holds it.
+ */
+interface Stream {
+  progress: NetworkProgress;
+  declared: number;
+  buffer: Uint8Array | null;
+  pieces: Uint8Array[];
+  length: number;
+}
+const streams = new Map<number, Stream>();
+const CAP = 1 << 24;
+ipcRenderer.on("net:response", (_event, id: number, response: NetworkResponse) => {
+  const stream = streams.get(id);
+  streams.delete(id);
+  if (response.streamed && stream) {
+    const { streamed: _, ...rest } = response;
+    responses.get(id)?.({ ...rest, bytes: whole(stream) });
+    return;
+  }
+
+  responses.get(id)?.(response);
+});
+ipcRenderer.on("net:open", (_event, id: number, head: Omit<NetworkResponse, "bytes">, total) => {
+  const stream = streams.get(id);
+  if (stream) {
+    stream.declared = Number(total) || 0;
+    stream.buffer = stream.declared > 0 ? new Uint8Array(Math.min(stream.declared, CAP)) : null;
+    stream.progress.open(head, Number(total));
+  }
+});
+ipcRenderer.on("net:data", (_event, id: number, chunk: Uint8Array) => {
+  const stream = streams.get(id);
+  if (!stream) {
+    return;
+  }
+
+  const end = stream.length + chunk.length;
+  const buffer = stream.buffer;
+  if (buffer !== null && end > buffer.length) {
+    if (end <= stream.declared) {
+      stream.buffer = new Uint8Array(stream.declared);
+      stream.buffer.set(buffer.subarray(0, stream.length));
+    } else {
+      stream.pieces = [buffer.subarray(0, stream.length)];
+      stream.buffer = null;
+    }
+  }
+
+  if (stream.buffer !== null) {
+    stream.buffer.set(chunk, stream.length);
+  } else {
+    stream.pieces.push(chunk);
+  }
+
+  stream.length = end;
+  stream.progress.data(chunk);
+});
+
+function whole(stream: Stream): Uint8Array {
+  const { buffer, pieces, length } = stream;
+  if (buffer !== null) {
+    return length === buffer.length ? buffer : buffer.slice(0, length);
+  }
+
+  if (pieces.length === 1) {
+    return pieces[0];
+  }
+
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const piece of pieces) {
+    bytes.set(piece, at);
+    at += piece.length;
+  }
+
+  return bytes;
+}
+
+// One cache per movie lifetime; reads after the first never block on the main process.
+let captureEpoch = -1;
+let captureStopped = false;
+const captureStatus = new Map<CaptureKind, CapturePermission>();
+function captureLifetime(epoch: number): boolean {
+  if (epoch < captureEpoch) {
+    return false;
+  }
+
+  if (epoch > captureEpoch) {
+    captureEpoch = epoch;
+    captureStopped = false;
+    captureStatus.clear();
+  }
+
+  return !captureStopped;
+}
+ipcRenderer.on("capture:stop", (_event, epoch: number) => {
+  if (captureLifetime(epoch)) {
+    captureStopped = true;
+    captureStatus.clear();
+  }
+});
+ipcRenderer.on("capture:probe", (_event, epoch: number, probe: number) => {
+  ipcRenderer.send("capture:responsive", epoch, probe);
+});
 
 const api: DesktopApi = {
+  capture: {
+    epoch: () => ipcRenderer.sendSync("capture:epoch"),
+    status: (epoch, kind) => {
+      if (!captureLifetime(epoch)) {
+        return "denied";
+      }
+      let status = captureStatus.get(kind);
+      if (!status) {
+        status = ipcRenderer.sendSync("capture:status", epoch, kind) as CapturePermission;
+        captureStatus.set(kind, status);
+      }
+
+      return status;
+    },
+    request: async (epoch, kind) => {
+      if (!captureLifetime(epoch)) {
+        return "denied";
+      }
+      const result = (await ipcRenderer.invoke(
+        "capture:request",
+        epoch,
+        kind,
+      )) as CapturePermission;
+      if (epoch !== captureEpoch || captureStopped) {
+        return "denied";
+      }
+      captureStatus.set(kind, result);
+
+      return result;
+    },
+    live: (epoch, kind, id, active) => ipcRenderer.send("capture:live", epoch, kind, id, active),
+    stopped: (epoch) => ipcRenderer.send("capture:stopped", epoch),
+    onStop: (listener) => {
+      ipcRenderer.on("capture:stop", (_event, epoch: number) => listener(epoch));
+    },
+  },
   files: {
     browse: (filters, multiple) => ipcRenderer.invoke("files:browse", filters, multiple),
     save: (name) => ipcRenderer.invoke("files:save", name),
@@ -49,12 +193,14 @@ const api: DesktopApi = {
   openDropped: (file) => ipcRenderer.send("desktop:open-path", webUtils.getPathForFile(file)),
   chooseLibrary: (name: LibraryName) => ipcRenderer.send("desktop:choose-library", name),
   sockets: {
-    connect: (host, port, noDelay) => {
+    connect: (host, port, noDelay, secure) => {
       const id = nextSocket++;
       const asked = typeof noDelay === "boolean" ? noDelay : undefined;
-      ipcRenderer.send("socket:connect", id, String(host), Number(port), asked);
+      ipcRenderer.send("socket:connect", id, String(host), Number(port), asked, secure);
       return id;
     },
+    isCertificate: (bytes) => ipcRenderer.sendSync("socket:is-certificate", bytes) === true,
+    certificate: (id, accepted) => ipcRenderer.send("socket:certificate", id, accepted),
     send: (id, bytes) => ipcRenderer.send("socket:send", id, bytes),
     close: (id) => ipcRenderer.send("socket:close", id),
     onEvents: (listener) => {
@@ -69,8 +215,8 @@ const api: DesktopApi = {
       ipcRenderer.send("websocket:connect", id, String(url), Array.from(protocols, String));
       return id;
     },
-    send: (id, data) => ipcRenderer.send("websocket:send", id, data),
-    close: (id, code) => ipcRenderer.send("websocket:close", id, code),
+    frame: (id, opcode, payload) => ipcRenderer.send("websocket:frame", id, opcode, payload),
+    certificate: (id, accepted) => ipcRenderer.send("websocket:certificate", id, accepted),
     onEvents: (listener) => {
       ipcRenderer.on("websocket:events", (_event, events: ConnectionEvents<WebSocketEvent>) =>
         listener(events),
@@ -78,24 +224,30 @@ const api: DesktopApi = {
     },
   },
   network: {
-    fetch: (request, cancel) => {
+    fetch: (request, cancel, progress) => {
       const id = nextRequest++;
       cancel(() => ipcRenderer.send("net:abort", id));
+      if (progress) {
+        streams.set(id, { progress, declared: 0, buffer: null, pieces: [], length: 0 });
+      }
+
       // The response comes as a message of its own, before the answer that says it went.
       return new Promise<NetworkResponse>((resolve, reject) => {
         responses.set(id, (response) => {
           responses.delete(id);
           resolve(response);
         });
-        ipcRenderer.invoke("net:fetch", id, request).then(
+        ipcRenderer.invoke("net:fetch", id, request, progress !== undefined).then(
           ({ delivered }: { delivered: boolean }) => {
             if (!delivered) {
               responses.delete(id);
+              streams.delete(id);
               reject(new Error("swf2es: the request was refused"));
             }
           },
           (error: unknown) => {
             responses.delete(id);
+            streams.delete(id);
             reject(error);
           },
         );

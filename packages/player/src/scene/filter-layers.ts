@@ -2,6 +2,7 @@
 // units it is drawn at, again only as they change, and cut to what fits a
 // texture; their passes added to the frame's filters; and their output
 // kept, to be composited again where nothing it was made of changed.
+import type { Matrix } from "@swf2es/format";
 import {
   BLEND,
   drawnArea,
@@ -19,7 +20,7 @@ import {
 import { rgbaInto } from "../bitmap/bitmap.js";
 import type { ShaderImage, ShaderUse } from "../bitmap/pixel-bender.js";
 import { Container } from "../display/container.js";
-import { type DisplayObject, TRANSFORM } from "../display/displayobject.js";
+import { type DisplayObject, pickWork, TRANSFORM } from "../display/displayobject.js";
 import {
   type Filter as FilterRecord,
   filterRoom,
@@ -31,11 +32,21 @@ import { GRADIENT_IDLE_FRAMES, type Paints } from "./paints.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
 
 /**
+ * How far, in stage pixels, a mask's offset from its object may differ from the one its output was
+ * made at and still be the same: the difference of two places on the stage rounds otherwise from
+ * frame to frame where both moved, by far less than a twip, a 20th of a pixel, which moves it.
+ */
+const SAME_OFFSET = 1e-6;
+
+/**
  * A filtered object's output as last made: whether it was kept, as which
  * kept output, for which plan and generation; its scale and turn on the
  * stage and its place there in target pixels; its area as measured and
- * its rectangle; and how many frames in a row it changed. `reused` and
- * `keeping` say what this frame does with it.
+ * its rectangle; the mask that clipped what it filtered, if any, whether by
+ * its alpha, where it stood against the object and the changes it was made
+ * after; and how many
+ * frames in a row it changed. `reused` and `keeping` say what this frame
+ * does with it.
  */
 export interface KeptOutput {
   handle: KeepHandle | null;
@@ -55,8 +66,17 @@ export interface KeptOutput {
   x: number;
   y: number;
   pad: number;
+  /** Whether its layer was the bitmap of its filters (SceneList.solids). */
+  solid: boolean;
   area: Float64Array;
   rect: Int32Array;
+  mask: DisplayObject | null;
+  /** Whether the mask clipped by its alpha rather than its shape. */
+  byAlpha: boolean;
+  /** The mask's transform on the stage, its move less the object's (a b c d tx ty). */
+  maskPlace: Float64Array;
+  /** pickWork.changes as it was made: a change in its mask since makes it anew. */
+  madeAt: number;
 }
 
 /**
@@ -112,27 +132,35 @@ export class FilterLayers {
    * Whether `o`'s filters' output kept last can be drawn again, its rectangle then in keptRect;
    * else whether to keep what they make now. Kept while nothing they ran on changed but where it is
    * on the stage: not past a change in `o` but a move, in what is in it, in its scale or turn on
-   * the stage (a b c d), a move of what it scrolls, its filters, or the screen's scale; and drawn
+   * the stage (a b c d of its transform there, read from `places[at]` with tx ty so that none is
+   * boxed passing it), a move of what it scrolls, its filters, or the screen's scale; and drawn
    * again only while its rectangle moved with it, its size the same and its corner within a pixel.
    * One that changes frame after frame is not kept, as keeping it would cost a target for nothing.
-   * `frames` and `generation` are the view's: the stage's frames drawn, and what outputs are kept at;
-   * `whole` how its layer covers whole pixels (@swf2es/render's SceneList.wholes).
+   * `frames` and `generation` are the view's: the stage's frames drawn, and what outputs are kept
+   * at; `whole` how its layer covers whole pixels (@swf2es/render's SceneList.wholes). `mask`,
+   * placed on the stage at `maskPlace`, clips what they run on, by its alpha where `byAlpha` says:
+   * kept while it clips as it did, stands as it did against the object and nothing in it changed
+   * but where it stands.
+   * Whether it clips by alpha follows where it is on the list, which moves nothing in it.
    */
   keptOutput(
     o: DisplayObject,
     plan: FilterPlan,
     sliceKey: string,
-    a: number,
-    b: number,
-    c: number,
-    d: number,
-    tx: number,
-    ty: number,
+    places: Float64Array,
+    at: number,
     target: MeasureTarget,
     frames: number,
     generation: number,
     whole: number,
+    mask: DisplayObject | null,
+    maskPlace: Matrix | null,
+    byAlpha: boolean,
   ): KeptOutput {
+    const a = places[at];
+    const b = places[at + 1];
+    const c = places[at + 2];
+    const d = places[at + 3];
     let k = this.outputs.get(o);
     if (!k) {
       k = {
@@ -151,15 +179,34 @@ export class FilterLayers {
         x: 0,
         y: 0,
         pad: 0,
+        solid: false,
         area: new Float64Array(4),
         rect: new Int32Array(4),
+        mask: null,
+        byAlpha: false,
+        maskPlace: new Float64Array(6),
+        madeAt: 0,
       };
       this.outputs.set(o, k);
     }
 
-    const x = tx * target.scale;
-    const y = ty * target.scale;
+    const x = places[at + 4] * target.scale;
+    const y = places[at + 5] * target.scale;
     const l = k.linear;
+    const mp = k.maskPlace;
+    const mx = maskPlace ? maskPlace.tx - places[at + 4] : 0;
+    const my = maskPlace ? maskPlace.ty - places[at + 5] : 0;
+    const masked =
+      k.mask !== mask ||
+      k.byAlpha !== byAlpha ||
+      (maskPlace !== null &&
+        (mp[0] !== maskPlace.a ||
+          mp[1] !== maskPlace.b ||
+          mp[2] !== maskPlace.c ||
+          mp[3] !== maskPlace.d ||
+          !(Math.abs(mp[4] - mx) <= SAME_OFFSET) ||
+          !(Math.abs(mp[5] - my) <= SAME_OFFSET))) ||
+      (mask !== null && maskChangedSince(mask, k.madeAt));
     // One not drawn on the frame before was hidden, or off the list, where a walk cleared its flags
     // and its children's without it hearing of a change.
     // A slice moves what it draws as its owner's other children change, which its flags miss.
@@ -174,7 +221,8 @@ export class FilterLayers {
       l[0] !== a ||
       l[1] !== b ||
       l[2] !== c ||
-      l[3] !== d;
+      l[3] !== d ||
+      masked;
     k.seenAt = frames;
     k.sliceKey = sliceKey;
     k.scrolled = o.scroll !== null;
@@ -187,7 +235,7 @@ export class FilterLayers {
       moved[2] = k.area[2] + x - k.x;
       moved[3] = k.area[3] + y - k.y;
       const rect = this.keptRect;
-      filteredRect(moved, 0, k.pad, target, rect, 0, whole);
+      filteredRect(moved, 0, k.pad, target, rect, 0, whole, null, k.solid);
       same =
         rect[2] === k.rect[2] &&
         rect[3] === k.rect[3] &&
@@ -213,6 +261,18 @@ export class FilterLayers {
     l[3] = d;
     k.x = x;
     k.y = y;
+    k.mask = mask;
+    k.byAlpha = byAlpha;
+    if (maskPlace) {
+      mp[0] = maskPlace.a;
+      mp[1] = maskPlace.b;
+      mp[2] = maskPlace.c;
+      mp[3] = maskPlace.d;
+      mp[4] = mx;
+      mp[5] = my;
+    }
+
+    k.madeAt = pickWork.changes;
     // Let go of at the end of the first frame it is not drawn: one whose object was not drawn on
     // the frame before is drawn anew (`changed`), and a timeline makes filtered objects anew as it
     // plays, whose outputs, kept for a second, held hundreds of MB.
@@ -500,4 +560,44 @@ function drawnWithin(scene: SceneList, layer: number): boolean {
   }
 
   return true;
+}
+
+/**
+ * Whether mask `mask` or anything in it changed after `stamp`, a pickWork.changes, but by a move of
+ * its own: where it stands on the stage is compared apart, against the object, so that a mask moved
+ * with what it masks keeps its output. A move in it changes what it clips.
+ */
+function maskChangedSince(mask: DisplayObject, stamp: number): boolean {
+  if (mask.changedInPlaceAt > stamp) {
+    return true;
+  }
+
+  if (mask instanceof Container) {
+    const children = mask.children;
+    for (let i = 0; i < children.length; i++) {
+      if (changedSince(children[i], stamp)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** Whether `o` or anything in it changed after `stamp`, a pickWork.changes (DisplayObject.changedAt). */
+function changedSince(o: DisplayObject, stamp: number): boolean {
+  if (o.changedAt > stamp) {
+    return true;
+  }
+
+  if (o instanceof Container) {
+    const children = o.children;
+    for (let i = 0; i < children.length; i++) {
+      if (changedSince(children[i], stamp)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }

@@ -2,13 +2,14 @@
 // domain its SWF loads into, compiled into a module once all of its SWF's
 // are added, evaluated and linked into the runtime; and, by the module a
 // stack frame is of, the domain, URL and SWF of the code that runs.
-import { libraryLog, moduleKey } from "@swf2es/codegen";
+import { type CompactProgress, libraryLog, moduleKey } from "@swf2es/codegen";
 import { readDoAbc, type Swf, tags } from "@swf2es/format";
 import { prepareMp3 } from "@swf2es/native/mp3";
 import { avm2 } from "@swf2es/runtime";
 import { decodeImages } from "../bitmap/images.js";
 import type { Library } from "../display/timeline.js";
 import type { CachedModule, ModuleCache } from "../hosts.js";
+import { namesCapture } from "../media/capture-names.js";
 import type { Scripting } from "../scripting.js";
 import { type Evaluated, evaluate, evaluateFunction, type Factory } from "./evaluate.js";
 import {
@@ -18,7 +19,6 @@ import {
   type ModuleRecorder,
   namesWorkerDomain,
 } from "./handover.js";
-import { methodCompiler, supportsLazyCompilation } from "./lazy.js";
 import { sha256 } from "./sha256.js";
 
 const textEncoder = new TextEncoder();
@@ -83,33 +83,85 @@ export class Code {
     this.reported.delete(id);
     this.evictable.delete(id);
     this.revived.delete(id);
+    this.revivedEarly.delete(id);
   }
 
-  /** Whether a compaction is asked for and has not run yet. */
+  /** Whether a compaction is asked for and has not run yet, and if so, how to cancel it and whether it comes soon. */
   private compacting = false;
+  private cancelCompact: (() => void) | null = null;
+  private compactUrgent = false;
+  /**
+   * The links waiting for a revival the compiler makes a part at a time
+   * (see revive), each told once the next part is done; and each revival
+   * under way, by the compiler's domain.
+   */
+  private readonly revivalWaiters: (() => void)[] = [];
+  private readonly reviving = new Map<number, Promise<void>>();
+  /** When a link first waited for each revival under way, which an early one has none of until a link needs it. */
+  private readonly linkWaiting = new Map<number, number>();
 
   /**
    * Have the compiler reuse what dropped and evicted domains took, if that
-   * is worth a rebuild, when the page is next idle (or soon, without
-   * requestIdleCallback): a rebuild links every live ABC again, too long to
-   * do in a load's frame.
+   * is worth a rebuild, a slice at a time when the page is idle: a rebuild
+   * links every live ABC again, seconds for a large application, so the
+   * compiler moves the domain into another instance a part at a time
+   * (Codegen.compactStep) while loads go on, and this asks again while it
+   * is moving. An idle callback that comes on its timeout, the page busy,
+   * gets one short slice, at most one a timeout; without
+   * requestIdleCallback (Safari, workers, node) a timer gives one as often.
+   * While a link waits for a revival that the compiler makes so (see
+   * revive), slices come more often, the page's frames still going on: the
+   * next slice after one a link waited for comes as soon, as that link,
+   * told, waits again but a microtask later.
    */
-  private compactSoon(): void {
+  private compactSoon(moving = false, urgent = this.revivalWaiters.length > 0): void {
     if (this.compacting) {
-      return;
+      if (!urgent || this.compactUrgent) {
+        return;
+      }
+
+      // One asked for later than a waiting link wants it.
+      this.cancelCompact?.();
     }
 
     this.compacting = true;
-    const compact = () => {
+    this.compactUrgent = urgent;
+    const compact = (idle?: IdleDeadlineLike) => {
       this.compacting = false;
-      this.s.codegen.compact();
+      this.cancelCompact = null;
+      // The idle callback's time, or a short slice; a deadline of its own
+      // either way, which goes below 0, as an IdleDeadline's stops at it,
+      // so that the compiler sees how far past it a part went.
+      const left = idle?.timeRemaining() ?? 0;
+      const end = performance.now() + (left > 0 ? left : COMPACT_Slice);
+      const deadline = { timeRemaining: () => end - performance.now() };
+      const waited = this.revivalWaiters.splice(0);
+      let progress: CompactProgress = "none";
+      try {
+        progress = this.s.codegen.compactStep(deadline);
+      } finally {
+        // Told even when the step threw, to ask for the revival again, in
+        // place if the move is gone: nothing else would wake them.
+        for (const told of waited) {
+          told();
+        }
+      }
+
+      if (progress === "moving") {
+        this.compactSoon(true, waited.length > 0);
+      }
     };
-    const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: object) => void })
-      .requestIdleCallback;
-    if (idle) {
-      idle(compact, { timeout: 1000 });
+    const host = globalThis as {
+      requestIdleCallback?: (f: (d: IdleDeadlineLike) => void, o?: object) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const timeout = urgent ? COMPACT_RevivingTimeout : moving ? COMPACT_MovingTimeout : 1000;
+    if (host.requestIdleCallback) {
+      const handle = host.requestIdleCallback(compact, { timeout });
+      this.cancelCompact = () => host.cancelIdleCallback?.(handle);
     } else {
-      setTimeout(compact, 0);
+      const handle = setTimeout(compact, urgent || moving ? timeout : 0);
+      this.cancelCompact = () => clearTimeout(handle);
     }
   }
   /**
@@ -120,6 +172,18 @@ export class Code {
    */
   private readonly evictable = new Map<number, Map<number, Uint8Array>>();
   private readonly revived = new Set<number>();
+  /**
+   * The domains a revival begun early (see reviveEarly) took in, until a
+   * link needs them and they join `revived`: a load that never links, as
+   * one that fails, keeps none live for good.
+   */
+  private readonly revivedEarly = new Set<number>();
+  /**
+   * The domains a SWF was linked into in place of the one it was loaded
+   * into, as every ABC of it was loaded there before (see link): each its
+   * code's domain stands for that one.
+   */
+  private readonly stand = new WeakSet<avm2.Domain>();
   /** How many links are in progress in each domain or under it, which keep it live. */
   private readonly linking = new Map<number, number>();
   /** Modules loaded, each under a script name of its own for Runtime.codeDomain. */
@@ -168,7 +232,6 @@ export class Code {
    */
   recorder: ModuleRecorder | null = null;
   handover: ModuleHandover | null = null;
-  private mainLinked = false;
 
   constructor(private readonly s: Scripting) {}
 
@@ -209,7 +272,7 @@ export class Code {
 
   /** What a worker is handed of this VM's modules, or null. */
   handedModules(): HandedModules | null {
-    return this.recorder?.handed(this.hashes) ?? null;
+    return this.recorder?.handed(this.hashes, this.s.rt.apiVersion) ?? null;
   }
 
   /** Load the libraries the SWF's code links against (builtin, playerglobal), whose scripts run on first use. */
@@ -238,7 +301,8 @@ export class Code {
     library.domain = this.s.mainDomain;
     this.s.rt.swfVersion = swf.header.version;
     const decoded = decodeImages(library, this.s.decodeImage);
-    const run = await this.link(swf, this.s.mainDomain, this.s.url, library);
+    await this.s.imports.resolve(swf, library, this.s.mainDomain, this.s.url);
+    const run = await this.link(swf, this.s.mainDomain, this.s.url, library, true);
     await decoded;
     run();
     this.s.bind(swf, library);
@@ -248,14 +312,30 @@ export class Code {
    * The SWF's DoABCs compiled and linked, in tag order: what runs them,
    * each unless its lazy flag defers it to first use. Linking is
    * asynchronous, running is not, so a load can run its code in a frame.
+   * `main` is the main SWF's, not an import linked into its domain first.
    */
-  async link(swf: Swf, domain: avm2.Domain, url: string, library: Library): Promise<() => void> {
+  async link(
+    swf: Swf,
+    domain: avm2.Domain,
+    url: string,
+    library: Library,
+    main = false,
+  ): Promise<() => void> {
     // Every DoABC added before any compiles: avmplus has a frame's ABCs all
     // loaded before it verifies a method, so a class in the first tag may
     // extend or name one in the last (the corpus's property_priority).
     const abcs = swf.tags
       .filter((tag) => tag.code === tags.DoABC || tag.code === tags.DoABC2)
       .map((tag) => readDoAbc(swf.bytes, tag));
+    // Camera.names and the rest answer at once, so the host reads the
+    // devices before the first SWF that names them runs, and not for one
+    // that never does: a browser's first enumeration costs a cold start
+    // more than a tenth of a second. Started here, it reads while the SWF
+    // compiles and links, which runs none of its code; awaited at the end.
+    const capture =
+      this.s.captureUnprepared && namesCapture(abcs.map(({ abc }) => abc))
+        ? this.s.prepareCapture()
+        : null;
     if (
       abcs.some(({ abc }) => {
         const version = this.s.codegen.abcVersion(abc);
@@ -268,17 +348,42 @@ export class Code {
 
     // Workers are handed what was compiled up to the main SWF's code, and
     // only by a SWF that can make one: another records none of its modules.
-    const main = domain === this.s.mainDomain && !this.mainLinked;
     if (main && !namesWorkerDomain(abcs.map(({ abc }) => abc))) {
       this.recorder?.drop();
+    }
+
+    // A SWF whose every ABC the domain's chain has loaded already, as an
+    // online game loads the same gear into one domain over and over,
+    // defines nothing there: each of its names is defined before, and
+    // finds the first load's definition, its own code's included. Flash
+    // runs its scripts and lets it go with them; kept in the domain, its
+    // ABCs would stay in the compiler and here for as long as the domain
+    // lives. Linked into a child of its own, which its code's domain
+    // stands for (codeDomain), it finds the same and goes with its code.
+    // Not a SWF only some of whose ABCs were loaded: those that were not
+    // define names in the domain.
+    let hashes: (string | undefined)[] = [];
+    if (domain !== this.s.rt.root && !main && abcs.length) {
+      const loaded = new Set<string>();
+      for (let d: avm2.Domain | null = domain; d; d = d.parent) {
+        for (let i = 0; i < d.own.length; i++) {
+          loaded.add(d.own[i]);
+        }
+      }
+
+      hashes = await Promise.all(abcs.map(({ abc }) => sha256(abc)));
+      if (hashes.every((hash) => loaded.has(hash as string))) {
+        domain = this.s.rt.childDomain(domain);
+        this.stand.add(domain);
+      }
     }
 
     const added: { index: number; lazy: boolean }[] = [];
     const runs: (() => void)[] = [];
     this.pin(domain, 1);
     try {
-      for (const { lazy, abc } of abcs) {
-        added.push({ index: await this.add(abc, false, domain), lazy });
+      for (const [k, { lazy, abc }] of abcs.entries()) {
+        added.push({ index: await this.add(abc, false, domain, hashes[k]), lazy });
       }
 
       // With a module cache, each module is read or compiled first, so
@@ -290,8 +395,7 @@ export class Code {
       const linked = this.compileAll(indices, domain, false, { url, library }, ready);
       const modules = linked instanceof Promise ? await linked : linked;
       if (main) {
-        this.mainLinked = true;
-        this.recorder?.freeze(this.hashes);
+        this.recorder?.freeze(this.hashes, this.s.rt.apiVersion);
       }
 
       for (const [k, { lazy }] of added.entries()) {
@@ -305,6 +409,10 @@ export class Code {
       this.evict(domain);
     }
 
+    if (capture) {
+      await capture;
+    }
+
     return () => {
       for (const run of runs) {
         run();
@@ -315,10 +423,17 @@ export class Code {
   /**
    * An ABC added to the compiler's domain, into the application domain of
    * the runtime's `domain`, linked against what that domain sees of those
-   * before it, with what it has found: its index among all added.
+   * before it, with what it has found: its index among all added. `hash`
+   * is its hash where it was taken already.
    */
-  private async add(abc: Uint8Array, builtin: boolean, domain: avm2.Domain): Promise<number> {
-    const target = this.codegenDomainOf(domain);
+  private async add(
+    abc: Uint8Array,
+    builtin: boolean,
+    domain: avm2.Domain,
+    hash?: string,
+  ): Promise<number> {
+    const live = this.codegenDomainOf(domain);
+    const target = typeof live === "number" ? live : await live;
     if (domain !== this.s.rt.root) {
       const told = this.reported.get(domain.id) ?? new Set<string>();
       this.reported.set(domain.id, told);
@@ -342,55 +457,176 @@ export class Code {
     this.journal(`add ${builtin} ${target}`);
 
     this.codegenAbcs.get(domain.id)?.push(this.hashes.length);
-    this.evictable.get(domain.id)?.set(this.hashes.length, abc.slice());
+    // Nothing loads into a domain that stands for another, nor under it, so
+    // it is never revived: it is evicted with no bytes to revive it with.
+    if (!this.stand.has(domain)) {
+      this.evictable.get(domain.id)?.set(this.hashes.length, abc.slice());
+    }
     if (domain !== this.s.rt.root && this.libraryCount === null) {
       this.libraryCount = this.hashes.length;
     }
 
     this.builtins.push(builtin);
     this.sizes.push(abc.length);
-    this.hashes.push(await sha256(abc));
+    this.hashes.push(hash ?? (await sha256(abc)));
     return this.hashes.length - 1;
   }
 
   /**
    * The compiler's application domain for the runtime's `domain`, live:
-   * made with its ancestors' as needed, or revived with them if evicted.
+   * made with its ancestors' as needed, or revived with them if evicted; a
+   * promise only where it waits for a revival (see revive).
    */
-  private codegenDomainOf(domain: avm2.Domain): number {
-    let target = this.codegenDomains.get(domain.id);
+  private codegenDomainOf(domain: avm2.Domain): number | Promise<number> {
+    const target = this.codegenDomains.get(domain.id);
     if (target === undefined) {
       const parent = this.codegenDomainOf(domain.parent ?? this.s.rt.root);
-      target = this.s.codegen.childDomain(parent);
-      this.journal(`domain ${parent} ${target}`);
-      this.codegenDomains.set(domain.id, target);
+      if (typeof parent !== "number") {
+        // Made once its parent is live, unless another link made it meanwhile.
+        return parent.then(() => this.codegenDomainOf(domain));
+      }
+
+      const made = this.s.codegen.childDomain(parent);
+      this.journal(`domain ${parent} ${made}`);
+      this.codegenDomains.set(domain.id, made);
       this.codegenAbcs.set(domain.id, []);
       if (domain !== this.s.mainDomain) {
         this.evictable.set(domain.id, new Map());
       }
 
       this.domainGone.register(domain, { id: domain.id, epoch: this.s.codegen.epoch });
-    } else if (!this.s.codegen.isLive(target)) {
-      // With its evicted ancestors, all at once: one rebuild at most.
-      const abcs = new Map<number, Uint8Array>();
-      for (let d: avm2.Domain | null = domain; d; d = d.parent) {
-        const at = this.codegenDomains.get(d.id);
-        if (at === undefined || this.s.codegen.isLive(at)) {
-          break;
-        }
+      return made;
+    }
 
-        for (const [index, bytes] of this.evictable.get(d.id) ?? []) {
-          abcs.set(index, bytes);
-        }
+    for (let d: avm2.Domain | null = domain; d && this.revivedEarly.delete(d.id); d = d.parent) {
+      this.revived.add(d.id);
+    }
 
-        this.revived.add(d.id);
+    if (!this.s.codegen.isLive(target)) {
+      const waiting = this.revive(domain, target);
+      if (waiting) {
+        return waiting.then(() => target);
       }
-
-      this.unmodelled();
-      this.s.codegen.reviveDomain(target, abcs);
     }
 
     return target;
+  }
+
+  /**
+   * Revive the compiler's evicted domain `target`, the runtime's `domain`'s,
+   * with its evicted ancestors, all at once: one rebuild at most. That
+   * rebuild links every live ABC again, seconds for a large application, so
+   * the compiler makes it a part at a time where it is long, in another
+   * instance as it compacts (Codegen.reviveDomain, stepped), and the links
+   * that need the domain wait for it, each idle callback or short slice
+   * doing a part, while the page goes on; a promise then, else undefined.
+   */
+  private revive(domain: avm2.Domain, target: number, early = false): Promise<void> | undefined {
+    for (let d: avm2.Domain | null = domain; d; d = d.parent) {
+      const at = this.codegenDomains.get(d.id);
+      if (at === undefined || this.s.codegen.isLive(at)) {
+        break;
+      }
+
+      if (!early) {
+        this.revivedEarly.delete(d.id);
+        this.revived.add(d.id);
+      } else if (!this.revived.has(d.id)) {
+        this.revivedEarly.add(d.id);
+      }
+    }
+
+    const under = this.reviving.get(target);
+    if (under) {
+      this.linkWaits(target, early);
+      return under;
+    }
+
+    this.unmodelled();
+    if (this.s.codegen.reviveDomain(target, this.chainAbcs(domain), true)) {
+      return undefined;
+    }
+
+    this.linkWaits(target, early);
+    const waiting = this.untilLive(domain, target).finally(() => {
+      this.reviving.delete(target);
+      this.linkWaiting.delete(target);
+    });
+    this.reviving.set(target, waiting);
+    return waiting;
+  }
+
+  /** The ABCs of the evicted domains from the runtime's `domain` up, by their indices in the compiler. */
+  private chainAbcs(domain: avm2.Domain): Map<number, Uint8Array> {
+    const abcs = new Map<number, Uint8Array>();
+    for (let d: avm2.Domain | null = domain; d; d = d.parent) {
+      const at = this.codegenDomains.get(d.id);
+      if (at === undefined || this.s.codegen.isLive(at)) {
+        break;
+      }
+
+      for (const [index, bytes] of this.evictable.get(d.id) ?? []) {
+        abcs.set(index, bytes);
+      }
+    }
+
+    return abcs;
+  }
+
+  /** Note when a link, not an early revival, first waits for the revival of `target`. */
+  private linkWaits(target: number, early: boolean): void {
+    if (!early && !this.linkWaiting.has(target)) {
+      this.linkWaiting.set(target, performance.now());
+    }
+  }
+
+  /**
+   * Once the compiler's domain `target`, the runtime's `domain`'s, is live,
+   * its revival done a part at a time, or in place if that was given up.
+   * Asked again with the chain as it is then, which a move may have
+   * revived part of, or an eviction lengthened. In a hidden page, whose
+   * timers fire once a second, if at all, and once a link has waited
+   * REVIVAL_Wait for it, it is finished in place, blocking as a revival did
+   * before it was stepped, rather than wait longer than that would have
+   * taken; an early revival no link waits for yet is never cut short so.
+   */
+  private async untilLive(domain: avm2.Domain, target: number): Promise<void> {
+    while (!this.s.codegen.isLive(target)) {
+      const hidden = (globalThis as { document?: { hidden?: boolean } }).document?.hidden === true;
+      const since = this.linkWaiting.get(target);
+      const stepped = !hidden && (since === undefined || performance.now() - since < REVIVAL_Wait);
+      if (this.s.codegen.reviveDomain(target, this.chainAbcs(domain), stepped)) {
+        return;
+      }
+
+      await new Promise<void>((resolve) => {
+        this.revivalWaiters.push(resolve);
+        this.compactSoon(true);
+      });
+    }
+  }
+
+  /**
+   * Start reviving, without waiting, the compiler's domain a SWF loading
+   * into `domain` will link against, if it was evicted, as soon as the load
+   * shows a SWF: its revival, which may take seconds a part at a time (see
+   * revive), then goes on while the rest of its bytes come and the loads
+   * before it link. Its link waits for what is left of it.
+   */
+  reviveEarly(domain: avm2.Domain): void {
+    for (let d: avm2.Domain | null = domain; d; d = d.parent) {
+      const target = this.codegenDomains.get(d.id);
+      if (target !== undefined) {
+        if (!this.s.codegen.isLive(target)) {
+          try {
+            // A revival that fails is tried again, and fails, in the link.
+            this.revive(d, target, true)?.catch(() => {});
+          } catch {}
+        }
+
+        return;
+      }
+    }
   }
 
   /** Count a link in progress in `domain` (`by` 1) or one done (-1), for it and its ancestors. */
@@ -415,11 +651,6 @@ export class Code {
    * it or under it, so a domain loaded into again stays.
    */
   private evict(domain: avm2.Domain): void {
-    // Deferred bodies still need their ABCs. Domain GC drops them as usual.
-    if (this.s.lazyCompilation) {
-      return;
-    }
-
     const target = this.codegenDomains.get(domain.id);
     if (
       target !== undefined &&
@@ -469,26 +700,15 @@ export class Code {
    * script the frames name, as codeDomain skips their code.
    */
   private evaluateAt(index: number, builtin: boolean, ready?: Ready): Module | Promise<Module> {
-    const compiled = (
-      module?: string,
-      lazy = !builtin && this.s.lazyCompilation && supportsLazyCompilation(),
-    ) => {
+    const compiled = (module?: string): Module | Promise<Module> => {
       const script = `swf2es-${++this.modules}.js`;
-      const epoch = this.s.codegen.epoch;
-      const source = module ?? this.compileNow(index, lazy);
-      const evaluated = builtin
+      const source = module ?? this.compileNow(index);
+      return builtin
         ? { factory: evaluateFunction(source, script), script }
         : evaluate(source, script);
-      const mark = (value: Evaluated): Module => ({
-        ...value,
-        lazy,
-        epoch,
-      });
-      return evaluated instanceof Promise ? evaluated.then(mark) : mark(evaluated);
     };
     if (!ready) {
-      const lazy = !builtin && this.s.lazyCompilation && supportsLazyCompilation();
-      const handed = lazy ? null : this.handover?.take(index, this.hashes);
+      const handed = this.handover?.take(index, this.hashes);
       if (handed) {
         if (handed.url !== undefined) {
           return this.importHanded(handed);
@@ -497,16 +717,13 @@ export class Code {
         // Read only once taken: a worker on other ABCs never reads the SWF's.
         const source = handed.module;
         return typeof source === "string" || source === undefined
-          ? compiled(source ?? "", false)
-          : source.text().then((text) => compiled(text, false));
+          ? compiled(source ?? "")
+          : source.text().then((text) => compiled(text));
       }
     }
 
     if (!ready?.cached) {
-      return compiled(
-        ready?.module,
-        ready?.lazy ?? (!builtin && this.s.lazyCompilation && supportsLazyCompilation()),
-      );
+      return compiled(ready?.module);
     }
 
     if (ready.imported) {
@@ -519,7 +736,7 @@ export class Code {
       return compiled();
     };
     try {
-      const evaluated = compiled(ready.module, false);
+      const evaluated = compiled(ready.module);
       return evaluated instanceof Promise
         ? evaluated.then((e) => ({ ...e, cached: true }), recompiled)
         : { ...evaluated, cached: true };
@@ -546,11 +763,7 @@ export class Code {
     origin?: { url: string; library: Library },
   ): Value {
     let script = evaluated.script;
-    const jit = evaluated.lazy
-      ? methodCompiler(this.s, index, domain, script, evaluated.epoch)
-      : undefined;
-    const run = (factory: Factory) =>
-      this.s.rt.loadInto(domain, () => factory(this.s.rt, jit), builtin);
+    const run = (factory: Factory) => this.s.rt.loadInto(domain, () => factory(this.s.rt), builtin);
     let linked: Value;
     if (!evaluated.cached || !ready) {
       linked = run(evaluated.factory);
@@ -586,17 +799,11 @@ export class Code {
   }
 
   /**
-   * ABC `index`'s module compiled now, `lazy` or whole, and journaled;
-   * with its log where it may be handed to a worker.
+   * ABC `index`'s module compiled now, and journaled; with its log
+   * where it may be handed to a worker.
    */
-  private compileNow(index: number, lazy: boolean): string {
+  private compileNow(index: number): string {
     const codegen = this.s.codegen;
-    if (lazy) {
-      const module = codegen.compileLazyModule(this.hashes, index);
-      this.journal(`lazy ${index}`);
-      return module;
-    }
-
     if (this.recorder?.open) {
       const { module, log } = codegen.compileModuleLogged(this.hashes, index);
       this.recorded(index, { text: module }, log);
@@ -639,10 +846,8 @@ export class Code {
     await this.digestLibraries(indices[0]);
     const smallest = cache?.minBytes ?? MIN_CACHED_ABC;
     for (const index of indices) {
-      const lazy = !this.builtins[index] && this.s.lazyCompilation && supportsLazyCompilation();
       if (this.sizes[index] < smallest) {
-        const module = this.compileNow(index, lazy);
-        ready.push({ module, key: null, cached: false, lazy });
+        ready.push({ module: this.compileNow(index), key: null, cached: false });
         continue;
       }
 
@@ -689,11 +894,6 @@ export class Code {
         this.unmodelled();
         failed = true;
         this.discard(key, cached);
-      }
-
-      if (lazy) {
-        ready.push({ module: this.compileNow(index, true), key, cached: false, lazy: true });
-        continue;
       }
 
       const { module, log } = this.s.codegen.compileModuleLogged(this.hashes, index);
@@ -776,7 +976,11 @@ export class Code {
    * when no SWF's code is on the stack, only the player's.
    */
   codeDomain(): avm2.Domain {
-    const domain = this.s.rt.codeDomain();
+    let domain = this.s.rt.codeDomain();
+    while (this.stand.has(domain) && domain.parent) {
+      domain = domain.parent;
+    }
+
     return domain === this.s.rt.root ? this.s.mainDomain : domain;
   }
 
@@ -908,6 +1112,17 @@ export class Code {
     return this.codeOrigin(stack)?.library ?? null;
   }
 
+  /** The URL of the SWF whose code is running, as runningLibrary finds it; null when only the player's is. */
+  runningUrl(): string | null {
+    const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
+    const limit = engine.stackTraceLimit;
+    engine.stackTraceLimit = 48;
+    const stack = new Error().stack;
+    engine.stackTraceLimit = limit;
+
+    return this.codeOrigin(stack)?.url ?? null;
+  }
+
   /**
    * The SWF whose code the player called and whose error nothing caught,
    * as Flash has it from the function it called, not from the one that
@@ -961,6 +1176,38 @@ export class Code {
  * database that may first have to open and a write.
  */
 const MIN_CACHED_ABC = 8 * 1024;
+
+/** A requestIdleCallback's deadline, as Codegen.compactStep takes it. */
+interface IdleDeadlineLike {
+  timeRemaining(): number;
+}
+
+/** The milliseconds a compaction's slice takes when the page is not idle, or has no idle callbacks. */
+const COMPACT_Slice = 6;
+/**
+ * The idle callback's timeout while the compiler moves its domain, and
+ * without idle callbacks the timer's: a busy page gives a move one slice
+ * this often, COMPACT_Slice long, or while the move rebuilds 9 ms and a
+ * part (the compiler's REBUILD_Floor): some 6 to 14 percent of its time.
+ */
+const COMPACT_MovingTimeout = 100;
+/**
+ * The idle callback's timeout, and the timer's, while a link waits for a
+ * revival the compiler makes a part at a time: a busy page gives it a
+ * slice each frame of 60 a second, for the second or two a large domain's
+ * rebuild takes, rather than stop for it. That is a third of its time, but
+ * while the move rebuilds, when a slice takes 9 ms and a part (the
+ * compiler's REBUILD_Floor), over half; and catching up long, a slice of
+ * 25 ms or later 50 each time.
+ */
+const COMPACT_RevivingTimeout = 16;
+/**
+ * The milliseconds a link waits for a revival made a part at a time before
+ * it has the rest made at once, counted from when the first link waits for
+ * it, not from an early start: twice what a large domain's takes on an idle
+ * page, so that a throttled one waits little longer than it blocked.
+ */
+const REVIVAL_Wait = 3000;
 
 /**
  * Whether `entry` is a module and a log of the lengths stored with them: a
@@ -1030,8 +1277,6 @@ async function read(
 /** A module evaluated or imported, and whether it came from the cache. */
 interface Module extends Evaluated {
   cached?: boolean;
-  lazy?: boolean;
-  epoch?: number;
 }
 
 type Read = NonNullable<Awaited<ReturnType<typeof read>>>;
@@ -1043,7 +1288,6 @@ type Read = NonNullable<Awaited<ReturnType<typeof read>>>;
  */
 interface Ready {
   module: string;
-  lazy?: boolean;
   key: string | null;
   cached: boolean;
   entry?: CachedModule;

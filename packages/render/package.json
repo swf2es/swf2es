@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/render",
-  "version": "0.1.23",
+  "version": "0.1.47",
   "description": "swf2es's own renderer: a scene list, a planner and a WebGL 2 backend (docs/renderer.md)",
   "keywords": [
     "swf",
@@ -8,7 +8,7 @@
     "renderer",
     "webgl2"
   ],
-  "homepage": "https://swf2es.github.io/swf2es/",
+  "homepage": "https://swf2es.dev/",
   "bugs": "https://github.com/swf2es/swf2es/issues",
   "repository": {
     "type": "git",
@@ -21,6 +21,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./ramps": {
+      "types": "./dist/ramps.d.ts",
+      "default": "./dist/ramps.js"
     },
     "./webgl": {
       "types": "./dist/webgl/index.d.ts",

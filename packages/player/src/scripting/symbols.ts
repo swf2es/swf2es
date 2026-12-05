@@ -4,7 +4,7 @@
 // identical sounds, which the libraries alive share.
 import { readSymbolClass, type Sound, type Swf, tags } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
-import { BitmapStore } from "../bitmap/bitmap.js";
+import { symbolStore } from "../bitmap/bitmap.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -17,14 +17,13 @@ import {
   TextObject,
   VideoObject,
 } from "../display/display.js";
-import {
-  type AnyFontCharacter,
-  type BitmapCharacter,
-  type Character,
-  type DisplayCharacter,
-  INVALID_PIXELS,
-  type Library,
-  type SoundCharacter,
+import type {
+  AnyFontCharacter,
+  BitmapCharacter,
+  Character,
+  DisplayCharacter,
+  Library,
+  SoundCharacter,
 } from "../display/timeline.js";
 import type { DecodedSound } from "../media/audio.js";
 import type { Scripting } from "../scripting.js";
@@ -90,7 +89,14 @@ export class Symbols {
       if (t.code === tags.SymbolClass) {
         for (const [id, name] of readSymbolClass(swf.bytes, t)) {
           const qualified = qualify(name);
-          library.classes.set(id, qualified);
+          // A character keeps the class first bound to it, as in Flash: a later
+          // frame's SymbolClass that binds the id again, as a preloader's second
+          // frame binding its program's own document class to 0, changes neither
+          // the root's class nor what places of it make (the symbol-class-rebound
+          // case). The class is still bound to the character, for a script's new.
+          if (!library.classes.has(id)) {
+            library.classes.set(id, qualified);
+          }
           const character = library.characters.get(id);
           if (character) {
             const abc = this.s.rt.definingAbc(qualified, domain);
@@ -171,6 +177,27 @@ export class Symbols {
     }
 
     return null;
+  }
+
+  /**
+   * The font a field's font class names: the one the class registered, as
+   * Font.registerFont from another SWF makes it, else the font SymbolClass
+   * bound the class to where `domain` defines it; null for neither.
+   */
+  classFont(name: string, domain: avm2.Domain): AnyFontCharacter | null {
+    const qualified = qualify(name);
+    for (const [cls, font] of this.registeredFonts) {
+      if (cls.$it?.name === qualified) {
+        return font;
+      }
+    }
+
+    if (!this.s.rt.definingAbc(qualified, domain)) {
+      return null;
+    }
+
+    const traits = this.s.rt.classNamed(qualified, domain).$it as SymbolTraits | undefined;
+    return traits ? this.fontSymbol(traits) : null;
   }
 
   /**
@@ -339,14 +366,15 @@ export class Symbols {
       1,
       1,
     ) as AsObject;
-    data.$store = BitmapStore.of(character.pixels ?? INVALID_PIXELS);
+    data.$store = symbolStore(character);
     return data;
   }
 
   /**
    * The display object for an instance a script makes with `new`: the
    * character of a class SymbolClass bound, if the class or a base of it
-   * is one, else an empty clip, shape or container by the nearest base.
+   * is one, else an empty clip, shape or container by the nearest base;
+   * #2012 for a class only the player makes, as Flash refuses it.
    */
   displayFor(traits: SymbolTraits): DisplayObject {
     const library: Library = this.s.library ?? {
@@ -372,7 +400,7 @@ export class Symbols {
       ) {
         if (symbol.character.type === "text") {
           // A new linked TextField has its symbol's bounds, but not its timeline's initial text.
-          const text = new TextObject(symbol.character, false);
+          const text = new TextObject(symbol.character, false, symbol.library);
           text.fonts = symbol.library.fonts;
           return text;
         }
@@ -393,14 +421,19 @@ export class Symbols {
           return new MovieClip(EMPTY_TIMELINE, library);
         case "flash.display::Shape":
           return new ShapeObject(null);
-        // Only a timeline makes a MorphShape or a StaticText.
+        case "flash.display::Sprite":
+        case "flash.display::Loader":
+          return new Container();
+        // What reaches it past the classes above only the player makes: DisplayObject,
+        // InteractiveObject, DisplayObjectContainer, Stage and TextLine; a timeline's
+        // MorphShape and StaticText; an AVM1 SWF's load's AVM1Movie (requestLoad). A
+        // script's subclass of one is refused before this, as restricted
+        // (abstract-classes.ts), or cannot be, the class being final.
+        case "flash.display::DisplayObject":
         case "flash.display::MorphShape":
-          throw this.s.rt.error("ArgumentError", 2012, "MorphShape$");
         case "flash.text::StaticText":
-          throw this.s.rt.error("ArgumentError", 2012, "StaticText$");
-        // Only a load of an AVM1 SWF makes one (requestLoad).
         case "flash.display::AVM1Movie":
-          throw this.s.rt.error("ArgumentError", 2012, "AVM1Movie$");
+          throw this.s.rt.cantInstantiate(traits.name);
         case "flash.display::Bitmap":
           return new BitmapObject(null);
         case "flash.media::Video":

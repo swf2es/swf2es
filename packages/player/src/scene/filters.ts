@@ -23,6 +23,7 @@ import {
   filterGrowth,
   gradientTable,
   integerKernel,
+  isInner,
   paddedDistance,
 } from "../bitmap/filters.js";
 import type { ShaderImage } from "../bitmap/pixel-bender.js";
@@ -61,6 +62,12 @@ export interface FilterPlan {
   wanted: number[];
   /** Whether a ShaderFilter is among them, whose bitmap covers whole pixels (SceneList.wholes). */
   whole: boolean;
+  /**
+   * Whether their padding is that of the bitmap Flash draws them into on
+   * every side, so that their layer's clear pixels are that bitmap's
+   * (SceneList.solids).
+   */
+  solid: boolean;
 }
 
 /**
@@ -122,6 +129,7 @@ export function planFilters(
     padding: inset,
     wanted: planned.map((p) => p.wanted),
     whole: planned.some((p) => p.kind === SHADER),
+    solid: planned.every((p) => p.padding === p.wanted && evenGrowth(p.kind, p.record)),
   };
 }
 
@@ -189,10 +197,62 @@ export function undrawnFilter(records: readonly FilterRecord[]): boolean {
 }
 
 /**
+ * Whether a filter drawn outside the object is a blur Flash draws into a
+ * bitmap of its reach on the stage (filterGrowth's `onScreen`), not an
+ * inner one, which reads past the object and draws within it. Only blurs
+ * of a pass or more cast nowhere, as measured in adl: one of no passes
+ * leaves the object as it is, and a shadow, bevel or gradient cast between
+ * pixels reaches a pixel further than its whole pixels say.
+ */
+function onScreenReach(kind: number, f: FilterRecord): boolean {
+  if (!(f.quality >= 1)) {
+    return false;
+  }
+
+  if ((kind === BEVEL || kind === GRADIENT || f.kind === "dropShadow") && (f.distance || 0) !== 0) {
+    return false;
+  }
+
+  switch (kind) {
+    case BLUR:
+      return true;
+    case GLOW:
+      return !isInner(f);
+    case BEVEL:
+    case GRADIENT:
+      return f.type === "outer";
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a filter grows the object alike on every side, as its padding
+ * does: a colour matrix, by nothing, and a blur whose bitmap on the stage
+ * reaches as far each way (onScreenReach), not a blur longer one way or a
+ * shadow cast to one side.
+ */
+function evenGrowth(kind: number, f: FilterRecord): boolean {
+  if (kind === COLOR_MATRIX) {
+    return true;
+  }
+
+  if (!onScreenReach(kind, f)) {
+    return false;
+  }
+
+  const [left, top, right, bottom] = filterGrowth(f, true);
+  return left === top && left === right && left === bottom;
+}
+
+/**
  * How far a filter pads past the object, in the target's units: its reach
- * in stage pixels, the blur's passes and the distance it is cast, at
- * `units` a stage pixel and in whole units; a convolution's its taps' and
- * the pixel right and down adl's bitmap of the object has; a colour
+ * in stage pixels, at `units` a stage pixel and in whole units. A blur
+ * drawn outside the object reaches as far as the bitmap Flash draws it
+ * into on the stage (onScreenReach), which is a pixel past what a glow
+ * draws, its blur's passes and the whole pixels it is cast; an inner one
+ * its blur's passes and the distance it is cast; a convolution its taps'
+ * and the pixel right and down adl's bitmap of the object has; a colour
  * matrix none. A reach that is no number pads nothing.
  */
 function paddingOf(kind: number, f: FilterRecord, units: number): number {
@@ -200,16 +260,19 @@ function paddingOf(kind: number, f: FilterRecord, units: number): number {
   let reach: number;
   switch (kind) {
     case BLUR:
-      reach = blur;
-      break;
     case GLOW:
-      reach = blur + Math.abs(paddedDistance(f.kind === "dropShadow" ? f.distance || 0 : 0));
-      break;
     case BEVEL:
-      reach = blur + Math.abs(paddedDistance(f.distance || 0));
-      break;
     case GRADIENT:
-      reach = Math.max(...filterGrowth(f)) + 1;
+      if (onScreenReach(kind, f)) {
+        reach = Math.max(...filterGrowth(f, true));
+      } else if (kind === GRADIENT) {
+        reach = Math.max(...filterGrowth(f)) + 1;
+      } else {
+        reach =
+          blur +
+          Math.abs(paddedDistance(kind === BEVEL || f.kind === "dropShadow" ? f.distance || 0 : 0));
+      }
+
       break;
     case CONVOLUTION:
       return Math.max(f.matrixX >> 1, f.matrixY >> 1) + 1;

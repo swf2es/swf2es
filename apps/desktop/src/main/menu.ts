@@ -1,8 +1,19 @@
 // The application menu, built again as what plays and the settings change.
-import { app, Menu, type MenuItemConstructorOptions } from "electron";
+import { app, Menu, type MenuItemConstructorOptions, nativeTheme } from "electron";
+import { capturing, stopCapture } from "./capture.ts";
 import { chooseLibrary, refuse, resetLibrary, showOpenDialog, showUrlDialog } from "./dialogs.ts";
-import { closeMovie, current, openEntry } from "./open.ts";
-import { settings, window } from "./state.ts";
+import { closeMovie, current, openEntry, reloadMovie } from "./open.ts";
+import { httpCache, settings, window } from "./state.ts";
+import { bitmapResolutionChosen, bitmapResolutionOverride, network } from "./switches.ts";
+import { type Theme, themeMenu } from "./theme.ts";
+
+/** View › Theme's choice: the look from now on, over --theme's, and kept for the next run. */
+function chooseTheme(theme: Theme): void {
+  nativeTheme.themeSource = theme;
+  if (!settings.setTheme(theme)) {
+    refuse("The settings could not be saved.", "The theme holds until you quit.");
+  }
+}
 
 export function buildMenu(): void {
   const recent = settings.settings.recent;
@@ -44,6 +55,35 @@ export function buildMenu(): void {
           click: () => resetLibrary("playerglobal"),
         },
         { type: "separator" },
+        {
+          id: "http-cache",
+          label: "HTTP Cache",
+          type: "checkbox",
+          // Off for the run under --no-http-cache, which opened none.
+          enabled: !!httpCache,
+          checked: !!httpCache && settings.httpCache,
+          click: (item) => {
+            if (!settings.setHttpCache(item.checked)) {
+              refuse(
+                "The settings could not be saved.",
+                "The HTTP cache choice holds until you quit.",
+              );
+            }
+
+            network.cache = item.checked ? httpCache : null;
+          },
+        },
+        {
+          id: "clear-http-cache",
+          label: "Clear HTTP Cache",
+          enabled: !!httpCache,
+          click: () => {
+            void httpCache?.clear().catch((error) => {
+              refuse("The HTTP cache could not be cleared.", String(error));
+            });
+          },
+        },
+        { type: "separator" },
         { role: "quit" },
       ],
     },
@@ -55,9 +95,16 @@ export function buildMenu(): void {
           label: "&Reload Movie",
           accelerator: "CmdOrCtrl+R",
           enabled: !!current,
-          click: () => current && void openEntry(current.path),
+          click: () => void reloadMovie(),
+        },
+        {
+          id: "stop-capture",
+          label: "Stop Camera and Microphone",
+          enabled: capturing(),
+          click: stopCapture,
         },
         { role: "togglefullscreen", accelerator: "F11" },
+        themeMenu(nativeTheme.themeSource, chooseTheme),
         { type: "separator" },
         {
           id: "stage3d",
@@ -69,6 +116,23 @@ export function buildMenu(): void {
               refuse(
                 "The settings could not be saved.",
                 "The Stage3D choice holds until you quit.",
+              );
+            }
+
+            window?.webContents.reload();
+          },
+        },
+        {
+          id: "sharp-bitmaps",
+          label: "Sharp &Bitmaps",
+          type: "checkbox",
+          checked: (bitmapResolutionOverride ?? settings.bitmapResolution) === "display",
+          click: (item) => {
+            bitmapResolutionChosen();
+            if (!settings.setSharpBitmaps(item.checked)) {
+              refuse(
+                "The settings could not be saved.",
+                "The Sharp Bitmaps choice holds until you quit.",
               );
             }
 

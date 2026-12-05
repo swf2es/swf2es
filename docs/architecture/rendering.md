@@ -14,15 +14,56 @@ A shape layer's fills are geometries of the renderer's, made once for
 the layer and shared by every instance that draws it (`scene/parts.ts`,
 `partsOf`), a
 drawing's for each version of it, and let go of once undrawn for 300
-frames (`IDLE_FRAMES`). They are built from Flash's edges
+frames (`IDLE_FRAMES`). Their arrays on the CPU go sooner: three frames
+after the GPU backend has copied them into a context not known to be
+lost (`Geometries.release`, called only by `webgl/atlas.ts` after the
+copy), the registry lets go of them and the backend keeps only their
+indices, unless it is small enough to merge (and, if its owner lets it
+go within fewer idle frames, as text's glyph quads, was drawn more than
+once), which keeps its arrays for a run's stream to stage
+(`renderer.md`, "Resources"); a loss found later, as Chrome flags one only a task after,
+rebuilds them. A view with no GPU backend, as in node, never lets go of
+them. A reader that wants arrays let go of, the restore after a lost
+context or a CPU rasterizer alike, asks for them through one entry point,
+`Geometries.rebuild`: the geometry is removed, and its owner adds it
+again with its arrays as it next draws it, as it does one that expired
+(`renderer.md`, "Resources"). It is called outside a frame's walk, or
+with the view's spans dropped after, as a scene list walked before names
+the removed id. A layer that took 20 ms or more to make
+(`SLOW_PARTS_MS`), as a morph's blend of a hundred crossing contours takes
+libtess2 seconds, keeps its triangles when its geometries go
+(`scene/kept-parts.ts`), so a tween longer than the idle frames adds its
+blends again on each loop rather than tessellating them again; one with a
+fill the tessellator refused keeps nothing, to be tried again. Every view
+shares one budget of 64 MB (`KEPT_PARTS_BYTES`), which counts only the
+triangles whose geometries have gone, as a geometry held draws them; its
+registry lets go of its own reference to them once they are on the GPU
+(`Geometries.release`), so the store's is a kept layer's only CPU copy. Triangles that do not fit as they expire push out those worth
+less, in milliseconds a byte, and are let go of otherwise, a tie too: let
+go of by age, a loop of more blends than fit would find none of them kept.
+They go otherwise with their layer, their view, or as their drawing
+changes or no longer draws them; fewer than 64 KB are never kept
+(`LEAST_KEPT_BYTES`), as a small layer is slow only when a collection
+pauses its making. A morph's
+blend past its 64 to 256 kept (`display/morph.ts`) is collected, its kept
+triangles with it. The geometries are built from Flash's edges
 (`display/shapes.ts`: each edge goes to its right fill forward and its
 left fill reversed, joined into contours; one with the same fill on both
 sides, a seam Flash Pro leaves inside a fill, goes to neither, so it
 cannot change the winding, `shared-fill-edges`) and tessellated by
 `@swf2es/native`'s libtess2, a layer in one call (`scene/fills.ts`,
 `resolveFills`; [packages/native](../../packages/native/README.md)), which
-flattens their curves too. What libtess2 refuses or fails at, the module
-fills itself by bands: each horizontal band between vertices and
+flattens their curves too. A fill of four contours or more and a thousand
+points or more whose contours stack eight deep or more (their boxes' areas
+over the fill's) and whose edges cross each other 1,000 times or more, as a
+morph of near-identical outlines each turned a little does, goes to lyon instead, its
+triangles checked along scanlines against the contours' winding before they are drawn
+(`native/src/render/validate.zig`), and libtess2 filling what fails the check
+(`native/src/render/crossings.zig`, `lyon.zig`), whose sweep takes a tenth
+of the time libtess2's quadratic one does there; every other fill stays
+with libtess2, which fills a few self-crossing even-odd shapes correctly
+that lyon covers twice in places. What libtess2 or lyon refuses or fails
+at, the module fills itself by bands: each horizontal band between vertices and
 crossings filled as disjoint trapezoids under its winding rule
 (`bands.zig`). The module is required: there is no JS path for fills,
 lines or BitmapData's convolution. No overlapping paint is needed, including for translucent fills,
@@ -88,7 +129,21 @@ filled with a gradient or a bitmap (`lineGradientStyle`,
 textured as a fill is, each vertex sampling where it lies in the shape's
 space, so its paint maps as a fill's of the same matrix would; a layer
 with one keeps its lines in pieces, in order, each run of lines of a
-colour still together. No line is
+colour still together. A paint whose matrix collapses the plane, which
+has no inverse, a zero matrix or one of rank one, is drawn as adl draws
+it, a fill's or a line's alike: a gradient in the colour at its square's
+centre; a clipped bitmap in its bottom right texel; a repeating one a
+texel to a stage pixel from the stage's corner, unturned, unscaled and
+not smoothed whatever the transform (`TARGET_TEXEL`, read at the pixel's
+centre; `collapsed-gradients`, `collapsed-bitmaps`), each such fill drawn
+alone by a program of its own, linked as one is first drawn, so that the
+fill program every other fill draws with does none of that work. adl
+draws the stage at its size, a stage pixel a screen pixel, so what a
+stage pixel is otherwise is a choice of the player's, unmeasured: on a
+stage shown larger or smaller, or letterboxed, the stage's own pixels
+from its corner, each screen pixel the texel of the stage pixel under
+its centre (a stage shown at half its size so shows every other texel),
+and in `BitmapData.draw` the bitmap's pixels from its corner. No line is
 thinner than a pixel of the screen, which is how wide Flash draws a
 hairline however far its stage is zoomed: `RenderView.screenScale`
 screen pixels to a stage pixel, the view's scale and resolution unless
@@ -106,7 +161,28 @@ after ten minutes, 14,000 had no instance, and their layers, 191 MB of
 the 222 MB all held, were never used. The tag is read once as the SWF
 is, for the bounds and the bitmaps its fills take as the SWF has them
 then, and again when it is first drawn; the SWF's bytes, which its
-sounds and placements keep, are there to read it from.
+sounds and placements keep, are there to read it from. Its paths, its
+fills' contours and its lines', are let go of again once nothing has
+read them for 5 seconds (`display/tag-shapes.ts`; time, as every player
+and extra render passes frames, and a hidden page that plays none lets
+none go), and read from the tag again when next asked for. Past a
+shape's first draw only lines stroked at a new scale, a hit test, a
+geometry expired or lost, scale-9 slicing, readGraphicsData and the look
+for fills that do not overlap (`Parts.lateArea`) read them, and each of
+those that goes on reads them every frame; the first frame of a resize, a
+zoom or a change of quality reads the stroked shapes on the screen again.
+A shape test reads none of a shape whose paths' box, kept as they come
+and go, is far from the point, as a script's or AVM1's test of a
+container asks every shape in it. A long session of busy real content
+that loads about 300 SWFs had drawn 26,600 of its 43,500 shapes, whose
+paths, 251 MB of a 1.27 GB heap, it held for as long as their SWFs were
+loaded. The layers, their fills and lines and paints, stay, and stay the
+same objects: the renderer keeps a layer's triangles and stroked lines
+by it, so a shape drawn on with its paths let go of is not tessellated
+again. What a drawn shape keeps is those (a small object for each fill
+and line), its bitmaps' map, a weak reference, and its tag's bytes, or
+its SWF's where it is filled with a bitmap; a scale-9 object's sliced
+copies keep their own moved paths, which are not let go of.
 A morph shape (DefineMorphShape, DefineMorphShape2) is two shapes whose
 edges pair in order; a `MorphShape` shows their blend at the ratio its
 placements give (`display/morph.ts`), a shape like any other, so it draws,
@@ -114,7 +190,9 @@ bounds and hit-tests as one. The blend mixes where the ends' points lie,
 not their deltas, a straight edge paired with a curve as a curve, and
 keeps them to whole twips, so a closed path stays closed for `display/shapes.ts`
 to join. A morph starts by keeping its 64 latest blends, shared by its
-instances. If an evicted ratio returns, the limit doubles, up to 256;
+instances, and, as shapes are, by every SWF whose tag is alike but for
+one filled with a bitmap, so a SWF loaded again draws the blends the first
+made, tessellated once. If an evicted ratio returns, the limit doubles, up to 256;
 only the latest 256 evicted ratio numbers are remembered. This lets longer
 looping tweens reuse their paths and tessellations without increasing the
 limit for characters whose ratios never repeat. Clearing the blends resets the limit,
@@ -315,6 +393,36 @@ adl's does, though its bounds test hits its children. `hitTestObject`
 asks whether two objects' bounds in the stage's space overlap. The
 corpus's `displayobject_getrect`, `_hittestpoint`, `_hittestpoint_root`
 and `_hittestobject` are the reference, with the `draws` case.
+
+A MorphShape (a shape tween) is drawn at its ratio, but what scripts are
+told of its bounds is its start's, the rectangles DefineMorphShape
+records for ratio 0, whatever ratio it is placed or drawn at: in AVM1
+`getBounds`, `getRect`, `_width` and `_height` and their setters,
+`hitTest(x, y)` without the shape flag, `hitTest(clip)` and
+`transform.pixelBounds`; in AS3 `getBounds`, `getRect`, `width` and
+`height` and their setters, `hitTestPoint` without the shape flag and
+`hitTestObject`; and so too for the bounds of every container above it,
+the clip a tween is in measuring as small as the tween's first frame
+however far it has grown. Only a point tested against the shape, by
+`hitTest(x, y, true)`, `hitTestPoint(x, y, true)` or the pointer, and
+`getObjectsUnderPoint`, meets the morph's blend at its ratio. A morph
+that a place makes is blended at its ratio there and then. One placed
+again at another ratio, by the timeline playing or a goto, is blending
+until a frame is drawn: a script's shape test meets nothing of it
+meanwhile, as in adl, unless a later place has put it back at the ratio
+the frame began with (the player's `morph-bounds` and
+`avm1-morph-bounds-swf6` and `-swf8` cases). The pointer meets the blend
+it last made, so that a tween pulsing under a resting or moving mouse
+keeps its rollOver and its hand cursor, as in Flash Player's projector
+(the web tests' pulsing tween, and the corpus's `hittest_morph_input`). A
+frame played and not drawn, as a hidden page's or a test's uncaptured
+one, ends the blending as a drawn one does (`Player.undrawn`), so that
+scripts that hit-test in timers or socket handlers meet the tweens as
+they would on a shown page. A rewind that makes a morph anew, as one to
+a place of another ratio does, blends it at once. In AS3 a Shape or
+MorphShape from the SWF has an empty `transform.pixelBounds` at its
+origin, as adl gives it, though the clip holding it has its bounds; a
+Shape a script draws in has its drawing's.
 
 ## Scale and rotation
 

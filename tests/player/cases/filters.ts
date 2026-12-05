@@ -3,6 +3,59 @@
 import * as w from "../../swf-writer.ts";
 import { bare, circlePath, type PlayerCase, probeFont, rectPath, square } from "./common.ts";
 
+// Filtered sprites clipped by a timeline's masks, which adl clips after it filters them, unlike a
+// script's mask: a red square of 20 glowing green under a mask over its left 12 pixels, under one
+// of two squares, cached as bitmaps, and a glowing mask over one not filtered, whose glow masks
+// nothing.
+function filterClipDepth(): Uint8Array {
+  const rect = (id: number, color: number, x: number, y: number, width: number, height: number) =>
+    w.shape({
+      id,
+      bounds: [x * 20, (x + width) * 20, y * 20, (y + height) * 20],
+      fills: [color],
+      version: 3,
+      paths: [{ fill1: 1, commands: rectPath(x, y, width, height) }],
+    });
+  const glows = [{ color: 0x00aa00, blur: 8, strength: 2 }];
+  const at = (cell: number, x = 0, y = 0) => ({ tx: (cell * 70 + x) * 20, ty: y * 20 });
+  return w.swf({
+    version: 10,
+    width: 350,
+    height: 70,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      rect(1, 0xffff0000, 0, 0, 20, 20),
+      rect(2, 0xff0000ff, 5, 5, 32, 60),
+      w.sprite(3, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+      w.sprite(4, 1, [w.place({ depth: 1, character: 2 }), w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 2, clipDepth: 2, matrix: at(0) }),
+      w.place({ depth: 2, character: 3, matrix: at(0, 25, 25), glows, quality: 2 }),
+      w.place({ depth: 3, character: 4, clipDepth: 4, matrix: at(1) }),
+      w.place({ depth: 4, character: 3, matrix: at(1, 25, 25), glows, quality: 2 }),
+      w.place({ depth: 5, character: 2, clipDepth: 7, matrix: at(2) }),
+      w.place({ depth: 6, character: 3, matrix: at(2, 25, 15), glows, quality: 2 }),
+      w.place({ depth: 7, character: 3, matrix: at(2, 25, 40), glows, quality: 2 }),
+      w.place({ depth: 8, character: 4, clipDepth: 9, matrix: at(3), cacheAsBitmap: true }),
+      w.place({
+        depth: 9,
+        character: 3,
+        matrix: at(3, 25, 25),
+        glows,
+        quality: 2,
+        cacheAsBitmap: true,
+      }),
+      w.place({ depth: 10, character: 4, clipDepth: 11, matrix: at(4), glows, quality: 2 }),
+      w.place({ depth: 11, character: 3, matrix: at(4, 25, 25) }),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // Squares on a timeline of 4 frames, blurred, which move a pixel a frame
 // with their blur written again and without, and stay with it written
 // again, for scripts/FilterRetween.as to add its own to.
@@ -698,5 +751,81 @@ export const filterCases: PlayerCase[] = [
     // along the turned square's blurred edges, up to 12 a channel.
     tolerance: 8,
     maxOutliers: 60,
+  },
+  {
+    // The clear pixels of the bitmap adl draws a display object's filters into, cleared by a child
+    // in alpha mode and read through over an inverted shape, and a blur on an object of no whole
+    // width drawn as it is (scripts/FilterBitmapClear.as).
+    name: "filter-bitmap-clear",
+    swf: (abc) => bare(abc, 4, "FilterBitmapClear", 280, 200),
+    script: "FilterBitmapClear",
+    frames: 4,
+    capture: [1, 4],
+    tolerance: 3,
+    maxOutliers: 0,
+  },
+  {
+    // Children in alpha mode scaled to no whole width or turned, as a SWF of 6 frames has them: adl
+    // clears as many pixels as they are wide, rounded up, from the one their left edge lies on.
+    name: "filter-bitmap-clear-turned",
+    swf: (abc) => bare(abc, 6, "FilterBitmapClear", 280, 40),
+    script: "FilterBitmapClear",
+    frames: 4,
+    capture: [1, 4],
+    // The glow at the edges adl draws turned or scaled, which it draws a little apart from swf2es
+    // (up to 23 a channel); past its bitmap, the gap this holds, 127.
+    tolerance: 24,
+    maxOutliers: 0,
+  },
+  {
+    // The same between pixels, as a SWF of 5 frames has it.
+    name: "filter-bitmap-clear-fractional",
+    swf: (abc) => bare(abc, 5, "FilterBitmapClear", 280, 120),
+    script: "FilterBitmapClear",
+    frames: 4,
+    capture: [1, 4],
+    tolerance: 3,
+    maxOutliers: 0,
+    gap:
+      "adl leaves out what of a filtered object falls past its bitmap before it filters it, the " +
+      "bitmap starting on the pixel its left edge lies on and as many pixels wide as the object, " +
+      "rounded up, which leaves out a pixel its right or bottom edge only enters; swf2es filters " +
+      "it, though its bitmap is as wide as adl's",
+  },
+  {
+    // A script's masks on filtered objects, by shape and by alpha, which adl applies before the
+    // filters, and the kept output following a mask moved, redrawn and taken off
+    // (scripts/FilterMasks.as).
+    name: "filter-masks",
+    swf: (abc) => bare(abc, 4, "FilterMasks", 490, 210),
+    script: "FilterMasks",
+    frames: 4,
+    capture: [2, 4],
+    // The glows' rounding, within 4 a channel; the turned mask's edges, anti-aliased by adl and
+    // multisampled here, up to 28 a channel along them: some 150 channels beyond 4.
+    tolerance: 4,
+    maxOutliers: 160,
+  },
+  {
+    name: "filter-clip-depth",
+    swf: filterClipDepth,
+    frames: 2,
+    capture: [2],
+    // The glows' rounding.
+    tolerance: 4,
+    maxOutliers: 0,
+  },
+  {
+    // Inner glows over partly transparent pixels, on the stage and by applyFilter
+    // (scripts/InnerGlowTransparent.as): kept with the object, the glow takes the place of its
+    // straight colour by the glow's own alpha, and the object keeps its alpha.
+    name: "inner-glow-transparent",
+    swf: (abc) => bare(abc, 2, "InnerGlowTransparent", 700, 280),
+    script: "InnerGlowTransparent",
+    frames: 2,
+    capture: [2],
+    // The glows' rounding.
+    tolerance: 4,
+    maxOutliers: 0,
   },
 ];

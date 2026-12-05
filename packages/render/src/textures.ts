@@ -16,7 +16,23 @@ export interface TextureData {
   height: number;
   pixels: Uint8Array | Float32Array | null;
   fill: number | null;
+  /** Host image, interpreted only by the backend; core has no DOM dependency. */
+  source?: object | null;
+  /** Its line of the lines' texture where it is a line (addLine). */
+  line?: number;
+  /** Whether its pixels are a ramp's record, which the backend builds the line from (addRamp). */
+  ramp?: boolean;
 }
+
+/**
+ * Texels a line texture has (addLine): a gradient's ramp's, 256 across. The
+ * lines' texture is as wide, so that a ramp wraps across it as across a
+ * texture of its own.
+ */
+export const LINE_TEXELS = 256;
+
+/** The most lines there are at once: the lines' texture's height, which every WebGL 2 allows. */
+const LINES_MOST = 2048;
 
 /**
  * How many frames a texture keeps the bytes it was last set from without
@@ -58,6 +74,9 @@ export class Textures extends Registry {
   private readonly lent = new WeakSet<Uint8Array>();
   /** Added or set again since the backend last took them. */
   pending: number[] = [];
+  /** Lines let go of, to give again, and how many have been given (addLine). */
+  private readonly freeLines: number[] = [];
+  private lineTop = 0;
 
   /**
    * `length` bytes to fill and add or set a texture from: those texture `id`
@@ -96,6 +115,51 @@ export class Textures extends Registry {
   }
 
   /**
+   * A texture of `pixels`, LINE_TEXELS by 1, kept by the backend as a line of
+   * one texture of many (lineOf): drawn on that line by its row (Rows.line),
+   * all of them take one of the fill program's slots, and those a frame
+   * added or set are uploaded together, where many textures of their own, as
+   * a gradient's ramps under many colour transforms are, each took a slot,
+   * ending a run as they ran out, and an upload. Null where there are as
+   * many lines as there may be. It is set again as any other, at its size.
+   */
+  addLine(pixels: Uint8Array, idle = IDLE_FRAMES): TextureHandle | null {
+    const line = this.freeLines.pop() ?? (this.lineTop < LINES_MOST ? this.lineTop++ : -1);
+    if (line < 0) {
+      return null;
+    }
+
+    const handle = this.add(LINE_TEXELS, 1, pixels, idle);
+    (this.data[handle.id] as TextureData).line = line;
+    return handle;
+  }
+
+  /**
+   * A line texture (addLine) whose texels the backend builds from `record`,
+   * a ramp's stops (ramps.ts), rather than uploads: RAMP_BYTES set in its
+   * place, and no span of a ramp in script. Set again, refilled, from
+   * another record. Null where there are as many lines as there may be.
+   */
+  addRamp(record: Uint8Array, idle = IDLE_FRAMES): TextureHandle | null {
+    const handle = this.addLine(record, idle);
+    if (handle) {
+      (this.data[handle.id] as TextureData).ramp = true;
+    }
+
+    return handle;
+  }
+
+  /** `id`'s line of the lines' texture, or -1 for a texture of its own. */
+  lineOf(id: number): number {
+    return this.data[id]?.line ?? -1;
+  }
+
+  /** How many lines the lines' texture has room for at least: those given, the free among them. */
+  get lines(): number {
+    return this.lineTop;
+  }
+
+  /**
    * A texture every texel of which is `pixel`, premultiplied ARGB, as a
    * BitmapData is made: cleared to it on the GPU, with no bytes to fill
    * or upload. Let go of once undrawn for `idle` frames.
@@ -114,18 +178,39 @@ export class Textures extends Registry {
    * let go of after as many undrawn frames where that is fewer.
    */
   set(id: number, width: number, height: number, pixels: Uint8Array, idle?: number): void {
+    this.setAs(id, width, height, pixels, idle, true);
+  }
+
+  /**
+   * As set, for pixels made anew whole each time, as a gradient's are for
+   * each colour transform taken into its stops: their bytes are spared once
+   * uploaded, as an added texture's are, not kept for KEEP_FRAMES, so that
+   * textures refilled every frame hold no more than the spare bytes' cap.
+   */
+  refill(id: number, width: number, height: number, pixels: Uint8Array, idle?: number): void {
+    this.setAs(id, width, height, pixels, idle, false);
+  }
+
+  /** A host image uploaded directly, without making a CPU copy for the renderer. */
+  addSource(width: number, height: number, source: object): TextureHandle {
+    const handle = this.hold(IDLE_FRAMES);
+    this.data[handle.id] = { width, height, source, pixels: null, fill: null };
+    this.keep(handle.id, null);
+    this.changing[handle.id] = false;
+    this.pending.push(handle.id);
+    return handle;
+  }
+
+  setSource(id: number, width: number, height: number, source: object): void {
     const data = this.data[id];
     if (data) {
       data.width = width;
       data.height = height;
-      data.pixels = pixels;
+      data.source = source;
+      data.pixels = null;
       data.fill = null;
-      this.keep(id, pixels);
-      this.changing[id] = true;
+      this.keep(id, null);
       this.pending.push(id);
-      if (idle !== undefined) {
-        this.idleWithin(id, idle);
-      }
     }
   }
 
@@ -165,11 +250,40 @@ export class Textures extends Registry {
   }
 
   protected override dropped(id: number): void {
+    const line = this.data[id]?.line;
+    if (line !== undefined) {
+      this.freeLines.push(line);
+    }
+
     this.data[id] = null;
     const bytes = this.kept[id];
     this.kept[id] = null;
     if (bytes) {
       this.spareOf(bytes);
+    }
+  }
+
+  private setAs(
+    id: number,
+    width: number,
+    height: number,
+    pixels: Uint8Array,
+    idle: number | undefined,
+    changing: boolean,
+  ): void {
+    const data = this.data[id];
+    if (data) {
+      data.width = width;
+      data.height = height;
+      data.pixels = pixels;
+      data.source = null;
+      data.fill = null;
+      this.keep(id, pixels);
+      this.changing[id] = changing;
+      this.pending.push(id);
+      if (idle !== undefined) {
+        this.idleWithin(id, idle);
+      }
     }
   }
 

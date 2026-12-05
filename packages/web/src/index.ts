@@ -1,8 +1,9 @@
 /**
  * swf2es on any web page: the `<swf2es-player>` element, defined as this
  * module loads where there is a DOM, `replaceFlash` for a page's Flash
- * tags, `openAirApp` for an AIR application the element plays, and the
- * page's one configuration.
+ * tags and `installFlashPlugin` for its scripts that look for Flash,
+ * `openAirApp` for an AIR application the element plays, and the page's
+ * one configuration.
  */
 import { defineElement } from "./element.js";
 
@@ -10,7 +11,7 @@ import { defineElement } from "./element.js";
 // SWFs out for.
 export { filtersGreyOutFiles } from "@swf2es/player";
 export { AirApp, type AirAppFile, openAirApp } from "./air.js";
-export { parseColor, parseFlashVars, scriptAccess } from "./attributes.js";
+export { parseColor, parseFlashVars, type RelativeUrls, scriptAccess } from "./attributes.js";
 export {
   type Configuration,
   configuration,
@@ -21,7 +22,16 @@ export {
 export { defineElement, Swf2esPlayerElement, type SwfSource, TAG } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
-export { flashAttributes, isFlash, replaceFlash, watchFlash } from "./replace.js";
+export type { MeterCorner } from "./meter.js";
+export type { FrameListener, FrameStats } from "./playback.js";
+export { installFlashPlugin } from "./plugin.js";
+export {
+  flashAttributes,
+  isFlash,
+  type ReplaceOptions,
+  replaceFlash,
+  watchFlash,
+} from "./replace.js";
 export type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 defineElement();

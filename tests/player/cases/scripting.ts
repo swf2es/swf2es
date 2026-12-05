@@ -37,6 +37,67 @@ function bound(abc: Uint8Array): Uint8Array {
   });
 }
 
+// scripts/BoundAbstractDisplay.as beside script subclasses of the restricted
+// display classes, the first six bound to clips of a square (a shape for
+// BoundShapeDisplayObject), which frame 2 places as a to f, side by side.
+function boundAbstractDisplay(compile: Compile): Uint8Array {
+  const subclasses: [string, string][] = [
+    ["BoundDisplayObject", "DisplayObject"],
+    ["BoundInteractiveObject", "InteractiveObject"],
+    ["BoundContainer", "DisplayObjectContainer"],
+    ["BoundShapeDisplayObject", "DisplayObject"],
+    ["BoundAVM1Movie", "AVM1Movie"],
+    ["BoundStage", "Stage"],
+    ["MyDisplayObject", "DisplayObject"],
+    ["MyAVM1Movie", "AVM1Movie"],
+    ["MyStage", "Stage"],
+  ];
+  const abcs = subclasses.map(([name, base]) =>
+    compile(
+      name,
+      `package { import flash.display.${base}; public class ${name} extends ${base} { public function ${name}() { trace("${name} constructed"); } } }`,
+    ),
+  );
+  const characters = [2, 3, 4, 1, 5, 6];
+  const clip = (id: number) =>
+    w.sprite(id, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]);
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 4,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      square(1, 0xff0000, 400),
+      clip(2),
+      clip(3),
+      clip(4),
+      clip(5),
+      clip(6),
+      ...abcs.map((abc) => w.doAbc(abc)),
+      w.doAbc(compile("BoundAbstractDisplay"), "BoundAbstractDisplay"),
+      w.symbolClass([
+        [0, "BoundAbstractDisplay"],
+        ...characters.map((id, i): [number, string] => [id, subclasses[i][0]]),
+      ]),
+      w.showFrame(),
+      ...characters.map((character, i) =>
+        w.place({
+          depth: i + 1,
+          character,
+          name: String.fromCharCode(97 + i),
+          matrix: { tx: i * 320, ty: 0 },
+        }),
+      ),
+      w.showFrame(),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // Clips of a square, two MorphShapes growing a square and three empty
 // text fields, side by side, which frames 2 to 4 move with every property a place sets, for
 // scripts/ScriptedMoves.as to touch, then a loop back to frame 1's places.
@@ -159,6 +220,65 @@ function currentDomain(compile: Compile): Uint8Array {
   });
 }
 
+// A SWF loaded again into a domain that defines all its classes already
+// (scripts/ReloadDomain.as.template): its script runs again, static
+// initializers and all, but its names, its own code's included, find the
+// first load's classes, its content is of the first load's class, and its
+// code's domain is the one it was loaded into (scripts/ReloadChild.as).
+// Then a SWF of that ABC and one new (scripts/ReloadExtra.as), whose class
+// the domain gains, and the first SWF into a child of the domain.
+function reloadDomain(compile: Compile): Uint8Array {
+  const child = compile("ReloadChild");
+  const inner = (tags: Uint8Array[], documentClass: string) =>
+    w.swf({
+      width: 100,
+      height: 50,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        w.fileAttributes(true),
+        ...tags,
+        w.symbolClass([[0, documentClass]]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const base64 = (swf: Uint8Array) => Buffer.from(swf).toString("base64");
+  const template = readFileSync(
+    new URL("../scripts/ReloadDomain.as.template", import.meta.url),
+    "utf8",
+  );
+  const abc = compile(
+    "ReloadDomain",
+    template
+      .replaceAll("@@CHILD@@", base64(inner([w.doAbc(child, "ReloadChild")], "ReloadChild")))
+      .replaceAll(
+        "@@PARTIAL@@",
+        base64(
+          inner(
+            [w.doAbc(child, "ReloadChild"), w.doAbc(compile("ReloadExtra"), "ReloadExtra")],
+            "ReloadExtra",
+          ),
+        ),
+      ),
+  );
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: RELOAD_DOMAIN_FRAMES,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(abc, "ReloadDomain"),
+      w.symbolClass([[0, "Main"]]),
+      ...Array.from({ length: RELOAD_DOMAIN_FRAMES }, () => w.showFrame()),
+      w.end(),
+    ],
+  });
+}
+
+const RELOAD_DOMAIN_FRAMES = 12;
+
 // Children a clip places by class name (PlaceObject3's HasClassName, no
 // character), as a SWF of dialogs places buttons from a library SWF loaded
 // before it into the same domain (scripts/PlacedByClass.as.template). The
@@ -228,6 +348,39 @@ function placedByClass(compile: Compile): Uint8Array {
 /** Two loads, a frame or two each, then a frame drawn. */
 const PLACED_BY_CLASS_FRAMES = 8;
 
+// A second frame whose SymbolClass binds the document's id 0 and a sprite's
+// id again, to classes of its own frame's code, as a preloader's second
+// frame does with its program's (scripts/ReboundFirst.as, ReboundSecond.as).
+// The sprite is placed in frame 2, after that SymbolClass.
+function symbolClassRebound(compile: Compile): Uint8Array {
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      square(1, 0xff0000),
+      w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+      w.doAbc(compile("ReboundFirst"), "ReboundFirst"),
+      w.symbolClass([
+        [0, "ReboundFirst"],
+        [2, "ReboundBoxA"],
+      ]),
+      w.showFrame(),
+      w.doAbc(compile("ReboundSecond"), "ReboundSecond"),
+      w.symbolClass([
+        [0, "ReboundSecond"],
+        [2, "ReboundBoxB"],
+      ]),
+      w.place({ depth: 1, character: 2 }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // The same, unloading from INIT (scripts/LoadsInit.as.template). The inner
 // SWF has one frame: a clip taken off the display list plays on in Flash,
 // which is not this case's.
@@ -289,6 +442,23 @@ function uncaughtErrors(compile: Compile): Uint8Array {
 
 /** A step every third frame, 32 of them, after the load. */
 const UNCAUGHT_FRAMES = 110;
+
+/**
+ * A root of SWF `version` (scripts/VersionedLoads.as.template) loading
+ * scripts/VersionedIsPlaying.as's class in a SWF of `innerVersion`.
+ */
+function versionedLoads(compile: Compile, version: number, innerVersion: number): Uint8Array {
+  const inner = bare(compile("VersionedIsPlaying"), 2, "Main", 100, 50, innerVersion);
+  const template = readFileSync(
+    new URL("../scripts/VersionedLoads.as.template", import.meta.url),
+    "utf8",
+  );
+  const abc = compile(
+    "VersionedLoads",
+    template.replaceAll("@@INNER@@", Buffer.from(inner).toString("base64")),
+  );
+  return bare(abc, 4, "VersionedLoads", 100, 50, version);
+}
 
 function loadsInit(compile: Compile): Uint8Array {
   return loading(compile, "LoadsInit", 1);
@@ -517,6 +687,39 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Run as the root, at SWF 12's API version, where the harness, loading
+    // it, would refuse it at its own.
+    name: "versioned-isplaying",
+    swf: (abc) => bare(abc, 2, "Main", 100, 50, 12),
+    script: "VersionedIsPlaying",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // A SWF 12 root loading the same class in a SWF 30: it runs at the root's version.
+    name: "versioned-loaded",
+    build: (compile) => versionedLoads(compile, 12, 30),
+    frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // A worker of a SWF 17 root runs at the latest, not at its root's version, as adl runs it.
+    name: "versioned-worker",
+    swf: (abc) => bare(abc, 1, "VersionedWorker", 100, 50, 17),
+    script: "VersionedWorker",
+    frames: 120,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "events",
     swf: bare,
     script: "Events",
@@ -590,6 +793,34 @@ export const scriptingCases: PlayerCase[] = [
     },
     script: "WorkerMutex",
     frames: 10,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // The classes a script may not construct, and what extends them: #2012 naming the class made.
+    name: "abstract-classes",
+    swf: (abc) => bare(abc, 1, "AbstractClasses"),
+    script: "AbstractClasses",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "bound-abstract-display",
+    build: boundAbstractDisplay,
+    frames: 4,
+    capture: [2, 3],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // Error.getStackTrace, as the debugger player names each method in it.
+    name: "stack-traces",
+    swf: (abc) => bare(abc, 1, "StackTraces"),
+    script: "StackTraces",
+    frames: 1,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
@@ -757,6 +988,15 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "hit-area-cycle",
+    swf: (abc) => bare(abc, 1, "HitAreaCycle"),
+    script: "HitAreaCycle",
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "crypto-random",
     swf: (abc) => bare(abc, 1, "CryptoRandom"),
     script: "CryptoRandom",
@@ -787,6 +1027,15 @@ export const scriptingCases: PlayerCase[] = [
     name: "security-domain",
     swf: (abc) => bare(abc, 1, "SecurityDomainNatives"),
     script: "SecurityDomainNatives",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "certificate-defaults",
+    swf: (abc) => bare(abc, 1, "CertificateDefaults"),
+    script: "CertificateDefaults",
     frames: 1,
     capture: [],
     tolerance: 0,
@@ -930,10 +1179,26 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "reload-domain",
+    build: reloadDomain,
+    frames: RELOAD_DOMAIN_FRAMES,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "placed-by-class",
     build: placedByClass,
     frames: PLACED_BY_CLASS_FRAMES,
     capture: [PLACED_BY_CLASS_FRAMES],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "symbol-class-rebound",
+    build: symbolClassRebound,
+    frames: 4,
+    capture: [4],
     tolerance: 0,
     maxOutliers: 0,
   },

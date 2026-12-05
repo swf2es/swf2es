@@ -7,10 +7,12 @@ import {
   ALPHA_MASK,
   BLEND,
   BLEND_NAMES,
+  blendsDirect,
   CLAMP,
   Commands,
   FILL_SHADER,
   Filters,
+  firstDifference,
   Geometries,
   KERNEL,
   type KeepHandle,
@@ -21,10 +23,13 @@ import {
   NORMAL,
   PLANE,
   plan,
+  RADIAL_FILL,
   Rows,
   SceneList,
   SHADED,
   SMOOTH,
+  type Span,
+  spanDifference,
   Textures,
   WHOLE_ALIASED,
   WHOLE_SMOOTH,
@@ -32,18 +37,21 @@ import {
 import { WebGLBackend } from "@swf2es/render/webgl";
 import { argbOf, type BitmapStore } from "../bitmap/bitmap.js";
 import { BitmapObject } from "../display/bitmapobject.js";
-import { concatColor, concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
+import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
-import { CLEAN, type DisplayObject } from "../display/displayobject.js";
+import { blendsBelow, CLEAN, type DisplayObject } from "../display/displayobject.js";
 import { concat, invert, shifted } from "../display/geometry.js";
+import { leastEntry, transformsStops } from "../display/gradients.js";
 import { bitmapScale, drawnRect, outsideMaskMap, placeQuad } from "../display/plane.js";
 import { type Slice, sliceDrawn, sliceLayers } from "../display/scale9.js";
-import { cached, ShapeObject } from "../display/shapeobject.js";
-import { facing } from "../display/shapes.js";
+import { cached, framePassed, ShapeObject } from "../display/shapeobject.js";
+import { facing, type GradientFill } from "../display/shapes.js";
 import { type Linear, settledStretch, stretchOf } from "../display/stretch.js";
 import { StaticTextObject, settleFits, TextObject } from "../display/textobjects.js";
+import { VideoObject } from "../display/videoobject.js";
 import { Clips } from "../display/walk.js";
 import type { Drawer } from "../hosts.js";
+import type { FocusHighlight } from "../input/focus-highlight.js";
 import type { Player } from "../player.js";
 import {
   allowResets,
@@ -53,20 +61,29 @@ import {
   store as saffronStore,
 } from "../text/saffron.js";
 import { AdvancedTexts } from "./advanced.js";
+import { DisplayBitmaps, type Shown, texelsOf } from "./display-bitmaps.js";
 import type { FillTessellator } from "./fills.js";
 import { FilterLayers, type KeptOutput } from "./filter-layers.js";
 import { undrawnFilter } from "./filters.js";
 import { syncHidden } from "./hidden.js";
-import { LineCache } from "./lines.js";
+import { LineCache, type LinePiece } from "./lines.js";
 import { Masks } from "./masks.js";
 import { Paints, paintSampler } from "./paints.js";
 import { Parts } from "./parts.js";
 import { Planes, planeUnchanged } from "./planes.js";
 import { bindCanvasPointer } from "./pointer.js";
-import { unsupported } from "./shapes.js";
+import { type PartPaint, unsupported } from "./shapes.js";
+import { type Context, clean, type ObjectSpan, Spans } from "./spans.js";
 import { StaleShapes } from "./stale-shapes.js";
-import { deviceTextResolution, fieldItems, staticItems, type TextOmissions } from "./text.js";
-import { placedRow, TextItems } from "./text-items.js";
+import {
+  clearOmissions,
+  deviceTextResolution,
+  fieldItems,
+  staticItems,
+  type TextOmissions,
+} from "./text.js";
+import { placedRowAt, TextItems } from "./text-items.js";
+import { Videos } from "./videos.js";
 
 export interface RenderViewOptions {
   /** The stage's size in pixels, and the canvas' pixels a stage pixel. */
@@ -90,13 +107,67 @@ export interface RenderViewOptions {
   fillTessellator?: FillTessellator;
   /** Samples a pixel the stage and its layers are multisampled with (`samples`); 1, none, if left out. */
   samples?: number;
+  /**
+   * Whether each object's span of the scene list (Spans) is checked: where
+   * one taken from the frame before stands for its object, the object is
+   * walked in full as well, as a frame with no spans would walk it, the two
+   * compared entry for entry and row for row, and an error thrown where they
+   * differ, naming the object and where. For tests (`pnpm test:checked`);
+   * RenderView.checkSpans if left out. Spans follow the objects' flags, which
+   * a walk clears, so they are read only while this view alone walks its
+   * display list: one walked by another view since (several views of one
+   * list, as a test may make) is walked whole.
+   */
+  checked?: boolean;
+  /**
+   * How a Bitmap on the stage shows vector art a SWF drew into its
+   * BitmapData: "stage", as Flash, its pixels stretched (the default); or
+   * "display", the art drawn again at the screen's pixels a stage pixel, up
+   * to 4, for a store only drawn into with display objects and filled since
+   * it was of one colour, so that a bitmap the stage's size scaled up looks
+   * as the vectors do (scene/display-bitmaps.ts). The store itself, and
+   * what scripts read of it, are as with "stage".
+   */
+  bitmapResolution?: "stage" | "display";
+  /**
+   * The most bytes of texture the stores shown at the display's resolution
+   * take together, past which more are shown as they are: by default 256 MB,
+   * less on a device that says it has little memory or has a touch screen
+   * alone.
+   */
+  bitmapResolutionBudget?: number;
 }
+
+/** The bytes of texture stores shown at display resolution may take by default (bitmapResolutionBudget). */
+function displayBudget(): number {
+  const MB = 1 << 20;
+  const nav = (globalThis as { navigator?: { deviceMemory?: number } }).navigator;
+  let budget = 256 * MB;
+  // Chromium's, in GB, at most 8: a 4 GB device 128 MB, 2 GB 64 MB.
+  if (nav?.deviceMemory) {
+    budget = Math.min(budget, nav.deviceMemory * 32 * MB);
+  }
+
+  const touchOnly =
+    typeof matchMedia === "function" &&
+    matchMedia("(pointer: coarse)").matches &&
+    !matchMedia("(any-pointer: fine)").matches;
+  return touchOnly ? Math.min(budget, 128 * MB) : budget;
+}
+
+/** What an object's span is as its walk begins (RenderView.spanBegun). */
+const STANDING = 1;
+const TAKEN = 2;
 
 /** No transform, where a walk starts. */
 const UNIT_PLACE = [1, 0, 0, 1, 0, 0];
 
 /** The numbers a render draws from besides its root and quality (RenderView.inputsInto). */
-const INPUTS = 13;
+const INPUTS = 18;
+
+/** The focus's rectangle's width in screen pixels, inside its object's bounds, and its colour. */
+const HIGHLIGHT_WIDTH = 3;
+const HIGHLIGHT_COLOR = { rMul: 1, gMul: 1, bMul: 0, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
 
 /** What a pass of its own swaps out of the walk (RenderView.passState). */
 interface PassState {
@@ -124,12 +195,19 @@ interface PassState {
  * while drawn; then plans the frame and has the backend draw it.
  */
 export class RenderView implements Drawer {
+  /** Whether views made from here on check their spans where not told (RenderViewOptions' `checked`). */
+  static checkSpans = false;
   readonly canvas: HTMLCanvasElement;
   readonly gl: WebGL2RenderingContext;
   /** View pixels a stage pixel, before the resolution: a host showing the stage larger. */
   scale = 1;
   /** Screen pixels a stage pixel, which hairlines will be drawn a pixel of; the scale's if null. */
   screenScale: number | null = null;
+  /**
+   * The focus's yellow rectangle, drawn over everything (Player.focusHighlight);
+   * a host sets it before each render, null where none shows.
+   */
+  highlight: FocusHighlight | null = null;
   background: number;
   transparent: boolean;
   /** Lines stroked anew and lines found stroked already (LineCache.counts). */
@@ -148,6 +226,7 @@ export class RenderView implements Drawer {
   private rows = new Rows();
   private readonly geometries = new Geometries();
   private readonly textures = new Textures();
+  private readonly videos = new Videos(this.textures);
   private commands = new Commands();
   private filters = new Filters();
   private readonly lineCache: LineCache;
@@ -166,7 +245,7 @@ export class RenderView implements Drawer {
   private readonly filterLayers: FilterLayers;
   private readonly planes: Planes;
   /** The largest texture side the context makes, which a filtered layer's padding must fit. */
-  private readonly textureLimit: number;
+  private textureLimit: number;
   /** The outlines' store kept while the view is (text/saffron.ts, holdSegments), let go of with it. */
   private readonly releaseOutlines = holdSegments();
   /** The walk's depth, and a colour transform a depth, which a concatenation there is made in. */
@@ -175,11 +254,28 @@ export class RenderView implements Drawer {
   private places = new Float64Array(6 * 64);
   /** A Bitmap's placement moved onto whole pixels (wholePixels). */
   private moved = new Float64Array(6);
+  /** What turns and mirrors stretched lines into place (stretchRow), its row made from it. */
+  private readonly turn = new Float64Array(6);
+  /** The line cache's key for a layer's lines (LineCache.take). */
+  private readonly lineKey = new Float64Array(5);
+  /** What a text's items leave out, filled again for each text the walk draws. */
+  private readonly omitted: TextOmissions = {
+    advanced: false,
+    clip: null,
+    clipFrom: 0,
+    clipTo: 0,
+  };
   private readonly colorSlots: ColorTransform[] = [];
   /** The sliced owner whose children are walked now, its slice, and its parent's linear transform. */
   private sliceOwner: DisplayObject | null = null;
   private ownerSlice: Slice | null = null;
   private ownerParent: number[] = [1, 0, 0, 1];
+  /**
+   * The object the blend layer being walked holds alone, at the end of its
+   * chain of only children (soleChild): a part of several fills it draws
+   * may be drawn without the layer, as if the blend were its own.
+   */
+  private soleBlended: DisplayObject | null = null;
   /** The outputs kept: filtered objects' (FilterLayers) and 3D objects' bitmaps (Planes). */
   private readonly keeps = new Keeps();
   /** Moves on as what every kept output was made at changes: the scale, the stage's quality. */
@@ -202,6 +298,10 @@ export class RenderView implements Drawer {
    * the frame's walk would.
    */
   private snapshotting = false;
+  /** The top of the display list the last render walked: the stage, for what is on it. */
+  private walkedTop: DisplayObject | null = null;
+  /** The stores shown at display resolution, under RenderViewOptions' `bitmapResolution`; null without. */
+  private readonly displayBitmaps: DisplayBitmaps | null;
   /** Target pixels a pixel of what filters run on, where not the scale: in a 3D object's bitmap. */
   private filterUnits: number | null = null;
   private drawMatrix: Matrix = IDENTITY;
@@ -227,6 +327,32 @@ export class RenderView implements Drawer {
   private drawnQuality = "";
   private readonly drawnInputs = new Float64Array(INPUTS);
   private readonly nowInputs = new Float64Array(INPUTS);
+  /** What BitmapData.draw's passes write (drawAlone), apart from the stage's. */
+  private readonly drawScene = new SceneList();
+  private readonly drawRows = new Rows();
+  /** The stage's objects' spans of the scene list, which a frame takes unchanged subtrees' from. */
+  private readonly spans = new Spans();
+  /** Whether each span taken is checked against a walk of its object (`checked`). */
+  private readonly checked: boolean;
+  /**
+   * What the walk met that a span does not follow, counted as it is met: an
+   * object's span stands for it only where its walk counted none (plain).
+   */
+  private unkept = 0;
+  /**
+   * Where the spans of the children of the object walked at each depth lie
+   * (Spans.under), the root's first, read by each child.
+   */
+  private readonly contexts: Context[] = [];
+  /** The walks of objects whose spans were taken under way, which check them (copySpan). */
+  private checking = 0;
+  /**
+   * The objects such a walk walked, in order, and the entry and row each
+   * began at: the first difference is told as the deepest object's whose
+   * own draws or rows it is in.
+   */
+  private readonly checkedObjects: DisplayObject[] = [];
+  private readonly checkedFirsts: number[] = [];
 
   constructor(options: RenderViewOptions) {
     // First, so that a page that cannot run the render module throws before a context is made.
@@ -235,6 +361,21 @@ export class RenderView implements Drawer {
     this.width = options.width;
     this.height = options.height;
     this.resolution = options.resolution ?? 1;
+    this.displayBitmaps =
+      options.bitmapResolution === "display"
+        ? new DisplayBitmaps(
+            this.textures,
+            {
+              textureLimit: () => this.textureLimit,
+              draw: (o, m, x, y, width, height, samples, zoom, id, opaque, margin) =>
+                this.drawTexels(o, m, x, y, width, height, samples, zoom, id, opaque, margin),
+              stage: () => this.walkedTop,
+              fill: (id, r, pixel) =>
+                this.backend.fillTexture(this.textures, id, r.x, r.y, r.width, r.height, pixel),
+            },
+            options.bitmapResolutionBudget ?? displayBudget(),
+          )
+        : null;
     this.background = options.background ?? 0xffffff;
     this.transparent = options.transparent ?? false;
     this.ownCanvas = !options.canvas;
@@ -254,7 +395,9 @@ export class RenderView implements Drawer {
     this.gl = gl;
     this.backend = new WebGLBackend(gl);
     this.samples = options.samples ?? 1;
-    this.textureLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    this.checked = options.checked ?? RenderView.checkSpans;
+    // None of a context made lost, till it is restored.
+    this.textureLimit = (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number | null) ?? 0;
 
     this.lineCache = new LineCache(this.geometries, this.tessellator);
     this.counts = this.lineCache.counts;
@@ -277,10 +420,13 @@ export class RenderView implements Drawer {
 
   /** The context came back: the backend made again, and every texture added again as it is drawn. */
   private readonly restored = () => {
+    this.displayBitmaps?.contextLost();
     this.drawnRoot = null;
+    this.spans.drop();
     this.backend.restore(this.geometries);
     this.textures.lost();
     this.keeps.lost();
+    this.textureLimit ||= (this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number | null) ?? 0;
   };
 
   /**
@@ -392,7 +538,7 @@ export class RenderView implements Drawer {
       }
     }
 
-    return !this.gl.isContextLost();
+    return !this.gl.isContextLost() && !this.backend.stale;
   }
 
   /** The numbers a render draws from, besides its root and its quality, in `to`. */
@@ -412,6 +558,12 @@ export class RenderView implements Drawer {
     to[11] = this.viewY;
     to[12] =
       this.textures.pending.length + this.geometries.added.length + this.geometries.updated.length;
+    const h = this.highlight;
+    to[13] = h ? 1 : 0;
+    to[14] = h ? h.xMin : 0;
+    to[15] = h ? h.yMin : 0;
+    to[16] = h ? h.xMax : 0;
+    to[17] = h ? h.yMax : 0;
     return to;
   }
 
@@ -419,11 +571,32 @@ export class RenderView implements Drawer {
   render(root: DisplayObject): void {
     // A field a script changed since the last frame ended, or before the first, is fitted before it is drawn.
     settleFits();
+    // Drawn, MorphShapes placed at a new ratio meet shape tests at it (ShapeObject.blending).
+    framePassed();
     // Not drawn until it is all drawn: a render that throws leaves no frame to keep.
     this.drawnRoot = null;
-    this.scene.reset();
-    this.rows.reset();
-    this.filters.reset();
+    // Nothing to draw into while the context is lost, and nothing walked: what changed meanwhile
+    // is drawn once it is back. Nor while a backend that gave up on a frame before the browser
+    // said the context was lost waits to see whether it was (WebGLBackend.resume).
+    if (this.gl.isContextLost()) {
+      return;
+    }
+
+    if (this.backend.stale) {
+      if (!this.backend.resume()) {
+        return;
+      }
+
+      // Drawing on with the context it has: the outputs the frame given up on was to keep were
+      // never all drawn, and are drawn again.
+      this.keeps.lost();
+      this.spans.drop();
+    }
+
+    // Stores shown at display resolution drawn, again where the scale they are shown at moved,
+    // before the walk shows them.
+    this.displayBitmaps?.frame();
+
     // The drawing buffer, which a browser may hold smaller than the canvas asks for.
     const target = this.target;
     target.width = this.gl.drawingBufferWidth;
@@ -445,6 +618,22 @@ export class RenderView implements Drawer {
       this.keptGeneration++;
     }
 
+    // The lists the frame before wrote kept for its spans, this frame's written into others.
+    const spans = this.spans;
+    let top = root;
+    while (top.parent) {
+      top = top.parent;
+    }
+
+    this.walkedTop = top;
+    const free = spans.begin(this.scene, this.rows, this.keptGeneration, top);
+    this.scene = free.scene;
+    this.rows = free.rows;
+
+    this.scene.reset();
+    this.rows.reset();
+    this.filters.reset();
+
     // The outlines' store started again between frames, before it fills: not in a walk, where the
     // quads drawn before would name runs it let go of (text/saffron.ts, allowResets).
     if (saffronStore.used > MOST * 0.75) {
@@ -452,10 +641,16 @@ export class RenderView implements Drawer {
     }
 
     allowResets(false);
+    this.checking = 0;
     try {
       this.walkFrom(root);
     } finally {
       allowResets(true);
+    }
+
+    spans.end(this.scene, this.geometries, this.textures);
+    if (this.highlight) {
+      this.drawHighlight(this.highlight);
     }
 
     measureLayers(this.scene, this.rows, this.geometries, target);
@@ -474,11 +669,48 @@ export class RenderView implements Drawer {
       target,
     );
     this.geometries.endFrame();
+    this.parts.endFrame();
     this.textures.endFrame();
     this.keeps.endFrame();
     this.drawnRoot = root;
     this.drawnQuality = this.stageQuality;
     this.inputsInto(this.drawnInputs);
+  }
+
+  /**
+   * The focus's rectangle, last, over all: four yellow bars inside the
+   * frame, each three screen pixels wide, as a hairline is one (Flash's
+   * stays that wide on a stage shown larger), on the walk's top level.
+   */
+  private drawHighlight(frame: FocusHighlight): void {
+    const pixel = 1 / (this.screenScale ?? this.scale * this.resolution);
+    const across = Math.min(HIGHLIGHT_WIDTH * pixel, (frame.xMax - frame.xMin) / 2);
+    const down = Math.min(HIGHLIGHT_WIDTH * pixel, (frame.yMax - frame.yMin) / 2);
+    const top = frame.yMin + down;
+    const bottom = frame.yMax - down;
+    this.highlightBar(frame.xMin, frame.yMin, frame.xMax, top);
+    this.highlightBar(frame.xMin, bottom, frame.xMax, frame.yMax);
+    this.highlightBar(frame.xMin, top, frame.xMin + across, bottom);
+    this.highlightBar(frame.xMax - across, top, frame.xMax, bottom);
+  }
+
+  private highlightBar(left: number, top: number, right: number, bottom: number): void {
+    if (right <= left || bottom <= top) {
+      return;
+    }
+
+    const quad = this.parts.unitQuad();
+    this.geometries.use(quad.id);
+    const row = this.rows.add(
+      right - left,
+      0,
+      0,
+      bottom - top,
+      left - this.viewX,
+      top - this.viewY,
+      HIGHLIGHT_COLOR,
+    );
+    this.scene.draw(quad.id, row, NORMAL);
   }
 
   /**
@@ -490,6 +722,21 @@ export class RenderView implements Drawer {
   private walk(o: DisplayObject, tint: ColorTransform | null, hidden: boolean): void {
     if (hidden) {
       syncHidden(o, this.snapshotting);
+      return;
+    }
+
+    // What it is, asked once: instanceof is among the dearest of the walk's checks.
+    const isContainer = o instanceof Container;
+    const isShape = !isContainer && o instanceof ShapeObject;
+    const isOther = !isContainer && !isShape;
+
+    // Where its span begins, and its span of the frame before taken instead of a walk where that
+    // stands for it (Spans): counted unkept unless plain.
+    const first = this.scene.length;
+    const rowsFirst = this.rows.count;
+    const unkept = this.unkept;
+    const standing = this.spanBegun(o, tint, isContainer, isShape, first, rowsFirst);
+    if (standing === TAKEN) {
       return;
     }
 
@@ -549,6 +796,7 @@ export class RenderView implements Drawer {
     // masks would otherwise draw each other without end.
     let clipped = false;
     let alphaMask: DisplayObject | null = null;
+    let stencil: DisplayObject | null = null;
     // A 3D object's content is drawn into its bitmap (drawPlane), which a 2D mask clips there, in
     // its pass, not its quad on the stage.
     const plane = !hidden && !root && o.space !== null;
@@ -557,23 +805,7 @@ export class RenderView implements Drawer {
       if (mask?.parent && !this.inAlphaMask && cached(o) && cached(mask)) {
         alphaMask = mask;
       } else if (mask) {
-        const w = this.placedMask(mask);
-        const first = this.masks.maskBegin(this.scene);
-        this.masks.walkMask(
-          this.scene,
-          this.rows,
-          this.snapshotting,
-          mask,
-          w.a,
-          w.b,
-          w.c,
-          w.d,
-          w.tx,
-          w.ty,
-          true,
-        );
-        this.masks.maskUse(this.scene, first);
-        clipped = true;
+        stencil = mask;
       } else {
         unsupported.masks++;
       }
@@ -605,7 +837,7 @@ export class RenderView implements Drawer {
       unsupported.blendModes++;
     }
 
-    const childful = o instanceof Container && o.children.length > 0;
+    const childful = isContainer && (o as Container).children.length > 0;
     // A 3D object's layer is its bitmap already.
     const mode = hidden || named < 0 || (named === LAYER && (!childful || plane)) ? NORMAL : named;
     // Its filters draw it as a layer too, which they run over before its blend: adl filters the
@@ -619,7 +851,7 @@ export class RenderView implements Drawer {
     const slice =
       ownSlice ??
       (!hidden &&
-      o instanceof ShapeObject &&
+      isShape &&
       o.parent !== null &&
       o.parent === this.sliceOwner &&
       o.filters.length === 0
@@ -641,17 +873,43 @@ export class RenderView implements Drawer {
         : WHOLE_SMOOTH;
     let layerRow = -1;
     let layer = -1;
+    // A blend over what Flash keeps a bitmap of, it or the chain of only children it holds, where
+    // that is fills that meet: Flash blends the bitmap as one picture, which the fills drawn
+    // straight onto what is below would not be, each blended by what it covers
+    // (WebGLBackend.blendDirect, SceneList.groups). One fill or a bitmap draws alike either way.
+    const grouped = !hidden && blendsDirect(mode) && cachedChain(o) && severalFills(o);
     let drawnFrom = 0;
     let output: KeptOutput | null = null;
-    // Its filters run before its alpha mask is applied, as Flash masks the bitmap they make: then in
-    // a layer of their own, composited as normal into the one the mask is, which takes its mode.
-    const wrapped = alphaMask !== null && filtering !== null;
-    const inner = wrapped ? NORMAL : mode;
-    if (wrapped) {
-      this.scene.layerBegin();
+    // Its mask clips what its filters run on, inside their layer, as adl masks a filtered object
+    // before it filters it, by its shape or by its alpha alike: their bitmap is the masked object,
+    // padded, and a glow follows the masked outline, past the mask. Unfiltered, a mask clipping by
+    // its shape clips all the object draws, from outside its layer.
+    const stencilPlace = stencil ? this.placedMask(stencil) : null;
+    if (stencil && !filtering) {
+      this.pushMask(stencil, stencilPlace as Matrix);
+      clipped = true;
     }
 
-    if (mode !== NORMAL || filtering || alphaMask) {
+    // What an alpha mask masks, filtered, is a layer of its own in the filters' (drawAlphaMask).
+    const wrapped = alphaMask !== null && filtering !== null;
+    const filterMask = filtering ? (stencil ?? alphaMask) : null;
+    const filterMaskPlace =
+      stencilPlace ?? (alphaMask && filtering ? this.placedMask(alphaMask) : null);
+
+    // A clip cached as a bitmap blends what it holds in a mode with its bitmap, not with what is
+    // below it, as Flash draws them into the bitmap: drawn as a layer of its own where it holds
+    // one, as a filtered one is, its colour still on each fill, as adl colours them.
+    const isolated =
+      mode === NORMAL &&
+      !hidden &&
+      !filtering &&
+      !alphaMask &&
+      !root &&
+      !plane &&
+      childful &&
+      o.cachedAsBitmap &&
+      o.blendsWithin > (blendsBelow(o.blendMode) ? 1 : 0);
+    if (mode !== NORMAL || filtering || alphaMask || isolated) {
       if (mode === LAYER || filtering) {
         layerRow = color ? this.rows.add(1, 0, 0, 1, 0, 0, color) : -1;
         color = null;
@@ -666,22 +924,30 @@ export class RenderView implements Drawer {
               o,
               filtering,
               slice?.key ?? "",
-              a,
-              b,
-              c,
-              d,
-              tx,
-              ty,
+              this.places,
+              at + 6,
               this.target,
               this.frames,
               this.keptGeneration,
               whole,
+              filterMask,
+              filterMaskPlace,
+              wrapped,
             )
           : null;
       if (output?.reused) {
         const k = output.handle as KeepHandle;
         const rect = this.filterLayers.keptRect;
-        this.scene.keptLayer(k.id, inner, layerRow, rect[0], rect[1], rect[2], rect[3]);
+        this.scene.keptLayer(
+          k.id,
+          mode,
+          layerRow,
+          rect[0],
+          rect[1],
+          rect[2],
+          rect[3],
+          output.solid,
+        );
         this.keeps.use(k.id);
         hidden = true;
       } else {
@@ -689,13 +955,26 @@ export class RenderView implements Drawer {
         // once its filters are fitted to that.
         drawnFrom = this.scene.length;
         const keep = output?.keeping ? (output.handle as KeepHandle).id : -1;
-        layer = this.scene.layerBegin(filtering ? 0 : -1, keep, whole);
+        // Flash draws a blend layer's pixels that nothing in it covers as an object blended onto
+        // them is, but not a filter's, an alpha mask's or a cached bitmap's (SceneList.fresh).
+        const fresh = !filtering && !alphaMask && !grouped && !cached(o) && mode < KERNEL;
+        layer = this.scene.layerBegin(filtering ? 0 : -1, keep, whole, grouped, fresh);
+        if (stencil && filtering) {
+          this.pushMask(stencil, stencilPlace as Matrix);
+          clipped = true;
+        } else if (wrapped) {
+          this.scene.layerBegin();
+        }
       }
     }
 
     // Drawn in its pass, which walked all in it, its flags cleared: walked here no further. Else
-    // walked hidden, to clear them.
+    // walked hidden, to clear them. What it holds is drawn into its bitmap, never straight onto
+    // what is below a blend around it (soleBlended).
+    const sole = this.soleBlended;
+    this.soleBlended = plane ? null : sole;
     const passed = plane && this.drawPlane(o, full, pa, pb, pc, pd, ptx, pty);
+    this.soleBlended = sole;
     hidden ||= plane;
 
     // Its scroll's rectangle clips what it draws, inside its layer.
@@ -705,16 +984,30 @@ export class RenderView implements Drawer {
       const width = Math.max(0, r.xMax - r.xMin);
       const height = Math.max(0, r.yMax - r.yMin);
       const first = this.masks.maskBegin(this.scene);
-      this.masks.rectMask(this.scene, this.rows, a, b, c, d, tx, ty, r.xMin, r.yMin, width, height);
+      this.masks.rectMask(
+        this.scene,
+        this.rows,
+        this.places,
+        at + 6,
+        r.xMin,
+        r.yMin,
+        width,
+        height,
+      );
       this.masks.maskUse(this.scene, first);
     }
 
     // A shape takes a morph's new ratio as it is drawn, which its bounds and hit tests follow; one
     // whose bitmap cache Flash shows stale draws what that shows (staleShape).
-    const shape =
-      o instanceof ShapeObject
-        ? this.staleShapes.staleShape(o, hidden, this.snapshotting, a, b, c, d)
-        : null;
+    const shape = isShape
+      ? this.staleShapes.staleShape(
+          o as ShapeObject,
+          hidden,
+          this.snapshotting,
+          this.places,
+          at + 6,
+        )
+      : null;
     // adl culls drawTriangles' triangles as they turn on the screen, or in a BitmapData's draw.
     const version = o.drawing ? o.drawing.version : 0;
     const drawn = o.drawing
@@ -735,6 +1028,10 @@ export class RenderView implements Drawer {
     let lineBy: number[] | null = null;
     let row = -1;
     let lineRow = -1;
+    // Its rows in no colour, for gradients that take the colour transform into their stops.
+    let plainRow = -1;
+    let plainLineRow = -1;
+    let plainStretchRow = -1;
     // Lines that scale both ways, stroked through the transform's settled stretch, which every
     // angle and instance shares (display/stretch.ts), and placed by the rest of it.
     let stretch: Linear | null | undefined;
@@ -746,29 +1043,69 @@ export class RenderView implements Drawer {
       const opaque = !color || color.aMul + color.aAdd / 255 >= 1;
       // Read once for the object, not for each textured part.
       const smoothing = this.smoothing;
+      // A layer of a part of several fills alone, its own or an ancestor's that holds it alone,
+      // drawn without the layer where they do not overlap (WebGLBackend.blendDirect): looked into
+      // only then, as it tessellates them again.
+      const alone =
+        ((layer >= 0 && blendsDirect(mode) && !grouped) ||
+          (mode === NORMAL && o === this.soleBlended && !clipped)) &&
+        !filtering &&
+        !alphaMask &&
+        !r &&
+        !childful &&
+        layers.length === 1 &&
+        layers[0].strokes.length === 0;
+
       for (let i = 0; i < layers.length; i++) {
-        for (const { part, handle } of this.parts.partsOf(layers[i], version)) {
+        const parts = this.parts.partsOf(layers[i], version);
+        if (alone && parts.length === 1) {
+          this.parts.markFlat(o, layers[i], parts[0]);
+        }
+
+        for (let j = 0; j < parts.length; j++) {
+          const part = parts[j];
           // Kept while drawn, even with no texture yet: a layer let go of is tessellated again whole.
-          this.geometries.use(handle.id);
+          this.geometries.use(part.handle.id);
           // A shader fill's draw names its kernel's chain of the frame's filters.
           if (part.paint?.type === "shader") {
+            this.unkept++;
             if (row < 0) {
               row = this.rows.addPlaced(this.places, at + 6, color);
             }
 
             const chain = this.filterLayers.kernelChain(part.paint.use, this.filters, FILL_SHADER);
-            this.scene.draw(handle.id, row, NORMAL, chain, SHADED);
+            this.scene.draw(part.handle.id, row, NORMAL, chain, SHADED);
             continue;
           }
 
           const textured = part.paint !== null || part.mesh !== null;
-          const texture = textured ? this.paints.paintTexture(part) : null;
+          const stopColor = this.stopColor(part, color);
+          const texture = textured ? this.paints.paintTexture(part, stopColor) : null;
+          // Its bitmap still to come, which no flag will tell of.
           if (textured && !texture) {
+            this.unkept++;
             continue;
           }
 
-          if (row < 0) {
-            row = this.rows.addPlaced(this.places, at + 6, color);
+          // A gradient's ramp, by a row of its own (rampRow).
+          const line = texture ? this.textures.lineOf(texture.id) : -1;
+          const radial = radialOf(part);
+          let drawRow: number;
+          if (line >= 0 || radial) {
+            drawRow = this.rows.addPlaced(this.places, at + 6, stopColor ? null : color);
+            this.rampRow(drawRow, line, radial);
+          } else if (stopColor) {
+            if (plainRow < 0) {
+              plainRow = this.rows.addPlaced(this.places, at + 6, null);
+            }
+
+            drawRow = plainRow;
+          } else {
+            if (row < 0) {
+              row = this.rows.addPlaced(this.places, at + 6, color);
+            }
+
+            drawRow = row;
           }
 
           if (texture) {
@@ -776,11 +1113,11 @@ export class RenderView implements Drawer {
           }
 
           this.scene.draw(
-            handle.id,
-            row,
+            part.handle.id,
+            drawRow,
             NORMAL,
             texture?.id ?? -1,
-            texture ? paintSampler(part, smoothing) : 0,
+            texture ? paintSampler(part, smoothing) | (radial ? RADIAL_FILL : 0) : 0,
           );
         }
 
@@ -813,63 +1150,24 @@ export class RenderView implements Drawer {
         }
 
         const by = even ? stretch : null;
+        // The cache's key: the transform the lines are stroked through, and the least width.
+        const key = this.lineKey;
+        key[0] = by ? by[0] : a;
+        key[1] = by ? by[1] : b;
+        key[2] = by ? by[2] : c;
+        key[3] = by ? by[3] : d;
+        key[4] = least;
         // A layer with a painted line in pieces, each textured by its paint as a fill's part is.
         const painted = layerLines.painted;
         const lines = painted
           ? null
-          : by
-            ? this.lineCache.take(
-                layers[i],
-                version,
-                by[0],
-                by[1],
-                by[2],
-                by[3],
-                least,
-                null,
-                opaque,
-                layerLines,
-              )
-            : this.lineCache.take(
-                layers[i],
-                version,
-                a,
-                b,
-                c,
-                d,
-                least,
-                lineBy,
-                opaque,
-                layerLines,
-              );
+          : this.lineCache.take(layers[i], version, key, by ? null : lineBy, opaque, layerLines);
         const pieces = !painted
           ? null
-          : by
-            ? this.lineCache.pieces(
-                layers[i],
-                version,
-                by[0],
-                by[1],
-                by[2],
-                by[3],
-                least,
-                null,
-                opaque,
-                layerLines,
-              )
-            : this.lineCache.pieces(
-                layers[i],
-                version,
-                a,
-                b,
-                c,
-                d,
-                least,
-                lineBy,
-                opaque,
-                layerLines,
-              );
+          : this.lineCache.pieces(layers[i], version, key, by ? null : lineBy, opaque, layerLines);
+        // Stroked to nothing, or not built, which a later frame tries again.
         if (!lines && !pieces?.length) {
+          this.unkept++;
           continue;
         }
 
@@ -879,15 +1177,15 @@ export class RenderView implements Drawer {
           const n0 = by[3] / det;
           const n1 = -by[1] / det;
           const n3 = by[0] / det;
-          stretchRow = this.rows.add(
-            a * n0 + c * n1,
-            b * n0 + d * n1,
-            a * n1 + c * n3,
-            b * n1 + d * n3,
-            tx,
-            ty,
-            color,
-          );
+          // Through a typed array, as six numbers passed would each be boxed.
+          const turn = this.turn;
+          turn[0] = a * n0 + c * n1;
+          turn[1] = b * n0 + d * n1;
+          turn[2] = a * n1 + c * n3;
+          turn[3] = b * n1 + d * n3;
+          turn[4] = tx;
+          turn[5] = ty;
+          stretchRow = this.rows.addPlaced(turn, 0, color);
         } else if (!by && lineRow < 0) {
           lineRow = this.rows.addTranslated(this.places, at + 6, color);
         }
@@ -899,12 +1197,40 @@ export class RenderView implements Drawer {
           continue;
         }
 
-        for (const { part, handle } of pieces ?? []) {
+        // No lines, so pieces, as the check above found.
+        const drawnPieces = pieces as readonly LinePiece[];
+        for (let j = 0; j < drawnPieces.length; j++) {
+          const { part, handle } = drawnPieces[j];
           // Kept while drawn, even with no texture yet, as a fill's part is.
           this.geometries.use(handle.id);
-          const texture = part.paint ? this.paints.paintTexture(part) : null;
+          const stopColor = this.stopColor(part, color);
+          const texture = part.paint ? this.paints.paintTexture(part, stopColor) : null;
           if (part.paint && !texture) {
+            this.unkept++;
             continue;
+          }
+
+          const line = texture ? this.textures.lineOf(texture.id) : -1;
+          const radial = radialOf(part);
+          let drawRow = placed;
+          if (line >= 0 || radial) {
+            const own = stopColor ? null : color;
+            drawRow = by
+              ? this.rows.addPlaced(this.turn, 0, own)
+              : this.rows.addTranslated(this.places, at + 6, own);
+            this.rampRow(drawRow, line, radial);
+          } else if (stopColor && by) {
+            if (plainStretchRow < 0) {
+              plainStretchRow = this.rows.addPlaced(this.turn, 0, null);
+            }
+
+            drawRow = plainStretchRow;
+          } else if (stopColor) {
+            if (plainLineRow < 0) {
+              plainLineRow = this.rows.addTranslated(this.places, at + 6, null);
+            }
+
+            drawRow = plainLineRow;
           }
 
           if (texture) {
@@ -913,17 +1239,19 @@ export class RenderView implements Drawer {
 
           this.scene.draw(
             handle.id,
-            placed,
+            drawRow,
             NORMAL,
             texture?.id ?? -1,
-            texture ? paintSampler(part, smoothing) : 0,
+            texture ? paintSampler(part, smoothing) | (radial ? RADIAL_FILL : 0) : 0,
           );
         }
       }
     }
 
-    if (!hidden && (o instanceof TextObject || o instanceof StaticTextObject)) {
-      const omitted: TextOmissions = { advanced: false, clip: null, clipFrom: 0, clipTo: 0 };
+    if (!hidden && isOther && (o instanceof TextObject || o instanceof StaticTextObject)) {
+      // Read before any other text is walked.
+      const omitted = this.omitted;
+      clearOmissions(omitted);
       const items = o instanceof TextObject ? fieldItems(o, omitted) : staticItems(o, omitted);
       // Its embedded glyphs as Saffron draws them, all in one geometry drawn where the first of
       // them was, else as normal text.
@@ -944,7 +1272,7 @@ export class RenderView implements Drawer {
       // runs on whole canvas pixels.
       const resolution =
         o instanceof TextObject && !o.embedFonts
-          ? deviceTextResolution([a, b, c, d], this.scale * this.resolution)
+          ? deviceTextResolution(this.places, this.scale * this.resolution, at + 6)
           : 1;
       // Its text, where it runs over, clipped inside the gutter; its box and caret are not.
       const clip = omitted.clip;
@@ -955,12 +1283,8 @@ export class RenderView implements Drawer {
           this.masks.rectMask(
             this.scene,
             this.rows,
-            a,
-            b,
-            c,
-            d,
-            tx,
-            ty,
+            this.places,
+            at + 6,
             clip.x,
             clip.y,
             clip.width,
@@ -983,12 +1307,8 @@ export class RenderView implements Drawer {
             this.scene,
             this.rows,
             item,
-            a,
-            b,
-            c,
-            d,
-            tx,
-            ty,
+            this.places,
+            at + 6,
             color,
             resolution,
             this.target.scale,
@@ -998,7 +1318,7 @@ export class RenderView implements Drawer {
           this.geometries.use(advanced.handle.id);
           this.scene.draw(
             advanced.handle.id,
-            placedRow(this.rows, a, b, c, d, tx, ty, advanced.m, color),
+            placedRowAt(this.rows, this.places, at + 6, advanced.m, color),
             NORMAL,
           );
         }
@@ -1009,32 +1329,77 @@ export class RenderView implements Drawer {
       }
     }
 
-    const store = o instanceof BitmapObject && !hidden ? o.store : null;
-    if (store && !store.disposed && store.width > 0 && store.height > 0) {
-      const quad = this.parts.quad(store.width, store.height);
-      const texture = this.paints.storeTexture(store);
-      const moved = wholePixels(
-        this.places,
-        at + 6,
-        this.target.scale / this.target.pixel,
-        this.moved,
-      );
-      if (moved) {
-        row = this.rows.addPlaced(this.moved, 0, color);
-      } else if (row < 0) {
-        row = this.rows.addPlaced(this.places, at + 6, color);
-      }
+    if (isOther && o instanceof VideoObject && !hidden && o.picture && o.source) {
+      const picture = o.picture;
+      const texture = this.videos.texture(o.source);
+      if (texture && o.boxWidth > 0 && o.boxHeight > 0) {
+        const quad = this.parts.quad(picture.width, picture.height);
+        const sx = o.boxWidth / picture.width;
+        const sy = o.boxHeight / picture.height;
+        const videoRow = this.rows.add(a * sx, b * sx, c * sy, d * sy, tx, ty, color);
 
-      this.geometries.use(quad.id);
-      this.textures.use(texture.id);
-      const smooth = !moved && (o as BitmapObject).smoothing && this.smoothing;
-      this.scene.draw(quad.id, row, NORMAL, texture.id, (smooth ? SMOOTH : 0) | CLAMP);
+        this.geometries.use(quad.id);
+        this.scene.draw(
+          quad.id,
+          videoRow,
+          NORMAL,
+          texture.id,
+          (o.smoothing && this.smoothing ? SMOOTH : 0) | CLAMP,
+        );
+      }
     }
 
-    if (o instanceof Container && !passed) {
+    const store = isOther && o instanceof BitmapObject && !hidden ? o.store : null;
+    if (store && !store.disposed && store.width > 0 && store.height > 0) {
+      // On the stage, at the display's resolution where it is shown so (DisplayBitmaps).
+      const display = this.displayBitmaps !== null && this.drawRoot === null;
+      const shown = display ? this.shownAtDisplay(store, at) : null;
+      if (shown) {
+        // A quad of its texels, each 1/zoom of a pixel: where they land on the screen's pixels one
+        // for one, put on whole ones and read unsmoothed, as the stage's own art draws; else
+        // smoothed.
+        const { zoom, handle } = shown;
+        const quad = this.parts.quad(texelsOf(store.width, zoom), texelsOf(store.height, zoom));
+        const placed = this.moved;
+        for (let k = 0; k < 4; k++) {
+          placed[k] = this.places[at + 6 + k] / zoom;
+        }
+
+        placed[4] = this.places[at + 10];
+        placed[5] = this.places[at + 11];
+        const whole = wholeTexels(placed, this.target.scale / this.target.pixel);
+        this.geometries.use(quad.id);
+        this.textures.use(handle.id);
+        const shownRow = this.rows.addPlaced(placed, 0, color);
+        const smooth = !whole && this.smoothing;
+        this.scene.draw(quad.id, shownRow, NORMAL, handle.id, (smooth ? SMOOTH : 0) | CLAMP);
+      } else {
+        const texture = this.paints.storeTexture(store);
+        const quad = this.parts.quad(store.width, store.height);
+        const moved = wholePixels(
+          this.places,
+          at + 6,
+          this.target.scale / this.target.pixel,
+          this.moved,
+        );
+        if (moved) {
+          row = this.rows.addPlaced(this.moved, 0, color);
+        } else if (row < 0) {
+          row = this.rows.addPlaced(this.places, at + 6, color);
+        }
+
+        this.geometries.use(quad.id);
+        this.textures.use(texture.id);
+        const smooth = !moved && (o as BitmapObject).smoothing && this.smoothing;
+        this.scene.draw(quad.id, row, NORMAL, texture.id, (smooth ? SMOOTH : 0) | CLAMP);
+      }
+    }
+
+    if (isContainer && !passed) {
+      const container = o as Container;
       // A timeline's clip layer clips the children after it, up to its clip depth: kept track of
       // only where a child is one, as most containers have none.
-      const children = o.children;
+      const children = container.children;
       let clips: Clips | null = null;
       let open = 0;
 
@@ -1042,10 +1407,45 @@ export class RenderView implements Drawer {
       const owner = this.sliceOwner;
       const ownerSlice = this.ownerSlice;
       const ownerParent = this.ownerParent;
+      // A clip in a blend mode that draws nothing but one child, as a SWF blends its art: that
+      // child's fills may be drawn without the clip's layer, as a blend set on it would be. A layer,
+      // mask, scroll rectangle or 3D plane on the way between leaves that layer more than them.
+      const soleBlended = this.soleBlended;
+      if (layer >= 0 || clipped || alphaMask || r || plane) {
+        this.soleBlended =
+          layer >= 0 &&
+          blendsDirect(mode) &&
+          !grouped &&
+          !filtering &&
+          !alphaMask &&
+          !r &&
+          !o.drawing?.layers.length
+            ? soleChild(container)
+            : null;
+      }
+
       this.sliceOwner = ownSlice ? o : null;
       this.ownerSlice = ownSlice;
       if (ownSlice) {
         this.ownerParent = [pa, pb, pc, pd];
+      }
+
+      // Where its children's spans lie, if they stand under what they did the frame before
+      // (Spans.under); none for children walked hidden, which draw nothing.
+      const childContext = this.contextAt(depth + 1);
+      if (!hidden && this.spanContext()) {
+        this.spans.under(
+          o,
+          first,
+          rowsFirst,
+          this.places,
+          at + 6,
+          color,
+          this.contextAt(depth),
+          childContext,
+        );
+      } else {
+        childContext.frame = -1;
       }
 
       for (let i = 0; i < children.length; i++) {
@@ -1059,6 +1459,10 @@ export class RenderView implements Drawer {
           for (; open > n; open--) {
             this.masks.popMask(this.scene);
           }
+        }
+
+        if (child.clipDepth > 0) {
+          this.unkept++;
         }
 
         if (child.clipDepth > 0 && !hidden) {
@@ -1087,17 +1491,27 @@ export class RenderView implements Drawer {
       this.sliceOwner = owner;
       this.ownerSlice = ownerSlice;
       this.ownerParent = ownerParent;
+      this.soleBlended = soleBlended;
       for (; open > 0; open--) {
         this.masks.popMask(this.scene);
       }
 
       if (!this.snapshotting) {
-        o.descendantsDirty = false;
+        container.descendantsDirty = false;
       }
     }
 
     if (r) {
       this.masks.popMask(this.scene);
+    }
+
+    // A mask inside the filters' layer ends before they run.
+    if (clipped && filtering) {
+      this.masks.popMask(this.scene);
+      clipped = false;
+    } else if (alphaMask && filtering && !output?.reused) {
+      this.drawAlphaMask(alphaMask);
+      this.scene.layerEnd(NORMAL, -1);
     }
 
     if (output?.reused) {
@@ -1115,23 +1529,28 @@ export class RenderView implements Drawer {
         this.drawRoot !== null,
         this.textureLimit,
       );
-      this.scene.padLayer(layer, fitted.padding);
-      this.scene.layerEnd(inner, layerRow, this.filterLayers.chainOf(fitted, this.filters));
+      this.scene.padLayer(layer, fitted.padding, fitted.solid);
+      this.scene.layerEnd(mode, layerRow, this.filterLayers.chainOf(fitted, this.filters));
       if (output) {
         output.pad = fitted.padding;
+        output.solid = fitted.solid;
         this.filterLayers.ranLayer(output, layer);
       }
     }
 
-    if (alphaMask) {
+    if (alphaMask && !wrapped) {
       this.drawAlphaMask(alphaMask);
-      this.scene.layerEnd(mode, wrapped ? -1 : layerRow);
-    } else if (!filtering && mode !== NORMAL) {
+      this.scene.layerEnd(mode, layerRow);
+    } else if (!filtering && (mode !== NORMAL || isolated)) {
       this.scene.layerEnd(mode, layerRow);
     }
 
     if (clipped) {
       this.masks.popMask(this.scene);
+    }
+
+    if (standing === STANDING && this.unkept === unkept) {
+      this.spans.record(o, first, this.scene.length, rowsFirst, this.rows.count);
     }
 
     this.walkDepth--;
@@ -1142,11 +1561,195 @@ export class RenderView implements Drawer {
   }
 
   /**
+   * `o`'s span, as its walk begins at entry `first` and row `rowsFirst` in
+   * the colour `tint`: TAKEN where its span of the frame before was taken
+   * in its stead (copySpan); STANDING where it stands under what it did the
+   * frame before, where alone a span written for it may be taken, so that
+   * one under a parent that moves each frame is not written; else none, 0.
+   * An object that is not plain is counted unkept (plain).
+   */
+  private spanBegun(
+    o: DisplayObject,
+    tint: ColorTransform | null,
+    isContainer: boolean,
+    isShape: boolean,
+    first: number,
+    rowsFirst: number,
+  ): number {
+    const context = this.spanContext() ? this.contexts[this.walkDepth] : null;
+    if (this.checking > 0) {
+      // Not of a hidden object, which draws nothing, as the comparison sees: a video's new picture
+      // flags its object and ancestors up to the first hidden one only (VideoObject), so that a
+      // hidden video playing does not wake the stage.
+      if (o.visible && !clean(o)) {
+        throw new Error(
+          `the span of an object above ${describe(o)} was taken as unchanged, but it changed`,
+        );
+      }
+
+      this.checkedObjects.push(o);
+      this.checkedFirsts.push(first, rowsFirst);
+    }
+
+    // Plain now, as well as when its span was written: a mask walked before its place on the list
+    // had its flags cleared there (Masks.walkMask), and becomes no plain object unflagged.
+    if (!plain(o, isContainer, isShape)) {
+      this.unkept++;
+      return 0;
+    }
+
+    if (context === null || context.frame < 0) {
+      return 0;
+    }
+
+    if (o.dirty === CLEAN && !(isContainer && (o as Container).descendantsDirty)) {
+      const s = this.spans.kept(o, context, this.geometries, this.textures);
+      if (s) {
+        this.copySpan(o, s, tint);
+        return TAKEN;
+      }
+    }
+
+    return STANDING;
+  }
+
+  /** The context of the children of the object walked at `depth` - 1 (contexts), made if new. */
+  private contextAt(depth: number): Context {
+    const contexts = this.contexts;
+    while (contexts.length <= depth) {
+      contexts.push({ frame: -1, entries: 0, rows: 0 });
+    }
+
+    return contexts[depth];
+  }
+
+  /**
+   * Whether the walk is where spans are kept: the stage's, and not inside an
+   * alpha mask, a sliced owner or a blend's only child, whose objects draw
+   * by more than their own flags and transform.
+   */
+  private spanContext(): boolean {
+    return (
+      this.checking === 0 &&
+      this.drawRoot === null &&
+      !this.inAlphaMask &&
+      this.sliceOwner === null &&
+      this.soleBlended === null
+    );
+  }
+
+  /**
+   * `o`'s span `s` of the frame before taken in place of its walk: its draws
+   * and rows written after what this frame's walk wrote, the rows moved to
+   * where they land, every geometry and texture they name used, as a walk
+   * would use them, and the span noted where it now lies. Checked
+   * (`checked`), `o` is walked in full after it as well, its flags all clear
+   * or the walk throws, the two compared and the walk taken off again.
+   */
+  private copySpan(o: DisplayObject, s: ObjectSpan, tint: ColorTransform | null): void {
+    const spans = this.spans;
+    const scene = this.scene;
+    const rows = this.rows;
+    const first = scene.length;
+    const from = spans.from;
+    const rowsFrom = spans.rowsFrom;
+    const rowsFirst = rows.append(spans.rows, rowsFrom, rowsFrom + s.rowsEnd - s.rowsFirst);
+    scene.appendDraws(spans.scene, from, from + s.end - s.first, rowsFirst - rowsFrom);
+    const end = scene.length;
+    const rowsEnd = rows.count;
+    const geometry = scene.geometry;
+    const texture = scene.texture;
+    for (let e = first; e < end; e++) {
+      this.geometries.use(geometry[e]);
+      if (texture[e] >= 0) {
+        this.textures.use(texture[e]);
+      }
+    }
+
+    if (this.checked) {
+      // The copy's own uses, before the walk below makes them too and would hide one left out.
+      for (let e = first; e < end; e++) {
+        const t = texture[e];
+        if (
+          this.geometries.usedIn(geometry[e]) !== this.geometries.frame ||
+          (t >= 0 && this.textures.usedIn(t) !== this.textures.frame)
+        ) {
+          throw new Error(`the span of ${describe(o)} names entry ${e - first} unused`);
+        }
+      }
+
+      // Walked where no span is taken nor written, as the frame would walk it without spans.
+      const unkept = this.unkept;
+      this.checking++;
+      this.checkedObjects.length = 0;
+      this.checkedFirsts.length = 0;
+      try {
+        this.walk(o, tint, false);
+      } finally {
+        this.checking--;
+        this.unkept = unkept;
+      }
+
+      const copied: Span = { first, end, rowsFirst, rowsEnd };
+      const walked: Span = {
+        first: end,
+        end: scene.length,
+        rowsFirst: rowsEnd,
+        rowsEnd: rows.count,
+      };
+      const difference = spanDifference(
+        "the span kept from the frame before",
+        scene,
+        rows,
+        copied,
+        "the walk",
+        scene,
+        rows,
+        walked,
+      );
+      if (difference) {
+        const at = firstDifference(scene, rows, copied, scene, rows, walked);
+        throw new Error(
+          `the span of ${describe(o)} is stale, first at ${describe(this.checkedAt(at.entry < 0 ? -1 : end + at.entry, at.row < 0 ? -1 : rowsEnd + at.row))}: ${difference}`,
+        );
+      }
+
+      scene.truncate(end);
+      rows.truncate(rowsEnd);
+      this.checkedObjects.length = 0;
+      this.checkedFirsts.length = 0;
+    }
+
+    spans.moved(s, first, end, rowsFirst, rowsEnd);
+  }
+
+  /**
+   * The deepest object the last check's walk walked whose own draws hold
+   * entry `entry`, or else whose rows hold row `row` (-1 for neither): the
+   * last to begin at or before it, as an object draws its own before its
+   * children.
+   */
+  private checkedAt(entry: number, row: number): DisplayObject {
+    const objects = this.checkedObjects;
+    const firsts = this.checkedFirsts;
+    const by = entry >= 0 ? 0 : 1;
+    const at = entry >= 0 ? entry : row;
+    let found = objects[0];
+    for (let k = 0; k < objects.length; k++) {
+      if (firsts[k * 2 + by] <= at) {
+        found = objects[k];
+      }
+    }
+
+    return found;
+  }
+
+  /**
    * `mask`, an alpha mask, drawn into a layer of its own as it would be
-   * drawn where it stands on the stage, though it is a mask: in its colour
-   * and its ancestors', its filters run, from a slot of the walk's above
-   * the object it masks. The layer is composited onto that object's
-   * (ALPHA_MASK), which ends after it.
+   * drawn where it stands on the stage, though it is a mask: in its own
+   * colour but not its ancestors', as adl draws it, its filters run, from
+   * a slot of the walk's above the object it masks. The layer is
+   * composited onto that object's (ALPHA_MASK), which ends after it.
    */
   private drawAlphaMask(mask: DisplayObject): void {
     const w = this.placedMask(mask);
@@ -1171,7 +1774,7 @@ export class RenderView implements Drawer {
     this.placedAlphaMask = mask;
     this.inAlphaMask = true;
     this.scene.layerBegin();
-    this.walk(mask, ancestorsColor(mask), false);
+    this.walk(mask, null, false);
     this.scene.layerEnd(ALPHA_MASK, -1);
     this.placedAlphaMask = placed;
     this.inAlphaMask = inMask;
@@ -1198,12 +1801,43 @@ export class RenderView implements Drawer {
   private walkFrom(o: DisplayObject): void {
     this.walkDepth = 0;
     this.places.set(UNIT_PLACE);
+    this.contextAt(0).frame = -1;
     if (!this.drawRoot) {
       this.places[4] = -this.viewX;
       this.places[5] = -this.viewY;
+      this.spans.root(this.viewX, this.viewY, this.contextAt(0));
     }
 
     this.walk(o, null, false);
+  }
+
+  /**
+   * `color` where a part's paint is a gradient whose stops it must be taken
+   * into, as Flash transforms a gradient's stops and then spans the ramp
+   * between them (transformsStops); else null, the part drawn in it.
+   */
+  private stopColor(part: PartPaint, color: ColorTransform | null): ColorTransform | null {
+    const paint = part.paint;
+    return color &&
+      paint?.type === "gradient" &&
+      transformsStops(paint.stops, paint.linearRgb, color)
+      ? color
+      : null;
+  }
+
+  /**
+   * Row `row` of a gradient's draw: on its ramp's line where the ramp is a
+   * line texture (Rows.line), and for a radial gradient its focal point,
+   * from which the fill program finds each fragment's place (Rows.radial).
+   */
+  private rampRow(row: number, line: number, radial: GradientFill | null): void {
+    if (line >= 0) {
+      this.rows.line(row, line);
+    }
+
+    if (radial) {
+      this.rows.radial(row, Math.max(-1, Math.min(1, radial.focal)), leastEntry(radial));
+    }
   }
 
   /** `parent` and `child` concatenated into depth `depth`'s colour slot, made once and kept. */
@@ -1515,10 +2149,113 @@ export class RenderView implements Drawer {
     return true;
   }
 
+  /** Whether draws into stores are followed (Drawer's `displayDraws`): under `bitmapResolution: "display"`. */
+  get displayDraws(): boolean {
+    return this.displayBitmaps !== null;
+  }
+
+  /** A draw into `store` done, followed to show it at the display's resolution (DisplayBitmaps). */
+  drawn(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    plain: boolean,
+    before: number,
+    solid: number | null,
+  ): void {
+    this.displayBitmaps?.drawn(store, o, m, x, y, width, height, samples, plain, before, solid);
+  }
+
+  /**
+   * The texture the Bitmap walked at `at` shows `store` through on the
+   * stage, at the display's resolution, where it has one; the scale it is
+   * shown at noted, which one is made at.
+   */
+  private shownAtDisplay(store: BitmapStore, at: number): Shown | null {
+    const display = this.displayBitmaps as DisplayBitmaps;
+    const p = this.places;
+    const area = Math.abs(p[at + 6] * p[at + 9] - p[at + 7] * p[at + 8]);
+    display.shown(store, Math.sqrt(area) * (this.target.scale / this.target.pixel));
+    return display.texture(store);
+  }
+
+  /** The bytes of texture the stores shown at the display's resolution take, and how many they are, which a page may check. */
+  get displayBitmapBytes(): number {
+    return this.displayBitmaps?.heldBytes ?? 0;
+  }
+
+  get displayBitmapCount(): number {
+    return this.displayBitmaps?.heldCount ?? 0;
+  }
+
+  /**
+   * `o` drawn as `drawInto` draws it, through `m` in a store's pixels at
+   * `zoom` texels a pixel, into `width` by `height` texels of texture `id`
+   * at (x, y): a store's draw at display resolution (DisplayBitmaps), drawn
+   * `margin` texels wider each way for filters to read past its edges.
+   */
+  private drawTexels(
+    o: DisplayObject,
+    m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    zoom: number,
+    id: number,
+    opaque: boolean,
+    margin: number,
+  ): boolean {
+    if (this.gl.isContextLost()) {
+      return false;
+    }
+
+    // Drawn `margin` texels wider each way, only what lies within composited.
+    const across = width + 2 * margin;
+    const down = height + 2 * margin;
+    const shifted = margin ? { ...m, tx: m.tx + margin / zoom, ty: m.ty + margin / zoom } : m;
+    const drawn = this.drawAlone(
+      o,
+      shifted,
+      across,
+      down,
+      samples,
+      (n) =>
+        this.backend.drawIntoTexture(
+          this.commands,
+          this.scene,
+          this.rows,
+          this.geometries,
+          this.textures,
+          this.filters,
+          this.keeps,
+          this.target,
+          across,
+          down,
+          n,
+          id,
+          x,
+          y,
+          opaque,
+          margin,
+        ),
+      zoom,
+    );
+    return !!drawn;
+  }
+
   /**
    * `o` walked and planned alone, through `m` into a `width` by `height`
    * bitmap at `samples` a side, as few as a texture holds, then `draw`n
-   * with the samples taken; null for a size no texture holds.
+   * with the samples taken; null for a size no texture holds. At `zoom`
+   * texels a pixel, `width` and `height` in texels, as on a stage shown
+   * that much larger.
    */
   private drawAlone<T>(
     o: DisplayObject,
@@ -1527,6 +2264,7 @@ export class RenderView implements Drawer {
     height: number,
     samples: number,
     draw: (samples: number) => T,
+    zoom = 1,
   ): T | null {
     // As many samples as a texture holds, halved as BitmapData.draw's are.
     let n = Math.max(1, samples);
@@ -1538,19 +2276,22 @@ export class RenderView implements Drawer {
       return null;
     }
 
+    // Into lists of its own: the stage's hold the frame before's, which its spans name.
     const stage = this.passState();
+    this.scene = this.drawScene;
+    this.rows = this.drawRows;
     this.target = {
       width: width * n,
       height: height * n,
-      scale: n,
+      scale: n * zoom,
       x: 0,
       y: 0,
       resolution: 1,
       pixel: n,
     };
-    this.scale = n;
+    this.scale = n * zoom;
     this.resolution = 1;
-    this.screenScale = 1;
+    this.screenScale = zoom;
     this.drawRoot = o;
     this.snapshotting = true;
     this.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
@@ -1571,6 +2312,8 @@ export class RenderView implements Drawer {
     } finally {
       allowResets(true);
       this.restorePass(stage);
+      // What the pass named is drawn: none of it is named by a draw to come (usedSinceDrawn).
+      this.textures.executed();
     }
   }
 
@@ -1614,6 +2357,25 @@ export class RenderView implements Drawer {
     this.walkDepth = s.walkDepth;
     this.sliceOwner = s.sliceOwner;
     this.ownerSlice = s.ownerSlice;
+  }
+
+  /** `mask` pushed as a stencil, drawn at `w`, its place on the stage (placedMask). */
+  private pushMask(mask: DisplayObject, w: Matrix): void {
+    const first = this.masks.maskBegin(this.scene);
+    this.masks.walkMask(
+      this.scene,
+      this.rows,
+      this.snapshotting,
+      mask,
+      w.a,
+      w.b,
+      w.c,
+      w.d,
+      w.tx,
+      w.ty,
+      true,
+    );
+    this.masks.maskUse(this.scene, first);
   }
 
   /**
@@ -1682,13 +2444,90 @@ export class RenderView implements Drawer {
   destroy(): void {
     this.canvas.removeEventListener("webglcontextlost", this.lost);
     this.canvas.removeEventListener("webglcontextrestored", this.restored);
+    this.displayBitmaps?.destroy();
     this.backend.destroy();
+    this.parts.destroy();
     this.releaseOutlines();
     this.ownTessellator?.dispose();
     if (this.ownCanvas && !this.gl.isContextLost()) {
       this.gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
   }
+}
+
+/**
+ * The object at the end of `o`'s chain of only children, those between
+ * drawing nothing of their own, if it has no children itself; else null.
+ */
+function soleChild(o: Container): DisplayObject | null {
+  let c: DisplayObject = o;
+  while (
+    c instanceof Container &&
+    c.children.length === 1 &&
+    (c === o || !c.drawing?.layers.length)
+  ) {
+    c = c.children[0];
+  }
+
+  return c === o || (c instanceof Container && c.children.length > 0) ? null : c;
+}
+
+/** Whether Flash keeps a bitmap of `o` or of one in its chain of only children (cached). */
+function cachedChain(o: DisplayObject): boolean {
+  let c = o;
+  while (!cached(c)) {
+    if (!(c instanceof Container) || c.children.length !== 1) {
+      return false;
+    }
+
+    c = c.children[0];
+  }
+
+  return true;
+}
+
+/**
+ * Whether what `o` holds alone, at the end of its chain of only children,
+ * draws a layer of several fills, which drawing straight onto what is
+ * below blends otherwise than Flash's kept bitmap of them.
+ */
+function severalFills(o: DisplayObject): boolean {
+  const leaf = o instanceof Container && o.children.length > 0 ? soleChild(o) : o;
+  const layers = leaf?.drawing?.layers ?? (leaf instanceof ShapeObject ? leaf.shape?.layers : null);
+  return !!layers?.some((layer) => layer.fills.length > 1);
+}
+
+/**
+ * Whether what `o` draws of its own follows its flags, its transform and
+ * its colour alone, which its span keeps (Spans): a container, a shape or a
+ * bitmap, with no filter, blend, mask, scroll rectangle, 9-slice grid, 3D
+ * transform, bitmap cache, clip depth, nor a mask's part to play. Text,
+ * video and the rest draw by more, and are walked. `isContainer` and
+ * `isShape` are what the walk found it is.
+ */
+function plain(o: DisplayObject, isContainer: boolean, isShape: boolean): boolean {
+  return (
+    (isShape ? (o as ShapeObject).stale === null : isContainer || o instanceof BitmapObject) &&
+    o.filters.length === 0 &&
+    o.blendMode === "normal" &&
+    o.mask === null &&
+    o.maskOf === null &&
+    o.scroll === null &&
+    o.scale9Grid === null &&
+    o.space === null &&
+    o.clipDepth === 0 &&
+    !o.cachedAsBitmap
+  );
+}
+
+/** `o` as an error names it: the names, or else the indices, of it and its ancestors. */
+function describe(o: DisplayObject): string {
+  const path: string[] = [];
+  for (let p: DisplayObject | null = o; p; p = p.parent) {
+    path.push(p.name || (p.parent ? `[${p.parent.children.indexOf(p)}]` : "root"));
+  }
+
+  return `${path.reverse().join(".")} (${o.constructor.name})`;
 }
 
 /** Count what `o` asks of the renderer that it does not draw yet (shapes.ts, unsupported). */
@@ -1724,6 +2563,33 @@ function wholePixels(places: Float64Array, at: number, unit: number, out: Float6
   return true;
 }
 
+/**
+ * Whether `placed`, a quad's texels' placement, lands each texel on one of
+ * the screen's pixels, `unit` target pixels a stage pixel: axis-aligned,
+ * unmirrored and a pixel a texel. Its translation is then moved onto a
+ * whole pixel, as wholePixels moves a Bitmap's.
+ */
+function wholeTexels(placed: Float64Array, unit: number): boolean {
+  if (
+    placed[1] !== 0 ||
+    placed[2] !== 0 ||
+    Math.abs(placed[0] * unit - 1) > 1e-6 ||
+    Math.abs(placed[3] * unit - 1) > 1e-6
+  ) {
+    return false;
+  }
+
+  placed[4] = Math.round(placed[4] * unit) / unit;
+  placed[5] = Math.round(placed[5] * unit) / unit;
+  return true;
+}
+
+/** A part's paint where it is a radial gradient, else null. */
+function radialOf(part: PartPaint): GradientFill | null {
+  const paint = part.paint;
+  return paint?.type === "gradient" && paint.radial ? paint : null;
+}
+
 /** Where `o` stands on the stage, its matrices as the walk takes them, after their scroll's shift. */
 function toStageFlat(o: DisplayObject): Matrix {
   let m = o.flatPlaced;
@@ -1732,17 +2598,4 @@ function toStageFlat(o: DisplayObject): Matrix {
   }
 
   return m;
-}
-
-/** The colour `o`'s ancestors give what it draws, as the walk concatenates it; null for none. */
-function ancestorsColor(o: DisplayObject): ColorTransform | null {
-  let color: ColorTransform | null = null;
-  for (let p = o.parent; p; p = p.parent) {
-    const own = p.colorTransform;
-    if (own) {
-      color = color ? concatColor(own, color) : own;
-    }
-  }
-
-  return color;
 }

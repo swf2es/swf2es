@@ -14,6 +14,7 @@ import { nodeWorkerHost } from "../../../../packages/player-hosts/dist/node.js";
 import { bare, cases } from "../../../player/cases.ts";
 import { libraryAbcs } from "../../../player/libraries.ts";
 import { compiler } from "../../../player/scripts.ts";
+import * as w from "../../../swf-writer.ts";
 
 // This file's own out directory: the other test files compile at the same time.
 const out = fileURLToPath(new URL("../../out/player-workers/", import.meta.url));
@@ -122,7 +123,7 @@ async function play(
   name: string,
   primordial: string,
   background: string,
-  options: { frames?: number; workerHost?: WorkerHost; blocking?: boolean } = {},
+  options: { frames?: number; workerHost?: WorkerHost; blocking?: boolean; base?: string } = {},
 ): Promise<{ lines: string[]; uncaught: string[]; scripting: Scripting }> {
   const lines: string[] = [];
   const uncaught: string[] = [];
@@ -133,6 +134,7 @@ async function play(
     onUncaught: (error) =>
       uncaught.push(error instanceof Error ? error.message : scripting.rt.toString(error as never)),
     workerHost: options.workerHost ?? nodeWorkerHost({ codegen: wasm }),
+    base: options.base,
   });
   try {
     await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
@@ -304,6 +306,34 @@ test("a host that cannot start a thread fails start with 3807, and the worker is
     "again flash.errors::IllegalOperationError 1511",
   ]);
   assert.equal(held(scripting), 0);
+});
+
+test("a background worker is given the primordial's base, where its relative URLs resolve", {
+  skip,
+}, async () => {
+  const bases: (string | null)[] = [];
+  const { uncaught } = await play(
+    "WorkerBase",
+    `      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      try {
+        w.start();
+      } catch (e:Error) {
+      }`,
+    "",
+    {
+      frames: 2,
+      base: "http://example.test/page/index.html",
+      workerHost: {
+        start(init) {
+          bases.push(init.base);
+          throw new Error("only its init was wanted");
+        },
+      },
+    },
+  );
+
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(bases, ["http://example.test/page/index.html"]);
 });
 
 test("a terminated worker is let go, its channels' undelivered messages with it", {
@@ -869,4 +899,92 @@ test("what is not supported is an error a SWF's catch gets, told to the host onc
   assert.deepEqual(lines, [`true ${message}`, `true ${message}`, "went on"]);
   assert.deepEqual(told, [message]);
   scripting.destroy();
+});
+
+test("a background worker links what its primordial's SWF imported, handed it as it fetches nothing", {
+  skip,
+}, async () => {
+  const compile = compiler(out);
+  const library = w.swf({
+    version: 26,
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(
+        compile(
+          "WorkerImportedShared",
+          `package { public class Shared { public static const label:String = "shared"; } }`,
+        ),
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const abc = compile(
+    "WorkerImports",
+    `package {
+  import flash.display.Sprite;
+  import flash.system.*;
+  import flash.utils.getDefinitionByName;
+
+  public class WorkerImports extends Sprite {
+    public function WorkerImports() {
+      var label:String = Object(getDefinitionByName("Shared")).label;
+      if (Worker.current.isPrimordial) {
+        trace("primordial " + label);
+        WorkerDomain.current.createWorker(loaderInfo.bytes).start();
+      } else {
+        trace("background " + label);
+      }
+    }
+  }
+}`,
+  );
+  const main = w.swf({
+    version: 26,
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.importAssets("lib.swf", []),
+      w.doAbc(abc),
+      w.symbolClass([[0, "WorkerImports"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const lines: string[] = [];
+  const uncaught: string[] = [];
+  const fetched: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    realTime: null,
+    url: "http://a.test/main.swf",
+    fetch: (request) => {
+      fetched.push(request.url);
+      return Promise.resolve({ bytes: library, status: 200, headers: [] });
+    },
+    onUncaught: (error) =>
+      uncaught.push(error instanceof Error ? error.message : scripting.rt.toString(error as never)),
+    workerHost: nodeWorkerHost({ codegen: wasm }),
+  });
+  try {
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(main, scripting);
+    await player.start();
+
+    for (let frame = 2; frame <= 20 && lines.length < 2; frame++) {
+      await scripting.settled();
+      player.tick();
+    }
+
+    assert.deepEqual(uncaught, []);
+    assert.deepEqual(fetched, ["http://a.test/lib.swf"]);
+    assert.deepEqual(lines, ["primordial shared", "background shared"]);
+  } finally {
+    scripting.destroy();
+  }
 });

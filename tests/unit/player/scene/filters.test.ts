@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterDefaults, paddingCap } from "../../../../packages/player/dist/display/filters.js";
+import {
+  type FilterKind,
+  filterDefaults,
+  paddingCap,
+} from "../../../../packages/player/dist/display/filters.js";
 import { planFilters } from "../../../../packages/player/dist/scene/filters.js";
 import { BLUR, CONVOLUTION, GLOW } from "../../../../packages/render/dist/index.js";
 
@@ -10,16 +14,45 @@ test("filters pad by their reach at the units a stage pixel, each inset by those
   const convolution = { ...filterDefaults("convolution"), matrixX: 5, matrixY: 3 };
   const plan = planFilters([blur, shadow, convolution], 2);
   assert.ok(plan);
-  // The blur reaches 8 stage pixels, the shadow 2 of blur plus 10 away, the convolution its taps
-  // and a pixel, whatever the units.
-  assert.deepEqual(plan.wanted, [16, 24, 3]);
-  assert.equal(plan.padding, 43);
+  // The blur's bitmap on the stage reaches 9 stage pixels, the shadow 2 of blur plus 10 away, the
+  // convolution its taps and a pixel, whatever the units.
+  assert.deepEqual(plan.wanted, [18, 24, 3]);
+  assert.equal(plan.padding, 45);
   assert.deepEqual(
     plan.passes.map((p) => p.kind),
     [BLUR, GLOW, CONVOLUTION],
   );
   // How far in the object's pixels start for the convolution: its padding alone.
   assert.equal(plan.passes[2].values[11], 3);
+});
+
+test("blurs drawn outside the object pad as far as adl's bitmap of them on the stage reaches", () => {
+  const padding = (kind: FilterKind, more: object) => {
+    const plan = planFilters([{ ...filterDefaults(kind), ...more }], 1);
+    assert.ok(plan);
+    return [plan.padding, plan.solid];
+  };
+
+  // A pixel past what a glow draws, rounded half up where generateFilterRect rounds half to even.
+  assert.deepEqual(padding("glow", { blurX: 4, blurY: 4 }), [3, true]);
+  assert.deepEqual(padding("glow", { blurX: 5, blurY: 5 }), [3, true]);
+  assert.deepEqual(padding("glow", { blurX: 8, blurY: 8, quality: 2 }), [9, true]);
+  // A blur's as far as its rect, which its passes' spread keeps short of their number at quality 3.
+  assert.deepEqual(padding("blur", { blurX: 6, blurY: 6, quality: 2 }), [7, true]);
+  assert.deepEqual(padding("blur", { blurX: 8, blurY: 8, quality: 3 }), [11, true]);
+  assert.deepEqual(padding("bevel", { type: "outer", distance: 0 }), [3, true]);
+  assert.deepEqual(padding("gradientGlow", { type: "outer", distance: 0 }), [3, true]);
+  // Longer one way it pads its furthest each way and is not the bitmap.
+  assert.deepEqual(padding("glow", { blurX: 8, blurY: 1 }), [5, false]);
+  // Cast, it pads its passes and its distance, which adl's bitmap reaches past between pixels.
+  assert.deepEqual(padding("dropShadow", { distance: 4 }), [6, false]);
+  assert.deepEqual(padding("bevel", { type: "outer" }), [6, false]);
+  // Of no passes, it leaves the object as it is.
+  assert.deepEqual(padding("glow", { quality: 0 }), [0, false]);
+  // An inner one reads past the object as its passes and its distance reach.
+  assert.deepEqual(padding("glow", { blurX: 4, blurY: 4, inner: true }), [2, false]);
+  assert.deepEqual(padding("bevel", {}), [6, false]);
+  assert.deepEqual(padding("colorMatrix", {}), [0, true]);
 });
 
 test("a padding past the room is cut alike from the furthest reaching", () => {

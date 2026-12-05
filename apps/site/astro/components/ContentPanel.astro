@@ -1,0 +1,19 @@
+---
+// Starlight's content panel, but on the home page, the one page with a hero: there its
+// sections take the whole width, each laid out on its own.
+import Default from "@astrojs/starlight/components/ContentPanel.astro";
+
+const home = Boolean(Astro.locals.starlightRoute.entry.data.hero);
+---
+
+{
+  home ? (
+    <div class="home">
+      <slot />
+    </div>
+  ) : (
+    <Default>
+      <slot />
+    </Default>
+  )
+}

@@ -1,18 +1,47 @@
 ---
-// The home page: what swf2es is, and the way to the player, the guide and
-// the compatibility page.
-import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+// The home page: its hero (components/home/Hero.astro, Starlight's hero overridden), then a
+// frame of chapters with a rail beside them, the close, and the site's footer. Every figure
+// on it comes from the repository as the site builds: the release from
+// packages/swf2es/package.json, the compatibility figures from the baselines
+// (compatibility.ts), and the times against Flash from docs/benchmarks.md (benchmarks.ts).
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import Closing from "../components/home/Closing.astro";
+import Demo from "../components/home/Demo.astro";
+import Features from "../components/home/Features.astro";
+import Pipeline from "../components/home/Pipeline.astro";
+import Race from "../components/home/Race.astro";
+import Rail from "../components/home/Rail.astro";
+import Standing from "../components/home/Standing.astro";
+import Usage from "../components/home/Usage.astro";
 import { base, guide } from "../site.ts";
+import "../styles/home.css";
+
+const chapters = [
+  { id: "plays", label: "What it plays" },
+  { id: "demo", label: "See it run" },
+  { id: "usage", label: "On your page" },
+  { id: "pipeline", label: "How it works" },
+  { id: "standing", label: "Compatibility" },
+  { id: "speed", label: "Performance" },
+  { id: "start", label: "Get started" },
+];
+
+const headline = "Flash, compiled<br>to JavaScript";
+const tagline =
+  "Play SWF files in the browser, ActionScript 1, 2 and 3 alike, with no plug-in. A SWF you open is read in your browser, never uploaded.";
+// The tab names the site once, with the hero's headline, not Starlight's "swf2es | swf2es".
+const tab = `swf2es: ${headline.replace(/<br\s*\/?>/g, " ")}`;
 ---
 
 <StarlightPage
   frontmatter={{
     title: "swf2es",
-    description:
-      "swf2es plays SWF files in the browser, their ActionScript compiled to JavaScript.",
+    description: tagline,
     template: "splash",
+    tableOfContents: false,
     head: [
+      { tag: "title", content: tab },
+      { tag: "meta", attrs: { property: "og:title", content: tab } },
       // The player was the home page once: its shared links, ?swf=, go to it.
       {
         tag: "script",
@@ -21,87 +50,25 @@ import { base, guide } from "../site.ts";
       },
     ],
     hero: {
-      title: "SWF files in the browser",
-      tagline:
-        "swf2es compiles their ActionScript, AS3 and AS1/2 alike, to JavaScript, and draws them with a WebGL 2 renderer of its own. Open or drop a SWF: it is read in your browser, never uploaded.",
-      image: { html: `<img src="${base}icon.svg" alt="" width="200" height="200">` },
+      title: headline,
+      tagline,
       actions: [
-        { text: "Play a SWF", link: `${base}play/`, icon: "right-arrow" },
         { text: "Read the guide", link: guide, variant: "minimal" },
+        { text: "Play a SWF", link: `${base}play/`, variant: "primary" },
       ],
     },
   }}
 >
-  <CardGrid>
-    <Card title="ActionScript 3" icon="seti:javascript">
-      Compiled to JavaScript as the SWF loads, so the browser's own JIT runs it, and checked
-      against avmshell on Tamarin's acceptance tests.
-    </Card>
-    <Card title="ActionScript 1 and 2" icon="document">
-      AVM1's timelines, clips, buttons, text fields and loads, compiled to JavaScript as well.
-    </Card>
-    <Card title="The player" icon="puzzle">
-      The display list and timeline, shapes, morphs, text, bitmaps, filters, blend modes, sound,
-      input, sockets, workers, ExternalInterface and Stage3D, each checked against Flash.
-    </Card>
-    <Card title="Not yet" icon="warning">
-      <p>
-        Video and printing. Compatibility is incomplete: some SWFs draw or behave differently.
-      </p>
-      <a class="card-more" href={`${base}compatibility/`}>See compatibility →</a>
-    </Card>
-  </CardGrid>
-
-  <h2>Try a demo</h2>
-  <CardGrid>
-    <LinkCard
-      title="Bounce (ActionScript 3)"
-      description="Gradients, glow filters and additive blending."
-      href={`${base}play/?swf=demos%2Fbounce.swf`}
-    />
-    <LinkCard
-      title="Orbit (ActionScript 1 and 2)"
-      description="A SWF 8 timeline whose frame actions trace."
-      href={`${base}play/?swf=demos%2Forbit.swf`}
-    />
-  </CardGrid>
-
-  <h2>Use it</h2>
-  <CardGrid>
-    <LinkCard
-      title="Embed a SWF in a page"
-      description="The <swf2es-player> element, and replacing a page's Flash tags."
-      href={guide}
-    />
-    <LinkCard
-      title="Compatibility"
-      description="How much of ActionScript and Flash Player runs as Flash does, from swf2es's own tests."
-      href={`${base}compatibility/`}
-    />
-    <LinkCard
-      title="How it works"
-      description="The compiler, runtime and player, in the repository's architecture notes."
-      href="https://github.com/swf2es/swf2es/blob/main/docs/architecture.md"
-    />
-  </CardGrid>
+  <div class="home-frame">
+    <Rail chapters={chapters} />
+    <div class="chapters">
+      <Features />
+      <Demo />
+      <Usage />
+      <Pipeline />
+      <Standing />
+      <Race />
+    </div>
+  </div>
+  <Closing />
 </StarlightPage>
-
-<style>
-  /* A card's link sits at its bottom, however tall its row. */
-  :global(.card:has(.card-more)) :global(.body) {
-    display: flex;
-    flex-direction: column;
-    flex-grow: 1;
-  }
-
-  .card-more {
-    margin-top: auto;
-    padding-top: 0.75rem;
-    font-weight: 600;
-    text-decoration: none;
-  }
-
-  .card-more:hover {
-    text-decoration: underline;
-  }
-</style>

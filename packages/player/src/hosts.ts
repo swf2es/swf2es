@@ -5,7 +5,9 @@
 // renderer's draws, fetches, sockets and the threads workers run on.
 import type { avm2 } from "@swf2es/runtime";
 import type { BitmapStore } from "./bitmap/bitmap.js";
+import type { Certificate } from "./certificates.js";
 import type { DisplayObject } from "./display/display.js";
+import type { VideoPicture } from "./media/video.js";
 import type { FromWorker, ToWorker, WorkerInit } from "./workers/protocol.js";
 
 const textDecoder = new TextDecoder();
@@ -207,6 +209,59 @@ export function platformCapabilities(): PlatformCapabilities {
   };
 }
 
+/** The screen as the host's browser reports it, `given` taking the place of what it gives. */
+export function screenCapabilities(given: Partial<ScreenCapabilities> = {}): ScreenCapabilities {
+  return {
+    screenResolutionX:
+      given.screenResolutionX ?? (typeof screen === "undefined" ? 0 : screen.width),
+    screenResolutionY:
+      given.screenResolutionY ?? (typeof screen === "undefined" ? 0 : screen.height),
+    pixelAspectRatio: given.pixelAspectRatio ?? 1,
+    screenDPI: given.screenDPI ?? 72,
+  };
+}
+
+/** The capabilities as Flash sends them to a server: its fields' codes, URL-encoded, in its order. */
+export function serverString(
+  p: PlatformCapabilities,
+  sc: ScreenCapabilities,
+  debug: boolean,
+): string {
+  const fields: [string, string][] = [
+    ["A", "t"],
+    ["SA", "t"],
+    ["SV", "t"],
+    ["EV", "t"],
+    ["MP3", "t"],
+    ["AE", "t"],
+    ["VE", "t"],
+    ["ACC", "t"],
+    ["PR", "t"],
+    ["SP", "f"],
+    ["SB", "f"],
+    ["DEB", debug ? "t" : "f"],
+    ["V", p.version],
+    ["M", p.manufacturer],
+    ["R", `${sc.screenResolutionX}x${sc.screenResolutionY}`],
+    ["COL", "color"],
+    ["AR", String(sc.pixelAspectRatio)],
+    ["OS", p.os],
+    ["ARCH", "x86"],
+    ["L", p.language],
+    ["IME", "t"],
+    ["PR32", "t"],
+    ["PR64", "t"],
+    ["PT", p.playerType],
+    ["AVD", "f"],
+    ["LFD", "t"],
+    ["WD", "f"],
+    ["TLS", "t"],
+    ["ML", "5.1"],
+    ["DP", String(sc.screenDPI)],
+  ];
+  return fields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+}
+
 /** How many touches the browser's screen takes at once, as Multitouch.maxTouchPoints reports; 0 without a browser. */
 export function hostTouchPoints(): number {
   const navigator = (globalThis as { navigator?: { maxTouchPoints?: number } }).navigator;
@@ -306,6 +361,30 @@ export interface Drawer {
     height: number,
     samples: number,
   ): boolean;
+  /**
+   * Whether the renderer follows draws into stores (`drawn`): where it keeps
+   * them at the display's resolution too (RenderViewOptions' `bitmapResolution`).
+   */
+  readonly displayDraws?: boolean;
+  /**
+   * `o` drawn into `store` as `drawInto` takes it, by whichever way it went:
+   * `plain` where it went source over with no colour transform but one that
+   * changes nothing; `before`, the store's version before, and `solid` the
+   * colour it was all of then, or null.
+   */
+  drawn?(
+    store: BitmapStore,
+    o: DisplayObject,
+    m: Affine,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    samples: number,
+    plain: boolean,
+    before: number,
+    solid: number | null,
+  ): void;
 }
 
 /**
@@ -351,6 +430,29 @@ export interface FetchRequest {
   errorBody?: boolean;
 }
 
+/**
+ * What a host that reads a response's body as it comes tells of it, before
+ * the FetchResult that has all of it: `open` once, as the head comes, with
+ * what the result will have but its bytes, and the length its headers tell
+ * (0 where they tell none, or where the body comes decoded from another
+ * length); then `data` for each piece of the body in order, which together
+ * are the result's bytes. A host tells nothing of a response whose body it
+ * does not read. Flash told a load's progress at each read from the
+ * network, and so do the loads here; a host that tells none of it has the
+ * body told as come at once.
+ */
+export interface FetchProgress {
+  open(head: Omit<FetchResult, "bytes">, total: number): void;
+  data(chunk: Uint8Array): void;
+}
+
+/** The host's fetch of what a SWF loads, `progress` told of the response as it comes where given. */
+export type FetchHost = (
+  request: FetchRequest,
+  signal: AbortSignal,
+  progress?: FetchProgress,
+) => Promise<FetchResult>;
+
 /** A TCP connection supplied by the embedding host. */
 export interface SocketTransport {
   send(bytes: Uint8Array): void;
@@ -369,7 +471,12 @@ export interface SocketEndpoints {
 export interface SocketEvents {
   /** Opened, with its ends where the host knows them: a relay's are not the script's to see. */
   open(endpoints?: SocketEndpoints): void;
-  data(bytes: Uint8Array): void;
+  /**
+   * Bytes that came. `owned`: they are the player's from now on, the host
+   * never writing to them again; otherwise the player copies them before
+   * it returns, so a host may read into one buffer over and over.
+   */
+  data(bytes: Uint8Array, owned?: boolean): void;
   close(): void;
   error(message: string): void;
 }
@@ -385,11 +492,53 @@ export interface SocketOptions {
 }
 
 export interface SocketHost {
+  /** Absent on a page's plain relays; a relay that is itself the TLS client may provide it. */
+  secure?: SecureSocketHost;
   connect(
     host: string,
     port: number,
     events: SocketEvents,
     options?: SocketOptions,
+  ): SocketTransport;
+}
+
+export type CertificateStatus =
+  | "unknown"
+  | "trusted"
+  | "untrustedSigners"
+  | "principalMismatch"
+  | "expired"
+  | "notYetValid"
+  | "revoked"
+  | "invalidChain"
+  | "invalid";
+
+export interface SocketCertificate {
+  encoded: Uint8Array;
+  trusted: boolean;
+}
+
+export interface SecureSocketOptions extends SocketOptions {
+  /** Per socket, never a change to the process or operating system's trust store. */
+  certificates: readonly SocketCertificate[];
+  timeout: number;
+}
+
+export interface SecureSocketEvents extends SocketEvents {
+  /** The validation result, before open or error; an unsuccessful handshake may have no certificate. */
+  certificate(status: CertificateStatus, certificate: Certificate | null): void;
+  /** AIR 51's self-signed leaf exception. Refuse unless the application explicitly accepts it. */
+  certificateError?(proceed: (accepted: boolean) => void): void;
+}
+
+export interface SecureSocketHost {
+  /** Synchronous DER validation for addBinaryChainBuildingCertificate's ArgumentError. */
+  isCertificate(bytes: Uint8Array): boolean;
+  connect(
+    host: string,
+    port: number,
+    events: SecureSocketEvents,
+    options: SecureSocketOptions,
   ): SocketTransport;
 }
 
@@ -556,17 +705,44 @@ export interface WebSocketTransport {
   send(data: string | Uint8Array): void;
   /** A close frame with `code`, 1000 or 3000 to 4999, or with none. */
   close(code?: number): void;
+  /**
+   * A frame of `opcode` with `payload` as it is, where the host sends
+   * frames as AIR does, as the desktop app's does and a browser's cannot:
+   * text (1) with its bytes unchecked, binary (2), close (8) with the
+   * payload's code and reason, ping (9) and pong (10). Where there is one,
+   * the natives send those opcodes through it in place of send and close.
+   */
+  frame?(opcode: number, payload: Uint8Array): void;
 }
+
+/** How a connection failed, where the host can tell (WebSocketEvents.error). */
+export type WebSocketFailure = "handshake" | "subprotocol";
 
 /** What befalls the connection; the player delivers each to ActionScript on a frame. */
 export interface WebSocketEvents {
   /** The handshake is done; the subprotocol the server chose, or "". */
   open(protocol: string): void;
-  message(data: string | Uint8Array): void;
+  /**
+   * A text message as a string, or as its bytes, as AIR keeps them, with
+   * `text` true; a binary one as bytes.
+   */
+  message(data: string | Uint8Array, text?: boolean): void;
   /** The connection has closed: the close frame's code, 1005 for a frame without one, 1006 for none. */
   close(code: number): void;
-  /** The connection or its handshake failed; after open, a close follows. */
-  error(): void;
+  /**
+   * The connection or its handshake failed; after open, a close follows.
+   * `failure` says how where the host can tell: "handshake" for a server
+   * reached that refused the handshake, "subprotocol" for one that chose a
+   * subprotocol not offered; without it, no server was reached.
+   */
+  error(failure?: WebSocketFailure): void;
+  /**
+   * The server's certificate is self-signed, which AIR leaves the
+   * application to accept, by preventing the default of its
+   * certificateError: `proceed` is told whether it did, and the host goes
+   * on with the connection or fails it. A host that never asks fails it.
+   */
+  certificateError(proceed: (accepted: boolean) => void): void;
 }
 
 export interface WebSocketHost {
@@ -722,4 +898,97 @@ export interface WorkerHost {
   ): WorkerThread;
   /** The player that used it is gone: what the host keeps for its threads may go too. */
   release?(): void;
+}
+
+/**
+ * A capture device's stable host identifier and display name. A host may
+ * leave the name blank, as browsers do before consent; the player names
+ * such a device by its kind and position (media/capture-devices.ts).
+ */
+export interface CaptureDevice {
+  id: string;
+  name: string;
+}
+
+export interface CameraMode {
+  width: number;
+  height: number;
+  fps: number;
+  favorArea: boolean;
+}
+
+export interface CameraPicture extends VideoPicture {
+  /** Monotonic milliseconds at capture, for activity and measured frame rate. */
+  time: number;
+  /** Small luminance image, with a stable size, for motion detection without full-size copies. */
+  motion(): Uint8Array;
+}
+
+export interface CameraCapture {
+  /** Resolves after close has also stopped any late permission result. */
+  readonly closed?: Promise<void>;
+  setMode(mode: CameraMode): void;
+  close(): void;
+}
+
+export interface CameraEvents {
+  /** Unavailable is a device/transport failure; it must not change the consent decision. */
+  state(state: "granted" | "denied" | "ended" | "unavailable"): void;
+  settings(width: number, height: number, fps: number, position: string): void;
+  frame(picture: CameraPicture): void;
+}
+
+export type CaptureKind = "camera" | "microphone";
+export type CapturePermission = "unknown" | "granted" | "denied";
+
+/** Optional: without a host the player retains Flash's no-device behaviour. */
+export interface CaptureHost {
+  /**
+   * Reads what the members below report synchronously: the devices and the
+   * permission states. The player awaits it, once, before it runs the code
+   * of the first SWF that names Camera or Microphone, so one that never does
+   * pays nothing for it; false: no capture after all, as with no host. A
+   * host without it is ready as given.
+   */
+  prepare?(): Promise<boolean>;
+  permissionStatus?(kind: CaptureKind): CapturePermission;
+  requestPermission?(kind: CaptureKind, signal: AbortSignal): Promise<CapturePermission>;
+  readonly cameras: readonly CaptureDevice[];
+  readonly microphones?: readonly CaptureDevice[];
+  openMicrophone?(
+    device: CaptureDevice,
+    mode: MicrophoneMode,
+    events: MicrophoneEvents,
+    signal: AbortSignal,
+  ): MicrophoneCapture;
+  /** Opening may prompt. Abort closes a live capture and any capture still awaiting permission. */
+  openCamera(
+    device: CaptureDevice,
+    mode: CameraMode,
+    events: CameraEvents,
+    signal: AbortSignal,
+  ): CameraCapture;
+  /** The player that used it is gone: what the host listens to for it may go too. */
+  release?(): void;
+}
+
+export interface MicrophoneMode {
+  /** Flash's gain knob: 50 is unity, 0 silent and 100 twice normal volume. */
+  gain: number;
+  echoCancellation: boolean;
+  noiseSuppression: boolean;
+}
+
+export interface MicrophoneEvents {
+  /** Unavailable is a device/transport failure; it must not change the consent decision. */
+  state(state: "granted" | "denied" | "ended" | "unavailable"): void;
+  /** Mono PCM after gain, at the device's sample rate. Borrowed for the duration of the call. */
+  samples(samples: Float32Array, rate: number): void;
+}
+
+export interface MicrophoneCapture {
+  /** Resolves after close has also stopped any late permission result. */
+  readonly closed?: Promise<void>;
+  setMode(mode: MicrophoneMode): void;
+  close(): void;
 }

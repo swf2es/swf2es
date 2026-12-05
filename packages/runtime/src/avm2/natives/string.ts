@@ -95,33 +95,56 @@ export const stringNatives: Natives = {
   }),
   "String.String::_replace": (rt) => (s: string, pattern: Value, replacement: Value) => {
     const p = pattern?.$re instanceof RegExp ? pattern.$re : rt.toString(pattern);
+    // As RegExpObject::replace, which neither reads nor writes lastIndex: a
+    // global pattern matches from the start, and its lastIndex is what it
+    // was, or what a replacement function made it. JavaScript's sets it to
+    // 0 as it matches, all of it before the first call of the function,
+    // and a pattern that is not global it leaves alone.
+    const global = p instanceof RegExp && p.global;
+    const lastIndex = global ? p.lastIndex : 0;
     if (replacement !== null && typeof replacement === "object" && replacement.$f) {
+      let first = global;
       // The function gets the match, its groups, its position and the string.
-      return s.replace(p, (...a: Value[]) => {
+      const result = s.replace(p, (...a: Value[]) => {
+        if (first) {
+          first = false;
+          (p as RegExp).lastIndex = lastIndex;
+        }
+
         const args = typeof a[a.length - 1] === "object" ? a.slice(0, -1) : a;
         return rt.toString(rt.callValue(replacement, null, args, null));
       });
+      if (first) {
+        (p as RegExp).lastIndex = lastIndex;
+      }
+
+      return result;
     }
 
     const text = rt.toString(replacement);
-    return s.replace(p, p instanceof RegExp ? replacementOf(p, text) : text);
+    const result = s.replace(p, p instanceof RegExp ? replacementOf(p, text) : text);
+    if (global) {
+      (p as RegExp).lastIndex = lastIndex;
+    }
+
+    return result;
   },
   // A string pattern is a RegExp's, as avmplus makes one of it.
   "String.String::_search": (rt) => (s: string, pattern: Value) =>
     s.search(pattern?.$re instanceof RegExp ? pattern.$re : compile(rt.toString(pattern), "")),
   "String.String::_match": (rt) => (s: string, pattern: Value) => {
-    const re: RegExp =
-      pattern?.$re instanceof RegExp ? pattern.$re : compile(rt.toString(pattern), "");
+    const source: string = pattern?.$source ?? rt.toString(pattern);
+    const re: RegExp = pattern?.$re ?? compile(source, "");
     if (!re.global) {
       const m = s.match(re);
-      return m ? matchArray(rt, m) : null;
+      return m ? matchArray(rt, m, source) : null;
     }
 
     // As RegExpObject::match: each match from where the last ended, until
     // one fails or is empty, so none is an empty Array; lastIndex is then
     // where the last try ended, 0 for a failed one, one on if it was there.
     const old = re.lastIndex;
-    const found: string[] = [];
+    const found: Value[] = [];
     let at = 0;
     for (;;) {
       re.lastIndex = at;
@@ -132,7 +155,12 @@ export const stringNatives: Natives = {
         break;
       }
 
-      found.push(m[0]);
+      // A capture named length can truncate the match array before slot 0 is read.
+      if (m.groups && "length" in m.groups) {
+        found.push(rt.getProperty(matchArray(rt, m, source), rt.publicName(0)));
+      } else {
+        found.push(m[0]);
+      }
     }
 
     re.lastIndex = at === old ? at + 1 : at;

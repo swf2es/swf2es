@@ -7,6 +7,7 @@ import {
   type Bitmap,
   type ButtonRecord,
   type CsmTextSettings,
+  decodeLossless,
   type EditText,
   type Font,
   type Font4,
@@ -14,7 +15,6 @@ import {
   isAs3,
   isBitmapTag,
   type MorphShape,
-  type Place,
   readActions,
   readBinaryData,
   readBitmap,
@@ -55,17 +55,9 @@ import type { BitmapStore } from "../bitmap/bitmap.js";
 import { FontSet } from "../text/fonts.js";
 import type { DisplayObject, MovieClip } from "./display.js";
 import type { Rect } from "./geometry.js";
-import { boundsOf, type ShapeBounds, type ShapeLayer, shapeLayers } from "./shapes.js";
-
-/**
- * What a frame does, in tag order: places, removals and, in an AVM1
- * timeline, its DoAction tags by their bodies' offsets, which the clip
- * queues as it reaches them (avm1/avm1.ts).
- */
-export type FrameCommand =
-  | { type: "place"; place: Place }
-  | { type: "remove"; depth: number }
-  | { type: "actions"; tag: number };
+import { ACTIONS, PLACE, type Places, REMOVE, TimelineStore } from "./places.js";
+import { boundsOf, type ShapeBounds, type ShapeLayer } from "./shapes.js";
+import { TagShape } from "./tag-shapes.js";
 
 /** A frame's name, or a scene's, and its frame, 1 the first. */
 export interface FrameName {
@@ -74,8 +66,15 @@ export interface FrameName {
 }
 
 export interface Timeline {
-  /** Frame k's commands at index k - 1. */
-  frames: FrameCommand[][];
+  /**
+   * What its frames do, in tag order, in its SWF's store (places.ts):
+   * places, removals and, in an AVM1 timeline, its DoAction tags by their
+   * bodies' offsets, which the clip queues as it reaches them (avm1/avm1.ts).
+   */
+  store: TimelineStore;
+  /** Its first frame's index in the store. */
+  first: number;
+  frameCount: number;
   /**
    * The labels scripts read, in frame order: the scene data's where the
    * SWF has it (a root's DefineSceneAndFrameLabelData), even none, its
@@ -93,15 +92,21 @@ export interface Timeline {
   /** Its SoundStreamHead's stream, if it has one with blocks. */
   stream: SoundStream | null;
   /**
-   * Whether it plays on from its last frame to its first: an AVM1
-   * timeline without an End tag stays on its last, as Flash's does.
+   * Whether it plays on from its last frame to its first: a timeline
+   * without an End tag stays on its last, as Flash's does.
    */
   loops: boolean;
   /**
-   * An AVM1 timeline's DoAction tags after its last ShowFrame, which Flash
-   * runs once, as the clip stays on its last frame.
+   * The frame it plays to before it loops or stays: the last its ShowFrame
+   * tags end, which an AS3 timeline's header may say is not its last; all
+   * its frames where not given.
    */
-  tail?: FrameCommand[];
+  played?: number;
+  /**
+   * An AVM1 timeline's DoAction tags after its last ShowFrame, by their
+   * offsets, which Flash runs once, as the clip stays on its last frame.
+   */
+  tail?: number[];
   /** How many bytes its tags take, a sprite's in its DefineSprite, which AVM1's getBytesTotal gives; the root's are the SWF's. */
   length?: number;
 }
@@ -114,8 +119,8 @@ export interface Timeline {
  * removal, which a clip with an unload handler outlives for a frame.
  */
 export interface TimelineActions {
-  /** A display object about to be placed by `place`, before it is made: its clip actions. */
-  placing(display: DisplayObject, place: Place): void;
+  /** A display object about to be placed by record `place` of `places`, before it is made: its clip actions. */
+  placing(display: DisplayObject, places: Places, place: number): void;
   made(display: DisplayObject): void;
   entered(clip: MovieClip, frame: number): void;
   /** A goto's skipped frames: their exports and initializations, without their frame actions. */
@@ -210,6 +215,8 @@ export interface ButtonCharacter {
   sounds: ({ id: number; info: SoundInfo } | null)[] | null;
   /** DefineScalingGrid's 9-slice grid, in pixels; null without. */
   grid: Rect | null;
+  /** Its records as places, made as it is first shown (buttonobject.ts). */
+  places?: Places;
 }
 
 /** DefineFont through 3: its name and style, glyphs, and optional layout. */
@@ -238,7 +245,11 @@ export interface BitmapCharacter {
   type: "bitmap";
   id: number;
   definition: Bitmap;
-  /** Set when the SWF is read for the lossless formats, and once decoded for an image; null until then. */
+  /**
+   * A lossless bitmap's, inflated from its tag whenever asked for and held
+   * only while something else holds them (losslessPixels), so a new object
+   * each time though the same pixels; an image's once decoded, null until then.
+   */
   pixels: BitmapPixels | null;
   /** The store bitmap fills draw it from, one for every shape; made when one is first drawn. */
   store?: BitmapStore;
@@ -320,6 +331,25 @@ export interface Library {
   placedSymbol?:
     | ((className: string) => { character: DisplayCharacter; library: Library } | null)
     | null;
+  /**
+   * Tells of a display object the timeline just placed, before any
+   * constructor runs, which Scripting names as Flash names what it places
+   * (Scripting.bind). Absent where there are no scripts.
+   */
+  placed?: ((display: DisplayObject) => void) | null;
+  /**
+   * The font a field's font class names (DefineEditText's HasFontClass):
+   * one registered by that class, or the font the class is bound to where
+   * the SWF's domain defines it; null for neither. Absent where there are
+   * no scripts.
+   */
+  classFont?: ((className: string) => FontName | null) | null;
+  /**
+   * Tells of `count` names a goto's frames gave objects it makes no child
+   * of, as Flash makes and names each object the frames it replays place,
+   * and keeps only what the jump leaves. Absent where there are no scripts.
+   */
+  passedOver?: ((count: number) => void) | null;
   /** Tells of a display object about to lose its parent, and whether the timeline takes it (a script's removal otherwise). */
   removing: ((display: DisplayObject, byTimeline: boolean) => void) | null;
   /** What an AVM1 movie's timelines tell its AVM1 (avm1/avm1.ts); null in an AS3 movie. */
@@ -328,12 +358,23 @@ export interface Library {
   actions?: ActionList | null;
   /** The SWF's embedded fonts, by name, which its fields lay their text out in. */
   fonts: FontSet;
+  /**
+   * The library each character another SWF's ImportAssets gave it comes
+   * from (imports.ts), which what is made of it is made with: its children,
+   * its actions and its fonts are that SWF's.
+   */
+  origins?: Map<Character, Library>;
   /** The application domain its code was loaded into, where its class names resolve; the root's if none. */
   domain?: avm2.Domain;
   /** The SWF's version, which some behaviour of what it places follows. */
   version?: number;
   /** Plays its timelines' and buttons' sounds; null where nothing does. */
   sounds?: TimelineSounds | null;
+}
+
+/** The library `character` is made with: the one of the SWF it was imported from, else `library`. */
+export function libraryOf(character: Character, library: Library): Library {
+  return library.origins?.get(character) ?? library;
 }
 
 /**
@@ -382,11 +423,16 @@ const SHARED_BITMAP_MOST = 1 << 20;
 /** The bitmap tag `t` defines, the one a SWF read before defined alike where there is one. */
 function sharedBitmap(bytes: Uint8Array, t: Tag, tables: Uint8Array | null): Bitmap {
   // A short header is a bitmap Flash refuses: read as invalid, never shared with a long one.
+  // A lossless definition is read from a copy of its tag, which it inflates from whenever its
+  // pixels are wanted: a store of it kept after its SWF is unloaded holds that, not the SWF.
+  const lossless = t.code === tags.DefineBitsLossless || t.code === tags.DefineBitsLossless2;
+  const tag = bytes.subarray(t.offset, t.offset + t.length);
   if (t.code === tags.DefineBits || !t.long || t.length > SHARED_BITMAP_MOST) {
-    return readBitmap(bytes, t, tables);
+    return lossless
+      ? readBitmap(tag.slice(), { ...t, offset: 0 }, tables)
+      : readBitmap(bytes, t, tables);
   }
 
-  const tag = bytes.subarray(t.offset, t.offset + t.length);
   const hash = sampledHash(t.code, tag);
   for (const entry of sharedBitmaps.get(hash) ?? []) {
     const definition = entry.definition.deref();
@@ -395,14 +441,101 @@ function sharedBitmap(bytes: Uint8Array, t: Tag, tables: Uint8Array | null): Bit
     }
   }
 
-  const definition = readBitmap(bytes, t, tables);
-  // An image's definition holds its bytes in the SWF's already; a lossless one only its pixels.
-  const own = definition.type === "image" ? tag : tag.slice();
+  // An image's definition holds its bytes in the SWF's.
+  const own = lossless ? tag.slice() : tag;
+  const definition = lossless
+    ? readBitmap(own, { ...t, offset: 0 }, tables)
+    : readBitmap(bytes, t, tables);
   const list = sharedBitmaps.get(hash) ?? [];
   list.push({ tag: own, definition: new WeakRef(definition) });
   sharedBitmaps.set(hash, list);
   bitmapsGone.register(definition, { hash, tag: own });
   return definition;
+}
+
+type LosslessBitmap = Extract<Bitmap, { type: "lossless" }>;
+
+/**
+ * Each lossless bitmap's pixels as last inflated, held weakly: a store made
+ * of them holds them till its texture is made of them (BitmapStore's
+ * `uploaded`), and they go once none does, to be inflated again from the
+ * tag if they are wanted again. What Flash cannot read is remembered.
+ */
+const inflated = new WeakMap<LosslessBitmap, WeakRef<Uint32Array>>();
+const unreadable = new WeakSet<LosslessBitmap>();
+/**
+ * The pixels of bitmaps a script or a new store wanted again after a
+ * collection took theirs, kept from then on: a symbol instantiated over and
+ * over would otherwise be inflated after each, up to some 10 ms for 1024 by
+ * 1024. A texture made again, after going idle or with a lost context, does
+ * not keep them: that would keep every bitmap shown after one lost context,
+ * and it uploads them anyway, a cost of the same order.
+ */
+const wantedAgain = new WeakMap<LosslessBitmap, Uint32Array>();
+
+/**
+ * A lossless bitmap's pixels, inflated if nothing holds them; kept from then
+ * on where they were inflated before and `keep` (wantedAgain).
+ */
+export function losslessPixels(definition: LosslessBitmap, keep = true): BitmapPixels {
+  const { width, height, transparent } = definition;
+  const held = wantedAgain.get(definition) ?? inflated.get(definition)?.deref();
+  if (held) {
+    return { width, height, transparent, pixels: held };
+  }
+
+  if (unreadable.has(definition)) {
+    return INVALID_PIXELS;
+  }
+
+  const decoded = decodeLossless(definition);
+  if (!decoded) {
+    // Data that inflated once inflates again: what failed is memory, which a store must not
+    // take for a bitmap Flash cannot read, 0 by 0 though it is not.
+    if (inflated.has(definition)) {
+      throw new RangeError("swf2es: a bitmap's pixels could not be inflated again");
+    }
+
+    unreadable.add(definition);
+    return INVALID_PIXELS;
+  }
+
+  if (keep && inflated.has(definition)) {
+    wantedAgain.set(definition, decoded.pixels);
+  }
+
+  inflated.set(definition, new WeakRef(decoded.pixels));
+  return decoded;
+}
+
+/** A lossless bitmap's pixels if something holds them still, without inflating them. */
+export function heldPixels(definition: LosslessBitmap): Uint32Array | null {
+  return wantedAgain.get(definition) ?? inflated.get(definition)?.deref() ?? null;
+}
+
+/** Whether a lossless bitmap's pixels are kept for being wanted again after they went. */
+export function keptPixels(definition: LosslessBitmap): boolean {
+  return wantedAgain.has(definition);
+}
+
+/** The character of a bitmap tag's definition. */
+function bitmapCharacter(definition: Bitmap): BitmapCharacter {
+  const { id } = definition;
+  switch (definition.type) {
+    case "lossless":
+      return {
+        type: "bitmap",
+        id,
+        definition,
+        get pixels() {
+          return losslessPixels(definition);
+        },
+      };
+    case "invalid":
+      return { type: "bitmap", id, definition, pixels: INVALID_PIXELS };
+    default:
+      return { type: "bitmap", id, definition, pixels: null };
+  }
 }
 
 /**
@@ -465,7 +598,7 @@ function shapeOf(
   // Its bitmap fills' bitmaps, its lines' too, as the SWF has them now, which defines them before
   // the shapes that use them; a shape with any is the SWF's own, not shared.
   // The parse is not kept: no function made here refers to it, so its records go.
-  const bitmaps = new Map<number, BitmapCharacter | null>();
+  let bitmaps: Map<number, BitmapCharacter | null> | undefined;
   const styles = [shape.fills, shape.lines.map((l) => l.fill)];
   for (const r of shape.records) {
     if (r.type === "style" && r.styles) {
@@ -478,35 +611,107 @@ function shapeOf(
 
   for (const fills of styles) {
     for (const fill of fills) {
-      if (fill?.type === "bitmap" && !bitmaps.has(fill.bitmap)) {
+      if (fill?.type === "bitmap" && !bitmaps?.has(fill.bitmap)) {
+        bitmaps ??= new Map();
         bitmaps.set(fill.bitmap, bitmap(fill.bitmap));
       }
     }
   }
 
-  let layers: ShapeLayer[] | null = null;
-  const character: ShapeCharacter = {
-    type: "shape",
-    id: shape.id,
-    shape: boundsOf(shape),
-    // Drawn into layers when first asked for, from the tag: most of the shapes a large
-    // application's SWFs define are never shown, and their layers were most of its memory.
-    get layers() {
-      layers ??= shapeLayers(
-        readShape(bytes, t.code, t.offset, t.length, version),
-        (id) => bitmaps.get(id) ?? null,
-      );
-      return layers;
-    },
-  };
-  if (bitmaps.size === 0) {
-    const own = tag.slice();
+  // Another library can keep a shared shape alive after this SWF is unloaded.
+  const source = bitmaps ? bytes : new Uint8Array(tag);
+  const character = new TagShape(
+    shape.id,
+    boundsOf(shape),
+    source,
+    t.code,
+    bitmaps ? t.offset : 0,
+    t.length,
+    version,
+    bitmaps,
+  );
+  if (!bitmaps) {
     const list = sharedShapes.get(hash) ?? [];
-    list.push({ tag: own, shape: new WeakRef(character) });
+    list.push({ tag: source, shape: character.weak });
     sharedShapes.set(hash, list);
-    sharedGone.register(character, { hash, tag: own });
+    sharedGone.register(character, { hash, tag: source });
   }
 
+  return character;
+}
+
+/** What a SWF's timelines are read into: their store, and their names, each string once. */
+interface Into {
+  store: TimelineStore;
+  strings: Map<string, string>;
+}
+
+/**
+ * Morphs by their tag's bytes, as shapes are: a SWF loaded again blends at
+ * the ratios the first already blended, and its blends' layers are the
+ * first's, which the renderer keeps the triangles of, so a tween a crowd of
+ * loads plays is tessellated once at each ratio, not once a load. A morph
+ * filled with a bitmap keeps to its SWF, whose bitmap it is (and whose
+ * version alone tells whether that bitmap is smoothed). Held weakly: one no
+ * library holds goes, with its blends, and its entry after it.
+ */
+const sharedMorphs = new Map<number, { tag: Uint8Array; morph: WeakRef<MorphCharacter> }[]>();
+const morphsGone = new FinalizationRegistry<{ hash: number; tag: Uint8Array }>(({ hash, tag }) => {
+  const list = sharedMorphs.get(hash)?.filter((entry) => entry.tag !== tag) ?? [];
+  if (list.length > 0) {
+    sharedMorphs.set(hash, list);
+  } else {
+    sharedMorphs.delete(hash);
+  }
+});
+
+/** The morph a DefineMorphShape tag defines, as another SWF defined it alike if one did. */
+function morphOf(
+  bytes: Uint8Array,
+  t: Tag,
+  library: Map<number, Character>,
+  version: number,
+): MorphCharacter {
+  const tag = bytes.subarray(t.offset, t.offset + t.length);
+  const hash = tagHash(t.code, tag);
+  for (const entry of sharedMorphs.get(hash) ?? []) {
+    const shared = entry.morph.deref();
+    if (shared && sameBytes(entry.tag, tag)) {
+      return shared;
+    }
+  }
+
+  const morph = readMorphShape(bytes, t.code, t.offset, t.length, version);
+  // Neither end's records bring styles of their own (readMorphShape).
+  const filled =
+    morph.fills.some(({ start }) => start.type === "bitmap") ||
+    morph.lines.some(({ start }) => start.fill?.type === "bitmap");
+  if (filled) {
+    return {
+      type: "morph",
+      id: morph.id,
+      morph,
+      blends: new Map(),
+      bitmap: (id) => {
+        const c = library.get(id);
+        return c?.type === "bitmap" ? c : null;
+      },
+    };
+  }
+
+  // No reference to this SWF's library or bytes: another library can keep it after it is unloaded.
+  const character: MorphCharacter = {
+    type: "morph",
+    id: morph.id,
+    morph,
+    blends: new Map(),
+    bitmap: () => null,
+  };
+  const own = tag.slice();
+  const list = sharedMorphs.get(hash) ?? [];
+  list.push({ tag: own, morph: new WeakRef(character) });
+  sharedMorphs.set(hash, list);
+  morphsGone.register(character, { hash, tag: own });
   return character;
 }
 
@@ -519,9 +724,13 @@ function timelineOf(
   actions: ActionList | null,
   // The SWF's version, which its shapes' bitmap fills are read by.
   version: number,
+  into: Into,
 ): Timeline {
   const avm1 = actions !== null;
-  const frames: FrameCommand[][] = [[]];
+  const ended = list.at(-1)?.code === tags.End;
+  const last = list.length - (ended ? 2 : 1);
+  // Each frame's commands, kind and argument in turn, until they go into the store.
+  const frames: number[][] = [[]];
   const tagged: FrameName[] = [];
   const frameLabels = new Map<number, string>();
   const sounds = new Map<number, StartSound[]>();
@@ -529,25 +738,33 @@ function timelineOf(
   const blocks: SoundStreamBlock[] = [];
   const byFrame = new Map<number, number>();
   let scenes: SceneData | null = null;
-  for (const t of list) {
+
+  for (let index = 0; index < list.length; index++) {
+    const t = list[index];
     const frame = frames[frames.length - 1];
     switch (t.code) {
       case tags.ShowFrame:
-        frames.push([]);
+        // The last ShowFrame closes the current frame with no further commands to collect.
+        if (index !== last) {
+          frames.push([]);
+        }
         break;
       case tags.PlaceObject:
       case tags.PlaceObject2:
       case tags.PlaceObject3:
       case tags.PlaceObject4:
-        frame.push({ type: "place", place: readPlace(bytes, t, actions ?? undefined) });
+        frame.push(
+          PLACE,
+          into.store.places.add(readPlace(bytes, t, actions ?? undefined), into.strings),
+        );
         break;
       case tags.RemoveObject:
       case tags.RemoveObject2:
-        frame.push({ type: "remove", depth: readRemove(bytes, t) });
+        frame.push(REMOVE, readRemove(bytes, t));
         break;
       case tags.DoAction:
         if (avm1 && t.length > 0) {
-          frame.push({ type: "actions", tag: t.offset });
+          frame.push(ACTIONS, t.offset);
         }
         break;
       case tags.FrameLabel: {
@@ -595,17 +812,8 @@ function timelineOf(
       }
       case tags.DefineMorphShape:
       case tags.DefineMorphShape2: {
-        const morph = readMorphShape(bytes, t.code, t.offset, t.length, version);
-        library.set(morph.id, {
-          type: "morph",
-          id: morph.id,
-          morph,
-          blends: new Map(),
-          bitmap: (id) => {
-            const c = library.get(id);
-            return c?.type === "bitmap" ? c : null;
-          },
-        });
+        const morph = morphOf(bytes, t, library, version);
+        library.set(morph.id, morph);
         break;
       }
       case tags.DefineSprite: {
@@ -614,7 +822,16 @@ function timelineOf(
           type: "sprite",
           id: sprite.id,
           timeline: {
-            ...timelineOf(bytes, sprite.tags, sprite.frameCount, library, jpeg, actions, version),
+            ...timelineOf(
+              bytes,
+              sprite.tags,
+              sprite.frameCount,
+              library,
+              jpeg,
+              actions,
+              version,
+              into,
+            ),
             length: t.length - 4,
           },
           grid: null,
@@ -744,17 +961,7 @@ function timelineOf(
       default:
         if (isBitmapTag(t.code)) {
           const definition = sharedBitmap(bytes, t, jpeg.tables);
-          library.set(definition.id, {
-            type: "bitmap",
-            id: definition.id,
-            definition,
-            pixels:
-              definition.type === "pixels"
-                ? definition
-                : definition.type === "invalid"
-                  ? INVALID_PIXELS
-                  : null,
-          });
+          library.set(definition.id, bitmapCharacter(definition));
         }
     }
   }
@@ -765,20 +972,34 @@ function timelineOf(
   // run with the last frame where the timeline loops, and once after it, as
   // the clip stops there, where it does not (`tail`): a timeline of one
   // frame, or without an End tag (adl, and the corpus's `looping_child_*`).
-  // An AS3 one has as many as its header says.
-  const loops = !avm1 || list.at(-1)?.code === tags.End;
-  let tail: FrameCommand[] = [];
-  if (avm1) {
-    tail = frames.length > 1 ? frames[frames.length - 1].filter((c) => c.type === "actions") : [];
-    frames.length = Math.max(1, frames.length - 1);
-    if (loops && frames.length > 1) {
-      frames[frames.length - 1].push(...tail);
-      tail = [];
-    }
-  } else {
+  // An AS3 one has as many as its header says, but plays only as far as
+  // its ShowFrame tags end, and loops from there only with an End tag, as
+  // the root does too (adl, and the corpus's `missing_frame_scripts`).
+  const loops = ended;
+  // The frames ShowFrame tags end: what follows the last opens one more.
+  let played = list[last]?.code === tags.ShowFrame ? frames.length : frames.length - 1;
+  let tail: number[] = [];
+  if (!avm1) {
     frames.length = Math.max(1, Math.min(frames.length, frameCount || 1));
+    played = Math.max(1, Math.min(played, frames.length));
     while (frames.length < (frameCount || 1)) {
       frames.push([]);
+    }
+  } else if (list[last]?.code !== tags.ShowFrame) {
+    const after = frames.length > 1 ? frames[frames.length - 1] : [];
+    for (let c = 0; c < after.length; c += 2) {
+      if (after[c] === ACTIONS) {
+        tail.push(after[c + 1]);
+      }
+    }
+
+    frames.length = Math.max(1, frames.length - 1);
+    if (loops && frames.length > 1) {
+      for (const tag of tail) {
+        frames[frames.length - 1].push(ACTIONS, tag);
+      }
+
+      tail = [];
     }
   }
 
@@ -792,7 +1013,9 @@ function timelineOf(
   const sceneList = data ? named(data.scenes) : [{ name: "", frame: 1 }];
   sceneList[0].frame = 1;
   return {
-    frames,
+    store: into.store,
+    first: into.store.addFrames(frames),
+    frameCount: frames.length,
     labels,
     gotoLabels: labels.length > 0 ? labels : tagged,
     frameLabels,
@@ -800,6 +1023,7 @@ function timelineOf(
     sounds,
     stream: head && blocks.length > 0 ? { head, blocks, byFrame } : null,
     loops,
+    played: avm1 ? frames.length : played,
     tail,
   };
 }
@@ -809,6 +1033,7 @@ export function readLibrary(swf: Swf): Library {
   const characters = new Map<number, Character>();
   // An AVM1 SWF's action blocks, which its places' clip actions are among.
   const actions = isAs3(swf) ? null : readActions(swf);
+  const into = { store: new TimelineStore(), strings: new Map<string, string>() };
   const root = timelineOf(
     swf.bytes,
     swf.tags,
@@ -817,7 +1042,9 @@ export function readLibrary(swf: Swf): Library {
     { tables: null },
     actions,
     swf.header.version,
+    into,
   );
+  into.store.seal();
   const fonts = new FontSet();
   for (const c of characters.values()) {
     if (c.type === "font") {

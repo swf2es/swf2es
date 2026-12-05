@@ -27,8 +27,8 @@ the runtime.
 | Piece | Where | Depends on |
 |---|---|---|
 | A SWF's action blocks, found and listed | `format/src/actions.ts` | — |
-| Decoding, control flow, emission | `codegen/assembly/avm1/` | — |
-| What both bytecodes' emitters share (`Output`, the source map) | `codegen/assembly/` beside `avm2/` | — |
+| Decoding, control flow, emission | `codegen/zig/src/avm1/` | — |
+| What both bytecodes' emitters share (`Output`, the source map) | `codegen/zig/src/` beside `avm2/` | — |
 | Values, conversions, objects, functions, scopes, the language's classes | `runtime/src/avm1/` | format |
 | Paths and targets on the display list, the action queue, events, the display, input and I/O classes | `player/src/avm1/` | runtime, codegen, format |
 | AVM1 modules ahead of time | `cli` | codegen, format |
@@ -100,7 +100,7 @@ wrapper copies a SWF into Wasm once and holds it (`actionsHold`) for the
 four SWFs it compiled last: a copy for each block cost some 2 ms a block
 for a SWF of 35 MB. It collects after each block, so the compiler's
 memory is bounded by the block being compiled. In
-`codegen/assembly/avm1/`, by stage:
+`codegen/zig/src/avm1/`, by stage:
 
 - `actions/`: the decoder reads every action reachable from a block's
   start, following jumps, and decodes each offset once, so a jump into
@@ -787,8 +787,11 @@ the ninth digit (`Math.pow(1.0000001, 1e9)`), which the corpus's tests
 leave to their tolerance. So swf2es takes the corpus's special cases and
 JavaScript's precision, and the cases trace no result adl and Flash
 Player may differ in. RandomNumber (`random(n)`) is an int below its max
-cast as Rust casts one (saturated), 0 for a max below 1; its values and
-Math.random's are JavaScript's generator's, not Flash's.
+cast as Rust casts one (saturated), 0 for a max below 1: the next value
+of Flash's generator modulo the max, as avmplus' Random. RandomNumber and
+Math.random draw from one generator, the realm's, as adl's interleaved
+sequences show; it is AS3's (docs/architecture/runtime.md, "Random
+numbers"), so Math.random's values are multiples of 2^-31.
 
 ### Date
 
@@ -844,7 +847,20 @@ it was called; up to SWF 6 the array as it is by then, so that a
 listener another removes is not called (Ruffle: by index, a removed
 one's place skipped). `initialize` sets a new `broadcastMessage` each
 time and AsBroadcaster's own `addListener` and `removeListener` on the
-object, and a new `_listeners`, each hidden from SWF 5.
+object, and a new `_listeners`, each hidden from SWF 5 but there: the
+player's Key, Mouse, Selection, Stage and `System.IME`, made for a SWF 5
+main movie, have them for the SWF 6 movies it loads, and for a SWF 5
+script that clears their flags; what the player sends, Key's and
+Mouse's events, Selection's focus, Stage's resize and a text field's
+changes, it sends as SWF 6 sees it, so that their listeners in those
+movies hear it (adl; `loaded-broadcasters.as`). MovieClipLoader is a
+class of SWF 7: a SWF 5 or 6 movie sees the class and an instance's own
+`_listeners` but nothing of its prototype, neither its methods, its
+broadcaster's, its `constructor` nor its `__proto__` (so not Object's
+methods either), hidden from 6 and below, the broadcaster's members from
+5 even when only the version-6 flag is cleared; its loads are told as
+SWF 7 sees them, their names matched by case, as adl calls a SWF 7
+movie's listeners under a SWF 5 or 6 one (`movieclip-loader.as`).
 
 ### The global functions
 
@@ -1009,6 +1025,30 @@ N.` to the log, as Flash's does.
 
 ### Clips and paths
 
+The main timeline starts with an ordinary, enumerable `$version`
+property, writable and deletable, using the same platform and player
+version as AS3's `Capabilities.version`. `getVersion()` compiles to
+GetVariable of `/:$version`, so it reads that property even when a local
+variable shadows it; there is no global function named `getVersion`.
+Each SWF a load puts in a level has its own afresh, level 0's
+replacement too, whatever the old one's was, so `getVersion()` in a
+level reads its own level's; child clips, SWFs loaded into them and
+AVM1 movies loaded by AS3 have no initial `$version`, and a SWF loaded
+into a clip with `_lockroot` reads none through `getVersion()`.
+These behaviours were checked in adl both with a SWF as the application's
+main content and through the usual AS3 Loader harness, and the levels'
+in Flash's plug-in (PepperFlash 32); the main-content traces are asserted
+in `tests/unit/player/avm1/avm1.test.ts`, the levels' in `loads.test.ts`.
+
+`System` has `capabilities`, the values AS3's `Capabilities` reports, as
+plain, enumerable, writable values; `security`, whose `allowDomain`
+and, from SWF 7, `allowInsecureDomain` return true and grant nothing
+more, `loadPolicyFile` doing nothing, and `sandboxType` the host's
+(`Avm1`'s `sandboxType` option, "remote" by default; "remote" for an
+AVM1 SWF an AS3 one loaded from the network), which reports and gates
+nothing;
+`useCodepage` false; and from SWF 6 `exactSettings`, true from SWF 7.
+
 What adl traces of clips at SWF 4 to 8 (the `avm1-clips-swf*`,
 `avm1-gotos-swf*`, `avm1-paths-swf*` and `avm1-scopes-swf*` cases), and
 the corpus, where it is not what Ruffle does:
@@ -1157,7 +1197,9 @@ The pointer (`avm1/pointer.ts`) follows AVM1's rules in Ruffle's order
 first goes to every clip, the newest first, as `mouseMove`, `mouseDown`
 or `mouseUp` (the left button's alone), and what they queue runs; then
 the object under the pointer is picked again and gets its button
-events, all queued before the queue runs once: as the hover moves with
+events (a `press` only if it was under the pointer before those clip
+events too, Flash's rule in docs/architecture/input.md), all queued
+before the queue runs once: as the hover moves with
 the button up, `rollOut` of what it was over and `rollOver` of what it
 is over; with it down, `dragOut` and `dragOver`, any button's as a
 menu's items have them, none while a script drags a clip; then `press`,
@@ -1174,7 +1216,11 @@ state shows, then its hit test state; a clip in button mode takes the
 pointer itself, its buttons with it, where its `hitArea` or it is drawn;
 other clips' children are searched topmost first. A hidden button that
 is up gets no button event, one not up all of them, and a hidden clip
-only its `releaseOutside`; one whose `enabled` is false gets none, and a
+only those of the pointer leaving it, `rollOut`, `dragOut` and
+`releaseOutside`, as Flash Player 32 sent them to clips hidden from
+under a still pointer by a frame, an interval, their own `onRollOver` or
+`onPress`, or a press's `onMouseDown` (Ruffle's `filter_clip_event`
+lets the last alone through); one whose `enabled` is false gets none, and a
 button so goes up unless the event would show it over (a `rollOver`,
 `release` or `dragOut`) and the pointer lets go of it. After each frame
 the pointer is picked again where nothing was under it or what was is
@@ -1246,9 +1292,12 @@ that has it `onSetFocus(old)`, then Selection's listeners
 `onSetFocus(old, new)`; focusing it again tells none. A focused object
 removed, or hidden by its own `_visible`, loses the focus. The highlight
 shows as the focus moves where the object draws something and its
-`_focusrect` (from SWF 6 its own where set, else the stage's) is true; a
-left press makes it inactive, and below SWF 9 any press, release or move
-does, until the focus moves again. While it is not inactive the focused
+`_focusrect` (from SWF 6 its own where set, else the stage's; in SWF 5
+any clip's sets the stage's) is true, a later change leaving it as it is;
+a left press makes it inactive, and below SWF 9 any press, release or move
+does, until the focus moves again. While it shows, the view draws the
+yellow rectangle around the object, as AS3's (docs/architecture/input.md),
+all measured in Flash Player 32's projector at SWF 5, 6 and 8. While it is not inactive the focused
 object hears `onKeyDown` and `onKeyUp` (from SWF 6), after its keyDown
 clip actions; while it shows, Enter and Space that no keyPress took
 press and release it, if enabled.
@@ -1295,12 +1344,38 @@ one runs out, every 100000, is the clock read.
 
 ### Sound, Color and SharedObject
 
-These follow Ruffle's classes. A `Sound` or a `Color` keeps its target as
-given, a clip or a path, and finds the clip again each time it is used.
+These follow Ruffle's classes. A `Color` keeps its target as given, a
+clip or a path, and finds the clip again each time it is used. A `Sound`
+keeps a path, a clip's where its reference reaches (none for a removed
+clip's, which then names nothing, not a clip made later where it was), and
+finds the clip by it each time it is used: a path that begins `_levelN`
+from that level; in a movie an AS3 Loader holds, one that begins `_root`
+from the movie's root, whatever `_root` the code sees, so that code under
+a `_lockroot` clip finds the root by `_root` in a clip's path or a
+string's (adl); any other from the code's target, as in a movie of its
+own, whose `_root` in a string honours `_lockroot` (Flash Player 32's
+projector). `attachSound` and `stop(name)`
+look the name up in the library of the clip's movie, whichever movie's
+code asks (adl). The global Sound finds nothing in a movie an AS3 Loader
+holds (adl), and in a movie of its own looks in the code's movie's
+library: unmeasured without a projector, and more permissive than
+Ruffle's, which looks in its `_root`'s (the level, or the `_lockroot`
+clip). In a movie an AS3 Loader holds, Flash names a root a load filled
+by its AS3 path (`_level0.instance1.instance2.holder`): a Sound made of
+it there finds its clip from the code of any loaded movie, which can
+follow `_level0`, and not from the main movie's, which has none (adl).
 A Sound's transform is its clip's, which every sound under the clip
 plays by, or with no target the global one; the sounds it starts are the
 timeline's kind, held to the same 32 and stopped with them, StopSounds
-included, and `onSoundComplete` runs after the frame's actions. A Color
+included, and `onSoundComplete` runs after the frame's actions. A loaded
+movie's own sounds stop as the movie goes, removed, unloaded or replaced
+by another load, a movie it loaded going with it: a sound of its library
+a Sound plays on a clip of it never completes (adl), and the event sounds
+its timeline started there, which AVM1 cannot observe, go too. Other
+sounds play on and complete (adl): the parent's Sound on the clip a load
+fills, through the load, a failed one, the unload and the clip's removal;
+one on a clip of a movie's own that it removes, or that unloadMovie
+emptied though nothing was loaded into it; and the global Sound's. A Color
 keeps the clip's colour transform as a clip keeps one, the multipliers
 in 8.8 fixed point and the offsets whole, 16 bits each, wrapped. A
 `SharedObject` keeps its data in the host's storage as the .sol file
@@ -1489,8 +1564,10 @@ children.
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 
 Requests go through the host fetch AS3's `URLLoader` uses, resolved
-against `base` (the SWF's URL by default) and marked "data" for a host
-that judges requests as Flash did; `XMLSocket` connects through the
+against the movie's base (in the web element the page's or its `base`,
+[web.md](architecture/web.md); else the SWF's URL), as getURL's windows
+are, and marked "data" for a host that judges requests as Flash did; `XMLSocket`
+connects through the
 `SocketHost` AS3's sockets use. Without either, a load fails as a
 missing file does (`onHTTPStatus(0)`, `onData(undefined)`) and a connect
 with `onConnect(false)`, never an error. Answers are delivered between
@@ -1523,7 +1600,13 @@ Windows-1252.
 `NetConnection` (as Ruffle's) connects locally for `connect(null)`, at
 once, telling `onStatus` `NetConnection.Connect.Success`, and to Flash
 Remoting for an http or https URL; a new connection closes the one
-before (`Connect.Closed`). Remoting calls are queued, and at the frame's
+before (`Connect.Closed`). `connect` gives true for anything given,
+connecting or not, and undefined for nothing, which connects nothing;
+undefined, up to SWF 6, gives false and connects nothing, and from SWF 7
+connects locally. An RTMP URL fails at the end of its frame, telling
+`onStatus` `NetConnection.Connect.Failed` at level error, as adl's does
+without a server; anything else neither connects nor fails. `uri` reads
+what was given, and the functions are SWF 6's (adl). Remoting calls are queued, and at the frame's
 end each connection's go as one AMF0 packet POSTed to its URL with its
 headers (`addHeader`, one of a name, its case aside); an answer's
 `/n/onResult` or `/n/onStatus` goes to the n-th call's responder, and a
@@ -1550,8 +1633,12 @@ SWF 7, folded up to SWF 6, and looked up by the SWF of the clip.
 
 A load goes through the host's fetch, as AS3's Loader's does ("content",
 which allowNetworking "internal" allows and "none" refuses), the clip's
-variables sent where a method is given, and the URL a redirect took it
-to is the loaded movie's `_url` and the one its access is checked by.
+variables sent where a method is given. Its URL resolves against the
+movie's base, whichever SWF asks, as Flash's plug-in resolves every
+relative URL against the page's `base` or the page (the embedder's
+choice, [web.md](architecture/web.md)), where AIR's adl takes the asking
+SWF's; that URL, or the one a redirect took it to, is the loaded movie's
+`_url`, its query included, and the one its access is checked by.
 It arrives between frames, its images decoded and its code compiled.
 Loads into one clip, or by one MovieClipLoader, arrive in the order
 asked, as Ruffle's test runner has them, one slow to answer holding the
@@ -1575,7 +1662,11 @@ way, which is neither read nor told of. As it arrives, as Ruffle has it:
 
 Each load that loaded has its loader's onLoadInit queued after the next
 frame's clips have played, after the loaded movie's first frame's
-actions, the latest load's first. A clip removed before its load arrives
+actions, the latest load's first: the frame's queue runs out first, so
+the frames its gotos entered have run their actions too (adl: a first
+frame that sends a clip to a frame that stops it, then an onLoadInit
+that sends it back to play, leaves it playing; Ruffle queues onLoadInit
+before those frames, which stop it again). A clip removed before its load arrives
 takes nothing; one unloaded meanwhile tells onLoadStart as it arrives,
 and no more (adl's `load_cancel_*`, which Ruffle fails); one whose
 listener removes or unloads it is told no more after that listener.
@@ -1601,25 +1692,80 @@ it, a SWF loaded into it among it, and stays across a load.
 An ActionScript 3 SWF loaded by AS2 plays as AVM1, as Ruffle forces it:
 its timeline plays, and none of its code runs.
 
+ImportAssets and ImportAssets2 (`avm1/imports.ts`) are fetched with what
+they import before the importing movie's first frame, the main one's or
+a loaded one's as it arrives. Each SWF a movie imports is kept apart as
+its own `Avm1Swf`, but none of its frames plays: its exports are its own
+code's to attach, a clip of it plays its own SWF's actions, and its
+#initclip, every frame's, runs on the importer's root where the
+importer's first frame reaches its ImportAssets tag, after the
+importer's own before that tag (the corpus's `do_init_action_child`).
+Each movie's import makes its own copy from bytes read once, as Ruffle
+makes a movie of each import, so the copy goes with the movie that
+imported it, and another movie's import of the same SWF runs its
+#initclip again.
+
 ### AVM1 and AVM2
 
 An AVM1 SWF loaded by AS3 runs its actions in an AVM1 realm of its own,
-its `_root` and `_level0` that movie's, its compiler, host services and
-LocalConnection broker the parent player's; the pointer reaches its
-buttons and clips by AVM1's rules (`input/avm1.ts`).
+its compiler, host services and LocalConnection broker the parent
+player's; the pointer reaches its buttons and clips by AVM1's rules
+(`input/avm1.ts`). Its `fscommand` and `ExternalInterface` reach the page
+through the parent's bridge, beside the host's own calls and callbacks,
+as the plug-in passed every movie's on; AS3 hears none of its
+fscommands, as in Flash. It has no levels, as Flash Player 32's projector
+traced it (`tests/unit/player/scripting/loads.test.ts`): its root is
+`_root`, which is what it converts to and `targetPath` gives, its clips
+`_root.a.b` and `_target` `/a/b`; `_level0` and every `_levelN` are
+undefined, and the root has no `_parent`. Nothing loads into a level or
+the root itself, or unloads it: `loadMovieNum`, `loadVariablesNum`,
+`unloadMovieNum`, the root's `loadMovie`, `loadVariables` and
+`unloadMovie` do nothing, and `MovieClipLoader.loadClip` into a level
+gives false; `MovieClipLoader`, a clip's `loadMovie` and `loadVariables`,
+and `LoadVars` load into its clips and objects. A `loadClip` into the
+root gives true in the projector, which then traced nothing more, the
+host's frames included; the player loads it. Not yet followed: Flash
+gives the AS3 display list to the SWFs loaded into such a movie's clips,
+whose `_level0` is the host's root, a MovieClip to them, with its
+children by name (the corpus's `avm2/avm1_root`), and the path of a clip
+a MovieClipLoader loaded into runs through it,
+`_level0.loader.movie.clip`, the root's own `_parent` then becoming its
+Loader.
 
 `LocalConnection` carries messages from AVM1 to AVM1 and between AVM1
 and AVM2 within a player. Names are case-insensitive; a leading
 underscore opts out of the domain prefix. `send` copies its arguments
-into AMF0, keeping references and cycles, and queues the delivery on the
-sender's host-event queue; arguments over 40 KiB give false. AS3 sends
-AMF3, which the broker turns into AMF0 only for an AVM1 receiver, so
-AS3-only types survive between AS3 peers. The receiver's methods,
-`allowDomain`, `allowInsecureDomain` and `onStatus` run in the
-receiver's or the sender's own activation; the status says whether a
-listener was found, even where its domain callback refuses the call.
-Unloading a child AS3 loaded closes its names and cancels its queued
-callbacks. Connections are not shared with other tabs or applications.
+into AMF0, keeping references and cycles, and queues the delivery;
+arguments over 40 KiB give false. Under an AS3 host, AS3's and its
+movies' deliveries share one queue, which delivers up to 16 a frame, so
+that a message a handler sends arrives in the same frame unless a chain
+keeps sending (`Loads.deferLocal`): Flash delivers as it polls, in real
+time, which adl shows as a median of 10 to 25 a frame at 30 fps and
+Flash Player 32's projector as 2 to 4, so the tests trace no frame
+numbers for it. A standalone AVM1 player delivers on its network's
+queue, the next frame. AS3 sends AMF3, which the broker turns into AMF0
+only for an AVM1 receiver, so AS3-only types survive between AS3 peers.
+The receiver's methods, `allowDomain`, `allowInsecureDomain` and
+`onStatus` run in the receiver's or the sender's own activation, and the
+actions they queue run after them, as the frame script of a
+`gotoAndStop` in a handler runs at once in adl and the projector; the
+status says whether a listener was found, even where its domain callback
+refuses the call, which is asked of the sender's domain whether it is
+the receiver's or not. A method the receiver lacks, or a property that
+is no function, is passed over in silence; in AS3, what the method
+throws, or a sealed client's #1069, is an AsyncErrorEvent. A movie an
+AS3 Loader unloads with no unload handler in it (an `onUnload`, or a clip
+event's, on any of its clips) keeps its connections, as Flash Player 32 and adl
+keep them even after `unloadAndStop`, a removal and a collection: it
+plays no more, but takes messages and answers them, its sends' onStatus
+comes, and its names stay taken until it closes them or the player ends;
+a send still to be delivered keeps it too, as a movie unloaded by the
+first of its two messages still delivers the second
+(`Avm1.unloadFromLoader`; the `avm1-local-connection` case). Then, or
+once it stops for good, it is destroyed, its code let go of. One with a
+handler goes whole as the frame ends, its names free from the next, in
+both too (loading.md has the rest of an unload). Connections
+are not shared with other tabs or applications.
 
 ### PrintJob
 
@@ -1631,6 +1777,38 @@ even `toString` (adl: the object traces as `[type Object]`). The first
 job made adds the page's and paper's measures to the prototype, listed,
 over what a script set there, and no later job again: a job's are 0,
 unchanged by a set, anything else's undefined (adl).
+
+### Devices and streams it plays nothing of
+
+`Camera`, `Microphone`, `NetStream`, `Video`, `Accessibility`,
+`System.IME` and, from SWF 8, `flash.text.TextRenderer` are there with
+Flash's names and nothing behind them (`globals/media.ts`,
+`Accessibility.ts`, `TextRenderer.ts`, `System.ts`). They are all there
+from SWF 5, but their members come later. Most are SWF 6's: the device
+setters, `NetStream`'s publishing side, `Accessibility`'s functions and
+`IME`'s broadcaster. `IME`'s functions are SWF 8's, and `getInfo` and
+the microphone's codec settings SWF 10's (adl). What adl gives without a
+device, a screen reader or an IME is what they give: no camera or
+microphone to `get` and no `names`, `isActive` false, the IME disabled in
+the `UNKNOWN` mode with each function failing. A stream plays nothing,
+and its buffer properties read undefined. The first made on a connection
+that `connect` took and that has not failed (local, remoting, RTMP before
+its failure, or any other) gives `NetStream.prototype` enumerable getters
+of a stream's state from SWF 6, over whatever a script set there, which a
+stream made on such a connection reads as one that found nothing to play:
+numbers 0 but its buffer's time, which `setBufferTime` sets, audio codec
+128, video codec 2048 and `checkPolicyFile` false; a stream made without
+one reads them undefined. A SWF 5 main movie does not see those a SWF 6
+movie it loads adds, even with their flags cleared, as Flash keeps a
+NetStream for each (`global_swf6_7_8`, under "Known gaps"). Flash keeps the getters for the player, past
+the movie (`netstream.as` runs alone in adl for that). `play` tells
+nothing, where Flash tells a missing file's `NetStream.Play.StreamNotFound`.
+`Accessibility`'s functions are read-only. `TextRenderer` keeps
+`displayMode` and `maxLevel` as Flash checks them, though text is drawn
+the same whatever they are. `tests/player/avm1/devices.as` holds them to
+adl. AVM1's camera is not wired to the capture host
+(docs/camera-microphone.md) yet. A SWF 5 also sees `LocalConnection`,
+without its functions, and no `TextField.prototype`.
 
 ## Testing against Flash
 
@@ -1698,8 +1876,7 @@ AVM1, so nothing is expected from it.
 - **AS3 and AVM1 together.** `AVM1Movie.call` and `addCallback` throw
   #2014 (the corpus's `avm2/avm1movie_addcallback_call`; the
   `avm1-movie` case is to be recorded again with adl once they work).
-  The keyboard and the focus do not reach an AVM1 movie AS3 loaded, only
-  the pointer does. An AS3 SWF that AS2 loads runs none of its code.
+  An AS3 SWF that AS2 loads runs none of its code.
 - **Modules.** The player compiles AVM1 itself: the IndexedDB module
   cache and precompiled modules do not take AVM1 modules, though
   `swf2es compile` writes them.
@@ -1713,12 +1890,16 @@ AVM1, so nothing is expected from it.
   level 0 keeps the first SWF's stage size and frame rate, where Flash
   and Ruffle take the new main movie's; the per-version prototypes and
   `_global`s a SWF of one version sees of another (`global_swf6_7_8`);
-  ImportAssets; `onLoadProgress` while a SWF streams in, and
+  a clip that `unloadMovie` emptied keeps the library it showed, and what
+  that imported, until another movie fills it; `onLoadProgress` while a
+  SWF streams in, and
   "LoadNeverCompleted", which a fetch of all or nothing never gives;
-  `System.useCodepage`'s guess of a file's encoding; and `$version`,
-  which Flash defines on `_level0`.
-- **Classes and natives.** No `System`, `Video`, `NetStream`, `Camera`,
-  `Microphone`, `ContextMenu` or `Accessibility`; ASnative's display,
+  `System.useCodepage`'s guess of a file's encoding.
+- **Classes and natives.** `System` has no `setClipboard`,
+  `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
+  nothing; `Video`, `NetStream`, `Camera`, `Microphone` and
+  `Accessibility` are there with nothing behind them, and a `NetStream`
+  plays nothing and tells nothing of it; ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
   `ASconstructor` is left out. Button's prototype has only `enabled`,
   `useHandCursor`, `getDepth` and, from SWF 8, `filters`, `blendMode`
@@ -1726,12 +1907,11 @@ AVM1, so nothing is expected from it.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
   no text field's properties; Stage's scale mode, alignment, full screen
   and resize events are not there; `PrintJob` prints nothing.
-- **Input and text.** The focus's highlight is tracked but not drawn;
-  touches reach only an AS3 movie's pointer. `onScroller` from the user,
-  `asfunction:` links, the HTML of SWF 6 and 7 fields as Flash reads it,
-  and layout metrics (`textWidth`, `maxscroll`) where AS3's fields part
-  from Flash's too; TextSnapshot's selection, `hitTestTextNearPos` and
-  `getTextRunInfo` do nothing.
+- **Input and text.** Touches reach only an AS3 movie's pointer.
+  `onScroller` from the user, `asfunction:` links, the HTML of SWF 6 and
+  7 fields as Flash reads it, and layout metrics (`textWidth`,
+  `maxscroll`) where AS3's fields part from Flash's too; TextSnapshot's
+  selection, `hitTestTextNearPos` and `getTextRunInfo` do nothing.
 - **The corpus.** `mixed_avm/` (12 tests, AS3 loading AS2 and the
   reverse) and `from_gnash/` (404, Gnash's test suite for each class at
   SWF 5 to 8, many of them Ruffle's known failures) are not run, and the

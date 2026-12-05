@@ -17,6 +17,65 @@ export interface GuidePage {
   /** Its place in the guide, from 0. */
   order: number;
   body: string;
+  /** Its section's first sentence as plain text, for llms.txt. */
+  summary: string;
+}
+
+/**
+ * The first sentence of `markdown`'s first paragraph of prose, as plain text, at most about
+ * 200 characters. After Sxip's, from the site's redesign.
+ */
+export function summary(markdown: string): string {
+  const lines = markdown.split("\n");
+  const code = fenced(lines);
+  // Its paragraphs of prose, not its code, headings, quotes, tables or lists, and whether each
+  // goes on mid-sentence from a code block above it.
+  const paragraphs: { lines: string[]; goesOn: boolean }[] = [];
+  let current: string[] = [];
+  let afterCode = false;
+
+  for (const [i, line] of lines.entries()) {
+    // Not a list item (1., *, +) nor a link's reference definition ([label]: url).
+    const prose =
+      !code[i] &&
+      /^[^\s#>|<-]/.test(line) &&
+      !/^(\d+\.|\*|\+)\s/.test(line) &&
+      !/^\[[^\]]+\]:/.test(line);
+    if (prose) {
+      if (current.length === 0) {
+        paragraphs.push({ lines: current, goesOn: afterCode && /^[a-z]/.test(line) });
+      }
+      current.push(line.trim());
+    } else {
+      current = [];
+    }
+
+    if (line.trim() !== "") {
+      afterCode = code[i];
+    }
+  }
+
+  const first = paragraphs[0] ?? { lines: [], goesOn: false };
+  const plain = first.lines
+    .join(" ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/[*_]{1,2}([^*_]+)[*_]{1,2}/g, "$1");
+  // One that goes on from the command above it ("writes TypeScript declarations…") starts its
+  // sentence here.
+  const text = first.goesOn ? plain.charAt(0).toUpperCase() + plain.slice(1) : plain;
+  // "e.g." and "i.e." end no sentence: they are held aside while it is cut.
+  const held = text.replace(/\b(?:e\.g|i\.e)\./g, (abbreviation) =>
+    abbreviation.replaceAll(".", "\u0000"),
+  );
+  const sentence = (/^.*?[.!?:](?=\s|$)/.exec(held)?.[0] ?? held)
+    .replace(/:$/, ".")
+    .replaceAll("\u0000", ".");
+  if (sentence.length <= 200) {
+    return sentence;
+  }
+
+  return `${sentence.slice(0, sentence.lastIndexOf(" ", 197))}…`;
 }
 
 /** A heading's anchor as GitHub and Astro make it, before a repeated one is numbered. */
@@ -84,6 +143,26 @@ function heading(line: string): [number, string] | null {
   return match ? [match[1].length, match[2]] : null;
 }
 
+/** `markdown` with its headings outside code moved up or down together, its highest at `top`. */
+export function topHeading(markdown: string, top: number): string {
+  const lines = markdown.split("\n");
+  const code = fenced(lines);
+  const levels = lines.map((line, i) => (code[i] ? null : heading(line)?.[0]) ?? null);
+  const highest = Math.min(...levels.filter((level) => level !== null));
+  if (!Number.isFinite(highest)) {
+    return markdown;
+  }
+
+  return lines
+    .map((line, i) => {
+      const level = levels[i];
+      return level === null
+        ? line
+        : line.replace(/^( {0,3})#+/, `$1${"#".repeat(Math.min(6, level - highest + top))}`);
+    })
+    .join("\n");
+}
+
 /**
  * The pages of `markdown`, the guide at `path` in the repository, its links
  * made to work under `base` (the site's base path) with `blob`, the prefix of
@@ -130,6 +209,8 @@ export function guidePages(
     targets.set(anchor, { part: parts.length - 1, anchor: level <= 2 ? "" : pageAnchor(text) });
   }
 
+  // Each section's own text, before the introduction joins the first: what its summary is of.
+  const own = parts.slice(parts.length > 1 ? 1 : 0).map((part) => part.lines.join("\n"));
   // The introduction goes at the top of the first section's page, under that section's title: a
   // page of its own would only list the sections, which the sidebar lists already.
   if (parts.length > 1) {
@@ -147,6 +228,7 @@ export function guidePages(
     title: title || "Guide",
     order,
     body: lines.join("\n").trim(),
+    summary: summary(own[order] ?? lines.join("\n")) || title || "Guide",
   }));
   const dir = dirname(path);
   const link = (target: string, from: number): string => {

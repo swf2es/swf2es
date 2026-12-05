@@ -21,16 +21,28 @@ test("codegen.wasm imports nothing but abort", () => {
   );
 });
 
+test("createCodegen reads the build's identity, which caches key its modules by", async () => {
+  const codegen = await createCodegen(module);
+  assert.match(codegen.identity ?? "", /^[0-9a-f]{64}$/);
+  assert.deepEqual(codegen.abcVersion(Uint8Array.of(16, 0, 46, 0)), { major: 46, minor: 16 });
+  codegen.reset();
+  assert.equal(codegen.add(new Uint8Array(0)), 1107);
+  // The wrapper counts the reset; the domain has no ABC, log entry or rebuild.
+  assert.equal(codegen.revision(), "1 0 0 0");
+});
+
 test("wrapper and wasm agree on the compiler version", async () => {
   await createCodegen(module); // throws on a mismatch
 });
 
 test("the compiler is reset only at an API version ABCs run at, which keys name", async () => {
   const codegen = await createCodegen(module);
-  for (const version of [0, 52, 256 + API_VERSION, 1.5]) {
+  for (const version of [-1, 52, 256 + API_VERSION, 1.5]) {
     assert.throws(() => codegen.reset(version), RangeError, `${version}`);
   }
 
+  codegen.reset(0);
+  assert.equal(codegen.apiVersion, 0);
   codegen.reset(AIR_API_VERSION);
   assert.equal(codegen.apiVersion, AIR_API_VERSION);
   codegen.reset();
@@ -52,6 +64,7 @@ test("a module key names the compiler, the ABCs its domain sees and what it foun
     abcs: ["builtin a", "b"],
     own: 1,
     libraries: null,
+    blocks: "",
     log: "",
   });
 
@@ -60,6 +73,22 @@ test("a module key names the compiler, the ABCs its domain sees and what it foun
   const found = moduleKey(codegen, 1, abcs, null);
   assert.notEqual(found, key);
   assert.match(JSON.parse(found ?? "").log, /:x$/);
+});
+
+test("a library's module key names the API version's series, a SWF's the version", async () => {
+  const codegen = await createCodegen(module);
+  const keys = (version: number) => {
+    codegen.reset(version);
+    assert.equal(codegen.add(script([0x47], {}, [{ name: 1, kind: SLOT }]), true), 0);
+    assert.equal(codegen.add(script([0x47]), false, codegen.childDomain(0)), 0);
+    const abcs = { hashes: ["a", "b"], builtins: [true, false] };
+    return [0, 1].map((i) => JSON.parse(moduleKey(codegen, i, abcs, null) ?? "").api);
+  };
+
+  assert.deepEqual(keys(0), ["Flash Player", 0]);
+  assert.deepEqual(keys(12), ["Flash Player", 12]);
+  assert.deepEqual(keys(API_VERSION), ["Flash Player", API_VERSION]);
+  assert.deepEqual(keys(AIR_API_VERSION), ["AIR", AIR_API_VERSION]);
 });
 
 test("reads the ABC version header", async () => {
@@ -129,6 +158,15 @@ test("the wrapper evicts an application domain and revives it given its ABCs", a
   assert.throws(() => codegen.reviveDomain(child, new Map()), /not evicted/);
 });
 
+test("memoryBytes is the size of codegen's memory, as usage tells it", async () => {
+  const codegen = await createCodegen(module);
+  codegen.reset();
+  assert.equal(codegen.add(script([0x47])), 0);
+  codegen.compileModule(["a"]);
+  assert.ok(codegen.memoryBytes() > 0);
+  assert.equal(codegen.memoryBytes(), codegen.usage().memory);
+});
+
 test("a drop of a domain reset since is ignored", async () => {
   const codegen = await createCodegen(module);
   codegen.reset();
@@ -165,26 +203,130 @@ test("the release build compiles what the test build compiles, byte for byte", {
   assert.equal(compiled.module, testing.domainModule("b\na"));
   assert.equal(compiled.sourceMap, testing.domainSourceMap());
   assert.ok(compiled.entries.size > 0);
-  assert.deepEqual(codegen.compileMethods([...compiled.entries.keys()]), compiled.entries);
+  // Each method compiled alone by the test build: its entry.
+  const entries = testing.domainModuleEntries();
+  assert.equal(testing.domainEmitEach([...compiled.entries.keys()].join(","), true), entries);
   assert.match(compiled.module, /7/);
 
-  // Nothing asked for, or bodies the ABC has not: nothing, not body 0 or a trap.
-  assert.deepEqual(codegen.compileMethods([]), new Map());
-  assert.deepEqual(codegen.compileMethods([9999, -1, 1.5]), new Map());
-  // Verified once: asking again gives the same, from the cache.
-  assert.deepEqual(codegen.compileMethods([0]), new Map([[0, compiled.entries.get(0) ?? ""]]));
+  // Nothing asked for, or a body the ABC has not: nothing, not body 0 or a trap.
+  assert.equal(testing.domainEmitEach("", true), "");
+  assert.equal(testing.domainEmitEach("9999", true), "");
 
   // By index: the last is the default, an earlier one compiles against the
   // later too, and one not added is an error, not a trap.
   assert.equal(codegen.compile(["b", "a"], 1).module, compiled.module);
   assert.equal(codegen.compile(["b", "a"], 0).module, testing.domainModule("b\na", 0));
-  assert.deepEqual(codegen.compileMethods([...compiled.entries.keys()], 1), compiled.entries);
   assert.throws(() => codegen.compile(["b", "a"], 2), /only 2 have been added/);
 
   // The module alone is compile's, by default and by index.
   assert.equal(codegen.compileModule(["b", "a"]), compiled.module);
   assert.equal(codegen.compileModule(["b", "a"], 0), testing.domainModule("b\na", 0));
   assert.throws(() => codegen.compileModule(["b", "a"], 2), /only 2 have been added/);
+});
+
+test("a long session's compactions rebuild the domain in a new instance, whose memory holds the live ABCs", {
+  skip,
+}, async () => {
+  // As busy content plays for hours, many SWFs loaded again and again, each
+  // into a child of the main SWF's domain that goes once compiled, the host
+  // compacting after each as when idle. wasm memory never shrinks, so a
+  // compaction in place kept what the dead tables and the old and new took
+  // together for good: in another instance, codegen's memory comes down to
+  // what the live ones need, however long the session.
+  const builtin = new Uint8Array(await readFile(new URL("builtin.abc", generated)));
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  const codegen = await createCodegen(module);
+  codegen.reset();
+  assert.equal(codegen.add(builtin, true), 0);
+  codegen.compileModule();
+  const main = codegen.childDomain(0);
+  const own = script([0x24, 7, 0x24, 5, 0xa0, 0x48]);
+  assert.equal(codegen.add(own, false, main), 0);
+  const compiled = codegen.compileModule(["b", "a"], 1);
+
+  // Dead tables built up while the host has no time to compact.
+  for (let n = 0; n < 100; n++) {
+    const child = codegen.childDomain(main);
+    assert.equal(codegen.add(builtin, true, child), 0);
+    codegen.compileModule();
+    codegen.dropDomain(child);
+  }
+
+  const peak = codegen.memoryBytes();
+  const { dead } = codegen.usage();
+  assert.ok(peak >= 32 << 20 && dead > peak / 2, `${peak} ${dead}`);
+  // The first compaction finds a move due and makes the spare instance,
+  // which the next takes: none is made for a compiler that never needs it.
+  assert.equal(codegen.compact(), false);
+  await turn();
+  assert.equal(codegen.compact(), true);
+  assert.ok(codegen.memoryBytes() <= peak / 4, `${codegen.memoryBytes()} of ${peak}`);
+  assert.equal(codegen.usage().dead, 0);
+  assert.equal(codegen.compileModule(["b", "a"], 1), compiled);
+
+  // A long session after it: never past that peak, the main domain's ABC
+  // compiling as before.
+  let highest = 0;
+  for (let n = 0; n < 1500; n++) {
+    const child = codegen.childDomain(main);
+    assert.equal(
+      codegen.add(n % 10 === 0 ? builtin : script([0x24, n & 0x7f, 0x48]), n % 10 === 0, child),
+      0,
+    );
+    codegen.compileModule();
+    if (n % 7 === 0) {
+      codegen.evictDomain(child);
+    } else {
+      codegen.dropDomain(child);
+    }
+
+    await turn();
+    codegen.compact();
+    highest = Math.max(highest, codegen.memoryBytes());
+  }
+
+  assert.ok(highest < peak, `${highest} of ${peak}`);
+  assert.equal(codegen.compileModule(["b", "a"], 1), compiled);
+});
+
+test("a compaction never grows codegen's memory past a quarter, however large the live ABCs", {
+  skip,
+}, async () => {
+  // A main domain of many ABCs, live for good, and as many loads again
+  // into children that go, compacting after each: the tables come near
+  // memory's size where the new ones no longer fit beside the old, and in
+  // place such a rebuild doubled memory. Moved, or put off, memory grows
+  // only as the loads grow it: a move to a new instance a little larger,
+  // where memory was about to grow anyway, at most.
+  const builtin = new Uint8Array(await readFile(new URL("builtin.abc", generated)));
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  const codegen = await createCodegen(module);
+  await turn();
+  codegen.reset();
+  assert.equal(codegen.add(builtin, true), 0);
+  codegen.compileModule();
+  const main = codegen.childDomain(0);
+  for (let n = 0; n < 100; n++) {
+    assert.equal(codegen.add(builtin, true, main), 0);
+    codegen.compileModule();
+  }
+
+  let compactions = 0;
+  for (let n = 0; n < 150; n++) {
+    const child = codegen.childDomain(main);
+    assert.equal(codegen.add(builtin, true, child), 0);
+    codegen.compileModule();
+    codegen.dropDomain(child);
+    await turn();
+    const before = codegen.memoryBytes();
+    if (codegen.compact()) {
+      compactions++;
+      const after = codegen.memoryBytes();
+      assert.ok(after <= before + before / 4, `load ${n}: ${before} to ${after}`);
+    }
+  }
+
+  assert.ok(compactions > 0);
 });
 
 test("a module's source map and entries are written when asked for, from it alone", () => {
@@ -206,12 +348,60 @@ test("a module's source map and entries are written when asked for, from it alon
   assert.equal(testing.domainModuleEntries(), "");
 });
 
+test("a module written a part at a time is the module written whole", { skip }, async () => {
+  const builtin = new Uint8Array(await readFile(new URL("builtin.abc", generated)));
+  const utf8 = new TextDecoder();
+  // Its parts, each next one asked for until it is done, each call giving
+  // the last one's arena back.
+  const parts = (hashes: string, index: number, keep: boolean) => {
+    const got = [utf8.decode(testing.domainModuleBytes(hashes, index, keep, false))];
+    while (!testing.domainModuleDone()) {
+      got.push(utf8.decode(testing.domainModuleMoreBytes()));
+    }
+
+    return got;
+  };
+
+  testing.domainReset(50);
+  testing.domainAdd(builtin, true);
+  testing.domainAdd(script([0x24, 7, 0x24, 5, 0xa0, 0x48]), false);
+  const builtinModule = testing.domainModule("b", 0, false);
+  const module = testing.domainModule("b\na");
+  const sourceMap = testing.domainSourceMap();
+  const entries = testing.domainModuleEntries();
+  // The default budget: a small ABC in one part.
+  assert.deepEqual(parts("b\na", -1, false), [module]);
+
+  // The smallest: a part for each body verified and each entry written,
+  // so that the module is cut at every place it can be.
+  testing.domainPartBudget(1);
+  try {
+    for (const keep of [false, true]) {
+      assert.equal(parts("b\na", -1, keep).join(""), module, `kept: ${keep}`);
+      assert.equal(testing.domainSourceMap(), keep ? sourceMap : "");
+      assert.equal(testing.domainModuleEntries(), keep ? entries : "");
+    }
+
+    const builtinParts = parts("b", 0, false);
+    assert.equal(builtinParts.join(""), builtinModule);
+    assert.ok(builtinParts.length > 1000, `${builtinParts.length} parts`);
+
+    // Left as the domain changes: nothing more to hand out.
+    testing.domainModuleBytes("b\na", -1, false, false);
+    assert.equal(testing.domainModuleDone(), false);
+    testing.domainAdd(script([0x47]), false);
+    assert.equal(testing.domainModuleDone(), true);
+    assert.equal(testing.domainModuleMoreBytes().length, 0);
+  } finally {
+    testing.domainPartBudget(0);
+  }
+});
+
 test("compiling before an ABC is added is an error, not a trap", async () => {
   const codegen = await createCodegen(module);
   codegen.reset();
   assert.throws(() => codegen.compile(), /no ABC has been added/);
   assert.throws(() => codegen.compileModule(), /no ABC has been added/);
-  assert.throws(() => codegen.compileMethods([0]), /no ABC has been added/);
   // An ABC the domain rejects does not count as added.
   assert.notEqual(codegen.add(new Uint8Array([16, 0, 46, 0, 1, 2, 3])), 0);
   assert.throws(() => codegen.compile(), /no ABC has been added/);
@@ -307,9 +497,7 @@ test("a malformed log is refused, not a trap", async () => {
   assert.equal(codegen.replay(""), true);
 });
 
-test("lazy modules defer entries without changing their code, including UTF-8 strings", async () => {
-  const codegen = await createCodegen(module);
-  codegen.reset();
+test("a method compiled alone is handed out as its entry's UTF-8, strings past ASCII included", () => {
   const bytes = abc(
     { strings: ["snowman ☃ and astral 🚀"] },
     tables({
@@ -327,28 +515,9 @@ test("lazy modules defer entries without changing their code, including UTF-8 st
       ],
     }),
   );
-  assert.equal(codegen.add(bytes), 0);
-  const eager = codegen.compile();
-  const lazy = codegen.compileLazyModule();
   testing.domainReset(50);
   assert.equal(testing.domainAdd(bytes, false), 0);
-  const decoder = new TextDecoder();
-  assert.equal(decoder.decode(testing.domainLazyModuleBytes("", -1)), lazy);
-  assert.equal(
-    decoder.decode(testing.domainEmitEachBytes("0", true)),
-    testing.domainEmitEach("0", true),
-  );
-  assert.match(lazy, /function \(rt, jit\)/);
-  assert.doesNotMatch(lazy, /snowman/);
-  assert.deepEqual(codegen.compileMethods([...eager.entries.keys()]), eager.entries);
-  assert.equal(codegen.compileModule(), eager.module);
-  assert.throws(() => codegen.compileLazyModule([], 1), /only 1 have been added/);
-
-  const child = codegen.childDomain(0);
-  assert.equal(codegen.add(bytes, false, child), 0);
-  codegen.compileLazyModule();
-  codegen.dropDomain(child);
-  assert.deepEqual(codegen.compileMethods([0], 1), new Map());
-  assert.throws(() => codegen.compileLazyModule([], 1), /domain was dropped/);
-  assert.deepEqual(codegen.compileMethods([0], 0), eager.entries);
+  const entry = testing.domainEmitEach("0", true);
+  assert.match(entry, /snowman/);
+  assert.equal(new TextDecoder().decode(testing.domainEmitEachBytes("0", true)), entry);
 });

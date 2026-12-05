@@ -52,11 +52,30 @@
 // plain shape instead, the same art with no mask, which bounds what any
 // cheaper clip (a scissor) could gain.
 //
+// --masked-filters N plays instead N sprites, each with a glow or a drop shadow under a script's
+// mask of its own, a disc beside it on the stage: what a filtered object's kept output costs when
+// its mask is drawn into it before the filters run. --mask-mode says what moves each frame:
+// moving (the masks, against their sprites; the default), together (the sprites and their masks,
+// by a script, alike), parent (a holder each pair is in), static (nothing, but a marker), the
+// two alpha-moving and alpha-static (as moving and static with both cached as bitmaps, so that
+// the masks clip by their alpha), or unmasked (as moving with no mask set, the discs drawn).
+// --mask-offset P stands each mask P pixels right of its sprite (0), as masks seldom stand on
+// their objects' origins: a fraction of a pixel, whose offset on the stage rounds otherwise
+// from frame to frame as the two move.
+//
 // --blends N plays instead N shapes alone in a blend mode each, over bands
 // of colour: half filled with a bitmap, half with a colour part clear, in
 // add, screen, multiply, lighten, overlay and hard light in turn, every
 // other one gliding each frame, as a game's effects and tinted art are:
-// what a blend mode costs an object that is one fill.
+// what a blend mode costs an object that is one fill. --blend-fills K cuts
+// the coloured ones into K fills that meet, as a SWF's art in a blend
+// mode often is; --blend-clips puts each shape in a clip of its own, which
+// takes the blend mode, as a SWF usually blends its art; --blend-fresh
+// draws under each shape in its clip the other in invert, which the shape
+// reads as its mode left it (SceneList.below). --blend-after F
+// draws the shapes normally till frame F, which gives each its blend mode,
+// as a script sets one on art drawn for a while (a part asked to be looked
+// into after its geometry's arrays were let go of: Parts.markFlat).
 //
 // --hover holds the mouse still over the stage's middle, as a user's often
 // is, for what a SWF with scripts does for it each frame: with --scripted
@@ -89,6 +108,11 @@
 // one child each frame; the rest stay still, as scenery beside animated art.
 // --toggle-branches N removes and reattaches those N branches every --toggle-every K frames.
 //
+// --still-crowd N plays instead a large scene that mostly stands still: N clips of 12 outlined
+// shapes, in 8 groups, as a crowded room's scenery and idle characters are, of which one in 32
+// plays, moving one part and swapping another's shape each frame, as a few animated characters
+// do: what walking a scene costs when 1% of its objects change (docs/renderer.md, "Spans").
+//
 // --town N plays instead a busy town: N characters, each of its own parts
 // (outlined in hairlines, as a game's are), on loops of different lengths:
 // every eighth one's body breathing, a uniform pulse of a few percent, limbs that turn
@@ -99,6 +123,15 @@
 // them scenery: N clips of eight clips of two shapes, every fourth glowing,
 // every fifth pulsing. What a crowded town's characters cost: new lines for
 // new stretches, filters and the frame's walks.
+//
+// --timelines N plays instead N sprites of their own, each a timeline of
+// --loop K frames (240) on which 12 parts move on every frame, every third
+// fading too, each named where first placed, as a SWF's tweened animations
+// are once laid out frame by frame: what its timelines hold in memory (with
+// --allocs, after a full collection) and what playing them costs.
+// --apart gives each sprite's parts a swell of their own phase, so that no two sprites draw their
+// outlines at one scale in a frame, as instances of an animation started apart do: each stroke
+// made at a scale is then one sprite's, drawn for a frame or a few and again a loop later.
 //
 // --pipelined waits for the GPU only every 30 frames, not after each, so
 // that its work goes on behind the next frames' as a page's does: the
@@ -156,6 +189,55 @@
 // whose curves bend with the frame, each moving on a path of its own: what
 // filling and stroking shapes anew costs.
 //
+// --burst N plays instead one shape in add that a script clears and fills
+// with N discs again each frame, over each other, as a burst of particles
+// or a glow is drawn: what a drawing of many fills in a blend mode costs
+// when it is never the same two frames running. --every K draws it again
+// every K-th frame instead, as particles on a timer are.
+//
+// --deck N plays instead one shape of N wobbly contours of 200 points, stacked almost on top of
+// each other, each turned a little from the last, filled even-odd (deck.ts), moving a pixel each
+// frame: the fill libtess2 is pathologically slow at, its crossings growing with the square of N
+// (#1104). --paint gradient or bitmap fills it with a linear gradient or a smoothed, repeating
+// bitmap instead of a colour (solid). --ratio-change makes it a morph shape placed at a new ratio
+// each frame, so that every frame tessellates it anew, as a tween of such a morph does.
+// --deck-turn T turns each contour T radians from the last rather than 0.004: at 1e-4, 80 to 100
+// contours come within hundredths of a pixel of each other, as a real morph's do at some ratios,
+// where lyon's triangles can fail the module's check both ways and libtess2 fills them. The
+// frames' tessellation (tess) is their draw's part spent in the tessellator, for every mode.
+//
+// --bitmaps N plays instead a SWF of N distinct lossless bitmaps, 128 by 128 each
+// (DefineBitsLossless2), of which --drawn K (N / 10 by default) fill shapes on the stage,
+// each moving a pixel each frame: what a library of bitmaps costs, most never shown, as an
+// application's SWFs define them. What the page holds after a full collection is their
+// pixels' memory; the first frame, their reading and drawing. With --respawn the K drawn are
+// the bitmaps themselves, placed on the timeline and each replaced by a new instance every
+// frame, as a SWF spawns copies of a bitmap symbol over and over: each a new store of the
+// bitmap's pixels, which another kept or let go of may have to make again.
+//
+// --gradients N plays instead N gradient fills, linear and radial in turn, of three stops, each
+// shared by --copies K (12) shapes (Graphics.copyFrom), all moving each frame, under --tint
+// none, a colour transform of their own that changes each frame and clamps no stop (scale), one
+// whose offsets clamp the stops (clamp), a fixed clamping one each (still), or LINEAR_RGB fills
+// under changing multipliers (linear). The last three take the transform into the stops, a ramp
+// for each copy (docs/architecture/compositing.md): what such ramps cost when many instances'
+// differ, made anew each frame. The transforms never come round again within a run. --size S
+// (36) makes the shapes S pixels a side.
+//
+// --still-shapes N plays instead N shapes of their own, each a wobbly outline of curves filled
+// with a gradient and a disc of a colour inside it, both outlined, standing still on a grid: what
+// the geometries of a library of distinct art hold once drawn (the geometry line). --change-every
+// K plays them on a loop of K frames that takes one shape away halfway and puts it back at its end,
+// an occasional change in a still scene's runs: its worst draw and tessellation (max) show what
+// the change costs.
+//
+// --drawn-once N plays instead N distinct shapes of the kind --still-shapes draws, --per-frame K
+// (20) of them shown on each frame and taken away on the next, each shown once in the loop: a large
+// application's art, most of it drawn for a while and never again. With --allocs and a run longer
+// than a shape's paths stand unread (5 s, display/tag-shapes.ts), what the page holds after a full
+// collection is what the shapes drawn keep; with more frames than the loop, a shape shown again is
+// tessellated and read from its tag again.
+//
 // --cpu-profile FILE samples the frames after the warm-up in Chrome's
 // profiler and writes the profile there (DevTools' Performance panel opens
 // it); the bench prints the functions that took the most time themselves.
@@ -163,24 +245,56 @@
 // With --counts, each run also gives per-frame means of what the renderer asked of GL: draw calls
 // and the draws they make, program, vertex array and framebuffer binds, uniform calls, stencil
 // state and clears, buffer and texture uploads and their bytes, readbacks, and lines stroked anew.
+// --census takes the renderer's census of each frame (census.ts; docs/renderer.md, "The census"):
+// sub-draws by how they were drawn; the fill runs, their lengths and what ended each; repeats
+// among the fills not merged, which instancing would draw as one; blend layers by what is drawn
+// inside them and how many hold the frame before's content; and objects the walk visited against
+// objects changed. Its methods are wrapped only when asked for, as --counts' are, so its frames'
+// times are not to be compared with others'.
 // --allocs samples the heap and gives the KB the frames allocated, the player's start left out;
-// --profile FILE also writes the sampled profile there, for DevTools' Memory panel to open. After
-// the frames, with the renderer still alive, it gives what the page holds after a full collection,
-// the JS heap and array buffers' data apart; --snapshot FILE also writes a heap snapshot then.
+// --profile FILE also writes the sampled profile there, for DevTools' Memory panel to open, and
+// lists the functions that allocated most. After the frames, with the renderer still alive, it
+// gives what the page holds after a full collection, the JS heap and array buffers' data apart;
+// --snapshot FILE also writes a heap snapshot then.
 //
 //   node tests/player/bench.ts [--shapes N | --rig N [--fresh] [--blurred | --filtered K] [--added] [--glide]
 //     [--colored [--fade]]
 //     | --pulse N [--loop K] [--line W] [--squash F]
 //     | --branches N | --toggle-branches N | --toggle N
-//     | --toggle-static N | --masks N [--unmasked] | --blends N | --scripted N [--still] | --town N
+//     | --toggle-static N | --still-shapes N [--change-every K] | --drawn-once N [--per-frame K] | --masks N [--unmasked] | --blends N [--blend-fills K] [--blend-clips]
+//     [--blend-fresh] [--blend-after F]
+//     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
+//     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --readback N [--opaque] | --stamps N | --pen N
-//     | --triangles N [--culled] | --redraw N | --vectors N | --text N [--normal | --device]] [--toggle-every K] [--frames N] [--idle K]
-//     [--swap] [--gpu] [--antialias] [--allocs [--profile FILE]] [--counts] [--pace MS]
+//     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device]
+//     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
+//     | --bitmaps N [--drawn K] [--respawn]
+//     | --gradients N [--copies K] [--size S] [--tint none|scale|clamp|still|linear]]
+//     [--toggle-every K]
+//     [--frames N] [--idle K]
+//     [--swap] [--gpu] [--antialias] [--allocs [--profile FILE]] [--counts] [--census] [--pace MS]
 //     [--hover] [--json] [--write-swf FILE] [--cpu-profile FILE] [--pipelined] [--snapshot FILE]
 //     [--checkout DIR] [--no-multi-draw]
+//   node tests/player/bench.ts --swf FILE [--frames N] [--resolution R] [--spike MS] [--top N]
+//     [--gpu] [--cpu-profile FILE] [--checkout DIR] [--census] [--no-multi-draw] [--json]
+//     [--bitmap-resolution display]
 //
 // --no-multi-draw hides WEBGL_multi_draw from the renderer, which then draws
-// as it does in a browser without it, as Firefox is.
+// as it does in a browser without it, as Firefox is; with --swf too.
+//
+// --swf FILE plays a SWF of one's own instead, in real time as the web element plays it
+// (page.ts, playSwf): each animation frame advances the player by the time passed, streamed
+// sound and all, and draws what changed, with the element's samples for the quality, at
+// --resolution R canvas pixels a stage pixel. It plays --frames N of the SWF's frames (all by
+// default) and lists the animation frames whose work took longer than one of the SWF's
+// (--spike MS), the worst --top N, with what the renderer did in each: programs linked and the
+// ms waited for them, programs first drawn with, buffers made and copied, textures uploaded,
+// filter passes, composites and morphs blended anew. --cpu-profile FILE samples the whole play
+// and names the functions each listed frame spent its time in. --census takes the renderer's
+// census of every frame drawn, as for a synthetic scene. --bitmap-resolution display keeps vector
+// art drawn into bitmaps at the canvas' resolution (RenderViewOptions' bitmapResolution), and
+// reports the texture that held. The SWF is only an argument: keep
+// one that may not be shared out of the repository.
 //
 // --checkout DIR plays another built checkout's packages (its packages/*/dist)
 // with this harness and SWF, to compare two builds run in turn.
@@ -192,11 +306,23 @@ import { resolve } from "node:path";
 import { zlibCompress } from "../../packages/format/dist/index.js";
 import * as w from "../swf-writer.ts";
 import { stemFont } from "./cases.ts";
-import { benchPlayer } from "./chrome.ts";
+import { formatCensus, framesFrom, summarise } from "./census.ts";
+import { benchPlayer, playPlayer } from "./chrome.ts";
+import { DECK_BOX, deckContours } from "./deck.ts";
 import { libraryAbcs } from "./libraries.ts";
 import { compiler } from "./scripts.ts";
 
 const args = process.argv.slice(2);
+/** What each --mask-mode moves (BenchMaskedFilters.as.template's MOTION), and how its masks clip. */
+const MASK_MODES: Record<string, { motion: number; alpha: boolean; masked: boolean }> = {
+  static: { motion: 0, alpha: false, masked: true },
+  moving: { motion: 1, alpha: false, masked: true },
+  together: { motion: 2, alpha: false, masked: true },
+  parent: { motion: 3, alpha: false, masked: true },
+  "alpha-static": { motion: 0, alpha: true, masked: true },
+  "alpha-moving": { motion: 1, alpha: true, masked: true },
+  unmasked: { motion: 1, alpha: false, masked: false },
+};
 const option = (name: string, fallback: number) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? Number(args[i + 1]) : fallback;
@@ -213,18 +339,57 @@ const toggleEvery = Math.max(1, option("toggle-every", 1));
 const idleRenders = option("idle", 0);
 const toggle = option("toggle", 0);
 const masks = option("masks", 0);
+const maskedFilters = option("masked-filters", 0);
+const maskMode = args.includes("--mask-mode") ? args[args.indexOf("--mask-mode") + 1] : "moving";
+const maskOffset = option("mask-offset", 0);
 const blends = option("blends", 0);
+const blendFills = Math.max(1, option("blend-fills", 1));
+const blendClips = args.includes("--blend-clips");
+const blendAfter = option("blend-after", 0);
+const blendFresh = args.includes("--blend-fresh");
 const scripted = option("scripted", 0);
 const pulse = option("pulse", 0);
 const town = option("town", 0);
+const timelines = option("timelines", 0);
+const stillCrowd = option("still-crowd", 0);
+const stillShapes = option("still-shapes", 0);
+const drawnOnce = option("drawn-once", 0);
+const shownPerFrame = Math.max(1, option("per-frame", 20));
 const scrolled = option("scroll", 0);
 const stamps = option("stamps", 0);
 const readback = option("readback", 0);
 const pen = option("pen", 0);
 const redraws = option("redraw", 0);
+const bursts = option("burst", 0);
+const burstEvery = Math.max(1, option("every", 1));
 const vectors = option("vectors", 0);
 const triangles = option("triangles", 0);
 const texts = option("text", 0);
+const deck = option("deck", 0);
+const bitmaps = option("bitmaps", 0);
+const gradients = option("gradients", 0);
+const copies = Math.max(1, option("copies", 12));
+const gradientSize = Math.max(2, option("size", 36));
+const tint = args.includes("--tint") ? args[args.indexOf("--tint") + 1] : "clamp";
+if (!["none", "scale", "clamp", "still", "linear"].includes(tint)) {
+  console.error("--tint is none, scale, clamp, still or linear");
+  process.exit(2);
+}
+const drawnBitmaps = Math.min(bitmaps, option("drawn", Math.max(1, Math.floor(bitmaps / 10))));
+const paint = args.includes("--paint") ? args[args.indexOf("--paint") + 1] : "solid";
+const ratioChange = args.includes("--ratio-change");
+const deckTurn = args.includes("--deck-turn")
+  ? Number(args[args.indexOf("--deck-turn") + 1])
+  : undefined;
+if (!["solid", "gradient", "bitmap"].includes(paint)) {
+  console.error("--paint is solid, gradient or bitmap");
+  process.exit(2);
+}
+if (!Object.hasOwn(MASK_MODES, maskMode)) {
+  console.error(`--mask-mode is ${Object.keys(MASK_MODES).join(", ")}`);
+  process.exit(2);
+}
+
 const cpuProfile = args.includes("--cpu-profile")
   ? args[args.indexOf("--cpu-profile") + 1]
   : undefined;
@@ -462,7 +627,7 @@ function rigSwf(
     sprite.push(w.showFrame());
   }
 
-  tags.push(w.sprite(20, loop, sprite));
+  tags.push(w.sprite(20, loop, [...sprite, w.end()]));
   const columns = Math.ceil(Math.sqrt(count));
   for (let i = 0; i < count; i++) {
     tags.push(
@@ -545,7 +710,7 @@ function pulseSwf(count: number, loop: number, line: number, squash = 1): Uint8A
     sprite.push(w.showFrame());
   }
 
-  tags.push(w.sprite(20, loop, sprite));
+  tags.push(w.sprite(20, loop, [...sprite, w.end()]));
   const columns = Math.ceil(Math.sqrt(count));
   for (let i = 0; i < count; i++) {
     tags.push(
@@ -650,12 +815,59 @@ function polygonPath(cx: number, cy: number, r: number, sides: number): w.PathCo
 }
 
 /**
+ * A polygon of `sides` around the origin, `r` twips to its corners, cut
+ * into `count` slices of colours that meet at its centre, as a
+ * SWF's shape writes fills that meet: each edge between two once, with the
+ * fill on each side.
+ */
+function slices(r: number, sides: number, count: number): Pick<w.ShapeSpec, "fills" | "paths"> {
+  // A DefineShape's colours, whose alpha it leaves out.
+  const colors = [0xb0d06030, 0xb03080d0, 0xb0e0c040, 0xb060c060, 0xb0a040c0, 0xb040c0c0];
+  const corner = (k: number): [number, number] => {
+    const t = (2 * Math.PI * k) / sides;
+    return [Math.round(r * Math.cos(t)), Math.round(r * Math.sin(t))];
+  };
+  const paths: w.ShapeSpec["paths"] = [];
+
+  for (let s = 0; s < count; s++) {
+    const from = Math.round((s * sides) / count);
+    const to = Math.round(((s + 1) * sides) / count);
+    const arc: w.PathCommand[] = [{ move: corner(from) }];
+
+    for (let k = from + 1; k <= to; k++) {
+      arc.push({ line: corner(k) });
+    }
+
+    paths.push({ fill1: s + 1, commands: arc });
+    // Turning clockwise, the slice on the right of a spoke going out begins at it.
+    if (count > 1) {
+      paths.push({
+        fill0: ((s + count - 1) % count) + 1,
+        fill1: s + 1,
+        commands: [{ move: [0, 0] }, { line: corner(from) }],
+      });
+    }
+  }
+
+  return { fills: Array.from({ length: count }, (_, s) => colors[s % colors.length]), paths };
+}
+
+/**
  * `count` shapes alone in a blend mode each over four bands of colour, on a
  * loop of 48 frames: half a polygon filled with a 16 by 16 bitmap, half one
- * of a colour part clear, in add, screen, multiply, lighten, overlay and
- * hard light in turn, every other one gliding (--blends).
+ * of a colour part clear, cut into `fills` slices of colours of their own
+ * that meet at its centre, in add, screen, multiply, lighten, overlay and
+ * hard light in turn, every other one gliding; or each in a clip that takes
+ * the blend mode, where `clips`, over the other shape in invert where
+ * `fresh` (--blends, --blend-fills, --blend-clips, --blend-fresh).
  */
-function blendsSwf(count: number): Uint8Array {
+function blendsSwf(
+  count: number,
+  fills: number,
+  clips: boolean,
+  after = 0,
+  fresh = false,
+): Uint8Array {
   const pixels: number[] = [];
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
@@ -698,13 +910,24 @@ function blendsSwf(count: number): Uint8Array {
       fills: [{ bitmap: 2, type: 0x42, matrix: { a: 40, d: 40 } }],
       paths: [{ fill1: 1, commands: polygonPath(0, 0, r, 24) }],
     }),
-    w.shape({
-      id: 4,
-      bounds: [-r, r, -r, r],
-      fills: [0xb0d06030],
-      paths: [{ fill1: 1, commands: polygonPath(0, 0, r, 24) }],
-    }),
+    w.shape({ id: 4, bounds: [-r, r, -r, r], ...slices(r, 24, fills) }),
   );
+  if (clips || fresh) {
+    for (const id of [3, 4]) {
+      const under = fresh
+        ? [w.place({ depth: 1, character: 7 - id, matrix: { tx: r / 2 }, blendMode: 10 })]
+        : [];
+      tags.push(
+        w.sprite(id + 2, 1, [
+          ...under,
+          w.place({ depth: 2, character: id }),
+          w.showFrame(),
+          w.end(),
+        ]),
+      );
+    }
+  }
+
   const modes = [8, 4, 3, 5, 13, 14];
   const loop = 48;
   const columns = Math.ceil(Math.sqrt(count * (WIDTH / HEIGHT)));
@@ -721,17 +944,26 @@ function blendsSwf(count: number): Uint8Array {
     tags.push(
       w.place({
         depth: i + 2,
-        character: 3 + (i % 2),
+        character: (clips || fresh ? 5 : 3) + (i % 2),
         matrix: at(i, 0),
-        blendMode: modes[Math.floor(i / 2) % modes.length],
+        blendMode: after > 0 ? undefined : modes[Math.floor(i / 2) % modes.length],
       }),
     );
   }
 
   tags.push(w.showFrame());
   for (let f = 1; f < loop; f++) {
-    for (let i = 1; i < count; i += 2) {
-      tags.push(w.place({ depth: i + 2, move: true, matrix: at(i, f) }));
+    // Each shape given its blend mode on frame `after`, the gliding ones moved as ever.
+    const all = after > 0 && f === after;
+    for (let i = all ? 0 : 1; i < count; i += all ? 1 : 2) {
+      tags.push(
+        w.place({
+          depth: i + 2,
+          move: true,
+          matrix: i % 2 ? at(i, f) : undefined,
+          blendMode: all ? modes[Math.floor(i / 2) % modes.length] : undefined,
+        }),
+      );
     }
 
     tags.push(w.showFrame());
@@ -799,7 +1031,7 @@ function masksSwf(count: number, unmasked: boolean): Uint8Array {
     panel.push(w.showFrame());
   }
 
-  tags.push(w.sprite(40, loop, panel));
+  tags.push(w.sprite(40, loop, [...panel, w.end()]));
   const columns = Math.ceil(Math.sqrt(count * 1.5));
   for (let i = 0; i < count; i++) {
     tags.push(
@@ -966,6 +1198,42 @@ function stampsSwf(count: number): Uint8Array {
   });
 }
 
+/** The masked filtered sprites' class (--masked-filters): COUNT sprites, each under a mask, moved as MOTION_VALUE says. */
+const MASKED_FILTERS_SOURCE = readFileSync(
+  new URL("./scripts/BenchMaskedFilters.as.template", import.meta.url),
+  "utf8",
+);
+
+/**
+ * `count` filtered sprites, each under a script's mask `offset` pixels right of it, moved as
+ * --mask-mode `mode` says.
+ */
+function maskedFiltersSwf(count: number, mode: string, offset: number): Uint8Array {
+  const { motion, alpha, masked } = MASK_MODES[mode];
+  const source = MASKED_FILTERS_SOURCE.replaceAll("COUNT", String(count))
+    .replaceAll("MOTION_VALUE", String(motion))
+    .replaceAll("OFFSET", String(offset))
+    .replaceAll("ALPHA", String(alpha))
+    .replaceAll("MASKED", String(masked));
+  const name = `BenchMaskedFilters${count}${mode.replace("-", "")}${String(offset).replace(/\W/g, "_")}`;
+  const abc = compiler()(name, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 30,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      w.doAbc(abc, name),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 /** The pen (--pen): COUNT dots and lines drawn and stamped each frame, sprites measured, others kept off the list. */
 const PEN_SOURCE = readFileSync(new URL("./scripts/BenchPen.as.template", import.meta.url), "utf8");
 
@@ -1111,6 +1379,59 @@ function vectorsSwf(count: number): Uint8Array {
   });
 }
 
+/** One shape in add, cleared and filled with N discs again every `every` frames (--burst). */
+function burstSwf(count: number, every: number): Uint8Array {
+  const source = `package {
+  import flash.display.BlendMode;
+  import flash.display.Shape;
+  import flash.display.Sprite;
+  import flash.events.Event;
+
+  public class Main extends Sprite {
+    private var burst:Shape = new Shape();
+    private var frame:int = 0;
+
+    public function Main() {
+      burst.blendMode = BlendMode.ADD;
+      addChild(burst);
+      addEventListener(Event.ENTER_FRAME, step);
+    }
+
+    private function step(e:Event):void {
+      frame++;
+      if (frame % ${every} != 0) {
+        return;
+      }
+
+      burst.graphics.clear();
+      for (var i:int = 0; i < ${count}; i++) {
+        var t:Number = frame * 0.03 + i * 0.37;
+        burst.graphics.beginFill(0x402010 + (i % 5) * 0x081020, 0.6);
+        burst.graphics.drawCircle(${WIDTH / 2} + Math.cos(t * 1.3 + i) * ${WIDTH / 3},
+          ${HEIGHT / 2} + Math.sin(t * 0.9 + i * 0.5) * ${HEIGHT / 3}, 10 + (i % 7) * 3);
+        burst.graphics.endFill();
+      }
+    }
+  }
+}`;
+  const abc = compiler()(`BenchBurst${count}x${every}`, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0x203040),
+      w.doAbc(abc, "Main"),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 /** N shapes cleared and drawn again each frame, moving (--redraw). */
 function redrawSwf(count: number): Uint8Array {
   const source = `package {
@@ -1151,6 +1472,85 @@ function redrawSwf(count: number): Uint8Array {
   }
 }`;
   const abc = compiler()(`BenchRedraw${count}`, source);
+  libraryAbcs();
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      w.doAbc(abc, "Main"),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
+ * `fills` gradient fills, each shared by `copies` shapes `size` pixels a side, moving, under
+ * colour transforms as `tint` says (--gradients, --copies, --size, --tint).
+ */
+function gradientsSwf(fills: number, copies: number, tint: string, size: number): Uint8Array {
+  const half = size / 2;
+  const mode = ["none", "scale", "clamp", "still", "linear"].indexOf(tint);
+  const source = `package {
+  import flash.display.*;
+  import flash.events.Event;
+  import flash.geom.*;
+
+  public class Main extends Sprite {
+    private var shapes:Vector.<Shape> = new Vector.<Shape>();
+    private var frame:int = 0;
+
+    public function Main() {
+      for (var j:int = 0; j < ${fills}; j++) {
+        var source:Shape = new Shape();
+        var box:Matrix = new Matrix();
+        box.createGradientBox(${size}, ${size}, j * 0.3, -${half}, -${half});
+        var first:uint = 0xff0000 + ((j * 2654435761) & 0x00ffff);
+        var last:uint = 0x0000ff + ((j * 40503) & 0xffff00);
+        source.graphics.beginGradientFill(j % 2 == 0 ? GradientType.LINEAR : GradientType.RADIAL,
+          [first, 0xffffff, last], [1, 0.8, 1], [0, 128, 255], box, SpreadMethod.PAD,
+          ${mode === 4 ? "InterpolationMethod.LINEAR_RGB" : "InterpolationMethod.RGB"});
+        source.graphics.drawRoundRect(-${half}, -${half}, ${size}, ${size}, 10, 10);
+        source.graphics.endFill();
+        for (var i:int = 0; i < ${copies}; i++) {
+          var shape:Shape = new Shape();
+          shape.graphics.copyFrom(source.graphics);
+          if (${mode} == 3) {
+            shape.transform.colorTransform = new ColorTransform(1, 1, 1, 1, 20 + i * 18, 0, 0, -40 - i * 6);
+          }
+
+          addChild(shape);
+          shapes.push(shape);
+        }
+      }
+
+      addEventListener(Event.ENTER_FRAME, step);
+    }
+
+    private function step(e:Event):void {
+      frame++;
+      for (var i:int = 0; i < shapes.length; i++) {
+        var shape:Shape = shapes[i];
+        var t:Number = frame * 0.02 + i * 0.37;
+        shape.x = ${WIDTH / 2} + Math.cos(t * 1.3 + i) * ${WIDTH / 2 - 30};
+        shape.y = ${HEIGHT / 2} + Math.sin(t * 0.9 + i * 0.5) * ${HEIGHT / 2 - 30};
+        // Never the same twice in a run: each frame's transforms are new.
+        var p:Number = 0.5 + 0.5 * Math.sin(frame * 0.05 + i * 0.37);
+        if (${mode} == 1 || ${mode} == 4) {
+          shape.transform.colorTransform = new ColorTransform(0.5 + p * 0.5, 1 - p * 0.4, 0.7 + p * 0.3, 1, 0, 0, 0, 0);
+        } else if (${mode} == 2) {
+          shape.transform.colorTransform = new ColorTransform(1, 1, 1, 1, 30 + p * 200, 0, 0, -30 - p * 120);
+        }
+      }
+    }
+  }
+}`;
+  const abc = compiler()(`BenchGradients${fills}x${copies}${tint}${size}`, source);
   libraryAbcs();
   return w.swf({
     width: WIDTH,
@@ -1272,6 +1672,74 @@ function trianglesSwf(count: number, culled: boolean): Uint8Array {
       w.end(),
     ],
   });
+}
+
+/**
+ * The timelines (--timelines): `count` sprites, each with frames of its own,
+ * `loop` of them, on which 12 parts move, every third fading as well; with `apart`, each sprite's
+ * parts swell on a phase of its own.
+ */
+function timelinesSwf(count: number, loop: number, apart: boolean): Uint8Array {
+  const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0xffffff)];
+  for (let i = 0; i < 4; i++) {
+    tags.push(part(11 + i, 6 + 2 * i));
+  }
+
+  for (let c = 0; c < count; c++) {
+    const sprite: Uint8Array[] = [];
+    for (let f = 0; f < loop; f++) {
+      const t = (2 * Math.PI * f) / loop;
+      for (let i = 0; i < 12; i++) {
+        const a = 0.5 * Math.sin(t * 2 + i + c);
+        const s = 0.6 + 0.3 * Math.sin(t * 3 + i + (apart ? c * 0.77 : 0));
+        const matrix = {
+          a: s * Math.cos(a),
+          b: s * Math.sin(a),
+          c: -s * Math.sin(a),
+          d: s * Math.cos(a),
+          tx: Math.round(500 * Math.cos(i + t)),
+          ty: Math.round(500 * Math.sin(i * 1.7 + t)),
+        };
+        const colorTransform =
+          i % 3 === 0 ? { mult: [1, 1, 1, 0.6 + 0.4 * Math.sin(t * 4 + i)] } : undefined;
+        sprite.push(
+          f === 0
+            ? w.place({
+                depth: i + 1,
+                character: 11 + (i % 4),
+                name: `part${i}`,
+                matrix,
+                colorTransform,
+              })
+            : w.place({ depth: i + 1, move: true, matrix, colorTransform }),
+        );
+      }
+
+      sprite.push(w.showFrame());
+    }
+
+    tags.push(w.sprite(100 + c, loop, [...sprite, w.end()]));
+  }
+
+  const columns = Math.ceil(Math.sqrt(count));
+  const scale = 2 / columns;
+  for (let c = 0; c < count; c++) {
+    tags.push(
+      w.place({
+        depth: c + 1,
+        character: 100 + c,
+        matrix: {
+          a: scale,
+          d: scale,
+          tx: Math.round(((c % columns) + 0.5) * (WIDTH / columns) * TWIPS),
+          ty: Math.round((Math.floor(c / columns) + 0.5) * (HEIGHT / columns) * TWIPS),
+        },
+      }),
+    );
+  }
+
+  tags.push(w.showFrame(), w.end());
+  return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: 1, tags });
 }
 
 /** The town's classes: the root, and each character's, whose frame scripts count its loops. */
@@ -1497,6 +1965,225 @@ const quantile = (values: number[], q: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
 };
 
+/**
+ * --still-crowd: `count` clips of 12 outlined shapes in 8 groups, each clip a quarter of its size and
+ * coloured, every 32nd one playing a loop of 24 frames that moves a part and swaps another's shape.
+ */
+function stillCrowdSwf(count: number): Uint8Array {
+  const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0xffffff)];
+  for (let id = 1; id <= 8; id++) {
+    tags.push(character(id));
+  }
+
+  // A clip's 12 parts, 4 across and 3 down, 800 twips apart.
+  const parts = (): Uint8Array[] =>
+    Array.from({ length: 12 }, (_, i) =>
+      w.place({
+        depth: i + 1,
+        character: 1 + ((i * 3) % 8),
+        matrix: { tx: (i % 4) * 800 + 400, ty: Math.floor(i / 4) * 800 + 400 },
+      }),
+    );
+  tags.push(w.sprite(20, 1, [...parts(), w.showFrame(), w.end()]));
+  const playing = [...parts(), w.showFrame()];
+  for (let frame = 1; frame < 24; frame++) {
+    playing.push(
+      w.place({ depth: 1, move: true, matrix: { tx: 400 + (frame % 8) * 40, ty: 400 } }),
+      w.place({ depth: 6, move: true, character: 1 + (frame % 8) }),
+      w.showFrame(),
+    );
+  }
+
+  tags.push(w.sprite(21, 24, [...playing, w.end()]));
+
+  // Clips on a grid over the stage, a cell each, a clip 3200 by 2400 twips scaled into it.
+  const across = Math.max(1, Math.ceil(Math.sqrt((count * WIDTH) / HEIGHT)));
+  const cell = (WIDTH * TWIPS) / across;
+  const scale = cell / 3200;
+  const groups = 8;
+  for (let g = 0; g < groups; g++) {
+    const contents: Uint8Array[] = [];
+    for (let k = g, depth = 1; k < count; k += groups, depth++) {
+      contents.push(
+        w.place({
+          depth,
+          character: k % 32 === 0 ? 21 : 20,
+          matrix: {
+            a: scale,
+            d: scale,
+            tx: Math.round((k % across) * cell),
+            ty: Math.round(Math.floor(k / across) * cell * 0.75),
+          },
+          colorTransform: { add: [(k * 37) % 64, -((k * 17) % 48), (k * 29) % 64, 0] },
+        }),
+      );
+    }
+
+    contents.push(w.showFrame(), w.end());
+    tags.push(w.sprite(30 + g, 1, contents), w.place({ depth: g + 1, character: 30 + g }));
+  }
+
+  tags.push(w.showFrame(), w.end());
+  return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: 1, tags });
+}
+
+/**
+ * Shape `id`, the `c`-th of a library of distinct art: a wobbly outline of 24 curves of radius `r`
+ * twips, filled with a linear gradient, a disc inside it of a colour, and both outlined.
+ */
+function wobblyShape(id: number, c: number, r: number): Uint8Array {
+  const edges = 24;
+  const wobble = (k: number) => 1 + 0.25 * Math.sin(k * 1.7 + c * 0.61) * Math.cos(c * 0.37 + k);
+  const point = (k: number, out: number): [number, number] => {
+    const t = (2 * Math.PI * k) / edges;
+    return [Math.round(out * r * Math.cos(t)), Math.round(out * r * Math.sin(t))];
+  };
+  const outline: w.PathCommand[] = [{ move: point(0, wobble(0)) }];
+  for (let k = 0; k < edges; k++) {
+    const [cx, cy] = point(k + 0.5, wobble(k + 0.5) * 1.15);
+    const [x, y] = point(k + 1, wobble((k + 1) % edges));
+    outline.push({ curve: [cx, cy, x, y] });
+  }
+
+  const d = Math.round(r * (0.25 + 0.1 * Math.sin(c)));
+  const disc: w.PathCommand[] = [
+    { move: [d, 0] },
+    { curve: [d, d, 0, d] },
+    { curve: [-d, d, -d, 0] },
+    { curve: [-d, -d, 0, -d] },
+    { curve: [d, -d, d, 0] },
+  ];
+  return w.shape({
+    id,
+    version: 3,
+    bounds: [-2 * r, 2 * r, -2 * r, 2 * r],
+    fills: [
+      {
+        type: 0x10,
+        matrix: { a: r / 16384, d: r / 16384, b: (c % 5) * 0.004 },
+        stops: [
+          [0, 0xff000000 | ((c * 0x2a6f3d) & 0xffffff)],
+          [255, 0xff000000 | ((c * 0x5d3b1f) & 0xffffff)],
+        ],
+      },
+      0xc0000000 | ((c * 0x1f3b5d) & 0xffffff),
+    ],
+    lines: [{ width: 20, color: 0xff202020 }],
+    paths: [
+      { fill1: 1, line: 1, commands: outline },
+      { fill1: 2, fill0: 1, line: 1, commands: disc },
+    ],
+  });
+}
+
+/**
+ * `count` shapes of their own, standing still on a grid (--still-shapes): each a wobbly outline of
+ * 24 curves filled with a linear gradient, a disc inside it of a colour, and both outlined, as a
+ * SWF's library of distinct art is shown at once. What their geometries hold once drawn.
+ */
+function stillShapesSwf(count: number, every = 0): Uint8Array {
+  const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0xffffff)];
+  const r = 400;
+  const across = Math.max(1, Math.ceil(Math.sqrt((count * WIDTH) / HEIGHT)));
+  const cell = (WIDTH * TWIPS) / across;
+  const scale = cell / (2.4 * r);
+  for (let c = 0; c < count; c++) {
+    const id = c + 1;
+    tags.push(
+      wobblyShape(id, c, r),
+      w.place({
+        depth: id,
+        character: id,
+        matrix: {
+          a: scale,
+          d: scale,
+          tx: Math.round((c % across) * cell + cell / 2),
+          ty: Math.round(Math.floor(c / across) * cell + cell / 2),
+        },
+      }),
+    );
+  }
+
+  tags.push(w.showFrame());
+  // A loop of `every` frames that takes one shape away halfway and puts it back at its end: an
+  // occasional change in a still scene's runs.
+  for (let f = 1; f < every; f++) {
+    if (f === every >> 1) {
+      tags.push(w.remove(Math.ceil(count / 2)));
+    } else if (f === every - 1) {
+      const c = Math.ceil(count / 2) - 1;
+      tags.push(
+        w.place({
+          depth: c + 1,
+          character: c + 1,
+          matrix: {
+            a: scale,
+            d: scale,
+            tx: Math.round((c % across) * cell + cell / 2),
+            ty: Math.round(Math.floor(c / across) * cell + cell / 2),
+          },
+        }),
+      );
+    }
+
+    tags.push(w.showFrame());
+  }
+
+  tags.push(w.end());
+  return w.swf({
+    width: WIDTH,
+    height: HEIGHT,
+    frameRate: 24,
+    frameCount: Math.max(1, every),
+    tags,
+  });
+}
+
+/**
+ * `count` distinct shapes (--drawn-once), `perFrame` of them shown on each frame and taken away on
+ * the next, each shown once in the loop: a large application's art, most of it drawn for a while
+ * and then not again, as a long session's rooms and items are. What it holds after a full
+ * collection is what the shapes keep once drawn.
+ */
+function drawnOnceSwf(count: number, perFrame: number): Uint8Array {
+  const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0xffffff)];
+  const r = 400;
+  for (let c = 0; c < count; c++) {
+    tags.push(wobblyShape(c + 1, c, r));
+  }
+
+  const across = Math.max(1, Math.ceil(Math.sqrt((perFrame * WIDTH) / HEIGHT)));
+  const cell = (WIDTH * TWIPS) / across;
+  const scale = cell / (2.4 * r);
+  const loop = Math.ceil(count / perFrame);
+  for (let f = 0; f < loop; f++) {
+    // The last frame may show fewer; the loop's first frame, played again, takes them all away.
+    for (let k = 0; k < perFrame && f * perFrame + k < count; k++) {
+      if (f > 0) {
+        tags.push(w.remove(k + 1));
+      }
+
+      tags.push(
+        w.place({
+          depth: k + 1,
+          character: f * perFrame + k + 1,
+          matrix: {
+            a: scale,
+            d: scale,
+            tx: Math.round((k % across) * cell + cell / 2),
+            ty: Math.round(Math.floor(k / across) * cell + cell / 2),
+          },
+        }),
+      );
+    }
+
+    tags.push(w.showFrame());
+  }
+
+  tags.push(w.end());
+  return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: loop, tags });
+}
+
 /** Detailed, coloured branches whose independent timelines should not repack each other's art. */
 function branchSwf(count: number): Uint8Array {
   const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0xffffff)];
@@ -1543,60 +2230,206 @@ function branchSwf(count: number): Uint8Array {
   return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: 1, tags });
 }
 
-const swf =
-  vectors > 0
-    ? vectorsSwf(vectors)
-    : redraws > 0
-      ? redrawSwf(redraws)
-      : pen > 0
-        ? penSwf(pen)
-        : texts > 0
-          ? args.includes("--device")
-            ? deviceTextSwf(texts)
-            : textSwf(texts, args.includes("--normal"))
-          : triangles > 0
-            ? trianglesSwf(triangles, args.includes("--culled"))
-            : scrolled > 0
-              ? scrollSwf(scrolled)
-              : readback > 0
-                ? readbackSwf(readback, args.includes("--opaque"))
-                : stamps > 0
-                  ? stampsSwf(stamps)
-                  : town > 0
-                    ? townSwf(town)
-                    : toggleBranches > 0
-                      ? branchSwf(toggleBranches)
-                      : toggle > 0
-                        ? toggleSwf(toggle)
-                        : toggleStatic > 0
-                          ? toggleStaticSwf(toggleStatic)
-                          : scripted > 0
-                            ? scriptedSwf(scripted, args.includes("--still"))
-                            : pulse > 0
-                              ? pulseSwf(
-                                  pulse,
-                                  option("loop", 96),
-                                  option("line", 1),
-                                  option("squash", 1),
-                                )
-                              : masks > 0
-                                ? masksSwf(masks, args.includes("--unmasked"))
-                                : blends > 0
-                                  ? blendsSwf(blends)
-                                  : branches > 0
-                                    ? branchSwf(branches)
-                                    : rig > 0
-                                      ? rigSwf(
-                                          rig,
-                                          args.includes("--swap"),
-                                          args.includes("--fresh"),
-                                          args.includes("--blurred") || filtered > 0,
-                                          args.includes("--glide"),
-                                        )
-                                      : synthetic();
-if (args.includes("--write-swf")) {
-  writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
-  process.exit(0);
+/**
+ * The deck (--deck): one shape of `count` crossing contours filled even-odd with `paint`, moving
+ * a pixel to and fro each frame; or, where `ratioChange`, a morph shape between two decks turned
+ * and wobbled apart, placed at a ratio of its own each frame, so that each frame needs new
+ * geometry.
+ */
+function deckSwf(count: number, paint: string, ratioChange: boolean, step?: number): Uint8Array {
+  const pixels: number[] = [];
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      pixels.push(...((x >> 2) % 2 === (y >> 2) % 2 ? [255, 230, 120, 40] : [255, 40, 90, 160]));
+    }
+  }
+
+  const [x0, x1, y0, y1] = DECK_BOX.map((v) => v * TWIPS);
+  const bounds: [number, number, number, number] = [x0, x1, y0, y1];
+  // The gradient's square, 32768 twips a side, over the deck's box.
+  const across = {
+    a: (x1 - x0) / 32768,
+    d: (y1 - y0) / 32768,
+    tx: (x0 + x1) / 2,
+    ty: (y0 + y1) / 2,
+  };
+  const paths = (contours: number[][]): w.PathCommand[][] =>
+    contours.map((points) => {
+      const at = (k: number): [number, number] => [
+        Math.round(points[k] * TWIPS),
+        Math.round(points[k + 1] * TWIPS),
+      ];
+      const commands: w.PathCommand[] = [{ move: at(0) }];
+      for (let k = 2; k < points.length; k += 2) {
+        commands.push({ line: at(k) });
+      }
+
+      commands.push({ line: at(0) });
+      return commands;
+    });
+  const tags: Uint8Array[] = [
+    w.backgroundColor(0xf0f0f0),
+    w.tag(
+      36,
+      Uint8Array.from([2, 0, 5, 16, 0, 16, 0, ...zlibCompress(Uint8Array.from(pixels))]),
+      true,
+    ),
+  ];
+  const start = paths(deckContours(count, 0, 0, step));
+  if (ratioChange) {
+    const end = paths(deckContours(count, 0.25, 1.5, step));
+    tags.push(
+      w.morphShape({
+        id: 1,
+        startBounds: bounds,
+        endBounds: bounds,
+        fills: [
+          paint === "gradient"
+            ? {
+                type: 0x10,
+                startMatrix: across,
+                endMatrix: { ...across, b: across.a / 2 },
+                stops: [
+                  [0, 0xff2040a0, 0, 0xff20a040],
+                  [255, 0xffe0a020, 255, 0xffa020e0],
+                ],
+              }
+            : paint === "bitmap"
+              ? {
+                  bitmap: 2,
+                  type: 0x40,
+                  startMatrix: { a: 40, d: 40 },
+                  endMatrix: { a: 30, d: 50 },
+                }
+              : { start: 0xff3366cc, end: 0xffcc6633 },
+        ],
+        start: start.map((commands) => ({ fill1: 1, commands })),
+        end,
+      }),
+    );
+  } else {
+    tags.push(
+      w.shape({
+        id: 1,
+        version: 3,
+        bounds,
+        fills: [
+          paint === "gradient"
+            ? {
+                type: 0x10,
+                matrix: across,
+                stops: [
+                  [0, 0xff2040a0],
+                  [255, 0xffe0a020],
+                ],
+              }
+            : paint === "bitmap"
+              ? { bitmap: 2, type: 0x40, matrix: { a: 40, d: 40 } }
+              : 0xff3366cc,
+        ],
+        paths: start.map((commands) => ({ fill1: 1, commands })),
+      }),
+    );
+  }
+
+  for (let frame = 0; frame < frames; frame++) {
+    tags.push(
+      w.place({
+        depth: 1,
+        ...(frame === 0 ? { character: 1 } : { move: true }),
+        ...(ratioChange
+          ? { ratio: Math.round((frame * 65535) / Math.max(1, frames - 1)) }
+          : { matrix: { tx: (frame % 2) * TWIPS } }),
+      }),
+      w.showFrame(),
+    );
+  }
+
+  tags.push(w.end());
+  return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: frames, tags });
+}
+
+/**
+ * `count` lossless bitmaps of their own pixels, the first `drawn` filling a
+ * square each on the stage, moving a pixel each frame (--bitmaps, --drawn).
+ */
+function bitmapsSwf(count: number, drawn: number, respawn: boolean): Uint8Array {
+  const SIDE = 128;
+  const tags: Uint8Array[] = [w.backgroundColor(0xf0f0f0)];
+  for (let i = 0; i < count; i++) {
+    // Bands of the bitmap's own colours, and a little noise, as art compresses.
+    const raw = new Uint8Array(SIDE * SIDE * 4);
+    const hue = (i * 47) & 0xff;
+    for (let p = 0; p < SIDE * SIDE; p++) {
+      const band = ((p % SIDE) >> 4) + ((p / SIDE) >> 4);
+      const noise = random() < 0.1 ? 16 : 0;
+      raw[p * 4] = 255;
+      raw[p * 4 + 1] = (hue + band * 23 + noise) & 0xff;
+      raw[p * 4 + 2] = (i + band * 41) & 0xff;
+      raw[p * 4 + 3] = (255 - hue + band * 7) & 0xff;
+    }
+
+    const id = i + 1;
+    tags.push(
+      w.tag(
+        36,
+        Uint8Array.from([id & 0xff, id >> 8, 5, SIDE, 0, SIDE, 0, ...zlibCompress(raw)]),
+        true,
+      ),
+    );
+  }
+
+  const side = SIDE * TWIPS;
+  const square: w.PathCommand[] = [
+    { move: [0, 0] },
+    { line: [side, 0] },
+    { line: [side, side] },
+    { line: [0, side] },
+    { line: [0, 0] },
+  ];
+  const across = Math.max(1, Math.floor(WIDTH / (SIDE / 2)));
+  const at = (k: number) => ({
+    tx: (k % across) * (SIDE / 2) * TWIPS,
+    ty:
+      (Math.floor(k / across) % Math.max(1, Math.floor(HEIGHT / (SIDE / 2)))) * (SIDE / 2) * TWIPS,
+  });
+  for (let k = 0; k < drawn && !respawn; k++) {
+    tags.push(
+      w.shape({
+        id: count + 1 + k,
+        version: 3,
+        bounds: [0, side, 0, side],
+        fills: [{ bitmap: k + 1, type: 0x41, matrix: { a: TWIPS, d: TWIPS } }],
+        paths: [{ fill1: 1, commands: square }],
+      }),
+    );
+  }
+
+  for (let frame = 0; frame < frames; frame++) {
+    for (let k = 0; k < drawn; k++) {
+      const { tx, ty } = at(k);
+      const matrix = { tx: tx + (frame % 2) * TWIPS, ty };
+      if (respawn) {
+        tags.push(
+          ...(frame === 0 ? [] : [w.remove(k + 1)]),
+          w.place({ depth: k + 1, character: k + 1, matrix }),
+        );
+      } else {
+        tags.push(
+          w.place({
+            depth: k + 1,
+            ...(frame === 0 ? { character: count + 1 + k } : { move: true }),
+            matrix,
+          }),
+        );
+      }
+    }
+
+    tags.push(w.showFrame());
+  }
+
+  tags.push(w.end());
+  return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: frames, tags });
 }
 
 // --checkout DIR plays another built checkout's packages with this harness, for an A/B.
@@ -1616,6 +2449,337 @@ if (checkout) {
   }
 }
 
+if (args.includes("--swf")) {
+  await playFile(args[args.indexOf("--swf") + 1]);
+  process.exit(0);
+}
+
+/**
+ * --swf: the SWF at `path` played in real time, as the web element plays it, and each animation
+ * frame's work timed: the frames that took longer than one of the SWF's listed with what the
+ * renderer did in them.
+ */
+async function playFile(path: string): Promise<void> {
+  const played = await playPlayer(new Uint8Array(readFileSync(path)), option("frames", 0), {
+    gpu: args.includes("--gpu"),
+    resolution: option("resolution", 1),
+    mounts,
+    cpuProfilePath: cpuProfile,
+    census: args.includes("--census"),
+    multiDraw: !args.includes("--no-multi-draw"),
+    bitmapResolution:
+      args.includes("--bitmap-resolution") &&
+      args[args.indexOf("--bitmap-resolution") + 1] === "display"
+        ? "display"
+        : "stage",
+  });
+  if (played.error) {
+    console.error(played.error);
+    process.exit(1);
+  }
+
+  const steps = played.steps;
+  const profile = cpuProfile ? readProfile(cpuProfile) : null;
+  const budget = 1000 / played.frameRate;
+  const spikeMs = option("spike", budget);
+  const total = steps.map((s) => s.advance + s.draw + s.gl);
+  // The animation frames that played a frame or drew: at 30 fps on a 60 Hz display, half do neither.
+  const working = total.filter((_, k) => steps[k].frames > 0 || steps[k].draw > 0);
+  const spikes = steps.map((s, k) => ({ ...s, k, ms: total[k] })).filter((s) => s.ms > spikeMs);
+  const linked = played.links.filter((l) => l.step >= 0);
+  const startupLinks = played.links.filter((l) => l.step < 0);
+  const playedFrames = steps.reduce((n, s) => n + s.frames, 0);
+  const seconds = (steps.at(-1)?.at ?? 0) / 1000;
+  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+  const round = (v: number) => Math.round(v * 100) / 100;
+  // The animation frames that played more than one of the SWF's, catching up, and none.
+  const doubled = steps.filter((s) => s.frames > 1).length;
+  const drew = steps.filter((t) => t.draw > 0);
+  const report = {
+    renderer: played.gpu,
+    parallel: played.parallel,
+    resolution: option("resolution", 1),
+    samples: played.samples,
+    frameRate: played.frameRate,
+    frameCount: played.frameCount,
+    frames: playedFrames,
+    seconds: round(seconds),
+    // Of the SWF's frames, the share its rate asked for in that time that played.
+    kept: round(playedFrames / Math.max(1, seconds * played.frameRate)),
+    firstFrameMs: round(played.first),
+    rendererMadeMs: round(played.renderer),
+    startupLinks: startupLinks.length,
+    startupLinkMs: round(sum(startupLinks.map((l) => l.ms))),
+    links: linked.length,
+    linkMs: round(sum(linked.map((l) => l.ms))),
+    worstLinkMs: round(Math.max(0, ...linked.map((l) => l.ms))),
+    step: {
+      median: round(quantile(working, 0.5)),
+      p90: round(quantile(working, 0.9)),
+      p99: round(quantile(working, 0.99)),
+      max: round(Math.max(0, ...total)),
+    },
+    doubled,
+    // Of the frames that drew, the median ms drawing and waiting for the GPU.
+    drawMedian: round(
+      quantile(
+        drew.map((t) => t.draw),
+        0.5,
+      ),
+    ),
+    glMedian: round(
+      quantile(
+        drew.map((t) => t.gl),
+        0.5,
+      ),
+    ),
+    displayMB: round(played.displayBytes / 2 ** 20),
+    spikeMs: round(spikeMs),
+    spikes: spikes.map((s) => ({
+      ...(profile ? { functions: within(profile, s.begun, s.ms) } : {}),
+      // The frame shown after it: 0 before the first.
+      frame: s.played + s.frames,
+      frames: s.frames,
+      atS: round(s.at / 1000),
+      ms: round(s.ms),
+      advance: round(s.advance),
+      draw: round(s.draw),
+      gl: round(s.gl),
+      work: Object.fromEntries(Object.entries(s.work).map(([key, v]) => [key, round(v)])),
+    })),
+    ...(args.includes("--census") ? { census: summarise(framesFrom(played.census, 0)) } : {}),
+  };
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(report));
+    return;
+  }
+
+  const ms = (v: number) => `${v.toFixed(1)} ms`;
+  console.log(
+    `${path.split("/").at(-1)}: ${report.frames} of ${report.frameCount} frames at ${report.frameRate} fps in ${report.seconds} s (${Math.round(report.kept * 100)}% of its rate kept), drawn by ${report.renderer}${report.parallel ? ", compiling in parallel" : ""} at ${report.resolution}x, ${report.samples} samples`,
+  );
+  console.log(
+    `  start   first frame ${ms(report.firstFrameMs)}, renderer made in ${ms(report.rendererMadeMs)} with ${report.startupLinks} programs linked (${ms(report.startupLinkMs)})`,
+  );
+  console.log(
+    `  links   ${report.links} while playing, ${ms(report.linkMs)} in all, the worst ${ms(report.worstLinkMs)}`,
+  );
+  console.log(
+    `  step    median ${ms(report.step.median)}  p90 ${ms(report.step.p90)}  p99 ${ms(report.step.p99)}  max ${ms(report.step.max)}; ${doubled} played more than one frame`,
+  );
+  if (report.displayMB > 0) {
+    console.log(`  bitmaps ${report.displayMB} MB of texture at display resolution`);
+  }
+  console.log(`  spikes  ${spikes.length} over ${ms(spikeMs)}:`);
+  const shown = option("top", 40);
+  // The worst, listed in order of play.
+  const worst = [...report.spikes]
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, shown)
+    .sort((a, b) => a.frame - b.frame);
+  for (const spike of worst) {
+    const work = Object.entries(spike.work)
+      .map(([key, v]) => `${key} ${v}`)
+      .join(", ");
+    console.log(
+      `    frame ${String(spike.frame).padStart(5)}${spike.frames > 1 ? ` (${spike.frames} played)` : ""} ${spike.atS.toFixed(1).padStart(6)} s  ${ms(spike.ms).padStart(9)} (advance ${spike.advance.toFixed(1)}, draw ${spike.draw.toFixed(1)}, gl ${spike.gl.toFixed(1)})  ${work}`,
+    );
+    for (const line of spike.functions ?? []) {
+      console.log(`        ${line}`);
+    }
+  }
+  if (spikes.length > shown) {
+    console.log(`    and ${spikes.length - shown} more (--top N, --json)`);
+  }
+
+  if (report.census) {
+    console.log(formatCensus(report.census).join("\n"));
+  }
+}
+
+/** A sampled profile's samples, each at its time, and the frames they were taken in. */
+interface SampledProfile {
+  /** When playSwf's steps were timed from, in the profile's clock (µs). */
+  startTime: number;
+  times: Float64Array;
+  samples: number[];
+  frames: Map<number, { functionName: string; url: string; lineNumber: number }>;
+}
+
+function readProfile(path: string): SampledProfile {
+  const profile = JSON.parse(readFileSync(path, "utf8")) as {
+    startTime: number;
+    nodes: {
+      id: number;
+      callFrame: { functionName: string; url: string; lineNumber: number };
+      children?: number[];
+    }[];
+    samples: number[];
+    timeDeltas: number[];
+  };
+  const times = new Float64Array(profile.samples.length);
+  let t = profile.startTime;
+  for (let i = 0; i < times.length; i++) {
+    t += profile.timeDeltas[i];
+    times[i] = t;
+  }
+
+  // The steps are timed from the page's profileMark, its first sample.
+  const marks = new Set(
+    profile.nodes.filter((n) => n.callFrame.functionName === "profileMark").map((n) => n.id),
+  );
+  const mark = profile.samples.findIndex((id) => marks.has(id));
+  // A sample in wasm counts to the JS function that called into it: a tessellator's, a stroker's.
+  const callers = new Map<number, number>();
+  for (const node of profile.nodes) {
+    for (const child of node.children ?? []) {
+      callers.set(child, node.id);
+    }
+  }
+  const frames = new Map(profile.nodes.map((n) => [n.id, n.callFrame]));
+  const named = (id: number) => {
+    let at: number | undefined = id;
+    while (
+      at !== undefined &&
+      /^(wasm-function|js-to-wasm|wasm-to-js)/.test(frames.get(at)?.functionName ?? "")
+    ) {
+      at = callers.get(at);
+    }
+
+    return at ?? id;
+  };
+  return {
+    startTime: mark >= 0 ? times[mark] : profile.startTime,
+    times,
+    samples: profile.samples.map(named),
+    frames,
+  };
+}
+
+/**
+ * The functions that took the most time themselves in `profile` between `from` ms after the
+ * steps' start and `ms` later, each with its ms: what a spike's frame spent its time on.
+ */
+function within(profile: SampledProfile, from: number, ms: number): string[] {
+  const { startTime, times, samples, frames } = profile;
+  const begin = startTime + from * 1000;
+  const end = begin + ms * 1000;
+  const self = new Map<string, number>();
+  for (let i = 0; i < times.length; i++) {
+    if (times[i] < begin || times[i] >= end) {
+      continue;
+    }
+
+    const frame = frames.get(samples[i]);
+    if (!frame || frame.functionName === "(idle)") {
+      continue;
+    }
+
+    const dt = ((times[i + 1] ?? times[i]) - times[i]) / 1000;
+    const name = `${frame.functionName || "(anonymous)"} ${frame.url
+      .replace(/[?#].*/, "")
+      .split("/")
+      .slice(-2)
+      .join("/")}:${frame.lineNumber + 1}`;
+    self.set(name, (self.get(name) ?? 0) + dt);
+  }
+
+  return [...self]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, t]) => `${t.toFixed(1)} ms ${name}`);
+}
+
+const swf =
+  bitmaps > 0
+    ? bitmapsSwf(bitmaps, drawnBitmaps, args.includes("--respawn"))
+    : deck > 0
+      ? deckSwf(deck, paint, ratioChange, deckTurn)
+      : vectors > 0
+        ? vectorsSwf(vectors)
+        : redraws > 0
+          ? redrawSwf(redraws)
+          : bursts > 0
+            ? burstSwf(bursts, burstEvery)
+            : pen > 0
+              ? penSwf(pen)
+              : texts > 0
+                ? args.includes("--device")
+                  ? deviceTextSwf(texts)
+                  : textSwf(texts, args.includes("--normal"))
+                : triangles > 0
+                  ? trianglesSwf(triangles, args.includes("--culled"))
+                  : scrolled > 0
+                    ? scrollSwf(scrolled)
+                    : readback > 0
+                      ? readbackSwf(readback, args.includes("--opaque"))
+                      : stamps > 0
+                        ? stampsSwf(stamps)
+                        : town > 0
+                          ? townSwf(town)
+                          : timelines > 0
+                            ? timelinesSwf(timelines, option("loop", 240), args.includes("--apart"))
+                            : stillCrowd > 0
+                              ? stillCrowdSwf(stillCrowd)
+                              : stillShapes > 0
+                                ? stillShapesSwf(stillShapes, option("change-every", 0))
+                                : drawnOnce > 0
+                                  ? drawnOnceSwf(drawnOnce, shownPerFrame)
+                                  : toggleBranches > 0
+                                    ? branchSwf(toggleBranches)
+                                    : toggle > 0
+                                      ? toggleSwf(toggle)
+                                      : toggleStatic > 0
+                                        ? toggleStaticSwf(toggleStatic)
+                                        : scripted > 0
+                                          ? scriptedSwf(scripted, args.includes("--still"))
+                                          : pulse > 0
+                                            ? pulseSwf(
+                                                pulse,
+                                                option("loop", 96),
+                                                option("line", 1),
+                                                option("squash", 1),
+                                              )
+                                            : masks > 0
+                                              ? masksSwf(masks, args.includes("--unmasked"))
+                                              : maskedFilters > 0
+                                                ? maskedFiltersSwf(
+                                                    maskedFilters,
+                                                    maskMode,
+                                                    maskOffset,
+                                                  )
+                                                : blends > 0
+                                                  ? blendsSwf(
+                                                      blends,
+                                                      blendFills,
+                                                      blendClips,
+                                                      blendAfter,
+                                                      blendFresh,
+                                                    )
+                                                  : branches > 0
+                                                    ? branchSwf(branches)
+                                                    : rig > 0
+                                                      ? rigSwf(
+                                                          rig,
+                                                          args.includes("--swap"),
+                                                          args.includes("--fresh"),
+                                                          args.includes("--blurred") ||
+                                                            filtered > 0,
+                                                          args.includes("--glide"),
+                                                        )
+                                                      : gradients > 0
+                                                        ? gradientsSwf(
+                                                            gradients,
+                                                            copies,
+                                                            tint,
+                                                            gradientSize,
+                                                          )
+                                                        : synthetic();
+if (args.includes("--write-swf")) {
+  writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
+  process.exit(0);
+}
+
 const result = await benchPlayer(swf, frames, {
   gpu: args.includes("--gpu"),
   mounts,
@@ -1631,6 +2795,7 @@ const result = await benchPlayer(swf, frames, {
   hover: args.includes("--hover"),
   snapshotPath: args.includes("--snapshot") ? args[args.indexOf("--snapshot") + 1] : undefined,
   metered: args.includes("--counts"),
+  census: args.includes("--census"),
   multiDraw: !args.includes("--no-multi-draw"),
 });
 if (result.error) {
@@ -1656,46 +2821,70 @@ const tick = result.tick.slice(WARMUP);
 const draw = result.draw.slice(WARMUP);
 const gl = result.gl.slice(WARMUP);
 const total = tick.map((t, i) => t + draw[i] + gl[i]);
-const stats = (values: number[]) => ({ median: quantile(values, 0.5), p90: quantile(values, 0.9) });
+const stats = (values: number[]) => ({
+  median: quantile(values, 0.5),
+  p90: quantile(values, 0.9),
+  max: values.length > 0 ? Math.max(...values) : 0,
+});
+const tessellation = result.tessellation.slice(WARMUP);
 const summary = {
   shapes:
-    vectors > 0
-      ? `${vectors} shapes built once, moving and turning`
-      : redraws > 0
-        ? `${redraws} shapes drawn anew each frame`
-        : pen > 0
-          ? `pen of ${pen}`
-          : texts > 0
-            ? `${texts} text fields, ${args.includes("--device") ? "device font" : args.includes("--normal") ? "normal" : "advanced"}`
-            : triangles > 0
-              ? `${triangles} textured triangles drawn each frame${args.includes("--culled") ? ", culled" : ""}`
-              : scrolled > 0
-                ? `scrolled bitmap of ${scrolled}`
-                : readback > 0
-                  ? `readback of ${readback} edges${args.includes("--opaque") ? ", opaque" : ""}`
-                  : town > 0
-                    ? `town of ${town}`
-                    : toggleBranches > 0
-                      ? `toggle of ${toggleBranches} branches`
-                      : toggle > 0
-                        ? `toggle of ${toggle}`
-                        : toggleStatic > 0
-                          ? `static toggle of ${toggleStatic}`
-                          : scripted > 0
-                            ? `scripted rig of ${scripted}${args.includes("--still") ? ", still" : ""}`
-                            : pulse > 0
-                              ? `pulsing rig of ${pulse}, loop of ${option("loop", 96)}, lines ${option("line", 1)} twips${pace > 0 ? `, ${pace} ms apart` : ""}`
-                              : masks > 0
-                                ? `${masks} masked lists${args.includes("--unmasked") ? ", unmasked" : ""}`
-                                : blends > 0
-                                  ? `${blends} blended shapes`
-                                  : branches > 0
-                                    ? `${branches} branches`
-                                    : rig > 0
-                                      ? `rig of ${rig}${["swap", "fresh", "blurred", "glide"].map((o) => (args.includes(`--${o}`) ? `, ${o}` : "")).join("")}${filtered > 0 ? `, every ${ordinal(filtered)} part blurred` : ""}${added ? ", added" : ""}`
-                                      : shapes,
+    bitmaps > 0
+      ? `${bitmaps} bitmaps, ${drawnBitmaps} drawn${args.includes("--respawn") ? ", a new instance each frame" : ""}`
+      : deck > 0
+        ? `deck of ${deck} contours, ${paint}, ${ratioChange ? "a new ratio each frame" : "moving"}`
+        : vectors > 0
+          ? `${vectors} shapes built once, moving and turning`
+          : redraws > 0
+            ? `${redraws} shapes drawn anew each frame`
+            : bursts > 0
+              ? `${bursts} discs drawn anew ${burstEvery > 1 ? `every ${burstEvery} frames` : "each frame"} in add`
+              : pen > 0
+                ? `pen of ${pen}`
+                : texts > 0
+                  ? `${texts} text fields, ${args.includes("--device") ? "device font" : args.includes("--normal") ? "normal" : "advanced"}`
+                  : triangles > 0
+                    ? `${triangles} textured triangles drawn each frame${args.includes("--culled") ? ", culled" : ""}`
+                    : scrolled > 0
+                      ? `scrolled bitmap of ${scrolled}`
+                      : readback > 0
+                        ? `readback of ${readback} edges${args.includes("--opaque") ? ", opaque" : ""}`
+                        : town > 0
+                          ? `town of ${town}`
+                          : timelines > 0
+                            ? `${timelines} timelines of ${option("loop", 240)} frames${args.includes("--apart") ? ", apart" : ""}`
+                            : stillCrowd > 0
+                              ? `still crowd of ${stillCrowd}, one in 32 playing`
+                              : stillShapes > 0
+                                ? `${stillShapes} distinct shapes, standing still`
+                                : drawnOnce > 0
+                                  ? `${drawnOnce} distinct shapes, ${shownPerFrame} shown a frame, each once`
+                                  : toggleBranches > 0
+                                    ? `toggle of ${toggleBranches} branches`
+                                    : toggle > 0
+                                      ? `toggle of ${toggle}`
+                                      : toggleStatic > 0
+                                        ? `static toggle of ${toggleStatic}`
+                                        : scripted > 0
+                                          ? `scripted rig of ${scripted}${args.includes("--still") ? ", still" : ""}`
+                                          : pulse > 0
+                                            ? `pulsing rig of ${pulse}, loop of ${option("loop", 96)}, lines ${option("line", 1)} twips${pace > 0 ? `, ${pace} ms apart` : ""}`
+                                            : masks > 0
+                                              ? `${masks} masked lists${args.includes("--unmasked") ? ", unmasked" : ""}`
+                                              : maskedFilters > 0
+                                                ? `${maskedFilters} filtered sprites under masks, ${maskMode}${maskOffset ? `, ${maskOffset} px apart` : ""}`
+                                                : blends > 0
+                                                  ? `${blends} blended shapes${blendFills > 1 ? `, ${blendFills} fills to a coloured one` : ""}${blendClips || blendFresh ? ", each in a blended clip" : ""}${blendFresh ? " over the other in invert" : ""}`
+                                                  : branches > 0
+                                                    ? `${branches} branches`
+                                                    : rig > 0
+                                                      ? `rig of ${rig}${["swap", "fresh", "blurred", "glide"].map((o) => (args.includes(`--${o}`) ? `, ${o}` : "")).join("")}${filtered > 0 ? `, every ${ordinal(filtered)} part blurred` : ""}${added ? ", added" : ""}`
+                                                      : gradients > 0
+                                                        ? `${gradients} gradients, ${copies} copies each, ${gradientSize} pixels, tint ${tint}`
+                                                        : shapes,
   counts: result.counts,
   heapMb: result.heap.map((b) => Math.round(b / 1e5) / 10),
+  geometry: result.geometry,
   retainedMb: {
     heap: Math.round(result.retained.heap / 1e5) / 10,
     buffers: Math.round(result.retained.buffers / 1e5) / 10,
@@ -1707,12 +2896,17 @@ const summary = {
   tick: stats(tick),
   draw: stats(draw),
   gl: stats(gl),
+  tessellation: stats(tessellation),
   frame: stats(total),
   // The frames' mean, whole: pipelined, the time the slower of the page and the GPU takes a frame.
   frameMean: Math.round((total.reduce((a, b) => a + b, 0) / total.length) * 100) / 100,
   idle: stats(result.idle.slice(WARMUP * idleRenders)),
   // Each counter's mean over the measured frames: draws, binds, uploads, lines stroked.
   ...(args.includes("--counts") ? { perFrame: perFrame(result.meters.slice(WARMUP)) } : {}),
+  // Frames are numbered from 2, as the meters are: those after the warm-up.
+  ...(args.includes("--census")
+    ? { census: summarise(framesFrom(result.census, WARMUP + 2)) }
+    : {}),
   ...(args.includes("--allocs")
     ? { allocatedKbPerFrame: Math.round(result.allocated / 1024 / (frames - 1)) }
     : {}),
@@ -1762,6 +2956,45 @@ function selfTimes(path: string, measured: number): { areas: string[]; functions
   return { areas: top(areas, 12), functions: top(functions, 30) };
 }
 
+interface AllocNode {
+  callFrame: { functionName: string; url: string; lineNumber: number };
+  selfSize: number;
+  children: AllocNode[];
+}
+
+/**
+ * A sampled heap profile's bytes by the function that allocated them, in KB a frame: those under
+ * the bench's frames' tick and render alone, as allocatedKbPerFrame counts them.
+ */
+function allocSites(path: string, measured: number): string[] {
+  const profile = JSON.parse(readFileSync(path, "utf8")) as { head: AllocNode };
+  const sites = new Map<string, number>();
+  const walk = (node: AllocNode, inBench: boolean, inFrame: boolean): void => {
+    const { functionName, url, lineNumber } = node.callFrame;
+    const bench = inBench || functionName === "benchSwf";
+    const frame = inFrame || (bench && (functionName === "tick" || functionName === "render"));
+    if (frame && node.selfSize > 0) {
+      const file = url
+        .replace(/[?#].*/, "")
+        .split("/")
+        .slice(-2)
+        .join("/");
+      const name = `${functionName || "(anonymous)"} ${file}:${lineNumber + 1}`;
+      sites.set(name, (sites.get(name) ?? 0) + node.selfSize);
+    }
+
+    for (let i = 0; i < node.children.length; i++) {
+      walk(node.children[i], bench, frame);
+    }
+  };
+  walk(profile.head, false, false);
+
+  return [...sites]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 20)
+    .map(([k, v]) => `${(v / 1024 / measured).toFixed(1).padStart(7)} KB  ${k}`);
+}
+
 if (args.includes("--json")) {
   console.log(JSON.stringify(summary));
 } else {
@@ -1775,9 +3008,22 @@ if (args.includes("--json")) {
   console.log(
     `  held    ${summary.retainedMb.heap} MB of JS heap and ${summary.retainedMb.buffers} MB of array buffers after a full collection`,
   );
+  if (result.geometry) {
+    const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
+    const g = result.geometry;
+    console.log(
+      `  geometry ${g.count} held, their CPU copies ${mb(g.bufferBytes)} MB of buffers (${mb(g.vertexBytes)} MB vertices, ${mb(g.indexBytes)} MB indices; ${mb(g.smallBufferBytes)} MB small, ${mb(g.glyphBufferBytes)} MB glyph quads); the atlas's indices ${mb(g.ownBytes ?? 0)} MB`,
+    );
+  }
+
   console.log(`  tick    median ${ms(summary.tick.median)}  p90 ${ms(summary.tick.p90)}`);
-  console.log(`  draw    median ${ms(summary.draw.median)}  p90 ${ms(summary.draw.p90)}`);
+  console.log(
+    `  draw    median ${ms(summary.draw.median)}  p90 ${ms(summary.draw.p90)}  max ${ms(summary.draw.max)}`,
+  );
   console.log(`  gl      median ${ms(summary.gl.median)}  p90 ${ms(summary.gl.p90)}`);
+  console.log(
+    `  tess    median ${ms(summary.tessellation.median)}  p90 ${ms(summary.tessellation.p90)}  max ${ms(summary.tessellation.max)} (of the draw)`,
+  );
   if (idleRenders > 0) {
     console.log(
       `  idle    median ${ms(summary.idle.median)}  p90 ${ms(summary.idle.p90)} a render`,
@@ -1795,6 +3041,22 @@ if (args.includes("--json")) {
   console.log(
     `  frame   median ${ms(summary.frame.median)}  p90 ${ms(summary.frame.p90)}  mean ${ms(summary.frameMean)}`,
   );
+  if (summary.allocatedKbPerFrame !== undefined) {
+    console.log(`  allocs  ${summary.allocatedKbPerFrame} KB a frame, sampled`);
+    if (profile) {
+      console.log("  allocated a frame, by function:");
+      console.log(
+        allocSites(profile, frames - 1)
+          .map((line) => `    ${line}`)
+          .join("\n"),
+      );
+    }
+  }
+
+  if (summary.census) {
+    console.log(formatCensus(summary.census).join("\n"));
+  }
+
   if (cpuProfile) {
     // Profiled from the 12th frame (page.ts, PROFILED_FROM) to the last.
     const { areas, functions } = selfTimes(cpuProfile, frames - 11);

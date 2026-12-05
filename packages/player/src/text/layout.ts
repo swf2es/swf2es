@@ -7,7 +7,7 @@ import { type Font, type Glyph, glyphOf } from "@swf2es/format";
 import { deviceMetrics, type FontSet } from "./fonts.js";
 import type { CharFormat } from "./text.js";
 
-const TWIPS = 20;
+export const TWIPS = 20;
 /** The gutter: 2 pixels between the field's edge and its text, each side. */
 export const GUTTER = 2 * TWIPS;
 const BULLET = 36 * TWIPS;
@@ -504,22 +504,58 @@ export function shownLines(field: { layout: TextLayout; height: number }, first:
   return Math.max(1, n);
 }
 
-/** The last first line a scroll can show: the lines after it fit the field's height. */
-export function maxScrollV(field: { layout: TextLayout; height: number }): number {
-  const lines = field.layout.lines;
-  const room = field.height * TWIPS - 2 * GUTTER;
-  let used = 0;
-  let first = lines.length;
-  while (first > 0) {
-    const line = lines[first - 1];
-    const next = used + line.ascent + line.descent + (first < lines.length ? line.leading : 0);
-    if (next > room && first < lines.length) {
-      break;
-    }
+/** The room for text across a field, inside its gutters, in twips; none where it is narrower. */
+export function roomH(field: { width: number }): number {
+  return Math.max(0, Math.round(field.width * TWIPS) - 2 * GUTTER);
+}
 
-    used = next;
-    first--;
+/**
+ * How far a field's text scrolls sideways, in twips: the furthest a line
+ * reaches past the room inside the gutters, its margin, block indent,
+ * indent and alignment in but not the right margin, and an input field's
+ * a quarter of the room further, the step its caret scrolls it by (adl;
+ * the corpus's `edittext_max_scroll_h_basic`). None for a field that wraps.
+ */
+export function maxScrollH(field: {
+  layout: TextLayout;
+  width: number;
+  wordWrap: boolean;
+  type: string;
+}): number {
+  if (field.wordWrap) {
+    return 0;
   }
 
-  return Math.max(1, first + 1);
+  let reach = 0;
+  for (const line of field.layout.lines) {
+    reach = Math.max(reach, Math.max(0, line.x - GUTTER) + line.width);
+  }
+
+  const room = roomH(field);
+  const over = reach - room + (field.type === "input" ? Math.floor(room / 4) : 0);
+  return Math.max(0, over);
+}
+
+/**
+ * The last first line a scroll can show: the first whose top is no further
+ * above the text's bottom, textHeight down, than the field's height inside
+ * its gutters. The empty line a final newline leaves in a field other than
+ * an input one counts nothing in textHeight, so a field scrolls to it only
+ * where no line fits (adl; the corpus's `edittext_max_scroll_v_basic`).
+ */
+export function maxScrollV(field: { layout: TextLayout; height: number }): number {
+  const lines = field.layout.lines;
+  if (lines.length === 0) {
+    return 1;
+  }
+
+  const room = field.height * TWIPS - 2 * GUTTER;
+  const top = lines[0].y + field.layout.height - room;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].y >= top) {
+      return i + 1;
+    }
+  }
+
+  return lines.length;
 }

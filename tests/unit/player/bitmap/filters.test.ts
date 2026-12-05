@@ -252,6 +252,36 @@ test("a filter's rect grows as adl's generateFilterRect grows it", () => {
   assert.deepEqual(grown(bevel), [9, 9, 9, 9]);
 });
 
+test("the bitmap of a display object's filters on the stage rounds a glow's reach half up", () => {
+  const r = { x: 0, y: 0, width: 10, height: 10 };
+  const reach = (kind: FilterKind, blur: number, quality: number, onScreen: boolean) =>
+    -filterRect(r, { ...filterDefaults(kind), blurX: blur, blurY: blur, quality }, onScreen).x;
+  // From adl, alpha-mode children clearing all their bitmap: where a glow's spread plus a half is
+  // a half, its rect rounds it to even and its bitmap up; a blur's are alike.
+  const cases: [number, number, number, number][] = [
+    [2, 1, 2, 2],
+    [4, 1, 2, 3],
+    [6, 1, 4, 4],
+    [8, 1, 4, 5],
+    [32, 1, 16, 17],
+    [4, 2, 5, 5],
+    [3, 3, 5, 5],
+  ];
+  for (const [blur, quality, rect, bitmap] of cases) {
+    assert.equal(reach("glow", blur, quality, false), rect);
+    assert.equal(reach("glow", blur, quality, true), bitmap);
+    const shadow = {
+      ...filterDefaults("dropShadow"),
+      blurX: blur,
+      blurY: blur,
+      quality,
+      distance: 0,
+    };
+    assert.equal(-filterRect(r, shadow, true).x, bitmap);
+    assert.equal(reach("blur", blur, quality, true), reach("blur", blur, quality, false));
+  }
+});
+
 test("adl's refusals of a filter's rect: NaN, an edge as far as it goes, and sizes past its buffers", () => {
   const kinds: FilterKind[] = [
     "colorMatrix",

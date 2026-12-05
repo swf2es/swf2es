@@ -6,10 +6,10 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GeometryTally } from "./census.ts";
 import { serve } from "./serve.ts";
 
 export interface PlayerJob {
-  lazyCompilation?: boolean;
   swf: Uint8Array;
   frames: number;
   capture: number[];
@@ -36,9 +36,16 @@ export interface PlayerJob {
   /** Played as AIR plays it, AIR's API defined (Scripting's `air`). */
   air?: boolean;
   /**
+   * The API version it runs at (Scripting's `apiVersion`): the latest by
+   * default; "root", its own SWF version's, as Flash runs everything at its
+   * root's; or another SWF version's (run.ts pins its cases to the oracle's
+   * harness's).
+   */
+  apiVersion?: "latest" | "root" | number;
+  /**
    * Every frame drawn, as a host draws it, at the stage's size and no
    * larger, and waited for: a benchmark's frames then take their drawing's
-   * time as Flash's do (players.ts). No frame is captured.
+   * time as Flash's do (players.ts). A frame captured is drawn so too.
    */
   draw?: boolean;
   /** getTimer and timers by the wall clock, as a benchmark times itself, not by the frames. */
@@ -364,8 +371,8 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               viewport: job.viewport,
               logFetch: job.logFetch,
               socket: job.socket,
-              lazyCompilation: job.lazyCompilation,
               air: job.air,
+              apiVersion: job.apiVersion,
               draw: job.draw,
               realTime: job.realTime,
             })})`,
@@ -431,6 +438,8 @@ export interface BenchResult {
   counts: Record<string, number>;
   /** Each frame's draw calls, state changes, uploads and readbacks (page.ts, meter). */
   meters: Record<string, number>[];
+  /** Each frame's renderer census, with `census` (page.ts, installCensus; census.ts). */
+  census: Record<string, number>[];
   /** Bytes allocated in the frames' tick and render, sampled, with `allocs`. */
   allocated: number;
   heap: [number, number];
@@ -442,10 +451,14 @@ export interface BenchResult {
   tick: number[];
   draw: number[];
   gl: number[];
+  /** The draw's part spent tessellating fills. */
+  tessellation: number[];
   idle: number[];
   first: number;
   renderer: string;
   error: string | null;
+  /** The CPU copies of geometries the view held after the frames (census.ts, GeometryTally). */
+  geometry?: GeometryTally;
   morphs?: {
     requests: number[];
     misses: number[];
@@ -453,6 +466,14 @@ export interface BenchResult {
     pathNumbers: number;
   };
 }
+
+/** WEBGL_multi_draw hidden from the page, which then draws as where there is none, as in Firefox. */
+const HIDE_MULTI_DRAW = `{
+  const getExtension = WebGL2RenderingContext.prototype.getExtension;
+  WebGL2RenderingContext.prototype.getExtension = function (name) {
+    return name === "WEBGL_multi_draw" ? null : getExtension.call(this, name);
+  };
+}`;
 
 /** How benchPlayer plays: see page.ts's benchSwf, and bench.ts's options of the same names. */
 export interface BenchOptions {
@@ -484,6 +505,8 @@ export interface BenchOptions {
   metered?: boolean;
   /** Count morph cache activity; with metered, count fill and line kernel calls too. */
   morphMetrics?: boolean;
+  /** Each frame's renderer census taken (census). */
+  census?: boolean;
   /** Alternate built modules for comparisons while keeping the same harness. */
   mounts?: [string, string][];
   /**
@@ -550,6 +573,7 @@ export function benchPlayer(
     clock = false,
     metered = false,
     morphMetrics = false,
+    census = false,
     mounts,
     multiDraw = true,
   } = options;
@@ -557,12 +581,7 @@ export function benchPlayer(
     "benchSwf",
     async (evaluate, send, _fresh, listen) => {
       if (!multiDraw) {
-        await evaluate(`{
-          const getExtension = WebGL2RenderingContext.prototype.getExtension;
-          WebGL2RenderingContext.prototype.getExtension = function (name) {
-            return name === "WEBGL_multi_draw" ? null : getExtension.call(this, name);
-          };
-        }`);
+        await evaluate(HIDE_MULTI_DRAW);
       }
 
       if (morphMetrics && metered) {
@@ -600,7 +619,7 @@ export function benchPlayer(
       }
 
       const answer = evaluate<BenchResult>(
-        `benchSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${idleRenders}, ${toggle}, ${antialias}, ${toggleEvery}, ${pace}, ${!!cpuProfilePath}, ${finishEvery}, ${hover}, true, ${clock}, ${metered}, ${morphMetrics})`,
+        `benchSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${idleRenders}, ${toggle}, ${antialias}, ${toggleEvery}, ${pace}, ${!!cpuProfilePath}, ${finishEvery}, ${hover}, true, ${clock}, ${metered}, ${morphMetrics}, ${census})`,
       );
       // The page waits, renderer alive, once its frames are done, for what they left to be measured.
       let retained = { heap: 0, buffers: 0 };
@@ -653,12 +672,14 @@ export function benchPlayer(
         value ?? {
           counts: {},
           meters: [],
+          census: [],
           allocated: 0,
           heap: [0, 0],
           retained: { heap: 0, buffers: 0 },
           tick: [],
           draw: [],
           gl: [],
+          tessellation: [],
           idle: [],
           first: 0,
           renderer: "",
@@ -668,6 +689,112 @@ export function benchPlayer(
     },
     gpu,
     { mounts },
+  );
+}
+
+/** What page.ts's playSwf measured: see there. */
+export interface PlayResult {
+  steps: {
+    at: number;
+    begun: number;
+    frames: number;
+    played: number;
+    advance: number;
+    draw: number;
+    gl: number;
+    work: Record<string, number>;
+  }[];
+  first: number;
+  renderer: number;
+  frameRate: number;
+  frameCount: number;
+  samples: number;
+  startup: Record<string, number>;
+  links: { step: number; ms: number }[];
+  gpu: string;
+  parallel: boolean;
+  census: Record<string, number>[];
+  displayBytes: number;
+  error: string | null;
+}
+
+/**
+ * Play `swf` in real time for `frames` of its frames (0: all) in Chrome, as
+ * the web element does, at `resolution` canvas pixels a stage pixel (page.ts's
+ * playSwf). Its sound plays with no gesture asked for, as after a user's click.
+ */
+export function playPlayer(
+  swf: Uint8Array,
+  frames: number,
+  options: {
+    gpu?: boolean;
+    resolution?: number;
+    mounts?: [string, string][];
+    /** Sample the whole play in Chrome's profiler, written here. */
+    cpuProfilePath?: string;
+    /** Each frame drawn's renderer census taken (page.ts, installCensus). */
+    census?: boolean;
+    /** False hides WEBGL_multi_draw, as BenchOptions.multiDraw. */
+    multiDraw?: boolean;
+    /** The renderer's bitmapResolution (RenderViewOptions'). */
+    bitmapResolution?: "stage" | "display";
+  } = {},
+): Promise<PlayResult> {
+  const {
+    gpu = false,
+    resolution = 1,
+    mounts,
+    cpuProfilePath,
+    census = false,
+    multiDraw = true,
+    bitmapResolution = "stage",
+  } = options;
+  return withPage(
+    "playSwf",
+    async (evaluate, send, _fresh, listen) => {
+      if (!multiDraw) {
+        await evaluate(HIDE_MULTI_DRAW);
+      }
+
+      let written: Promise<void> | null = null;
+      if (cpuProfilePath) {
+        await send("Profiler.enable");
+        await send("Profiler.setSamplingInterval", { interval: 250 });
+        written = new Promise((done) =>
+          listen("Profiler.consoleProfileFinished", (params) => {
+            writeFileSync(cpuProfilePath, JSON.stringify(params.profile));
+            done();
+          }),
+        );
+      }
+
+      const { value, exception } = await evaluate<PlayResult>(
+        `playSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames}, ${resolution}, ${!!cpuProfilePath}, ${census}, "${bitmapResolution}")`,
+      );
+      if (value && !value.error && written) {
+        await written;
+      }
+
+      return (
+        value ?? {
+          steps: [],
+          first: 0,
+          renderer: 0,
+          frameRate: 0,
+          frameCount: 0,
+          samples: 0,
+          startup: {},
+          links: [],
+          gpu: "",
+          parallel: false,
+          census: [],
+          displayBytes: 0,
+          error: exception ?? "no result",
+        }
+      );
+    },
+    gpu,
+    { mounts, args: ["--autoplay-policy=no-user-gesture-required"] },
   );
 }
 
@@ -741,14 +868,25 @@ export interface SteppedPage {
   /**
    * Start a SWF at `url` on the page, letting go of any opened before;
    * what stopped it, if anything. `cached` gives its player the page's
-   * IndexedDB module cache, which every such player shares.
+   * IndexedDB module cache, which every such player shares. `display`
+   * gives it a renderer that draws each frame at twice the stage and shows
+   * bitmaps at that resolution (RenderViewOptions' `bitmapResolution`).
    */
-  open(swf: Uint8Array, url: string, cached?: boolean): Promise<string | null>;
-  /** Play the opened SWF until it has traced `lines` lines or played `frames` frames. */
+  open(swf: Uint8Array, url: string, cached?: boolean, display?: boolean): Promise<string | null>;
+  /**
+   * Play the opened SWF until it has traced `lines` lines or played `frames` frames; `display`,
+   * the texture its bitmaps hold at display resolution then.
+   */
   step(
     lines: number,
     frames: number,
-  ): Promise<{ lines: number; codegen: number; error: string | null }>;
+  ): Promise<{
+    lines: number;
+    codegen: number;
+    live: number;
+    display: number;
+    error: string | null;
+  }>;
   /** Play a SWF for a frame, as runPlayer does a job; what stopped it, if anything. */
   run(swf: Uint8Array, url: string): Promise<string | null>;
   /** What the opened SWF has traced, a line each. */
@@ -780,8 +918,8 @@ export function withSteppedPage<T>(
       };
       const base64 = (swf: Uint8Array) => JSON.stringify(Buffer.from(swf).toString("base64"));
       return run({
-        open: (swf, url, cached = false) =>
-          answer(`openSwf(${base64(swf)}, ${JSON.stringify(url)}, ${cached})`),
+        open: (swf, url, cached = false, display = false) =>
+          answer(`openSwf(${base64(swf)}, ${JSON.stringify(url)}, ${cached}, ${display})`),
         step: (lines, frames) => answer(`stepSwf(${lines}, ${frames})`),
         trace: () => answer("traceSwf()"),
         close: async () => {
@@ -865,6 +1003,26 @@ export function playLosingContextPlan(swf: Uint8Array, plan: string): Promise<st
   return withPage("contextLossPlanSwf", async (evaluate) => {
     const { value, exception } = await evaluate<string | null>(
       `contextLossPlanSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${JSON.stringify(plan)})`,
+    );
+    return exception ?? value ?? null;
+  });
+}
+
+/** Play a SWF with no scripts in the page's contextLostAtStartSwf, one renderer made on a lost context. */
+export function playLostAtStart(swf: Uint8Array, frames: number): Promise<string | null> {
+  return withPage("contextLostAtStartSwf", async (evaluate) => {
+    const { value, exception } = await evaluate<string | null>(
+      `contextLostAtStartSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))}, ${frames})`,
+    );
+    return exception ?? value ?? null;
+  });
+}
+
+/** Play a SWF with no scripts in the page's shaderFaultSwf, a filter pass failing on a live context. */
+export function playShaderFault(swf: Uint8Array): Promise<string | null> {
+  return withPage("shaderFaultSwf", async (evaluate) => {
+    const { value, exception } = await evaluate<string | null>(
+      `shaderFaultSwf(${JSON.stringify(Buffer.from(swf).toString("base64"))})`,
     );
     return exception ?? value ?? null;
   });

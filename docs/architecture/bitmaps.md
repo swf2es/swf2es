@@ -207,14 +207,126 @@ that alone holds what was drawn; after a lost context, every texture is
 added again as it is drawn, and what only a lost texture held is lost
 with it. Without a renderer, as in node, a store is the CPU's alone.
 
+## Bitmaps at the display's resolution
+
+Content often flattens vector art: it draws still layers into a BitmapData
+the stage's size and shows that through a Bitmap, often unsmoothed, in the
+layers' place. Flash stretches those pixels when the stage is shown larger,
+and so does the renderer by default, so on a large or dense screen the art
+turns blocky beside vectors drawn directly. With `bitmapResolution:
+"display"` (RenderViewOptions, the element's `configure`, the desktop app's
+View › Sharp Bitmaps), off by default, the renderer shows such a bitmap at
+the screen's resolution instead (`scene/display-bitmaps.ts`).
+
+The store itself goes on exactly as with the option off: every draw, fill,
+read, copy and filter takes its own way, so what scripts read is the pixels
+Flash's would be, whatever the option. Beside it the renderer keeps a record
+of a store that was all of one colour (as made, or filled whole) and since
+was only drawn into with display objects in the normal blend mode, with no
+colour transform or one that changes nothing, and filled: `drawObject` tells
+the renderer of each draw once done (`Drawer.drawn`), with the store's
+version before it, and fillRect tells it of each fill (`BitmapStore.fillWatch`).
+A record stands for the store while the store's version is the one it last
+saw: anything else that changes the store (a pixel set, a copy into it, a
+scroll, a draw of a bitmap or with a colour transform) leaves it behind,
+and the record ends there till a whole fill or a draw into a store of one
+colour starts it again. So does a draw whose subtree shows the store itself,
+or one that would not draw the same again from the record (below). Reads
+change no version and leave the record as it is.
+
+Each frame a Bitmap on the stage shows a store with a record, the walk notes
+the screen pixels one of the store's pixels takes there (`DisplayBitmaps.shown`),
+the largest where several show it, the others then smoothed down. At the next
+frame's start, where that is more than 1.1, the record is drawn
+into a texture of the renderer's own, made at that scale exactly (2.7 stays
+2.7), at most 4, within a texture and 16M texels: each draw as the stage would
+draw the art at that scale, lines, filters and text at that many units a
+pixel, hairlines a texel wide, at the draw's own 4 × 4 samples, in tiles of at
+most 4096 / samples texels a side so the samples' layer never outgrows what a
+draw at a texel a pixel takes. Filters read past what they draw: a draw of
+objects with filters draws each tile wider by their reach (half a blur's width
+a pass, a shadow's distance, those within others added) and composites only
+the tile's own texels (`drawIntoTexture`'s margin); where the reach leaves a
+tile narrower than 128 texels, the draw goes whole, at fewer samples where it
+is large.
+Fills fill the texels under them, their edges rounded. From then on each
+draw and fill the record follows goes into the texture too, and the Bitmap
+shows the texture through a quad of its texels, each 1/zoom of a pixel:
+where that lands them one for one on the screen's pixels, on whole pixels
+and read unsmoothed, which gives what the stage drawing the same art gives;
+elsewhere smoothed. While the record no longer stands for the store, the
+Bitmap shows the store as with the option off, its texture let go of. So it
+does where the store is shown at about a pixel a stage pixel, and once no
+Bitmap showing it is on the stage, whether the walk reached it or, standing
+unchanged, took its span as it was. Past the budget, a texture is asked for
+again only every 60 frames.
+
+The record is drawn only once a Bitmap shows the store, so what a draw drew
+must still draw the same then: content that draws one scratch Shape, changed
+between draws, several times before the bitmap is first shown gets no texture,
+and its bitmap shows as with the option off. A record that no Bitmap on the
+stage shows within 300 rendered frames of its last draw lets go of what it
+drew, so a bitmap never shown (a thumbnail of loaded content) does not keep
+that content alive; one shown before waits 1,800 rendered frames after it
+left the stage. A bitmap whose record let go so, such as a screen cached in
+a bitmap, taken off and brought back later, is shown at a texel a pixel, as
+with the option off, until a fill of the whole of it starts its record again.
+
+A record can be drawn again only while what it drew would draw the same:
+`DisplayObject.invalidate` stamps each object with `pickWork.changes`
+(`changedAt`), and a draw's object qualifies while nothing in its subtree is
+stamped later than the draw, none of the stores its fills sample changed
+version, and nothing in it hangs on what lies outside the subtree or changes
+unseen: a mask, 3D, a shader, a displacement map or a video. Where it no
+longer does, the record ends and the Bitmap shows the store. When the scale
+the store is shown at strays from the texture's by more than 0.2 % and holds
+for eight rendered frames (a window resized or maximised, moved to a screen
+of another density, a Bitmap scaled), the record is drawn again into a new
+texture, which takes the old one's place once all of it drew. A record keeps
+at most 256 draws and fills; a fill of the whole store starts it again, so a
+store cleared and drawn into on every frame keeps one frame's.
+
+A lost context ends every record begun before it, with a texture or not
+(DisplayBitmaps' `generation`): what the store's own texture held of the
+draws may have gone with it, which no version of the store tells, and the
+Bitmap shows the store, as with the option off, till its record starts again.
+
+What it costs: a store's texture takes zoom² times the store's memory, at
+most 64 MB, and the textures together 256 MB by default
+(`bitmapResolutionBudget`; less where `navigator.deviceMemory` says 4 GB or
+less, 32 MB a GB, and 128 MB on a touch-only device), past which more stores
+are shown as they are. Each draw the record follows into a texture renders
+zoom² times the pixels again, in more tiles for a large store, beside the
+store's own draw; each draw into a store with a record walks the drawn
+subtree once more to note what it samples. The record is the store's alone
+(a WeakMap keyed by it) and holds the objects drawn while its bitmap is shown
+or waits to be, so art drawn and dropped lives as long as that; nothing
+outside the store reaches the record, so a store let go of goes with its
+record and its texture.
+
 ## A SWF's bitmaps
 
 A SWF's bitmap characters are `DefineBits` with
 `JPEGTables`, `DefineBitsJPEG2`, 3 and 4, and `DefineBitsLossless` and 2.
-`format` reads a tag into either pixels or an image to decode. The
-lossless formats are pixels, inflated with the zlib `format` already has:
-format 3 a palette of RGB, or RGBA with the 2 tag, and rows of indices
-padded to 4 bytes; format 4 15-bit RGB, each 5-bit channel v widened
+`format` reads a tag into either compressed pixels or an image to
+decode. The lossless formats are pixels, inflated with the zlib `format`
+already has, not as the SWF is read but when something first wants them
+(a texture, a `BitmapData` of the symbol, a read): most of the bitmaps a
+large application's SWFs define are never shown. They are held only
+while a store holds them: a store of a lossless bitmap, which nothing
+has written, lets go of them once a renderer has made its texture of
+them, and inflates them again from the tag, the same pixels, when
+something reads them (`getPixel`, a draw, a texture made again after it
+went idle or with a lost context, Stage3D's upload). A bitmap a script
+or a new store wants again after a collection took its pixels is kept
+from then on, being wanted again and again; a texture made again does not
+keep it, as one lost context would keep every bitmap shown. A store a
+script wrote is its own and never let go of. An image is decoded once, as
+the SWF is linked (below), and kept: the browser decodes only
+asynchronously, and a script may read a bitmap's pixels at any time.
+Format 3 holds a
+palette of RGB, or RGBA with the 2 tag, and rows of indices padded to 4
+bytes; format 4 15-bit RGB, each 5-bit channel v widened
 to v · 8 + 7 and 0 kept at 0; format 5 xRGB, or with the 2 tag ARGB
 already premultiplied, which the store takes as it is. The JPEG tags are
 an image: the JPEG, PNG or GIF bytes, with a JPEG's stray `FF D9 FF D8`
@@ -291,24 +403,50 @@ disposed BitmapData without an error.
 
 Gradient fills, a shape's linear, radial and focal ones and
 `beginGradientFill`'s, are drawn from Flash's own ramp, which adl gives
-pixel for pixel (the `gradients` case and `display/gradients.ts`'s tests): 256
-colours, each channel interpolated straight between the stops and
-truncated, alpha too, then premultiplied as c · (a + 1) >> 8; in linear
-RGB, interpolated in sRGB's linear light, the ends through it too, which
-takes 255 to 254. The stops fill the ramp in order, a span that goes
-back skipped and the last colour on to the end; no stops are black. A
+pixel for pixel (the `gradients` and `gradient-ramps` cases and
+`display/gradients.ts`'s tests): 256 colours, each channel spanned
+between two stops in integers, c₀ + ⌊(c₁ − c₀) · j / w⌋ for the entry j
+past the stop of a span w wide, alpha too, then premultiplied as
+c · (a + 1) >> 8; in linear RGB, spanned in 8-bit linear light, each
+byte taken there and back by floored tables, the ends too, which takes
+255 to 254. The stops fill the ramp in order, each span one entry at
+least, as Flash's loop writes one before it tests: one of no width or
+going back takes its first stop's colour, and one ending behind where
+the ramp has got to is carried on past its end, each channel wrapped
+into its byte; the last colour goes on to the end, and no stops are
+black. `@swf2es/render`'s `ramps.ts` builds a ramp so from a record of
+its stops, on the GPU (`webgl/ramps.ts`) or the CPU (`rampOf`), to the
+same bytes. A
 pixel takes entry floor(256 · t), t read at its top left corner, not its
 centre; pad clamps, repeat wraps and reflect mirrors t, as a texture's
 clamp, repeat and mirrored repeat do with a ramp of 256 texels. So a
 linear gradient is its ramp as a texture of 256 by 1, sampled nearest,
 through the gradient's matrix (a SWF's square is in twips as its shape
 is, so only the translation goes to pixels) moved half a pixel for the
-corner. A radial one is not affine: its texture is computed over the
-bounds of what it fills, a texel a pixel up to 512 a side, each texel
-the ramp's entry at its corner, so an unscaled shape's pixels are
-Flash's and any spread reaches past the gradient's circle; at a focal
-point off the centre Flash draws the last stop, at a centred one's
-centre the first. `beginGradientFill` refuses a type but `linear` and
+corner. A radial one is not affine: its vertices carry the gradient
+square's place, half a pixel back as well, and the fill program finds
+each fragment's t from it (`radialPlace`, as `display/gradients.ts`'s
+`radialPixels` finds it on the CPU) and reads the same ramp there, so
+any spread reaches past the gradient's circle. That path is a program of
+its own (`radialFillFragment`), which draws only the runs that hold a
+radial gradient's fill (`RADIAL_FILL`): in the fill program, untaken, it
+made plain fills slower on Intel's GPUs. The blend program, which draws
+a lone fill straight in a blend mode, has a radial variant of its own
+that has it (`radialBlendFillFragment`), and the stage fill program has
+it too. The half pixel is taken
+in the shape's space, so each pixel reads at its corner only where the
+shape is drawn at its own size: scaled by s, it reads (s − 1) / 2 stage
+pixels up and left of it, where adl reads at the corner still. A radial
+one's t is rounded to the nearest entry, round(256 · t), where a linear
+one's is floored, and a padded one centred on its circle reads entry 8
+at least: adl draws a disc of 8 at its centre, out to where t reaches
+it, the same in entries however large the gradient (`radialIndex`; the
+row carries that least entry, `Rows.radial`). At a focal point off the
+centre Flash draws the last stop, and reads down to 0 beside it.
+Repeating and reflecting radials are not followed so closely: adl's
+samples lie some 0.2 pixels left and 0.4 up of the fill program's, and
+at the centre of one 8 pixels in radius adl reads entry 14 where the
+fill program reads 0. `beginGradientFill` refuses a type but `linear` and
 `radial` (ArgumentError 2008) and null colours (TypeError 2007), takes
 null alphas as opaque and null ratios as even, floor(255 · k / (n − 1));
 arrays of different lengths or a ratio outside 0 to 255 draw nothing,

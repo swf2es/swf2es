@@ -2,11 +2,11 @@
 // calling or constructing Object, Namespace, QName or Function does.
 
 import type { AsObject, Value } from "../descriptors.js";
-import { forgetStep } from "../enumeration.js";
+import { forgetStep, ownHidden } from "../enumeration.js";
 import type { ClassHook } from "../hooks.js";
-import { formatClassName, Namespace, prefixOf, publicQname } from "../names.js";
+import { formatClassName, Namespace, prefixOf, publicQname, shortClassName } from "../names.js";
 import { NOT_FOUND, type Runtime } from "../runtime.js";
-import { AS3, elements, type Natives, plain } from "./define.js";
+import { AS3, copyElements, type Natives, plain } from "./define.js";
 import { constructNamespace, newNamespace } from "./xml/names.js";
 
 export const objectNatives: Natives = {
@@ -46,7 +46,7 @@ export const objectNatives: Natives = {
 
     const name = rt.toString(v);
     if (enumerable) {
-      o.$dontEnum?.delete(name);
+      ownHidden(o)?.delete(name);
       if (o.$d) {
         // A name shown: the for-ins that found them all hidden look again.
         o.$d.allHidden = false;
@@ -57,7 +57,7 @@ export const objectNatives: Natives = {
         forgetStep(o);
       }
 
-      o.$dontEnum.add(name);
+      (ownHidden(o) as Set<string>).add(name);
     }
   },
   // A primitive's prototype chain is its class's, as toPrototype gives it.
@@ -76,7 +76,7 @@ export const objectNatives: Natives = {
   },
   "Object.Object::_toString": (rt) => (o: Value) => {
     if (o !== null && typeof o === "object" && o.$it) {
-      return `[class ${shortName(o.$it.name)}]`;
+      return `[class ${shortClassName(o.$it.name)}]`;
     }
 
     // As FunctionObject::implToString: its method's id.
@@ -84,9 +84,7 @@ export const objectNatives: Natives = {
       return `[object Function-${o.$id}]`;
     }
 
-    const traits = rt.traitsOf(o);
-    traits.objectString ??= `[object ${shortName(traits.name)}]`;
-    return traits.objectString;
+    return rt.traitsOf(o).instanceString();
   },
 
   // Class and Function
@@ -127,13 +125,19 @@ export const objectNatives: Natives = {
   [`Function#${AS3}::apply`]: (rt) =>
     function (this: AsObject, receiver: Value, args: Value) {
       // Its arguments an Array, or none, as FunctionObject::AS3_apply has them.
-      if (args !== null && args !== undefined && args.$a === undefined) {
+      if (
+        args !== null &&
+        args !== undefined &&
+        (args.$a === undefined || !rt.traitsOf(args).isSubtypeOf(rt.builtinClass("Array").$it))
+      ) {
         throw rt.error("TypeError", 1116);
       }
 
       // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
       let r: Value;
-      r = rt.callValue(this, receiver, elements(args).slice(), null);
+      // Read as getUintProperty reads them: a hole is the prototype's element.
+      const a: Value[] = args?.$a ?? [];
+      r = rt.callValue(this, receiver, copyElements(rt, args, a, 0, a.length), null);
       return r;
     },
 
@@ -187,13 +191,6 @@ function newQName(rt: Runtime, cls: AsObject, args: Value[]): AsObject {
   return o;
 }
 
-/** A class's name without its package, as its toString has it: a Vector's parameter keeps its own, "Vector.<pkg::T>". */
-function shortName(qualified: string): string {
-  const name = formatClassName(qualified);
-  const i = name.indexOf("::");
-  return i < 0 ? name : name.slice(i + 2);
-}
-
 export function qualifiedClassName(rt: Runtime, v: Value): string {
   switch (typeof v) {
     // As TypeDescriber::chooseTraits: an int is one that fits avmplus' 29-bit
@@ -228,7 +225,7 @@ function emptyFunction(rt: Runtime, args: Value[]): AsObject {
 /** A class of static natives only, which cannot be instantiated: construct="none" in its declaration. */
 const notInstantiated = (name: string): ClassHook => ({
   construct: (rt) => {
-    throw rt.error("ArgumentError", 2012, name);
+    throw rt.cantInstantiate(name);
   },
 });
 
@@ -252,10 +249,11 @@ export const objectHooks: Record<string, ClassHook> = {
     construct: (rt, _cls, args) =>
       args[0] === null || args[0] === undefined ? rt.newObject([]) : args[0],
   },
-  // As ClassClass::construct: Class itself makes no classes.
+  // As ClassClass::construct: Class itself makes no classes. The message
+  // names its class object's traits, "Class$", as the debugger player has it.
   Class: {
     construct: (rt) => {
-      throw rt.error("TypeError", 1115, "Class");
+      throw rt.error("TypeError", 1115, "Class$");
     },
   },
   // As NamespaceClass: Namespace(),Namespace(uri) or Namespace(prefix, uri).

@@ -11,7 +11,7 @@
 // a name the test resolves to either reaches one or the other.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -23,13 +23,19 @@ import { createServer as createTcpServer, type Server as TcpServer } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { addressClass } from "../../apps/desktop/src/main/addresses.ts";
 import { GZIP_HEADER_MAX, GzipHeader } from "../../apps/desktop/src/main/decompress.ts";
 import { Network } from "../../apps/desktop/src/main/network.ts";
-import { refererFor, unverifiedHosts } from "../../apps/desktop/src/main/network-rules.ts";
+import {
+  policyIgnored,
+  policyIgnoredHosts,
+  refererFor,
+  unverifiedHosts,
+} from "../../apps/desktop/src/main/network-rules.ts";
 import {
   type Limits,
   type NetworkOptions,
@@ -80,6 +86,8 @@ async function site(handle: Handler, make = () => createHttpServer()): Promise<n
 
 /** What each site's /crossdomain.xml says, and where the named policy files are; null for a 404. */
 const policies = new Map<string, string | null>();
+/** Headers a policy file of `policies` comes with beside its type, or in place of it. */
+const policyHeaders = new Map<string, Record<string, string>>();
 const xml = (body: string) =>
   `<?xml version="1.0"?><cross-domain-policy>${body}</cross-domain-policy>`;
 
@@ -100,7 +108,12 @@ function serve(name: string): Handler {
       if (body === undefined || body === null) {
         response.writeHead(404).end();
       } else {
-        response.writeHead(200, { "content-type": "text/x-cross-domain-policy" }).end(body);
+        response
+          .writeHead(200, {
+            "content-type": "text/x-cross-domain-policy",
+            ...policyHeaders.get(key),
+          })
+          .end(body);
       }
 
       return;
@@ -192,6 +205,24 @@ function serve(name: string): Handler {
 
         return;
       }
+      case "/trickle": {
+        // Four pieces of 1000 bytes, 30 ms apart, the length told unless asked not to.
+        response.writeHead(
+          200,
+          url.searchParams.has("unsized") ? {} : { "content-length": String(4000) },
+        );
+        let sent = 0;
+        const next = () => {
+          response.write("x".repeat(1000));
+          if (++sent < 4) {
+            setTimeout(next, 30);
+          } else {
+            response.end();
+          }
+        };
+        next();
+        return;
+      }
       case "/hold":
         // 4000 bytes now, the rest a moment later.
         response.writeHead(200);
@@ -200,6 +231,12 @@ function serve(name: string): Handler {
         return;
       case "/slow":
         // Never answers.
+        return;
+      case "/broken":
+        // Its connection gone with 93 of the 100 bytes it promised still to come.
+        response.writeHead(200, { "content-length": "100" });
+        response.write("partial");
+        setTimeout(() => request.socket.destroy(), 50);
         return;
       case "/redirect": {
         response.writeHead(302, { location: url.searchParams.get("to") ?? "/" }).end();
@@ -298,6 +335,12 @@ function ask(
 }
 
 const text = (bytes: Uint8Array | null) => (bytes ? new TextDecoder().decode(bytes) : null);
+/** A response's bytes and status, without its headers or how its connection came. */
+const plain = ({ bytes, status }: { bytes: Uint8Array | null; status: number }) => ({
+  bytes,
+  status,
+  headers: [],
+});
 
 /** Its text, or the reason it was refused, "refused: ...". */
 async function outcome(promise: Promise<{ bytes: Uint8Array | null; status: number }>) {
@@ -344,10 +387,11 @@ test("a remote SWF loads itself, then reads its own origin", async () => {
   assert.ok(response.headers.some(([n, v]) => n.toLowerCase() === "x-seen" && v === "yes"));
   assert.ok(!response.headers.some(([n]) => n.toLowerCase() === "set-cookie"));
   // A failed load is its status and no bytes.
-  assert.deepEqual(
-    { ...(await ask(net, `${swf()}/missing`)), headers: [] },
-    { bytes: null, status: 404, headers: [] },
-  );
+  assert.deepEqual(plain(await ask(net, `${swf()}/missing`)), {
+    bytes: null,
+    status: 404,
+    headers: [],
+  });
 });
 
 test("an error response's body is read for an AIR application that asks, and for no SWF", async () => {
@@ -364,24 +408,18 @@ test("an error response's body is read for an AIR application that asks, and for
   });
   assert.deepEqual([text(posted.bytes), posted.status], ["gone", 404]);
   // Unasked, as its Loader and its Sound, which fail in AIR too.
-  assert.deepEqual(
-    { ...(await ask(application, `${swf()}/missing`, "content")), headers: [] },
-    gone,
-  );
+  assert.deepEqual(plain(await ask(application, `${swf()}/missing`, "content")), gone);
 
   // Flash Player's sandboxes fail such a load whatever the page asks.
   const remote = await playing();
-  assert.deepEqual(
-    { ...(await ask(remote, `${swf()}/missing`, "data", { errorBody: true })), headers: [] },
-    gone,
-  );
+  assert.deepEqual(plain(await ask(remote, `${swf()}/missing`, "data", { errorBody: true })), gone);
   const local = network();
   local.play({ kind: "local" });
   policies.set("swf/crossdomain.xml", xml('<allow-access-from domain="*"/>'));
   try {
     assert.equal(await outcome(ask(local, `${swf()}/data.txt`)), "swf/data.txt");
     assert.deepEqual(
-      { ...(await ask(local, `${swf()}/missing`, "data", { errorBody: true })), headers: [] },
+      plain(await ask(local, `${swf()}/missing`, "data", { errorBody: true })),
       gone,
     );
   } finally {
@@ -450,6 +488,79 @@ test("a policy loadPolicyFile named counts as the master allows, in its director
   assert.match(await outcome(ask(net, `${other()}/data`)), /refused/);
 });
 
+test("loadPolicyFile takes no URL with credentials, and no more files than its bound", async () => {
+  policies.clear();
+  policies.set(
+    "other/crossdomain.xml",
+    xml('<site-control permitted-cross-domain-policies="all"/>'),
+  );
+  policies.set("other/api/policy.xml", xml('<allow-access-from domain="swf.test"/>'));
+  const named = `${other()}/api/policy.xml`;
+  let net = await playing();
+  net.addPolicyFile(`http://me:pw@other.test:${otherPort}/api/policy.xml`);
+  assert.match(await outcome(ask(net, `${other()}/api/data`)), /refused: no policy file/);
+
+  // Socket policies and URL policies count against one bound; past it, a file is not taken.
+  const bounded = { limits: { policyFiles: 2 } };
+  net = await playing(`${swf()}/movie.swf`, bounded);
+  net.addPolicyFile(`xmlsocket://other.test:${otherPort}`);
+  net.addPolicyFile(`${other()}/elsewhere/policy.xml`);
+  net.addPolicyFile(named);
+  assert.match(await outcome(ask(net, `${other()}/api/data`)), /refused: no policy file/);
+  net = await playing(`${swf()}/movie.swf`, bounded);
+  net.addPolicyFile(named);
+  assert.equal(await outcome(ask(net, `${other()}/api/data`)), "other/api/data");
+});
+
+test("a policy file not served as one, or refusing to be one, is none", async () => {
+  const granting = xml('<allow-access-from domain="swf.test"/>');
+  const refusal = `refused: no policy file on ${other()} grants swf.test`;
+  try {
+    for (const [headers, counts] of [
+      [{}, true],
+      [{ "content-type": "text/x-cross-domain-policy; charset=utf-8" }, true],
+      [{ "content-type": "text/plain" }, true],
+      [{ "content-type": "application/xml" }, true],
+      [{ "content-type": "application/json" }, false],
+      [{ "content-type": "application/octet-stream" }, false],
+      [{ "x-permitted-cross-domain-policies": "all" }, true],
+      [{ "x-permitted-cross-domain-policies": "none-this-response" }, false],
+      [{ "x-permitted-cross-domain-policies": "all, None-This-Response" }, false],
+    ] as const) {
+      const what = JSON.stringify(headers);
+      // The master policy file served so.
+      policies.clear();
+      policyHeaders.clear();
+      policies.set("other/crossdomain.xml", granting);
+      policyHeaders.set("other/crossdomain.xml", headers);
+      let net = await playing();
+      assert.equal(
+        await outcome(ask(net, `${other()}/data.txt`)),
+        counts ? "other/data.txt" : refusal,
+        what,
+      );
+
+      // One loadPolicyFile named, under a master that permits all.
+      policies.set(
+        "other/crossdomain.xml",
+        xml('<site-control permitted-cross-domain-policies="all"/>'),
+      );
+      policies.set("other/api/policy.xml", granting);
+      policyHeaders.clear();
+      policyHeaders.set("other/api/policy.xml", headers);
+      net = await playing();
+      net.addPolicyFile(`${other()}/api/policy.xml`);
+      assert.equal(
+        await outcome(ask(net, `${other()}/api/data`)),
+        counts ? "other/api/data" : refusal,
+        what,
+      );
+    }
+  } finally {
+    policyHeaders.clear();
+  }
+});
+
 test("each redirect is judged as a request of its own", async () => {
   policies.clear();
   let net = await playing();
@@ -482,6 +593,24 @@ test("each redirect is judged as a request of its own", async () => {
   );
   assert.equal(echo.method, "GET");
   assert.equal(echo.body, "");
+});
+
+test("no redirect is followed to a URL with credentials, the movie's or a request's", async () => {
+  policies.clear();
+  const withCredentials = encodeURIComponent(`http://me:pw@other.test:${otherPort}/movie.swf`);
+  const net = await playing();
+  assert.equal(
+    await outcome(ask(net, `${swf()}/redirect?to=${withCredentials}`, "content")),
+    "refused: a redirect to a URL with credentials",
+  );
+
+  const movie = network();
+  const url = `${swf()}/redirect?to=${withCredentials}`;
+  movie.play({ kind: "remote", url });
+  assert.equal(
+    await outcome(ask(movie, url, "movie")),
+    "refused: a redirect to a URL with credentials",
+  );
 });
 
 test("a SWF from the internet reaches this machine only as its own policy grants", async () => {
@@ -747,6 +876,15 @@ test("a movie's responses hold no more than their budget, given back as each is 
   assert.equal(bytes?.byteLength, bytes?.buffer.byteLength);
 });
 
+test("a response whose connection goes before its body has come is refused, not cut short", async () => {
+  policies.clear();
+  const net = await playing();
+  assert.equal(await outcome(ask(net, `${swf()}/broken`)), "refused: the response broke off");
+  // What it held of the movie's budget is given back.
+  assert.equal((net as unknown as { session: { buffered: number } }).session.buffered, 0);
+  assert.equal(await outcome(ask(net, `${swf()}/data.txt`)), "swf/data.txt");
+});
+
 test("a body sent a byte at a time takes memory for its bytes, not its chunks", async (t) => {
   // The server in a process of its own, whose 1M writes would take this one's memory.
   const server = spawn(
@@ -869,6 +1007,51 @@ test("a body compressed unasked is decompressed, within the limits", async () =>
   // No Accept-Encoding goes out.
   const echo = JSON.parse((await outcome(ask(net, `${swf()}/echo`))) as string);
   assert.equal(echo.headers["accept-encoding"], undefined);
+});
+
+test("a response's head and the pieces of its body are told as they come, after any redirect", async () => {
+  policies.clear();
+  const net = await playing();
+  const told = async (url: string) => {
+    const heard: string[] = [];
+    let joined = "";
+    const response = await net.fetch(
+      { url, method: "GET", headers: [], body: null, purpose: "content" },
+      never,
+      undefined,
+      {
+        open: (head, total) => heard.push(`open ${head.status} ${total} ${head.url ?? "-"}`),
+        data: (chunk) => {
+          joined += text(chunk);
+          heard.push(`data ${joined.length}`);
+        },
+      },
+    );
+    assert.equal(joined, text(response.bytes) ?? "");
+    return heard;
+  };
+
+  // A piece of the body at a time, as it came, its length told by its headers.
+  assert.deepEqual(await told(`${swf()}/trickle`), [
+    "open 200 4000 -",
+    "data 1000",
+    "data 2000",
+    "data 3000",
+    "data 4000",
+  ]);
+  // Without a length the total is 0; a redirect tells nothing, its target's URL is the head's.
+  assert.deepEqual(await told(`${swf()}/redirect?to=/trickle?unsized`), [
+    `open 200 0 ${swf()}/trickle?unsized`,
+    "data 1000",
+    "data 2000",
+    "data 3000",
+    "data 4000",
+  ]);
+  // A body decoded from another length has none to tell; a failure tells nothing.
+  const coded = await told(`${swf()}/coded?how=gzip`);
+  assert.equal(coded[0], "open 200 0 -");
+  assert.equal(coded.at(-1), "data 11");
+  assert.deepEqual(await told(`${swf()}/missing`), []);
 });
 
 test("HTTPS: verified, and its policies' secure flag kept", async (t) => {
@@ -1066,6 +1249,58 @@ test("a remote SWF's socket needs a policy: port 843's, the port's own, or one n
   await assert.rejects((await net()).socketAddress("0.0.0.0", targetPort), /no request reaches/);
 });
 
+test("a socket policy longer than the largest policy file is none", async () => {
+  // Granting, but padded past 300 bytes before its NUL.
+  const answer = xml(`${" ".repeat(400)}<allow-access-from domain="swf.test" to-ports="*"/>`);
+  const masterPort = await socketServer(() => answer);
+  const targetPort = await socketServer(() => null);
+  const roomy = await playing(`${swf()}/movie.swf`, { socketPolicyPort: masterPort });
+  assert.equal(await roomy.socketAddress("swf.test", targetPort), PUBLIC);
+  const tight = await playing(`${swf()}/movie.swf`, {
+    socketPolicyPort: masterPort,
+    limits: { policy: 300 },
+  });
+  await assert.rejects(
+    tight.socketAddress("swf.test", targetPort),
+    (error: Error) =>
+      error instanceof Refused && error.message === "no socket policy on swf.test grants swf.test",
+  );
+});
+
+test("through a proxy, a socket policy's port it does not reach has none; a proxy that fails is said", async () => {
+  const masterPort = await socketServer(() =>
+    xml('<allow-access-from domain="swf.test" to-ports="*"/>'),
+  );
+  let targetPort = 0;
+  targetPort = await socketServer(() =>
+    xml(`<allow-access-from domain="swf.test" to-ports="${targetPort}"/>`),
+  );
+  // 403: the target refused, no fault of the proxy's; 407: the proxy's own failure.
+  let status = 403;
+  const proxy = await testProxy("http", {
+    refuse: (_host, port) => (port === masterPort ? status : null),
+  });
+  try {
+    const options = { proxy: parseProxy(proxy.url()), socketPolicyPort: masterPort };
+    // Port 843's policy, which grants it, never comes; the port's own does.
+    let net = await playing(`${swf()}/movie.swf`, options);
+    assert.equal(await net.socketAddress("swf.test", targetPort), PUBLIC);
+    assert.ok(proxy.targets.includes(`${PUBLIC}:${masterPort}`), proxy.targets.join());
+    assert.ok(proxy.targets.includes(`${PUBLIC}:${targetPort}`), proxy.targets.join());
+
+    status = 407;
+    net = await playing(`${swf()}/movie.swf`, options);
+    await assert.rejects(
+      net.socketAddress("swf.test", targetPort),
+      (error: Error) =>
+        error instanceof Refused &&
+        /^the proxy \S+ asks for a username and password \(HTTP 407\)/.test(error.message),
+    );
+  } finally {
+    await proxy.close();
+  }
+});
+
 /** A gzip header with what `flags` asks for: FHCRC 2, FEXTRA 4, FNAME 8, FCOMMENT 16. */
 function gzipHead(flags: number, name = "name.txt", extra = 3): Uint8Array {
   const parts = [Buffer.from([0x1f, 0x8b, 8, flags, 0, 0, 0, 0, 0, 3])];
@@ -1192,10 +1427,12 @@ test("through a proxy, each request and socket policy goes to the address judged
       assert.equal(await net.socketAddress("swf.test", swfPort), PUBLIC);
       assert.ok(proxy.targets.includes(`${PUBLIC}:${masterPolicy}`), kind);
 
-      // A target the proxy refuses is a refusal saying so, as one no server took.
+      // A target the proxy refuses is a refusal saying so, as one no server took: asked of
+      // a page that has no tunnel to it kept from before.
       blocked = otherPort;
+      const refusing = await playing(`${swf()}/movie.swf`, options);
       assert.match(
-        await outcome(ask(net, `${other()}/image.png`, "content")),
+        await outcome(ask(refusing, `${other()}/image.png`, "content")),
         kind === "socks5"
           ? /^refused: the proxy socks5:\/\/127\.0\.0\.1:\d+ refused: not allowed by its rules/
           : /^refused: the proxy http:\/\/127\.0\.0\.1:\d+ refused: HTTP 403/,
@@ -1244,4 +1481,426 @@ test("through a proxy, each request and socket policy goes to the address judged
   } finally {
     await picky.close();
   }
+});
+
+test("--ignore-policy-files names every host, or those it lists, up to an application's own arguments", () => {
+  assert.equal(policyIgnoredHosts(["movie.swf", "--ignore-certificate-errors"]), null);
+  assert.deepEqual(policyIgnoredHosts(["--ignore-policy-files", "movie.swf"]), {
+    all: true,
+    hosts: [],
+  });
+  // Both forms, both counted; named with nothing, no host rather than every one.
+  assert.deepEqual(
+    policyIgnoredHosts(["--ignore-policy-files", "--ignore-policy-files=localhost"]),
+    { all: true, hosts: ["localhost"] },
+  );
+  assert.deepEqual(policyIgnoredHosts(["--ignore-policy-files="]), { all: false, hosts: [] });
+  // An AIR application's own arguments are not the app's.
+  assert.equal(policyIgnoredHosts(["app.xml", "--", "--ignore-policy-files"]), null);
+  assert.equal(policyIgnoredHosts(["app.xml", "--", "--ignore-policy-files=a.test"]), null);
+
+  // The one decision: by name wherever it is; alone, public addresses only.
+  const all = { all: true, hosts: ["localhost"] };
+  assert.equal(policyIgnored(all, "Other.Test", "public"), true);
+  assert.equal(policyIgnored(all, "inside.test", "loopback"), false);
+  assert.equal(policyIgnored(all, "router.test", "private"), false);
+  assert.equal(policyIgnored(all, "LOCALHOST", "loopback"), true);
+  const named = { all: false, hosts: ["::1", "192.168.1.5", "data.example"] };
+  assert.equal(policyIgnored(named, "[0::1]", "loopback"), true);
+  assert.equal(policyIgnored(named, "192.168.1.5", "private"), true);
+  assert.equal(policyIgnored(named, "other.test", "public"), false);
+  assert.equal(policyIgnored(null, "other.test", "public"), false);
+  // A host alone, or nothing: what a URL's parser would drop matches no listed host.
+  for (const raw of [
+    "data.example/.evil.test",
+    "data.example?.evil.test",
+    "data.example#.evil.test",
+    "data.example\\.evil.test",
+    "u@data.example",
+    "data.example:80",
+    "data%2eexample",
+    "data.example ",
+    "http://data.example",
+  ]) {
+    assert.equal(policyIgnored(named, raw, "loopback"), false, raw);
+  }
+});
+
+test("both host switches read their entries as a URL's host, and say what they do not mean as written", () => {
+  for (const [name, parse] of [
+    ["--ignore-policy-files", policyIgnoredHosts],
+    ["--ignore-certificate-errors", unverifiedHosts],
+  ] as const) {
+    const said: string[] = [];
+    const list = parse(
+      [
+        `${name}=Data.Example, localhost,[::1],0:0:0:0:0:0:0:2,localhost.,dev.test:8443,` +
+          "[::1]:8080,bücher.example,2130706433,0x7f.1,0177.0.0.2,192.168.010.5,127.1," +
+          "::ffff:127.0.0.1,https://a.test,u@b.test,c.test/x,d.test?e,*,*.e.test",
+        "movie.swf",
+      ],
+      (line) => said.push(line),
+    );
+    assert.deepEqual(
+      list,
+      {
+        all: false,
+        hosts: [
+          "data.example",
+          "localhost",
+          "::1",
+          "::2",
+          "localhost.",
+          "dev.test",
+          "::1",
+          "xn--bcher-kva.example",
+          "127.0.0.1",
+          "127.0.0.1",
+          "127.0.0.2",
+          "192.168.8.5",
+          "127.0.0.1",
+          "::ffff:7f00:1",
+        ],
+      },
+      name,
+    );
+    const prefix = `swf2es: ${name}: `;
+    assert.deepEqual(
+      said,
+      [
+        "0:0:0:0:0:0:0:2 is taken as ::2",
+        "dev.test:8443 names a port: every port of dev.test is taken",
+        "[::1]:8080 names a port: every port of ::1 is taken",
+        "bücher.example is taken as xn--bcher-kva.example",
+        "2130706433 is taken as 127.0.0.1",
+        "0x7f.1 is taken as 127.0.0.1",
+        "0177.0.0.2 is taken as 127.0.0.2",
+        "192.168.010.5 is taken as 192.168.8.5",
+        "127.1 is taken as 127.0.0.1",
+        "::ffff:127.0.0.1 is taken as ::ffff:7f00:1",
+        "https://a.test is not a host name or address, and is left out",
+        "u@b.test is not a host name or address, and is left out",
+        "c.test/x is not a host name or address, and is left out",
+        "d.test?e is not a host name or address, and is left out",
+        "* matches no host: hosts are matched exactly, without wildcards",
+        "*.e.test matches no host: hosts are matched exactly, without wildcards",
+      ].map((message) => prefix + message),
+      name,
+    );
+  }
+});
+
+test("--ignore-policy-files: what it says on stderr as the app starts, from the app's own arguments", () => {
+  const switches = join(import.meta.dirname, "../../apps/desktop/src/main/switches.ts");
+  // As the first start says it, and a second start, which hands its SWF over, does not.
+  const scratch = mkdtempSync(join(tmpdir(), "swf2es-switches-"));
+  const first = join(scratch, "first.mjs");
+  writeFileSync(
+    first,
+    `import { announcePolicySwitch } from ${JSON.stringify(pathToFileURL(switches).href)};\n` +
+      "announcePolicySwitch();\n",
+  );
+  const run = (script: string, ...args: string[]) => {
+    const result = spawnSync(process.execPath, [script, ...args], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stderr
+      .split("\n")
+      .filter((line) => line.includes("--ignore-policy-files"))
+      .join("\n");
+  };
+
+  try {
+    assert.equal(
+      run(first, "--ignore-policy-files", "movie.swf"),
+      "swf2es: --ignore-policy-files: every public host taken to grant the SWF what a policy " +
+        "file could; an address on this machine or a private network still needs its own " +
+        "policy file unless named",
+    );
+    assert.equal(
+      run(first, "--ignore-policy-files=Data.Example,192.168.1.5", "movie.swf"),
+      "swf2es: --ignore-policy-files: data.example, 192.168.1.5 taken to grant the SWF what a " +
+        "policy file could; any other host still needs its own policy file",
+    );
+    assert.equal(
+      run(first, "--ignore-policy-files", "--ignore-policy-files=localhost,*,127.1"),
+      "swf2es: --ignore-policy-files: * matches no host: hosts are matched exactly, without " +
+        "wildcards\n" +
+        "swf2es: --ignore-policy-files: 127.1 is taken as 127.0.0.1\n" +
+        "swf2es: --ignore-policy-files: every public host and localhost, 127.0.0.1 taken to " +
+        "grant the SWF what a policy file could; an address on this machine or a private " +
+        "network still needs its own policy file unless named",
+    );
+    assert.equal(run(first, "movie.swf"), "");
+    assert.equal(run(first, "app.xml", "--", "--ignore-policy-files"), "");
+    assert.equal(run(switches, "--ignore-policy-files=localhost,*", "movie.swf"), "");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("--ignore-policy-files: another public origin's data and headers without its policy", async () => {
+  policies.clear();
+  const post = {
+    method: "POST",
+    headers: [["X-Custom", "yes"]] as [string, string][],
+    body: new TextEncoder().encode("hi"),
+  };
+
+  // Without it, refused, as before.
+  let net = await playing();
+  assert.match(await outcome(ask(net, `${other()}/data.txt`)), /refused: no policy file/);
+
+  // With it alone: read, and said so for --log-network; a policy that names someone else
+  // changes nothing, and content and sends, which ask none, are not marked.
+  policies.set("other/crossdomain.xml", xml('<allow-access-from domain="someone.else"/>'));
+  const everyHost = { ignorePolicy: { all: true, hosts: [] } };
+  net = await playing(`${swf()}/movie.swf`, everyHost);
+  const data = await ask(net, `${other()}/data.txt`);
+  assert.deepEqual([text(data.bytes), data.policyIgnored], ["other/data.txt", true]);
+  const content = await ask(net, `${other()}/image.png`, "content");
+  assert.deepEqual([text(content.bytes), content.policyIgnored], ["other/image.png", undefined]);
+  const own = await ask(net, `${swf()}/data.txt`);
+  assert.deepEqual([text(own.bytes), own.policyIgnored], ["swf/data.txt", undefined]);
+
+  // Headers no policy lists, to a data load and a send; Flash's forbidden ones still not.
+  const echo = JSON.parse((await outcome(ask(net, `${other()}/echo`, "data", post))) as string);
+  assert.deepEqual([echo.method, echo.headers["x-custom"], echo.body], ["POST", "yes", "hi"]);
+  assert.equal(await outcome(ask(net, `${other()}/echo`, "send", post)), "status 200");
+  assert.match(
+    await outcome(ask(net, `${other()}/echo`, "data", { headers: [["Cookie", "a=b"]] })),
+    /may not send the header Cookie/,
+  );
+  // Without it, the same headers are refused.
+  net = await playing();
+  assert.match(await outcome(ask(net, `${other()}/echo`, "send", post)), /lets it send X-Custom/);
+
+  // A list: the hosts it names, exactly, and no other; the same site by its address is another.
+  const listed = { ignorePolicy: { all: false, hosts: ["other.test"] } };
+  net = await playing(`${swf()}/movie.swf`, listed);
+  assert.equal(await outcome(ask(net, `${other()}/data.txt`)), "other/data.txt");
+  assert.match(
+    await outcome(ask(net, `http://${PUBLIC}:${otherPort}/data.txt`)),
+    /refused: no policy file on http:\/\/127\.0\.0\.2:\d+ grants swf\.test/,
+  );
+  net = await playing(`${swf()}/movie.swf`, { ignorePolicy: { all: false, hosts: ["x.test"] } });
+  assert.match(await outcome(ask(net, `${other()}/data.txt`)), /refused: no policy file/);
+
+  // A local SWF with networking, which no policy but domain="*" grants, is granted too.
+  net = network(everyHost);
+  net.play({ kind: "local" });
+  assert.equal(await outcome(ask(net, `${other()}/data.txt`)), "other/data.txt");
+  net = network();
+  net.play({ kind: "local" });
+  assert.match(await outcome(ask(net, `${other()}/data.txt`)), /refused: .* a local SWF/);
+  policies.clear();
+});
+
+test("--ignore-policy-files alone reaches no address more private than the SWF; named, it does", async () => {
+  policies.clear();
+  const everyHost = { ignorePolicy: { all: true, hosts: [] } };
+  let net = await playing(`${swf()}/movie.swf`, everyHost);
+  for (const url of [
+    `${inside()}/secret`,
+    `http://127.0.0.1:${insidePort}/secret`,
+    `http://localhost:${insidePort}/secret`,
+    `${other()}/redirect?to=${encodeURIComponent(`${inside()}/secret`)}`,
+  ]) {
+    assert.match(
+      await outcome(ask(net, url, "content")),
+      /refused: .*more private than the SWF, and no policy file there grants swf\.test \(--ignore-policy-files reaches it only by name\)/,
+      url,
+    );
+  }
+
+  // A local SWF stands for the internet: the same.
+  net = network(everyHost);
+  net.play({ kind: "local" });
+  assert.match(await outcome(ask(net, `${inside()}/image.png`, "content")), /more private/);
+
+  // Named: that host, by the name it is named by, and no other name for it.
+  net = await playing(`${swf()}/movie.swf`, {
+    ignorePolicy: { all: true, hosts: ["inside.test"] },
+  });
+  const named = await ask(net, `${inside()}/secret`);
+  assert.deepEqual([text(named.bytes), named.policyIgnored], ["inside-inside/secret", true]);
+  assert.match(await outcome(ask(net, `http://localhost:${insidePort}/x`)), /more private/);
+  net = await playing(`${swf()}/movie.swf`, {
+    ignorePolicy: { all: false, hosts: ["127.0.0.1"] },
+  });
+  assert.equal(
+    await outcome(ask(net, `http://127.0.0.1:${insidePort}/secret`)),
+    "inside-inside/secret",
+  );
+  assert.match(await outcome(ask(net, `${inside()}/secret`)), /more private/);
+});
+
+test("--ignore-policy-files stands in for a socket policy, public hosts alone unless named", async () => {
+  const masterPort = await socketServer(() => null);
+  const targetPort = await socketServer(() => null);
+  const silent = createTcpServer((connection) => connection.on("error", () => {}).end());
+  const loopbackPort = (await listen(silent, LOOPBACK)) as number;
+  const grant = async (options: Partial<NetworkOptions>, host: string, port: number) => {
+    const net = await playing(`${swf()}/movie.swf`, { socketPolicyPort: masterPort, ...options });
+    try {
+      return await net.socketGrant(host, port);
+    } catch (error) {
+      assert.ok(error instanceof Refused);
+      return `refused: ${error.message}`;
+    }
+  };
+
+  // No policy anywhere: refused without it, connected with it.
+  assert.match(String(await grant({}, "swf.test", targetPort)), /refused: no socket policy/);
+  assert.deepEqual(
+    await grant({ ignorePolicy: { all: true, hosts: [] } }, "swf.test", targetPort),
+    {
+      address: PUBLIC,
+      policyIgnored: true,
+    },
+  );
+  assert.deepEqual(
+    await grant({ ignorePolicy: { all: false, hosts: ["swf.test"] } }, "swf.test", targetPort),
+    { address: PUBLIC, policyIgnored: true },
+  );
+  assert.match(
+    String(
+      await grant({ ignorePolicy: { all: false, hosts: ["other.test"] } }, "swf.test", targetPort),
+    ),
+    /refused: no socket policy/,
+  );
+
+  // This machine: its own policy still, unless named.
+  assert.match(
+    String(await grant({ ignorePolicy: { all: true, hosts: [] } }, "inside.test", loopbackPort)),
+    /refused: no socket policy on inside\.test/,
+  );
+  assert.deepEqual(
+    await grant(
+      { ignorePolicy: { all: true, hosts: ["inside.test"] } },
+      "inside.test",
+      loopbackPort,
+    ),
+    { address: LOOPBACK, policyIgnored: true },
+  );
+
+  // A policy that grants it is still the policy's, not the switch's.
+  const granting = await socketServer(() =>
+    xml('<allow-access-from domain="swf.test" to-ports="*"/>'),
+  );
+  assert.deepEqual(
+    await grant(
+      { socketPolicyPort: granting, ignorePolicy: { all: false, hosts: [] } },
+      "swf.test",
+      targetPort,
+    ),
+    { address: PUBLIC, policyIgnored: false },
+  );
+});
+
+test("--ignore-policy-files judges a socket's host as resolved, never a host it would read otherwise", async () => {
+  const masterPort = await socketServer(() => null);
+  const silent = createTcpServer((connection) => connection.on("error", () => {}).end());
+  const loopbackPort = (await listen(silent, LOOPBACK)) as number;
+  const asked: string[] = [];
+  // A resolver that answers whatever it is asked: the listed name is public, anything that
+  // merely contains it this machine, as a wildcard zone could make it.
+  const lenient = async (host: string) => {
+    asked.push(host);
+    if (host === "data.example") {
+      return [PUBLIC];
+    }
+
+    return host.includes("data.example") ? [LOOPBACK] : resolve(host);
+  };
+  const grant = async (ignorePolicy: { all: boolean; hosts: string[] }, host: string) => {
+    const net = await playing(`${swf()}/movie.swf`, {
+      socketPolicyPort: masterPort,
+      resolve: lenient,
+      ignorePolicy,
+    });
+    asked.length = 0;
+    try {
+      return await net.socketGrant(host, loopbackPort);
+    } catch (error) {
+      assert.ok(error instanceof Refused);
+      return `refused: ${error.message}`;
+    }
+  };
+
+  const listed = { all: false, hosts: ["data.example", "localhost", "127.0.0.1"] };
+  for (const raw of [
+    "data.example/.evil.test",
+    "data.example?.evil.test",
+    "data.example#.evil.test",
+    "data.example\\.evil.test",
+    "u@data.example",
+  ]) {
+    assert.match(String(await grant(listed, raw)), /refused: no socket policy/, raw);
+    // Resolved as given, as before: the switch only declines to stand in for its policy.
+    assert.deepEqual(asked, [raw], raw);
+  }
+
+  // A host in another form is resolved as the form a URL has, which the switch judges.
+  for (const [raw, resolved] of [
+    ["LOCALHOST", ["localhost"]],
+    ["127.1", []],
+    ["0x7f.0.0.1", []],
+  ] as const) {
+    assert.deepEqual(await grant(listed, raw), { address: LOOPBACK, policyIgnored: true }, raw);
+    assert.deepEqual(asked, resolved, raw);
+  }
+
+  // Other spellings of the listed name are resolved as that name, never as typed: a resolver
+  // that answered the typed form could send it elsewhere.
+  for (const raw of [
+    "data\u3002example",
+    "data\uff0eexample",
+    "\uff44ata.example",
+    "da\u00adta.example",
+    "[data.example]",
+    "DATA.EXAMPLE",
+  ]) {
+    assert.deepEqual(await grant(listed, raw), { address: PUBLIC, policyIgnored: true }, raw);
+    assert.deepEqual(asked, ["data.example"], raw);
+  }
+
+  // Alone, the switch reaches none of this machine's spellings.
+  const everyHost = { all: true, hosts: [] };
+  for (const raw of ["LOCALHOST", "127.1", "::ffff:127.0.0.1", "[::ffff:7f00:1]"]) {
+    assert.match(String(await grant(everyHost, raw)), /refused: no socket policy/, raw);
+  }
+});
+
+test("--ignore-policy-files alone follows a name whose DNS turns to this machine, request by request", async () => {
+  policies.clear();
+  const masterPort = await socketServer(() => null);
+  const targetPort = await socketServer(() => null);
+  const everyHost = { ignorePolicy: { all: true, hosts: [] }, socketPolicyPort: masterPort };
+  const host = `http://rebind.test:${otherPort}`;
+
+  // Public at first: granted. Then this machine: its own policy, which there is none of.
+  rebinds = 0;
+  let net = await playing(`${swf()}/movie.swf`, everyHost);
+  assert.equal(await outcome(ask(net, `${host}/data.txt`)), "other/data.txt");
+  assert.match(
+    await outcome(ask(net, `${host}/data.txt`)),
+    /refused: rebind\.test:\d+ is at 127\.0\.0\.1, more private than the SWF/,
+  );
+  // Nor by a redirect from a host the switch grants.
+  assert.match(
+    await outcome(ask(net, `${other()}/redirect?to=${encodeURIComponent(`${host}/data.txt`)}`)),
+    /more private than the SWF/,
+  );
+
+  // A socket the same.
+  rebinds = 0;
+  net = await playing(`${swf()}/movie.swf`, everyHost);
+  assert.deepEqual(await net.socketGrant("rebind.test", targetPort), {
+    address: PUBLIC,
+    policyIgnored: true,
+  });
+  await assert.rejects(net.socketGrant("rebind.test", targetPort), /no socket policy/);
 });

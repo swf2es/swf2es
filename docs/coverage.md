@@ -4,7 +4,7 @@ How much of AS3 and its builtins swf2es runs as avmshell does, measured
 with the Tamarin acceptance suite (`oracle/avmplus/test/acceptance`),
 and how much of Flash's behaviour the player matches, measured with
 Ruffle's test corpus. The site's
-[compatibility page](https://swf2es.github.io/swf2es/compatibility/)
+[compatibility page](https://swf2es.dev/compatibility/)
 shows both, and how much of the `flash.*` API is implemented, worked out
 from the baselines as it builds ([site.md](architecture/site.md)); the
 figures below are dated.
@@ -101,7 +101,7 @@ reach; the shell's workers, Mutex and Condition have been built since
 
 `pnpm corpus` plays Ruffle's test corpus (fetched by
 `tests/player/corpus/fetch-ruffle.ts`, not in the repository) in Chrome:
-its `avm1/`, `avm2/` and `timeline/` tests that have Flash's
+its `avm1/`, `avm2/`, `timeline/` and `import_assets/` tests that have Flash's
 `output.txt`, less those Ruffle skips or that need audio, video or a
 default font; the input Ruffle recorded for a test is played into it
 (`tests/player/replay.ts`). Each test's trace is compared with Flash's line by line,

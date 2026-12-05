@@ -1,18 +1,76 @@
 // The command line's switches for this run alone, and what they make:
-// --trace and the network's logs, --ignore-certificate-errors and --proxy,
-// the network judged through them and what opens an AIR application's
-// WebSockets. Each said on stderr as the app starts.
+// --trace and the network's logs, --ignore-certificate-errors,
+// --ignore-policy-files and --proxy, the network judged through them and
+// what opens an AIR application's WebSockets, each said on stderr as the
+// app starts; --no-http-cache;
+// --flashvars and --param, the SWF's embedding (embedding.ts); --software-gl;
+// --api-version (api-version.ts); --bitmap-resolution (bitmap-resolution.ts); and --theme
+// (theme.ts).
+import { apiVersionArgument } from "./api-version.ts";
+import { bitmapResolutionArgument } from "./bitmap-resolution.ts";
+import { embeddingArguments } from "./embedding.ts";
 import { Network } from "./network.ts";
-import { unverifiedHosts } from "./network-rules.ts";
+import { policyIgnoredHosts, policyIgnoredNotice, unverifiedHosts } from "./network-rules.ts";
 import { describeProxy, proxyArgument } from "./proxy.ts";
-import {
-  dispatchedOpener,
-  type Opener,
-  proxiedDispatcher,
-  unverifiedDispatcher,
-  webSocketOpener,
-} from "./websocket-connections.ts";
+import { themeArgument } from "./theme.ts";
+import type { WebSocketOptions } from "./websocket-connections.ts";
 
+/** The app's own arguments: not an AIR application's, after "--". */
+const own = process.argv.includes("--")
+  ? process.argv.slice(0, process.argv.indexOf("--"))
+  : process.argv;
+/**
+ * --no-http-cache: nothing read from the HTTP cache nor kept in it, nor the
+ * cache opened, for this run, whatever the File menu says.
+ */
+export const httpCacheOff = own.includes("--no-http-cache");
+/** --flashvars and --param: what the SWF the command line names is given, as a page's tag gave it. */
+export const embedding = embeddingArguments(process.argv);
+for (const warning of embedding.warnings) {
+  process.stderr.write(`swf2es: ${warning}\n`);
+}
+
+/** --api-version: the API version the SWFs play at; one that does not read stops the app. */
+const versioned = apiVersionArgument(own.slice(1));
+if ("error" in versioned) {
+  process.stderr.write(`swf2es: ${versioned.error}\n`);
+  process.exit(2);
+}
+
+export const apiVersion = versioned.apiVersion;
+
+/**
+ * --bitmap-resolution=display|stage: whether vector art drawn into a BitmapData is kept at the
+ * screen's resolution for this run, over View › Sharp Bitmaps' till that is chosen
+ * (`bitmapResolutionChosen`); one that does not read stops the app.
+ */
+const bitmaps = bitmapResolutionArgument(own.slice(1));
+if ("error" in bitmaps) {
+  process.stderr.write(`swf2es: ${bitmaps.error}\n`);
+  process.exit(2);
+}
+
+export let bitmapResolutionOverride = bitmaps.bitmapResolution;
+
+/** View › Sharp Bitmaps chosen: its choice from now on, over --bitmap-resolution's. */
+export function bitmapResolutionChosen(): void {
+  bitmapResolutionOverride = null;
+}
+
+/**
+ * --theme=system|light|dark: the app's look for this run, over View › Theme's, which it leaves
+ * as it is in the settings; one that does not read stops the app.
+ */
+const themed = themeArgument(own.slice(1));
+if ("error" in themed) {
+  process.stderr.write(`swf2es: ${themed.error}\n`);
+  process.exit(2);
+}
+
+export const themeOverride = themed.theme;
+
+/** --software-gl: SwiftShader draws, on the CPU, where Chromium takes no GPU or even where it does (gpu.ts). */
+export const softwareGl = own.includes("--software-gl");
 /** --trace: what the page logs, a SWF's trace() among it, goes to the terminal. */
 export const trace = process.argv.includes("--trace");
 // Each request and socket of the SWF's said on stderr: the page's DevTools show none of them.
@@ -27,7 +85,9 @@ export const netLog = logNetwork ? (line: string) => process.stderr.write(`${lin
  * run alone, never kept, and said aloud: anyone on the way to such a host
  * can read and change what the SWF loads from it.
  */
-const unverified = unverifiedHosts(process.argv.slice(1));
+const unverified = unverifiedHosts(process.argv.slice(1), (line) =>
+  process.stderr.write(`${line}\n`),
+);
 if (unverified) {
   process.stderr.write(
     unverified.all
@@ -38,6 +98,33 @@ if (unverified) {
 
 const unverifiedHost = (host: string) =>
   !!unverified && (unverified.all || unverified.hosts.includes(host.toLowerCase()));
+
+/**
+ * --ignore-policy-files[=host,...]: hosts whose cross-domain policy files
+ * are taken to grant the SWF whatever one could, for a user who chooses to
+ * let it read their data: with the switch alone, every host at a public
+ * address; named, those, wherever they are. For this run alone, never
+ * kept, and said aloud: the SWF reads what this machine reaches of them.
+ */
+const policyWarnings: string[] = [];
+export const ignorePolicy = policyIgnoredHosts(process.argv.slice(1), (line) =>
+  policyWarnings.push(line),
+);
+
+/**
+ * Say on stderr what --ignore-policy-files covers, and what its list does
+ * not mean as written: by the start that plays, not by a second one that
+ * hands its SWF to the app already open, which plays it as it started.
+ */
+export function announcePolicySwitch(): void {
+  for (const line of policyWarnings) {
+    process.stderr.write(`${line}\n`);
+  }
+
+  if (ignorePolicy) {
+    process.stderr.write(`${policyIgnoredNotice(ignorePolicy)}\n`);
+  }
+}
 
 /**
  * --proxy=<url>: what the SWF's requests, sockets and WebSockets go
@@ -61,27 +148,10 @@ if (proxy) {
 /** What --log-network adds to a line of a connection that went through the proxy. */
 export const via = proxy ? " via proxy" : "";
 export const warn = (message: string) => process.stderr.write(`swf2es: ${message}\n`);
-export const network = new Network({ unverified: unverifiedHost, proxy });
-// What opens an AIR application's WebSockets: the global's client, a wss: server's certificate
-// unchecked where the switch names its host; or every one through the proxy.
-const insecureWebSockets = unverified && !proxy ? unverifiedDispatcher() : null;
-if (unverified && !proxy && !insecureWebSockets) {
-  process.stderr.write(
-    "swf2es: --ignore-certificate-errors: a WebSocket's certificate is verified all the same\n",
-  );
-}
-
-export const proxiedWebSockets = proxy ? proxiedDispatcher(proxy, unverifiedHost, warn) : null;
-// Never past the proxy: where none can be made, no WebSocket opens.
-export const webSocketOpen: Opener | undefined = proxy
-  ? proxiedWebSockets
-    ? dispatchedOpener(proxiedWebSockets)
-    : () => {
-        throw new Error("no WebSocket through the proxy");
-      }
-  : insecureWebSockets
-    ? webSocketOpener(unverifiedHost, insecureWebSockets)
-    : undefined;
-if (proxy && !proxiedWebSockets) {
-  process.stderr.write("swf2es: --proxy: this Electron's WebSocket cannot go through a proxy\n");
-}
+export const network = new Network({ unverified: unverifiedHost, ignorePolicy, proxy });
+/**
+ * How an AIR application's WebSockets connect: through the proxy where
+ * there is one, a wss: server's certificate unchecked where
+ * --ignore-certificate-errors names its host.
+ */
+export const webSocketOptions: WebSocketOptions = { proxy, unverified: unverifiedHost, warn };

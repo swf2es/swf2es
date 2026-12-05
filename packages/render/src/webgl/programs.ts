@@ -1,7 +1,11 @@
-import { ROWS_A_LINE } from "../rows.js";
+import { TARGET_TEXEL } from "../geometry.js";
+import { RADIAL, RADIAL_LEAST_STEP, ROWS_A_LINE } from "../rows.js";
 import {
   ADD,
   ALPHA,
+  BELOW_CLEARED,
+  BELOW_INVERTED,
+  BELOW_SUBTRACTED,
   DARKEN,
   DIFFERENCE,
   ERASE,
@@ -85,6 +89,16 @@ export const MERGED_LINE = 1024;
 export const TABLE_UNIT = MERGED_UNIT + 1;
 
 /**
+ * The bit of a fill's vSlot past its texture's slot (FILL_TEXTURES of them,
+ * in the bits below), in the stage fill program alone: its texel is the
+ * stage's pixel (TARGET_TEXEL).
+ */
+const STAGE_TEXEL = 16;
+if (FILL_TEXTURES >= STAGE_TEXEL) {
+  throw new Error("the fill textures' slots run into vSlot's stage texel bit");
+}
+
+/**
  * Places a vertex by its row's transform, on a quarter of a pixel of
  * Flash's (uUnit of them a stage pixel, from the stage's origin) where it
  * snaps (SNAP), then on the target by uView (scale and offset into clip
@@ -95,9 +109,20 @@ export const TABLE_UNIT = MERGED_UNIT + 1;
  * `multi`, a merged fill's vertices carry as aDraw where its packed row is
  * in uMergedRows, which the stream keeps for its copy, so that the row
  * changes from frame to frame where the vertices need not; the atlas leaves
- * that attribute disabled and negative.
+ * that attribute disabled and negative. A row's line (Rows.line) puts the
+ * texel on that line of its texture. With `radial`, a radial gradient's
+ * row (Rows.radial) passes on its focal point and its ramp's line in
+ * vRadial, the texel its square's place, which the fragment takes to the
+ * ramp (radialFillFragment). With `stage`, the stage fill program's
+ * (stageFillFragment), a texel of TARGET_TEXEL or below samples the
+ * stage's pixel under the fragment instead.
  */
-export const fillVertex = (multi: boolean, merged = multi) => `#version 300 es
+export const fillVertex = (
+  multi: boolean,
+  merged = multi,
+  stage = false,
+  radial = false,
+) => `#version 300 es
 ${multi ? "#extension GL_ANGLE_multi_draw : require" : ""}
 precision highp float;
 layout(location = ${POSITION_AT}) in vec2 aPosition;
@@ -113,6 +138,7 @@ out vec2 vTexel;
 flat out vec4 vMul;
 flat out vec4 vAdd;
 flat out int vSlot;
+${radial ? "flat out vec3 vRadial;" : ""}
 
 void main(void) {
   int draw = ${merged ? `aDraw >= 0 ? texelFetch(uMergedRows, ivec2(aDraw & ${MERGED_LINE - 1}, aDraw >> ${Math.log2(MERGED_LINE)}), 0).r : ` : ""}${multi ? `texelFetch(uRunTable, ivec2((uRunBase + gl_DrawID) & ${RUN_MOST - 1}, (uRunBase + gl_DrawID) >> ${Math.log2(RUN_MOST)}), 0).r` : "uRow"};
@@ -130,7 +156,27 @@ void main(void) {
 
   gl_Position = vec4(p * uView.xy + uView.zw, 0.0, 1.0);
   vColor = aColor;
-  vTexel = aTexel;
+  // A ramp kept as a line of a texture of many (Rows.line) is read on that line's centre, a
+  // texture of its own on its middle${radial ? "; a radial gradient's, at the place the fragment finds" : ""}.
+${
+  radial
+    ? `  // Its x the least the place is read at, the middle of the row's least entry: above 0, which
+  // tells the fragment to take its place to the ramp.
+  bool radial = t.w > 0.0;
+  float least = floor((t.w - ${(RADIAL - 1).toFixed(1)}) / ${RADIAL_LEAST_STEP.toFixed(1)});
+  float focal = t.w - ${RADIAL.toFixed(1)} - least * ${RADIAL_LEAST_STEP.toFixed(1)};
+  vRadial = radial ? vec3(least + 0.5, focal, t.z > 0.0 ? t.z : 0.5) : vec3(0.0);
+  vec2 texel = !radial && t.z > 0.0 ? vec2(aTexel.x, t.z) : aTexel;`
+    : "  vec2 texel = t.z > 0.0 ? vec2(aTexel.x, t.z) : aTexel;"
+}
+${
+  stage
+    ? `  // The fragment finds the stage's pixel from its place (STAGE_TEXEL in vSlot).
+  bool onStage = aTexel.x <= ${TARGET_TEXEL / 2};
+  vTexel = onStage ? p : texel;
+  vSlot |= onStage ? ${STAGE_TEXEL} : 0;`
+    : "  vTexel = texel;"
+}
 }
 `;
 
@@ -149,35 +195,101 @@ const slotTexel = Array.from(
       break;`,
 ).join("\n");
 
+/** Texels a gradient's ramp has across, its line's (Textures.addLine) or a texture's of its own. */
+const RAMP_TEXELS = 256;
+
+/**
+ * Where p, in the gradient square's place (a unit its radius), lies out
+ * from the focal point (f, 0) to the circle along the ray through it, as
+ * display/gradients.ts's radialPlace finds it: 0 at the focus, 1 on the
+ * circle; on a focus off the centre 1, the last stop, and on the centre of
+ * one centred 0, which the row's least entry raises (Rows.radial: 8 for a
+ * padded one). 1 / s where the ray f + s d meets the circle, in whichever
+ * of its two forms subtracts nothing, as a float's few digits would lose a
+ * focus near the circle's. A point so far out that its square overflows,
+ * as a matrix all but collapsed puts one, is as far out as it is across.
+ */
+export const radialPlace = `float radialPlace(vec2 p, float f) {
+  vec2 d = vec2(p.x - f, p.y);
+  float across = max(abs(d.x), abs(d.y));
+  if (across > 1e18) {
+    return across;
+  }
+
+  float dd = dot(d, d);
+  if (dd < 1e-12) {
+    return f != 0.0 ? 1.0 : 0.0;
+  }
+
+  float fd = f * d.x;
+  float k = 1.0 - f * f;
+  float root = sqrt(max(fd * fd + dd * k, 0.0));
+  if (fd <= 0.0) {
+    float den = root - fd;
+    return den > 0.0 ? dd / den : 1.0;
+  }
+
+  return k > 0.0 ? (root + fd) / k : 1.0;
+}`;
+
+/** A radial gradient's texel moved to its ramp's entry at the fragment's place (radialPlace). */
+const radialAt = `    if (vRadial.x > 0.0) {
+      // Rounded to the nearest entry, as Flash reads a radial's ramp (radialIndex).
+      float entry = radialPlace(vTexel, vRadial.y) * ${RAMP_TEXELS.toFixed(1)} + 0.5;
+      at = vec2(max(entry, vRadial.x), vRadial.z);
+    }
+`;
+
 /**
  * Flash's colour transform on the straight colour, clamped, then
  * premultiplied for blending: the vertex' colour, or with a texture the
  * texel's (premultiplied in the texture) times it, as the colour batcher
- * did, a clear texel staying clear.
+ * did, a clear texel staying clear. With `radial`, a radial gradient's
+ * texel is its ramp's at the fragment's place (radialPlace), each pixel's
+ * own as Flash finds it (radialFillFragment). With `stage`, the stage fill
+ * program's (stageFillFragment).
  */
-export const fillFragment = `#version 300 es
+const fillFragmentOf = (stage: boolean, radial: boolean) => `#version 300 es
 precision highp float;
 in vec4 vColor;
 in vec2 vTexel;
 flat in vec4 vMul;
 flat in vec4 vAdd;
 flat in int vSlot;
+${radial ? "flat in vec3 vRadial;" : ""}
 uniform sampler2D uTextures[${FILL_TEXTURES}];
-out vec4 finalColor;
+${stage ? "uniform vec4 uStage;\n" : ""}out vec4 finalColor;
 
 vec4 texel(vec2 at) {
   vec4 t = vec4(0.0);
-  switch (vSlot) {
+${
+  stage
+    ? `  if (vSlot >= ${STAGE_TEXEL}) {
+    // The stage's pixel under the pixel's centre, from the fragment's place, not the position
+    // interpolated across the triangle: at a scale of a half, a quarter or a tenth that centre
+    // falls on a whole stage pixel, which interpolation leaves a hair either side of, a texel or
+    // its neighbour as each triangle rounds. A sixty-fourth on keeps it off that edge.
+    vec2 f = vec2(gl_FragCoord.x + uStage.x, uStage.y + uStage.z * gl_FragCoord.y) * uStage.w;
+    at = floor(f + 1.0 / 64.0) + 0.5;
+  }
+
+  switch (vSlot & ${STAGE_TEXEL - 1}) {`
+    : "  switch (vSlot) {"
+}
 ${slotTexel}
   }
 
   return t;
 }
 
+${radial ? radialPlace : ""}
+
 void main(void) {
   vec4 straight = vColor;
-  if (vSlot != 0) {
-    vec4 t = texel(vTexel);
+  if (${stage ? `(vSlot & ${STAGE_TEXEL - 1})` : "vSlot"} != 0) {
+    vec2 at = vTexel;
+${radial ? radialAt : ""}
+    vec4 t = texel(at);
     if (t.a == 0.0) {
       finalColor = vec4(0.0);
       return;
@@ -190,6 +302,33 @@ void main(void) {
   finalColor = vec4(c.rgb * c.a, c.a);
 }
 `;
+
+/**
+ * The fill program's fragment shader, which every fill draws with but a
+ * radial gradient's (radialFillFragment) and those of stageFillFragment.
+ * A program of its own: in it, the radial gradient's path, though no fill
+ * took it, made a frame of plain fills take Intel's GPUs some tenth as long
+ * again (bench.ts --shapes 2000, Iris Xe).
+ */
+export const fillFragment = fillFragmentOf(false, false);
+
+/**
+ * The radial fill program's, for runs of fills one of which is a radial
+ * gradient's (RADIAL_FILL): every fill as fillFragment draws it, and a radial
+ * gradient's texel at the fragment's place.
+ */
+export const radialFillFragment = fillFragmentOf(false, true);
+
+/**
+ * The stage fill program's, for a fill some of whose texels are the
+ * stage's pixel (TARGET_TEXEL, Place.stage), drawn alone: the stage's
+ * pixel found from gl_FragCoord through uStage, which takes a fragment to
+ * the target's pixels from the stage's origin, down (x + uStage.x,
+ * uStage.y + uStage.z * y), then to stage pixels (times w). A program of
+ * its own: in the fill program, that path, though no fill took it, made a
+ * frame of plain fills take Intel's GPUs over half as long again.
+ */
+export const stageFillFragment = fillFragmentOf(true, true);
 
 /**
  * drawTriangles' textured triangles (MESH), placed as fills are, their u
@@ -520,6 +659,25 @@ const layerColor = (row: string) => `  if (${row} >= 0 && front.a > 0.0) {
   }
 `;
 
+/**
+ * Added to a blend program's uMode where its target is a layer drawn for
+ * its blend mode alone (SceneList.fresh), which BLEND_FRONT takes apart.
+ */
+export const FRESH = 64;
+
+/**
+ * Added to a composite's uMode where the layer is the bitmap of its
+ * filters (SceneList.solids), whose clear pixels BLEND_FRONT draws as it
+ * draws the rest.
+ */
+export const SOLID_FRONT = 128;
+
+/**
+ * What a blend program's uMode has, times this, for how it reads what is
+ * below it in a layer drawn for its blend mode alone (SceneList.below).
+ */
+export const BELOW_STEP = 256;
+
 /** A composited layer's pixel, `front`, coloured by its row's colour transform where it has one (uRow not -1). */
 export const LAYER_COLOR = layerColor("uRow");
 
@@ -528,35 +686,86 @@ export const LAYER_COLOR = layerColor("uRow");
  * (uBack, a copy of it, whose texel at the fragment is uBackOffset short of
  * it) into finalColor: normal, layer, add and screen as `front` alone, GL's
  * blending computing them; the separable modes blend straight colours and
- * composite source over, the others have formulas of their own.
+ * composite source over, the others have formulas of their own: invert
+ * ignores the source's colour, inverting the clear part of what is below
+ * to white, and subtract adds alphas, as BitmapData.draw's do.
+ *
+ * In a layer drawn for its blend mode alone (FRESH added to uMode,
+ * SceneList.fresh), adl draws `front` as it is, in any mode, over a pixel
+ * nothing in the layer has drawn, where subtract, invert, alpha and erase
+ * would leave black or nothing: an inverted shape in an inverted clip
+ * shows. A pixel drawn and then cleared, by erase or alpha, blends by the
+ * formulas, so they mark it DRAWN_CLEAR, clear but for a red no
+ * premultiplied colour has, which the formulas read as clear and
+ * compositeFragment drops, as Flash's premultiplied pixels of no alpha
+ * have no colour. What is drawn over a pixel so drawn as it is reads it as
+ * the mode would have left it over nothing, which the planner works out
+ * where it can (uMode / BELOW_STEP, SceneList.below): an invert's as white,
+ * a subtract's as black, an erase's or alpha's as clear, at its alpha, in
+ * any mode, normal too, for which GL's blending cannot read it. Where
+ * `front` is clear the pixel keeps what it holds, and alpha leaves it be,
+ * as Flash draws a shape, but not where `front` is the bitmap of a display
+ * object's filters (SOLID_FRONT added to uMode): adl draws that bitmap's
+ * clear pixels as it does the rest.
  */
-const BLEND_FRONT = `  if (uMode == ${NORMAL} || uMode == ${LAYER} || uMode == ${SCREEN} || uMode == ${ADD}) {
+const BLEND_FRONT = `  int mode = uMode & ${FRESH - 1};
+  bool fresh = (uMode & ${FRESH}) != 0;
+  bool solid = (uMode & ${SOLID_FRONT}) != 0;
+  int below = uMode / ${BELOW_STEP};
+  if (below == 0 && (mode == ${NORMAL} || mode == ${LAYER} || mode == ${SCREEN} || mode == ${ADD})) {
     finalColor = front;
     return;
   }
 
   vec4 back = texelFetch(uBack, ivec2(gl_FragCoord.xy) - uBackOffset, 0);
+  if (fresh && back == vec4(0.0)) {
+    finalColor = front;
+    return;
+  }
+
+  if (below != 0 && front.a == 0.0 && !solid) {
+    finalColor = back;
+    return;
+  }
+
+  if (back.a == 0.0 || below == ${BELOW_CLEARED}) {
+    back = vec4(0.0);
+  } else if (below == ${BELOW_INVERTED}) {
+    back = vec4(back.a);
+  } else if (below == ${BELOW_SUBTRACTED}) {
+    back = vec4(0.0, 0.0, 0.0, back.a);
+  }
+
   vec3 cb = straight(back);
   vec3 cf = straight(front);
   vec3 b;
-  switch (uMode) {
+  switch (mode) {
     case ${MULTIPLY}: b = cb * cf; break;
     case ${LIGHTEN}: b = max(cb, cf); break;
     case ${DARKEN}: b = min(cb, cf); break;
     case ${DIFFERENCE}: b = abs(cb - cf); break;
     case ${OVERLAY}: b = hardlight(cf, cb); break;
     case ${HARDLIGHT}: b = hardlight(cb, cf); break;
+    case ${ADD}:
+      finalColor = min(front + back, 1.0);
+      return;
+    case ${SCREEN}:
+      finalColor = front + back * (1.0 - front);
+      return;
     case ${SUBTRACT}:
-      finalColor = vec4(max(back.rgb - front.rgb, 0.0), front.a + back.a * (1.0 - front.a));
+      finalColor = vec4(max(back.rgb - front.rgb, 0.0), min(front.a + back.a, 1.0));
       return;
     case ${INVERT}:
-      finalColor = vec4((back.a - back.rgb) * front.a + back.rgb * (1.0 - front.a), back.a);
+      finalColor = vec4(
+        (1.0 - back.rgb) * front.a + back.rgb * (1.0 - front.a),
+        front.a + back.a * (1.0 - front.a)
+      );
       return;
     case ${ALPHA}:
-      finalColor = front.a > 0.0 ? back * front.a : back;
+      finalColor = drawn(front.a > 0.0 || solid ? back * front.a : back, fresh);
       return;
     case ${ERASE}:
-      finalColor = back * (1.0 - front.a);
+      finalColor = drawn(back * (1.0 - front.a), fresh);
       return;
     default:
       finalColor = front + back * (1.0 - front.a);
@@ -568,7 +777,9 @@ const BLEND_FRONT = `  if (uMode == ${NORMAL} || uMode == ${LAYER} || uMode == $
 `;
 
 /** BLEND_FRONT's helpers. */
-const BLEND_HELPERS = `vec3 straight(vec4 c) { return c.a > 0.0 ? c.rgb / c.a : vec3(0.0); }
+const BLEND_HELPERS = `const vec4 DRAWN_CLEAR = vec4(1.0 / 255.0, 0.0, 0.0, 0.0);
+vec3 straight(vec4 c) { return c.a > 0.0 ? c.rgb / c.a : vec3(0.0); }
+vec4 drawn(vec4 c, bool fresh) { return fresh && c.a < 0.5 / 255.0 ? DRAWN_CLEAR : c; }
 vec3 hardlight(vec3 cb, vec3 cf) {
   vec3 multiply = 2.0 * cb * cf;
   vec3 screen = 1.0 - 2.0 * (1.0 - cb) * (1.0 - cf);
@@ -601,6 +812,10 @@ void main(void) {
   ivec2 frag = ivec2(gl_FragCoord.xy);
   ivec2 at = ivec2(frag.x - uOffset.x, uFlip ? uOffset.y - frag.y : frag.y - uOffset.y);
   vec4 front = texelFetch(uLayer, at, 0);
+  if (front.a == 0.0) {
+    front = vec4(0.0);
+  }
+
 ${LAYER_COLOR}
 ${BLEND_FRONT}}
 `;
@@ -608,16 +823,18 @@ ${BLEND_FRONT}}
 /**
  * A fill drawn straight onto what is below it in a blend mode, where its
  * layer would hold it alone (a flat fill, GeometryData.flat): its pixel as
- * fillFragment has it, then as compositeFragment composites its layer's,
- * coloured by the layer's row (uLayerRow, -1 for none) and blended by uMode.
+ * fillFragment, or with `radial` radialFillFragment, has it, then as
+ * compositeFragment composites its layer's, coloured by the layer's row
+ * (uLayerRow, -1 for none) and blended by uMode.
  */
-export const blendFillFragment = `#version 300 es
+const blendFillFragmentOf = (radial: boolean) => `#version 300 es
 precision highp float;
 in vec4 vColor;
 in vec2 vTexel;
 flat in vec4 vMul;
 flat in vec4 vAdd;
 flat in int vSlot;
+${radial ? "flat in vec3 vRadial;" : ""}
 uniform sampler2D uTextures[${FILL_TEXTURES}];
 uniform sampler2D uBack;
 uniform highp sampler2D uRows;
@@ -636,12 +853,16 @@ ${slotTexel}
   return t;
 }
 
+${radial ? radialPlace : ""}
+
 void main(void) {
   vec4 front = vec4(0.0);
   vec4 fill = vColor;
   bool clear = false;
   if (vSlot != 0) {
-    vec4 t = texel(vTexel);
+    vec2 at = vTexel;
+${radial ? radialAt : ""}
+    vec4 t = texel(at);
     clear = t.a == 0.0;
     fill = clear ? fill : vec4(t.rgb / t.a * vColor.rgb, t.a * vColor.a);
   }
@@ -654,3 +875,15 @@ void main(void) {
 ${layerColor("uLayerRow")}
 ${BLEND_FRONT}}
 `;
+
+/**
+ * The blend program's fragment shader, for every fill drawn straight in a
+ * blend mode but a radial gradient's (radialBlendFillFragment). A program of
+ * its own, as fillFragment is: the radial path in it, though no fill took
+ * it, made SwiftShader's frames of 500 shapes in blend modes 3 % longer
+ * (bench.ts --blends 500).
+ */
+export const blendFillFragment = blendFillFragmentOf(false);
+
+/** The radial blend program's, for a radial gradient's fill drawn straight in a blend mode. */
+export const radialBlendFillFragment = blendFillFragmentOf(true);

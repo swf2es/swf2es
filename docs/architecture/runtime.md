@@ -204,10 +204,11 @@ members and do not show; a binding above the caller's API version is
 left out, the caller taken to be the latest player's, as avmshell runs
 (a SWF's own version is not yet consulted), which hides the builtins'
 `[API(CONFIG::VM_INTERNAL)]` members: VM_INTERNAL is the last mark of
-the table an ABC was built with, 42 in the AIR 15 SDK's, which the
-oracle's playerglobal has, 52 in `core/api-versions.h`, which the
-submodule's builtin has, so the compiler reads a builtin ABC's highest
-mark, from 42 up, as its internal one. For that the compiler emits what the
+the table a library was built with, 52 in `core/api-versions.h`, which
+avmplus' builtin and swf2es' playerglobal have, 42 in the AIR 15 SDK's,
+which Flash Player's playerglobal has. A library states its table by its
+marks: the compiler reads 52 as internal, and 42 too in a library that
+marks nothing later. For that the compiler emits what the
 runtime needed nothing of before: each method's signature beside its
 factory (return type, parameter types, how many are required), the
 constructor's in the class descriptor, and a class's and its traits'
@@ -287,11 +288,35 @@ Flash Player's API with bodies of swf2es's own over the player's natives.
 A method native in Flash Player's playerglobal is native in ours, which the
 player's TypeScript implements; private natives are declared with the
 signatures it binds. `--check` holds the compiled API to Flash Player's
-(names, version marks, types, defaults, flags), and a unit test holds the
+(names, version marks, types, defaults, flags), but for the classes Flash
+Player 32's playerglobal has and the oracle's, older, lacks (`NEWER_CLASSES`:
+AVLoader, the AV events, DRMMetadataEvent, VideoTextureEvent, AVResult and
+AVPlayState), which it has nothing to hold to. A unit test holds the
 committed file to its sources; `SWF2ES_PLAYERGLOBAL=adobe` runs the tests on
-Flash Player's own instead. No version mark goes past the reference's 41:
-a builtin's highest mark from 42 up is the VM's internal one
-(`API_FirstInternalMark`), which a higher mark would make public.
+Flash Player's own instead. Its VM-internal names are marked 52, VM_INTERNAL
+in `core/api-versions.h`, where Flash Player's are marked 42, VM_INTERNAL in
+the AIR 15 SDK's table (`--check` reads Flash's 42 as our 52), so that a
+name may be marked with any version up to 51 (codegen's `namespaces.ts`).
+
+## Random numbers
+
+`Math.random`, `Number.random` and `float.random` draw from avmplus'
+generator (`src/random.ts`, translated from `core/MathUtils.cpp` and so
+MPL-2.0): a 31-bit LFSR (RandomFastNext, XOR mask 0x48000000) whose state,
+times 71, RandomPureHasher hashes by a third-order polynomial in 32-bit
+wrapping arithmetic to an int from 0 to 2^31 - 1, divided by 2^31. Every
+value is a multiple of 2^-31: content that relies on Flash's value set
+checks that (Ruffle's corpus test `avm2/rng`), and JavaScript's
+Math.random, of 52 bits, gives values Flash never does. Each runtime has
+a generator of its own, as each avmplus toplevel's Math has, so workers
+and players draw independently. Flash seeds it from the performance
+counter; the runtime from the clock in microseconds, mixed with a count
+of the generators made and, where `crypto` is there, a random word, since
+a browser coarsens its clock enough for two runtimes to start within one
+tick, and each worker counts from 0. adl's sequences, AS3's and
+AVM1's, are this generator's from some seed (recovered by searching its
+2^31 states), so only the seed is the host's. AVM1's Math.random and
+RandomNumber share their realm's generator (docs/avm1.md).
 
 ## AS3 classes in TypeScript
 
@@ -364,8 +389,8 @@ application domain the runtime loads it into, so that an ABC
 `Domain.loadBytes` loads compiles against what its domain sees, with the
 findings the runtime reports (`RuntimeOptions.compileAbc`). The
 conformance runner and the Tamarin runner give it the test build of
-codegen (`tests/conformance/abc-compiler.ts`), which `pnpm test:checked`
-checks every array access of, a loader that keeps source maps, and for
+codegen (`tests/conformance/abc-compiler.ts`), its 0xAA build under `pnpm
+test:checked`, a loader that keeps source maps, and for
 Tamarin the builtins' modules compiled once for every test. Their
 background workers' threads compile with the release build, and post
 what they print back to the runner's lines.

@@ -18,7 +18,7 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
   const logHas = (text: string) =>
     `document.getElementById('log').innerText.includes(${JSON.stringify(text)})`;
   const backendRequests =
-    "performance.getEntriesByType('resource').filter(e => /\\/app\\/stage3d.js|\\/modules\\/context3d\\/webgl\\//.test(e.name)).length";
+    "performance.getEntriesByType('resource').filter(e => /\\/app\\/stage3d\\.js$/.test(e.name)).length";
   const clear = () => value("document.getElementById('log').replaceChildren()");
   const click = (id: string) => value(`document.getElementById('${id}').click()`);
   const ready = () => until(logHas("site-stage3d ready"));
@@ -74,7 +74,7 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
         writeFileSync(
           path,
           `
-          export { createStage3D } from "./stage3d-original.js";
+          export * from "./stage3d-original.js";
           await new Promise(resolve => { globalThis.releaseSiteStage3D = resolve; });
         `,
         );
@@ -106,6 +106,9 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
         await click("stage3d");
         await ready();
         assert.ok((await value<number>(backendRequests)) > 0);
+        // The backend is the page's own copy of @swf2es/context3d, not the player's: its errors
+        // are still Flash's, a program too short for AGAL #3615 to the SWF's catch.
+        assert.equal(await value<boolean>(logHas("site-stage3d caught 3615")), true);
         assert.equal(
           await value(
             "document.getElementById('player').shadowRoot.querySelectorAll('canvas').length",
@@ -123,6 +126,50 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
         });
         const pixel = decodePng(Buffer.from(shot.data, "base64"));
         assert.deepEqual([...pixel.data], [0, 255, 0, 255]);
+        // The performance meter shows above Stage3D's layer in every corner. Its background lets
+        // what is under it through: inside its border, the screen is that background laid over
+        // what shows there with the meter hidden, as only a meter on top draws it. That tells
+        // only where what is under differs from the meter's fill by more than about 17 a channel
+        // (the 12 allowed, over the fill's 0.7), as Stage3D's green and the display list's colours
+        // do from the theme's panel; and only the top left corner lies over the SWF's 32 by 32
+        // back buffer, the others over the display list around it.
+        const pixelAt = async (x: number, y: number) => {
+          const shot = await send<{ data: string }>("Page.captureScreenshot", {
+            format: "png",
+            clip: { x, y, width: 1, height: 1, scale: 1 },
+          });
+          return [...decodePng(Buffer.from(shot.data, "base64")).data].slice(0, 3);
+        };
+        let visible = 0;
+        for (const corner of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+          const at = await value<{ x: number; y: number; background: string }>(`(() => {
+            const player = document.getElementById('player');
+            player.performanceMeterCorner = ${JSON.stringify(corner)};
+            player.performanceMeter = true;
+            const meter = player.shadowRoot.querySelector('.meter');
+            const rect = meter.getBoundingClientRect();
+            return { x: rect.x + 2, y: rect.y + 2, background: getComputedStyle(meter).backgroundColor };
+          })()`);
+          await new Promise((done) => setTimeout(done, 100));
+          const shown = await pixelAt(at.x, at.y);
+          await value("(document.getElementById('player').performanceMeter = false, true)");
+          await new Promise((done) => setTimeout(done, 100));
+          const under = await pixelAt(at.x, at.y);
+          const [fill, alpha] = cssColor(at.background);
+          assert.ok(alpha > 0.3 && alpha < 1, `the meter's background is ${at.background}`);
+          const expected = fill.map((c, i) => alpha * c + (1 - alpha) * under[i]);
+          assert.ok(
+            expected.every((c, i) => Math.abs(c - shown[i]) <= 12),
+            `the meter at the ${corner} is not on top: ${shown} for ${expected.map(Math.round)} over ${under}`,
+          );
+          if (shown.some((c, i) => Math.abs(c - under[i]) > 30)) {
+            visible++;
+          }
+        }
+        assert.ok(visible > 0, "the meter changed no corner it covered");
+        await value(
+          "(Object.assign(document.getElementById('player'), { performanceMeter: false, performanceMeterCorner: 'top-left' }), true)",
+        );
         const report = new URL(
           await value<string>(`(() => {
             const link = document.getElementById('report');
@@ -198,4 +245,17 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
       },
     ],
   ];
+}
+
+/**
+ * A computed CSS colour's sRGB channels, 0 to 255, and its alpha: rgb(), rgba() or a
+ * color(srgb …) as a color-mix() computes.
+ */
+function cssColor(text: string): [number[], number] {
+  const numbers = (text.match(/[\d.]+/g) ?? []).map(Number);
+  if (text.startsWith("color(srgb")) {
+    return [numbers.slice(0, 3).map((c) => c * 255), numbers[3] ?? 1];
+  }
+
+  return [numbers.slice(0, 3), numbers[3] ?? 1];
 }

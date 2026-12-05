@@ -1,22 +1,17 @@
 // The display object every kind extends: its place in its parent, its
 // transform, 2D and 3D, its look, and the flags and counts by which the
 // renderer, the pointer's pick and the frame's walks learn of its changes.
-import {
-  type ColorTransform,
-  IDENTITY,
-  type Matrix,
-  type Place,
-  readFilters,
-} from "@swf2es/format";
+import { type ColorTransform, IDENTITY, type Matrix, readFilters } from "@swf2es/format";
 import type { avm1, avm2 } from "@swf2es/runtime";
 import type { ShaderUse } from "../bitmap/pixel-bender.js";
 import type { ButtonObject } from "./buttonobject.js";
 import type { Container } from "./container.js";
 import type { Drawing } from "./drawing.js";
 import { type Filter, filterOfSwf } from "./filters.js";
-import { type Rect, shifted } from "./geometry.js";
+import { type Rect, sameLinear, shifted } from "./geometry.js";
 import { compose3D, decompose3D, identity3D } from "./matrix3d.js";
 import { placedInPerspective } from "./perspective.js";
+import type { Places } from "./places.js";
 import type { Character } from "./timeline.js";
 
 /** Nothing changed since the renderer last looked, or what did. */
@@ -25,7 +20,7 @@ export const TRANSFORM = 1;
 export const CHILDREN = 2;
 export const CONTENT = 4;
 /** A Bitmap's pixels changed in place: the texture uploads again, nothing is rebuilt. */
-const PIXELS = 8;
+export const PIXELS = 8;
 
 /**
  * A count that moves whenever something changes that a round of frame
@@ -407,6 +402,8 @@ export class DisplayObject {
   pickStale = true;
   /** The scroll its pick bounds were worked out for: a scroll's change marks it only moved. */
   pickScroll: Rect | null = null;
+  /** Whether its pick bounds are being worked out, under which a hitArea or hit test state may meet it again. */
+  pickMeasuring = false;
   /**
    * The pick (pickWork.picks) before which it or something under it last
    * changed, or it was made: one that changes between every two picks is
@@ -493,6 +490,20 @@ export class DisplayObject {
   /** Its blend mode, as BlendMode names it. */
   blendMode = "normal";
   /**
+   * How many objects at and under it blend with what is below them in a
+   * mode other than normal and layer (blendsBelow), kept as modes change
+   * and children come and go: a clip cached as a bitmap that holds one is
+   * drawn as a layer, which they blend with as Flash blends them with its
+   * bitmap (scene/view.ts).
+   */
+  blendsWithin = 0;
+  /**
+   * Whether it is in its parent's list of children, as a button's states
+   * and the parts it makes of them, which have it as their parent, are not
+   * (countBlends).
+   */
+  listed = false;
+  /**
    * Its blend shader's kernel as it was when set, with its parameters and
    * images then, which "shader" blends it with; kept through other modes.
    */
@@ -508,16 +519,43 @@ export class DisplayObject {
   space: Space | null = null;
   /** The perspective projection a script set on its transform, or null. */
   projection: Projection | null = null;
+  /**
+   * The renderer's span of it (scene/spans.ts): where its subtree lay in the
+   * scene list a view last wrote, which only that view reads; null for none.
+   */
+  span: object | null = null;
+  /**
+   * pickWork.changes as it last changed (`invalidate`): what a renderer drew
+   * of it into a bitmap draws so again while this is no later than then.
+   */
+  changedAt = 0;
+  /**
+   * changedAt but for the changes `invalidate` was told were moves: its 2D
+   * matrix translated, its scale, turn and skew (a b c d) as they were, and
+   * nothing else. Since then it draws as it did, wherever it stands, which a
+   * filtered object's mask is held to apart from its place
+   * (FilterLayers.keptOutput). Not a scale: a 9-slice and line widths
+   * follow an object's own a b c d, whatever its place on the stage.
+   */
+  changedInPlaceAt = 0;
 
   /** A store it shows or fills with changed its pixels, or was disposed. */
   pixelsChanged(disposed: boolean): void {
     this.invalidate(disposed ? CONTENT : PIXELS);
   }
 
-  /** Mark a change, and that its ancestors have a changed descendant. */
-  invalidate(what: number): void {
+  /**
+   * Mark a change, and that its ancestors have a changed descendant. A
+   * `move` translated its 2D matrix and changed nothing else, which leaves
+   * changedInPlaceAt be; told so of more than TRANSFORM, it is a change.
+   */
+  invalidate(what: number, move = false): void {
     this.dirty |= what;
-    pickWork.changes++;
+    this.changedAt = ++pickWork.changes;
+    if (!move || what !== TRANSFORM) {
+      this.changedInPlaceAt = this.changedAt;
+    }
+
     for (let p = this.parent; p && !p.descendantsDirty; p = p.parent) {
       p.descendantsDirty = true;
     }
@@ -651,6 +689,8 @@ export class DisplayObject {
 
   /** As setMatrix, with a matrix made for it, which it keeps: a place's, on each move of each frame. */
   private adoptMatrix(m: Matrix): void {
+    // Out of 3D, or scaled, turned or skewed, it may draw otherwise than moved.
+    const move = this.space === null && sameLinear(this.matrix, m);
     this.space = null;
     this.unmade = false;
     this.matrix = m;
@@ -658,7 +698,7 @@ export class DisplayObject {
     this.scaleY = Math.hypot(m.c, m.d);
     this.rotation = Math.atan2(m.b, m.a) * DEGREES;
     this.skew = normalizeDegrees(Math.atan2(-m.c, m.d) * DEGREES - this.rotation);
-    this.invalidate(TRANSFORM);
+    this.invalidate(TRANSFORM, move);
   }
 
   /**
@@ -885,90 +925,130 @@ export class DisplayObject {
     this.invalidate(TRANSFORM);
   }
 
-  /** Apply a place's transform, colour, name and visibility; to one a script transformed, its name and clip depth only. */
-  applyPlace(place: Place): void {
-    if (place.name !== null) {
-      this.name = place.name;
+  /** Apply record `i` of `places`: its transform, colour, name and visibility; to one a script transformed, its name and clip depth only. */
+  applyPlace(places: Places, i: number): void {
+    const name = places.name(i);
+    if (name !== null) {
+      this.name = name;
       this.timelineNamed = true;
     }
 
     if (this.transformed) {
-      if (place.clipDepth !== null) {
-        this.applyRare({ ...place, blendMode: null, filters: null });
+      if (places.clipDepth(i) >= 0) {
+        this.applyRare(places, i, true);
       }
 
       return;
     }
 
-    if (place.matrix) {
-      const m = place.matrix;
-      this.adoptMatrix({ a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx / 20, ty: m.ty / 20 });
+    const matrix = places.matrix(i);
+    if (matrix >= 0) {
+      this.adoptMatrix(places.pixelMatrix(matrix));
     }
 
-    if (place.colorTransform) {
-      this.colorTransform = place.colorTransform;
+    const color = places.colorTransform(i);
+    if (color >= 0) {
+      this.colorTransform = places.colorObject(color);
       this.invalidate(TRANSFORM);
     }
 
-    if (place.ratio !== null) {
-      this.ratio = place.ratio;
+    const ratio = places.ratio(i);
+    if (ratio >= 0) {
+      this.ratio = ratio;
     }
 
-    if (place.visible !== null) {
-      this.visible = place.visible;
+    const visible = places.visible(i);
+    if (visible !== null) {
+      this.visible = visible;
       this.invalidate(TRANSFORM);
-      if (!place.visible) {
+      if (!visible) {
         this.focusDrop?.(this);
       }
     }
 
     // Apart, and once tested: applyPlace runs for each move of each frame, and grown it is no longer inlined.
-    if (
-      place.clipDepth !== null ||
-      place.blendMode !== null ||
-      place.filters !== null ||
-      place.cacheAsBitmap !== null
-    ) {
-      this.applyRare(place);
+    if (places.setsRare(i)) {
+      this.applyRare(places, i, false);
     }
   }
 
-  /** What a place sets that few do: a clip depth, a blend mode, filters, cacheAsBitmap. */
-  private applyRare(place: Place): void {
-    if (place.cacheAsBitmap !== null) {
-      this.setCachedAsBitmap(place.cacheAsBitmap);
+  /**
+   * What a place sets that few do: a clip depth, a blend mode, filters,
+   * cacheAsBitmap; to one a script `transformed`, its clip depth and
+   * cacheAsBitmap alone.
+   */
+  private applyRare(places: Places, i: number, transformed: boolean): void {
+    const cacheAsBitmap = places.cacheAsBitmap(i);
+    if (cacheAsBitmap !== null) {
+      this.setCachedAsBitmap(cacheAsBitmap);
     }
 
-    if (place.filters !== null) {
-      this.filters = placedFilters(place.filters);
+    const filters = transformed ? null : places.filters(i);
+    if (filters !== null) {
+      this.filters = placedFilters(filters);
       this.invalidate(TRANSFORM);
     }
 
-    if (place.clipDepth !== null && place.clipDepth !== this.clipDepth) {
-      this.clipDepth = place.clipDepth;
+    const clipDepth = places.clipDepth(i);
+    if (clipDepth >= 0 && clipDepth !== this.clipDepth) {
+      this.clipDepth = clipDepth;
       this.invalidate(TRANSFORM);
       this.parent?.invalidate(CHILDREN);
     }
 
-    if (place.blendMode !== null) {
-      this.setBlendMode(BLEND_MODES[place.blendMode] ?? "normal");
+    const blendMode = transformed ? -1 : places.blendMode(i);
+    if (blendMode >= 0) {
+      this.setBlendMode(BLEND_MODES[blendMode] ?? "normal");
     }
   }
 
   /** Its blend shader set: blended by it from now on, in the "shader" mode. */
   setBlendShader(use: ShaderUse): void {
     this.blendShader = use;
-    this.blendMode = "shader";
+    this.changeBlendMode("shader");
     this.invalidate(TRANSFORM);
   }
 
   /** How it is composited with what is below it (BLEND_MODES). */
   setBlendMode(mode: string): void {
     if (mode !== this.blendMode) {
-      this.blendMode = mode;
+      this.changeBlendMode(mode);
       this.invalidate(TRANSFORM);
     }
   }
+
+  /** Its blend mode set, and its and its ancestors' blendsWithin with it. */
+  private changeBlendMode(mode: string): void {
+    const was = blendsBelow(this.blendMode);
+    this.blendMode = mode;
+    const now = blendsBelow(mode);
+    if (was !== now) {
+      countBlends(this, now ? 1 : -1);
+    }
+  }
+}
+
+/**
+ * `by` blends (blendsWithin) come into `o`, or go, and into each above it
+ * as far as each is in its parent's list (listed): a button's states and
+ * the parts it makes of them have it as their parent though they are not.
+ */
+export function countBlends(o: DisplayObject, by: number): void {
+  if (by === 0) {
+    return;
+  }
+
+  for (let d: DisplayObject | null = o; d; d = d.listed ? d.parent : null) {
+    d.blendsWithin += by;
+  }
+}
+
+/**
+ * Whether blend mode `mode` (BLEND_MODES) blends with what is below, as
+ * normal and layer do not.
+ */
+export function blendsBelow(mode: string): boolean {
+  return mode !== "normal" && mode !== "layer";
 }
 
 /** The root `d` is under, or is: the nearest display object up from it that carries a LoaderInfo; null under none, as for one a script made and did not add. */

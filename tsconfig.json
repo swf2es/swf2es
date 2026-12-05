@@ -18,11 +18,15 @@
   "include": [
     "tests/**/*.ts",
     "apps/desktop/*.ts",
+    "apps/desktop/src/main/http-cache-semantics.d.ts",
+    "apps/desktop/src/main/ws.d.ts",
     "apps/site/*.ts",
     "oracle/*.ts",
     "tools/**/*.ts",
     "packages/codegen/src/webassembly.d.ts",
     "packages/codegen/stamp.ts",
+    "packages/codegen/zig/build.ts",
+    "packages/codegen/zig/inputs.ts",
     "packages/native/build.ts",
     "packages/player-hosts/build-thread.ts",
     "packages/swf2es/build.ts"

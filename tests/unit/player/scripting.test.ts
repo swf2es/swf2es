@@ -3,16 +3,27 @@
 // codegen.wasm, constructed on the root with the timeline's children in
 // place, its frame scripts run in frame order.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
-import { zlibCompress } from "@swf2es/format";
+import { readSwf, zlibCompress } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { containerEngine } from "../../../oracle/oracle.ts";
-import type { Container, MovieClip } from "../../../packages/player/dist/display/display.js";
-import type { SocketEndpoints, SocketOptions } from "../../../packages/player/dist/hosts.js";
+import type {
+  ButtonObject,
+  Container,
+  MovieClip,
+  TextObject,
+} from "../../../packages/player/dist/display/display.js";
+import { readLibrary } from "../../../packages/player/dist/display/timeline.js";
+import type {
+  AirApplication,
+  SocketEndpoints,
+  SocketOptions,
+} from "../../../packages/player/dist/hosts.js";
 import { Player } from "../../../packages/player/dist/player.js";
 import { Scripting } from "../../../packages/player/dist/scripting.js";
 import { square } from "../../player/cases/common.ts";
@@ -20,6 +31,7 @@ import { bare, boundClip, innerSwf, scripted } from "../../player/cases.ts";
 import { libraryAbcs } from "../../player/libraries.ts";
 import { compiler, compileScripts } from "../../player/scripts.ts";
 import * as w from "../../swf-writer.ts";
+import { framesSwf, timelineSwf } from "./scripting/name-order.ts";
 
 // This package's own out directory: the player's tests run at the same time and use theirs.
 const out = fileURLToPath(new URL("../out/player/", import.meta.url));
@@ -34,6 +46,54 @@ try {
 const wasm = await WebAssembly.compile(
   await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
 );
+
+test("the API version is the series' latest, or a root SWF version's, for the compiler and runtime alike", async () => {
+  const application = { descriptor: "<application/>" } as unknown as AirApplication;
+  const workerParent = { id: 1, post() {}, shared: [] };
+  const cases: [
+    options: {
+      air?: boolean;
+      apiVersion?: "latest" | "root" | number;
+      swfVersion?: number;
+      application?: AirApplication;
+      workerParent?: typeof workerParent;
+    },
+    version: number,
+  ][] = [
+    [{}, 50],
+    [{ apiVersion: "latest" }, 50],
+    [{ air: true }, 51],
+    // The oracle's harness, SWF 51, which the player's cases are pinned to.
+    [{ apiVersion: 51 }, 50],
+    [{ air: true, apiVersion: 51 }, 51],
+    [{ apiVersion: 12 }, 12],
+    [{ air: true, apiVersion: 12 }, 13],
+    [{ apiVersion: 9 }, 0],
+    [{ air: true, apiVersion: 9 }, 1],
+    // The root's own, by its SWF version, as Flash runs it.
+    [{ apiVersion: "root", swfVersion: 12 }, 12],
+    [{ apiVersion: "root", swfVersion: 9 }, 0],
+    [{ air: true, apiVersion: "root", swfVersion: 9 }, 1],
+    [{ apiVersion: "root", swfVersion: 40 }, 50],
+    // An AIR application stays at the latest until its descriptor's part is measured.
+    [{ air: true, apiVersion: "root", swfVersion: 12, application }, 51],
+    [{ air: true, apiVersion: 12, application }, 13],
+    // A worker runs at the latest, as adl runs one, whatever it is asked.
+    [{ apiVersion: "root", swfVersion: 12, workerParent }, 50],
+    [{ air: true, apiVersion: 12, workerParent }, 51],
+  ];
+  for (const [options, version] of cases) {
+    const scripting = new Scripting(await createCodegen(wasm), { realTime: null, ...options });
+    assert.equal(scripting.rt.apiVersion, version, JSON.stringify(options));
+    assert.equal(scripting.codegen.apiVersion, version);
+  }
+
+  const codegen = await createCodegen(wasm);
+  assert.throws(
+    () => new Scripting(codegen, { apiVersion: "root" }),
+    /needs the root's swfVersion/,
+  );
+});
 
 test("a document class is constructed on the root and its frame scripts run in order", {
   skip,
@@ -74,7 +134,7 @@ test("Socket uses a host connection and delivers data on player frames", { skip 
   const sent: Uint8Array[] = [];
   const closeCalls: number[] = [];
   let opened: ((endpoints?: SocketEndpoints) => void) | undefined;
-  let received: ((bytes: Uint8Array) => void) | undefined;
+  let received: ((bytes: Uint8Array, owned?: boolean) => void) | undefined;
   let remoteClose: (() => void) | undefined;
   let failed: ((message: string) => void) | undefined;
   const scripting = new Scripting(await createCodegen(wasm), {
@@ -147,6 +207,20 @@ test("Socket uses a host connection and delivers data on player frames", { skip 
   assert.equal(get("bytesAvailable"), 2);
   assert.equal(call("readUnsignedByte"), 0x41);
   assert.equal(call("readUnsignedByte"), 0x42);
+
+  // A host that reads into one buffer again before the frame comes: copied as they came.
+  const reused = Uint8Array.from([0x43, 0x44]);
+  received?.(reused);
+  reused.fill(0);
+  player.tick();
+  assert.equal(call("readUnsignedByte"), 0x43);
+  assert.equal(call("readUnsignedByte"), 0x44);
+  // Bytes a host hands over are taken as they are.
+  received?.(Uint8Array.from([0x45]), true);
+  player.tick();
+  assert.equal(call("readUnsignedByte"), 0x45);
+  assert.deepEqual(events, ["connect", "socketData", "socketData", "socketData"]);
+  events.length = 2;
 
   call("close");
   assert.equal(get("connected"), false);
@@ -425,6 +499,132 @@ test("frame scripts that send their clip to each other's frame end in a stack ov
     assert.match(scripting.rt.toString(e as avm2.Value), /1023/);
     return true;
   });
+});
+
+// Flash hangs on these (adl never finishes the frame): the scripts that run
+// after the walk keep coming. The player's outermost pass of frame scripts
+// runs at most 64 of a clip's, and 4096 in all, then takes the clips' frames
+// as run: the frame ends, and the next runs none of them.
+for (const [name, body, version, runs] of [
+  [
+    "Pong",
+    "addFrameScript(0, function():void { trace(1); gotoAndStop(2); }, 1, function():void { trace(2); gotoAndStop(1); });",
+    9,
+    64,
+  ],
+  ["Again", "addFrameScript(0, again);", 9, 64],
+  ["Again10", "addFrameScript(0, again);", 10, 64],
+  // Each link's first frame makes the next, which registers its own.
+  ["Chain", "new Link();", 9, 4096],
+] as const) {
+  test(`scripts after the walk that never stop end the frame: ${name}, version ${version}`, {
+    skip,
+    timeout: 120_000,
+  }, async () => {
+    const source = `package {
+      import flash.display.MovieClip;
+      public class ${name} extends MovieClip {
+        public function ${name}() { stop(); }
+        public function start():void { ${body} }
+        public function again():void { trace("again"); addFrameScript(0, again); }
+      }
+      public class Link extends MovieClip {
+        public function Link() { addFrameScript(0, function():void { trace("link"); new Link(); }); }
+      }
+      public class ${name}Main extends MovieClip {
+        public var kid:MovieClip;
+        public function ${name}Main() {
+          addFrameScript(1, function():void { stop(); Object(kid).start(); trace("main 2"); });
+        }
+      }
+    }`;
+    const swf = w.swf({
+      version,
+      width: 20,
+      height: 20,
+      frameCount: 2,
+      tags: [
+        w.fileAttributes(true),
+        w.sprite(2, 2, [w.showFrame(), w.showFrame(), w.end()]),
+        w.doAbc(compiler(out)(name, source)),
+        w.symbolClass([
+          [0, `${name}Main`],
+          [2, name],
+        ]),
+        w.place({ depth: 1, character: 2, name: "kid" }),
+        w.showFrame(),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+    const lines: string[] = [];
+    const scripting = new Scripting(await createCodegen(wasm), { print: (l) => lines.push(l) });
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(swf, scripting);
+    await player.start();
+    player.tick();
+    assert.equal(lines.filter((l) => l !== "main 2").length, runs);
+    lines.length = 0;
+    player.tick();
+    assert.deepEqual(lines, []);
+  });
+}
+
+// A script that registers itself again and makes a clip holding a button
+// whose up state is a clip: the button's early frame, a pass of its own,
+// takes the script and runs it in its walk, which makes another button, and
+// so on, one pass inside the last. Each counts as one of the clip's 64.
+test("a script that registers itself again around a button's early frame ends", {
+  skip,
+  timeout: 120_000,
+}, async () => {
+  const source = `package {
+    import flash.display.MovieClip;
+    public class Holder extends MovieClip {}
+    public class Looper extends MovieClip {
+      public function Looper() { addFrameScript(0, frame1); }
+      public function frame1():void {
+        trace("looper");
+        addFrameScript(0, frame1);
+        addChild(new Holder());
+      }
+    }
+    public class LooperMain extends MovieClip {}
+  }`;
+  // Up state the clip, the others a square, at depth 1 and with no matrix.
+  const button = w.tag(7, Uint8Array.of(2, 0, 0x01, 1, 0, 1, 0, 0, 0x0e, 7, 0, 1, 0, 0, 0, 0));
+  const swf = w.swf({
+    version: 10,
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      square(7, 0x3366cc),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      button,
+      w.sprite(3, 1, [w.place({ depth: 1, character: 2 }), w.showFrame(), w.end()]),
+      w.sprite(4, 1, [w.showFrame(), w.end()]),
+      w.doAbc(compiler(out)("Looper", source)),
+      w.symbolClass([
+        [0, "LooperMain"],
+        [3, "Holder"],
+        [4, "Looper"],
+      ]),
+      w.place({ depth: 1, character: 4 }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), { print: (l) => lines.push(l) });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(swf, scripting);
+  await player.start();
+  assert.ok(lines.length > 2 && lines.length <= 65, `${lines.length}`);
+  lines.length = 0;
+  player.tick();
+  assert.deepEqual(lines, []);
 });
 
 test("a goto plays or stops as it happens, so the landing frame's script has the last word", {
@@ -1023,8 +1223,9 @@ test("a bitmap a timeline places is a Bitmap, its bound class its data's with Ha
 // Clip, of 4 frames, the fourth placing a Kid, each frame's script traced;
 // on its second frame, the clip after a, named for what it does, sends a,
 // whose script ran, to a frame, or makes a Kid with `new`, and adds it or
-// not. Each makes a script due after the round has listed its clips,
-// which only another round runs.
+// not. Each makes a script due after the walk passed its clip, which runs
+// after the walk, with the scripts registered as scripts ran, in the
+// order adl runs them.
 const SOURCE = readFileSync(new URL("./Rounds.as", import.meta.url), "utf8");
 
 /** A version 9 root of a Clip "a" and one named `second` after it. */
@@ -1069,7 +1270,7 @@ for (const [second, due] of [
   ["make", ["kid make"]],
   ["add", ["kid add"]],
 ] as const) {
-  test(`a script that makes another's due has it run in the next round: ${second}`, {
+  test(`a script that makes another's due has it run after the walk: ${second}`, {
     skip,
   }, async () => {
     const lines: string[] = [];
@@ -1089,10 +1290,9 @@ for (const [second, due] of [
 
 // Clips a, c and b in that order, each a Hop of three frames: c stops on
 // its first, whose script ran, and a's second sends it to its third. In a
-// SWF of version 9 the goto runs no cycle, and c's script runs in the
-// round that listed it before b's; from version 10 the goto's cycle runs
-// it, and b's with it. A round that left c out as not due when it listed
-// it would run its script after b's, in the next.
+// SWF of version 9 the goto runs no cycle: c, with no script due as the
+// walk began, runs its third frame's after the walk, after b's, as adl
+// has it; from version 10 the goto's cycle runs it, and b's with it.
 const HOP = `package {
   import flash.display.MovieClip;
   public dynamic class Hop extends MovieClip {
@@ -1112,7 +1312,7 @@ const HOP = `package {
 }`;
 
 for (const version of [9, 10]) {
-  test(`a goto has a clip listed as not due run its script in the round, version ${version}`, {
+  test(`a goto has a clip not due run its script, version ${version}`, {
     skip,
   }, async () => {
     const lines: string[] = [];
@@ -1144,17 +1344,16 @@ for (const version of [9, 10]) {
     assert.deepEqual(lines.splice(0), ["a 1", "c 1", "b 1"]);
 
     player.tick();
-    assert.deepEqual(lines, ["a 2", "c 3", "b 2"]);
+    assert.deepEqual(lines, version < 10 ? ["a 2", "b 2", "c 3"] : ["a 2", "c 3", "b 2"]);
   });
 }
 
-test("a goto has a clip of version 9 under one of version 10 run its script in the round", {
+test("a goto has a clip of version 9 under one of version 10 run its script after the walk", {
   skip,
 }, async () => {
   // As the Hop tests, with c the root of a SWF of version 9 loaded between a
   // and b, which are of version 10: a's goto runs no cycle for c, whose
-  // script runs in the round that listed it before b's. Rounds walk only what
-  // is marked there, so one that left c out as not due would run it after b's.
+  // script runs after the walk, after b's, as adl has it.
   const inner = w.swf({
     version: 9,
     width: 20,
@@ -1229,7 +1428,7 @@ test("a goto has a clip of version 9 under one of version 10 run its script in t
     player.tick();
   }
 
-  assert.deepEqual(lines, ["loaded", "a 2", "c 3", "b 2"]);
+  assert.deepEqual(lines, ["loaded", "a 2", "b 2", "c 3"]);
 });
 
 test("a frame whose scripts change nothing a round reads takes one round", {
@@ -1317,7 +1516,7 @@ test("destroy closes the open connections, aborts the fetches and closes the aud
     audio: { decode: () => Promise.reject(new Error("no device")), close: () => audioClosed++ },
   });
   const events = { open() {}, data() {}, close() {}, error() {} };
-  const wsEvents = { open() {}, message() {}, close() {}, error() {} };
+  const wsEvents = { open() {}, message() {}, close() {}, error() {}, certificateError() {} };
   assert.ok(scripting.socket && scripting.webSocket && scripting.fetch);
   scripting.socket.connect("open", 1, events);
   scripting.socket.connect("closed-here", 1, events).close();
@@ -1377,14 +1576,13 @@ test("a button's state that holds the button stays where it is, its #2150 report
   ]);
 });
 
-async function inputRender(lazyCompilation: boolean) {
+async function inputRender() {
   const lines: string[] = [];
   let now = 0;
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
     realTime: () => now,
     maxTouchPoints: 1,
-    lazyCompilation,
   });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const player = new Player(
@@ -1410,155 +1608,148 @@ async function inputRender(lazyCompilation: boolean) {
   };
 }
 
-for (const lazy of [false, true]) {
-  const mode = lazy ? "lazy" : "eager";
+test("input redraws prepare RENDER after the handler, coalescing moves without a timeline frame", {
+  skip,
+}, async (t) => {
+  const { player, scripting, cursor, take, advance } = await inputRender();
+  t.after(() => player.destroy());
+  const frame = scripting.frames;
+  assert.equal(player.frameRate, 5);
+  player.pointer?.post({ x: 10, y: 20 });
+  player.pointer?.post({ x: 30, y: 40 });
+  assert.deepEqual(take(), []);
+  assert.equal(advance(10), 0);
+  assert.deepEqual(take(), ["mouseMove begin", "mouseMove end", "render 30,40"]);
+  assert.equal(cursor.matrix.tx, 30);
+  assert.equal(cursor.matrix.ty, 40);
+  assert.equal(scripting.frames, frame);
 
-  test(`input redraws prepare RENDER after the handler, coalescing moves without a timeline frame (${mode})`, {
-    skip,
-  }, async (t) => {
-    const { player, scripting, cursor, take, advance } = await inputRender(lazy);
-    t.after(() => player.destroy());
-    const frame = scripting.frames;
-    assert.equal(player.frameRate, 5);
-    player.pointer?.post({ x: 10, y: 20 });
-    player.pointer?.post({ x: 30, y: 40 });
-    assert.deepEqual(take(), []);
-    assert.equal(advance(10), 0);
-    assert.deepEqual(take(), ["mouseMove begin", "mouseMove end", "render 30,40"]);
-    assert.equal(cursor.matrix.tx, 30);
-    assert.equal(cursor.matrix.ty, 40);
-    assert.equal(scripting.frames, frame);
+  player.pointer?.handle("move", { x: 50, y: 60 });
+  assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
+  assert.equal(advance(10), 0);
+  assert.deepEqual(take(), ["render 50,60"]);
+  assert.equal(scripting.frames, frame);
+  assert.equal(advance(10), 0);
+  assert.deepEqual(take(), []);
+});
 
-    player.pointer?.handle("move", { x: 50, y: 60 });
-    assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
-    assert.equal(advance(10), 0);
-    assert.deepEqual(take(), ["render 50,60"]);
-    assert.equal(scripting.frames, frame);
-    assert.equal(advance(10), 0);
-    assert.deepEqual(take(), []);
+test("invalidate without updateAfterEvent still waits for a timeline frame", {
+  skip,
+}, async (t) => {
+  const { player, scripting, cursor, take, command, advance } = await inputRender();
+  t.after(() => player.destroy());
+  command("noUpdate");
+  player.pointer?.post({ x: 30, y: 40 });
+  assert.equal(advance(), 0);
+  assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
+  assert.equal(scripting.invalidated, true);
+  assert.equal(cursor.matrix.tx, 0);
+  assert.equal(cursor.matrix.ty, 0);
+  assert.equal(advance(200), 1);
+  assert.deepEqual(take(), ["frame", "render 30,40"]);
+  assert.equal(scripting.invalidated, false);
+});
+
+test("keyboard and touch redraw requests also prepare RENDER between frames", {
+  skip,
+}, async (t) => {
+  const { player, scripting, take, advance } = await inputRender();
+  t.after(() => player.destroy());
+  const frame = scripting.frames;
+  player.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  assert.deepEqual(take(), ["keyDown begin", "keyDown end"]);
+  assert.equal(advance(), 0);
+  assert.deepEqual(take(), ["render 0,0"]);
+
+  scripting.inputMode = "touchPoint";
+  scripting.mapTouchToMouse = false;
+  player.touch?.handle("begin", { id: 1, primary: true, x: 10, y: 20 });
+  player.touch?.post({ id: 1, primary: true, x: 30, y: 40 });
+  player.touch?.post({ id: 1, primary: true, x: 50, y: 60 });
+  assert.equal(advance(), 0);
+  assert.deepEqual(take(), ["touchMove begin", "touchMove end", "render 0,0"]);
+  assert.equal(scripting.frames, frame);
+});
+
+test("a requested redraw applies scrollRect even without a RENDER broadcast", {
+  skip,
+}, async (t) => {
+  const { player, scripting, cursor, take, command, advance } = await inputRender();
+  t.after(() => player.destroy());
+  command("noInvalidate");
+  command("scroll");
+  assert.equal(cursor.scroll, null);
+  player.pointer?.post({ x: 30, y: 40 });
+  assert.equal(advance(), 0);
+  assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
+  assert.equal(scripting.invalidated, false);
+  assert.deepEqual(cursor.scroll, { xMin: 10, yMin: 20, xMax: 40, yMax: 60 });
+});
+
+test("a frame consumes its redraw request without consuming a later invalidation", {
+  skip,
+}, async (t) => {
+  const { player, scripting, take, command, advance } = await inputRender();
+  t.after(() => player.destroy());
+  command("requestInFrame");
+  command("invalidateOnRender");
+  assert.equal(advance(200), 1);
+  assert.deepEqual(take(), ["frame", "render 0,0"]);
+  assert.equal(scripting.invalidated, true);
+  assert.equal(advance(), 0);
+  assert.equal(advance(), 0);
+  assert.deepEqual(take(), []);
+  assert.equal(advance(200), 1);
+  assert.deepEqual(take(), ["frame", "render 0,0"]);
+});
+
+test("a timer's intermediate render consumes its request without a second broadcast", {
+  skip,
+}, async (t) => {
+  const { player, scripting, take, command, advance } = await inputRender();
+  t.after(() => player.destroy());
+  command("invalidateOnRender");
+  command("timer");
+  const frame = scripting.frames;
+  assert.equal(advance(20), 0);
+  assert.deepEqual(take(), ["timer begin", "timer end", "render 0,0"]);
+  assert.equal(scripting.invalidated, true);
+  assert.equal(advance(), 0);
+  assert.deepEqual(take(), []);
+  assert.equal(scripting.frames, frame);
+});
+
+test("RENDER reaches only objects currently on stage", {
+  skip,
+}, async (t) => {
+  const source = readFileSync(new URL("./RenderMembership.as", import.meta.url), "utf8");
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
   });
-
-  test(`invalidate without updateAfterEvent still waits for a timeline frame (${mode})`, {
-    skip,
-  }, async (t) => {
-    const { player, scripting, cursor, take, command, advance } = await inputRender(lazy);
-    t.after(() => player.destroy());
-    command("noUpdate");
-    player.pointer?.post({ x: 30, y: 40 });
-    assert.equal(advance(), 0);
-    assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
-    assert.equal(scripting.invalidated, true);
-    assert.equal(cursor.matrix.tx, 0);
-    assert.equal(cursor.matrix.ty, 0);
-    assert.equal(advance(200), 1);
-    assert.deepEqual(take(), ["frame", "render 30,40"]);
-    assert.equal(scripting.invalidated, false);
-  });
-
-  test(`keyboard and touch redraw requests also prepare RENDER between frames (${mode})`, {
-    skip,
-  }, async (t) => {
-    const { player, scripting, take, advance } = await inputRender(lazy);
-    t.after(() => player.destroy());
-    const frame = scripting.frames;
-    player.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
-    assert.deepEqual(take(), ["keyDown begin", "keyDown end"]);
-    assert.equal(advance(), 0);
-    assert.deepEqual(take(), ["render 0,0"]);
-
-    scripting.inputMode = "touchPoint";
-    scripting.mapTouchToMouse = false;
-    player.touch?.handle("begin", { id: 1, primary: true, x: 10, y: 20 });
-    player.touch?.post({ id: 1, primary: true, x: 30, y: 40 });
-    player.touch?.post({ id: 1, primary: true, x: 50, y: 60 });
-    assert.equal(advance(), 0);
-    assert.deepEqual(take(), ["touchMove begin", "touchMove end", "render 0,0"]);
-    assert.equal(scripting.frames, frame);
-  });
-
-  test(`a requested redraw applies scrollRect even without a RENDER broadcast (${mode})`, {
-    skip,
-  }, async (t) => {
-    const { player, scripting, cursor, take, command, advance } = await inputRender(lazy);
-    t.after(() => player.destroy());
-    command("noInvalidate");
-    command("scroll");
-    assert.equal(cursor.scroll, null);
-    player.pointer?.post({ x: 30, y: 40 });
-    assert.equal(advance(), 0);
-    assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
-    assert.equal(scripting.invalidated, false);
-    assert.deepEqual(cursor.scroll, { xMin: 10, yMin: 20, xMax: 40, yMax: 60 });
-  });
-
-  test(`a frame consumes its redraw request without consuming a later invalidation (${mode})`, {
-    skip,
-  }, async (t) => {
-    const { player, scripting, take, command, advance } = await inputRender(lazy);
-    t.after(() => player.destroy());
-    command("requestInFrame");
-    command("invalidateOnRender");
-    assert.equal(advance(200), 1);
-    assert.deepEqual(take(), ["frame", "render 0,0"]);
-    assert.equal(scripting.invalidated, true);
-    assert.equal(advance(), 0);
-    assert.equal(advance(), 0);
-    assert.deepEqual(take(), []);
-    assert.equal(advance(200), 1);
-    assert.deepEqual(take(), ["frame", "render 0,0"]);
-  });
-
-  test(`a timer's intermediate render consumes its request without a second broadcast (${mode})`, {
-    skip,
-  }, async (t) => {
-    const { player, scripting, take, command, advance } = await inputRender(lazy);
-    t.after(() => player.destroy());
-    command("invalidateOnRender");
-    command("timer");
-    const frame = scripting.frames;
-    assert.equal(advance(20), 0);
-    assert.deepEqual(take(), ["timer begin", "timer end", "render 0,0"]);
-    assert.equal(scripting.invalidated, true);
-    assert.equal(advance(), 0);
-    assert.deepEqual(take(), []);
-    assert.equal(scripting.frames, frame);
-  });
-}
-
-for (const lazyCompilation of [false, true]) {
-  test(`RENDER reaches only objects currently on stage (${lazyCompilation ? "lazy" : "eager"})`, {
-    skip,
-  }, async (t) => {
-    const source = readFileSync(new URL("./RenderMembership.as", import.meta.url), "utf8");
-    const lines: string[] = [];
-    const scripting = new Scripting(await createCodegen(wasm), {
-      lazyCompilation,
-      print: (line) => lines.push(line),
-    });
-    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
-    const player = new Player(
-      bare(compiler(out)("RenderMembership", source), 1, "RenderMembership"),
-      scripting,
-    );
-    t.after(() => player.destroy());
-    await player.start();
-    lines.length = 0;
-    player.tick();
-    assert.deepEqual(
-      lines.filter((line) => line.startsWith("R:")),
-      ["R:root", "R:stage", "R:on", "R:hidden"],
-    );
-    assert.equal(lines.filter((line) => line.startsWith("E:")).length, 7);
-    scripting.rt.callProperty(player.root.object, scripting.rt.publicName("swap"));
-    lines.length = 0;
-    player.tick();
-    assert.deepEqual(
-      lines.filter((line) => line.startsWith("R:")),
-      ["R:root", "R:stage", "R:hidden", "R:offChild"],
-    );
-    assert.equal(lines.filter((line) => line.startsWith("E:")).length, 7);
-  });
-}
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(
+    bare(compiler(out)("RenderMembership", source), 1, "RenderMembership"),
+    scripting,
+  );
+  t.after(() => player.destroy());
+  await player.start();
+  lines.length = 0;
+  player.tick();
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("R:")),
+    ["R:root", "R:stage", "R:on", "R:hidden"],
+  );
+  assert.equal(lines.filter((line) => line.startsWith("E:")).length, 7);
+  scripting.rt.callProperty(player.root.object, scripting.rt.publicName("swap"));
+  lines.length = 0;
+  player.tick();
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("R:")),
+    ["R:root", "R:stage", "R:hidden", "R:offChild"],
+  );
+  assert.equal(lines.filter((line) => line.startsWith("E:")).length, 7);
+});
 
 test("addFrameScript takes what is no function as null, clearing the frame's script", {
   skip,
@@ -1650,4 +1841,648 @@ test("an event dispatched again whose clone is null is a TypeError #2007", { ski
   await player.start();
 
   assert.deepEqual(lines, ["cloned", "2007"]);
+});
+
+// Flash Player 32's projector, and adl, name what a timeline places as it
+// places it, a placed clip's first frame then too, depth first, before the
+// document class's field initializers run (scripting/name-order.ts).
+test("a timeline names what it places, its clips' first frames depth first, before field initializers", {
+  skip,
+}, async () => {
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), { print: (line) => lines.push(line) });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(timelineSwf(compiler(out)), scripting);
+  try {
+    await player.start();
+    assert.deepEqual(lines, [
+      "early instance10",
+      "child 0 instance1 [instance2 [instance3] [instance4]] [instance5]",
+      "child 1 instance6",
+      "child 2 named [instance7] [instance8]",
+      "child 3 instance9",
+      "new instance11",
+    ]);
+  } finally {
+    player.destroy();
+  }
+});
+
+// Flash Player 32's projector names what a frame places before its
+// ENTER_FRAME, a placed clip's first frame too, and a place a frame removes
+// at once takes its names; a button's states are named as it is made. A
+// goto names each place its frames replay, in their order, the ones it
+// keeps no child of too: past a clip placed and removed between, and on a
+// rewind, a timeline's own loop among them, past the frames' places of the
+// children it kept. adl numbers
+// them all the same, two higher, its harness's Loader and root first.
+const FRAMES: Record<number, string[]> = {
+  "1": [
+    "ctor early instance6 new instance13 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 1 new instance14 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "enter 2 new instance22 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 null null]",
+    "exit 2 new instance23 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance15[instance16 instance17] instance21]",
+    "enter 3 new instance27 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance15[instance16 instance17] instance21 null]",
+    "exit 3 new instance28 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance15[instance16 instance17] instance21 instance24[instance25 instance26]]",
+  ],
+  "3": [
+    "ctor early instance6 new instance13 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 1 new instance14 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 1 new instance28 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "enter 2 new instance22 rewound | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 1 new instance29 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+  ],
+  "4": [
+    "ctor early instance6 new instance13 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 3 new instance24 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance14[instance15 instance16] instance20 instance21[instance22 instance23]]",
+    "after goto new instance25 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance14[instance15 instance16] instance20 instance21[instance22 instance23]]",
+  ],
+  "5": [
+    "ctor early instance6 new instance13 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 1 new instance14 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "enter 2 new instance22 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 null null]",
+    "exit 2 new instance23 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance15[instance16 instance17] instance21]",
+    "enter 3 new instance27 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance15[instance16 instance17] instance21 null]",
+    "exit 3 new instance28 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5 instance15[instance16 instance17] instance21 instance24[instance25 instance26]]",
+    "enter 1 new instance34 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+    "exit 1 new instance35 | root1[instance1[instance2 instance3] instance4(instance7[instance8 instance9] instance10 instance11 instance12) instance5]",
+  ],
+};
+
+for (const variant of [1, 3, 4, 5]) {
+  test(`a frame's places and a goto's are named before the frame's scripts, as Flash names them (${variant})`, {
+    skip,
+  }, async () => {
+    const lines: string[] = [];
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print: (line) => lines.push(line),
+    });
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(framesSwf(compiler(out), variant), scripting);
+    try {
+      await player.start();
+      for (let i = 0; i < 5; i++) {
+        player.tick();
+      }
+
+      assert.deepEqual(lines, FRAMES[variant]);
+    } finally {
+      player.destroy();
+    }
+  });
+}
+
+test("a field that names a font class shows its text in the font another SWF registered by it", {
+  skip,
+}, async () => {
+  // Font.registerFont from a SWF loaded into a domain of its own: the main
+  // SWF's field, placed on frame 2 once the load is in, names the class,
+  // whose font is Probe, bold.
+  const compile = compiler(out);
+  const inner = w.swf({
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.font3({
+        id: 1,
+        name: "Probe",
+        bold: true,
+        ascent: 800,
+        descent: 200,
+        glyphs: [
+          { char: "a", advance: 500, boxes: [[0, -500, 400, 0]] },
+          { char: "b", advance: 500, boxes: [[0, -500, 400, 0]] },
+        ],
+      }),
+      w.doAbc(
+        compile(
+          "FontClassInner",
+          `package {
+            import flash.display.MovieClip;
+            import flash.text.Font;
+            public class ProbeBold extends Font {}
+            public class Inner extends MovieClip {
+              public function Inner() { Font.registerFont(ProbeBold); }
+            }
+          }`,
+        ),
+      ),
+      w.symbolClass([
+        [0, "Inner"],
+        [1, "ProbeBold"],
+      ]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const source = `package {
+    import flash.display.Loader;
+    import flash.display.MovieClip;
+    import flash.events.Event;
+    import flash.system.ApplicationDomain;
+    import flash.system.LoaderContext;
+    import flash.utils.ByteArray;
+    public class Main extends MovieClip {
+      public function Main() {
+        stop();
+        var swf:ByteArray = new ByteArray();
+        for each (var b:int in [${Array.from(inner).join(",")}]) {
+          swf.writeByte(b);
+        }
+        var context:LoaderContext = new LoaderContext(false, new ApplicationDomain());
+        context.allowCodeImport = true;
+        var loader:Loader = new Loader();
+        loader.contentLoaderInfo.addEventListener(Event.INIT, function(e:Event):void { gotoAndStop(2); });
+        loader.loadBytes(swf, context);
+      }
+    }
+  }`;
+  const swf = w.swf({
+    width: 200,
+    height: 100,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(true),
+      w.editText(3, "ab", 4000, 1000, 0, {
+        fontClass: "ProbeBold",
+        fontHeight: 400,
+        useOutlines: true,
+      }),
+      w.doAbc(compile("FontClassMain", source)),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.place({ depth: 1, character: 3 }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const scripting = new Scripting(await createCodegen(wasm), { print: () => {} });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(swf, scripting);
+  try {
+    await player.start();
+    for (let frame = 0; frame < 10 && !player.root.depths.has(1); frame++) {
+      await scripting.settled();
+      player.tick();
+    }
+
+    const field = player.root.depths.get(1) as TextObject;
+    const format = field.model.defaultFormat;
+    assert.deepEqual([format.font, format.bold, format.size], ["Probe", true, 20]);
+    assert.ok(field.layout.width > 0);
+  } finally {
+    player.destroy();
+  }
+});
+
+test("a SWF's imports are fetched and linked before its code, their fonts and clips its own", {
+  skip,
+}, async () => {
+  // A library of a font bound to a class, and a clip of a shape: one field
+  // names the class, the other the font by the id the import gave it, and
+  // the clip is placed by its id, its shape the library's own.
+  const compile = compiler(out);
+  const library = w.swf({
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.font3({
+        id: 1,
+        name: "Tiki",
+        ascent: 800,
+        descent: 200,
+        glyphs: [
+          { char: "a", advance: 500, boxes: [[0, -500, 400, 0]] },
+          { char: "b", advance: 500, boxes: [[0, -500, 400, 0]] },
+        ],
+      }),
+      square(2, 0x3366cc),
+      w.sprite(3, 1, [w.place({ depth: 1, character: 2 }), w.showFrame(), w.end()]),
+      w.exportAssets([
+        [1, "Tiki"],
+        [3, "Box"],
+      ]),
+      w.doAbc(
+        compile(
+          "ImportedFonts",
+          `package {
+            import flash.text.Font;
+            public class TikiIsland extends Font {}
+          }`,
+        ),
+      ),
+      w.symbolClass([[1, "TikiIsland"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const swf = w.swf({
+    width: 200,
+    height: 100,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.importAssets("../shared/fonts.swf", [
+        [5, "Tiki"],
+        [6, "Box"],
+      ]),
+      w.editText(3, "ab", 4000, 1000, 0, { fontClass: "TikiIsland", useOutlines: true }),
+      w.editText(4, "ab", 4000, 1000, 0, { font: 5, useOutlines: true }),
+      w.doAbc(
+        compile(
+          "ImportingMain",
+          `package {
+            import flash.display.MovieClip;
+            public class Main extends MovieClip {}
+          }`,
+        ),
+      ),
+      w.symbolClass([[0, "Main"]]),
+      w.place({ depth: 1, character: 3 }),
+      w.place({ depth: 2, character: 4 }),
+      w.place({ depth: 3, character: 6 }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const fetched: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    url: "http://game.test/rooms/loading.swf",
+    fetch: (request) => {
+      fetched.push(request.url);
+      return Promise.resolve({ bytes: library, status: 200, headers: [] });
+    },
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(swf, scripting);
+  try {
+    await player.start();
+    assert.deepEqual(fetched, ["http://game.test/shared/fonts.swf"]);
+    for (const depth of [1, 2]) {
+      const field = player.root.depths.get(depth) as TextObject;
+      assert.equal(field.model.defaultFormat.font, "Tiki");
+      assert.ok(field.layout.width > 0);
+    }
+
+    const box = player.root.depths.get(3) as MovieClip;
+    assert.equal(box.depths.get(1)?.character?.type, "shape");
+  } finally {
+    player.destroy();
+  }
+});
+
+/** An AS3 SWF of `tags` and one frame, 20 by 20. */
+function as3Swf(tags: Uint8Array[]): Uint8Array {
+  return w.swf({
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [w.fileAttributes(true), ...tags, w.showFrame(), w.end()],
+  });
+}
+
+/** A VM at http://a.test/main.swf, whose fetches find `files` by their names there; 404 for others. */
+async function importingVm(
+  files: Record<string, Uint8Array>,
+  options: ConstructorParameters<typeof Scripting>[1] = {},
+): Promise<{ scripting: Scripting; fetched: string[] }> {
+  const fetched: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    url: "http://a.test/main.swf",
+    fetch: (request) => {
+      fetched.push(request.url);
+      const bytes = files[request.url.slice("http://a.test/".length)];
+      return Promise.resolve(
+        bytes ? { bytes, status: 200, headers: [] } : { bytes: null, status: 404, headers: [] },
+      );
+    },
+    ...options,
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+
+  return { scripting, fetched };
+}
+
+/** Whether `promise` settles within ten seconds. */
+function settlesSoon(promise: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  return Promise.race([
+    promise.then(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), 10_000);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+test("two libraries that import each other are linked once each, and the importer starts", {
+  skip,
+}, async () => {
+  const b = as3Swf([
+    w.importAssets("c.swf", [[20, "C"]]),
+    square(1, 0x3366cc),
+    w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+    w.exportAssets([[2, "B"]]),
+  ]);
+  const c = as3Swf([
+    w.importAssets("b.swf", [[21, "B"]]),
+    square(1, 0xcc6633),
+    w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+    w.exportAssets([[2, "C"]]),
+  ]);
+  const main = as3Swf([
+    w.importAssets("b.swf", [[5, "B"]]),
+    w.importAssets("c.swf", [[6, "C"]]),
+    w.place({ depth: 1, character: 5 }),
+    w.place({ depth: 2, character: 6 }),
+  ]);
+  const { scripting, fetched } = await importingVm({ "b.swf": b, "c.swf": c });
+  const player = new Player(main, scripting);
+  try {
+    assert.equal(await settlesSoon(player.start()), true, "start() never resolved");
+    assert.deepEqual(fetched.sort(), ["http://a.test/b.swf", "http://a.test/c.swf"]);
+
+    for (const depth of [1, 2]) {
+      const clip = player.root.depths.get(depth) as MovieClip;
+      assert.equal(clip.depths.get(1)?.character?.type, "shape");
+    }
+  } finally {
+    player.destroy();
+  }
+});
+
+test("two imports into one domain at once, each of a library that imports the other, both finish", {
+  skip,
+}, async () => {
+  const b = as3Swf([
+    w.importAssets("c.swf", [[20, "C"]]),
+    square(1, 0x3366cc),
+    w.exportAssets([[1, "B"]]),
+  ]);
+  const c = as3Swf([
+    w.importAssets("b.swf", [[21, "B"]]),
+    square(1, 0xcc6633),
+    w.exportAssets([[1, "C"]]),
+  ]);
+  const { scripting } = await importingVm({ "b.swf": b, "c.swf": c });
+  const resolve = (bytes: Uint8Array, url: string) => {
+    const swf = readSwf(bytes);
+    const library = readLibrary(swf);
+    return scripting.imports
+      .resolve(swf, library, scripting.mainDomain, url)
+      .then(() => library.characters.get(5)?.type);
+  };
+  const both = Promise.all([
+    resolve(as3Swf([w.importAssets("b.swf", [[5, "B"]])]), "http://a.test/x.swf"),
+    resolve(as3Swf([w.importAssets("c.swf", [[5, "C"]])]), "http://a.test/y.swf"),
+  ]);
+
+  assert.equal(await settlesSoon(both), true, "the imports never finished");
+  assert.deepEqual(await both, ["shape", "shape"]);
+});
+
+test("an imported symbol is constructed as the class its own SWF binds, its button states of that SWF", {
+  skip,
+}, async () => {
+  // The library binds its clip, id 2, to LibBox. The importer binds its own
+  // clip of that id to OwnBox, and has a clip at id 3, where the library's
+  // button has its shape.
+  const compile = compiler(out);
+  const library = as3Swf([
+    square(3, 0x3366cc),
+    w.sprite(2, 1, [w.place({ depth: 1, character: 3 }), w.showFrame(), w.end()]),
+    w.button2(4, 3),
+    w.exportAssets([
+      [2, "Box"],
+      [4, "Button"],
+    ]),
+    w.doAbc(
+      compile(
+        "ImportedLibBox",
+        `package {
+          import flash.display.MovieClip;
+          public class LibBox extends MovieClip {
+            public function LibBox() { trace("LibBox"); }
+          }
+        }`,
+      ),
+    ),
+    w.symbolClass([[2, "LibBox"]]),
+  ]);
+  const main = as3Swf([
+    w.importAssets("lib.swf", [
+      [7, "Box"],
+      [8, "Button"],
+    ]),
+    square(1, 0xcc6633),
+    w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+    w.sprite(3, 1, [w.showFrame(), w.end()]),
+    w.doAbc(
+      compile(
+        "ImportingOwnBox",
+        `package {
+          import flash.display.MovieClip;
+          public class OwnBox extends MovieClip {
+            public function OwnBox() { trace("OwnBox"); }
+          }
+        }`,
+      ),
+    ),
+    w.doAbc(
+      compile(
+        "ImportingClassMain",
+        `package {
+          import flash.display.MovieClip;
+          public class Main extends MovieClip {}
+        }`,
+      ),
+    ),
+    w.symbolClass([
+      [0, "Main"],
+      [2, "OwnBox"],
+    ]),
+    w.place({ depth: 1, character: 7 }),
+    w.place({ depth: 2, character: 2 }),
+    w.place({ depth: 3, character: 8 }),
+  ]);
+  const lines: string[] = [];
+  const { scripting } = await importingVm(
+    { "lib.swf": library },
+    { print: (line) => lines.push(line) },
+  );
+  const player = new Player(main, scripting);
+  try {
+    await player.start();
+    assert.deepEqual(lines, ["LibBox", "OwnBox"]);
+
+    const button = player.root.depths.get(3) as ButtonObject;
+    assert.equal(button.upState?.character?.type, "shape");
+    assert.equal(button.hitTestState?.character?.type, "shape");
+  } finally {
+    player.destroy();
+  }
+});
+
+test("an import whose code fails to verify or throws is left out, and its importer plays on", {
+  skip,
+}, async () => {
+  const compile = compiler(out);
+  const throwing = as3Swf([
+    square(1, 0x3366cc),
+    w.exportAssets([[1, "Thrown"]]),
+    w.doAbc(
+      compile(
+        "ImportThrows",
+        `package {
+          public class Thrown {}
+        }
+        throw new Error("library script");`,
+      ),
+    ),
+  ]);
+  const corrupt = as3Swf([
+    square(1, 0x3366cc),
+    w.exportAssets([[1, "Corrupt"]]),
+    w.doAbc(new Uint8Array([16, 0, 46, 0, 0, 0, 0, 0, 0, 0, 0, 255])),
+  ]);
+  const main = as3Swf([
+    w.importAssets("throwing.swf", [[5, "Thrown"]]),
+    w.importAssets("corrupt.swf", [[6, "Corrupt"]]),
+    w.doAbc(
+      compile(
+        "ImportingFailedMain",
+        `package {
+          import flash.display.MovieClip;
+          public class Main extends MovieClip {
+            public function Main() { trace("main"); }
+          }
+        }`,
+      ),
+    ),
+    w.symbolClass([[0, "Main"]]),
+  ]);
+  const lines: string[] = [];
+  const errors: string[] = [];
+  const { scripting } = await importingVm(
+    { "throwing.swf": throwing, "corrupt.swf": corrupt },
+    {
+      print: (line) => lines.push(line),
+      onUncaught: (error) =>
+        errors.push(
+          error instanceof Error ? String(error) : scripting.rt.toString(error as avm2.Value),
+        ),
+    },
+  );
+  const player = new Player(main, scripting);
+  try {
+    await player.start();
+    player.tick();
+
+    assert.deepEqual(lines, ["main"]);
+    assert.equal(errors.length, 2, errors.join("\n"));
+    assert.ok(errors.some((error) => error.includes("library script")));
+  } finally {
+    player.destroy();
+  }
+});
+
+test("an imported SWF that failed to come is fetched again, one that came is not", {
+  skip,
+}, async () => {
+  let fails = 1;
+  const library = as3Swf([square(1, 0x3366cc), w.exportAssets([[1, "Box"]])]);
+  const fetched: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    url: "http://a.test/main.swf",
+    fetch: (request) => {
+      fetched.push(request.url);
+      return Promise.resolve(
+        fails-- > 0
+          ? { bytes: null, status: 404, headers: [] }
+          : { bytes: library, status: 200, headers: [] },
+      );
+    },
+  });
+
+  assert.equal(await scripting.imports.read("http://a.test/lib.swf"), null);
+
+  const swf = await scripting.imports.read("http://a.test/lib.swf");
+  assert.equal(swf?.header.version, 10);
+  assert.equal(await scripting.imports.read("http://a.test/lib.swf"), swf);
+  assert.equal(fetched.length, 2);
+});
+
+test("the main SWF's code, not an import linked before it, is what workers are handed up to", {
+  skip,
+}, async () => {
+  const compile = compiler(out);
+  const library = as3Swf([
+    square(1, 0x3366cc),
+    w.exportAssets([[1, "Box"]]),
+    w.doAbc(compile("ImportedForWorkers", `package { public class Shared {} }`)),
+  ]);
+  const abc = compile(
+    "ImportingWorkerMain",
+    `package {
+      import flash.display.MovieClip;
+      import flash.system.WorkerDomain;
+      public class Main extends MovieClip {
+        public function Main() { trace(WorkerDomain.isSupported); }
+      }
+    }`,
+  );
+  const main = as3Swf([
+    w.importAssets("lib.swf", [[5, "Box"]]),
+    w.doAbc(abc),
+    w.symbolClass([[0, "Main"]]),
+  ]);
+  const { scripting } = await importingVm(
+    { "lib.swf": library },
+    { workerHost: { start: () => assert.fail("no worker is started") } },
+  );
+  const player = new Player(main, scripting);
+  try {
+    await player.start();
+
+    const handed = scripting.code.handedModules();
+    assert.ok(handed, "nothing is handed");
+    assert.ok(handed.hashes.includes(createHash("sha256").update(abc).digest("hex")));
+  } finally {
+    player.destroy();
+  }
+});
+
+test("an import's fetch under way is cut off as its VM is destroyed", { skip }, async () => {
+  let signal: AbortSignal | null = null;
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    url: "http://a.test/main.swf",
+    fetch: (_, given) => {
+      signal = given;
+      return new Promise((_resolve, reject) => {
+        given.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    },
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+
+  const player = new Player(as3Swf([w.importAssets("lib.swf", [[5, "Box"]])]), scripting);
+  const started = player.start();
+  for (let i = 0; i < 10 && !signal; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  assert.ok(signal, "the import was not fetched");
+
+  player.destroy();
+
+  assert.equal((signal as AbortSignal).aborted, true);
+  assert.equal(await settlesSoon(started.catch(() => {})), true);
 });

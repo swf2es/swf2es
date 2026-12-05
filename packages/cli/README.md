@@ -27,7 +27,7 @@ The package also exports the compiler and the runner for a host that
 does without the command: `compileAhead`, `compileActionsAhead`,
 `readInput` and `runShell`.
 
-The [guide](https://swf2es.github.io/swf2es/docs/) has more.
+The [guide](https://swf2es.dev/docs/) has more.
 
 Apache-2.0 ([LICENSE](LICENSE)); avmplus' shell_toplevel.abc under the
 MPL-2.0, in [LICENSE.third-party](LICENSE.third-party).

@@ -1,0 +1,145 @@
+---
+// The page's close, across the window: a last word and the ways on, in white on the hero's
+// blue and its ribbons, with the install command in a chip that copies it.
+import { base, guide } from "../../site.ts";
+import Ribbons from "./Ribbons.astro";
+
+const command = "npm install @swf2es/web";
+---
+
+<section id="start" class="closing">
+  <Ribbons />
+  <div class="copy">
+    <h2>Play your first SWF</h2>
+    <p>Open or drop one on the player. It stays in your browser.</p>
+    <div class="actions">
+      <a class="button" href={`${base}play/`}>Open the player</a>
+      <a class="button quiet" href={guide}>Read the guide</a>
+    </div>
+    <div class="install">
+      <code><span aria-hidden="true">$ </span>{command}</code>
+      <button type="button" aria-label="Copy the command" data-command={command}>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor"></rect>
+          <path
+            d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"
+            fill="none"
+            stroke="currentColor"></path>
+        </svg>
+      </button>
+      <span class="sr-only" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+</section>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".install button")) {
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.command ?? "");
+      } catch {
+        // Refused, as without a secure context: the command is there to select.
+        return;
+      }
+
+      // Said by the polite live region beside it, which a changed label is not.
+      const status = button.parentElement?.querySelector("[role=status]");
+      button.classList.add("copied");
+      if (status) {
+        status.textContent = "Copied";
+      }
+      setTimeout(() => {
+        button.classList.remove("copied");
+        if (status) {
+          status.textContent = "";
+        }
+      }, 1500);
+    });
+  }
+</script>
+
+<style>
+  .closing {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    overflow: hidden;
+    padding: clamp(5rem, 10vw, 8rem) 1rem;
+    background: var(--swf2es-ink);
+  }
+
+  .copy {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  h2 {
+    color: #fff;
+    font-size: clamp(2rem, 4.5vw, 3.25rem);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.05;
+  }
+
+  p {
+    margin-top: 1rem;
+    color: rgb(255 255 255 / 0.88);
+    font-size: 1.0625rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.625rem;
+    margin: 2rem 0 1.5rem;
+  }
+
+  .install {
+    display: inline-flex;
+    max-width: 100%;
+    height: 2.375rem;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.25rem 0 1rem;
+    border: 1px solid rgb(255 255 255 / 0.35);
+    border-radius: 6px;
+    /* The command stays legible over a ribbon. */
+    background: var(--swf2es-ink);
+  }
+
+  code {
+    overflow-x: auto;
+    color: #fff;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+
+  code span {
+    color: rgb(255 255 255 / 0.75);
+  }
+
+  button {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 1.875rem;
+    height: 1.875rem;
+    border: 1px solid transparent;
+    border-radius: 0.375rem;
+    background: none;
+    color: rgb(255 255 255 / 0.85);
+    cursor: pointer;
+  }
+
+  button:hover,
+  button.copied {
+    border-color: rgb(255 255 255 / 0.5);
+    color: #fff;
+  }
+</style>

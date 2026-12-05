@@ -29,7 +29,10 @@ import {
   block,
   body,
   code,
+  cornerFont,
   label,
+  MORPH_PROBE_POINTS,
+  morphBoundsTimeline,
   op,
   type PlayerCase,
   square,
@@ -1622,6 +1625,52 @@ function avm1Script(name: string, version: number): Uint8Array {
   });
 }
 
+// A SWF 5 movie that loads SWF 6, 7 and 8 movies into its clips, each
+// asking for the next (avm1/loaded-broadcasters.as and its -child.as).
+function avm1LoadedBroadcasters(): PlayerCase {
+  const source = (name: string) =>
+    readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8");
+  const movie = (version: number, code: string, tags: Uint8Array[] = []) =>
+    w.swf({
+      version,
+      width: 40,
+      height: 40,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        ...(version >= 8 ? [w.fileAttributes(false)] : []),
+        w.backgroundColor(0xffffff),
+        ...tags,
+        w.doAction([...script(code, version)(flashAssembler()).end().bytes()]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const versions = [6, 7, 8];
+  const clips = [
+    w.sprite(1, 1, [w.showFrame(), w.end()]),
+    ...versions.map((v, i) => w.place({ depth: i + 1, character: 1, name: `clip${v}` })),
+  ];
+  const files: Record<string, Uint8Array> = { "loaded-broadcasters-empty.swf": movie(7, "") };
+  for (const v of versions) {
+    files[`loaded-broadcasters-${v}.swf`] = movie(
+      v,
+      `var swf = ${v};\n${source("loaded-broadcasters-child")}`,
+    );
+  }
+
+  return {
+    name: "avm1-loaded-broadcasters",
+    swf: movie(5, source("loaded-broadcasters"), clips),
+    files,
+    traced: true,
+    frames: 24,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  };
+}
+
 function avm1Drawing(version: number): Uint8Array {
   return w.swf({
     version,
@@ -1763,6 +1812,270 @@ var t = new Sound(this);
 t.setVolume(60); t.setVolume(undefined); trace("clip undefined " + t.getVolume());
 s.setVolume(100); s.setPan(0);`;
   return avm1Swf(version, [], [[as1(source, version)]]);
+}
+
+// Sounds of clips in movies that an AVM1 movie in an AS3 Loader loads, whose
+// code runs under a `_lockroot` clip, set by the loader's onLoadInit for the
+// first and by the movie itself for the second (scripts/Avm1SoundLockroot.as):
+// in adl a Sound of a clip there finds its clip, though the clip's path names
+// the movie's root `_root` and the code's `_root` is the clip locked. A game
+// loaded so plays its effects on its clips, and fades music by its clip.
+function avm1SoundLockroot(): Record<string, Uint8Array> {
+  const version = 8;
+  const samples = 2756; // half a second at 5.5 kHz
+  const pcm = new Uint8Array(samples);
+  for (let i = 0; i < samples; i++) {
+    pcm[i] = 128 + ((i >> 3) & 1 ? 20 : -20);
+  }
+
+  const movie = (frames: Uint8Array[][], extra: Uint8Array[] = []) =>
+    w.swf({
+      version,
+      width: 40,
+      height: 40,
+      frameRate: 24,
+      frameCount: frames.length,
+      tags: [
+        w.fileAttributes(false),
+        ...extra,
+        ...frames.flatMap((tags) => [...tags, w.showFrame()]),
+        w.end(),
+      ],
+    });
+  const child = (tag: string, lock: boolean) =>
+    movie(
+      [
+        lock ? [as1("this._lockroot = true;", version)] : [],
+        [
+          as1(
+            `var tag = "${tag}";
+createEmptyMovieClip("snd", 5);
+trace(tag + " root " + _root + " " + this._lockroot + " snd " + snd);
+s = new Sound(snd);
+s.attachSound("loop");
+s.start();
+trace(tag + " duration " + s.duration + " volume " + s.getVolume());
+s.setVolume(30);
+trace(tag + " volume " + s.getVolume() + " " + new Sound(snd).getVolume() + " " + new Sound(_root.snd).getVolume());
+s.onSoundComplete = function () { trace(tag + " complete " + s.position); };`,
+            version,
+          ),
+        ],
+        [as1("stop();", version)],
+      ],
+      [w.defineSound(1, { rate: 0, samples }, pcm), w.exportAssets([[1, "loop"]])],
+    );
+  const parent = movie([
+    [
+      as1(
+        `var mcl = new MovieClipLoader();
+mcl.addListener({ onLoadInit: function (t) { if (t._name == "a") { t._lockroot = true; } trace("init " + t._name); } });
+createEmptyMovieClip("a", 1);
+createEmptyMovieClip("b", 2);
+mcl.loadClip("avm1-sound-lockroot-a.swf", a);
+var n = 0;
+onEnterFrame = function () {
+  n++;
+  if (n == 20) { mcl.loadClip("avm1-sound-lockroot-b.swf", b); }
+};`,
+        version,
+      ),
+    ],
+  ]);
+  return {
+    "avm1-sound-lockroot-parent.swf": parent,
+    "avm1-sound-lockroot-a.swf": child("a", false),
+    "avm1-sound-lockroot-b.swf": child("b", true),
+  };
+}
+
+// What a Sound's target finds, in a movie an AS3 Loader holds
+// (scripts/Avm1SoundTargets.as), in adl: a clip's path, found again each
+// time, through a rename, a clip made where it was and a variable; a removed
+// clip's reference, which names nothing, nor a clip made later where it was;
+// and a string's `_root` under a `_lockroot` clip, which is the movie's root,
+// as a clip's path's is, not the clip locked, by dots or slashes, whenever the
+// Sound was made and however the clip is locked since. (The string of a
+// removed clip's reference, once a clip is made where it was, is not
+// Flash's, so it is not traced.)
+function avm1SoundTargets(): Uint8Array {
+  const version = 8;
+  const locker = `this._lockroot = true;
+createEmptyMovieClip("snd", 5);
+var s = new Sound(snd);
+s.setVolume(30);
+trace("L root " + _root + " snd " + snd + " vol " + s.getVolume() + " " + new Sound(_root.snd).getVolume() + " str " + new Sound("_root.snd").getVolume() + " " + new Sound("snd").getVolume() + " full " + new Sound(String(snd)).getVolume() + " this " + new Sound(this).getVolume() + " slash " + new Sound("_root/lk/snd").getVolume());
+this._lockroot = false;
+trace("L unlocked root " + _root + " vol " + s.getVolume() + " str " + new Sound("_root.snd").getVolume() + " full " + new Sound(String(snd)).getVolume());
+var q = new Sound("_root.lk.snd");
+this._lockroot = true;
+trace("L relocked " + q.getVolume() + " " + s.getVolume());
+stop();`;
+  const main = `createEmptyMovieClip("a", 1);
+a.createEmptyMovieClip("mc", 1);
+var s = new Sound(a.mc);
+s.setVolume(40);
+trace("A " + a.mc + " " + s.getVolume() + " this " + new Sound(this).getVolume() + " global " + new Sound().getVolume() + " level0 " + typeof _level0);
+a.mc._name = "mc2";
+trace("B renamed " + s.getVolume() + " " + new Sound(a.mc2).getVolume());
+a.createEmptyMovieClip("mc", 2);
+trace("B new same name " + s.getVolume());
+new Sound(a.mc).setVolume(50);
+trace("B set " + s.getVolume() + " " + new Sound(a.mc2).getVolume());
+a.mc.removeMovieClip();
+trace("C removed " + s.getVolume());
+a.mc = a.mc2;
+trace("C variable " + s.getVolume());
+delete a.mc;
+trace("C deleted " + s.getVolume());
+var c = a.mc2;
+a.mc2.removeMovieClip();
+var r = new Sound(c);
+trace("D dead [" + c + "] " + r.getVolume());
+createEmptyMovieClip("mc2", 7);
+new Sound(mc2).setVolume(55);
+trace("D top " + r.getVolume());
+a.createEmptyMovieClip("mc2", 3);
+new Sound(a.mc2).setVolume(77);
+trace("D remade " + r.getVolume());
+mc2.removeMovieClip();
+trace("D top gone " + r.getVolume());
+var e = a.mc2;
+a.mc2.removeMovieClip();
+var u = new Sound(e);
+a.createEmptyMovieClip("mc2", 4);
+new Sound(a.mc2).setVolume(66);
+trace("F made dead then remade [" + e + "] " + u.getVolume());
+a._name = "z";
+trace("G parent renamed " + u.getVolume() + " " + new Sound(e).getVolume() + " " + new Sound(z.mc2).getVolume());
+stop();`;
+  return avm1Swf(
+    version,
+    [w.sprite(10, 2, [w.showFrame(), as1(locker, version), w.showFrame(), w.end()])],
+    [[w.place({ depth: 20, character: 10, name: "lk" })], [as1(main, version)], []],
+  );
+}
+
+// Whose library attachSound looks a name up in: an AVM1 movie in an AS3
+// Loader (scripts/Avm1SoundLibrary.as) exports "ploop", and the movie it
+// loads into its clip `holder` exports "cloop". In adl, a Sound finds the
+// exports of the movie its clip belongs to, whichever movie's code made it:
+// the child's code finds "ploop" by a Sound of the parent's clip, and the
+// parent's code "cloop" by one of the child's. The global Sound finds
+// nothing in a movie a Loader holds. A Sound made of `holder` once the
+// child fills it finds no clip from the parent's code, as Flash names that
+// root by its AS3 path, `_level0.instance1…`, which the main movie's code
+// cannot follow; one made before the load does. Any loaded movie's code
+// follows it: the child's own, and that of the grandchild ("gloop") the
+// child loads into its clip `g`, whose root the child finds by a Sound too.
+function avm1SoundLibrary(): Record<string, Uint8Array> {
+  const version = 8;
+  const sound = (samples: number) => {
+    const pcm = new Uint8Array(samples);
+    for (let i = 0; i < samples; i++) {
+      pcm[i] = 128 + ((i >> 3) & 1 ? 20 : -20);
+    }
+
+    return w.defineSound(1, { rate: 0, samples }, pcm);
+  };
+  const movie = (name: string, samples: number, frames: string[]) =>
+    w.swf({
+      version,
+      width: 40,
+      height: 40,
+      frameRate: 24,
+      frameCount: frames.length,
+      tags: [
+        w.fileAttributes(false),
+        sound(samples),
+        w.exportAssets([[1, name]]),
+        ...frames.flatMap((source) => [
+          ...(source === "" ? [] : [as1(source, version)]),
+          w.showFrame(),
+        ]),
+        w.end(),
+      ],
+    });
+  // Each row a Sound of the target, or the global one for null: the duration it attached, and
+  // its volume, which a Sound that finds its clip has.
+  const rows = (who: string, targets: [string, string][], names = ["cloop", "ploop"]) =>
+    `function d(label, target, name) {
+  var s = target == null ? new Sound() : new Sound(target);
+  s.attachSound(name);
+  trace("${who} " + label + " " + name + " " + s.duration + " " + s.getVolume());
+}
+${targets.flatMap(([label, target]) => names.map((name) => `d("${label}", ${target}, "${name}");`)).join("\n")}`;
+  const grand = movie("gloop", 1378, [
+    "",
+    `${rows(
+      "grand",
+      [
+        ["own-root", "this"],
+        ["parent-root", "_parent"],
+      ],
+      ["gloop", "cloop"],
+    )}
+stop();`,
+  ]);
+  const child = movie("cloop", 2756, [
+    "",
+    `createEmptyMovieClip("inner", 3);
+${rows("child", [
+  ["own-clip", "inner"],
+  ["own-root", "this"],
+  ["parent-clip", "_parent.plocal"],
+  ["parent-root", "_parent"],
+  ["own-root-named", "_parent.holder"],
+  ["global", "null"],
+])}
+createEmptyMovieClip("g", 4);
+new MovieClipLoader().loadClip("avm1-sound-library-grand.swf", g);
+var k = 0;
+onEnterFrame = function () {
+  k++;
+  if (k == 8) {
+    ${rows("child", [["grand-root", "g"]], ["gloop", "cloop"]).replace(/\n/g, "\n    ")}
+    delete onEnterFrame;
+  }
+};
+stop();`,
+  ]);
+  const parent = movie("ploop", 5512, [
+    `createEmptyMovieClip("holder", 1);
+createEmptyMovieClip("plocal", 2);
+${rows("parent", [
+  ["own-clip", "plocal"],
+  ["own-root", "this"],
+  ["global", "null"],
+])}
+var early = new Sound(holder);
+var mcl = new MovieClipLoader();
+mcl.loadClip("avm1-sound-library-child.swf", holder);
+var n = 0;
+onEnterFrame = function () {
+  n++;
+  if (n == 6) {
+    ${rows("parent", [
+      ["child-clip", "holder.inner"],
+      ["child-root", "holder"],
+      ["own-clip", "plocal"],
+      ["own-root", "this"],
+      ["global", "null"],
+    ]).replace(/\n/g, "\n    ")}
+    early.attachSound("cloop");
+    trace("parent early cloop " + early.duration + " " + early.getVolume());
+  }
+  if (n == 16) {
+    ${rows("parent", [["grand-root", "holder.g"]], ["gloop", "cloop"]).replace(/\n/g, "\n    ")}
+    delete onEnterFrame;
+  }
+};`,
+  ]);
+  return {
+    "avm1-sound-library-parent.swf": parent,
+    "avm1-sound-library-child.swf": child,
+    "avm1-sound-library-grand.swf": grand,
+  };
 }
 
 // Clips as AVM1 sees them in a SWF of `version`, avm1/clips.as (docs/avm1.md,
@@ -3207,6 +3520,130 @@ function avm1Movie(compile: Compile): Uint8Array {
   });
 }
 
+// What the AVM1 movies of avm1Local trace a value as: its kind and, for an
+// array or an object, its members, named ones sorted.
+const avm1Show = `function local(d) { return d == "localhost" || d.indexOf("app#") == 0 ? "local" : d; }
+function show(v) {
+  if (v === undefined) { return "undefined"; }
+  if (v === null) { return "null"; }
+  if (typeof v == "string") { return "'" + v + "'"; }
+  if (v instanceof Date) { return "Date(" + v.getTime() + ")"; }
+  if (typeof v != "object") { return typeof v + ":" + v; }
+  var items = [];
+  var keys = [];
+  var k;
+  if (v instanceof Array) {
+    for (var i = 0; i < v.length; i++) { items.push(show(v[i])); }
+    for (k in v) { if (isNaN(Number(k))) { keys.push(k); } }
+  } else {
+    for (k in v) { keys.push(k); }
+  }
+  keys.sort();
+  for (var j = 0; j < keys.length; j++) { keys[j] = keys[j] + "=" + show(v[keys[j]]); }
+  if (v instanceof Array) { return "[" + items.join(",") + (keys.length ? ";" + keys.join(",") : "") + "]"; }
+  return "{" + keys.join(",") + "}";
+}
+`;
+
+// An AS3 SWF and four AVM1 SWFs it loads talking by LocalConnection
+// (scripts/Avm1Local.as.template). A takes the host's messages on "_childA"
+// and "childAPlain", answers on the host's "_host" and "hostPlain", and
+// calls B; B, on "_childB", has an allowDomain that tells when it is asked,
+// and closes its connection when told. C answers and plays a chain of
+// messages with the host, and is unloaded the frame after it answers; D
+// sends the host two messages as it closes its connection, the first of
+// which unloads it. The movies tell their onStatus levels when asked, not
+// as they come, whose order with the host's traces adl does not keep.
+function avm1Local(compile: Compile): Uint8Array {
+  const movie = (source: string) =>
+    w.swf({
+      version: 8,
+      width: 20,
+      height: 20,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        w.doAction([...script(`${avm1Show}${source}\nstop();`, 8)(flashAssembler()).end().bytes()]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const a = movie(`var s = new LocalConnection();
+var statuses = [];
+s.onStatus = function(info) { statuses.push(info.level + "/" + info.code); };
+var ra = new LocalConnection();
+ra.report = function() { trace("A statuses " + statuses.join(" ")); statuses = []; };
+ra.value = 5;
+ra.take = function() { trace("A take " + arguments.length + " " + show(arguments)); };
+ra.reply = function() {
+  trace("A reply " + arguments.length);
+  var list = [1, "two", [3]];
+  list.label = "named";
+  trace("A sent " + s.send("_host", "take", 1, 1.5, "s", true, null, undefined, NaN));
+  trace("A sent " + s.send("_host", "take", {a: 1, nested: {b: [1, 2]}}, list, new Date(123000)));
+  trace("A sent " + s.send("hostPlain", "take", "plain"));
+  trace("A sent " + s.send(ra.domain() + ":hostPlain", "take", "prefixed"));
+  trace("A sent " + s.send(ra.domain() + ":_host", "take", "prefixed"));
+  trace("A sent " + s.send("_host", "missing"));
+  trace("A sent " + s.send("_host", "value"));
+  trace("A sent " + s.send("_host", "bad"));
+};
+ra.bad = function() { trace("A bad"); __op("Throw", "thrown"); };
+ra.toB = function() { trace("A sent " + s.send("_childB", "take", "from A", {k: 1})); };
+trace("A connect " + ra.connect("_childA") + " " + local(ra.domain()));
+var rp = new LocalConnection();
+rp.take = function(n) { trace("A plain " + n); };
+trace("A plain connect " + rp.connect("childAPlain"));`);
+  const b = movie(`var rb = new LocalConnection();
+rb.allowDomain = function(d) { trace("B allowDomain " + local(d)); return true; };
+rb.take = function() { trace("B take " + arguments.length + " " + show(arguments)); };
+rb.shut = function() { trace("B close " + rb.close()); };
+trace("B connect " + rb.connect("_childB"));`);
+  const c = movie(`var rc = new LocalConnection();
+var sc = new LocalConnection();
+var statuses = [];
+sc.onStatus = function(info) { statuses.push(info.level); };
+rc.report = function() { trace("C statuses " + statuses.join(" ")); statuses = []; };
+rc.reply = function() { trace("C reply"); trace("C sent " + sc.send("_host", "take", "from C")); };
+rc.shut = function() { trace("C close " + rc.close()); };
+rc.chain = function(n) { trace("C chain " + n); if (n > 0) { sc.send("_host", "chainC", n - 1); } };
+trace("C connect " + rc.connect("_childC"));`);
+  const d = movie(`var rd = new LocalConnection();
+var sd = new LocalConnection();
+sd.onStatus = function(info) { trace("D status " + info.level); };
+rd.go = function() {
+  trace("D sent " + sd.send("_host", "unloadD") + " " + sd.send("_host", "take", "late from D"));
+  trace("D close " + rd.close());
+};
+trace("D connect " + rd.connect("_childD"));`);
+  const template = readFileSync(
+    new URL("../scripts/Avm1Local.as.template", import.meta.url),
+    "utf8",
+  );
+  const abc = compile(
+    "Avm1Local",
+    template
+      .replaceAll("@@A@@", Buffer.from(a).toString("base64"))
+      .replaceAll("@@B@@", Buffer.from(b).toString("base64"))
+      .replaceAll("@@C@@", Buffer.from(c).toString("base64"))
+      .replaceAll("@@D@@", Buffer.from(d).toString("base64")),
+  );
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      w.doAbc(abc, "Avm1Local"),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // Bitmap fills in an AVM1 SWF of `version`: a 4 x 4 bitmap, every pixel
 // its own colour, at four times its size in a smoothed (0x41) and an
 // unsmoothed (0x43) clipped fill, and a smoothed one the timeline moves a
@@ -3268,7 +3705,152 @@ function avm1BitmapSmoothing(version: number, smoothed: 0x41 | 0x43 = 0x41): Uin
   );
 }
 
+// What a clip holding a MorphShape measures as the morph's ratio changes
+// (morphBoundsTimeline): its bounds, size, hit tests by point, with and
+// without the shape flag, and by clip, each frame and straight after a
+// goto, and what setting its size scales it by. Flash measures a
+// MorphShape by its start, whatever its ratio, but for a point tested
+// against its shape: that meets the blend it last drew, or, placed at
+// another ratio since, nothing until it is drawn again, even placed back
+// at the ratio it was drawn at.
+function avm1MorphBounds(version: number): Uint8Array {
+  const { defs, places } = morphBoundsTimeline([as1("stop();", version)]);
+  const points = MORPH_PROBE_POINTS.map(([x, y]) => `[${x}, ${y}]`).join(", ");
+  const extra =
+    version >= 8
+      ? `var q = m.getRect(_root);
+  s += " rect " + q.xMin + " " + q.yMin + " " + q.xMax + " " + q.yMax;
+  var p = m.transform.pixelBounds;
+  s += " pixels " + p.x + " " + p.y + " " + p.width + " " + p.height;`
+      : "";
+  const probe = (frame: number, more = "") =>
+    as1(
+      `${frame === 1 ? defines : ""}probe("${frame} h", h);
+probe("${frame} g", g);
+probe("${frame} k", k);
+${more}`,
+      version,
+    );
+  const defines = `var points = [${points}];
+function hits(m, flag) {
+  var t = "";
+  for (var i = 0; i < 3; i++) {
+    t += m.hitTest(points[i][0], points[i][1], flag) ? 1 : 0;
+  }
+  return t;
+}
+function probe(label, m) {
+  var r = m.getBounds(_root);
+  var s = label + ": bounds " + r.xMin + " " + r.yMin + " " + r.xMax + " " + r.yMax;
+  ${extra}
+  s += " size " + m._width + " " + m._height;
+  s += " box " + hits(m, false) + " shape " + hits(m, true);
+  s += " clips " + (m.hitTest(ta) ? 1 : 0) + (m.hitTest(tb) ? 1 : 0) + (m.hitTest(tc) ? 1 : 0);
+  trace(s);
+}
+function setters(label, m) {
+  m._width = 100;
+  var sx = m._xscale;
+  m._xscale = 100;
+  m._height = 100;
+  var sy = m._yscale;
+  m._yscale = 100;
+  trace(label + ": scaled " + sx + " " + sy);
+}
+`;
+
+  return w.swf({
+    version,
+    width: 160,
+    height: 110,
+    frameRate: 24,
+    frameCount: 6,
+    tags: [
+      ...(version >= 8 ? [w.fileAttributes(false)] : []),
+      w.backgroundColor(0xffffff),
+      ...defs,
+      ...places,
+      probe(1),
+      w.showFrame(),
+      probe(
+        2,
+        `h.gotoAndStop(2);\nprobe("2 h at 2", h);\nj.gotoAndStop(2);\nprobe("2 j at 2", j);\nm.gotoAndStop(2);\nm.gotoAndStop(3);\nprobe("2 m back at 0", m);`,
+      ),
+      w.showFrame(),
+      probe(3, `h.gotoAndStop(3);\nprobe("3 h at 3", h);\nprobe("3 j", j);\nprobe("3 m", m);`),
+      w.showFrame(),
+      probe(4, `setters("4 h", h);\nh.gotoAndStop(1);\nprobe("4 h at 1", h);`),
+      w.showFrame(),
+      probe(5, `setters("5 g", g);\nsetters("5 k", k);`),
+      w.showFrame(),
+      as1("stop();", version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 export const avm1Cases: PlayerCase[] = [
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-morph-bounds-swf${version}`,
+      swf: avm1MorphBounds(version),
+      traced: true,
+      frames: 6,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  // A text field's _x and _y are its box's corner, as AS3's x and y: a
+  // DefineEditText's bounds start left of and above its origin, and a
+  // script that centres a field by them put it that far left.
+  {
+    name: "avm1-field-position",
+    swf: () =>
+      avm1Swf(
+        8,
+        [
+          cornerFont(1),
+          w.editText(2, "hlh", 1600, 900, 0, {
+            at: [-179, -40],
+            font: 1,
+            fontHeight: 640,
+            color: 0xff000000,
+            readOnly: true,
+            useOutlines: true,
+          }),
+        ],
+        [
+          [
+            w.place({ depth: 1, character: 2, name: "t", matrix: { tx: 400, ty: 300, d: 1.0025 } }),
+            as1(
+              `trace("placed " + t._x + " " + t._y + " " + t._width + " " + t._height);
+var r = _root.getBounds(_root);
+trace("box " + r.xMin + " " + r.yMin);
+t._x = 30;
+t._y = 40;
+r = _root.getBounds(_root);
+trace("moved " + t._x + " " + t._y + " box " + r.xMin + " " + r.yMin);
+t._xscale = 150;
+r = _root.getBounds(_root);
+trace("scaled " + t._x + " " + t._y + " box " + r.xMin + " " + r.yMin);
+t._xscale = 100;
+t._x = 30;
+trace("again " + t._x + " " + t._y);`,
+              8,
+            ),
+          ],
+        ],
+      ),
+    traced: true,
+    // Drawn as moved: AVM1 in adl's Loader shows a frame's work a frame on.
+    frames: 2,
+    capture: [2],
+    tolerance: 64,
+    maxOutliers: 40,
+  },
+
   ...[7, 8].map(
     (version): PlayerCase => ({
       name: `avm1-bitmap-smoothing-swf${version}`,
@@ -3433,19 +4015,46 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
-  ...["array", "string", "number", "math", "classes", "broadcaster", "globals", "date"].flatMap(
-    (name) =>
-      [5, 6, 7, 8, 10].map(
-        (version): PlayerCase => ({
-          name: `avm1-${name}-swf${version}`,
-          swf: avm1Script(name, version),
-          traced: true,
-          frames: 2,
-          capture: [],
-          tolerance: 0,
-          maxOutliers: 0,
-        }),
-      ),
+  ...[
+    "array",
+    "string",
+    "number",
+    "math",
+    "classes",
+    "broadcaster",
+    "globals",
+    "date",
+    "devices",
+    "movieclip-loader",
+  ].flatMap((name) =>
+    [5, 6, 7, 8, 10].map(
+      (version): PlayerCase => ({
+        name: `avm1-${name}-swf${version}`,
+        swf: avm1Script(name, version),
+        traced: true,
+        frames: 2,
+        capture: [],
+        tolerance: 0,
+        maxOutliers: 0,
+        // The flags it clears on MovieClipLoader's prototype stay cleared for the next SWF in
+        // the same adl, which shares AVM1's globals.
+        alone: name === "movieclip-loader",
+      }),
+    ),
+  ),
+  avm1LoadedBroadcasters(),
+  // Alone: Flash keeps what a connected stream adds to NetStream's prototype.
+  ...[5, 6, 7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-netstream-swf${version}`,
+      swf: avm1Script("netstream", version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      alone: true,
+    }),
   ),
   ...[5, 6, 7, 8].map(
     (version): PlayerCase => ({
@@ -3594,6 +4203,36 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  {
+    name: "avm1-sound-targets",
+    swf: bare,
+    script: "Avm1SoundTargets",
+    files: { "avm1-sound-targets-movie.swf": avm1SoundTargets() },
+    frames: 12,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-sound-library",
+    swf: bare,
+    script: "Avm1SoundLibrary",
+    files: avm1SoundLibrary(),
+    frames: 24,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-sound-lockroot",
+    swf: bare,
+    script: "Avm1SoundLockroot",
+    files: avm1SoundLockroot(),
+    frames: 45,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-depths-swf${version}`,
@@ -3661,6 +4300,14 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     build: avm1Movie,
     frames: 6,
     capture: [2, 3, 4, 5, 6],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-local-connection",
+    build: avm1Local,
+    frames: 66,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

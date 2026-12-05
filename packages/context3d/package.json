@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/context3d",
-  "version": "0.1.23",
+  "version": "0.1.47",
   "description": "Experimental Context3D resource contracts, AGAL translation and an optional WebGL2 backend",
   "keywords": [
     "flash",
@@ -9,7 +9,7 @@
     "agal",
     "webgl2"
   ],
-  "homepage": "https://swf2es.github.io/swf2es/",
+  "homepage": "https://swf2es.dev/",
   "bugs": "https://github.com/swf2es/swf2es/issues",
   "repository": {
     "type": "git",

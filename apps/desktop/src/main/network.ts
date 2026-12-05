@@ -1,43 +1,22 @@
-// The network a SWF reaches through the desktop app: every http and https
-// request it makes, sent by the main process rather than the page, and
-// judged as Flash Player judged it, by its sandbox and the policy files
-// of the sites it reaches, not by CORS; and the socket policies a remote
-// SWF's sockets need. So a SWF reaches http: and servers that never heard
-// of CORS, as it did in Flash, and nothing it should not.
-//
-// - A remote SWF's own origin is open to it. Another origin's data it
-//   reads as that origin's policy files grant its domain; content (a
-//   Loader's, a Sound's) and what sendToURL sends go anywhere. A
-//   local-with-networking SWF has no domain: only a policy granting "*"
-//   lets it read data.
-// - Nothing is sent with the user's credentials: no cookies, no
-//   authentication, no client certificate. So all a SWF gains by asking
-//   from here rather than its own server is this machine's place on the
-//   network, and that is the one thing guarded beyond Flash's rules:
-//   a request to an address more private than the SWF's own (addresses.ts)
-//   needs a policy from that address granting it, whatever its purpose,
-//   same origin or not. Each request resolves its host once and connects
-//   to that address, its policy file fetched from the same one, so DNS
-//   that changes its answer (rebinding) changes nothing.
-// - Requests are bounded: methods, headers, sizes, redirects, time, and
-//   how many run at once; and each movie's are aborted as the next opens.
-// - Through a proxy (--proxy, proxy.ts), each connection is a tunnel to
-//   the address its host was pinned to, judged as without one: the proxy
-//   is asked for that address, not the name, so a proxy's DNS that answers
-//   otherwise than this machine's reaches nothing the judgement did not.
-//
-// Its types and limits are network-types.ts, and the rules that need no
-// instance network-rules.ts.
+// The network a SWF reaches through the desktop app: its http and https
+// requests, sent by the main process and judged as Flash Player judged
+// them, by its sandbox and the sites' policy files rather than CORS; with
+// none of the user's credentials, and nothing more private than the SWF
+// reached without that address's grant. --ignore-policy-files stands in
+// for policy files' answers (network-rules.ts' policyIgnored), never for
+// the rest. The rules, the pool, the cache and the proxy are in
+// docs/architecture/desktop.md ("The network"); the types and limits in
+// network-types.ts, the rules that need no instance in network-rules.ts.
 //
 // Without Electron, so that node tests it (tests/desktop/network.test.ts).
 import { lookup } from "node:dns/promises";
 import { type ClientRequest, request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect, isIP, type Socket } from "node:net";
-import type { Duplex } from "node:stream";
-import * as tls from "node:tls";
 import { type AddressClass, addressClass, RANK } from "./addresses.ts";
 import { DECODED, Decompressor } from "./decompress.ts";
+import { type CacheEntry, type CacheRequest, type HttpCache, servedHeaders } from "./http-cache.ts";
+import { ConnectionPool } from "./http-pool.ts";
 import {
   abortable,
   bare,
@@ -45,6 +24,9 @@ import {
   checkPort,
   defaultCa,
   describe,
+  type HostList,
+  hostOf,
+  policyIgnored,
   proxyFault,
   redirectOf,
   refererFor,
@@ -54,6 +36,7 @@ import {
   LIMITS,
   type Limits,
   type Movie,
+  type NetProgress,
   type NetRequest,
   type NetResponse,
   type NetworkOptions,
@@ -85,15 +68,77 @@ const FLASH_VERSION = "32,0,0,465";
 const USER_AGENT = "Mozilla/5.0 (compatible; swf2es) Shockwave Flash";
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
+interface SendOptions {
+  read: boolean;
+  /** Whether a response whose status is 400 or more is read too. */
+  errorBody?: boolean;
+  max: number;
+  referer: string | null;
+  timeout?: number;
+  deadline?: number;
+  /** Where the bytes read count against the movie's `buffered`; a policy file's do not. */
+  budget?: Budget;
+  /** Whose HTTP cache answers and keeps it (partitionOf); none, where absent. */
+  partition?: string;
+  /** A policy file's fetch: fresh only as long as its server says. */
+  policyFile?: boolean;
+  /** Told of the body as it comes, where it is read; a stored one comes whole. */
+  progress?: NetProgress;
+}
+
+/**
+ * Whose cache a movie's requests use: its origin, as a browser partitions
+ * its cache by site, so that no movie reads or probes another origin's;
+ * the URL it was opened by until it has come. Local movies share one, and
+ * applications another.
+ */
+function partitionOf(session: Session): string {
+  const movie = session.movie;
+  switch (movie.kind) {
+    case "remote":
+      return session.origin?.url.origin ?? new URL(movie.url).origin;
+    case "local":
+      return "local";
+    case "application":
+      return "application";
+  }
+}
+
+/** The headers a request goes with: the SWF's own over what every request sends. */
+function outgoingHeaders(
+  headers: [string, string][],
+  referer: string | null,
+): Record<string, string> {
+  const outgoing: Record<string, string> = {
+    "User-Agent": USER_AGENT,
+    Accept: "*/*",
+    "x-flash-version": FLASH_VERSION,
+  };
+  if (referer) {
+    outgoing.Referer = referer;
+  }
+
+  for (const [name, value] of headers) {
+    outgoing[name] = value;
+  }
+
+  return outgoing;
+}
+
 export class Network {
   private readonly limits: Limits;
   private readonly resolveHost: (host: string) => Promise<string[]>;
   private readonly classify: (address: string) => AddressClass | null;
   private readonly ca: string | string[] | undefined;
   private readonly unverified: (host: string) => boolean;
+  private readonly ignorePolicy: HostList | null;
   private readonly socketPolicyPort: number;
   private readonly proxy: ProxyConfig | null;
+  /** The keep-alive connections requests share (http-pool.ts), closed with each page. */
+  readonly pool: ConnectionPool;
   private session: Session | null = null;
+  /** What answers a GET in place of the network where it can; none by default, or when turned off. */
+  cache: HttpCache | null = null;
   private running = 0;
   private readonly waiting: (() => void)[] = [];
 
@@ -106,16 +151,20 @@ export class Network {
     this.classify = options.classify ?? addressClass;
     this.ca = options.ca ?? defaultCa();
     this.unverified = options.unverified ?? (() => false);
+    this.ignorePolicy = options.ignorePolicy ?? null;
     this.socketPolicyPort = options.socketPolicyPort ?? 843;
     this.proxy = options.proxy ?? null;
+    this.pool = new ConnectionPool({ ca: this.ca, proxy: this.proxy, limits: options.pool });
   }
 
   /**
    * Judge requests for `movie` from now on, or for none: what the last
-   * movie had under way is aborted, and its policy files forgotten.
+   * movie had under way is aborted, its policy files forgotten and its
+   * connections closed.
    */
   play(movie: Movie | null): void {
     this.session?.abort.abort();
+    this.pool.destroy();
     this.session = movie
       ? {
           movie,
@@ -128,6 +177,11 @@ export class Network {
           buffered: 0,
         }
       : null;
+  }
+
+  /** Every request aborted and every connection closed, as the app quits. */
+  close(): void {
+    this.play(null);
   }
 
   /** The movie's URL after its redirects, once it has come; null before, and for a local movie. */
@@ -180,12 +234,14 @@ export class Network {
    * if the movie may; `signal` aborts it. Refused, it throws a Refused
    * saying why. `deliver` is handed the response while its bytes still
    * count against the movie's budget, for a caller that copies them away
-   * (over IPC) before they are given back.
+   * (over IPC) before they are given back. `progress` is told of the body
+   * of what the SWF loads as it comes.
    */
   async fetch(
     request: unknown,
     signal: AbortSignal,
     deliver?: (response: NetResponse) => void,
+    progress?: NetProgress,
   ): Promise<NetResponse> {
     const session = this.session;
     if (!session) {
@@ -203,7 +259,7 @@ export class Network {
       const response =
         checked.purpose === "movie"
           ? await this.fetchMovie(session, checked, bounded, budget)
-          : await this.fetchFor(session, checked, bounded, budget);
+          : await this.fetchFor(session, checked, bounded, budget, progress);
       deliver?.(response);
       return response;
     } catch (error) {
@@ -223,6 +279,17 @@ export class Network {
    * fetched from the address the socket then connects to.
    */
   async socketAddress(host: string, port: number): Promise<string> {
+    return (await this.socketGrant(host, port)).address;
+  }
+
+  /**
+   * socketAddress's address, and whether --ignore-policy-files let the
+   * socket through in place of a socket policy, for --log-network.
+   */
+  async socketGrant(
+    host: string,
+    port: number,
+  ): Promise<{ address: string; policyIgnored: boolean }> {
     const session = this.session;
     const origin = session?.origin;
     if (!session || !origin) {
@@ -245,8 +312,15 @@ export class Network {
     host: string,
     port: number,
     deadline: AbortSignal,
-  ): Promise<string> {
-    const target = await this.pin(host, deadline);
+  ): Promise<{ address: string; policyIgnored: boolean }> {
+    // The host as a URL would have it, resolved as such, so that the switch judges the very
+    // name resolved; one that is no host alone is resolved as given, and never granted by it.
+    const name = hostOf(host);
+    const target = await this.pin(name ?? host, deadline);
+    if (name !== null && policyIgnored(this.ignorePolicy, name, target.place)) {
+      return { address: target.address, policyIgnored: true };
+    }
+
     const policy = (at: number, timeout: number) =>
       abortable(
         cached(session.socketPolicies, `${target.address}|${at}`, () =>
@@ -256,7 +330,7 @@ export class Network {
       );
     const master = await policy(this.socketPolicyPort, this.limits.masterSocketTimeout);
     if (allowsSocket(master, [], origin.requester, port)) {
-      return target.address;
+      return { address: target.address, policyIgnored: false };
     }
 
     if (socketMetaPolicy(master) === "all") {
@@ -273,7 +347,7 @@ export class Network {
 
         const other = await policy(at, this.limits.policyTimeout);
         if (other && allowsSocket(master, [other], origin.requester, port)) {
-          return target.address;
+          return { address: target.address, policyIgnored: false };
         }
       }
     }
@@ -437,7 +511,7 @@ export class Network {
       throw new Refused(`${name} is at ${address}, which no request reaches`);
     }
 
-    return { address, rank: RANK[place] };
+    return { address, place, rank: RANK[place] };
   }
 
   /** The movie's SWF, from wherever the user asked; no redirect takes it somewhere more private. */
@@ -462,11 +536,12 @@ export class Network {
         throw new Refused(`a redirect to ${url.href}, somewhere more private`);
       }
 
-      const response = await this.send(url, target.address, "GET", [], null, signal, {
+      const response = await this.exchange(url, target.address, "GET", [], null, signal, {
         read: true,
         max: this.limits.response,
         referer: null,
         budget,
+        partition: partitionOf(session),
       });
       const next = redirectOf(url, response);
       if (next) {
@@ -494,6 +569,7 @@ export class Network {
     request: NetRequest & { target: URL },
     signal: AbortSignal,
     budget: Budget,
+    progress?: NetProgress,
   ): Promise<NetResponse> {
     let requester: Requester;
     let rank: number;
@@ -518,6 +594,8 @@ export class Network {
 
     let { method, headers, body } = request;
     let url = request.target;
+    // Whether --ignore-policy-files stood in for a policy on the way.
+    let ignored = false;
     for (let hop = 0; hop <= this.limits.redirects; hop++) {
       checkPort(url);
       const target = await this.pin(url.hostname, signal);
@@ -526,13 +604,18 @@ export class Network {
       const custom = headers.map(([n]) => n).filter((n) => n.toLowerCase() !== "content-type");
       const needsAccess = !application && (morePrivate || (!same && request.purpose === "data"));
       const needsHeaders = !application && !same && custom.length > 0;
-      if (needsAccess || needsHeaders) {
+      const needsPolicy = needsAccess || needsHeaders;
+      if (needsPolicy && policyIgnored(this.ignorePolicy, url.hostname, target.place)) {
+        ignored = true;
+      } else if (needsPolicy) {
         const policies = await abortable(this.policiesFor(session, url, target.address), signal);
         if (needsAccess && !allowsAccess(policies, requester, url)) {
           throw new Refused(
             morePrivate
               ? `${url.host} is at ${target.address}, more private than the SWF, ` +
-                  `and no policy file there grants ${describe(requester)}`
+                  `and no policy file there grants ${describe(requester)}` +
+                  // The switch alone never reaches it: said, so that the user knows to name it.
+                  (this.ignorePolicy ? " (--ignore-policy-files reaches it only by name)" : "")
               : `no policy file on ${url.origin} grants ${describe(requester)}`,
           );
         }
@@ -542,18 +625,27 @@ export class Network {
         }
       }
 
-      const response = await this.send(url, target.address, method, headers, body, signal, {
+      // Its head as the response will have it: the URL redirects took it to.
+      const moved = url.href === request.url ? {} : { url: url.href };
+      const response = await this.exchange(url, target.address, method, headers, body, signal, {
         // sendToURL's answer is no one's to read.
         read: request.purpose !== "send",
+        ...(progress && {
+          progress: {
+            open: (head, total) => progress.open({ ...head, ...moved }, total),
+            data: progress.data,
+          },
+        }),
         // In AIR's application sandbox alone: Flash Player's fail such a load, with no data.
         errorBody: application && request.errorBody === true,
         max: this.limits.response,
         budget,
         referer: refererFor(session.origin?.url ?? null, url),
+        partition: partitionOf(session),
       });
       const next = redirectOf(url, response);
       if (!next) {
-        return { ...response, ...(url.href === request.url ? {} : { url: url.href }) };
+        return { ...response, ...moved, ...(ignored ? { policyIgnored: true } : {}) };
       }
 
       // As browsers do: a 303, and a 301 or 302 after a POST, go on as a GET without the body.
@@ -579,7 +671,7 @@ export class Network {
   private async policiesFor(session: Session, url: URL, address: string): Promise<UrlPolicy[]> {
     const get = (policyUrl: URL) =>
       cached(session.policies, `${policyUrl.href}|${address}`, () =>
-        this.urlPolicy(policyUrl, address, session.abort.signal),
+        this.urlPolicy(policyUrl, address, session.abort.signal, partitionOf(session)),
       );
     const master = await get(new URL("/crossdomain.xml", url.origin));
     const meta = urlMetaPolicy(master);
@@ -608,13 +700,16 @@ export class Network {
     url: URL,
     address: string,
     signal: AbortSignal,
+    partition: string,
   ): Promise<UrlPolicy | null> {
     let response: NetResponse;
     try {
-      response = await this.send(url, address, "GET", [], null, signal, {
+      response = await this.exchange(url, address, "GET", [], null, signal, {
         read: true,
         max: this.limits.policy,
         referer: null,
+        partition,
+        policyFile: true,
         timeout: this.limits.policyTimeout,
         deadline: this.limits.policyTimeout,
       });
@@ -734,33 +829,139 @@ export class Network {
   }
 
   /**
-   * A request's createConnection: a tunnel through `proxy` to `address`,
-   * with TLS over it where `secure` says how, as Node's callback form takes
-   * it. A proxy's failure is a refusal saying why, the ProxyError its cause.
+   * A hop's answer from the cache where it may give one (fresh, or
+   * confirmed by a 304), else from send(), kept where it may be. Only a GET
+   * whose body is read is asked of it; a POST that succeeds forgets what
+   * its URL had (RFC 9111, 4.4).
    */
-  private tunnel(
-    proxy: ProxyConfig,
+  private async exchange(
+    url: URL,
     address: string,
-    port: number,
-    secure: tls.ConnectionOptions | false,
+    method: string,
+    headers: [string, string][],
+    body: Uint8Array | null,
     signal: AbortSignal,
-  ) {
-    return (_options: unknown, done: (error: Error | null, socket: Duplex) => void) => {
-      connectThrough(proxy, address, port, { signal }).then(
-        (tunnel) => done(null, secure ? tls.connect({ ...secure, socket: tunnel }) : tunnel),
-        (error: ProxyError) =>
-          done(new Refused(error.message, { cause: error }), undefined as unknown as Duplex),
-      );
-      return undefined;
+    options: SendOptions,
+  ): Promise<NetResponse> {
+    const cache = this.cache;
+    const partition = options.partition;
+    if (
+      !cache ||
+      partition === undefined ||
+      // Unverified, as --ignore-certificate-errors leaves it: whoever was on the way may have
+      // written it, and nothing so written outlives the run that allowed it.
+      (url.protocol === "https:" && this.unverified(bare(url.hostname))) ||
+      // A grant only one network's machines make, which on another the same address is not.
+      (options.policyFile && this.classify(address) !== "public")
+    ) {
+      return this.send(url, address, method, headers, body, signal, options);
+    }
+
+    if (method !== "GET") {
+      const response = await this.send(url, address, method, headers, body, signal, options);
+      cache.invalidate(url, response, partition);
+      return response;
+    }
+
+    const request: CacheRequest = {
+      method,
+      url: url.href,
+      headers: Object.entries(outgoingHeaders(headers, options.referer)),
+      address,
+      partition,
+      // An address is a machine only along one way to it: through a proxy, another may be.
+      route: this.pool.route,
+      policyFile: options.policyFile === true,
     };
+    if (!options.read || !cache.handles(request)) {
+      return this.send(url, address, method, headers, body, signal, options);
+    }
+
+    const found = cache.lookup(request);
+    if (found?.fresh) {
+      const bytes = await this.storedBody(cache, found, signal, options);
+      if (bytes) {
+        return { bytes, status: found.status, headers: servedHeaders(found), cache: "hit" };
+      }
+    }
+
+    const conditional = found && !found.fresh ? found.conditional : [];
+    const response = await this.send(
+      url,
+      address,
+      method,
+      [...headers, ...conditional],
+      body,
+      signal,
+      options,
+    );
+    if (found && conditional.length > 0 && response.status === 304) {
+      const refreshed = cache.revalidated(found, request, response);
+      const bytes = refreshed && (await this.storedBody(cache, refreshed, signal, options));
+      if (refreshed && bytes) {
+        return {
+          bytes,
+          status: refreshed.status,
+          headers: servedHeaders(refreshed),
+          cache: "revalidated",
+          ...(response.reused ? { reused: true } : {}),
+        };
+      }
+
+      // What the 304 was to confirm is gone, or does not match: asked again, whole.
+      const whole = await this.send(url, address, method, headers, body, signal, options);
+      void cache.store(request, whole);
+      return whole;
+    }
+
+    void cache.store(request, response);
+    return response;
   }
 
   /**
-   * One HTTP exchange with `address`, the URL's host pinned to it: its
-   * status and headers, and its body if `read` and the status is a
-   * success, or an error whose body was asked for (`errorBody`), up to
-   * `max` bytes. No cookies, no credentials, no
-   * compression asked for, no connection kept.
+   * A stored body, counted as a response's against `max` and the movie's
+   * budget; null where its file is not what was stored.
+   */
+  private async storedBody(
+    cache: HttpCache,
+    entry: CacheEntry,
+    signal: AbortSignal,
+    options: SendOptions,
+  ): Promise<Uint8Array | null> {
+    if (entry.size > options.max) {
+      throw new Refused(`its response is larger than ${options.max} bytes`);
+    }
+
+    const budget = options.budget;
+    if (budget) {
+      if (budget.session.buffered + entry.size > this.limits.buffered) {
+        throw new Refused("the SWF's responses under way hold too much at once");
+      }
+
+      budget.session.buffered += entry.size;
+      budget.taken += entry.size;
+    }
+
+    const bytes = await cache.body(entry);
+    if (!bytes && budget) {
+      budget.session.buffered -= entry.size;
+      budget.taken -= entry.size;
+    }
+
+    if (signal.aborted) {
+      throw new Refused("aborted");
+    }
+
+    return bytes;
+  }
+
+  /**
+   * One HTTP exchange with `address`, the URL's host pinned to it, over the
+   * pool's connections (http-pool.ts); the body read only where `read` and
+   * the status is a success, or an error with `errorBody`. No cookies, no
+   * credentials, no compression asked for. A GET whose kept connection the
+   * server closed as it was reused, before any answer, is sent once more,
+   * as browsers do.
    */
   private send(
     url: URL,
@@ -769,17 +970,7 @@ export class Network {
     headers: [string, string][],
     body: Uint8Array | null,
     signal: AbortSignal,
-    options: {
-      read: boolean;
-      /** Whether a response whose status is 400 or more is read too. */
-      errorBody?: boolean;
-      max: number;
-      referer: string | null;
-      timeout?: number;
-      deadline?: number;
-      /** Where the bytes read count against the movie's `buffered`; a policy file's do not. */
-      budget?: Budget;
-    },
+    options: SendOptions,
   ): Promise<NetResponse> {
     const timeout = options.timeout ?? this.limits.timeout;
     const deadline = options.deadline ?? this.limits.deadline;
@@ -790,61 +981,32 @@ export class Network {
       }
 
       const host = bare(url.hostname);
-      const outgoing: Record<string, string> = {
-        "User-Agent": USER_AGENT,
-        Accept: "*/*",
-        "x-flash-version": FLASH_VERSION,
-      };
-      if (options.referer) {
-        outgoing.Referer = options.referer;
-      }
-
-      for (const [name, value] of headers) {
-        outgoing[name] = value;
-      }
-
+      const outgoing = outgoingHeaders(headers, options.referer);
       if (body) {
         outgoing["Content-Length"] = String(body.length);
       }
 
       const https = url.protocol === "https:";
-      const family = isIP(address);
       const port = Number(url.port || (https ? 443 : 80));
-      const secure: tls.ConnectionOptions = {
-        servername: isIP(host) ? undefined : host,
-        ca: this.ca,
-        // Only where the user asked for this host: its certificate goes unchecked.
-        ...(this.unverified(host) ? { rejectUnauthorized: false } : {}),
-      };
-      let request: ClientRequest;
-      try {
-        request = (https ? httpsRequest : httpRequest)({
+      const agent = this.pool.agent({
+        secure: https,
+        host,
+        address,
+        port,
+        unverified: https && this.unverified(host),
+      });
+      const make = () =>
+        (https ? httpsRequest : httpRequest)({
           host,
           port,
           path: `${url.pathname}${url.search}`,
           method,
           headers: outgoing,
-          ...(this.proxy
-            ? // Through the proxy to the pinned address, TLS over the tunnel for https; the
-              // request's own timers and signal bound the proxy's part too. No agent: the
-              // connection is this one's.
-              { createConnection: this.tunnel(this.proxy, address, port, https && secure, signal) }
-            : {
-                agent: false,
-                // The address pinned for this request, whatever the resolver would say now.
-                lookup: (_name, opts, callback) => {
-                  if ((opts as { all?: boolean }).all) {
-                    (callback as (e: null, a: { address: string; family: number }[]) => void)(
-                      null,
-                      [{ address, family }],
-                    );
-                  } else {
-                    (callback as (e: null, a: string, f: number) => void)(null, address, family);
-                  }
-                },
-                ...(https ? secure : {}),
-              }),
+          agent,
         });
+      let request: ClientRequest;
+      try {
+        request = make();
       } catch (error) {
         // What check() let through and Node still refuses: a refusal like any other.
         fail(new Refused((error as Error).message));
@@ -853,6 +1015,7 @@ export class Network {
       let timer: NodeJS.Timeout;
       const overall = setTimeout(() => stop(new Refused("it took too long")), deadline);
       let finished = false;
+      let retried = false;
       /** What else a stop takes down: a decompressor. */
       const stopping: (() => void)[] = [];
       const stop = (error: Refused) => {
@@ -876,11 +1039,103 @@ export class Network {
       const abort = () => stop(new Refused("aborted"));
       signal.addEventListener("abort", abort, { once: true });
       arm();
-      // A proxy's refusal comes as it was made, with its cause.
-      request.on("error", (error) =>
-        stop(error instanceof Refused ? error : new Refused(error.message)),
-      );
-      request.on("response", (response: IncomingMessage) => {
+      /**
+       * The connection back to the pool once its response is read to the
+       * end, an unread one drained where small so that a redirect's next hop
+       * may reuse it; any other closed. Timers and abort hold until then.
+       */
+      let releasing = false;
+      const release = (response: IncomingMessage, then: () => void) => {
+        if (releasing) {
+          return;
+        }
+
+        releasing = true;
+        if (response.complete) {
+          then();
+          return;
+        }
+
+        if (Number(response.headers["content-length"]) > this.limits.drainBytes) {
+          request.destroy();
+          then();
+          return;
+        }
+
+        // A chunked body past the bound, or a slow one, closes it instead.
+        const draining = request;
+        let settled = false;
+        let drained = 0;
+        const settle = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(late);
+            then();
+          }
+        };
+        const late = setTimeout(() => {
+          draining.destroy();
+          settle();
+        }, this.limits.drainTime);
+        response.on("data", (chunk: Buffer) => {
+          drained += chunk.length;
+          // What has come whole leaves the connection clean, however long.
+          if (drained > this.limits.drainBytes && !response.complete) {
+            draining.destroy();
+            settle();
+            return;
+          }
+
+          arm();
+        });
+        response.on("end", settle);
+        response.on("close", settle);
+        response.on("error", () => {});
+      };
+      let reused = false;
+      const wire = (current: ClientRequest) => {
+        let answered = false;
+        current.on("socket", (socket) => {
+          if (current === request) {
+            reused = this.pool.serves(socket);
+          }
+        });
+        current.on("error", (error) => {
+          if (current !== request) {
+            return;
+          }
+
+          if (
+            !answered &&
+            !retried &&
+            !finished &&
+            method === "GET" &&
+            reused &&
+            ((error as NodeJS.ErrnoException).code === "ECONNRESET" ||
+              (error as NodeJS.ErrnoException).code === "EPIPE")
+          ) {
+            retried = true;
+            try {
+              request = make();
+            } catch (again) {
+              stop(new Refused((again as Error).message));
+              return;
+            }
+
+            wire(request);
+            return;
+          }
+
+          // A proxy's refusal comes as it was made, with its cause.
+          stop(error instanceof Refused ? error : new Refused(error.message));
+        });
+        current.on("response", (response: IncomingMessage) => {
+          answered = true;
+          respond(response);
+        });
+        current.end(body ?? undefined);
+      };
+      const respond = (response: IncomingMessage) => {
         const status = response.statusCode ?? 0;
         const received: [string, string][] = [];
         const raw = response.rawHeaders;
@@ -894,12 +1149,15 @@ export class Network {
         const wanted = (status >= 200 && status < 300) || (!!options.errorBody && status >= 400);
         const end = (bytes: Uint8Array | null) => {
           if (!finished) {
-            finished = true;
-            clearTimeout(timer);
-            clearTimeout(overall);
-            signal.removeEventListener("abort", abort);
-            request.destroy();
-            answer({ bytes, status, headers: received });
+            release(response, () => {
+              if (!finished) {
+                finished = true;
+                clearTimeout(timer);
+                clearTimeout(overall);
+                signal.removeEventListener("abort", abort);
+                answer({ bytes, status, headers: received, ...(reused ? { reused: true } : {}) });
+              }
+            });
           }
         };
         if (!wanted || !options.read) {
@@ -932,11 +1190,9 @@ export class Network {
           received.splice(0, received.length, ...received.filter(([n]) => !named(n)));
         }
 
-        // The body, copied as it comes into one array that doubles as it
-        // fills: never a list of the chunks, which for a body sent a byte at
-        // a time would hold hundreds of times its size. It starts at the
-        // declared length, where that is believable, and so needs no copy at
-        // the end.
+        // One array that doubles as it fills: a list of chunks would hold
+        // hundreds of times the size of a body sent a byte at a time. Sized at
+        // a believable declared length, it needs no copy at the end.
         const budget = options.budget;
         const exact = !coded && Number.isSafeInteger(declared) && declared >= 0;
         let body = new Uint8Array(0);
@@ -962,6 +1218,8 @@ export class Network {
           return;
         }
 
+        const progress = options.progress;
+        progress?.open({ status, headers: received }, exact ? declared : 0);
         const take = (chunk: Buffer) => {
           if (finished) {
             return;
@@ -985,10 +1243,11 @@ export class Network {
           body.set(chunk, length);
           length += chunk.length;
           arm();
+          // A copy of its own: IPC would carry a pooled Buffer's whole memory.
+          progress?.data(new Uint8Array(chunk));
         };
-        // Bytes of their own, not a view of a larger array, whose rest IPC
-        // would carry to the page with them; the larger array let go of at
-        // once, so that it may be collected before IPC copies the rest.
+        // Bytes of their own, since IPC would carry a view's whole array; the
+        // larger one let go so it may be collected before IPC copies.
         const done = () => {
           const bytes = length === body.length ? body : body.slice(0, length);
           body = new Uint8Array(0);
@@ -1015,8 +1274,8 @@ export class Network {
 
         response.on("error", (error) => stop(new Refused(error.message)));
         response.on("aborted", () => stop(new Refused("the response broke off")));
-      });
-      request.end(body ?? undefined);
+      };
+      wire(request);
     });
   }
 }

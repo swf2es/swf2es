@@ -8,8 +8,8 @@
 import {
   type ActionList,
   ClipEvent,
-  type Place,
   readExports,
+  readImports,
   type Swf,
   tags,
 } from "@swf2es/format";
@@ -104,6 +104,13 @@ export class Avm1Swf {
     /** Its size as it came, compressed, which MovieClipLoader.getProgress gives. */
     readonly size = length,
   ) {}
+
+  /**
+   * What has come of the movie loading in its place, while this, empty,
+   * stands for it: the bytes so far and in all, which getBytesLoaded,
+   * getBytesTotal and getProgress give then.
+   */
+  loading: { loaded: number; total: number } | null = null;
 }
 
 /** Each root frame's exports, DoInitAction blocks, the tags Flash cannot read and its ScriptLimits. */
@@ -146,6 +153,9 @@ export function readRootFrames(swf: Swf, into: Avm1Swf): void {
       frameOf(frame).limits = [b[at] | (b[at + 1] << 8), b[at + 2] | (b[at + 3] << 8)];
     } else if (tag.code === tags.ExportAssets) {
       frameOf(frame).exports.push(...readExports(swf.bytes, tag));
+    } else if (tag.code === tags.ImportAssets || tag.code === tags.ImportAssets2) {
+      // An imported character is attached by the name it was imported by, as one exported is.
+      frameOf(frame).exports.push(...readImports(swf.bytes, tag).assets);
     } else if (events !== undefined) {
       const actions = frameOf(frame);
       const stop = stopOf(events);
@@ -157,14 +167,14 @@ export function readRootFrames(swf: Swf, into: Avm1Swf): void {
 }
 
 /** A place's clip actions, with the events each runs for, as `swf`'s action list has them. */
-export function handlersOf(place: Place, swf: Avm1Swf): Handler[] | null {
+export function handlersOf(actions: number[] | null, swf: Avm1Swf): Handler[] | null {
   const list = swf.list;
-  if (place.actions === null || place.actions.length === 0 || list === null) {
+  if (actions === null || actions.length === 0 || list === null) {
     return null;
   }
 
   const handlers: Handler[] = [];
-  for (const index of place.actions) {
+  for (const index of actions) {
     const owner = list.blocks[index].owner;
     if (owner.type === "clip") {
       handlers.push({ events: owner.events, key: owner.key, block: index });

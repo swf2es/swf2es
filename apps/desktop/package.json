@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/desktop",
-  "version": "0.1.23",
+  "version": "0.1.47",
   "description": "swf2es's desktop app: local and remote SWFs, and AIR applications, in an Electron window",
   "keywords": [
     "swf",
@@ -11,7 +11,7 @@
     "electron",
     "desktop"
   ],
-  "homepage": "https://swf2es.github.io/swf2es/",
+  "homepage": "https://swf2es.dev/",
   "bugs": "https://github.com/swf2es/swf2es/issues",
   "repository": {
     "type": "git",
@@ -31,7 +31,8 @@
     "dist",
     "!dist/**/.tsbuildinfo",
     "static",
-    "src"
+    "src",
+    "LICENSE.third-party"
   ],
   "scripts": {
     "fetch-electron": "node node_modules/electron/install.js",
@@ -44,6 +45,8 @@
     "@swf2es/player": "workspace:*",
     "@swf2es/player-hosts": "workspace:*",
     "@swf2es/web": "workspace:*",
-    "electron": "44.10.2"
+    "electron": "44.10.2",
+    "http-cache-semantics": "4.3.0",
+    "ws": "8.23.0"
   }
 }

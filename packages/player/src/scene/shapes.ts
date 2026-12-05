@@ -4,19 +4,17 @@
 // then drawTriangles' textured triangles, a geometry each mesh. What is left out is counted.
 
 import { IDENTITY, type Matrix } from "@swf2es/format";
-import type { GeometryData } from "@swf2es/render";
+import { type GeometryData, TARGET_TEXEL } from "@swf2es/render";
 import { invert } from "../display/geometry.js";
-import { type Region as Area, RADIAL_MAX } from "../display/gradients.js";
 import type {
   GradientFill,
   ImageFill,
   LinePaint,
-  Path,
   ShaderPaint,
   ShapeLayer,
   TriangleMesh,
 } from "../display/shapes.js";
-import { type FillTessellator, regionOf, resolveFills } from "./fills.js";
+import { type FillTessellator, resolveFills } from "./fills.js";
 
 /**
  * What the renderer cannot draw yet, counted as it is met, for a test or a
@@ -56,13 +54,23 @@ function samplesAlike(a: BitmapSampling, b: BitmapSampling): boolean {
   return a.image === b.image && a.smooth === b.smooth && a.repeat === b.repeat;
 }
 
-export interface Part {
-  geometry: GeometryData;
+export interface PartPaint {
   /** A shader fill's part has its kernel's coordinates for texels, and a depth of 1 for each vertex (MESH's). */
   paint: BitmapSampling | GradientFill | ShaderPaint | null;
-  /** A radial gradient's region, the texels its texture covers. */
-  region: Area | null;
   mesh: TriangleMesh | null;
+}
+
+export interface Part extends PartPaint {
+  geometry: GeometryData;
+  /**
+   * The layer's fills a part of several holds, from the index `fillsFrom`
+   * up to `fillsTo`, each of them in it: flat only if they do not overlap,
+   * which is found out only for a part drawn alone in a blend mode
+   * (Parts.markFlat). Left out for a part of one fill, or of fills with
+   * others between that it leaves out.
+   */
+  fillsFrom?: number;
+  fillsTo?: number;
 }
 
 const WHITE = 0xffffffff;
@@ -120,9 +128,13 @@ class Gathered {
   private vertices = 0;
   private corners = 0;
   private paint: ImageFill | GradientFill | ShaderPaint | null = null;
-  private region: Area | null = null;
-  /** The fills in the part open, which is flat (GeometryData.flat) with one alone. */
+  /** The fills in the part open: flat (GeometryData.flat) with one alone. */
   private fills = 0;
+  /** The index in the layer of the part open's first fill and of its last. */
+  private firstFill = 0;
+  private lastFill = 0;
+  /** Whether a fill the part open leaves out came between two it holds. */
+  private gapped = false;
 
   /**
    * Open a part for `paint`, the one open first closed, unless both are
@@ -130,7 +142,7 @@ class Gathered {
    * bitmap fill a triangle so draws in a few parts. A shader fill is a part
    * of its own.
    */
-  open(paint: ImageFill | GradientFill | ShaderPaint | null, region: Area | null): void {
+  open(paint: ImageFill | GradientFill | ShaderPaint | null): void {
     if (paint === null && this.paint === null) {
       return;
     }
@@ -142,7 +154,6 @@ class Gathered {
 
     this.close();
     this.paint = paint;
-    this.region = region;
   }
 
   /** Room for `vertices` more vertices and `corners` more indices, which add takes. */
@@ -157,9 +168,9 @@ class Gathered {
   /**
    * A fill's triangles in the part open, in room reserve made: its
    * `vertices` in `color`, sampling where `how` puts them, and its
-   * `indices`, which count from `offset`. The loops are over the arrays
-   * themselves: a call a vertex and a triangle showed in a drawing made
-   * again on every frame.
+   * `indices`, which count from `offset`: the layer's fill `fill`. The
+   * loops are over the arrays themselves: a call a vertex and a triangle
+   * showed in a drawing made again on every frame.
    */
   add(
     vertices: Float32Array | Float64Array,
@@ -167,6 +178,7 @@ class Gathered {
     offset: number,
     color: number,
     how: Sampling | null,
+    fill: number,
   ): void {
     const first = this.vertices;
     const count = vertices.length >> 1;
@@ -198,6 +210,13 @@ class Gathered {
 
     this.vertices = first + count;
     this.corners = corners + length;
+    if (this.fills === 0) {
+      this.firstFill = fill;
+    } else if (fill !== this.lastFill + 1) {
+      this.gapped = true;
+    }
+
+    this.lastFill = fill;
     this.fills++;
   }
 
@@ -237,6 +256,8 @@ class Gathered {
 
       const indices = new Uint32Array(buffer, at, corners);
       indices.set(scratchIndices.subarray(0, corners));
+      const several = this.fills > 1;
+      const looked = several && !this.gapped;
       this.parts.push({
         geometry: {
           positions,
@@ -245,17 +266,19 @@ class Gathered {
           depths,
           indices,
           // One fill's triangles cover each point of it once; fills of a drawing may overlap.
-          flat: this.fills === 1,
+          flat: !several,
         },
         paint: this.paint,
-        region: this.region,
         mesh: null,
+        fillsFrom: looked ? this.firstFill : undefined,
+        fillsTo: looked ? this.lastFill + 1 : undefined,
       });
     }
 
     this.vertices = 0;
     this.corners = 0;
     this.fills = 0;
+    this.gapped = false;
   }
 }
 
@@ -263,32 +286,32 @@ class Gathered {
  * Where a textured fill samples, in texels, at (x, y) of the shape. A
  * bitmap: through its matrix's inverse. A linear gradient: across its ramp,
  * half a pixel back so that a pixel's centre reads what Flash reads at its
- * corner. A radial one: across the region its texture was computed over.
+ * corner. A radial one: the gradient square's place, a unit its radius, half
+ * a pixel back as well, which the fill program takes to the ramp for each
+ * fragment (programs.ts, radialPlace).
  * at() leaves the texel in u and v, not in a pair made for each vertex,
  * and one is set again for each fill (sampling), not made for each.
  */
 class Sampling {
   u = 0;
   v = 0;
-  region: Area | null = null;
   private kind: "image" | "linear" | "radial" = "image";
   private m: Matrix = IDENTITY;
-  private columns = 0;
-  private rows = 0;
 
-  set(paint: ImageFill | GradientFill | ShaderPaint, contours: readonly Path[]): this {
-    const radial = paint.type === "gradient" && paint.radial;
-    return this.setIn(paint, radial ? regionOf(contours as Path[]) : null);
-  }
-
-  /** As set, a radial gradient's texture over `region`, which is null for any other paint. */
-  setIn(paint: ImageFill | GradientFill | ShaderPaint, region: Area | null): this {
-    this.m = invert(paint.matrix) as Matrix;
+  set(paint: ImageFill | GradientFill | ShaderPaint): this {
     // A shader's coordinates are its matrix's inverse of the shape's, as a bitmap's texels are.
     this.kind = paint.type !== "gradient" ? "image" : paint.radial ? "radial" : "linear";
-    this.region = region;
-    this.columns = this.region ? radialTexels(this.region.width) : 0;
-    this.rows = this.region ? radialTexels(this.region.height) : 0;
+    // A gradient whose matrix collapses the plane takes every point to its square's centre; a
+    // bitmap's, to its last texel where it is clipped, the stage's pixel where it repeats.
+    this.m =
+      invert(paint.matrix) ??
+      (this.kind === "radial"
+        ? CENTRE
+        : paint.type !== "image"
+          ? COLLAPSED
+          : paint.repeat
+            ? ON_STAGE
+            : LAST_TEXEL);
     return this;
   }
 
@@ -306,34 +329,59 @@ class Sampling {
         this.v = (sy + 819.2) / 1638.4;
         break;
       }
-      default: {
-        const r = this.region as Area;
-        this.u = ((x - r.x) * this.columns) / r.width;
-        this.v = ((y - r.y) * this.rows) / r.height;
-      }
+      default:
+        this.u = (m.a * (x - 0.5) + m.c * (y - 0.5) + m.tx) / 819.2;
+        this.v = (m.b * (x - 0.5) + m.d * (y - 0.5) + m.ty) / 819.2;
     }
   }
+}
+
+/**
+ * Where a gradient whose matrix collapses the plane maps the shape: to its
+ * square's centre, as Flash draws one in the colour there (gradients.ts).
+ * For a linear one, half a texel on, to the middle of the ramp's entry 128,
+ * not the edge between two entries a sampler could round either way.
+ */
+const COLLAPSED: Matrix = { a: 0, b: 0, c: 0, d: 0, tx: 1638.4 / RAMP / 2, ty: 0 };
+
+/** Where a radial one whose matrix collapses the plane maps the shape: its centre. */
+const CENTRE: Matrix = { a: 0, b: 0, c: 0, d: 0, tx: 0, ty: 0 };
+
+/**
+ * Where a clipped bitmap whose matrix collapses the plane samples: past its
+ * last texel, which the clamp at its edges gives, as adl fills it in the
+ * bottom right texel whatever the matrix, smoothed or not.
+ */
+const LAST_TEXEL: Matrix = { a: 0, b: 0, c: 0, d: 0, tx: 1 << 24, ty: 1 << 24 };
+
+/**
+ * Where a repeating one samples: the stage's pixel, a texel each, read at
+ * its centre (TARGET_TEXEL), as adl repeats it from the stage's corner,
+ * unturned and unscaled and not smoothed, whatever the matrix and the
+ * transform.
+ */
+const ON_STAGE: Matrix = { a: 0, b: 0, c: 0, d: 0, tx: TARGET_TEXEL, ty: TARGET_TEXEL };
+
+function collapses(m: Matrix): boolean {
+  return m.a * m.d - m.b * m.c === 0;
 }
 
 /** The one Sampling fillParts sets for each textured fill. */
 const sampling = new Sampling();
 
-/** The texels a radial gradient's texture has across `pixels` of its region. */
-export function radialTexels(pixels: number): number {
-  return Math.min(RADIAL_MAX, pixels);
-}
-
 /**
  * `layer`'s fills as geometries in order, positions in the shape's pixels,
  * then its meshes, drawn after the fills, as drawTriangles' are. A fill of
- * a bitmap the SWF lacks is red, as Flash draws it.
+ * a bitmap the SWF lacks is red, as Flash draws it. Where `outcome` is
+ * given, its `refused` tells whether the tessellator refused any fill.
  */
 export function layerParts(
   layer: ShapeLayer,
   tessellator: FillTessellator,
   masking = false,
+  outcome?: { refused: boolean },
 ): Part[] {
-  const parts = layer.fills.length > 0 ? fillParts(layer, tessellator, masking) : [];
+  const parts = layer.fills.length > 0 ? fillParts(layer, tessellator, masking, outcome) : [];
 
   for (const mesh of layer.meshes ?? []) {
     const part = meshPart(mesh);
@@ -373,31 +421,36 @@ function meshPart(mesh: TriangleMesh): Part | null {
   return {
     geometry: { positions: mesh.positions, colors: NO_COLORS, texels, depths, indices },
     paint: null,
-    region: null,
     mesh,
   };
 }
 
 /** `layer`'s fills as geometries in order. */
-function fillParts(layer: ShapeLayer, tessellator: FillTessellator, masking: boolean): Part[] {
+function fillParts(
+  layer: ShapeLayer,
+  tessellator: FillTessellator,
+  masking: boolean,
+  outcome?: { refused: boolean },
+): Part[] {
   // A drawing used as a mask fills non-zero, whatever its winding (fills.ts, resolveFills).
   // Read below before the tessellator is called again, so borrowed from it.
   const geometries = resolveFills(layer, masking, tessellator, true);
+  if (outcome) {
+    outcome.refused = geometries.includes(null);
+  }
   const out = new Gathered();
   for (let i = 0; i < layer.fills.length; i++) {
-    const { fill, contours } = layer.fills[i];
+    const { fill } = layer.fills[i];
     const textured =
       fill.type === "image" || fill.type === "gradient" || fill.type === "shader" ? fill : null;
-    // A paint whose matrix collapses the plane covers nothing.
-    if (textured) {
-      const m = textured.matrix;
-      if (m.a * m.d - m.b * m.c === 0) {
-        continue;
-      }
+    // A shader whose matrix collapses the plane is left out; a gradient or a bitmap is drawn
+    // (COLLAPSED, LAST_TEXEL, ON_STAGE).
+    if (textured?.type === "shader" && collapses(textured.matrix)) {
+      continue;
     }
 
-    const how = textured ? sampling.set(textured, contours) : null;
-    out.open(textured, how?.region ?? null);
+    const how = textured ? sampling.set(textured) : null;
+    out.open(textured);
     const color = textured ? WHITE : vertexColor(fill.type === "solid" ? fill.color : 0xffff0000);
 
     // A fill refused, or of nothing, adds no vertex.
@@ -405,7 +458,7 @@ function fillParts(layer: ShapeLayer, tessellator: FillTessellator, masking: boo
     if (geometry && geometry.vertices.length > 0) {
       const { vertices, indices, indexOffset = 0 } = geometry;
       out.reserve(vertices.length / 2, indices.length);
-      out.add(vertices, indices, indexOffset, color, how);
+      out.add(vertices, indices, indexOffset, color, how, i);
     }
   }
 
@@ -419,8 +472,7 @@ function fillParts(layer: ShapeLayer, tessellator: FillTessellator, masking: boo
  * A painted line's outline as the line builder made it (strokes.ts),
  * through the linear transform (a b c d), white: a part sampling `paint`
  * where each vertex lies in the shape's space, as a fill's do, so that the
- * paint is mapped as Flash maps a line's. Null where the paint's matrix
- * collapses the plane, which covers nothing.
+ * paint is mapped as Flash maps a line's, a collapsed matrix's as a fill's.
  */
 export function strokePart(
   data: GeometryData,
@@ -430,11 +482,6 @@ export function strokePart(
   d: number,
   paint: LinePaint,
 ): Part | null {
-  const m = paint.matrix;
-  if (m.a * m.d - m.b * m.c === 0) {
-    return null;
-  }
-
   // Back into the shape's space, which the builder left by (a b c d), never collapsed there.
   const det = a * d - b * c;
   const ia = d / det;
@@ -443,39 +490,12 @@ export function strokePart(
   const id = a / det;
   const positions = data.positions;
   const count = positions.length >> 1;
-  const points = new Float64Array(count * 2);
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = Number.NEGATIVE_INFINITY;
-  let y1 = Number.NEGATIVE_INFINITY;
+  const how = sampling.set(paint);
+  const texels = new Float32Array(count * 2);
   for (let k = 0; k < count; k++) {
     const px = positions[k * 2];
     const py = positions[k * 2 + 1];
-    const x = ia * px + ic * py;
-    const y = ib * px + id * py;
-    points[k * 2] = x;
-    points[k * 2 + 1] = y;
-    x0 = Math.min(x0, x);
-    y0 = Math.min(y0, y);
-    x1 = Math.max(x1, x);
-    y1 = Math.max(y1, y);
-  }
-
-  // A radial gradient's texture over the outline's bounds, whole pixels out, as regionOf a fill's.
-  let region: Area | null = null;
-  if (paint.type === "gradient" && paint.radial) {
-    const x = Math.floor(x0);
-    const y = Math.floor(y0);
-    region =
-      x1 >= x0 && y1 >= y0
-        ? { x, y, width: Math.max(1, Math.ceil(x1) - x), height: Math.max(1, Math.ceil(y1) - y) }
-        : { x: 0, y: 0, width: 1, height: 1 };
-  }
-
-  const how = sampling.setIn(paint, region);
-  const texels = new Float32Array(count * 2);
-  for (let k = 0; k < count; k++) {
-    how.at(points[k * 2], points[k * 2 + 1]);
+    how.at(ia * px + ic * py, ib * px + id * py);
     texels[k * 2] = how.u;
     texels[k * 2 + 1] = how.v;
   }
@@ -483,7 +503,6 @@ export function strokePart(
   return {
     geometry: { positions, colors: data.colors, texels, indices: data.indices },
     paint,
-    region,
     mesh: null,
   };
 }

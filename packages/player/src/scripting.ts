@@ -10,7 +10,7 @@
 // goings, loads and timers.
 
 import { AIR_API_VERSION, API_VERSION, type Codegen } from "@swf2es/codegen";
-import type { Swf } from "@swf2es/format";
+import { apiVersionOf, isAirApiVersion, type Swf } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "./as3/types.js";
 import { decodeInBrowser, type ImageDecode } from "./bitmap/images.js";
@@ -30,17 +30,24 @@ import {
   TRANSFORM,
   walkList,
 } from "./display/display.js";
-import type { ButtonCharacter, DisplayCharacter, Library } from "./display/timeline.js";
+import {
+  type ButtonCharacter,
+  type DisplayCharacter,
+  type Library,
+  libraryOf,
+} from "./display/timeline.js";
 import { browserFileHost, type FileHost } from "./files.js";
 import {
   type AirApplication,
   browserClipboard,
   browserNavigate,
+  type CaptureHost,
   type ClipboardHost,
   type Drawer,
   defaultStorage,
   type EncryptedStoreHost,
   type ExternalInterfaceHost,
+  type FetchHost,
   type FetchRequest,
   type FetchResult,
   type FileSystemHost,
@@ -55,6 +62,7 @@ import {
   type ScreenCapabilities,
   type SharedObjectStorage,
   type SocketHost,
+  screenCapabilities,
   type WebSocketHost,
   type WorkerHost,
 } from "./hosts.js";
@@ -78,12 +86,14 @@ import { Code } from "./scripting/code.js";
 import { dispatchTo, type EventFields, heard, WeakTargets } from "./scripting/events.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
+import { Imports } from "./scripting/imports.js";
 import { Lifecycle } from "./scripting/lifecycle.js";
 import { Loads } from "./scripting/loads.js";
 import { Symbols } from "./scripting/symbols.js";
 import { Timers } from "./scripting/timers.js";
 import { UncaughtErrors } from "./scripting/uncaught.js";
 import { type ParentLink, Workers } from "./scripting/workers.js";
+import { fetchWhile } from "./signals.js";
 import { type StageScaleMode, stageAlignment } from "./stage.js";
 
 // For index.ts, which reaches playerglobal only through here.
@@ -91,6 +101,60 @@ export { airLibrary, builtinLibrary, playerglobalLibrary };
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
+
+/**
+ * The API version a player's SWFs run at, of the series `air` picks.
+ * Flash runs the root SWF and everything it loads at the root's
+ * (apiVersionOf), which hides what the root's version predates.
+ * - "latest", the default: the series' latest, whatever the root.
+ * - "root": the root's, from its SWF version, Scripting's `swfVersion`. An
+ *   AIR application (one given `application`) stays at the latest until
+ *   adl has shown whether its descriptor's namespace gates the API.
+ * - a SWF version: a root of that version's, for content whose real root
+ *   was another, as a wrapper of another version.
+ * A background worker runs at the latest whatever its primordial's, as adl
+ * runs one, its root's version or its own SWF's notwithstanding.
+ */
+export type ApiVersionOption = "latest" | "root" | number;
+
+/** The API version a Scripting's runtime and compiler run at. */
+function runtimeApiVersion(
+  options: {
+    apiVersion?: ApiVersionOption;
+    swfVersion?: number;
+    application?: AirApplication | null;
+    workerParent?: ParentLink | null;
+  },
+  air: boolean,
+): number {
+  const option = options.apiVersion ?? "latest";
+  let version: number;
+  if (
+    options.workerParent ||
+    option === "latest" ||
+    (option === "root" && air && options.application)
+  ) {
+    version = air ? AIR_API_VERSION : API_VERSION;
+  } else if (option === "root") {
+    if (options.swfVersion === undefined) {
+      throw new TypeError('swf2es: apiVersion "root" needs the root\'s swfVersion');
+    }
+
+    version = apiVersionOf(options.swfVersion, air);
+  } else {
+    version = apiVersionOf(option, air);
+  }
+
+  // A version of the other series would name other names: for AIR, 0 is
+  // Flash Player's VM_ALLVERSIONS in the compiler and the module cache.
+  if (isAirApiVersion(version) !== air) {
+    throw new RangeError(
+      `swf2es: API version ${version} is not of ${air ? "AIR" : "Flash Player"}'s series`,
+    );
+  }
+
+  return version;
+}
 
 /** AS3 classes placed children are instances of when SymbolClass binds none. */
 const DEFAULT_CLASS = {
@@ -116,6 +180,8 @@ export class Scripting {
   readonly uncaughtErrors = new UncaughtErrors(this);
   /** What SymbolClass bound, the fonts registered and the sounds' shared decodes. */
   readonly symbols = new Symbols(this);
+  /** The SWFs the SWFs import from, each fetched once and linked once into a domain. */
+  readonly imports = new Imports(this);
   /** What happens to display objects as they come and go: their events, and the orphans. */
   readonly lifecycle = new Lifecycle(this);
   /** What Loaders, URLStreams and host callbacks asked for, till the frame it comes in. */
@@ -181,6 +247,20 @@ export class Scripting {
    */
   private readonly scriptQueues: (MovieClip | null)[][] = [];
   private scriptDepth = 0;
+  /**
+   * The clips whose script for the frame they are on was registered while
+   * frame scripts ran, in that order: after the round's walk each runs its
+   * frame's script, though one ran there, as Flash runs them; a pass of
+   * frame scripts begun inside takes those queued before it, its walk
+   * running them in its order (`late-scripts`, `late-queue`).
+   */
+  private readonly lateScripts: MovieClip[] = [];
+  /** How many late scripts each clip ran in the outermost pass under way, up to MAX_LATE_RUNS. */
+  private readonly lateRuns = new Map<MovieClip, number>();
+  /** How many late scripts all clips ran in the passes under way (lateRun). */
+  private lateTotal = 0;
+  /** The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
+  private readonly lostScripts: MovieClip[] = [];
   /** queueDue's stack of the clips open in a list it walks (openClip), kept. */
   private readonly openClip: (DisplayObject | null)[] = [];
   private readonly openEnd: number[] = [];
@@ -201,6 +281,11 @@ export class Scripting {
     character: DisplayCharacter;
     library: Library;
   }[] = [];
+  /** What gotos placed before version 10 as a frame script ran, made alive once it returns. */
+  private readonly scriptPlaced: {
+    placed: { display: DisplayObject; character: DisplayCharacter }[];
+    library: Library;
+  }[] = [];
   /** The children of the gotos under way placed and not yet made alive, each goto's in order. */
   private readonly placing: {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
@@ -211,14 +296,19 @@ export class Scripting {
   /** air.net.WebSocket's client: the global WebSocket's by default, null for none. */
   readonly webSocket: WebSocketHost | null;
   readonly audio: AudioHost | null;
+  private captureHost: CaptureHost | null;
+  /** The host as given, released at destroy though a failed prepare dropped it. */
+  private readonly captureGiven: CaptureHost | null;
+  /** The capture host's prepare, once asked for (prepareCapture), and whether it ended. */
+  private captureReady: Promise<void> | null = null;
+  private captureSettled = false;
+  readonly captureLifetime = new AbortController();
   /** Opens the pages navigateToURL asks for: the browser's window by default, null for none. */
   readonly navigate: Navigate | null;
   readonly fileHost: FileHost | null;
   readonly fileLifetime = new AbortController();
   /** Where the host keeps the compiler's modules across page loads, or nothing does. */
   readonly moduleCache: ModuleCache | null;
-  /** Compile uncached AVM2 method bodies on first factory use; experimental and off by default. */
-  readonly lazyCompilation: boolean;
   /** The connections open, Sockets' and WebSockets', each closing its transport: what destroy closes. */
   private readonly connections = new Set<{ close(): void }>();
   /** Aborts the fetches of the `fetch` option still under way, once destroyed. */
@@ -233,7 +323,7 @@ export class Scripting {
   /** What plays every library's timeline and button sounds. */
   private readonly timelineSounds = timelineSoundsOf(soundHostOf(this));
   /** The host's fetch of a URL's bytes, for Loader.load, aborted when the load is closed or replaced; null where there is none. */
-  fetch: ((request: FetchRequest, signal: AbortSignal) => Promise<FetchResult>) | null = null;
+  fetch: FetchHost | null = null;
   /** Decodes the images of a SWF's JPEG tags as it is linked; the browser's by default, null for none. */
   readonly decodeImage: ImageDecode | null;
   /**
@@ -291,6 +381,13 @@ export class Scripting {
   stage: Container | null = null;
   /** stage.focus: the object keys go to, a TextField that edits with them; null for the stage. */
   focus: DisplayObject | null = null;
+  /**
+   * Whether the focus's yellow rectangle shows (input/keyboard.ts,
+   * highlighted): Tab or a script moved the focus, and no press came since.
+   */
+  focusHighlight = false;
+  /** Stage.stageFocusRect: whether an object whose focusRect is null shows the rectangle. */
+  stageFocusRect = true;
   root: MovieClip | null = null;
   library: Library | null = null;
   /** Whether a script asked the stage to render (Stage.invalidate). */
@@ -369,9 +466,10 @@ export class Scripting {
 
   constructor(
     readonly codegen: Codegen,
-    // The API version follows `air`, the one switch for it, below.
     options: Omit<avm2.RuntimeOptions, "apiVersion"> & {
-      fetch?: (request: FetchRequest, signal: AbortSignal) => Promise<FetchResult>;
+      /** The API version the SWFs run at (ApiVersionOption): "latest" by default. */
+      apiVersion?: ApiVersionOption;
+      fetch?: FetchHost;
       url?: string;
       localConnections?: LocalConnections;
       /**
@@ -422,6 +520,7 @@ export class Scripting {
       /** How many touches the screen takes at once: by default the browser's navigator.maxTouchPoints, 0 without one. */
       maxTouchPoints?: number;
       externalInterface?: ExternalInterfaceHost;
+      capture?: CaptureHost | null;
       socket?: SocketHost;
       webSocket?: WebSocketHost | null;
       audio?: AudioHost | null;
@@ -441,8 +540,6 @@ export class Scripting {
       sendToUrl?: boolean;
       /** Where to keep compiled modules across page loads: none by default (see ModuleCache). */
       moduleCache?: ModuleCache | null;
-      /** Experimental AVM2 method compilation on first factory use. Cached/AOT modules remain whole. */
-      lazyCompilation?: boolean;
       decodeImage?: ImageDecode | null;
       screenCapabilities?: Partial<ScreenCapabilities>;
       /**
@@ -487,26 +584,23 @@ export class Scripting {
     } = {},
   ) {
     this.localConnections = options.localConnections ?? new LocalConnections();
-    this.screenCapabilities = {
-      screenResolutionX:
-        options.screenCapabilities?.screenResolutionX ??
-        (typeof screen === "undefined" ? 0 : screen.width),
-      screenResolutionY:
-        options.screenCapabilities?.screenResolutionY ??
-        (typeof screen === "undefined" ? 0 : screen.height),
-      pixelAspectRatio: options.screenCapabilities?.pixelAspectRatio ?? 1,
-      screenDPI: options.screenCapabilities?.screenDPI ?? 72,
-    };
+    this.screenCapabilities = screenCapabilities(options.screenCapabilities);
     this.fullScreen = new FullScreen(this, options.fullScreen ?? null);
     this.trimTrailingHtmlBreak = options.trimTrailingHtmlBreak ?? false;
     this.timers = new Timers(this, options);
     this.decodeImage = options.decodeImage === undefined ? decodeInBrowser : options.decodeImage;
     this.externalInterface = options.externalInterface ?? null;
     const socket = options.socket;
+    const secure = socket?.secure;
     this.socket = socket
       ? {
           connect: (host, port, events, connectOptions) =>
             this.track(events, (tracked) => socket.connect(host, port, tracked, connectOptions)),
+          secure: secure && {
+            isCertificate: (bytes) => secure.isCertificate(bytes),
+            connect: (host, port, events, connectOptions) =>
+              this.track(events, (tracked) => secure.connect(host, port, tracked, connectOptions)),
+          },
         }
       : null;
     const webSocket = options.webSocket === undefined ? globalWebSocketHost() : options.webSocket;
@@ -517,6 +611,8 @@ export class Scripting {
         }
       : null;
     this.onUncaught = options.onUncaught ?? null;
+    this.captureHost = options.capture ?? null;
+    this.captureGiven = this.captureHost;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.navigate = options.navigate === undefined ? browserNavigate() : options.navigate;
@@ -525,7 +621,9 @@ export class Scripting {
     );
     this.fsCommand = options.fsCommand ?? null;
     this.workers = new Workers(this, options);
-    if (options.handedModules) {
+    const apiVersion = runtimeApiVersion(options, options.air ?? false);
+    // Modules compiled at another version than this VM's would see other names.
+    if (options.handedModules && options.handedModules.apiVersion === apiVersion) {
       const handover = new ModuleHandover(options.handedModules);
       this.code.handover = handover;
       this.codegen = handover.guard(codegen);
@@ -534,10 +632,15 @@ export class Scripting {
     }
     this.sendToUrl = options.sendToUrl ?? true;
     this.moduleCache = options.moduleCache ?? null;
-    this.lazyCompilation = options.lazyCompilation ?? false;
     const fetch = options.fetch;
     this.fetch = fetch
-      ? (request, signal) => fetch(request, AbortSignal.any([signal, this.stopped.signal]))
+      ? (request, signal, progress) =>
+          fetchWhile(
+            (r: FetchRequest, s: AbortSignal) => fetch(r, s, progress),
+            request,
+            this.stopped.signal,
+            signal,
+          )
       : null;
     this.url = options.url ?? this.url;
     this.air = options.air ?? false;
@@ -560,7 +663,7 @@ export class Scripting {
         // What a SWF's catch swallowed is still said, as an uncaught one is.
         onUnsupported: (message) => console.warn(`${message} (caught by the SWF)`),
         ...options,
-        apiVersion: this.air ? AIR_API_VERSION : API_VERSION,
+        apiVersion,
       },
     );
     this.mainDomain = this.rt.childDomain(this.rt.root);
@@ -589,6 +692,49 @@ export class Scripting {
     return this.loads.holdsFrame();
   }
 
+  /** Camera's and Microphone's host, or none. */
+  get capture(): CaptureHost | null {
+    return this.captureHost;
+  }
+
+  /**
+   * Whether the capture host has yet to read its devices, which code that
+   * names them waits for: until its prepare ends, not only until it starts.
+   */
+  get captureUnprepared(): boolean {
+    return !this.captureSettled && !!this.captureHost?.prepare;
+  }
+
+  /**
+   * The capture host prepared, once: Camera.names and the rest answer at
+   * once, so the code of a SWF that names them runs only after (Code.link).
+   * With capture refused already, nothing is read. A prepare that fails,
+   * or throws before it returns a promise, leaves no host, as one that
+   * answers false: never a failed load, nor another try for each SWF.
+   */
+  prepareCapture(): Promise<void> {
+    if (!this.captureReady) {
+      const host = this.captureHost;
+      const settle = (ready: boolean) => {
+        if (!ready && this.captureHost === host) {
+          this.captureHost = null;
+        }
+
+        this.captureSettled = true;
+      };
+      if (!host?.prepare || this.captureLifetime.signal.aborted) {
+        settle(true);
+        this.captureReady = Promise.resolve();
+      } else {
+        this.captureReady = Promise.resolve()
+          .then(() => host.prepare?.() ?? true)
+          .then(settle, () => settle(false));
+      }
+    }
+
+    return this.captureReady;
+  }
+
   /**
    * Stop for good, as a page that takes its player away needs: the open
    * SharedObjects are written, as Flash wrote them as a SWF went, the sounds
@@ -607,6 +753,8 @@ export class Scripting {
     }
 
     this.destroyed = true;
+    this.captureLifetime.abort();
+    this.captureGiven?.release?.();
     this.loads.destroyAvm1();
     this.workers.stopAll();
     this.code.recorder?.drop();
@@ -657,12 +805,24 @@ export class Scripting {
       this.connections.add(entry);
     }
 
+    // A WebSocket host's frames, where it sends them (WebSocketTransport.frame): a close frame
+    // ends the connection as close does.
+    const frame = (transport as { frame?: (opcode: number, payload: Uint8Array) => void }).frame;
     return {
       send: (data: never) => transport.send(data),
       close: (code?: number) => {
         forget();
         transport.close(code);
       },
+      ...(frame && {
+        frame: (opcode: number, payload: Uint8Array) => {
+          if (opcode === 8) {
+            forget();
+          }
+
+          frame.call(transport, opcode, payload);
+        },
+      }),
     } as T;
   }
 
@@ -675,15 +835,23 @@ export class Scripting {
     library.constructLater = (display, character) => {
       // Its class is ready as the frame plays, its script run, as the frame's
       // tags have it in Flash; only the instance waits (`delayed_symbolclass`).
-      const name = library.classes.get(character.id);
+      const own = libraryOf(character, library);
+      const name = own.classes.get(character.id);
       if (name) {
-        this.rt.classNamed(name, library.domain ?? null);
+        this.rt.classNamed(name, own.domain ?? null);
       }
 
-      this.toConstruct.push({ display, character, library });
+      this.toConstruct.push({ display, character, library: own });
     };
     library.constructPlaced = (placed) => {
       const goto = { placed, library };
+      // Before version 10, what another frame script's goto places is made
+      // once that script returns, as adl has it (`late-scripts-9`).
+      if (this.inFrameScript !== null && (library.version ?? 10) <= 9) {
+        this.scriptPlaced.push(goto);
+        return;
+      }
+
       this.placing.push(goto);
       try {
         this.constructGoto(goto);
@@ -691,9 +859,29 @@ export class Scripting {
         this.placing.splice(this.placing.indexOf(goto), 1);
       }
     };
+    // Flash names what a timeline places as it places it, before any
+    // constructor runs, a field's initializer's among them, and what a
+    // clip's first frame places, depth first: instance1, instance2, ... in
+    // that order, the named ones taking none: a clip has its own first
+    // frame placed then, as Flash Player 32 numbered them.
+    library.placed = (display) => {
+      if (display.name === "") {
+        display.name = `instance${++this.instances}`;
+      }
+
+      if (display instanceof MovieClip) {
+        display.timelineChild = true;
+        display.placeFirstFrame();
+      }
+    };
+    library.passedOver = (count) => {
+      this.instances += count;
+    };
     library.removing = (display, byTimeline) => this.lifecycle.removing(display, byTimeline);
     library.placedSymbol = (className) =>
       this.symbols.placedSymbol(className, library.domain ?? this.mainDomain);
+    library.classFont = (className) =>
+      this.symbols.classFont(className, library.domain ?? this.mainDomain);
     library.sounds = this.timelineSounds;
   }
 
@@ -703,14 +891,22 @@ export class Scripting {
    * Shape, constructed with `display` as its other face. A clip's first
    * frame is entered by Sprite's constructChildren on the way.
    */
-  construct(display: DisplayObject, character: DisplayCharacter, library: Library): void {
+  construct(display: DisplayObject, character: DisplayCharacter, timeline: Library): void {
+    // An imported character is its own SWF's: its class is bound by its id
+    // there, and its states are of that SWF's characters.
+    const library = libraryOf(character, timeline);
     // Flash exposes placed metadata only after the child's constructor returns.
     const bytes = display.metaData;
     display.metaData = null;
     const metaData = bytes === null ? null : this.readMetaData(bytes);
 
-    // Its first frame's children are there before its constructor runs, made alive in its super().
+    // Its first frame's children are there before its constructor runs, made alive in its
+    // super(), and named after it, as what a button's states hold is (library.placed).
     if (display instanceof MovieClip) {
+      if (display.name === "") {
+        display.name = `instance${++this.instances}`;
+      }
+
       display.timelineChild = true;
       display.placeFirstFrame();
     }
@@ -842,7 +1038,8 @@ export class Scripting {
   }
 
   /** A button's states from its records, each a Sprite of its characters where it has other than one, all constructed. */
-  makeButtonStates(button: ButtonObject, character: ButtonCharacter, library: Library): void {
+  makeButtonStates(button: ButtonObject, character: ButtonCharacter, bound: Library): void {
+    const library = libraryOf(character, bound);
     const sprite = this.rt.classNamed("flash.display::Sprite");
     buttonStates(
       button,
@@ -957,9 +1154,34 @@ export class Scripting {
 
     this.stageWidth = width;
     this.stageHeight = height;
+    if (this.stageScaleMode !== "noScale") {
+      return;
+    }
+
     const stage = this.stage?.object;
-    if (this.stageScaleMode === "noScale" && stage && heard(stage, "resize")) {
+    if (stage && heard(stage, "resize")) {
       dispatchTo(this, stage, this.event("resize"));
+    }
+
+    // Then the loaded AVM1 movies' Stage.onResize (Flash Player 32).
+    this.loads.stageResized();
+  }
+
+  /** A script's scale mode, one of AS3's names: the host lays the stage out again for a new one. */
+  setStageScaleMode(mode: StageScaleMode): void {
+    this.stageScaleModeSet = true;
+    if (mode !== this.stageScaleMode) {
+      this.stageScaleMode = mode;
+      this.onStageLayout?.();
+    }
+  }
+
+  /** A script's alignment, as stageAlignment gives it. */
+  setStageAlign(align: string): void {
+    this.stageAlignSet = true;
+    if (align !== this.stageAlign) {
+      this.stageAlign = align;
+      this.onStageLayout?.();
     }
   }
 
@@ -1038,7 +1260,8 @@ export class Scripting {
    * they last ran: the orphans' first, newest first, then those under
    * `root`, each in tree order: a clip's own, again for the frame a goto of
    * its own lands it on, then its children's, as Flash runs a parent's
-   * landing script before a child the jump made. A clip a script removes
+   * landing script before a child the jump made; after each round's walk,
+   * those registered as scripts ran (lateScripts). A clip a script removes
    * still runs its own, as Flash queues them first. Rounds until none is
    * left, bounded, as a script that jumps on every run would never settle.
    * `also`, a button being made, is visited after them all, for one none
@@ -1050,6 +1273,7 @@ export class Scripting {
     // script's goto happens though the script throws after it").
     // Overflowed, cycles stop their script loops; the frame's own pass goes on.
     const stopped = () => this.overflowed && this.cycles > 0;
+    this.takeLateScripts();
     const depth = this.scriptDepth++;
     const queue = this.scriptQueues[depth] ?? [];
     this.scriptQueues[depth] = queue;
@@ -1073,6 +1297,16 @@ export class Scripting {
       }
     } finally {
       this.scriptDepth--;
+      // A frame lost while its clip made a button is lost for the frame's scripts alone.
+      if (this.scriptDepth === 0) {
+        for (const o of this.lostScripts) {
+          o.scriptLost = 0;
+        }
+
+        this.lostScripts.length = 0;
+        this.lateRuns.clear();
+        this.lateTotal = 0;
+      }
     }
   }
 
@@ -1111,49 +1345,34 @@ export class Scripting {
       // registered no script for its frame yet, unless it did so before
       // super(), and keeps the frame's for later: always, placed by a
       // timeline, made with `new`, only outside the frame's own scripts;
-      // one a frame script makes loses it (`button-frame-order`).
-      if (
-        o.makingChildren &&
-        !o.frameScripts.has(o.currentFrame) &&
-        (o.timelineChild || !this.scriptPhase)
-      ) {
+      // one a frame script makes loses it, and one it registers for the
+      // frame afterwards too (`button-frame-order`).
+      if (o.makingChildren && !o.frameScripts.has(o.currentFrame)) {
+        if (o.timelineChild || !this.scriptPhase) {
+          return;
+        }
+
+        o.scriptLost = o.currentFrame;
+        this.lostScripts.push(o);
+      }
+
+      // Registered as scripts ran, it runs after the walk (lateScripts).
+      if (o.scriptHeld) {
         return;
       }
 
       for (let jumps = 0; jumps < 64 && o.scriptedFrame !== o.currentFrame && !stopped(); jumps++) {
         o.scriptedFrame = o.currentFrame;
         this.framesMarked++;
-        const script = o.frameScripts.get(o.currentFrame);
-        if (!script) {
+        if (!o.frameScripts.has(o.currentFrame)) {
           return;
         }
 
         ran = true;
-        // The clip whose script runs, the one before it again after: a
-        // goto's cycle runs scripts inside another's (`goto-cycle-nested`).
-        const outer = this.inFrameScript;
-        this.inFrameScript = o;
-        try {
-          this.rt.call(script, o.object);
-        } catch (error) {
-          this.reportUncaught(error, script);
-        } finally {
-          this.inFrameScript = outer;
-        }
-
-        // The goto the script asked for, now that it has returned, or
-        // thrown; the frame it lands on has its script run next, in this
-        // same phase, or, from version 10, in the goto's own cycle.
-        if (o.queuedGoto !== null) {
-          const frame = o.queuedGoto;
-          o.queuedGoto = null;
-          o.playing = o.queuedPlay;
-          o.gotoFrame(frame);
-          try {
-            this.gotoCycle(o);
-          } catch (error) {
-            this.reportUncaught(error);
-          }
+        // Before version 10, the frame a goto of its own lands it on has
+        // its script run after the walk, as one registered then would.
+        if (this.runClipScript(o) && (o.library.version ?? 10) < 10) {
+          return;
         }
       }
     };
@@ -1166,12 +1385,12 @@ export class Scripting {
         own(o);
       }
 
-      return ran;
+      return this.runLateScripts(stopped) || ran;
     }
 
     if (Scripting.checkRounds) {
       this.checkedRound(queue, root, also, own);
-      return ran;
+      return this.runLateScripts(stopped) || ran;
     }
 
     const count = this.queueDue(queue, root, also, null);
@@ -1181,7 +1400,181 @@ export class Scripting {
       own(o);
     }
 
+    return this.runLateScripts(stopped) || ran;
+  }
+
+  /**
+   * Run `o`'s script for its frame, which it has, and then the goto the
+   * script asked for, now that it has returned, or thrown: from version 10
+   * the goto's own cycle runs the frame it lands on. Whether it went.
+   */
+  private runClipScript(o: MovieClip): boolean {
+    const script = o.frameScripts.get(o.currentFrame);
+    // The clip whose script runs, the one before it again after: a goto's
+    // cycle runs scripts inside another's (`goto-cycle-nested`).
+    const outer = this.inFrameScript;
+    const placed = this.scriptPlaced.length;
+    this.inFrameScript = o;
+    try {
+      this.rt.call(script, o.object);
+    } catch (error) {
+      this.reportUncaught(error, script);
+    } finally {
+      this.inFrameScript = outer;
+    }
+
+    this.constructScriptPlaced(placed);
+    if (o.queuedGoto === null) {
+      return false;
+    }
+
+    const frame = o.queuedGoto;
+    o.queuedGoto = null;
+    o.playing = o.queuedPlay;
+    o.gotoFrame(frame);
+    // A goto of its own happens once its script returned: what it places
+    // is made at once, though another clip's script is running around it.
+    this.constructScriptPlaced(placed);
+    try {
+      this.gotoCycle(o);
+    } catch (error) {
+      this.reportUncaught(error);
+    }
+
+    return true;
+  }
+
+  /** What gotos placed as a frame script ran, from `from` on, made alive now that it returned. */
+  private constructScriptPlaced(from: number): void {
+    while (this.scriptPlaced.length > from) {
+      const goto = this.scriptPlaced.splice(from, 1)[0];
+      this.placing.push(goto);
+      try {
+        this.constructGoto(goto);
+      } finally {
+        this.placing.splice(this.placing.indexOf(goto), 1);
+      }
+    }
+  }
+
+  /**
+   * A script registered for the frame a clip is on: while frame scripts
+   * run, it runs after the walk of their round, in the order such scripts
+   * were registered, though the clip's frame ran one already (lateScripts);
+   * else it runs in the next round, again (`late-scripts`).
+   */
+  frameScriptRegistered(clip: MovieClip, frame: number, had: boolean): void {
+    if (frame !== clip.currentFrame || !clip.object) {
+      return;
+    }
+
+    if (this.scriptDepth === 0) {
+      clip.scriptAgain();
+      return;
+    }
+
+    if (clip.scriptLost === frame && clip.scriptedFrame === frame) {
+      return;
+    }
+
+    // A clip due with no script as the walk began runs none in it.
+    if (!had && clip.scriptedFrame !== frame) {
+      clip.scriptHeld = true;
+    }
+
+    this.lateScripts.push(clip);
+    scriptWork.changes++;
+  }
+
+  /**
+   * A goto before version 10, asked for as frame scripts run, to another
+   * frame with a script: that script runs after the walk, with those
+   * registered as scripts ran, before those of the children it places. The
+   * walk runs it too where the clip's frame had a script due as it began,
+   * not yet run; else, its script run or its frame without one, it passes
+   * the clip by, as adl has it.
+   */
+  lateGoto(clip: MovieClip, frame: number): void {
+    const target = Math.max(1, Math.min(frame, clip.totalFrames));
+    if (this.scriptDepth === 0 || target === clip.currentFrame || !clip.frameScripts.has(target)) {
+      return;
+    }
+
+    if (clip.scriptedFrame === clip.currentFrame || !clip.frameScripts.has(clip.currentFrame)) {
+      clip.scriptHeld = true;
+    }
+
+    this.lateScripts.push(clip);
+    scriptWork.changes++;
+  }
+
+  /**
+   * The scripts registered for their clips' frames as frame scripts ran,
+   * each its clip's current frame's, first registered first, those they
+   * register after them: whether any ran.
+   */
+  private runLateScripts(stopped: () => boolean): boolean {
+    let ran = false;
+    for (let o = this.lateScripts.shift(); o; o = this.lateScripts.shift()) {
+      o.scriptHeld = false;
+      if (stopped() || !o.frameScripts.has(o.currentFrame)) {
+        continue;
+      }
+
+      if (!this.lateRun(o)) {
+        continue;
+      }
+
+      if (o.scriptedFrame !== o.currentFrame) {
+        o.scriptedFrame = o.currentFrame;
+        this.framesMarked++;
+      }
+
+      ran = true;
+      this.runClipScript(o);
+    }
+
     return ran;
+  }
+
+  /**
+   * A pass of frame scripts begins: those registered in another, around
+   * it, are its own, due in its walk, which runs them in its order, as adl
+   * has a goto's cycle run them.
+   */
+  private takeLateScripts(): void {
+    for (const o of this.lateScripts) {
+      const held = o.scriptHeld;
+      o.scriptHeld = false;
+      // The walk's run of it counts as one of them: a script that registers
+      // itself again around a pass of its own would recurse without end.
+      if (this.lateRun(o) && !held) {
+        o.scriptAgain();
+      }
+    }
+
+    this.lateScripts.length = 0;
+  }
+
+  /**
+   * Whether `o` may run one more script registered as scripts ran, counted
+   * if so. Scripts that send their clip back and forth, register themselves
+   * again, or make a clip that does, keep the queue going: Flash hangs
+   * (adl), and here the outermost pass of frame scripts runs at most 64 of
+   * a clip's, as its gotos jump at most 64 times in a round, and 64 times
+   * 64 in all. Past either, the clip's frame is taken as run, so that no
+   * walk runs it either.
+   */
+  private lateRun(o: MovieClip): boolean {
+    const count = this.lateRuns.get(o) ?? 0;
+    if (count >= MAX_LATE_RUNS || this.lateTotal >= MAX_LATE_RUNS * MAX_LATE_RUNS) {
+      o.scriptedFrame = o.currentFrame;
+      return false;
+    }
+
+    this.lateRuns.set(o, count + 1);
+    this.lateTotal++;
+    return true;
   }
 
   /**
@@ -1592,6 +1985,7 @@ export class Scripting {
 
   private playFrame(root: DisplayObject, entered: boolean, render: boolean): void {
     this.overflowed = false;
+    this.loads.beginAvm1Frame();
     finishSounds(this);
     if (entered) {
       this.frames++;
@@ -1624,6 +2018,7 @@ export class Scripting {
     }
 
     this.loads.deliverAvm1Loads();
+    this.loads.releaseUnloadedAvm1();
     // What is under a mouse that stands still, as the frame left the list.
     this.pointer?.frameEnded();
     if (render) {
@@ -1663,6 +2058,9 @@ export class Scripting {
 
 /** How deep goto cycles may nest before a goto throws a stack overflow, Error #1023. */
 const MAX_GOTO_CYCLES = 256;
+
+/** How many scripts registered as scripts ran a clip runs in an outermost pass of frame scripts, and the square of it all clips (lateRun). */
+const MAX_LATE_RUNS = 64;
 
 /** `o`'s mark (scriptsDue) as a round's walk found it, `due`: its orphan entry's too. */
 function settle(o: DisplayObject, due: boolean): void {

@@ -9,15 +9,37 @@ needs itself; this package is for a host built on `@swf2es/player`.
 npm install @swf2es/player-hosts
 ```
 
+- `@swf2es/player-hosts/capture`: `await browserCaptureHost()`, device
+  enumeration without prompting and camera/microphone capture after browser consent.
+  Pass it as `new Scripting(codegen, { capture })`; omitting it preserves
+  the player's no-device behaviour. `lazyBrowserCaptureHost()` enumerates
+  only when a SWF names Camera or Microphone, sparing every other SWF the
+  browser's slow first enumeration at startup. A device the browser has not
+  labelled yet, as before consent, is named `Camera`, `Camera 2`, `Microphone`
+  and so on, never `""`, and its label replaces that once consent is given.
+  Both return a `BrowserCaptureHost`: a `CaptureHost` with `refresh()`, which
+  reads the devices again (call it after a grant the host did not ask for
+  itself, as an embedder's own consent dialog), and `release()`, which stops
+  its listening for device and permission changes; the player calls
+  `release()` when it is destroyed.
 - `@swf2es/player-hosts/indexeddb`: `indexedDbModuleCache()`, the compiled
   modules kept in IndexedDB for a page's next visit.
 - `@swf2es/player-hosts/precompiled`: `precompiledModules()` reads what the
   `swf2es` command compiled ahead of time; `chainCaches()` puts a cache
   behind it.
 - `@swf2es/player-hosts/websocket`: `webSocketSocketHost()`, flash.net.Socket
-  over a WebSocket relay.
+  over a WebSocket relay, and `webSocketSecureSocketHost()`, a SocketHost's
+  `secure` for flash.net.SecureSocket over a relay that is itself the TLS
+  client and validates the server's certificate. TLS ends at that relay:
+  the SWF sees status "trusted" and no certificate, the certificates it adds
+  never reach the relay, and a relay over plain `ws://` is refused unless it
+  is on the loopback.
 - `@swf2es/player-hosts/node`: `nodeSocketHost()`, flash.net.Socket over
-  node's TCP, and `nodeWorkerHost()`, flash.system.Worker on worker threads.
+  node's TCP and flash.net.SecureSocket over TLS, and `nodeWorkerHost()`,
+  flash.system.Worker on worker threads. TLS uses node's default and system
+  trust stores, plus certificates the SWF adds to that socket. The node
+  entry also exports `tlsSocket()` for hosts that provide their own TCP
+  routing and permission checks.
 - `@swf2es/player-hosts/workers`: `webWorkerHost()`, flash.system.Worker
   on Web Workers, which run `@swf2es/player-hosts/web-worker`
   (`node-worker` is node's).
@@ -38,7 +60,11 @@ const moduleCache = chainCaches(
 `dist/thread/` holds copies of the modules a Web Worker loads, which
 resolve without the page's import map.
 
-The [guide](https://swf2es.github.io/swf2es/docs/) has more.
+Microphone capture uses a separate `capture-worklet.js` module beside the host.
+Serve it with the other host files; the browser distribution includes it.
+Capture still requires a secure context and browser permission.
+
+The [guide](https://swf2es.dev/docs/) has more.
 
 Apache-2.0 ([LICENSE](LICENSE)); the code from elsewhere in its copies of
 the other packages, and its terms, in [LICENSE.third-party](LICENSE.third-party).

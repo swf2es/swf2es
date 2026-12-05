@@ -1,9 +1,12 @@
 // The desktop app's page: one <swf2es-player> filling the window, and what
 // to do when nothing plays.
 // It reaches the shell only through window.swf2esDesktop (shared/api.ts).
+import type { CaptureHost } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import type { AirLaunch, DesktopApi, LibraryState, OpenedMovie } from "../shared/api.js";
+import { embeddingAttributes } from "../shared/embedding.js";
 import { airHosts, airPath } from "./air.js";
+import { captureStopped, shellCapture } from "./capture.js";
 import { shellFiles } from "./files.js";
 import { windowFullScreen } from "./full-screen.js";
 import { shellFetch } from "./network.js";
@@ -21,7 +24,9 @@ const desktop = window.swf2esDesktop;
 let airLaunch: AirLaunch | null = null;
 
 configure({
-  cache: true,
+  // Modules in four times a web page's 64 MiB: the app was installed to
+  // play SWFs, large ones among them.
+  cache: { maxBytes: 256 * 1024 * 1024 },
   fileHost: shellFiles(desktop.files),
   sockets: shellSocketHost(desktop.sockets),
   webSockets: shellWebSocketHost(desktop.webSockets),
@@ -42,6 +47,17 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const player = byId<Swf2esPlayerElement>("player");
 const welcome = byId<HTMLElement>("welcome");
 const failure = byId<HTMLElement>("failure");
+let captureEpoch = -1;
+const captureHosts = new Map<number, CaptureHost | null>();
+desktop.capture.onStop((epoch) => {
+  if (epoch === captureEpoch) {
+    player.setAttribute("allowcapture", "false");
+  }
+  void captureStopped(captureHosts.get(epoch)).then(() => {
+    captureHosts.delete(epoch);
+    desktop.capture.stopped(epoch);
+  });
+});
 
 /** A playerglobal.abc the user chose, which the shell serves, in place of swf2es's own. */
 function useLibraries(state: LibraryState): void {
@@ -58,15 +74,45 @@ function showFailure(message: string | null): void {
 }
 
 let loadGeneration = 0;
+/** The attributes the last movie's embedding set on the element, taken off for the next. */
+let embedded: string[] = [];
+
+/**
+ * The element's attributes as the shell's `params` give them, as a page's
+ * tag would: FlashVars, quality, scale and the rest, and nothing but those
+ * (shared/embedding.ts), allowscriptaccess least of all, which keeps
+ * ExternalInterface off here.
+ */
+function embed(params: OpenedMovie["params"]): void {
+  for (const name of embedded) {
+    player.removeAttribute(name);
+  }
+
+  const attributes = embeddingAttributes(params);
+  embedded = attributes.map(([name]) => name);
+  for (const [name, value] of attributes) {
+    player.setAttribute(name, value);
+  }
+}
 
 function play(movie: OpenedMovie): void {
   const generation = ++loadGeneration;
+  player.destroy();
+  const epoch = desktop.capture.epoch();
+  captureEpoch = epoch;
+  const capture = shellCapture(desktop.capture, epoch);
+  captureHosts.set(epoch, capture);
+  player.removeAttribute("allowcapture");
   airLaunch = movie.air ?? null;
   configure({
+    capture,
     sandboxType: movie.sandbox,
+    // No page here: the SWFs' relative URLs resolve against their own, as Flash's projector did.
+    relativeUrls: "movie",
     air: movie.air ? airHosts(movie.air, desktop.air) : null,
   });
   showFailure(null);
+  embed(movie.params);
   welcome.hidden = true;
   player.hidden = false;
   player.load(movie.url).then(
@@ -131,7 +177,11 @@ desktop.onClose(() => {
   }
 });
 const state = await desktop.start();
-configure({ build: state.build ?? undefined });
+configure({
+  build: state.build ?? undefined,
+  apiVersion: state.apiVersion,
+  bitmapResolution: state.bitmapResolution,
+});
 if (state.stage3D) {
   // The WebGL2 backend loads when a SWF first asks for a context, so that one that never does
   // starts without waiting for it.

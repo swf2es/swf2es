@@ -1,0 +1,93 @@
+---
+// How much runs as Flash does: the compatibility page's three figures, each in a cell over a
+// bar, from the repository's baselines as the site builds (compatibility.ts).
+import { base, compatibility, number, percent } from "../../site.ts";
+
+const { tamarin, corpus, api } = compatibility;
+const share = (done: number, of: number) => (of === 0 ? 0 : done / of);
+const figures = [
+  {
+    figure: percent(tamarin.all.done, tamarin.all.of),
+    name: "ActionScript 3",
+    text: `of ${number(tamarin.all.of)} Tamarin tests run as avmshell runs them`,
+    share: share(tamarin.all.done, tamarin.all.of),
+    href: `${base}compatibility/#actionscript-3`,
+  },
+  {
+    figure: percent(corpus.all.tests.done, corpus.all.tests.of),
+    name: "Ruffle's corpus",
+    text: `of ${number(corpus.all.tests.of)} tests trace every line as Flash Player did`,
+    share: share(corpus.all.tests.done, corpus.all.tests.of),
+    href: `${base}compatibility/#ruffles-test-corpus`,
+  },
+  {
+    figure: percent(api.members.done, api.members.of),
+    name: "The flash.* API",
+    text: `of ${number(api.members.of)} members implemented`,
+    share: share(api.members.done, api.members.of),
+    href: `${base}compatibility/#the-flash-api`,
+  },
+];
+---
+
+<section id="standing" class="chapter">
+  <div class="intro">
+    <h2>
+      How much of Flash runs.
+      <span>Worked out from the repository's tests each time the site builds.</span>
+    </h2>
+    <p>
+      Video streams and printing are not there yet, and some SWFs still draw or behave
+      differently.
+    </p>
+    <a class="more" href={`${base}compatibility/`}>See what runs</a>
+  </div>
+
+  <div class="cells">
+    {
+      figures.map((item) => (
+        <a href={item.href}>
+          <span class="figure">{item.figure}</span>
+          <span class="bar" style={`--fill: ${item.share * 100}%`} />
+          <strong>{item.name}</strong>
+          <span class="caption">{item.text}</span>
+        </a>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .cells a {
+    display: flex;
+    flex-direction: column;
+    text-decoration: none;
+  }
+
+  .bar {
+    margin: 1.5rem 0 1.25rem;
+  }
+
+  strong {
+    font-size: 0.9375rem;
+    font-weight: 500;
+  }
+
+  .caption {
+    margin-top: 0.25rem;
+  }
+
+  .figure {
+    transition: color 0.15s ease;
+  }
+
+  .cells a:hover .figure {
+    color: var(--swf2es-link);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .figure {
+      transition: none;
+    }
+  }
+</style>

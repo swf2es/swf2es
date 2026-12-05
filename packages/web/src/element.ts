@@ -1,13 +1,24 @@
 // <swf2es-player>: a SWF on a page as an <embed> showed one, with the
 // embedding's attributes, a load() and destroy() of its own, and the
 // SWF's ExternalInterface callbacks as methods on the element.
-import { definesInput, isAs3, readActions, readSwf, tags } from "@swf2es/format";
+import type { Codegen } from "@swf2es/codegen";
+import {
+  definesImports,
+  definesInput,
+  definesSound,
+  isAs3,
+  readActions,
+  readSwf,
+  tags,
+} from "@swf2es/format";
 import {
   type AirApplication,
   Avm1,
   type ExternalInterfaceHost,
   type FileSystemHost,
   type FullScreenHost,
+  type MenuItem,
+  nativeMemory,
   Player,
   Scripting,
   type WorkerHost,
@@ -16,8 +27,18 @@ import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
 import { AIR_DIRECTORIES, AirApp, airAppForSwf, elementWindow, namesAir } from "./air.js";
 import { type AirFiles, airFiles } from "./air-files.js";
 import { type AirItems, airItems } from "./air-items.js";
-import { cssLength, parseColor, parseFlashVars, quality, scriptAccess } from "./attributes.js";
 import {
+  apiVersion,
+  cssLength,
+  parseColor,
+  parseFlashVars,
+  quality,
+  relativeBase,
+  relativeUrls,
+  scriptAccess,
+} from "./attributes.js";
+import {
+  captureHost,
   codegenForPlayer,
   configuration,
   moduleCacheOptions,
@@ -27,9 +48,21 @@ import {
 import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
 import { fetchFor, fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
-import { type Look, Playback } from "./playback.js";
+import {
+  isMeterCorner,
+  METER_STYLE,
+  type MeterCorner,
+  nextCorner,
+  PerformanceMeter,
+  storeCorner,
+  storedCorner,
+  storedMeter,
+  storeMeter,
+} from "./meter.js";
+import { type FrameListener, type Look, Playback } from "./playback.js";
 import type { Stage3DSession } from "./stage3d.js";
 import { UncaughtReports } from "./uncaught.js";
+import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
 import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
 
 export const TAG = "swf2es-player";
@@ -69,6 +102,8 @@ const idOf = (e: HTMLElement): string => String(dom?.id?.call(e) ?? "");
 
 /** What one load holds, let go of all at once when the next load or destroy comes. */
 export interface Session {
+  /** The compiler its code is compiled by, an AS3 SWF's or an AVM1 SWF's; null for a SWF without code. */
+  codegen: Codegen | null;
   scripting: Scripting | null;
   player: Player | null;
   playback: Playback | null;
@@ -81,6 +116,8 @@ export interface Session {
   abort: AbortController;
   /** The Web Workers its SWF starts, let go of with it. */
   workers: WebWorkerHost | null;
+  /** Whether the browser holds its sound until the user's click or key (AudioHost's blocked). */
+  audioBlocked: boolean;
   /** The AIR application it plays (`loadAir`), its hosts made for this element; null for a SWF. */
   air: {
     app: AirApp;
@@ -145,7 +182,20 @@ export class Swf2esPlayerElement extends ElementBase {
     "bgcolor",
     "quality",
     "menu",
+    "unmuteprompt",
+    "performancemeter",
+    "allowcapture",
   ];
+
+  // For the tests alone, under a key no page types: whether anything hears the loop's frames,
+  // the page's frame listener or the meter, which the loop then measures for.
+  static {
+    Object.defineProperty(Swf2esPlayerElement.prototype, Symbol.for("swf2es.frameHook"), {
+      get(this: Swf2esPlayerElement): boolean {
+        return !!this.#session?.playback?.onFrame;
+      },
+    });
+  }
 
   #session: Session | null = null;
   #readiness = deferred();
@@ -155,6 +205,20 @@ export class Swf2esPlayerElement extends ElementBase {
   readonly #sizing: HTMLStyleElement;
   /** The stage's size once a SWF is read, the element's own where the page gives it none. */
   #stageSize: [number, number] | null = null;
+  /** The button over the player while its sound is held, made the first time it is. */
+  #prompt: UnmutePrompt | null = null;
+  #frameListener: FrameListener | null = null;
+  /** The performance meter, made the first time it shows. */
+  #meter: PerformanceMeter | null = null;
+  #meterShown = false;
+  /** Whether the meter shows by the viewer's choice, the menu's or the one kept, not a script's. */
+  #meterChosen = false;
+  /** The element's corner the meter sits in. */
+  #meterCorner: MeterCorner = "top-left";
+  /** Whether a script put the meter in its corner, which the viewer's kept corner then leaves. */
+  #cornerSet = false;
+  /** The page's frame listener and the meter's together, made once both listen. */
+  #bothListeners: FrameListener | null = null;
 
   constructor() {
     super();
@@ -163,7 +227,9 @@ export class Swf2esPlayerElement extends ElementBase {
     // :host's rules give way to the page's, which may size it as it likes.
     style.textContent =
       ":host { display: inline-block; position: relative; overflow: hidden; outline: none }" +
-      " .box { position: absolute; inset: 0; overflow: hidden }";
+      " .box { position: absolute; inset: 0; overflow: hidden }" +
+      UNMUTE_STYLE +
+      METER_STYLE;
     this.#sizing = document.createElement("style");
     this.#box = document.createElement("div");
     this.#box.className = "box";
@@ -175,6 +241,12 @@ export class Swf2esPlayerElement extends ElementBase {
         focus(this);
       }
     });
+    // A click or key on the element is the user's gesture too: the sound runs, held or still
+    // waiting to be told as held, and the SWF has the click or key as ever. A touch's gesture
+    // is its release.
+    for (const type of ["pointerdown", "pointerup", "keydown"]) {
+      this.addEventListener(type, (e) => this.#gesture(e), { capture: true });
+    }
   }
 
   /** Resolves once the SWF loading, or the next one asked for, plays; rejects if it fails. */
@@ -194,6 +266,216 @@ export class Swf2esPlayerElement extends ElementBase {
    */
   get gl(): WebGL2RenderingContext | null {
     return this.#session?.playback?.gl ?? null;
+  }
+
+  /**
+   * Told after each animation frame what the player did in it: the SWF's
+   * frames played, its frame rate, and the ms its frames and the drawing
+   * took (FrameStats), for a page's performance meter. The object is the
+   * same each time, overwritten by the next frame's: copy what is kept.
+   * It holds for every SWF the element plays until set to null, as it
+   * starts; unset, the player measures nothing. There is one: setting it
+   * replaces the one before.
+   */
+  get frameListener(): FrameListener | null {
+    return this.#frameListener;
+  }
+
+  set frameListener(listener: FrameListener | null) {
+    this.#frameListener = typeof listener === "function" ? listener : null;
+    this.#listen();
+  }
+
+  /**
+   * Whether the performance meter shows over the player: fps against the
+   * SWF's rate, the frames of them shown, the player's ms in a frame, draw
+   * calls, the JS heap and the WebAssembly memories. Off by default. The
+   * context menu's "Show stats" turns it on and keeps the viewer's choice,
+   * for every element of the origin, in localStorage; setting this shows
+   * or hides it for the page alone, keeping nothing. The element fires
+   * `performancemeterchange` as it shows or hides.
+   */
+  get performanceMeter(): boolean {
+    return this.#meterShown;
+  }
+
+  set performanceMeter(on: boolean) {
+    this.#meterChosen = false;
+    this.#showMeter(Boolean(on));
+  }
+
+  /**
+   * The corner of the player element the meter sits in, which in a
+   * letterboxed or noScale player may be in the bars beside the stage:
+   * "top-left", the default, "top-right", "bottom-left" or "bottom-right";
+   * another value is ignored.
+   * The context menu's "Move stats" moves it to the next and
+   * keeps the viewer's choice; setting this moves it for the page alone,
+   * keeping nothing, and fires `performancemeterchange`.
+   */
+  get performanceMeterCorner(): MeterCorner {
+    return this.#meterCorner;
+  }
+
+  set performanceMeterCorner(corner: MeterCorner) {
+    if (isMeterCorner(corner)) {
+      this.#cornerSet = true;
+      this.#placeMeter(corner);
+    }
+  }
+
+  /** The meter moved to `corner`, the page told where `tell` and it moved. */
+  #placeMeter(corner: MeterCorner, tell = true): void {
+    if (corner === this.#meterCorner) {
+      return;
+    }
+
+    this.#meterCorner = corner;
+    this.#meter?.place(corner);
+    if (tell) {
+      this.#changedMeter();
+    }
+  }
+
+  #changedMeter(): void {
+    dispatch(
+      this,
+      new CustomEvent("performancemeterchange", {
+        detail: { shown: this.#meterShown, corner: this.#meterCorner },
+      }),
+    );
+  }
+
+  /**
+   * The viewer's kept choice applied where the menu offers the meter, as a
+   * SWF starts and as the offer changes: read then, not as the element is
+   * connected, so that a page's configure() after its markup holds. Not
+   * offered, a meter the viewer's choice showed goes; a script's stays.
+   */
+  #applyChoice(): void {
+    const shown = this.#meterShown;
+    const corner = this.#meterCorner;
+    if (!this.#cornerSet) {
+      this.#placeMeter(this.#meterOffered() ? storedCorner() : "top-left", false);
+    }
+
+    if (this.#meterOffered()) {
+      if (!this.#meterShown && storedMeter()) {
+        this.#meterChosen = true;
+        this.#showMeter(true, false);
+      }
+    } else if (this.#meterChosen && this.#meterShown) {
+      this.#meterChosen = false;
+      this.#showMeter(false, false);
+    }
+
+    // Told once, and only of what shows differently: not of a hidden meter's corner.
+    if (this.#meterShown !== shown || (this.#meterShown && this.#meterCorner !== corner)) {
+      this.#changedMeter();
+    }
+  }
+
+  /** The meter shown or hidden, the page told where `tell`. */
+  #showMeter(on: boolean, tell = true): void {
+    const parent = this.#box.parentNode;
+    if (on === this.#meterShown || !parent) {
+      return;
+    }
+
+    this.#meterShown = on;
+    if (on) {
+      this.#meter ??= new PerformanceMeter(parent, () => this.wasmMemory);
+      this.#meter.place(this.#meterCorner);
+      const playback = this.#session?.playback;
+      this.#meter.attach(playback?.gl ?? null, !!playback);
+    }
+
+    this.#meter?.show(on);
+    this.#listen();
+    if (tell) {
+      this.#changedMeter();
+    }
+  }
+
+  /**
+   * The context menu's items for the meter, where it offers them: one to
+   * show or hide it and, while it shows, one to move it to the next corner.
+   * Flash's menus had no submenus, nor has this one. Each is the viewer's own
+   * choice, kept for the next time.
+   */
+  #meterMenu(): MenuItem[] {
+    if (!this.#meterOffered()) {
+      return [];
+    }
+
+    const items: MenuItem[] = [
+      {
+        caption: this.#meterShown ? "Hide stats" : "Show stats",
+        enabled: true,
+        select: () => {
+          const on = !this.#meterShown;
+          storeMeter(on);
+          this.#meterChosen = on;
+          this.#showMeter(on);
+        },
+      },
+    ];
+    if (this.#meterShown) {
+      items.push({
+        caption: "Move stats",
+        enabled: true,
+        select: () => {
+          const corner = nextCorner(this.#meterCorner);
+          storeCorner(corner);
+          this.#cornerSet = false;
+          this.#placeMeter(corner);
+        },
+      });
+    }
+
+    return items;
+  }
+
+  /** Whether the context menu offers the meter, by the element's attribute or the page's configuration. */
+  #meterOffered(): boolean {
+    const own = attribute(this, "performancemeter")?.trim().toLowerCase();
+    return own === "true" || (own !== "false" && configuration().performanceMeter !== false);
+  }
+
+  /** The playback told of each frame by whichever listen, the page's listener and the meter's. */
+  #listen(): void {
+    const playback = this.#session?.playback;
+    if (playback) {
+      playback.onFrame = this.#frameHook();
+    }
+  }
+
+  #frameHook(): FrameListener | null {
+    const meter = this.#meterShown ? this.#meter : null;
+    if (!meter) {
+      return this.#frameListener;
+    }
+
+    if (!this.#frameListener) {
+      return meter.heard;
+    }
+
+    this.#bothListeners ??= (stats) => {
+      this.#meter?.heard(stats);
+      this.#frameListener?.(stats);
+    };
+    return this.#bothListeners;
+  }
+
+  /**
+   * The bytes of the WebAssembly memories behind the player: its compiler's
+   * (`codegen`, 0 for a SWF without code or before a load), and the native
+   * modules' (`native`: bitmap kernels, tessellators, decoders, zlib), which
+   * every player on the page shares, its Flash Workers' left out, as their
+   * own threads hold them. A memory grows and never shrinks.
+   */
+  get wasmMemory(): { codegen: number; native: number } {
+    return { codegen: this.#session?.codegen?.memoryBytes() ?? 0, native: nativeMemory() };
   }
 
   get src(): string {
@@ -242,12 +524,28 @@ export class Swf2esPlayerElement extends ElementBase {
       this.#size();
     }
 
+    if (name === "allowcapture" && value?.toLowerCase() === "false") {
+      this.#session?.scripting?.captureLifetime.abort();
+    }
+
     if (name === "quality" && this.#session?.player) {
       this.#session.player.quality = quality(value);
     }
 
     if (name === "menu" && this.#session?.player) {
       this.#session.player.showDefaultContextMenu = value?.toLowerCase() !== "false";
+    }
+
+    if (name === "unmuteprompt") {
+      this.#showPrompt();
+      return;
+    }
+
+    // Taken from the viewer, the meter they turned on goes too, their choice kept for elsewhere;
+    // given back, it shows again.
+    if (name === "performancemeter") {
+      this.#applyChoice();
+      return;
     }
 
     this.#session?.playback?.changed();
@@ -287,6 +585,7 @@ export class Swf2esPlayerElement extends ElementBase {
 
     const ready = this.#readiness;
     const session: Session = {
+      codegen: null,
       scripting: null,
       player: null,
       playback: null,
@@ -296,6 +595,7 @@ export class Swf2esPlayerElement extends ElementBase {
       workers: null,
       abort: new AbortController(),
       air: null,
+      audioBlocked: false,
     };
     if (source instanceof AirApp) {
       this.#playAsAir(session, source, args, keep);
@@ -343,6 +643,8 @@ export class Swf2esPlayerElement extends ElementBase {
       const base = attribute(this, "base");
       let bytes: Uint8Array;
       let url: string;
+      // From the URL it came from, where it came from one.
+      let fetched: string | null = null;
       if (session.air) {
         // The content SWF, by the app: URL adl names it with.
         const content = session.air.app.descriptor.content;
@@ -352,10 +654,11 @@ export class Swf2esPlayerElement extends ElementBase {
         throw new Error("swf2es: nothing to play");
       } else if (typeof source === "string" || source instanceof URL) {
         ({ bytes, url } = await fetchMovie(new URL(source, pageUrl).href, session.abort.signal));
+        fetched = url;
       } else {
-        // A copy: the page may reuse its buffer.
+        // A copy: the page may reuse its buffer; its URL is `base`'s, else the page's.
         bytes = new Uint8Array(source instanceof Uint8Array ? source : new Uint8Array(source));
-        url = base ? new URL(base, pageUrl).href : pageUrl;
+        url = relativeBase(base, null, pageUrl, "movie") ?? pageUrl;
       }
 
       if (!current()) {
@@ -363,6 +666,21 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       const swf = readSwf(bytes);
+      // A SWF with no code still needs its VM for the input its buttons and fields take.
+      // So does one with a sound of its own, which its VM's SoundHost plays, and one that
+      // imports from another SWF, whose code it links.
+      const scripted =
+        isAs3(swf) &&
+        (definesInput(swf) ||
+          definesSound(swf) ||
+          definesImports(swf) ||
+          swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2));
+      // Made now, the module cache opens its database while the compiler and
+      // the libraries load: open by the first read, or, hanging, a miss.
+      if (scripted) {
+        moduleCacheOptions(this.#cached());
+      }
+
       // A SWF that names what only AIR has plays as an AIR application, as
       // adl would run it, rather than fail as Flash Player's plugin does.
       if (!session.air && !configuration().air && isAs3(swf) && namesAir(swf)) {
@@ -370,6 +688,16 @@ export class Swf2esPlayerElement extends ElementBase {
         this.#playAsAir(session, app, [], true);
         url = `app:/${encodeURIComponent(app.descriptor.content)}`;
       }
+
+      // Where every SWF's relative URLs resolve: an AIR application's each its own.
+      const baseUrl = session.air
+        ? null
+        : relativeBase(
+            base,
+            fetched,
+            pageUrl,
+            relativeUrls(attribute(this, "relativeurls"), configuration().relativeUrls),
+          );
 
       // What the application wrote and kept when it last played, before it plays.
       if (session.air) {
@@ -386,11 +714,6 @@ export class Swf2esPlayerElement extends ElementBase {
         descriptor?.height ?? Math.round((swf.frameSize.yMax - swf.frameSize.yMin) / 20),
       ];
       this.#size();
-      // A SWF with no code still needs its VM for the input its buttons and fields take.
-      const scripted =
-        isAs3(swf) &&
-        (definesInput(swf) ||
-          swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2));
       if (scripted) {
         const stage3D = configuration().stage3D;
         const [codegen, abcs, stage3DModule] = await Promise.all([
@@ -409,7 +732,16 @@ export class Swf2esPlayerElement extends ElementBase {
         }
 
         session.workers = host;
-        session.scripting = this.#scripting(session, codegen, url, pageUrl, host);
+        session.codegen = codegen;
+        session.scripting = this.#scripting(
+          session,
+          codegen,
+          url,
+          baseUrl,
+          pageUrl,
+          host,
+          swf.header.version,
+        );
         if (stage3D && stage3DModule) {
           session.stage3D = new stage3DModule.Stage3DSession(
             this.#box,
@@ -424,24 +756,33 @@ export class Swf2esPlayerElement extends ElementBase {
         }
       }
 
-      // An AVM1 SWF's actions, compiled by the same codegen.
+      // An AVM1 SWF's actions, compiled by the same codegen; one with none still needs its VM
+      // for its buttons' and fields' input, and to play its sounds.
       let avm1: Avm1 | null = null;
-      if (!isAs3(swf) && (readActions(swf).blocks.length > 0 || definesInput(swf))) {
+      if (
+        !isAs3(swf) &&
+        (readActions(swf).blocks.length > 0 ||
+          definesInput(swf) ||
+          definesSound(swf) ||
+          definesImports(swf))
+      ) {
         const codegen = await codegenForPlayer();
         if (!current()) {
           return;
         }
+
+        session.codegen = codegen;
 
         // Its URL keys its SharedObjects, as a page's AS3 SWFs' are. Its
         // fscommand, getURL and ExternalInterface reach the page as an AS3
         // SWF's do: "quit" goes to the page, as a plug-in's did, and stops
         // nothing.
         const { internal, offline, allows, objectID } = this.#access(pageUrl);
-        const base = attribute(this, "base");
         avm1 = new Avm1(codegen, {
           url,
           parameters: parseFlashVars(attribute(this, "flashvars")),
-          base: base ? new URL(base, pageUrl).href : undefined,
+          // Without a base of the page's, its own URL.
+          base: baseUrl ?? undefined,
           // XML, LoadVars and XMLSocket reach the network as an AS3 SWF's loads and sockets do.
           fetch: fetchFor(session, offline),
           socket: offline ? undefined : socketHost(),
@@ -456,10 +797,15 @@ export class Swf2esPlayerElement extends ElementBase {
           navigate: internal ? null : undefined,
           fileHost: configuration().fileHost,
           externalInterface: this.#externalInterface(session, objectID, allows),
+          sandboxType: session.air ? "application" : configuration().sandboxType,
         });
       }
 
       session.player = new Player(bytes, session.scripting, avm1);
+      const audio = session.player.audio;
+      if (audio) {
+        audio.onBlocked = (blocked) => this.#audioBlocked(session, blocked);
+      }
       // A page reloaded or closed never destroys its players: SharedObjects
       // a script did not flush are written as it goes, as Flash wrote them as
       // a SWF closed, and as it is hidden, the last a phone may tell.
@@ -478,6 +824,7 @@ export class Swf2esPlayerElement extends ElementBase {
       session.player.quality = quality(attribute(this, "quality"));
       session.player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
       session.player.build = configuration().build ?? null;
+      session.player.hostMenu = () => this.#meterMenu();
       const playback = await Playback.create(
         this.#box,
         session.player,
@@ -492,6 +839,12 @@ export class Swf2esPlayerElement extends ElementBase {
       }
 
       session.playback = playback;
+      playback.onFrame = this.#frameHook();
+      if (this.#meterShown) {
+        this.#meter?.attach(playback.gl, true);
+      }
+
+      this.#applyChoice();
       // The workers started ahead, loaded before a script may wait for one;
       // a script that never says it loaded does not keep the SWF from playing.
       if (session.workers) {
@@ -523,19 +876,69 @@ export class Swf2esPlayerElement extends ElementBase {
     }
   }
 
-  /** The scripting of a load from `url`, its ExternalInterface and fscommand the page's only for the SWFs it lets script it. */
+  /**
+   * The browser holds `session`'s sound until the user's click or key, or
+   * no longer: the page told by `audioblocked` and `audiounblocked`, and the
+   * button shown over the player meanwhile, unless the page or the element
+   * says not to.
+   */
+  #audioBlocked(session: Session, blocked: boolean): void {
+    if (this.#session !== session || session.audioBlocked === blocked) {
+      return;
+    }
+
+    session.audioBlocked = blocked;
+    this.#showPrompt();
+    dispatch(this, new Event(blocked ? "audioblocked" : "audiounblocked"));
+  }
+
+  /** The unmute button shown while the sound is held, where the `unmuteprompt` attribute or the page's configuration allows it. */
+  #showPrompt(): void {
+    const own = attribute(this, "unmuteprompt")?.trim().toLowerCase();
+    const allowed = own === "true" || (own !== "false" && configuration().unmutePrompt !== false);
+    if (!(allowed && this.#session?.audioBlocked)) {
+      this.#prompt?.hide();
+      return;
+    }
+
+    this.#prompt ??= new UnmutePrompt(this.#box.parentNode as ShadowRoot, () => {
+      // The focus goes from the button to the element, where the SWF's keys are, and stays
+      // within it: the button hides only once the sound runs, and the SWF is not deactivated.
+      focus(this);
+      this.#unmute();
+    });
+    this.#prompt.show();
+  }
+
+  /** A click or key on the element, the user's gesture, in which the browser lets a suspended device run. */
+  #gesture(event: Event): void {
+    if (this.#session && !this.#prompt?.holds(event)) {
+      this.#unmute();
+    }
+  }
+
+  #unmute(): void {
+    this.#session?.player?.audio?.resume?.();
+  }
+
+  /**
+   * The scripting of a load from `url`, a root SWF of `swfVersion`, its
+   * ExternalInterface and fscommand the page's only for the SWFs it lets
+   * script it.
+   */
   #scripting(
     session: Session,
     codegen: Awaited<ReturnType<typeof codegenForPlayer>>,
     url: string,
+    base: string | null,
     pageUrl: string,
     workerHost: WorkerHost | null,
+    swfVersion: number,
   ): Scripting {
     const { internal, offline, allows, objectID } = this.#access(pageUrl);
-    const base = attribute(this, "base");
     const scripting = new Scripting(codegen, {
       url,
-      base: base ? new URL(base, pageUrl).href : undefined,
+      base: base ?? undefined,
       parameters: parseFlashVars(attribute(this, "flashvars")),
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
@@ -547,6 +950,7 @@ export class Swf2esPlayerElement extends ElementBase {
       encryptedStore: session.air?.items ?? configuration().air?.encryptedStore,
       socket: offline ? undefined : socketHost(),
       webSocket: offline ? null : configuration().webSockets,
+      capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
       navigate: internal ? null : undefined,
       fileHost: configuration().fileHost,
       sendToUrl: !internal,
@@ -558,10 +962,19 @@ export class Swf2esPlayerElement extends ElementBase {
       },
       onUncaught: (error) => this.#report(session, error),
       fullScreen: this.#fullScreen(session),
-      lazyCompilation: configuration().lazyCompilation,
+      apiVersion: apiVersion(attribute(this, "apiversion"), configuration().apiVersion),
+      swfVersion,
       workerHost,
-      ...moduleCacheOptions(),
+      ...moduleCacheOptions(this.#cached()),
     });
+    if (
+      attribute(this, "allowcapture")?.toLowerCase() === "false" ||
+      configuration().allowCapture === false ||
+      configuration().capture === null
+    ) {
+      scripting.captureLifetime.abort();
+    }
+
     return scripting;
   }
 
@@ -703,6 +1116,16 @@ export class Swf2esPlayerElement extends ElementBase {
       default:
         return configuration().workers !== false;
     }
+  }
+
+  /**
+   * Whether the SWFs the element plays next may use the page's module
+   * cache: not with `cache="false"`, which a page whose players are in its
+   * markup, and so start before its scripts could configure them, needs;
+   * any other value leaves it to the page's configuration.
+   */
+  #cached(): boolean {
+    return attribute(this, "cache")?.trim().toLowerCase() !== "false";
   }
 
   /** What the element's attributes let a SWF reach of its page and the network. */
@@ -851,6 +1274,10 @@ export class Swf2esPlayerElement extends ElementBase {
 
     session.callbacks.clear();
     session.abort.abort();
+    if (session.playback) {
+      this.#meter?.attach(null, false);
+    }
+
     session.playback?.destroy();
     session.stage3D?.destroy();
     session.player?.destroy();
@@ -858,7 +1285,13 @@ export class Swf2esPlayerElement extends ElementBase {
     // Its scripting let it go already, if it had any: a release counts once.
     session.workers?.release?.();
     session.air?.release();
+    this.#prompt?.hide();
     this.#box.style.background = "";
+    // Its sound is held no more, gone with it: each audioblocked has its audiounblocked.
+    if (session.audioBlocked) {
+      session.audioBlocked = false;
+      dispatch(this, new Event("audiounblocked"));
+    }
   }
 }
 

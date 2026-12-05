@@ -8,7 +8,36 @@
 // - fresh: each child played whole in a player of its own, in turn, as
 //   the corpus's runner plays its tests in one document;
 // - avm1: the same with AVM1 SWFs, each of frames of DoAction blocks; nor
-//   may the WebAssembly memories the page holds, codegen's, grow with them.
+//   may the WebAssembly memories the page holds, codegen's, grow with them;
+// - avm1movie: loader's, AVM1 movies in its Loader, each kept a few frames
+//   with what an AVM1 movie leaves running, Key, Mouse and Stage
+//   listeners, a LocalConnection, a sound, a SharedObject, a clip it draws
+//   and, one kind in three, an interval, then let go of by unload() and
+//   unloadAndStop() in turn, in ENTER_FRAME or EXIT_FRAME, which must take
+//   all of it. Each has an onUnload, which Flash lets a movie go by: one
+//   without keeps what listens running after it is unloaded.
+//
+// And what an online game does with each player's gear, never unloading
+// it: KINDS gear SWFs, each a symbol of a class with shapes and a bitmap
+// on its timeline, a few on the stage at once, each kept some frames and
+// then let go of, a load each:
+//
+// - dropped: each in a Loader of its own, the Loader on the stage, then
+//   off it and forgotten, the Loader neither unloaded nor stopped;
+// - shared: all into one application domain by a few Loaders, each
+//   loading the next into itself, the domain's instance of the gear's
+//   class on the stage instead, so that the same SWFs load into it over
+//   and over: its first load's classes are the domain's, as in Flash, and
+//   those after must go once let go of;
+// - churn: each gear loaded once into that domain and kept, instances of
+//   its class made and dropped every frame, each a load.
+//
+// And a renderer that shows bitmaps at the display's resolution:
+//
+// - bitmaps: cards, each a Sprite that draws its child art into a
+//   BitmapData of its own and shows it scaled up, put on the stage and
+//   dropped without dispose(); what each card's texture and record hold
+//   must go with it, and the texture held must not grow with the cards.
 //
 // And that what lives on still works once the rest is collected:
 //
@@ -21,9 +50,10 @@
 // its compiled code is tens of kilobytes, and run, not just loaded. The
 // heap is measured after WARM loads and again after LOADS, and each mode
 // fails if it grew by more than BOUND bytes a load in between; where one
-// player loads them all, also if codegen's memory grew past what it took
-// after WARM loads, or 32 MiB if that was less, which wasm never
-// gives back: the compiler must reuse what each load's ABC took.
+// player loads them all, also if what codegen's live ABCs hold of its
+// memory grew by more than BOUND bytes a load, or its memory grew past
+// what it took after WARM loads, or 32 MiB if that was less, which wasm
+// never gives back: the compiler must reuse what each load's ABC took.
 //
 // --snapshots DIR writes a heap snapshot at each measure,
 // for DevTools' Memory panel to compare and find what keeps a load's objects.
@@ -32,7 +62,9 @@
 //   node tests/player/leak.ts [--loads N] [--snapshots DIR] [--cache] [mode...]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 import { Avm1Assembler } from "../avm1-assembler.ts";
+import { flashAssembler, script } from "../avm1-script.ts";
 import * as w from "../swf-writer.ts";
 import { bare, probeFont } from "./cases.ts";
 import { withSteppedPage } from "./chrome.ts";
@@ -60,17 +92,26 @@ const WARM = 10;
 const BOUND = 64 * 1024;
 /**
  * What codegen's memory may grow to over the loads without failing, if it
- * was smaller after the warm ones. Wasm memory is a high-water mark, and
- * compiling the libraries takes it to 32 MiB, within which the compiler's
- * compactions then keep it. Read from a module cache, the libraries are
- * not compiled, and it starts at 8 MiB: dead domains building up before a
- * compaction, and a compaction making new tables beside the old, then take
- * it to 16 MiB after some 20 loads, and to 32 after some hundreds or not
- * at all, never further in 4,000. A leak would pass it, but only a large
- * one: from a start of 8 or 16 MiB, some 80 KB a load over 300 loads is
- * hidden, which the run without the cache, starting at 32 MiB, does catch.
+ * was smaller after the warm ones. Wasm memory is a high-water mark. On
+ * this page, the libraries compiled a part of each module at a time and
+ * the warm loads after them, it is at 16 MiB; read from a module cache
+ * (--cache), the libraries are not compiled and it starts at 8. Uncached,
+ * it then stays at 16 in every mode but the shared gear's, so 16 MiB is
+ * the ceiling: a leak outside the domain's tables of a few tens of KB a
+ * load crosses it over 300 loads. The live ABCs' weight, held to BOUND a
+ * load, sees one in the tables.
  */
-const CODEGEN_CEILING = 32 * 1024 * 1024;
+// The compiler grows by individual pages and reached 16.4–16.9 MiB on the 300-load workloads.
+const CODEGEN_CEILING = 18 * 1024 * 1024;
+/**
+ * The ceiling where compactions raise the high-water mark: the shared gear
+ * uncached, whose dead domains building up before a compaction take it
+ * from 16 to some 20 MiB within 300 loads, a compaction moving the domain
+ * to a new instance of the size its live ABCs need; and with the cache,
+ * where it starts at 8. A compaction in place, before there was a new
+ * instance to move to, took it to 32.
+ */
+const COMPACTING_CEILING = 32 * 1024 * 1024;
 
 function child(name: string): string {
   const methods = Array.from(
@@ -123,10 +164,22 @@ const keptChild = `package {
 // has collected the garbage between and the font is registered.
 const kept = readFileSync(new URL("./scripts/LeakKept.as", import.meta.url), "utf8");
 
+/** A gear's class: a symbol whose constructor runs METHODS / 5 methods of its own. */
+function gear(name: string): string {
+  return child(name)
+    .replace("flash.display.Sprite", "flash.display.MovieClip")
+    .replace("extends Sprite", "extends MovieClip")
+    .replace(/total \+= m(\d+)\(total\);\s*/g, (call, i) => (i % 5 === 0 ? call : ""));
+}
+
 const names = Array.from({ length: KINDS }, (_, i) => `LeakChild${i}`);
+const gearNames = Array.from({ length: KINDS }, (_, i) => `LeakGear${i}`);
 const abcs = compileScripts([
+  "LeakGear",
+  ...gearNames.map((name) => ({ name, source: gear(name) })),
   { name: "LeakMain", source: main },
   { name: "LeakKept", source: kept },
+  "LeakBitmaps",
   { name: "LeakKeptChild", source: keptChild },
   {
     name: "LeakProbe",
@@ -154,6 +207,10 @@ const mainSwf = oneFrame([
   w.doAbc(abcs.get("LeakMain") as Uint8Array, "LeakMain"),
   w.symbolClass([[0, "LeakMain"]]),
 ]);
+const bitmapsSwf = oneFrame([
+  w.doAbc(abcs.get("LeakBitmaps") as Uint8Array, "LeakBitmaps"),
+  w.symbolClass([[0, "LeakBitmaps"]]),
+]);
 const keptSwf = oneFrame([
   w.doAbc(abcs.get("LeakKept") as Uint8Array, "LeakKept"),
   w.symbolClass([[0, "LeakKept"]]),
@@ -170,6 +227,56 @@ writeFileSync(
     w.symbolClass([[1, "LeakProbe"]]),
   ]),
 );
+
+// Gear SWFs: a 16 by 16 bitmap of the kind's own colours, a shape it
+// fills and an outlined one, in the symbol of the gear's class, which the
+// SWF's timeline places too.
+gearNames.forEach((name, i) => {
+  const argb = new Uint8Array(16 * 16 * 4);
+  for (let p = 0; p < 256; p++) {
+    argb.set([255, (p * 7 + i * 40) & 0xff, (p * 13) & 0xff, (p * 29 + i) & 0xff], p * 4);
+  }
+
+  const square: w.PathCommand[] = [
+    { move: [0, 0] },
+    { line: [600, 0] },
+    { line: [600, 600] },
+    { line: [0, 600] },
+    { line: [0, 0] },
+  ];
+  writeFileSync(
+    `${served}gear-${i}.swf`,
+    oneFrame([
+      w.tag(36, Uint8Array.from([1, 0, 5, 16, 0, 16, 0, ...deflateSync(argb)]), true),
+      w.shape({
+        id: 2,
+        bounds: [0, 600, 0, 600],
+        fills: [{ type: 0x41, bitmap: 1, matrix: { a: 37.5, d: 37.5 } }],
+        paths: [{ fill1: 1, commands: square }],
+      }),
+      w.shape({
+        id: 3,
+        version: 3,
+        bounds: [-20, 620, -20, 620],
+        fills: [0x80000000 + i * 0x0b0d07],
+        lines: [{ width: 40, color: 0xff000000 + i * 0x070b0d }],
+        paths: [{ fill1: 1, line: 1, commands: square }],
+      }),
+      w.doAbc(abcs.get(name) as Uint8Array, name),
+      w.sprite(4, 1, [
+        w.place({ depth: 1, character: 2 }),
+        w.place({ depth: 2, character: 3, matrix: { tx: 300, ty: 300 } }),
+        w.showFrame(),
+      ]),
+      w.symbolClass([[4, name]]),
+      w.place({ depth: 1, character: 4 }),
+    ]),
+  );
+});
+const gearSwf = oneFrame([
+  w.doAbc(abcs.get("LeakGear") as Uint8Array, "LeakGear"),
+  w.symbolClass([[0, "LeakGear"]]),
+]);
 
 // AVM1 SWFs of KINDS kinds, each of frames whose DoAction blocks trace.
 const avm1Children = names.map((name, i) =>
@@ -199,6 +306,52 @@ const avm1Children = names.map((name, i) =>
   }),
 );
 
+// AVM1 movies of KINDS kinds for an AS3 Loader, each starting what a movie
+// leaves running, with METHODS / 5 functions of its kind to compile.
+names.forEach((name, i) => {
+  const functions = Array.from(
+    { length: METHODS / 5 },
+    (_, k) => `function f${k}(x) { return x * ${k} + "${name}".length; }`,
+  ).join("\n");
+  const calls = Array.from({ length: METHODS / 5 }, (_, k) => `total += f${k}(total);`).join("\n");
+  const source = `${functions}
+var total = 0;
+${calls}
+var ef = 0;
+var data = [];
+for (var n = 0; n < 10000; n++) { data.push({ n: n, s: "${name}" + n }); }
+${i % 3 === 0 ? "setInterval(function () { ef++; }, 5);" : ""}
+this.onUnload = function () { ef = 0; };
+var keys = {}; keys.onKeyDown = function () { ef++; }; Key.addListener(keys);
+var mouse = {}; mouse.onMouseMove = function () { ef++; }; Mouse.addListener(mouse);
+var stage = {}; stage.onResize = function () { ef++; }; Stage.addListener(stage);
+var lc = new LocalConnection(); lc.connect("leak${i}");
+var sound = new Sound(this); sound.attachSound("tone"); sound.start(0, 100);
+var so = SharedObject.getLocal("leak"); so.data.total = total;
+this.createEmptyMovieClip("c", 1);
+c.beginFill(0xff0000); c.moveTo(0, 0); c.lineTo(10, 0); c.lineTo(10, 10); c.endFill();
+c.onEnterFrame = function () { this._x++; };
+this.onEnterFrame = function () { ef++; };
+stop();`;
+  writeFileSync(
+    `${served}avm1-movie-${i}.swf`,
+    w.swf({
+      version: 8,
+      width: 100,
+      height: 50,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        w.defineSound(1, { rate: 0, samples: 551 }, new Uint8Array(551).fill(128)),
+        w.exportAssets([[1, "tone"]]),
+        w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]),
+        w.showFrame(),
+        w.end(),
+      ],
+    }),
+  );
+});
+
 const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 let failed = false;
 
@@ -221,7 +374,17 @@ await withSteppedPage(
       );
     }
 
-    for (const mode of ["loader", "same", "fresh", "avm1"]) {
+    for (const mode of [
+      "loader",
+      "same",
+      "fresh",
+      "avm1",
+      "avm1movie",
+      "dropped",
+      "shared",
+      "churn",
+      "bitmaps",
+    ]) {
       if (modes.length && !modes.includes(mode)) {
         continue;
       }
@@ -230,7 +393,9 @@ await withSteppedPage(
       // where one player loads them all, and when the warm loads ended.
       const heaps: number[] = [];
       const codegen: number[] = [];
+      const live: number[] = [];
       const memories: number[] = [];
+      const display: number[] = [];
       let warmed = 0;
       let error: string | null = null;
       const measure = async (n: number) => {
@@ -256,11 +421,18 @@ await withSteppedPage(
           }
         }
       } else {
-        error = await page.open(
-          mainSwf,
-          `/leak/main.swf?kinds=${mode === "same" ? 1 : KINDS}`,
-          cached,
-        );
+        error =
+          mode === "loader" || mode === "same" || mode === "avm1movie"
+            ? await page.open(
+                mainSwf,
+                mode === "avm1movie"
+                  ? `/leak/main.swf?kinds=${KINDS}&prefix=avm1-movie-&keep=3&vary=1`
+                  : `/leak/main.swf?kinds=${mode === "same" ? 1 : KINDS}`,
+                cached,
+              )
+            : mode === "bitmaps"
+              ? await page.open(bitmapsSwf, "/leak/bitmaps.swf", cached, true)
+              : await page.open(gearSwf, `/leak/gear.swf?mode=${mode}&kinds=${KINDS}`, cached);
         for (const n of [WARM, LOADS]) {
           if (error) {
             break;
@@ -270,6 +442,13 @@ await withSteppedPage(
           error = stepped.error ?? (stepped.lines < n ? `only ${stepped.lines} loads` : null);
           codegen.push(stepped.codegen);
           await measure(n);
+          // After the collection measure made, as what codegen keeps of a
+          // domain it has not evicted goes only with the domain.
+          live.push((await page.step(0, 0)).live);
+          // The textures of the cards collected let go of as a frame starts.
+          if (mode === "bitmaps") {
+            display.push((await page.step(Number.MAX_SAFE_INTEGER, 2)).display);
+          }
         }
 
         await page.close();
@@ -285,17 +464,26 @@ await withSteppedPage(
       const perLoad = (heaps[1] - heaps[0]) / loads;
       const ms = (performance.now() - warmed) / loads;
       const ok = perLoad <= BOUND;
-      const codegenOk = codegen.length < 2 || codegen[1] <= Math.max(codegen[0], CODEGEN_CEILING);
+      const liveOk = live.length < 2 || (live[1] - live[0]) / loads <= BOUND;
+      const ceiling = cached || mode === "shared" ? COMPACTING_CEILING : CODEGEN_CEILING;
+      const codegenOk =
+        liveOk && (codegen.length < 2 || codegen[1] <= Math.max(codegen[0], ceiling));
       const memoriesOk = memories.length < 2 || memories[1] <= memories[0];
-      failed ||= !ok || !codegenOk || !memoriesOk;
+      // At most the cards on the stage and those just off it: none of those collected.
+      const displayOk = display.length < 2 || display[1] <= display[0];
+      failed ||= !ok || !codegenOk || !memoriesOk || !displayOk;
       console.log(
         `${mode}: heap ${mb(heaps[0])} after ${WARM} loads, ${mb(heaps[1])} after ${LOADS}, ` +
           `${(perLoad / 1024).toFixed(1)} KB a load${ok ? "" : ` (more than ${BOUND / 1024} KB)`}; ` +
           (codegen.length
-            ? `codegen ${mb(codegen[0])} to ${mb(codegen[1])}${codegenOk ? "" : " (grew)"}; `
+            ? `codegen ${mb(codegen[0])} to ${mb(codegen[1])}, its live ABCs' ` +
+              `${mb(live[0])} to ${mb(live[1])}${codegenOk ? "" : " (grew)"}; `
             : "") +
           (memories.length
             ? `wasm memories ${memories[0]} to ${memories[1]}${memoriesOk ? "" : " (grew)"}; `
+            : "") +
+          (display.length
+            ? `bitmaps at display resolution ${mb(display[0])} to ${mb(display[1])}${displayOk ? "" : " (grew)"}; `
             : "") +
           `${ms.toFixed(1)} ms a load`,
       );

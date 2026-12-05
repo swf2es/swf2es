@@ -4,6 +4,9 @@ import {
   HELD,
   HOLD_POP,
   HOLD_PUSH,
+  operandBelow,
+  operandMode,
+  operandSolid,
   RUN,
   STENCIL_POP,
   STENCIL_PUSH,
@@ -545,8 +548,11 @@ export class HeldLayers {
     state.stencil(null);
   }
 
-  /** Held output `held` composited onto `under`, bound, in blend mode `mode`, coloured by `row`. */
-  compositeHeld(held: number, under: Open, mode: number, row: number): void {
+  /**
+   * Held output `held` composited onto `under`, bound, in blend mode and
+   * below `operand` (modeWithBelow), coloured by `row`.
+   */
+  compositeHeld(held: number, under: Open, operand: number, row: number): void {
     const hold = this.holds[held];
     const result = hold.result;
     if (!result) {
@@ -561,7 +567,9 @@ export class HeldLayers {
     open.height = hold.height;
     open.ox = result.x;
     open.oy = result.y;
-    this.compositor.compositeLayer(open, under, mode, row);
+    open.below = operandBelow(operand);
+    open.solid = operandSolid(operand);
+    this.compositor.compositeLayer(open, under, operandMode(operand), row);
   }
 
   /**

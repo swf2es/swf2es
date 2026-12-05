@@ -22,6 +22,18 @@ export const HARDLIGHT = 13;
  * alone takes it, never a draw or a kept layer, whose modes are bytes.
  */
 export const KERNEL = 14;
+
+/**
+ * In a layer drawn for its blend mode alone (SceneList.fresh), adl shows a
+ * pixel one object alone drew as that object is, in any mode, but what is
+ * drawn over it later reads it as the object's mode would have left it over
+ * nothing: an invert's as white (BELOW_INVERTED), a subtract's as black
+ * (BELOW_SUBTRACTED), an erase's or alpha's as clear (BELOW_CLEARED), each
+ * at the object's alpha. SceneList.below.
+ */
+export const BELOW_INVERTED = 1;
+export const BELOW_SUBTRACTED = 2;
+export const BELOW_CLEARED = 3;
 /**
  * Not Flash's: an alpha mask's layer composited onto the unfiltered layer
  * that ends after it, the layer of what it masks, keeping only what the
@@ -30,6 +42,29 @@ export const KERNEL = 14;
  * takes it; negative, as no blend mode's number is.
  */
 export const ALPHA_MASK = -2;
+
+/**
+ * Whether a layer of one flat geometry (GeometryData.flat) in blend mode
+ * `mode` may be drawn straight onto what is below instead: each pixel's
+ * blend of what covers it in part then is that of its layer's pixel, as
+ * adl's is (WebGLBackend.blendDirect).
+ */
+export function blendsDirect(mode: number): boolean {
+  switch (mode) {
+    case ADD:
+    case SCREEN:
+    case MULTIPLY:
+    case LIGHTEN:
+    case DARKEN:
+    case DIFFERENCE:
+    case OVERLAY:
+    case HARDLIGHT:
+    case INVERT:
+      return true;
+    default:
+      return false;
+  }
+}
 
 /** Flash's blend mode names, by their number here. */
 export const BLEND_NAMES = [
@@ -111,6 +146,12 @@ export const SNAP = 32;
  * draws one.
  */
 export const SHADED = 64;
+/**
+ * A radial gradient's draw, whose row says so (Rows.radial): drawn by a
+ * fill program that finds each fragment's place on its ramp, which the
+ * plain fill program leaves out (webgl/programs.ts, radialFillFragment).
+ */
+export const RADIAL_FILL = 128;
 
 /**
  * Which pixels a filtered layer's object covers (SceneList.wholes): those
@@ -121,6 +162,12 @@ export const SHADED = 64;
 export const NO_WHOLE = 0;
 export const WHOLE_SMOOTH = 1;
 export const WHOLE_ALIASED = 2;
+
+/**
+ * Draws of a span from which SceneList.appendDraws copies its columns
+ * through views: below it, copying by index costs less than making them.
+ */
+const SPAN_VIEW_DRAWS = 64;
 
 /**
  * A frame's drawing in order: each entry a geometry drawn under a row with
@@ -150,6 +197,34 @@ export class SceneList {
    */
   wholes = new Uint8Array(16);
   /**
+   * Whether each layer is drawn as a layer whatever it holds, never straight
+   * onto what is below (WebGLBackend.blendDirect): a blend over what Flash
+   * keeps a bitmap of, which it blends as one picture.
+   */
+  groups = new Uint8Array(16);
+  /**
+   * Whether each layer is one Flash draws for its blend mode alone, of no
+   * filters, alpha mask or bitmap of its own: there a pixel nothing in it
+   * has drawn takes what is blended onto it as it is, in any mode
+   * (programs.ts, BLEND_FRONT).
+   */
+  fresh = new Uint8Array(16);
+  /**
+   * How a layer in a fresh one reads the pixels below it there, where all
+   * that lies under it there are blends each alone on its pixels and in one
+   * of the modes whose pixel adl reads otherwise than it shows it
+   * (BELOW_INVERTED and the rest, measureLayers); else 0, as it is stored.
+   */
+  below = new Uint8Array(16);
+  /**
+   * Whether each filtered layer, or kept output, covers the bitmap Flash
+   * draws its object's filters into, as their padding is that bitmap's on
+   * every side: its clear pixels are then that bitmap's, which an alpha
+   * blend clears what is below by and a blend over a fresh layer reads it
+   * through (programs.ts, BLEND_FRONT), as it does a pixel it draws.
+   */
+  solids = new Uint8Array(16);
+  /**
    * Each whole layer's object, Flash's bitmap of it, uncut by the target:
    * x, y, width and height in target pixels, as measureLayers finds it.
    */
@@ -178,13 +253,92 @@ export class SceneList {
   }
 
   /**
-   * A layer begun, padded for its filters (or -1), over whole units as
-   * `whole` says (wholes), its rectangle none till measured (layerRect):
-   * its number.
+   * Entries `first` to `end` of `from`, draws alone, written after these as
+   * they were, each naming its row `rowShift` on: a span a frame before
+   * wrote, its rows put elsewhere (docs/renderer.md, "Spans"). A boundary
+   * names layers and draws by number, which a span does not move yet.
    */
-  layerBegin(padding = -1, keep = -1, whole = NO_WHOLE): number {
+  appendDraws(from: SceneList, first: number, end: number, rowShift: number): void {
+    const at = this.length;
+    const length = at + end - first;
+    while (length > this.geometry.length) {
+      this.geometry = grow(this.geometry);
+      this.row = grow(this.row);
+      this.blend = grow(this.blend);
+      this.texture = grow(this.texture);
+      this.sampler = grow(this.sampler);
+      this.kind = grow(this.kind);
+    }
+
+    const kinds = from.kind;
+    const rows = from.row;
+    const kind = this.kind;
+    const row = this.row;
+    if (end - first >= SPAN_VIEW_DRAWS) {
+      // A long span's other columns through views, which copy them much faster than by index.
+      for (let e = first, to = at; e < end; e++, to++) {
+        if (kinds[e] !== DRAW) {
+          throw new Error(`entry ${e} of a span is no draw, which a span cannot move`);
+        }
+
+        kind[to] = DRAW;
+        row[to] = rows[e] + rowShift;
+      }
+
+      this.geometry.set(from.geometry.subarray(first, end), at);
+      this.blend.set(from.blend.subarray(first, end), at);
+      this.texture.set(from.texture.subarray(first, end), at);
+      this.sampler.set(from.sampler.subarray(first, end), at);
+      this.length = length;
+      return;
+    }
+
+    // Column by column, by index: a view of each to copy whole was most of what a frame of
+    // spans allocated, most spans being short.
+    const geometries = from.geometry;
+    const blends = from.blend;
+    const textures = from.texture;
+    const samplers = from.sampler;
+    const geometry = this.geometry;
+    const blend = this.blend;
+    const texture = this.texture;
+    const sampler = this.sampler;
+    for (let e = first, to = at; e < end; e++, to++) {
+      if (kinds[e] !== DRAW) {
+        throw new Error(`entry ${e} of a span is no draw, which a span cannot move`);
+      }
+
+      kind[to] = DRAW;
+      row[to] = rows[e] + rowShift;
+      geometry[to] = geometries[e];
+      blend[to] = blends[e];
+      texture[to] = textures[e];
+      sampler[to] = samplers[e];
+    }
+
+    this.length = length;
+  }
+
+  /**
+   * The entries from `length` on taken off, as draws written only to be
+   * compared are: draws alone, as a layer begun among them would stay
+   * counted.
+   */
+  truncate(length: number): void {
+    this.length = length;
+  }
+
+  /**
+   * A layer begun, padded for its filters (or -1), over whole units as
+   * `whole` says (wholes), drawn as a layer whatever it holds where
+   * `grouped` (groups), drawn for its blend mode alone where `fresh`
+   * (fresh), its rectangle none till measured (layerRect): its number.
+   */
+  layerBegin(padding = -1, keep = -1, whole = NO_WHOLE, grouped = false, fresh = false): number {
     const layer = this.newLayer(padding, keep);
     this.wholes[layer] = whole;
+    this.groups[layer] = grouped ? 1 : 0;
+    this.fresh[layer] = fresh ? 1 : 0;
     this.push(LAYER_BEGIN, layer, 0, 0, -1, 0);
     this.open.push(layer);
     return layer;
@@ -192,7 +346,8 @@ export class SceneList {
 
   /**
    * Kept output `keep` composited again over the rectangle x y width height
-   * of the target, in blend mode `mode`, coloured by `row`.
+   * of the target, in blend mode `mode`, coloured by `row`, the bitmap of
+   * its filters where `solid` (solids).
    */
   keptLayer(
     keep: number,
@@ -202,8 +357,10 @@ export class SceneList {
     y: number,
     width: number,
     height: number,
+    solid = false,
   ): void {
     const layer = this.newLayer(-1, keep);
+    this.solids[layer] = solid ? 1 : 0;
     this.layerRect(layer, x, y, width, height);
     this.push(KEPT, layer, row, mode, keep, 0);
   }
@@ -214,6 +371,10 @@ export class SceneList {
       this.layers = grow(this.layers);
       this.pads = grow(this.pads);
       this.wholes = grow(this.wholes);
+      this.groups = grow(this.groups);
+      this.fresh = grow(this.fresh);
+      this.below = grow(this.below);
+      this.solids = grow(this.solids);
       const objects = new Float64Array(this.objects.length * 2);
       objects.set(this.objects);
       this.objects = objects;
@@ -226,15 +387,24 @@ export class SceneList {
 
     this.pads[layer] = padding;
     this.wholes[layer] = NO_WHOLE;
+    this.groups[layer] = 0;
+    this.fresh[layer] = 0;
+    this.below[layer] = 0;
+    this.solids[layer] = 0;
     this.keeps[layer] = keep;
     this.parents[layer] = this.open.at(-1) ?? -1;
     this.layerRect(layer, 0, 0, 0, 0);
     return layer;
   }
 
-  /** Filtered layer `layer` padded by `padding` after all, as its filters were fitted once it was drawn. */
-  padLayer(layer: number, padding: number): void {
+  /**
+   * Filtered layer `layer` padded by `padding` after all, as its filters
+   * were fitted once it was drawn, the bitmap of its filters where `solid`
+   * (solids).
+   */
+  padLayer(layer: number, padding: number, solid = false): void {
     this.pads[layer] = padding;
+    this.solids[layer] = solid ? 1 : 0;
   }
 
   /** The layer begun last ended: filtered by `chain` (or -1), composited in `mode`, coloured by `row`. */

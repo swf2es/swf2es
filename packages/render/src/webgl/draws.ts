@@ -1,4 +1,10 @@
-import { type GlState, linkProgram } from "@swf2es/context3d/device";
+import {
+  beginProgram,
+  endProgram,
+  type GlState,
+  linkProgram,
+  type PendingProgram,
+} from "@swf2es/context3d/device";
 import { type Commands, RUN, STENCIL_POP, STENCIL_PUSH } from "../commands.js";
 import { FILL_SHADER, type Filters } from "../filters.js";
 import { fillKernel, kernelImagesFit } from "../kernel-shaders.js";
@@ -9,23 +15,26 @@ import {
   MIRROR,
   NORMAL,
   PLANE,
+  RADIAL_FILL,
   REPEAT,
   type SceneList,
   SHADED,
   SMOOTH,
   SNAP,
 } from "../scene.js";
-import type { GeometryAtlas, Place } from "./atlas.js";
+import { type GeometryAtlas, gathered, type Place } from "./atlas.js";
 import { FillBatches } from "./batches.js";
 import { setModeBlend } from "./composite.js";
 import type { GpuTextures } from "./gpu-textures.js";
 import type { KernelHost, KernelPrograms } from "./kernels.js";
 import {
   BACK_UNIT,
+  BELOW_STEP,
   blendFillFragment,
   FILL_SLOT,
   FILL_TEXTURES,
   FILL_UNIT,
+  FRESH,
   fillFragment,
   fillVertex,
   glyphsFragment,
@@ -36,11 +45,48 @@ import {
   OUTLINE_UNIT,
   RUN_MOST,
   RUN_UNIT,
+  radialBlendFillFragment,
+  radialFillFragment,
   SNAP_BIT,
+  stageFillFragment,
   TABLE_UNIT,
   TEXTURE_UNIT,
 } from "./programs.js";
 import { framebufferOf, type Open, type Target, type TargetPool } from "./targets.js";
+
+/**
+ * A bit of a run's units (runUnits) above theirs: one of its fills is a
+ * radial gradient's (RADIAL_FILL), which the radial fill program draws.
+ */
+const RADIAL_RUN = 1 << 30;
+
+/**
+ * A fill program, plain or radial (fillFragment, radialFillFragment): where
+ * it takes its row, view, Flash's pixels a stage pixel and its run's start
+ * in the run table; the row and start it was told last, -1 for none; and
+ * the count of views (Draws.views) it was told the view of.
+ */
+interface FillProgram {
+  program: WebGLProgram;
+  row: WebGLUniformLocation | null;
+  view: WebGLUniformLocation | null;
+  unit: WebGLUniformLocation | null;
+  runBase: WebGLUniformLocation | null;
+  lastRow: number;
+  base: number;
+  viewed: number;
+}
+
+/** A blend program (drawBlended) and where it takes its uniforms. */
+interface BlendProgram {
+  program: WebGLProgram;
+  row: WebGLUniformLocation | null;
+  view: WebGLUniformLocation | null;
+  unit: WebGLUniformLocation | null;
+  mode: WebGLUniformLocation | null;
+  layerRow: WebGLUniformLocation | null;
+  back: WebGLUniformLocation | null;
+}
 
 /** What the backend calls of WEBGL_multi_draw. */
 interface MultiDraw {
@@ -95,24 +141,38 @@ export class Draws {
   private readonly batches: FillBatches;
   private readonly gpu: GpuTextures;
   private readonly pool: TargetPool;
-  /** The fill program, and where it takes its row, view and Flash's pixels a stage pixel. */
-  program!: WebGLProgram;
-  private rowLocation: WebGLUniformLocation | null = null;
-  private viewLocation: WebGLUniformLocation | null = null;
-  private fillUnitLocation: WebGLUniformLocation | null = null;
   /**
-   * The fill program that blends a fill straight onto what is below it
-   * (drawBlended), a draw a call, and where it takes what the fill program
-   * does and the blend's mode, its layer's row and where the copy of what
-   * is below lies.
+   * The fill program; the radial one, linked as a run of a radial
+   * gradient's fill first needs it, from radialPending, begun with the rest;
+   * and the one in use.
    */
-  private blendProgram!: WebGLProgram;
-  private blendRowLocation: WebGLUniformLocation | null = null;
-  private blendViewLocation: WebGLUniformLocation | null = null;
-  private blendUnitLocation: WebGLUniformLocation | null = null;
-  private blendModeLocation: WebGLUniformLocation | null = null;
-  private blendLayerRowLocation: WebGLUniformLocation | null = null;
-  private blendBackLocation: WebGLUniformLocation | null = null;
+  private plain!: FillProgram;
+  private radial: FillProgram | null = null;
+  private radialPending: PendingProgram | null = null;
+  private fill!: FillProgram;
+  /** Views given (drawInto), which a fill program is told as it is next used. */
+  private views = 0;
+  /**
+   * The stage fill program (stageFillFragment), for fills that sample the
+   * stage's pixel (Place.stage), each drawn alone: linked as one is first
+   * drawn, null till then and after the context is made again; and where it
+   * takes its row, view, Flash's pixels a stage pixel and the stage.
+   */
+  private stageProgram: WebGLProgram | null = null;
+  private stageRowLocation: WebGLUniformLocation | null = null;
+  private stageViewLocation: WebGLUniformLocation | null = null;
+  private stageUnitLocation: WebGLUniformLocation | null = null;
+  private stageLocation: WebGLUniformLocation | null = null;
+  /**
+   * The fill programs that blend a fill straight onto what is below it
+   * (drawBlended), a draw a call, taking what the fill program does and the
+   * blend's mode, its layer's row and where the copy of what is below lies:
+   * the plain one, and the radial one for a radial gradient's fill, linked
+   * as one is first drawn from radialBlendPending, begun with the rest.
+   */
+  private blend!: BlendProgram;
+  private radialBlend: BlendProgram | null = null;
+  private radialBlendPending: PendingProgram | null = null;
   /** WEBGL_multi_draw, which draws a run of fills alike a call (drawEntries), where there is. */
   private multi: MultiDraw | null = null;
   /**
@@ -122,9 +182,6 @@ export class Draws {
   merging = true;
   /** Avoid the dynamically indexed uniform table used in the Intel GPU hang reproducer. */
   private runTable: WebGLTexture | null = null;
-  private runBaseLocation: WebGLUniformLocation | null = null;
-  /** The table start the fill program was told last (uRunBase), -1 for none. */
-  private runBase = -1;
   private runTableHeight = 0;
   private runTableMost = 0;
   private tableRows = new Int32Array(RUN_MOST);
@@ -161,6 +218,10 @@ export class Draws {
    */
   private readonly view = new Float32Array(4);
   private readonly frag = new Float32Array(4);
+  /** A fragment to the target's pixels from the stage's origin, as frag, then a stage pixel of them. */
+  private readonly stage = new Float32Array(4);
+  /** Whether the stage fill program is to be told the view, unit and stage as it next draws. */
+  private stageStale = true;
   private meshStale = true;
   /** The row and mode (REPEAT, SMOOTH) the mesh program was told last, -1 for none. */
   private meshRow = -1;
@@ -180,11 +241,6 @@ export class Draws {
   private glyphTable = -1;
   /** Flash's pixels a stage pixel: the target's pixels a stage pixel over those a pixel of Flash's. */
   private unit = 1;
-  /**
-   * The row a fill drawn alone (without WEBGL_multi_draw) last told the fill
-   * program, so that it is not told again; -1 for none (forgetRow).
-   */
-  private lastRow = -1;
 
   /** Each shader fill's fragment shader by its entry in the frame's filters, for the generation it is of. */
   private readonly fillShaders = new Map<number, string | null>();
@@ -218,56 +274,56 @@ export class Draws {
   setUp(textureMost: number): void {
     const gl = this.gl;
     this.multi = gl.getExtension("WEBGL_multi_draw") as MultiDraw | null;
+    // All begun before any is asked after, so that a driver that compiles on threads of its own
+    // (KHR_parallel_shader_compile) compiles them at once.
+    const fill = beginProgram(gl, fillVertex(this.multi !== null, true), fillFragment);
+    const blend = beginProgram(gl, fillVertex(false, false), blendFillFragment);
+    const mesh = beginProgram(gl, meshVertex, meshFragment);
+    const glyphs = beginProgram(gl, glyphsVertex, glyphsFragment);
+    let program: WebGLProgram;
     try {
-      this.program = linkProgram(gl, fillVertex(this.multi !== null, true), fillFragment);
+      program = endProgram(gl, fill);
     } catch (e) {
-      if (!this.multi) {
+      // Not where the context is flagged lost, whose every link fails.
+      if (!this.multi || gl.isContextLost()) {
         throw e;
       }
 
       // An extension offered whose shader directive the compiler refuses: runs merged alone.
       this.multi = null;
-      this.program = linkProgram(gl, fillVertex(false, true), fillFragment);
+      program = linkProgram(gl, fillVertex(false, true), fillFragment);
     }
 
-    this.unitIds.fill(-1);
-    this.rowLocation = gl.getUniformLocation(this.program, "uRow");
-    this.viewLocation = gl.getUniformLocation(this.program, "uView");
-    this.state.useProgram(this.program);
-    gl.uniform1i(gl.getUniformLocation(this.program, "uRows"), 0);
-    gl.uniform1iv(
-      gl.getUniformLocation(this.program, "uTextures"),
-      Array.from({ length: FILL_TEXTURES }, (_, k) => FILL_UNIT + k),
+    // Begun once the extension is known to compile, compiled while the rest are linked.
+    this.radialPending = beginProgram(
+      gl,
+      fillVertex(this.multi !== null, true, false, true),
+      radialFillFragment,
     );
+    this.radial = null;
+    this.radialBlendPending = beginProgram(
+      gl,
+      fillVertex(false, false, false, true),
+      radialBlendFillFragment,
+    );
+    this.radialBlend = null;
+    this.views = 0;
+    this.unitIds.fill(-1);
+    // The context's own, gone with it, or not made yet.
+    this.stageProgram = null;
     this.runTable = null;
     this.runTableHeight = 0;
     this.runTableMost = textureMost;
     this.prepared = false;
-    this.runBaseLocation = gl.getUniformLocation(this.program, "uRunBase");
-    this.runBase = -1;
     this.batches.setUp(textureMost);
-    gl.uniform1i(gl.getUniformLocation(this.program, "uMergedRows"), MERGED_UNIT);
     if (this.multi) {
       this.sizeRunTable(1);
-      gl.uniform1i(gl.getUniformLocation(this.program, "uRunTable"), RUN_UNIT);
     }
 
-    this.fillUnitLocation = gl.getUniformLocation(this.program, "uUnit");
-    this.blendProgram = linkProgram(gl, fillVertex(false), blendFillFragment);
-    this.blendRowLocation = gl.getUniformLocation(this.blendProgram, "uRow");
-    this.blendViewLocation = gl.getUniformLocation(this.blendProgram, "uView");
-    this.blendUnitLocation = gl.getUniformLocation(this.blendProgram, "uUnit");
-    this.blendModeLocation = gl.getUniformLocation(this.blendProgram, "uMode");
-    this.blendLayerRowLocation = gl.getUniformLocation(this.blendProgram, "uLayerRow");
-    this.blendBackLocation = gl.getUniformLocation(this.blendProgram, "uBackOffset");
-    this.state.useProgram(this.blendProgram);
-    gl.uniform1i(gl.getUniformLocation(this.blendProgram, "uRows"), 0);
-    gl.uniform1i(gl.getUniformLocation(this.blendProgram, "uBack"), BACK_UNIT);
-    gl.uniform1iv(
-      gl.getUniformLocation(this.blendProgram, "uTextures"),
-      Array.from({ length: FILL_TEXTURES }, (_, k) => FILL_UNIT + k),
-    );
-    this.mesh = linkProgram(gl, meshVertex, meshFragment);
+    this.plain = this.fillProgram(program);
+    this.fill = this.plain;
+    this.blend = this.blendProgram(endProgram(gl, blend));
+    this.mesh = endProgram(gl, mesh);
     this.meshRowLocation = gl.getUniformLocation(this.mesh, "uRow");
     this.meshViewLocation = gl.getUniformLocation(this.mesh, "uView");
     this.meshFragLocation = gl.getUniformLocation(this.mesh, "uFrag");
@@ -278,7 +334,7 @@ export class Draws {
     this.meshStale = true;
     this.meshRow = -1;
     this.meshMode = -1;
-    this.glyphProgram = linkProgram(gl, glyphsVertex, glyphsFragment);
+    this.glyphProgram = endProgram(gl, glyphs);
     this.glyphRowLocation = gl.getUniformLocation(this.glyphProgram, "uRow");
     this.glyphViewLocation = gl.getUniformLocation(this.glyphProgram, "uView");
     this.glyphUnitLocation = gl.getUniformLocation(this.glyphProgram, "uUnit");
@@ -290,7 +346,74 @@ export class Draws {
     this.glyphStale = true;
     this.glyphRow = -1;
     this.glyphTable = -1;
-    this.lastRow = -1;
+  }
+
+  /**
+   * Blend program `program` linked, made the current program: its samplers
+   * told their units, its uniforms found. The radial one is so made as it is
+   * first drawn with, which changes the current program in the middle of
+   * drawBlended, before drawBlended makes it current itself.
+   */
+  private blendProgram(program: WebGLProgram): BlendProgram {
+    const gl = this.gl;
+    this.state.useProgram(program);
+    gl.uniform1i(gl.getUniformLocation(program, "uRows"), 0);
+    gl.uniform1i(gl.getUniformLocation(program, "uBack"), BACK_UNIT);
+    gl.uniform1iv(
+      gl.getUniformLocation(program, "uTextures"),
+      Array.from({ length: FILL_TEXTURES }, (_, k) => FILL_UNIT + k),
+    );
+    return {
+      program,
+      row: gl.getUniformLocation(program, "uRow"),
+      view: gl.getUniformLocation(program, "uView"),
+      unit: gl.getUniformLocation(program, "uUnit"),
+      mode: gl.getUniformLocation(program, "uMode"),
+      layerRow: gl.getUniformLocation(program, "uLayerRow"),
+      back: gl.getUniformLocation(program, "uBackOffset"),
+    };
+  }
+
+  /**
+   * The radial blend program, linked as first drawn with: from
+   * radialBlendPending, or begun again where its link failed, as radialFill.
+   */
+  private radialBlendProgram(): BlendProgram {
+    if (!this.radialBlend) {
+      const pending =
+        this.radialBlendPending ??
+        beginProgram(this.gl, fillVertex(false, false, false, true), radialBlendFillFragment);
+      this.radialBlendPending = null;
+      this.radialBlend = this.blendProgram(endProgram(this.gl, pending));
+    }
+
+    return this.radialBlend;
+  }
+
+  /** Fill program `program` linked, in use: its samplers told their units, its uniforms found. */
+  private fillProgram(program: WebGLProgram): FillProgram {
+    const gl = this.gl;
+    this.state.useProgram(program);
+    gl.uniform1i(gl.getUniformLocation(program, "uRows"), 0);
+    gl.uniform1iv(
+      gl.getUniformLocation(program, "uTextures"),
+      Array.from({ length: FILL_TEXTURES }, (_, k) => FILL_UNIT + k),
+    );
+    gl.uniform1i(gl.getUniformLocation(program, "uMergedRows"), MERGED_UNIT);
+    if (this.multi) {
+      gl.uniform1i(gl.getUniformLocation(program, "uRunTable"), RUN_UNIT);
+    }
+
+    return {
+      program,
+      row: gl.getUniformLocation(program, "uRow"),
+      view: gl.getUniformLocation(program, "uView"),
+      unit: gl.getUniformLocation(program, "uUnit"),
+      runBase: gl.getUniformLocation(program, "uRunBase"),
+      lastRow: -1,
+      base: -1,
+      viewed: -1,
+    };
   }
 
   /**
@@ -336,7 +459,11 @@ export class Draws {
         }
 
         const place = this.atlas.places[scene.geometry[i]];
-        if (!place || place.glyphs || (!stencil && scene.sampler[i] & (MESH | PLANE | SHADED))) {
+        if (
+          !place ||
+          place.glyphs ||
+          (!stencil && (place.stage || scene.sampler[i] & (MESH | PLANE | SHADED)))
+        ) {
           continue;
         }
 
@@ -451,41 +578,82 @@ export class Draws {
    * down in a layer. The fill program takes the view.
    */
   drawInto(open: Open, target: Target): void {
-    const gl = this.gl;
     const state = this.state;
     const ox = open.ox ?? 0;
     const oy = open.oy ?? 0;
     state.bindFramebuffer(framebufferOf(open));
     state.viewport(ox, oy, open.width, open.height);
-    state.useProgram(this.program);
     const down = open.layer ? 1 : -1;
     const view = this.view;
     view[0] = (2 * target.scale) / open.width;
     view[1] = (down * 2 * target.scale) / open.height;
     view[2] = -1 + (2 * (target.x - open.x)) / open.width;
     view[3] = -down * (1 - (2 * (target.y - open.y)) / open.height);
-    gl.uniform4fv(this.viewLocation, view);
     // A layer's rows run down from its corner; the canvas' up from its bottom.
     const frag = this.frag;
     frag[0] = open.x - target.x - ox;
     frag[1] = (open.layer ? open.y : open.y + open.height) - target.y - oy;
     frag[2] = down;
     frag[3] = target.pixel;
+    const stage = this.stage;
+    stage[0] = frag[0];
+    stage[1] = frag[1];
+    stage[2] = down;
+    stage[3] = 1 / target.scale;
     this.unit = target.scale / target.pixel;
-    gl.uniform1f(this.fillUnitLocation, this.unit);
+    this.views++;
+    this.useFill();
+    this.stageStale = true;
     this.meshStale = true;
     this.glyphStale = true;
   }
 
-  /** The row the fill program was told forgotten, so that the next fill tells it again. */
+  /** The row the fill programs were told forgotten, so that the next fill tells it again. */
   forgetRow(): void {
-    this.lastRow = -1;
+    this.plain.lastRow = -1;
+    if (this.radial) {
+      this.radial.lastRow = -1;
+    }
   }
 
-  /** The fill program and rows bound; each run selects its vertex array. */
-  useFill(): void {
-    this.state.useProgram(this.program);
+  /**
+   * The fill program, or with `radial` the radial one, by default the one
+   * last used, so that a run of one kind after another switches programs
+   * once, and rows bound, the program told the view where it has not been;
+   * each run selects its vertex array.
+   */
+  useFill(radial = this.fill === this.radial): void {
+    const fill = radial ? this.radialFill() : this.plain;
+    const gl = this.gl;
+    this.fill = fill;
+    this.state.useProgram(fill.program);
     this.state.bindTexture(0, this.gpu.rowsTexture);
+    if (fill.viewed !== this.views) {
+      fill.viewed = this.views;
+      gl.uniform4fv(fill.view, this.view);
+      gl.uniform1f(fill.unit, this.unit);
+    }
+  }
+
+  /**
+   * The radial fill program, linked as first asked for: from radialPending,
+   * or begun again where its link failed and the frame was conceded without
+   * a setUp (LinkLosses), as endProgram deletes a program it cannot link.
+   */
+  private radialFill(): FillProgram {
+    if (!this.radial) {
+      const pending =
+        this.radialPending ??
+        beginProgram(
+          this.gl,
+          fillVertex(this.multi !== null, true, false, true),
+          radialFillFragment,
+        );
+      this.radialPending = null;
+      this.radial = this.fillProgram(endProgram(this.gl, pending));
+    }
+
+    return this.radial;
   }
 
   /** Entries `first` up to `end` drawn as fills, where the masks pushed pass. */
@@ -502,7 +670,8 @@ export class Draws {
    * one fill of a shape, of no mesh, shader fill or text, whose texture, if
    * it samples one, is there. Drawn straight onto what is below in a blend
    * mode, it is as its layer would be composited, as no part of it is over
-   * another.
+   * another. Not one that samples the stage's pixel, which the blend
+   * program does not: its layer takes it.
    */
   blendable(scene: SceneList, i: number): boolean {
     if (scene.kind[i] !== DRAW || scene.sampler[i] & (MESH | PLANE | SHADED)) {
@@ -511,42 +680,50 @@ export class Draws {
 
     const place = this.atlas.places[scene.geometry[i]];
     const id = scene.texture[i];
-    return !!place && place.flat && !place.glyphs && (id < 0 || !!this.gpu.textures[id]);
+    return (
+      !!place && place.flat && !place.glyphs && !place.stage && (id < 0 || !!this.gpu.textures[id])
+    );
   }
 
   /**
    * Entry `i`, blendable, drawn onto the target bound in blend mode `mode`,
+   * a layer drawn for its blend mode alone where `fresh` (SceneList.fresh),
+   * what is below read as `below` says there (SceneList.below),
    * coloured by its layer's row `layerRow` (or -1), where the masks pushed
    * pass: GL's blending computing add, screen and, where it does not
    * `reads` below, multiply, the program the rest from the copy of what is
-   * below (Compositor.copyBelow), whose texel at a fragment is (`backX`,
-   * `backY`) short of it.
+   * below (Compositor.copyBoxes, made for it or shared with the blends
+   * drawn direct before it: Backdrops), whose texel at a fragment is
+   * (`backX`, `backY`) short of it.
    */
   drawBlended(
     scene: SceneList,
     i: number,
     mode: number,
     reads: boolean,
+    fresh: boolean | undefined,
+    below: number,
     layerRow: number,
     backX: number,
     backY: number,
   ): void {
     const gl = this.gl;
     const state = this.state;
-    state.useProgram(this.blendProgram);
-    state.bindVertexArray(this.atlas.vertexArray);
+    const blend = scene.sampler[i] & RADIAL_FILL ? this.radialBlendProgram() : this.blend;
+    state.useProgram(blend.program);
     state.bindTexture(0, this.gpu.rowsTexture);
-    gl.uniform4fv(this.blendViewLocation, this.view);
-    gl.uniform1f(this.blendUnitLocation, this.unit);
+    gl.uniform4fv(blend.view, this.view);
+    gl.uniform1f(blend.unit, this.unit);
     // Its pixel alone where GL's blending computes the mode (readsBelow).
-    gl.uniform1i(this.blendModeLocation, reads ? mode : NORMAL);
-    gl.uniform1i(this.blendLayerRowLocation, layerRow);
-    gl.uniform2i(this.blendBackLocation, backX, backY);
+    gl.uniform1i(blend.mode, (reads ? mode : NORMAL) + (fresh ? FRESH : 0) + below * BELOW_STEP);
+    gl.uniform1i(blend.layerRow, layerRow);
+    gl.uniform2i(blend.back, backX, backY);
     this.gatherRun(scene, i, i + 1, false);
     if (this.runCount === 0) {
       return;
     }
 
+    state.bindVertexArray(this.atlas.pages[this.runPlaces[0].page].vertexArray);
     for (let k = 0; k < FILL_TEXTURES; k++) {
       if (this.runUnits & (1 << k)) {
         state.bindTexture(FILL_UNIT + k, this.gpu.textures[this.unitIds[k]] as WebGLTexture);
@@ -554,7 +731,7 @@ export class Draws {
       }
     }
 
-    gl.uniform1i(this.blendRowLocation, this.runRows[0]);
+    gl.uniform1i(blend.row, this.runRows[0]);
     setModeBlend(gl, state, reads ? -1 : mode);
     gl.drawElements(gl.TRIANGLES, this.runCounts[0], gl.UNSIGNED_INT, this.runOffsets[0]);
   }
@@ -639,9 +816,10 @@ export class Draws {
         continue;
       }
 
-      if (other) {
-        this.useFill();
-        other = false;
+      // In a mask, its coverage as any fill's.
+      if (!stencil && place.stage) {
+        other = this.drawStage(scene, i) || other;
+        continue;
       }
 
       let base = 0;
@@ -668,6 +846,13 @@ export class Draws {
         continue;
       }
 
+      // A mask's coverage by either.
+      const radial = stencil ? this.fill === this.radial : (units & RADIAL_RUN) !== 0;
+      if (other || radial !== (this.fill === this.radial)) {
+        this.useFill(radial);
+        other = false;
+      }
+
       for (let k = 0; k < FILL_TEXTURES; k++) {
         if (units & (1 << k)) {
           const id = this.prepared ? this.runs[bindings + k * 2] : this.unitIds[k];
@@ -685,16 +870,18 @@ export class Draws {
         continue;
       }
 
-      state.bindVertexArray(this.atlas.vertexArray);
+      // A run's geometries all in the page of its first.
+      state.bindVertexArray(this.atlas.pages[place.page].vertexArray);
       if (!this.multi) {
         // A run not merged: a call a fill, its row told as it changes.
         const rows = this.prepared ? this.tableRows : this.runRows;
         const counts = this.prepared ? this.tableCounts : this.runCounts;
         const offsets = this.prepared ? this.tableOffsets : this.runOffsets;
+        const fill = this.fill;
         for (let k = base; k < base + draws; k++) {
-          if (rows[k] !== this.lastRow) {
-            this.lastRow = rows[k];
-            gl.uniform1i(this.rowLocation, this.lastRow);
+          if (rows[k] !== fill.lastRow) {
+            fill.lastRow = rows[k];
+            gl.uniform1i(fill.row, fill.lastRow);
           }
 
           gl.drawElements(gl.TRIANGLES, counts[k], gl.UNSIGNED_INT, offsets[k]);
@@ -727,11 +914,12 @@ export class Draws {
     }
   }
 
-  /** The fill program told where its run starts in the run table, if it was told another. */
+  /** The fill program in use told where its run starts in the run table, if it was told another. */
   private tellRunBase(base: number): void {
-    if (base !== this.runBase) {
-      this.runBase = base;
-      this.gl.uniform1i(this.runBaseLocation, base);
+    const fill = this.fill;
+    if (base !== fill.base) {
+      fill.base = base;
+      this.gl.uniform1i(fill.runBase, base);
     }
   }
 
@@ -740,11 +928,13 @@ export class Draws {
    * textures (FILL_TEXTURES, each with its sampling), RUN_MOST at most:
    * their runCounts, runOffsets and runRows (FILL_SLOT), and the units their
    * textures take in runUnits. Without WEBGL_multi_draw, a run is of
-   * geometries too large to merge (Place.batch), of geometries added this
+   * geometries that do not merge (Place.batch: too large, or short-lived
+   * and let go of after a single draw), of geometries added this
    * frame, or of stable ones alone, so that a stable run's merged copy is
    * drawn again while a part of it changes from frame to frame; and without
-   * merging each fill is a run. The last entry gathered, past those whose
-   * texture is gone, which draw nothing.
+   * merging each fill is a run. A fill that samples the stage's pixel
+   * (Place.stage) ends a run, drawn alone (drawStage). The last entry
+   * gathered, past those whose texture is gone, which draw nothing.
    */
   private gatherRun(scene: SceneList, i: number, end: number, stencil: boolean): number {
     const places = this.atlas.places;
@@ -752,7 +942,7 @@ export class Draws {
     const single = !this.multi;
     const most = this.multi || this.merging ? RUN_MOST : 1;
     const frame = this.atlas.frame;
-    // Without a multi-draw, what the run is of: geometries too large to merge, geometries added
+    // Without a multi-draw, what the run is of: geometries that do not merge, geometries added
     // this frame, or stable ones, whose merged copy later frames draw again.
     let kind = -1;
     let draws = 0;
@@ -769,7 +959,10 @@ export class Draws {
         continue;
       }
 
-      if (place.glyphs || (!stencil && scene.sampler[j] & (MESH | PLANE | SHADED))) {
+      if (
+        place.glyphs ||
+        (!stencil && ((place.stage && j > i) || scene.sampler[j] & (MESH | PLANE | SHADED)))
+      ) {
         break;
       }
 
@@ -797,8 +990,15 @@ export class Draws {
         }
       }
 
+      if (!stencil && scene.sampler[j] & RADIAL_FILL) {
+        this.runUnits |= RADIAL_RUN;
+      }
+
       this.runCounts[draws] = place.indices;
       this.runPlaces[draws] = place;
+      // A short-lived geometry drawn more than once keeps its arrays (atlas.ts, settle).
+      gathered(place, frame, j);
+
       this.runOffsets[draws] = place.indexStart * 4;
       this.runRows[draws] =
         scene.row[j] | (slot << FILL_SLOT) | (scene.sampler[j] & SNAP ? SNAP_BIT : 0);
@@ -806,8 +1006,8 @@ export class Draws {
       last = j;
     }
 
+    // Places past the count are left from runs before: trimmed, the array would grow again.
     this.runCount = draws;
-    this.runPlaces.length = draws;
 
     return last;
   }
@@ -816,11 +1016,18 @@ export class Draws {
    * The slot (FILL_SLOT) of the unit texture `id` is sampled from so in the
    * run: the one it was left on, else one the run has not taken, an empty
    * one first, so that a texture stays where it is from run to run; 0 when
-   * the run has taken all.
+   * the run has taken all. Line textures (Textures.addLine), all one texture
+   * here, share a unit.
    */
   private runSlot(id: number, sampling: number): number {
+    const textures = this.gpu.textures;
+    const texture = textures[id];
     for (let k = 0; k < FILL_TEXTURES; k++) {
-      if (this.unitIds[k] === id && this.unitSampling[k] === sampling) {
+      const at = this.unitIds[k];
+      if (
+        (at === id || (at >= 0 && textures[at] === texture)) &&
+        this.unitSampling[k] === sampling
+      ) {
         this.runUnits |= 1 << k;
         return k + 1;
       }
@@ -846,6 +1053,57 @@ export class Draws {
     this.unitNext = (free + 1) % FILL_TEXTURES;
     this.runUnits |= 1 << free;
     return free + 1;
+  }
+
+  /**
+   * Entry `i`, a fill that samples the stage's pixel (Place.stage), drawn
+   * alone by the stage fill program, linked as it is first needed and told
+   * the view as it changed; whether it was drawn, that program left in use.
+   */
+  private drawStage(scene: SceneList, i: number): boolean {
+    this.gatherRun(scene, i, i + 1, false);
+    if (this.runCount === 0) {
+      return false;
+    }
+
+    const gl = this.gl;
+    const state = this.state;
+    if (!this.stageProgram) {
+      // A link that fails is given up on as the fill program's would be (WebGLBackend.gaveUp).
+      const program = linkProgram(gl, fillVertex(false, false, true, true), stageFillFragment);
+      this.stageProgram = program;
+      this.stageRowLocation = gl.getUniformLocation(program, "uRow");
+      this.stageViewLocation = gl.getUniformLocation(program, "uView");
+      this.stageUnitLocation = gl.getUniformLocation(program, "uUnit");
+      this.stageLocation = gl.getUniformLocation(program, "uStage");
+      state.useProgram(program);
+      gl.uniform1i(gl.getUniformLocation(program, "uRows"), 0);
+      gl.uniform1iv(
+        gl.getUniformLocation(program, "uTextures"),
+        Array.from({ length: FILL_TEXTURES }, (_, k) => FILL_UNIT + k),
+      );
+      this.stageStale = true;
+    }
+
+    state.useProgram(this.stageProgram);
+    if (this.stageStale) {
+      gl.uniform4fv(this.stageViewLocation, this.view);
+      gl.uniform1f(this.stageUnitLocation, this.unit);
+      gl.uniform4fv(this.stageLocation, this.stage);
+      this.stageStale = false;
+    }
+
+    state.bindVertexArray(this.atlas.pages[this.runPlaces[0].page].vertexArray);
+    for (let k = 0; k < FILL_TEXTURES; k++) {
+      if (this.runUnits & (1 << k)) {
+        state.bindTexture(FILL_UNIT + k, this.gpu.textures[this.unitIds[k]] as WebGLTexture);
+        state.bindSampler(FILL_UNIT + k, this.gpu.sampler(this.unitSampling[k]));
+      }
+    }
+
+    gl.uniform1i(this.stageRowLocation, this.runRows[0]);
+    gl.drawElements(gl.TRIANGLES, this.runCounts[0], gl.UNSIGNED_INT, this.runOffsets[0]);
+    return true;
   }
 
   /**
@@ -908,7 +1166,7 @@ export class Draws {
     const state = this.state;
     state.useProgram(this.mesh);
     // The atlas' vertices, which a glyph draw before may have left bound for its own.
-    state.bindVertexArray(this.atlas.vertexArray);
+    state.bindVertexArray(this.atlas.pages[place.page].vertexArray);
     if (this.meshStale) {
       gl.uniform4fv(this.meshViewLocation, this.view);
       gl.uniform4fv(this.meshFragLocation, this.frag);
@@ -963,7 +1221,7 @@ export class Draws {
     }
 
     const gl = this.gl;
-    this.state.bindVertexArray(this.atlas.vertexArray);
+    this.state.bindVertexArray(this.atlas.pages[place.page].vertexArray);
     gl.uniform4fv(kernel.at("uView"), this.view);
     gl.uniform4fv(kernel.at("uFrag"), this.frag);
     gl.uniform1i(kernel.at("uRow"), scene.row[i]);
@@ -1009,7 +1267,25 @@ export class Draws {
     }
 
     const gl = this.gl;
-    gl.deleteProgram(this.program);
+    gl.deleteProgram(this.plain.program);
+    gl.deleteProgram(this.radial?.program ?? null);
+    if (this.radialPending) {
+      gl.deleteProgram(this.radialPending.program);
+      gl.deleteShader(this.radialPending.vertex);
+      gl.deleteShader(this.radialPending.fragment);
+      this.radialPending = null;
+    }
+
+    gl.deleteProgram(this.blend.program);
+    gl.deleteProgram(this.radialBlend?.program ?? null);
+    if (this.radialBlendPending) {
+      gl.deleteProgram(this.radialBlendPending.program);
+      gl.deleteShader(this.radialBlendPending.vertex);
+      gl.deleteShader(this.radialBlendPending.fragment);
+      this.radialBlendPending = null;
+    }
+
+    gl.deleteProgram(this.stageProgram);
     gl.deleteProgram(this.mesh);
     gl.deleteProgram(this.glyphProgram);
   }

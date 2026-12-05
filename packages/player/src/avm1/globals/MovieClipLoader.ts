@@ -21,6 +21,8 @@ export interface LoaderHost {
   resolve(value: Value, version: number): DisplayObject | null;
   /** Level `n`'s clip, null where there is none. */
   level(n: number): DisplayObject | null;
+  /** Whether an AS3 Loader holds the movie, which then has no levels. */
+  readonly hosted: boolean;
   /** Level `n`'s clip, an empty one made where there is none, as a load into it makes one. */
   levelToLoad(n: number): DisplayObject;
   /**
@@ -30,11 +32,14 @@ export interface LoaderHost {
   loadClip(loader: avm1.Avm1Object, target: DisplayObject, url: string): boolean;
   /** unloadMovie: what `d` shows unloaded. */
   unloadMovie(d: DisplayObject): void;
-  /** The size of the SWF `d` is of, as it came, which getProgress gives. */
-  sizeOf(d: DisplayObject): number;
+  /** The bytes of the SWF `d` is of that have come, and in all, which getProgress gives. */
+  progressOf(d: DisplayObject): [loaded: number, total: number];
 }
 
-const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
+// A class of SWF 7: a SWF of 5 or 6 sees the class and an instance's
+// _listeners, but nothing of its prototype, as adl has it: not its
+// members, its constructor, nor its __proto__, so neither Object's methods.
+const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE | avm1.VERSION_7;
 
 /** A level's number as Rust's `as i32` casts one: cut toward zero, saturated, NaN 0. */
 function levelNumber(n: number): number {
@@ -45,7 +50,8 @@ function levelNumber(n: number): number {
 export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Avm1Function {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  avm1.initializeBroadcaster(proto, realm, version);
+  // As SWF 7 sees AsBroadcaster's methods: a SWF 5 that reveals them finds them (adl).
+  avm1.initializeBroadcaster(proto, realm, Math.max(version, 7));
   const constr = realm.classOf(
     proto,
     (self, _, v) => {
@@ -55,6 +61,20 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
     () => undefined,
   );
 
+  for (const name of [
+    "__proto__",
+    "constructor",
+    "broadcastMessage",
+    "addListener",
+    "removeListener",
+    "_listeners",
+  ]) {
+    const p = proto.own(name, 7);
+    if (p !== undefined) {
+      p.flags |= avm1.VERSION_7;
+    }
+  }
+
   /**
    * The display object a target names: a path from the code's target, a
    * level by number (made for a load), a display object's AVM1 object;
@@ -62,6 +82,11 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
    */
   const targetOf = (value: Value, v: number, load: boolean): DisplayObject | null => {
     if (typeof value === "number") {
+      // A movie an AS3 Loader holds has none: loadClip into one gives false (Flash Player 32).
+      if (host.hosted) {
+        return null;
+      }
+
       const n = levelNumber(value);
       return load ? host.levelToLoad(n) : host.level(n);
     }
@@ -120,9 +145,9 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
       const result = new avm1.Avm1Object(null);
       const target = targetOf(value, v, false);
       if (target !== null) {
-        const size = host.sizeOf(target);
-        result.define("bytesLoaded", size, 0);
-        result.define("bytesTotal", size, 0);
+        const [loaded, total] = host.progressOf(target);
+        result.define("bytesLoaded", loaded, 0);
+        result.define("bytesTotal", total, 0);
       }
 
       return result;

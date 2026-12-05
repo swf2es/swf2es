@@ -4,11 +4,20 @@
 // transform, a gradient and a line; a bitmap that never changes, placed and
 // as a smoothed fill, which uploads again from its store; glows, and a
 // blurred sprite holding a glowing one, filtered layers drawn ahead of the
-// stage, whose kept outputs go with the context.
+// stage, whose kept outputs go with the context. The geometries' arrays are
+// let go of once uploaded, so those are made again by their owners after
+// the loss: shapes tessellated and stroked again, text's glyph quads in an
+// embedded font, advanced and normal, and in a device font.
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import * as w from "../swf-writer.ts";
-import { playLosingContext, playLosingContextPlan } from "./chrome.ts";
+import { stemFont } from "./cases/common.ts";
+import {
+  playLosingContext,
+  playLosingContextPlan,
+  playLostAtStart,
+  playShaderFault,
+} from "./chrome.ts";
 
 /** A closed ring of `n` curves round (cx, cy), `r` twips out: hundreds of vertices once flattened. */
 function ring(cx: number, cy: number, r: number, n: number): w.PathCommand[] {
@@ -101,6 +110,19 @@ const filled = w.shape({
   ],
 });
 
+// Text: Stem drawn with advanced anti-aliasing (a CSMTextSettings tag's flash type) and with
+// normal, and a device font's.
+const csm = (id: number) =>
+  w.tag(74, Uint8Array.from([id & 0xff, id >> 8, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+const texts = [
+  stemFont(20),
+  w.editText(21, "123456 lmaW", 3000, 600, 0, { font: 20, fontHeight: 400, useOutlines: true }),
+  csm(21),
+  w.editText(22, "lm 6543 aW", 3000, 600, 0, { font: 20, fontHeight: 300, useOutlines: true }),
+  w.fontName(23, "_sans"),
+  w.editText(24, "Lost text", 3000, 600, 0, { font: 23, fontHeight: 300, color: 0x204080 }),
+];
+
 // A blurred sprite holding a glowing one: filtered layers in a filtered layer.
 const nested = w.sprite(8, 1, [
   w.place({ depth: 1, character: 2, glows: [{ color: 0x00ccff, blur: 4, strength: 2 }] }),
@@ -117,6 +139,7 @@ const tags: Uint8Array[] = [
   image,
   filled,
   nested,
+  ...texts,
 ];
 let depth = 1;
 for (let i = 0; i < 24; i++) {
@@ -149,6 +172,12 @@ tags.push(
   }),
   w.place({ depth: depth++, character: 7, matrix: { tx: 1700, ty: 3800 } }),
   w.place({ depth: depth++, character: 8, matrix: { tx: 4500, ty: 4300 }, blurs: [3] }),
+  w.place({ depth: depth++, character: 21, matrix: { tx: 200, ty: 200 } }),
+  w.place({ depth: depth++, character: 24, matrix: { tx: 200, ty: 5300 } }),
+  // The run that turns every third object in 3D leaves text alone: text in 3D draws a few pixels
+  // apart once the context comes back, its arrays let go of or not.
+  w.place({ depth: depth++, character: 2, matrix: { tx: 6000, ty: 200 } }),
+  w.place({ depth: depth++, character: 22, matrix: { tx: 3400, ty: 200 } }),
   w.showFrame(),
   w.end(),
 );
@@ -192,6 +221,10 @@ const layered = w.swf({
   ],
 });
 assert.equal(await playLosingContext(layered, 4), null, "kept filter outputs and blend layers");
+// Lost midway through a frame's filter passes, and again at the restore's links.
+for (const plan of ["ttdtrtt", "ttlkrtt"]) {
+  assert.equal(await playLosingContextPlan(layered, plan), null, `layered ${plan}`);
+}
 
 assert.equal(await playLosingContext(swf, 4), null, "drawn again");
 assert.equal(await playLosingContext(swf, 4, true), null, "with objects turned in 3D");
@@ -200,6 +233,31 @@ assert.equal(await playLosingContext(swf, 4, true), null, "with objects turned i
 for (const plan of ["tttltttrtt", "ttltrtltrtt", "ttlstrtstt", "tltttrsttltrt"]) {
   assert.equal(await playLosingContextPlan(swf, plan), null, plan);
 }
+
+// Lost inside the renderer's own work, where a program that would not link threw: at the first
+// frame's links as the SWF starts, flagged lost at once (k), or as a GPU process that dies, its
+// statuses false and its logs empty a task before the context is flagged lost (c); at the
+// restore's links, before it finishes, once and twice; midway through a frame's filter passes
+// (d); while the frames after a restore link the passes ahead; and many times in a row.
+for (const plan of [
+  "ktrtt",
+  "ctrtt",
+  "ttlkrtt",
+  "ttlcrtt",
+  "ttlkkrtt",
+  "ttdtrtt",
+  "ttltrktttrtt",
+  "tltrtltrtlcrtlkrtdtrtt",
+]) {
+  assert.equal(await playLosingContextPlan(swf, plan), null, plan);
+}
+
+// Made on a context lost already: nothing drawn or thrown till it is back, then the same.
+assert.equal(await playLostAtStart(swf, 3), null, "made lost");
+
+// A filter pass failing saying nothing on a context that is never lost: waited out as a loss
+// not flagged yet, making nothing on the GPU, then thrown as the shaders' fault.
+assert.equal(await playShaderFault(swf), null, "a failure that says nothing, never lost");
 
 // Long runs use cached merged buffers after their first frame. Restoration must discard those
 // buffers and rebuild them from the live geometry before reusing the batch.

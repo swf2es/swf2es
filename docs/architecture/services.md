@@ -99,6 +99,106 @@ cannot be told from a call by name, and acts as the main SWF. A page that
 loads SWFs it does not trust beside ones it does should give none of them
 script access.
 
+## Certificate objects
+
+`flash.security.X509Certificate` and `X500DistinguishedName` expose a
+host's certificate metadata (`certificates.ts`). As measured with AIR's
+`SecureSocket` against a local TLS server, each Date, ByteArray and name
+getter returns a fresh object; the byte arrays start with their position
+at the end. A certificate is a snapshot, unaffected by edits to those
+values or to the host's input. Public constructors make empty objects:
+version 0 and null for every other getter, including a name's `toString()`.
+Decoding and trust validation belong to the transport host, not these
+value objects. The defaults have a Flash reference in the
+`certificate-defaults` player case; populated values and mutation isolation
+are covered by `X509Certificate.test.ts`.
+
+## Secure sockets
+
+`flash.net.SecureSocket` shares Socket's buffers, reads, writes and connection
+generations (`playerglobal/flash/net/socket-connections.ts`). Its host is
+`SocketHost.secure`: absent that capability, `isSupported` is false and the
+constructor throws IllegalOperationError, as Adobe documents for a runtime
+without secure sockets. adl supports them, so it cannot show Flash's error
+number; the player uses #2014, "Feature is not available at this time". A
+connect never falls back to a plain socket. A secure host validates DER
+certificates, connects with the Socket's timeout and certificate additions,
+and reports certificate metadata before opening or failing the connection.
+The player queues those notifications in order with other host events.
+Closing, reconnecting or destroying the player invalidates old callbacks.
+
+The Socket keeps its own certificate additions, copied from the complete
+ByteArray without changing its position. Each `serverCertificate` read
+constructs a fresh snapshot. As measured in AIR, closing clears the peer
+certificate but retains `serverCertificateStatus`; a failed handshake can
+retain its peer certificate for inspection. Null or malformed certificate
+input throws ArgumentError #2004. The player also throws #2004 before copying
+an addition exceeding 256 KiB per certificate, 64 entries or 4 MiB per socket. The AS3-driven tests exercise these with
+local certificates, including the ByteArrays' positions and mutation isolation.
+
+`player-hosts/node` implements the capability through `tlsSocket()`, reusable
+with a host's own connected or connecting TCP socket. Node's crypto validates
+X.509 input; a DER reader extracts the fields its API does not expose, in time
+linear in the certificate's size (at most 256 KiB, read in some 20–35 ms at
+worst): it walks only the fixed structure of a certificate and its names,
+never arbitrary nesting, and refuses a name of over 256 attributes and an OID
+over 128 bytes or with an arc over 20 bytes (a UUID's arc fits). OpenSSL
+accepts all of these, and an arc 100 KB long took a naive decoder a second.
+The reader runs first, so OpenSSL never reads what it refuses. Its answer is
+kept by digest for the latest 64 certificates, as a SWF's addition is checked
+when added and again by each connection. TLS uses Node's default and system
+roots, read once a run into one context that every socket adding no CA shares,
+and the Socket's additions, which give a socket a context of its own. An
+untrusted self-issued root is never added as an anchor; other untrusted CAs
+can complete a chain to a trusted root. Partial-chain trust stays disabled, as
+observed in AIR on Linux: adding a non-self-signed intermediate alone does not
+trust its chain. Neither additions nor exceptions affect another socket.
+
+TLS uses Node's protocol and cipher defaults. It validates the certificate
+chain, dates and original hostname before exposing an open event or application
+data. AIR 51's self-signed-leaf exception dispatches a cancelable
+`certificateError` in AIR mode; only `preventDefault()` accepts it. Flash
+Player mode refuses self-signed leaves without that exception. An expired, not-yet-valid,
+wrong-name or broken-chain certificate cannot take that path. Pending TCP, TLS
+and certificate consent share a timeout; close cancels them. There is no
+automatic OCSP or CRL retrieval. The Node host maps verification errors to the
+documented CertificateStatus categories; AIR on Linux reported
+`principalMismatch` even for our untrusted-chain probes, so that platform's
+coarser error classification is not reproduced.
+
+The desktop uses this host through IPC with its existing socket permission,
+policy, pinned-address, proxy and lifetime rules ([Sockets](desktop.md#sockets)).
+A browser's plain WebSocket relay does not implement this capability: a
+secure connection to the relay alone is not TLS to the requested peer.
+
+`player-hosts/websocket`'s `webSocketSecureSocketHost()` implements it with a
+relay that is the TLS client instead: the relay connects to the host and port
+with TLS, validates the certificate and host name against its own trust
+store, and carries the plaintext in binary frames, as a plain relay does, with
+no protocol of its own. TLS ends at the relay, so the host reports what the
+relay vouched for: on the WebSocket's open, certificate "trusted" with no
+certificate, then open. A failure before that reports no certificate and
+`Error #2031: Socket Error. URL: <host>`, as node's host does when TCP or the
+handshake fails before a certificate is read; a relay's refusal cannot say
+which of TCP, the handshake or the certificate failed. The Socket's timeout
+runs until the open. The relay's URL is resolved once, against the
+document's base URL (a worker's location without one), and the WebSocket opens
+exactly the URL checked: a plain `ws://` relay off the loopback (`localhost`,
+`127.0.0.1`, `[::1]`), a falsy mapping or a WebSocket the constructor refuses
+fails as a refused connection does, so the plaintext never crosses a network.
+Chain-building certificates are checked as DER without node's crypto
+(`certificate-shape.ts` over `der.ts`' reader: the fields `certificates.ts`
+reads, where it reads them). It accepts some OpenSSL refuses, since the
+signature's encoding and the dates' text go unread, and the certificates are
+never sent: the relay cannot apply them. `der.ts` imports nothing, so node's
+and the desktop's TLS hosts, which share it, do not load the player; the shape
+check takes its size bound from the player's main entry, which a page has
+loaded anyway. `@swf2es/web` gives this host where the page sets
+`secureSocketProxy`; without it `isSupported` stays false. A relay that accepts
+the WebSocket before it connects to the server, as websockify does, makes a
+refused server a connect followed by a close, its status "trusted" in between
+and the SWF's first writes dropped by the relay.
+
 ## AIR's WebSocket
 
 AIR 51's `air.net.WebSocket` and `flash.events.WebSocketEvent` are
@@ -140,25 +240,43 @@ subprotocol the server chose, `connect`'s vector offered, not
 `protocol`. A send or close while connecting ends the connection, an
 IOErrorEvent with the URL and a close, as adl's handshake breaks on the
 frame. A failed connection is an IOErrorEvent with its host, as adl's
-refused one; a browser does not tell a refused connection from a
-refused handshake, which adl reports with the URL and a close. A host
-that throws a `SecurityError`, as a browser does for a blocked port,
-gives a SecurityErrorEvent. Before connect, where adl crashes, a send or
+refused one; where the host tells (WebSocketEvents' `error` with a
+failure), a refused handshake is an IOErrorEvent with the URL and a
+close, and a subprotocol chosen that was not offered the URL alone, the
+connection left failed, as adl reports each; a browser tells none of
+them apart. A self-signed certificate, where the host asks
+(`certificateError`), is a cancelable SecurityErrorEvent
+`certificateError` with adl's text, "Certificate for socket server is
+self-signed", and errorID 0; a listener that prevents its default lets
+the connection go on, as in adl, and otherwise the host fails it, an
+IOErrorEvent with the host after. A host that throws a `SecurityError`,
+as a browser does for a blocked port, gives a SecurityErrorEvent. Before connect, where adl crashes, a send or
 close throws IOError 2002. `startServer` throws AIR's IllegalOperationError
 for a method its profile lacks, as `Updater.update` in adl.
 
-A browser sends no frame but text, binary and close, and close codes
-1000 and 3000 to 4999 alone. AIR sends any opcode's low four bits as
-they are: text and binary go, `fmtCLOSE` closes with the payload's
-first two bytes as the code (AIR sends no reason either, and then
-dispatches the close), and pings, pongs and reserved opcodes are
-dropped, since the browser answers the server's pings itself and AIR
-dispatches nothing for a pong. `close` with a code a browser refuses
-closes without one. There is no `certificateError`: a browser rejects a
-bad certificate as any failed connection. A text message's leading BOM
-is sent, as AIR sends the bytes, but one received is gone, as a browser
-decodes it away, where adl's `data` keeps its three bytes. Two of adl's
-races the player does not run: a send in the close listener of a
+AIR sends any opcode's low four bits as they are. A host with `frame`,
+the desktop app's ([WebSockets](desktop.md#websockets)), sends them as
+adl was seen to: text with its bytes unchecked, a leading BOM among
+them; binary; pings and pongs with their payloads; `fmtCLOSE` with the
+payload's first two bytes as the code and the rest as its reason, as
+adl sends both, and then dispatches the close; and `close` with any
+code RFC 6455 lets a frame carry, 1001 and 1011 among them. It answers a
+server's ping with its payload and dispatches nothing for it nor for a
+pong, as adl, and keeps a text message's bytes as they came, a BOM's
+three and bytes that are no UTF-8 too, format 1. Where it still differs:
+a code no frame may carry, such as 999, which adl sends, closes with
+none; a reason past 123 bytes is left out, and a ping or pong past 125
+bytes and a reserved opcode are not sent. A browser, without `frame`,
+sends no frame but text, binary and close, and close codes 1000 and 3000
+to 4999 alone: `fmtCLOSE` closes with its code alone, pings, pongs and
+reserved opcodes are dropped, since the browser answers the server's
+pings itself, and `close` with a code it refuses closes without one.
+It has no `certificateError`, rejecting a bad certificate as any failed
+connection, sends a text message's leading BOM, as AIR sends the bytes,
+but drops one received as it decodes, where adl's `data` keeps its three
+bytes, and fails a connection whose server chose none of the
+subprotocols offered, which adl opens. Two of adl's races the player
+does not run: a send in the close listener of a
 connection a send or close ended while connecting goes in adl, where it
 throws #2002 here, and adl at times dispatches a close after `close()`
 when a send goes out while it closes, where the player never does.
@@ -280,7 +398,11 @@ follow the host. A host that refuses throws SecurityError #2152, Flash
 Player's without allowFullScreen or outside a click or key, which adl
 never throws and could not show. `mouseLock` may be set only in full
 screen (Error #3707, even for false) and its end clears it, and the
-window's `restore()` and `minimize()` leave it first.
+window's `restore()` and `minimize()` leave it first. Mouse events use
+normal hit testing until the browser grants the canvas a pointer lock.
+A locked canvas sends mouse events to Stage with screen-space deltas in `movementX/Y`
+and zero local coordinates. Moves received before the next frame add their
+deltas. Escape, focus loss and leaving fullscreen release the pointer.
 
 The stage keeps its size in full screen but in noScale, where it is the
 screen's, and Event.RESIZE follows as for any change of its box: before
@@ -460,16 +582,27 @@ as Flash does without it (the `system-natives` case). `Stage.stage3Ds` are Flash
 positions are kept within -8192 to 8191, ArgumentError 2006 beyond, and
 by default each request for a Context3D gets ErrorEvent #3702 in the next frame, as
 Flash without a GPU gives, so content can fall back to the display list.
-`stageVideos` is empty, and a `Video` is a box of the size it was made
-at, 320 by 240 where either is 0, RangeError 2006 for a negative one,
-which bounds, scales and hits as Flash's and shows nothing: no stream or
-camera plays in it, and a timeline's DefineVideoStream is not read yet.
-Camera and Microphone are Flash's on a machine with neither (the
-`camera-microphone` case): supported, but `names` empty and no camera or
-microphone to get; one made with `new` reads as zeros and nulls whatever
-is set, its copies and setters throwing only TypeError 2007 for a null.
-Once `getEnhancedMicrophone` is called, whatever it gives, every
-Microphone shares one MicrophoneEnhancedOptions, copied in and out.
+`stageVideos` is empty. A `Video` has its own display box (320 by 240 where
+an argument is 0, RangeError 2006 for a negative one) and can show a host-owned
+`VideoSource`. Camera pictures upload directly to WebGL; plain bitmap copies read
+CPU pixels, while copies with masks, filters or scrollRect use the display renderer.
+A timeline's DefineVideoStream and NetStream playback are not implemented.
+
+An optional `CaptureHost` provides Camera and Microphone devices, frames, mono PCM,
+and permission state. The browser host in `@swf2es/player-hosts` uses getUserMedia,
+a video element and AudioWorklet; the desktop wraps it with movie-scoped consent.
+Camera attach and microphone sample listeners or loopback open devices. Detach,
+listener removal, child unloadAndStop and player shutdown release the corresponding
+consumers. Motion detection is listener-driven; microphone delivery also runs
+between slow movie frames. [Camera and microphone](../camera-microphone.md) describes
+ownership, queue bounds, detector approximations and permission policy.
+
+Without a capture host, Camera and Microphone retain Flash's no-device behavior
+(the `camera-microphone` case): supported, empty names and null device getters.
+Direct construction keeps the no-device defaults, and AIR permission getters are
+`granted` as measured in device-free adl. Enhanced options are shared as before.
+AVM1 Camera.get and Video.attachVideo are unsupported.
+
 NetConnection has its local mode, `connect(null)`, with Flash's status
 events and its properties, ArgumentError 2126 for those of a connection
 it does not have; and Flash Remoting over an HTTP URI

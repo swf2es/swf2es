@@ -83,6 +83,7 @@ export function runWorkerThread(port: ThreadPort): void {
     const s = new Scripting(await createCodegen(codegen), {
       handedModules: init.modules,
       url: init.url,
+      base: init.base ?? undefined,
       sandboxType: init.sandboxType,
       air: init.air,
       print: (line) => port.post({ type: "trace", line }),
@@ -107,6 +108,7 @@ export function runWorkerThread(port: ThreadPort): void {
       },
     });
     await s.loadLibraries(init.libraries);
+    s.imports.give(init.imports);
     player = new Player(init.swf, s);
     const playing = player;
     scripting = s;
@@ -142,6 +144,11 @@ export function runWorkerThread(port: ThreadPort): void {
       const now = performance.now();
       const played = playing.advance(now - last);
       last = now;
+      // A worker draws nothing: its frames settle what a draw would (Player.undrawn).
+      if (played > 0) {
+        playing.undrawn();
+      }
+
       if (stopIfTerminated()) {
         return;
       }

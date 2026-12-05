@@ -40,7 +40,8 @@ add a conformance case for the difference.
   for the browser's `WebSocket`, which `air.net.WebSocket` and the socket
   relay (`player-hosts/websocket`) run over, and
   [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455) for the frames and
-  close codes AIR sends that a browser cannot.
+  close codes AIR sends that a browser cannot, and the desktop app's
+  client, [ws](https://github.com/websockets/ws), sends.
 - **Content Security Policy Level 3**: `'unsafe-eval'` and
   `'wasm-unsafe-eval'`, which decide how the player may run its modules
   ([spec](https://www.w3.org/TR/CSP3/); see [Pages without
@@ -72,6 +73,11 @@ truth.
   lazy ABC parser in TypeScript descended from Shumway. Apache-2.0.
 - **Shumway** (archived): [`mozilla/shumway`](https://github.com/mozilla/shumway),
   the origin of AwayFL's AVM2, with its SWF tag parsers. Apache-2.0.
+- **lyon**: [`nical/lyon`](https://github.com/nical/lyon)'s fill
+  tessellator (`lyon_tessellation`), which the render module links for
+  fills of densely crossing contours, built for wasm32 by
+  [swf2es/tessellate](https://github.com/swf2es/tessellate) and checked in
+  as its release (`packages/native/src/render/lyon/`). MIT or Apache-2.0.
 - **PixiJS v8's `FilterSystem`**: how a filtered layer is measured and
   padded (`packages/render/src/measure.ts`), which the filters'
   exactness rules were found against while the player drew with Pixi.

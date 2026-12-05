@@ -1090,3 +1090,82 @@ test("a kept list holds none of what leaves its container after the walks no lon
   walkList(stage as Container);
   assert.ok(!shrinking.walk?.items.some((o) => clips.slice(1).includes(o as DisplayObject)));
 });
+
+test("each object counts the blends at and under it that read below, as they come and go", () => {
+  const outer = new Container();
+  const middle = new Container();
+  const shape = new Shape();
+  outer.addChildAt(middle, 0);
+  shape.setBlendMode("invert");
+  assert.equal(shape.blendsWithin, 1);
+  middle.addChildAt(shape, 0);
+  assert.deepEqual([outer.blendsWithin, middle.blendsWithin], [1, 1]);
+  // Normal and layer read nothing below.
+  shape.setBlendMode("layer");
+  assert.deepEqual([outer.blendsWithin, middle.blendsWithin, shape.blendsWithin], [0, 0, 0]);
+  shape.setBlendMode("subtract");
+  middle.setBlendMode("multiply");
+  assert.deepEqual([outer.blendsWithin, middle.blendsWithin], [2, 2]);
+  // Taken out, swapped to another parent, placed at a depth.
+  middle.removeChild(shape);
+  assert.deepEqual([outer.blendsWithin, middle.blendsWithin], [1, 1]);
+  outer.placeAtDepth(shape, 3);
+  assert.equal(outer.blendsWithin, 2);
+  middle.addChildAt(shape, 0);
+  assert.deepEqual([outer.blendsWithin, middle.blendsWithin], [2, 2]);
+  outer.removeAtDepth(3);
+  outer.removeChild(middle);
+  assert.equal(outer.blendsWithin, 0);
+  // A parent whose list it is not in, as a button's states have, counts none of it.
+  const state = new Shape();
+  state.parent = middle;
+  state.setBlendMode("difference");
+  assert.deepEqual([middle.blendsWithin, state.blendsWithin], [2, 1]);
+});
+
+test("a blend shader reads below, and a button counts the blends of the state it shows", () => {
+  const holder = new Container();
+  const shaded = new Shape();
+  holder.addChildAt(shaded, 0);
+  shaded.setBlendShader({} as Parameters<Shape["setBlendShader"]>[0]);
+  assert.equal(holder.blendsWithin, 1);
+  shaded.setBlendMode("normal");
+  assert.equal(holder.blendsWithin, 0);
+
+  // Only the state shown is in the button's list; the others name it as their parent and count
+  // none of theirs into it, whatever their modes do meanwhile.
+  const button = new ButtonObject();
+  holder.addChildAt(button, 0);
+  const [up, over] = [new Shape(), new Shape()];
+  over.setBlendMode("invert");
+  button.upState = up;
+  button.overState = over;
+  button.show();
+  assert.deepEqual([holder.blendsWithin, button.blendsWithin], [0, 0]);
+  button.setState("over", false);
+  assert.deepEqual([holder.blendsWithin, button.blendsWithin], [1, 1]);
+  up.setBlendMode("erase");
+  assert.deepEqual([holder.blendsWithin, button.blendsWithin], [1, 1]);
+  button.setState("up", false);
+  over.setBlendMode("normal");
+  assert.deepEqual([holder.blendsWithin, button.blendsWithin], [1, 1]);
+  up.setBlendMode("normal");
+  assert.deepEqual([holder.blendsWithin, button.blendsWithin], [0, 0]);
+});
+
+test("a child put back on its parent's list as it is removed from its depth counts once", () => {
+  const parent = new Container();
+  const child = new Shape();
+  child.setBlendMode("invert");
+  parent.placeAtDepth(child, 1);
+  // A listener of its removal puts it back.
+  parent.library = {
+    removing: (removed: DisplayObject) => parent.addChildAt(removed, 0),
+  } as unknown as typeof parent.library;
+  parent.removeAtDepth(1);
+  assert.equal(child.parent, parent);
+  assert.equal(parent.blendsWithin, 1);
+  parent.library = null;
+  parent.removeChild(child);
+  assert.equal(parent.blendsWithin, 0);
+});

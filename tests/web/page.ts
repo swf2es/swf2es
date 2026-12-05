@@ -1,4 +1,4 @@
-import type { Swf2esPlayerElement } from "@swf2es/web";
+import type { FrameStats, Swf2esPlayerElement } from "@swf2es/web";
 
 // The web test's page (run.ts writes its HTML): <swf2es-player>s and Flash
 // tags for replaceFlash, the page's functions the SWF calls, and what
@@ -99,6 +99,8 @@ class RelaySocket extends EventTarget {
 }
 (globalThis as { WebSocket: unknown }).WebSocket = RelaySocket;
 
+/** The AudioContext made last, whose state tells whether the browser holds its sound. */
+let lastAudio: AudioContext | null = null;
 const PageAudio = globalThis.AudioContext;
 globalThis.AudioContext = class extends PageAudio {
   private open = true;
@@ -107,6 +109,7 @@ globalThis.AudioContext = class extends PageAudio {
     super(options);
     counts.openAudio++;
     counts.audioMade++;
+    lastAudio = this;
   }
 
   close(): Promise<void> {
@@ -117,6 +120,17 @@ globalThis.AudioContext = class extends PageAudio {
 
     return super.close();
   }
+};
+
+/** Each sound's start, as the state of its context then: a stream held starts once it runs. */
+const sourceStarts: AudioContextState[] = [];
+const sourceStart = AudioBufferSourceNode.prototype.start;
+AudioBufferSourceNode.prototype.start = function (
+  this: AudioBufferSourceNode,
+  ...args: Parameters<AudioBufferSourceNode["start"]>
+) {
+  sourceStarts.push(this.context.state);
+  return sourceStart.apply(this, args);
 };
 
 /** The Web Workers flash.system.Worker's host made, and those not yet terminated. */
@@ -147,11 +161,13 @@ const calls: {
   reports: unknown[];
   captured: unknown[];
   avm1: unknown[][];
+  loaded: unknown[][];
 } = {
   hello: [],
   reports: [],
   captured: [],
   avm1: [],
+  loaded: [],
 };
 const page = globalThis as unknown as Record<string, unknown>;
 page.pageHello = (...args: unknown[]) => {
@@ -161,6 +177,10 @@ page.pageHello = (...args: unknown[]) => {
 page.avm1Hello = (...args: unknown[]) => {
   calls.avm1.push(args);
   return { got: args };
+};
+page.loadedCall = (...args: unknown[]) => {
+  calls.loaded.push(args);
+  return `page saw ${args[0]}`;
 };
 page.pageCapture = (value: unknown) => {
   calls.captured.push(value);
@@ -182,7 +202,6 @@ const loading = import("@swf2es/web").then((web) => {
         : undefined,
     },
     socketProxy: [{ host: "example.test", port: 1234, proxyUrl: "ws://relay.invalid/" }],
-    cache: true,
   });
   return { web, replaced: web.replaceFlash() };
 });
@@ -190,6 +209,17 @@ loading.catch(() => {});
 
 type Player = Swf2esPlayerElement;
 const players = () => [...document.querySelectorAll<Player>("swf2es-player")];
+
+/**
+ * A new element, made once the package has defined it. One made before is a plain element
+ * until then, whose `ready` is undefined: an await of it waits for nothing, and a check that
+ * starts then finds no SWF playing yet, its press heard by nothing.
+ */
+async function newPlayer(): Promise<Player> {
+  await loading;
+  return document.createElement("swf2es-player") as Player;
+}
+
 const frames = (n: number) =>
   new Promise<void>((done) => {
     const step = (left: number) =>
@@ -317,6 +347,131 @@ async function playsUnframed() {
   }
 }
 
+/** Whether `movie`'s loop has a frame hook, by the element's test-only key. */
+const hooked = (movie: Player) =>
+  (movie as unknown as Record<symbol, boolean>)[Symbol.for("swf2es.frameHook")];
+
+/**
+ * The scripted SWF's frame listener: what it heard over a second, each call
+ * copied, and whether every call gave the same object; then, unset, the
+ * calls it heard after; and whether its loop had a hook with no listener
+ * and with one.
+ */
+async function frameStats() {
+  const movie = element("movie");
+  const heard: FrameStats[] = [];
+  let last: FrameStats | null = null;
+  let same = true;
+  movie.frameListener = (stats) => {
+    same &&= last === null || last === stats;
+    last = stats;
+    heard.push({ ...stats });
+  };
+  await new Promise((done) => setTimeout(done, 1000));
+  movie.frameListener = null;
+  const told = heard.length;
+  await frames(5);
+  const after = heard.length - told;
+
+  const off = hooked(movie);
+  movie.frameListener = () => {};
+  const on = hooked(movie);
+  movie.frameListener = null;
+
+  return {
+    heard: heard.slice(0, told),
+    same,
+    after,
+    rate: (movie.player as unknown as { frameRate: number }).frameRate,
+    off,
+    on,
+    memory: movie.wasmMemory,
+  };
+}
+
+/**
+ * The scripted SWF's frame listener and its performance meter, one set and
+ * unset with the other on, both ways round: for each step, the calls the
+ * listener heard in it and the meter's fps after it, and whether the loop
+ * had a hook after it.
+ */
+async function meterWithListener() {
+  // A player of its own: the scripted SWF's is destroyed by the time this runs.
+  const movie = await newPlayer();
+  movie.setAttribute("src", "/web-test/embed.swf");
+  movie.style.cssText = "position: fixed; left: 0; top: 0; z-index: 10";
+  document.body.append(movie);
+  await movie.ready;
+  let heard = 0;
+  const listener = () => {
+    heard++;
+  };
+  const fps = () => movie.shadowRoot?.querySelector("[data-figure=fps]")?.textContent ?? "";
+  const steps: [string, number, string, boolean][] = [];
+  const step = async (label: string) => {
+    const before = heard;
+    await new Promise((done) => setTimeout(done, 1300));
+    steps.push([label, heard - before, fps(), hooked(movie)]);
+  };
+  try {
+    movie.frameListener = listener;
+    await step("listener");
+    movie.performanceMeter = true;
+    await step("both");
+    movie.frameListener = null;
+    await step("meter");
+    movie.frameListener = listener;
+    await step("both again");
+    movie.performanceMeter = false;
+    await step("listener again");
+    movie.frameListener = null;
+    await step("neither");
+    return steps;
+  } finally {
+    movie.destroy();
+    movie.remove();
+  }
+}
+
+/**
+ * A 120 fps SWF with the meter shown: its fps and shown figures, and what a
+ * frame listener heard over the same time, the frames played, the calls a
+ * second, and those calls that showed a frame they played.
+ */
+async function meterShown() {
+  const movie = await newPlayer();
+  movie.setAttribute("src", "/web-test/fast.swf");
+  movie.style.cssText = "position: fixed; left: 0; top: 0; z-index: 10";
+  document.body.append(movie);
+  await movie.ready;
+  let played = 0;
+  let calls = 0;
+  let seen = 0;
+  let from = 0;
+  movie.frameListener = (stats) => {
+    if (from === 0) {
+      from = stats.time;
+    }
+
+    played += stats.frames;
+    calls++;
+    if (stats.shown && stats.frames > 0) {
+      seen++;
+    }
+  };
+  movie.performanceMeter = true;
+  try {
+    await new Promise((done) => setTimeout(done, 1600));
+    const figure = (name: string) =>
+      movie.shadowRoot?.querySelector(`[data-figure=${name}]`)?.textContent ?? "";
+    const span = (performance.now() - from) / 1000;
+    return { fps: figure("fps"), shown: figure("shown"), played, calls: calls / span, seen };
+  } finally {
+    movie.destroy();
+    movie.remove();
+  }
+}
+
 /** Destroy the scripted SWF: its callbacks leave the element, and its socket and audio close. */
 async function destroyMovie() {
   const movie = element("movie");
@@ -354,7 +509,7 @@ async function embedderFetch() {
       };
     },
   });
-  const player = document.createElement("swf2es-player") as Player;
+  const player = await newPlayer();
   document.body.append(player);
   let played = true;
   try {
@@ -395,7 +550,7 @@ async function airRun(fresh = false) {
   const { log, error } = console;
   console.log = (...args: unknown[]) => traces.push(args.join(" "));
   console.error = (...args: unknown[]) => errors.push(args.join(" "));
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   if (fresh) {
     // No network: the application's own files are none of it, and still load.
     p.setAttribute("allownetworking", "none");
@@ -436,7 +591,7 @@ async function airAloneRun() {
   const { log, error } = console;
   console.log = (...args: unknown[]) => traces.push(args.join(" "));
   console.error = (...args: unknown[]) => errors.push(args.join(" "));
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   let exit: number | null = null;
   p.addEventListener("airexit", (e) => {
     exit = (e as CustomEvent<{ code: number }>).detail.code;
@@ -509,7 +664,7 @@ const textScenes: WeakRef<object>[] = [];
 /** Make an element for the scripted SWF, play it a few frames, and take it away, `n` times. */
 async function churn(n: number, source = "embed.swf") {
   for (let i = 0; i < n; i++) {
-    const p = document.createElement("swf2es-player") as Player;
+    const p = await newPlayer();
     p.setAttribute("src", `/web-test/${source}`);
     p.setAttribute("allowscriptaccess", "always");
     p.id = `churn${i}`;
@@ -538,20 +693,20 @@ async function churn(n: number, source = "embed.swf") {
   return { ...counts };
 }
 
-/** Exercise the opt-in path without the eager modules already stored by earlier checks. */
-async function lazyChurn(n: number) {
+/** Players that compile their SWF, not take the modules earlier checks stored, made and destroyed: how many played. */
+async function compileChurn(n: number) {
   const { web } = await loading;
-  web.configure({ lazyCompilation: true, cache: false });
-  let enabled = 0;
+  web.configure({ cache: false });
+  let played = 0;
   try {
     for (let i = 0; i < n; i++) {
-      const element = document.createElement("swf2es-player") as Player;
+      const element = await newPlayer();
       document.body.append(element);
       try {
         await element.load("/web-test/scripted.swf");
         await frames(2);
-        if (element.player?.scripting?.lazyCompilation) {
-          enabled++;
+        if (element.player?.scripting) {
+          played++;
           gone.push(new WeakRef(element.player));
         }
       } finally {
@@ -563,10 +718,10 @@ async function lazyChurn(n: number) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   } finally {
-    web.configure({ lazyCompilation: false, cache: true });
+    web.configure({ cache: true });
   }
 
-  return enabled;
+  return played;
 }
 
 /**
@@ -591,7 +746,7 @@ async function workerRun(
   console.log = (...args: unknown[]) => traces.push(args.join(" "));
   console.error = (...args: unknown[]) => errors.push(args.join(" "));
   const made = webWorkers.made;
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   for (const [name, value] of Object.entries(attributes)) {
     p.setAttribute(name, value);
   }
@@ -622,7 +777,7 @@ async function workerRun(
 async function avm1Churn(n: number) {
   let stopped = 0;
   for (let i = 0; i < n; i++) {
-    const p = document.createElement("swf2es-player") as Player;
+    const p = await newPlayer();
     p.setAttribute("src", "/web-test/avm1.swf");
     document.body.append(p);
     await p.ready;
@@ -647,7 +802,7 @@ async function avm1Churn(n: number) {
  */
 async function avm1External() {
   const play = async (access: string | null) => {
-    const p = document.createElement("swf2es-player") as Player;
+    const p = await newPlayer();
     p.setAttribute("src", "/web-test/avm1-external.swf");
     if (access !== null) {
       p.setAttribute("allowscriptaccess", access);
@@ -665,6 +820,88 @@ async function avm1External() {
   const triple = (p as unknown as { triple(n: number): unknown }).triple(5);
   p.remove();
   return { calls: calls.avm1, triple, never };
+}
+
+/**
+ * An AS3 host and the AS2 movie its Loader holds, each calling the page by
+ * ExternalInterface and fscommand: what the page was given, by loadedCall,
+ * its `<id>_DoFSCommand` and the element's fscommand events, and what each
+ * one's callback gives back; then the element taken away.
+ */
+async function loadedExternal() {
+  const p = await newPlayer();
+  p.id = "loadedExternal";
+  p.setAttribute("src", "/web-test/loaded-external.swf");
+  p.setAttribute("allowscriptaccess", "always");
+  const commands: unknown[][] = [];
+  const events: unknown[] = [];
+  page.loadedExternal_DoFSCommand = (command: unknown, args: unknown) => {
+    commands.push([command, args]);
+  };
+  p.addEventListener("fscommand", (e) => events.push((e as CustomEvent).detail));
+  document.body.append(p);
+  await p.ready;
+  // The movie's callback is there once the host's Loader has loaded it.
+  for (let i = 0; i < 200 && typeof element("loadedExternal").childTriple !== "function"; i++) {
+    await frames(1);
+  }
+
+  await frames(2);
+  const movie = element("loadedExternal");
+  const result = {
+    calls: calls.loaded.splice(0),
+    commands,
+    events,
+    double: movie.hostDouble(4),
+    triple: movie.childTriple(5),
+  };
+  p.remove();
+  delete page.loadedExternal_DoFSCommand;
+  return result;
+}
+
+/**
+ * What a SWF in a directory of its own, sub/, reports of what it loaded by
+ * relative URLs, with the element's `attributes` (base, relativeurls) and
+ * the page's configure({ relativeUrls: `configured` }), the page's URL
+ * given the query and fragment `suffix` meanwhile, once `n` reports came
+ * or a while passed.
+ */
+async function relativeLoads(
+  src: string,
+  attributes: Record<string, string>,
+  n: number,
+  configured?: "page" | "movie",
+  suffix?: string,
+) {
+  const { web } = await loading;
+  const before = web.configuration().relativeUrls;
+  const address = location.href;
+  web.configure({ relativeUrls: configured });
+  if (suffix) {
+    history.replaceState(history.state, "", suffix);
+  }
+
+  calls.reports.length = 0;
+  const p = await newPlayer();
+  p.setAttribute("src", src);
+  for (const [name, value] of Object.entries(attributes)) {
+    p.setAttribute(name, value);
+  }
+
+  try {
+    document.body.append(p);
+    await p.ready;
+    for (let i = 0; i < 300 && calls.reports.length < n; i++) {
+      await frames(1);
+    }
+  } finally {
+    p.remove();
+    web.configure({ relativeUrls: before });
+    history.replaceState(history.state, "", address);
+  }
+
+  return calls.reports.splice(0);
 }
 
 /** What a collection left: players made and destroyed still alive, and codegen instances. */
@@ -690,7 +927,7 @@ document.addEventListener("copy", (e) => {
 
 /** The clipboard SWF in an element of its own, and a textarea of the page's beside it: where each is. */
 async function clipboardPlayer() {
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   p.id = "clip";
   p.setAttribute("src", "/web-test/clipboard.swf");
   p.setAttribute("allowscriptaccess", "always");
@@ -746,13 +983,18 @@ function clipDestroy() {
  * frame or two later.
  */
 async function imePlayer(src: string) {
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   p.id = "ime";
   p.setAttribute("src", src);
   p.setAttribute("allowscriptaccess", "always");
   document.body.append(p);
   await p.ready;
   await frames(2);
+  // A movie an AS3 Loader holds has its callbacks once it has loaded.
+  for (let i = 0; i < 100 && typeof element("ime").focusField !== "function"; i++) {
+    await frames(1);
+  }
+
   p.focus();
   element("ime").focusField();
   await frames(2);
@@ -788,7 +1030,7 @@ async function touchPlayer() {
     touchDestroy();
   }
 
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   p.id = "touch";
   p.setAttribute("src", "/web-test/touch.swf");
   p.setAttribute("allowscriptaccess", "always");
@@ -818,7 +1060,7 @@ async function touchLog() {
  */
 async function marginsPlayer(salign: string, src = "/web-test/margins.swf") {
   document.getElementById("margins")?.remove();
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   p.id = "margins";
   p.setAttribute("src", src);
   p.setAttribute("allowscriptaccess", "always");
@@ -837,7 +1079,7 @@ async function marginsPlayer(salign: string, src = "/web-test/margins.swf") {
 /** A player of `src` at the page's top left, over the other elements; where it is. */
 async function scriptFreePlayer(src: string) {
   document.getElementById("script-free")?.remove();
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   p.id = "script-free";
   p.setAttribute("src", src);
   p.style.cssText = "position: fixed; left: 0; top: 0; z-index: 10";
@@ -848,9 +1090,77 @@ async function scriptFreePlayer(src: string) {
   return [box.left, box.top];
 }
 
+/**
+ * A player of `src` at the page's top left, given the page's focus with no
+ * press, as a Tab from the page would: where it is.
+ */
+async function focusPlayer(src: string) {
+  document.getElementById("focus-rect")?.remove();
+  const p = await newPlayer();
+  p.id = "focus-rect";
+  p.setAttribute("src", src);
+  p.setAttribute("allowscriptaccess", "always");
+  p.style.cssText = "position: fixed; left: 0; top: 0; z-index: 10";
+  document.body.append(p);
+  await p.ready;
+  await frames(3);
+  p.focus();
+  const box = p.getBoundingClientRect();
+  return [box.left, box.top];
+}
+
+/** The unmute player's events and traces, from its load on. */
+const unmuteEvents: string[] = [];
+const unmuteTraces: string[] = [];
+const pageLog = console.log;
+
+/** A player of `src` with `attributes`, at the page's top left, once it plays: where it is. */
+async function unmutePlayer(src: string, attributes: Record<string, string>) {
+  const p = await newPlayer();
+  p.id = "unmute";
+  p.style.cssText = "position: fixed; left: 0; top: 0; z-index: 10";
+  for (const [name, value] of Object.entries(attributes)) {
+    p.setAttribute(name, value);
+  }
+
+  for (const type of ["audioblocked", "audiounblocked"]) {
+    p.addEventListener(type, () => unmuteEvents.push(type));
+  }
+
+  console.log = (...args: unknown[]) => unmuteTraces.push(args.join(" "));
+  p.setAttribute("src", src);
+  document.body.append(p);
+  await p.ready;
+  const box = p.getBoundingClientRect();
+  return [box.left, box.top];
+}
+
+/** The unmute player's events, traces and button, its context's state and the sounds started. */
+function unmuteState() {
+  const button = element("unmute").shadowRoot?.querySelector("button");
+  const shown = button instanceof HTMLButtonElement && !button.hidden;
+  const box = button?.getBoundingClientRect();
+  return {
+    events: [...unmuteEvents],
+    traces: unmuteTraces.filter((t) => t.startsWith("unmute: ")),
+    button:
+      shown && box
+        ? {
+            label: button.getAttribute("aria-label"),
+            text: button.textContent,
+            focusable: button.tabIndex >= 0,
+            center: [box.left + box.width / 2, box.top + box.height / 2],
+          }
+        : null,
+    context: lastAudio?.state ?? null,
+    starts: [...sourceStarts],
+    focused: document.activeElement === element("unmute"),
+  };
+}
+
 /** A player of the activation SWF, focused, and a textarea of the page's beside it. */
 async function activationPlayer() {
-  const p = document.createElement("swf2es-player") as Player;
+  const p = await newPlayer();
   p.id = "activation";
   p.setAttribute("src", "/web-test/activation.swf");
   p.setAttribute("allowscriptaccess", "always");
@@ -901,7 +1211,7 @@ async function fillRun(mode: "default" | "blocked" | "csp") {
   let error: string | null = null;
   try {
     for (let i = 0; i < 3 && error === null; i++) {
-      const p = document.createElement("swf2es-player") as Player;
+      const p = await newPlayer();
       p.setAttribute("quality", "low");
       p.setAttribute("src", "/web-test/fills.swf");
       document.body.append(p);
@@ -993,7 +1303,7 @@ async function bitmapRun(mode: string, vm: string) {
   let rect: [number, number, number, number] = [0, 0, 0, 0];
   try {
     for (let i = 0; i < 3; i++) {
-      const p = document.createElement("swf2es-player") as Player;
+      const p = await newPlayer();
       p.setAttribute("quality", "low");
       document.body.append(p);
       try {
@@ -1060,10 +1370,35 @@ Object.assign(globalThis, {
     return true;
   },
   frames,
+  unmutePlayer,
+  unmuteState,
+  unmuteEvents: () => [...unmuteEvents],
+  /** A click on the button by script, which no browser counts as the user's gesture. */
+  unmuteScriptClick: () => {
+    element("unmute").shadowRoot?.querySelector("button")?.click();
+    return true;
+  },
+  unmuteDestroy: () => {
+    element("unmute").destroy();
+    element("unmute").remove();
+    console.log = pageLog;
+    return true;
+  },
   scriptFreePlayer,
+  scriptFreeCall: (name: string) => element("script-free")[name](),
   scriptFreeDestroy: () => {
     element("script-free").destroy();
     element("script-free").remove();
+    return true;
+  },
+  focusPlayer,
+  focusCall: (name: string, ...args: unknown[]) => element("focus-rect")[name](...args),
+  focusCursor: () =>
+    (element("focus-rect").shadowRoot?.querySelector("canvas") as HTMLCanvasElement | null)?.style
+      .cursor ?? "",
+  focusDestroy: () => {
+    element("focus-rect").destroy();
+    element("focus-rect").remove();
     return true;
   },
   touchPlayer,
@@ -1079,6 +1414,20 @@ Object.assign(globalThis, {
   imePlayer,
   imeBlur,
   imeState: () => ({ log: element("ime").takeLog(), text: element("ime").text() }),
+  imeScroll: () => element("ime").scrollState(),
+  imeScrolls: () => element("ime").takeScrolls(),
+  imeFill: (text: string, scroll: number) => {
+    element("ime").fill(text, scroll);
+    return true;
+  },
+  imeBox: () => {
+    const box = element("ime").getBoundingClientRect();
+    return [box.left, box.top];
+  },
+  imeFrames: async () => {
+    await frames(2);
+    return true;
+  },
   imeDestroy: () => {
     element("ime").destroy();
     element("ime").remove();
@@ -1091,6 +1440,9 @@ Object.assign(globalThis, {
   externalInterface,
   destroyMovie,
   playsUnframed,
+  frameStats,
+  meterWithListener,
+  meterShown,
   resize,
   requality,
   embedderFetch,
@@ -1098,9 +1450,11 @@ Object.assign(globalThis, {
   airAloneRun,
   watched,
   churn,
-  lazyChurn,
+  compileChurn,
   avm1Churn,
   avm1External,
+  loadedExternal,
+  relativeLoads,
   survivors,
   workerRun,
   webWorkers: () => ({ ...webWorkers }),

@@ -164,7 +164,12 @@ knows nothing of the kind of thread: it is posted codegen's compiled
 `WebAssembly.Module` (a module posts without recompiling) with the
 worker's `WorkerInit`, the SWF, the library ABCs as the primordial loaded
 them and the shared properties set before `start`, makes its `Scripting`
-and `Player`, and runs frames by `advance` on a timer.
+and `Player`, and runs frames by `advance` on a timer. The worker runs at
+the latest API version of its series, whatever the primordial's: adl runs
+a worker of a SWF 17 root so, which sees what that root does not and
+neither its root's version nor its SWF's own would show (the
+`versioned-worker` case), though avmshell's workers run at their
+primordial's.
 
 `@swf2es/player-hosts` has two hosts: `webWorkerHost` (`/workers`) starts
 a module Web Worker on its `web-worker.js`, and `nodeWorkerHost` (`/node`)
@@ -195,12 +200,13 @@ element awaits them, ten seconds at most, before the SWF's first frame;
 other SWFs start none until they ask. The page's workers started ahead go ten seconds
 after its last player that used them does.
 
-The demo site and the desktop app take the default, both cross-origin
-isolated, the site through its service worker, which serves the worker
-scripts too, and the app through its protocol, which serves them under
-`/modules/player-hosts/thread/`; their import maps name
-`@swf2es/player-hosts/workers`, which the element imports only when a
-SWF has workers, and without which its SWFs play without them. On a
+The demo site and the desktop app are both cross-origin isolated, the
+site through its service worker, which serves the worker script too, and
+the app through its protocol. The site plays from the browser build,
+whose `worker.js` is the workers' script; the app takes the default, its
+protocol serving it under `/modules/player-hosts/thread/`, and its import
+map names `@swf2es/player-hosts/workers`, which the element imports only
+when a SWF has workers, and without which its SWFs play without them. On a
 page that is not isolated, workers pass messages, and sharing a
 shareable ByteArray, a Mutex or a Condition throws the error that says it
 needs isolation (see [Shared memory](#shared-memory)).
@@ -290,7 +296,9 @@ error nothing caught on the primordial, and the worker is terminated.
 
 What the embedder gives the primordial is functions on its own thread,
 which no message carries, so a worker's VM has none of it: no `fetch`
-(a worker's loads fail as with no network), no sockets or WebSockets (not
+(a worker's loads fail as with no network, though the SWFs the main SWF's
+ImportAssets brought are handed to it, for its SWF's imports of the same
+URLs), no sockets or WebSockets (not
 even the global WebSocket the primordial defaults to), no
 ExternalInterface, `fscommand`, `navigateToURL`, `sendToURL`, policy
 files, file dialogs, clipboard or sound, and its SharedObjects are kept in
@@ -305,7 +313,7 @@ without `'unsafe-eval'` (`precompiledModules` with `importModules`), by
 importing them from the same URLs. So a page that plays a SWF from its
 modules compiled ahead of time runs its workers under that policy too,
 their own scripts served with it; a worker on ABCs the primordial did
-not compile ahead of time, or with lazy compilation, compiles them, and
+not compile ahead of time compiles them, and
 needs `'unsafe-eval'` as the primordial would.
 
 A background worker's `trace` goes to the primordial's output, an error
@@ -573,7 +581,8 @@ the journal ends there. The sources are kept as Blobs, which a browser keeps out
 of the page's heap and a message carries to a thread without a copy. A
 worker journals its own calls the same way, and loads the primordial's
 module for a compile while its journal is the primordial's so far and
-its ABCs are the same bytes; from the first call that differs, as on
+its ABCs are the same bytes, and none if they were compiled at another
+API version than its own (`HandedModules.apiVersion`); from the first call that differs, as on
 ABCs of another SWF after the libraries', it compiles. Where it is not
 ABCs of the primordial's that it loads, it therefore compiles what it
 would have, and a worker on other bytes still takes the libraries'

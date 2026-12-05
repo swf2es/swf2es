@@ -5,22 +5,12 @@
 import { Badge } from "@astrojs/starlight/components";
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { PACKAGE_LEVEL } from "../../compatibility.ts";
-import { base, compatibility, facts, url } from "../site.ts";
+import { base, compatibility, facts, number, percent, url } from "../site.ts";
 
 const { tamarin, corpus, api, groups } = compatibility;
 const { build, blob } = facts;
 const source = (path: string) => `${blob}${path}`;
 
-/** To a tenth, as docs/coverage.md rounds, but never 100% short of complete. */
-const percent = (done: number, of: number) => {
-  if (of === 0) {
-    return "–";
-  }
-
-  const tenths = Math.round((1000 * done) / of);
-  return `${((done < of ? Math.min(tenths, 999) : tenths) / 10).toFixed(1).replace(/\.0$/, "")}%`;
-};
-const number = (n: number) => n.toLocaleString("en-US");
 const bar = (done: number, of: number) => `--done: ${of === 0 ? 0 : (100 * done) / of}%`;
 /** Members a group of unimplemented natives leaves missing, or none once the group is gone. */
 const natives = (group: string) => groups[group]?.natives ?? 0;
@@ -103,7 +93,7 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Loading and security",
     status: "supported",
-    note: "Loader, URLLoader, sandboxes and application domains.",
+    note: "Loader, URLLoader, sandboxes and application domains. Progress is reported while files download, as Flash reported it; a loaded SWF starts playing once it has fully arrived, not while it streams in. Where the server sends no length, the last progress event reports the size that arrived, where Flash kept the total at 0, so that preloaders finish.",
     href: source("docs/architecture/loading.md"),
   },
   {
@@ -119,9 +109,15 @@ const features: { name: string; status: Status; note: string; href: string }[] =
     href: url("docs/externalinterface/"),
   },
   {
+    name: "AS3 and AVM1 together",
+    status: "partial",
+    note: "AVM1 movies an AS3 Loader holds play in an AVM1 of their own: keys, Tab, focus and Selection one across both, as in Flash Player 32; LocalConnection both ways, an unloaded movie's connections kept as Flash keeps them; ExternalInterface and fscommand to the page beside the host's. AVM1Movie's call and addCallback throw, as in Flash Player. The AS3 player's stage (Stage's scale mode, align, menu and onResize), quality and sound mixer (SoundMixer's transform and stopAll, the global Sound, the 32 channels) are theirs too, and an unloaded movie goes when Flash Player 32 lets it go; Flash keeps the intervals, sounds and Key and Mouse listeners of one with no unload handler running, which stop here. The mouse across them (picks, rollOver and rollOut, drags, the hand cursor) and their AS2 context menus are as in Flash Player 32, and the movies are named as it names them: _root, with no levels. Not yet: the AS3 display list as SWFs those movies load see it, and the mouse wheel, unmeasured.",
+    href: source("docs/avm1.md"),
+  },
+  {
     name: "Sockets",
     status: "partial",
-    note: "In a browser through a WebSocket relay you run, which this site has none of; directly in node and the desktop app.",
+    note: "Socket and XMLSocket, in AS3 and AVM1: directly in node and the desktop app, SecureSocket included; in a browser through a WebSocket relay you configure (Ruffle's socketProxy form), and SecureSocket through one that is itself the TLS client and validates the certificate (secureSocketProxy); this site's player has neither.",
     href: url("docs/sockets-and-files/"),
   },
   {
@@ -139,14 +135,14 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Video and streaming media",
     status: "missing",
-    note: `NetStream, StageVideo, RTMFP and DRM: ${natives("media")} natives not supported yet.`,
+    note: `A Video shows a camera; NetStream, StageVideo, RTMFP and DRM: ${natives("media")} natives not supported yet.`,
     href: source("docs/roadmap.md"),
   },
   {
     name: "Camera and microphone",
-    status: "missing",
-    note: "The API is there, as on a machine with neither.",
-    href: source("docs/architecture/services.md"),
+    status: "partial",
+    note: "Camera and Microphone in ActionScript 3, asked for as a SWF attaches them: through the browser's prompt, and in the desktop app through its own. AVM1's Camera.get and publishing to a media server are not supported.",
+    href: source("docs/camera-microphone.md"),
   },
   {
     name: "Printing",
@@ -171,7 +167,7 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "AIR's API",
     status: "partial",
-    note: "AIR's WebSocket client; the rest of AIR's API is outside a browser.",
+    note: "AIR's WebSocket client and capture permissions; the rest of AIR's API is outside a browser.",
     href: source("docs/architecture/services.md"),
   },
 ];

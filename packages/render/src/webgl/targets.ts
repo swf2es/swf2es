@@ -143,6 +143,12 @@ export interface Open {
   object?: KernelObject | null;
   /** Whether it is opaque throughout, as the stage is (Commands.opaqueStage). */
   opaque?: boolean;
+  /** Whether it is a layer drawn for its blend mode alone (SceneList.fresh). */
+  fresh?: boolean;
+  /** How it reads what is below it in a layer drawn for its blend mode alone (SceneList.below). */
+  below?: number;
+  /** Whether it is the bitmap of its filters, its clear pixels drawn (SceneList.solids). */
+  solid?: boolean;
 }
 
 /** A whole layer's object from params `p` from `at` (plan.ts, layerParams): null for none. */

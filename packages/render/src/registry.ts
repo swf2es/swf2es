@@ -13,12 +13,16 @@ export interface Handle {
 export class Registry {
   private readonly generations: number[] = [];
   private readonly usedAt: number[] = [];
+  /** The run each id was last used in (executed). */
+  private readonly usedRun: number[] = [];
   private readonly idleFrames: number[] = [];
   private readonly held: boolean[] = [];
   private readonly free: number[] = [];
   /** Removed since the backend last took them. */
   removed: number[] = [];
   frame = 0;
+  /** How many times what was named has been drawn: a frame, or a pass drawn alone. */
+  private run = 0;
 
   /** A new id, removed once unused for `idle` frames. */
   protected hold(idle: number): Handle {
@@ -26,6 +30,7 @@ export class Registry {
     this.held[id] = true;
     this.generations[id] = (this.generations[id] ?? 0) + 1;
     this.usedAt[id] = this.frame;
+    this.usedRun[id] = this.run;
     this.idleFrames[id] = idle;
     return { id, generation: this.generations[id] };
   }
@@ -38,6 +43,11 @@ export class Registry {
   /** Whether `id` names anything now. */
   holds(id: number): boolean {
     return this.held[id] === true;
+  }
+
+  /** The generation `id` has, or had when it was last let go of; 0 for one never handed out. */
+  generation(id: number): number {
+    return this.generations[id] ?? 0;
   }
 
   /** How many ids there have been, the free ones among them. */
@@ -68,9 +78,34 @@ export class Registry {
     }
   }
 
+  /** How many unused frames `id` is let go of after. */
+  idleOf(id: number): number {
+    return this.idleFrames[id] ?? 0;
+  }
+
+  /** The frame `id` was last used in. */
+  usedIn(id: number): number {
+    return this.usedAt[id] ?? -1;
+  }
+
   /** `id` used this frame. */
   use(id: number): void {
     this.usedAt[id] = this.frame;
+    this.usedRun[id] = this.run;
+  }
+
+  /**
+   * Whether `id` was used since what was named was last drawn: a draw not
+   * yet executed may name it. Frames end it, and passes drawn alone between
+   * them (executed), which a page drawing no frames, hidden, may run on.
+   */
+  usedSinceDrawn(id: number): boolean {
+    return this.usedRun[id] === this.run;
+  }
+
+  /** What was named drawn by a pass alone, outside any frame (usedSinceDrawn). */
+  executed(): void {
+    this.run++;
   }
 
   remove(id: number): void {
@@ -101,5 +136,6 @@ export class Registry {
     }
 
     this.frame++;
+    this.run++;
   }
 }

@@ -7,9 +7,9 @@ AS3 and AS1/2 alike, to JavaScript, so the browser's own JIT runs it, and
 draws them with a WebGL 2 renderer of its own. Fills, lines and BitmapData
 filters are computed in WebAssembly: Zig, with libtess2 for the fills.
 
-**Try it** at https://swf2es.github.io/swf2es/play/: open or drop a SWF (it
+**Try it** at https://swf2es.dev/play/: open or drop a SWF (it
 is read in your browser, never uploaded), or play a demo. The site has the
-[guide](https://swf2es.github.io/swf2es/docs/) too. For Stage3D SWFs,
+[guide](https://swf2es.dev/docs/) too. For Stage3D SWFs,
 select **Stage3D** in the player controls.
 
 **On your desktop**, the app plays a local SWF or one by its URL, and AIR
@@ -64,17 +64,17 @@ npm install @swf2es/web
 loads. ActionScript 3 needs no setup: swf2es ships `builtin.abc` (avmplus'
 standard library) and its own playerglobal. The packages are ES modules:
 serve them through a bundler or an import map that also maps
-`@swf2es/player/scene`, `@swf2es/render/webgl`, `@swf2es/context3d/device`
-and `@swf2es/native/render`, which the player loads with itself. The page
-must let it compile WebAssembly (SIMD, and `'wasm-unsafe-eval'` under a
-CSP).
+`@swf2es/player/scene`, `@swf2es/render/webgl`, `@swf2es/render/ramps`,
+`@swf2es/context3d/device` and `@swf2es/native/render`, which the player
+loads with itself. The page must let it compile WebAssembly (SIMD, and
+`'wasm-unsafe-eval'` under a CSP).
 
 Without a bundler, load the browser build from a CDN instead, one tag
 that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.23"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.47"></script>
 ```
 
 Or turn an existing page's Flash tags into players:
@@ -111,7 +111,7 @@ desktop app, sockets and files.
 packages/
   native/        WebAssembly: fills, lines and bitmap kernels (Zig), zlib and LZMA, MP3
   format/        SWF container and tag parsers
-  codegen/       bytecode → ES modules, in AssemblyScript (codegen.wasm), for JIT and AOT
+  codegen/       bytecode → ES modules, in Zig (codegen.wasm), for JIT and AOT
   runtime/       the AS3 and AVM1 language runtimes
   render/        the renderer: scene list, planner and WebGL 2 backend
   player/        display list, timeline, playerglobal, and the view that drives render/

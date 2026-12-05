@@ -3,21 +3,24 @@
 // display list advance their timelines (a clip made in this frame does not
 // advance until the next); with scripts, the frame's events and scripts
 // follow, or an AVM1 SWF's actions; then the frame is drawn.
-import { backgroundColor, readSwf, type Swf } from "@swf2es/format";
+import { backgroundColor, definesImports, readSwf, type Swf } from "@swf2es/format";
 import type { Avm1 } from "./avm1/avm1.js";
 import { Avm1Keyboard } from "./avm1/keyboard.js";
 import { Avm1Pointer } from "./avm1/pointer.js";
 import { decodeImages, decodeInBrowser } from "./bitmap/images.js";
 import { drawKernelFrame, drawKernelLetGo, drawKernelUsed } from "./bitmap/kernel.js";
 import { AdvanceWalk, walkChecks } from "./display/advance.js";
-import { Container, MovieClip, unloads } from "./display/display.js";
+import { Container, type DisplayObject, MovieClip, unloads } from "./display/display.js";
 import { setStageSize } from "./display/perspective.js";
+import { framePassed } from "./display/shapeobject.js";
 import { settleFits } from "./display/textobjects.js";
 import { type Library, readLibrary } from "./display/timeline.js";
 import { customContextMenu, type MenuItem } from "./input/context-menu.js";
-import { type Keyboard, KeyboardInput } from "./input/keyboard.js";
+import { type FocusHighlight, Highlights } from "./input/focus-highlight.js";
+import { highlighted, type Keyboard, KeyboardInput } from "./input/keyboard.js";
 import { type Pointer, PointerInput, type PointerState } from "./input/pointer.js";
 import { TouchInput } from "./input/touch.js";
+import type { AudioHost } from "./media/audio.js";
 import { soundHostOf, streamFrames, warmAudioFor } from "./media/sounds.js";
 import type { Scripting } from "./scripting.js";
 
@@ -94,6 +97,11 @@ export class Player {
 
   /** The host's build, a short commit or a version, which the context menu's About item names. */
   build: string | null = null;
+  /**
+   * The host's own context menu items, asked for each time the menu opens:
+   * after the SWF's and Flash's, just above About.
+   */
+  hostMenu: (() => MenuItem[]) | null = null;
 
   private defaultContextMenu = true;
 
@@ -159,7 +167,8 @@ export class Player {
     this.stage.addChildAt(this.root, 0);
     // An AVM1 SWF's clips play through its AVM1, from the first frame on.
     avm1?.attach(this.swf, this.library, this.root, bytes.length);
-    if (!scripting) {
+    // One that imports enters it once its imports are in (start), as its first frame may place them.
+    if (!scripting && !(avm1 && definesImports(this.swf))) {
       this.root.enterFirstFrame();
     }
   }
@@ -175,6 +184,11 @@ export class Player {
     if (!s) {
       // Its bitmap fills' images, which a SWF with scripts decodes as it links.
       await decodeImages(this.library, decodeInBrowser);
+      if (this.avm1 && definesImports(this.swf)) {
+        await this.avm1.importAssets(this.swf, this.library, this.avm1.url, this.root);
+        this.root.enterFirstFrame();
+      }
+
       // Its first frame's actions, once its code is loaded.
       if (this.avm1) {
         await this.avm1.load(this.swf);
@@ -232,12 +246,23 @@ export class Player {
     this.frameRate = s.frameRate;
   }
 
+  /**
+   * The device the movie's sounds play on, its scripting's or its AVM1's,
+   * through which a host hears that the browser holds them and lets them
+   * run (AudioHost's blocked, onBlocked and resume); null for none.
+   */
+  get audio(): AudioHost | null {
+    return this.scripting?.audio ?? this.avm1?.audio ?? null;
+  }
+
   /** Whether destroy has been called. */
   get destroyed(): boolean {
     return this.stopped;
   }
 
   private stopped = false;
+  /** Menus an AVM1 movie alone opened, and their choices, which may change what shows. */
+  private menuChanges = 0;
 
   /** Snapshot the SWF's menu on demand; hosts keep the callbacks only while it is open. */
   contextMenu(p: PointerState): MenuItem[] {
@@ -252,6 +277,21 @@ export class Player {
       if (s) {
         menu = s.clipboard.gesture(() => customContextMenu(s, this.stage, p));
         s.updates++;
+      } else if (this.avm1 && this.avm1Pointer) {
+        // The menu of the clip under the pointer, or else the root's, as `_root.menu` covers the stage.
+        const own = this.avm1.menu(this.avm1Pointer.contentAt(p.x, p.y) ?? this.root);
+        // What onSelect and a choice change shows at once, as a script's AS3 menu does.
+        this.menuChanges++;
+        if (own !== null) {
+          const items = own.items.map((item) => ({
+            ...item,
+            select: () => {
+              item.select();
+              this.menuChanges++;
+            },
+          }));
+          menu = { items, quality: menu.quality && own.quality };
+        }
       }
     } catch (error) {
       s?.reportUncaught(error);
@@ -395,9 +435,39 @@ export class Player {
       (this.scripting?.updates ?? 0) +
       (this.keyboard?.handled ?? 0) +
       (this.scripting?.hostCalls ?? 0) +
+      this.menuChanges +
       this.activations
     );
   }
+
+  /**
+   * The focus's yellow rectangle as a view draws it (RenderView.highlight),
+   * or null: around what Tab, or a script, focused, until a press or the
+   * focus moves on, as Flash draws it; for an AVM1 movie as its focus
+   * tracker shows it, an AVM1 movie an AS3 Loader holds too, where that has
+   * the focus. A host that draws it asks before each render; cheap where
+   * none shows, and measured again only as what it frames changes.
+   */
+  focusHighlight(): FocusHighlight | null {
+    const s = this.scripting;
+    let d: DisplayObject | null = null;
+    if (s) {
+      d = highlighted(s) ?? s.avm1Input?.highlighted() ?? null;
+    } else if (this.avm1) {
+      const tracker = this.avm1.focusTracker;
+      d = tracker.highlight === "visible" ? tracker.focusedObject : null;
+    }
+
+    if (d === null) {
+      this.highlights.forget();
+      return null;
+    }
+
+    return this.highlights.around(d, this.stage);
+  }
+
+  /** The focus's frame, measured again only as what it frames changes. */
+  private readonly highlights = new Highlights();
 
   /**
    * Play what `dt` milliseconds are worth, as Flash paces: frames on a
@@ -658,5 +728,15 @@ export class Player {
 
     // The fits a set size left pending happen before the frame is drawn, as in Flash.
     settleFits();
+  }
+
+  /**
+   * The frames played since the last draw are not to be drawn, as a hidden
+   * page's (web playback) or the tests' uncaptured ones: what drawing them
+   * would settle for scripts' shape tests, a MorphShape's blend at the
+   * ratio it was last placed at, settles now, as for a frame drawn.
+   */
+  undrawn(): void {
+    framePassed();
   }
 }

@@ -136,13 +136,21 @@ and places its first frame in `constructChildren`. Only a MovieClip plays
 its timeline: the `create` hook stops a symbol of more than one frame whose
 class extends Sprite but not MovieClip, the root's included, on its first
 frame, as Flash does, where fl.controls' components keep their skins on a
-second frame (the `sprite-frames` case). A frame played on
+second frame (the `sprite-frames` case). A timeline has as many frames as
+its header says, but plays only as far as its ShowFrame tags end: from
+there it loops to its first frame where an End tag ends it and it ended
+more than one, and else stays, the root as well, still playing to
+`isPlaying`, as adl shows (`end-tags`, the corpus's
+`missing_frame_scripts`); its stream sound stops there, as a stopped
+clip's does, which adl's harness, without sound, cannot show. A frame played on
 places its new children at once, but makes their AS3 objects only after
 `ENTER_FRAME`, in a construct phase before `frameConstructed`: until then
 a script counts them in `numChildren` and `getChildAt` gives null. Their
 classes are ready as the frame plays, their scripts run, and one taken off
 before the phase is never made (`delayed_symbolclass`). A goto makes what
-it places at once. `EventDispatcher()` calls its private native
+it places at once, but before version 10 one a frame script asks for of
+another clip, which makes it once that script returns (`late-scripts-9`).
+`EventDispatcher()` calls its private native
 `ctor`, and `InteractiveObject()` calls `addEventListener`, so event
 dispatch is part of the first slice: listeners by type and phase on the
 player object, `dispatchEvent` through the player's parent chain
@@ -158,10 +166,22 @@ its natives keep). An EventDispatcher made with a target dispatches as
 that target, along its parent chain, its own listeners seeing the target
 as the current one (`event-fields`).
 
-A display object nobody named is named as its AS3 object is made,
-`instance` and the next of one count for the player, which every SWF it
-loads shares: a timeline child the SWF names takes none, nor does the
-main SWF's root, `root1`, and the stage has no name (`instance-names`).
+A display object nobody named is named `instance` and the next of one
+count for the player, which every SWF it loads shares, as it is made:
+what a timeline places as it places it, a placed clip's first frame
+then too, depth first, before any constructor or field initializer runs
+and before the frame's ENTER_FRAME, a place the frame removes at once
+among them, and what a script makes as its AS3 object is; a button's
+states are named as it is made. A goto names each place the frames it
+replays make, in their order, also those it keeps no child of: a clip
+placed and removed between, and on a rewind the places of the children it
+keeps, as Flash makes an object of each. `Loader.load` and
+`loadBytes` take the next in the call, for the root of the SWF to come,
+AS3's or AVM1's, which an image's Bitmap, named as it is made, or a load
+that fails leaves unused, as Flash Player 32's projector and adl number
+them (`tests/unit/player/scripting/name-order.ts`). A timeline child the
+SWF names takes none, nor does the main SWF's root, `root1`, and the
+stage has no name (`instance-names`).
 Only a name from the SWF gives its parent a property of it.
 
 ## The frame
@@ -188,6 +208,41 @@ else happens at once. All the timelines advance before any frame script
 runs, parents' scripts before their children's (`nested`); the clips
 whose scripts are to run are fixed as the phase begins, so one a script
 removes still runs its own (`loads`, `orphans`).
+
+So are the scripts the walk runs. A script `addFrameScript` registers for
+the frame its clip is on while frame scripts run is not the walk's: the
+clip waits for the walk to end, and its script runs then, with the others
+registered so, in the order they were registered, those they register
+after them. It runs though its frame ran a script already, or the walk
+would have run the one it replaced, which then runs twice; each call
+counts once, however many of its pairs name the frame, and two calls
+twice. A clip made with `new` in a frame script runs its first frame's
+this way, after the script, in that order: the timeline children its
+`super()` made register theirs before it does, and run them first. One
+registered outside them, in a constructor or a listener, makes its frame
+due again: the next walk runs it, though it ran there before, as adl
+shows (`late-scripts`, `late-queue`, the corpus's
+`frame_script_cleanup*` and `frame_script_construct`). A goto's cycle,
+and a button's early frame, take those registered before them, due in
+their own walk, which runs them in its order, and run those registered
+in it after it, before their `EXIT_FRAME`. Before version 10, a goto
+that a script asks for, to another frame with a script, puts the clip
+among them too, once for each goto: the frame a frame script's own goto
+lands on has its script run after the walk, not at once, and so has the
+frame another frame script sends a clip to, whose children the jump
+placed are made once that script returns, and run theirs after it. The
+walk runs the landing script as well only where the clip's frame had a
+script due as it began, not yet run: then it runs twice; a clip whose
+frame ran its script, or has none, as a playing clip's often has not, is
+passed by (`late-scripts-9`, `late-queue-9`, the corpus's
+`swf_9_frame_script_*`). Scripts that send their clip back and forth, or
+register themselves again, or make a clip that does, keep coming: Flash
+hangs, and the player's outermost pass of frame scripts runs at most 64
+of a clip's, those a goto's cycle or a button's early frame takes over
+among them, and 4096 in all, then takes the clip's frame as run. A clip a
+frame script made, whose `super()` made a button with an early frame,
+still loses a first frame's script it registers after `super()` in that
+frame's scripts (below); one registered later runs.
 
 A frame walks the display list once to find the clips that advance, and
 once for each round of frame scripts, which a busy scene of some 13,000
@@ -428,10 +483,20 @@ receiver's class. Where the player has no function to name, or it is a
 class's own method, an Error is the outermost SWF's on the stack it was
 made with, and any other value the main SWF's.
 
-An AS3 error keeps the JavaScript stack it was made on, out of AS3's
-sight (the release player's `getStackTrace` gives null), for a host to
+An AS3 error keeps the JavaScript stack it was made on, for a host to
 say where an error nothing caught came from: `Runtime.stackOf` gives its
-lines from the first compiled method's, whose names begin with `$`.
+lines from the first compiled method's, whose names begin with `$`. In
+the release player AS3 never sees it (`getStackTrace` gives null); in
+the debugger player `getStackTrace` gives the error as a string, then a
+line `\tat Name()` for each compiled method on that stack, named as Flash
+names it ("Test/get x", "Test$cinit", "global$init",
+"Function/<anonymous>"). Codegen spells that name into each function's
+identifier, "$_" and the name with `$` escapes
+(`zig/src/avm2/emit/stack-names.zig`), and the runtime reads it back
+(`stackNames` in `errors.ts`), so release builds run and emit nothing more
+for it. A module minified after it was compiled ahead of time loses those
+names, and its stack traces with them. Flash also lists its native
+methods' frames, which have no compiled function here and are left out.
 
 ## A timeline's places over a child
 
@@ -614,9 +679,31 @@ SWF's domain from the compiler as soon as its ABCs are compiled, unless
 a link is in progress in it or under it, and keeps their bytes to revive
 it, with its evicted ancestors, when a SWF is loaded into it or under it;
 a domain revived stays, as one loaded into again, and the root's and the
-main SWF's are never evicted. After a drop or an eviction it asks the
+main SWF's are never evicted. A revival after a compaction links every
+live ABC again, 1.2 to 1.4 s on a large application's domain, so `Code`
+asks for it a part at a time (`Codegen.reviveDomain` stepped): the
+compiler revives a large domain by a move, and the link that needs it
+waits, while frames and other loads go on, the compaction's slices then
+asked for every 16 ms rather than every 100 so that a busy page gives
+the move a third of its time; a link asks again, with the chain's bytes
+as they are then, after each slice, even one that threw. A link that has
+waited 3 s, or one in a hidden page, whose timers fire once a second if
+at all, has the rest made at once, blocking as a revival did before; the
+3 s count from when a link first waits, so a revival begun early, while
+no link waits for it, goes on a part at a time unless the page is hidden. A
+revival starts as soon as a load's first kilobyte shows a SWF whose
+FileAttributes mark ActionScript 3 (`Code.reviveEarly`), so that the move
+goes on while the rest arrive and the loads before it link; the domains
+it revives are kept live only once a link needs them, so that a load
+that fails midway keeps none. After a drop or an eviction it asks the
 compiler to compact when the page is next idle (`requestIdleCallback`,
-else a timer), not in a load's frame. The compiler's memory then holds
+else a timer), not in a load's frame, a slice at a time
+(`Codegen.compactStep`): the compiler moves its domain into a new
+instance a part at a time while loads go on, and `Code` asks again while
+it is moving, each idle callback's time, or 6 ms when the callback comes
+on its timeout, the page busy, which is 100 ms while a move is under
+way, so that a busy page gives it a few percent of its time; with no
+idle callbacks, as in Safari and workers, a timer gives one as often. The compiler's memory then holds
 the live domains' ABCs, not every ABC loaded since the last collection.
 Over 8000 loads of a large application's small SWFs, none collected,
 its memory stayed at the 128 MB compiling the main SWF had grown it to,
@@ -624,22 +711,59 @@ with no rebuild for the first 1600 loads and eleven in all, some 75 ms
 each in node; without them it grew to 256 MB some 3000 loads on, and
 to 512 MB by 8000. Each module is given only the hashes of the ABCs it
 names as linked (`domainLinked`): joining every ABC's for each compile
-had grown it to 256 MB by 7500 loads on its own.
+had grown it to 256 MB by 7500 loads on its own. Those rebuilds were of
+small live domains; one whose live ABCs weigh a hundred megabytes takes
+seconds, most of it verifying them again, and `compact` does it in a new
+instance of the compiler that takes the old one's place, so that memory
+comes back down to what the live ABCs need (see [Parsing, linking and
+verifying](compiler.md#parsing-linking-and-verifying)).
+
+A domain loaded into again stays, and so does every ABC in it, for as
+long as the domain lives. An online game that loads each player's gear
+into one domain for a whole session loads the same SWFs into it over and
+over, and each such load added its ABCs to the compiler, about 150 KB of
+its memory for a small gear SWF, and their bytes and hashes to `Code`.
+Yet a SWF whose every ABC the domain's chain has loaded already defines
+nothing there: each of its names is defined before. As measured in adl
+(the player case `reload-domain`), Flash runs its scripts again, static
+initializers and all, but its names, its own code's included, find the
+first load's classes, its content is of the first load's class, and its
+code's `currentDomain` is the domain it was loaded into; and it lets the
+SWF go with its code. So `Code.link` links such a SWF into a child of
+that domain of its own, whose lookups go to the domain first and so find
+what they did, and `Code.codeDomain` gives the domain for the child, for
+`currentDomain`, `getDefinitionByName` and a load's default domain. The
+child is evicted once linked, as a loaded SWF's domain is, with no copy
+of its ABCs kept to revive it, as nothing loads into it or under it, and
+goes with the SWF's code. Loaded so five times a
+second, 80 small SWFs in turn, the compactions this asks for rebuilt the
+compiler's domain once every 15 seconds or so, about 40 ms each from an
+idle callback, as often as loads into new domains each have it rebuilt,
+whose rebuilds are shorter as fewer ABCs stay live. A SWF only some of whose ABCs were loaded before still
+links into the domain, as its new ones define names there, and as Flash
+gives the domain its new classes. (Two things Flash does differently
+are apart from this: the code of a SWF loaded from bytes finds no
+`parentDomain` of its own domain in adl, where the main SWF's code
+finds it; and domain memory here is the runtime's one, not each
+domain's.)
 
 That a module's code keeps its Abc has a limit: emitted code reaches `A`
 only for `newclass` and `newactivation`, so a module with neither keeps
 it only through its domain's globals, its scripts' entries, and not even
 those if every name it defines was defined in the chain before; code of
 such a module may then still run after its Abc went, and codeUrl and
-codeLibrary fall back to the main SWF's. Lazy compilation keeps each
-returned method's originating Abc in a WeakMap keyed by that method, so
-entries built apart from their module retain their code origin even when
-the body itself never reads A. The
+codeLibrary fall back to the main SWF's. The
 symbols bound to names nothing defined (`Symbols.unbound`) are still
 kept for good, their libraries with them.
 
 `tests/player/leak.ts` loads SWFs over and over, by Loaders and in
 players made again, and checks that the heap stays bounded, that
-codegen's memory does not grow where one player loads them all, and that
-a text field kept from a SWF let go still takes a font registered after
-a collection.
+codegen's memory, and what its live ABCs hold of it, does not grow where
+one player loads them all, and that a text field kept from a SWF let go
+still takes a font registered after a collection. Its `dropped`,
+`shared` and `churn` modes do as an online game does with each player's
+gear, never unloading it: each SWF in a Loader of its own, taken off the
+stage and forgotten; the same SWFs loaded over and over into one
+application domain by Loaders each loads the next into, the domain's
+instances of their classes kept a while; and each loaded once, instances
+of its classes made and dropped every frame.

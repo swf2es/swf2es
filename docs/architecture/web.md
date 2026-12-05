@@ -11,17 +11,65 @@ Flash read them in `attributes.ts`: `src`,
 `width` and `height` (a number is pixels, as an `<embed>`'s, anything
 else a CSS length), `flashvars`, `scale`, `salign`, `wmode`, `bgcolor`,
 `base`, `allowscriptaccess`, `allownetworking` and `quality`, and
-`workers` of its own ([Workers in the page](#workers-in-the-page)). Its
+`workers`, `unmuteprompt`, `relativeurls` and `cache` of its own ([Workers in the page](#workers-in-the-page)). Its
 JavaScript side is `load(url | ArrayBuffer | Uint8Array)`, which plays a SWF in place of the
 one playing; `ready`, which resolves once the SWF loading plays and
 rejects with what kept it from playing; `destroy()`; and the events
-`load`, `error` (the error in `detail`) and `fscommand`, which also goes
-to the page's `<id>_DoFSCommand` as the plug-in's did. Its size is its
+`load`, `error` (the error in `detail`), `audioblocked`, `audiounblocked`
+and `fscommand`, which also goes to the page's `<id>_DoFSCommand` as the
+plug-in's did. Its size is its
 attributes', or its SWF's stage, in `:host` rules the page's own styles
 override. A SWF with no code plays with no VM, unless it defines a
 button or a text field: those take the pointer and the keys with no
 script, as Flash's do, so such a SWF gets the VM its FileAttributes
-name, Scripting or AVM1, with nothing to run in it.
+name, Scripting or AVM1, with nothing to run in it. So does a SWF
+with a sound of its own, a DefineSound or a stream's head
+(`definesSound`): the timeline's sounds play through its VM's
+SoundHost.
+
+A browser holds a page's audio until the user's first click or key
+(Chrome's autoplay rule), which Flash's plug-in never met. The player's
+`AudioHost` tells the element when a sound waits on it (`blocked` and
+`onBlocked`, `Player.audio`), and the element fires `audioblocked`,
+shows a "Click to unmute" button over the stage (`unmute.ts`) unless
+its `unmuteprompt` attribute or the page's `configure({ unmutePrompt })`
+says not to, and fires `audiounblocked` as the device runs, or as the
+SWF that held it is destroyed or replaced. The browser lets the device
+resume only within the user's gesture, so the button's click calls
+`AudioHost.resume` in its own handler, and stops there: the SWF and the
+page's listeners never hear it. The click gives the element the focus
+the button took, so the SWF keeps the keys and is not deactivated, and
+the button hides only as the device runs, so a click the browser does not
+count leaves it. A press or key anywhere else on the element is a gesture
+too, and resumes a suspended device in a capturing listener, before the
+host has told it as held as well as after, the SWF hearing it as ever.
+
+Relative URLs resolve as Flash Player's plug-in (PepperFlash 32)
+resolved them, one base for the whole player: AS3's and AVM1's, the
+loaded SWFs' as the main one's, their loads, network requests and
+getURL's windows alike (`attributes.ts`'s `relativeBase`). Without
+`base` it is the page's URL, not the SWF's: a page at /page/ playing
+/swf/main.swf has `loadMovie("child.swf")` and `new
+URLRequest("child.swf")` load /page/child.swf. `base="."` is the SWF's
+directory, and any other `base` resolves against the page's URL
+(`base="assets/"` is /page/assets/). A loaded AVM1 movie's `_url` is
+the URL it came from. A base's query and fragment are no directory
+(`play.php?file=/games/a.swf`, `#/game/5`), and a page with no path, a
+blob: or data: one, gives no base: each SWF's own URL then.
+
+That is the default, for a page that embeds its own SWFs, its own
+`<swf2es-player>` or Flash tags `replaceFlash` and `watchFlash` swap. A
+player that re-hosts SWFs from elsewhere, whose page is not theirs,
+takes their own URLs instead, as Flash's projector did: AS3's each
+against the SWF that asks, AVM1's against the main SWF. The element's
+`relativeurls` attribute chooses, `page` or `movie`, else the page's
+`configure({ relativeUrls })`, else `page`; the site's player and the
+desktop app configure `movie`, the split chosen in #1085. The element
+reads `relativeurls`, as it reads `base`, when a movie loads; a change
+while it plays waits for the next load. `replaceFlash` carries a Flash
+tag's `base`, which Flash had, but no `relativeurls`, which it had not:
+`configure` sets that for such players. A Flash Worker gets the
+player's base with its other settings.
 
 ## Showing a player
 
@@ -112,7 +160,9 @@ either optional; `codegen`, codegen.wasm's URL, by
 default what the import map gives `@swf2es/codegen/codegen.wasm`;
 `socketProxy`, a function from a socket's host and port to a WebSocket
 relay's URL or a list of them as Ruffle's, a socket without one refused
-with #2031; `sockets`, a SocketHost of the embedder's own that takes the
+with #2031; `secureSocketProxy`, the same for SecureSocket, its relays the
+TLS clients (services.md, "Secure sockets"), which SecureSocket.isSupported
+follows; `sockets`, a SocketHost of the embedder's own that takes the
 relays' place, as the desktop app's, which reaches TCP itself;
 `webSockets`, a WebSocketHost of the embedder's own for
 `air.net.WebSocket` in place of the page's WebSocket, as the desktop
@@ -121,16 +171,32 @@ an embedder's fetch in place of the browser's for what the SWFs load and
 for the SWF the element plays (purpose `movie`; `fetching.ts`), with
 `loadPolicyFile`
 and `sandboxType` for the player, as the desktop app judges requests by
-Flash's sandboxes and policy files rather than CORS; and
+Flash's sandboxes and policy files rather than CORS; `relativeUrls`,
+which the desktop app and the site's player set to `"movie"` (above); and
 `cache`. The page fetches and compiles codegen.wasm once and the
 libraries once, and each player instantiates the compiled module
 and reads the same bytes. A player has a Codegen of its own: Scripting
 resets the compiler it is given, and its domains' numbers are its own,
-so two players on one instance would take each other's over. `cache:
-true` gives every player one IndexedDB module cache
-(`player-hosts/indexeddb`, see [Caching modules](modules.md#caching-modules)); it
-is off by default, as the player's is, a first visit being slower for
-the writes.
+so two players on one instance would take each other's over. `cache`,
+on by default, gives every player one IndexedDB module cache
+(`player-hosts/indexeddb`, see [Caching modules](modules.md#caching-modules)),
+in 64 MiB rather than the cache's own 256, as the page fills a visitor's
+browser unasked; `{ maxBytes }` sets another size, which the desktop app
+sets to 256 MiB, and `false` keeps none. The element makes it, and so
+starts opening its database, once it has read a SWF that needs the VM,
+while codegen.wasm and the libraries load. In headless Chrome a first visit loaded no slower for
+it, its writes waiting for the page to be idle, and a repeat visit loaded
+a SWF that only traces in 156 ms rather than 184, and as3pb in 185 rather
+than 254. An element with `cache="false"` neither makes the cache nor
+gives it to its Scripting (`moduleCacheOptions(false)`), so its SWFs
+neither read nor write it and no database opens on its account, while
+the page's other players share the one theirs made: a page whose players
+are in its markup starts them as the module loads, before its scripts
+could configure them, and a storage or consent policy still needs a way
+out. No value of the attribute overrides a page's `cache: false`. The
+opt-out is per element only: a module script has no `currentScript` to
+carry an attribute on its tag, and a query on its URL would load a second
+copy of the module beside the one the page imports.
 
 ## Workers in the page
 
@@ -157,8 +223,8 @@ A Web Worker sees no import map, so the worker script is
 `web-worker.js` and every module it imports, from player-hosts and the
 packages under it, with each bare specifier made a relative path inside
 the tree. The tree resolves wherever the package is served, under a
-page's import map, from a CDN or from the demo site and the desktop app
-as they serve the packages, at the cost of its 3.9 MB loaded again by
+page's import map, from a CDN or from the desktop app as it serves the
+packages, at the cost of its 3.9 MB loaded again by
 the workers; `webWorkerHost` finds it beside its own module.
 `workerUrl` names another script, a bundler's. A browser starts a
 worker only on a script of the page's origin, and throws SecurityError

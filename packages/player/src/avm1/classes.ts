@@ -36,6 +36,9 @@ export class RegisteredClasses {
    */
   classOf(d: DisplayObject): avm1.Avm1Function | null {
     // A sprite's only: a button's symbol stays a Button (the corpus's register_class).
+    // An imported clip is its exporter's, by the name its exporter gave it, which
+    // the importer imports it by too: as the classes are one for every SWF, the
+    // last of the two to register the name wins, as Ruffle's registry has it.
     const id = d instanceof MovieClip ? d.character?.id : undefined;
     const swf = this.movie.swfOf(d);
     const name = id === undefined ? undefined : swf.exportNames.get(id);

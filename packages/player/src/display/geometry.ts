@@ -227,6 +227,11 @@ export function overlaps(a: Rect, b: Rect): boolean {
   return a.xMin <= b.xMax && b.xMin <= a.xMax && a.yMin <= b.yMax && b.yMin <= a.yMax;
 }
 
+/** Whether `m` and `n` scale, turn and skew alike: one is the other moved, if anything. */
+export function sameLinear(m: Matrix, n: Matrix): boolean {
+  return m.a === n.a && m.b === n.b && m.c === n.c && m.d === n.d;
+}
+
 /** `m` after a shift of (-left, -top) of `r`: a scrolled object's, its scroll's corner at its origin. */
 export function shifted(m: Matrix, r: Rect): Matrix {
   return {

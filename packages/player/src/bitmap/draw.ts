@@ -6,10 +6,37 @@ import { bounds } from "../display/bounds.js";
 import { type DisplayObject, pickWork } from "../display/display.js";
 import { transformRect } from "../display/geometry.js";
 import { drawnAsStage } from "../display/perspective.js";
+import { VideoObject } from "../display/videoobject.js";
 import type { Drawer } from "../hosts.js";
 import { BitmapStore } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
 import type { PixelRect } from "./pixel-rect.js";
+
+/** Effects keep the existing display-list compositor, including its mask placement. */
+export function videoNeedsRenderer(video: VideoObject): boolean {
+  return video.filters.length > 0 || video.mask !== null || video.scroll !== null;
+}
+
+/** A plain Video copies its host's CPU frame without rendering or reading back a texture. */
+export function drawVideo(
+  store: BitmapStore,
+  video: VideoObject,
+  m: Affine,
+  c: ColorTransformValues | null,
+  blend: string,
+  r: PixelRect | null,
+  smoothing: boolean,
+): void {
+  const frame = video.picture ? video.source?.bitmap() : null;
+  if (!frame) {
+    return;
+  }
+
+  const sx = video.boxWidth / frame.width;
+  const sy = video.boxHeight / frame.height;
+  const placed = { ...m, a: m.a * sx, b: m.b * sx, c: m.c * sy, d: m.d * sy };
+  drawBitmap(store, frame, placed, c, blend, r, smoothing, false, "bitmap");
+}
 
 /** `d` drawn into `store` through `m`, as drawInto draws a display object. */
 function drawObject(
@@ -40,12 +67,21 @@ function drawObject(
   }
 
   const placed = { ...m, tx: m.tx - x0, ty: m.ty - y0 };
+  // What the renderer follows of the draw, where it keeps stores at the display's resolution.
+  const follows = drawer.displayDraws === true;
+  const before = follows ? store.version : 0;
+  const solid = follows ? store.solidPixel : null;
+
   // Plain source over goes on the GPU, the store left there until a script reads it.
   if (
     !c &&
     blend === "normal" &&
     drawer.drawInto(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples)
   ) {
+    if (follows) {
+      drawer.drawn?.(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples, true, before, solid);
+    }
+
     return;
   }
 
@@ -56,6 +92,24 @@ function drawObject(
   drawn.pixels = drawer.snapshot(d, placed, x1 - x0, y1 - y0, grid);
   const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
   drawBitmap(store, drawn, at, c, blend, r, false, false, "drawing");
+  if (follows) {
+    const plain = blend === "normal" && (!c || unchanging(c));
+    drawer.drawn?.(store, d, placed, x0, y0, x1 - x0, y1 - y0, samples, plain, before, solid);
+  }
+}
+
+/** Whether `c` leaves every colour as it is, as a layer's own colour transform often does. */
+function unchanging(c: ColorTransformValues): boolean {
+  return (
+    c.rMul === 1 &&
+    c.gMul === 1 &&
+    c.bMul === 1 &&
+    c.aMul === 1 &&
+    c.rAdd === 0 &&
+    c.gAdd === 0 &&
+    c.bAdd === 0 &&
+    c.aAdd === 0
+  );
 }
 
 /**
@@ -64,7 +118,7 @@ function drawObject(
  * AS3 BitmapData's draw, and an AVM1 one's.
  */
 export function drawDisplayObject(
-  drawer: Drawer,
+  drawer: Drawer | null,
   store: BitmapStore,
   d: DisplayObject,
   m: Affine,
@@ -73,6 +127,15 @@ export function drawDisplayObject(
   r: PixelRect | null,
   samples: number,
 ): void {
+  if (d instanceof VideoObject && !videoNeedsRenderer(d)) {
+    drawVideo(store, d, m, c, blend, r, d.smoothing);
+    return;
+  }
+
+  if (!drawer) {
+    throw new Error("A renderer is required for this display-object copy");
+  }
+
   // What is in 3D in an object on no stage projects as on a stage the bitmap's size.
   let top: DisplayObject = d;
   while (top.parent) {

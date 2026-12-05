@@ -1,6 +1,7 @@
 name: Pages
 # The site (apps/site: the player and the guide, built by Astro), built from
-# main and published to https://swf2es.github.io/swf2es/. Its ActionScript 3
+# main and published to https://swf2es.dev/, the custom domain the repository's
+# Pages settings name (deploy-pages ignores a CNAME file). Its ActionScript 3
 # demo compiles with ASC in the oracle's image, so the job pulls it as CI's does.
 on:
   push:

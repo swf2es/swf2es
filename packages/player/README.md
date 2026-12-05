@@ -33,7 +33,7 @@ against without the rest of the player: `builtinLibrary` (avmplus'
 builtin.abc), `playerglobalLibrary`, swf2es's own playerglobal, and
 `airLibrary`, AIR's additions, for an AIR application.
 
-The [guide](https://swf2es.github.io/swf2es/docs/) has more.
+The [guide](https://swf2es.dev/docs/) has more.
 
 Apache-2.0 ([LICENSE](LICENSE)); code from Ruffle and W3C, and its terms,
 in [LICENSE.third-party](LICENSE.third-party).

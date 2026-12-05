@@ -3,11 +3,15 @@ import { test } from "node:test";
 import {
   ALPHA,
   ALPHA_MASK,
+  BELOW_CLEARED,
+  BELOW_INVERTED,
+  BELOW_SUBTRACTED,
   BLUR,
   CLEAR,
   COLOR_MATRIX,
   COMPOSITE,
   Commands,
+  DIFFERENCE,
   ERASE,
   FILTER,
   Filters,
@@ -17,25 +21,35 @@ import {
   HOLD_POP,
   HOLD_PUSH,
   IDLE_FRAMES,
+  INVERT,
   KEEP_IDLE_FRAMES,
   KERNEL,
   Keeps,
   LAYER_END,
+  LAYER_FILTERED,
   LAYER_POP,
   LAYER_PUSH,
+  LAYER_SOLID,
   MASK_BEGIN,
   MASK_POP,
   MASK_USE,
   MULTIPLY,
   measureLayers,
+  modeWithBelow,
+  NO_WHOLE,
   NORMAL,
+  operandBelow,
+  operandMode,
+  operandSolid,
   plan,
   ROW_FLOATS,
   Rows,
   RUN,
+  SCREEN,
   SceneList,
   STENCIL_POP,
   STENCIL_PUSH,
+  SUBTRACT,
   Textures,
   WHOLE_ALIASED,
   WHOLE_SMOOTH,
@@ -136,7 +150,81 @@ test("a geometry undrawn too long is let go of, and its handle says so", () => {
   assert.ok(geometries.alive(kept));
   assert.ok(!geometries.alive(idle));
   assert.deepEqual(geometries.removed, [idle.id]);
-  assert.deepEqual(geometries.live(), [kept.id]);
+  assert.ok(geometries.holds(kept.id) && !geometries.holds(idle.id));
+});
+
+test("a geometry's arrays are let go of once the backend copied them, unless added to be kept", () => {
+  const geometries = new Geometries();
+  const shape = triangle();
+  const quad = triangle();
+  const released = geometries.add(shape);
+  const kept = geometries.add(quad, true);
+  geometries.release(released.id);
+  geometries.release(kept.id);
+  assert.equal(geometries.get(released.id), null);
+  assert.ok(geometries.released(released.id) && geometries.alive(released));
+  assert.equal(geometries.get(kept.id), quad);
+  assert.ok(!geometries.released(kept.id));
+  // Its box and flatness stay, which the frame's bounds and blends read.
+  assert.deepEqual(
+    Array.from(geometries.box.subarray(released.id * 4, released.id * 4 + 4)),
+    Array.from(geometries.box.subarray(kept.id * 4, kept.id * 4 + 4)),
+  );
+  geometries.markFlat(released.id);
+  assert.ok(geometries.flat(released.id));
+  assert.deepEqual(geometries.flattened, [released.id]);
+  // Changed in place: only the kept one, whose owner holds what changed.
+  geometries.update(released.id);
+  geometries.update(kept.id);
+  assert.deepEqual(geometries.updated, [kept.id]);
+});
+
+test("any reader rebuilds a geometry whose arrays were let go of: removed, for its owner to add again", () => {
+  const geometries = new Geometries();
+  const released = geometries.add(triangle());
+  const kept = geometries.add(triangle(), true);
+  const waiting = geometries.add(triangle());
+  geometries.release(released.id);
+  geometries.release(kept.id);
+  const version = geometries.removalVersion;
+  assert.equal(geometries.rebuild(released.id), true);
+  assert.ok(!geometries.alive(released));
+  assert.ok(geometries.removalVersion > version);
+  // Arrays held, or nothing held: nothing to rebuild.
+  assert.equal(geometries.rebuild(kept.id), false);
+  assert.equal(geometries.rebuild(waiting.id), false);
+  assert.equal(geometries.rebuild(released.id), false);
+  assert.ok(geometries.alive(kept) && geometries.alive(waiting));
+});
+
+test("a geometry nothing copied to a GPU keeps its arrays, as in a view without one", () => {
+  const geometries = new Geometries();
+  const data = triangle();
+  const handle = geometries.add(data);
+  for (let i = 0; i < 10; i++) {
+    geometries.use(handle.id);
+    geometries.endFrame();
+  }
+
+  assert.equal(geometries.get(handle.id), data);
+  assert.ok(!geometries.released(handle.id));
+});
+
+test("a lost context takes the geometries whose arrays were let go of, and adds those kept again", () => {
+  const geometries = new Geometries();
+  const released = geometries.add(triangle());
+  const kept = geometries.add(triangle(), true);
+  const waiting = geometries.add(triangle());
+  geometries.release(released.id);
+  geometries.release(kept.id);
+  geometries.added.length = 0;
+  const version = geometries.removalVersion;
+  geometries.lost();
+  assert.ok(!geometries.alive(released));
+  assert.ok(geometries.alive(kept) && geometries.alive(waiting));
+  assert.ok(geometries.removalVersion > version);
+  assert.deepEqual(geometries.added, [kept.id, waiting.id]);
+  assert.deepEqual(geometries.removed, []);
 });
 
 test("a reused id is a new generation, which an old handle does not name", () => {
@@ -237,6 +325,42 @@ test("a layer's draws run inside its push, and it composites in its mode and col
   assert.deepEqual(Array.from(commands.params.subarray(4, 8)), [10, 20, 30, 40]);
 });
 
+test("a grouped layer's push says so, for the backend never to draw it straight", () => {
+  const scene = new SceneList();
+  for (const grouped of [false, true]) {
+    const layer = scene.layerBegin(-1, -1, undefined, grouped);
+    scene.draw(1, 1, 0);
+    scene.layerRect(layer, 10, 20, 30, 40);
+    scene.marker(LAYER_END, MULTIPLY, -1);
+  }
+
+  const commands = new Commands();
+  plan(scene, 0xffffffff, commands);
+  const pushes = ops(commands).filter(([op]) => op === LAYER_PUSH);
+  assert.deepEqual(
+    pushes.map((push) => push[2]),
+    [0, 2],
+  );
+});
+
+test("a layer drawn for its blend mode alone says so at its push, for its clear pixels to blend as adl's", () => {
+  const scene = new SceneList();
+  for (const fresh of [false, true]) {
+    const layer = scene.layerBegin(-1, -1, undefined, false, fresh);
+    scene.draw(1, 1, 0);
+    scene.layerRect(layer, 10, 20, 30, 40);
+    scene.marker(LAYER_END, MULTIPLY, -1);
+  }
+
+  const commands = new Commands();
+  plan(scene, 0xffffffff, commands);
+  const pushes = ops(commands).filter(([op]) => op === LAYER_PUSH);
+  assert.deepEqual(
+    pushes.map((push) => push[3]),
+    [0, 1],
+  );
+});
+
 test("a layer of no size is left out, all in it, layers inside it too", () => {
   const scene = new SceneList();
   scene.layerBegin();
@@ -250,6 +374,75 @@ test("a layer of no size is left out, all in it, layers inside it too", () => {
   const commands = new Commands();
   plan(scene, 0xffffffff, commands);
   assert.deepEqual(ops(commands).slice(1), [[RUN, 6, 1, 0]]);
+});
+
+test("a kept output composited again in a fresh layer carries the hint of what is under it", () => {
+  const geometries = new Geometries();
+  const rows = new Rows();
+  const at = rows.add(1, 0, 0, 1, 0, 0, null);
+  const left = spanning(geometries, 4, 4, 24, 36);
+  const target = { width: 200, height: 200, scale: 1, resolution: 1 };
+  /** The COMPOSITE's mode operand and the kept layer's below, the output at `x` in `mode`. */
+  const composited = (mode: number, x: number): [number, number] => {
+    const scene = new SceneList();
+    scene.layerBegin(-1, -1, undefined, false, true);
+    scene.layerBegin();
+    scene.draw(left, at, 0);
+    scene.marker(LAYER_END, INVERT, -1);
+    const kept = scene.layerCount;
+    scene.keptLayer(0, mode, -1, x, 4, 20, 32);
+    scene.marker(LAYER_END, NORMAL, -1);
+    measureLayers(scene, rows, geometries, target);
+    const commands = new Commands();
+    plan(scene, 0xffffffff, commands);
+    const composite = ops(commands).find(([op]) => op === COMPOSITE);
+    assert.ok(composite);
+    return [composite[2], scene.below[kept]];
+  };
+
+  const [over, overBelow] = composited(NORMAL, 14);
+  assert.equal(overBelow, BELOW_INVERTED);
+  assert.equal(operandMode(over), NORMAL);
+  assert.equal(operandBelow(over), BELOW_INVERTED);
+  const [screen] = composited(SCREEN, 14);
+  assert.equal(operandMode(screen), SCREEN);
+  assert.equal(operandBelow(screen), BELOW_INVERTED);
+  // Apart from the invert, the operand is the mode alone.
+  assert.deepEqual(composited(MULTIPLY, 40), [MULTIPLY, 0]);
+});
+
+test("a held layer composited in a fresh layer carries the hint of what is under it", () => {
+  const geometries = new Geometries();
+  const rows = new Rows();
+  const at = rows.add(1, 0, 0, 1, 0, 0, null);
+  const left = spanning(geometries, 4, 4, 24, 36);
+  const right = spanning(geometries, 14, 4, 34, 36);
+  const far = spanning(geometries, 60, 4, 80, 36);
+  const target = { width: 200, height: 200, scale: 1, resolution: 1 };
+  /** The HELD's mode operand and the held layer's below, its draw `geometry` in `mode`. */
+  const composited = (mode: number, geometry: number): [number, number] => {
+    const scene = new SceneList();
+    scene.layerBegin(-1, -1, undefined, false, true);
+    scene.layerBegin();
+    scene.draw(left, at, 0);
+    scene.marker(LAYER_END, INVERT, -1);
+    const held = scene.layerBegin(2);
+    scene.draw(geometry, at, 0);
+    scene.layerEnd(mode, 2, 0);
+    scene.marker(LAYER_END, NORMAL, -1);
+    measureLayers(scene, rows, geometries, target);
+    const commands = new Commands();
+    plan(scene, 0xffffffff, commands);
+    const composite = ops(commands).find(([op]) => op === HELD);
+    assert.ok(composite);
+    return [composite[2], scene.below[held]];
+  };
+
+  const [over, overBelow] = composited(NORMAL, right);
+  assert.equal(overBelow, BELOW_INVERTED);
+  assert.equal(operandMode(over), NORMAL);
+  assert.equal(operandBelow(over), BELOW_INVERTED);
+  assert.deepEqual(composited(SCREEN, far), [SCREEN, 0]);
 });
 
 test("an erase or alpha layer composited onto the target itself clears it, one inside another not", () => {
@@ -311,7 +504,7 @@ test("a geometry changed in place is measured again and noted for the backend, a
     colors: new Uint32Array(3),
     indices: new Uint32Array([0, 1, 2]),
   };
-  const { id } = geometries.add(data);
+  const { id } = geometries.add(data, true);
   geometries.added.length = 0;
   data.positions.set([5, 5, 20, 5, 20, 30]);
   geometries.update(id);
@@ -355,6 +548,132 @@ test("a layer covers its draws as their rows place them, out to whole pixels and
   // At twice the pixels a stage pixel, cut to the target.
   measureLayers(scene, rows, geometries, { width: 100, height: 100, scale: 2, resolution: 1 });
   assert.deepEqual(Array.from(scene.layers.subarray(0, 4)), [40, 59, 42, 41]);
+});
+
+test("a blend in a fresh layer reads what one object alone drew under it as that object's mode left it", () => {
+  const geometries = new Geometries();
+  const rows = new Rows();
+  const at = rows.add(1, 0, 0, 1, 0, 0, null);
+  const left = spanning(geometries, 4, 4, 24, 36);
+  const right = spanning(geometries, 14, 4, 34, 36);
+  const far = spanning(geometries, 40, 4, 60, 36);
+  const across = spanning(geometries, 4, 4, 60, 18);
+  const target = { width: 200, height: 200, scale: 1, resolution: 1 };
+  /** The below of each child of a fresh layer, drawn in the modes given, a plain draw for -1. */
+  const belows = (children: [number, number][], fresh = true): number[] => {
+    const scene = new SceneList();
+    scene.layerBegin(-1, -1, undefined, false, fresh);
+    const layers: number[] = [];
+    for (const [mode, geometry] of children) {
+      if (mode < 0) {
+        scene.draw(geometry, at, 0);
+        continue;
+      }
+
+      layers.push(scene.layerBegin());
+      scene.draw(geometry, at, 0);
+      scene.marker(LAYER_END, mode, -1);
+    }
+
+    scene.marker(LAYER_END, NORMAL, -1);
+    measureLayers(scene, rows, geometries, target);
+    const commands = new Commands();
+    plan(scene, 0xffffffff, commands);
+    const pushes = ops(commands).filter(([op]) => op === LAYER_PUSH);
+    // Carried on each push above its fresh bit.
+    assert.deepEqual(
+      pushes.slice(1).map((push) => push[3] >> 1),
+      layers.map((layer) => scene.below[layer]),
+    );
+    return layers.map((layer) => scene.below[layer]);
+  };
+
+  assert.deepEqual(
+    belows([
+      [INVERT, left],
+      [INVERT, right],
+    ]),
+    [0, BELOW_INVERTED],
+  );
+  assert.deepEqual(
+    belows([
+      [SUBTRACT, left],
+      [DIFFERENCE, right],
+    ]),
+    [0, BELOW_SUBTRACTED],
+  );
+  assert.deepEqual(
+    belows([
+      [ERASE, left],
+      [INVERT, right],
+    ]),
+    [0, BELOW_CLEARED],
+  );
+  assert.deepEqual(
+    belows([
+      [ALPHA, left],
+      [NORMAL, right],
+    ]),
+    [0, BELOW_CLEARED],
+  );
+  // Under the last, two that do not meet, each alone on its pixels.
+  assert.deepEqual(
+    belows([
+      [INVERT, left],
+      [INVERT, far],
+      [INVERT, across],
+    ]),
+    [0, 0, BELOW_INVERTED],
+  );
+  // As it is stored: under objects that meet, of modes that differ, or a plain draw; or apart.
+  assert.deepEqual(
+    belows([
+      [INVERT, left],
+      [INVERT, right],
+      [INVERT, across],
+    ]),
+    [0, BELOW_INVERTED, 0],
+  );
+  assert.deepEqual(
+    belows([
+      [INVERT, left],
+      [SUBTRACT, far],
+      [INVERT, across],
+    ]),
+    [0, 0, 0],
+  );
+  assert.deepEqual(
+    belows([
+      [-1, left],
+      [INVERT, right],
+    ]),
+    [0],
+  );
+  assert.deepEqual(
+    belows([
+      [MULTIPLY, left],
+      [INVERT, right],
+    ]),
+    [0, 0],
+  );
+  assert.deepEqual(
+    belows([
+      [INVERT, left],
+      [INVERT, far],
+    ]),
+    [0, 0],
+  );
+  // Only in a fresh layer.
+  assert.deepEqual(
+    belows(
+      [
+        [INVERT, left],
+        [INVERT, right],
+      ],
+      false,
+    ),
+    [0, 0],
+  );
 });
 
 test("a mask cuts what it clips in a layer to its own draws, which the layer does not cover", () => {
@@ -603,6 +922,114 @@ test("a layer keeps its output as its kept output, which a later frame composite
   assert.deepEqual(Array.from(outer.layers.subarray(0, 4)), [9, 19, 32, 42]);
 });
 
+test("an operation's floats are all kept, wherever they grow the store", () => {
+  // The store starts at 64 floats: each count written at each length before and past that.
+  const writes = [
+    (c: Commands, v: number) => c.param4(v, v + 1, v + 2, v + 3),
+    (c: Commands, v: number) => c.param5(v, v + 1, v + 2, v + 3, v + 4),
+    (c: Commands, v: number) => c.param8(v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7),
+  ];
+  const counts = [4, 5, 8];
+  for (let before = 0; before <= 64; before++) {
+    const fives = [0, 1, 2, 3].find((n) => before >= 5 * n && (before - 5 * n) % 4 === 0);
+    if (fives === undefined) {
+      continue;
+    }
+
+    for (let w = 0; w < writes.length; w++) {
+      const commands = new Commands();
+      const expected: number[] = [];
+      const write = (k: number) => {
+        const at = writes[k](commands, expected.length + 1);
+        assert.equal(at, expected.length);
+        for (let n = 0; n < counts[k]; n++) {
+          expected.push(at + 1 + n);
+        }
+      };
+      for (let n = 0; n < fives; n++) {
+        write(1);
+      }
+
+      while (expected.length < before) {
+        write(0);
+      }
+
+      write(w);
+      assert.deepEqual(
+        Array.from(commands.params.subarray(0, commands.paramLength)),
+        expected,
+        `${counts[w]} floats after ${before}`,
+      );
+    }
+  }
+});
+
+test("a kept output composited where its floats grow the store names it", () => {
+  // The clear's four floats and seven layers' eight fill the first store but for four.
+  const scene = new SceneList();
+  for (let k = 0; k < 7; k++) {
+    const layer = scene.layerBegin();
+    scene.draw(0, 0, 0);
+    scene.layerEnd(NORMAL, -1, -1);
+    scene.layerRect(layer, 1, 2, 3, 4);
+  }
+
+  scene.keptLayer(5, MULTIPLY, -1, 10, 20, 30, 40);
+  const commands = new Commands();
+  plan(scene, 0xffffffff, commands);
+  const composite = ops(commands).find(([op]) => op === COMPOSITE);
+  assert.deepEqual(composite, [COMPOSITE, 60, MULTIPLY, -1]);
+  assert.deepEqual(Array.from(commands.params.subarray(60, 65)), [10, 20, 30, 40, 5]);
+});
+
+test("layers and masks nested past the first stacks' room are measured all the same", () => {
+  const geometries = new Geometries();
+  const rows = new Rows();
+  const row = rows.add(1, 0, 0, 1, 0, 0, null);
+  const depth = 20;
+  // Each layer one more around the last: its draw's pixels, and one more each side.
+  const layers = new SceneList();
+  for (let k = 0; k < depth; k++) {
+    layers.layerBegin();
+  }
+
+  layers.draw(spanning(geometries, 40, 40, 50, 50), row, 0);
+  for (let k = 0; k < depth; k++) {
+    layers.marker(LAYER_END, MULTIPLY, -1);
+  }
+
+  measureLayers(layers, rows, geometries, { width: 200, height: 200, scale: 1, resolution: 1 });
+  for (let k = 0; k < depth; k++) {
+    const out = depth - 1 - k;
+    assert.deepEqual(
+      Array.from(layers.layers.subarray(k * 4, k * 4 + 4)),
+      [39 - out, 39 - out, 12 + 2 * out, 12 + 2 * out],
+      `layer ${k}`,
+    );
+  }
+
+  // Masks inside masks clip to what they all cover: the outermost cuts the top, the innermost
+  // the bottom, and those between nothing.
+  const masks = new SceneList();
+  masks.layerBegin();
+  for (let k = 0; k < depth; k++) {
+    masks.marker(MASK_BEGIN);
+    const top = k === 0 ? 30 : 0;
+    const bottom = k === depth - 1 ? 70 : 100;
+    masks.draw(spanning(geometries, 0, top, 100, bottom), row, 0);
+    masks.marker(MASK_USE, 2, 1);
+  }
+
+  masks.draw(spanning(geometries, 0, 0, 100, 100), row, 0);
+  for (let k = 0; k < depth; k++) {
+    masks.marker(MASK_POP, 2, 1);
+  }
+
+  masks.marker(LAYER_END, MULTIPLY, -1);
+  measureLayers(masks, rows, geometries, { width: 200, height: 200, scale: 1, resolution: 1 });
+  assert.deepEqual(Array.from(masks.layers.subarray(0, 4)), [0, 29, 101, 42]);
+});
+
 test("a kept output goes once undrawn long enough, and a lost context takes them all", () => {
   const keeps = new Keeps();
   const used = keeps.add();
@@ -652,4 +1079,68 @@ test("a whole layer covers Flash's bitmap of its object in stage pixels, kept un
   filteredRect(area, 0, 0, target, out, 0, WHOLE_ALIASED, objects);
   assert.deepEqual([...objects], [-12, 6, 72, 18]);
   assert.deepEqual(wholeBitmap(0.5, 0.5, 2, 2, WHOLE_SMOOTH), [0, 0, 3, 3]);
+});
+
+test("a solid layer starts on the stage pixel its object starts on, as wide as it rounded up", () => {
+  const out = new Int32Array(4);
+  // 4 samples a stage pixel each way, as a capture draws.
+  const target = { width: 400, height: 400, scale: 4, resolution: 4 };
+  // From 15.3 to 25.3 stage pixels across, 15.6 to 25.6 down, padded 3: 12 to 28 and 12 to 28,
+  // where a layer not solid runs out to the samples the edges lie on, 12.25 to 28.5 and 12.5 to
+  // 28.75.
+  const area = Float64Array.of(15.3 * 4, 15.6 * 4, 25.3 * 4, 25.6 * 4);
+  filteredRect(area, 0, 3, target, out, 0, NO_WHOLE, null, true);
+  assert.deepEqual([...out], [48, 48, 64, 64]);
+  filteredRect(area, 0, 3, target, out, 0);
+  assert.deepEqual([...out], [49, 50, 65, 65]);
+  // On whole pixels, as not solid.
+  filteredRect(Float64Array.of(40, 40, 80, 80), 0, 3, target, out, 0, NO_WHOLE, null, true);
+  assert.deepEqual([...out], [28, 28, 64, 64]);
+  // 10.9 wide from 15, 10.5 high from 15.75: 11 pixels from 15, 11 from 15, padded 3: 12 to 29.
+  filteredRect(Float64Array.of(60, 63, 103.6, 105), 0, 3, target, out, 0, NO_WHOLE, null, true);
+  assert.deepEqual([...out], [48, 48, 68, 68]);
+});
+
+test("a solid layer says so on its push, a kept or held one in its mode operand", () => {
+  const geometries = new Geometries();
+  const rows = new Rows();
+  const at = rows.add(1, 0, 0, 1, 0, 0, null);
+  const square = spanning(geometries, 4, 4, 24, 24);
+  const target = { width: 200, height: 200, scale: 1, resolution: 1 };
+  /**
+   * The ops of a frame of filtered layers padded 2, solid or not, in alpha
+   * mode: one being kept, drawn in place, one held, and a kept output.
+   */
+  const planned = (solid: boolean): number[][] => {
+    const scene = new SceneList();
+    for (const keep of [1, -1]) {
+      const layer = scene.layerBegin(0, keep);
+      scene.draw(square, at, 0);
+      scene.padLayer(layer, 2, solid);
+      scene.layerEnd(ALPHA, -1, 0);
+    }
+
+    scene.keptLayer(0, ALPHA, -1, 40, 4, 20, 20, solid);
+    measureLayers(scene, rows, geometries, target);
+    const commands = new Commands();
+    plan(scene, 0xffffffff, commands);
+    return ops(commands);
+  };
+
+  for (const solid of [false, true]) {
+    const planOps = planned(solid);
+    const push = planOps.find(([op]) => op === LAYER_PUSH);
+    assert.ok(push);
+    assert.equal(push[2], LAYER_FILTERED | (solid ? LAYER_SOLID : 0));
+    for (const operation of [HELD, COMPOSITE]) {
+      const composite = planOps.find(([op]) => op === operation);
+      assert.ok(composite);
+      assert.equal(operandMode(composite[2]), ALPHA);
+      assert.equal(operandSolid(composite[2]), solid);
+      assert.equal(operandBelow(composite[2]), 0);
+    }
+  }
+
+  assert.equal(operandBelow(modeWithBelow(NORMAL, BELOW_INVERTED, true)), BELOW_INVERTED);
+  assert.equal(operandMode(modeWithBelow(SCREEN, BELOW_INVERTED, true)), SCREEN);
 });

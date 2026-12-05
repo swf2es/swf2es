@@ -283,6 +283,13 @@ export function formatClassName(name: string): string {
   return VECTOR_NAMES[own] ?? own;
 }
 
+/** A class's name without its package, as its toString has it: a Vector's parameter keeps its own, "Vector.<pkg::T>". */
+export function shortClassName(qualified: string): string {
+  const name = formatClassName(qualified);
+  const i = name.indexOf("::");
+  return i < 0 ? name : name.slice(i + 2);
+}
+
 /** A name's index as an array element, or -1: a canonical uint below 2^32 - 1. */
 export function arrayIndex(name: string): number {
   const c = name.charCodeAt(0);

@@ -1,0 +1,155 @@
+---
+// The site's header on every page: the logo and name, the site's parts, search, the GitHub
+// link and the theme, and the way to the player. Over the home page's hero it is
+// see-through (site.css, :root[data-over-hero]).
+import Search from "@astrojs/starlight/components/Search.astro";
+import SiteTitle from "@astrojs/starlight/components/SiteTitle.astro";
+import SocialIcons from "@astrojs/starlight/components/SocialIcons.astro";
+import ThemeSelect from "@astrojs/starlight/components/ThemeSelect.astro";
+import { base, guide } from "../site.ts";
+
+const here = Astro.url.pathname;
+// Each link is current anywhere under its part of the site.
+const links = [
+  { label: "Play", href: `${base}play/`, part: `${base}play/` },
+  { label: "Guide", href: guide, part: `${base}docs/` },
+  { label: "Compatibility", href: `${base}compatibility/`, part: `${base}compatibility/` },
+];
+---
+
+<div class="site-header">
+  <div class="title-wrapper sl-flex">
+    <SiteTitle />
+  </div>
+  <nav class="site-links" aria-label="Site sections">
+    {
+      links.map(({ label, href, part }) => (
+        <a href={href} aria-current={here.startsWith(part) ? "page" : undefined}>
+          {label}
+        </a>
+      ))
+    }
+  </nav>
+  <div class="search sl-flex print:hidden">
+    <Search />
+  </div>
+  <div class="sl-hidden md:sl-flex print:hidden right-group">
+    <div class="sl-flex social-icons">
+      <SocialIcons />
+    </div>
+    <ThemeSelect />
+  </div>
+  <a class="play print:hidden" href={`${base}play/`}>Play a SWF</a>
+</div>
+
+<style>
+  .site-header {
+    display: flex;
+    align-items: center;
+    gap: var(--sl-nav-gap);
+    height: 100%;
+  }
+
+  .title-wrapper {
+    /* Long titles never cover the search and menu buttons on narrow viewports. */
+    overflow: clip;
+    /* Room for the focus ring around the link inside. */
+    min-width: 0;
+    margin: -0.25rem;
+    padding: 0.25rem;
+  }
+
+  .title-wrapper :global(.site-title) {
+    color: var(--sl-color-white);
+    font-size: 1.0625rem;
+    letter-spacing: -0.01em;
+  }
+
+  .title-wrapper :global(.site-title img) {
+    height: 1.5rem;
+    border-radius: 0.375rem;
+  }
+
+  :global(:root[data-over-hero]) .title-wrapper :global(.site-title img) {
+    box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.75);
+  }
+
+  .site-links {
+    display: none;
+    gap: 1.25rem;
+    margin-inline-start: 1rem;
+  }
+
+  .site-links a {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+    text-decoration: none;
+    transition: color 0.15s ease;
+  }
+
+  .site-links a:hover,
+  .site-links a[aria-current="page"] {
+    color: var(--sl-color-white);
+  }
+
+  .search {
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  .right-group,
+  .social-icons {
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .social-icons::after {
+    height: 2rem;
+    border-inline-end: 1px solid var(--sl-color-gray-5);
+    content: "";
+  }
+
+  .play {
+    display: none;
+    height: 2.125rem;
+    align-items: center;
+    padding: 0 0.875rem;
+    border-radius: 0.5rem;
+    background: var(--swf2es-button);
+    color: #fff;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+  }
+
+  .play:hover {
+    opacity: 0.88;
+  }
+
+  :global(:root[data-over-hero]) .play {
+    background: #fff;
+    color: var(--swf2es-ink);
+  }
+
+  @media (min-width: 50rem) {
+    .site-links,
+    .play {
+      display: inline-flex;
+    }
+
+    .search {
+      flex: 0 1 16rem;
+      margin-inline-start: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .site-links a,
+    .play {
+      transition: none;
+    }
+  }
+</style>

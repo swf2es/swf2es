@@ -26,9 +26,10 @@ import {
 } from "../display/timeline.js";
 import type { FetchResult } from "../hosts.js";
 import { warmAudioFor } from "../media/sounds.js";
-import { resolve } from "../scripting/loads.js";
+import type { Pieces } from "../pieces.js";
 import type { Avm1 } from "./avm1.js";
 import { formRequest } from "./globals/LoadVars.js";
+import type { Gathered } from "./imports.js";
 import { textFor } from "./net.js";
 import { CALL, NO_BLOCKS, NORMAL, Queued } from "./queue.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
@@ -100,9 +101,10 @@ interface MovieLoad {
   /** The MovieClipLoader whose listeners hear of it; null for loadMovie's. */
   loader: avm1.Avm1Object | null;
   /**
-   * Its URL against the SWF's, then where a redirect took it once it
-   * arrives, as AS3's loads and Ruffle's take it: what it loaded's `_url`,
-   * its query variables and the URL every access check asks about.
+   * Its URL as the request goes, against the page's `base`, then where a
+   * redirect took it once it arrives, as Flash's plug-in has it: what it
+   * loaded's `_url`, its query variables and the URL every access check
+   * asks about.
    */
   url: string;
   /**
@@ -110,12 +112,16 @@ interface MovieLoad {
    * loaded, its onLoadInit to come; or done, with nothing more to tell.
    */
   status: "pending" | "cancelled" | "loaded" | "done";
+  /** Whether its target was emptied for it and onLoadStart told, as its answer began to come. */
+  started: boolean;
+  /** The bytes onLoadProgress has told of as they came. */
+  told: number;
 }
 
 /** What a load brought, its blocks compiled where it is a SWF. */
 type Arrived =
   | Exclude<Arrival, { type: "swf" }>
-  | (Extract<Arrival, { type: "swf" }> & { blocks: avm1.Blocks });
+  | (Extract<Arrival, { type: "swf" }> & { blocks: avm1.Blocks; imports: Gathered[] });
 
 /** What a load replaced or cancelled before it was read brings: nothing it reads. */
 const SKIPPED: Arrived = { type: "failed", status: 0 };
@@ -133,7 +139,7 @@ function within(previous: Promise<unknown>, ms: number): Promise<unknown> {
 }
 
 /** What a clip unloaded or in error shows: no frames, which it never enters. */
-const NO_FRAMES: Timeline = { ...EMPTY_TIMELINE, frames: [] };
+const NO_FRAMES: Timeline = { ...EMPTY_TIMELINE, frameCount: 0 };
 
 /** loadMovie's and MovieClipLoader's loads, which the movie owns. */
 export class MovieLoads {
@@ -154,9 +160,15 @@ export class MovieLoads {
   /**
    * loadMovie and loadMovieNum: the SWF or image at `url` into a clip, or
    * into a level, which the load makes where there is none; an empty URL
-   * unloads what is there.
+   * unloads what is there. A movie an AS3 Loader holds has no levels, and
+   * Flash Player 32 loads nothing into one there, nor into its root, nor
+   * unloads it.
    */
   loadMovie(into: DisplayObject | number, url: string, form: avm1.UrlForm | null): void {
+    if (this.movie.hosted && (typeof into === "number" || into === this.movie.root)) {
+      return;
+    }
+
     if (typeof into === "number") {
       const level = this.movie.level(into);
       if (url !== "") {
@@ -212,12 +224,14 @@ export class MovieLoads {
     const load: MovieLoad = {
       target,
       loader,
-      url: resolve(this.movie.url, url),
+      url: this.movie.net.resolve(url),
       status: "pending",
+      started: false,
+      told: 0,
     };
     this.movieLoads.push(load);
     const arrival = this.movie.net
-      .request(request, "content")
+      .request(request, "content", undefined, this.piecesFor(load))
       .then(async (result): Promise<Arrived> => {
         // One replaced or cancelled meanwhile is not read, nor its code compiled.
         if (load.status !== "pending") {
@@ -240,7 +254,12 @@ export class MovieLoads {
 
         // Its sounds' device opens as it arrives, before the frame that shows it.
         warmAudioFor(this.movie.audio, a.library);
-        return { ...a, blocks: await this.movie.compile(a.swf, a.library.actions ?? null) };
+        // What it imports is in before its first frame, which may place it.
+        const [blocks, imports] = await Promise.all([
+          this.movie.compile(a.swf, a.library.actions ?? null),
+          this.movie.imports.gather(a.swf, load.url),
+        ]);
+        return { ...a, blocks, imports };
       })
       .catch((): Arrived => ({ type: "unknown", status: 0 }));
     // After the loads asked before it into the same clip or by the same loader, which
@@ -257,12 +276,122 @@ export class MovieLoads {
   }
 
   /**
-   * A load's bytes arrived, between frames: as Ruffle's movie_loader has
-   * it, what the clip showed unloads, its variables go, and onLoadStart;
-   * then the SWF or image takes its place, or an empty one where the bytes
-   * are neither, with onLoadProgress and onLoadComplete, or onLoadError
-   * where nothing came. A clip removed meanwhile takes nothing, and
-   * nothing is told; one a listener removes or unloads is told no more.
+   * What a load hears as its answer comes, in a frame after each word
+   * (net.request): its target emptied for it and onLoadStart as it
+   * begins, then onLoadProgress at each piece, the target's
+   * getBytesLoaded growing with it, as Flash's (adl, a server sending a
+   * piece every 100 ms: onLoadStart as the answer begins, onLoadProgress
+   * at each piece of 2 or 4 KB with the bytes so far and the SWF's length
+   * as its header tells it, then onLoadComplete once all came, onLoadInit
+   * the frame after). The last piece tells all that came of all, as the
+   * last does where the length was not known. A compressed SWF's pieces
+   * are told as they come, compressed, against the length the headers
+   * told, where Flash told its bytes decompressed against its header's
+   * length (adl and the projector alike). Only the first load into its
+   * clip and by its loader is told as it comes: those after it arrive in
+   * their order, told all at once.
+   */
+  private piecesFor(load: MovieLoad): Pieces {
+    // An uncompressed SWF tells its length in its header, which Flash gives as the total; the
+    // last piece tells all that came, whatever was told before.
+    const header = new Uint8Array(8);
+    let length = 0;
+    return {
+      open: () => {
+        if (this.first(load)) {
+          this.begin(load);
+        }
+      },
+      data: (chunk, loaded, total, last) => {
+        const before = loaded - chunk.length;
+        if (before < header.length) {
+          header.set(chunk.subarray(0, header.length - before), before);
+          if (loaded >= header.length && String.fromCharCode(...header.subarray(0, 3)) === "FWS") {
+            length = new DataView(header.buffer).getUint32(4, true);
+          }
+        }
+
+        // The last word only where the last read did not tell all of all, by the header.
+        if (last && load.told === loaded && length === loaded) {
+          return;
+        }
+
+        this.progressed(load, loaded, last ? loaded : length || total);
+      },
+    };
+  }
+
+  /** Whether no load asked before `load` into its clip, or by its loader, is still under way. */
+  private first(load: MovieLoad): boolean {
+    for (const earlier of this.movieLoads) {
+      if (earlier === load) {
+        return true;
+      }
+
+      if (
+        earlier.status === "pending" &&
+        (earlier.target === load.target || (load.loader !== null && earlier.loader === load.loader))
+      ) {
+        return false;
+      }
+    }
+
+    return false;
+  }
+
+  /** More of a load's bytes came, `loaded` of `total`: the target's bytes, and onLoadProgress. */
+  private progressed(load: MovieLoad, loaded: number, total: number): void {
+    const target = load.target;
+    if (!load.started || load.status !== "pending" || this.movie.removed(target)) {
+      return;
+    }
+
+    const swf = this.movie.swfOf(target);
+    swf.loading = { loaded, total };
+    load.told = loaded;
+    this.tell(load, "onLoadProgress", [target.avm1 ?? undefined, loaded, total]);
+  }
+
+  /**
+   * A load's answer began: as Ruffle's movie_loader has it, what the clip
+   * showed unloads, its variables go, and onLoadStart. False where the
+   * load went no further: its clip was removed, or a listener ended it.
+   */
+  private begin(load: MovieLoad): boolean {
+    const target = load.target;
+    const face = target.avm1 ?? undefined;
+    if (load.status !== "pending" || this.movie.removed(target)) {
+      return false;
+    }
+
+    load.started = true;
+    const version = this.movie.swfOf(target).version;
+    this.movie.unload(target);
+    if (face !== undefined) {
+      for (const p of [...face.ownProperties()]) {
+        if ((p.flags & avm1.DONT_DELETE) === 0) {
+          face.remove(p);
+        }
+      }
+    }
+
+    this.movie.fill(target, new Avm1Swf(null, null, version, load.url, 0));
+    this.tell(load, "onLoadStart", [face]);
+    if (load.status !== "pending" || this.movie.removed(target)) {
+      load.status = "done";
+      return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * A load's bytes arrived, between frames: begun, where it was not as
+   * they came (begin); then the SWF or image takes its place, or an empty
+   * one where the bytes are neither, with onLoadProgress, where the last
+   * piece did not tell it, and onLoadComplete, or onLoadError where
+   * nothing came. A clip removed meanwhile takes nothing, and nothing is
+   * told; one a listener removes or unloads is told no more.
    */
   private arrived(load: MovieLoad, arrived: Arrived): void {
     const target = load.target;
@@ -275,7 +404,7 @@ export class MovieLoads {
     };
     if (over()) {
       // One an unload cancelled still starts, and no more (the corpus's load_cancel_*).
-      if (load.status === "cancelled" && !this.movie.removed(target)) {
+      if (load.status === "cancelled" && !load.started && !this.movie.removed(target)) {
         this.tell(load, "onLoadStart", [face]);
       }
 
@@ -283,18 +412,7 @@ export class MovieLoads {
       return;
     }
 
-    const version = this.movie.swfOf(target).version;
-    this.movie.unload(target);
-    if (face !== undefined) {
-      for (const p of [...face.ownProperties()]) {
-        if ((p.flags & avm1.DONT_DELETE) === 0) {
-          face.remove(p);
-        }
-      }
-    }
-
-    this.movie.fill(target, new Avm1Swf(null, null, version, load.url, 0));
-    if (!told("onLoadStart", [face])) {
+    if (!load.started && !this.begin(load)) {
       load.status = "done";
       return;
     }
@@ -322,7 +440,8 @@ export class MovieLoads {
           target.placeAtDepth(new BitmapObject(BitmapStore.of(arrived.pixels)), 1);
         }
 
-        going = told("onLoadProgress", [face, arrived.size, arrived.size]);
+        going =
+          load.told === arrived.size || told("onLoadProgress", [face, arrived.size, arrived.size]);
         break;
       }
       case "swf": {
@@ -340,17 +459,25 @@ export class MovieLoads {
         this.movie.adopt(swf);
         readRootFrames(file, swf);
         this.movie.fill(target, swf);
-        // The URL's query as the root's variables, as a movie's parameters.
+        // Given what it imports once it has its clip, which their #initclip runs on.
+        this.movie.installImports(library, arrived.imports, target);
+        // A level's new root has the player's version, as the main timeline has, then the URL's
+        // query as its variables, as a movie's parameters.
         if (face !== undefined) {
+          if (this.movie.levelOf(target) !== null) {
+            this.movie.defineVersion(face);
+          }
+
           for (const [name, value] of queryVariables(load.url)) {
             face.define(name, textFor(value, swf.version), 0);
           }
         }
 
-        // Ruffle tells a load into level 0 twice.
+        // Ruffle tells a load into level 0 twice; its last piece told it where it came so.
         going =
-          (target !== this.movie.root || told("onLoadProgress", [face, size, size])) &&
-          told("onLoadProgress", [face, size, size]);
+          load.told === size ||
+          ((target !== this.movie.root || told("onLoadProgress", [face, size, size])) &&
+            told("onLoadProgress", [face, size, size]));
         break;
       }
     }
@@ -374,14 +501,16 @@ export class MovieLoads {
    */
   private tell(load: MovieLoad, name: string, args: Value[]): void {
     if (load.loader !== null && !this.movie.halted) {
-      this.movie.callback(load.loader, "broadcastMessage", [name, ...args]);
+      // A class of SWF 7, its broadcaster hidden below (globals/MovieClipLoader.ts).
+      this.movie.broadcast(load.loader, name, args, 7);
     }
   }
 
   /**
    * Each load that has arrived done with: one that loaded has its
-   * loader's onLoadInit queued, after the frame's actions of what it
-   * loaded, the latest load's first (Ruffle's movie_clip_on_load).
+   * loader's onLoadInit queued, once the frame's actions of what it
+   * loaded have run, with those their gotos queued, the latest load's
+   * first (Ruffle's movie_clip_on_load).
    */
   loadsInitialized(): void {
     for (let i = this.movieLoads.length - 1; i >= 0; i--) {

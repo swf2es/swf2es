@@ -1,12 +1,13 @@
 node_modules/
 dist/
 dist-test/
+# The AssemblyScript compiler's checked build, which older checkouts still have.
 dist-test-checked/
 *.tsbuildinfo
 oracle/out/
 tests/**/out/
 .DS_Store
-tests/player/corpus/ruffle/
+tests/player/corpus/ruffle
 as3/*/bin/
 .zig-cache/
 zig-out/

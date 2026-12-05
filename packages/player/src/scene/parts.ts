@@ -2,24 +2,64 @@
 // made once and kept while drawn: a shape layer's parts, each for its
 // drawing's version, a drawing used as a mask's apart; a bitmap's quad of
 // each size; a glyph's fill. A drawing drawn again lets go of the parts
-// of the layers it no longer draws (dropUndrawn).
+// of the layers it no longer draws (dropUndrawn). A layer slow to tessellate
+// keeps its triangles past its geometries' expiry, to add them again
+// (kept-parts.ts).
 import type { Glyph } from "@swf2es/format";
-import type { Geometries, GeometryHandle } from "@swf2es/render";
+import { type Geometries, type GeometryHandle, RELEASE_FRAMES } from "@swf2es/render";
 import type { DisplayObject } from "../display/displayobject.js";
 import { type ShapeLayer, shapeLayers } from "../display/shapes.js";
-import type { FillTessellator } from "./fills.js";
+import { type FillTessellator, fillsApart, type PartArea, partArea } from "./fills.js";
+import { type KeptEntry, type KeptParts, keptParts } from "./kept-parts.js";
 import type { LineCache } from "./lines.js";
-import { bitmapQuad, layerParts, type Part } from "./shapes.js";
+import { bitmapQuad, layerParts, type PartPaint } from "./shapes.js";
 import { glyphShape } from "./text.js";
 
 /** Quads made, past which those let go of are looked for and forgotten. */
 const QUAD_KEYS = 512;
 
+/**
+ * Frames a part of several fills stands unchanged before it is looked into
+ * (markFlat), drawn through its layer until then: a drawing made again on
+ * every frame, as a burst of particles in add is, would otherwise
+ * tessellate its fills together on every frame, at several times what
+ * tessellating them apart costs. Each look at an object's part doubles what
+ * its next parts must stand, up to MOST_STANDING_FRAMES: one drawn again
+ * every second or third frame stands a frame or two, and is looked into a
+ * few times, not every time.
+ */
+const STANDING_FRAMES = 1;
+const MOST_STANDING_FRAMES = 64;
+
+/**
+ * A part as made: its geometry's handle, the frame it was made on, and the
+ * layer's fills of a part of several not yet looked into (markFlat), from
+ * `fillsFrom` up to `fillsTo`, none once they have been, with what the look
+ * weighs of its triangles (partArea), taken from its arrays before the
+ * registry lets go of them (RELEASE_FRAMES), and only for a part asked to
+ * be looked into (markFlat).
+ */
+export interface MadePart extends PartPaint {
+  handle: GeometryHandle;
+  madeAt: number;
+  fillsFrom: number;
+  fillsTo: number;
+  area: PartArea | null;
+  /** Found flat (markFlat): kept triangles added again are flat too, their arrays' flag unset. */
+  flat: boolean;
+}
+
 /** A layer's parts as made, for its drawing's version, as a drawing changes its layers in place. */
 export interface Made {
-  parts: { part: Part; handle: GeometryHandle }[];
+  parts: MadePart[];
   version: number;
   checkedAt: number;
+  /**
+   * Its parts' geometries, where they were slow to make (SLOW_PARTS_MS)
+   * and are among those kept (kept-parts.ts): added again when theirs
+   * expire, rather than tessellated again.
+   */
+  kept: KeptEntry | null;
 }
 
 /**
@@ -42,6 +82,8 @@ export class Parts {
    * which version: those its next version leaves out are let go of then.
    */
   private readonly drawnLayers = new WeakMap<DisplayObject, DrawnLayers>();
+  /** The frames each object's next part must stand before it is looked into (markFlat). */
+  private readonly standing = new WeakMap<DisplayObject, number>();
   /** Quads by their width, then their height: numbers, not a key formatted from them. */
   private readonly quads = new Map<number, Map<number, GeometryHandle>>();
   /** Quads made since the last were let go of, which past QUAD_KEYS looks for those gone. */
@@ -53,7 +95,19 @@ export class Parts {
     private readonly geometries: Geometries,
     private readonly tessellator: FillTessellator,
     private readonly lineCache: LineCache,
+    /** Where slow layers' triangles are kept: every view's store, or a test's. */
+    private readonly kept: KeptParts = keptParts,
   ) {}
+
+  /** The view destroyed: its kept triangles let go of, which another view's budget may use. */
+  destroy(): void {
+    this.kept.forgetView(this.geometries);
+  }
+
+  /** A frame drawn, its geometries' frame ended: the kept triangles whose geometries expired counted. */
+  endFrame(): void {
+    this.kept.settle(this.geometries);
+  }
 
   /**
    * `o`'s drawing drawn as `layers` of `version`: the parts of the layers it
@@ -102,6 +156,7 @@ export class Parts {
       }
     }
 
+    this.kept.forget(made);
     cache.delete(layer);
   }
 
@@ -137,12 +192,122 @@ export class Parts {
       }
     }
 
-    const parts = layerParts(layer, this.tessellator, masking).map((part) => ({
-      part,
-      handle: this.geometries.add(part.geometry),
+    if (made?.kept && made.version === version) {
+      const kept = made.kept.geometries;
+      const madeAt = this.geometries.frame;
+      // Looked into or not (markFlat) as they were, and standing again from now before a look.
+      made.parts = made.parts.map((part, i) => {
+        // Found flat once its arrays were the store's alone, which the registry had let go of.
+        if (part.flat) {
+          kept[i].flat = true;
+        }
+
+        return { ...part, handle: this.geometries.add(kept[i]), madeAt };
+      });
+      made.checkedAt = this.geometries.removalVersion;
+      this.kept.added(made);
+      return made.parts;
+    }
+
+    if (made) {
+      this.kept.forget(made);
+    }
+
+    const outcome = { refused: false };
+    const started = this.kept.now();
+    const fresh = layerParts(layer, this.tessellator, masking, outcome);
+    const ms = this.kept.now() - started;
+    // The layer can outlive its handle. Let the registry release the tessellated buffers on expiry,
+    // unless they were slow to make.
+    const parts = fresh.map(({ geometry, paint, mesh, fillsFrom = 0, fillsTo = 0 }) => ({
+      handle: this.geometries.add(geometry),
+      paint,
+      mesh,
+      madeAt: this.geometries.frame,
+      fillsFrom,
+      fillsTo,
+      area: null,
+      flat: false,
     }));
-    cache.set(layer, { parts, version, checkedAt: this.geometries.removalVersion });
+    const entry: Made = { parts, version, checkedAt: this.geometries.removalVersion, kept: null };
+    cache.set(layer, entry);
+    // A fill refused is tried again when the geometries expire, as it would be otherwise.
+    if (!outcome.refused) {
+      this.kept.keep(
+        layer,
+        entry,
+        fresh.map((part) => part.geometry),
+        ms,
+        this.geometries,
+      );
+    }
+
     return parts;
+  }
+
+  /**
+   * `part` of `layer`, of several fills, drawn by `o`, marked flat
+   * (Geometries.markFlat) if they do not overlap: for a part drawn alone in
+   * a blend mode, which is then drawn without a layer of its own. Looked
+   * into once, and only once it has stood as long as `o`'s parts must
+   * (STANDING_FRAMES). Asked of every part of several, it would tessellate
+   * each such layer twice.
+   */
+  markFlat(o: DisplayObject, layer: ShapeLayer, part: MadePart): void {
+    const { fillsFrom, fillsTo } = part;
+    const standing = this.standing.get(o) ?? STANDING_FRAMES;
+    const stood = this.geometries.frame - part.madeAt;
+    if (fillsTo <= fillsFrom) {
+      return;
+    }
+
+    // Weighed from its arrays on its last frame before the registry may let go of them, or as it
+    // is looked into while they are held: a part drawn anew each frame is never weighed.
+    if (!part.area && (stood >= RELEASE_FRAMES - 1 || stood >= standing)) {
+      const data = this.geometries.alive(part.handle) ? this.geometries.get(part.handle.id) : null;
+      part.area = data ? partArea(data.positions, data.indices) : null;
+    }
+
+    if (stood < standing) {
+      return;
+    }
+
+    part.fillsTo = fillsFrom;
+    this.standing.set(o, Math.min(standing * 2, MOST_STANDING_FRAMES));
+    const area =
+      part.area ?? (this.geometries.alive(part.handle) ? this.lateArea(layer, part) : null);
+    part.area = null;
+    // A handle a loss or an expiry let go of may name another geometry by now.
+    if (
+      area &&
+      this.geometries.alive(part.handle) &&
+      fillsApart(layer, fillsFrom, fillsTo, area, this.tessellator)
+    ) {
+      part.flat = true;
+      this.geometries.markFlat(part.handle.id);
+    }
+  }
+
+  /**
+   * The PartArea of `part` of `layer`, asked to be looked into first after
+   * the registry let go of its arrays, as a shape drawn for a while becomes
+   * alone in a blend mode: from its layer's kept triangles, or its layer
+   * tessellated again for the weighing alone, its geometry left as it is.
+   * Asking for the arrays again (Geometries.rebuild) would draw the part
+   * through a blend layer till it was made again and had stood.
+   */
+  private lateArea(layer: ShapeLayer, part: MadePart): PartArea | null {
+    const made = this.made.get(layer);
+    const index = made ? made.parts.indexOf(part) : -1;
+    const kept = index >= 0 ? made?.kept?.geometries[index] : undefined;
+    if (kept) {
+      return partArea(kept.positions, kept.indices);
+    }
+
+    const again = layerParts(layer, this.tessellator).find(
+      (p) => p.fillsFrom === part.fillsFrom && (p.fillsTo ?? 0) > (p.fillsFrom ?? 0),
+    );
+    return again ? partArea(again.geometry.positions, again.geometry.indices) : null;
   }
 
   /** A glyph's outline as a white fill, in the font's units over 20, as shapeLayers takes twips. */

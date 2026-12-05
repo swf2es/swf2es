@@ -1,0 +1,113 @@
+package
+{
+	import flash.display.Shape;
+	import flash.display.Sprite;
+	import flash.events.Event;
+	import flash.filters.DropShadowFilter;
+	import flash.filters.GlowFilter;
+
+	public class Main extends Sprite
+	{
+		// What moves each frame: 0 nothing, 1 the masks against their sprites, 2 both together,
+		// 3 a holder each pair is in.
+		private const MOTION:int = MOTION_VALUE;
+		private const COLUMNS:int = 15;
+
+		private var _items:Vector.<Sprite> = new Vector.<Sprite>();
+		private var _masks:Vector.<Shape> = new Vector.<Shape>();
+		private var _holders:Vector.<Sprite> = new Vector.<Sprite>();
+		private var _marker:Shape = new Shape();
+		private var _frame:int = 0;
+
+		public function Main()
+		{
+			for (var i:int = 0; i < COUNT; i++)
+			{
+				const art:Shape = new Shape();
+				art.graphics.lineStyle(1, 0x202020);
+				art.graphics.beginFill(0x3060c0 + ((i * 2654435761) & 0x3f3f3f));
+				art.graphics.drawRoundRect(-20, -14, 40, 28, 8, 8);
+				art.graphics.endFill();
+				art.graphics.beginFill(0xffffff, 0.6);
+				art.graphics.drawCircle(0, 0, 7);
+				art.graphics.endFill();
+				const item:Sprite = new Sprite();
+				item.addChild(art);
+				item.x = 30 + (i % COLUMNS) * 50;
+				item.y = 30 + int(i / COLUMNS) * 50;
+				item.filters = i % 2 == 0 ? [new GlowFilter(0xff8000, 1, 8, 8, 2, 1)] : [new DropShadowFilter(4, 45, 0, 0.7, 6, 6, 1, 1)];
+				var into:Sprite = this;
+				if (MOTION == 3)
+				{
+					into = new Sprite();
+					addChild(into);
+					_holders.push(into);
+				}
+
+				into.addChild(item);
+				_items.push(item);
+
+				const mask:Shape = new Shape();
+				mask.graphics.beginFill(0x00ff00);
+				mask.graphics.drawCircle(0, 0, 16);
+				mask.graphics.endFill();
+				mask.x = item.x + OFFSET;
+				mask.y = item.y;
+				into.addChild(mask);
+				_masks.push(mask);
+				if (ALPHA)
+				{
+					item.cacheAsBitmap = true;
+					mask.cacheAsBitmap = true;
+				}
+
+				if (MASKED)
+				{
+					item.mask = mask;
+				}
+			}
+
+			// A marker that moves, so that every frame draws, whatever else stands still.
+			_marker.graphics.beginFill(0xff0000);
+			_marker.graphics.drawRect(0, 0, 6, 6);
+			_marker.graphics.endFill();
+			addChild(_marker);
+			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		private function step(e:Event):void
+		{
+			_frame++;
+			_marker.x = _frame % 700;
+			_marker.y = 590;
+			if (MOTION == 0)
+			{
+				return;
+			}
+
+			for (var i:int = 0; i < _items.length; i++)
+			{
+				const t:Number = _frame * 0.15 + i * 0.37;
+				const dx:Number = Math.cos(t) * 10;
+				const dy:Number = Math.sin(t * 1.3) * 8;
+				if (MOTION == 3)
+				{
+					_holders[i].x = dx;
+					_holders[i].y = dy;
+					continue;
+				}
+
+				const x:Number = 30 + (i % COLUMNS) * 50 + dx;
+				const y:Number = 30 + int(i / COLUMNS) * 50 + dy;
+				if (MOTION == 2)
+				{
+					_items[i].x = x;
+					_items[i].y = y;
+				}
+
+				_masks[i].x = x + OFFSET;
+				_masks[i].y = y;
+			}
+		}
+	}
+}

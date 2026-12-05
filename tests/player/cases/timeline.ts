@@ -80,6 +80,126 @@ function buttonFirstFrame(abc: Uint8Array): Uint8Array {
   });
 }
 
+// Kids b, a and c on a root of five frames, bound to
+// scripts/LateScripts.as, in a SWF of version 10.
+function lateScripts(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    version: 10,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 2, [w.showFrame(), w.showFrame(), w.end()]),
+      w.doAbc(abc, "LateScripts"),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Kid"],
+      ]),
+      w.place({ depth: 1, character: 1, name: "b" }),
+      w.place({ depth: 2, character: 1, name: "a" }),
+      w.place({ depth: 3, character: 1, name: "c" }),
+      ...Array.from({ length: 5 }, () => w.showFrame()),
+      w.end(),
+    ],
+  });
+}
+
+// A root without an End tag holding sprites with and without one, and
+// with headers that say more frames than their ShowFrame tags end, bound
+// to scripts/EndTags.as.
+function endTags(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 2, [w.showFrame(), w.showFrame()]),
+      w.sprite(2, 3, [w.showFrame(), w.showFrame(), w.end()]),
+      w.sprite(3, 3, [w.showFrame(), w.end()]),
+      w.sprite(4, 2, [w.showFrame(), w.showFrame(), w.end()]),
+      w.doAbc(abc, "EndTags"),
+      w.symbolClass([[0, "Main"]]),
+      w.place({ depth: 1, character: 1, name: "s1" }),
+      w.place({ depth: 2, character: 2, name: "s2" }),
+      w.place({ depth: 3, character: 3, name: "s3" }),
+      w.place({ depth: 4, character: 4, name: "s4" }),
+      w.showFrame(),
+      w.showFrame(),
+    ],
+  });
+}
+
+// Clips p, a and q of four frames, the fourth placing a Kid, on a root
+// whose second frame places a Clip d and third a Clip r, bound to
+// scripts/LateScripts9.as, in a SWF of version 9.
+function lateScripts9(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    version: 9,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 3,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.sprite(2, 4, [
+        w.showFrame(),
+        w.showFrame(),
+        w.showFrame(),
+        w.place({ depth: 1, character: 1, name: "kid" }),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.doAbc(abc, "LateScripts9"),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Kid"],
+        [2, "Clip"],
+      ]),
+      w.place({ depth: 1, character: 2, name: "p" }),
+      w.place({ depth: 2, character: 2, name: "a" }),
+      w.place({ depth: 3, character: 2, name: "q" }),
+      w.showFrame(),
+      w.place({ depth: 4, character: 2, name: "d" }),
+      w.showFrame(),
+      w.place({ depth: 5, character: 2, name: "r" }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// Clips a to e of three frames on a root of five, bound to
+// scripts/LateQueue.as, in a SWF of `version`.
+function lateQueue(version: number): (abc: Uint8Array) => Uint8Array {
+  return (abc) =>
+    w.swf({
+      version,
+      width: 100,
+      height: 50,
+      frameRate: 24,
+      frameCount: 5,
+      tags: [
+        w.fileAttributes(true),
+        w.sprite(1, 3, [w.showFrame(), w.showFrame(), w.showFrame(), w.end()]),
+        w.doAbc(abc, "LateQueue"),
+        w.symbolClass([
+          [0, "Main"],
+          [1, "Clip"],
+        ]),
+        ...["a", "b", "c", "d", "e"].map((name, i) =>
+          w.place({ depth: i + 1, character: 1, name }),
+        ),
+        ...Array.from({ length: 5 }, () => w.showFrame()),
+        w.end(),
+      ],
+    });
+}
+
 // A button whose up state is a scripted clip, in a clip the timeline places
 // beside another, by a frame or by a frame script's goto, and in clips
 // scripts make with `new`, from a listener and from a frame script, as
@@ -1512,7 +1632,68 @@ const looped = { frames: 4, capture: [1, 3, 4], tolerance: 0, maxOutliers: 0 };
 
 const rewound = { frames: 3, capture: [1, 2, 3], tolerance: 0, maxOutliers: 0 };
 
+// A root with nothing on it, only its SetBackgroundColor: the stage is that colour, not black.
+function emptyStage(as3: boolean): Uint8Array {
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(as3),
+      w.backgroundColor(0x3366cc),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// The root's script draws a square and takes it away again (scripts/EmptiedStage.as): once the
+// stage holds nothing drawn, its background shows again where the square was.
+function emptiedStage(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xcc6633),
+      w.doAbc(abc, "EmptiedStage"),
+      w.symbolClass([[0, "EmptiedStage"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 export const timelineCases: PlayerCase[] = [
+  {
+    name: "empty-stage",
+    swf: emptyStage(true),
+    frames: 2,
+    capture: [1, 2],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "empty-stage-avm1",
+    swf: emptyStage(false),
+    frames: 2,
+    capture: [1, 2],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "emptied-stage",
+    swf: emptiedStage,
+    script: "EmptiedStage",
+    frames: 4,
+    capture: [1, 2, 4],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   { name: "depths", swf: depths, frames: 3, capture: [1, 2, 3], tolerance: 0, maxOutliers: 0 },
   {
     name: "frame-origin",
@@ -1549,6 +1730,53 @@ export const timelineCases: PlayerCase[] = [
     swf: buttonFirstFrame,
     script: "ButtonFirstFrame",
     frames: 6,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "late-scripts",
+    swf: lateScripts,
+    script: "LateScripts",
+    // The goto cycles' EXIT_FRAMEs count as frames to Flash's harness.
+    frames: 9,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "late-scripts-9",
+    swf: lateScripts9,
+    script: "LateScripts9",
+    frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "late-queue",
+    swf: lateQueue(10),
+    script: "LateQueue",
+    // The goto cycles' EXIT_FRAMEs count as frames to Flash's harness.
+    frames: 16,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "late-queue-9",
+    swf: lateQueue(9),
+    script: "LateQueue",
+    frames: 8,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "end-tags",
+    swf: endTags,
+    script: "EndTags",
+    frames: 7,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

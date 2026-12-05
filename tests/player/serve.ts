@@ -40,16 +40,19 @@ export const importMap = {
     "@swf2es/native/mp3": "/native/mp3/index.js",
     "@swf2es/native/atf": "/native/atf/index.js",
     "@swf2es/native/audio": "/native/audio/index.js",
+    "@swf2es/native/memory": "/native/memory.js",
     "@swf2es/codegen": "/codegen/index.js",
     "@swf2es/context3d": "/context3d-backend/index.js",
     "@swf2es/context3d/device": "/context3d-backend/device/index.js",
     "@swf2es/context3d/webgl": "/context3d-backend/webgl/index.js",
     "@swf2es/render": "/render/index.js",
+    "@swf2es/render/ramps": "/render/ramps.js",
     "@swf2es/render/webgl": "/render/webgl/index.js",
     "@swf2es/runtime": "/runtime/index.js",
     "@swf2es/player": "/player/index.js",
     "@swf2es/player/context3d": "/player/playerglobal/context3d.js",
     "@swf2es/player/scene": "/player/scene/view.js",
+    "@swf2es/player-hosts/capture": "/player-hosts/capture.js",
     "@swf2es/player-hosts/stage3d": "/player-hosts/stage3d.js",
     "@swf2es/player/worker": "/player/workers/thread.js",
     "@swf2es/player-hosts/indexeddb": "/player-hosts/indexeddb.js",
@@ -69,6 +72,7 @@ const types: Record<string, string> = {
   ".css": "text/css",
   ".svg": "image/svg+xml",
   ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
   ".map": "application/json",
   ".wasm": "application/wasm",
 };
@@ -117,14 +121,16 @@ const ISOLATION_HEADERS = {
  * Start serving on a free port of the loopback interface; `extra` mounts
  * more directories, as the corpus runner's SWFs, `csp` is the page's
  * Content-Security-Policy, if it has one, and its workers' scripts', and `isolated` false serves a
- * page that is not cross-origin isolated.
+ * page that is not cross-origin isolated. A directory mounted at `/`, as the demo site at its
+ * own domain's root, is served alone, as the player tests' page and mounts would hide its own.
  */
 export async function serve(
   extra: [string, string][] = [],
   csp?: string,
   isolated = true,
 ): Promise<{ server: Server; url: string }> {
-  const served = [...extra, ...mounts];
+  const alone = extra.some(([prefix]) => prefix === "/");
+  const served = alone ? extra : [...extra, ...mounts];
   const isolation = isolated ? ISOLATION_HEADERS : {};
   const server = createServer((request, response) => {
     let path: string;
@@ -137,7 +143,7 @@ export async function serve(
       return;
     }
 
-    if (path === "/") {
+    if (path === "/" && !alone) {
       response.writeHead(200, {
         "content-type": "text/html",
         ...isolation,
@@ -147,7 +153,7 @@ export async function serve(
       return;
     }
 
-    const inWorker = path.startsWith(`${WORKER}/`);
+    const inWorker = !alone && path.startsWith(`${WORKER}/`);
     if (inWorker) {
       path = path.slice(WORKER.length);
     }
@@ -181,6 +187,8 @@ export async function serve(
 
         response.writeHead(200, {
           "content-type": types[extname(file)] ?? "application/octet-stream",
+          // As a static server sends it: a load's bytesTotal is what it tells.
+          "content-length": Buffer.byteLength(body),
           ...isolation,
           // The worker script with CORS, as a CDN serves it, for a page of another origin.
           ...(prefix === "/player-hosts/" ? { "access-control-allow-origin": "*" } : {}),

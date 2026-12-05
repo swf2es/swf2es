@@ -4,7 +4,8 @@
 // an ActionScript 3 SWF plays with none of its code.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FetchRequest } from "../../../../packages/player/dist/hosts.js";
+import { type FetchRequest, platformCapabilities } from "../../../../packages/player/dist/hosts.js";
+import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
 import { files, movie, play, take } from "./network.ts";
 
 test("the main SWF's URL query and flashvars are its root's variables before its first frame, the flashvars' names winning", async () => {
@@ -194,4 +195,289 @@ createEmptyMovieClip("b", 2).loadMovie("fast.swf");`,
   played.avm1.network();
   played.player.tick();
   assert.deepEqual(take(played), ["fast ran"]);
+});
+
+test("a SWF loaded into a level has the player's version, level 0's replacement afresh, as Flash's plug-in defines it", async () => {
+  const played = await play(
+    `$version = "changed";
+var mcl = new MovieClipLoader();
+mcl.loadClip("level.swf", 1);
+createEmptyMovieClip("clip", 1).loadMovie("clip.swf");
+var frames = 0;
+this.onEnterFrame = function () {
+  frames++;
+  if (frames == 2) { _level0.loadMovie("replacement.swf"); }
+};`,
+    {
+      fetch: files({
+        "level.swf": movie(`trace("level " + $version + " " + getVersion());`),
+        "clip.swf": movie(`trace("clip " + $version + " " + getVersion());`),
+        "replacement.swf": movie(`trace("replacement " + $version + " " + getVersion());`),
+      }),
+    },
+  );
+
+  for (let i = 0; i < 4; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  const version = platformCapabilities().version;
+  assert.deepEqual(take(played).sort(), [
+    "clip undefined changed",
+    `level ${version} ${version}`,
+    `replacement ${version} ${version}`,
+  ]);
+});
+
+test("relative loads resolve against base, the children's too, and what loads has as its _url the URL it came from", async () => {
+  const asked: string[] = [];
+  const child = (name: string) =>
+    movie(`trace("${name} " + _url);
+createEmptyMovieClip("g", 1).loadMovie("grandchild.swf");
+createEmptyMovieClip("s", 2).loadMovie(_url.substring(0, _url.lastIndexOf("/") + 1) + "sibling.swf");`);
+  const bytes: Record<string, Uint8Array> = {
+    "/page/child.swf": child("child"),
+    "/page/sub/child.swf": child("sub child"),
+    "/page/grandchild.swf": movie(`trace("grandchild " + _url);`),
+    "/page/sibling.swf": movie(`trace("sibling " + _url);`),
+    "/page/sub/sibling.swf": movie(`trace("sub sibling " + _url);`),
+  };
+  const played = await play(
+    `createEmptyMovieClip("a", 1).loadMovie("child.swf?q=1");
+createEmptyMovieClip("b", 2).loadMovie("sub/child.swf");`,
+    {
+      url: "http://example.test/swf/main.swf",
+      base: "http://example.test/page/index.html",
+      fetch: async (request) => {
+        const url = new URL(request.url);
+        asked.push(url.pathname + url.search);
+        const found = bytes[url.pathname];
+        return found
+          ? { bytes: found, status: 0, headers: [] }
+          : { bytes: null, status: 404, headers: [] };
+      },
+    },
+  );
+
+  for (let i = 0; i < 4; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played).sort(), [
+    "child http://example.test/page/child.swf?q=1",
+    "grandchild http://example.test/page/grandchild.swf",
+    "grandchild http://example.test/page/grandchild.swf",
+    "sibling http://example.test/page/sibling.swf",
+    "sub child http://example.test/page/sub/child.swf",
+    "sub sibling http://example.test/page/sub/sibling.swf",
+  ]);
+  assert.deepEqual(asked.sort(), [
+    "/page/child.swf?q=1",
+    "/page/grandchild.swf",
+    "/page/grandchild.swf",
+    "/page/sibling.swf",
+    "/page/sub/child.swf",
+    "/page/sub/sibling.swf",
+  ]);
+});
+
+test("a base's query and fragment are no directory: a relative URL replaces its path's last segment", () => {
+  assert.equal(
+    resolve("https://site.test/play.php?file=/games/a.swf", "child.swf"),
+    "https://site.test/child.swf",
+  );
+  assert.equal(
+    resolve("https://site.test/app/#/game/5", "child.swf"),
+    "https://site.test/app/child.swf",
+  );
+  assert.equal(
+    resolve("https://site.test/app/?a=1#b/c", "/root.swf"),
+    "https://site.test/root.swf",
+  );
+  assert.equal(resolve("file:///test.swf", "sub/child.swf"), "file:///sub/child.swf");
+});
+
+test("a relative URL resolves as a browser resolves it, its characters as they are", () => {
+  const base = "http://h.test/p/q/play.php?a=1#top";
+  // As new URL(url, base) has them, which getURL's windows take.
+  for (const [url, resolved] of [
+    ["../c.swf", "http://h.test/p/c.swf"],
+    ["../../../c.swf", "http://h.test/c.swf"],
+    ["./x/./c.swf", "http://h.test/p/q/x/c.swf"],
+    ["x/..", "http://h.test/p/q/"],
+    ["//cdn.test/c.swf", "http://cdn.test/c.swf"],
+    ["?q=1", "http://h.test/p/q/play.php?q=1"],
+    ["#h", "http://h.test/p/q/play.php?a=1#h"],
+    ["/r/../c.swf?x=../y", "http://h.test/c.swf?x=../y"],
+  ]) {
+    assert.equal(resolve(base, url), new URL(url, base).href, url);
+    assert.equal(resolve(base, url), resolved, url);
+  }
+
+  assert.equal(resolve("http://h.test", "c.swf"), "http://h.test/c.swf");
+  assert.equal(resolve("app:/sub/main.swf", "../c.swf"), "app:/c.swf");
+  // Its characters left as they are, as before, for the fetch to encode.
+  assert.equal(resolve("http://h.test/p/", "a b.swf"), "http://h.test/p/a b.swf");
+});
+
+test("getURL opens what the movie's base names, as its loads load it", async () => {
+  const g = globalThis as { open?: unknown; document?: unknown };
+  const opened: string[] = [];
+  g.open = (url: string) => opened.push(url);
+  g.document = {};
+  try {
+    const played = await play(`this.getURL("next.html?a=1", "_blank");`, {
+      url: "http://example.test/swf/main.swf",
+      base: "http://example.test/page/index.php?id=2#top",
+    });
+    played.player.tick();
+    assert.deepEqual(opened, ["http://example.test/page/next.html?a=1"]);
+  } finally {
+    delete g.open;
+    delete g.document;
+  }
+});
+
+test("a MovieClipLoader's load is told a piece at a time where the host tells it as it comes, its target's bytes with it", async () => {
+  const child = movie(`trace("child");`);
+  // The head, then three pieces, then the end: one a frame.
+  const steps: (() => void)[] = [];
+  const played = await play(
+    `var mcl = new MovieClipLoader();
+var l = {};
+l.onLoadStart = function (t) { trace("start " + t.getBytesLoaded() + " " + t.getBytesTotal()); };
+l.onLoadProgress = function (t, a, b) {
+  var p = mcl.getProgress(t);
+  trace("progress " + a + " " + b + " " + t.getBytesLoaded() + " " + t.getBytesTotal() + " " + p.bytesLoaded + " " + p.bytesTotal);
+};
+l.onLoadComplete = function (t, s) { trace("complete " + s); };
+l.onLoadInit = function (t) { trace("init"); };
+mcl.addListener(l);
+mcl.loadClip("child.swf", createEmptyMovieClip("c", 1));`,
+    {
+      url: "http://example.test/t/test.swf",
+      fetch: (_request, _signal, progress) =>
+        new Promise((done) => {
+          const head = { status: 200, headers: [] };
+          const third = Math.ceil(child.length / 3);
+          steps.push(() => progress?.open(head, 0));
+          for (let at = 0; at < child.length; at += third) {
+            const piece = child.slice(at, at + third);
+            steps.push(() => progress?.data(piece));
+          }
+
+          steps.push(() => done({ ...head, bytes: child }));
+        }),
+    },
+  );
+  take(played);
+  const frames: string[][] = [];
+  for (let i = 0; i < 7; i++) {
+    steps.shift()?.();
+    await new Promise((next) => setTimeout(next, 0));
+    played.avm1.network();
+    played.player.tick();
+    frames.push(take(played));
+  }
+
+  // Its length is its header's, from the first piece on, as Flash's.
+  const n = child.length;
+  const third = Math.ceil(n / 3);
+  // Each piece is told the frame after it comes.
+  assert.deepEqual(frames, [
+    ["start 0 0"],
+    [`progress ${third} ${n} ${third} ${n} ${third} ${n}`],
+    [`progress ${2 * third} ${n} ${2 * third} ${n} ${2 * third} ${n}`],
+    [`progress ${n} ${n} ${n} ${n} ${n} ${n}`],
+    ["complete 200", "child", "init"],
+    [],
+    [],
+  ]);
+});
+
+test("a LoadVars' bytes are its latest load's as they come, an earlier one's answer heard no more", async () => {
+  const steps: (() => void)[] = [];
+  const played = await play(
+    `var v = new LoadVars();
+v.load("a.txt");
+v.load("b.txt");
+var last = "";
+this.onEnterFrame = function () {
+  var now = v.getBytesLoaded() + " " + v.getBytesTotal();
+  if (now != last) { trace(now); last = now; }
+};`,
+    {
+      url: "http://example.test/t/test.swf",
+      // a.txt, 300 bytes, comes a piece at a time and never ends; b.txt, 30, after it.
+      fetch: (request, _signal, progress) =>
+        new Promise((done) => {
+          const a = request.url.endsWith("a.txt");
+          const body = new Uint8Array(a ? 300 : 30).fill(65);
+          const head = { status: 200, headers: [] };
+          steps.push(() => progress?.open(head, body.length));
+          for (let at = 0; at < body.length; at += body.length / 3) {
+            const piece = body.slice(at, at + body.length / 3);
+            steps.push(() => progress?.data(piece));
+          }
+
+          if (!a) {
+            steps.push(() => done({ ...head, bytes: body }));
+          }
+        }),
+    },
+  );
+  take(played);
+  const lines: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    steps.shift()?.();
+    await new Promise((next) => setTimeout(next, 0));
+    played.avm1.network();
+    played.player.tick();
+    lines.push(...take(played));
+  }
+
+  assert.deepEqual(lines, ["0 undefined", "0 30", "10 30", "20 30", "30 30"]);
+});
+
+test("a LoadVars' total is unknown once more comes than its headers told, and all that came at the end", async () => {
+  const steps: (() => void)[] = [];
+  const played = await play(
+    `var v = new LoadVars();
+v.onData = function (s) { trace("data " + v.getBytesLoaded() + " " + v.getBytesTotal()); };
+v.load("a.txt");
+var last = "";
+this.onEnterFrame = function () {
+  var now = v.getBytesLoaded() + " " + v.getBytesTotal();
+  if (now != last) { trace(now); last = now; }
+};`,
+    {
+      url: "http://example.test/t/test.swf",
+      // 30 bytes, though its headers tell 10.
+      fetch: (_request, _signal, progress) =>
+        new Promise((done) => {
+          const body = new Uint8Array(30).fill(65);
+          const head = { status: 200, headers: [] };
+          steps.push(() => progress?.open(head, 10));
+          for (let at = 0; at < 30; at += 10) {
+            const piece = body.slice(at, at + 10);
+            steps.push(() => progress?.data(piece));
+          }
+
+          steps.push(() => done({ ...head, bytes: body }));
+        }),
+    },
+  );
+  take(played);
+  const lines: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    steps.shift()?.();
+    await new Promise((next) => setTimeout(next, 0));
+    played.avm1.network();
+    played.player.tick();
+    lines.push(...take(played));
+  }
+
+  assert.deepEqual(lines, ["0 10", "10 10", "20 0", "30 0", "data 30 30", "30 30"]);
 });

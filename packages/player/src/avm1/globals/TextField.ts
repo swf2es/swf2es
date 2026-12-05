@@ -7,7 +7,7 @@
 // other object given them reads undefined.
 import { avm1 } from "@swf2es/runtime";
 import { CONTENT, type DisplayObject, TextObject } from "../../display/display.js";
-import { maxScrollV, shownLines } from "../../text/layout.js";
+import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
 import { applied, emptyFormat, type PartialFormat } from "../../text/text.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
 import { DEPTH_BIAS } from "./MovieClip.js";
@@ -77,6 +77,7 @@ function fieldOf(self: Value): TextObject | null {
 function changed(field: TextObject): void {
   field.invalidate(CONTENT);
   field.fit();
+  field.scrollTold?.(field);
 }
 
 /** Whether the field's text is read as HTML: an HTML field's, or one with a style sheet. */
@@ -155,10 +156,12 @@ const rgbOf = (v: Value, version: number) => (avm1.toNumber(v, version) >>> 0) &
 export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function; proto: Obj } {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
+  // A SWF 5 sees no TextField.prototype, though its fields have it (adl).
   const constr = realm.classOf(
     proto,
     (self) => self,
     () => undefined,
+    avm1.VERSION_6,
   );
 
   /** `_global.TextFormat.prototype`, as it is now. */
@@ -226,7 +229,8 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     const [begin, end] = state.selected ? field.selection : [0, 0];
     state.selected = true;
     field.model.replace(begin, end, text);
-    field.select(begin + text.length, begin + text.length);
+    // Scrolled to where it went in, not to the caret after it (Flash Player).
+    field.select(begin + text.length, begin + text.length, begin);
     changed(field);
     host.textChanged(field);
     return undefined;
@@ -306,6 +310,9 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     }
 
     model.replace(Math.min(from, model.text.length), Math.min(to, model.text.length), text);
+    // Scrolled back to its start, as adl does.
+    field.scrollV = 1;
+    field.scrollH = 0;
     changed(field);
     return undefined;
   });
@@ -369,6 +376,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       const line = Number.isNaN(n) || n < 0 || n >= 767100486418433 ? 1 : Math.trunc(n);
       field.scrollV = Math.max(1, Math.min(line, maxScrollV(field)));
       field.invalidate(CONTENT);
+      field.scrollTold?.(field);
     },
   );
   property("maxscroll", (field) => maxScrollV(field), null);
@@ -466,15 +474,23 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       host.variableChanged(field);
     },
   );
+  // In twips for a field of embedded fonts, pixels for one of device fonts, as Flash Player gives them.
   property(
     "hscroll",
-    (field) => field.scrollH,
+    (field) => (field.embedFonts ? Math.round(field.scrollH * 20) : Math.trunc(field.scrollH)),
     (field, value, version) => {
-      field.scrollH = Math.max(0, avm1.toNumber(value, version) | 0);
+      const units = field.embedFonts ? 20 : 1;
+      const max = maxScrollH(field) / (20 / units);
+      field.scrollH = Math.max(0, Math.min(avm1.toNumber(value, version) | 0, max)) / units;
       field.invalidate(CONTENT);
+      field.scrollTold?.(field);
     },
   );
-  property("maxhscroll", (field) => maxHScroll(field), null);
+  property(
+    "maxhscroll",
+    (field) => (field.embedFonts ? maxScrollH(field) : Math.trunc(maxScrollH(field) / 20)),
+    null,
+  );
   // None is null.
   property(
     "maxChars",
@@ -598,14 +614,4 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     () => host.filterFaces,
   );
   return { constr, proto };
-}
-
-/** How far the text scrolls sideways: its width past the field's, in whole pixels. */
-function maxHScroll(field: TextObject): number {
-  if (field.wordWrap) {
-    return 0;
-  }
-
-  const over = field.layout.width / 20 + 4 - field.width;
-  return over > 0 ? Math.trunc(over) : 0;
 }

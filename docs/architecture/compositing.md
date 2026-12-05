@@ -14,9 +14,49 @@ transform, concatenated from the stage down, in its row, and its
 programs apply it to the straight colour of each vertex or texel, so the
 geometries a character's instances, a font's text and instances in step
 share draw under any transform unchanged (`shared-colors`). A glyph's
-colour goes into its row too. A gradient there is
-transformed pixel by pixel, which clamps after the ramp where Flash clamps
-its stops, so the two part only where a transformed stop is clamped.
+colour goes into its row too. A gradient's row would transform it pixel
+by pixel, clamping after the ramp where Flash clamps its stops: the two
+agree but where a transformed stop is clamped, where a fade by an alpha
+offset of -128 would flatten the fainter half of a gradient to nothing,
+and a brightness offset its brighter half to white; and spanned in linear
+light, where the colour changes at all, by up to 18 a channel. There the
+part is so drawn from a ramp of its stops transformed, kept by the
+transform as by the region, in a row of its own with no colour
+(`gradient-color-transforms`: linear and radial fills, a gradient line,
+cached, an ancestor's transform, and an alpha mask's own alpha offset,
+which drew nothing before). A fill shared by many instances, as a
+character's or `Graphics.copyFrom`'s is, may so keep a ramp for each
+transform: past eight a fill, the least lately drawn are let go of, but
+never one a draw not yet executed names (`Registry.usedSinceDrawn`, which
+frames and BitmapData.draw's passes end), whose id a texture added after
+would take, nor one the last frame drew, whose draws its spans copy
+(`gradient-color-transform-copies`). BitmapData.draw run on a hidden page,
+drawing no frames, so keeps eight. Linear light is
+`gradient-linear-color-transforms`. Where instances' transforms change
+every frame, each frame makes as many ramps, so they are made cheaply and
+kept where they cost the least: every gradient's ramp, linear or radial,
+is a line texture (`Textures.addLine`), which the backend keeps as a
+line of one texture of lines, 256 wide as a ramp is, and which is read
+on its line through its row (`Rows.line`) as a texture of its own would
+be read, a radial one's at the place the fill program finds for each
+fragment. It is held, drawn and let go of by its id as any texture, so
+the rule above holds for it unchanged; but the lines a frame set are
+uploaded together, and all of them share one of the fill program's
+slots, where a texture each ended a run as they ran out. One let go of
+is filled again rather than deleted for one made anew. A ramp on a line
+is not spanned by the player: its line is given a record of its stops
+(`Textures.addRamp`), 128 bytes, and the backend spans it from that. A
+frame that sets 16 or more (any, on a big-endian machine) has the lines it set built from their records
+in one instanced draw into the lines' texture (`webgl/ramps.ts`), a quad
+for each run of lines one after another, not for each line, which
+SwiftShader is slow at drawing a quad each; each fragment is an entry
+worked out in the integers the CPU's `rampOf` uses, so that a line built
+is the bytes a ramp spanned on the CPU would be. A frame that sets fewer,
+as most do, has them spanned by `rampOf` into the lines' bytes instead,
+uploaded with the other lines, so that it draws nothing more for them;
+lines built before that the upload spans are built again. A ramp of a
+texture of its own, where the lines are all taken, the player spans
+itself.
 
 A filtered object is the exception: adl colours the bitmap its filters
 make, the glow and the shadow too, not what they are run on. Its
@@ -46,7 +86,20 @@ together in the normal way, and blends that with what is below, the
 stage's colour included, rather than blending each child on its own.
 An explicit `layer` with children also applies its colour transform to
 their combined pixels, including any graphics on the clip itself. Without
-children, it colours its fills individually.
+children, it colours its fills individually. A clip cached as a bitmap
+(`cacheAsBitmap`) blends a child of a mode other than normal and layer,
+however deep, with its bitmap, not with what is below the clip: an
+inverted child over a part of the clip nothing drew leaves white, an
+erased one clears the clip alone. The view draws such a clip as a layer
+of its own where it holds one (`DisplayObject.blendsWithin`, kept as
+modes change and children come and go), blended by the formulas, its
+clear pixels not taken as a fresh layer's, and coloured still fill by
+fill, as adl applies a cached clip's alpha to each child
+(`blend-cached-children`). The count also takes in blends that blend in
+a layer of their own already, inside a nested cached clip or a blended
+container, and invisible ones and masks, so a clip that holds only those
+is drawn as a layer that changes no pixel: a target switch and a
+composite a frame for each such clip, which a finer count could spare.
 `blend-layer-fade` checks an AVM1 timeline's fading layer, and
 `blend-layer-colors` checks colour and alpha offsets, adding and removing
 children, mode changes and ancestor colours against AIR.
@@ -72,15 +125,55 @@ the composite program's (`packages/render/src/webgl/programs.ts`).
 Multiply, screen, lighten, darken, difference, overlay and hardlight are
 the separable blends of the straight colours, composited source over;
 `add` adds and `subtract` takes the object from what is below, each
-clamped, subtract's alpha the object's over what is below (over a
-layer's clear ground adl leaves the object's alpha in black); `invert`
-inverts what is below as far as the object covers it; `alpha` and
-`erase` scale the layer below by the object's alpha, or by what it
-leaves, only where the object has any. An `erase` or `alpha` blend
-outside any layer clears what it covers of the stage, as adl does, which
-the blends after it read: an opaque canvas keeps no alpha, so without
-multisampling such a frame is drawn into a layer the canvas's size and
-copied onto it (`stage-erase`, `blend-direct-clear`). The `blend-modes`
+clamped, subtract's alpha the sum of the two (over a filtered layer's
+clear ground adl leaves the object's alpha in black); `invert` inverts
+what is below as far as the object covers it, ignoring the object's
+colour, the clear part of what is below to white; `alpha` and `erase`
+scale the layer below by the object's alpha, or by what it leaves, only
+where the object has any. In a layer drawn for its blend mode alone, of
+no filters, alpha mask or cached bitmap (`SceneList.fresh`), adl draws an
+object as it is, in any mode, over a pixel nothing in the layer has
+drawn, so an inverted shape in an inverted clip shows; over one drawn
+and then erased it blends by the formula. Erase and alpha mark such a
+pixel clear but for a red no premultiplied colour has, which the
+composite drops (`blend-nested-invert`). adl shows a pixel one object
+alone drew as that object is, but what is drawn over it later reads it as
+the object's mode would have left it over nothing: an invert's as white,
+a subtract's as black, an erase's or alpha's as clear, at its alpha, and
+a multiply's, a difference's or any separable mode's as it is, which is
+what those leave over nothing. An opaque invert over an opaque inverted
+square so leaves black, over one of half alpha mid grey, and a
+difference over it the inverse of its own colour (`blend-fresh-stack`,
+in layer, inverted and other clips). A pixel holds four bytes, the colour
+shown, with no room for how it reads where it is opaque, so the planner
+tells a blend instead (`measureLayers`, `SceneList.below`): where all that
+lies under it in the layer are blends of one of those modes, none meeting
+another there, every pixel under it that was drawn was drawn by one of
+them alone, and the program reads it so (`BELOW_STEP` in uMode; normal,
+add and screen then read it too, through a copy). Under anything else,
+a plain draw or objects that meet, it reads the pixel as it is stored, as
+does a normal shape drawn over it, which GL's blending draws: those adl
+draws otherwise are the known gap `blend-fresh-stack-gap`. A filtered
+child's output, drawn anew, held or kept and composited again on later
+frames, carries the hint in its composite's mode (`modeWithBelow`), and a
+cached child of fills blended as a group takes it as a layer does
+(`blend-fresh-kept`, its filtered children redrawn each frame to be held).
+Where its front is clear a layer keeps what is under it, as adl does
+under a shape's, but adl reads the pixels under all of a bitmap so. The
+bitmap of a filtered object's filters is one: a filtered layer whose
+padding is that bitmap's on every side (`SceneList.solids`: a blur of a
+pass or more, or an outer glow, shadow, bevel or gradient one cast nowhere,
+reaching alike each way, or a colour matrix) composites its clear pixels as it does the rest
+(`SOLID_FRONT` in uMode), so a blend over an inverted shape reads it as
+white under a glow's clear edge, and a child in alpha mode clears what is
+under all of its bitmap (`filter-bitmap-clear`). The gap between a cached
+clip's fills, which adl reads so too, is the gap `blend-fresh-kept-gap`,
+beside edges placed between pixels or turned that adl draws otherwise in
+any clip. An `erase`
+or `alpha` blend outside any layer clears what it covers of the stage, as
+adl does, which the blends after it read: an opaque canvas keeps no alpha,
+so without multisampling such a frame is drawn into a layer the canvas's
+size and copied onto it (`stage-erase`, `blend-direct-clear`). The `blend-modes`
 case draws each over two grounds against adl, and `blend-formulas` puts
 each mode's formula against adl, at five alphas over five grounds,
 unfiltered and through a filter. `blend-drift` moves a blend a quarter
@@ -131,12 +224,15 @@ the offset's size both ways. At high qualities the rect is less than the
 passes' reach, and cuts what they spread. A blur is a box of fractional width, its end pixels weighted by their
 part, run along x and then y `quality` times, each value truncated to
 8 bits. A glow's alpha is that blur of the source's alpha (of 255 less
-it, for an inner one), truncated, times strength to 255 and alpha, over
-or under the source as the display's are; inner, the source keeps its
-alpha and the glow lies on its straight colour, the glow's colour times
-that alpha in 255ths and the source's times what is left in 256ths,
-truncated, premultiplied again rounding, and knocked out the glow's
-alpha is times the source's, rounded; a shadow samples it from its
+it, for an inner one), truncated, times strength to 255, truncated, and
+alpha, rounded, over or under the source as the display's are; inner,
+the source keeps its alpha and the glow lies on its straight colour by
+its own alpha, not that times the source's, the glow's colour times that
+alpha in 255ths rounded and the source's times what is left in 256ths
+truncated, premultiplied again rounding, so that a full glow over a
+half-transparent source is the glow's colour alone
+(`inner-glow-transparent`); knocked out the glow's alpha is times the
+source's, rounded; a shadow samples it from its
 offset between pixels, linearly with weights in 256ths. A colour matrix
 maps straight colour, rounded, the pixels about what the source has
 premultiplied truncated and the rest of the rect the map of a
@@ -237,8 +333,10 @@ much of them it covers, run `quality` times each way and truncated to 8
 bits each time, so that blur 2.5 weighs 0.3, 0.4 and 0.3, and the filter
 reaches quality × blur / 2 pixels out. A glow is the object's alpha so
 blurred, times strength (clamped to 1) and alpha, in its colour, drawn
-behind the object, or, inner, one less that inside it over the object;
-knocked out, the object is left out. A drop shadow is a glow from
+behind the object, or, inner, one less that inside it over the object,
+times its alpha, and the object's colour under it times one less the
+glow's own alpha, not that times the object's; knocked out, the object
+is left out. A drop shadow is a glow from
 distance × (cos, sin) of its angle back, and with `hideObject` drawn
 alone. A bevel is the object's alpha so blurred, read at its offset on
 and back, as applyFilter has it, each pixel evaluated once at its centre;
@@ -269,7 +367,27 @@ stage's x scale). adl cannot show a stage zoomed, so the
 of the SWF built that many times larger, filters and all, which matched
 Flash Player's zoomed frame. Each chain keeps the units to a stage pixel
 it was made for and is scaled again when they change, though its object
-was off the list then; its padding is the reach in those units. A blur's
+was off the list then; its padding is the reach in those units. A blur
+drawn outside the object reaches as far as the bitmap adl draws it into
+on the stage, which a child in alpha mode shows by clearing it: a blur
+filter's as far as its rect, which its passes' spread keeps short of
+their number from quality 3 (8 at quality 3 reaches 11, not 12), and a
+glow's, shadow's, bevel's or gradient one's that spread rounded half up
+where generateFilterRect rounds it half to even, a pixel past what a glow
+draws at quality 1 (4 reaches 3 there and 2 in the rect). One cast
+reaches further between pixels than its whole pixels say, as a gradient
+glow cast 4 at 45° does (`gradient-draw`), so a shadow, bevel or gradient
+one cast pads its passes and its distance as an inner one does, and one of
+no passes, which leaves its object as it is, pads nothing. That bitmap
+starts on the stage pixel the object's left edge lies on and is as many
+pixels wide as the object, rounded up (`filteredRect`): a square of 10 at
+x + 0.3 covers x to x + 10, one of 10.9 at x, or one turned or scaled,
+a pixel past the one its right edge lies on. adl leaves out what of the
+object falls past that before it filters it, which swf2es does not yet
+(the gap `filter-bitmap-clear-fractional`). A stroked shape's bitmap
+reaches a pixel further right and down in adl: a gap from before. A
+script's mask clips what the filters run on, so their bitmap is the
+masked object, padded (see [Masks](#masks-and-scroll-rectangles)). A blur's
 box steps a texel of its input, blur × texels to a stage pixel wide:
 stepping a stage pixel's texels instead, on a stage shown at three times
 its size, it strode over texels past its padding and cut a soft shadow
@@ -391,6 +509,22 @@ left out. A text field as a mask is still to come. What would clip a
 mask's own coverage (its own mask, scroll rectangle or a field's gutter)
 is drawn without, and counted (`unsupported.masks`).
 
+A filtered object's own mask, a script's, clips the object before its
+filters run, as its scroll rectangle does, as adl draws it (the
+`filter-masks` case): its filters' bitmap is the masked object, padded,
+and a glow or a shadow follows the masked outline past the mask. The
+view writes the mask inside the filters' layer, and draws it only when
+they run; their kept output is made anew when the mask moves against the
+object or anything in it changes (`keptOutput`), but not when the two
+move together: a translation of the mask's own matrix, its a b c d
+unchanged (a 9-slice and its lines follow those), leaves its
+`changedInPlaceAt` be, as its place is compared apart, to within far
+less than a twip. A mask on a
+parent of the filtered object, and a timeline's mask, even with the
+masked clip filtered, clip what the filters made (`filter-clip-depth`),
+as do masks on unfiltered objects, from outside the layer a blend draws
+them in.
+
 A script's mask (`mask`, or AVM1's `setMask`) masks by its alpha
 instead, where it and what it masks are both cached as bitmaps
 (`cacheAsBitmap`, or filters) and the mask is on the display list, as adl
@@ -404,15 +538,17 @@ masked as a layer, then the mask, as it would be drawn where it stands,
 into a layer of its own inside it, which is composited onto it by its
 alpha (`ALPHA_MASK`, GL's blending keeping d × sa), and the masked layer
 is cut to the mask's rectangle, past which nothing of it shows
-(`measureLayers`). A filtered object's filters run first, in a layer of
-their own inside the masked one, which then takes its blend mode, as
-Flash masks the bitmap the filters make. A mask met while an alpha mask
-is drawn clips by its shape, so that no two masks draw each other without
-end. The mask is drawn in its ancestors' colour as well as its own, which
-adl was not asked about, and its filters run each frame, keeping no
-output: its own place on the list may clear its objects' flags before the
-mask is drawn, which would leave a changed output unnoticed. adl rounds
-the mask's alpha on whole bytes, a level or two from the GPU's.
+(`measureLayers`). A filtered object is masked before its filters run,
+as with a mask by shape: what it masks and the mask's layer go in a
+layer of their own inside the filters', which takes its blend mode. A
+mask met while an alpha mask is drawn clips by its shape, so that no two
+masks draw each other without end. The mask is drawn in its own colour
+but not its ancestors', as adl draws it, a mask in a half transparent
+parent masking as one in an opaque parent, and its filters run each
+frame, keeping no output: its own place on the list may clear its
+objects' flags before the mask is drawn, which would leave a changed
+output unnoticed. adl rounds the mask's alpha on whole bytes, a level or
+two from the GPU's.
 
 `scrollRect` is kept as set, its edges rounded to whole pixels half to
 even, so its width and height are the rounded right and bottom less the

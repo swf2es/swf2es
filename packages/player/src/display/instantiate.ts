@@ -1,21 +1,22 @@
 // What a character makes: the display object a timeline places for it,
 // and its bringing to life once placed.
-import { BitmapStore } from "../bitmap/bitmap.js";
+import { symbolStore } from "../bitmap/bitmap.js";
 import { BitmapObject } from "./bitmapobject.js";
 import { ButtonObject, buttonStates } from "./buttonobject.js";
 import type { DisplayObject } from "./displayobject.js";
 import { MovieClip } from "./movieclip.js";
 import { ShapeObject } from "./shapeobject.js";
 import { StaticTextObject, TextObject } from "./textobjects.js";
-import { type DisplayCharacter, INVALID_PIXELS, type Library } from "./timeline.js";
+import type { DisplayCharacter, Library } from "./timeline.js";
 
 /** A display object for a character, before its first frame: a shape, or a clip. */
 /** `hasImage` is PlaceObject3's flag where a timeline places it, which a bitmap's construction reads. */
 export function displayFor(
   character: DisplayCharacter,
-  library: Library,
+  importer: Library,
   hasImage = false,
 ): DisplayObject {
+  const library = importer.origins?.get(character) ?? importer;
   switch (character.type) {
     case "shape":
       return new ShapeObject(character);
@@ -23,9 +24,7 @@ export function displayFor(
       return ShapeObject.ofMorph(character);
     case "bitmap": {
       // With scripts, its Bitmap's constructor gives it its data; without, a copy of the pixels.
-      const bitmap = new BitmapObject(
-        library.construct ? null : BitmapStore.of(character.pixels ?? INVALID_PIXELS),
-      );
+      const bitmap = new BitmapObject(library.construct ? null : symbolStore(character));
       bitmap.character = character;
       bitmap.hasImage = hasImage;
       return bitmap;
@@ -33,7 +32,7 @@ export function displayFor(
     case "static":
       return new StaticTextObject(character, library.characters);
     case "text": {
-      const text = new TextObject(character);
+      const text = new TextObject(character, true, library);
       text.fonts = library.fonts;
       return text;
     }
@@ -71,11 +70,12 @@ export function construct(
   } else if (display instanceof MovieClip) {
     display.enterFirstFrame();
   } else if (display instanceof ButtonObject && character.type === "button") {
+    const own = library.origins?.get(character) ?? library;
     buttonStates(
       display,
       character,
-      library,
-      (d, c) => construct(d, c, library),
+      own,
+      (d, c) => construct(d, c, own),
       () => {},
     );
   }

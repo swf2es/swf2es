@@ -15,6 +15,8 @@ const surfaces: Surface[] = [];
 const retired: WeakRef<object>[] = [];
 const errors: string[] = [];
 let failAttachment = false;
+/** The next surface made is lost as soon as its context3DCreate is handled (recoverTwice). */
+let loseNext = false;
 let creations = 0;
 const workerThreadsRunning = new Set<Worker>();
 const BrowserWorker = globalThis.Worker;
@@ -63,6 +65,28 @@ export async function idle(): Promise<void> {
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
   );
+}
+
+/**
+ * Once the page has the device pixel ratio the test emulated and the player
+ * has played two frames at it: the first lays the stage out for it before
+ * its scripts run, and the fixtures read what they see of it (contentsScaleFactor,
+ * the back buffer's size) in their ENTER_FRAME. Two animation frames, as
+ * the checks waited, can pass without a frame of the SWF's when the page's
+ * frames come faster than its, or the machine is busy.
+ */
+export async function density(ratio: number): Promise<void> {
+  check(element, "no player element");
+  await until(() => devicePixelRatio === ratio);
+  let played = 0;
+  element.frameListener = (stats) => {
+    played += stats.frames;
+  };
+  try {
+    await until(() => played >= 2);
+  } finally {
+    element.frameListener = null;
+  }
 }
 
 async function until(ready: () => boolean): Promise<void> {
@@ -125,6 +149,19 @@ function factory(slot: number) {
 
     remove(type, listener, options);
   };
+  if (loseNext) {
+    loseNext = false;
+    // After the script that handles context3DCreate, before a frame draws with what it made.
+    queueMicrotask(() => {
+      const extension = gl.getExtension("WEBGL_lose_context");
+      // Not counted among the host's listeners, which are all to be removed by the end.
+      add("webglcontextlost", () => setTimeout(() => extension?.restoreContext(), 0), {
+        once: true,
+      });
+      extension?.loseContext();
+    });
+  }
+
   if (failAttachment) {
     failAttachment = false;
     const parent = element?.shadowRoot?.querySelector<HTMLDivElement>(".box > div");
@@ -310,6 +347,35 @@ export async function recover(): Promise<void> {
         (surface) => surface.slot === 0 && !surface.destroyed && surface.owned.canvas.width === 48,
       ),
   );
+}
+
+/**
+ * Lost, and the surface made for the context given back lost too as soon
+ * as the script has made its resources again: back on a third surface.
+ */
+export async function recoverTwice(): Promise<void> {
+  const before = surfaces.find((surface) => surface.slot === 0 && !surface.destroyed);
+  check(before, "no surface to lose");
+  const made = creations;
+  const extension = before.owned.gl.getExtension("WEBGL_lose_context");
+  check(extension, "no context loss extension");
+  extension.loseContext();
+  await until(() => before.owned.backend.disposed);
+  loseNext = true;
+  extension.restoreContext();
+  await until(
+    () =>
+      creations === made + 2 &&
+      surfaces.some(
+        (surface) =>
+          surface.slot === 0 &&
+          !surface.destroyed &&
+          !surface.owned.gl.isContextLost() &&
+          surface.owned.canvas.width === 48,
+      ),
+  );
+  check(!loseNext, "the second surface was never made");
+  await until(ready);
 }
 
 /** Calls a public method of the root. */

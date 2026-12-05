@@ -72,7 +72,7 @@ void main(void) {
 /**
  * A glow or a shadow: the input's blurred alpha (uBlurred), from `uOffset`
  * texels back for a shadow, times strength and alpha, in its colour; behind
- * the object, or inside it for an inner one; the object kept, or not.
+ * the object, or atop it for an inner one; the object kept, or not.
  */
 export const GLOW = `in vec2 vTextureCoord;
 out vec4 finalColor;
@@ -92,10 +92,13 @@ void main(void) {
   float a = texture(uBlurred, (vTextureCoord - uOffset * uInputSize.zw) * uBlurredScale).a;
   vec4 c;
   if (uInner > 0.5) {
-    float g = clamp((1.0 - a) * uStrength, 0.0, 1.0) * uAlpha * src.a;
+    float raw = clamp((1.0 - a) * uStrength, 0.0, 1.0) * uAlpha;
+    float g = raw * src.a;
     vec4 glow = vec4(uColor * g, g);
-    // A shadow that hides its object leaves the inner shadow alone, as knocked out (adl).
-    c = uKnockout > 0.5 || uHide > 0.5 ? glow : glow + src * (1.0 - g);
+    // A shadow that hides its object leaves the inner shadow alone, as knocked out (adl). Kept, the
+    // object's straight colour gives way by the glow's own alpha, not that times the object's, and
+    // keeps its alpha: over a half-transparent object a full glow is its colour alone (adl).
+    c = uKnockout > 0.5 || uHide > 0.5 ? glow : glow + src * (1.0 - raw);
   } else {
     float g = clamp(a * uStrength, 0.0, 1.0) * uAlpha;
     vec4 glow = vec4(uColor * g, g);

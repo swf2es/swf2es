@@ -291,7 +291,10 @@ one a pick measured again after its mark, as a field's fit settled in
 that pick, is marked again. A sprite with a `hitArea`, which may be
 anywhere on the list, is measured each time, its bounds taken through
 the stage into the sprite's. A NaN in bounds, from a NaN or
-infinite matrix or an infinite drawing, rules no point out.
+infinite matrix or an infinite drawing, rules no point out, and so do
+an object's own bounds met again while they are measured, through a
+`hitArea` or a hit test state that holds it, or two sprites that are
+each other's `hitArea`.
 On 400 rigs of 12 moving parts (10,000 objects), a pick takes 0.01 ms
 where it took 0.5 ms and 125 KB, and
 `tests/player/bench.ts --scripted 400 --still --hover` ticks as without a
@@ -331,7 +334,20 @@ an area off the list hits nothing. Ruffle stores AVM2's `hitArea` and
 picks without it. adl leaves the area's own `mouseEnabled` as it was
 (`sprite-hit-area`), so a shown, enabled area on top takes the pointer
 itself, as Flash's documentation warns; `hitTestPoint` and
-`getObjectsUnderPoint` ignore it. A drag (`input/drag.ts`) keeps, as it
+`getObjectsUnderPoint` ignore it. An area is followed no further than
+what it draws: a sprite whose `hitArea` is its parent is hit wherever
+the parent draws, and of two that are each other's, each where the
+other draws. A button's hit test state that holds the button is tested
+where the button puts it, as any, but left in its container, since made
+the button's child it would be its own ancestor: what clips the button,
+its scroll and masks and those above it, which the walk up from the state
+would have met, is asked of the button instead. adl picks so with the
+pointer moved over its window by Wine's `SendInput` (#998): a button at
+(50, 50) whose state is its grandparent, a 200 square at the origin, is
+hit from 50 to 250, and the grandparent alone at (20, 20); scripts set
+all of these without an error (`hit-area-cycle`), and a button that is
+its own hit test state stops adl playing, where the player picks it as
+its own child. A drag (`input/drag.ts`) keeps, as it
 moves and when it
 ends, the topmost object drawn under the pointer outside the dragged
 sprite, which `dropTarget` reads: the shape, not the sprite that takes
@@ -355,6 +371,60 @@ the target or an ancestor, or a field that can scroll; elsewhere the page
 has it. With Ctrl, as a touchpad's pinch comes too, the page zooms and the
 SWF hears nothing. Right and middle buttons, and
 Flash's drag and focus rules, still need their own cases.
+
+An AVM1 movie's pointer (`avm1/pointer.ts`, in docs/avm1.md) runs a
+press's `onMouseDown` clip events and Mouse listeners before it picks,
+as Flash does, but the press reaches only what was under the pointer
+before they ran and still is after them, as Flash Player 32's Windows
+debug projector traced a probe under real clicks (XTest on Xvfb; adl
+takes no pointer). A button or a clip in button mode that the handlers
+show or move under the pointer takes no `press`, so no `release`
+either, nor a `dragOver` while the button stays down, even when the
+pointer moves on it; the release gives it its `rollOver`, and the next
+press is its own. One they hide or move from under it takes no
+`press` and gets a `rollOut`, as with the button up, rather than a
+`dragOut`; one hidden and shown again in them is pressed as if nothing
+had happened, and so is one a goto in them makes again in its place, at
+its depth, of its character, a new instance, going forwards or back. A move's and a release's handlers are picked after, as
+they were: a button a release's `onMouseUp` or a move's `onMouseMove`
+shows under the pointer gets its `rollOver` in that event. Without the
+rule, a dialogue that advances on `onMouseDown` and shows its answers
+where the click was answered them with the same click. Ruffle picks
+after the handlers for a press too, and has that double click. In an
+AS3 host, the AVM1 movie's own pick before its broadcast is kept for
+its press in the same way, pickable or not as the move that brought the
+pointer there left the movie, since the host's own pick for the press
+comes after the broadcast; no probe has measured that case. A press on
+a button or a clip with handlers is its own: Flash sends no `dragOver`
+or `dragOut` to another, and its release elsewhere is its
+`releaseOutside`. A press on nothing, none of an AS3 host's objects
+either, or on one that tracks as a menu's (`trackAsMenu`, a script's, or
+else a button's flag from its tag, which a script reads as undefined and
+a script's false overrides), tracks as a menu's: each other item that
+tracks as one hears `dragOver` and `dragOut` as the pointer crosses it,
+the one let go over its `release`, and the pressed one no
+`releaseOutside`, as the projector traced dragsMovie
+(`tests/unit/player/avm1/pointer.test.ts`, and over an AS3 host
+`tests/unit/player/input/avm1.test.ts`) and the corpus's
+`drag_over_from_outside` has it.
+
+In an AS3 host, the projector traced the same probe's movie under a
+Loader beside an AS3 sprite in buttonMode
+(`tests/unit/player/input/avm1.test.ts`): what has the pointer
+over a movie's button, or a clip with a button's handlers, is the
+movie's alone, its `rollOver` and `rollOut`, `press`, `release` and the
+rest, and AS3 hears nothing of it, not even the Loader's `rollOver`; a
+clip with handlers takes the pointer for its children with theirs, as
+AVM1 has it, and a disabled one still keeps it from AS3. The movie's
+drawing elsewhere is the Loader's, which then gets AS3's events, its
+`relatedObject` null when the pointer came from the movie's button. The
+hand shows over the movie's buttons and clips with handlers unless their
+`useHandCursor` or `enabled` is false, the arrow over its drawing. A
+movie's button pressed and let go over an AS3 object or nothing calls
+`onReleaseOutside` before AS3 hears that `mouseUp`, and AS3 hears no
+`click`; one AS3 pressed and let go over a movie's button hears no
+`mouseUp`. Every movie's Mouse listeners hear each press and release
+first, as in a movie alone.
 
 ## Touch
 
@@ -460,8 +530,173 @@ focus, the host keeps from the browser; any other, a game's arrows say,
 still reaches the page too, which may scroll by it. A focused selectable
 field that takes no typing moves its caret and selection with the same
 keys, and selects all with Ctrl+A. adl cannot be typed into, so none of
-this is recorded against Flash; there is no IME, and no scrolling to
-keep the caret in view.
+this is recorded against Flash; there is no IME.
+
+The AVM1 movies an AS3 SWF's Loaders hold share the player's one focus
+(`input/avm1.ts`), as Flash Player 32's Windows projector, typed into
+with real keys, keeps it (`tests/unit/player/input/avm1-keys.test.ts`).
+Each movie focuses its fields and buttons itself, by a click or
+`Selection.setFocus`, and what it focuses takes the focus from AS3, with
+a `focusOut` naming nothing, and from the other movies; an AS3 object
+that takes it, or `stage.focus = null`, takes it from the movies, each
+field hearing `onKillFocus` with null. A field whose Loader, or anything
+above it, is hidden loses the focus at once; one whose Loader leaves the
+stage keeps it, and the keys with it, as in Flash. While a movie has the
+focus, AS3 hears no `KeyboardEvent` at all, not even on the stage: every
+movie's Key listeners and clip events hear the key, and then the field
+types it. Otherwise the key goes to AS3 as above, and every movie's Key
+listeners hear it after AS3's `keyDown` listeners and before the field's
+`TextEvent`. A press on a movie's field focuses it: what AS3 had focused
+hears a `mouseFocusChange` naming nothing, then its `focusOut`. A press on
+any movie's button moves no focus at all, no movie's field's nor AS3's,
+though what AS3 has focused hears the same `mouseFocusChange` (a movie's
+own button, where it is the main SWF, takes its field's focus away, as
+Flash Player does there too). What counts is the button under the pointer
+once the press's Mouse listeners ran: one they bring there keeps the
+focus too, though the press reaches none of its handlers, and one they
+take away does not. A press on a movie's drawn clip is one on
+its Loader, as AS3 has it, and one elsewhere takes a movie's field's
+focus away; while a movie's field has the focus, a press on AS3's objects
+sends no `mouseFocusChange`. A press where no move took the pointer, as
+Ruffle's recorded input has them, reaches the movies as if one had.
+Flash keeps one `Selection` too (`LoadedAvm1Input` is each movie's
+`FocusHost`), measured in the projector with two movies
+(`tests/unit/player/input/avm1-focus.test.ts`): every movie's Selection
+listeners hear every move, in the order the movies came, a move among
+AS3's objects, or to or from none, as one from null to null before its
+`focusOut`; a move from one movie's field to another's names the other
+field to `onKillFocus`, `onSetFocus` and the listeners, as the player
+passes a movie's object to another movie's code; `Selection.getFocus`
+in any movie gives the path of whatever has the focus, AS3's objects from
+the root as `_level0`, its indices read AS3's focused field too,
+`setSelection` selects in it, and `setFocus(null)` takes the focus
+wherever it is. A listener that moves the focus again does not stop the
+rest hearing the move it interrupted, as in Flash; one that takes it to a
+movie's field as AS3's object takes it leaves that object a `focusOut`
+and no `focusIn`, and then the object AS3 had before a `focusOut` too, and
+the field the focus, where Flash, after a move from nothing, naming the
+field to `getFocus` and nothing to `stage.focus` too, types into AS3's
+object and reads its indices. A field's `onKillFocus` runs while the
+field still has the focus: focusing it again there moves nothing and the
+move goes on, and a
+move anywhere else there kills it once, the move under way going on,
+where Flash kills it again at each move till its AVM1 stack overflows,
+then leaves the focus where the move was going or nowhere. A movie
+unloaded with the focus tells its field and every movie's listeners, as
+Flash does once `unload()` has returned, and nothing of its focuses
+again then. Tab moves through one order of AS3's objects and the movies'
+(each in its movie's own terms, `avm1/focus.ts`), by tabIndex
+where any object of either has one, the two kinds sorted as numbers
+together, equal ones as the display list has them and -1 none in either,
+and the rest left out; else by place, one object of each place as AS3
+keeps it, the movies' among AS3's: from AS3's object to a movie's field
+after a `keyFocusChange` naming nothing, then `focusOut`; from a movie's
+field, or from nothing to it, with no `keyFocusChange`. A field Tab
+focuses, AS3's or a movie's, has all its text selected, as typing then
+replaces it in Flash. A movie's indices below -1, which AVM1 keeps, are
+not measured.
+
+The focus's rectangle (`input/focus-highlight.ts`) is drawn as Flash
+Player 32's projector draws it under real keys, measured there since adl
+takes no keys and its harness's captures, BitmapData draws of the stage,
+never hold it: opaque yellow, 0xFFFF00, three screen pixels wide inside
+the focused object's bounds on the stage, the box around them for a
+rotated one, a button's hit area's whatever state it shows, filters and
+masks left out, anti-aliased where the bounds fall between pixels. It is
+over everything, the objects above the focused one too, and in showAll's
+margins, and it follows its object as it moves, frame by frame. It stays
+three pixels wide under a parent scaled twice and on a stage shown 3.2
+times its size in full screen: the view takes a screen pixel as it takes
+a hairline's (`screenScale`). Tab shows it, and so does a script's
+focus, `stage.focus` or AVM1's `Selection.setFocus`, one set again on
+what has it, and in AS3 one a press's own `mouseDown`, `mouseUp` or
+`click` listener sets: a game that focuses a sprite as it is clicked
+shows its rectangle in Flash too. A press hides it otherwise, one on
+what has the focus too, until the focus moves again, and a key other
+than Tab leaves it. The stage and the root, which a script focuses to
+hear the keys, never show it, nor does a text field; the focus taken
+away, or its object removed or hidden, takes it, and so does a hidden
+parent, on which Flash also drops the focus, which the player does not
+yet. In AS3 the object's `focusRect`, or where that is null the stage's
+`stageFocusRect`, decides as the focus moves, and a change of either
+later leaves it as it is; AVM1's rules are in docs/avm1.md. In a movie
+of both, an AVM1 movie AS3 loaded draws its focus's as its own tracker
+shows it, as Flash Player 32 draws it around a button Tab focuses there. Flash repaints only what changed, and drew a button's rectangle
+only where the button itself was repainted, so one whose hit area
+reaches past what it shows had it cut to that, or had none; the player
+draws it whole. A host asks `Player.focusHighlight()` before each render
+and gives the view the frame (`RenderView.highlight`), which draws its
+four bars last and draws again when it changes. The frame is measured
+again only when its object, what is in it or what is above it changed
+since the last render (their flags, which the view clears); where none
+shows, nothing is measured or drawn.
+
+A field scrolls to keep its caret in view (`TextObject.scrollTo`) as
+`setSelection`, a key, a press or a drag moves the caret, and as a field
+takes the focus, as adl's does from a script (`text-input-scroll`): up or
+down by the fewest lines, and sideways by steps of a quarter of the room
+inside the gutters, from where it was scrolled, as few as bring the caret
+in, a caret on the room's right edge being out of it; the same selection
+set again scrolls nowhere, and a press puts the caret where it was in
+the text as scrolled, scrolling nowhere, though AVM1's focus selects all
+first. A field's `maxScrollH` is the furthest a line reaches past the
+room, its margin, block indent, indent and alignment in but not the right
+margin, and an input field's that quarter more (the corpus's
+`edittext_max_scroll_h_basic`), so that the last step fits; a field
+fitted to its text by `autoSize` is fitted first.
+`replaceSelectedText`, `replaceText` and AVM1's `replaceSel` scroll to
+where the text went in, not to the caret after it; `text` and
+`appendText` do not scroll, and new text keeps the scroll within its own
+`maxScrollH`, which a change of type does not. AS3's `scrollH` takes a
+negative number as its size; AVM1's `hscroll` and `maxhscroll` count
+twips in a field of embedded fonts and pixels in one of device fonts, as
+Flash Player 32 gives them. adl's AVM1 moves no caret for
+`Selection.setSelection`, so its case (`avm1-text-input-scroll`) has the
+focus's select-all move it, and the web test types past the edge.
+
+A TextField's hit tests take its scroll as adl does (`text-scroll-hits`,
+`text-hit-edges`). `getLineIndexAtPoint` and `getCharIndexAtPoint` find
+the lines as scrolled, and `getCharIndexAtPoint` the characters scrolled
+sideways too; a point counts inside the gutters alone, both ends in,
+taken a pixel right of where it is, and a field placed from a
+DefineEditText tag another two pixels right and one down whatever its
+bounds; below the last line it is on the last. A character is hit from
+past its left edge to its right edge, and a line's own left edge hits its
+first character, an empty line's newline or an empty field's end. NaN
+hits nothing. `getCharBoundaries` gives the text where it lies
+unscrolled, from a placed field's origin and two pixels on, and none for
+a line above the first shown or past the one after the last shown whole.
+New text keeps `scrollV` within its `maxScrollV`, as it keeps `scrollH`;
+a change of size does not. `maxScrollV` is the first line whose top is
+within the room of the text's bottom, `textHeight` down, so the empty
+line a dynamic field's final newline leaves, which counts nothing in
+`textHeight`, is scrolled to only where no line fits. Flash Player 32
+differed from adl in two of these, and the player follows adl in all
+SWFs: its `getCharIndexAtPoint` left `scrollH` out (AIR's issue 2315,
+which Harman fixed), and its `getCharBoundaries` gave y as scrolled. Ruffle's
+expectations come from Flash Player 32, so the corpus's
+`edittext_getcharboundaries_scroll` stays partial on purpose.
+
+A field tells of its scroll as adl does (`text-scroll-events`,
+`avm1-text-scroller`). In AS3 a script's `scrollV`, `scrollH`, `text`,
+`htmlText`, `appendText`, `replaceText`, `replaceSelectedText` or
+`setTextFormat`, and the wheel, dispatch `Event.SCROLL` at once, neither
+bubbling nor cancelable, if they moved its `scrollV`, `maxScrollV`,
+`scrollH` or `maxScrollH`, a field off the display list too; the scroll
+`setSelection` gives a caret dispatches none. Typing, a paste, a cut or
+a deletion dispatches it after the edit's `CHANGE`, as Flash Player 32's
+projector did under keys sent to it (adl takes no keys): a `maxScrollH`
+that moved by less than a pixel is a move, as the four are compared in
+twips. They are measured only while something hears it; the scroll is
+kept within new text as it is set, heard or not. AVM1's field calls `onScroller`, and its
+listeners, once a frame's scripts have run, before the next frame's, if
+those four moved since it last did, by a script's `scroll` or `hscroll`,
+new text, a format, an edit or a caret; AVM1's `replaceText` scrolls the field
+back to its start. adl measures a field anew only now and then, so a new
+size tells late, at the next change, and sometimes twice, and Flash
+Player 32 kept a field scrolled past a deleted line till the next frame,
+telling that twice: none of these is followed. Nor does AVM1's wheel scroll a field yet, which the corpus's
+`edittext_onscroller` drives.
 
 A key's release goes elsewhere when the page or the window loses focus
 while it is held, and never reaches the player. The host tells the
@@ -510,9 +745,35 @@ The first implementation supports AVM2 custom items, separators,
 visibility, disabled items, quality actions and an About entry.
 `ContextMenu.isSupported` is true. `Stage.showDefaultContextMenu`,
 the web element's `menu="false"`, and `hideBuiltInItems` control
-built-in quality entries while keeping custom entries. AVM1 custom
-menus and the other Flash built-in actions remain unimplemented. The
-model is renderer-independent so those can reuse the presentation.
+built-in quality entries while keeping custom entries. Flash's other
+built-in actions remain unimplemented. The model is renderer-independent.
+
+AVM1's `ContextMenu` and `ContextMenuItem` (`avm1/globals/ContextMenu.ts`)
+are adl's: a menu's `onSelect`, its `builtInItems`, which `hideBuiltInItems`
+turns all false and a copy shares, and its `customItems`, which a copy
+copies one by one with each item's `copy`; an item's caption and
+`onSelect` kept as given, its `separatorBefore`, `enabled` and `visible`
+made booleans; their methods SWF 7's. A right click on an AVM1 movie,
+played alone or loaded by AS3, shows the menu of the nearest of the clip
+whose own drawing is under it and that clip's parents whose `menu` is an
+object, a ContextMenu or not, a child clip named `menu` too, which shows
+Flash's entries alone; a clip of another level with none, and the
+empty stage of a movie alone, have level 0's. Its `onSelect` is called
+with that clip and the menu first; then its custom items show as Flash
+Player 32's projector showed them: each object whose `onSelect` is a
+function, a ContextMenuItem or not, whose caption begins none of the
+entries Flash keeps, case aside ("" and "zoom", "Prin", "Copy" or "Abo"
+among those that do; "High" and "Global" not), holds none of "Adobe",
+"Macromedia", "Flash Player" and "Settings", and is no earlier one's, the first 15 such, the hidden among them, and of those
+the visible; the quality entries unless `builtInItems.quality` is false.
+A choice calls the item's `onSelect` with the clip and the item, and
+nothing once the movie is unloaded or the player gone. Off a loaded
+movie AS3's menu shows, as the projector showed all this
+(`tests/unit/player/input/context-menu.test.ts`); over one none of whose
+clips has a menu, AS3's too, which no probe measured. The projector is
+Flash's debug player, whose "Show Redraw Regions" and "Debugger" a
+caption may not begin either; a release player's rule for them is not
+measured. A button's or a text field's own `menu` is not read yet.
 
 `NativeMenu`, `NativeMenuItem` and `ContextMenu`'s menu members are AS3
 (as3/playerglobal), held to adl by the `native-menu-natives` player case:

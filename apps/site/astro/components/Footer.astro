@@ -1,0 +1,10 @@
+---
+// Starlight's foot of a page, its edit link and pagination; the home page has the site's
+// footer across the window instead.
+import Default from "@astrojs/starlight/components/Footer.astro";
+import SiteFooter from "./home/SiteFooter.astro";
+
+const home = Boolean(Astro.locals.starlightRoute.entry.data.hero);
+---
+
+{home ? <SiteFooter /> : <Default />}

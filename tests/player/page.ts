@@ -19,15 +19,19 @@
 // draws: the samples are then each resolved from the multisampled targets,
 // blends' backdrops and the stage alike, before the page averages them.
 import { createCodegen } from "@swf2es/codegen";
-import { definesInput, isAs3, readActions, readSwf, tags } from "@swf2es/format";
+import { definesInput, fileAttributes, isAs3, readActions, readSwf, tags } from "@swf2es/format";
 import {
   Avm1,
+  airLibrary,
   Container,
   type DisplayObject,
+  type FetchHost,
+  type FetchProgress,
   type FetchRequest,
   type FetchResult,
   type ModuleCache,
   Player,
+  responseBytes,
   Scripting,
   type SocketHost,
 } from "@swf2es/player";
@@ -35,6 +39,35 @@ import { RenderView } from "@swf2es/player/scene";
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
 import { precompiledModules } from "@swf2es/player-hosts/precompiled";
 import { webWorkerHost } from "@swf2es/player-hosts/workers";
+import {
+  type Commands,
+  DRAW,
+  type GeometryData,
+  MESH,
+  PLANE,
+  RUN,
+  type SceneList,
+  SHADED,
+  STENCIL_POP,
+  STENCIL_PUSH,
+} from "@swf2es/render";
+import {
+  analyseFrame,
+  type BlendMemory,
+  type Dirtied,
+  dirtyMarks,
+  FORM_FILL,
+  FORM_FRESH,
+  FORM_GLYPHS,
+  FORM_MESH,
+  FORM_NONE,
+  FORM_SHADED,
+  FORM_SMALL,
+  FORM_STAGE,
+  type GeometryTally,
+  SUB_RUN_INTS,
+  walkCensus,
+} from "./census.ts";
 import { type RecordedEvent, Replay } from "./replay.ts";
 
 /**
@@ -42,12 +75,34 @@ import { type RecordedEvent, Replay } from "./replay.ts";
  * first needs it.
  */
 let nativeFills: import("@swf2es/native/render").Tessellator | null = null;
+let timedFills: import("@swf2es/native/render").Tessellator["tessellate"] | null = null;
+
+/** The ms the renderer's layers of fills have taken to tessellate, which benchSwf reads each frame. */
+let tessellationMs = 0;
 
 async function fillTessellator(): Promise<
   import("@swf2es/native/render").Tessellator["tessellate"]
 > {
-  nativeFills ??= new (await import("@swf2es/native/render")).Tessellator();
-  return nativeFills.tessellate;
+  if (!timedFills) {
+    nativeFills ??= new (await import("@swf2es/native/render")).Tessellator();
+    const fills = nativeFills.tessellate;
+    timedFills = Object.assign(
+      (contours: readonly (readonly number[])[], nonZero: boolean) => fills(contours, nonZero),
+      {
+        layer: (...args: Parameters<typeof fills.layer>) => {
+          const begun = performance.now();
+          try {
+            return fills.layer(...args);
+          } finally {
+            tessellationMs += performance.now() - begun;
+          }
+        },
+        lines: fills.lines,
+      },
+    );
+  }
+
+  return timedFills;
 }
 
 // The player's own playerglobal, or Flash Player's under SWF2ES_PLAYERGLOBAL=adobe
@@ -57,10 +112,12 @@ const LIBRARIES = [
   new URLSearchParams(location.search).has("adobe") ? "playerglobal-adobe" : "playerglobal-swf2es",
 ];
 
-// `pnpm test:checked`'s page (chrome.ts): the player checks its own shortcuts too.
+// `pnpm test:checked`'s page (chrome.ts): the player checks its own shortcuts too, and every
+// view made on the page the spans of its scene list.
 if (new URLSearchParams(location.search).has("checked")) {
   Scripting.checkRounds = true;
   Scripting.checkPicks = true;
+  RenderView.checkSpans = true;
 }
 
 interface Run {
@@ -94,16 +151,17 @@ async function scriptingFor(
   {
     moduleCache = null,
     onCompile,
-    lazyCompilation = false,
     air = false,
+    apiVersion = "latest",
     logFetch = false,
     realTime = false,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
-    lazyCompilation?: boolean;
     /** Played as AIR plays it (Scripting's `air`). */
     air?: boolean;
+    /** The API version it runs at (Scripting's `apiVersion`), "root" its own SWF version's. */
+    apiVersion?: "latest" | "root" | number;
     /** Its fetches traced, for a test with log_fetch (testFetch). */
     logFetch?: boolean;
     /** getTimer and timers by the wall clock, as a benchmark needs, not by the frames. */
@@ -132,10 +190,17 @@ async function scriptingFor(
     };
   }
 
+  // As avm1For: Flash played it from disk, so its URL is a file's at the disk's root
+  // (`file:///test.swf`), its host localhost, and the fetch serves what it loads from beside it.
+  const swfUrl = url ? new URL(url, location.href) : undefined;
+  const fileUrl = swfUrl
+    ? `file:///${swfUrl.pathname.split("/").pop()}${swfUrl.search}`
+    : undefined;
   const scripting = new Scripting(codegen, {
     moduleCache,
-    lazyCompilation,
     air,
+    apiVersion,
+    swfVersion: swf.header.version,
     // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
     print: (line) => trace.push(...line.split(/\r|\n/)),
     // The debugger player, as adl is and as Ruffle's traces were recorded: errors carry their text.
@@ -147,7 +212,8 @@ async function scriptingFor(
     screenCapabilities: url?.startsWith("/corpus/")
       ? { screenResolutionX: 1536, screenResolutionY: 864, pixelAspectRatio: 1, screenDPI: 72 }
       : undefined,
-    url: url ? new URL(url, location.href).href : undefined,
+    url: fileUrl,
+    sandboxType: fileUrl && !air ? localSandbox(bytes) : undefined,
     // A navigateToURL to "_self" would take the page itself away.
     navigate: null,
     // An ErrorEvent no listener heard (#2044) ends no run: Flash tells its debugger of it and
@@ -157,11 +223,11 @@ async function scriptingFor(
         uncaught.push(error);
       }
     },
-    fetch: testFetch(url ? new URL(url, location.href).href : undefined, trace, logFetch, true),
+    fetch: testFetch(swfUrl?.href, trace, logFetch, true),
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
   });
-  const libraries = await Promise.all(
+  const libraries: Uint8Array[] = await Promise.all(
     LIBRARIES.map(async (n) => {
       // A missing library would reach codegen as an empty ABC, rejected as #1107 as if the SWF's.
       const response = await fetch(`/libraries/${n}.abc`);
@@ -172,6 +238,9 @@ async function scriptingFor(
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
+  if (air) {
+    libraries.push(airLibrary);
+  }
   await scripting.loadLibraries(libraries);
   return scripting;
 }
@@ -181,15 +250,26 @@ async function scriptingFor(
  * asks (log_fetch), and a test's server at localhost:8000 answering from
  * its localhost/ directory, as that navigator has it; a path it has no
  * file for fails. `later` logs it once the script that asked returns, as
- * Ruffle's AS3 loads start: after the script's own traces.
+ * Ruffle's AS3 loads start: after the script's own traces. The corpus's
+ * files are answered in the order they were asked (pageFetch).
  */
 function testFetch(
   swfUrl: string | undefined,
   trace: string[],
   logFetch: boolean,
   later = false,
-): (request: FetchRequest, signal: AbortSignal) => Promise<FetchResult> {
-  return (request, signal) => {
+): FetchHost {
+  let earlier: Promise<unknown> = Promise.resolve();
+  const inTurn = (request: FetchRequest, signal: AbortSignal, progress?: FetchProgress) => {
+    if (!isCorpusFile(request.url)) {
+      return pageFetch(request, signal, progress);
+    }
+
+    const answer = pageFetch(request, signal, progress, earlier);
+    earlier = answer.catch(() => {});
+    return answer;
+  };
+  return (request, signal, progress) => {
     if (logFetch) {
       if (later) {
         queueMicrotask(() => logRequest(request, swfUrl, trace));
@@ -201,15 +281,34 @@ function testFetch(
     const served = new URL(request.url);
     if (swfUrl && served.host === "localhost:8000") {
       const local = new URL(`localhost${served.pathname}`, swfUrl).href;
-      return pageFetch({ ...request, url: local }, signal);
+      return inTurn({ ...request, url: local }, signal, progress);
     }
 
-    return pageFetch(request, signal);
+    // What an AVM1 SWF asks of the disk's root, where Flash played it, is served beside it.
+    if (swfUrl && served.protocol === "file:") {
+      const local = new URL(served.pathname.slice(1) + served.search, swfUrl).href;
+      return inTurn({ ...request, url: local }, signal, progress);
+    }
+
+    return inTurn(request, signal, progress);
   };
 }
 
-/** The page's fetch, a test's files served from the corpus as Flash loaded them from disk. */
-async function pageFetch(request: FetchRequest, signal: AbortSignal): Promise<FetchResult> {
+function isCorpusFile(url: string): boolean {
+  return new URL(url).pathname.startsWith("/corpus/");
+}
+
+/**
+ * The page's fetch, a test's files served from the corpus as Flash loaded
+ * them from disk; one of those answers once `earlier`, the corpus's files
+ * asked before it, have.
+ */
+async function pageFetch(
+  request: FetchRequest,
+  signal: AbortSignal,
+  progress?: FetchProgress,
+  earlier: Promise<unknown> = Promise.resolve(),
+): Promise<FetchResult> {
   const response = await fetch(request.url, {
     signal,
     method: request.method,
@@ -222,13 +321,25 @@ async function pageFetch(request: FetchRequest, signal: AbortSignal): Promise<Fe
   });
 
   // The corpus's files are served over HTTP here, but Flash loaded them from disk.
-  const local = new URL(request.url).pathname.startsWith("/corpus/");
-  return {
-    bytes: response.ok ? new Uint8Array(await response.arrayBuffer()) : null,
-    status: local ? 0 : response.status,
-    headers: local ? [] : headers,
-    local,
-  };
+  const local = isCorpusFile(request.url);
+  const head = { status: local ? 0 : response.status, headers: local ? [] : headers, local };
+  // Flash read the corpus's files from disk, each a single read: told as one piece, whatever
+  // pieces the browser happens to cut the page server's response into. Its reads of a test's
+  // small files finished in the order asked, where the page's fetches of them, at once and some
+  // of one URL behind Chrome's cache lock, finish in any order (avm1/load_vars, three loads of one
+  // file); the player delivers answers as they come, as Flash does (adl, a localhost server).
+  if (local) {
+    const bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+    await earlier;
+    if (bytes && progress) {
+      progress.open(head, bytes.length);
+      progress.data(bytes);
+    }
+
+    return { ...head, bytes };
+  }
+
+  return { ...head, bytes: response.ok ? await responseBytes(response, head, progress) : null };
 }
 
 /** What a socket.json step does: Ruffle's ruffle_socket_format::SocketEvent. */
@@ -352,8 +463,8 @@ async function avm1For(
   avm1Codegen ??= WebAssembly.compileStreaming(fetch("/codegen/codegen.wasm")).then(createCodegen);
   // Timers and getTimer go by the frames, as the tests step them.
   // Its files are served, but Flash played it from disk: its URL is a file's, its host
-  // localhost, at the disk's root as the corpus's outputs show it (`file:///test.swf`), and
-  // what it loads beside it.
+  // localhost, at the disk's root as the corpus's outputs show it (`file:///test.swf`), its
+  // relative URLs against it and what it loads, the fetch serving them from beside it.
   const swfUrl = url ? new URL(url, location.href).href : undefined;
   const fileName = swfUrl ? new URL(swfUrl).pathname.split("/").pop() : undefined;
   return new Avm1(await avm1Codegen, {
@@ -361,7 +472,7 @@ async function avm1For(
     onUncaught: (error) => uncaught.push(error),
     realTime: null,
     url: fileName === undefined ? undefined : `file:///${fileName}`,
-    base: swfUrl,
+    sandboxType: fileName === undefined ? undefined : localSandbox(bytes),
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
@@ -380,6 +491,15 @@ async function avm1For(
 }
 
 /**
+ * The sandbox of a SWF Flash played from disk, as the desktop app chooses
+ * it: localWithNetwork if its FileAttributes ask for the network, else
+ * localWithFile.
+ */
+function localSandbox(bytes: Uint8Array): string {
+  return fileAttributes(bytes) & 0x01 ? "localWithNetwork" : "localWithFile";
+}
+
+/**
  * A load traced as Ruffle's test navigator logs a fetch: its URL as the
  * SWF gave it, relative to the SWF's directory, its method and its body.
  */
@@ -388,7 +508,9 @@ function logRequest(request: FetchRequest, swfUrl: string | undefined, trace: st
   const url =
     directory && request.url.startsWith(directory)
       ? request.url.slice(directory.length)
-      : request.url;
+      : request.url.startsWith("file:///")
+        ? request.url.slice("file:///".length)
+        : request.url;
   trace.push("Navigator::fetch:", `  URL: ${url}`, `  Method: ${request.method}`);
   const type = request.headers.find(([name]) => name.toLowerCase() === "content-type")?.[1];
   const others = request.headers.filter(([name]) => name.toLowerCase() !== "content-type");
@@ -451,9 +573,10 @@ interface RunSwfOptions {
   viewport?: { width: number; height: number } | null;
   logFetch?: boolean;
   socket?: SocketStep[] | null;
-  lazyCompilation?: boolean;
   /** Played as AIR plays it (Scripting's `air`). */
   air?: boolean;
+  /** The API version it runs at (Scripting's `apiVersion`). */
+  apiVersion?: "latest" | "root" | number;
   /** Every frame drawn at the stage's size, as a host draws it, and waited for (chrome.ts). */
   draw?: boolean;
   /** getTimer and timers by the wall clock rather than the frames (scriptingFor). */
@@ -474,8 +597,8 @@ async function runSwf(
     viewport = null,
     logFetch = false,
     socket = null,
-    lazyCompilation = false,
     air = false,
+    apiVersion = "latest",
     draw = false,
     realTime = false,
   }: RunSwfOptions,
@@ -494,8 +617,8 @@ async function runSwf(
   };
   try {
     scripting = await scriptingFor(bytes, trace, url, uncaught, {
-      lazyCompilation,
       air,
+      apiVersion,
       logFetch,
       realTime,
     });
@@ -553,7 +676,9 @@ async function runSwf(
       }
 
       // As the web host draws: a frame that changed nothing drawn is left as it shows.
+      let rendered = false;
       if (draw && player.changes !== drawn && !surface.unchanged(player.stage)) {
+        rendered = true;
         drawn = player.changes;
         surface.render(player.stage);
         // Chrome's finish returns before the GPU process has drawn; a read waits for it.
@@ -562,6 +687,7 @@ async function runSwf(
       }
 
       if (capture.includes(frame)) {
+        rendered = true;
         surface.render(player.stage);
         // A call GL refused drew nothing, which the picture may not show.
         const glError = surface.gl.getError();
@@ -572,6 +698,11 @@ async function runSwf(
         samples.getContext("2d")?.drawImage(surface.canvas, 0, 0);
         downsample(samples, output, n);
         images[frame] = output.toDataURL("image/png");
+      }
+
+      // As the web host does with a frame it plays and does not draw.
+      if (!rendered) {
+        player.undrawn();
       }
     }
 
@@ -610,8 +741,12 @@ async function surfaceFor(
   zoom: number,
   antialias: boolean,
   preserve = true,
+  canvas?: HTMLCanvasElement,
+  bitmapResolution: "stage" | "display" = "stage",
 ): Promise<RenderView> {
   const view = new RenderView({
+    canvas,
+    bitmapResolution,
     width: player.width,
     height: player.height,
     resolution,
@@ -649,6 +784,8 @@ interface Bench {
   counts: Record<string, number>;
   /** Each frame's meter readings after the first: see meter. */
   meters: Record<string, number>[];
+  /** Each frame's census after the first, where asked for: see installCensus. */
+  census: Record<string, number>[];
   /** Filled in by chrome.ts from a sampled heap profile, where asked for. */
   allocated: number;
   heap: [number, number];
@@ -657,12 +794,16 @@ interface Bench {
   draw: number[];
   /** GL's part: the wait for what was issued to finish. */
   gl: number[];
+  /** The draw's part spent tessellating fills (fillTessellator). */
+  tessellation: number[];
   /** Each render after a frame's with no tick between, whole: draw and GL. */
   idle: number[];
   first: number;
   /** The GL renderer that drew: SwiftShader, or a GPU's name. */
   renderer: string;
   error: string | null;
+  /** The CPU copies of geometries the view held after the frames: see geometryTally. */
+  geometry?: GeometryTally;
   morphs?: {
     requests: number[];
     misses: number[];
@@ -775,6 +916,13 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
     }
   });
   wrap(gl, "texSubImage2D", () => add("texUploads"));
+  // A texture made with its pixels uploads them too, as a gradient's made each frame does; one
+  // made empty, to be drawn or cleared into, uploads nothing.
+  wrap(gl, "texImage2D", (args) => {
+    if ((args.length >= 9 ? args[8] : args[5]) != null) {
+      add("texUploads");
+    }
+  });
   // Pixels brought back from the GPU, each a wait for it to finish; the
   // bench's own wait, a single pixel, is not the player's.
   wrap(gl, "readPixels", (args) => {
@@ -861,6 +1009,434 @@ function meter(gl: WebGL2RenderingContext): { read(): Record<string, number> } {
   };
 }
 
+/** What the census reads of the atlas's place of a geometry (webgl/atlas.ts, Place). */
+interface CensusPlace {
+  glyphs: unknown;
+  stage: boolean;
+  batch: { frame: number } | null;
+}
+
+/** A method of one of the renderer's objects, found by name, which a census wraps. */
+function censusMethod(
+  object: Record<string, unknown>,
+  name: string,
+): (...args: unknown[]) => unknown {
+  const method = object[name];
+  if (typeof method !== "function") {
+    throw new Error(`the census found no ${name}: the renderer changed, and census.ts with it`);
+  }
+
+  return method as (...args: unknown[]) => unknown;
+}
+
+/**
+ * The geometries `view`'s registry holds and the CPU copies of them it keeps: the bytes of their
+ * vertices' arrays and of their indices, and of the distinct buffers those lie in, which is what
+ * the arrays keep alive; those of a geometry small enough to be merged (the atlas's Place.batch)
+ * and advanced text's glyph quads apart.
+ */
+function geometryTally(view: RenderView): GeometryTally {
+  const registry = censusField<object>(view, "geometries");
+  const data = censusField<(GeometryData | null)[]>(registry, "data");
+  const tally: GeometryTally = {
+    count: 0,
+    vertexBytes: 0,
+    indexBytes: 0,
+    bufferBytes: 0,
+    smallBufferBytes: 0,
+    glyphBufferBytes: 0,
+    ownBytes: 0,
+  };
+  // The indices the atlas keeps of what it placed (webgl/atlas.ts, Place.local).
+  const atlas = censusField<Record<string, unknown>>(censusField<object>(view, "backend"), "atlas");
+  for (const place of (atlas.places ?? []) as ({ local?: Uint16Array | Uint32Array } | null)[]) {
+    tally.ownBytes += place?.local?.byteLength ?? 0;
+  }
+
+  tally.count = censusField<number>(registry, "count");
+  const buffers = new Set<ArrayBufferLike>();
+  for (const g of data) {
+    if (!g) {
+      continue;
+    }
+
+    const arrays = [g.positions, g.colors, g.texels, g.depths, g.glyphs?.vertices];
+    let bytes = 0;
+    for (const array of [...arrays, g.indices]) {
+      if (array && array.byteLength > 0 && !buffers.has(array.buffer)) {
+        buffers.add(array.buffer);
+        bytes += array.buffer.byteLength;
+      }
+    }
+
+    for (const array of arrays) {
+      tally.vertexBytes += array?.byteLength ?? 0;
+    }
+
+    tally.indexBytes += g.indices?.byteLength ?? 0;
+    tally.bufferBytes += bytes;
+    if (g.glyphs) {
+      tally.glyphBufferBytes += bytes;
+    } else if ((g.positions?.length ?? 0) <= 512 && (g.indices?.length ?? 0) <= 1024 && !g.depths) {
+      tally.smallBufferBytes += bytes;
+    }
+  }
+
+  return tally;
+}
+
+/** A field of one of the renderer's objects, found by name, which a census reads. */
+function censusField<T = unknown>(object: object, name: string): T {
+  if (!(name in object)) {
+    throw new Error(`the census found no ${name}: the renderer changed, and census.ts with it`);
+  }
+
+  return (object as Record<string, unknown>)[name] as T;
+}
+
+/**
+ * Each frame's census (installCensus), tagged with `at`: the frame of the bench's it was taken in,
+ * which its caller sets before each render, so that one left out cannot shift the rest.
+ */
+interface Census {
+  frames: Record<string, number>[];
+  at: number;
+}
+
+/**
+ * The renderer's census (census.ts) of each frame `view` draws from here on, a record a frame: the
+ * view's render and walk, the backend's execute, its run gathering, merging, direct blends and
+ * backdrop copies, and GL's program and vertex array binds and draws are wrapped, on these objects
+ * alone and only when a census is asked for, so that no other frame pays for it. It reads the
+ * renderer's private methods and fields by name (censusMethod, censusField), and throws where one
+ * is missing rather than count wrong. 3D objects' planes and BitmapData.draw are drawn through the
+ * backend's run, not execute, and are not counted.
+ */
+function installCensus(view: RenderView): Census {
+  const census: Census = { frames: [], at: 0 };
+  const v = view as unknown as Record<string, unknown>;
+  const backend = censusField<Record<string, unknown>>(v, "backend");
+  const draws = censusField<Record<string, unknown>>(backend, "draws");
+  const batches = censusField<Record<string, unknown>>(draws, "batches");
+  const atlas = censusField<object>(backend, "atlas");
+  const places = censusField<(CensusPlace | undefined)[]>(atlas, "places");
+  const textures = censusField<unknown[]>(censusField<object>(backend, "gpu"), "textures");
+  const compositor = censusField<Record<string, unknown>>(backend, "compositor");
+  const masks = censusField<Record<string, unknown>>(v, "masks");
+  for (const name of [
+    "plain",
+    "radial",
+    "blend",
+    "radialBlend",
+    "mesh",
+    "glyphProgram",
+    "stageProgram",
+  ]) {
+    censusField(draws, name);
+  }
+
+  censusField(draws, "multi");
+  censusField(draws, "prepared");
+  censusField(draws, "runCount");
+  censusField(batches, "vertexArray");
+  censusField(atlas, "frame");
+  const gl = view.gl;
+
+  // The objects the walk drew, its calls, and the mask walker's.
+  let walked = { calls: 0, objects: new Set<Dirtied>(), hidden: 0, masks: 0, copied: 0 };
+  const walk = censusMethod(v, "walk");
+  // The walks a checked view makes of what it copied, to compare (copySpan), are not the frame's.
+  let copying = 0;
+  v.walk = function (this: unknown, ...args: unknown[]) {
+    if (copying > 0) {
+      // Not counted.
+    } else if (args[2]) {
+      walked.hidden++;
+    } else {
+      walked.calls++;
+      walked.objects.add(args[0] as Dirtied);
+    }
+
+    return walk.apply(this, args);
+  };
+  // An object whose span of the frame before was taken whole (Spans), not walked: none in a build
+  // before spans.
+  if (typeof v.copySpan === "function") {
+    const copySpan = censusMethod(v, "copySpan");
+    v.copySpan = function (this: unknown, ...args: unknown[]) {
+      walked.calls--;
+      walked.objects.delete(args[0] as Dirtied);
+      walked.copied++;
+      copying++;
+      try {
+        return copySpan.apply(this, args);
+      } finally {
+        copying--;
+      }
+    };
+  }
+
+  const walkMask = censusMethod(masks, "walkMask");
+  masks.walkMask = function (this: unknown, ...args: unknown[]) {
+    walked.masks++;
+    return walkMask.apply(this, args);
+  };
+
+  // What the frame's execute gathered, then counted.
+  let preparing = false;
+  let subRuns = new Int32Array(SUB_RUN_INTS * 256);
+  let subRunCount = 0;
+  const direct = new Set<number>();
+  let copies = 0;
+  let copyBoxesCount = 0;
+  let paths: Record<string, number> = {};
+  let counted: Record<string, number> | null = null;
+  let memory: BlendMemory | null = null;
+
+  const prepare = censusMethod(draws, "prepare");
+  draws.prepare = function (this: unknown, ...args: unknown[]) {
+    preparing = true;
+    try {
+      return prepare.apply(this, args);
+    } finally {
+      preparing = false;
+    }
+  };
+  const gatherRun = censusMethod(draws, "gatherRun");
+  draws.gatherRun = function (this: Record<string, unknown>, ...args: unknown[]) {
+    const last = gatherRun.apply(this, args) as number;
+    if (preparing) {
+      if ((subRunCount + 1) * SUB_RUN_INTS > subRuns.length) {
+        const grown = new Int32Array(subRuns.length * 2);
+        grown.set(subRuns);
+        subRuns = grown;
+      }
+
+      const at = subRunCount++ * SUB_RUN_INTS;
+      // Its command found once the frame's commands are known.
+      subRuns[at] = -1;
+      subRuns[at + 1] = args[1] as number;
+      subRuns[at + 2] = last;
+      subRuns[at + 3] = censusField<number>(this, "runCount");
+      subRuns[at + 4] = 0;
+      subRuns[at + 5] = args[3] ? 1 : 0;
+    }
+
+    return last;
+  };
+  const merge = censusMethod(batches, "add");
+  batches.add = function (this: unknown, ...args: unknown[]) {
+    const segment = merge.apply(this, args);
+    if (preparing && segment && subRunCount > 0) {
+      subRuns[(subRunCount - 1) * SUB_RUN_INTS + 4] = 1;
+    }
+
+    return segment;
+  };
+  const blendDirect = censusMethod(backend, "blendDirect");
+  backend.blendDirect = function (this: unknown, ...args: unknown[]) {
+    const drawn = blendDirect.apply(this, args);
+    if (drawn) {
+      direct.add(args[1] as number);
+    }
+
+    return drawn;
+  };
+  const copyBoxes = censusMethod(compositor, "copyBoxes");
+  compositor.copyBoxes = function (this: unknown, ...args: unknown[]) {
+    copies++;
+    copyBoxesCount += args[2] as number;
+    return copyBoxes.apply(this, args);
+  };
+
+  // Each sub-draw by how it was drawn: the program in use, and for fills the merged stream's
+  // vertex array or another.
+  let program = gl.getParameter(gl.CURRENT_PROGRAM) as unknown;
+  let vertexArray = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as unknown;
+  // The program of Draws' field `name` (webgl/draws.ts): the fill programs, plain and radial
+  // (FillProgram), which draw fills alike, and the blend programs, plain and radial (BlendProgram),
+  // which draw one blended straight.
+  const programOf = (name: string) =>
+    (draws[name] as { program: unknown } | null)?.program ?? Number.NaN;
+  const path = (by: number) => {
+    const key =
+      program === programOf("plain") || program === programOf("radial")
+        ? vertexArray === batches.vertexArray
+          ? "path.merged"
+          : "path.single"
+        : program === programOf("blend") || program === programOf("radialBlend")
+          ? "path.blended"
+          : program === draws.mesh
+            ? "path.mesh"
+            : program === draws.glyphProgram
+              ? "path.glyphs"
+              : program === draws.stageProgram
+                ? "path.stage"
+                : "path.other";
+    paths[key] = (paths[key] ?? 0) + by;
+  };
+  const glMethods = gl as unknown as Record<string, unknown>;
+  const useProgram = censusMethod(glMethods, "useProgram");
+  glMethods.useProgram = function (this: unknown, ...args: unknown[]) {
+    program = args[0];
+    return useProgram.apply(this, args);
+  };
+  const bindVertexArray = censusMethod(glMethods, "bindVertexArray");
+  glMethods.bindVertexArray = function (this: unknown, ...args: unknown[]) {
+    vertexArray = args[0];
+    return bindVertexArray.apply(this, args);
+  };
+  for (const name of [
+    "drawElements",
+    "drawArrays",
+    "drawElementsInstanced",
+    "drawArraysInstanced",
+  ]) {
+    const draw = censusMethod(glMethods, name);
+    glMethods[name] = function (this: unknown, ...args: unknown[]) {
+      path(1);
+      return draw.apply(this, args);
+    };
+  }
+
+  const multi = gl.getExtension("WEBGL_multi_draw") as Record<string, unknown> | null;
+  if (multi) {
+    const multiDraw = censusMethod(multi, "multiDrawElementsWEBGL");
+    multi.multiDrawElementsWEBGL = function (this: unknown, ...args: unknown[]) {
+      paths["path.multi"] = (paths["path.multi"] ?? 0) + (args[6] as number);
+      return multiDraw.apply(this, args);
+    };
+  }
+
+  const execute = censusMethod(backend, "execute");
+  backend.execute = function (this: unknown, ...args: unknown[]) {
+    subRunCount = 0;
+    direct.clear();
+    copies = 0;
+    copyBoxesCount = 0;
+    paths = {};
+    const out = execute.apply(this, args);
+    const commands = args[0] as Commands;
+    const scene = args[1] as SceneList;
+    const rows = args[2] as { data: Float32Array };
+    const geometries = args[3] as { box: Float32Array };
+    const target = args[7] as { scale: number; width: number; height: number };
+    // A frame drawn without its runs prepared (a run table too large) is left out.
+    if (!censusField<boolean>(draws, "prepared")) {
+      return out;
+    }
+
+    // Each run's command: Draws.prepare gathers them in the commands' order.
+    const ops = commands.ops;
+    let k = 0;
+    for (let s = 0; s < subRunCount; s++) {
+      const at = s * SUB_RUN_INTS;
+      const first = subRuns[at + 1];
+      const stencil = subRuns[at + 5] === 1;
+      while (
+        k < commands.length &&
+        !(
+          (stencil
+            ? ops[k * 4] === STENCIL_PUSH || ops[k * 4] === STENCIL_POP
+            : ops[k * 4] === RUN) &&
+          ops[k * 4 + 1] <= first &&
+          first < ops[k * 4 + 1] + ops[k * 4 + 2]
+        )
+      ) {
+        k++;
+      }
+
+      subRuns[at] = k;
+    }
+
+    const frame = censusField<number>(atlas, "frame");
+    const form = new Uint8Array(scene.length);
+    let checked = false;
+    for (let i = 0; i < scene.length; i++) {
+      const place = places[scene.geometry[i]];
+      if (scene.kind[i] !== DRAW || !place) {
+        continue;
+      }
+
+      if (!checked) {
+        for (const name of ["glyphs", "stage", "batch"]) {
+          censusField(place, name);
+        }
+
+        checked = true;
+      }
+
+      const texture = scene.texture[i];
+      const of = place.glyphs
+        ? FORM_GLYPHS
+        : scene.sampler[i] & (MESH | PLANE)
+          ? FORM_MESH
+          : scene.sampler[i] & SHADED
+            ? FORM_SHADED
+            : place.stage
+              ? FORM_STAGE
+              : texture >= 0 && !textures[texture]
+                ? FORM_NONE
+                : FORM_FILL;
+      form[i] =
+        of |
+        (place.batch ? FORM_SMALL : 0) |
+        (place.batch && place.batch.frame === frame ? FORM_FRESH : 0);
+    }
+
+    const analysed = analyseFrame(
+      {
+        ops,
+        commandCount: commands.length,
+        params: commands.params,
+        kind: scene.kind,
+        geometry: scene.geometry,
+        row: scene.row,
+        texture: scene.texture,
+        sampler: scene.sampler,
+        form,
+        boxes: geometries.box,
+        rows: rows.data,
+        scale: target.scale,
+        multi: censusField(draws, "multi") !== null,
+        subRuns,
+        subRunCount,
+        direct,
+        opaque: commands.opaqueStage,
+        width: target.width,
+        height: target.height,
+      },
+      memory,
+    );
+    memory = analysed.memory;
+    counted = { ...analysed.counts, ...paths, copies, "copies.boxes": copyBoxesCount };
+    return out;
+  };
+
+  const render = censusMethod(v, "render");
+  v.render = function (this: unknown, ...args: unknown[]) {
+    const root = args[0] as object;
+    for (const name of ["dirty", "descendantsDirty", "children"]) {
+      censusField(root, name);
+    }
+
+    // Before the walk clears what changed.
+    const marks = dirtyMarks(root as Dirtied);
+    walked = { calls: 0, objects: new Set(), hidden: 0, masks: 0, copied: 0 };
+    counted = null;
+    const out = render.apply(this, args);
+    // Set by the execute the render called, which the compiler cannot see.
+    const frame = counted as Record<string, number> | null;
+    if (frame) {
+      census.frames.push({ ...frame, ...walkCensus(marks, walked), frame: census.at });
+    }
+
+    return out;
+  };
+
+  return census;
+}
+
 /** Chrome's console profiler, which the DOM's types leave out. */
 type Profiling = Console & { profile(label: string): void; profileEnd(label: string): void };
 
@@ -893,6 +1469,7 @@ async function benchSwf(
   clock = false,
   metered = false,
   measureMorphs = false,
+  census = false,
 ): Promise<Bench> {
   // With `clock`, the page's clock stands still but for a frame's time at each tick, so what the
   // player and the renderer keep or let go by age happens on the same frames however fast the
@@ -907,6 +1484,7 @@ async function benchSwf(
   const tick: number[] = [];
   const draw: number[] = [];
   const finished: number[] = [];
+  const tessellation: number[] = [];
   const idle: number[] = [];
   let name = "";
   try {
@@ -952,6 +1530,8 @@ async function benchSwf(
     const meters: Record<string, number>[] = [];
     // Only when asked for: each call wrapped and timed would slow the frames timed.
     const counter = metered ? meter(gl) : { read: () => ({}) as Record<string, number> };
+    // Only when asked for, as the meter: the census wraps the renderer's own methods.
+    const censused = census ? installCensus(view) : null;
     const lineCounts = view.counts;
     const nativeCalls = (globalThis as { benchNativeCalls?: { layer: number; lineBuild: number } })
       .benchNativeCalls;
@@ -960,6 +1540,7 @@ async function benchSwf(
     }
     morphs?.reset();
     let stroked = lineCounts.strokeContexts;
+    tessellationMs = 0;
     for (let frame = 2; frame <= frames; frame++) {
       // The frames after the bench's warm-up, profiled for chrome.ts to read (--cpu-profile).
       if (cpuProfile && frame === PROFILED_FROM) {
@@ -985,6 +1566,10 @@ async function benchSwf(
         throw uncaught[0];
       }
 
+      if (censused) {
+        censused.at = frame;
+      }
+
       view.render(player.stage);
       const drawn = performance.now();
       // Pipelined, the GPU's work goes on behind the next frames', as a page's does, and only
@@ -996,6 +1581,9 @@ async function benchSwf(
       tick.push(ticked - before);
       draw.push(drawn - ticked);
       finished.push(performance.now() - drawn);
+      // Part of the draw: the frame's fills tessellated.
+      tessellation.push(tessellationMs);
+      tessellationMs = 0;
       // Lines stroked anew this frame.
       const reading = counter.read();
       morphs?.frame();
@@ -1008,6 +1596,11 @@ async function benchSwf(
       stroked = lineCounts.strokeContexts;
       meters.push(reading);
       // Renders no tick came before, as a host that draws on every animation frame does.
+      if (censused) {
+        // An idle render's census is no frame's.
+        censused.at = -1;
+      }
+
       for (let k = 0; k < idleRenders; k++) {
         const begun = performance.now();
         view.render(player.stage);
@@ -1028,6 +1621,7 @@ async function benchSwf(
 
     const counts = { ...lineCounts };
     const heap: [number, number] = [heapBefore, heapNow()];
+    const geometry = geometryTally(view);
     // Everything still held while chrome.ts collects and measures what the frames left (benchHold).
     if (hold) {
       await new Promise<void>((release) => {
@@ -1039,26 +1633,31 @@ async function benchSwf(
     return {
       counts,
       meters,
+      census: censused?.frames ?? [],
       allocated: 0,
       heap,
       tick,
       draw,
       gl: finished,
+      tessellation,
       idle,
       first,
       renderer: name,
       error: null,
+      geometry,
       ...(morphs ? { morphs: morphs.result() } : {}),
     };
   } catch (e) {
     return {
       counts: {},
       meters: [],
+      census: [],
       allocated: 0,
       heap: [0, 0],
       tick,
       draw,
       gl: finished,
+      tessellation,
       idle,
       first: 0,
       renderer: name,
@@ -1066,6 +1665,369 @@ async function benchSwf(
     };
   } finally {
     performance.now = now;
+  }
+}
+
+/** A step of playSwf: an animation frame's call to the player and its draw. */
+interface PlayedStep {
+  /** The animation frame's time, from the first's, in ms. */
+  at: number;
+  /** When its work began, in ms from the profile's start where one is taken. */
+  begun: number;
+  /** How many of the SWF's frames the call played, and how many had played before it. */
+  frames: number;
+  played: number;
+  advance: number;
+  draw: number;
+  gl: number;
+  /** What the renderer asked of GL in it (firstUses), and morph shapes blended for a new ratio. */
+  work: Record<string, number>;
+}
+
+interface Played {
+  steps: PlayedStep[];
+  /** From the player's construction to its first frame drawn, and the renderer's making. */
+  first: number;
+  renderer: number;
+  frameRate: number;
+  frameCount: number;
+  samples: number;
+  /** What the renderer asked of GL before the first frame (firstUses). */
+  startup: Record<string, number>;
+  /** Every program linked, in order: the step it was linked in (-1 before the first) and its ms. */
+  links: { step: number; ms: number }[];
+  gpu: string;
+  /** Whether the context compiles programs in parallel (KHR_parallel_shader_compile). */
+  parallel: boolean;
+  /** Each frame drawn's census, where asked for: see installCensus. */
+  census: Record<string, number>[];
+  /** The bytes of texture bitmaps at display resolution held at the end (bitmapResolution). */
+  displayBytes: number;
+  error: string | null;
+}
+
+/**
+ * What the renderer asks of GL that a frame may stall on, counted between
+ * reads: programs linked and the ms spent compiling, linking and reading
+ * their status (where Chrome waits for its GPU process), programs drawn
+ * with for the first time (where a driver may build what it put off),
+ * buffers made and copied, texture uploads and their bytes, filter passes (and compositeOver: a
+ * triangle over the output) and layers composited. Each link goes to
+ * `links` with the step it was made in, `step` as it is read.
+ */
+function firstUses(links: { step: number; ms: number }[]): {
+  watch(gl: WebGL2RenderingContext): void;
+  read(next: number): Record<string, number>;
+} {
+  let work: Record<string, number> = {};
+  let step = -1;
+  const add = (key: string, by = 1) => {
+    work[key] = (work[key] ?? 0) + by;
+  };
+  // On the prototype, so that what the renderer links as it is made counts too.
+  const gl = WebGL2RenderingContext;
+  const target = gl.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const wrap = (
+    object: Record<string, unknown> | null,
+    method: string,
+    before: (args: unknown[]) => void,
+  ) => {
+    const original = object?.[method] as ((...args: unknown[]) => unknown) | undefined;
+    if (!object || !original) {
+      return;
+    }
+
+    object[method] = function (this: unknown, ...args: unknown[]) {
+      before(args);
+      return original.apply(this, args);
+    };
+  };
+  // A link is timed from its shaders' compile to its status read, where Chrome waits, by
+  // program: programs begun together (at setup, or all at once where links run in parallel)
+  // each keep their own time rather than the first status read taking all of it.
+  const shaderTimes = new WeakMap<object, number>();
+  const programTimes = new WeakMap<object, number>();
+  const charge = (times: WeakMap<object, number>, key: unknown, ms: number) => {
+    times.set(key as object, (times.get(key as object) ?? 0) + ms);
+  };
+  const timed = (method: string, after: (ms: number, args: unknown[]) => void) => {
+    const original = target[method];
+    target[method] = function (this: unknown, ...args: unknown[]) {
+      const begun = performance.now();
+      const out = original.apply(this, args);
+      const ms = performance.now() - begun;
+      add("shaderMs", ms);
+      after(ms, args);
+      return out;
+    };
+  };
+  timed("compileShader", (ms, args) => charge(shaderTimes, args[0], ms));
+  timed("getShaderParameter", (ms, args) => charge(shaderTimes, args[0], ms));
+  wrap(target, "attachShader", (args) => {
+    charge(programTimes, args[0], shaderTimes.get(args[1] as object) ?? 0);
+    shaderTimes.delete(args[1] as object);
+  });
+  timed("linkProgram", (ms, args) => {
+    add("links");
+    charge(programTimes, args[0], ms);
+  });
+  timed("getProgramParameter", (ms, args) => {
+    charge(programTimes, args[0], ms);
+    if (args[1] === gl.LINK_STATUS) {
+      links.push({ step, ms: programTimes.get(args[0] as object) ?? 0 });
+      programTimes.delete(args[0] as object);
+    }
+  });
+  const used = new WeakSet<object>();
+  let current: object | null = null;
+  wrap(target, "useProgram", (args) => {
+    current = args[0] as object | null;
+  });
+  const drawn = () => {
+    if (current && !used.has(current)) {
+      used.add(current);
+      add("firstDraws");
+    }
+  };
+  for (const method of ["drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+    wrap(target, method, drawn);
+  }
+  wrap(target, "drawArrays", (args) => {
+    drawn();
+    if (args[2] === 3) {
+      add("passes");
+    } else if (args[2] === 6) {
+      add("composites");
+    }
+  });
+  // Buffers made anew and copied on the GPU, as the geometry atlas grows or is packed again.
+  wrap(target, "bufferData", (args) => {
+    add("buffers");
+    const data = args[1] as number | ArrayBufferView | null;
+    add("bufferBytes", typeof data === "number" ? data : (data?.byteLength ?? 0));
+  });
+  wrap(target, "copyBufferSubData", () => add("bufferCopies"));
+  for (const method of ["texImage2D", "texSubImage2D", "compressedTexImage2D"]) {
+    wrap(target, method, (args) => {
+      add("textures");
+      const data = args.find((a) => ArrayBuffer.isView(a)) as ArrayBufferView | undefined;
+      const image = args.find(
+        (a) => typeof a === "object" && a !== null && !ArrayBuffer.isView(a) && "width" in a,
+      ) as { width: number; height: number } | undefined;
+      add("textureBytes", data?.byteLength ?? (image ? image.width * image.height * 4 : 0));
+    });
+  }
+
+  return {
+    watch(context: WebGL2RenderingContext): void {
+      const multi = context.getExtension("WEBGL_multi_draw") as Record<string, unknown> | null;
+      for (const method of ["multiDrawArraysWEBGL", "multiDrawElementsWEBGL"]) {
+        wrap(multi, method, drawn);
+      }
+    },
+    read(next: number): Record<string, number> {
+      const out = work;
+      work = {};
+      step = next;
+      return out;
+    },
+  };
+}
+
+/**
+ * A few ms spent where a profile shows it by name: the moment playSwf's steps are timed from,
+ * in the profile's own clock (bench.ts, within).
+ */
+function profileMark(): void {
+  const end = performance.now() + 3;
+  while (performance.now() < end) {
+    // Spinning.
+  }
+}
+
+/**
+ * Play a SWF in real time as the web element plays it (Playback): on every
+ * animation frame the player advances by the time since the last, by its
+ * own pacing, streamed sound and all, and the stage is drawn when it
+ * changed, at `resolution` canvas pixels a stage pixel, with the samples
+ * the element takes for the quality. Each step is timed, the GPU waited
+ * for, until `frames` of the SWF's frames have played (0: its length).
+ */
+async function playSwf(
+  base64: string,
+  frames: number,
+  resolution: number,
+  cpuProfile = false,
+  census = false,
+  bitmapResolution: "stage" | "display" = "stage",
+): Promise<Played> {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const steps: PlayedStep[] = [];
+  const links: { step: number; ms: number }[] = [];
+  let gpu = "";
+  try {
+    const start = performance.now();
+    const uncaught: unknown[] = [];
+    const scripting = await scriptingFor(bytes, [], null, uncaught);
+    const player = new Player(bytes, scripting);
+    const morphs = morphMetrics(player);
+    const meter = firstUses(links);
+    const made = performance.now();
+    const view = await surfaceFor(player, 1, 1, 1, false, false, undefined, bitmapResolution);
+    const renderer = performance.now() - made;
+    view.screenScale = null;
+    view.resize(player.width, player.height, resolution);
+    view.canvas.style.width = `${player.width}px`;
+    document.body.replaceChildren(view.canvas);
+    if (scripting) {
+      scripting.drawer = view;
+    }
+
+    if (player.avm1) {
+      player.avm1.drawer = view;
+    }
+
+    const gl = view.gl;
+    gpu = rendererName(gl);
+    const parallel = gl.getSupportedExtensions()?.includes("KHR_parallel_shader_compile") ?? false;
+    meter.watch(gl);
+    const censused = census ? installCensus(view) : null;
+    // As the element's stageSamples: 4 at medium, 8 at high, 16 at best, fewer on a denser canvas.
+    const samplesFor = (quality: string) => {
+      const samples = quality === "MEDIUM" ? 4 : quality === "HIGH" ? 8 : 16;
+      let dense = 4;
+      while (dense < samples / (resolution * resolution)) {
+        dense *= 2;
+      }
+
+      return Math.min(samples, dense);
+    };
+    let quality = "";
+    await player.start();
+    if (uncaught.length > 0) {
+      throw uncaught[0];
+    }
+
+    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    const length = frames > 0 ? frames : player.swf.frameCount;
+    let played = 0;
+    let origin = -1;
+    let last = -1;
+    let first = -1;
+    let busy = 0;
+    let drawn = -1;
+    morphs.reset();
+    const startup = meter.read(0);
+    if (cpuProfile) {
+      (console as Profiling).profile("play");
+    }
+
+    const profiled = performance.now();
+    if (cpuProfile) {
+      profileMark();
+    }
+
+    while (played < length) {
+      const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const dt = last < 0 ? 0 : now - last;
+      last = now;
+      if (origin < 0) {
+        origin = now;
+      }
+
+      const begun = performance.now();
+      const n = player.advance(dt, busy);
+      const advanced = performance.now();
+      busy = advanced - begun;
+      if (uncaught.length > 0) {
+        throw uncaught[0];
+      }
+
+      if (player.quality !== quality) {
+        quality = player.quality;
+        view.quality = quality;
+        view.samples = samplesFor(quality);
+        drawn = -1;
+      }
+
+      let rendered = advanced;
+      let finished = advanced;
+      if (player.changes !== drawn) {
+        drawn = player.changes;
+        if (!view.unchanged(player.stage)) {
+          if (censused) {
+            censused.at = steps.length;
+          }
+
+          view.render(player.stage);
+          rendered = performance.now();
+          finish();
+          finished = performance.now();
+        }
+      }
+
+      if (first < 0) {
+        first = finished - start;
+      }
+
+      morphs.frame();
+      steps.push({
+        at: now - origin,
+        begun: begun - profiled,
+        frames: n,
+        played,
+        advance: advanced - begun,
+        draw: rendered - advanced,
+        gl: finished - rendered,
+        work: meter.read(steps.length + 1),
+      });
+      played += n;
+    }
+
+    if (cpuProfile) {
+      (console as Profiling).profileEnd("play");
+    }
+
+    const blended = morphs.result().misses;
+    for (const [k, step] of steps.entries()) {
+      if (blended[k]) {
+        step.work.morphs = blended[k];
+      }
+    }
+
+    const displayBytes = view.displayBitmapBytes;
+    view.destroy();
+    return {
+      steps,
+      first,
+      renderer,
+      frameRate: player.frameRate,
+      frameCount: player.swf.frameCount,
+      samples: samplesFor(quality),
+      startup,
+      links,
+      gpu,
+      parallel,
+      census: censused?.frames ?? [],
+      displayBytes,
+      error: null,
+    };
+  } catch (e) {
+    return {
+      steps,
+      first: 0,
+      renderer: 0,
+      frameRate: 0,
+      frameCount: 0,
+      samples: 0,
+      startup: {},
+      links,
+      gpu,
+      parallel: false,
+      census: [],
+      displayBytes: 0,
+      error: describe(e, null),
+    };
   }
 }
 
@@ -1104,16 +2066,6 @@ async function toggling(root: Player["root"], count: number): Promise<DisplayObj
   return children;
 }
 
-/** The memory of the codegen instance made last, the opened SWF's, for stepSwf to tell its size. */
-let codegenMemory: WebAssembly.Memory | null = null;
-const instantiate = WebAssembly.instantiate.bind(WebAssembly);
-WebAssembly.instantiate = (async (module: WebAssembly.Module, imports?: WebAssembly.Imports) => {
-  const instance = await instantiate(module, imports);
-  const memory = instance.exports.memory;
-  codegenMemory = memory instanceof WebAssembly.Memory ? memory : codegenMemory;
-  return instance;
-}) as typeof WebAssembly.instantiate;
-
 /**
  * Play a SWF with no scripts a frame for each of `sizes`, the renderer
  * resized before it to that width, height and resolution, as a host
@@ -1127,6 +2079,7 @@ WebAssembly.instantiate = (async (module: WebAssembly.Module, imports?: WebAssem
  */
 interface Drawn {
   player: Player;
+  view: RenderView;
   gl: WebGL2RenderingContext;
   canvas: HTMLCanvasElement;
   render(): void;
@@ -1135,13 +2088,18 @@ interface Drawn {
   destroy(): void;
 }
 
-async function drawn(bytes: Uint8Array, preserve: boolean): Promise<Drawn> {
+async function drawn(
+  bytes: Uint8Array,
+  preserve: boolean,
+  canvas?: HTMLCanvasElement,
+): Promise<Drawn> {
   const player = new Player(bytes, null);
-  const view = await surfaceFor(player, 1, 1, 1, false, preserve);
+  const view = await surfaceFor(player, 1, 1, 1, false, preserve, canvas);
   const lose = view.gl.getExtension("WEBGL_lose_context");
   await player.start();
   return {
     player,
+    view,
     gl: view.gl,
     canvas: view.canvas,
     render: () => view.render(player.stage),
@@ -1274,6 +2232,114 @@ async function deviceTextSwf(
   }
 }
 
+/**
+ * An AS3 SWF played on a renderer whose BitmapData.draw keeps bitmaps at
+ * `mode` (RenderViewOptions' `bitmapResolution`), shown as a host shows
+ * it: each step's resolution, canvas pixels a stage pixel, for its frames,
+ * each rendered, the last read back where it asks, its context lost and
+ * given back first where it asks; what the SWF traced, and the texture the
+ * bitmaps shown at display resolution held after each step.
+ */
+async function displayBitmapsSwf(
+  base64: string,
+  mode: "stage" | "display",
+  steps: { resolution: number; frames: number; capture: boolean; lose?: boolean }[],
+): Promise<{
+  trace: string[];
+  error: string | null;
+  shots: { width: number; height: number; pixels: string | null; bytes: number; count: number }[];
+}> {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const trace: string[] = [];
+  const uncaught: unknown[] = [];
+  const shots = [];
+  const scripting = await scriptingFor(bytes, trace, null, uncaught, {});
+  if (!scripting) {
+    throw new Error("not an AS3 SWF");
+  }
+
+  const player = new Player(bytes, scripting, null);
+  const view = new RenderView({
+    width: player.width,
+    height: player.height,
+    resolution: steps[0]?.resolution ?? 1,
+    background: player.background,
+    preserveDrawingBuffer: true,
+    fillTessellator: await fillTessellator(),
+    bitmapResolution: mode,
+  });
+  view.quality = player.quality;
+  scripting.drawer = view;
+  try {
+    await player.start();
+    let first = true;
+    for (const step of steps) {
+      view.resize(player.width, player.height, step.resolution);
+      // As the element's stageSamples at high quality: 8, fewer on a denser canvas.
+      let dense = 4;
+      while (dense < 8 / (step.resolution * step.resolution)) {
+        dense *= 2;
+      }
+
+      view.samples = Math.min(8, dense);
+      if (step.lose) {
+        const lose = view.gl.getExtension("WEBGL_lose_context");
+        const restored = new Promise((done) =>
+          view.canvas.addEventListener("webglcontextrestored", () => setTimeout(done, 0), {
+            once: true,
+          }),
+        );
+        view.canvas.addEventListener(
+          "webglcontextlost",
+          () => setTimeout(() => lose?.restoreContext(), 0),
+          { once: true },
+        );
+        lose?.loseContext();
+        await restored;
+      }
+
+      for (let frame = 0; frame < step.frames; frame++) {
+        if (!first) {
+          await scripting.settled();
+          player.tick();
+        }
+
+        first = false;
+        if (uncaught.length > 0) {
+          throw uncaught[0];
+        }
+
+        view.render(player.stage);
+      }
+
+      let pixels: string | null = null;
+      if (step.capture) {
+        const data = pixelsOf(view.gl);
+        let text = "";
+        for (let i = 0; i < data.length; i += 0x8000) {
+          text += String.fromCharCode(...data.subarray(i, i + 0x8000));
+        }
+
+        pixels = btoa(text);
+      }
+
+      shots.push({
+        width: view.gl.drawingBufferWidth,
+        height: view.gl.drawingBufferHeight,
+        pixels,
+        bytes: view.displayBitmapBytes,
+        count: view.displayBitmapCount,
+      });
+    }
+
+    return { trace, error: null, shots };
+  } catch (e) {
+    return { trace, error: describe(e, scripting), shots };
+  } finally {
+    view.destroy();
+  }
+}
+
 /** `text` drawn black on white by the page's own canvas in the CSS `font`, its baseline at `baseline`: its RGBA, top row first. */
 function canvasText(
   text: string,
@@ -1396,8 +2462,12 @@ async function contextLossSwf(
  * its WebGL context and gets it back as `plan` says: each `t` plays a
  * frame and draws it in both, `l` loses the context, `r` waits for it to
  * come back, which it does once the steps between have run, and `s`
- * resizes both. Frames drawn while it is lost are drawn into nothing; every
- * frame drawn with it must match the other renderer's. What first
+ * resizes both. `k`, `c` and `d` lose it inside the renderer's own work
+ * (lossTrap): at its next program link, a frame's or a restore's; there
+ * as a GPU process that dies; at its third drawArrays, midway through a
+ * frame's filter passes. Frames drawn while it is lost are drawn into
+ * nothing; every frame drawn with it must match the other renderer's, and
+ * nothing may throw, in a step or in an event's handler. What first
  * differed, or threw.
  */
 async function contextLossPlanSwf(base64: string, plan: string): Promise<string | null> {
@@ -1405,6 +2475,14 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
   const steady = await drawn(bytes, true);
   const losing = await drawn(bytes, true);
   const canvas = losing.canvas;
+  const trap = lossTrap(losing);
+  const uncaught = catchUncaught();
+  let losses = 0;
+  let restores = 0;
+  const countLoss = () => losses++;
+  const countRestore = () => restores++;
+  canvas.addEventListener("webglcontextlost", countLoss);
+  canvas.addEventListener("webglcontextrestored", countRestore);
   const within = (event: Promise<unknown>) =>
     Promise.race([
       event.then(() => true),
@@ -1414,6 +2492,10 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
   let wide = false;
   try {
     for (let step = 0; step < plan.length; step++) {
+      if (uncaught.errors.length > 0) {
+        return `before step ${step} of ${plan}: uncaught ${uncaught.errors[0]}`;
+      }
+
       switch (plan[step]) {
         case "t": {
           // Both scenes represent one frame: GPU work must not age what one keeps and not the
@@ -1431,30 +2513,34 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
           }
 
           if (!lost) {
-            const a = pixelsOf(steady.gl);
-            const b = pixelsOf(losing.gl);
-            // A filtered layer whose kept output was lost with the context is drawn as a held
-            // layer, reading its passes' targets within a shared page, whose texel coordinates
-            // may round a level apart from a texture of its own's: a level, times the strength a
-            // glow multiplies it by, 2 at most in context-loss.ts.
-            const slack = 2;
-            let differ = 0;
-            let most = 0;
-            for (let i = 0; i < a.length; i++) {
-              const by = Math.abs(a[i] - b[i]);
-              most = Math.max(most, by);
-              if (by > slack) {
-                differ++;
-              }
+            const differ = framesDiffer(steady.gl, losing.gl);
+            if (differ) {
+              return `step ${step} of ${plan}: ${differ}`;
             }
+          }
 
-            if (differ > 0) {
-              return `step ${step} of ${plan}: ${differ} of ${a.length} bytes differ, by ${most} at most`;
-            }
+          // A GPU process that died is flagged lost a task later, as the next frame comes.
+          if (trap.dead) {
+            await new Promise((done) => setTimeout(done, 0));
           }
 
           break;
         }
+
+        case "k":
+          trap.arm("link");
+          lost = true;
+          break;
+
+        case "c":
+          trap.arm("crash");
+          lost = true;
+          break;
+
+        case "d":
+          trap.arm("draw");
+          lost = true;
+          break;
 
         case "l": {
           const gone = new Promise((done) =>
@@ -1471,16 +2557,18 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
         }
 
         case "r": {
-          // Registered before anything yields, so the restore asked for cannot be missed.
-          const back = new Promise((done) =>
-            canvas.addEventListener("webglcontextrestored", () => setTimeout(done, 0), {
-              once: true,
-            }),
-          );
-          if (!(await within(back))) {
-            return `step ${step} of ${plan}: the context did not come back`;
+          // Back once every loss is restored and none is armed or under way: a loss during a
+          // restore is restored again.
+          const deadline = performance.now() + 5000;
+          while (losing.gl.isContextLost() || trap.waiting || restores < losses || losses === 0) {
+            if (performance.now() > deadline) {
+              return `step ${step} of ${plan}: the context did not come back (${trap.waiting ? "a loss armed never came" : `${losses} lost, ${restores} restored`})`;
+            }
+
+            await new Promise((done) => setTimeout(done, 5));
           }
 
+          await new Promise((done) => setTimeout(done, 0));
           lost = false;
           break;
         }
@@ -1496,13 +2584,359 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
       }
     }
 
-    return null;
+    return uncaught.errors.length > 0 ? `after ${plan}: uncaught ${uncaught.errors[0]}` : null;
   } catch (e) {
     return describe(e, null);
   } finally {
+    uncaught.release();
+    canvas.removeEventListener("webglcontextlost", countLoss);
+    canvas.removeEventListener("webglcontextrestored", countRestore);
     steady.destroy();
     losing.destroy();
   }
+}
+
+/**
+ * Play a SWF with no scripts in two renderers, one made on a context lost
+ * already: its frames draw nothing and throw nothing till the context is
+ * restored, and then match the other's. What first differed, or threw.
+ */
+async function contextLostAtStartSwf(base64: string, frames: number): Promise<string | null> {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const canvas = document.createElement("canvas");
+  // As the view asks for it, which then gets this one.
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    premultipliedAlpha: true,
+    preserveDrawingBuffer: true,
+    stencil: true,
+  }) as WebGL2RenderingContext;
+  const lose = gl.getExtension("WEBGL_lose_context") as WEBGL_lose_context;
+  // Asked back, as the view asks for its own, which is not there yet to ask.
+  const gone = new Promise((done) =>
+    canvas.addEventListener(
+      "webglcontextlost",
+      (event) => {
+        event.preventDefault();
+        done(null);
+      },
+      { once: true },
+    ),
+  );
+  lose.loseContext();
+  await gone;
+  const uncaught = catchUncaught();
+  const steady = await drawn(bytes, true);
+  let losing: Drawn | null = null;
+  try {
+    losing = await drawn(bytes, true, canvas);
+    const both = [steady, losing];
+    const play = () => {
+      for (const r of both) {
+        r.player.tick();
+        r.render();
+      }
+    };
+    for (let i = 0; i < frames; i++) {
+      play();
+    }
+
+    const back = new Promise((done) =>
+      canvas.addEventListener("webglcontextrestored", () => setTimeout(done, 0), { once: true }),
+    );
+    lose.restoreContext();
+    const came = await Promise.race([
+      back.then(() => true),
+      new Promise<boolean>((done) => setTimeout(done, 5000, false)),
+    ]);
+    if (!came) {
+      return "the context did not come back";
+    }
+
+    for (let i = 0; i < frames; i++) {
+      play();
+      const differ = framesDiffer(steady.gl, losing.gl);
+      if (differ) {
+        return `frame ${i} after the restore: ${differ}`;
+      }
+    }
+
+    return uncaught.errors.length > 0 ? `uncaught ${uncaught.errors[0]}` : null;
+  } catch (e) {
+    return describe(e, null);
+  } finally {
+    uncaught.release();
+    steady.destroy();
+    losing?.destroy();
+  }
+}
+
+/**
+ * A SWF with no scripts played while a filter pass's program fails to link
+ * saying nothing, on a context never lost (lossTrap's `fault`): taken for a
+ * loss Chrome has not flagged yet, frames wait, making nothing on the GPU
+ * and throwing nothing, while BitmapData drawn on the GPU is read and drawn
+ * into as ever; once it has failed so for longer than a loss takes to be
+ * flagged, it is the shaders' fault, and a frame that links it again
+ * throws it, as before. What went otherwise, or null.
+ */
+async function shaderFaultSwf(base64: string): Promise<string | null> {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const d = await drawn(bytes, true);
+  const trap = lossTrap(d);
+  const uncaught = catchUncaught();
+  const frame = () => {
+    d.player.tick();
+    d.render();
+  };
+  // BitmapData drawn into on the GPU, its newest pixels its texture's alone: a triangle of the
+  // SWF's, which needs no program a frame has not linked yet.
+  const { BitmapStore } = (await import(`${"/player/bitmap/bitmap.js"}`)) as {
+    BitmapStore: new (
+      width: number,
+      height: number,
+      transparent: boolean,
+      fill: number,
+    ) => { getPixel32(x: number, y: number): number };
+  };
+  const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const drawnOnGpu = () => {
+    // The SWF's second object, an unfiltered triangle in context-loss.ts.
+    const triangle = (d.player.stage.children[0] as unknown as Container).children[1];
+    const store = new BitmapStore(32, 32, true, 0);
+    const done = d.view.drawInto(store as never, triangle, identity, 0, 0, 32, 32, 1);
+    return done ? store : null;
+  };
+  const pixelsOfStore = (store: { getPixel32(x: number, y: number): number }) => {
+    const out: number[] = [];
+    for (let i = 0; i < 32 * 32; i++) {
+      out.push(store.getPixel32(i % 32, Math.floor(i / 32)));
+    }
+
+    return out.join();
+  };
+  try {
+    // Its objects placed, nothing drawn yet.
+    d.player.tick();
+    const expected = drawnOnGpu();
+    const kept = drawnOnGpu();
+    if (!expected || !kept) {
+      return "the BitmapData was not drawn on the GPU";
+    }
+
+    const want = pixelsOfStore(expected);
+    if (!want.split(",").some((p) => p !== "0")) {
+      return "the BitmapData was drawn empty";
+    }
+
+    trap.arm("fault");
+    // The first frame links the filter passes it draws, the program queue linking nothing ahead
+    // till the second: the fault comes inside its draws, and frames wait from the next.
+    frame();
+    if (trap.failures === 0) {
+      return "the first frame linked nothing";
+    }
+
+    const made = trap.made;
+    for (let i = 0; i < 20; i++) {
+      frame();
+    }
+
+    if (trap.made !== made) {
+      return `${trap.made - made} GL objects made in 20 frames waiting`;
+    }
+
+    // Meanwhile, a BitmapData's texture is read and drawn into as ever.
+    if (pixelsOfStore(kept) !== want) {
+      return "a BitmapData drawn on the GPU lost its pixels while frames waited";
+    }
+
+    const late = drawnOnGpu();
+    if (!late || pixelsOfStore(late) !== want) {
+      return "a BitmapData was not drawn on the GPU while frames waited";
+    }
+
+    // Past LinkLosses' grace, 500 ms.
+    await new Promise((done) => setTimeout(done, 700));
+    const thrown: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      try {
+        frame();
+      } catch (e) {
+        thrown.push(describe(e, null));
+      }
+    }
+
+    // The first frame that links it again throws it. Here the frames after take the filtered
+    // output the view registered as kept in the frame that threw, link nothing, and throw
+    // nothing, as on dev for a failure that says why.
+    if (thrown.length === 0 || !thrown.every((t) => t.startsWith("ShaderError"))) {
+      return `the frames after threw ${JSON.stringify(thrown)}`;
+    }
+
+    if (d.gl.isContextLost()) {
+      return "the context was lost";
+    }
+
+    return uncaught.errors.length > 0 ? `uncaught ${uncaught.errors[0]}` : null;
+  } finally {
+    uncaught.release();
+    d.destroy();
+  }
+}
+
+/**
+ * What differs between the frames `a` and `b` show, or null. A filtered
+ * layer whose kept output was lost with the context is drawn as a held
+ * layer, reading its passes' targets within a shared page, whose texel
+ * coordinates may round a level apart from a texture of its own's: a
+ * level, times the strength a glow multiplies it by, 2 at most in
+ * context-loss.ts.
+ */
+function framesDiffer(a: WebGL2RenderingContext, b: WebGL2RenderingContext): string | null {
+  const x = pixelsOf(a);
+  const y = pixelsOf(b);
+  const slack = 2;
+  let differ = 0;
+  let most = 0;
+  for (let i = 0; i < x.length; i++) {
+    const by = Math.abs(x[i] - y[i]);
+    most = Math.max(most, by);
+    if (by > slack) {
+      differ++;
+    }
+  }
+
+  return differ > 0 ? `${differ} of ${x.length} bytes differ, by ${most} at most` : null;
+}
+
+/** Errors thrown where nothing catches them, an event's handler's among them, till released. */
+function catchUncaught(): { errors: string[]; release(): void } {
+  const errors: string[] = [];
+  const thrown = (event: ErrorEvent) => {
+    errors.push(describe(event.error ?? event.message, null));
+  };
+  const rejected = (event: PromiseRejectionEvent) => {
+    errors.push(describe(event.reason, null));
+  };
+  window.addEventListener("error", thrown);
+  window.addEventListener("unhandledrejection", rejected);
+  return {
+    errors,
+    release() {
+      window.removeEventListener("error", thrown);
+      window.removeEventListener("unhandledrejection", rejected);
+    },
+  };
+}
+
+/**
+ * Losses of `d`'s context set to come inside the renderer's own work, each
+ * armed after the one before comes: `link` at its next program link, flagged lost at once, as
+ * WEBGL_lose_context does; `crash` there too, as a GPU process that dies:
+ * every status false and every log empty, the context flagged lost only a
+ * task later, as Chrome does; `draw` at its third drawArrays from then,
+ * midway through a frame's filter passes. Each is restored as `l`'s is.
+ * `fault` loses nothing: every program linked from then on fails, saying
+ * nothing, on a context never lost.
+ * `made` counts the GL objects made besides programs and shaders.
+ */
+function lossTrap(d: Drawn) {
+  const gl = d.gl;
+  const proto = Object.getPrototypeOf(gl) as WebGL2RenderingContext;
+  const armed: ("link" | "crash" | "draw" | "fault")[] = [];
+  let draws = 0;
+  let dead = false;
+  let made = 0;
+  let failures = 0;
+  let faulty = false;
+  const failing = new WeakSet<WebGLProgram>();
+  d.canvas.addEventListener("webglcontextlost", () => {
+    dead = false;
+  });
+  const own = gl as unknown as Record<string, unknown>;
+  for (const name of [
+    "createTexture",
+    "createFramebuffer",
+    "createRenderbuffer",
+    "createBuffer",
+    "createVertexArray",
+    "createSampler",
+  ]) {
+    const create = (proto as unknown as Record<string, () => unknown>)[name];
+    own[name] = () => {
+      made++;
+      return create.call(gl);
+    };
+  }
+
+  own.linkProgram = (program: WebGLProgram) => {
+    if (armed[0] === "fault") {
+      armed.shift();
+      faulty = true;
+    }
+
+    if (faulty) {
+      failing.add(program);
+    }
+
+    if (armed[0] === "link") {
+      armed.shift();
+      d.loseContext();
+    } else if (armed[0] === "crash") {
+      armed.shift();
+      dead = true;
+      setTimeout(() => d.loseContext(), 0);
+    }
+
+    proto.linkProgram.call(gl, program);
+  };
+  own.drawArrays = (mode: number, first: number, count: number) => {
+    if (armed[0] === "draw" && ++draws === 3) {
+      armed.shift();
+      d.loseContext();
+    }
+
+    proto.drawArrays.call(gl, mode, first, count);
+  };
+  own.getProgramParameter = (program: WebGLProgram, name: number) => {
+    if (failing.has(program) && name === gl.LINK_STATUS) {
+      failures++;
+      return false;
+    }
+
+    return dead ? false : proto.getProgramParameter.call(gl, program, name);
+  };
+  own.getShaderParameter = (shader: WebGLShader, name: number) =>
+    dead ? false : proto.getShaderParameter.call(gl, shader, name);
+  own.getProgramInfoLog = (program: WebGLProgram) =>
+    dead || failing.has(program) ? "" : proto.getProgramInfoLog.call(gl, program);
+  own.getShaderInfoLog = (shader: WebGLShader) =>
+    dead ? "" : proto.getShaderInfoLog.call(gl, shader);
+  return {
+    arm(kind: "link" | "crash" | "draw" | "fault") {
+      armed.push(kind);
+      draws = 0;
+    },
+    /** Links `fault` failed so far. */
+    get failures() {
+      return failures;
+    },
+    /** GL objects made so far, besides programs and shaders. */
+    get made() {
+      return made;
+    },
+    /** Whether a crash is under way, the context not yet flagged lost. */
+    get dead() {
+      return dead;
+    },
+    /** Whether a loss is armed or under way. */
+    get waiting() {
+      return armed.length > 0 || dead;
+    },
+  };
 }
 
 /** The SWF openSwf started, which stepSwf plays on: for leak.ts, which measures the heap between steps. */
@@ -1511,13 +2945,21 @@ let opened: {
   scripting: Scripting | null;
   trace: string[];
   uncaught: unknown[];
+  /** Its renderer, which draws each frame, where it was opened to show bitmaps at display resolution. */
+  view: RenderView | null;
 } | null = null;
 
 /** Start a SWF, with no renderer, for stepSwf to play; any SWF opened before is let go. */
 /** The module cache openSwf's players share, made by the first that asks for one (leak.ts --cache). */
 let leakCache: ModuleCache | null = null;
 
-async function openSwf(base64: string, url: string | null, cached = false): Promise<string | null> {
+async function openSwf(
+  base64: string,
+  url: string | null,
+  cached = false,
+  display = false,
+): Promise<string | null> {
+  opened?.view?.destroy();
   opened = null;
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const trace: string[] = [];
@@ -1532,8 +2974,18 @@ async function openSwf(base64: string, url: string | null, cached = false): Prom
       moduleCache: cached ? leakCache : null,
     });
     const player = new Player(bytes, scripting);
+    // Shown on a canvas at twice the stage, its bitmaps at that resolution (leak.ts' bitmaps).
+    let view: RenderView | null = null;
+    if (display) {
+      view = await surfaceFor(player, 2, 1, 1, false, false, undefined, "display");
+      view.screenScale = null;
+      if (scripting) {
+        scripting.drawer = view;
+      }
+    }
+
     await player.start();
-    opened = { player, scripting, trace, uncaught };
+    opened = { player, scripting, trace, uncaught, view };
     return null;
   } catch (e) {
     return describe(e, scripting);
@@ -1543,17 +2995,23 @@ async function openSwf(base64: string, url: string | null, cached = false): Prom
 /**
  * Play the opened SWF's frames until it has traced `lines` lines, or for
  * `frames` frames at most: the lines it has traced, the size of its
- * codegen's memory, and what stopped it.
+ * codegen's memory and what its live ABCs hold of it, and what stopped it.
  */
 async function stepSwf(
   lines: number,
   frames: number,
-): Promise<{ lines: number; codegen: number; error: string | null }> {
+): Promise<{
+  lines: number;
+  codegen: number;
+  live: number;
+  display: number;
+  error: string | null;
+}> {
   if (!opened) {
-    return { lines: 0, codegen: 0, error: "no SWF is open" };
+    return { lines: 0, codegen: 0, live: 0, display: 0, error: "no SWF is open" };
   }
 
-  const { player, scripting, trace, uncaught } = opened;
+  const { player, scripting, trace, uncaught, view } = opened;
   try {
     for (let frame = 0; frame < frames && trace.length < lines; frame++) {
       await scripting?.settled();
@@ -1561,11 +3019,19 @@ async function stepSwf(
       if (uncaught.length > 0) {
         throw uncaught[0];
       }
+
+      view?.render(player.stage);
     }
 
-    return { lines: trace.length, codegen: codegenMemory?.buffer.byteLength ?? 0, error: null };
+    return {
+      lines: trace.length,
+      codegen: scripting?.codegen.memoryBytes() ?? 0,
+      live: scripting?.codegen.usage().live ?? 0,
+      display: view?.displayBitmapBytes ?? 0,
+      error: null,
+    };
   } catch (e) {
-    return { lines: trace.length, codegen: 0, error: describe(e, scripting) };
+    return { lines: trace.length, codegen: 0, live: 0, display: 0, error: describe(e, scripting) };
   }
 }
 
@@ -1576,6 +3042,7 @@ async function traceSwf(): Promise<string[]> {
 
 /** Let go of the SWF openSwf started. */
 async function closeSwf(): Promise<boolean> {
+  opened?.view?.destroy();
   opened = null;
   return true;
 }
@@ -1799,6 +3266,7 @@ const page = globalThis as unknown as {
   moduleCacheSwf: typeof moduleCacheSwf;
   runSwf: typeof runSwf;
   benchSwf: typeof benchSwf;
+  playSwf: typeof playSwf;
   openSwf: typeof openSwf;
   stepSwf: typeof stepSwf;
   closeSwf: typeof closeSwf;
@@ -1806,14 +3274,18 @@ const page = globalThis as unknown as {
   resizeSwf: typeof resizeSwf;
   redrawSwf: typeof redrawSwf;
   deviceTextSwf: typeof deviceTextSwf;
+  displayBitmapsSwf: typeof displayBitmapsSwf;
   canvasText: typeof canvasText;
   contextLossSwf: typeof contextLossSwf;
   contextLossPlanSwf: typeof contextLossPlanSwf;
+  contextLostAtStartSwf: typeof contextLostAtStartSwf;
+  shaderFaultSwf: typeof shaderFaultSwf;
 };
 page.runSwf = runSwf;
 page.precompiledSwf = precompiledSwf;
 page.moduleCacheSwf = moduleCacheSwf;
 page.benchSwf = benchSwf;
+page.playSwf = playSwf;
 page.openSwf = openSwf;
 page.stepSwf = stepSwf;
 page.closeSwf = closeSwf;
@@ -1821,6 +3293,9 @@ page.traceSwf = traceSwf;
 page.resizeSwf = resizeSwf;
 page.redrawSwf = redrawSwf;
 page.deviceTextSwf = deviceTextSwf;
+page.displayBitmapsSwf = displayBitmapsSwf;
 page.canvasText = canvasText;
 page.contextLossSwf = contextLossSwf;
 page.contextLossPlanSwf = contextLossPlanSwf;
+page.contextLostAtStartSwf = contextLostAtStartSwf;
+page.shaderFaultSwf = shaderFaultSwf;

@@ -1,0 +1,16 @@
+---
+// Starlight's prose styles, but not on the home page, whose sections are its own.
+import Default from "@astrojs/starlight/components/MarkdownContent.astro";
+
+const home = Boolean(Astro.locals.starlightRoute.entry.data.hero);
+---
+
+{
+  home ? (
+    <slot />
+  ) : (
+    <Default>
+      <slot />
+    </Default>
+  )
+}

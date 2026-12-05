@@ -162,10 +162,26 @@ export interface ShapeSpec {
    * round caps and joins, filled with `fill` where it is given.
    */
   lines?: { width: number; color: number; fill?: number | BitmapFill | GradientFillSpec }[];
-  /** Paths, each with the fill it has on its right (fill1) and its line; 1-based, 0 for none. */
-  paths: { fill1: number; fill0?: number; line?: number; commands: PathCommand[] }[];
+  /**
+   * Paths, each with the fill it has on its right (fill1) and its line; 1-based, 0 for none. A
+   * path with `styles` starts a new set of styles, in a style change of its own (DefineShape2
+   * and later), which its own and later paths' indices then name.
+   */
+  paths: {
+    fill1: number;
+    fill0?: number;
+    line?: number;
+    commands: PathCommand[];
+    styles?: { fills: ShapeSpec["fills"]; lines?: ShapeSpec["lines"] };
+  }[];
   /** 1 DefineShape (RGB), 3 DefineShape3 (RGBA), 4 DefineShape4 (RGBA, LINESTYLE2). */
   version?: 1 | 3 | 4;
+  /**
+   * The styles brought by a style change at the records' start, the
+   * shape's own lists empty, as some tools write even a DefineShape though
+   * SWF 19 gives new styles to DefineShape2 and later only.
+   */
+  newStyles?: boolean;
 }
 
 /**
@@ -241,33 +257,47 @@ export function shape(spec: ShapeSpec): Uint8Array {
       }
     }
   };
-  w.u8(spec.fills.length);
-  for (const f of spec.fills) {
-    fillStyle(f);
-  }
-
-  w.u8(lines.length);
-  for (const l of lines) {
-    w.u16(l.width);
-    if (version === 4) {
-      // Round caps and joins, scaled, closed: only HasFillFlag set, where there is a fill.
-      w.u8(l.fill === undefined ? 0 : 0x08).u8(0);
-      if (l.fill === undefined) {
-        color(l.color);
-      } else {
-        fillStyle(l.fill);
-      }
-
-      continue;
+  const styles = (fills = spec.fills, lines = spec.lines ?? []) => {
+    w.align().u8(fills.length);
+    for (const f of fills) {
+      fillStyle(f);
     }
 
-    color(l.color);
+    w.u8(lines.length);
+    for (const l of lines) {
+      w.u16(l.width);
+      if (version === 4) {
+        // Round caps and joins, scaled, closed: only HasFillFlag set, where there is a fill.
+        w.u8(l.fill === undefined ? 0 : 0x08).u8(0);
+        if (l.fill === undefined) {
+          color(l.color);
+        } else {
+          fillStyle(l.fill);
+        }
+
+        continue;
+      }
+
+      color(l.color);
+    }
+  };
+
+  if (spec.newStyles) {
+    // No styles and no bits for their indices, then a style change with only new styles.
+    w.u8(0).u8(0).u8(0).ub(1, 0).ub(5, 16);
   }
 
+  styles();
   const fillBits = sbits(spec.fills.length);
   const lineBits = sbits(lines.length);
   w.ub(4, fillBits).ub(4, lineBits);
-  edges(w, spec.paths, fillBits, lineBits);
+  edges(w, spec.paths, fillBits, lineBits, (next) => {
+    const nextLines = next.lines ?? [];
+    styles(next.fills, nextLines);
+    const bits: [number, number] = [sbits(next.fills.length), sbits(nextLines.length)];
+    w.ub(4, bits[0]).ub(4, bits[1]);
+    return bits;
+  });
   return tag(version === 4 ? 83 : version === 3 ? 32 : 2, w.done());
 }
 
@@ -282,6 +312,12 @@ export type MorphFillSpec =
       endMatrix?: MatrixSpec;
       /** Each stop's start ratio and colour, then its end ratio and colour. */
       stops: [number, number, number, number][];
+    }
+  | {
+      type: 0x40 | 0x41 | 0x42 | 0x43;
+      bitmap: number;
+      startMatrix?: MatrixSpec;
+      endMatrix?: MatrixSpec;
     };
 
 export interface MorphShapeSpec {
@@ -327,6 +363,13 @@ export function morphShape(spec: MorphShapeSpec): Uint8Array {
     }
 
     body.u8(f.type);
+    if ("bitmap" in f) {
+      body.u16(f.bitmap);
+      matrix(body, f.startMatrix ?? {});
+      matrix(body, f.endMatrix ?? {});
+      return;
+    }
+
     matrix(body, f.startMatrix ?? {});
     matrix(body, f.endMatrix ?? {});
     body.u8(f.stops.length);
@@ -393,16 +436,24 @@ export function morphShape(spec: MorphShapeSpec): Uint8Array {
  * each path's first move sets its styles, given `fillBits` and `lineBits`
  * (0 and 0 for a morph's end, whose moves set none).
  */
-function edges(
+function edges<S>(
   w: BitWriter,
-  paths: { fill1?: number; fill0?: number; line?: number; commands: PathCommand[] }[],
+  paths: { fill1?: number; fill0?: number; line?: number; commands: PathCommand[]; styles?: S }[],
   fillBits: number,
   lineBits: number,
+  restyle?: (styles: S) => [number, number],
 ): void {
-  const styled = fillBits > 0 || lineBits > 0;
+  let styled = fillBits > 0 || lineBits > 0;
   let x = 0;
   let y = 0;
   for (const path of paths) {
+    if (path.styles && restyle) {
+      // A style change of new styles alone, then the path's own as ever.
+      w.ub(1, 0).ub(5, 16);
+      [fillBits, lineBits] = restyle(path.styles);
+      styled = fillBits > 0 || lineBits > 0;
+    }
+
     for (const [k, cmd] of path.commands.entries()) {
       if ("move" in cmd) {
         const [mx, my] = cmd.move;
@@ -729,6 +780,16 @@ export function exportAssets(exports: [number, string][]): Uint8Array {
   return tag(56, w.done());
 }
 
+/** ImportAssets2: the characters named, from the SWF at `url`, under the ids given. */
+export function importAssets(url: string, assets: [number, string][]): Uint8Array {
+  const w = new BitWriter().string(url).u8(1).u8(0).u16(assets.length);
+  for (const [id, name] of assets) {
+    w.u16(id).string(name);
+  }
+
+  return tag(71, w.done());
+}
+
 /** DoInitAction: `sprite`'s #initclip actions. */
 export function doInitAction(sprite: number, actions: number[]): Uint8Array {
   return tag(59, new BitWriter().u16(sprite).raw(actions).done());
@@ -851,6 +912,8 @@ export function editText(
     multiline?: boolean;
     color?: number;
     font?: number;
+    /** The class of a font, which HasFontClass names in place of an id. */
+    fontClass?: string;
     fontHeight?: number;
     /** The bounds' corner, in twips; (0, 0) by default. */
     at?: [number, number];
@@ -876,9 +939,27 @@ export function editText(
       (font ? 0x01 : 0),
   );
   const layout = options.layout;
-  w.u8((align || layout ? 0x20 : 0) | (options.html ? 0x02 : 0) | (options.useOutlines ? 0x01 : 0));
+  const fontClass = options.fontClass;
+  w.u8(
+    (fontClass !== undefined ? 0x80 : 0) |
+      (align || layout ? 0x20 : 0) |
+      (options.html ? 0x02 : 0) |
+      (options.useOutlines ? 0x01 : 0),
+  );
   if (font) {
-    w.u16(options.font ?? 0).u16(options.fontHeight ?? 240);
+    w.u16(options.font ?? 0);
+  }
+
+  if (fontClass !== undefined) {
+    for (const c of fontClass) {
+      w.u8(c.charCodeAt(0));
+    }
+
+    w.u8(0);
+  }
+
+  if (font || fontClass !== undefined) {
+    w.u16(options.fontHeight ?? 240);
   }
 
   if (options.color !== undefined) {
@@ -1330,12 +1411,13 @@ export function buttonSound(
 /**
  * DefineButton2 of one character in every state, at depth 1, untransformed,
  * with BUTTONCONDACTIONs: each its conditions (the key code in their top 7
- * bits) and its actions' bytes.
+ * bits) and its actions' bytes; `trackAsMenu` sets the tag's flag.
  */
 export function button2(
   id: number,
   character: number,
   conditions: { conditions: number; actions: number[] }[] = [],
+  trackAsMenu = false,
 ): Uint8Array {
   const records = new BitWriter();
   records.u8(0x0f).u16(character).u16(1);
@@ -1347,7 +1429,7 @@ export function button2(
   // The action offset counts from its own field, which is 2 bytes long.
   const w = new BitWriter()
     .u16(id)
-    .u8(0)
+    .u8(trackAsMenu ? 1 : 0)
     .u16(conditions.length > 0 ? head.length + 2 : 0);
   w.raw(head);
   conditions.forEach((c, i) => {

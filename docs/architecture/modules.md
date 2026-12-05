@@ -98,7 +98,10 @@ would have left it, but for the weights `compact` goes by.
 
 A module is keyed by a SHA-256 of all it depends on (codegen's
 `moduleKey`, which the swf2es command keys by too): the compiler's
-identity, the API version, and its context (`Codegen.context`): every ABC
+identity, the API version (a library's module, whose domain sees only
+libraries, by its series alone: a library's names take their versions from
+its marks and the series, `library-versions.test.ts`, so SWFs of several
+versions share its modules), and its context (`Codegen.context`): every ABC
 its application domain sees, by hash and whether it is a library, in load
 order, those added after it included (a SWF's DoABCs are all added before
 any compiles, so the first may extend a class of the last), its own place
@@ -117,6 +120,28 @@ the key names them by a digest taken once per compiler epoch
 (`Code.digestLibraries`), and the context written for each module leaves
 them out: keyed whole, and taken twice a module, they cost 4.5 ms a
 module, hit or miss.
+
+The rest of the log grows as a session loads, and keyed whole it cost
+each load the whole of it: 32 ms a key after 800 loads into one domain.
+So the key names it by the digests of its blocks of 64 entries, chained,
+`sha256(previous digest + block)`, and the text of the entries after the
+last block (`Codegen.keyContext`, `packages/codegen/src/keys.ts`). Only
+the entries made before the last ABC the domain sees was added go in
+blocks: none of a live domain changes once made but in a rebuild, except
+the `LogKind.verify` entry a verification logs, which may go when it
+ends, and adding an ABC abandons any verification under way. Settling by
+the ABCs the domain sees, not by every ABC added, keeps a key a function
+of what the domain sees alone: an ABC loaded meanwhile into a domain it
+does not see, as another load may between a SWF's ABCs while the player
+reads its cache, changes none of its keys. Each application domain keeps
+where its chain is, so a key reads (`domainKeyLogBytes`) and digests
+only the entries made since; a new domain starts from its parent's chain
+where the two logs part (`domainKeyFork`): at its first ABC, or at the
+first finding it or an ancestor recorded, which it sees one domain
+further up than its parent does. The blocks are the same however they
+were read, so a key is too, and the swf2es command, which keys each
+module once, takes the player's keys. A rebuild or a reset starts every
+chain again.
 
 `Code.link` adds a SWF's ABCs, then, with a cache, makes each module ready
 in order, reading it and replaying its log or compiling it, then
@@ -148,13 +173,30 @@ cannot be compiled in its place: its entry is deleted, and the load fails.
 
 The IndexedDB cache keeps each module's size and last use in a store of
 their own, so that eviction, of the least recently used once the modules
-pass `maxBytes` (256 MiB by default, counted as UTF-16), reads no module.
-It writes a module once the page is idle: a write that a load's next read
+pass `maxBytes` (256 MiB by default, 64 MiB as `@swf2es/web` makes it,
+counted as UTF-16), reads no module. It writes a module once the page is
+idle, or, where it cannot tell (Safari has no `requestIdleCallback`), a
+second after the last get or put: a write that a load's next read
 waited behind took that read from 4 to 45 ms. A get that cannot mark its
 module used still returns it. A later version opened in another tab
 closes its connection, and the next call opens it again; `close` lets a
-host do the same. A database that did not open within `openTimeout`, or
+host do the same, and so does a connection the browser closes, as Safari
+may a page's in the background or as the site's data is cleared. A
+database that did not open within `openTimeout`, or
 failed to, is done without for `retryAfter` (30 s), then tried again.
+
+The cache starts opening its database as it is made, which `@swf2es/web`
+does once it has read a SWF that needs the VM, and a get waits for the
+opening only until `readWait` (50 ms) after it began: one later than that, while the
+database is still opening, is a miss, so that a database whose opening
+never settles, as some browsers' bugs have left one, holds no load back by
+more, and in practice by nothing, its opening having had the time codegen
+and the libraries took to load. A database being made, as on a page's
+first visit, holds nothing, and a get waits for none. A put waits for
+`openTimeout`. In headless Chrome a repeat visit's database opened in 4 to
+6 ms, some 10 ms before the first get; a first visit's took about 31 ms to
+make. An IndexedDB missing, or whose `open` throws, as a page that may keep
+no site data has it, is a miss at once.
 
 Measured in headless Chrome on a large real-world SWF (one ABC of 1.2 MB,
 a module of 8.17 million characters), medians of seven runs, to its first

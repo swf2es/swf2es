@@ -1,0 +1,6 @@
+# Generated sources: the embedded ABC libraries, the AS3 type declarations and the
+# native modules' wasm as base64, each written by a script from other files. Marked so
+# that GitHub leaves them out of the language statistics and collapses them in diffs.
+packages/*/src/**/*-library.ts linguist-generated
+packages/*/src/**/*.generated.ts linguist-generated
+packages/native/src/*/binary.ts linguist-generated

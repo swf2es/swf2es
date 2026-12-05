@@ -15,7 +15,7 @@ import type {
 import type { Domain } from "./domain.js";
 import { DynamicProperties } from "./dynamic-properties.js";
 import type { ClassHook, IndexHook, PropertyHook } from "./hooks.js";
-import type { Multiname, Namespace } from "./names.js";
+import { type Multiname, type Namespace, shortClassName } from "./names.js";
 import { invalidate, type PropertyCache } from "./property-cache.js";
 
 // Binding kinds, as the compiler encodes them: kind | id << 3.
@@ -232,6 +232,12 @@ export class Traits {
     return home;
   }
 
+  /** Object.prototype.toString's "[object Name]" for its instances. */
+  instanceString(): string {
+    this.objectString ??= `[object ${shortClassName(this.name)}]`;
+    return this.objectString;
+  }
+
   /** Add a traits' own bindings and slots from its descriptor. */
   describe(desc: TraitsDesc): void {
     invalidate();
@@ -380,10 +386,13 @@ export class Traits {
     return 0;
   }
 
-  /** A new object with these traits, its slots at their initial values. */
-  instance(): AsObject {
+  /**
+   * A new object with these traits, its slots at their initial values, and
+   * `properties` as its dynamic ones where given, which these must allow.
+   */
+  instance(properties?: DynamicProperties): AsObject {
     const o = this.create ? this.create(this) : Object.create(this.proto);
-    o.$d = this.dynamic ? new DynamicProperties() : null;
+    o.$d = this.dynamic ? (properties ?? new DynamicProperties()) : null;
     if (!this.allDefaults) {
       this.allDefaults = this.base ? [...this.base.defaultsOf(), ...this.own] : this.own.slice();
       this.filler = this.fillOf();
@@ -487,17 +496,44 @@ export class Traits {
       return true;
     }
 
-    // An interface a base settled after this class copied its interfaces.
+    return this.everyInterface().has(t);
+  }
+
+  /**
+   * The interfaces of this class and its bases, each with its own,
+   * transitively: also an interface a base settled after this class copied
+   * its interfaces, and one an interface has settled after it was copied.
+   */
+  everyInterface(): Set<Traits> {
+    if (this.allInterfaces !== null) {
+      return this.allInterfaces;
+    }
+
     this.settleInterfaces();
     let settled = true;
     const all = new Set<Traits>();
+    const add = (i: Traits): void => {
+      if (all.has(i)) {
+        return;
+      }
+
+      all.add(i);
+      i.settleInterfaces();
+      if (i.pendingInterfaces) {
+        settled = false;
+      }
+
+      for (const j of i.interfaces) {
+        add(j);
+      }
+    };
     for (let c: Traits | null = this; c; c = c.base) {
       if (c.pendingInterfaces) {
         settled = false;
       }
 
       for (const i of c.interfaces) {
-        all.add(i);
+        add(i);
       }
     }
 
@@ -505,7 +541,7 @@ export class Traits {
       this.allInterfaces = all;
     }
 
-    return all.has(t);
+    return all;
   }
 }
 

@@ -4,17 +4,18 @@ import type { Matrix } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import {
-  bounds,
   boundsIn,
   hitsObject,
   hitsPoint,
   placedRect,
+  reportedBounds,
   toStage,
 } from "../../../display/bounds.js";
 import {
   ButtonObject,
   CONTENT,
   type DisplayObject,
+  fieldOffset,
   MovieClip,
   markScriptsDue,
   rootOf,
@@ -23,7 +24,7 @@ import {
   TRANSFORM,
 } from "../../../display/display.js";
 import { copyFilter } from "../../../display/filters.js";
-import { apply, invert, isProjective, type Rect } from "../../../display/geometry.js";
+import { apply, invert, isProjective, type Rect, sameLinear } from "../../../display/geometry.js";
 import { stagePoint3D } from "../../../display/perspective.js";
 import { gridInside, sliceBounds } from "../../../display/scale9.js";
 import type { Scripting } from "../../../scripting.js";
@@ -88,7 +89,7 @@ const twips = (v: number) => Math.round(v * 20) / 20;
 
 /** The object's width and height in its parent's space, or what that would be for one with no parent: its bounds through its own matrix. */
 function size(d: DisplayObject): [number, number] {
-  const r = placedRect(d, bounds(d, true) ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 });
+  const r = placedRect(d, reportedBounds(d, true) ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 });
   return [twips(r.xMax - r.xMin), twips(r.yMax - r.yMin)];
 }
 
@@ -100,22 +101,6 @@ function rectangle(s: Scripting, r: Rect): Value {
     twips(r.xMax - r.xMin),
     twips(r.yMax - r.yMin),
   );
-}
-
-/**
- * A text field's x and y are its box's corner, not its origin: its
- * DefineEditText bounds' corner, scaled, added to where it is placed, as
- * Flash and Ruffle read and set them. A box authored inset from its origin
- * so moves to where a script puts it. The offset is whole twips, cut
- * toward zero as Ruffle's is, and none for a NaN scale.
- */
-function fieldOffset(d: DisplayObject): [number, number] {
-  if (!(d instanceof TextObject)) {
-    return [0, 0];
-  }
-
-  const twips = (v: number) => Math.trunc(v) || 0;
-  return [twips(d.scaleX * d.left * 20), twips(d.scaleY * d.top * 20)];
 }
 
 /**
@@ -217,11 +202,12 @@ function transform(d: DisplayObject, change: (m: Matrix) => void): void {
     d.settle();
   }
 
-  const m = { ...d.matrix };
+  const before = d.matrix;
+  const m = { ...before };
   change(m);
   d.matrix = m;
   d.touch();
-  d.invalidate(TRANSFORM);
+  d.invalidate(TRANSFORM, sameLinear(before, m));
 }
 
 const IDENTITY_COLOR = { rMul: 1, gMul: 1, bMul: 1, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
@@ -250,8 +236,9 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     declare $opaqueBackground: Value;
     declare $accessibilityProperties: Value;
 
-    get name(): string {
-      return this.$display.name;
+    /** The stage has no name in Flash: null (the corpus's `focus_events_mixed_key_mouse`). */
+    get name(): string | null {
+      return this.$display === s.stage ? null : this.$display.name;
     }
 
     /** Flash refuses a timeline-placed object's name, so a script's touch there never marks it (the `replaces` case). */
@@ -278,6 +265,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       this.$display.invalidate(TRANSFORM);
       if (!v) {
         this.$display.focusDrop?.(this.$display);
+        s.avm1Input?.hidden(this.$display);
       }
     }
 
@@ -428,13 +416,16 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     /** The LoaderInfo of the SWF this is in; null off the display list. */
-    // The stage's is the main SWF's, as Flash's.
+    // The stage's, and that of what is on the stage itself, tells the main SWF's but is an
+    // object of its own (Loads.stageLoaderInfo; adl's `stage-hits` case).
     get loaderInfo(): Value {
-      if (this.$display === s.stage) {
-        return s.root?.loaderInfo ?? null;
+      const root = rootOf(this.$display);
+      if (root === s.stage) {
+        const main = s.root?.loaderInfo;
+        return main ? s.loads.stageLoaderInfo(main) : null;
       }
 
-      return rootOf(this.$display)?.loaderInfo ?? null;
+      return root?.loaderInfo ?? null;
     }
 
     get mouseX(): number {
@@ -477,7 +468,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
         return;
       }
 
-      const r = bounds(d, true);
+      const r = reportedBounds(d, true);
       const base = r ? twips(r.xMax - r.xMin) : 0;
       const current = d.rotation === 0 && d.skew === 0 ? base : size(d)[0];
       // Nothing to measure that way: a scale of 0, as adl gives it, and of 0 the other way too
@@ -514,7 +505,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
         return;
       }
 
-      const r = bounds(d, true);
+      const r = reportedBounds(d, true);
       const base = r ? twips(r.yMax - r.yMin) : 0;
       const current = d.rotation === 0 && d.skew === 0 ? base : size(d)[1];
       // Nothing to measure that way: a scale of 0, as adl gives it, and of 0 the other way too
@@ -534,14 +525,20 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     getBounds(target: Value): Value {
       return rectangle(
         s,
-        boundsIn(this.$display, (target as AsObject | null)?.$display ?? null, s.stage, true),
+        boundsIn(this.$display, (target as AsObject | null)?.$display ?? null, s.stage, true, true),
       );
     }
 
     getRect(target: Value): Value {
       return rectangle(
         s,
-        boundsIn(this.$display, (target as AsObject | null)?.$display ?? null, s.stage, false),
+        boundsIn(
+          this.$display,
+          (target as AsObject | null)?.$display ?? null,
+          s.stage,
+          false,
+          true,
+        ),
       );
     }
 

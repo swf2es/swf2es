@@ -2,6 +2,7 @@
 // list, Sprite.hitArea, and the bounds a pick passes over what misses by.
 import type { Matrix } from "@swf2es/format";
 import {
+  clippedAt,
   hidden3D,
   hitsOwnLocal,
   hitsPoint,
@@ -119,7 +120,7 @@ export function pointerTarget(
   // hitsOwnPoint); the masks over an object are asked of it in the stage's
   // space, the object's own drawing of it in its own, which the pick
   // carries down the list from parent to child, making no matrix per object.
-  const probe: Probe = { x: x - 0.5, y, root: stage };
+  const probe: Probe = { x: x - 0.5, y, root: stage, pointer: true };
   const picks = pickWork.picks++;
   // Off for the checked build's pick again in full.
   let pruned = true;
@@ -176,6 +177,15 @@ export function pointerTarget(
         return null;
       }
 
+      // One that holds the button, or is it, is tested where the button puts
+      // it all the same, as adl hits it, but keeps its parent: made the
+      // button's child, it would be its own ancestor, and the walks up from
+      // what it draws would go round without end. What clips the button,
+      // which those walks would have met, is asked of it here instead.
+      if (holdsButton(area, d, stage)) {
+        return mouseEnabled(d) && drawn(area, lx, ly) && !clippedAt(d, probe, true) ? d : null;
+      }
+
       const parent = area.parent;
       area.parent = d;
       parentage.changes++;
@@ -204,7 +214,7 @@ export function pointerTarget(
     }
 
     const area = hitAreas.get(d);
-    const areaHit = area && area !== d ? () => hitsPoint(area, x, y, true, stage) : null;
+    const areaHit = area && area !== d ? () => hitsPoint(area, x, y, true, stage, true) : null;
     if (areaHit && d.object?.$mouseChildren === false) {
       return areaHit() ? own(d) : null;
     }
@@ -258,6 +268,24 @@ export function pointerTarget(
   }
 
   return target;
+}
+
+/**
+ * Whether the hit test state `area` is the button `d`, which is under
+ * `stage`, or holds it. A state the timeline made has the button as its
+ * parent; one a script set is taken out of its container unless it holds
+ * the button, though another button showing it may be its parent; and
+ * only the stage holds anything with none. So the walk up is made only
+ * for a container with children that is somewhere else on the list.
+ */
+function holdsButton(area: DisplayObject, d: ButtonObject, stage: Container): boolean {
+  const parent = area.parent;
+  return (
+    parent !== d &&
+    (parent !== null || area === stage) &&
+    (area === d || (area instanceof Container && area.children.length !== 0)) &&
+    area.encloses(d)
+  );
 }
 
 /** An object as the checked build's errors name it. */
@@ -339,6 +367,14 @@ function pickBounds(d: DisplayObject): Rect | null {
     return d.pickBounds;
   }
 
+  // Met again while it is measured, through a hitArea or a hit test state
+  // that holds it, or two hitAreas of each other: what it adds there would
+  // take in itself without end. Unknown, it rules nothing out, as the pick
+  // follows the areas no further than what they draw.
+  if (d.pickMeasuring) {
+    return UNKNOWN;
+  }
+
   // The extent so far, one per depth of this recursion: no closure or array a call.
   const depth = boundsDepth++;
   if (depth === boxes.length) {
@@ -348,6 +384,7 @@ function pickBounds(d: DisplayObject): Rect | null {
   const box = boxes[depth];
   box.set(EMPTY);
   let stale = false;
+  d.pickMeasuring = true;
   try {
     const scroll = d.scroll;
     // In its own space, which its placed matrix shifts by the scroll.
@@ -416,6 +453,7 @@ function pickBounds(d: DisplayObject): Rect | null {
     d.pickScroll = scroll;
     return r;
   } finally {
+    d.pickMeasuring = false;
     boundsDepth--;
   }
 }

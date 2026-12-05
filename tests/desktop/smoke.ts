@@ -14,6 +14,8 @@
 // The remote SWF and an AIR application play the same through a SOCKS5
 // and an HTTP proxy of the test's own (--proxy), which see every
 // connection, and a proxy that refuses stops the movie, saying why.
+// View › Theme and --theme turn every window light or dark, the SWF's stage
+// left as it is.
 // Skipped, saying why, where Electron was not downloaded
 // (pnpm --filter @swf2es/desktop fetch-electron).
 //
@@ -83,6 +85,10 @@ const abcs = compileScripts(
     { name: "RemoteSmoke", source: remoteSource },
     { name: "AirSmoke", source: airSource },
     "WorkerMutex",
+    {
+      name: "ProgressTest",
+      source: readFileSync(new URL("../web/scripts/ProgressTest.as", import.meta.url), "utf8"),
+    },
   ],
   out,
 );
@@ -144,12 +150,20 @@ const networked = smokeSwf("network", true);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** An HTTP server on 127.0.0.1 answering each path with what `files` has for it, else a 404. */
-async function httpSite(files: Record<string, [type: string, body: string | Uint8Array]>) {
+/**
+ * An HTTP server on 127.0.0.1 answering each path with what `files` has for it, with the
+ * headers it names, else a 404.
+ */
+async function httpSite(
+  files: Record<
+    string,
+    [type: string, body: string | Uint8Array, headers?: Record<string, string>]
+  >,
+) {
   const http = createHttpServer((request, response) => {
     const file = files[new URL(request.url ?? "/", "http://x").pathname];
     if (file) {
-      response.writeHead(200, { "content-type": file[0] }).end(file[1]);
+      response.writeHead(200, { "content-type": file[0], ...file[2] }).end(file[1]);
     } else {
       response.writeHead(404, { "content-type": "text/plain" }).end("no such file");
     }
@@ -184,6 +198,112 @@ async function socketSite(policy: ((port: number) => string) | null) {
 }
 
 /**
+ * Downloads' progress through the shell, whose main process sends the
+ * SWF's requests and relays each piece of a response to the page as it
+ * comes: a remote SWF's Loader, URLLoader, URLStream and Sound, from its
+ * own origin, which sends each body a piece every 60 ms, hear PROGRESS
+ * several times, growing, before COMPLETE (tests/web's check, there through
+ * the browser's fetch).
+ */
+async function progress(): Promise<void> {
+  const swfBytes = w.swf({
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true, false),
+      w.doAbc(abcs.get("ProgressTest") as Uint8Array, "ProgressTest"),
+      w.symbolClass([[0, "ProgressTest"]]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const child = w.swf({
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [w.fileAttributes(true), w.showFrame(), w.end()],
+  });
+  const bodies: Record<string, Uint8Array> = {
+    "/swf": child,
+    "/bin": new Uint8Array(16 * 1024).fill(65),
+    "/text": new Uint8Array(16 * 1024).fill(66),
+    "/mp3": new Uint8Array(readFileSync(new URL("../player/sounds/tone.mp3", import.meta.url))),
+  };
+  const http = createHttpServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://x");
+    if (url.pathname === "/progress.swf") {
+      response.writeHead(200, { "content-type": "application/x-shockwave-flash" }).end(swfBytes);
+      return;
+    }
+
+    const body = bodies[url.pathname];
+    if (!body) {
+      response.writeHead(404).end();
+      return;
+    }
+
+    response.writeHead(
+      200,
+      url.searchParams.has("unsized") ? {} : { "content-length": body.length },
+    );
+    const piece = Math.ceil(body.length / 4);
+    let at = 0;
+    const next = () => {
+      response.write(body.subarray(at, at + piece));
+      at += piece;
+      if (at < body.length) {
+        setTimeout(next, 60);
+      } else {
+        response.end();
+      }
+    };
+    next();
+  });
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
+  try {
+    const url = `${origin}/progress.swf?base=${encodeURIComponent(origin)}`;
+    await withApp(both, [url], async ({ stdout, until }) => {
+      await until("the loads' progress", () => stdout.includes("progress: done"));
+      const lines = stdout.filter((l) => l.startsWith("progress: ")).map((l) => l.slice(10));
+      for (const [kind, size, total] of [
+        ["loader", child.length, child.length],
+        ["urlloader", 16384, 16384],
+        ["urlstream", 16384, 16384],
+        ["unsized", 16384, 0],
+        ["sound", bodies["/mp3"].length, bodies["/mp3"].length],
+      ] as const) {
+        const own = lines.filter((l) => l.startsWith(`${kind} `));
+        assert.equal(own.at(-1), `${kind} complete`, kind);
+        const told = own
+          .filter((l) => l.startsWith(`${kind} progress `))
+          .map((l) => l.split(" ").slice(2).map(Number))
+          .filter(([loaded]) => loaded > 0);
+        assert.ok(told.length >= 3, `${kind}: ${told.length} progress events with bytes`);
+        assert.ok(
+          // The last may repeat the bytes, telling all of all once all has come.
+          told.every(
+            ([loaded], i) =>
+              i === 0 ||
+              loaded > told[i - 1][0] ||
+              (i === told.length - 1 && loaded === told[i - 1][0]),
+          ),
+          `${kind}: bytesLoaded grows`,
+        );
+        assert.equal(told.at(-1)?.[0], size, kind);
+        assert.ok(
+          told.every(([, t], i) => t === (i === told.length - 1 ? size : total)),
+          `${kind}: bytesTotal ${total}, the last all that came`,
+        );
+      }
+    });
+  } finally {
+    http.close();
+  }
+}
+
+/**
  * The remote sandbox: a SWF opened by its http URL, from the command line
  * and then from the URL dialog; or, `through` a proxy (with `credentials`
  * where it asks for them), from the command line alone, the same.
@@ -206,7 +326,8 @@ async function remote(through: TestProxy | null = null, credentials = ""): Promi
   });
   const home = await httpSite({
     "/remote.swf": ["application/x-shockwave-flash", swfBytes],
-    "/data.txt": ["text/plain", "same"],
+    // Kept by the HTTP cache, and read from it as the SWF plays again.
+    "/data.txt": ["text/plain", "same", { "cache-control": "max-age=600" }],
   });
   const allowed = await httpSite({
     "/crossdomain.xml": [
@@ -363,6 +484,11 @@ async function remote(through: TestProxy | null = null, credentials = ""): Promi
       assert.equal(traced("remote: denied refused"), 2);
       assert.equal(traced("remote: socket-ok pong"), 2);
       assert.equal(traced("remote: socket-no refused"), 2);
+      // The second time from the HTTP cache, which node:sqlite keeps in the user data the
+      // test gives, with no warning on stderr.
+      assert.match(stderr(), /swf2es: net GET \S+\/data\.txt 200 4 B \d+ ms from cache/);
+      assert.ok(existsSync(join(userData, "HTTP Cache", "index.sqlite")));
+      assert.ok(!/ExperimentalWarning|no HTTP cache/.test(stderr()), stderr());
 
       // Both URLs are in the recent list.
       const recent = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")).recent;
@@ -904,6 +1030,134 @@ async function proxyRefused(through: TestProxy): Promise<void> {
   );
 }
 
+/** The settings file of the app's user data, as written now. */
+const savedSettings = (userData: string) =>
+  JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")) as { theme?: string };
+
+/** What the main process has of the theme: its source, View › Theme's checked item, the window's colour. */
+const mainTheme = (main: App["main"]) =>
+  main<{ source: string; checked: string[]; background: string }>(`(() => {
+    const electron = process.getBuiltinModule("module").createRequire(${JSON.stringify(desktopPackage)})("electron");
+    const menu = electron.Menu.getApplicationMenu();
+    return {
+      source: electron.nativeTheme.themeSource,
+      checked: ["system", "light", "dark"].filter((t) => menu.getMenuItemById("theme-" + t).checked),
+      background: electron.BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase(),
+    };
+  })()`);
+
+/**
+ * The page's scheme as the theme makes it: prefers-color-scheme, the Canvas colour as a window
+ * background would write it, and the colour of the element's meter, CanvasText by default.
+ */
+const pageTheme = (evaluate: App["evaluate"]) =>
+  evaluate<{ dark: boolean; canvas: string; meter: string }>(`(() => {
+    const probe = document.createElement("div");
+    probe.style.background = "Canvas";
+    document.body.append(probe);
+    const rgb = getComputedStyle(probe).backgroundColor.match(/\\d+/g).slice(0, 3);
+    probe.remove();
+    const meter = document.getElementById("player").shadowRoot?.querySelector(".meter");
+    return {
+      dark: matchMedia("(prefers-color-scheme: dark)").matches,
+      canvas: "#" + rgb.map((n) => Number(n).toString(16).padStart(2, "0")).join(""),
+      meter: meter ? getComputedStyle(meter).color : "",
+    };
+  })()`);
+
+/** The pixels at the stage's centre and in its letterbox above it, the SWF's red and its white. */
+async function stagePixels(devtools: App["devtools"]): Promise<number[][]> {
+  const { data } = await devtools.send<{ data: string }>("Page.captureScreenshot", {
+    format: "png",
+  });
+  const image = decodePng(new Uint8Array(Buffer.from(data, "base64")));
+  const at = (x: number, y: number) => {
+    const i = (y * image.width + x) * 4;
+    return [...image.data.subarray(i, i + 3)];
+  };
+  return [at(image.width >> 1, image.height >> 1), at(image.width >> 1, 2)];
+}
+
+/**
+ * View › Theme: the settings' dark makes every window's prefers-color-scheme dark, the element's
+ * meter and the window's colour before its page draws with it, and leaves the SWF's stage and its
+ * background colour as they are; the menu's Light turns them light at once and is kept. --theme
+ * holds for its run alone, said on stderr, and the settings keep theirs.
+ */
+async function theme(): Promise<void> {
+  await withApp(
+    { recent: [], theme: "dark" },
+    ["--inspect=0", local],
+    async ({ stdout, stderr, until, evaluate, main, devtools, userData }) => {
+      await until("the local SWF in the dark theme", () => stdout.includes("smoke: started"));
+      assert.doesNotMatch(stderr(), /--theme/);
+      assert.deepEqual(await mainTheme(main), {
+        source: "dark",
+        checked: ["dark"],
+        background: "#121212",
+      });
+      await evaluate(`document.getElementById("player").performanceMeter = true`);
+      let page = await pageTheme(evaluate);
+      for (let i = 0; i < 100 && page.meter === ""; i++) {
+        await sleep(50);
+        page = await pageTheme(evaluate);
+      }
+
+      assert.deepEqual(page, { dark: true, canvas: "#121212", meter: "rgb(255, 255, 255)" });
+      const stage = await stagePixels(devtools);
+      assert.deepEqual(stage, [
+        [255, 0, 0],
+        [255, 255, 255],
+      ]);
+
+      await main(
+        `process.getBuiltinModule("module").createRequire(${JSON.stringify(desktopPackage)})("electron").Menu.getApplicationMenu().getMenuItemById("theme-light").click()`,
+      );
+      await until("the page in the light theme", () => {
+        void pageTheme(evaluate).then((now) => {
+          page = now;
+        });
+
+        return !page.dark;
+      });
+      assert.deepEqual(await pageTheme(evaluate), {
+        dark: false,
+        canvas: "#ffffff",
+        meter: "rgb(0, 0, 0)",
+      });
+      assert.deepEqual(await mainTheme(main), {
+        source: "light",
+        checked: ["light"],
+        background: "#ffffff",
+      });
+      assert.equal(savedSettings(userData).theme, "light");
+      assert.deepEqual(await stagePixels(devtools), stage);
+      await evaluate(`(() => {
+        document.getElementById("player").performanceMeter = false;
+        localStorage.removeItem("swf2es.performanceMeter");
+      })()`);
+    },
+  );
+
+  await withApp(
+    { recent: [], theme: "dark" },
+    ["--inspect=0", "--theme=light"],
+    async ({ stderr, evaluate, main, userData }) => {
+      assert.equal((await pageTheme(evaluate)).dark, false);
+      assert.deepEqual(await mainTheme(main), {
+        source: "light",
+        checked: ["light"],
+        background: "#ffffff",
+      });
+      assert.match(
+        stderr(),
+        /swf2es: --theme: light theme for this run; the saved theme \(dark\) is kept for the next run/,
+      );
+      assert.equal(savedSettings(userData).theme, "dark");
+    },
+  );
+}
+
 // The playerglobal the tests play on: the app's own, or
 // Flash Player's under SWF2ES_PLAYERGLOBAL=adobe.
 const both = {
@@ -956,6 +1210,39 @@ try {
     const image = decodePng(new Uint8Array(Buffer.from(data, "base64")));
     const centre = ((image.height >> 1) * image.width + (image.width >> 1)) * 4;
     assert.deepEqual([...image.data.subarray(centre, centre + 3)], [255, 0, 0]);
+
+    // The element's own context menu offers its performance meter here too, just above About.
+    // Its right-click is no gesture: the networked SWF below still opens no page without one.
+    const [middleX, middleY] = await evaluate<number[]>("[innerWidth / 2, innerHeight / 2]");
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await devtools.send("Input.dispatchMouseEvent", {
+        type,
+        x: middleX,
+        y: middleY,
+        button: "right",
+        clickCount: 1,
+      });
+    }
+    const menuButtons =
+      'Array.from(document.getElementById("player").shadowRoot.querySelector("[data-swf2es-context-menu]")?.shadowRoot.querySelectorAll("button") ?? [])';
+    let offered: string[] = [];
+    for (let i = 0; i < 100 && offered.length === 0; i++) {
+      offered = await evaluate<string[]>(`${menuButtons}.slice(-2).map((b) => b.textContent)`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    assert.deepEqual(offered.slice(0, 1), ["Show stats"]);
+    assert.match(offered[1] ?? "", /^About swf2es/);
+    assert.equal(
+      await evaluate<boolean>(`(() => {
+        ${menuButtons}.at(-2).click();
+        const player = document.getElementById("player");
+        const shown = player.performanceMeter && !player.shadowRoot.querySelector(".meter").hidden;
+        player.performanceMeter = false;
+        localStorage.removeItem("swf2es.performanceMeter");
+        return shown;
+      })()`),
+      true,
+    );
 
     // Cross-origin isolated, as a shareable ByteArray's shared memory needs.
     assert.equal(await evaluate<boolean>("crossOriginIsolated"), true);
@@ -1133,6 +1420,8 @@ try {
     },
   );
 
+  await theme();
+
   // A SWF's workers run on Web Workers whose script the app's protocol serves, sharing a Mutex
   // and memory on its isolated page.
   await withApp(both, [workerMutex], async ({ stdout, until }) => {
@@ -1147,6 +1436,7 @@ try {
   });
 
   await remote();
+  await progress();
   await air();
 
   // Through proxies of the test's own: a SOCKS5 one with a password, and an HTTP one.

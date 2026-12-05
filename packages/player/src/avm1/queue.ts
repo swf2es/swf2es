@@ -5,6 +5,7 @@
 // and the blocks each queued action runs (docs/avm1.md, "The frame").
 import { avm1 } from "@swf2es/runtime";
 import type { DisplayObject, MovieClip } from "../display/display.js";
+import { ACTIONS } from "../display/places.js";
 import type { Avm1 } from "./avm1.js";
 import { ClipNative, nativeOf } from "./globals/MovieClip.js";
 import type { Avm1Swf } from "./swf.js";
@@ -244,7 +245,14 @@ export class ActionQueue {
       case CALL: {
         const cx = this.movie.activationOf(clip);
         if (cx !== null && q.object !== null) {
-          this.movie.rt.callMethod(cx, q.object, q.name, q.args, this.movie.version);
+          // A broadcast's, as the player's own, reaches the listeners SWF 5 does not see.
+          // The one queued is MovieClipLoader's onLoadInit, a class of SWF 7 whose
+          // broadcaster is hidden below it (globals/MovieClipLoader.ts).
+          const version =
+            q.name === "broadcastMessage"
+              ? Math.max(avm1.broadcastVersion(this.movie.version), 7)
+              : this.movie.version;
+          this.movie.rt.callMethod(cx, q.object, q.name, q.args, version);
         }
         break;
       }
@@ -253,7 +261,8 @@ export class ActionQueue {
         const object = q.object;
         if (cx !== null && object !== null) {
           this.movie.rt.call(cx, () => {
-            avm1.broadcastMessage(object, q.name, q.args, this.movie.version, (listener) => {
+            const version = avm1.broadcastVersion(this.movie.version);
+            avm1.broadcastMessage(object, q.name, q.args, version, (listener) => {
               const display = listener.display;
               return display instanceof ClipNative && this.movie.removed(display.target);
             });
@@ -297,9 +306,11 @@ export class ActionQueue {
   /** CallFrame: the actions of `clip`'s frame `frame`, run now in order, each with a pool of its own. */
   callFrame(clip: MovieClip, frame: number): void {
     const swf = this.movie.swfOf(clip);
-    for (const command of clip.timeline.frames[frame - 1] ?? []) {
-      if (command.type === "actions") {
-        for (const index of swf.list?.byTag.get(command.tag) ?? []) {
+    const timeline = clip.timeline;
+    const store = timeline.store;
+    for (let c = store.start(timeline, frame), end = store.end(timeline, frame); c < end; c++) {
+      if (store.kinds[c] === ACTIONS) {
+        for (const index of swf.list?.byTag.get(store.args[c]) ?? []) {
           this.runBlock(swf, index, [], clip);
         }
       }

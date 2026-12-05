@@ -572,8 +572,8 @@ function gradientBevel(
 
 /**
  * A glow or a shadow: the source's alpha blurred, truncated, times strength
- * (to 255) and alpha, in its colour, from the offset back for a shadow;
- * behind the source, or inside it for an inner one, or alone.
+ * (to 255), truncated, and alpha, rounded, in its colour, from the offset back
+ * for a shadow; behind the source, or atop it for an inner one, or alone.
  */
 function glow(result: Uint32Array, [a, r, g, b]: Int32Array[], moved: Int32Array, f: Filter): void {
   const shadow = f.kind === "dropShadow";
@@ -585,7 +585,7 @@ function glow(result: Uint32Array, [a, r, g, b]: Int32Array[], moved: Int32Array
   for (let i = 0; i < result.length; i++) {
     const blurA = moved[i];
     const sa = a[i];
-    const raw = Math.floor(Math.min(255, Math.floor(blurA * f.strength)) * f.alpha);
+    const raw = Math.round(Math.min(255, Math.floor(blurA * f.strength)) * f.alpha);
     const ga = f.inner ? Math.round((raw * sa) / 255) : raw;
 
     const gr = (cr * ga) / 255;
@@ -601,13 +601,13 @@ function glow(result: Uint32Array, [a, r, g, b]: Int32Array[], moved: Int32Array
       og = (gg * (255 - sa)) / 255;
       ob = (gb * (255 - sa)) / 255;
     } else if (f.inner && !f.knockout && !hide) {
-      // Over the source's straight colour by the glow's own alpha, the glow's in 255ths and the
-      // source's in 256ths, truncated; the source keeps its alpha, which then multiplies the
-      // colour back in (apply-filter-inner, fitted to adl's pixels).
+      // Over the source's straight colour by the glow's own alpha, the glow's rounded and the
+      // source's in 256ths truncated; the source keeps its alpha, which then multiplies the
+      // colour back in (apply-filter-inner and inner-glow-transparent, fitted to adl's pixels).
       const keep = 256 - raw;
       const p = unmultiply(((sa << 24) | (r[i] << 16) | (g[i] << 8) | b[i]) >>> 0);
       const mix = (c: number, shift: number) =>
-        Math.floor((c * raw) / 255 + (((p >>> shift) & 0xff) * keep) / 256);
+        Math.round((c * raw) / 255) + Math.floor((((p >>> shift) & 0xff) * keep) / 256);
       result[i] = premultiply(
         ((sa << 24) | (mix(cr, 16) << 16) | (mix(cg, 8) << 8) | mix(cb, 0)) >>> 0,
       );

@@ -1,0 +1,164 @@
+---
+// The home page's foot, across the window: the project and a line on it at the left, its
+// links in columns at the right, and under a rule the build the site was made from, who
+// designed it and its licence.
+import { base, facts, guide, REPOSITORY } from "../../site.ts";
+
+const columns = [
+  {
+    name: "Guide",
+    links: [
+      { label: "Install", href: guide },
+      { label: "From a CDN", href: `${base}docs/from-a-cdn/` },
+      { label: "Compile ahead of time", href: `${base}docs/compile-ahead-of-time/` },
+      { label: "On the desktop", href: `${base}docs/play-a-swf-on-the-desktop/` },
+    ],
+  },
+  {
+    name: "Site",
+    links: [
+      { label: "Player", href: `${base}play/` },
+      { label: "Compatibility", href: `${base}compatibility/` },
+      { label: "Licences", href: `${base}notices/` },
+    ],
+  },
+  {
+    name: "Project",
+    links: [
+      { label: "GitHub", href: REPOSITORY },
+      { label: "Releases", href: `${REPOSITORY}/tags` },
+      { label: "Issues", href: `${REPOSITORY}/issues` },
+      { label: "npm", href: "https://www.npmjs.com/package/swf2es" },
+    ],
+  },
+];
+---
+
+<footer class="site-footer">
+  <div class="inner">
+    <div class="top">
+      <div class="brand">
+        <a class="name" href={base}>
+          <img src={`${base}icon.svg`} alt="" width="22" height="22" />
+          swf2es
+        </a>
+        <p>Plays SWF files in the browser, their ActionScript compiled to JavaScript.</p>
+      </div>
+      {
+        columns.map((column) => (
+          <nav class="column" aria-label={column.name}>
+            <strong>{column.name}</strong>
+            {column.links.map((link) => (
+              <a href={link.href}>{link.label}</a>
+            ))}
+          </nav>
+        ))
+      }
+    </div>
+    <div class="bottom">
+      <span>swf2es {facts.version}, built from <code>{facts.build}</code></span>
+      <span>Site design by <a href="https://github.com/Sxip">Sxip</a></span>
+      <span>Apache-2.0</span>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    border-top: 1px solid var(--swf2es-line);
+    font-size: 0.875rem;
+  }
+
+  .inner {
+    max-width: 80rem;
+    margin: 0 auto;
+    padding: 4rem 1rem 2rem;
+  }
+
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 11rem));
+    gap: 2.5rem 2rem;
+  }
+
+  .name {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--swf2es-text);
+    font-size: 1rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .name img {
+    border-radius: 0.3125rem;
+  }
+
+  .brand p {
+    max-width: 20rem;
+    margin-top: 1rem;
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  strong {
+    margin-bottom: 0.25rem;
+    font-weight: 500;
+  }
+
+  .column a {
+    color: var(--swf2es-muted);
+    text-decoration: none;
+    transition: color 0.15s ease;
+  }
+
+  .column a:hover {
+    color: var(--swf2es-text);
+  }
+
+  .bottom {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    margin-top: 3.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--swf2es-line);
+    color: var(--swf2es-faint);
+    font-size: 0.8125rem;
+  }
+
+  .bottom a {
+    color: inherit;
+  }
+
+  .bottom a:hover {
+    color: var(--swf2es-text);
+  }
+
+  code {
+    font-size: inherit;
+  }
+
+  @media (max-width: 48rem) {
+    .top {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .brand {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .column a {
+      transition: none;
+    }
+  }
+</style>

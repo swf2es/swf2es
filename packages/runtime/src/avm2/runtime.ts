@@ -12,6 +12,7 @@
 // derives one (docs/architecture/compiler.md, "Modules and the bootstrap").
 
 import { API_VERSION, checkApiVersion } from "@swf2es/format";
+import { FlashRandom } from "../random.js";
 import { AmfClasses } from "./amf-classes.js";
 import { ArrayConversion } from "./array-conversion.js";
 import type { MethodName, PropertyName, Ref, WritableName } from "./as3-types.js";
@@ -35,7 +36,9 @@ import {
 import { type DictionaryKeys, NAMED } from "./dictionary-keys.js";
 import { compileUnit, Domain, definitionNames, findScript, type Script } from "./domain.js";
 import { isViewRangeError, SharedMemoryView } from "./domain-memory.js";
+import { ArgumentsProperties } from "./dynamic-properties.js";
 import {
+  ARGUMENTS_HIDDEN,
   continues,
   dictionaryAt,
   type Enumeration,
@@ -45,10 +48,12 @@ import {
   forgetStep,
   INT_ATOM_LIMIT,
   nextIndex,
+  ownHidden,
   ownNames,
   pairIndex,
   pairOf,
   sparseElement,
+  stepValue,
   traitsAt,
   walkless,
 } from "./enumeration.js";
@@ -201,6 +206,20 @@ function isScriptObject(v: Value): boolean {
 /** The name avmplus' getUintProperty looks a number up by: public, at every version. */
 const ELEMENT_NAME = new Multiname(CONSTANT_MultinameL, [publicNs], [255], null, false);
 
+/** Whether prototype `p` has `name` of its own, as protoOwn finds it, with one lookup. */
+function protoHas(p: AsObject, name: string): boolean {
+  const a: Value[] | undefined = p.$a;
+  if (a !== undefined) {
+    const i = arrayIndex(name);
+    if (i >= 0) {
+      return i in a;
+    }
+  }
+
+  const d: Map<string, Value> | null | undefined = p.$d;
+  return d ? d.has(name) : false;
+}
+
 function dynamicValue(o: AsObject, name: string): Value {
   const d: Map<string, Value> | null | undefined = o.$d;
   if (!d) {
@@ -269,6 +288,8 @@ export class Runtime {
   view: DataView | SharedMemoryView = this.scratchMemory;
   memoryProvider: AsObject | null = null;
   private refresh: (() => void) | null = null;
+  /** Math.random's generator, which Number.random and float.random share, as avmplus' Math seed. */
+  readonly random = new FlashRandom();
   /** ByteArray.defaultObjectEncoding: AMF3 until set. */
   defaultObjectEncoding = 3;
   /** ObjectEncoding.dynamicPropertyWriter: what writes a dynamic object's own properties in AMF3, if anything. */
@@ -685,7 +706,7 @@ export class Runtime {
       for (const [d, factory, id, , params] of script.desc.traits.methods) {
         const method = withId(factory(this.empty, this.scriptSuper), id);
         this.keepStatic(factory, method);
-        installMethod(this, traits.methodHome(3), d, method, factory, params);
+        installMethod(this, traits, d, method, factory, params);
       }
 
       // Caches keep the methods.
@@ -724,6 +745,7 @@ export class Runtime {
       script.state = 2;
       if (script === this.toplevel) {
         this.arrayConversion.noteConversions();
+        this.noteObjectToString();
       }
     }
 
@@ -1123,6 +1145,22 @@ export class Runtime {
 
   /** What Number(array) runs unless a script replaced it. */
   private readonly arrayConversion = new ArrayConversion();
+
+  /**
+   * Object.prototype.toString as the script defining Object leaves it,
+   * before any other script runs, or NOT_FOUND: what builtinObjectString
+   * looks for.
+   */
+  private objectToString: Value = NOT_FOUND;
+
+  /** Notes Object.prototype.toString, once the script defining Object has set it. */
+  private noteObjectToString(): void {
+    const prototype: AsObject | undefined = this.objectTraits.cls?.$prototype;
+    const f = prototype?.$d?.get("toString");
+    if (f?.$f) {
+      this.objectToString = f;
+    }
+  }
 
   /** The builtin Array class's instance traits, once its static initializer has run. */
   private arrayTraits: Traits | null = null;
@@ -1672,9 +1710,18 @@ export class Runtime {
     fillCache(head, o, traits, b, mn);
   }
 
-  /** Method `id` of `o` bound to it, the same function each time. */
+  /** Method `id` of `traits`, a class `o` is an instance of, bound to `o`, the same function each time. */
   methodClosure(o: Value, traits: Traits, id: number): AsObject {
-    const method: Method = traits.proto[methodKey(id)];
+    return this.boundClosure(o, traits.proto[methodKey(id)], traits);
+  }
+
+  /**
+   * `method` bound to `o`, the same function each time, whose module
+   * (moduleOf) is its receiver's class's, as avmplus has a bound method's
+   * code context, whichever class it was found through first; `traits`'s
+   * for a receiver with no class of its own.
+   */
+  private boundClosure(o: Value, method: Method, traits: Traits): AsObject {
     const key = typeof o === "object" ? o : traits.proto;
     let byMethod = this.closures.get(key);
     if (!byMethod) {
@@ -1701,7 +1748,7 @@ export class Runtime {
       f.$id = (method as Method & { $id?: number }).$id ?? 0;
       f.$closure = true;
       // Whose method it is, for moduleOf.
-      f.$of = traits;
+      f.$of = this.receiverTraits(o) ?? traits;
       if (typeof o === "object") {
         byMethod.set(method, f);
       }
@@ -1846,7 +1893,7 @@ export class Runtime {
       }
 
       // A name deleted is enumerable again when set anew, as avmplus has it.
-      o.$dontEnum?.delete(name);
+      ownHidden(o)?.delete(name);
       return o.$d ? o.$d.delete(name) || true : false;
     }
 
@@ -1937,14 +1984,64 @@ export class Runtime {
       return this.hasProperty(o, publicQname(this.nameString(key), this.userVersions));
     }
 
-    const name = this.toString(key);
+    const name = this.builtinObjectString(key) ?? this.toString(key);
     for (let p = this.protoOf(o); p; p = p.$p) {
-      if (this.protoOwn(p, name) !== NOT_FOUND) {
+      if (protoHas(p, name)) {
         return true;
       }
     }
 
     return false;
+  }
+
+  /** Whether `traits`, `o`'s, bind `mn`, which fills its cache for `o` as callProperty does. */
+  private binds(o: AsObject, traits: Traits, mn: Multiname): boolean {
+    const b = traits.find(mn);
+    this.fill(o, traits, b, mn);
+    return b !== 0;
+  }
+
+  /**
+   * What `key` converts to a string as, if that is Object.prototype's
+   * builtin toString's "[object Name]": no binding, no dynamic property of
+   * its own and none of a prototype before the builtin's gives it another
+   * toString, which no script has replaced. That function, called, does
+   * nothing but give this. Null for any other key, whose toString is called.
+   */
+  private builtinObjectString(key: AsObject): string | null {
+    const f = this.objectToString;
+    const traits: Traits | undefined = key.$traits;
+    // Traits whose names fillCache never caches (a Vector's, a ByteArray's)
+    // would be looked up here and again by the toString call: they take it.
+    if (
+      f === NOT_FOUND ||
+      traits === undefined ||
+      traits.properties !== null ||
+      traits.refusesNames ||
+      traits.getIndex !== undefined ||
+      traits.index !== undefined ||
+      key.$it !== undefined ||
+      key.$f !== undefined ||
+      key.$d?.has("toString")
+    ) {
+      return null;
+    }
+
+    // No binding of its own, as callProperty finds one, by its cache.
+    const mn = this.stringPrimitiveOrder[0];
+    const e = cached(traits, mn);
+    if (e !== null ? e.kind !== IC_Dynamic : this.binds(key, traits, mn)) {
+      return null;
+    }
+
+    for (let p: AsObject | null = key.$p; p; p = p.$p) {
+      const v = this.protoOwn(p, "toString");
+      if (v !== NOT_FOUND) {
+        return v === f ? traits.instanceString() : null;
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -2484,10 +2581,30 @@ export class Runtime {
     }
 
     if (cls.$it.uninstantiable) {
-      throw this.error("ArgumentError", 2012, cls.$it.name);
+      throw this.cantInstantiate(cls.$it.name);
     }
 
     return cls.$it.instance();
+  }
+
+  /**
+   * A class AS3 may not construct, as a native factory makes it: its
+   * instance and constructor, past the class's construct hook and the
+   * checks of a construct="abstract" or "restricted" class.
+   */
+  constructNative(cls: AsObject, args: Value[] = []): AsObject {
+    const o = cls.$it.instance();
+    cls.$it.proto.$init.apply(o, args);
+    return o;
+  }
+
+  /**
+   * #2012 for the class named `name`, as ScriptObject::throwCantInstantiateError
+   * words it: the local name of the class object's traits, "Name$".
+   */
+  cantInstantiate(name: string): Value {
+    const colons = name.lastIndexOf("::");
+    return this.error("ArgumentError", 2012, `${colons < 0 ? name : name.slice(colons + 2)}$`);
   }
 
   /** A class called as a function: a conversion for the builtins, else a coercion. */
@@ -2555,25 +2672,66 @@ export class Runtime {
 
   /**
    * A method's `arguments`: every argument it was called with, declared or
-   * not, and as `callee`, not enumerable, the method's Function object,
-   * the one a newfunction made for it, so that `arguments.callee === f`,
-   * else one made for it once, as avmplus' MethodClosure is.
+   * not, and as `callee`, not enumerable, the method's Function object
+   * (calleeOf), made only when the name is first read.
    */
-  arguments(args: IArguments, callee: Method): AsObject {
-    const o = this.array(Array.prototype.slice.call(args));
-    let f = this.functionObjects.get(callee);
-    if (!f) {
-      f = this.newFunctionObject(callee, null);
-      this.functionObjects.set(callee, f);
-    }
-
-    o.$d.set("callee", f);
-    o.$dontEnum = new Set(["callee"]);
+  arguments(args: IArguments, callee: Method, receiver?: Value): AsObject {
+    const properties = new ArgumentsProperties(this, callee, receiver);
+    const o = (this.arrayTraits ?? this.builtinTraits("Array")).instance(properties);
+    o.$a = Array.prototype.slice.call(args);
+    o.$dontEnum = ARGUMENTS_HIDDEN;
     return o;
   }
 
-  /** Each method's Function object, by the method, for arguments.callee. */
+  /**
+   * arguments.callee of method `callee` called on `receiver`, as avmplus'
+   * createArguments gives it: a function's own Function object, the one a
+   * newfunction made for it, so that `arguments.callee === f`; else the
+   * method bound to its receiver, the one MethodClosure avmplus keeps for
+   * a method and a receiver, so that a class's or a script's method's
+   * callee is the closure a read of it gives (`arguments.callee ==
+   * this.m`), and a constructor's or an initializer's, read of nothing,
+   * still calls it on its object. A method with no object to bind gets
+   * a Function of its own, made once.
+   */
+  calleeOf(callee: Value, receiver: Value): Value {
+    const method = callee as Method;
+    const f = this.functionObjects.get(method);
+    if (f) {
+      return f;
+    }
+
+    if (typeof receiver === "object" && receiver !== null) {
+      const home = this.homes.get(method);
+      return home
+        ? this.methodClosure(receiver, home.traits, home.id)
+        : this.boundClosure(receiver, method, this.traitsOf(receiver));
+    }
+
+    let unbound = this.unboundCallees.get(method);
+    if (!unbound) {
+      unbound = this.newFunctionObject(method, null);
+      this.unboundCallees.set(method, unbound);
+    }
+
+    return unbound;
+  }
+
+  /** Each function's Function object, by its code, as newfunction made it. */
   private readonly functionObjects = new WeakMap<Method, AsObject>();
+
+  /** The callee a method gets with no object to bind it to, by the method. */
+  private readonly unboundCallees = new WeakMap<Method, AsObject>();
+
+  /** Where each installed method is, by the method and by its bound form, for arguments.callee. */
+  private readonly homes = new WeakMap<Method, { traits: Traits; id: number }>();
+
+  /** Notes method `f`, and `bound`, its form for a bound call, as `traits`' method at dispatch id `id`. */
+  installed(f: Method, bound: Method, traits: Traits, id: number): void {
+    const home = { traits, id };
+    this.homes.set(f, home);
+    this.homes.set(bound, home);
+  }
 
   newFunction(factory: Factory, scope: Scope, id = 0): AsObject {
     const method = factory(scope, null);
@@ -2733,8 +2891,8 @@ export class Runtime {
   }
 
   /** See definitionNamed in definitions.ts. */
-  definitionNamed(qualified: string, domain: Domain): Value {
-    return definitionNamed(this, qualified, domain);
+  definitionNamed(qualified: string, domain: Domain, versions?: readonly number[] | null): Value {
+    return definitionNamed(this, qualified, domain, versions);
   }
 
   /** See definingAbc in definitions.ts. */
@@ -3393,6 +3551,15 @@ export class Runtime {
   }
 
   nextValue(o: Value, index: number): Value {
+    // An Array's element, a Dictionary's value or a dynamic property's, as
+    // nearly every value a for each reads: a method this small the engine
+    // inlines into the loop, and the rest apart keeps what it inlines.
+    const value = stepValue(o, index, this.arrayTraits, NOT_FOUND, this);
+    return value !== NOT_FOUND ? value : this.nextValueOf(o, index);
+  }
+
+  /** nextValue of anything else, or of a step that does not go on from the last. */
+  private nextValueOf(o: Value, index: number): Value {
     const traits: Traits | undefined = traitsAt(o, index);
     if (!continues(o, index)) {
       const properties = traits?.properties;
@@ -3774,16 +3941,16 @@ export class Runtime {
     return r;
   }
 
-  get noBody(): Factory {
-    return noBodyFactory(this);
+  noBody(name: string): Factory {
+    return noBodyFactory(this, name);
   }
 
   get unverified(): Factory {
     return unverifiedFactory(this);
   }
 
-  verifyError(id: number): Factory {
-    return verifyErrorFactory(this, id);
+  verifyError(id: number, ...args: Value[]): Factory {
+    return verifyErrorFactory(this, id, args);
   }
 
   isPrimitive(v: Value): boolean {

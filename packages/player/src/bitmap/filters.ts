@@ -39,13 +39,16 @@ export const filtersDrawn: ReadonlySet<string> = new Set([
  * How far adl's rect for a blur of `quality` passes reaches, a blur below
  * 1 counting as 1: the passes' spread, which grows slower than their
  * number, as a float, times the blur; for a blur that rounded up from a
- * quarter, for the others half to even from a half, as x87 rounds.
+ * quarter, for the others half to even from a half, as x87 rounds. The
+ * bitmap adl draws a display object's filters into on the stage reaches
+ * as far but for those others rounded half up (`onScreen`), so a glow of
+ * 4 reaches 3 there and 2 in generateFilterRect's rect.
  */
 const PASS_SPREADS = [
   1.0, 2.1, 2.7, 3.1, 3.5, 3.8, 4.0, 4.2, 4.4, 4.6, 5.0, 6.0, 6.0, 7.0, 7.0,
 ].map((spread) => Math.fround(spread) / 2);
 
-function spreadOf(blur: number, quality: number, kind: string): number {
+function spreadOf(blur: number, quality: number, kind: string, onScreen: boolean): number {
   if (quality < 1) {
     return 0;
   }
@@ -57,11 +60,15 @@ function spreadOf(blur: number, quality: number, kind: string): number {
 
   const v = x + 0.5;
   const whole = Math.floor(v);
-  return v - whole === 0.5 ? whole + (whole % 2) : Math.round(v);
+  return v - whole === 0.5 ? whole + (onScreen ? 1 : whole % 2) : Math.round(v);
 }
 
-/** How far a filter's rect reaches past what it filters, each way, before any offset: [x, y], whole pixels. */
-function reach(f: Filter): [number, number] {
+/**
+ * How far a filter's rect reaches past what it filters, each way, before
+ * any offset: [x, y], whole pixels; on the stage where `onScreen`
+ * (spreadOf).
+ */
+function reach(f: Filter, onScreen: boolean): [number, number] {
   switch (f.kind) {
     case "convolution":
       return [f.matrixX >> 1, f.matrixY >> 1];
@@ -74,7 +81,10 @@ function reach(f: Filter): [number, number] {
         : [0, 0];
   }
 
-  return [spreadOf(f.blurX, f.quality, f.kind), spreadOf(f.blurY, f.quality, f.kind)];
+  return [
+    spreadOf(f.blurX, f.quality, f.kind, onScreen),
+    spreadOf(f.blurY, f.quality, f.kind, onScreen),
+  ];
 }
 
 /** Where adl's offsets in 256ths run out: the most a part of one reaches, as -2^23 - 256. */
@@ -135,13 +145,14 @@ export function isInner(f: Filter): boolean {
 }
 
 /**
- * The rect a filter makes of `rect`, as generateFilterRect gives it: grown
- * by its reach; a shadow's, inner too, by its offset where it moves and
- * less it on the other side, never inward; a bevel's by the offset's size
- * both ways.
+ * The rect a filter makes of `rect`, as generateFilterRect gives it, or
+ * as the bitmap of a display object's filters on the stage covers where
+ * `onScreen` (spreadOf): grown by its reach; a shadow's, inner too, by its
+ * offset where it moves and less it on the other side, never inward; a
+ * bevel's by the offset's size both ways.
  */
-export function filterRect(rect: PixelRect, f: Filter): PixelRect {
-  const [rx, ry] = reach(f);
+export function filterRect(rect: PixelRect, f: Filter, onScreen = false): PixelRect {
+  const [rx, ry] = reach(f, onScreen);
   let [left, right, top, bottom] = [rx, rx, ry, ry];
   if (f.kind === "dropShadow" || f.kind === "gradientGlow") {
     const [ox, oy] = offsetOf(f);
@@ -765,13 +776,15 @@ export function paddedDistance(distance: number): number {
 }
 
 /**
- * How far a gradient filter's rect grows past a display object in stage
- * pixels, as applyFilter's does: left, top, right, bottom.
+ * How far a filter's rect grows past a display object in stage pixels, as
+ * applyFilter's does, or as its bitmap on the stage does where `onScreen`
+ * (filterRect): left, top, right, bottom.
  */
-export function filterGrowth(f: Filter): number[] {
+export function filterGrowth(f: Filter, onScreen = false): number[] {
   const rect = filterRect(
     { x: 0, y: 0, width: 1, height: 1 },
     { ...f, distance: paddedDistance(f.distance) },
+    onScreen,
   );
   return [-rect.x, -rect.y, rect.x + rect.width - 1, rect.y + rect.height - 1];
 }

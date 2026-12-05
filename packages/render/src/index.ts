@@ -8,8 +8,14 @@ export {
   HELD,
   HOLD_POP,
   HOLD_PUSH,
+  LAYER_FILTERED,
   LAYER_POP,
   LAYER_PUSH,
+  LAYER_SOLID,
+  modeWithBelow,
+  operandBelow,
+  operandMode,
+  operandSolid,
   RUN,
   STENCIL_POP,
   STENCIL_PUSH,
@@ -35,6 +41,8 @@ export {
   type GeometryHandle,
   GLYPH_FLOATS,
   IDLE_FRAMES,
+  RELEASE_FRAMES,
+  TARGET_TEXEL,
 } from "./geometry.js";
 export { KEEP_IDLE_FRAMES, type KeepHandle, Keeps } from "./keeps.js";
 export {
@@ -45,12 +53,26 @@ export {
   wholeBitmap,
 } from "./measure.js";
 export { plan } from "./plan.js";
+export {
+  RAMP_BYTES,
+  RAMP_COLORS,
+  RAMP_COUNT,
+  RAMP_LINEAR,
+  RAMP_RATIOS,
+  RAMP_STOPS,
+  rampOf,
+  TO_LINEAR,
+} from "./ramps.js";
 export { type ColorRow, ROW_FLOATS, ROWS_A_LINE, Rows } from "./rows.js";
 export {
   ADD,
   ALPHA,
   ALPHA_MASK,
+  BELOW_CLEARED,
+  BELOW_INVERTED,
+  BELOW_SUBTRACTED,
   BLEND_NAMES,
+  blendsDirect,
   CLAMP,
   DARKEN,
   DIFFERENCE,
@@ -74,6 +96,7 @@ export {
   NORMAL,
   OVERLAY,
   PLANE,
+  RADIAL_FILL,
   REPEAT,
   SCREEN,
   SceneList,
@@ -84,4 +107,5 @@ export {
   WHOLE_ALIASED,
   WHOLE_SMOOTH,
 } from "./scene.js";
+export { firstDifference, type Span, spanDifference } from "./spans.js";
 export { KEEP_FRAMES, type TextureData, type TextureHandle, Textures } from "./textures.js";

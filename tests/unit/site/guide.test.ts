@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fenced, guidePages, rewriteLinks } from "../../../apps/site/guide.ts";
+import { fenced, guidePages, rewriteLinks, summary, topHeading } from "../../../apps/site/guide.ts";
 
 const GUIDE = `# Using it
 
@@ -136,4 +136,30 @@ test("the introduction's headings are numbered with the first section's, on the 
     "",
   );
   assert.match(pages[0].body, /\[second\]\(#note-1\)/);
+});
+
+test("a summary is the first sentence of prose, past code, lists and reference definitions", () => {
+  assert.equal(summary("```sh\nrun it\n```\n\nIt runs. Then more."), "It runs.");
+  // Going on from the command above it, it starts its sentence.
+  assert.equal(summary("```sh\nx\n```\n\nwrites the files. More."), "Writes the files.");
+  assert.equal(
+    summary("[x]: https://host/\n\n+ an item\n* another\n1. a step\n\nProse here."),
+    "Prose here.",
+  );
+  assert.equal(
+    summary("Use one (e.g. a SWF, i.e. a file) here. Then."),
+    "Use one (e.g. a SWF, i.e. a file) here.",
+  );
+  assert.equal(
+    summary("Plain [link](x.md), `code` and *emphasis*: more."),
+    "Plain link, code and emphasis.",
+  );
+});
+
+test("headings move together to their top level, code left as it is", () => {
+  assert.equal(
+    topHeading("### A\ntext\n#### B\n```sh\n# a comment\n```\n### C", 2),
+    "## A\ntext\n### B\n```sh\n# a comment\n```\n## C",
+  );
+  assert.equal(topHeading("no headings", 2), "no headings");
 });

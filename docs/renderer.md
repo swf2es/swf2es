@@ -95,7 +95,9 @@ order, an entry a drawable or a boundary:
   snapping, hairline strokes). Textured fills are geometries too, their
   texels in the vertices.
 - **Rows:** a row is an object's concatenated transform and colour
-  transform (`rows.ts`: the linear part, the translation, the colour
+  transform (`rows.ts`: the linear part, the translation, the line a
+  ramp kept as a line texture is read on and, for a radial gradient, its
+  focal point and least entry (float 7, `Rows.radial`), the colour
   transform's multipliers and offsets), four texels of a float texture
   uploaded once a frame.
 - **Boundaries:** push and pop of a filter layer, a blend layer, a mask
@@ -106,10 +108,109 @@ order, an entry a drawable or a boundary:
   ended in `ALPHA_MASK`, which composites it onto that layer by its alpha
   ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)).
 
-The view writes the list and its rows anew each frame. Keeping a span of
-the list for a subtree that did not change, and writing only rows on a
-frame where only transforms or colours changed, is not built; it waits
-for a profile that shows the walk worth it.
+The view writes the list and its rows anew each frame.
+
+### Spans
+
+An object's **span** is the stretch of the scene list and of the rows
+its subtree wrote in a frame (`scene/spans.ts`). On a busy real-content
+recording the walk visits about 5,000 objects a frame, of which about
+57 (1%) changed, and a walk of only what changed would visit about 300
+(6%); no frame changes transforms and colours alone. So the walk takes
+an unchanged subtree's span from the frame before, its rows moved to
+where they land now (`SceneList.appendDraws`, `Rows.append`), rather than
+walk it again, and walks only what changed.
+
+A span stands for its object only where nothing it was drawn from can
+have changed:
+
+- the object and everything in it unchanged (`clean`: its flags, and
+  `descendantsDirty`, which `invalidate` sets up to the root);
+- the same parent's transform on the stage and colour from its ancestors,
+  compared as numbers, which line stretch, hairlines' width, drawTriangles'
+  facing and bitmaps' whole pixels follow;
+- the same kept outputs' generation: the view's scale, quality and screen
+  scale;
+- every geometry and texture it names still kept, of the generation it
+  had (`Registry.generation`), not let go of and handed out again;
+- nothing in it that draws by more than that (`plain` in `view.ts`): it is
+  all containers, shapes and bitmaps, with no filter, blend, mask, scroll
+  rectangle, 9-slice grid, 3D transform, bitmap cache, stale shape, clip
+  layer or mask's part, and no paint still to come, shader fill or line
+  that stroked to nothing; and it is walked on the stage, not inside an
+  alpha mask, a sliced owner or a blend's only child. The object must be
+  plain now as well as then: the mask walker clears a mask's flags where
+  the mask is used, which may come before its own place on the list, so
+  an object made a mask there is unflagged at its place (the checked
+  mode's first find, on `mask-ancestors` and `avm1-script-masks`).
+
+A context lost and given back drops every span. A 3D object's pass and
+`BitmapData.draw`'s walk from roots of their own into lists of their own
+(`Planes.enter`, the view's `drawScene`), and neither read nor write the
+stage's spans nor the frame before's list they name. Spans follow the
+objects' flags, which a stage's walk clears: a view's spans are read only
+where it walked its display list last (`Spans.begin`, by the list's
+topmost object), so several views of one list, as tests make, walk it
+whole each frame.
+
+Each frame keeps the list and rows the frame before wrote beside its own,
+and the walk writes each object's span as it goes, on the object
+(`DisplayObject.span`, which names its view by a number). An object
+whose span stands for it is not walked: its span is copied, its rows
+moved, every geometry and texture it names used this frame as a walk
+would use them, so that what is drawn keeps its idle frames
+(`IDLE_FRAMES`), and its span noted where it now lies.
+
+What a span stands under is noted once for a parent's children rather
+than for each (`Spans.under`): the transform on the stage and the colour
+they are drawn under at the parent's walk, which their spans written then
+stand under alike while the parent is the one they had. Where it is not
+what they stood under the frame before, as under a parent that moved,
+none of its children's spans is read, nor written. A subtree taken whole
+carries its descendants' spans with it: a parent's walk finds its
+children's spans where they were written, moved as far as its own span
+and those holding it were moved since (`Context`), so that a part
+changed in a character that stood still, taken whole for frames, walks
+the character and that part, and copies the character's other parts.
+A container's span is found inside its parent's that way only where that
+parent is the one it had when its span was written: one moved to another
+parent standing alike, after a frame that carried one parent down the
+list and not the other, would find its children's spans where the new
+parent's copy moved them, not where they lie. Only containers carry what
+their children stand under (`Children`); a leaf's span is its place in the
+lists and its parent.
+Lines are let go of by their geometries' last use rather than the line
+cache's own (`LineCache`'s trim), as a span drawing them never asks the
+cache.
+
+On `bench.ts --still-crowd 400`, where 31 of 5,210 objects change a
+frame, the walk visits 47 objects, what a walk of only what changed
+would visit, against 5,210 before; `--town 100` 4,942 against 6,442 (a
+walk of what changed, 4,922); `--branches 64` 117 against 8,258.
+
+The walk is what clears flags and takes morphs' ratios, which bounds and
+hit tests follow; an object not walked has nothing of either pending, as
+its flags say, which is what `descendantsDirty` promises, as for a hidden
+subtree.
+
+The view's `checked` option (`RenderView.checkSpans`, which `pnpm
+test:checked`'s pages set) walks each object whose span was copied as
+well, where no span is copied nor written, compares the walk with the
+copy entry for entry and row for row (`spanDifference`), takes the walk
+off and throws where they differ, naming the object copied, the object in
+it whose draws or rows differ first, and the first entry and row that
+differ. An object found changed under one whose flags said nothing in it
+had throws too, unless it is hidden and draws nothing (a video's new
+picture flags its ancestors only up to the first hidden one, so that a
+hidden video playing does not wake the stage), and a copy whose draws'
+geometries and textures it did not itself use this frame, before the walk
+uses them and would hide it. `tests/player/spans.ts` breaks a span on
+purpose, a drawing changed with no flag set, and sees it caught;
+`tests/player/spans-fuzz.ts` makes seeded random changes and compares
+each frame with a view that takes no span.
+
+Video is not plain, and stays so: a video's new picture flags its object
+(`VideoObject`) without telling its ancestors, which a span would miss.
 
 ### The planner
 
@@ -153,12 +254,75 @@ whose entries go once unused for their idle frames:
 
 - **Geometries** (`geometry.ts`): fills and lines as the native module
   writes them, copied once into the atlas's vertex and index buffers
-  (`webgl/atlas.ts`), those a frame adds staged and uploaded together, a
-  hole left where one goes and the atlas packed again once the holes
-  outweigh what is live; an atlas left empty is filled again from its
-  start, in the buffers it has. An atlas that outgrows its
-  largest buffer starts again with only what is live, rather than
-  failing.
+  (`webgl/atlas.ts`, one page of them for now), those a frame adds staged
+  and uploaded together. Once a copied geometry too large to merge (more
+  than 256 vertices or 1,024 indices, or a mesh) has stood three of the registry's
+  frames (`RELEASE_FRAMES`), the registry lets go of its arrays
+  (`Geometries.release`; only after a copy into a context not known to be
+  lost, so frames drawn while it is flagged lost keep theirs, and a view
+  with no GPU backend keeps them all; arrays let go of after copies in
+  Chrome's window before it flags a loss are rebuilt by the restore), and
+  the atlas keeps only its indices, counted from its first vertex, in a
+  copy of their own, 16 bits where they fit (`Place.local`): what moving
+  it or merging it needs, as WebGL copies index buffers only as they are
+  and cannot add to them. A
+  geometry drawn anew each frame, as a script's drawing redrawn every
+  frame is, goes whole before then: copying the indices of 1,600 such
+  geometries a frame (`bench.ts --redraw 800`) took a millisecond.
+
+  One small enough to merge (below) keeps its arrays: a moving scene makes
+  its runs anew every frame or few, and staging them needs them. Copying
+  each such geometry's vertices from the atlas on the GPU instead, a copy
+  for each, made a frame of `--timelines 400` some 6,400 copies and the GL
+  wait nearly twice as long (0.1.35); and letting a still scene's go and
+  tessellating them again when its runs change, or when the stream is
+  made anew, stalled a frame for each such change.
+
+  Only a short-lived one, whose owner lets it go within fewer idle frames
+  than `IDLE_FRAMES` (text's glyph quads, after 8), goes when it has been
+  drawn once (`Place.batch.draws`, counted as the runs gather it, an entry
+  once a frame), and no longer merges. A text changed every frame makes
+  new quads each frame, and keeping their arrays till they went idle
+  (0.1.36) let them outlive two of V8's young collections, so that the old
+  generation's sweeps of their many buffers stalled frames by up to
+  100 ms (`players.ts drawing`, text-800). A still label is drawn again
+  and keeps them. The batch a geometry merged by (`Place.batch`) lets go
+  of the arrays as it is let go of: one let go of in the old generation,
+  where V8 can come to allocate batches once a still scene's have lived
+  long (it pretenures what mostly survives), held its arrays through
+  every young collection till the next full one, which alone kept
+  text-800's frames stalling after its still scenes.
+
+  Letting go of every geometry drawn once, whatever its owner, would have
+  freed a large application's art shown for a frame (`--drawn-once 27000
+  --per-frame 45`, 68.6 MB of arrays to 3.0), but nothing in a geometry's
+  first frames tells that from a stroke a timeline played by a few
+  instances makes at a scale, drawn for a frame and again a loop later:
+  once let go of, it never merged again, and with it its whole run
+  (`--timelines 20 --apart`: GL wait 0.9 to 4.0 ms on SwiftShader). So a
+  shape's geometry drawn once keeps its arrays till it goes idle, and that
+  memory stays; keeping the CPU copy in a mirror of the atlas's pages
+  instead of in each geometry's arrays would free it without the cliff.
+
+  A geometry whose owner changes its arrays in place, a 3D object's quad, is added to be kept
+  (`add`'s `keep`). A geometry let go of leaves holes, kept sorted
+  and merged with their neighbours (`webgl/free-ranges.ts`); what is added
+  goes at the top while it fits, so that a frame's additions lie in a row
+  and go up in one upload, then in the first hole that holds it. Only what
+  finds no room packs the atlas again, into buffers twice what is live,
+  its geometries' vertices moved on the GPU (`copyBufferSubData`, through
+  a copy of the old store, which a new one replaces) and their indices
+  written again from their copies: packing it again for its holes
+  alone copied and uploaded every geometry, tens of megabytes, every few
+  seconds of a busy SWF. An atlas left empty is filled again from its
+  start, in the buffers it has. Advanced text's glyph quads are kept and
+  moved alike in an atlas of their own. On a busy real-content recording
+  the arrays let go of, of geometries too large to merge, were about 12
+  to 15 MB, and the page's array buffers after a full collection went
+  from 88 to 92 MiB to 79 to 81; on `bench.ts --still-shapes 2000`, 2,000
+  distinct shapes standing still, from 41.7 to 33.8 MB, two thirds of
+  its geometries' bytes being in ones small enough to merge; `--town 200`, all of whose
+  geometries merge, holds what it did.
 - **Textures** (`textures.ts`): bitmaps, device text, gradients, their
   pixels uploaded and then let go of on the CPU
   (`webgl/gpu-textures.ts`).
@@ -193,7 +357,26 @@ whose entries go once unused for their idle frames:
   addressing reading `vc[]` by a vertex's value as its programs ask.
 
 After a lost context everything is made again from what the player
-keeps, as it is for Stage3D.
+keeps, as it is for Stage3D. The geometries whose arrays were let go of
+are lost with it: the registry rebuilds them (`Geometries.lost`, through
+`Geometries.rebuild`, the entry point any reader of arrays let go of
+calls), removing them for their owners to add again as they draw them,
+as they do an expired one, so a scene is tessellated and stroked again once, a slow layer's
+kept triangles (`scene/kept-parts.ts`) added again as they are; those
+added to be kept are copied in again. While it is lost a frame costs nothing:
+the view neither walks nor plans. A program whose link fails because
+the context was lost (`ShaderError.lost`) is no error. When a GPU
+process dies, every status reads false and every log reads empty, and
+Chrome flags the context as lost only a task later, so a failure with no
+log counts as a loss too, for 500 ms (`webgl/losses.ts`). The backend
+drops the frame or restore it was in, and frames wait. A BitmapData's
+texture is still read, filled and drawn into while they wait. The next restore
+makes everything again, however many losses come and whenever they come,
+during a restore included. If the context is still not flagged lost after
+500 ms, the failure was the shaders' after all, and it is handled as one:
+a kernel is drawn without, any other program throws. Frames then go on
+with the objects the context still holds; nothing is made again on a live
+context, where a BitmapData's newest pixels may live only on the GPU.
 
 ### The backend
 
@@ -203,13 +386,41 @@ commands through parts of a file each, which it owns and makes again
 with the context:
 
 - **Programs** (`programs.ts`): the fill program (fills, bitmaps and
-  colour transforms, by row), drawTriangles' meshes (textured in
+  colour transforms, by row) and its variant for the rare fill that
+  samples the stage's pixel (`stageFillFragment`, each such fill drawn
+  alone, linked as one is first drawn: in the fill program that path,
+  never taken, made a frame of plain fills take Intel's GPUs over half
+  as long again), and its variant for radial gradients
+  (`radialFillFragment`, which finds each fragment's place on the ramp:
+  begun with the rest as the context comes and linked as the first radial
+  fill is drawn, begun again if that link fails; each run of fills takes
+  the plain or the radial program by its kind, as the view marks it
+  `RADIAL_FILL`, and in the fill program that path cost Intel's 2,000
+  plain shapes 9 %). The blend program, which draws a single fill straight
+  onto what is below in a blend mode, has a radial variant of its own
+  (`radialBlendFillFragment`), linked the same way and chosen per draw by
+  the same mark: the radial path in it made SwiftShader's frames of 500
+  plain shapes in blend modes 3 % longer. The stage fill program finds the
+  radial place too. Then drawTriangles' meshes (textured in
   perspective, their bitmap read as adl reads it), the glyph program, the
   filter passes, the blend formulas, the 3D plane. A closed set, compiled
-  once a context.
+  once a context. The programs every frame draws with are linked as the
+  context comes, begun together so that a driver that compiles in
+  parallel compiles them at once; the filter passes and `compositeOver`'s
+  program after the first frame (`precompile.ts`): with
+  `KHR_parallel_shader_compile` all begun at once and asked after only
+  once complete, without it one a frame, then each drawn with once into a
+  target of a texel, one a frame, so that what a driver builds at a
+  program's first draw (a Vulkan pipeline, a Direct3D variant) is built
+  then. Linked as a filter first ran, each stalled that frame: on ANGLE's
+  Direct3D 11 back end, which compiles HLSL, for tens or hundreds of
+  milliseconds. A frame that needs one before it is ready finishes its
+  link at once. Pixel Bender kernels' programs are the SWF's, linked as
+  first used.
 - **Runs** (`draws.ts`): consecutive fills are one multi-draw of the
   atlas's index ranges (`WEBGL_multi_draw`, up to 256 draws a call) for
-  as long as their textures fit the fill program's eight units, each draw
+  as long as their textures fit the fill program's eight units (line
+  textures, `Textures.addLine`, all one texture there, share one), each draw
   reading its row, its texture's unit and whether it snaps by
   `gl_DrawID` from an integer texture. The table is prepared and uploaded
   before drawing the frame, so that later runs do not overwrite data earlier
@@ -220,11 +431,11 @@ with the context:
   or, where it cannot be, a call a fill, its row told by a uniform.
 - **Merged fills** (`batches.ts`): runs of at least 32 small geometries
   unchanged since the previous frame use one indexed draw. Each run's
-  geometries are copied into a segment of a stream, their vertices
-  carrying as an integer attribute the slot of the draw's packed row in
-  an integer texture the stream keeps for its segments, written as the
-  rows change, so transforms, colour and quarter-pixel snapping use the
-  same shader math. A segment is found again by its geometries, in their
+  geometries are copied into a segment of a stream, from their arrays,
+  their vertices carrying as an integer attribute the slot of the draw's
+  packed row in an integer texture the stream keeps for its segments,
+  written as the rows change, so transforms, colour and quarter-pixel
+  snapping use the same shader math. A segment is found again by its geometries, in their
   order, wherever its run comes in a later frame: moving, recolouring or
   reordering objects only updates the row texture and the segments' rows.
   The segments a frame adds are staged on the CPU after the stream's top
@@ -270,7 +481,46 @@ with the context:
   straight onto what is below in its mode (`WebGLBackend.blendDirect`),
   as its layer composited would be, the modes that read what is below
   from the same copy of it, and multiply onto the opaque stage by GL's
-  blending, as its composite.
+  blending, as its composite. Blends drawn straight one after another
+  share one copy while each one's rectangle meets none drawn since it
+  was made (`webgl/backdrops.ts`), as a blend drawn straight draws
+  inside its rectangle alone: rectangles near each other are copied as
+  one box, at most twice their area. Out of a multisampled stage or
+  layer the copy is made where the rectangles lie, so those far apart
+  are copied as boxes of their own in the same pass; out of a
+  single-sampled one it is made from its corner, so one far from the
+  others takes a copy of its own. What looking ahead for a copy finds of
+  each blend (that it is drawn straight, and where it lies) is kept for
+  it, so the blend is not looked at again as it is drawn. In a layer drawn for its blend mode alone the copy
+  holds which pixels nothing drew and which were erased as they are, as
+  no blend sharing it has drawn where another reads
+  (`blend-shared-fresh`). So has a shape's part of several fills
+  that meet without overlapping, as a SWF's shape writes them: where two
+  meet inside a pixel, adl blends each by what it covers, not the pixel
+  they make together, which only drawing them straight onto what is
+  below does: drawn as a host draws, at 4 samples, an edge between two
+  fills in hard light was up to 126 off adl's through a layer, 38 drawn
+  straight. adl does the same where the blend is a clip's that holds the
+  shape alone, as a SWF usually blends its art, a chain of clips deep,
+  the shape moved, turned or coloured in it, or the clip coloured: such
+  a shape is drawn as if the blend were its own (`RenderView`'s
+  `soleBlended`), as close to adl as the layer or closer in all but a
+  few edge pixels. Not where Flash keeps a bitmap of the clip, of one
+  between or of the shape (cacheAsBitmap): it blends that bitmap as one
+  picture, its fills' seam showing, so the view begins such a layer
+  grouped (`SceneList.groups`), which the backend never draws straight.
+  Whether they overlap is looked into only for a part drawn alone in
+  such a mode, once it has stood a frame (`Parts.markFlat`): triangles
+  that cover more than their box overlap, and otherwise their contours
+  tessellated together by parity cover less than their triangles do
+  where two overlap. A drawing made again on every frame, as a burst of
+  particles in add is, is never looked into: tessellating its discs
+  together took 4 to 12 times what tessellating them apart did, 5.8 ms a
+  frame for 200 of them. Each look at an object's part doubles how long
+  its next parts must stand, to 64 frames, so one drawn again every
+  second or third frame is looked into once or twice. Fills over each
+  other, as a drawing's may be, keep the layer, which blends them as one
+  picture, as adl does.
 - **One state cache.** The backend sets GL state through context3d's
   device layer (`@swf2es/context3d/device`'s `GlState`), so no bind,
   blend or stencil state is set twice.
@@ -320,8 +570,10 @@ compose with the display list without copies.
   fan, a thin one that goes once along an axis and back as a strip
   (`monotone.zig`), and any other simple concave contour of at most 64
   vertices by ear clipping after checking for crossings and touches
-  (`earclip.zig`).
-  Whatever libtess2 refuses or fails at goes to bands (`bands.zig`):
+  (`earclip.zig`). A fill of many contours that cross each other densely
+  goes to lyon instead of libtess2 (`crossings.zig`, `lyon.zig`), its triangles checked
+  along scanlines before they are drawn (`validate.zig`), libtess2 filling what fails.
+  Whatever libtess2 or lyon refuses or fails at goes to bands (`bands.zig`):
   each horizontal band between vertices and crossings filled as disjoint
   trapezoids under its winding rule. Its `LineBuilder` builds a layer's
   lines in one call (`strokes.zig`): triangles along the path for a line
@@ -366,7 +618,8 @@ with kept outputs; 100 blend layers; and a few masks.
 
 `node tests/player/render-bench.ts <checkout A> <checkout B> --gpu --runs 3`
 compares two built checkouts with the same fixtures, alternating A/B then B/A.
-Its visible, moving, hidden and cached-filter scenes share geometry across 64
+Its visible, moving, tenth (a tenth of the branches moving each frame, the
+rest still), hidden and cached-filter scenes share geometry across 64
 branches of 64 shapes. Thirty frames warm each scene; the measured frames report
 render submission time and the display-list walk separately. It checks pixel
 hashes at two fixed frames across builds and runs. `--branches`, `--frames` and
@@ -399,7 +652,15 @@ translucent circle once, then moves and turns them each frame: it measures
 draw submission without rebuilding geometry. `--town N` draws N hairline-outlined characters and
 scenery instead, some of them glowing, which is nearer a room's lines and
 filters but has none of its bitmap or gradient fills, blend layers or
-masks. `--redraw N` has a script clear and draw N shapes again each
+masks. `--still-crowd N` is a large scene that mostly stands still: N clips of
+12 outlined shapes in 8 groups, one in 32 playing, moving a part and
+swapping another's shape each frame, about 1% of its objects changing, as
+on a busy real-content recording: what the walk costs with spans.
+`--still-shapes N` is N distinct shapes standing still, an outline of
+curves filled with a gradient and a disc inside it, both lined: what their
+geometries hold once drawn, which every run prints (`geometry`: the
+registry's CPU copies and the atlas's indices).
+`--redraw N` has a script clear and draw N shapes again each
 frame, a fill of two curves under a line: what tessellating, stroking and
 uploading shapes anew costs. `--checkout DIR` plays another built
 checkout's packages on the same scene, for runs of two builds in turn. A
@@ -420,6 +681,71 @@ and backing storage after full collection with the renderer alive. Run
 warm-up; `--counts` also counts fill and line calls into wasm. Compare built
 checkouts with `--checkout DIR` using the same harness. Longer loops should
 reuse their geometry without increasing retained shapes on fresh ratios.
+
+### The census
+
+`bench.ts --census`, on a synthetic scene or with `--swf`, counts what
+each frame asks of the renderer, to say which change has something to
+take before it is made (`tests/player/census.ts`):
+
+- **sub-draws by path:** merged into one draw, a multi-draw's, a call a
+  fill, the blend program's, meshes, glyphs, stage-sampling fills, and
+  everything else (composites, filter passes, shader fills, the stage);
+- **fill runs** as `Draws.prepare` gathers them: their lengths, how many
+  were merged, and what ended each: a kept or held output's composite, a
+  layer begun or ended, a mask, a blend mode, a glyph run or mesh, the
+  texture slots, a run's 256 draws. Masks' runs are counted apart;
+- **a projection of item 2** of the renderer plan: the runs that only a
+  normal-mode kept or held composite came between, joined with it as a
+  quad, and how many runs, merged draws and sub-draws there would be,
+  against the fills' sub-draws now, masks' left out. It is an upper
+  bound: it assumes the merged stream has room (`FillBatches.add` gives
+  up when it is full) and leaves out the texture slots, of which each
+  kept output would take one of a run's eight, so a scene of many kept
+  outputs falls short of it;
+- **repeats** among the fills not merged, which instanced drawing would
+  draw as one: a fill of the geometry, texture and sampling of the one
+  just before it, or of one within 64 before it with no draw between
+  overlapping it, and, as a bound, of any fill earlier in the frame;
+- **blend layers** drawn direct or as layers, by the draws inside and
+  their area, and how many hold what a layer held the frame before,
+  still, moved by whole pixels, or by fractions; a kept output inside
+  counts by where it is and how it is coloured, and a layer holding a
+  filter's output made that frame is not compared. A filtered object in
+  a blend mode is one layer, counted with the filter layers. And
+  backdrop copies: those made, and of the blends that read what is
+  below, how many could share the copy an earlier one made, between
+  blends drawn direct alone, as the backend shares it, and past draws,
+  masks and composites that do not meet them;
+- **the walk:** the objects `RenderView.walk` visited, once each however
+  often (an alpha mask, a 3D object's content), and of those how many
+  changed (transform or colour, content, children, pixels), how many a
+  walk of what changed would visit, and the frames in which only
+  transforms and colours did; apart, the objects in the tree it did not
+  visit (hidden, masks, which the mask walker walks, a kept output's
+  content) and how many of those changed.
+
+What it does not see: 3D objects' planes and `BitmapData.draw` are
+drawn through the backend's `run` (`drawPlane`, `snapshot`), not
+`execute`, and their passes are not counted; nor is a frame whose run
+table did not fit, whose runs `Draws.prepare` did not gather. Each
+census is tagged with the bench's frame it was taken in, so one left
+out shifts no other, and a run with none counted fails.
+
+It costs nothing outside its runs, as `--counts` costs nothing: the
+renderer has no census code. The bench page wraps the view's `render`
+and `walk`, the mask walker's `walkMask`, the backend's `execute`,
+`blendDirect` and `copyBoxes`, `Draws.prepare` and `gatherRun`, the
+merged stream's `add` and GL's binds and draws, on that view's objects
+alone and only when `--census` is given, and counts from the scene list,
+rows and commands the frame made. It reaches the renderer's private
+methods and fields by name, through `censusMethod` and `censusField` in
+`tests/player/page.ts`, which throw where a name is gone rather than
+count wrong, so a renaming in the renderer is one there too;
+`tests/player/census-check.ts` (part of `pnpm test`) runs it on masked
+lists, with and without `WEBGL_multi_draw`, and on blends, and holds
+the runs it counted to the sub-draws GL was asked for. Its frames'
+times include its own work and are not compared with others'.
 
 ## Why not Pixi
 
@@ -468,8 +794,8 @@ GPU took its framebuffer binds a frame from 1,300 to 255 (#646) and then
 
 - **WebGPU,** behind the same command buffer: a span that stands still
   onto a render bundle.
-- **Spans kept across frames, and plans reused,** only where profiles
-  show the walk or the planner hot.
+- **Spans across layers, masks and text** ([Spans](#spans)), one kind at
+  a time; plans reused only where profiles show the planner hot.
 - **Geometry buffers owned by wasm,** so that the module writes the
   atlas's vertices where the backend reads them, only if profiles ask.
 - **Known differences from adl,** parked: a filtered object with a mask

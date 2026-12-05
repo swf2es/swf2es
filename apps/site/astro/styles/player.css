@@ -67,6 +67,12 @@
   font-weight: 600;
 }
 
+/* A toggle button, as Show stats: pressed, it takes the accent's outline. */
+.player-app .toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .player-app .open {
   display: flex;
   flex-wrap: wrap;
@@ -126,6 +132,12 @@ body.dragging .player-app .stage {
   display: block;
   position: absolute;
   inset: 0;
+  /* Its performance meter in the page's theme (@swf2es/web's meter.ts). */
+  --swf2es-meter-font: 0.75rem / 1.35 var(--mono);
+  --swf2es-meter-color: var(--fg);
+  --swf2es-meter-background: var(--panel);
+  --swf2es-meter-border: var(--border);
+  --swf2es-meter-muted: var(--muted);
 }
 
 .player-app swf2es-player[hidden] {
@@ -171,6 +183,70 @@ body.dragging .player-app .stage {
   display: none;
 }
 
+/* Over the player, which draws nothing until its first frame. */
+.player-app .loading {
+  --track: var(--sl-color-gray-5);
+  background: var(--stage);
+}
+
+.player-app .loading p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.player-app .loading progress {
+  width: min(16rem, 60vw);
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  background: var(--track);
+  accent-color: var(--accent);
+  overflow: hidden;
+}
+
+.player-app .loading progress::-webkit-progress-bar {
+  background: var(--track);
+}
+
+.player-app .loading progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.player-app .loading progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+/* No size to go by: a band that sweeps across. */
+.player-app .loading progress:indeterminate,
+.player-app .loading progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(90deg, transparent 35%, var(--accent) 50%, transparent 65%)
+    var(--track);
+  background-size: 300% 100%;
+  animation: player-loading 1.4s linear infinite;
+}
+
+.player-app .loading progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
+@keyframes player-loading {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-app .loading progress:indeterminate,
+  .player-app .loading progress:indeterminate::-webkit-progress-bar {
+    animation: none;
+    background-position: 50% 0;
+  }
+}
+
 .player-app .status {
   min-height: 1.45em;
   margin: 8px 0;
@@ -197,30 +273,6 @@ body.dragging .player-app .stage {
   font-size: 0.9rem;
 }
 
-.player-app .stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  margin: 0 0 0 auto;
-  font-family: var(--mono);
-  font-size: 0.85rem;
-}
-
-/* Each figure with its label, so that a narrow page wraps between figures, never within one. */
-.player-app .stats > div {
-  display: flex;
-  gap: 6px;
-}
-
-.player-app .stats dt {
-  color: var(--muted);
-}
-
-.player-app .stats dd {
-  margin: 0 10px 0 0;
-  min-width: 4.5em;
-}
-
 .player-app .panels {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -231,10 +283,6 @@ body.dragging .player-app .stage {
 @media (max-width: 760px) {
   .player-app .panels {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .player-app .stats {
-    margin-left: 0;
   }
 }
 

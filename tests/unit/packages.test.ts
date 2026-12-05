@@ -12,6 +12,7 @@ import { builtinLibrary } from "@swf2es/runtime/avm2";
 import { shellToplevelLibrary } from "../../packages/cli/dist/shell-toplevel-library.js";
 import { abcOf, embedded, LIBRARIES } from "../../tools/avmplus-libraries.ts";
 import {
+  APP_DEPENDENCIES,
   BUNDLED_PACKAGES,
   expected,
   type Origin,
@@ -67,11 +68,29 @@ test("each package's license names what it holds, and it ships its notices", { s
   }
 });
 
+test("the desktop app's notices are those of every dependency from elsewhere it loads", () => {
+  const pkg = JSON.parse(readFileSync(`${root}apps/desktop/package.json`, "utf8"));
+  const loaded = Object.keys(pkg.dependencies).filter(
+    (name) => !name.startsWith("@swf2es/") && name !== "electron",
+  );
+  assert.deepEqual(loaded.sort(), [...APP_DEPENDENCIES.desktop].sort());
+  const notices = readFileSync(`${root}apps/desktop/LICENSE.third-party`, "utf8");
+  for (const name of loaded) {
+    const license = readFileSync(`${root}apps/desktop/node_modules/${name}/LICENSE`, "utf8");
+    assert.ok(notices.includes(license), `${name}'s LICENSE`);
+  }
+
+  assert.ok(pkg.files.includes("LICENSE.third-party"));
+  // It holds none of their code: its own licence is the repository's.
+  assert.equal(pkg.license, "Apache-2.0");
+});
+
 // What a file's header says it comes from.
 const MARKERS: [Origin, RegExp][] = [
   ["avmplus", /mozilla\.org\/MPL\/2\.0/],
   ["ruffle", /Ruffle[\s/*]*LLC/],
   ["w3c", /W3C®/],
+  ["assemblyscript", /Copyright the[\s/]*AssemblyScript[\s/]*authors/],
 ];
 
 function headerOrigins(dir: string): Set<Origin> {
@@ -96,11 +115,10 @@ function headerOrigins(dir: string): Set<Origin> {
   return found;
 }
 
-// codegen's assembly/ is compiled into codegen.wasm, which it ships.
-const sourcesOf = (name: string) => [
-  `${root}packages/${name}/src`,
-  ...(name === "codegen" ? [`${root}packages/codegen/assembly`] : []),
-];
+const sourcesOf = (name: string) => [`${root}packages/${name}/src`];
+// codegen's zig/ is compiled into codegen.wasm, which codegen and the
+// browser build ship; player-hosts' dist/thread/ holds codegen's modules alone.
+const shipsWasm = (name: string) => name === "codegen" || name === "swf2es";
 
 test("each package's notices cover what its files' headers say came from elsewhere", () => {
   // native's notices are its build's, which checks them against what it compiles.
@@ -113,7 +131,12 @@ test("each package's notices cover what its files' headers say came from elsewhe
         : name === "swf2es"
           ? others(BUNDLED_PACKAGES)
           : [name];
-    const found = new Set(held.flatMap(sourcesOf).flatMap((dir) => [...headerOrigins(dir)]));
+    const dirs = held.flatMap(sourcesOf);
+    if (shipsWasm(name)) {
+      dirs.push(`${root}packages/codegen/zig/src`);
+    }
+
+    const found = new Set(dirs.flatMap((dir) => [...headerOrigins(dir)]));
     for (const origin of found) {
       assert.ok(origins(name).includes(origin), `${name} holds ${origin}'s code but no notice`);
     }

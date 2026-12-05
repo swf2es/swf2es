@@ -8,12 +8,12 @@
     "uniforms": 2
   },
   "bounce": {
-    "calls": 49.8,
-    "subDraws": 49.8,
-    "useProgram": 23.1,
-    "bindVertexArray": 10.9,
-    "bindFramebuffer": 23.67,
-    "uniforms": 201.87
+    "calls": 15,
+    "subDraws": 15,
+    "useProgram": 3.52,
+    "bindVertexArray": 2.5,
+    "bindFramebuffer": 1.25,
+    "uniforms": 79.28
   },
   "mixed-crowd": {
     "calls": 1,
@@ -44,7 +44,7 @@
     "subDraws": 24,
     "useProgram": 2,
     "bindVertexArray": 0,
-    "bindFramebuffer": 45,
+    "bindFramebuffer": 9,
     "uniforms": 146
   },
   "counters": {
@@ -64,12 +64,12 @@
     "uniforms": 578
   },
   "bounce without multi-draw": {
-    "calls": 49.8,
-    "subDraws": 49.8,
-    "useProgram": 23.1,
-    "bindVertexArray": 10.9,
-    "bindFramebuffer": 23.67,
-    "uniforms": 201.87
+    "calls": 15,
+    "subDraws": 15,
+    "useProgram": 3.52,
+    "bindVertexArray": 2.5,
+    "bindFramebuffer": 1.25,
+    "uniforms": 79.32
   },
   "mixed-crowd without multi-draw": {
     "calls": 1,
@@ -92,7 +92,7 @@
     "subDraws": 24,
     "useProgram": 2,
     "bindVertexArray": 0,
-    "bindFramebuffer": 45,
+    "bindFramebuffer": 9,
     "uniforms": 146
   },
   "swap without multi-draw": {
@@ -110,5 +110,37 @@
     "bindVertexArray": 0,
     "bindFramebuffer": 0,
     "uniforms": 2
+  },
+  "blend-fills": {
+    "calls": 24,
+    "subDraws": 24,
+    "useProgram": 2,
+    "bindVertexArray": 0,
+    "bindFramebuffer": 9,
+    "uniforms": 146
+  },
+  "blend-fills without multi-draw": {
+    "calls": 24,
+    "subDraws": 24,
+    "useProgram": 2,
+    "bindVertexArray": 0,
+    "bindFramebuffer": 9,
+    "uniforms": 146
+  },
+  "blend-sprite-fills": {
+    "calls": 24,
+    "subDraws": 24,
+    "useProgram": 2,
+    "bindVertexArray": 0,
+    "bindFramebuffer": 9,
+    "uniforms": 146
+  },
+  "blend-sprite-fills without multi-draw": {
+    "calls": 24,
+    "subDraws": 24,
+    "useProgram": 2,
+    "bindVertexArray": 0,
+    "bindFramebuffer": 9,
+    "uniforms": 146
   }
 }

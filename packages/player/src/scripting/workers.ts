@@ -174,7 +174,7 @@ export class Workers {
     let o = this.objects.get(id);
     if (!o) {
       const rt = this.s.rt;
-      o = rt.constructClass(cls ?? rt.classNamed("flash.system::Worker"), []) as AsObject;
+      o = rt.constructNative(cls ?? rt.classNamed("flash.system::Worker"));
       o.$worker = id;
       this.objects.set(id, o);
     }
@@ -271,9 +271,11 @@ export class Workers {
           id,
           swf,
           url: this.s.url,
+          base: this.s.base,
           sandboxType: this.s.sandboxType,
           air: this.s.air,
           libraries: this.libraries,
+          imports: this.s.imports.handed(),
           shared,
           sync: avm2.syncOf(rt).memory,
           modules: this.s.code.handedModules(),
@@ -1066,7 +1068,7 @@ export class Workers {
     const channel = this.channel(ref);
     if (!channel.object) {
       const rt = this.s.rt;
-      const o = rt.constructClass(rt.classNamed("flash.system::MessageChannel"), []) as AsObject;
+      const o = rt.constructNative(rt.classNamed("flash.system::MessageChannel"));
       o.$channel = channel;
       channel.object = o;
     }

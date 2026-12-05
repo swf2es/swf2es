@@ -3,8 +3,7 @@
 import { dialog } from "electron";
 import { allowedOnce, current, deniedOnce, networkMovie } from "./open.ts";
 import { sandbox, settings, window } from "./state.ts";
-import { network, proxiedWebSockets, proxy } from "./switches.ts";
-import { hasWebSocket } from "./websocket-connections.ts";
+import { network } from "./switches.ts";
 
 /** The prompts on screen, by "host:port": a second connection there waits on the first's answer. */
 const asking = new Map<string, Promise<boolean>>();
@@ -13,13 +12,14 @@ const asking = new Map<string, Promise<boolean>>();
  * Whether the SWF playing may connect a socket to `host`:`port`, and where
  * to: only with the network, and only as the user allows, once or always
  * for that SWF, when it first asks for that server; and for a remote SWF,
- * as that server's socket policy allows, at the address it came from.
+ * as that server's socket policy allows, at the address it came from, or
+ * --ignore-policy-files in its place.
  * Denied where no one can be asked.
  */
 export async function permitSocket(
   host: string,
   port: number,
-): Promise<{ address?: string } | null> {
+): Promise<{ address?: string; policyIgnored?: boolean } | null> {
   // AIR's application sandbox connects where it likes, unasked, with no socket policy.
   if (sandbox.application) {
     return {};
@@ -42,7 +42,7 @@ export async function permitSocket(
   }
 
   try {
-    return { address: await network.socketAddress(host, port) };
+    return await network.socketGrant(host, port);
   } catch (error) {
     process.stderr.write(`swf2es: no socket to ${endpoint}: ${(error as Error).message}\n`);
     return null;
@@ -121,15 +121,12 @@ async function askForSocket(name: string, swf: string, endpoint: string): Promis
  * sockets do here. air.net.WebSocket is AIR's alone, so nothing else has one.
  */
 export function permitWebSocket(url: string): boolean {
-  if (sandbox.application && hasWebSocket() && (!proxy || proxiedWebSockets)) {
+  if (sandbox.application) {
     return true;
   }
 
-  const why = !sandbox.application
-    ? "only an AIR application has one"
-    : !hasWebSocket()
-      ? "this Electron has no WebSocket client"
-      : "this Electron's WebSocket cannot go through the proxy";
-  process.stderr.write(`swf2es: no WebSocket to ${url.slice(0, 2048)}: ${why}\n`);
+  process.stderr.write(
+    `swf2es: no WebSocket to ${url.slice(0, 2048)}: only an AIR application has one\n`,
+  );
   return false;
 }

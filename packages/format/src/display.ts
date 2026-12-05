@@ -8,6 +8,7 @@ import { type ColorTransform, type Matrix, readColorTransform, readMatrix } from
 import { type Rect, readTags, SwfReader, type Tag } from "./swf.js";
 import {
   DoABC,
+  ImportAssets2,
   PlaceObject,
   PlaceObject3,
   PlaceObject4,
@@ -405,9 +406,31 @@ export function readDoAbc(
   return { name, lazy: (flags & 1) !== 0, abc: bytes.subarray(r.pos, tag.offset + tag.length) };
 }
 
+/**
+ * ImportAssets or ImportAssets2: the SWF's URL and the characters taken from
+ * it, each the exporter's name under an id of the importer's. ImportAssets2
+ * has two reserved bytes after the URL.
+ */
+export function readImports(
+  bytes: Uint8Array,
+  tag: Tag,
+): { url: string; assets: { id: number; name: string }[] } {
+  const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
+  const url = readString(r);
+  if (tag.code === ImportAssets2) {
+    r.pos = Math.min(r.pos + 2, r.end);
+  }
+
+  return { url, assets: readExportsFrom(r) };
+}
+
 /** ExportAssets: the characters it names, each id with its name, in tag order. */
 export function readExports(bytes: Uint8Array, tag: Tag): { id: number; name: string }[] {
-  const r = new SwfReader(bytes, tag.offset, tag.offset + tag.length);
+  return readExportsFrom(new SwfReader(bytes, tag.offset, tag.offset + tag.length));
+}
+
+/** A count, then each id with its name, as ExportAssets and both ImportAssets list them. */
+function readExportsFrom(r: SwfReader): { id: number; name: string }[] {
   const exports: { id: number; name: string }[] = [];
   const n = r.end - r.pos >= 2 ? r.u16() : 0;
   for (let i = 0; i < n && r.end - r.pos >= 2; i++) {

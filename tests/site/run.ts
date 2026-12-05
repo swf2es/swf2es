@@ -1,22 +1,30 @@
 // The demo site (apps/site) in headless Chrome, built as GitHub Pages gets
-// it and served under /swf2es/ as Pages serves it, without the headers its
-// service worker adds to isolate it, which it is then: a demo by ?swf= plays
-// and traces, a SWF's workers share a Mutex and memory, a key's uncaught
+// it and served under SITE_BASE as Pages serves it, without the headers its
+// service worker adds to isolate it, which it is then: a first visit loads the
+// browser build in a few files and shows its loading until the first frame, a
+// demo by ?swf= plays and traces, a SWF's workers share a Mutex and memory, a key's uncaught
 // error reaches the console, a file opened with the picker and a URL
 // load play, a URL the browser may not fetch
 // says why, the report link carries the SWF's facts and the errors, the
 // licences are there, the home page sends the player's old links to it, the
-// compatibility page shows its figures, and the guide's pages are there with
+// compatibility page shows its figures, the home page shows the release and the
+// same figures and plays its demo, and the guide's pages are there with
 // every link within the site leading somewhere. It leaves a screenshot in
 // tests/site/out/site.png.
 //
 //   node tests/site/run.ts            build the site, then check it
 //   node tests/site/run.ts --serve    build it and serve it to look at, until ^C
+//
+// SITE_BASE=/swf2es/ builds and checks it under a path, as GitHub Pages serves a site that has
+// no domain of its own; by default it is at the root, as on its own.
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { readGuide } from "../../apps/site/guide.ts";
+import { benchmarks } from "../../apps/site/benchmarks.ts";
+import { BASE } from "../../apps/site/facts.ts";
+import { fenced, readGuide } from "../../apps/site/guide.ts";
 import { cases } from "../player/cases.ts";
 import { withPage } from "../player/chrome.ts";
 import { compileScripts } from "../player/scripts.ts";
@@ -24,6 +32,8 @@ import { serve } from "../player/serve.ts";
 import * as w from "../swf-writer.ts";
 import { zip } from "../zip-writer.ts";
 import { fullscreenChecks } from "./fullscreen.ts";
+import { isolationChecks } from "./isolation.ts";
+import { loadingChecks } from "./loading.ts";
 import { stage3DChecks } from "./stage3d.ts";
 
 /** A SWF's URL, sandbox and the shared object it saves its file name in, by what was there before. */
@@ -101,17 +111,14 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const site = `${root}apps/site/dist/site/`;
 const out = `${here}out/`;
-const mounts: [string, string][] = [["/swf2es/", site]];
+const mounts: [string, string][] = [[BASE, site]];
 
-// Under /swf2es/, as GitHub Pages serves it, whatever SITE_BASE says.
-execFileSync(process.execPath, [`${root}apps/site/build.ts`], {
-  stdio: "inherit",
-  env: { ...process.env, SITE_BASE: "/swf2es/" },
-});
+// Under BASE, which the build reads from the same SITE_BASE.
+execFileSync(process.execPath, [`${root}apps/site/build.ts`], { stdio: "inherit" });
 
 if (process.argv.includes("--serve")) {
   const { url } = await serve(mounts, undefined, false);
-  console.log(`the site: ${url}swf2es/`);
+  console.log(`the site: ${url}${BASE.slice(1)}`);
 } else {
   await check();
 }
@@ -172,8 +179,19 @@ async function check(): Promise<void> {
       const playing = (name: string) =>
         `document.getElementById('status').textContent === ${JSON.stringify(`Playing ${name}.`)}`;
       const navigate = async (path: string) => {
+        const previous = await value<number>("performance.timeOrigin");
         await send("Page.navigate", { url: `${base}${path}` });
-        await until("document.readyState === 'complete' && !!customElements.get('swf2es-player')");
+        for (const start = Date.now(); ; ) {
+          const ready = await evaluate<boolean>(
+            `performance.timeOrigin !== ${previous} && document.readyState === 'complete' && !!customElements.get('swf2es-player')`,
+          ).catch(() => null);
+          if (ready?.value) {
+            return;
+          }
+
+          assert.ok(Date.now() - start < 60_000, `${path} did not load a new document`);
+          await new Promise((done) => setTimeout(done, 100));
+        }
       };
       /**
        * Until the page that `path`'s navigation sends on to is at
@@ -195,7 +213,7 @@ async function check(): Promise<void> {
         await until("document.readyState === 'complete'");
       };
 
-      const base = (await value<string>("location.origin")).concat("/swf2es/");
+      const base = (await value<string>("location.origin")).concat(BASE);
       await send("Emulation.setDeviceMetricsOverride", {
         width: 1000,
         height: 1100,
@@ -208,33 +226,52 @@ async function check(): Promise<void> {
           "its service worker makes the page cross-origin isolated, as Pages sends no headers",
           async () => {
             // Until the page is isolated, through the reloads that make it so.
-            const isolation = async (ms: number) => {
+            const isolation = async (step: string, previous: number | null = null) => {
               const start = Date.now();
-              for (let isolated = false; !isolated; ) {
-                assert.ok(Date.now() - start < ms, "the page is not cross-origin isolated");
-                await new Promise((done) => setTimeout(done, 100));
-                // A document the page leaves while it is asked answers nothing.
-                isolated = await evaluate<boolean>(
-                  "crossOriginIsolated && !!navigator.serviceWorker.controller",
-                ).then(
-                  (r) => r.value === true,
-                  () => false,
+              for (;;) {
+                // A reload is acknowledged before it replaces the old, already isolated document.
+                const state = await evaluate<{
+                  isolated: boolean;
+                  controlled: boolean;
+                  timeOrigin: number;
+                  ready: string;
+                }>(`({ isolated: crossOriginIsolated, controlled: !!navigator.serviceWorker.controller,
+                  timeOrigin: performance.timeOrigin, ready: document.readyState,
+                  navigation: performance.getEntriesByType('navigation')[0]?.type,
+                  retry: new URL(location.href).searchParams.get('__swf2es_isolation'),
+                  loading: document.getElementById('loading')?.hidden,
+                  status: document.getElementById('status')?.textContent,
+                  element: !!customElements.get('swf2es-player') })`).catch(() => null);
+                if (
+                  state?.value?.isolated &&
+                  state.value.controlled &&
+                  state.value.timeOrigin !== previous
+                ) {
+                  return;
+                }
+
+                assert.ok(
+                  Date.now() - start < 60_000,
+                  `${step}: the new page is not cross-origin isolated: ${JSON.stringify(state)}`,
                 );
+                await new Promise((done) => setTimeout(done, 100));
               }
+            };
+            const bypass = async (step: string) => {
+              const previous = await value<number>("performance.timeOrigin");
+              await send("Page.reload", { ignoreCache: true });
+              await isolation(step, previous);
             };
             // As a busy machine runs it, which CI's is: the reloads' timing is what this tests.
             await send("Emulation.setCPUThrottlingRate", { rate: 6 });
             try {
-              // The first visit loads the page again once the worker serves it.
-              await isolation(30_000);
-              // A reload that bypasses the worker, as Shift-reload does, loads it again too:
-              // at once, while the isolated page still loads, and once it has loaded.
-              await send("Page.reload", { ignoreCache: true });
-              await isolation(20_000);
-              await navigate("play/");
-              assert.equal(await value<boolean>("crossOriginIsolated"), true);
-              await send("Page.reload", { ignoreCache: true });
-              await isolation(20_000);
+              await isolation("first visit");
+              await bypass("bypass while loading");
+              // Wait for this document, not an earlier navigation still being replaced.
+              await until(
+                "document.readyState === 'complete' && !!customElements.get('swf2es-player')",
+              );
+              await bypass("bypass after loading");
             } finally {
               await send("Emulation.setCPUThrottlingRate", { rate: 1 });
             }
@@ -244,29 +281,222 @@ async function check(): Promise<void> {
             );
           },
         ],
+        ...isolationChecks({ value, send, navigate, listen }),
+        [
+          "a player that fails to load says so in place of its loading state",
+          async () => {
+            // A first visit, as no service worker then asks for the files where the page's
+            // blocked URLs would not reach it.
+            await send("Storage.clearDataForOrigin", {
+              origin: new URL(base).origin,
+              storageTypes: "all",
+            });
+            await send("Network.clearBrowserCache");
+            await send("Network.enable");
+            await send("Network.setBlockedURLs", { urls: [`*${BASE}player/swf2es.js`] });
+            try {
+              await send("Page.navigate", { url: `${base}play/` });
+              await until(
+                "document.getElementById('status')?.textContent === 'The player did not load. Reload the page to try again.'",
+              );
+              assert.equal(
+                await value<string>("document.getElementById('loading-label').textContent"),
+                "The player did not load. Reload the page to try again.",
+              );
+              assert.equal(
+                await value<boolean>("document.getElementById('loading').hidden"),
+                false,
+              );
+            } finally {
+              await send("Network.setBlockedURLs", { urls: [] });
+              await send("Network.disable");
+            }
+
+            // A page script that throws as it runs, which the window hears as an ErrorEvent.
+            listen("Fetch.requestPaused", (params) => {
+              void send("Fetch.fulfillRequest", {
+                requestId: params.requestId,
+                responseCode: 200,
+                responseHeaders: [{ name: "Content-Type", value: "text/javascript" }],
+                body: Buffer.from('throw new Error("broken on purpose");').toString("base64"),
+              });
+            });
+            await send("Fetch.enable", { patterns: [{ urlPattern: `*${BASE}app/main.js` }] });
+            try {
+              await send("Page.navigate", { url: `${base}play/` });
+              await until(
+                "document.getElementById('status')?.textContent === 'The player did not load. Reload the page to try again.'",
+              );
+            } finally {
+              await send("Fetch.disable");
+              listen("Fetch.requestPaused", () => {});
+            }
+          },
+        ],
+        [
+          "the failure message hears only this site's player scripts, and only until it runs",
+          async () => {
+            // Before the page's module runs: as the document turns interactive, its deferred
+            // scripts not yet run. An error elsewhere is not the player's; a chunk's is.
+            const { identifier } = await send<{ identifier: string }>(
+              "Page.addScriptToEvaluateOnNewDocument",
+              {
+                source: `document.addEventListener("readystatechange", () => {
+                  if (document.readyState !== "interactive") return;
+                  const status = () => document.getElementById("status").textContent;
+                  const fail = (filename) => dispatchEvent(new ErrorEvent("error", { filename }));
+                  fail("https://elsewhere.example${BASE}app/main.js");
+                  fail(location.origin + "/elsewhere/app/main.js");
+                  fail(location.origin + "${BASE}app/deeper/main.js");
+                  globalThis.foreignStatus = status();
+                  fail(location.origin + "${BASE}player/chunks/0123456789abcdef.js");
+                  globalThis.chunkStatus = status();
+                  globalThis.chunkProgressHidden = document.getElementById("loading-progress").hidden;
+                });`,
+              },
+            );
+            try {
+              await send("Page.navigate", { url: `${base}play/` });
+              // Through the reload that isolates it; asked while the page goes, it may not answer.
+              for (const start = Date.now(); ; ) {
+                const ready = await evaluate<boolean>("globalThis.swf2esPlayerReady === true").then(
+                  (r) => r.value === true,
+                  () => false,
+                );
+                if (ready) {
+                  break;
+                }
+
+                assert.ok(Date.now() - start < 60_000, "the player did not start");
+                await new Promise((wait) => setTimeout(wait, 100));
+              }
+            } finally {
+              await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+            }
+
+            assert.equal(await value<string>("foreignStatus"), "Loading player…");
+            assert.equal(
+              await value<string>("chunkStatus"),
+              "The player did not load. Reload the page to try again.",
+            );
+            assert.equal(await value<boolean>("chunkProgressHidden"), true);
+            // Running, the player cleared it; an error of its own script now is a SWF's or a
+            // bug, which the console shows, not a player that did not load.
+            assert.equal(await value<string>("document.getElementById('status').textContent"), "");
+            await value(
+              `(dispatchEvent(new ErrorEvent("error", { filename: new URL("../app/main.js", location.href).href })), true)`,
+            );
+            assert.equal(await value<string>("document.getElementById('status').textContent"), "");
+            // A SWF loading after that shows its progress, which the failure had hidden. The
+            // demos are listed once their list has come, which may be after the player is ready.
+            await until("!!document.querySelector('#demos button')");
+            await value("document.querySelector('#demos button').click()");
+            await until("document.getElementById('status').textContent.startsWith('Playing ')");
+            assert.equal(
+              await value<boolean>("document.getElementById('loading-progress').hidden"),
+              false,
+            );
+          },
+        ],
+        [
+          "a cold visit fetches the player as a few files, its loading shown until the first frame",
+          async () => {
+            // What the stage's loading state showed, in each document, as it changed.
+            const { identifier } = await send<{ identifier: string }>(
+              "Page.addScriptToEvaluateOnNewDocument",
+              {
+                source: `globalThis.loadingSeen = [];
+                  new MutationObserver(() => {
+                    const box = document.getElementById("loading");
+                    const label = document.getElementById("loading-label");
+                    const seen = box && label ? (box.hidden ? "hidden" : label.textContent) : null;
+                    if (seen !== null && loadingSeen.at(-1) !== seen) {
+                      loadingSeen.push(seen);
+                    }
+                  }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });`,
+              },
+            );
+            const urls = new Set<string>();
+            let requests = 0;
+            listen("Network.requestWillBeSent", (params) => {
+              const { url } = params.request as { url: string };
+              if (/^https?:/.test(url)) {
+                urls.add(url);
+                requests++;
+              }
+            });
+            await send("Network.enable");
+            // As a first visit: no service worker, cached file or module kept from before.
+            await send("Storage.clearDataForOrigin", {
+              origin: new URL(base).origin,
+              storageTypes: "all",
+            });
+            await send("Network.clearBrowserCache");
+            try {
+              await send("Page.navigate", { url: `${base}play/?swf=demos%2Fbounce.swf` });
+              // Through the reload that isolates it; asked while the page goes, it may not answer.
+              const start = Date.now();
+              for (let done = false; !done; ) {
+                assert.ok(Date.now() - start < 60_000, "the demo did not play isolated");
+                await new Promise((wait) => setTimeout(wait, 100));
+                done = await evaluate<boolean>(
+                  `crossOriginIsolated && ${playing("bounce.swf")}`,
+                ).then(
+                  (r) => r.value === true,
+                  () => false,
+                );
+              }
+            } finally {
+              await send("Network.disable");
+              listen("Network.requestWillBeSent", () => {});
+              await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+            }
+
+            // The browser build's few files, where the packages' own modules were some 900, and
+            // the requests for them, each asked again by the reload that isolates the page.
+            assert.ok(urls.size <= 30, `${urls.size} files:\n${[...urls].join("\n")}`);
+            assert.ok(requests <= 60, `${requests} requests for ${urls.size} files`);
+            assert.ok(
+              [...urls].some((u) => u.endsWith(`${BASE}player/swf2es.js`)),
+              "the page did not load the browser build",
+            );
+            assert.ok(
+              ![...urls].some((u) => u.includes(`${BASE}modules/`)),
+              "the page loaded the packages' modules",
+            );
+            // A label caught before its text is parsed is empty.
+            const seen = (await value<string[]>("loadingSeen")).filter((label) => label !== "");
+            assert.equal(seen[0], "Loading player…", seen.join(" | "));
+            assert.ok(
+              seen.includes("Starting bounce.swf…"),
+              `no start of the SWF shown: ${seen.join(" | ")}`,
+            );
+            assert.equal(seen.at(-1), "hidden", seen.join(" | "));
+            assert.equal(await value<boolean>("document.getElementById('loading').hidden"), true);
+            assert.equal(
+              await value<string>("document.getElementById('player').hidden ? 'hidden' : 'shown'"),
+              "shown",
+            );
+          },
+        ],
+        ...loadingChecks({ value, send, until, navigate, site }),
         [
           "?swf= plays a demo, which traces and draws",
           async () => {
             await navigate("play/?swf=demos%2Fbounce.swf");
             await until(playing("bounce.swf"));
             await until(logHas("Hello from ActionScript 3"));
+            // The render module's own instance: its bitmap kernels are in the same binary.
             assert.equal(
               await value<boolean>("globalThis.nativeFillInstances > 0"),
               true,
               "playback did not use the native tessellator",
             );
-            // Native bitmap kernels are on by default too. The page loads more modules
-            // than resource timing keeps, so the frame's resources tell.
-            const { frameTree } = await send<{ frameTree: { resources: { url: string }[] } }>(
-              "Page.getResourceTree",
-            );
-            assert.ok(
-              frameTree.resources.some((r) => r.url.endsWith("/modules/native/render/index.js")),
-              "playback did not load the render module",
-            );
             const facts = await value<string>("document.getElementById('facts').innerText");
             assert.match(facts, /3 \(AVM2\)/);
             assert.match(facts, /480 × 320/);
+            // Listed together once their list has come, which the demo's playing does not wait for.
+            await until("document.querySelectorAll('#demos li').length > 0");
             const demos = await value<number>("document.querySelectorAll('#demos li').length");
             assert.equal(demos, 5);
             const source = await value<string>("document.querySelector('#demos a').href");
@@ -280,7 +510,7 @@ async function check(): Promise<void> {
             );
             for (const [, name, href] of links) {
               assert.match(name, /^[\w-]+\.swf$/);
-              assert.ok(href.endsWith(`/swf2es/demos/${name}`), href);
+              assert.ok(href.endsWith(`${BASE}demos/${name}`), href);
               const response = await value<number>(
                 `fetch(${JSON.stringify(href)}).then((r) => r.status)`,
               );
@@ -306,30 +536,207 @@ async function check(): Promise<void> {
             });
             writeFileSync(`${out}site.png`, Buffer.from(page.data, "base64"));
 
-            // The stats count the renderer's draws, and the GL calls that make them, while they are
-            // on screen: a multi-draw is one call of many draws.
-            await until("Number(document.getElementById('sub-draws').textContent) > 0");
-            // Both read at once, so that they are of one showing.
-            const [calls, draws] = await value<number[]>(
-              "['gl-calls', 'sub-draws'].map((id) => Number(document.getElementById(id).textContent))",
-            );
-            assert.ok(calls > 0 && calls <= draws, `${calls} GL calls for ${draws} draws`);
-            // Off screen, and while the context is lost, the context has its own functions back.
+            // The element's performance meter is off until asked for: not made, no listener on
+            // the player, the context's own functions, the choice not kept.
             const gl = "document.getElementById('player').gl";
             const wrapped = `Object.hasOwn(${gl}, 'drawElements')`;
+            const meter = "document.getElementById('player').shadowRoot.querySelector('.meter')";
+            const figure = (name: string) =>
+              `document.getElementById('player').shadowRoot.querySelector('[data-figure=${name}]')`;
+            const meterHidden = `!(${meter}) || ${meter}.hidden`;
+            const meterShown = `!(${meterHidden}) && document.getElementById('meter-toggle').getAttribute('aria-pressed') === 'true'`;
+            assert.equal(await value<boolean>(`!${meter}`), true);
+            // The page's own control: a Show stats toggle beside Full screen, its shortcut in its title.
+            assert.deepEqual(
+              await value<string[]>(
+                "(() => { const b = document.getElementById('meter-toggle'); return [b.tagName, b.textContent, b.getAttribute('aria-pressed'), b.previousElementSibling.id, String(/Ctrl\\+Shift\\+F/.test(b.title))]; })()",
+              ),
+              ["BUTTON", "Show stats", "false", "fullscreen", "true"],
+            );
+            // Every control says what it does when hovered, on itself or its label.
+            assert.deepEqual(
+              await value<string[]>(
+                "['quality', 'scale', 'stage3d', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
+              ),
+              [],
+            );
+            // Whether anything hears the player's frames: the element's test-only key tells
+            // whether its loop has a hook, the meter's or a page's.
+            const hooked = "document.getElementById('player')[Symbol.for('swf2es.frameHook')]";
+            assert.equal(await value<boolean>(hooked), false);
+            assert.equal(await value<boolean>(wrapped), false);
+            assert.equal(
+              await value<string | null>("localStorage.getItem('swf2es.performanceMeter')"),
+              null,
+            );
+            // Ctrl+Shift+F shows it while the player has the focus, the SWF never hearing the F.
+            await value(
+              "(globalThis.heardF = 0, document.getElementById('player').addEventListener('keydown', (e) => { if (e.code === 'KeyF') heardF++; }), document.getElementById('player').focus(), true)",
+            );
+            const shortcut = async () => {
+              for (const type of ["keyDown", "keyUp"]) {
+                await send("Input.dispatchKeyEvent", {
+                  type,
+                  key: "F",
+                  code: "KeyF",
+                  windowsVirtualKeyCode: 70,
+                  modifiers: 2 | 8,
+                });
+              }
+            };
+            await shortcut();
+            await until(meterShown);
+            assert.equal(await value<number>("heardF"), 0);
+            // An F held down before Ctrl and Shift is the SWF's: its repeats under them and its
+            // release reach it, and the meter stays as it was, so the SWF never keeps F held.
+            await value(
+              "(globalThis.releasedF = 0, document.getElementById('player').addEventListener('keyup', (e) => { if (e.code === 'KeyF') releasedF++; }), true)",
+            );
+            const f = { key: "f", code: "KeyF", windowsVirtualKeyCode: 70 };
+            await send("Input.dispatchKeyEvent", { type: "keyDown", ...f });
+            await send("Input.dispatchKeyEvent", {
+              type: "keyDown",
+              ...f,
+              key: "F",
+              modifiers: 2 | 8,
+              autoRepeat: true,
+            });
+            await send("Input.dispatchKeyEvent", {
+              type: "keyUp",
+              ...f,
+              key: "F",
+              modifiers: 2 | 8,
+            });
+            await until("releasedF === 1");
+            assert.equal(await value<number>("heardF"), 2);
+            assert.equal(await value<boolean>(meterShown), true);
+            assert.equal(
+              await value<string | null>("localStorage.getItem('swf2es.performanceMeter')"),
+              "1",
+            );
+            // Its figures: the frames played a second against the SWF's rate, the player's ms in a
+            // frame, and the heap and memories behind it. Its first figure counts only the half
+            // second since it showed, in which a busy machine may have played no frame: until
+            // it has counted some.
+            await until(`parseFloat(${figure("fps")}.textContent) > 0`);
+            const figures = await value<Record<string, string>>(
+              `Object.fromEntries([...${meter}.querySelectorAll('dd')].map((dd) => [dd.dataset.figure, dd.textContent]))`,
+            );
+            const fps = /^(\d+\.\d) \/ (\d+(?:\.\d+)?) fps$/.exec(figures.fps);
+            assert.ok(fps, figures.fps);
+            assert.ok(Number(fps[1]) > 0 && Number(fps[1]) <= Number(fps[2]) * 1.5, figures.fps);
+            assert.match(figures.frame, /^\d+\.\d ms, max \d+\.\d$/);
+            assert.match(figures.heap, /^\d+(\.\d)? MB$/);
+            assert.match(figures.codegen, /^\d+(\.\d)? MB$/);
+            assert.match(figures.native, /^\d+(\.\d)? MB$/);
+            assert.equal(await value<boolean>(hooked), true);
+            // Over the stage's corner, the pointer passing through it to the SWF.
+            const meterBox = await value<{ inside: boolean; events: string }>(
+              `(() => { const m = ${meter}.getBoundingClientRect(); const s = document.getElementById('stage').getBoundingClientRect(); return { inside: m.left >= s.left && m.top >= s.top && m.right <= s.right && m.bottom <= s.bottom, events: getComputedStyle(${meter}).pointerEvents }; })()`,
+            );
+            assert.deepEqual(meterBox, { inside: true, events: "none" });
+            const meterShot = await send<{ data: string }>("Page.captureScreenshot", {
+              format: "png",
+              clip: { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 },
+            });
+            writeFileSync(`${out}meter.png`, Buffer.from(meterShot.data, "base64"));
+
+            // The meter counts the renderer's draws, and the GL calls that make them, while it
+            // shows: a multi-draw is one call of many draws.
+            await until(`Number(${figure("sub-draws")}.textContent) > 0`);
+            // Both read at once, so that they are of one showing.
+            const [calls, draws] = await value<number[]>(
+              `[${figure("gl-calls")}, ${figure("sub-draws")}].map((dd) => Number(dd.textContent))`,
+            );
+            assert.ok(calls > 0 && calls <= draws, `${calls} GL calls for ${draws} draws`);
+            // While the context is lost, the context has its own functions back.
             assert.equal(await value<boolean>(wrapped), true);
-            await value("(document.querySelector('.stats').style.display = 'none', true)");
-            await until(`!${wrapped}`);
-            await value("(document.querySelector('.stats').style.display = '', true)");
-            await until(wrapped);
             await value(
               `((globalThis.lose = ${gl}.getExtension('WEBGL_lose_context')).loseContext(), true)`,
             );
             await until(`!${wrapped}`);
             await value("(lose.restoreContext(), true)");
             await until(wrapped);
-            await value("(document.getElementById('sub-draws').textContent = '', true)");
-            await until("Number(document.getElementById('sub-draws').textContent) > 0");
+            await value(`(${figure("sub-draws")}.textContent = '', true)`);
+            await until(`Number(${figure("sub-draws")}.textContent) > 0`);
+            // Off again, by its box: hidden, unmeasured and unwrapped, and so kept.
+            await value("(document.getElementById('meter-toggle').click(), true)");
+            await until(meterHidden);
+            await until(`!${wrapped}`);
+            assert.equal(await value<boolean>(hooked), false);
+            assert.equal(
+              await value<string | null>("localStorage.getItem('swf2es.performanceMeter')"),
+              null,
+            );
+            // Kept on, it is on as the page loads again, in the corner the shortcut moved it to.
+            const corner = `${meter}.dataset.corner`;
+            const storedCorner = "localStorage.getItem('swf2es.performanceMeterCorner')";
+            await shortcut();
+            await until(meterShown);
+            assert.equal(await value<string>(corner), "top-left");
+            await shortcut();
+            assert.equal(await value<string>(corner), "top-right");
+            assert.equal(await value<string | null>(storedCorner), "top-right");
+            await navigate("play/?swf=demos%2Fbounce.swf");
+            await until(playing("bounce.swf"));
+            await until(meterShown);
+            assert.equal(await value<string>(corner), "top-right");
+            await until(`/ fps$/.test(${figure("fps")}.textContent)`);
+            // On through the other corners, each inside the stage and the pointer passing through,
+            // then off, back in the corner the cycle began in, which stays kept.
+            for (const next of ["bottom-left", "bottom-right", "top-left"]) {
+              await shortcut();
+              assert.equal(await value<string>(corner), next);
+              assert.deepEqual(
+                await value<{ inside: boolean; events: string }>(
+                  `(() => { const m = ${meter}.getBoundingClientRect(); const s = document.getElementById('stage').getBoundingClientRect(); return { inside: m.left >= s.left && m.top >= s.top && m.right <= s.right && m.bottom <= s.bottom, events: getComputedStyle(${meter}).pointerEvents }; })()`,
+                ),
+                { inside: true, events: "none" },
+              );
+            }
+            await shortcut();
+            await until(meterHidden);
+            assert.equal(await value<string>(corner), "top-right");
+            assert.equal(await value<string | null>(storedCorner), "top-right");
+            assert.equal(
+              await value<string | null>("localStorage.getItem('swf2es.performanceMeter')"),
+              null,
+            );
+            // The shortcut and the box open it in that corner alike.
+            await shortcut();
+            await until(meterShown);
+            assert.equal(await value<string>(corner), "top-right");
+            await value("(document.getElementById('meter-toggle').click(), true)");
+            await until(meterHidden);
+            await value("(document.getElementById('meter-toggle').click(), true)");
+            await until(meterShown);
+            assert.equal(await value<string>(corner), "top-right");
+            // A corner picked from the menu survives the shortcut.
+            for (const type of ["mousePressed", "mouseReleased"]) {
+              await send("Input.dispatchMouseEvent", {
+                type,
+                x: box[0] + box[2] / 2,
+                y: box[1] + box[3] / 2,
+                button: "right",
+                clickCount: 1,
+              });
+            }
+            const moveItem =
+              "[...(document.getElementById('player').shadowRoot.querySelector('[data-swf2es-context-menu]')?.shadowRoot.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Move stats')";
+            await until(`!!${moveItem}`);
+            await value(`(${moveItem}.click(), true)`);
+            assert.equal(await value<string>(corner), "bottom-left");
+            await value("(document.getElementById('meter-toggle').click(), true)");
+            await until(meterHidden);
+            await shortcut();
+            await until(meterShown);
+            assert.equal(await value<string>(corner), "bottom-left");
+            for (let i = 0; i < 4; i++) {
+              await shortcut();
+            }
+            await until(meterHidden);
+            assert.equal(await value<string>(corner), "bottom-left");
+            assert.equal(await value<string | null>(storedCorner), "bottom-left");
 
             // The context menu's About item names the build the page was made from.
             for (const type of ["mousePressed", "mouseReleased"]) {
@@ -351,6 +758,13 @@ async function check(): Promise<void> {
               "document.querySelector('[data-build]').dataset.build",
             );
             assert.equal(about, build === "unknown" ? "About swf2es" : `About swf2es (${build})`);
+            // The element's meter offered just above it, hidden as the shortcut last left it.
+            assert.equal(
+              await value<string>(
+                `[...${menu}.shadowRoot.querySelectorAll('button')].at(-2).textContent`,
+              ),
+              "Show stats",
+            );
             await send("Input.dispatchKeyEvent", {
               type: "keyDown",
               key: "Escape",
@@ -823,9 +1237,9 @@ async function check(): Promise<void> {
           "the licences are there",
           async () => {
             const found = await value<number[]>(
-              `Promise.all(['notices/', 'licenses/MPL-2.0.txt', 'licenses/ruffle-MIT.txt', 'licenses/libtess2-SGI.txt', 'licenses/jxrlib-BSD-2-Clause.txt', 'modules/native/render/index.js', 'modules/runtime/avm2/builtin-library.js'].map((u) => fetch(${JSON.stringify(base)} + u).then((r) => r.status)))`,
+              `Promise.all(['notices/', 'licenses/MPL-2.0.txt', 'licenses/ruffle-MIT.txt', 'licenses/libtess2-SGI.txt', 'licenses/jxrlib-BSD-2-Clause.txt', 'licenses/geist-OFL-1.1.txt', 'licenses/geist-mono-OFL-1.1.txt', 'player/swf2es.js', 'player/worker.js'].map((u) => fetch(${JSON.stringify(base)} + u).then((r) => r.status)))`,
             );
-            assert.deepEqual(found, [200, 200, 200, 200, 200, 200, 200]);
+            assert.deepEqual(found, [200, 200, 200, 200, 200, 200, 200, 200, 200]);
             const notices = await value<string>(`fetch("${base}notices/").then((r) => r.text())`);
             assert.match(notices, /Mozilla Public License/);
             assert.match(notices, /packages\/runtime\/src\/avm2\/numbers\.ts/);
@@ -834,18 +1248,19 @@ async function check(): Promise<void> {
             assert.match(notices, /github\.com\/swf2es\/avmplus\/tree\/[0-9a-f]{40}/);
             assert.match(notices, /licenses\/libtess2-SGI\.txt/);
             assert.match(notices, /licenses\/jxrlib-BSD-2-Clause\.txt/);
+            assert.match(notices, /licenses\/geist-OFL-1\.1\.txt/);
             assert.doesNotMatch(notices, /\{\{/);
           },
         ],
         [
           "the home page sends the player's old links to it, and notices.html to the licences",
           async () => {
-            await redirected("index.html?swf=demos%2Fbounce.swf", "/swf2es/play/");
+            await redirected("index.html?swf=demos%2Fbounce.swf", `${BASE}play/`);
             assert.equal(await value<string>("location.search"), "?swf=demos%2Fbounce.swf");
             await until(playing("bounce.swf"));
 
             // The licences' old page sends its links on too.
-            await redirected("notices.html", "/swf2es/notices/");
+            await redirected("notices.html", `${BASE}notices/`);
             assert.match(
               await value<string>("document.querySelector('h1').textContent"),
               /Licences/,
@@ -885,6 +1300,103 @@ async function check(): Promise<void> {
           },
         ],
         [
+          "the home page shows the release and the repository's figures, and plays its demo",
+          async () => {
+            await send("Page.navigate", { url: base });
+            await until(
+              `location.pathname === ${JSON.stringify(new URL(base).pathname)} && document.readyState === 'complete'`,
+            );
+            const page = await value<{
+              release: string;
+              figures: string[];
+              compatibility: string[];
+              races: number[];
+              ratios: string[];
+              title: string;
+              ogTitle: string;
+              description: string;
+              tagline: string;
+              otherTitle: string;
+            }>(
+              `(async () => {
+                const compatibility = new DOMParser().parseFromString(
+                  await (await fetch(${JSON.stringify(`${base}compatibility/`)})).text(), "text/html");
+                const texts = (root, selector) =>
+                  [...root.querySelectorAll(selector)].map((e) => e.textContent.trim());
+                return {
+                  release: document.querySelector(".hero .release").textContent,
+                  figures: texts(document, "#standing .figure"),
+                  compatibility: texts(compatibility, ".stat .figure"),
+                  races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
+                  ratios: texts(document, "#speed .ratio"),
+                  title: document.title,
+                  ogTitle: document.querySelector("meta[property='og:title']")?.content,
+                  description: document.querySelector("meta[name=description]")?.content,
+                  tagline: document.querySelector(".hero .tagline").textContent.trim(),
+                  otherTitle: compatibility.title,
+                };
+              })()`,
+            );
+            const { version } = JSON.parse(
+              readFileSync(`${root}packages/swf2es/package.json`, "utf8"),
+            );
+            assert.match(page.release, new RegExp(`swf2es ${version.replaceAll(".", "\\.")}`));
+            // Its tab names the site once, with what it is, not Starlight's "swf2es | swf2es"; the
+            // other pages keep "Page | swf2es".
+            assert.notEqual(page.title, "swf2es | swf2es");
+            assert.equal(page.title.split("swf2es").length, 2, `${page.title} repeats the name`);
+            assert.ok(page.title.length > "swf2es".length + 4, `${page.title} says nothing more`);
+            assert.equal(page.ogTitle, page.title);
+            assert.equal(page.description, page.tagline);
+            assert.match(page.otherTitle, /^Compatibility \| swf2es$/);
+            // The compatibility page's own figures, worked out from the same baselines.
+            assert.equal(page.figures.length, 3);
+            assert.deepEqual(page.figures, page.compatibility);
+            // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md.
+            const published = benchmarks(root);
+            assert.deepEqual(page.races, [published.avm2.length, published.avm1.length]);
+            assert.ok(page.races[1] > 0, "no AVM1 sections");
+            assert.deepEqual(
+              page.ratios,
+              [...published.avm2, ...published.avm1].map((race) => `${race.ratio}×`),
+            );
+            for (const ratio of page.ratios) {
+              assert.match(ratio, /^\d+(\.\d+)?×$/);
+            }
+
+            // Its landmarks each have a name of their own, and the race's tabs take Home and End.
+            const keys = await value<{ navs: string[][]; end: string; home: string }>(
+              `(async () => {
+                // Here, and on a page with Starlight's sidebar and contents.
+                const other = new DOMParser().parseFromString(
+                  await (await fetch(${JSON.stringify(`${base}compatibility/`)})).text(), "text/html");
+                const names = (root) => [...root.querySelectorAll("nav")].map((n) =>
+                  n.getAttribute("aria-label") ?? n.getAttribute("aria-labelledby"));
+                const navs = [names(document), names(other)];
+                const tabs = [...document.querySelectorAll("#speed [role=tab]")];
+                const press = (key) => {
+                  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+                  return document.querySelector("#speed [aria-selected=true]").id;
+                };
+                tabs[0].focus();
+                const end = press("End");
+                const home = press("Home");
+                return { navs, end, home };
+              })()`,
+            );
+            for (const navs of keys.navs) {
+              assert.equal(new Set(navs).size, navs.length, `${navs} repeat`);
+            }
+            assert.deepEqual([keys.end, keys.home], ["tab-avm1", "tab-avm2"]);
+
+            // Its demo plays through the browser build the player page uses.
+            await value("document.querySelector('#demo .start')?.click()");
+            await until(
+              "!!customElements.get('swf2es-player') && !!document.querySelector('#demo swf2es-player') && document.querySelector('#demo .status').textContent === 'playing'",
+            );
+          },
+        ],
+        [
           "the guide's pages are there, and every link within the site leads somewhere",
           async () => {
             const crawled = await value<{ pages: [string, string][]; broken: string[] }>(
@@ -892,18 +1404,18 @@ async function check(): Promise<void> {
             );
             assert.deepEqual(crawled.broken, []);
             const titles = new Map(crawled.pages);
-            const guide = readGuide(root, "/swf2es/", "");
+            const guide = readGuide(root, BASE, "");
             for (const page of guide) {
-              assert.equal(titles.get(`/swf2es/${page.id}/`), page.title, `${page.id} is missing`);
+              assert.equal(titles.get(`${BASE}${page.id}/`), page.title, `${page.id} is missing`);
             }
 
-            const first = `/swf2es/${guide[0].id}/`;
+            const first = `${BASE}${guide[0].id}/`;
             for (const path of [
-              "/swf2es/",
-              "/swf2es/play/",
-              "/swf2es/notices/",
+              BASE,
+              `${BASE}play/`,
+              `${BASE}notices/`,
               first,
-              "/swf2es/compatibility/",
+              `${BASE}compatibility/`,
             ]) {
               assert.ok(titles.has(path), `${path} is not linked from the site`);
             }
@@ -917,10 +1429,105 @@ async function check(): Promise<void> {
             }
           },
         ],
+        [
+          "llms.txt indexes the guide as llmstxt.org lays it out, llms-full.txt has it whole, and their links lead somewhere",
+          async () => {
+            const get = async (path: string) => {
+              const response = await fetch(`${base}${path}`);
+              assert.equal(response.status, 200, `${path}: ${response.status}`);
+              return {
+                type: response.headers.get("content-type") ?? "",
+                text: await response.text(),
+              };
+            };
+            // The site's address, as its pages name themselves: llms.txt's links are whole.
+            const home = (await get("")).text;
+            const site = /<link rel="canonical" href="([^"]+)"/.exec(home)?.[1] ?? "";
+            assert.match(site, /^https:\/\/.+\/$/);
+            const index = await get("llms.txt");
+            const whole = await get("llms-full.txt");
+            assert.match(index.type, /^text\/plain/);
+            assert.match(whole.type, /^text\/plain/);
+
+            // A title, a summary in a quote, prose, then lists of links, each under its heading.
+            const lines = index.text.trimEnd().split("\n");
+            assert.equal(lines[0], "# swf2es");
+            assert.equal(lines[1], "");
+            assert.match(lines[2], /^> \S/);
+            const headings = lines.filter((line) => line.startsWith("#"));
+            assert.deepEqual(headings, ["# swf2es", "## Guide", "## Optional"]);
+            const lists = lines.slice(lines.indexOf("## Guide"));
+            const entries: { title: string; url: string; notes: string }[] = [];
+            for (const line of lists.filter((l) => l !== "" && !l.startsWith("## "))) {
+              const entry = /^- \[([^\]]+)\]\((\S+)\)(?:: (.+))?$/.exec(line);
+              assert.ok(entry, `not a list entry: ${line}`);
+              entries.push({ title: entry[1], url: entry[2], notes: entry[3] ?? "" });
+            }
+
+            // The guide's pages in order, each with a sentence of its own.
+            const guide = readGuide(root, BASE, "");
+            const listed = entries.slice(0, guide.length);
+            assert.deepEqual(
+              listed.map(({ title, url }) => [title, url]),
+              guide.map((page) => [page.title, `${site}${page.id}/`]),
+            );
+            for (const { title, notes } of listed) {
+              assert.ok(notes.length > 0, `${title} has no summary`);
+            }
+
+            // The whole guide: every page under its title and address, split by rules.
+            assert.ok(whole.text.startsWith(`# ${guide[0].title}\n`));
+            for (const page of guide) {
+              assert.ok(
+                whole.text.includes(`\nFrom ${site}${page.id}/\n`),
+                `${page.id} is missing`,
+              );
+            }
+            assert.equal(whole.text.split("\n---\n").length, guide.length);
+            // Each page's sections under its # title, from ## down, no level skipped.
+            const wholeLines = whole.text.split("\n");
+            const inCode = fenced(wholeLines);
+            let level = 0;
+            for (const [i, line] of wholeLines.entries()) {
+              const marks = inCode[i] ? null : /^(#{1,6}) /.exec(line);
+              if (marks) {
+                const next = marks[1].length;
+                assert.ok(next === 1 || next <= level + 1, `"${line}" skips a level`);
+                level = next;
+              }
+            }
+
+            // Every link of both, the site's at this server and with their headings there.
+            const links = [
+              ...entries.map(({ url }) => url),
+              ...[...whole.text.matchAll(/\]\(<?([^)\s>]+)>?\)/g)].map((m) => m[1]),
+            ];
+            const pages = new Map<string, string>();
+            for (const link of new Set(links)) {
+              assert.match(link, /^https:\/\//, `${link} is not a whole URL`);
+              if (!link.startsWith(site)) {
+                continue;
+              }
+
+              const [path, hash = ""] = link.slice(site.length).split("#");
+              if (!pages.has(path)) {
+                pages.set(path, (await get(path)).text);
+              }
+              if (hash !== "") {
+                assert.ok(
+                  pages.get(path)?.includes(`id="${decodeURIComponent(hash)}"`),
+                  `${link}: no heading ${hash}`,
+                );
+              }
+            }
+          },
+        ],
       ];
 
       let failed = 0;
       for (const [name, run] of checks) {
+        // What an earlier check's page threw is not this one's: a failure shows its own alone.
+        thrown.length = 0;
         try {
           await run();
           console.log(`ok ${name}`);
@@ -930,6 +1537,12 @@ async function check(): Promise<void> {
           for (const text of thrown.splice(0)) {
             console.log(`  the page threw: ${text}`);
           }
+        } finally {
+          // Each check starts without the performance meter, which a failed one may have left on,
+          // kept for the next page too, over the stage's corner where others read pixels.
+          await evaluate(
+            "(localStorage.removeItem('swf2es.performanceMeter'), localStorage.removeItem('swf2es.performanceMeterCorner'), document.getElementById('player') && Object.assign(document.getElementById('player'), { performanceMeter: false, performanceMeterCorner: 'top-left' }), true)",
+          ).catch(() => null);
         }
       }
 
@@ -938,7 +1551,7 @@ async function check(): Promise<void> {
     false,
     {
       // As GitHub Pages serves it: with no headers that isolate it.
-      page: "swf2es/play/",
+      page: `${BASE.slice(1)}play/`,
       mounts,
       isolated: false,
       // A key's smooth scroll is an animation the compositor runs, and on a busy machine it can

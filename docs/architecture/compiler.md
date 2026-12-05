@@ -5,13 +5,13 @@
 avmplus checks an ABC in three places, and swf2es checks it in the same
 three, with the same VerifyError numbers:
 
-1. **Parsing** (`codegen/assembly/avm2/abc`): everything avmplus rejects while
+1. **Parsing** (`codegen/zig/src/avm2/abc`): everything avmplus rejects while
    parsing that one ABC can decide on its own: counts, pool indices, trait
    kinds and names, class order, a method bound to two owners.
 2. **Linking**, when classes are defined: anything that needs classes from
    other ABCs or playerglobal, such as base classes, interfaces, overrides
    and name clashes.
-   The ABCs loaded together form a domain (`codegen/assembly/avm2/link`), which
+   The ABCs loaded together form a domain (`codegen/zig/src/avm2/link`), which
    interns strings and namespaces across them and finds script definitions
    by qualified name. Builtin ABCs mark their namespace URIs with the API
    version that introduced a name; as in avmplus, user code sees the names
@@ -42,14 +42,33 @@ three, with the same VerifyError numbers:
    no use for now, as once its ABCs are compiled, is evicted with them
    (`evictDomain`): no other sees their ABCs, which compile no more and
    keep their indices.
-   `compact` rebuilds the domain only when that keeps codegen's memory
-   from growing: when the tables, by an estimate from their rows, with
-   what a compile's garbage and the rebuild itself take, come near
-   memory's size, and those ABCs weigh 4 MB and enough to bring them
-   back below. Before that a rebuild would reclaim nothing that matters,
-   as wasm memory never shrinks. `usage` tells the estimate, and
-   `compact` asks the same before it collects and rebuilds; a host calls
-   it when it has time, as the player does when idle. A rebuild
+   `compact` rebuilds the domain without those ABCs, in a new instance
+   of the compiler made ahead, once a move will be due before long, not
+   for every compiler, which then takes the old one's place
+   (`domainSaveBytes`, `domainLoad`): wasm memory never shrinks, so a
+   rebuild in place kept, for good, as much as the dead tables and the
+   old and the new ones took together, and over a long session of busy
+   real content that loads some 1,500 SWFs, many of them again and
+   again, memory went from one doubling to the next. The new instance is
+   given what a rebuild reads of the domain, its log and the live ABCs'
+   bytes, and its memory is grown at once to what they will hold, by an
+   estimate from the tables' rows, so that it holds the live tables and a
+   reserve, and the old instance's memory goes with it. It is due when
+   the tables come near memory's size, which a load would then grow, and
+   the dead ABCs weigh 4 MB, a sixteenth of memory and a quarter of the
+   live ones, so that a rebuild of seconds is not done for a few
+   megabytes; or when memory is four times what the live ones need, as a
+   large compile leaves it; and only where the new instance would take an
+   eighth less memory at least, or a rebuild in place would not fit.
+   Otherwise, and while there is no new instance, as one that could not
+   be made or used, `compact` rebuilds in place only while the old tables,
+   the dead and the new fit in memory, once a few more loads would leave
+   them no room, for dead ones of an eighth of memory and half the live
+   ones, and, with a new instance at hand, only where a move would not
+   take less memory, as for a small domain; past that it waits, and
+   memory grows only as the loads need it. `usage` tells the estimate, and `compact` asks the same before it
+   collects and rebuilds; a host calls it when it has time, as the player
+   does when idle. A rebuild
    links the live ABCs again, in their places, and does again, where it
    happened, what the domain has logged: each finding recorded, and the
    first answer to what resolves lazily, a traits' types, a method's
@@ -57,14 +76,59 @@ three, with the same VerifyError numbers:
    see the ABCs there were when first asked; an ancestor may define the
    same name since, which a lookup would find now. So a live ABC links,
    resolves and compiles as it did, since no ABC let go of was ever seen
-   by it, and the collector frees all the others took, the names only
-   they spelled included: wasm memory never shrinks, but what was freed
-   is used again. A rebuild of a large application's domain takes tens of
-   milliseconds, its first verifications most. An evicted domain is
+   by it, and none of what the others took is left, the names only they
+   spelled included. It goes a part at a time (`domainRebuildStep`), the
+   garbage of each collected before the next, as a module's parts are:
+   verifying every ABC again in one call took more memory than the
+   tables. A rebuild of a large application's domain takes seconds, its
+   verifications most of them, so a host that goes on meanwhile, as the
+   player does, calls `compactStep` rather than `compact`: the move then
+   goes a part at a time in the spare instance, given a few milliseconds
+   a call, from a snapshot of the domain (`domainSaveBytes`), while the
+   host goes on compiling in the old one, whose calls that change the
+   domain are journaled as for recovery from a panic (`createCodegen`'s
+   journal) and replayed into the spare once it has rebuilt, a compile's
+   verification a part at a time as the rebuild's are
+   (`replayEntryStepped`, `replayEntryStep`), the calls after it waiting,
+   and a long method's verification in both across parts, its decoder
+   paused before an instruction and going on from there in the next;
+   caught up, the spare takes the old instance's place, and the snapshot
+   and the calls since are the checkpoint and journal recovery starts
+   from. A revival
+   meanwhile of a domain evicted before the snapshot is journaled with its
+   ABCs' bytes, which the spare's rebuild let go of. The move is given up,
+   the old instance going on as it was, if the spare panics, runs out of
+   memory or refuses a part, or a call cannot be journaled, or the domain
+   is reset, recovered or rebuilt in place meanwhile; `usage` counts the
+   moves and why each was given up. Only a small domain is rebuilt in
+   place by `compactStep`, in one call. An evicted domain is
    revived (`reviveDomain`) with its evicted ancestors, the first a child
    of a live domain, given their ABCs again if a rebuild let go of them:
    one rebuild links them in their places, their log done again with
-   them. `reset` counts an epoch, which `dropDomain` checks, so that a
+   them. That rebuild, needed once any rebuild has been since they were
+   evicted, links every live ABC again, as long as a compaction's, so a
+   host that goes on meanwhile asks for it `stepped`: a large domain is
+   then revived by a move, as `compactStep` compacts, whose spare loads
+   the snapshot with the evicted domains made live and their ABCs given
+   (`domainLoadRevive`), so that its one rebuild revives and compacts at
+   once; the domain stays evicted in the old instance until the swap,
+   `isLive` telling when it is live, and the snapshot carries the
+   revival, so recovery's checkpoint revives it too. A move that only
+   compacts takes the revival into its load if its spare has not begun
+   to rebuild and the revival's chain of evicted domains is the one its
+   snapshot has, and is given up for one that revives otherwise; one
+   that revives leaves a revival it cannot take to the next move. A
+   revival's ABCs are the chain's when it was asked for: those of
+   domains revived since, which the snapshot holds live, are left out,
+   and a revival whose chain an eviction lengthened is let go of, the
+   host asking again with its bytes. A domain the load revived that no
+   revival wants by the swap, its revival's domain dropped, is evicted
+   in the spare before it takes the old instance's place. A revival
+   whose move fails is done in place when asked for again, as is one of
+   a small domain (under 4 MB of live weight, the chain's ABCs counted
+   at their weight) or one that needs no rebuild, and so is one asked
+   for without `stepped` while its move is under way, which finishes
+   the move. `reset` counts an epoch, which `dropDomain` checks, so that a
    drop meant for a domain of before a reset does nothing.
 3. **Verifying a method**, when it is first compiled: its signature's types
    and its bytecode.
@@ -100,6 +164,18 @@ Each method goes through the same steps, in `codegen`:
    write the IR, so what is compiled is exactly what was verified. An ABC's
    methods are verified from its scripts outward, as each becomes
    creatable; methods nothing can create are never verified, as in avmplus.
+   Only a body that may create a function or a class is verified before
+   the module's methods are written, for the scope chains it captures, and
+   without its IR: its code read in order holds a `newfunction` or
+   `newclass`, or something that reading cannot vouch for, as a branch
+   into an instruction (`abc/code/verifier.zig`'s `mayCapture`). Each
+   other reachable body is verified by the decode that writes its IR, as
+   the module's methods are written, rather than decoded twice; it
+   captures nothing, so nothing verified before it waits on it, and its
+   VerifyError and IR are what verifying it first gave. What that decode
+   resolves is logged after the ABC's verification, so every verification
+   the log records leaves the same bodies, a rebuild's and a replay's
+   too, and so does again what the compile's did, in its order.
    Where avmplus changed after the oracle's avmshell was built, swf2es
    follows the newer Flash Player: since PSIRT 3037, a method that can
    throw into a handler needs `max_stack` of at least 1, which the
@@ -126,8 +202,11 @@ Each method goes through the same steps, in `codegen`:
    labelled `break`) from the dominator tree for the reducible code compilers
    emit, falling back to the dispatcher. Conformance tests check that both
    give the same results.
-5. **Emission** writes JavaScript as UTF-8 into a growable byte buffer: no
-   JavaScript strings, and names are copied straight from the ABC. A
+5. **Emission** writes JavaScript as ASCII into a growable byte buffer: no
+   JavaScript strings, and names are copied straight from the ABC, every
+   character past ASCII a `\u` escape (`output.ts`), so that V8 keeps a
+   module's source one byte a character; a single character past U+00FF
+   would make it keep the whole source two. A
    method's frame, its entry checks and how it reads and writes registers
    are `emit/method.ts`'s; its blocks, written an instruction at a time,
    `emit/blocks.ts`'s, and its handler regions and catch
@@ -533,58 +612,3 @@ emitter checks that order as it writes each block, and writes the method
 with the dispatcher where it does not hold: one `try`/`catch` around the
 loop, whose `catch` tries the handlers covering `t`'s region in the
 table's order and goes on at the first match's block.
-
-### Optional lazy compilation
-
-The default player compiles each ABC whole when it loads (see [A SWF's
-code](player.md#a-swfs-code)). `new Scripting(codegen, { lazyCompilation: true })`
-opts into compiling uncached AVM2 bodies on first factory use. The web
-embedder exposes the same option through `configure({ lazyCompilation:
-true })`. It remains experimental and off by default.
-
-The module's names, layouts, scripts and verification are prepared before
-execution, so their scopes resolve against the same domain as eager code.
-A lazy factory compiles its entry once, replaces its slot in F and returns
-the entry's original function. Later calls run that function directly;
-creating another closure may revisit the cached factory. Native methods,
-missing bodies and verification errors retain their eager factories. AOT
-still emits whole modules. Existing whole modules in the module cache are
-consumed normally; partial lazy modules are never written to that cache.
-The compiler must belong to this player for its lifetime: resetting it
-rejects a later deferred compile rather than using another movie's ABC.
-
-Entries transfer from Wasm as UTF-8. The wrapper collects after a lazy
-skeleton, after memory growth, every 64 calls, or 256 KiB of method source
-since the last collection.
-It does not collect after every method, which costs substantially more.
-Verification results are kept per lazy ABC, cleared when its domain is
-dropped or evicted, and regenerated after a compiler-domain rebuild.
-Lazy mode retains compiler domains until runtime-domain collection instead
-of evicting them immediately after linking: deferred bodies still need their
-ABCs. Normal domain dropping and idle compaction still apply. Destroying
-a player clears shared property caches so their last getter or method
-cannot keep the destroyed player alive.
-
-The first method request is not the first verification: verification runs
-when the module's skeleton is built. It still verifies the ABC as a whole,
-so lazy mode does not eliminate this startup cost. Dynamic Function entries
-need identifiable stack frames; unsupported engines and policies fall back
-to whole-module compilation. Per-method sourceURLs have the form
-`swf2es-26.js/$f63.js`; frame parsing maps them to their module for both domain
-lookup and caller security checks. Class-reference tables are built under
-the original module's domain, even when another SWF is loading.
-
-Each entry is built with a strict `Function` whose parameters are the
-module's tables and helpers (`rt`, `nn`, `ac`, `ns`, `cls`, `N`, `S`, `M`,
-`V`, `F`, `A`). This keeps their lookups lexical, as in the eager module;
-direct `eval` would instead introduce dynamic scope lookups. Strictness
-matches the original ES module. The entry itself is byte for byte its
-factory in the whole module, the same JIT/AOT invariant the compiler's
-method-at-a-time tests enforce.
-
-See [the AVM2 benchmark](../benchmarks.md#avm2-eager-and-lazy-compilation) for
-startup, first-use and warmed measurements. The potential saving depends
-on which factories the application binds: methods bind when a class or
-script is initialized, and a nested function when `newfunction` runs, not
-on each ActionScript call. A class whose every method is bound immediately
-may gain little while paying additional per-entry compilation costs.

@@ -5,19 +5,21 @@ JavaScript. It has one compiler, which runs at two different times:
 
 - **JIT**: the player runs `@swf2es/codegen` as a SWF loads, and compiles
   each of the SWF's ABCs whole to an ES module (see [A SWF's
-  code](player.md#a-swfs-code)). An opt-in mode compiles method bodies on first
-  factory use (see [Optional lazy compilation](compiler.md#optional-lazy-compilation)).
+  code](player.md#a-swfs-code)).
 - **AOT**: node (or a server) runs the same compiler ahead of time, with the
   `swf2es` command (`packages/cli`), and the player takes its modules in
   place of compiling them (see [Compiling ahead of time and caching
   modules](modules.md#compiling-ahead-of-time-and-caching-modules)).
 
-The compiler is written in AssemblyScript and ships as `codegen.wasm`, with
-a thin TypeScript wrapper. The one wasm binary runs in browsers and workers, in
-node, and in any server-side wasm runtime (for example wazero in a Go
-server), so there is only one implementation to keep correct. It uses
-AssemblyScript's minimal runtime, whose garbage the wrapper collects between
-calls (see [benchmarks.md](../benchmarks.md#the-assemblyscript-runtime)).
+The compiler is written in Zig and ships as `codegen.wasm`, built
+ReleaseSafe, with a thin TypeScript wrapper. The one wasm binary runs in
+browsers and workers, in node, and in any server-side wasm runtime (for
+example wazero in a Go server), so there is only one implementation to keep
+correct. Its memory is arenas: one a call, given back as the next call
+starts, and one a domain; a failed safety check is a panic, from which the
+wrapper recovers in a new instance (see [zig-codegen.md](../zig-codegen.md)).
+It replaced a compiler in AssemblyScript, whose output it reproduces byte
+for byte.
 
 The wrapper's `Codegen` (`createCodegen` in `packages/codegen/src`) is the
 compiler's API; besides `identity`, `epoch`, `abcVersion`, `usage` and
@@ -30,21 +32,31 @@ compiler's API; besides `identity`, `epoch`, `abcVersion`, `usage` and
   `compact` reuses the memory they freed (see [Parsing, linking and
   verifying](compiler.md#parsing-linking-and-verifying));
 - the last ABC added compiles with `compile`, whole, to its module, source
-  map and the entry of each method; with `compileModule`, to its module
-  alone; or with `compileLazyModule`, to its tables and lazy factories,
-  whose bodies compile with `compileMethods` on first factory use;
+  map and the entry of each method; or with `compileModule`, to its
+  module alone;
 - `context`, `revision`, `compileModuleLogged` and `replay` serve a cache
   of modules (see [Caching modules](modules.md#caching-modules)).
 
-The source map and the entries are written each in a call of its own,
-after the module's garbage is collected, and only when asked for: written
-with the module, a large ABC's entries alone took codegen's memory from 128
-to 256 MiB, which wasm never gives back. All go through
-`assembly/compile.ts`, which the test build (`assembly/testing.ts`, with
+A module is written a part at a time, a call each, each part's arena
+given back and its text decoded before the next is asked for:
+verifying an ABC's methods and writing all their entries in one call
+held every method's garbage and the whole module's text at once, and
+wasm never gives memory back. A part makes about 2 MiB of garbage, so a
+new instance's memory, measured in node, is 8 MiB after compiling the
+player's libraries (builtin and playerglobal) where it was 32, and still
+8 after as3pb's ABC as well, and a large application's compile takes
+little more than the tables it keeps live. A player that has loaded a few
+SWFs after the libraries is at 16 MiB (`tests/player/leak.ts`). The parts are cut only between bodies, so the module
+is the same however it is cut (`ModuleEmitter.begin` and `step`). The
+source map and the entries are written each in a call of its own, after
+the module's arena is given back, and only when asked for: written with
+the module, a large ABC's entries alone took codegen's memory from 128
+to 256 MiB. All go through
+`zig/src/compile.zig`, which the test build (`zig/src/testing.zig`, with
 the reader, verifier and emitter exposed for the node tests by its parts in
-`assembly/testing/`) exports too,
+`zig/src/testing/`) exports too,
 so the tests exercise the code that ships, and the determinism check
-compiles every chain through both builds.
+compiles every chain through the test builds and the release build.
 
 ## The JIT/AOT invariant
 
@@ -81,12 +93,14 @@ over the builtins, then each conformance case (also compiled with asc's
 
 - **Determinism:** each compiles to the same modules and source maps, byte
   for byte, in a compiler instance of its own, in one instance after the
-  others, in the reverse order twice in a row, and in the build that checks
-  every array access, so that nothing the compiler keeps between calls,
-  such as its reused buffers, leaks into its output.
-- **The JIT/AOT invariant:** each method compiled alone, as lazy JIT
-  compiles it, is byte for byte its entry in its module: in order with a
-  new emitter each, and in the reverse order with one emitter for all.
+  others, in the reverse order twice in a row, and in the build that fills
+  freed and rolled-back memory with 0xAA, so that nothing the compiler
+  keeps between calls, such as its reused buffers, leaks into its output.
+- **The JIT/AOT invariant:** each method compiled alone (the test build's
+  `domainEmitEach`) is byte for byte its entry in its module: in order with
+  a new emitter each, and in the reverse order with one emitter for all,
+  so that a method's code depends on nothing compiled before it, which a
+  module written a part at a time relies on too.
   Everything a method's code refers to is indexed by its ABC (multinames,
   namespaces, functions, descriptors), but for the classes and Vectors it
   refers to and the names it makes of strings it holds, which it has in a
@@ -97,15 +111,15 @@ over the builtins, then each conformance case (also compiled with asc's
 
 | Package   | Responsibility                                                  | May depend on             |
 |-----------|-----------------------------------------------------------------|---------------------------|
-| `native`  | the WebAssembly modules, each a sub-path with its own binary: `compress` (zlib and LZMA), `mp3` (minimp3), `audio` (ADPCM and Nellymoser, in Zig), `render` (fills with libtess2, lines and BitmapData's CPU kernels) and `atf` (Stage3D's ATF textures, their JPEG XR images by jxrlib), C and Zig built by one Zig project | — |
+| `native`  | the WebAssembly modules, each a sub-path with its own binary: `compress` (zlib and LZMA), `mp3` (minimp3), `audio` (ADPCM and Nellymoser, in Zig), `render` (fills with libtess2, and lyon for densely crossing ones, lines and BitmapData's CPU kernels) and `atf` (Stage3D's ATF textures, their JPEG XR images by jxrlib), C and Zig built by one Zig project | — |
 | `format`  | SWF container and tags, a DoABC's bytes (codegen parses the ABC), AVM1 action blocks | native |
-| `codegen` | bytecode → IR → ES modules, in AssemblyScript (`assembly/`)     | format                    |
+| `codegen` | bytecode → IR → ES modules, in Zig (`zig/src/`)                 | format                    |
 | `runtime` | AS3 and AVM1 language semantics called by generated code        | format                    |
 | `context3d` | Stage3D's renderer contracts, AGAL translation and optional WebGL2 backend; the WebGL 2 device layer it shares with `render` | — |
 | `render`  | the renderer ([renderer.md](../renderer.md)): scene list, planner and WebGL 2 backend | context3d |
 | `player`  | display list, timeline, playerglobal, and the view that drives `render` | format, codegen, context3d, native, render, runtime |
 | `cli`     | the `swf2es` command: a SWF's modules ahead of time, ABCs run as avmshell runs them | format, codegen, player (its libraries alone, `@swf2es/player/libraries`), runtime |
-| `player-hosts` | optional hosts for the player: Node TCP, a WebSocket relay, an IndexedDB module cache, modules compiled ahead of time, Stage3D canvas layers, Web Worker and node threads for `flash.system.Worker` | player |
+| `player-hosts` | optional hosts for the player: Node TCP and TLS, a WebSocket relay, an IndexedDB module cache, modules compiled ahead of time, Stage3D canvas layers, Web Worker and node threads for `flash.system.Worker` | player |
 | `web`     | the `<swf2es-player>` element, `replaceFlash`, the page's configuration | codegen, format, player, player-hosts |
 | `swf2es`  | the browser build: `web` and what it loads bundled by Rspack into ES modules, for a page's `<script>` tag from a CDN; it installs with no dependencies | codegen, player-hosts, web (at build time) |
 
@@ -175,10 +189,13 @@ and a cache of its state, so that nothing is set twice
 `@swf2es/render` is the renderer ([renderer.md](../renderer.md)). Its core
 (scene list, rows, geometries, the planner and the command buffer it
 writes) loads no DOM or node types and is tested as data;
-`@swf2es/render/webgl` executes the commands. The player drives it
-through `RenderView` (`@swf2es/player/scene`, kept off the player's index
-so that a host that draws nothing loads none of it), which owns its
-canvas and walks the display list into the scene list.
+`@swf2es/render/webgl` executes the commands. `@swf2es/render/ramps` is
+the gradient ramps alone, which the player's own gradients import without
+the rest of the core, so its workers' unbundled tree copies one file of
+it. The player drives it through `RenderView` (`@swf2es/player/scene`,
+kept off the player's index so that a host that draws nothing loads none
+of it), which owns its canvas and walks the display list into the scene
+list.
 Flash bindings and validation are an explicit experimental entry,
 `@swf2es/player/context3d`. `installContext3D` must run before loading
 playerglobal, and its returned teardown must run before destroying Scripting.
@@ -219,8 +236,12 @@ The demo site also offers Stage3D as an option, unchecked by default. It loads
 the backend only when selected and uses the same resource limits as the desktop,
 Flash Player's own: lower budgets refused scenes that play in Flash, with Error
 #3691 on every frame. Changing the option restarts the current SWF; closing
-during the backend import invalidates that load. The site's build includes the
-optional modules and their import-map entries under the GitHub Pages subpath.
+during the backend import invalidates that load. The site's build bundles the
+backend into a chunk of the page's script, loaded only then. That chunk has its
+own copy of `@swf2es/context3d`, as a page beside the browser build has, so the
+player tells the backend's errors by a brand under `Symbol.for("swf2es.context3d.error")`
+(`isContext3DError` and the others), never by `instanceof`, and they reach the
+SWF as Flash's errors whichever copy threw them.
 Its fullscreen button fits the composed Stage3D player to the screen with a
 CSS transform, preserving the SWF viewport and back-buffer sizes. The 2D overlay
 and input use the same presentation scale. Leaving fullscreen restores responsive
@@ -255,7 +276,7 @@ blocks and is listed in `corrupt`, its events in `corruptEvents`. A malformed bu
 its button's list and keeps the records before it.
 
 `codegen` compiles that list to one ES module a SWF (`Codegen.compileActions`,
-`assembly/avm1/`): `export default function (rt)` whose `rt.version(v)`
+`zig/src/avm1/`): `export default function (rt)` whose `rt.version(v)`
 gives the operations of the SWF's version once, `V`, and which returns an
 entry per block, in the list's order, each the array of its regions'
 functions, the block's code first and then its functions' bodies, each in
@@ -294,7 +315,11 @@ Third-party C swf2es forks lives in `vendor/`, a git submodule each, kept
 apart from `packages/` because it is neither swf2es's code nor under its
 licence: zlib, the LZMA SDK, minimp3, libtess2 and jxrlib, compiled into
 `native`'s binaries (above), never linked by pnpm. The boundaries test
-checks that `vendor/` holds those alone.
+checks that `vendor/` holds those alone. lyon's fill tessellator, which is
+Rust, is not there: [swf2es/tessellate](https://github.com/swf2es/tessellate)
+builds it into a wasm32 static library, and `native` checks in that
+release's archive with its digest and notices
+(`packages/native/src/render/lyon/`), so swf2es builds no Rust.
 
 ## Milestone 1
 

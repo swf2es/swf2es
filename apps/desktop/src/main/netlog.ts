@@ -20,17 +20,40 @@ function shown(url: string): string {
   return url.slice(0, 2048).replace(/[\u0000-\u001f\u007f]/g, "?");
 }
 
-/** A request answered: its method, URL, status, body's size and how long it took. */
+/**
+ * A request answered: its method, URL, status, body's size and how long it
+ * took, where the HTTP cache answered it, fresh or after a 304, whether
+ * its connection was one kept from an earlier request, and whether
+ * --ignore-policy-files let it through where a policy file was to.
+ */
 export function requestLine(
   method: string,
   url: string,
   status: number,
   bytes: number | null,
   ms: number,
+  cache?: "hit" | "revalidated",
+  reused?: boolean,
+  policyIgnored?: boolean,
 ): string {
   const body = bytes === null ? "no body" : size(bytes);
-  return `swf2es: net ${method} ${shown(url)} ${status} ${body} ${Math.round(ms)} ms`;
+  let from = "";
+  switch (cache) {
+    case "hit":
+      from = " from cache";
+      break;
+    case "revalidated":
+      from = " revalidated";
+      break;
+  }
+
+  const connection = reused ? " reused" : "";
+  const allowed = policyIgnored ? ` ${POLICY_IGNORED}` : "";
+  return `swf2es: net ${method} ${shown(url)} ${status} ${body} ${Math.round(ms)} ms${from}${connection}${allowed}`;
 }
+
+/** What a line ends in where --ignore-policy-files let it through in place of a policy file. */
+export const POLICY_IGNORED = "allowed by --ignore-policy-files";
 
 /** A request that got no answer: refused, failed or aborted, and why. */
 export function failureLine(method: string, url: string, why: string, ms: number): string {
@@ -86,23 +109,37 @@ export function webSocketLine(id: number, what: string): string {
   return `swf2es: websocket #${id} ${shown(what)}`;
 }
 
+/** What a WebSocket frame that is not text is called in a line, by its opcode. */
+const FRAMES: Record<number, string> = { 2: "binary", 8: "close", 9: "ping", 10: "pong" };
+
+const utf8 = new TextDecoder();
+
 /**
- * What a WebSocket sent (">") or received ("<"): a text message's size
- * in UTF-8 and its first PREVIEW characters, control characters as dots;
- * a binary one's as a socket's.
+ * What a WebSocket sent (">") or received ("<"), by its opcode: a text
+ * message's size and its first PREVIEW characters, control characters as
+ * dots; a binary one's, a ping's, a pong's and a close frame's as a
+ * socket's.
  */
-export function webSocketDataLine(id: number, sent: boolean, data: string | Uint8Array): string {
+export function webSocketDataLine(
+  id: number,
+  sent: boolean,
+  opcode: number,
+  payload: Uint8Array,
+): string {
   const head = `swf2es: websocket #${id} ${sent ? ">" : "<"}`;
-  if (typeof data !== "string") {
-    return `${head} binary ${data.length} B  ${preview(data)}`;
+  if (opcode !== 1) {
+    const kind = FRAMES[opcode] ?? `opcode ${opcode}`;
+    return `${head} ${kind} ${payload.length} B  ${preview(payload)}`;
   }
 
-  // By code point, so that no pair is cut in two.
-  const characters = Array.from(data.slice(0, PREVIEW * 2)).slice(0, PREVIEW);
+  // By code point, so that no pair is cut in two; bytes that are no UTF-8 as U+FFFD. PREVIEW
+  // characters take no more than four bytes each.
+  const decoded = Array.from(utf8.decode(payload.subarray(0, PREVIEW * 4)));
+  const characters = decoded.slice(0, PREVIEW);
   const text = characters
     .join("")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is taken out
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ".");
-  const more = text.length < data.length ? "…" : "";
-  return `${head} text ${Buffer.byteLength(data)} B  ${text}${more}`;
+  const more = decoded.length > PREVIEW || payload.length > PREVIEW * 4 ? "…" : "";
+  return `${head} text ${payload.length} B  ${text}${more}`;
 }

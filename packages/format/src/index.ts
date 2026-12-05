@@ -30,8 +30,20 @@ export {
   readActions,
 } from "./actions.js";
 export { type AirDescriptor, readAirDescriptor } from "./air-descriptor.js";
-export { AIR_API_VERSION, API_VERSION, checkApiVersion } from "./api-versions.js";
-export { type Bitmap, isBitmapTag, readBitmap } from "./bitmap.js";
+export {
+  AIR_API_VERSION,
+  API_VERSION,
+  apiVersionOf,
+  checkApiVersion,
+  isAirApiVersion,
+} from "./api-versions.js";
+export {
+  type Bitmap,
+  type BitmapPixelData,
+  decodeLossless,
+  isBitmapTag,
+  readBitmap,
+} from "./bitmap.js";
 export {
   BUTTON_DOWN,
   BUTTON_HIT_TEST,
@@ -60,6 +72,7 @@ export {
   readDoAbc,
   readExports,
   readFrameLabel,
+  readImports,
   readPlace,
   readRemove,
   readScalingGrid,
@@ -136,7 +149,9 @@ export {
 } from "./sound.js";
 export {
   backgroundColor,
+  definesImports,
   definesInput,
+  definesSound,
   fileAttributes,
   isAs3,
   type Rect,

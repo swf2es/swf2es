@@ -3,7 +3,15 @@ import { deflateSync } from "node:zlib";
 // the drawing API and the stage's quality.
 import { zlibCompress } from "../../../packages/format/dist/index.js";
 import * as w from "../../swf-writer.ts";
-import { bare, moved, type PlayerCase, probeFont, rectPath, square } from "./common.ts";
+import {
+  bare,
+  morphBoundsTimeline,
+  moved,
+  type PlayerCase,
+  probeFont,
+  rectPath,
+  square,
+} from "./common.ts";
 
 // A fill with a curved side and a hole, outlined, so that the fill, the
 // hole and the lines all show.
@@ -479,6 +487,55 @@ function sharedFillEdges(): Uint8Array {
 }
 
 /**
+ * DefineShapes whose styles come in their records, by a style change with
+ * new styles after empty lists, as some tools write them: an outlined
+ * square, a bitmap filling the stage behind it, and the square again a
+ * frame later, removed and placed at the same depth.
+ */
+function recordStyles(): Uint8Array {
+  // 4 by 4 premultiplied ARGB, opaque: a red and blue checkerboard.
+  const pixels: number[] = [];
+  for (let i = 0; i < 16; i++) {
+    pixels.push(255, ...((i + (i >> 2)) % 2 ? [0, 0, 255] : [255, 0, 0]));
+  }
+
+  const lossless = [1, 0, 5, 4, 0, 4, 0, ...zlibCompress(Uint8Array.from(pixels))];
+  const square = w.shape({
+    id: 3,
+    bounds: [-40, 1040, -40, 1040],
+    fills: [0x33aa33],
+    lines: [{ width: 80, color: 0x000080 }],
+    paths: [{ fill1: 1, line: 1, commands: rectPath(0, 0, 50, 50) }],
+    newStyles: true,
+  });
+  return w.swf({
+    version: 8,
+    width: 160,
+    height: 120,
+    frameCount: 2,
+    tags: [
+      w.backgroundColor(0x000000),
+      w.tag(20, Uint8Array.from(lossless), true),
+      w.shape({
+        id: 2,
+        bounds: [0, 3200, 0, 2400],
+        fills: [{ bitmap: 1, type: 0x43, matrix: { a: 800, d: 600 } }],
+        paths: [{ fill1: 1, commands: rectPath(0, 0, 160, 120) }],
+        newStyles: true,
+      }),
+      square,
+      w.place({ depth: 1, character: 2 }),
+      w.place({ depth: 2, character: 3, matrix: { tx: 400, ty: 400 } }),
+      w.showFrame(),
+      w.remove(2),
+      w.place({ depth: 2, character: 3, matrix: { tx: 1800, ty: 1000 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * One fill's regions and holes: a square, then one with
  * two holes, then one with a hole holding an island and a second hole.
  * Each hole is its own region's, not the region drawn before it.
@@ -516,6 +573,170 @@ function fillHoles(): Uint8Array {
       w.end(),
     ],
   });
+}
+
+/**
+ * Bitmap fills whose matrices collapse the plane: a zero matrix, translated
+ * or not, and matrices of rank one that keep one direction of the bitmap,
+ * each clipped and repeating, smoothed and not, in squares as placed and
+ * turned, and lines of the zero matrix's. The bitmap's 4 by 4 texels are each a colour of their own, so that
+ * the texels Flash draws can be told apart.
+ */
+function collapsedBitmaps(): Uint8Array {
+  const pixels: number[] = [];
+  for (let i = 0; i < 16; i++) {
+    const x = i % 4;
+    const y = i >> 2;
+    pixels.push(255, 40 + x * 70, 40 + y * 70, (x + y) % 2 ? 230 : 30);
+  }
+
+  const lossless = [1, 0, 5, 4, 0, 4, 0, ...zlibCompress(Uint8Array.from(pixels))];
+  const matrices = [
+    { a: 0, d: 0 },
+    { a: 0, d: 0, tx: 600, ty: 300 },
+    { a: 100, d: 0 },
+    { a: 0, d: 100 },
+    { a: 60, b: 60, c: 60, d: 60, tx: 200 },
+    { a: 0, b: 100, c: 0, d: 0 },
+  ];
+  const types = [0x43, 0x42, 0x41, 0x40] as const;
+  const tags: Uint8Array[] = [
+    w.fileAttributes(true),
+    w.backgroundColor(0x808080),
+    w.tag(20, Uint8Array.from(lossless), true),
+  ];
+  let id = 2;
+  let depth = 1;
+  const turn = Math.SQRT1_2;
+  types.forEach((type, row) => {
+    matrices.forEach((matrix, column) => {
+      tags.push(
+        w.shape({
+          id,
+          version: 3,
+          bounds: [0, 800, 0, 800],
+          fills: [{ bitmap: 1, type, matrix }],
+          paths: [{ fill1: 1, commands: rectPath(0, 0, 40, 40) }],
+        }),
+      );
+      for (const [m, dx] of [
+        [{}, 0],
+        [{ a: turn, b: turn, c: -turn, d: turn }, 370],
+      ] as const) {
+        tags.push(
+          w.place({
+            depth: depth++,
+            character: id,
+            matrix: {
+              ...m,
+              tx: (10 + column * 60 + dx + (dx ? 20 : 0)) * 20,
+              ty: (10 + row * 60) * 20,
+            },
+          }),
+        );
+      }
+
+      id++;
+    });
+  });
+  // Lines 8 px wide, filled with the zero matrix's bitmap, clipped and repeating.
+  ([0x43, 0x42] as const).forEach((type, i) => {
+    tags.push(
+      w.shape({
+        id,
+        version: 4,
+        bounds: [-80, 880, -80, 880],
+        fills: [],
+        lines: [{ width: 160, color: 0xff000000, fill: { bitmap: 1, type, matrix: matrices[0] } }],
+        paths: [{ fill1: 0, line: 1, commands: rectPath(0, 0, 40, 40) }],
+      }),
+      w.place({ depth: depth++, character: id, matrix: { tx: (10 + i * 60) * 20, ty: 260 * 20 } }),
+    );
+    id++;
+  });
+  tags.push(w.showFrame(), w.end());
+  return w.swf({ width: 760, height: 320, frameRate: 24, frameCount: 1, tags });
+}
+
+/**
+ * Gradient fills and lines whose matrices collapse the plane, which Flash
+ * draws in the colour at the gradient's centre, the translation ignored:
+ * the middle of a linear ramp, a radial one's first entry, and a focal
+ * one's place of the centre. Each ramp is one colour for some way around
+ * that place, as Flash's fixed point drifts a few entries across the stage.
+ */
+function collapsedGradients(): Uint8Array {
+  const linear: [number, number][] = [
+    [0, 0xffe02020],
+    [104, 0xff20b040],
+    [168, 0xff20b040],
+    [255, 0xff2040e0],
+  ];
+  const radial: [number, number][] = [
+    [0, 0xffe0c020],
+    [48, 0xffe0c020],
+    [255, 0xff2040e0],
+  ];
+  const focal: [number, number][] = [
+    [0, 0xffe02020],
+    [56, 0xffc040c0],
+    [112, 0xffc040c0],
+    [255, 0xff2040e0],
+  ];
+  const fills: w.GradientFillSpec[] = [
+    { type: 0x10, matrix: { a: 0, d: 0 }, stops: linear },
+    { type: 0x10, matrix: { a: 0, d: 0, tx: -3000, ty: 900 }, stops: linear },
+    { type: 0x10, matrix: { a: 0.02, d: 0 }, stops: linear },
+    { type: 0x10, matrix: { a: 0, b: 0.01, c: 0, d: 0 }, spread: 1, stops: linear },
+    { type: 0x10, matrix: { a: 0, d: 0.02 }, spread: 2, stops: linear },
+    { type: 0x12, matrix: { a: 0, d: 0, tx: 400 }, stops: radial },
+    { type: 0x12, matrix: { a: 0.03, c: 0.03, b: 0.01, d: 0.01 }, stops: radial },
+    { type: 0x13, matrix: { a: 0, d: 0 }, focal: 0.5, stops: focal },
+  ];
+  const square = rectPath(0, 0, 40, 40);
+  const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0x808080)];
+  fills.forEach((fill, i) => {
+    tags.push(
+      w.shape({
+        id: i + 1,
+        version: 3,
+        bounds: [0, 800, 0, 800],
+        fills: [fill],
+        paths: [{ fill1: 1, commands: square }],
+      }),
+    );
+  });
+  // Lines 8 px wide, filled with a linear and a radial gradient collapsed.
+  [fills[0], fills[5]].forEach((fill, i) => {
+    tags.push(
+      w.shape({
+        id: 9 + i,
+        version: 4,
+        bounds: [-80, 880, -80, 880],
+        fills: [],
+        lines: [{ width: 160, color: 0xff000000, fill }],
+        paths: [{ fill1: 0, line: 1, commands: square }],
+      }),
+    );
+  });
+  // A row as placed, one scaled down, one turned.
+  const turn = Math.SQRT1_2;
+  const rows = [{}, { a: 0.5, d: 0.75 }, { a: turn, b: turn, c: -turn, d: turn }];
+  let depth = 1;
+  rows.forEach((m, row) => {
+    for (let i = 0; i < 10; i++) {
+      const x = 10 + i * 48 + (row === 2 ? 20 : 0);
+      tags.push(
+        w.place({
+          depth: depth++,
+          character: i + 1,
+          matrix: { ...m, tx: x * 20, ty: (10 + row * 60) * 20 },
+        }),
+      );
+    }
+  });
+  tags.push(w.showFrame(), w.end());
+  return w.swf({ width: 500, height: 200, frameRate: 24, frameCount: 1, tags });
 }
 
 /** Static shape masks keep their authored winding, unlike Graphics drawings used as masks. */
@@ -1360,7 +1581,40 @@ function scale9Hits(abc: Uint8Array): Uint8Array {
   });
 }
 
+// The AS3 side of avm1-morph-bounds: a MorphShape and the clip holding it
+// measured as the morph's ratio changes (scripts/MorphBounds.as).
+function morphBounds(abc: Uint8Array): Uint8Array {
+  const { defs, places } = morphBoundsTimeline([]);
+  return w.swf({
+    version: 10,
+    width: 160,
+    height: 110,
+    frameRate: 24,
+    frameCount: 6,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      ...defs,
+      w.doAbc(abc, "MorphBounds"),
+      w.symbolClass([[0, "Main"]]),
+      ...places,
+      ...Array.from({ length: 6 }, () => w.showFrame()),
+      w.end(),
+    ],
+  });
+}
+
 export const shapeCases: PlayerCase[] = [
+  {
+    name: "morph-bounds",
+    swf: morphBounds,
+    script: "MorphBounds",
+    // adl prints the last frames' traces only once more have run.
+    frames: 12,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   { name: "moves", swf: moves(true), ...moved },
   { name: "moves-avm1", swf: moves(false), ...moved },
   {
@@ -1384,6 +1638,34 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 1300,
   },
   { name: "fill-holes", swf: fillHoles(), frames: 1, capture: [1], tolerance: 0, maxOutliers: 0 },
+  {
+    name: "collapsed-bitmaps",
+    swf: collapsedBitmaps(),
+    frames: 1,
+    capture: [1],
+    // Every texel inside the fills and lines is Flash's; the edges anti-alias apart, two pixels
+    // by more than 32, where one square undrawn is 1,600.
+    tolerance: 32,
+    maxOutliers: 12,
+  },
+  {
+    name: "collapsed-gradients",
+    swf: collapsedGradients(),
+    frames: 1,
+    capture: [1],
+    // The fills and lines are Flash's colours exactly; only the turned squares' and the lines'
+    // edges anti-alias apart, some 15 pixels by more than 32, where one square undrawn is 1,600.
+    tolerance: 32,
+    maxOutliers: 60,
+  },
+  {
+    name: "record-styles",
+    swf: recordStyles(),
+    frames: 2,
+    capture: [1, 2],
+    tolerance: 32,
+    maxOutliers: 200,
+  },
   {
     name: "static-mask-winding",
     swf: staticMaskWinding(),
@@ -1756,5 +2038,55 @@ export const shapeCases: PlayerCase[] = [
     quality: "high",
     tolerance: 16,
     maxOutliers: 900,
+  },
+  {
+    // Gradients under colour transforms that clamp a stop, which Flash transforms before it
+    // spans the ramp between them (scripts/GradientColorTransforms.as): fills, a line, cached,
+    // an ancestor's, and alpha masks with their own alpha offsets.
+    name: "gradient-color-transforms",
+    swf: (abc) => bare(abc, 2, "GradientColorTransforms", 565, 185),
+    script: "GradientColorTransforms",
+    frames: 2,
+    capture: [2],
+    tolerance: 4,
+    maxOutliers: 0,
+  },
+  {
+    // One gradient fill under many colour transforms that clamp its stops: ten copies sharing it,
+    // and a still copy beside a tweened one, whose ramps none may be let go of while drawn
+    // (scripts/GradientColorTransformCopies.as).
+    name: "gradient-color-transform-copies",
+    swf: (abc) => bare(abc, 14, "GradientColorTransformCopies", 560, 115),
+    script: "GradientColorTransformCopies",
+    frames: 14,
+    capture: [2, 14],
+    tolerance: 4,
+    maxOutliers: 0,
+  },
+  {
+    // Gradients spanned in linear light under colour transforms, taken into their stops
+    // (scripts/GradientLinearColorTransforms.as). adl's and swf2es's linear-light gradients part
+    // by up to 10 a channel, transformed or not, most likely in where along the ramp a pixel
+    // samples.
+    name: "gradient-linear-color-transforms",
+    swf: (abc) => bare(abc, 2, "GradientLinearColorTransforms", 335, 60),
+    script: "GradientLinearColorTransforms",
+    frames: 2,
+    capture: [2],
+    tolerance: 10,
+    maxOutliers: 0,
+  },
+  {
+    // Gradient ramps read back entry by entry at low quality, a pixel each
+    // (scripts/GradientRamps.as): random opaque stops in RGB and linear RGB, and spans of no
+    // width, going back and ending behind the ramp. Flash's integers, entry for entry.
+    name: "gradient-ramps",
+    swf: (abc) => bare(abc, 1, "GradientRamps", 256, 288),
+    script: "GradientRamps",
+    frames: 1,
+    capture: [1],
+    quality: "low",
+    tolerance: 0,
+    maxOutliers: 0,
   },
 ];

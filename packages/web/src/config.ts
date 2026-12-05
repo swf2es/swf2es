@@ -4,11 +4,12 @@
 import { type Codegen, createCodegen } from "@swf2es/codegen";
 import {
   type AirApplication,
+  type ApiVersionOption,
   airLibrary,
   builtinLibrary,
+  type CaptureHost,
   type EncryptedStoreHost,
-  type FetchRequest,
-  type FetchResult,
+  type FetchHost,
   type FileHost,
   type FileSystemHost,
   type ModuleCache,
@@ -16,9 +17,11 @@ import {
   type SocketHost,
   type WebSocketHost,
 } from "@swf2es/player";
+import { lazyBrowserCaptureHost } from "@swf2es/player-hosts/capture";
 import { indexedDbModuleCache } from "@swf2es/player-hosts/indexeddb";
-import { webSocketSocketHost } from "@swf2es/player-hosts/websocket";
+import { webSocketSecureSocketHost, webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import type { WebWorkerHost } from "@swf2es/player-hosts/workers";
+import type { RelativeUrls } from "./attributes.js";
 import type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
 
 /** A flash.net.Socket's host and port, and the WebSocket relay that reaches it, as Ruffle's socketProxy lists them. */
@@ -55,10 +58,24 @@ export interface Configuration {
    */
   socketProxy?: ((host: string, port: number) => string | null) | SocketProxy[];
   /**
+   * Where flash.net.SecureSocket connects, in socketProxy's forms: a relay
+   * that is itself the TLS client, which validates the server's certificate
+   * and carries the plaintext over wss:// (ws:// only to a loopback host).
+   * The SWF sees status "trusted" and no certificate, and its
+   * chain-building certificates never reach the relay. With neither this
+   * nor a `sockets` host that has `secure`, SecureSocket.isSupported is false.
+   */
+  secureSocketProxy?: ((host: string, port: number) => string | null) | SocketProxy[];
+  /**
    * A host of the embedder's own for flash.net.Socket, in place of
-   * socketProxy's relays: a desktop app's, which reaches TCP itself.
+   * socketProxy's and secureSocketProxy's relays, which are then ignored:
+   * a desktop app's, which reaches TCP itself.
    */
   sockets?: SocketHost;
+  /** Camera/microphone capture: browser consent by default, null disables it. */
+  capture?: CaptureHost | null;
+  /** Refuse all device capture even when a capture host was supplied. */
+  allowCapture?: boolean;
   /**
    * A host of the embedder's own for air.net.WebSocket, in place of the
    * page's WebSocket: a desktop app's, whose page has no network.
@@ -69,21 +86,45 @@ export interface Configuration {
    * A fetch of the embedder's own for what the SWFs load, the SWF the
    * element plays among it (its purpose "movie"), in place of the
    * browser's: a desktop app's, which judges each request by Flash's
-   * sandboxes and policy files rather than CORS.
+   * sandboxes and policy files rather than CORS. Where it tells the
+   * response's `progress` as it comes (responseBytes reads a Response's
+   * body so), the SWF's loads hear of it as they go.
    */
-  fetch?: (request: FetchRequest, signal: AbortSignal) => Promise<FetchResult>;
+  fetch?: FetchHost;
   /** Takes the policy files a SWF names with Security.loadPolicyFile, for such a fetch. */
   loadPolicyFile?: (url: string) => void;
   /** Security.sandboxType of the SWFs the element plays next: "remote" by default. */
   sandboxType?: string;
   /**
-   * Whether the modules the compiler writes are kept in IndexedDB for the
-   * page's next visit, which then links them without compiling: off by
-   * default, as a first visit is some 9% slower for the writes.
+   * What the SWFs' relative URLs resolve against where an element has no
+   * `base` and no `relativeurls` attribute: "page", the page's URL, as
+   * Flash Player's plug-in resolved them (the default, for a page that
+   * embeds its own SWFs), or "movie", each SWF's own, as its projector
+   * did, for a player that re-hosts SWFs from elsewhere, such as the site's
+   * or the desktop app's.
    */
-  cache?: boolean;
-  /** Experimental AVM2 compilation on first method-factory use; off by default. */
-  lazyCompilation?: boolean;
+  relativeUrls?: RelativeUrls;
+  /**
+   * Whether the modules the compiler writes are kept in IndexedDB for the
+   * page's next visit, which then reads them rather than compiling them:
+   * on by default, in at most 64 MiB, the least recently used going first.
+   * `{ maxBytes }` keeps them in another size, as a large game's may want
+   * (one that is not a positive number is the default); false keeps none,
+   * for a page whose storage or consent policy wants that, and holds over
+   * every element; an element's `cache="false"` keeps none for its own SWFs
+   * alone. A browser that keeps no site data, or a database that fails or
+   * is slow to open, is no cache.
+   */
+  cache?: boolean | { maxBytes?: number };
+  /**
+   * The API version the SWFs the element plays next run at, where an
+   * element has no `apiversion` attribute: "latest", the default, sees
+   * every class and member whatever the SWF's version; "root" runs them
+   * at the root SWF's, as Flash does, which hides what its version
+   * predates (an AIR application stays at the latest); a SWF version, at
+   * a root of that version's, for a SWF another root loaded.
+   */
+  apiVersion?: ApiVersionOption;
   /**
    * Stage3D's surface factory, or a loader of one, called at a SWF's first
    * requestContext3D so that a SWF that never asks loads no backend; absent/null keeps
@@ -106,6 +147,28 @@ export interface Configuration {
    * starts through a `blob:` module that imports it.
    */
   workerUrl?: string | URL;
+  /**
+   * Whether an element shows its "Click to unmute" button over the player
+   * while the browser's autoplay rule holds the SWF's sound: on by default;
+   * an element's `unmuteprompt` attribute decides for its own SWFs. The
+   * element fires `audioblocked` and `audiounblocked` either way.
+   */
+  unmutePrompt?: boolean;
+  /**
+   * Whether an element offers its performance meter in its context menu
+   * ("Show stats"), and shows it as the viewer last left it there: on
+   * by default; an element's `performancemeter` attribute decides for
+   * itself. The page may show the meter through `performanceMeter` either way.
+   */
+  performanceMeter?: boolean;
+  /**
+   * The resolution BitmapData.draw of vector art keeps a bitmap at: "stage",
+   * Flash's, a texel a pixel (the default), or "display", the canvas'
+   * pixels a stage pixel, while scripts only draw into it, fill it and show
+   * it, so that art drawn into a bitmap and scaled up stays sharp (an
+   * experiment; RenderViewOptions' `bitmapResolution`).
+   */
+  bitmapResolution?: "stage" | "display";
   /** The page's build, a short commit or a version, which the context menu's About item names. */
   build?: string;
   /**
@@ -231,24 +294,34 @@ function libraries(): Promise<Uint8Array[]> {
   return libraryBytes;
 }
 
+/** A socketProxy or secureSocketProxy as a function, null where no relay serves. */
+function relayUrls(
+  proxy: NonNullable<Configuration["socketProxy"]>,
+): (host: string, port: number) => string | null {
+  if (typeof proxy === "function") {
+    // Any falsy answer, as an embedder's undefined or "", is no relay.
+    return (host, port) => proxy(host, port) || null;
+  }
+
+  return (host, port) => proxy.find((p) => p.host === host && p.port === port)?.proxyUrl || null;
+}
+
 /** flash.net.Socket's host: the embedder's, through the configured relays, or none. */
 export function socketHost(): SocketHost | undefined {
   if (config.sockets) {
     return config.sockets;
   }
 
-  const proxy = config.socketProxy;
-  if (!proxy) {
+  const plain = config.socketProxy;
+  const secure = config.secureSocketProxy;
+  if (!plain && !secure) {
     return undefined;
   }
 
-  const urlFor =
-    typeof proxy === "function"
-      ? proxy
-      : (host: string, port: number) =>
-          proxy.find((p) => p.host === host && p.port === port)?.proxyUrl ?? null;
+  const urlFor = plain ? relayUrls(plain) : () => null;
   const relay = webSocketSocketHost((host, port) => urlFor(host, port) ?? "");
   return {
+    secure: secure ? webSocketSecureSocketHost(relayUrls(secure)) : undefined,
     connect(host, port, events) {
       if (urlFor(host, port) === null) {
         // Refused, as Flash reports a connection no server took.
@@ -261,12 +334,52 @@ export function socketHost(): SocketHost | undefined {
   };
 }
 
-/** What Scripting is given for `cache`: one IndexedDB module cache, shared by every player on the page. */
-export function moduleCacheOptions(): { moduleCache?: ModuleCache } {
-  if (!config.cache || typeof indexedDB === "undefined") {
+/**
+ * The module cache's size where `cache` gives none: less than the 256 MiB
+ * of indexedDbModuleCache's own default, as it fills a visitor's browser
+ * unasked; a large application's main module is some 16 MiB.
+ */
+const CACHE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * What Scripting is given for `cache`: one IndexedDB module cache, shared
+ * by every player on the page, which starts opening its database when
+ * first asked for. A player whose element says no (`allowed` false, its
+ * `cache="false"`) gets none and leaves the database unmade, the others
+ * keeping theirs.
+ */
+export function moduleCacheOptions(allowed: boolean): { moduleCache?: ModuleCache } {
+  const cache = config.cache ?? true;
+  if (!allowed || cache === false || !hasIndexedDb()) {
     return {};
   }
 
-  moduleCache ??= indexedDbModuleCache();
+  const asked = typeof cache === "object" ? cache.maxBytes : undefined;
+  // NaN, 0 or less would evict every other module at each write.
+  moduleCache ??= indexedDbModuleCache({
+    maxBytes: asked !== undefined && asked > 0 ? asked : CACHE_BYTES,
+  });
   return { moduleCache };
+}
+
+/** Whether the page has IndexedDB, which a browser that blocks site data may answer by throwing. */
+function hasIndexedDb(): boolean {
+  try {
+    return typeof indexedDB !== "undefined" && indexedDB !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The capture host: the browser's by default, which reads the devices only
+ * once a SWF names Camera or Microphone (Scripting.prepareCapture).
+ */
+export function captureHost(allowed: boolean): CaptureHost | null {
+  const config = configuration();
+  if (!allowed || config.allowCapture === false) {
+    return null;
+  }
+
+  return config.capture === undefined ? lazyBrowserCaptureHost() : config.capture;
 }
