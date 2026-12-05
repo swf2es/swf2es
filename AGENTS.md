@@ -51,6 +51,9 @@ node oracle/flash.ts --root file.swf [frames, 2 at least]   # what it traces run
 node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrome vs Flash's
                               # frames (--shard: every n-th from the i-th, as CI splits them)
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
+node tests/player/node.ts [--all] [case...]   # the player's traced cases in node, no browser,
+                              # vs Flash's traces, but those it lists as needing what node lacks
+                              # (--all: those too); part of pnpm test
 node tests/player/corpus/fetch-ruffle.ts     # Ruffle's test corpus, for the two below
 pnpm corpus [--update-baseline] [--diff [--dump]] [prefix...]   # the player on the corpus's avm1, avm2,
                               # timeline and import_assets tests vs corpus/baseline.json (Chrome; about 5 minutes; CI's
