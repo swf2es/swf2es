@@ -101,18 +101,20 @@ Changes:
 3. `CpuBackend` in `packages/render/src/cpu/`, published as
    `@swf2es/render/cpu`, built by a `tsconfig.cpu.json` with the core's
    settings (ES2022, no DOM or node types). It executes `Commands`, and
-   imports `@swf2es/native` directly (section 7, decision 3): the new
-   raster kernels, and `BitmapKernel` for filters. Only `cpu/` imports
+   imports `@swf2es/native/render` directly (section 7, decision 3): the
+   new raster kernels, and `BitmapKernel` for filters. Only `cpu/` imports
    native; the core and `webgl/` stay as they are.
-4. The raster kernels in a native binary of their own, `raster`
-   (`packages/native/src/raster/`, `raster.zig` and a `raster.ts` wrapper),
-   published as `@swf2es/native/raster`: triangle spans, sampling,
-   compositing and the resolve. A binary of its own, not a part of
-   `render`'s: every page compiles `render`'s for its fills and lines,
-   while only a page that draws on the CPU needs these. Its instance has
-   its own memory and arena ceiling (section 7, decision 7). Zig files
-   both binaries need (`color.zig`) are shared at the source, as
-   `build.zig` allows.
+4. The raster kernels in native's existing `render` binary (section 7,
+   decision 12): `packages/native/src/render/raster.zig` beside `draw.zig`,
+   and a `raster-kernel.ts` wrapper, `RasterKernel`, exported from
+   `@swf2es/native/render` beside `BitmapKernel` and `DrawKernel`:
+   triangle spans, sampling, compositing and the resolve. One binary keeps
+   one build, one digest and the shared Zig (`color.zig`, `arena.zig`)
+   compiled once; the cost is that every page, and the workers' tree,
+   carries the kernels whether it draws on the CPU or not, which slice 1b
+   measures. `RasterKernel` makes an instance of the module of its own, as
+   every user of the module does, so it has its own memory and arena
+   ceiling (section 7, decision 7).
 5. `@swf2es/player/cpu`, a subpath of its own, exports `cpuDrawer()`: a
    canvas-less `RenderView` over a `CpuBackend`. A node or Deno embedder
    sets `scripting.drawer` and `player.avm1.drawer` to it, as
@@ -128,9 +130,9 @@ draw with a colour transform or a blend mode takes already. That path
 writes the store through `pixels`, so `version`, the solid colour and the
 GPU copy stay right; and its source over is Flash's floored one, the same
 as `compositeOver` on the GPU (`s + ((d * (256 − sa)) >> 8)`). A
-`drawInto` that composites inside the raster instance, saving the copy
-out and the second pass, waits for a measurement that shows the copy
-matters (slice 5d). `drawn` is called by `drawObject` whichever way the
+`drawInto` that composites inside the raster kernel's instance, saving
+the copy out and the second pass, waits for a measurement that shows the
+copy matters (slice 5d). `drawn` is called by `drawObject` whichever way the
 draw went, so `DisplayBitmaps` follows CPU draws as it follows GPU ones.
 
 In node nothing is ever newer on a GPU, and nothing a renderer holds is
@@ -304,14 +306,16 @@ colour matrix. The displacement map is JS in the player
 texel a pixel by the band pass (HELD, COMPOSITE of a layer), so its
 resolve gives it back exactly.
 
-That is adl's arithmetic: Flash filters a draw's layers at whole pixels,
-where the GPU path runs `FilterPlan`'s passes at n units a pixel (in a
-draw the target's scale is n, `drawAlone`) and averages them; the cases'
-comments put that at "within 12 a channel" of adl (`bevel-draw`,
-`gradient-draw`, `filters`). The CPU's filtered draws are therefore
-closer to Flash than the GPU's, and section 5 says how far apart the two
-may be. Running at a unit a pixel also costs n² less than the GPU's
-approach would on the CPU. Since #1290 a glow's and a shadow's kernel sums
+That is adl's arithmetic: Flash filters a draw's layers at whole pixels.
+Today the GPU path runs `FilterPlan`'s passes at n units a pixel (in a
+draw the target's scale is n, `drawAlone`) and averages them, which the
+cases' comments put at "within 12 a channel" of adl (`bevel-draw`,
+`gradient-draw`, `filters`). The GPU path moves to whole pixels too, in a
+slice of its own on `dev` before slice 4c (section 6, slice D1; section
+7, decision 10), so that both paths filter the same pixels, each within
+about a level of adl, and section 5's filter bound can be tight. Running
+at a unit a pixel also costs n² less than filtering the samples would on
+the CPU. Since #1290 a glow's and a shadow's kernel sums
 in integers, with the same bytes as before in less time, so filtered
 draws are cheaper than the first draft assumed; the arithmetic, and so
 this design, is unchanged.
@@ -381,18 +385,23 @@ runs report but do not fail on.
 | Radial gradients | a ramp step, where the place is within a float's error of an entry's edge | 2b |
 | Masks, scroll rectangles | 0 | 3a |
 | Blend layers | 1 a channel | 4a |
-| Filtered layers | 12 a channel, outliers as the case allows; see below | 4c |
+| Filtered layers | 1 a channel, few outliers; see below | 4c |
 | Advanced text | the case's tolerance against Flash | 4d |
 
 Each starting value is replaced, in the slice named, by what was measured
 on SwiftShader, and is never loosened later without a line here saying
 why.
 
-**Filtered draws.** The CPU runs adl's kernels at whole pixels, the GPU
-its passes at n units a pixel, so they differ by about as much as the GPU
-differs from adl: the cases put that at 12 a channel (`bevel-draw`,
-`gradient-draw`), with a few corners further out (`gradient-draw` allows 5
-outliers, up to 18). Two tests hold it:
+**Filtered draws.** The CPU runs adl's kernels at whole pixels. Once
+slice D1 is in, the GPU runs its passes at whole pixels too, on the same
+resolved layer, so the two differ only by the passes' arithmetic against
+the kernels', and each lies within about a level of adl. The target 4c is
+expected to confirm is 1 a channel between the CPU and the GPU, with
+outliers only where a case's comment names a difference of the GPU's
+passes from adl other than sampling: the corners of a bevel at 45°, where
+adl reads its offset a 256th further out (`gradient-draw` allows 5). Before
+D1 the GPU filters the samples, and the two differed by about as much as
+the GPU differed from adl: 12 a channel. Two tests hold it:
 
 - Against Flash: under `?drawer=cpu` every filtered draw case (`filters`,
   `bevel-draw`, `gradient-draw`, `convolution-draw`, `displacement-draw`,
@@ -400,10 +409,11 @@ outliers, up to 18). Two tests hold it:
   Where the CPU comes closer, the case records a tighter `cpuTolerance`,
   so that the CPU cannot drift back.
 - Against the GPU: the checking drawer compares a draw with a FILTER or
-  HOLD command at 12 a channel, with outliers up to 1 in 1,000 of the
+  HOLD command at 1 a channel, with outliers up to 1 in 1,000 of the
   filtered layers' pixels; slice 4c measures the largest difference over
   those cases and random filtered draws on SwiftShader and sets both
-  numbers from it.
+  numbers from it. Should it measure more than the target, 4c writes the
+  measured bound here, and why, rather than loosening it quietly.
 
 Tests:
 
@@ -447,7 +457,9 @@ is cut from `dev`, and every later slice is a pull request into it, or
 stacked on the slice below and retargeted to `cpu-raster` before that
 one's branch is deleted, as the Zig compiler's stages were
 (docs/zig-codegen.md). Nothing of phases 1 to 5 reaches `dev` before the
-whole branch does.
+whole branch does. One slice is the exception, as it changes the WebGL
+path alone: D1, the GPU's filtered draws at whole pixels, goes to `dev`
+on its own like phase 0, and reaches `cpu-raster` with a merge of `dev`.
 
 - Each slice gets an independent review before it merges into
   `cpu-raster`, and CI, which runs on every pull request whatever its base.
@@ -461,11 +473,11 @@ whole branch does.
   settles a tolerance, a threshold or an estimate writes it here.
 
 Estimates are for one engineer, and grew from the first draft's 10 to 13
-weeks to 12 to 16: the interface now covers `stale`, `resume` and the
-margin of display-resolution draws; ramps and radial places moved to the
-GPU and must be ported; released geometries need a way back; the
-displacement map must move into native; and node needs a runner of its
-own.
+weeks to 12 to 16, with D1's few days on `dev` besides: the interface now
+covers `stale`, `resume` and the margin of display-resolution draws; ramps
+and radial places moved to the GPU and must be ported; released
+geometries need a way back; the displacement map must move into native;
+and node needs a runner of its own.
 
 **Phase 0, the Backend interface** (4 to 6 days), into `dev`:
 
@@ -483,6 +495,32 @@ own.
   recording backend draws a Shape into a BitmapData: it walks, plans, and
   calls `snapshot` with the commands the WebGL path gets.
 
+**Slice D1, the GPU's filtered draws at whole pixels** (3 to 5 days),
+into `dev`, outside the integration branch, at any time before slice 4c:
+it reaches `cpu-raster` with the next merge of `dev`. It changes the WebGL
+path alone (section 7, decision 10). In a draw into a store at a texel a
+pixel (`drawAlone` with `drawRoot` set and a zoom of 1), a filtered layer,
+held (HOLD_PUSH/POP) or under FILTER, is drawn at n samples as now, then
+halved to whole pixels as `drawSampled` halves the draw's output; its
+chain runs at a unit a pixel (`filterPlan` given 1, not the target's
+scale), with `blurShrink` and the passes' padding at that unit; and the
+output is composited into the n-sample target a texel a pixel, nearest, so
+the final resolve gives it back unchanged. Stage frames, 3D objects'
+bitmaps (`filterUnits`) and display-resolution draws (`drawTexels`, which
+draws as the stage would at its zoom) keep filtering as they do. The
+references do not move: they are adl's. The cases' tolerances do:
+`filters` (8 now), `bevel-draw` (12), `gradient-draw` (12, 5 outliers),
+`convolution-draw` (3; its 10 outliers are adl reading memory past its
+bitmap and stay) and `filter-masks` (4) are tightened to what the change
+measures, and their comments say why; `displacement-draw` stays at 0.
+A new case, `filters-draw-quality`, draws filtered objects into bitmaps
+at the low, medium and high qualities (n = 1, 2 and 4), its references
+drawn locally with adl (`node tests/player/run.ts --update`), so that
+the whole-pixel rule is held at every sample count. Accepted when those
+cases pass at their new tolerances, every stage filter case and
+draw-counts.json are unchanged, and `filter-coverage.ts`,
+`packed-filters.ts` and `display-bitmaps.ts` pass.
+
 **Phase 1, the node drawer, solid** (3 to 4 weeks):
 
 - **1a. Node trace runner.** `tests/player/node.ts`: builds the scripted
@@ -490,12 +528,17 @@ own.
   the references; a list of the cases it runs, which grows by slice.
   Accepted when it passes on scripted cases that draw nothing, and fails
   on a trace changed on purpose.
-- **1b. Raster kernels.** `raster.zig` and `@swf2es/native/raster`: solid
-  and per-vertex-coloured triangles into a band, the top-left rule, `SNAP`,
-  the 1, 2 and 4 grids, the halving, source-over; `tests/fuzz/raster.ts`.
-  Accepted by the Zig tests, the fuzz's exact-once coverage, and a
-  measurement on SwiftShader of the halving's ties and the sub-pixel snap,
-  written into section 3.
+- **1b. Raster kernels.** `raster.zig` in the `render` binary and
+  `RasterKernel` in `@swf2es/native/render`: solid and per-vertex-coloured
+  triangles into a band, the top-left rule, `SNAP`, the 1, 2 and 4 grids,
+  the halving, source-over; `tests/fuzz/raster.ts`. Accepted by the Zig
+  tests, the fuzz's exact-once coverage, a measurement on SwiftShader of
+  the halving's ties and the sub-pixel snap, written into section 3, and
+  the binary's cost, measured and reported in the pull request and in
+  section 7, decision 12: the `render` binary's growth raw and gzipped,
+  and the time its compile takes on a page's first load (`renderModule`,
+  which compiles it synchronously on first use), before and after.
+  Later slices that grow the kernels report the same.
 - **1c. `CpuBackend`, solid.** `@swf2es/render/cpu`: CLEAR and RUN of
   untextured fills, rows' transforms and colour transforms, `supports`
   refusing every other command and flag. render gains `@swf2es/native` as
@@ -533,8 +576,9 @@ own.
 - **3a. Masks and scroll rectangles.** STENCIL_PUSH/POP; nine-slice needs
   only tests. No case traces a masked draw's pixels yet, so this slice adds
   one (`draw-clips`: a mask, a scroll rectangle and a nine-slice object
-  drawn into bitmaps, their pixels traced), its references drawn in Flash
-  by `node tests/player/run.ts --update` on a machine with adl. Accepted by
+  drawn into bitmaps, their pixels traced), its references drawn locally
+  in adl by whoever adds the case, as every case's are
+  (`node tests/player/run.ts --update`). Accepted by
   it in node and Chrome, and `check` on `filter-masks` and
   `scale9-changes`.
 
@@ -551,7 +595,9 @@ own.
   unchanged.
 - **4c. Filtered layers.** Resolved, filtered at a pixel a unit by the
   native kernels, composited; the records' translation and its unit test.
-  Accepted by section 5's two filter tests, whose bounds this slice sets.
+  Needs slice D1 merged into `cpu-raster` first. Accepted by section 5's
+  two filter tests, whose bounds this slice confirms at the target (1 a
+  channel) or sets from what it measures.
 - **4d. Advanced text.** The glyph program's port. Accepted by
   `text-advanced-draw` under `?drawer=cpu` at its tolerance.
 
@@ -561,10 +607,12 @@ own.
   rebuild-and-walk-again path. Accepted by a test drawing on the GPU for
   `RELEASE_FRAMES` and more, then on the CPU, with the same pixels, and
   `context-loss.ts` unchanged.
-- **5b. The choice.** The R/U heuristic, `bench.ts --drawer`, the
-  checked comparison and its mutation check. Accepted by `check` on every
-  case, `draw-counts.ts` unchanged with the choice off, and the mutation
-  failing a test.
+- **5b. The choice.** The R/U heuristic, off by default: a host opts in
+  with a `RenderViewOptions` flag (`drawer: "auto"`, `"gpu"` the default),
+  and the test page with `?drawer=auto`; `bench.ts --drawer`, the checked
+  comparison and its mutation check. Accepted by `check` and
+  `?drawer=auto` on every case, `draw-counts.ts` and every player case
+  unchanged without the flag, and the mutation failing a test.
 - **5c. Measured thresholds.** The main-thread budget and the heuristic's
   thresholds set from `bench.ts --readback` under SwiftShader and `--gpu`
   and a node run, written into section 2 and docs/benchmarks.md.
@@ -584,9 +632,11 @@ merge commit, when:
   the corpus job no lower than `dev`'s baseline;
 - with the choice off, draw-counts.json and every player case are as on
   `dev`;
-- the readback scene under SwiftShader is faster with the choice on, and
-  `--gpu` no slower; if so the choice is on by default, if not it ships off
-  behind a `RenderViewOptions` flag, and this file says which;
+- the choice ships off by default, opted into by the `RenderViewOptions`
+  flag or `?drawer=auto` (decision 11), and this file records what the
+  readback scene measured with it on, under SwiftShader and `--gpu`;
+  making it the default is a later release's change, once the bench and
+  real SWFs show it helps;
 - docs/renderer.md, docs/architecture (overview, rendering, bitmaps) and
   the guide's embedding section describe the CPU drawer, and this file
   says what was measured;
@@ -623,14 +673,15 @@ Decided on 2026-12-05:
    - The browser build: the core and `webgl` entries import nothing new,
      so the scene chunk is unchanged. `@swf2es/player/cpu` is reached only
      by an import of its own; phase 5 loads it by dynamic import where the
-     choice is on, a chunk holding render/cpu and the raster binary.
-     native's `render` binary, whose `BitmapKernel` the filters use, is in
-     every page already, for fills and lines.
+     choice is opted into, a chunk holding render/cpu's TypeScript. The
+     kernels themselves are in native's `render` binary, which every page
+     loads already for fills and lines (decision 12).
    - The workers' tree (`player-hosts/build-thread.ts`) follows imports
-     from `web-worker.js`, which reaches nothing of `player/cpu`, so
-     `dist/thread/` and `THREAD_PACKAGES` are unchanged;
+     from `web-worker.js`, which reaches nothing of `player/cpu`, so no
+     file of it joins `dist/thread/` and `THREAD_PACKAGES` is unchanged;
      `build-thread.test.ts` gains a check that no `render/cpu` file is in
-     the tree.
+     the tree. The `render` binary there grows with the kernels, as in
+     pages.
    - npm: installing `@swf2es/render` alone now installs `@swf2es/native`
      too, about 0.7 MB of binaries; an install with the player has it
      already.
@@ -644,8 +695,9 @@ Decided on 2026-12-05:
    tessellations and uploads for the same art.
 6. **Device text in node: not drawn,** with a host hook for glyph rasters
    later; no new dependency.
-7. **Memory: the CPU backend runs in a wasm instance of its own** (the
-   `raster` binary's), with its own 128 MiB ceiling apart from the
+7. **Memory: the CPU backend runs in a wasm instance of its own** (of
+   the `render` module, as `RasterKernel`'s), with its own 128 MiB ceiling
+   apart from the
    tessellators' (lyon's fills reach 30 to 34 MB of theirs on 95-contour
    decks), and past a memory budget it halves n, as `drawAlone` does for
    the texture limit; a draw that does not fit at n = 1 is not drawn, as
@@ -658,16 +710,27 @@ Decided on 2026-12-05:
    in phase 5 (slice 5c), not guessed; section 2's numbers are starting
    values.
 
-Still open:
+10. **The GPU's filtered draws filter at whole pixels too** (decided
+    2026-12-05), as adl does: slice D1, a pull request to `dev` outside the
+    integration branch, checked against adl's references, merged before
+    slice 4c. Both paths then filter the same resolved layer, each within
+    about a level of adl, and section 5's filter bound targets 1 a channel
+    rather than 12. This is decision 1's rule at work: a Flash reference
+    shows the GPU wrong, so it changes, and the CPU is built to match.
+11. **The browser's CPU/GPU choice is off by default when the branch is
+    done** (decided 2026-12-05). A host opts in with a `RenderViewOptions`
+    flag, and the test page with `?drawer=auto`. It becomes the default
+    only in a later release, once the bench and real SWFs show it helps.
+12. **One native binary** (decided 2026-12-05): the raster kernels go
+    into native's existing `render` binary, exported from
+    `@swf2es/native/render`, not a binary of their own. Every page and the
+    workers' tree carry them; slice 1b measures and reports what that
+    costs (the binary's growth, raw and gzipped, and its compile time on a
+    page's first load), and this entry records the numbers.
+13. **References for new cases are drawn locally** (decided 2026-12-05):
+    adl runs on a developer's machine (`node tests/player/run.ts --update`,
+    `oracle/flash.ts`), not in CI, so whoever adds a case draws its
+    references, as for every case now.
 
-- **Filtered draws on the GPU.** Flash filters a draw's layers at whole
-  pixels, which the CPU will do; the GPU could too (resolve the layer,
-  then run its passes at a unit a pixel), which would bring both paths
-  within a level of adl and of each other, and shrink section 5's filter
-  bound. Under decision 1 that is a change to both paths, worth deciding
-  before slice 4c sets the bound.
-- **The choice's default** when the branch is done: on by default where it
-  measures faster (section 6's "done"), or always off by default and on by
-  a `RenderViewOptions` flag at first.
-- **References for new cases** (slice 3a's `draw-clips`) need adl, which CI
-  does not have: whoever has it draws them, before the slice can pass.
+Nothing is open now; a question a slice raises is added here with its
+date.
