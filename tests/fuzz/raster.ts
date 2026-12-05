@@ -7,9 +7,10 @@
 // it crosses the target's sides or lies far past them, the triangles cut by a side are drawn as
 // SwiftShader draws them, from the cut's corners rounded to the grid anew, which moves an edge by
 // up to a sub-pixel unit: a sample is covered as the rule covers it by the triangles uncut unless
-// it lies within two units of a cut triangle's edge, where a sliver between two triangles may
-// turn over and leave the sample to both, and none well within the mesh is left out. Flat fills
-// over one another are the whole-number source over of their bytes. Scenes of several fills, of one colour and of three, through colour transforms, halved
+// it lies within one and a half units of an edge that a side cut, where a sliver between two
+// triangles may turn over and leave the sample to both, and none well within the mesh is left
+// out. Flat fills over one another are the whole-number source over of their bytes. Scenes of
+// several fills, of one colour and of three, through colour transforms, halved
 // from 2 and 4 samples a side are the same scene's samples halved here; and every draw is the same
 // with each sample shaded on its own (the kernel's `exact`), at 4 sub-pixel bits and at 8. Last,
 // numbers that are none, positions past any target, indices past the vertices, and params of
@@ -312,9 +313,14 @@ function grid(points: number[], x: number, y: number, w: number, h: number): num
   return triangles;
 }
 
-/** A translucent white, whose one layer is a pixel no two layers are. */
+/** A translucent white, and what that many layers of it are, each a pixel no other count is. */
 const LAYER = 0x55ffffff;
-const ONCE = 0x55555555;
+const LAYERS = [0];
+for (let k = 1; k <= 12; k++) {
+  const channel = Math.round((255 * 0x55 + (LAYERS[k - 1] & 0xff) * (255 - 0x55)) / 255);
+  LAYERS.push((channel * 0x01010101) >>> 0);
+}
+
 const stats = {
   within: 0,
   sound: 0,
@@ -404,12 +410,8 @@ function mesh(round: number): void {
         assert.ok(counts[i] <= 1, `round ${round}: the rule covers sample ${i} twice`);
       }
 
-      if (counts[i] <= 1) {
-        assert.equal(out[i], counts[i] ? ONCE : 0, `round ${round}: sample ${i}`);
-        stats.once += counts[i];
-      } else {
-        assert.ok(out[i] !== 0 && out[i] !== ONCE, `round ${round}: sample ${i} of two layers`);
-      }
+      assert.equal(out[i], LAYERS[counts[i]], `round ${round}: sample ${i} of ${counts[i]} layers`);
+      stats.once += counts[i] === 1 ? 1 : 0;
     }
 
     if (sound) {
@@ -442,12 +444,19 @@ function mesh(round: number): void {
   for (let t = 0; t < triangles.length; t += 3) {
     const [a, b, c] = triangles.slice(t, t + 3);
     cover(counts, width, height, bits, at, a, b, c);
-    if (past(a) || past(b) || past(c)) {
-      cut.push(a, b, b, c, c, a);
+    // An edge between two vertices within the target is the polygon's too, where it was.
+    for (const [from, to] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      if (past(from) || past(to)) {
+        cut.push(from, to);
+      }
     }
   }
 
-  /** Whether a sample's centre lies within two sub-pixel units of a cut triangle's edge. */
+  /** Whether a sample's centre lies within one and a half sub-pixel units of an edge that a side cut. */
   const byCut = (x: number, y: number) => {
     const [px, py] = [x * units, y * units];
     for (let e = 0; e < cut.length; e += 2) {
@@ -457,7 +466,7 @@ function mesh(round: number): void {
       const along = length
         ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / length))
         : 0;
-      if (Math.hypot(ax + dx * along - px, ay + dy * along - py) <= 2) {
+      if (Math.hypot(ax + dx * along - px, ay + dy * along - py) <= 1.5) {
         return true;
       }
     }
@@ -474,15 +483,16 @@ function mesh(round: number): void {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       const pixel = out[i];
-      const layers = pixel === 0 ? 0 : pixel === ONCE ? 1 : 2;
+      const layers = LAYERS.indexOf(pixel);
+      assert.ok(layers >= 0, `round ${round}: sample ${x},${y} is no layers of the fill`);
       if (sound) {
         assert.ok(counts[i] <= 1, `round ${round}: the rule covers sample ${x},${y} twice`);
       }
 
-      if (layers !== Math.min(counts[i], 2)) {
+      if (layers !== counts[i]) {
         assert.ok(byCut(x, y), `round ${round}: sample ${x},${y} of ${counts[i]} layers`);
         stats.moved++;
-        stats.twice += layers === 2 && counts[i] < 2 ? 1 : 0;
+        stats.twice += layers > 1 && counts[i] <= 1 ? 1 : 0;
       }
 
       stats.once += layers === 1 ? 1 : 0;
@@ -878,5 +888,5 @@ assert.ok(stats.sound * 2 > stats.within, `${stats.sound} of ${stats.within} mes
 assert.ok(stats.crossingSound * 2 > stats.crossing);
 assert.ok(stats.taken * 4 > stats.words, `${stats.taken} of ${stats.words} random params taken`);
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within two sub-pixel units of a cut triangle's edge, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn, without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn, without a trap`,
 );
