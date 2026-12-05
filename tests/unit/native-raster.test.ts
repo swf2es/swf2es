@@ -184,12 +184,19 @@ test("what is no draw is refused, and its pixels left as they were", () => {
   assert.ok(kernel.held);
 });
 
-test("an instance grown past what it keeps is let go of at the next draw", () => {
+test("an instance grown past what it keeps is let go of at the next draw that fits in it", () => {
   const kernel = new RasterKernel();
   assert.equal(kernel.capacity, 0);
   assert.equal(draw(kernel, target(2400, 2400), [rectangle(0, 0, 2400, 1200)])[0], WHITE);
   const grown = kernel.capacity;
   assert.ok(grown > 16 << 20, `${grown} bytes for 5.76 million pixels`);
+
+  // Another as large keeps it, the same instance: its memory is not grown again.
+  const instance = Reflect.get(kernel, "wasm");
+  assert.equal(draw(kernel, target(2400, 2400), [rectangle(0, 0, 2400, 1200)])[0], WHITE);
+  assert.equal(Reflect.get(kernel, "wasm"), instance);
+  assert.equal(kernel.capacity, grown);
+
   assert.deepEqual(draw(kernel, target(1, 1), [rectangle(0, 0, 1, 1)]), [WHITE]);
   assert.ok(kernel.capacity < grown, `${kernel.capacity} bytes kept of ${grown}`);
 
