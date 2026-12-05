@@ -250,15 +250,33 @@ MEDIUM and HIGH/BEST: draw.zig's offsets and the GPU's n-times target
 (`drawSampled` takes a layer n times the bitmap's size). Vertices
 transformed in f32 as `fillVertex` does; `SNAP` rounds to quarter pixels
 ties-to-even (`roundEven(p * uUnit * 4) / (uUnit * 4)`); positions then
-snapped to 1/256 of a sample. Integer edge functions with a top-left rule
-decide each sample exactly, so triangles that share an edge cover each
-sample once: no seams, no double coverage. GPUs are assumed to snap to 8
-sub-pixel bits: SwiftShader likely matches exactly, other GPUs may differ
-by an edge sample (slice 1b measures it). The resolve is `drawSampled`'s:
+rounded to 1/16 of a sample, ties to even in f32: SwiftShader's
+`SUBPIXEL_BITS` is 4, not 8 as the first draft assumed (slice 1b, #1324,
+measured; `RasterKernel` takes 8 as an option, held only to the rule by
+the fuzz). Integer edge functions with a top-left rule decide each sample
+exactly, so triangles that share an edge cover each sample once within the
+target: no seams, no double coverage. At a side of the target the kernel
+clips as SwiftShader does, in clip space in f32 with no guard band, the
+cut's corners rounded anew; a sliver that turns over once clipped then
+covers a sample twice, and float vertices that round to one grid point
+can leave one uncovered, both rarely (about 20 samples in 4,200 meshes
+built to cross a side with slivers) and both drawn the same by the GPU on
+SwiftShader. A GPU with a guard band would not do either; the clip path is
+kept apart so that such a mode stays a small change. Colours are
+interpolated by f32 plane equations from GL's provoking (last) vertex, so a
+flat triangle is not always a constant span (see Shading); source-over
+blends the unrounded source in f32 and rounds once, ties to even. Against
+SwiftShader the unresolved samples match byte for byte (0 of 127 million
+channels over 12,000 random scenes). The resolve is `drawSampled`'s:
 `FilterRunner.halve` reads each 2×2 once, linearly at the corner they
 share, into an 8-bit target, so each halving rounds; two halvings at n = 4,
-not one division by 16. A tie of the mean (a sum of 2 mod 4) is assumed to
-round to nearest, up (slice 1b).
+not one division by 16. A tie of the mean (a sum of 2 mod 4) rounds either
+way on SwiftShader (about a third down, and on an RTX 4060 about two
+thirds), depending on the weights at the shared corner and so on which
+pooled texture the layer got; the kernel rounds it up, which leaves about
+2 % of resolved channels a level off. A pull request to `dev` makes the
+GPU's halving explicit (four texel reads, rounded half up, two passes at
+n = 4), after which the resolve is exact too.
 
 **Bands.** The command buffer runs one band of pixel rows at a time: n·h
 sample rows, at most about 256 KiB of samples, so clearing, filling,
@@ -732,7 +750,11 @@ Decided on 2026-12-05:
     `@swf2es/native/render`, not a binary of their own. Every page and the
     workers' tree carry them; slice 1b measures and reports what that
     costs (the binary's growth, raw and gzipped, and its compile time on a
-    page's first load), and this entry records the numbers.
+    page's first load), and this entry records the numbers. Slice 1b
+    (#1324): `render.wasm` 208,499 → 224,536 bytes (+16,037), gzip −9
+    +6,546, brotli +5,592; first-load decode and compile 4.03 → 4.29 ms in
+    Chrome (medians of 21, within the runs' spread), the kernel's own
+    functions compiled lazily on its first draw.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
