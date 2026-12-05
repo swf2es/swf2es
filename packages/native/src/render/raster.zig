@@ -1,9 +1,11 @@
 //! Triangles rasterized on the CPU as the renderer's WebGL backend draws them
 //! into a BitmapData (docs/cpu-raster.md): a draw's fills, each a geometry
 //! under a row, covered at 1, 2 or 4 samples a side of a pixel, composited
-//! source over in draw order, and halved to a sample a pixel. One call a
-//! draw, over what raster-kernel.ts copies into the input (bitmap.zig's
-//! resetArena).
+//! source over in draw order, and halved to a sample a pixel. One call
+//! sets a draw up, over what raster-kernel.ts copies into the input
+//! (bitmap.zig's resetArena), and one a band draws it, each band's pixels
+//! taken before the next is drawn: the module never holds a target whole,
+//! so that a large target leaves its memory to the draw's textures.
 //!
 //! The arithmetic is the GPU path's as measured on SwiftShader, Chrome's
 //! software GL, which tests/player/raster-kernel.ts holds it to sample for
@@ -369,7 +371,10 @@ const Exact = struct {
     dw: f32 = undefined,
 
     fn of(v: *const Viewport, p: *const [3][2]i32, first: u8, colors: [3]u32, transform: Transform) Exact {
-        const s = Setup.of(v, p, first);
+        return from(&Setup.of(v, p, first), first, colors, transform);
+    }
+
+    fn from(s: *const Setup, first: u8, colors: [3]u32, transform: Transform) Exact {
         const c0 = straight(colors[first]);
         const c1 = straight(colors[(first + 1) % 3]);
         const c2 = straight(colors[(first + 2) % 3]);
@@ -584,7 +589,7 @@ const Textured = struct {
         const t1 = texelOf(t, fill, corners[(poly.first + 1) % 3]);
         const t2 = texelOf(t, fill, corners[(poly.first + 2) % 3]);
         return .{
-            .planes = Exact.of(v, &poly.p0, poly.first, colors, transform),
+            .planes = Exact.from(&s, poly.first, colors, transform),
             .ta = .{
                 (t0[0] * s.m[0][0] + t1[0] * s.m[1][0]) + t2[0] * s.m[2][0],
                 (t0[1] * s.m[0][0] + t1[1] * s.m[1][0]) + t2[1] * s.m[2][0],
@@ -992,7 +997,9 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
         fill.colors[fill.indices[poly.tri + 2]],
     };
     if (fill.texture) |*texture| {
-        var textured = Textured.of(v, into, fill, poly, colors, transform, texture);
+        // Set up out of line: inlined here, the samples' loop below came out a tenth slower
+        // unsmoothed and a third slower smoothed (27.5 and 52.6 ns a sample for 23.8 and 39.9).
+        var textured = @call(.never_inline, Textured.of, .{ v, into, fill, poly, colors, transform, texture });
         var y = from;
         while (y < to) : (y += 1) {
             const at: usize = @intCast(y - band.top);
@@ -1097,121 +1104,192 @@ fn halve(samples: []u32, stride: usize, width: usize, rows: usize) void {
     }
 }
 
+/// A band's pixels: whole rows of the target, from row `first` down.
+const Rows = struct {
+    first: usize,
+    pixels: []const u32,
+};
+
+/// A draw set up: its triangles' polygons by the bands they reach, and the
+/// one band's samples that each band is drawn in, in turn.
+const Drawing = struct {
+    gpa: std.mem.Allocator,
+    t: Target,
+    v: Viewport,
+    fills: []const Fill,
+    scene: Scene,
+    /// Where each band's polygons start among `refs`, in draw order.
+    starts: []u32,
+    refs: []u32,
+    band: Band,
+    /// A band's rows of pixels, and how many bands the target is.
+    band_px: usize,
+    bands: usize,
+    /// The band `step` draws next.
+    next: usize = 0,
+
+    /// `fills` set up to be drawn into `t`, a band of at most `budget`
+    /// samples at a time. They are read by every step, and `t` is copied.
+    fn begin(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, budget: usize) Error!Drawing {
+        if (t.width == 0 or t.height == 0) return error.InvalidParams;
+        if (t.samples != 1 and t.samples != 2 and t.samples != 4) return error.InvalidParams;
+        if (t.bits != 4 and t.bits != 8) return error.InvalidParams;
+        if (t.width > max_side / t.samples or t.height > max_side / t.samples) return error.InvalidParams;
+        if (t.flags & ~EXACT != 0) return error.InvalidParams;
+
+        var triangles: usize = 0;
+        var most: usize = 0;
+        for (fills) |*fill| {
+            if (fill.positions.len != fill.colors.len * 2 or fill.flags & ~fill_flags != 0) return error.InvalidParams;
+            if (fill.texels.len != 0 and fill.texels.len != fill.positions.len) return error.InvalidParams;
+            if (fill.texture) |texture| {
+                if (texture.width == 0 or texture.height == 0 or texture.width > max_texture or texture.height > max_texture) return error.InvalidParams;
+                if (texture.texels.len != @as(u64, texture.width) * texture.height * 4) return error.InvalidParams;
+            }
+
+            triangles += fill.indices.len / 3;
+            most = @max(most, fill.colors.len);
+        }
+
+        const v = Viewport.of(t);
+        const n: usize = t.samples;
+        const width: usize = @intCast(v.w);
+
+        var scene: Scene = .{ .gpa = gpa, .polys = try gpa.alloc(Poly, triangles) };
+        errdefer gpa.free(scene.polys);
+        errdefer if (scene.clipped.len != 0) gpa.free(scene.clipped);
+        {
+            const verts: Vertices = .{
+                .x = try gpa.alloc(f32, most),
+                .y = try gpa.alloc(f32, most),
+                .at = try gpa.alloc([2]i32, most),
+                .flags = try gpa.alloc(u8, most),
+            };
+            defer gpa.free(verts.x);
+            defer gpa.free(verts.y);
+            defer gpa.free(verts.at);
+            defer gpa.free(verts.flags);
+            for (fills, 0..) |*fill, index| {
+                place(&v, t, fill, &verts);
+                try setup(&v, &scene, fill, @intCast(index), &verts);
+            }
+        }
+
+        // Each band's polygons, in draw order: counted, then placed. Counted as changes, one more
+        // from a polygon's first band and one fewer past its last, so that many polygons over many
+        // bands are counted before any of them is placed; what a band starts at is a u32, and a draw
+        // of more places than that holds is refused before any is allocated.
+        const band_px: usize = @max(1, @min(t.height, budget / (width * n)));
+        const band_rows = band_px * n;
+        const bands = (t.height + band_px - 1) / band_px;
+        const starts = try gpa.alloc(u32, bands + 2);
+        errdefer gpa.free(starts);
+        @memset(starts, 0);
+        const polys = scene.polys[0..scene.count];
+        for (polys) |*p| {
+            const from = @as(usize, @intCast(p.y_min)) / band_rows;
+            const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
+            starts[from + 1] +%= 1;
+            starts[last + 2] -%= 1;
+        }
+
+        var within: u32 = 0;
+        var total: u64 = 0;
+        for (0..bands) |b| {
+            within +%= starts[b + 1];
+            total += within;
+            starts[b + 1] = @truncate(total);
+        }
+
+        if (total > std.math.maxInt(u32)) return error.OutOfMemory;
+        const refs = try gpa.alloc(u32, starts[bands]);
+        errdefer gpa.free(refs);
+        {
+            const next = try gpa.alloc(u32, bands);
+            defer gpa.free(next);
+            @memcpy(next, starts[0..bands]);
+            for (polys, 0..) |*p, index| {
+                const from = @as(usize, @intCast(p.y_min)) / band_rows;
+                const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
+                for (from..last + 1) |b| {
+                    refs[next[b]] = @intCast(index);
+                    next[b] += 1;
+                }
+            }
+        }
+
+        const samples = try gpa.alloc(u32, band_rows * width);
+        errdefer gpa.free(samples);
+        const left = try gpa.alloc(i32, band_rows);
+        errdefer gpa.free(left);
+        const right = try gpa.alloc(i32, band_rows);
+        return .{
+            .gpa = gpa,
+            .t = t.*,
+            .v = v,
+            .fills = fills,
+            .scene = scene,
+            .starts = starts,
+            .refs = refs,
+            .band = .{ .samples = samples, .left = left, .right = right, .top = 0, .bottom = 0, .width = width },
+            .band_px = band_px,
+            .bands = bands,
+        };
+    }
+
+    fn end(d: *Drawing) void {
+        d.gpa.free(d.band.right);
+        d.gpa.free(d.band.left);
+        d.gpa.free(d.band.samples);
+        d.gpa.free(d.refs);
+        d.gpa.free(d.starts);
+        if (d.scene.clipped.len != 0) d.gpa.free(d.scene.clipped);
+        d.gpa.free(d.scene.polys);
+    }
+
+    /// The next band drawn, and its pixels, which the band after it draws
+    /// over; null with none left. Nothing is allocated, so no band fails.
+    fn step(d: *Drawing) ?Rows {
+        if (d.next == d.bands) return null;
+
+        const t = &d.t;
+        const n: usize = t.samples;
+        const width = d.band.width;
+        const first = d.next * d.band_px;
+        const count = @min(d.band_px, t.height - first);
+        d.band.top = @intCast(first * n);
+        d.band.bottom = @intCast((first + count) * n);
+        const samples = d.band.samples[0 .. count * n * width];
+        @memset(samples, t.clear);
+        const polys = d.scene.polys[0..d.scene.count];
+        const exact_only = t.flags & EXACT != 0;
+        // Out of line: inlined into this, its one caller in the module, the fill is some 700
+        // bytes more and no faster.
+        for (d.refs[d.starts[d.next]..d.starts[d.next + 1]]) |index| {
+            @call(.never_inline, fillPoly, .{ &d.v, t, &d.scene, d.fills, &d.band, &polys[index], exact_only });
+        }
+        d.next += 1;
+
+        // Halved till a sample a pixel, then the rows brought together, a pixel's width each: a
+        // row is at least twice that from the one before, so none lies over where it goes.
+        var side = n;
+        while (side > 1) : (side /= 2) halve(samples, width, width * side / n, count * side);
+        if (width != t.width) {
+            for (1..count) |y| @memcpy(samples[y * t.width ..][0..t.width], samples[y * width ..][0..t.width]);
+        }
+
+        return .{ .first = first, .pixels = samples[0 .. count * t.width] };
+    }
+};
+
 /// The fills drawn into `out`, the target's pixels as premultiplied ARGB,
 /// a band of at most `budget` samples at a time.
 pub fn draw(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: []u32, budget: usize) Error!void {
-    if (t.width == 0 or t.height == 0) return error.InvalidParams;
-    if (t.samples != 1 and t.samples != 2 and t.samples != 4) return error.InvalidParams;
-    if (t.bits != 4 and t.bits != 8) return error.InvalidParams;
-    if (t.width > max_side / t.samples or t.height > max_side / t.samples) return error.InvalidParams;
-    if (t.flags & ~EXACT != 0) return error.InvalidParams;
+    var drawing = try Drawing.begin(gpa, t, fills, budget);
+    defer drawing.end();
     if (out.len != @as(usize, t.width) * t.height) return error.InvalidParams;
 
-    var triangles: usize = 0;
-    var most: usize = 0;
-    for (fills) |*fill| {
-        if (fill.positions.len != fill.colors.len * 2 or fill.flags & ~fill_flags != 0) return error.InvalidParams;
-        if (fill.texels.len != 0 and fill.texels.len != fill.positions.len) return error.InvalidParams;
-        if (fill.texture) |texture| {
-            if (texture.width == 0 or texture.height == 0 or texture.width > max_texture or texture.height > max_texture) return error.InvalidParams;
-            if (texture.texels.len != @as(u64, texture.width) * texture.height * 4) return error.InvalidParams;
-        }
-
-        triangles += fill.indices.len / 3;
-        most = @max(most, fill.colors.len);
-    }
-
-    const v = Viewport.of(t);
-    const n: usize = t.samples;
-    const width: usize = @intCast(v.w);
-
-    var scene: Scene = .{ .gpa = gpa, .polys = try gpa.alloc(Poly, triangles) };
-    defer gpa.free(scene.polys);
-    defer if (scene.clipped.len != 0) gpa.free(scene.clipped);
-    {
-        const verts: Vertices = .{
-            .x = try gpa.alloc(f32, most),
-            .y = try gpa.alloc(f32, most),
-            .at = try gpa.alloc([2]i32, most),
-            .flags = try gpa.alloc(u8, most),
-        };
-        defer gpa.free(verts.x);
-        defer gpa.free(verts.y);
-        defer gpa.free(verts.at);
-        defer gpa.free(verts.flags);
-        for (fills, 0..) |*fill, index| {
-            place(&v, t, fill, &verts);
-            try setup(&v, &scene, fill, @intCast(index), &verts);
-        }
-    }
-
-    // Each band's polygons, in draw order: counted, then placed. Counted as changes, one more
-    // from a polygon's first band and one fewer past its last, so that many polygons over many
-    // bands are counted before any of them is placed; what a band starts at is a u32, and a draw
-    // of more places than that holds is refused before any is allocated.
-    const band_px: usize = @max(1, @min(t.height, budget / (width * n)));
-    const band_rows = band_px * n;
-    const bands = (t.height + band_px - 1) / band_px;
-    const starts = try gpa.alloc(u32, bands + 2);
-    defer gpa.free(starts);
-    @memset(starts, 0);
-    const polys = scene.polys[0..scene.count];
-    for (polys) |*p| {
-        const from = @as(usize, @intCast(p.y_min)) / band_rows;
-        const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
-        starts[from + 1] +%= 1;
-        starts[last + 2] -%= 1;
-    }
-
-    var within: u32 = 0;
-    var total: u64 = 0;
-    for (0..bands) |b| {
-        within +%= starts[b + 1];
-        total += within;
-        starts[b + 1] = @truncate(total);
-    }
-
-    if (total > std.math.maxInt(u32)) return error.OutOfMemory;
-    const refs = try gpa.alloc(u32, starts[bands]);
-    defer gpa.free(refs);
-    const next = try gpa.alloc(u32, bands);
-    defer gpa.free(next);
-    @memcpy(next, starts[0..bands]);
-    for (polys, 0..) |*p, index| {
-        const from = @as(usize, @intCast(p.y_min)) / band_rows;
-        const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
-        for (from..last + 1) |b| {
-            refs[next[b]] = @intCast(index);
-            next[b] += 1;
-        }
-    }
-
-    var band: Band = .{
-        .samples = try gpa.alloc(u32, band_rows * width),
-        .left = try gpa.alloc(i32, band_rows),
-        .right = try gpa.alloc(i32, band_rows),
-        .top = 0,
-        .bottom = 0,
-        .width = width,
-    };
-    defer gpa.free(band.samples);
-    defer gpa.free(band.left);
-    defer gpa.free(band.right);
-    const exact_only = t.flags & EXACT != 0;
-    for (0..bands) |b| {
-        const first = b * band_px;
-        const count = @min(band_px, t.height - first);
-        band.top = @intCast(first * n);
-        band.bottom = @intCast((first + count) * n);
-        const samples = band.samples[0 .. count * n * width];
-        @memset(samples, t.clear);
-        for (refs[starts[b]..starts[b + 1]]) |index| fillPoly(&v, t, &scene, fills, &band, &polys[index], exact_only);
-
-        // Halved till a sample a pixel, then the pixels out.
-        var side = n;
-        while (side > 1) : (side /= 2) halve(samples, width, width * side / n, count * side);
-        for (0..count) |y| @memcpy(out[(first + y) * t.width ..][0..t.width], samples[y * width ..][0..t.width]);
-    }
+    while (drawing.step()) |rows| @memcpy(out[rows.first * t.width ..][0..rows.pixels.len], rows.pixels);
 }
 
 /// A draw, as raster-kernel.ts writes it.
@@ -1247,26 +1325,45 @@ const FillParams = extern struct {
     texture_height: u32,
 };
 
-/// The draw the Params at `address` in the input describe: its pixels'
-/// address, `width * height` premultiplied ARGB words, or 0 where the
-/// params or the blocks they name are invalid or memory runs out.
-fn rasterDraw(address: usize) callconv(.c) usize {
-    if (!input.holds(address, @sizeOf(Params), @alignOf(Params))) return 0;
-    const p = @as(*const Params, @ptrFromInt(address)).*;
-    // Checked before anything is allocated by them: draw checks them again, with the rest.
-    if (p.width == 0 or p.height == 0 or p.width > max_side or p.height > max_side) return 0;
-    if (p.fill_count > std.math.maxInt(u32) / @sizeOf(FillParams)) return 0;
-    if (!input.holds(p.fills, p.fill_count * @sizeOf(FillParams), @alignOf(FillParams))) return 0;
+/// rasterDraw's answers but for a draw set up.
+const answer_refused: usize = 0;
+const answer_no_memory: usize = 1;
+const answer_ready: usize = 2;
 
-    const fills = arena.allocator.alloc(Fill, p.fill_count) catch return 0;
+/// The draw rasterDraw set up, and the arena's generation it is good in.
+var set_up: Drawing = undefined;
+var set_up_generation: u32 = 0;
+var set_up_live = false;
+/// rasterBand's answer: the band's pixels' address, its first row and its rows.
+var band_answer: [3]u32 = .{ 0, 0, 0 };
+
+/// The draw the Params at `address` in the input describe, set up for
+/// rasterBand to draw: 2, or 0 where the params or the blocks they name
+/// are invalid, or 1 where memory runs out.
+fn rasterDraw(address: usize) callconv(.c) usize {
+    set_up_live = false;
+    if (!input.holds(address, @sizeOf(Params), @alignOf(Params))) return answer_refused;
+    const p = @as(*const Params, @ptrFromInt(address)).*;
+    // Checked before anything is allocated by them: the drawing checks them again, with the rest.
+    if (p.width == 0 or p.height == 0 or p.width > max_side or p.height > max_side) return answer_refused;
+    if (p.fill_count > std.math.maxInt(u32) / @sizeOf(FillParams)) return answer_refused;
+    if (!input.holds(p.fills, p.fill_count * @sizeOf(FillParams), @alignOf(FillParams))) return answer_refused;
+
+    const fills = arena.allocator.alloc(Fill, p.fill_count) catch return answer_no_memory;
     for (fills, 0..) |*fill, k| {
         const r = @as(*const FillParams, @ptrFromInt(p.fills + k * @sizeOf(FillParams))).*;
-        if (r.vertex_count > std.math.maxInt(u32) / 8 or r.index_count > std.math.maxInt(u32) / 4) return 0;
-        if (!input.holds(r.positions, r.vertex_count * 8, 4) or !input.holds(r.colors, r.vertex_count * 4, 4)) return 0;
-        if (!input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return 0;
-        if (r.texels != 0 and !input.holds(r.texels, r.vertex_count * 8, 4)) return 0;
-        const texture_bytes = @as(u64, r.texture_width) * r.texture_height * 4;
-        if (r.texture != 0 and (texture_bytes == 0 or !arena.keeps(r.texture, texture_bytes))) return 0;
+        if (r.vertex_count > std.math.maxInt(u32) / 8 or r.index_count > std.math.maxInt(u32) / 4) return answer_refused;
+        if (!input.holds(r.positions, r.vertex_count * 8, 4) or !input.holds(r.colors, r.vertex_count * 4, 4)) return answer_refused;
+        if (!input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return answer_refused;
+        if (r.texels != 0 and !input.holds(r.texels, r.vertex_count * 8, 4)) return answer_refused;
+        // The sides first: the product of two words that are none would not fit a u64.
+        var texture_bytes: u64 = 0;
+        if (r.texture != 0) {
+            if (r.texture_width == 0 or r.texture_height == 0 or r.texture_width > max_texture or r.texture_height > max_texture) return answer_refused;
+            texture_bytes = @as(u64, r.texture_width) * r.texture_height * 4;
+            if (!arena.keeps(r.texture, texture_bytes)) return answer_refused;
+        }
+
         // No pointer is made of an address that may be 0, as an empty block's may.
         fill.* = .{
             .positions = if (r.vertex_count == 0) &.{} else @as([*]const f32, @ptrFromInt(r.positions))[0 .. r.vertex_count * 2],
@@ -1294,9 +1391,29 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         .flags = p.flags,
         .stage = p.stage,
     };
-    const out = arena.allocator.alloc(u32, @as(usize, p.width) * p.height) catch return 0;
-    draw(arena.allocator, &t, fills, out, band_samples) catch return 0;
-    return @intFromPtr(out.ptr);
+    set_up = Drawing.begin(arena.allocator, &t, fills, band_samples) catch |err| return switch (err) {
+        error.OutOfMemory => answer_no_memory,
+        error.InvalidParams => answer_refused,
+    };
+    set_up_generation = arena.generation;
+    set_up_live = true;
+    return answer_ready;
+}
+
+/// The next band of the draw rasterDraw set up, drawn: the address of
+/// three words, its pixels' address, its first row of the target and its
+/// rows, whole ones of premultiplied ARGB words, good till the next call;
+/// or 0 with no band left, or with no draw set up since the arena was
+/// last reset, which lets go of what one was set up over.
+fn rasterBand() callconv(.c) usize {
+    if (!set_up_live or set_up_generation != arena.generation) return 0;
+
+    const rows = set_up.step() orelse {
+        set_up_live = false;
+        return 0;
+    };
+    band_answer = .{ @intCast(@intFromPtr(rows.pixels.ptr)), @intCast(rows.first), @intCast(rows.pixels.len / set_up.t.width) };
+    return @intFromPtr(&band_answer);
 }
 
 /// The instance's first `bytes` kept from draw to draw, for the textures
@@ -1310,6 +1427,7 @@ fn rasterKeep(bytes: usize) callconv(.c) usize {
 comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&rasterDraw, .{ .name = "rasterDraw" });
+        @export(&rasterBand, .{ .name = "rasterBand" });
         @export(&rasterKeep, .{ .name = "rasterKeep" });
     }
 }
@@ -1869,6 +1987,41 @@ test "a triangle whose last vertex samples the stage reads the stage's pixel und
     mixed.texels = &.{ 0, 0, 0, 0, -1e30, 0 };
     try draw(testing.allocator, &t, &.{mixed}, &out, band_samples);
     try testing.expectEqual(@as(u32, 0xff101000), out[9]);
+}
+
+test "a texture of one colour reads as one texel of it does, however it is read" {
+    // What raster-kernel.ts leans on to hold such a texture as its one texel: the texels a
+    // read finds are that colour wherever it looks, and a smoothed read's mix of four equal
+    // texels is theirs, a + f * (a - a), whatever the weight.
+    const texel = [4]u8{ 96, 48, 24, 128 };
+    var many: [7 * 5 * 4]u8 = undefined;
+    for (0..7 * 5) |i| many[i * 4 ..][0..4].* = texel;
+    const whole: Texture = .{ .texels = &many, .width = 7, .height = 5 };
+    const one: Texture = .{ .texels = &texel, .width = 1, .height = 1 };
+    const colors = [4]u32{ 0xffffffff, 0x80ff8040, 0xff102030, 0xc0ffffff };
+    const where = rectangle(0, 0, 9, 6);
+    var prng = std.Random.DefaultPrng.init(7);
+    const random = prng.random();
+    var a: [9 * 6]u32 = undefined;
+    var b: [9 * 6]u32 = undefined;
+    for (0..200) |round| {
+        var texels: [8]f32 = undefined;
+        for (&texels) |*at| {
+            at.* = switch (random.uintLessThan(u32, 8)) {
+                0 => (random.float(f32) - 0.5) * 1e30,
+                1 => @floatFromInt(random.intRangeAtMost(i32, -9, 16)),
+                else => (random.float(f32) - 0.5) * 40,
+            };
+        }
+
+        // A place that is no number, or none that is finite, reads the same of either too.
+        if (round % 50 == 49) texels[random.uintLessThan(u32, 8)] = if (round % 100 == 99) std.math.nan(f32) else std.math.inf(f32);
+        const flags = random.uintLessThan(u32, 8) << 1;
+        const t = target(9, 6, if (round % 2 == 0) 1 else 2);
+        try drawTextured(&t, &where, &colors, &texels, &identity, flags, whole, &a);
+        try drawTextured(&t, &where, &colors, &texels, &identity, flags, one, &b);
+        try testing.expectEqualSlices(u32, &a, &b);
+    }
 }
 
 test "a texture of no size, of bytes that are not its size's or past the limit, and texels not its vertices' draw nothing" {

@@ -563,8 +563,9 @@ compose with the display list without copies.
 **The CPU backend** (`@swf2es/render/cpu`, `CpuBackend`) executes the
 same commands on the CPU, for BitmapData's draws where there is no GPU or
 its result would only be read back (the CPU rasterizer's design, #1013).
-Each draw is one call into native's raster kernel (`RasterKernel`,
-`@swf2es/native/render`), which works SwiftShader's arithmetic: the view
+Each draw is set up once in native's raster kernel (`RasterKernel`,
+`@swf2es/native/render`) and drawn a band of the target at a time, which
+works SwiftShader's arithmetic: the view
 and unit the WebGL backend's `drawInto` sets for a draw's layer, each
 fill's geometry under its row, snapped where `SNAP` says, and the target
 halved from its samples as `drawSampled` halves it. So far it draws CLEAR

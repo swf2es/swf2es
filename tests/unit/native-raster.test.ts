@@ -236,19 +236,99 @@ test("what is no draw is refused, and its pixels left as they were", () => {
   assert.ok(kernel.held);
 });
 
+/** A texture of `width` by `height` bytes, each texel its place: x in red and green, y in blue. */
+function placed(id: number, width: number, height: number): RasterTexture {
+  const pixels = new Uint8Array(width * height * 4);
+  const words = new Uint32Array(pixels.buffer);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      words[i] = 0xff000000 | ((y & 0xff) << 16) | (x & 0xffff);
+    }
+  }
+
+  return { id, generation: 1, version: 1, width, height, pixels, fill: 0 };
+}
+
+/** What a draw reads of `placed`'s texel (x, y): ARGB. */
+function placedAt(x: number, y: number): number {
+  return (0xff000000 | ((x & 0xff) << 16) | (((x >> 8) & 0xff) << 8) | (y & 0xff)) >>> 0;
+}
+
+test("a target is drawn a band at a time, and none of it held in the instance", () => {
+  // 2400 by 2400 pixels are 22 MiB, and the instance's memory stays what a band takes.
+  const kernel = new RasterKernel();
+  const pixels = draw(kernel, target(2400, 2400), [rectangle(0, 0, 2400, 1200)]);
+  assert.ok(
+    pixels[0] === WHITE && pixels[2400 * 1199 + 2399] === WHITE && pixels[2400 * 1200] === 0,
+  );
+  assert.ok(kernel.capacity < 2 << 20, `${kernel.capacity} bytes for 5.76 million pixels`);
+
+  // Bands of several rows of 2 and 4 samples a side, halved and their rows brought together:
+  // each pixel the texel under it, a texel a pixel, whatever band it fell in.
+  const texture = placed(1, 700, 300);
+  for (const samples of [1, 2, 4]) {
+    const drawn = draw(kernel, target(700, 300, samples), [textured(texture, 0, 0, 700, 300)]);
+    for (let y = 0; y < 300; y++) {
+      for (let x = 0; x < 700; x++) {
+        if (drawn[y * 700 + x] !== placedAt(x, y)) {
+          assert.fail(`pixel (${x}, ${y}) at ${samples} samples a side`);
+        }
+      }
+    }
+  }
+});
+
+test("a large texture is drawn into a target as large, which the instance could not hold both of", () => {
+  // 64 MiB of texture and 64 MiB of pixels, in an instance of 128 at most with its own.
+  const kernel = new RasterKernel();
+  const texture = placed(1, 4096, 4096);
+  const out = new Uint32Array(4096 * 4096);
+  const fill = textured(texture, 0, 0, 4096, 4096);
+  kernel.begin(target(4096, 4096));
+  kernel.fill(
+    fill.positions,
+    new Uint32Array(4).fill(WHITE),
+    fill.indices,
+    row(),
+    0,
+    0,
+    fill.texels as Float32Array,
+    texture,
+  );
+  assert.ok(kernel.finish(out));
+  assert.ok(kernel.capacity <= 128 << 20);
+  for (let y = 0; y < 4096; y += 13) {
+    for (let x = y % 7; x < 4096; x += 7) {
+      if (out[y * 4096 + x] !== placedAt(x, y)) {
+        assert.fail(`pixel (${x}, ${y})`);
+      }
+    }
+  }
+
+  assert.equal(out[4096 * 4096 - 1], placedAt(4095, 4095));
+});
+
 test("an instance grown past what it keeps is let go of at the next draw far smaller", () => {
+  // A texture of 22 MiB grows it; a target does not.
   const kernel = new RasterKernel();
   assert.equal(kernel.capacity, 0);
-  assert.equal(draw(kernel, target(2400, 2400), [rectangle(0, 0, 2400, 1200)])[0], WHITE);
+  const texture = placed(1, 2400, 2400);
+  const read = () => draw(kernel, target(1, 1), [textured(texture, 0, 0, 1, 1)])[0];
+  assert.equal(read(), placedAt(0, 0));
   const grown = kernel.capacity;
-  assert.ok(grown > 16 << 20, `${grown} bytes for 5.76 million pixels`);
+  assert.ok(grown > 16 << 20, `${grown} bytes for 5.76 million texels`);
 
-  // Another as large keeps it, the same instance: its memory is not grown again.
+  // Another draw of it keeps the instance, and its copy: its memory is not grown again. So
+  // does a small draw of no texture, while the copy may yet be named.
   const instance = Reflect.get(kernel, "wasm");
-  assert.equal(draw(kernel, target(2400, 2400), [rectangle(0, 0, 2400, 1200)])[0], WHITE);
+  assert.equal(read(), placedAt(0, 0));
+  assert.deepEqual(draw(kernel, target(1, 1), [rectangle(0, 0, 1, 1)]), [WHITE]);
   assert.equal(Reflect.get(kernel, "wasm"), instance);
   assert.equal(kernel.capacity, grown);
+  assert.equal(kernel.textureCopies, 1);
 
+  // The texture let go of, the next small draw makes an instance anew.
+  kernel.dropTexture(1);
   assert.deepEqual(draw(kernel, target(1, 1), [rectangle(0, 0, 1, 1)]), [WHITE]);
   assert.ok(kernel.capacity < grown, `${kernel.capacity} bytes kept of ${grown}`);
 
@@ -258,16 +338,20 @@ test("an instance grown past what it keeps is let go of at the next draw far sma
 });
 
 test("draws just under what an instance keeps keep one instance", () => {
-  // 2000 by 2000 pixels are 15.3 MiB, which the module's own memory takes past 16: each such
-  // draw would else let go of the instance the one before grew.
+  // 2040 by 2040 texels are 15.9 MiB, which the module's own memory takes past 16: each such
+  // draw would else let go of the instance the one before grew, and copy the texture in again.
   const kernel = new RasterKernel();
-  draw(kernel, target(2000, 2000), [rectangle(0, 0, 2000, 2000)]);
+  const texture = placed(1, 2040, 2040);
+  const read = () => draw(kernel, target(1, 1), [textured(texture, 0, 0, 1, 1)])[0];
+  read();
   assert.ok(kernel.capacity > 16 << 20, `${kernel.capacity} bytes`);
   const instance = Reflect.get(kernel, "wasm");
   for (let k = 0; k < 3; k++) {
-    assert.equal(draw(kernel, target(2000, 2000), [rectangle(0, 0, 2000, 2000)])[0], WHITE);
+    assert.equal(read(), placedAt(0, 0));
     assert.equal(Reflect.get(kernel, "wasm"), instance, `draw ${k}`);
   }
+
+  assert.equal(kernel.textureCopies, 1);
 });
 
 test("a textured fill is its texels, made straight, times its vertices' colours", () => {
@@ -387,7 +471,7 @@ test("the instance keeps a texture's copy by id, generation, version and size", 
   assert.equal(kernel.textureCopies, 6);
 });
 
-test("a texture's pixels are read when the draw is finished, two fills of one id the last named", () => {
+test("a texture's pixels are read when the draw is finished", () => {
   const kernel = new RasterKernel();
   const texture = textureOf(1, 1, [255, 0, 0, 255]);
   const out = new Uint32Array(1);
@@ -438,22 +522,91 @@ test("what is no texture, or texels for other vertices, is refused", () => {
   assert.deepEqual(Array.from(out), [BLUE]);
 });
 
+test("a texture of one colour is held as one texel, and reads as its size of that colour", () => {
+  const kernel = new RasterKernel();
+  const one: RasterTexture = {
+    id: 1,
+    generation: 1,
+    version: 1,
+    width: 4000,
+    height: 4000,
+    pixels: null,
+    fill: 0x80402010,
+  };
+  assert.deepEqual(draw(kernel, target(1, 1), [textured(one, 0, 0, 1, 1)]), [0x80402010]);
+  assert.equal(kernel.textureBytes, 4);
+  assert.ok(kernel.capacity < 2 << 20, `${kernel.capacity} bytes for 16 million texels`);
+
+  // As a texture of that colour's bytes reads, smoothed or not and wrapped any way, at its
+  // edges and far past them, under vertices' colours.
+  const small: RasterTexture = { ...one, id: 2, width: 3, height: 2 };
+  const bytes = textureOf(3, 3, new Array(6).fill([0x40, 0x20, 0x10, 0x80]).flat());
+  const texels = [-7.3, -2.2, 9.6, 0.4, 11.1, 5.7, -0.5, 1e6];
+  const colors = Uint32Array.of(WHITE, 0x80ff8040, 0xff102030, 0xc0ffffff);
+  for (const flags of [0, RASTER_REPEAT, RASTER_MIRROR]) {
+    for (const smooth of [0, RASTER_SMOOTH]) {
+      const read = (texture: RasterTexture) =>
+        draw(kernel, target(5, 4, 2), [
+          { ...textured(texture, 0, 0, 5, 4, flags | smooth, texels), colors },
+        ]);
+      assert.deepEqual(read(small), read(bytes), `flags ${flags | smooth}`);
+    }
+  }
+
+  // Given bytes, or made of one colour again, under another version: its copy is made anew.
+  const copies = kernel.textureCopies;
+  const filled: RasterTexture = { ...bytes, id: 2, version: 2 };
+  (filled.pixels as Uint8Array).fill(255);
+  assert.deepEqual(draw(kernel, target(1, 1), [textured(filled, 0, 0, 1, 1)]), [WHITE]);
+  assert.equal(kernel.textureBytes, 4 + 24 + 24);
+  assert.deepEqual(
+    draw(kernel, target(1, 1), [textured({ ...small, version: 3, fill: BLUE }, 0, 0, 1, 1)]),
+    [BLUE],
+  );
+  assert.equal(kernel.textureBytes, 4 + 4 + 24);
+  assert.equal(kernel.textureCopies, copies + 2);
+});
+
+test("a draw the module refuses as invalid keeps the textures of draws before", () => {
+  // Out of memory, a draw is run once more without the copies it names none of; a draw that
+  // is no draw is not, and they stay.
+  const kernel = new RasterKernel();
+  const texture = textureOf(1, 2, RED_BLUE);
+  assert.deepEqual(draw(kernel, target(2, 1), [textured(texture, 0, 0, 2, 1)]), [RED, BLUE]);
+  const out = new Uint32Array(1).fill(7);
+  const fill = rectangle(0, 0, 1, 1);
+  for (const [into, flags] of [
+    [target(1, 1), 16],
+    [target(1, 1, 3), 0],
+  ] as const) {
+    kernel.begin(into);
+    kernel.fill(fill.positions, new Uint32Array(4).fill(WHITE), fill.indices, row(), 0, flags);
+    assert.ok(!kernel.finish(out));
+  }
+
+  assert.deepEqual(Array.from(out), [7]);
+  assert.ok(kernel.holdsTexture(1, 1, 1));
+  assert.equal(kernel.textureBytes, 8);
+});
+
 test("a draw out of memory for the textures of draws before lets those go and is drawn", () => {
   // Two textures of 64 MiB each are more than an instance's 128: the second draw drops the
-  // first's. Of one colour, so that neither is as many bytes here.
+  // first's. Both of the same bytes here, which the instance copies in for each.
   const kernel = new RasterKernel();
-  const large = (id: number, fill: number): RasterTexture => ({
+  const pixels = new Uint8Array(64 << 20);
+  new Uint32Array(pixels.buffer).fill(0xffff0000);
+  const large = (id: number): RasterTexture => ({
     id,
     generation: 1,
     version: 1,
     width: 4096,
     height: 4096,
-    pixels: null,
-    fill,
+    pixels,
+    fill: 0,
   });
-  const first = large(1, RED);
-  const second = large(2, BLUE);
-  assert.deepEqual(draw(kernel, target(1, 1), [textured(first, 0, 0, 1, 1)]), [RED]);
+  const first = large(1);
+  const second = large(2);
+  assert.deepEqual(draw(kernel, target(1, 1), [textured(first, 0, 0, 1, 1)]), [BLUE]);
   assert.equal(kernel.textureBytes, 64 << 20);
   assert.deepEqual(draw(kernel, target(1, 1), [textured(second, 0, 0, 1, 1)]), [BLUE]);
   assert.ok(kernel.holdsTexture(2, 1, 1) && !kernel.holdsTexture(1, 1, 1));

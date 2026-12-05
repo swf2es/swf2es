@@ -1,25 +1,34 @@
 // Triangles rasterized on the CPU as the renderer's WebGL backend draws
-// them into a BitmapData, in the render module (raster.zig), one call a
-// draw: a target begun, the fills drawn into it named in draw order, and
-// the pixels taken at the end. The fills' arrays are read then, not when
-// they are named, so a draw copies its geometry into the module once and
-// keeps none of it after. Its own instance, as each of the module's
-// wrappers has: one that a draw grew past KEEP_BYTES is held, with its
-// memory, while large draws follow it, and let go of as the first draw
-// far smaller begins, which makes another (or by `release`).
+// them into a BitmapData, in the render module (raster.zig): a target
+// begun, the fills drawn into it named in draw order, and the pixels
+// taken at the end. The fills' arrays are read then, not when they are
+// named, so a draw copies its geometry into the module once and keeps
+// none of it after. Its own instance, as each of the module's wrappers
+// has: one that a draw grew past KEEP_BYTES is held, with its memory,
+// while large draws follow it, and let go of as the first draw far
+// smaller begins, which makes another (or by `release`).
 //
 // A textured fill names its texture and where its pixels are (RasterTexture).
 // The instance keeps a copy of each texture a draw named, by its id, and
 // a later draw copies one in again only where its generation, version or
 // size is another, or the instance was let go of meanwhile: the caller holds
 // the pixels of every texture it may yet name, and the instance's copies are
-// only ever a cache of them.
+// only ever a cache of them. A texture of one colour is held as one texel.
+//
+// The module draws a band of the target at a time and each band's pixels
+// are taken before the next is drawn, so the instance never holds the
+// target: its memory, 128 MiB at most, is the draw's geometry and its
+// textures'. What it still cannot take is a draw whose textures do not
+// fit there together with its geometry: one texture past some 30 million
+// texels (5,800 a side, or 8,192 by 4,096), or several that large in one
+// draw, which a GPU with the texture memory draws.
 import { renderInstance } from "./module.js";
 
 interface RasterExports {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
+  rasterBand(): number;
   rasterKeep(bytes: number): number;
 }
 
@@ -73,6 +82,8 @@ interface Held {
   version: number;
   width: number;
   height: number;
+  /** Whether it is of one colour, and its copy the one texel. */
+  solid: boolean;
   offset: number;
   bytes: number;
 }
@@ -107,12 +118,18 @@ const TEXTURE_SIDE = 32767;
 
 // raster.zig's flag.
 const EXACT = 1;
+/** rasterDraw's answers: a draw refused as invalid, one memory ran out for, one set up. */
+const REFUSED = 0;
+const OUT_OF_MEMORY = 1;
+const READY = 2;
+/** raster.zig's band_samples: the samples of a band, which a draw's memory holds one of. */
+const BAND_SAMPLES = 65536;
 /** raster.zig's Params, 17 words, and FillParams, 11. */
 const PARAMS = 68;
 const FILL = 44;
 /** A row's floats (render's ROW_FLOATS): the transform, the gradient's two, the colour transform. */
 const ROW_FLOATS = 16;
-/** The most a draw copies in; the module's memory holds its pixels and what it sets up besides. */
+/** The most a draw copies in; the module's memory holds its textures and what it sets up besides. */
 const INPUT_BYTES = 48 << 20;
 /**
  * The memory an instance goes on with; one grown past it is let go of as a
@@ -283,7 +300,9 @@ export class RasterKernel {
    * The draw begun, drawn: its pixels into `into`, the target's width
    * times its height of premultiplied ARGB, row by row. False, and `into`
    * as it was, where the module could not take the draw: no wasm, no
-   * memory, or a target or a fill that is not valid.
+   * memory, or a target or a fill that is not valid. (False too should
+   * the module trap, which nothing known makes it do; `into` is then
+   * whatever bands were drawn before.)
    */
   finish(into: Uint32Array): boolean {
     try {
@@ -324,14 +343,21 @@ export class RasterKernel {
     }
 
     // Out of memory, perhaps for the copies of textures this draw names none of: once more
-    // without them.
-    return this.attempt(into, bytes, false) || (this.idle() && this.attempt(into, bytes, true));
+    // without them. Not a draw refused as invalid, which is that alone too.
+    let answer = this.attempt(into, bytes, false);
+    if (answer === OUT_OF_MEMORY && this.idle()) {
+      answer = this.attempt(into, bytes, true);
+    }
+
+    return answer === READY;
   }
 
-  /** The draw run in an instance that holds its textures, and with `alone` no others. */
-  private attempt(into: Uint32Array, bytes: number, alone: boolean): boolean {
+  /**
+   * The draw run in an instance that holds its textures, and with `alone`
+   * no others: READY once drawn, or why not.
+   */
+  private attempt(into: Uint32Array, bytes: number, alone: boolean): number {
     const { width, height, count } = this;
-    const pixels = width * height;
     if (alone) {
       for (const held of [...this.copies]) {
         if (!this.named.has(held.id)) {
@@ -344,15 +370,19 @@ export class RasterKernel {
     // which later draws would else copy in again.
     let textures = 0;
     for (const texture of this.named.values()) {
-      textures += texture.width * texture.height * 4;
+      textures += copyBytes(texture);
     }
 
     for (const held of this.copies) {
       textures += this.named.has(held.id) ? 0 : held.bytes;
     }
 
-    if (!this.room(bytes + pixels * 4 + textures) || !this.hold()) {
-      return false;
+    if (!this.room(bytes + BAND_SAMPLES * 4 + textures)) {
+      return REFUSED;
+    }
+
+    if (!this.hold()) {
+      return OUT_OF_MEMORY;
     }
 
     const wasm = this.wasm as RasterExports;
@@ -364,7 +394,7 @@ export class RasterKernel {
         this.release();
       }
 
-      return false;
+      return OUT_OF_MEMORY;
     }
 
     this.refresh();
@@ -418,19 +448,34 @@ export class RasterKernel {
       const texture = this.textures[i];
       const held = texture ? this.byId.get(texture.id) : undefined;
       words[f + 8] = held ? this.keptAt + held.offset : 0;
-      words[f + 9] = held ? held.width : 0;
-      words[f + 10] = held ? held.height : 0;
+      words[f + 9] = held ? (held.solid ? 1 : held.width) : 0;
+      words[f + 10] = held ? (held.solid ? 1 : held.height) : 0;
     }
 
-    const out = wasm.rasterDraw(input);
-    if (!out) {
-      return false;
+    const answer = wasm.rasterDraw(input);
+    if (answer !== READY) {
+      return answer === OUT_OF_MEMORY ? OUT_OF_MEMORY : REFUSED;
     }
 
-    // The draw's own allocations may have grown the memory.
+    // Setting the draw up may have grown the memory; its bands allocate nothing, and each
+    // one's pixels are taken before the next is drawn over them.
     this.refresh();
-    into.set(this.words.subarray(out >> 2, (out >> 2) + pixels));
-    return true;
+    const drawn = this.words;
+    let rows = 0;
+    while (rows < height) {
+      const band = wasm.rasterBand();
+      if (band === 0) {
+        return REFUSED;
+      }
+
+      const at = (drawn[band >> 2] as number) >> 2;
+      const first = drawn[(band >> 2) + 1] as number;
+      const many = drawn[(band >> 2) + 2] as number;
+      into.set(drawn.subarray(at, at + many * width), first * width);
+      rows += many;
+    }
+
+    return READY;
   }
 
   /** The fills named let go of, and their arrays with them. */
@@ -472,18 +517,20 @@ export class RasterKernel {
     const stale: RasterTexture[] = [];
     for (const texture of this.named.values()) {
       const held = this.byId.get(texture.id);
+      const solid = texture.pixels === null;
       if (
         held &&
         held.generation === texture.generation &&
         held.version === texture.version &&
         held.width === texture.width &&
-        held.height === texture.height
+        held.height === texture.height &&
+        held.solid === solid
       ) {
         continue;
       }
 
-      // Of the same size, written over where it lies; else dropped, and added at the end.
-      if (held && (held.width !== texture.width || held.height !== texture.height)) {
+      // Of as many bytes, written over where it lies; else dropped, and added at the end.
+      if (held && held.bytes !== copyBytes(texture)) {
         this.dropTexture(texture.id);
       }
 
@@ -500,7 +547,7 @@ export class RasterKernel {
     }
 
     for (const texture of stale) {
-      needed += this.byId.has(texture.id) ? 0 : texture.width * texture.height * 4;
+      needed += this.byId.has(texture.id) ? 0 : copyBytes(texture);
     }
 
     // Moved together first, within what is kept already: growing leaves them where they are.
@@ -545,13 +592,14 @@ export class RasterKernel {
     for (const texture of stale) {
       let held = this.byId.get(texture.id);
       if (!held) {
-        const bytes = texture.width * texture.height * 4;
+        const bytes = copyBytes(texture);
         held = {
           id: texture.id,
           generation: texture.generation,
           version: texture.version,
           width: texture.width,
           height: texture.height,
+          solid: texture.pixels === null,
           offset: end,
           bytes,
         };
@@ -562,6 +610,9 @@ export class RasterKernel {
 
       held.generation = texture.generation;
       held.version = texture.version;
+      held.width = texture.width;
+      held.height = texture.height;
+      held.solid = texture.pixels === null;
       this.textureCopies++;
       const at = this.keptAt + held.offset;
       if (texture.pixels) {
@@ -569,8 +620,7 @@ export class RasterKernel {
       } else {
         // Premultiplied ARGB as a word of RGBA bytes, red lowest.
         const fill = texture.fill;
-        const word = ((fill & 0xff00ff00) | ((fill >>> 16) & 0xff) | ((fill & 0xff) << 16)) >>> 0;
-        words.fill(word, at >> 2, (at + held.bytes) >> 2);
+        words[at >> 2] = (fill & 0xff00ff00) | ((fill >>> 16) & 0xff) | ((fill & 0xff) << 16);
       }
     }
 
@@ -579,7 +629,7 @@ export class RasterKernel {
 
   /**
    * Whether there is an instance for a draw that takes about `need` bytes
-   * of memory with its pixels and its textures: one made where there is
+   * of memory with its geometry, a band and its textures: one made where there is
    * none, one grown past KEEP_BYTES made anew for a draw far smaller than
    * it, its textures' copies going with it.
    */
@@ -591,9 +641,9 @@ export class RasterKernel {
     // Grown past what it keeps by a large draw before, it goes, and its memory with it, once a
     // draw comes that needs half what it keeps, or a quarter of what it holds. Not before: a
     // large draw in a new instance spends about a quarter of a millisecond a MiB growing its
-    // memory again, 17 ms of a 4096 by 4096 draw's 50 at a sample a pixel, every time a run of
-    // them repeats it. Nor at what it keeps: `need` leaves out the module's own memory, so
-    // draws needing just under it grow a new instance past it, each to be let go of again.
+    // memory again, and copies its textures in again, every time a run of them repeats it. Nor
+    // at what it keeps: `need` leaves out the module's own memory, so draws needing just under
+    // it grow a new instance past it, each to be let go of again.
     const held = this.wasm ? this.wasm.memory.buffer.byteLength : 0;
     if (held > KEEP_BYTES && (need <= KEEP_BYTES / 2 || need < held / 4)) {
       this.release();
@@ -636,4 +686,13 @@ function validTexture(texture: RasterTexture): boolean {
     height <= TEXTURE_SIDE &&
     (pixels === null || pixels.length >= width * height * 4)
   );
+}
+
+/**
+ * The bytes of `texture`'s copy in the instance: its pixels, or the one
+ * texel of a texture of one colour, which reads the same anywhere however
+ * it is read, the four texels a smoothed read mixes being that one.
+ */
+function copyBytes(texture: RasterTexture): number {
+  return texture.pixels ? texture.width * texture.height * 4 : 4;
 }

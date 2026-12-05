@@ -51,10 +51,10 @@ export interface CpuBackendOptions extends RasterKernelOptions {
 
 /**
  * A backend that draws on the CPU (the CPU rasterizer's design, #1013):
- * BitmapData's draws in native's raster kernel (RasterKernel), one call
- * into it a draw, with the arithmetic of the WebGL backend's fill program
- * as SwiftShader computes it, from the same scene list, rows and
- * geometries. It draws CLEAR, and RUN of fills of one colour and of
+ * BitmapData's draws in native's raster kernel (RasterKernel), a draw set
+ * up once and drawn a band at a time, with the arithmetic of the WebGL
+ * backend's fill program as SwiftShader computes it, from the same scene
+ * list, rows and geometries. It draws CLEAR, and RUN of fills of one colour and of
  * textures of their own (bitmap fills, as SwiftShader's sampler reads
  * them) under their rows' transforms and colour transforms; `supports`
  * says whether a frame's commands ask for no more, and a draw whose
@@ -77,7 +77,12 @@ export class CpuBackend implements Backend {
   readonly textureLimit: number;
   /** Draws whose commands ask for more than it draws (`supports`), drawn as nothing. */
   unsupported = 0;
-  /** Draws the kernel could not take, out of memory or past its limits, drawn as nothing. */
+  /**
+   * Draws the kernel could not take, drawn as nothing: past its limits, or
+   * out of memory, as a draw is whose textures are more than its instance's
+   * 128 MiB together (one past some 30 million texels, or several that
+   * large), which a GPU with the memory draws.
+   */
   refused = 0;
   private width = 0;
   private height = 0;

@@ -195,18 +195,26 @@ pixel under each sample, by the target's `stage` (the stage fill program's
 `id`, and a later draw copies its pixels in again only where its
 `generation`, `version` or size is another (`holdsTexture`), until
 `dropTexture(id)` or the instance goes: the copies are a cache, and the
-caller keeps the pixels of whatever it may name again. A draw that runs
-out of memory holding other draws' textures lets those go and runs again.
+caller keeps the pixels of whatever it may name again. A texture of one
+colour is held as one texel, which reads the same however it is read. A
+draw that runs out of memory holding other draws' textures lets those go
+and runs again.
 
 An instance a draw grew past 16 MiB is kept while
 draws as large follow, which would each grow a new one's memory again, and
 let go of as the first draw needing at most 8 MiB, or under a quarter of
-what it holds, begins, or by `release()`. It is one call into the module a draw
-(`src/render/raster.zig`): the vertices go through the fill program's
-vertex arithmetic, each triangle is clipped and set up once, and the
-target is filled a band of rows at a time, small enough to stay in cache,
-its samples composited source over in draw order and halved to a sample a
-pixel as each band ends.
+what it holds, begins, or by `release()`. One call into the module sets a
+draw up (`src/render/raster.zig`): the vertices go through the fill
+program's vertex arithmetic, and each triangle is clipped and set up once.
+A call a band then fills the target a band of rows at a time, small enough
+to stay in cache, its samples composited source over in draw order and
+halved to a sample a pixel as each band ends, and each band's pixels are
+taken before the next is drawn. So the instance never holds the target:
+its memory, 128 MiB at most, is the draw's geometry and its textures', and
+a 4096 by 4096 texture is drawn into a target as large. What it cannot
+take is a draw whose textures do not fit there together: one past some 30
+million texels, or several that large named by one draw; `finish` is then
+false.
 
 Its arithmetic is that of SwiftShader, Chrome's software GL, which the
 tests draw with, sample for sample:
@@ -257,15 +265,17 @@ textured fills: random
 textures of 1 to 756 texels a side read every way, about them, across
 their edges, far past them, a hair either side of an edge, and at the
 stage's pixel on targets moved and zoomed, under colour transforms, with
-textures named again, changed and dropped between draws. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+textures named again, changed and dropped between draws, some of one
+colour and no bytes. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
 of an edge it cut; flat
 fills blend as whole-number source over; a draw halved is its samples
-halved; every draw is the same shaded sample by sample; and malformed
-draws, through the wrapper and as random words given to the module, are
-refused or drawn without a trap. `node --test
+halved; every draw is the same shaded sample by sample; a texture of one
+colour draws as its size of that colour's bytes; and malformed draws, through the wrapper and
+as random words given to the module, are refused or drawn a band at a
+time without a trap. `node --test
 tests/unit/native-raster.test.ts` reads small cases, and `zig build test`
 runs `raster.zig`'s own.
 

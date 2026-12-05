@@ -15,10 +15,11 @@
 // samples halved here; and every draw is the same with each sample shaded on its own (the
 // kernel's `exact`), at 4 sub-pixel bits and at 8; some of their fills read textures, of any
 // size and bytes, smoothed or not and wrapped each way, at texels within them, far past them or
-// the stage's pixel, textures held from draws before, changed and let go of. Last,
-// numbers that are none, positions and texels past any target or texture, indices past the
+// the stage's pixel, textures held from draws before, changed and let go of; a texture of one
+// colour draws as one of that colour's bytes. Last, numbers that are none, positions and texels past any target or texture, indices past the
 // vertices, and params of random words given to the module itself, its textures' addresses
-// within what it keeps or anywhere: refused or drawn, never a trap.
+// within what it keeps or anywhere: refused or drawn a band at a time, each band's rows the
+// next of the target's, never a trap.
 // Run with: node tests/fuzz/raster.ts [cases, 2000] [seed, 1]
 import assert from "node:assert/strict";
 import {
@@ -355,6 +356,7 @@ const stats = {
   scenes: 0,
   halved: 0,
   odd: 0,
+  solid: 0,
   words: 0,
   taken: 0,
 };
@@ -636,6 +638,7 @@ function blends(round: number): void {
 /** Fills of every kind: triangles within, across and along the target, colours and rows of all sorts. */
 function scene(w: number, h: number, odd: boolean): Fill[] {
   const fills: Fill[] = [];
+  const named = new Map<number, RasterTexture>();
   const most = 3.4028234663852886e38;
   const oddities = [Number.NaN, Infinity, -Infinity, most, -most, 1e20, -1e20, 1e-40, 0, 2 ** 31];
   for (let k = 1 + below(3); k > 0; k--) {
@@ -716,7 +719,7 @@ function scene(w: number, h: number, odd: boolean): Fill[] {
       flags: random() < 0.25 ? RASTER_SNAP : 0,
     };
     if (random() < 0.4) {
-      textured(fill, odd, oddities);
+      textured(fill, odd, oddities, named);
     }
 
     fills.push(fill);
@@ -733,25 +736,39 @@ const sampling = [0, RASTER_REPEAT, RASTER_MIRROR, RASTER_REPEAT | RASTER_MIRROR
 /**
  * `fill` given a texture, of bytes of any sort or of one colour, read at
  * texels within it, far past it, at the stage's pixel or, odd, at numbers
- * that are none.
+ * that are none. An id is one texture throughout a scene, `named` its
+ * textures so far: the same object, or another that says the same.
  */
-function textured(fill: Fill, odd: boolean, oddities: number[]): void {
-  const width = 1 + below(random() < 0.9 ? 9 : 300);
-  const height = 1 + below(9);
-  const pixels = new Uint8Array(width * height * 4);
-  for (let i = 0; i < pixels.length; i++) {
-    pixels[i] = random() < 0.3 ? [0, 255][below(2)] : below(256);
+function textured(
+  fill: Fill,
+  odd: boolean,
+  oddities: number[],
+  named: Map<number, RasterTexture>,
+): void {
+  const id = below(TEXTURE_IDS);
+  let texture = named.get(id);
+  if (!texture) {
+    const width = 1 + below(random() < 0.9 ? 9 : 300);
+    const height = 1 + below(9);
+    const pixels = new Uint8Array(width * height * 4);
+    for (let i = 0; i < pixels.length; i++) {
+      pixels[i] = random() < 0.3 ? [0, 255][below(2)] : below(256);
+    }
+
+    texture = {
+      id,
+      generation: below(2),
+      version: versions++,
+      width,
+      height,
+      pixels: random() < 0.85 ? pixels : null,
+      fill: (random() * 2 ** 32) >>> 0,
+    };
+    named.set(id, texture);
   }
 
-  fill.texture = {
-    id: below(TEXTURE_IDS),
-    generation: below(2),
-    version: versions++,
-    width,
-    height,
-    pixels: random() < 0.85 ? pixels : null,
-    fill: (random() * 2 ** 32) >>> 0,
-  };
+  const { width, height } = texture;
+  fill.texture = random() < 0.5 ? texture : { ...texture };
   fill.flags |= sampling[below(4)] | (random() < 0.5 ? RASTER_SMOOTH : 0);
   if (random() < 0.1) {
     return;
@@ -840,12 +857,39 @@ function scenes(round: number, odd: boolean): void {
   assert.deepEqual(out, halve(draw(plain, samples, fills), w, h, n), `round ${round}: halved`);
   assert.deepEqual(out, draw(exact, target, fills), `round ${round}: sample by sample`);
   assert.ok(plain.held && exact.held, `round ${round}: a trap`);
+  if (fills.some((fill) => fill.texture?.pixels === null)) {
+    // The kernel holds a texture of one colour as one texel: as its size of that colour's bytes.
+    assert.deepEqual(out, draw(exact, target, fills.map(spelled)), `round ${round}: one colour`);
+    stats.solid++;
+  }
   if (odd) {
     stats.odd++;
   } else {
     stats.scenes++;
     stats.halved += n > 1 ? 1 : 0;
   }
+}
+
+/**
+ * `fill` with a texture of one colour spelled out as its size of that
+ * colour's bytes, under an id of its own.
+ */
+function spelled(fill: Fill): Fill {
+  const texture = fill.texture;
+  if (!texture || texture.pixels !== null) {
+    return fill;
+  }
+
+  const color = texture.fill;
+  const pixels = new Uint8Array(texture.width * texture.height * 4);
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = (color >>> 16) & 0xff;
+    pixels[i + 1] = (color >>> 8) & 0xff;
+    pixels[i + 2] = color & 0xff;
+    pixels[i + 3] = color >>> 24;
+  }
+
+  return { ...fill, texture: { ...texture, id: texture.id + TEXTURE_IDS, pixels } };
 }
 
 /** What is no draw is refused, and the instance kept: nothing of it reached the module's memory. */
@@ -944,6 +988,7 @@ interface Module {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   rasterDraw(params: number): number;
+  rasterBand(): number;
   rasterKeep(bytes: number): number;
 }
 
@@ -954,7 +999,10 @@ const module = renderInstance(() => {
 /**
  * Params and blocks of random words, their addresses within the input or
  * anywhere, their textures' within the bytes the instance keeps, past them
- * or anywhere: no trap.
+ * or anywhere: no trap, and a draw the module takes hands its bands back,
+ * rows within the memory, each the next of the target's till its last. No
+ * band comes of a draw refused, of one all drawn, or of one whose input a
+ * reset has let go of since.
  */
 function words(): void {
   const length = 256 + below(400);
@@ -963,6 +1011,7 @@ function words(): void {
   assert.ok(kept);
   const input = module.resetArena(length * 4);
   assert.ok(input);
+  assert.equal(module.rasterBand(), 0, "a band of a draw before the reset");
   const memory = new Uint32Array(module.memory.buffer);
   const floats = new Float32Array(module.memory.buffer);
   const base = input >> 2;
@@ -1030,15 +1079,34 @@ function words(): void {
   }
 
   const [width, height] = [memory[base], memory[base + 1]];
-  const out = module.rasterDraw(random() < 0.95 ? input : address());
+  const answer = module.rasterDraw(random() < 0.95 ? input : address());
   stats.words++;
-  if (out) {
-    assert.ok(
-      out + width * height * 4 <= module.memory.buffer.byteLength,
-      "pixels past the memory",
-    );
-    stats.taken++;
+  if (answer !== 2) {
+    assert.ok(answer === 0 || answer === 1, `rasterDraw answered ${answer}`);
+    assert.equal(module.rasterBand(), 0, "a band of a draw refused");
+    return;
   }
+
+  // Now and then left part drawn, as a draw dropped is: the next reset lets go of it.
+  const taking = random() < 0.9 ? height : below(height);
+  const bytes = module.memory.buffer.byteLength;
+  const drawn = new Uint32Array(module.memory.buffer);
+  let rows = 0;
+  while (rows < taking) {
+    const band = module.rasterBand();
+    assert.ok(band !== 0 && band + 12 <= bytes, "no band of a draw not all drawn");
+    const [pixels, first, many] = drawn.subarray(band >> 2, (band >> 2) + 3);
+    assert.equal(first, rows, "a band that is not the next");
+    assert.ok(many > 0 && rows + many <= height, "a band past the target");
+    assert.ok(pixels + many * width * 4 <= bytes, "pixels past the memory");
+    rows += many;
+  }
+
+  if (taking === height) {
+    assert.equal(module.rasterBand(), 0, "a band past the last");
+  }
+
+  stats.taken++;
 }
 
 refusals();
@@ -1064,6 +1132,7 @@ for (let round = 0; round < cases; round++) {
 assert.ok(stats.sound * 2 > stats.within, `${stats.sound} of ${stats.within} meshes sound`);
 assert.ok(stats.crossingSound * 2 > stats.crossing);
 assert.ok(stats.taken * 4 > stats.words, `${stats.taken} of ${stats.words} random params taken`);
+assert.ok(cases < 200 || stats.solid > 0, "no texture of one colour");
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn, without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
 );
