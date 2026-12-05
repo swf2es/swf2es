@@ -545,9 +545,12 @@ player.destroy();
 Without a renderer, nothing is drawn on the stage. The display list,
 scripts, timers, loads and sockets all run. `BitmapData.draw` of a display
 object needs a drawer: `cpuDrawer()` from `@swf2es/player/cpu` draws on the
-CPU, for now solid fills and lines with their colour transforms, and draws
-what it cannot yet (bitmaps, gradients, masks, blend modes, filters) as
-nothing, counting such draws in its `unsupported`; device text, which no
+CPU, for now solid fills and lines with their colour transforms. A drawn
+object holding what it cannot draw yet (bitmaps, gradients, masks, or
+blend modes or filters on anything inside it) comes back as nothing, and
+the draw is counted in its `unsupported`; `draw()`'s own colour transform
+and blend mode arguments do apply, as the player composites the drawn
+pixels into the bitmap itself. Device text, which no
 canvas rasterizes in node, is left out of a draw. One drawer serves AS3's
 and AVM1's draws:
 
