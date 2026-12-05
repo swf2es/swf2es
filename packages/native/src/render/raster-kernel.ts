@@ -59,6 +59,9 @@ export interface RasterTarget {
  * keeps its copy of texture `id` while `generation`, `version` and the size
  * stay the same, so whoever names it counts a version for every change of
  * its pixels, and a generation for every other texture the id comes to name.
+ * One id is one texture throughout a draw: a draw whose fills name an id
+ * as of two generations, versions or sizes, or with pixels and with none,
+ * is refused, as its copy could be only one of them.
  */
 export interface RasterTexture {
   id: number;
@@ -279,6 +282,13 @@ export class RasterKernel {
       return;
     }
 
+    // One id, one texture: the instance's copy of it could be only one of two.
+    const named = texture ? this.named.get(texture.id) : undefined;
+    if (texture && named && named !== texture && !same(named, texture)) {
+      this.invalid = true;
+      return;
+    }
+
     const i = this.count++;
     this.positions[i] = positions;
     this.colors[i] = colors;
@@ -288,7 +298,7 @@ export class RasterKernel {
     this.fillFlags[i] = flags;
     this.texels[i] = sampled;
     this.textures[i] = texture;
-    if (texture) {
+    if (texture && !named) {
       this.named.set(texture.id, texture);
     }
 
@@ -695,4 +705,16 @@ function validTexture(texture: RasterTexture): boolean {
  */
 function copyBytes(texture: RasterTexture): number {
   return texture.pixels ? texture.width * texture.height * 4 : 4;
+}
+
+/** Whether two textures of one id are the same texture to the instance's copy of it. */
+function same(a: RasterTexture, b: RasterTexture): boolean {
+  return (
+    a.generation === b.generation &&
+    a.version === b.version &&
+    a.width === b.width &&
+    a.height === b.height &&
+    (a.pixels === null) === (b.pixels === null) &&
+    (a.pixels !== null || a.fill === b.fill)
+  );
 }

@@ -567,6 +567,60 @@ test("a texture of one colour is held as one texel, and reads as its size of tha
   assert.equal(kernel.textureCopies, copies + 2);
 });
 
+test("a draw that names one id as two textures is refused", () => {
+  const kernel = new RasterKernel();
+  const texture = textureOf(1, 2, RED_BLUE);
+  const out = new Uint32Array(2).fill(7);
+  const both = (other: RasterTexture) => {
+    kernel.begin(target(2, 1));
+    for (const each of [texture, other]) {
+      const fill = textured(each, 0, 0, 2, 1);
+      kernel.fill(
+        fill.positions,
+        new Uint32Array(4).fill(WHITE),
+        fill.indices,
+        row(),
+        0,
+        0,
+        fill.texels as Float32Array,
+        each,
+      );
+    }
+
+    return kernel.finish(out);
+  };
+  assert.ok(!both({ ...texture, generation: 2 }), "two generations");
+  assert.ok(!both({ ...texture, version: 2 }), "two versions");
+  assert.ok(!both({ ...texture, width: 1, height: 2 }), "two sizes");
+  assert.ok(!both({ ...texture, pixels: null }), "with pixels and with none");
+  assert.deepEqual(Array.from(out), [7, 7]);
+
+  // Another object that says the same is the same texture, and one of one colour by its colour.
+  assert.ok(both({ ...texture }));
+  assert.deepEqual(Array.from(out), [RED, BLUE]);
+  const one: RasterTexture = { ...texture, id: 2, pixels: null, fill: BLUE };
+  const two = (other: RasterTexture) => {
+    kernel.begin(target(2, 1));
+    for (const each of [one, other]) {
+      const fill = textured(each, 0, 0, 2, 1);
+      kernel.fill(
+        fill.positions,
+        new Uint32Array(4).fill(WHITE),
+        fill.indices,
+        row(),
+        0,
+        0,
+        null,
+        each,
+      );
+    }
+
+    return kernel.finish(out);
+  };
+  assert.ok(two({ ...one }));
+  assert.ok(!two({ ...one, fill: RED }), "two colours");
+});
+
 test("a draw the module refuses as invalid keeps the textures of draws before", () => {
   // Out of memory, a draw is run once more without the copies it names none of; a draw that
   // is no draw is not, and they stay.

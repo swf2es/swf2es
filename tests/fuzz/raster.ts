@@ -16,7 +16,8 @@
 // kernel's `exact`), at 4 sub-pixel bits and at 8; some of their fills read textures, of any
 // size and bytes, smoothed or not and wrapped each way, at texels within them, far past them or
 // the stage's pixel, textures held from draws before, changed and let go of; a texture of one
-// colour draws as one of that colour's bytes. Last, numbers that are none, positions and texels past any target or texture, indices past the
+// colour draws as one of that colour's bytes, and a draw that names one id as two textures is
+// refused. Last, numbers that are none, positions and texels past any target or texture, indices past the
 // vertices, and params of random words given to the module itself, its textures' addresses
 // within what it keeps or anywhere: refused or drawn a band at a time, each band's rows the
 // next of the target's, never a trap.
@@ -357,6 +358,7 @@ const stats = {
   halved: 0,
   odd: 0,
   solid: 0,
+  clashes: 0,
   words: 0,
   taken: 0,
 };
@@ -862,6 +864,39 @@ function scenes(round: number, odd: boolean): void {
     assert.deepEqual(out, draw(exact, target, fills.map(spelled)), `round ${round}: one colour`);
     stats.solid++;
   }
+
+  const clashing = fills.find((fill) => fill.texture);
+  if (clashing && random() < 0.3) {
+    // One id as two textures in a draw: refused whole, and nothing written.
+    const texture = clashing.texture as RasterTexture;
+    const others: Partial<RasterTexture>[] = [
+      { generation: texture.generation + 1 },
+      { version: texture.version + 1 },
+      { width: texture.width + 1, pixels: null },
+      { height: texture.height + 1, pixels: null },
+      texture.pixels ? { pixels: null } : { fill: (texture.fill ^ 1) >>> 0 },
+    ];
+    const other = { ...clashing, texture: { ...texture, ...others[below(others.length)] } };
+    const untouched = out.slice();
+    plain.begin(target);
+    for (const fill of random() < 0.5 ? [...fills, other] : [other, ...fills]) {
+      plain.fill(
+        fill.positions,
+        fill.colors,
+        fill.indices,
+        fill.row,
+        0,
+        fill.flags,
+        fill.texels ?? null,
+        fill.texture ?? null,
+      );
+    }
+
+    assert.ok(!plain.finish(out), `round ${round}: one id as two textures drawn`);
+    assert.deepEqual(out, untouched, `round ${round}: a refused draw wrote pixels`);
+    assert.ok(plain.held, `round ${round}: a refusal let the instance go`);
+    stats.clashes++;
+  }
   if (odd) {
     stats.odd++;
   } else {
@@ -1132,7 +1167,10 @@ for (let round = 0; round < cases; round++) {
 assert.ok(stats.sound * 2 > stats.within, `${stats.sound} of ${stats.within} meshes sound`);
 assert.ok(stats.crossingSound * 2 > stats.crossing);
 assert.ok(stats.taken * 4 > stats.words, `${stats.taken} of ${stats.words} random params taken`);
-assert.ok(cases < 200 || stats.solid > 0, "no texture of one colour");
+assert.ok(
+  cases < 200 || (stats.solid > 0 && stats.clashes > 0),
+  "no texture of one colour, or no clash",
+);
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
 );

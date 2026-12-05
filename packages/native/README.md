@@ -198,7 +198,8 @@ pixel under each sample, by the target's `stage` (the stage fill program's
 caller keeps the pixels of whatever it may name again. A texture of one
 colour is held as one texel, which reads the same however it is read. A
 draw that runs out of memory holding other draws' textures lets those go
-and runs again.
+and runs again. One id is one texture throughout a draw: a draw that names
+an id as of two generations, versions or sizes is refused.
 
 An instance a draw grew past 16 MiB is kept while
 draws as large follow, which would each grow a new one's memory again, and
@@ -273,7 +274,8 @@ those a side of the target cuts do but within a sub-pixel unit and a half
 of an edge it cut; flat
 fills blend as whole-number source over; a draw halved is its samples
 halved; every draw is the same shaded sample by sample; a texture of one
-colour draws as its size of that colour's bytes; and malformed draws, through the wrapper and
+colour draws as its size of that colour's bytes; a draw that names one id
+as two textures is refused; and malformed draws, through the wrapper and
 as random words given to the module, are refused or drawn a band at a
 time without a trap. `node --test
 tests/unit/native-raster.test.ts` reads small cases, and `zig build test`
