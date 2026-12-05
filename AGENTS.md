@@ -148,6 +148,9 @@ node tests/player/draw-counts.ts [--update] [--gpu] [--runs N] [case...]   # GL 
                               # draw-counts.json, which may only go down (part of pnpm test)
 node tests/player/context-loss.ts   # a WebGL context lost and given back mid-play draws the same
                               # in Chrome (part of pnpm test)
+node tests/player/raster-kernel.ts [--gpu] [cases, 4000]   # the raster kernel against the WebGL
+                              # backend's snapshot in Chrome: on SwiftShader its samples byte for
+                              # byte, and halved within the halves' two roundings (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/radial-place.ts [--gpu]   # radial gradients' places as the fill program finds
