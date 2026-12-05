@@ -96,8 +96,8 @@ export class TextItems {
   /** The frame the glyph atlas filled in, after which it is emptied; -1 while it has room. */
   private fullAt = -1;
   private runsRasterized = 0;
-  /** Device text's runs left out for want of a document to make the canvas they are rasterized on. */
-  undrawnRuns = 0;
+  /** Device text's runs left out, with no document to make the canvas they are rasterized on. */
+  private undrawn = 0;
 
   constructor(
     private readonly geometries: Geometries,
@@ -110,6 +110,11 @@ export class TextItems {
   /** How many device texts' runs it keeps drawn. */
   get runCount(): number {
     return this.runs.size;
+  }
+
+  /** How many runs of device text it left out, for want of a document to make its canvas. */
+  get undrawnRuns(): number {
+    return this.undrawn;
   }
 
   /** How many glyphs and runs of device text it has rasterized. */
@@ -216,7 +221,7 @@ export class TextItems {
   private deviceRun(item: DeviceItem, resolution: number): DeviceRun | null {
     // Rasterized on a canvas, which only a document makes: in node or Deno it is not drawn.
     if (typeof document === "undefined") {
-      this.undrawnRuns++;
+      this.undrawn++;
       return null;
     }
 

@@ -2135,23 +2135,38 @@ export class RenderView implements Drawer {
   ): Uint32Array {
     const backend = this.backend;
     const pixels = this.drawAlone(o, m, width, height, samples, (n) => {
-      const args = [
-        this.commands,
-        this.scene,
-        this.rows,
-        this.geometries,
-        this.textures,
-        this.filters,
-        this.keeps,
-        this.target,
-        width,
-        height,
-        n,
-      ] as const;
       // ARGB as the backend has it where it does (the CPU's), else its RGBA swapped.
-      return backend.snapshotArgb
-        ? backend.snapshotArgb(...args)
-        : argbOf(backend.snapshot(...args));
+      if (backend.snapshotArgb) {
+        return backend.snapshotArgb(
+          this.commands,
+          this.scene,
+          this.rows,
+          this.geometries,
+          this.textures,
+          this.filters,
+          this.keeps,
+          this.target,
+          width,
+          height,
+          n,
+        );
+      }
+
+      return argbOf(
+        backend.snapshot(
+          this.commands,
+          this.scene,
+          this.rows,
+          this.geometries,
+          this.textures,
+          this.filters,
+          this.keeps,
+          this.target,
+          width,
+          height,
+          n,
+        ),
+      );
     });
     return pixels ?? new Uint32Array(Math.max(0, width * height));
   }
