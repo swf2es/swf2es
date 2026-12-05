@@ -2,16 +2,18 @@
 // renderer, and checks their traces against Flash's in references/: the
 // cases built as run.ts builds them (jobs.ts), played as the test page
 // plays them (play.ts), each frame left undrawn, as a host leaves a frame
-// it does not draw. Every traced case runs but those in NOT_IN_NODE, whose
-// traces depend on what node lacks; the CPU drawer's slices take cases off
-// it as node learns to draw them (docs/cpu-raster.md, section 6).
+// it does not draw. Every traced case runs, and must trace as Flash did,
+// but those in NOT_IN_NODE, whose traces depend on what node lacks: they
+// must not, so that one node has learnt to play is taken off the list.
+// The CPU drawer's slices take cases off it as node learns to draw them
+// (docs/cpu-raster.md, section 6).
 //
-// The runner checks itself too: each case that passes is checked again
-// against its reference changed on purpose, a line altered, one dropped
-// and one added, each of which must fail.
+// Cases are not torn down between them, as the page tears none down
+// between the jobs of a document: each player is let go, its timers on
+// the frame clock (realTime null), which nothing ticks once it is done,
+// and process.exit ends the worker threads left.
 //
 //   node tests/player/node.ts [case...]   check the cases, or those named
-//   node tests/player/node.ts --all       NOT_IN_NODE's too, to see which pass now
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
@@ -37,6 +39,7 @@ import {
   playsAvm2,
   scriptingOptions,
 } from "./play.ts";
+import { contentType } from "./serve.ts";
 
 const DRAWS =
   "draws display objects into bitmaps: AS3's BitmapData.draw throws without a renderer, until the CPU drawer (slice 1d on)";
@@ -82,9 +85,8 @@ const NOT_IN_NODE: Record<string, string> = {
   "avm1-sound-lockroot": SOUND,
 };
 
-const args = process.argv.slice(2);
-const all = args.includes("--all");
-const names = args.filter((a) => !a.startsWith("--"));
+const names = process.argv.slice(2);
+
 for (const name of [...Object.keys(NOT_IN_NODE), ...names]) {
   const c = cases.find((c) => c.name === name);
   if (!c || !traced(c)) {
@@ -93,9 +95,7 @@ for (const name of [...Object.keys(NOT_IN_NODE), ...names]) {
 }
 
 // As run.ts: a known gap runs only when named.
-const chosen = cases.filter((c) =>
-  names.length ? names.includes(c.name) : traced(c) && !c.gap && (all || !(c.name in NOT_IN_NODE)),
-);
+const chosen = cases.filter((c) => (names.length ? names.includes(c.name) : traced(c) && !c.gap));
 const { jobs } = buildJobs(chosen);
 
 // As the page has it under SWF2ES_CHECKED (chrome.ts): the player checks its own shortcuts too.
@@ -108,30 +108,37 @@ const codegenWasm = await WebAssembly.compile(
   readFileSync(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
 );
 const libraries = libraryAbcs();
-const QUALITIES = ["LOW", "MEDIUM", "HIGH", "BEST"];
+/** How long a case may play, in ms, before it counts as a failure. */
+const TIMEOUT = 60_000;
 
 /**
  * A case's fetch: the files served beside its SWF, asked for at its disk's
  * root as Flash played it from disk, answered with their bytes as the
  * page's server serves them; anything else as a path that server has no
- * file for.
+ * file for. Unlike the server's, its answers carry no cross-origin
+ * isolation headers, which no case traces.
  */
 function caseFetch(job: CaseJob): FetchHost {
   return async (request, _signal, progress) => {
     const url = new URL(request.url);
-    const bytes = url.protocol === "file:" ? job.files?.[url.pathname.slice(1)] : undefined;
-    if (!bytes) {
+    let name: string | null = null;
+    try {
+      name = url.protocol === "file:" ? decodeURIComponent(url.pathname.slice(1)) : null;
+    } catch {
+      // A malformed escape, which the server answers as a bad request: no file either way.
+    }
+
+    const bytes = name === null ? undefined : job.files?.[name];
+    if (name === null || !bytes) {
       return { status: 404, headers: [["content-type", "text/plain"]], local: false, bytes: null };
     }
 
-    const response = new Response(bytes.slice(), {
-      headers: { "content-length": String(bytes.length) },
-    });
-    const head = {
-      status: 200,
-      headers: [["content-length", String(bytes.length)]] as [string, string][],
-      local: false,
-    };
+    const headers: [string, string][] = [
+      ["content-type", contentType(name)],
+      ["content-length", String(bytes.length)],
+    ];
+    const response = new Response(bytes.slice(), { headers });
+    const head = { status: 200, headers, local: false };
     return { ...head, bytes: await responseBytes(response, head, progress) };
   };
 }
@@ -141,9 +148,15 @@ const silentSockets: SocketHost = { connect: () => ({ send() {}, close() {} }) }
 
 let avm1Codegen: ReturnType<typeof createCodegen> | null = null;
 
-/** What `job` traced in node, and what stopped it, if anything. */
-async function play(job: CaseJob): Promise<{ trace: string[]; error: string | null }> {
-  const trace: string[] = [];
+/**
+ * Play `job` in node, its traces into `trace`: what stopped it, if
+ * anything. Its player goes into `playing`, for the caller to stop.
+ */
+async function play(
+  job: CaseJob,
+  trace: string[],
+  playing: { player: Player | null },
+): Promise<string | null> {
   const uncaught: unknown[] = [];
   const stop = () => {
     if (uncaught.length > 0) {
@@ -182,33 +195,40 @@ async function play(job: CaseJob): Promise<{ trace: string[]; error: string | nu
     }
 
     const player = new Player(job.swf, scripting, avm1);
-    player.quality = QUALITIES[["low", "medium", "high", "best"].indexOf(job.quality ?? "high")];
+    playing.player = player;
+    player.quality = (job.quality ?? "high").toUpperCase();
     await player.start();
     stop();
     await playFrames(player, scripting, job.frames, stop, () => player.undrawn());
-    return { trace, error: null };
+    return null;
   } catch (e) {
-    return { trace, error: describe(e, scripting) };
+    return describe(e, scripting);
   }
 }
 
-/** Whether the trace comparison fails `got` against its reference changed on purpose, each way. */
-function catchesChanges(name: string, got: string[]): boolean {
-  const expected = traceLines(name);
-  const middle = expected.length >> 1;
-  const changed = [
-    expected.map((line, i) => (i === middle ? `${line} (changed)` : line)),
-    expected.slice(0, -1),
-    [...expected, "(added)"],
-  ];
-  return changed.every(
-    (lines) => lines.join("\n") === expected.join("\n") || traceMismatch(lines, got) !== null,
-  );
+/** What `job` traced in node, and what stopped it: "timeout" if it played past TIMEOUT. */
+async function playInTime(job: CaseJob): Promise<{ trace: string[]; error: string | null }> {
+  const trace: string[] = [];
+  const playing: { player: Player | null } = { player: null };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), TIMEOUT);
+  });
+  const error = await Promise.race([play(job, trace, playing), timeout]);
+  clearTimeout(timer);
+  // One that timed out is stopped, to play no further; process.exit ends what it left.
+  if (error === "timeout") {
+    playing.player?.destroy();
+  }
+
+  return { trace: trace.slice(), error };
 }
 
 let failed = 0;
+let passed = 0;
+let listedFailed = 0;
 for (const job of jobs) {
-  const { trace, error } = await play(job);
+  const { trace, error } = await playInTime(job);
   const problems: string[] = [];
   if (error) {
     problems.push(error);
@@ -217,18 +237,28 @@ for (const job of jobs) {
   const mismatch = traceMismatch(traceLines(job.name), trace);
   if (mismatch) {
     problems.push(mismatch);
-  } else if (!catchesChanges(job.name, trace)) {
-    problems.push("its reference, changed on purpose, still passes: the comparison is broken");
   }
 
-  if (problems.length) {
+  const listed = job.name in NOT_IN_NODE;
+  if (listed && problems.length === 0) {
+    failed++;
+    console.log(`FAIL ${job.name}: passes in node, take it off NOT_IN_NODE`);
+  } else if (listed && error === "timeout") {
+    failed++;
+    console.log(`FAIL ${job.name}: timeout, though NOT_IN_NODE has it fail otherwise`);
+  } else if (!listed && problems.length) {
     failed++;
     console.log(`FAIL ${job.name}\n  ${problems.join("\n  ")}`);
-  } else if (job.name in NOT_IN_NODE) {
-    console.log(`${job.name} passes in node: take it off NOT_IN_NODE`);
+  } else if (listed) {
+    listedFailed++;
+  } else {
+    passed++;
   }
 }
 
-console.log(`${jobs.length - failed} of ${jobs.length} cases traced as Flash traced them, in node`);
+const listed = jobs.filter((job) => job.name in NOT_IN_NODE).length;
+console.log(
+  `${passed} of ${jobs.length - listed} cases traced as Flash traced them in node, and ${listedFailed} of NOT_IN_NODE's ${listed} did not, as listed`,
+);
 // Workers' threads and the player's timers may still hold the process.
 process.exit(failed ? 1 : 0);

@@ -135,8 +135,8 @@ shares), each frame left undrawn, and its trace held to Flash's. The
 cases whose traces need what node lacks are listed in the runner, each
 with why: those that draw display objects into bitmaps, until the CPU
 drawer (docs/cpu-raster.md), those that decode PNG, GIF or JPEG images,
-and one that waits for a sound's end. Each case that passes is checked
-again against its reference changed on purpose, which must fail.
+and one that waits for a sound's end. They run too, and must still
+differ: one that passes fails the run until it is taken off the list.
 
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig

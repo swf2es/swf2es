@@ -54,6 +54,7 @@ export function buildJobs(
       ? c.swf(scripts.get(c.script ?? "") as Uint8Array)
       : (c.swf as Uint8Array);
   };
+
   for (const c of cases) {
     if (c.root && (c.capture.length || !traced(c))) {
       throw new Error(`${c.name}: a case run as the root is traced and captures no frames`);

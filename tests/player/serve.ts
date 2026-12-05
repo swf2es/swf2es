@@ -77,6 +77,11 @@ const types: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+/** The content type the server sends a file with, by its name's extension. */
+export function contentType(file: string): string {
+  return types[extname(file)] ?? "application/octet-stream";
+}
+
 const importMapText = JSON.stringify(importMap);
 
 /** Where a worker finds what the import map names: under /worker/, as its files' imports are. */
@@ -186,7 +191,7 @@ export async function serve(
         }
 
         response.writeHead(200, {
-          "content-type": types[extname(file)] ?? "application/octet-stream",
+          "content-type": contentType(file),
           // As a static server sends it: a load's bytesTotal is what it tells.
           "content-length": Buffer.byteLength(body),
           ...isolation,
