@@ -35,14 +35,19 @@ function cpuDrawer(
   outcome: () => "drawn" | "unsupported" | "refused" = () => "drawn",
 ) {
   const calls = { snapshot: 0, frame: 0 };
+  const counts = { unsupported: 0, refused: 0 };
   const drawer: CountingDrawer = {
-    unsupported: 0,
-    refused: 0,
+    get unsupported() {
+      return counts.unsupported;
+    },
+    get refused() {
+      return counts.refused;
+    },
     snapshot(...args) {
       calls.snapshot++;
       const how = outcome();
       if (how !== "drawn") {
-        this[how]++;
+        counts[how]++;
         return new Uint32Array(args[2] * args[3]);
       }
 
