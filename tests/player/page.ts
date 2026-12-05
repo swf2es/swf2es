@@ -19,7 +19,7 @@
 // draws: the samples are then each resolved from the multisampled targets,
 // blends' backdrops and the stage alike, before the page averages them.
 import { createCodegen } from "@swf2es/codegen";
-import { definesInput, fileAttributes, isAs3, readActions, readSwf, tags } from "@swf2es/format";
+import { readSwf } from "@swf2es/format";
 import {
   Avm1,
   airLibrary,
@@ -68,6 +68,14 @@ import {
   SUB_RUN_INTS,
   walkCensus,
 } from "./census.ts";
+import {
+  avm1Options,
+  describe,
+  playFrames,
+  playsAvm1,
+  playsAvm2,
+  scriptingOptions,
+} from "./play.ts";
 import { type RecordedEvent, Replay } from "./replay.ts";
 
 /**
@@ -129,15 +137,6 @@ interface Run {
   error: string | null;
 }
 
-/** Whether `error` is the player's report of an ErrorEvent no listener heard, Error #2044. */
-function unheardEvent(rt: Scripting["rt"], error: unknown): boolean {
-  try {
-    return rt.getProperty(error as never, rt.publicName("errorID")) === 2044;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The scripting for `bytes`, through the served codegen and libraries; null
  * for a SWF with no scripts. `url` is the SWF's, for what it loads. The
@@ -169,9 +168,7 @@ async function scriptingFor(
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
-  // As the element: a SWF with no code that defines buttons or fields gets its VM for their input.
-  const code = swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2);
-  if (!isAs3(swf) || !(code || definesInput(swf))) {
+  if (!playsAvm2(swf)) {
     return null;
   }
 
@@ -196,15 +193,12 @@ async function scriptingFor(
   const fileUrl = swfUrl
     ? `file:///${swfUrl.pathname.split("/").pop()}${swfUrl.search}`
     : undefined;
-  const scripting = new Scripting(codegen, {
+  const scripting: Scripting = new Scripting(codegen, {
+    ...scriptingOptions(bytes, trace, uncaught, () => scripting, fileUrl, air),
     moduleCache,
     air,
     apiVersion,
     swfVersion: swf.header.version,
-    // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
-    print: (line) => trace.push(...line.split(/\r|\n/)),
-    // The debugger player, as adl is and as Ruffle's traces were recorded: errors carry their text.
-    debugger: true,
     // The frame clock, so that traces that tell getTimer are the same on every run; or the
     // wall clock, the player's own, for a benchmark that times itself by it.
     realTime: realTime ? undefined : null,
@@ -212,17 +206,6 @@ async function scriptingFor(
     screenCapabilities: url?.startsWith("/corpus/")
       ? { screenResolutionX: 1536, screenResolutionY: 864, pixelAspectRatio: 1, screenDPI: 72 }
       : undefined,
-    url: fileUrl,
-    sandboxType: fileUrl && !air ? localSandbox(bytes) : undefined,
-    // A navigateToURL to "_self" would take the page itself away.
-    navigate: null,
-    // An ErrorEvent no listener heard (#2044) ends no run: Flash tells its debugger of it and
-    // plays on, tracing nothing, and a test without a socket or a Context3D has many.
-    onUncaught: (error) => {
-      if (!unheardEvent(scripting.rt, error)) {
-        uncaught.push(error);
-      }
-    },
     fetch: testFetch(swfUrl?.href, trace, logFetch, true),
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
@@ -453,26 +436,20 @@ async function avm1For(
   logFetch: boolean,
   socket: SocketStep[] | null,
 ): Promise<Avm1 | null> {
-  const swf = readSwf(bytes);
-  if (isAs3(swf) || (readActions(swf).blocks.length === 0 && !definesInput(swf))) {
+  if (!playsAvm1(readSwf(bytes))) {
     return null;
   }
 
   // One codegen for every AVM1 SWF the page plays: its actions need no
   // domain, and an instance each would hold a wasm memory each until collected.
   avm1Codegen ??= WebAssembly.compileStreaming(fetch("/codegen/codegen.wasm")).then(createCodegen);
-  // Timers and getTimer go by the frames, as the tests step them.
   // Its files are served, but Flash played it from disk: its URL is a file's, its host
   // localhost, at the disk's root as the corpus's outputs show it (`file:///test.swf`), its
   // relative URLs against it and what it loads, the fetch serving them from beside it.
   const swfUrl = url ? new URL(url, location.href).href : undefined;
   const fileName = swfUrl ? new URL(swfUrl).pathname.split("/").pop() : undefined;
   return new Avm1(await avm1Codegen, {
-    print: (line) => trace.push(...line.split(/\r|\n/)),
-    onUncaught: (error) => uncaught.push(error),
-    realTime: null,
-    url: fileName === undefined ? undefined : `file:///${fileName}`,
-    sandboxType: fileName === undefined ? undefined : localSandbox(bytes),
+    ...avm1Options(bytes, trace, uncaught, fileName),
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
@@ -488,15 +465,6 @@ async function avm1For(
         }
       : null,
   });
-}
-
-/**
- * The sandbox of a SWF Flash played from disk, as the desktop app chooses
- * it: localWithNetwork if its FileAttributes ask for the network, else
- * localWithFile.
- */
-function localSandbox(bytes: Uint8Array): string {
-  return fileAttributes(bytes) & 0x01 ? "localWithNetwork" : "localWithFile";
 }
 
 /**
@@ -654,21 +622,7 @@ async function runSwf(
     stopOnUncaught();
     const replay = input ? new Replay(player, input, viewport) : null;
     let drawn = -1;
-    for (let frame = 1; frame <= frames; frame++) {
-      if (frame > 1) {
-        // What a frame asked to load is linked between frames, as in a browser's.
-        await scripting?.settled();
-        player.tick();
-        stopOnUncaught();
-      }
-
-      // What an AVM1 frame asked of the network answers after it, as Ruffle's test runner has it.
-      if (player.avm1) {
-        await player.avm1.settled();
-        player.avm1.network();
-        stopOnUncaught();
-      }
-
+    await playFrames(player, scripting, frames, stopOnUncaught, (frame) => {
       // Ruffle plays a frame's input after the frame, before it draws.
       if (replay) {
         replay.frame();
@@ -704,19 +658,7 @@ async function runSwf(
       if (!rendered) {
         player.undrawn();
       }
-    }
-
-    // What the last frame asked to load comes after it, as Ruffle's test runner runs a tick's
-    // loads before the tick ends; the frames before had theirs as the next began.
-    if (scripting) {
-      await scripting.settled();
-      for (const end of scripting.loads.completeLoads()) {
-        end();
-      }
-
-      stopOnUncaught();
-    }
-
+    });
     surface.destroy();
     return { images, trace, gl, error: null };
   } catch (e) {
@@ -764,19 +706,6 @@ async function surfaceFor(
   view.screenScale = shownAt;
   view.scale = shownAt / zoom;
   return view;
-}
-
-/** An error's text: a JavaScript one's name and message, an AS3 one's as its runtime prints it. */
-function describe(e: unknown, scripting: Scripting | null): string {
-  if (e instanceof Error) {
-    return `${e.name}: ${e.message}`;
-  }
-
-  try {
-    return scripting ? scripting.rt.toString(e as never) : String(e);
-  } catch {
-    return "an error that could not be described";
-  }
 }
 
 interface Bench {
