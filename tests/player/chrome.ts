@@ -7,6 +7,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GeometryTally } from "./census.ts";
+import type { DrawChecks } from "./check-drawer.ts";
 import { serve } from "./serve.ts";
 
 export interface PlayerJob {
@@ -77,30 +78,12 @@ export interface RunOptions {
 
 const QUALITIES = ["low", "medium", "high", "best"];
 
-/** A draw the CPU's drawer and the GPU's drew apart, under the `drawer` option's check (check-drawer.ts). */
-export interface DrawMismatch {
-  /** Which draw of the run, from 1. */
-  draw: number;
-  width: number;
-  height: number;
-  samples: number;
-  outliers: number;
-  maxDifference: number;
-  /** Each drawer's pixels as premultiplied RGBA, for the first few mismatches. */
-  gpu?: Uint8Array;
-  cpu?: Uint8Array;
-}
-
-/** What the CPU's drawer drew under the `drawer` option (page.ts's DrawerRun). */
-export interface DrawerResult {
-  /** Draws asked of the checking drawer, and of those, those compared; 0 under cpu. */
-  draws: number;
-  compared: number;
-  /** Draws the CPU left something out of, and those it refused, not compared. */
-  unsupported: number;
-  refused: number;
-  mismatches: DrawMismatch[];
-}
+/**
+ * What BitmapData's draws of display objects came to (check-drawer.ts):
+ * how many, and under the `drawer` option's check how they compared, each
+ * mismatch's pixels as premultiplied RGBA bytes.
+ */
+export type DrawerResult = DrawChecks<Uint8Array>;
 
 export interface PlayerResult {
   images: Map<number, Uint8Array>;
@@ -108,7 +91,7 @@ export interface PlayerResult {
   trace: string[];
   /** What drew: the GL renderer's name. */
   gl: string;
-  /** What the CPU's drawer drew, under the `drawer` option. */
+  /** What BitmapData's draws came to; null where the page drew none, having stopped first. */
   drawer: DrawerResult | null;
   /** What stopped the player, if anything. */
   error: string | null;
@@ -359,13 +342,10 @@ function within<T>(answer: Promise<T>, ms: number, late: string): Promise<T> {
   return Promise.race([answer, expired]).finally(() => clearTimeout(timer));
 }
 
-/** DrawerResult as the page answers it, each mismatch's pixels in base64. */
-interface PageDrawerResult extends Omit<DrawerResult, "mismatches"> {
-  mismatches: (Omit<DrawMismatch, "gpu" | "cpu"> & { gpu?: string; cpu?: string })[];
-}
-
-function drawerResult({ mismatches, ...counts }: PageDrawerResult): DrawerResult {
+/** What the page answers of its draws, each mismatch's pixels in base64, as DrawerResult. */
+function drawerResult({ mismatches, ...counts }: DrawChecks<string>): DrawerResult {
   const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
+
   return {
     ...counts,
     mismatches: mismatches.map(({ gpu, cpu, ...m }) => ({
@@ -403,7 +383,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               images: Record<string, string>;
               trace: string[];
               gl: string;
-              drawer: PageDrawerResult | null;
+              drawer: DrawChecks<string> | null;
               error: string | null;
             }
           | undefined;
