@@ -1,9 +1,9 @@
-// The player's runners' trace comparison (tests/player/jobs.ts), which
+// The player's runners' trace comparison (jobs.ts), which
 // run.ts and node.ts hold every traced case to Flash's with: a trace
 // changed in any way must part from its reference, where it parts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { traceMismatch } from "../../player/jobs.ts";
+import { traceMismatch } from "./jobs.ts";
 
 const flash = ["one", "two", "three"];
 
