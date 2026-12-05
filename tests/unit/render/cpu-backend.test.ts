@@ -5,7 +5,13 @@
 // the kernel's own against SwiftShader tests/player/raster-kernel.ts's.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RASTER_SNAP, RasterKernel } from "@swf2es/native/render";
+import {
+  RASTER_MIRROR,
+  RASTER_REPEAT,
+  RASTER_SMOOTH,
+  RASTER_SNAP,
+  RasterKernel,
+} from "@swf2es/native/render";
 import { CpuBackend } from "../../../packages/render/dist/cpu/index.js";
 import {
   ADD,
@@ -100,27 +106,57 @@ function draw(f: Frame, width: number, height: number, n = 1, background = 0, ta
 
 function supports(f: Frame): boolean {
   plan(f.scene, 0, f.commands);
-  return f.backend.supports(f.commands, f.scene, f.geometries);
+  return f.backend.supports(f.commands, f.scene, f.geometries, f.textures);
 }
 
-/** A fill of `data` drawn under a new row of `m` and `ct`, with `sampler`'s flags. */
+/** A fill of `data` drawn under a new row of `m` and `ct`, with `sampler`'s flags, of `texture`. */
 function fill(
   f: Frame,
   data: GeometryData,
   m = [1, 0, 0, 1, 0, 0],
   ct: ColorRow | null = null,
   sampler = 0,
+  texture = -1,
 ): number {
   const id = f.geometries.add(data).id;
   const row = f.rows.add(m[0], m[1], m[2], m[3], m[4], m[5], ct);
-  f.scene.draw(id, row, NORMAL, -1, sampler);
+  f.scene.draw(id, row, NORMAL, texture, sampler);
   return id;
 }
 
-test("it supports CLEAR and RUN of untextured fills, snapped or not, alone", () => {
+/** A rectangle that reads its texture at `texels`, its own places where none are given. */
+function textured(x0: number, y0: number, x1: number, y1: number, texels?: number[]) {
+  const data = rectangle(x0, y0, x1, y1);
+  return { ...data, texels: texels ? Float32Array.from(texels) : data.positions };
+}
+
+const RED = 0xffff0000;
+const BLUE = 0xff0000ff;
+/** Two texels, red and blue: premultiplied RGBA bytes. */
+const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
+
+test("it supports CLEAR and RUN of fills, snapped or not, of one colour or a texture's", () => {
   const f = frame();
   fill(f, rectangle(0, 0, 2, 2));
   fill(f, rectangle(1, 1, 3, 3), [2, 0, 0, 2, 1, 1], null, SNAP);
+  assert.ok(supports(f));
+
+  // A texture's bytes or its one colour, read any way; how a fill of none would read one says
+  // nothing, as on the GPU; and the stage's pixel is a texel as any other.
+  const bytes = f.textures.add(2, 1, Uint8Array.from(RED_BLUE)).id;
+  const filled = f.textures.addFilled(4, 4, 0xff00ff00).id;
+  for (const sampler of [0, SMOOTH, REPEAT, MIRROR, SMOOTH | REPEAT | SNAP]) {
+    fill(f, textured(0, 0, 2, 1), undefined, null, sampler, bytes);
+    fill(f, textured(0, 0, 2, 1), undefined, null, sampler, filled);
+    fill(f, rectangle(0, 0, 2, 1), undefined, null, sampler);
+  }
+
+  const onStage = new Array(8).fill(TARGET_TEXEL);
+  fill(f, textured(0, 0, 2, 1, onStage), undefined, null, REPEAT, bytes);
+  fill(f, textured(0, 0, 2, 1, onStage));
+  assert.ok(supports(f));
+  // A texture gone draws nothing on the GPU, nor here.
+  f.textures.remove(bytes);
   assert.ok(supports(f));
 
   // A geometry gone draws nothing on the GPU, nor here; one whose arrays a GPU's copy let go
@@ -141,22 +177,25 @@ test("it refuses every other command, flag and kind of fill", () => {
     assert.ok(!supports(f), why);
   };
 
-  for (const sampler of [SMOOTH, REPEAT, MIRROR, MESH, PLANE, SHADED, RADIAL_FILL]) {
+  for (const sampler of [MESH, PLANE, SHADED, RADIAL_FILL]) {
     refused((f) => fill(f, rectangle(0, 0, 1, 1), undefined, null, sampler), `sampler ${sampler}`);
   }
 
-  refused((f) => {
-    const id = f.geometries.add(rectangle(0, 0, 1, 1)).id;
-    f.scene.draw(id, f.rows.add(1, 0, 0, 1, 0, 0, null), NORMAL, 0, 0);
-  }, "a texture");
+  // Textures that are no bytes of their own: a line of the lines' texture, as a gradient's
+  // ramp is, drawn or built from its record; a host's image; a kernel's floats; and bytes for
+  // fewer texels than its size, or a side past the kernel's.
+  const texture = (add: (f: Frame) => number, why: string) =>
+    refused((f) => fill(f, textured(0, 0, 1, 1), undefined, null, 0, add(f)), why);
+  texture((f) => f.textures.addLine(new Uint8Array(1024))?.id ?? -1, "a line texture");
+  texture((f) => f.textures.addRamp(new Uint8Array(128))?.id ?? -1, "a ramp's record");
+  texture((f) => f.textures.addSource(2, 2, {}).id, "a host's image");
+  texture((f) => f.textures.add(1, 1, new Float32Array(4)).id, "floats");
+  texture((f) => f.textures.add(2, 2, new Uint8Array(12)).id, "bytes for three texels of four");
+  texture((f) => f.textures.addFilled(32768, 1, 0).id, "a texture wider than the kernel reads");
   refused((f) => {
     const id = f.geometries.add(rectangle(0, 0, 1, 1)).id;
     f.scene.draw(id, f.rows.add(1, 0, 0, 1, 0, 0, null), ADD);
   }, "a run in another blend mode");
-  refused((f) => {
-    const data = { ...rectangle(0, 0, 1, 1), texels: new Float32Array(8).fill(TARGET_TEXEL) };
-    fill(f, data);
-  }, "the stage's pixel");
   refused((f) => fill(f, { ...rectangle(0, 0, 1, 1), depths: new Float32Array(4) }), "a mesh");
   refused((f) => {
     const glyphs = {
@@ -381,7 +420,7 @@ test("snapshot gives the same pixels as RGBA bytes", () => {
 test("what it does not support, or the kernel cannot take, is drawn as nothing", () => {
   const f = frame();
   fill(f, rectangle(0, 0, 2, 1));
-  fill(f, rectangle(0, 0, 2, 1), undefined, null, SMOOTH);
+  fill(f, rectangle(0, 0, 2, 1), undefined, null, MESH);
   assert.deepEqual(draw(f, 2, 1), [0, 0]);
   assert.equal(f.backend.unsupported, 1);
   assert.equal(f.backend.refused, 0);
@@ -436,7 +475,7 @@ test("a run leaves out its entries that are no draw, and draws whose geometry is
   fill(f, rectangle(2, 0, 3, 1));
   f.commands.push(CLEAR, f.commands.param4(0, 0, 0, 0));
   f.commands.push(RUN, 0, f.scene.length, NORMAL);
-  assert.ok(f.backend.supports(f.commands, f.scene, f.geometries));
+  assert.ok(f.backend.supports(f.commands, f.scene, f.geometries, f.textures));
   const drawn = f.backend.snapshotArgb(
     f.commands,
     f.scene,
@@ -463,6 +502,17 @@ test("its texture limit may be a GPU's, and another backend may take the registr
   const id = fill(f, rectangle(0, 0, 1, 1));
   assert.deepEqual(draw(f, 1, 1), [WHITE]);
   assert.deepEqual(f.geometries.added, [id]);
+
+  // A texture's pixels are then the other backend's to let go of, and its lists say when they
+  // changed: no textured fill is drawn, but of a texture that is gone, which draws nothing.
+  const texture = f.textures.add(1, 1, Uint8Array.of(0, 0, 255, 255)).id;
+  fill(f, textured(0, 0, 1, 1), undefined, null, 0, texture);
+  assert.ok(!supports(f));
+  assert.deepEqual(f.textures.pending, [texture]);
+  f.textures.remove(texture);
+  assert.ok(supports(f));
+  assert.deepEqual(draw(f, 1, 1), [WHITE]);
+  assert.deepEqual(f.textures.removed, [texture]);
 });
 
 test("its kernel's instance is made by a draw and let go of by release, for the next to make again", () => {
@@ -519,4 +569,238 @@ test("it is never lost nor stale, and holds no textures", () => {
   );
   assert.equal(into, false);
   backend.destroy();
+});
+
+test("a textured fill is drawn from its texture's bytes or its one colour, read as its flags say", () => {
+  const f = frame();
+  const texture = f.textures.add(2, 1, Uint8Array.from(RED_BLUE)).id;
+  const [r, b] = [RED, BLUE];
+  // Six pixels over texels -2 to 4 of the two.
+  const over = [-2, 0, 4, 0, 4, 1, -2, 1];
+  const drawn = (sampler: number) => {
+    f.scene.reset();
+    fill(f, textured(0, 0, 6, 1, over), undefined, null, sampler, texture);
+    return draw(f, 6, 1);
+  };
+  assert.deepEqual(drawn(0), [r, r, r, b, b, b]);
+  assert.deepEqual(drawn(REPEAT), [r, b, r, b, r, b]);
+  assert.deepEqual(drawn(MIRROR), [b, r, r, b, b, r]);
+  assert.deepEqual(drawn(REPEAT | MIRROR), [r, b, r, b, r, b]);
+  assert.deepEqual(drawn(SMOOTH | REPEAT), [r, b, r, b, r, b]);
+
+  // Smoothed, a pixel between two texels' centres is both: a quarter from the first's and a
+  // quarter from the second's here, under a row that draws the quad twice as large.
+  f.scene.reset();
+  fill(
+    f,
+    textured(0, 0, 1, 0.5, [0.5, 0, 1.5, 0, 1.5, 1, 0.5, 1]),
+    [2, 0, 0, 2, 0, 0],
+    null,
+    SMOOTH,
+    texture,
+  );
+  assert.deepEqual(draw(f, 2, 1), [0xffbf0040, 0xff4000bf]);
+
+  // A texture of one colour, as a BitmapData is made, through the row's colour transform:
+  // half its alpha.
+  f.scene.reset();
+  const filled = f.textures.addFilled(3, 3, 0xff204060).id;
+  const half = { rMul: 1, gMul: 1, bMul: 1, aMul: 0.5, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
+  fill(f, textured(0, 0, 1, 1), undefined, half, 0, filled);
+  assert.deepEqual(draw(f, 1, 1), [0x80102030]);
+  assert.equal(f.backend.unsupported, 0);
+  assert.equal(f.backend.refused, 0);
+
+  // The entries that name a texture gone are left out, as the GPU leaves them out, the rest drawn.
+  f.scene.reset();
+  fill(f, rectangle(0, 0, 1, 1));
+  fill(f, textured(0, 0, 2, 1), undefined, null, 0, texture);
+  f.textures.remove(texture);
+  assert.deepEqual(draw(f, 2, 1), [WHITE, 0]);
+  assert.equal(f.backend.unsupported, 0);
+});
+
+test("a fill that samples the stage's pixel reads its texture by the target's place on the stage", () => {
+  // A checker of two by two, repeated: a texel a stage pixel wherever the fill itself lies, on
+  // a target of the stage's pixels, of two samples a pixel, shown twice as large, and moved.
+  const f = frame();
+  const texture = f.textures.add(
+    2,
+    2,
+    Uint8Array.from([...RED_BLUE, ...RED_BLUE.slice(4), ...RED_BLUE.slice(0, 4)]),
+  ).id;
+  const onStage = new Array(8).fill(TARGET_TEXEL);
+  fill(f, textured(0, 0, 4, 2, onStage), undefined, null, REPEAT, texture);
+  const [r, b] = [RED, BLUE];
+  assert.deepEqual(draw(f, 4, 2), [r, b, r, b, b, r, b, r]);
+  assert.deepEqual(draw(f, 4, 2, 2), [r, b, r, b, b, r, b, r]);
+  const zoomed = { ...drawTarget(4, 2), scale: 2 };
+  f.scene.reset();
+  fill(f, textured(0, 0, 2, 1, onStage), undefined, null, REPEAT, texture);
+  assert.deepEqual(draw(f, 4, 2, 1, 0, zoomed), [r, r, b, b, r, r, b, b]);
+  // The stage's origin a pixel right of the target's: what was its first column is its second.
+  f.scene.reset();
+  fill(f, textured(-1, 0, 3, 2, onStage), undefined, null, REPEAT, texture);
+  assert.deepEqual(draw(f, 4, 2, 1, 0, { ...drawTarget(4, 2), x: 1 }), [b, r, b, r, r, b, r, b]);
+});
+
+test("the kernel's copy of a texture is made again only for pixels set since, and let go of with it", () => {
+  const f = frame();
+  const backend = f.backend;
+  const pixels = Uint8Array.from(RED_BLUE);
+  const texture = f.textures.add(2, 1, pixels).id;
+  fill(f, textured(0, 0, 2, 1), undefined, null, 0, texture);
+  assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+  assert.equal(backend.textureCopies, 1);
+  assert.equal(backend.textureBytes, 8);
+  // The pixels stay the registry's, which a GPU would let go of once uploaded: the kernel's
+  // copy is made of them again whenever its instance went.
+  assert.equal(f.textures.get(texture)?.pixels, pixels);
+  assert.deepEqual(f.textures.pending, []);
+
+  // Drawn again and again, no copy more.
+  for (let k = 0; k < 3; k++) {
+    assert.deepEqual(draw(f, 2, 1), [RED, BLUE]);
+  }
+
+  assert.equal(backend.textureCopies, 1);
+
+  // Set again, the same bytes changed in place or others: copied in once more each time.
+  pixels.set([0, 255, 0, 255]);
+  f.textures.set(texture, 2, 1, pixels);
+  assert.deepEqual(draw(f, 2, 1), [0xff00ff00, BLUE]);
+  assert.equal(backend.textureCopies, 2);
+  f.textures.set(texture, 1, 1, Uint8Array.of(0, 0, 255, 255));
+  assert.deepEqual(draw(f, 2, 1), [BLUE, BLUE]);
+  assert.equal(backend.textureCopies, 3);
+  assert.equal(backend.textureBytes, 4);
+  assert.deepEqual(draw(f, 2, 1), [BLUE, BLUE]);
+  assert.equal(backend.textureCopies, 3);
+
+  // The instance let go of, the next draw copies in what it names from the registry.
+  backend.release();
+  assert.equal(backend.textureBytes, 0);
+  assert.deepEqual(draw(f, 2, 1), [BLUE, BLUE]);
+  assert.equal(backend.textureCopies, 4);
+
+  // Removed, its copy goes at the next draw or frame; the id given to another texture, that
+  // one's pixels are read, not the copy of the one before.
+  f.textures.remove(texture);
+  const next = f.textures.add(1, 1, Uint8Array.of(255, 0, 0, 255)).id;
+  assert.equal(next, texture);
+  assert.deepEqual(draw(f, 2, 1), [RED, RED]);
+  assert.equal(backend.textureCopies, 5);
+  f.textures.remove(next);
+  f.backend.execute(
+    f.commands,
+    f.scene,
+    f.rows,
+    f.geometries,
+    f.textures,
+    f.filters,
+    f.keeps,
+    drawTarget(1, 1),
+  );
+  assert.equal(backend.textureBytes, 0);
+  assert.deepEqual(f.textures.removed, []);
+  assert.deepEqual(draw(f, 2, 1), [0, 0]);
+});
+
+test("textured fills are drawn as the kernel draws them given the texels, flags and stage", () => {
+  // Random textured quads among untextured ones, read every way, some at the stage's pixel,
+  // on targets moved and zoomed: each the kernel's own draw with the view, unit and stage
+  // drawInto sets, and the flags the scene's are there.
+  let seed = 11;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const kernel = new RasterKernel();
+  let covered = 0;
+  for (let k = 0; k < 60; k++) {
+    const f = frame();
+    const n = 1 << (k % 3);
+    const width = 3 + Math.floor(rand() * 20);
+    const height = 3 + Math.floor(rand() * 20);
+    const zoom = k & 1 ? 2 : 1;
+    const target = {
+      ...drawTarget(width, height, n),
+      scale: n * zoom,
+      x: Math.round(rand() * 4 - 2),
+      y: Math.round(rand() * 4 - 2),
+    };
+    const view = [
+      (2 * target.scale) / target.width,
+      (2 * target.scale) / target.height,
+      -1 + (2 * target.x) / target.width,
+      -1 + (2 * target.y) / target.height,
+    ];
+    kernel.begin({
+      width,
+      height,
+      samples: n,
+      view,
+      unit: zoom,
+      clear: 0,
+      stage: [-target.x, -target.y, 1, 1 / target.scale],
+    });
+    for (let i = 0; i < 3; i++) {
+      const tw = 1 + Math.floor(rand() * 5);
+      const th = 1 + Math.floor(rand() * 5);
+      const bytes = new Uint8Array(tw * th * 4);
+      for (let t = 0; t < bytes.length; t += 4) {
+        const alpha = rand() < 0.2 ? 0 : 64 + Math.floor(rand() * 192);
+        bytes.set([rand() * alpha, rand() * alpha, rand() * alpha, alpha], t);
+      }
+
+      const data = textured(rand() * 4 - 2, rand() * 4 - 2, width * rand(), height * rand());
+      data.texels = Float32Array.from(
+        data.positions,
+        (_, p) => (rand() * 3 - 1) * (p & 1 ? th : tw),
+      );
+      if (rand() < 0.3) {
+        data.texels.fill(TARGET_TEXEL);
+      }
+
+      const turn = rand() * 0.5;
+      const m = [Math.cos(turn), Math.sin(turn), -Math.sin(turn), Math.cos(turn), rand(), rand()];
+      const sampler =
+        (rand() < 0.5 ? SMOOTH : 0) | [0, REPEAT, MIRROR][i] | (rand() < 0.3 ? SNAP : 0);
+      const untextured = rand() < 0.2;
+      const id = untextured ? -1 : f.textures.add(tw, th, bytes).id;
+      fill(f, data, m, null, sampler, id);
+      kernel.fill(
+        data.positions,
+        data.colors,
+        data.indices,
+        f.rows.data,
+        f.rows.count - 1,
+        (sampler & SNAP ? RASTER_SNAP : 0) |
+          (untextured
+            ? 0
+            : (sampler & SMOOTH ? RASTER_SMOOTH : 0) | [0, RASTER_REPEAT, RASTER_MIRROR][i]),
+        untextured ? null : data.texels,
+        untextured
+          ? null
+          : {
+              id,
+              generation: 1,
+              version: k * 3 + i,
+              width: tw,
+              height: th,
+              pixels: bytes,
+              fill: 0,
+            },
+      );
+    }
+
+    const drawn = draw(f, width, height, n, 0, target);
+    const own = new Uint32Array(width * height);
+    assert.ok(kernel.finish(own));
+    assert.deepEqual(drawn, Array.from(own), `case ${k}`);
+    covered += own.reduce((count, pixel) => count + (pixel !== 0 ? 1 : 0), 0);
+    assert.equal(f.backend.unsupported + f.backend.refused, 0);
+  }
+
+  assert.ok(covered > 2000, `${covered} pixels drawn`);
 });

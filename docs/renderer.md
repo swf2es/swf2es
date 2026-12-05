@@ -568,18 +568,37 @@ Each draw is one call into native's raster kernel (`RasterKernel`,
 and unit the WebGL backend's `drawInto` sets for a draw's layer, each
 fill's geometry under its row, snapped where `SNAP` says, and the target
 halved from its samples as `drawSampled` halves it. So far it draws CLEAR
-and RUN of untextured fills, under their rows' transforms and colour
-transforms; `supports` says whether a frame's commands ask for no more
-(no mask, layer, filter, kept or held output, texture, mesh, plane,
-shader fill, radial gradient, advanced text or stage-pixel fill, and no
-geometry whose arrays a GPU's copy let go of), and a draw that asks more
+and RUN of fills of one colour and of textures of their own, bitmaps and
+bitmap fills, under their rows' transforms and colour transforms: a
+texture read as SwiftShader's sampler reads it, nearest or smoothed,
+clamped, repeated or mirrored, and at the stage's pixel where a collapsed
+repeating fill's vertices say so (`TARGET_TEXEL`), by the `uStage`
+`drawInto` sets. `supports` says whether a frame's commands ask for no more
+(no mask, layer, filter, kept or held output, mesh, plane, shader fill,
+radial gradient or advanced text, no texture that is a line of the lines'
+texture, as a gradient's ramp is, a host's image or a kernel's floats, and
+no geometry whose arrays a GPU's copy let go of), and a draw that asks more
 is drawn as nothing and counted (`unsupported`; one the kernel refuses,
-`refused`), for the caller to draw elsewhere or count.
+`refused`), for the caller to draw elsewhere or count. An entry whose
+texture is gone draws nothing, as on the GPU.
+
+A texture's pixels stay its registry's: the CPU backend never lets
+`TextureData.pixels` go as the WebGL backend does once it has uploaded
+them, and the kernel's instance keeps a copy of each texture a draw named,
+by id and generation. The backend counts a version for each time the
+registry lists a texture as added or set (`pending`), so a copy is made
+again only for pixels set since, and is let go of as the registry lists
+the texture removed; the instance let go of, the copies go with it and the
+next draw copies in what it names. Where another backend takes the
+registries (`drainsRegistries: false`), which lets the pixels go and
+empties the lists, it draws no textured fill: a view of both backends
+needs the pixel source the design gives `Paints` (phase 5).
 `snapshot` gives RGBA bytes as the interface says; `snapshotArgb`, which
 `Backend` has as optional and `RenderView.snapshot` takes where a backend
 has it, gives the kernel's premultiplied ARGB words, as BitmapData holds
 its pixels, with no swap there and back. It draws no stage frame (`execute` presents
-nothing), holds no texture, and is never lost or stale. Its texture limit
+nothing), holds no texture a draw could be drawn into or read from, and is
+never lost or stale. Its texture limit
 is the kernel's 32768 samples a side unless its `textureLimit` option names
 a GPU's, as a view that draws on both passes, so that `drawAlone` takes the
 same samples whichever draws. It takes what the registries list as added
