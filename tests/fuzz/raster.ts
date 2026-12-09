@@ -17,7 +17,11 @@
 // size and bytes, smoothed or not and wrapped each way, at texels within them, far past them or
 // the stage's pixel, textures held from draws before, changed and let go of; a texture of one
 // colour draws as one of that colour's bytes, and a draw that names one id as two textures is
-// refused. Last, numbers that are none, positions and texels past any target or texture, indices past the
+// refused; some are gradients', read on their rows' lines and about focal points, of rows that
+// are no gradient's too. Gradients' fills whose vertices all lie at one place, the middle of an
+// entry along a ramp or as many 256ths out from a focal point toward any point of the circle,
+// are that entry's colour, wrapped as the fill's flags say and no lower than the row's least,
+// read on the row's line. Last, numbers that are none, positions and texels past any target or texture, indices past the
 // vertices, and params of random words given to the module itself, its textures' addresses
 // within what it keeps or anywhere: refused or drawn a band at a time, each band's rows the
 // next of the target's, never a trap.
@@ -25,6 +29,7 @@
 import assert from "node:assert/strict";
 import {
   RASTER_MIRROR,
+  RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
@@ -357,6 +362,9 @@ const stats = {
   scenes: 0,
   halved: 0,
   odd: 0,
+  gradients: 0,
+  radial: 0,
+  entries: 0,
   solid: 0,
   clashes: 0,
   words: 0,
@@ -772,6 +780,16 @@ function textured(
   const { width, height } = texture;
   fill.texture = random() < 0.5 ? texture : { ...texture };
   fill.flags |= sampling[below(4)] | (random() < 0.5 ? RASTER_SMOOTH : 0);
+  // A gradient's row, or one with a line or a focal point that is none: read on a line within
+  // the texture or past it, about a focal point and from a least entry of any sort.
+  const gradient = random() < 0.35;
+  const radial = gradient && random() < 0.7;
+  if (gradient) {
+    fill.row[6] = [0.5, below(height) + 0.5, (random() - 0.5) * 40, -1][below(4)];
+    fill.row[7] = [0, 0.5, random() * 2 + 1 + below(80) * 4, (random() - 0.5) * 4000][below(4)];
+    fill.flags |= random() < 0.8 === radial ? RASTER_RADIAL : 0;
+  }
+
   if (random() < 0.1) {
     return;
   }
@@ -779,9 +797,16 @@ function textured(
   const texels = new Float32Array(fill.positions.length);
   const reach = [1, 1, 3, 1e4, 1e9][below(5)];
   const onStage = random() < 0.15;
+  const places = radial && random() < 0.7;
   for (let i = 0; i < texels.length; i += 2) {
     texels[i] = (random() * 2 - 0.5) * reach * width;
     texels[i + 1] = (random() * 2 - 0.5) * reach * height;
+    if (places) {
+      // A radial gradient's places, some radii about its circle.
+      texels[i] = random() * 6 - 3;
+      texels[i + 1] = random() * 6 - 3;
+    }
+
     if (onStage && random() < 0.8) {
       texels[i] = -1e30;
     }
@@ -905,6 +930,166 @@ function scenes(round: number, odd: boolean): void {
   }
 }
 
+/** Ids past the scenes' textures: a ramp's, and those of its entries as textures of a texel. */
+const RAMP_ID = 2 * TEXTURE_IDS;
+
+/** Entry `k` of a ramp of 256 as a fill's `flags` wrap it: repeated first, as the GPU's sampler is. */
+function wrapped(k: number, flags: number): number {
+  if (flags & RASTER_REPEAT) {
+    return ((k % 256) + 256) % 256;
+  }
+
+  if (flags & RASTER_MIRROR) {
+    const turn = ((k % 512) + 512) % 512;
+    return turn < 256 ? turn : 511 - turn;
+  }
+
+  return Math.min(255, Math.max(0, k));
+}
+
+/**
+ * Gradients' fills, each with all its vertices at one place of its ramp,
+ * a texture of 256 texels by a few lines of any bytes: a linear one's
+ * within the middle half of an entry before, on or past the ramp, a radial
+ * one's as many 256ths of the way from its focal point to any point of the
+ * circle, or the focal point itself. Each is drawn as the same fill of a
+ * texture of one texel, the entry's: wrapped as its flags say, no lower
+ * than the row's least for a radial one, on the row's line or, with none,
+ * the line of the texels themselves or a radial one's first.
+ */
+function gradients(round: number): void {
+  const { plain, exact } = kernels[round % 3 === 0 ? 1 : 0];
+  const n = 1 << below(3);
+  const w = 2 + below(Math.floor(48 / n));
+  const h = 2 + below(Math.floor(40 / n));
+  const lines = 1 + below(4);
+  const pixels = new Uint8Array(256 * lines * 4);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = random() < 0.3 ? [0, 255][below(2)] : below(256);
+  }
+
+  const ramp: RasterTexture = {
+    id: RAMP_ID,
+    generation: 1,
+    version: versions++,
+    width: 256,
+    height: lines,
+    pixels,
+    fill: 0,
+  };
+  const fills: Fill[] = [];
+  const twins: Fill[] = [];
+  for (let k = 1 + below(3); k > 0; k--) {
+    // Triangles about the target that are no slivers, whose texels' planes are steep.
+    const positions = new Float32Array((1 + below(3)) * 6);
+    for (let t = 0; t < positions.length; t += 6) {
+      let twice = 0;
+      while (Math.abs(twice) < (w * h) / 8) {
+        for (let i = 0; i < 6; i++) {
+          positions[t + i] = (random() * 2 - 0.5) * (i & 1 ? h : w);
+        }
+
+        const [ax, ay, bx, by, cx, cy] = positions.subarray(t, t + 6);
+        twice = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      }
+    }
+
+    const colors = new Uint32Array(positions.length / 2);
+    for (let i = 0; i < colors.length; i++) {
+      colors[i] = random() < 0.5 ? 0xffffffff : (random() * 2 ** 32) >>> 0;
+    }
+
+    const row = random() < 0.3 ? turned() : identity();
+    if (random() < 0.4) {
+      for (let i = 8; i < 12; i++) {
+        row[i] = random() * 2;
+        row[i + 4] = (random() - 0.5) * 0.6;
+      }
+    }
+
+    const radial = random() < 0.5;
+    const wrap = sampling[below(4)];
+    const snap = random() < 0.25 ? RASTER_SNAP : 0;
+    const line = below(lines);
+    const lined = radial ? lines > 1 || random() < 0.5 : random() < 0.6;
+    const texels = new Float32Array(positions.length);
+    let entry: number;
+    if (radial) {
+      const least = [0, 0, 8, below(300)][below(4)];
+      // The focal point as the row holds it, a float beside its least entry.
+      row[7] = [0, 0, random() * 1.8 - 0.9, 0.5, -0.75][below(5)] + 2 + least * 4;
+      const focal = f(f(row[7] - 2) - least * 4);
+      const out = random() < 0.1 ? 0 : below(900);
+      const toward = random() * Math.PI * 2;
+      const place = out / 256;
+      texels.fill(focal + place * (Math.cos(toward) - focal));
+      for (let i = 1; i < texels.length; i += 2) {
+        texels[i] = place * Math.sin(toward);
+      }
+
+      // The focal point itself is the ramp's end off the centre, its start on it.
+      entry = Math.max(least, out === 0 && focal !== 0 ? 256 : out);
+      stats.radial++;
+    } else {
+      entry = below(1200) - 400;
+      texels.fill(entry + 0.25 + random() * 0.5);
+      for (let i = 1; i < texels.length; i += 2) {
+        texels[i] = lined ? (random() - 0.5) * 1e6 : line + 0.25 + random() * 0.5;
+      }
+
+      // A focal point in a row whose fill is no radial gradient's says nothing.
+      row[7] = random() < 0.3 ? random() * 2 + 1 : 0;
+    }
+
+    row[6] = lined ? line + 0.5 : 0;
+    const read = lined || !radial ? line : 0;
+    const at = (read * 256 + wrapped(entry, wrap)) * 4;
+    const indices = Uint32Array.from(colors, (_, i) => i);
+    fills.push({
+      positions,
+      colors,
+      indices,
+      row,
+      flags: snap | wrap | (radial ? RASTER_RADIAL : 0),
+      texels,
+      texture: ramp,
+    });
+    const plainRow = row.slice();
+    plainRow[6] = 0;
+    plainRow[7] = 0;
+    twins.push({
+      positions,
+      colors,
+      indices,
+      row: plainRow,
+      flags: snap,
+      texture: {
+        id: RAMP_ID + k,
+        generation: 1,
+        version: versions++,
+        width: 1,
+        height: 1,
+        pixels: pixels.slice(at, at + 4),
+        fill: 0,
+      },
+    });
+  }
+
+  const target: RasterTarget = {
+    width: w,
+    height: h,
+    samples: n,
+    view: [2 / w, 2 / h, -1, -1],
+    unit: 1,
+    clear: [0, 0xff336699, 0x80402010][below(3)],
+  };
+  const out = draw(plain, target, fills);
+  assert.deepEqual(out, draw(plain, target, twins), `round ${round}: a gradient's entries`);
+  assert.deepEqual(out, draw(exact, target, fills), `round ${round}: sample by sample`);
+  stats.gradients++;
+  stats.entries += out.reduce((count, pixel) => count + (pixel !== target.clear ? 1 : 0), 0);
+}
+
 /**
  * `fill` with a texture of one colour spelled out as its size of that
  * colour's bytes, under an id of its own.
@@ -977,7 +1162,8 @@ function refusals(): void {
   }
 
   assert.ok(!attempt(good, { ...triangle, positions: new Float32Array(5) }));
-  assert.ok(!attempt(good, { ...triangle, flags: 16 }));
+  assert.ok(!attempt(good, { ...triangle, flags: 32 }));
+  assert.ok(!attempt(good, { ...triangle, flags: RASTER_RADIAL | 64 }));
   const texture: RasterTexture = {
     id: 99,
     generation: 1,
@@ -1094,7 +1280,7 @@ function words(): void {
 
       memory[at + 4] = random() < 0.97 ? below(12) : word();
       memory[at + 5] = random() < 0.97 ? below(24) : word();
-      memory[at + 6] = random() < 0.97 ? below(16) : word();
+      memory[at + 6] = random() < 0.97 ? below(32) : word();
       // Texels in the input or none, and a texture within what is kept, across its end or
       // anywhere, of a size that fits there or not.
       memory[at + 7] = random() < 0.5 ? 0 : address();
@@ -1148,8 +1334,11 @@ refusals();
 for (let round = 0; round < cases; round++) {
   switch (round % 8) {
     case 4:
+      scenes(round, false);
+      break;
     case 5:
       scenes(round, false);
+      gradients(round);
       break;
     case 6:
       blends(round);
@@ -1171,6 +1360,10 @@ assert.ok(
   cases < 200 || (stats.solid > 0 && stats.clashes > 0),
   "no texture of one colour, or no clash",
 );
+assert.ok(
+  cases < 200 || (stats.radial * 4 > stats.gradients && stats.entries > 50 * stats.gradients),
+  `${stats.radial} radial fills and ${stats.entries} samples in ${stats.gradients} scenes of gradients`,
+);
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
 );

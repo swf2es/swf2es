@@ -189,6 +189,12 @@ pixels) read at each sample's texel, made straight, times the vertices'
 colours, as the fill program's fragment shader has it; nearest or, with
 `RASTER_SMOOTH`, the four texels about it mixed, and past its edges
 clamped, or repeated or mirrored with `RASTER_REPEAT` and `RASTER_MIRROR`.
+A gradient's fill is one of its ramp, a texture of 256 texels by 1: a row
+that names a line (the renderer's `Rows.line`) reads the texture on that
+line whatever its texels' second, and with `RASTER_RADIAL` and a focal
+point in the row (`Rows.radial`) the texels are a radial gradient's
+places, a unit its radius, each sample's taken out from the focal point to
+the circle and to the ramp's nearest entry, no lower than the row's least.
 A vertex whose texel is the renderer's `TARGET_TEXEL` samples the stage's
 pixel under each sample, by the target's `stage` (the stage fill program's
 `uStage`). The instance keeps a copy of each texture a draw named, by its
@@ -256,6 +262,13 @@ tests draw with, sample for sample:
 - the stage's pixel under a sample is `floor(f + 1/64) + 0.5` of the
   sample's centre taken to the stage (`stageFillFragment`), and a triangle
   samples it or not by its last vertex, GL's provoking one;
+- a radial gradient's place is the fill program's `radialPlace` in f32,
+  operation for operation and with no fused multiply-add, and its entry
+  `place * 256 + 0.5` cut by the sampler; a maximum is `x > y ? x : y`, so
+  one of no number is its second operand and such a place reads the row's
+  least entry; and a triangle with a texel that is not finite at any
+  vertex has texels of no number throughout, its plane's constant being
+  the sum of all three vertices' terms;
 - the halving rounds the mean of four samples to nearest, a half up, in
   whole numbers, as the WebGL backend halves a draw's samples.
 
@@ -269,7 +282,15 @@ their edges, far past them, a hair either side of an edge, and at the
 stage's pixel on targets moved and zoomed, under colour transforms, with
 textures named again, changed and dropped between draws, some of one
 colour and no bytes; and it draws each scene through `@swf2es/render`'s CPU
-backend too, from registries of its own, to the same bytes. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+backend too, from registries of its own, to the same bytes.
+`node tests/player/raster-gradients.ts [--gpu] [cases]` does so for
+gradients: ramps built from records of random stops, on the GPU and by
+`rampOf`, ramps of bytes on lines and as textures of their own, refilled
+between draws, read along and about focal points from the centre to the
+circle itself, padded, reflected and repeated, under matrices that turn,
+shrink to a hair, collapse and reach far past the ramp, with places on
+entries' edges and of no number; ramps whose texels name their entries
+count each entry read against the GPU's. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
@@ -277,7 +298,9 @@ of an edge it cut; flat
 fills blend as whole-number source over; a draw halved is its samples
 halved; every draw is the same shaded sample by sample; a texture of one
 colour draws as its size of that colour's bytes; a draw that names one id
-as two textures is refused; and malformed draws, through the wrapper and
+as two textures is refused; a gradient's fill whose vertices lie at one
+place is that entry's colour, along a ramp and out from a focal point;
+and malformed draws, through the wrapper and
 as random words given to the module, are refused or drawn a band at a
 time without a trap. `node --test
 tests/unit/native-raster.test.ts` reads small cases, and `zig build test`
