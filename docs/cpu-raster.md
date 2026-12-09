@@ -236,14 +236,56 @@ comparison with Flash's references may, at an edge sample.
   (`tests/player/ramps.ts`). The CPU backend builds each record it meets
   with `rampOf`, so its ramps are the GPU's exactly. A ramp that found no
   line is a texture of its own, already spanned by `rampOf` (`rampBytes`).
+  The kernel has no lines' texture (slice 2b): `CpuBackend` gives it each
+  ramp as a texture of its own, 256 texels by 1, built once for each time
+  the record is set, and the kernel reads a texture on the row's line
+  (`Rows.line`) whatever the texels' second, as the vertex shader does, so
+  any line reads a ramp's one row. A linear gradient is then a nearest
+  read, the sampler's of slice 2a, and byte for byte the GPU's. One trait
+  of that read shows against `index` (`display/gradients.ts`): the place
+  is cut to a 65536th of the ramp towards zero, so before the ramp's
+  start, where a reflected or repeated gradient reads on, a sample within
+  a 256th of an entry below its edge reads the entry after. It is
+  SwiftShader's, on the GPU path and the CPU alike; another GPU's nearest
+  read need not cut so.
 - A radial gradient is no longer a texture over its region: each fragment
   finds its place from the focal point (`radialPlace` in
   `webgl/programs.ts`, the row's focus and least entry in `vRadial`) and
   rounds it to the nearest entry, as Flash does (`radialIndex`). The CPU
-  ports `radialPlace` in f32, as the shader computes it.
-  `tests/player/radial-place.ts` already allows the GPU an entry the other
-  way where a place lies within a float's error of an edge, and no more;
-  the CPU is held to the same.
+  ports `radialPlace` in f32, as the shader computes it (`Radial.place`
+  in `raster.zig`; a fill is the radial program's by `RASTER_RADIAL`, the
+  scene's `RADIAL_FILL`). Measured on SwiftShader (slice 2b), the port is
+  not within a float's error of the shader but the shader's float for
+  float, given three things:
+  - each operation is an f32's in the shader's order, with no fused
+    multiply-add: `dx·dx + py·py`, `fd·fd + dd·k`, true divisions, the
+    entry `place · 256 + 0.5`, which the nearest read then cuts;
+  - `max(x, y)` is `x > y ? x : y`, so a maximum with an operand that is no
+    number is its second: `max(entry, least + 0.5)` reads the row's least
+    entry for a place that is none;
+  - a triangle's plane constant for a varying is summed from all three
+    vertices, the other two times nothing (SwiftShader's `setupGradient`),
+    so a texel that is not finite at any vertex leaves the triangle's
+    texels no numbers throughout, not the first vertex' own. Slice 2a had
+    the first vertex' texel there; bitmap fills with such texels are
+    drawn as the GPU's since 2b.
+
+  `tests/player/radial-place.ts` allows the GPU an entry the other way
+  against the double-precision reference where a place lies within a
+  float's error of an edge, and no more; against the GPU the CPU reads no
+  other entry at all (0 of 888,729 radial and 0 of 880,503 linear entry
+  samples in 3,000 scenes, on entries' edges and thousands of radii out,
+  where a float's last bit of the place is a good part of an entry; with
+  either a fused multiply-add or a reciprocal in the place, hundreds differ
+  in 600).
+- What no view draws, and the lines' texture would answer on the GPU in
+  its own way, `CpuBackend.supports` refuses: a line read on no line of
+  its row's or on another's, smoothed, at the stage's pixel
+  (`TARGET_TEXEL`: the stage fill program reads the lines' texture there,
+  another gradient's line under each pixel), or set to another size; a
+  record of no stops or more than 16; and a textured entry whose row
+  holds a focal point without `RADIAL_FILL`, which the run's other entries
+  decide the program of.
 
 **Coverage.** Samples at (i + 0.5)/n of a pixel, n = 1, 2 or 4 for LOW,
 MEDIUM and HIGH/BEST: draw.zig's offsets and the GPU's n-times target
@@ -334,7 +376,10 @@ channels in 3,000 scenes of `tests/player/raster-textures.ts`, driven by
 hand and through `CpuBackend`, one texture in eight of one colour). Other
 GPUs'
 samplers differ in weight precision and nearest rounding; `--gpu` reports
-them without asserting.
+them without asserting. Gradients match the same way
+(`tests/player/raster-gradients.ts`: 0 of 31,555,764 sample channels differ
+in 3,000 scenes at 1, 2 and 4 samples a side, by the kernel driven by hand
+and through `CpuBackend`).
 
 **Compositing.** Premultiplied source-over for the normal blend inside a
 draw, `s + d·(255−sa)/255`, rounded to nearest: the GPU's blend unit
@@ -443,7 +488,7 @@ runs report but do not fail on.
 | Bitmap fills, nearest | 0 | 2a |
 | Bitmap fills, bilinear | 0 (measured, 2a; the starting value was 1 a channel) | 2a |
 | Linear gradients (ramps by `rampOf`) | 0 | 2b |
-| Radial gradients | a ramp step, where the place is within a float's error of an entry's edge | 2b |
+| Radial gradients | 0 (measured, 2b; the starting value was a ramp step, where the place is within a float's error of an entry's edge) | 2b |
 | Masks, scroll rectangles | 0 | 3a |
 | Blend layers | 1 a channel | 4a |
 | Filtered layers | 1 a channel, few outliers; see below | 4c |
@@ -648,6 +693,23 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   places in f32 rounded to entries, focal points and the three spreads.
   Accepted by unit tests against `rampOf` and `display/gradients.ts`'s
   `radialPixels`, and `check` on the shapes cases with gradients.
+  Done (#1403): the kernel reads a ramp as a texture of 256 by 1 on the
+  row's line and a radial gradient's entry at each sample's place
+  (section 3), both the GPU's byte for byte, so the table's radial row is
+  0. Against the double-precision references the drawer's unit tests count
+  the pixels that read another entry: 3 of 21,600 linear and 19 of 52,800
+  radial, each within a single
+  float's error of an entry's edge (or, for a linear one, the sampler's
+  cut before the ramp's start). The shapes cases with gradients draw them
+  on the stage, which the drawer never draws: of the cases that draw
+  display objects into bitmaps only `line-close` had a gradient, so the
+  slice adds `draw-gradients` (linear and radial gradients, focal points,
+  the three spreads, linear RGB, alpha, gradient lines, colour transforms
+  that clamp stops, collapsed matrices, at each quality and through a
+  matrix, a colour transform and a clipRect, and 24 ramps read back entry
+  by entry at low quality, traced as Flash traces them, in Chrome and in
+  node). `check` compares its 5 draws and `line-close`'s 1 at 0;
+  `line-close` is off node's list, and both are in `CPU_CASES`.
 
 **Phase 3, clips** (1 week):
 
@@ -813,7 +875,14 @@ Decided on 2026-12-05:
     which the draw handed back a band at a call is +2,363, +824 and +529;
     first-load decode and compile 3.88 → 4.01 ms (medians of 31; two
     earlier sets read 3.87 → 4.25 and 4.19 → 3.88 ms), so within the runs'
-    spread.
+    spread. Slice 2b (#1403): `render.wasm` 230,975 → 231,111 bytes (+136;
+    gzip -9 +213, brotli +172, by node's zlib); first-load decode and
+    compile 3.60 → 3.62 ms (medians of 31 runs); a bitmap's sample 23.8 →
+    23.6 ns unsmoothed and 40.1 → 39.9 ns smoothed, small fills of one
+    colour level, and a gradient's sample 23.2 ns linear, 27.7 ns radial and
+    centred, 30.6 ns about a focal point. The radial step is a branch in the
+    one samples' loop: in a loop of its own the texture's read was no longer
+    inlined, and a bitmap's unsmoothed sample cost 25.3 ns.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
