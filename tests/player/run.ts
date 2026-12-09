@@ -91,6 +91,9 @@ const CPU_CASES = [
   "filter-distances",
   "displacement-draw",
   "avm1-drawing-swf8",
+  // Slice 2b, gradients.
+  "draw-gradients",
+  "line-close",
 ];
 
 /**
@@ -108,6 +111,7 @@ const CHECK_CASES = [
   "blend-nested-invert",
   "displacement-draw",
   "draw-erase",
+  "draw-gradients",
   "draw-idle",
   "draw-objects",
   "draw-root-blend",
