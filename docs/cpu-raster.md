@@ -390,6 +390,48 @@ store, Flash's floored `over`, by `drawBitmap` (above).
 counted as the GL backend counts `masks.depth`. A scroll rectangle, or a
 text's gutter, is a mask of the unit quad (`scene/masks.ts`).
 
+Measured on SwiftShader (slice 3a), over 3,000 random scenes at 1, 2 and 4
+samples a side, no channel of a sample differs, so the table's row is 0.
+What the kernel and `CpuBackend` reproduce, each held by a mutation that
+`tests/player/raster-masks.ts`, the unit tests or the fuzzer fail on:
+
+- The stencil is a sample's, of the target n times the bitmap's size, and
+  a mask covers the samples a fill of its triangles covers: the same
+  vertex rounding, clipping and top-left rule, `SNAP` included. A mask's
+  edge at 2 and 4 samples is halved with the rest.
+- A mask's draws are drawn with the fill program untextured whatever they
+  name (`drawEntries`, for the stencil alone), so a mask reads no paint:
+  a bitmap's or a gradient's fill, a fill of a texture that is gone, one
+  that samples the stage, and a mesh's triangles (`MESH`, `PLANE`,
+  `SHADED`, a geometry of no colours) cover as a fill of one colour does.
+  The kernel's mask fills carry no colours for that reason. Advanced
+  text's glyph geometries are the one exception, drawn by the glyph
+  program, which discards: `CpuBackend.supports` refuses a mask of them
+  until slice 4d.
+- Pushed, a mask raises by one (`INCR`) the samples it covers that equal
+  the count of the masks before it (`EQUAL`), so once however its draws
+  overlap and only within those masks; popped, it lowers them (`DECR`)
+  under the same test with the count that includes it. A fill is drawn
+  where a sample's count equals the masks pushed, and with none pushed the
+  test is off: everywhere, whatever the samples hold.
+- The count is a byte. The GL backend leaves out a mask pushed after 255
+  (`STENCIL_MOST`) and its pop with it (`masks.past`), and what lies in it
+  is drawn within the 255 before; `CpuBackend` counts `depth` and `past`
+  the same way, and the kernel, which keeps no count of masks itself,
+  takes each fill's count from it. A view's masks reach 255 only by
+  nesting that deep, which the test's scenes do (250 to 259).
+- `CLEAR` clears the stencil with the colour, and the backend's `depth`
+  stays: what is drawn after a `CLEAR` between a push and its pop finds no
+  sample covered. A mask popped by other draws than pushed it leaves
+  counts behind where those do not cover, and a fill within fewer masks
+  than such a sample counts is not drawn there. No planner writes either;
+  both backends draw them alike. A pop with no push before it would take
+  the GL backend's `depth` below nothing: `supports` refuses it.
+
+The band holds the counts only in a draw that names a mask, a byte a
+sample beside the samples' four, zeroed as each band begins; a draw
+without masks allocates and runs what it did before.
+
 **Layers.** LAYER_PUSH/POP composite in the blend mode with the formulas of
 `compositeFragment` and `BLEND_FRONT` in `webgl/programs.ts`, and alpha
 masks (`ALPHA_MASK`). The GPU's direct blends (`blendDirect`, sharing a
@@ -489,7 +531,7 @@ runs report but do not fail on.
 | Bitmap fills, bilinear | 0 (measured, 2a; the starting value was 1 a channel) | 2a |
 | Linear gradients (ramps by `rampOf`) | 0 | 2b |
 | Radial gradients | 0 (measured, 2b; the starting value was a ramp step, where the place is within a float's error of an entry's edge) | 2b |
-| Masks, scroll rectangles | 0 | 3a |
+| Masks, scroll rectangles | 0 (measured, 3a) | 3a |
 | Blend layers | 1 a channel | 4a |
 | Filtered layers | 1 a channel, few outliers; see below | 4c |
 | Advanced text | the case's tolerance against Flash | 4d |
@@ -721,6 +763,30 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   (`node tests/player/run.ts --update`). Accepted by
   it in node and Chrome, and `check` on `filter-masks` and
   `scale9-changes`.
+  Done (#1405): the kernel counts masks a sample of its band and
+  `CpuBackend` drives it from STENCIL_PUSH and STENCIL_POP as the GL
+  backend drives its stencil (section 3), the GPU's byte for byte.
+  `draw-clips` traces six scenes on whole pixels (a mask of two
+  rectangles that overlap, masks three deep, a scroll rectangle, one
+  within another, a frame under a nine-slice grid, and the frame under a
+  mask within a scroll rectangle) at low and high quality and through a
+  clipRect, as Flash traces them, in Chrome, under `--drawer cpu` and in
+  node, and shows a sheet of round and turned masks, scroll rectangles
+  under matrices and nine-slice plates at each quality. `check` compares
+  its 22 draws at 0, and `hidden-render-groups`' 1 and two more each of
+  `text-snapshot-selection` and `short-text-field`. `draw-clips`,
+  `hidden-render-groups` and `text-snapshot-selection` are in
+  `CPU_CASES`, and no case waits for masks in node.
+  `filter-masks`' one draw is of filtered objects, so its floor stays 0
+  until slice 4c; `scale9-changes`' 3 were compared before, nine-slice
+  being geometry alone. The case found two differences from Flash that
+  are the player's, not the rasterizer's. A parent's bounds placed a
+  scrolled child's rectangle where its scroll shifts what it draws, not
+  where the child is, so a draw of the parent cut it: fixed in the slice
+  (`display/bounds.ts`), and traced. And Flash gives the alpha of a
+  draw's colour transform to each fill, so that fills that overlap show
+  through one another, where swf2es gives it to the drawing as a whole:
+  open, on both backends alike, and kept out of the case.
 
 **Phase 4, layers and filters** (4 to 5 weeks):
 
@@ -882,7 +948,18 @@ Decided on 2026-12-05:
     colour level, and a gradient's sample 23.2 ns linear, 27.7 ns radial and
     centred, 30.6 ns about a focal point. The radial step is a branch in the
     one samples' loop: in a loop of its own the texture's read was no longer
-    inlined, and a bitmap's unsmoothed sample cost 25.3 ns.
+    inlined, and a bitmap's unsmoothed sample cost 25.3 ns. Slice 3a
+    (#1405): `render.wasm` 231,111 → 234,398 bytes (+3,287; gzip −9
+    +1,266, brotli +917); first-load decode and compile 3.55 → 3.63 ms
+    (medians of 31 runs, within their spread); a bitmap's sample 23.6 ns
+    unsmoothed and 39.8 smoothed, a gradient's 23.3 linear, as before. A
+    mask of the whole target pushed and popped costs 0.67 ns a sample of
+    the target, and a fill within one what it costs without. The masked
+    fill is the one samples' loop taking a span a stretch at a time: as a
+    second copy of the loop the binary grew 7,146 bytes and a bitmap's
+    unmasked sample cost 24.9 ns. The wrapper's `forget` no longer cuts
+    its lists after a small draw, which V8 gave new room each time: an 8
+    by 8 draw of one fill costs 0.93 µs for 1.47.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
