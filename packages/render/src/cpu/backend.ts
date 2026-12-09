@@ -9,7 +9,7 @@ import {
   type RasterTexture,
 } from "@swf2es/native/render";
 import type { Backend, Target } from "../backend.js";
-import { CLEAR, type Commands, RUN } from "../commands.js";
+import { CLEAR, type Commands, RUN, STENCIL_POP, STENCIL_PUSH } from "../commands.js";
 import type { Filters } from "../filters.js";
 import { type Geometries, samplesStage } from "../geometry.js";
 import type { Keeps } from "../keeps.js";
@@ -37,6 +37,13 @@ const TEXTURE_LIMIT = 32768;
 
 /** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
 const TEXTURE_SIDE = 32767;
+
+/**
+ * The most masks a sample's count holds, the eight bits of the WebGL
+ * backend's stencil (draws.ts, STENCIL_MOST): masks pushed past it are left
+ * out, and their pops with them, there as here.
+ */
+const STENCIL_MOST = 255;
 
 /** How an entry reads its texture, which an entry of none says nothing by. */
 const SAMPLING = SMOOTH | REPEAT | MIRROR;
@@ -82,9 +89,20 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * list, rows and geometries. It draws CLEAR, and RUN of fills of one colour, of
  * textures of their own (bitmap fills, as SwiftShader's sampler reads
  * them) and of gradients, linear and radial, under their rows' transforms
- * and colour transforms; `supports` says whether a frame's commands ask
- * for no more, and a draw whose commands ask for more is drawn as nothing.
- * It draws no stage frames and never loses what it draws on.
+ * and colour transforms, within the masks STENCIL_PUSH pushes and
+ * STENCIL_POP pops: masks, scroll rectangles and a text's gutter, each a
+ * mask's draws to the view (scene/masks.ts). `supports` says whether a
+ * frame's commands ask for no more, and a draw whose commands ask for more
+ * is drawn as nothing. It draws no stage frames and never loses what it
+ * draws on.
+ *
+ * A mask is counted as the WebGL backend counts it in its stencil
+ * (drawMask): its draws' triangles, whatever their colours, textures and
+ * programs, raise the count of each sample they cover that all the masks
+ * before it cover, once however they overlap, and lower it again as the
+ * mask is popped; what is drawn between is drawn on the samples whose
+ * count is that of the masks pushed. The kernel holds the counts a sample
+ * of its band (RasterKernel's mask).
  *
  * A gradient's ramp, a line of the lines' texture on the GPU, built there
  * from its record (Textures.addRamp), is built here from the same record
@@ -215,7 +233,10 @@ export class CpuBackend implements Backend {
   }
 
   /**
-   * Whether it draws every command of a frame as the GPU does: CLEAR, and
+   * Whether it draws every command of a frame as the GPU does: CLEAR;
+   * STENCIL_PUSH and STENCIL_POP of entries that are no advanced text,
+   * meshes among them, which a mask covers as fills, each pop after a push
+   * of its own; and
    * RUN in the normal blend of entries that are no mesh, plane, shader
    * fill or advanced text, whose geometries' arrays are held or whose
    * geometries are gone (the GPU draws nothing for those), and whose
@@ -242,10 +263,24 @@ export class CpuBackend implements Backend {
     textures: Textures,
   ): boolean {
     const ops = commands.ops;
+    // The masks pushed and not popped, those past what a sample counts too.
+    let pushed = 0;
     for (let k = 0; k < commands.length; k++) {
       const at = k * 4;
       switch (ops[at]) {
         case CLEAR:
+          break;
+        case STENCIL_PUSH:
+        case STENCIL_POP:
+          // A pop with no push before it is no planner's: the GPU's count would go below nothing.
+          pushed += ops[at] === STENCIL_PUSH ? 1 : -1;
+          if (
+            pushed < 0 ||
+            !this.maskSupported(scene, geometries, ops[at + 1], ops[at + 1] + ops[at + 2])
+          ) {
+            return false;
+          }
+
           break;
         case RUN:
           if (
@@ -367,11 +402,16 @@ export class CpuBackend implements Backend {
     const kernel = this.kernel;
     const ops = commands.ops;
     const params = commands.params;
+    // The masks pushed, and those pushed past what a sample counts, as the WebGL backend's Masks.
+    let depth = 0;
+    let past = 0;
     this.begin(0);
     for (let k = 0; k < commands.length; k++) {
       const at = k * 4;
       if (ops[at] === CLEAR) {
-        // The whole target, as nothing is scissored or masked yet: what was drawn before goes.
+        // The whole target, whatever masks are pushed, and its samples' counts of them with it,
+        // as the GPU clears its stencil: what was drawn before goes, masks' draws too. The masks
+        // stay pushed, covering nothing.
         const from = ops[at + 1];
         this.begin(
           ((byteOf(params[from + 3]) << 24) |
@@ -380,6 +420,35 @@ export class CpuBackend implements Backend {
             byteOf(params[from + 2])) >>>
             0,
         );
+        continue;
+      }
+
+      if (ops[at] !== RUN) {
+        // A mask pushed or popped (drawMask): past the most a sample counts it is left out, and
+        // its pop with it, so that what lies in it is drawn within the masks before it alone.
+        const push = ops[at] === STENCIL_PUSH;
+        if (push ? depth >= STENCIL_MOST || past > 0 : past > 0) {
+          past += push ? 1 : -1;
+          continue;
+        }
+
+        depth -= push ? 0 : 1;
+        for (let i = ops[at + 1], end = i + ops[at + 2]; i < end; i++) {
+          const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
+          if (data) {
+            kernel.mask(
+              data.positions,
+              data.indices,
+              rows.data,
+              scene.row[i],
+              scene.sampler[i] & SNAP ? RASTER_SNAP : 0,
+              depth,
+              push,
+            );
+          }
+        }
+
+        depth += push ? 1 : 0;
         continue;
       }
 
@@ -394,7 +463,17 @@ export class CpuBackend implements Backend {
         const snap = sampler & SNAP ? RASTER_SNAP : 0;
         const id = scene.texture[i];
         if (id < 0) {
-          kernel.fill(data.positions, data.colors, data.indices, rows.data, scene.row[i], snap);
+          kernel.fill(
+            data.positions,
+            data.colors,
+            data.indices,
+            rows.data,
+            scene.row[i],
+            snap,
+            null,
+            null,
+            depth,
+          );
           continue;
         }
 
@@ -414,6 +493,7 @@ export class CpuBackend implements Backend {
               (sampler & RADIAL_FILL ? RASTER_RADIAL : 0),
             data.texels ?? null,
             texture,
+            depth,
           );
         }
       }
@@ -617,6 +697,34 @@ export class CpuBackend implements Backend {
       clear,
       stage: this.stage,
     });
+  }
+
+  /**
+   * Whether entries `first` up to `end`, a mask's, are covered as the GPU
+   * covers them: by their triangles, as the fill program draws any of them
+   * into the stencil whatever its texture and its sampling, a mesh's too.
+   * Not advanced text's glyphs, whose program covers their shapes alone,
+   * nor a geometry whose arrays its registry let go of.
+   */
+  private maskSupported(
+    scene: SceneList,
+    geometries: Geometries,
+    first: number,
+    end: number,
+  ): boolean {
+    for (let i = first; i < end; i++) {
+      if (scene.kind[i] !== DRAW) {
+        continue;
+      }
+
+      const id = scene.geometry[i];
+      const data = geometries.get(id);
+      if (data ? data.glyphs : geometries.holds(id)) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   /** Whether entries `first` up to `end` of a RUN are all drawn as `supports` says. */

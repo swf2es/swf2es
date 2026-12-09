@@ -1,7 +1,8 @@
 // The renderer's CPU backend (@swf2es/render/cpu): what it supports of a
 // frame's commands, and how it draws scene lists built by hand through the
 // raster kernel, as the WebGL backend draws them into a BitmapData, a
-// gradient's ramp built from its record as rampOf builds it. Its
+// gradient's ramp built from its record as rampOf builds it, and masks
+// counted as its stencil counts them. Its
 // exactness against the GPU is the checking drawer's (?drawer=check), and
 // the kernel's own against SwiftShader tests/player/raster-kernel.ts's.
 import assert from "node:assert/strict";
@@ -46,6 +47,8 @@ import {
   SHADED,
   SMOOTH,
   SNAP,
+  STENCIL_POP,
+  STENCIL_PUSH,
   TARGET_TEXEL,
   type Target,
   Textures,
@@ -279,14 +282,6 @@ test("it refuses every other command, flag and kind of fill", () => {
     };
     fill(f, { ...rectangle(0, 0, 1, 1), glyphs });
   }, "advanced text");
-  refused((f) => {
-    f.scene.marker(MASK_BEGIN);
-    const first = f.scene.length;
-    fill(f, rectangle(0, 0, 1, 1));
-    f.scene.marker(MASK_USE, first, 1);
-    fill(f, rectangle(0, 0, 2, 2));
-    f.scene.marker(MASK_POP, first, 1);
-  }, "a mask");
   refused((f) => {
     const layer = f.scene.layerBegin(-1, -1, 0, true);
     f.scene.layerRect(layer, 0, 0, 2, 2);
@@ -1136,4 +1131,223 @@ test("it refuses a gradient's fill it would not read as the GPU reads the lines'
       f.rows.line(f.rows.count - 1, 7);
     }),
   );
+});
+
+/** A mask of `draws`, begun and used as the view's Masks begin and use one: what `popMask` takes. */
+function mask(f: Frame, draws: (f: Frame) => void): [first: number, count: number] {
+  f.scene.marker(MASK_BEGIN);
+  const first = f.scene.length;
+  draws(f);
+  const count = f.scene.length - first;
+  f.scene.marker(MASK_USE, first, count);
+  return [first, count];
+}
+
+function popMask(f: Frame, [first, count]: [number, number]): void {
+  f.scene.marker(MASK_POP, first, count);
+}
+
+/** The commands as they are, not planned, drawn into a `width` by `height` bitmap. */
+function drawCommands(f: Frame, width: number, height: number): number[] {
+  return Array.from(
+    f.backend.snapshotArgb(
+      f.commands,
+      f.scene,
+      f.rows,
+      f.geometries,
+      f.textures,
+      f.filters,
+      f.keeps,
+      drawTarget(width, height),
+      width,
+      height,
+      1,
+    ),
+  );
+}
+
+test("it supports masks of fills and meshes, whatever their paint, and refuses advanced text's", () => {
+  const f = frame();
+  const bytes = f.textures.add(2, 1, Uint8Array.from(RED_BLUE)).id;
+  const source = f.textures.addSource(2, 2, {}).id;
+  const used = mask(f, (f) => {
+    fill(f, rectangle(0, 0, 2, 2));
+    // What a run of them would be refused for says nothing in a mask, which reads no paint: a
+    // host's image, another program's flags, a mesh's depths in place of its colours.
+    fill(f, textured(0, 0, 2, 1), undefined, null, SMOOTH | REPEAT, bytes);
+    fill(f, textured(0, 0, 2, 1), undefined, null, 0, source);
+    for (const sampler of [MESH, PLANE, SHADED, RADIAL_FILL]) {
+      fill(f, rectangle(0, 0, 1, 1), undefined, null, sampler);
+    }
+
+    fill(f, {
+      positions: Float32Array.of(0, 0, 2, 0, 0, 2),
+      colors: new Uint32Array(0),
+      texels: new Float32Array(6),
+      depths: new Float32Array(3).fill(1),
+      indices: Uint32Array.of(0, 1, 2),
+    });
+    // A geometry gone draws nothing on the GPU, in a mask as in a run.
+    f.geometries.remove(fill(f, rectangle(0, 0, 1, 1)));
+  });
+  fill(f, rectangle(0, 0, 2, 2));
+  const inner = mask(f, (f) => fill(f, rectangle(0, 0, 1, 1), undefined, null, SNAP));
+  fill(f, rectangle(0, 0, 2, 2));
+  popMask(f, inner);
+  popMask(f, used);
+  fill(f, rectangle(0, 0, 2, 2));
+  assert.ok(supports(f));
+
+  const refused = (draws: (f: Frame) => void, why: string) => {
+    const f = frame();
+    const used = mask(f, draws);
+    fill(f, rectangle(0, 0, 2, 2));
+    popMask(f, used);
+    assert.ok(!supports(f), why);
+  };
+  refused((f) => {
+    const glyphs = {
+      vertices: new Float32Array(0),
+      mode: new Float32Array(0),
+      table: new Float32Array(0),
+    };
+    fill(f, { ...rectangle(0, 0, 1, 1), glyphs });
+  }, "a mask of advanced text");
+  refused(
+    (f) => f.geometries.release(fill(f, rectangle(0, 0, 1, 1))),
+    "a mask whose arrays a GPU's copy let go of",
+  );
+  // What a mask masks is a run as any other.
+  const g = frame();
+  const outer = mask(g, (g) => fill(g, rectangle(0, 0, 1, 1)));
+  fill(g, rectangle(0, 0, 1, 1), undefined, null, MESH);
+  popMask(g, outer);
+  assert.ok(!supports(g), "a mesh within a mask");
+
+  // A mask never popped is drawn as far as it goes; a pop with no push before it is no planner's.
+  const h = frame();
+  fill(h, rectangle(0, 0, 2, 2));
+  const commandsOf = (...ops: number[]) => {
+    h.commands.reset();
+    h.commands.push(CLEAR, h.commands.param4(0, 0, 0, 0));
+    for (const op of ops) {
+      h.commands.push(op, 0, 1, NORMAL);
+    }
+
+    return h.backend.supports(h.commands, h.scene, h.rows, h.geometries, h.textures);
+  };
+  assert.ok(commandsOf(STENCIL_PUSH, RUN));
+  assert.ok(commandsOf(STENCIL_PUSH, STENCIL_PUSH, RUN, STENCIL_POP));
+  assert.ok(!commandsOf(STENCIL_POP, RUN), "a pop before any push");
+  assert.ok(!commandsOf(STENCIL_PUSH, STENCIL_POP, STENCIL_POP, STENCIL_PUSH), "a pop too many");
+});
+
+test("a mask keeps what is drawn within it to the samples its draws cover, once however they overlap", () => {
+  const f = frame();
+  fill(f, rectangle(0, 0, 4, 1, 0xff0000ff));
+  // Two draws that share the second sample, their edges through the samples' centres.
+  const used = mask(f, (f) => {
+    fill(f, rectangle(0.5, 0, 1.6, 1));
+    fill(f, rectangle(1.5, 0, 2.5, 1), undefined, null, 0, 99);
+  });
+  fill(f, rectangle(0, 0, 4, 1, 0x80ffffff));
+  popMask(f, used);
+  // After it, everywhere again.
+  fill(f, rectangle(3, 0, 4, 1, 0xff00ff00));
+  assert.deepEqual(draw(f, 4, 1), [0xffff8080, 0xffff8080, RED, 0xff00ff00]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+
+  // At 2 samples a side a mask's edge is its samples'.
+  const g = frame();
+  const half = mask(g, (g) => fill(g, rectangle(0, 0, 0.5, 1)));
+  fill(g, rectangle(0, 0, 2, 1));
+  popMask(g, half);
+  assert.deepEqual(draw(g, 2, 1, 2), [0x80808080, 0]);
+});
+
+test("a scroll rectangle is the unit quad under a row, and masks within it cover where both do", () => {
+  const f = frame();
+  const unit = rectangle(0, 0, 1, 1);
+  // The view's rectMask: the quad scaled to the rectangle and moved to its place.
+  const scroll = mask(f, (f) => fill(f, unit, [3, 0, 0, 2, 1, 0]));
+  fill(f, rectangle(0, 0, 5, 2, 0xff0000ff));
+  const inner = mask(f, (f) => fill(f, unit, [2, 0, 0, 1, 3, 0]));
+  // The fourth pixel's upper half alone: the inner one's fifth is not the scroll's.
+  fill(f, rectangle(0, 0, 5, 2, 0xff00ff00));
+  popMask(f, inner);
+  fill(f, rectangle(0, 1, 5, 2, 0x80ff0000));
+  popMask(f, scroll);
+  const green = 0xff00ff00;
+  const violet = 0xff7f0080;
+  assert.deepEqual(draw(f, 5, 2), [0, RED, RED, green, 0, 0, violet, violet, violet, 0]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+
+  // A mask of nothing, or of draws wholly past the target, leaves nothing drawn within it.
+  for (const draws of [() => {}, (g: Frame) => fill(g, rectangle(9, 9, 12, 12))]) {
+    const g = frame();
+    const none = mask(g, draws);
+    fill(g, rectangle(0, 0, 2, 1));
+    popMask(g, none);
+    fill(g, rectangle(1, 0, 2, 1));
+    assert.deepEqual(draw(g, 2, 1), [0, WHITE]);
+  }
+});
+
+test("masks past the 255 a sample counts are left out, and their pops with them", () => {
+  const f = frame();
+  const whole = rectangle(0, 0, 3, 1);
+  const used: [number, number][] = [];
+  for (let k = 0; k < 254; k++) {
+    used.push(mask(f, (f) => fill(f, whole)));
+  }
+
+  // The 255th masks, of the first two pixels; the 256th and 257th, each narrower, do not.
+  used.push(mask(f, (f) => fill(f, rectangle(0, 0, 2, 1))));
+  used.push(mask(f, (f) => fill(f, rectangle(0, 0, 1, 1))));
+  used.push(mask(f, () => {}));
+  fill(f, rectangle(0, 0, 3, 1, 0xff0000ff));
+  popMask(f, used.pop() as [number, number]);
+  popMask(f, used.pop() as [number, number]);
+  // Still within 255: the pops left out popped nothing.
+  fill(f, rectangle(1, 0, 3, 1, 0xff00ff00));
+  popMask(f, used.pop() as [number, number]);
+  fill(f, rectangle(2, 0, 3, 1, 0x80ff0000));
+  while (used.length > 0) {
+    popMask(f, used.pop() as [number, number]);
+  }
+
+  assert.deepEqual(draw(f, 3, 1), [RED, 0xff00ff00, 0x80000080]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+});
+
+test("CLEAR clears the masks' counts with the target, and leaves the masks pushed", () => {
+  // The GPU's clear takes the stencil with the colour, and its count of masks pushed stays:
+  // what is drawn after it within them finds no sample they cover, till they are popped.
+  const f = frame();
+  fill(f, rectangle(0, 0, 2, 1));
+  f.commands.push(CLEAR, f.commands.param4(0, 0, 0, 0));
+  f.commands.push(STENCIL_PUSH, 0, 1);
+  f.commands.push(RUN, 0, 1, NORMAL);
+  f.commands.push(CLEAR, f.commands.param4(0, 0, 1, 1));
+  f.commands.push(RUN, 0, 1, NORMAL);
+  f.commands.push(STENCIL_POP, 0, 1);
+  assert.ok(f.backend.supports(f.commands, f.scene, f.rows, f.geometries, f.textures));
+  assert.deepEqual(drawCommands(f, 2, 1), [BLUE, BLUE]);
+  f.commands.push(RUN, 0, 1, NORMAL);
+  assert.deepEqual(drawCommands(f, 2, 1), [WHITE, WHITE]);
+
+  // A mask popped by other draws than pushed it leaves its count where those do not cover.
+  const g = frame();
+  fill(g, rectangle(0, 0, 2, 1));
+  fill(g, rectangle(0, 0, 1, 1));
+  g.commands.push(CLEAR, g.commands.param4(0, 0, 0, 0));
+  g.commands.push(STENCIL_PUSH, 0, 1);
+  g.commands.push(STENCIL_POP, 1, 1);
+  // Within no mask: everywhere, whatever the samples count.
+  g.commands.push(RUN, 1, 1, NORMAL);
+  // Pushed again where no mask is counted, the first pixel alone; the second holds the count
+  // the pop left, which is not one mask's more.
+  g.commands.push(STENCIL_PUSH, 0, 1);
+  g.commands.push(RUN, 0, 1, NORMAL);
+  assert.deepEqual(drawCommands(g, 2, 1), [WHITE, WHITE]);
 });
