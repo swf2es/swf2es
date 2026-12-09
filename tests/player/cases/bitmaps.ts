@@ -714,6 +714,23 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 768,
   },
   {
+    // Gradients drawn into bitmaps (scripts/DrawGradients.as): linear ramps read back entry by
+    // entry at low quality, traced, Flash's integers in RGB, in linear RGB and under a colour
+    // transform that clamps their stops; and a sheet of linear and radial gradients at each
+    // quality and through a matrix, a colour transform and a clipRect, shown. The ramps shown
+    // are Flash's exactly. On the sheets the cells' round corners and the ring's edges are each
+    // rasteriser's own, a dozen pixels a cell at low quality; a repeating gradient's seams are
+    // softer or harder than Flash's by the samples taken, and a radial one's rings about a focal
+    // point lie a pixel off where Flash's fixed point has them: some 3,200 channels in all.
+    name: "draw-gradients",
+    swf: (abc) => bare(abc, 1, "DrawGradients", 732, 246),
+    script: "DrawGradients",
+    frames: 1,
+    capture: [1],
+    tolerance: 32,
+    maxOutliers: 3600,
+  },
+  {
     name: "palette-compare",
     swf: (abc) => bare(abc, 1, "PaletteCompare"),
     script: "PaletteCompare",

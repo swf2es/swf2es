@@ -6,7 +6,7 @@ the planner that turns it into commands, a WebGL 2 backend at
 `@swf2es/render/webgl`, and a CPU backend for BitmapData's draws at
 `@swf2es/render/cpu`, over
 [`@swf2es/native`](https://www.npmjs.com/package/@swf2es/native)'s raster
-kernel (solid fills and bitmap fills so far). `new CpuBackend({ textureLimit })` says it
+kernel (solid fills, bitmap fills and gradients so far). `new CpuBackend({ textureLimit })` says it
 draws targets of that side at most, 32768 samples by default, the kernel's
 own; a view that draws on a GPU as well passes the GPU's, so that a draw
 takes the same samples on either. The core uses no GPU and no DOM;

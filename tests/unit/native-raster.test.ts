@@ -1,12 +1,15 @@
 // Triangles rasterized by the render module's raster kernel (raster.zig,
-// through raster-kernel.ts): what a draw is, and how a texture is read and
-// kept, by cases small enough to read;
+// through raster-kernel.ts): what a draw is, how a texture is read and
+// kept, and how a gradient's ramp is read along a line and about a focal
+// point, by cases small enough to read;
 // tests/fuzz/raster.ts holds random ones to the rule, and
-// tests/player/raster-kernel.ts and raster-textures.ts to the GPU.
+// tests/player/raster-kernel.ts, raster-textures.ts and raster-gradients.ts
+// to the GPU.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   RASTER_MIRROR,
+  RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
@@ -224,7 +227,7 @@ test("what is no draw is refused, and its pixels left as they were", () => {
   assert.ok(!attempt(target(2, 2, 2.5)), "two and a half samples a side");
   assert.ok(!attempt(target(2, 2), fill.positions, 2), "a row past the rows");
   assert.ok(!attempt(target(2, 2), fill.positions, 0.5), "half a row");
-  assert.ok(!attempt(target(2, 2), fill.positions, 0, 16), "a flag that is none");
+  assert.ok(!attempt(target(2, 2), fill.positions, 0, 32), "a flag that is none");
   assert.deepEqual(Array.from(out), [7, 7, 7, 7]);
 
   // Numbers that are none, and indices past the vertices, draw nothing and are no trap.
@@ -639,7 +642,7 @@ test("a draw the module refuses as invalid keeps the textures of draws before", 
   const out = new Uint32Array(1).fill(7);
   const fill = rectangle(0, 0, 1, 1);
   for (const [into, flags] of [
-    [target(1, 1), 16],
+    [target(1, 1), 32],
     [target(1, 1, 3), 0],
   ] as const) {
     kernel.begin(into);
@@ -694,4 +697,153 @@ test("a draw out of memory for the textures of draws before lets those go and is
 
   assert.ok(!kernel.finish(out));
   assert.deepEqual(draw(kernel, target(1, 1), [rectangle(0, 0, 1, 1)]), [WHITE]);
+});
+
+/** A ramp whose texels name their entries, 256 by 1: entry i opaque, its red i. */
+function entriesRamp(id: number): RasterTexture {
+  const pixels = new Uint8Array(1024);
+  for (let i = 0; i < 256; i++) {
+    pixels.set([i, 0, 0, 255], i * 4);
+  }
+
+  return { id, generation: 1, version: 1, width: 256, height: 1, pixels, fill: 0 };
+}
+
+/** The entries of an entriesRamp that opaque pixels read. */
+const entriesOf = (pixels: number[]) => pixels.map((pixel) => (pixel >>> 16) & 0xff);
+
+/** A row that reads its texture on `line`, or is a radial gradient's about `focal` (render's Rows). */
+function gradientRow(line: number | null, focal: number | null = null, least = 0): Float32Array {
+  const floats = row();
+  floats[6] = line === null ? 0 : line + 0.5;
+  floats[7] = focal === null ? 0 : focal + 2 + least * 4;
+
+  return floats;
+}
+
+test("a row's line reads a texture on that line, and a ramp of its own on its one", () => {
+  // Two rows of two texels, red and blue over blue and red: each row's line reads its own
+  // across the fill, whatever the texels' second.
+  const kernel = new RasterKernel();
+  const texture = textureOf(1, 2, [...RED_BLUE, ...RED_BLUE.slice(4), ...RED_BLUE.slice(0, 4)]);
+  const fill = textured(texture, 0, 0, 2, 2);
+  const [r, b] = [RED, BLUE];
+  assert.deepEqual(draw(kernel, target(2, 2), [fill]), [r, b, b, r]);
+  assert.deepEqual(draw(kernel, target(2, 2), [{ ...fill, row: gradientRow(0) }]), [r, b, r, b]);
+  assert.deepEqual(draw(kernel, target(2, 2), [{ ...fill, row: gradientRow(1) }]), [b, r, b, r]);
+
+  // A linear gradient's ramp, a texture of 256 by 1 whichever line of the GPU's lines it is:
+  // a texel cut to its entry, and past the ramp padded, reflected or repeated.
+  const ramp = entriesRamp(2);
+  const along = (flags: number, line: number | null, from: number, to: number) =>
+    entriesOf(
+      draw(kernel, target(4, 1), [
+        {
+          ...textured(ramp, 0, 0, 4, 1, flags, [from, 9, to, 9, to, 9, from, 9]),
+          row: gradientRow(line),
+        },
+      ]),
+    );
+  for (const line of [null, 0, 7, 2047]) {
+    assert.deepEqual(along(0, line, 10, 14), [10, 11, 12, 13]);
+    assert.deepEqual(along(0, line, 252, 260), [253, 255, 255, 255]);
+    assert.deepEqual(along(RASTER_MIRROR, line, 252, 260), [253, 255, 254, 252]);
+    assert.deepEqual(along(RASTER_REPEAT, line, 252, 260), [253, 255, 1, 3]);
+    assert.deepEqual(along(RASTER_REPEAT, line, -4, 4), [253, 255, 1, 3]);
+  }
+});
+
+test("a radial gradient's fill reads its ramp at each sample's place about its focal point", () => {
+  // Eight pixels across a circle of radius 16 about the first's left edge: a 32nd out and on,
+  // entries 8, 24 and so on, each place's 256ths and a half cut.
+  const kernel = new RasterKernel();
+  const ramp = entriesRamp(1);
+  const radial = (places: number[], focal: number, least = 0, flags = 0, line: number | null = 3) =>
+    entriesOf(
+      draw(kernel, target(8, 1), [
+        {
+          ...textured(ramp, 0, 0, 8, 1, RASTER_RADIAL | flags, places),
+          row: gradientRow(line, focal, least),
+        },
+      ]),
+    );
+  const out = [0, 0, 0.5, 0, 0.5, 0, 0, 0];
+  assert.deepEqual(radial(out, 0), [8, 24, 40, 56, 72, 88, 104, 120]);
+  assert.deepEqual(radial(out, 0, 0, 0, null), [8, 24, 40, 56, 72, 88, 104, 120]);
+  // No lower than the row's least entry, as a padded one centred reads no lower than 8.
+  assert.deepEqual(radial(out, 0, 30), [30, 30, 40, 56, 72, 88, 104, 120]);
+  // The place is the distance out, whichever way: a circle's entries down the other axis too.
+  assert.deepEqual(radial([0, 0, 0, 0.5, 0, 0.5, 0, 0], 0), [8, 24, 40, 56, 72, 88, 104, 120]);
+
+  // Past the circle, padded, reflected and repeated.
+  const past = [0.75, 0, 2.75, 0, 2.75, 0, 0.75, 0];
+  assert.deepEqual(radial(past, 0), [224, 255, 255, 255, 255, 255, 255, 255]);
+  assert.deepEqual(radial(past, 0, 0, RASTER_MIRROR), [224, 223, 159, 95, 31, 32, 96, 160]);
+  assert.deepEqual(radial(past, 0, 0, RASTER_REPEAT), [224, 32, 96, 160, 224, 32, 96, 160]);
+
+  // About a focal point half way along: entry 0 beside it, the circle 1.5 radii off one way and
+  // half a radius the other.
+  const across = [-1, 0, 1, 0, 1, 0, -1, 0];
+  assert.deepEqual(radial(across, 0.5), [235, 192, 149, 107, 64, 21, 64, 192]);
+  assert.deepEqual(radial(across, -0.5), [192, 64, 21, 64, 107, 149, 192, 235]);
+  // The focal point itself is the last entry off the centre, the first on it.
+  const focus = [0.5, 0, 0.5, 0, 0.5, 0, 0.5, 0];
+  assert.deepEqual(radial(focus, 0.5), new Array(8).fill(255));
+  assert.deepEqual(radial(new Array(8).fill(0), 0), new Array(8).fill(0));
+  // Places so far out that their squares overflow a float are past the circle still.
+  const far = [4e19, 1e19, 4e19, 1e19, 4e19, 1e19, 4e19, 1e19];
+  assert.deepEqual(radial(far, 0.25), new Array(8).fill(255));
+
+  // Without the flag, or with no focal point in the row, the texels are the ramp's own.
+  const texels = [10, 0, 18, 0, 18, 0, 10, 0];
+  const plain = [10, 11, 12, 13, 14, 15, 16, 17];
+  const drawn = (flags: number, row: Float32Array) =>
+    entriesOf(draw(kernel, target(8, 1), [{ ...textured(ramp, 0, 0, 8, 1, flags, texels), row }]));
+  assert.deepEqual(drawn(0, gradientRow(3, 0)), plain);
+  assert.deepEqual(drawn(RASTER_RADIAL, gradientRow(3)), plain);
+  assert.deepEqual(drawn(RASTER_RADIAL, gradientRow(3, 0)), new Array(8).fill(255));
+});
+
+test("a fill's flags past the kernel's are refused, and rows and places of no numbers are drawn", () => {
+  const kernel = new RasterKernel();
+  const ramp = entriesRamp(1);
+  const out = new Uint32Array(4).fill(7);
+  const attempt = (flags: number, row: Float32Array, texels: number[]) => {
+    const fill = textured(ramp, 0, 0, 4, 1, flags, texels);
+    kernel.begin(target(4, 1));
+    kernel.fill(
+      fill.positions,
+      new Uint32Array(4).fill(WHITE),
+      fill.indices,
+      row,
+      0,
+      flags,
+      fill.texels ?? null,
+      ramp,
+    );
+
+    return kernel.finish(out);
+  };
+  const texels = [0, 0, 1, 0, 1, 1, 0, 1];
+  assert.ok(!attempt(32, gradientRow(0, 0), texels), "a flag the kernel has none of");
+  assert.ok(!attempt(RASTER_RADIAL | 64, gradientRow(0, 0), texels));
+  assert.deepEqual(Array.from(out), [7, 7, 7, 7]);
+
+  // No number, or none finite, for a line, a focal point or a place: drawn, whatever it reads.
+  for (const none of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 3e38]) {
+    const row = gradientRow(0, 0);
+    row[6] = none;
+    row[7] = none;
+    for (const flags of [RASTER_RADIAL, RASTER_RADIAL | RASTER_REPEAT, RASTER_SMOOTH, 0]) {
+      assert.ok(attempt(flags, row, texels));
+      assert.ok(attempt(flags, gradientRow(0, 0.5, 2), [none, 0, 1, none, 1, 1, 0, 1]));
+    }
+  }
+
+  // A place that is no number reads the row's least entry; a texel that is none, the first.
+  const none = new Array(8).fill(Number.NaN);
+  assert.ok(attempt(RASTER_RADIAL, gradientRow(0, 0, 8), none));
+  assert.deepEqual(entriesOf(Array.from(out)), [8, 8, 8, 8]);
+  assert.ok(attempt(0, gradientRow(0), none));
+  assert.deepEqual(entriesOf(Array.from(out)), [0, 0, 0, 0]);
 });

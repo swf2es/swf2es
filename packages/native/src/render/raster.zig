@@ -42,6 +42,19 @@
 //!   texels about it mixed in f32 by weights that are floats too, no
 //!   8-bit fractions. A texel that samples the stage's pixel is the one
 //!   under the sample's centre (TARGET_TEXEL in render's geometry.ts).
+//! - A gradient's fill reads its ramp, a texture of 256 texels, unsmoothed:
+//!   on the row's line (Rows.line in render's rows.ts) whatever its texels'
+//!   second, and a linear one's at its texels' first. A radial one's
+//!   texels are places on its square, a unit its radius: each sample's is
+//!   taken out from the row's focal point to the circle (Radial.place, the
+//!   fill program's radialPlace operation for operation in f32, with no
+//!   fused multiply-add), and the ramp read at 256 times that and a half,
+//!   which the sampler cuts: the nearest entry, and no lower than the
+//!   row's least. A maximum takes its second operand where either is no
+//!   number, as SwiftShader's does, so a place that is none reads the
+//!   least. A triangle with a vertex whose texel is not finite has texels
+//!   that are no numbers throughout, the plane's constant being summed
+//!   from all three.
 //! - The resolve halves n times a side, each halving the mean of four
 //!   bytes rounded to nearest, a half up, as the GPU path's does.
 //!
@@ -91,7 +104,11 @@ pub const SNAP: u32 = 1;
 pub const SMOOTH: u32 = 2;
 pub const REPEAT: u32 = 4;
 pub const MIRROR: u32 = 8;
-const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR;
+/// A fill the radial fill program draws (scene.ts, RADIAL_FILL): where its row holds a focal
+/// point (rows.ts, Rows.radial), its texels are a gradient square's places, and each sample
+/// reads its texture's first row at the entry its own place comes to (Radial).
+pub const RADIAL: u32 = 16;
+const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR | RADIAL;
 /// A texel's u at or below which a vertex samples the stage's pixel (geometry.ts, TARGET_TEXEL, halved).
 const stage_texel: f32 = -5e29;
 /// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour.
@@ -540,14 +557,62 @@ const Sampler = struct {
     }
 };
 
-/// A fill's vertex's texel as the vertex shader passes it on: its own, or
-/// where it samples the stage's pixel its place on the stage, which only a
-/// triangle whose last vertex does not sample it reads.
-fn texelOf(t: *const Target, fill: *const Fill, vertex: u32) [2]f32 {
-    if (fill.texels.len == 0) return .{ 0, 0 };
+/// A radial gradient's row as the radial fill program's vertex shader reads
+/// it (fillVertex's vRadial): the focal point, and the least place its ramp
+/// is read at, the middle of the row's least entry.
+const Radial = struct {
+    focal: f32,
+    least: f32,
 
-    const u = fill.texels[vertex * 2];
-    if (!(u <= stage_texel)) return .{ u, fill.texels[vertex * 2 + 1] };
+    /// The row's, where the fill is the radial program's and the row holds a focal point.
+    fn of(fill: *const Fill) ?Radial {
+        const w = fill.row[7];
+        if (fill.flags & RADIAL == 0 or !(w > 0.0)) return null;
+
+        const entry = @floor((w - 1.0) / 4.0);
+        return .{ .focal = (w - 2.0) - entry * 4.0, .least = entry + 0.5 };
+    }
+
+    /// Where p, in the gradient square's place (a unit its radius), lies out
+    /// from the focal point (f, 0) to the circle along the ray through it:
+    /// radialPlace of render's webgl/programs.ts, each operation an f32's in
+    /// the shader's order, a maximum its second operand where either is no
+    /// number, as SwiftShader's is.
+    fn place(px: f32, py: f32, f: f32) f32 {
+        const dx = px - f;
+        const ax = @abs(dx);
+        const ay = @abs(py);
+        const across = if (ax > ay) ax else ay;
+        if (across > 1e18) return across;
+
+        const dd = dx * dx + py * py;
+        if (dd < 1e-12) return if (f != 0.0) 1.0 else 0.0;
+
+        const fd = f * dx;
+        const k = 1.0 - f * f;
+        const inner = fd * fd + dd * k;
+        const root = @sqrt(if (inner > 0.0) inner else 0.0);
+        if (fd <= 0.0) {
+            const den = root - fd;
+            return if (den > 0.0) dd / den else 1.0;
+        }
+
+        return if (k > 0.0) (root + fd) / k else 1.0;
+    }
+};
+
+/// A fill's vertex's texel as the vertex shader passes it on: its own; on
+/// its row's line (rows.ts, Rows.line) where the row names one, unless the
+/// row is a radial gradient's; or where it samples the stage's pixel its
+/// place on the stage, which only a triangle whose last vertex does not
+/// sample it reads.
+fn texelOf(t: *const Target, fill: *const Fill, vertex: u32) [2]f32 {
+    const own: [2]f32 = if (fill.texels.len == 0) .{ 0, 0 } else .{ fill.texels[vertex * 2], fill.texels[vertex * 2 + 1] };
+    if (!(own[0] <= stage_texel)) {
+        const line = fill.row[6];
+        const lined = line > 0.0 and !(fill.flags & RADIAL != 0 and fill.row[7] > 0.0);
+        return .{ own[0], if (lined) line else own[1] };
+    }
 
     const m = fill.row;
     const ax = fill.positions[vertex * 2];
@@ -579,6 +644,12 @@ const Textured = struct {
     /// Whether the texel is the stage's pixel under the sample, and the target's uStage.
     on_stage: bool,
     stage: [4]f32,
+    /// Whether the texels are a radial gradient's places, which `sample` takes to its ramp:
+    /// its focal point, the least place it reads, and the line it reads it on.
+    radial: bool,
+    focal: f32,
+    least: f32,
+    line: f32,
 
     fn of(v: *const Viewport, t: *const Target, fill: *const Fill, poly: *const Poly, colors: [3]u32, transform: Transform, texture: *const Texture) Textured {
         const s = Setup.of(v, &poly.p0, poly.first);
@@ -588,6 +659,10 @@ const Textured = struct {
         const t0 = texelOf(t, fill, corners[poly.first]);
         const t1 = texelOf(t, fill, corners[(poly.first + 1) % 3]);
         const t2 = texelOf(t, fill, corners[(poly.first + 2) % 3]);
+        // The fragment shader takes a place to the ramp where the least it reads is above 0
+        // (radialAt), on the row's line or, with none, the middle of a texture of its own.
+        const radial = Radial.of(fill);
+        const line = fill.row[6];
         return .{
             .planes = Exact.from(&s, poly.first, colors, transform),
             .ta = .{
@@ -598,10 +673,19 @@ const Textured = struct {
                 (t0[0] * s.m[0][1] + t1[0] * s.m[1][1]) + t2[0] * s.m[2][1],
                 (t0[1] * s.m[0][1] + t1[1] * s.m[1][1]) + t2[1] * s.m[2][1],
             },
-            .tc = t0,
+            // The first vertex' own but for a vertex whose texel is no finite number, which
+            // SwiftShader's sum takes in, times nothing: no number then, across the triangle.
+            .tc = .{
+                (t0[0] * 1.0 + t1[0] * 0.0) + t2[0] * 0.0,
+                (t0[1] * 1.0 + t1[1] * 0.0) + t2[1] * 0.0,
+            },
             .sampler = Sampler.of(texture, fill.flags),
             .on_stage = on_stage,
             .stage = t.stage,
+            .radial = !on_stage and radial != null and radial.?.least > 0.0,
+            .focal = if (radial) |r| r.focal else 0,
+            .least = if (radial) |r| r.least else 0,
+            .line = if (line > 0.0) line else 0.5,
         };
     }
 
@@ -629,6 +713,17 @@ const Textured = struct {
         } else {
             tx = (xf * e.ta[0] + e.td[0]) * rhw;
             ty = (xf * e.ta[1] + e.td[1]) * rhw;
+        }
+
+        if (e.radial) {
+            // A radial gradient's place out from the focal point, taken to the ramp's entry,
+            // rounded to the nearest by the half added (radialAt), and no lower than the row's
+            // least: the least too where the place is no number, as SwiftShader's maximum gives
+            // its second operand. Here, not in a loop of its own, so that the texture is read
+            // from one place alone, which the compiler then keeps in the samples' loop.
+            const entry = Radial.place(tx, ty, e.focal) * 256.0 + 0.5;
+            tx = if (entry > e.least) entry else e.least;
+            ty = e.line;
         }
 
         const texel = e.sampler.read(tx, ty);
@@ -2048,6 +2143,168 @@ test "a texture of no size, of bytes that are not its size's or past the limit, 
 
     const texture: Texture = .{ .texels = &bytes, .width = 2, .height = 1 };
     try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, where[0..6], &identity, 0, texture, &out));
-    try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, &where, &identity, 16, texture, &out));
-    try drawTextured(&t, &where, &white4, &where, &identity, SMOOTH | MIRROR | SNAP, texture, &out);
+    try testing.expectError(error.InvalidParams, drawTextured(&t, &where, &white4, &where, &identity, 32, texture, &out));
+    try drawTextured(&t, &where, &white4, &where, &identity, SMOOTH | MIRROR | SNAP | RADIAL, texture, &out);
+}
+
+/// A ramp whose texels name their entries: entry i opaque, its red i.
+const entries: [1024]u8 = blk: {
+    var bytes: [1024]u8 = undefined;
+    for (0..256) |i| bytes[i * 4 ..][0..4].* = .{ i, 0, 0, 255 };
+    break :blk bytes;
+};
+const entries_ramp: Texture = .{ .texels = &entries, .width = 256, .height = 1 };
+
+/// A row that is a radial gradient's (rows.ts, Rows.radial): the identity, a focal point and a least entry.
+fn radialRow(focal: f32, least: f32) [16]f32 {
+    var row = identity;
+    row[7] = focal + 2.0 + least * 4.0;
+    return row;
+}
+
+/// The entries the pixels `out` read of `entries_ramp`, drawn opaque over nothing.
+fn entriesOf(comptime n: usize, out: *const [n]u32) [n]u32 {
+    var read: [n]u32 = undefined;
+    for (out, &read) |pixel, *entry| entry.* = if (pixel >> 24 == 0xff) (pixel >> 16) & 0xff else 999;
+    return read;
+}
+
+test "a radial gradient's place runs from 0 at its focal point to 1 on the circle" {
+    // Centred: the distance out.
+    try testing.expectEqual(@as(f32, 0.5), Radial.place(0.5, 0, 0));
+    try testing.expectEqual(@as(f32, 0.5), Radial.place(0.3, -0.4, 0));
+    try testing.expectEqual(@as(f32, 2), Radial.place(0, 2, 0));
+    // About a focal point a half along: halfway from it to the circle either way, and the
+    // circle's own points 1 whichever of the two forms finds them.
+    try testing.expectEqual(@as(f32, 0.5), Radial.place(0.75, 0, 0.5));
+    try testing.expectEqual(@as(f32, 0.5), Radial.place(-0.25, 0, 0.5));
+    try testing.expectEqual(@as(f32, 1), Radial.place(1, 0, 0.5));
+    try testing.expectEqual(@as(f32, 1), Radial.place(-1, 0, 0.5));
+    // The focal point itself: the first entry of one centred, the last of one off the centre.
+    try testing.expectEqual(@as(f32, 0), Radial.place(0, 0, 0));
+    try testing.expectEqual(@as(f32, 0), Radial.place(5e-7, -5e-7, 0));
+    try testing.expectEqual(@as(f32, 1), Radial.place(0.5, 0, 0.5));
+    // A focal point on the circle: the ray back across it reaches the far side, any other no further.
+    try testing.expectEqual(@as(f32, 0.25), Radial.place(0.5, 0, 1));
+    try testing.expectEqual(@as(f32, 1), Radial.place(1.5, 0, 1));
+    // So far out that its square overflows a float: as far out as it is across.
+    try testing.expectEqual(@as(f32, 4e19), Radial.place(-4e19, 1e19, 0.25));
+    try testing.expectEqual(std.math.inf(f32), Radial.place(1, std.math.inf(f32), 0));
+    // No number across is a place by what is left, as SwiftShader's maximum takes its second
+    // operand: none toward the focal point's own side, the place along the axis on the other.
+    const nan = std.math.nan(f32);
+    try testing.expect(std.math.isNan(Radial.place(nan, 0.5, 0.5)));
+    try testing.expect(std.math.isNan(Radial.place(0.25, nan, 0.5)));
+    try testing.expectEqual(@as(f32, 0.5 * 0.25 / 0.75), Radial.place(0.75, nan, 0.5));
+    try testing.expectEqual(@as(f32, 1), Radial.place(0.75, nan, 0));
+}
+
+test "a radial fill reads its ramp at each sample's place, rounded to the nearest entry" {
+    // Places a 32nd to fifteen 32nds along x: entry 256 times each and a half, cut: 8, 24, 40.
+    var out: [8]u32 = undefined;
+    const t = target(8, 1, 1);
+    const where = rectangle(0, 0, 8, 1);
+    const places = [8]f32{ 0, 0, 0.5, 0, 0.5, 0, 0, 0 };
+    try drawTextured(&t, &where, &white4, &places, &radialRow(0, 0), RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 8, 24, 40, 56, 72, 88, 104, 120 }, &entriesOf(8, &out));
+    // No lower than the row's least entry: its middle is the least place read.
+    try drawTextured(&t, &where, &white4, &places, &radialRow(0, 30), RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 30, 30, 40, 56, 72, 88, 104, 120 }, &entriesOf(8, &out));
+    // Rounded, where a linear gradient's texel is cut: a place of 20 and a half 256ths is entry 21.
+    const on_edge = [8]f32{ 20.5 / 256.0, 0, 20.5 / 256.0, 0, 20.5 / 256.0, 0, 20.5 / 256.0, 0 };
+    try drawTextured(&t, &where, &white4, &on_edge, &radialRow(0, 0), RADIAL, entries_ramp, &out);
+    try testing.expectEqual(@as(u32, 21), entriesOf(8, &out)[3]);
+
+    // Past the circle the ramp is padded, reflected or repeated, as a texture past its edges.
+    const past = [8]f32{ 0.75, 0, 2.75, 0, 2.75, 0, 0.75, 0 };
+    try drawTextured(&t, &where, &white4, &past, &radialRow(0, 0), RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 224, 255, 255, 255, 255, 255, 255, 255 }, &entriesOf(8, &out));
+    try drawTextured(&t, &where, &white4, &past, &radialRow(0, 0), RADIAL | MIRROR, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 224, 223, 159, 95, 31, 32, 96, 160 }, &entriesOf(8, &out));
+    try drawTextured(&t, &where, &white4, &past, &radialRow(0, 0), RADIAL | REPEAT, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 224, 32, 96, 160, 224, 32, 96, 160 }, &entriesOf(8, &out));
+
+    // About a focal point: from it, entry 0, out to the circle either way, nearer on its own side.
+    const across = [8]f32{ -1, 0, 1, 0, 1, 0, -1, 0 };
+    try drawTextured(&t, &where, &white4, &across, &radialRow(0.5, 0), RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 235, 192, 149, 107, 64, 21, 64, 192 }, &entriesOf(8, &out));
+}
+
+test "a fill is a radial gradient's only with the flag and a focal point in its row" {
+    var out: [4]u32 = undefined;
+    const t = target(4, 1, 1);
+    const where = rectangle(0, 0, 4, 1);
+    // Texels 10.5 to 13.5 across: the ramp's own entries where the fill is no radial gradient's.
+    const texels = [8]f32{ 10, 0, 14, 0, 14, 0, 10, 0 };
+    const plain = [4]u32{ 10, 11, 12, 13 };
+    try drawTextured(&t, &where, &white4, &texels, &identity, RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &plain, &entriesOf(4, &out));
+    try drawTextured(&t, &where, &white4, &texels, &radialRow(0, 0), 0, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &plain, &entriesOf(4, &out));
+    // A focal point below a least entry of none, as no row has it: its texels the ramp's own.
+    var row = identity;
+    row[7] = 0.5;
+    try drawTextured(&t, &where, &white4, &texels, &row, RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &plain, &entriesOf(4, &out));
+    // And one that is: places of 10 radii and more, past the ramp's end.
+    try drawTextured(&t, &where, &white4, &texels, &radialRow(0, 0), RADIAL, entries_ramp, &out);
+    try testing.expectEqualSlices(u32, &.{ 255, 255, 255, 255 }, &entriesOf(4, &out));
+}
+
+test "a row's line reads its texture on that line, whatever the texels' second" {
+    // Two rows of two texels: red and blue over blue and red.
+    const bytes = red_blue ++ [8]u8{ 0, 0, 255, 255, 255, 0, 0, 255 };
+    const texture: Texture = .{ .texels = &bytes, .width = 2, .height = 2 };
+    var out: [4]u32 = undefined;
+    const t = target(2, 2, 1);
+    const where = rectangle(0, 0, 2, 2);
+    try drawTextured(&t, &where, &white4, &where, &identity, 0, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_blue, opaque_blue, opaque_red }, &out);
+    var row = identity;
+    row[6] = 1.5;
+    try drawTextured(&t, &where, &white4, &where, &row, 0, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_blue, opaque_red, opaque_blue, opaque_red }, &out);
+    row[6] = 0.5;
+    try drawTextured(&t, &where, &white4, &where, &row, 0, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_blue, opaque_red, opaque_blue }, &out);
+    // With no texels, the line's first texel.
+    row[6] = 1.5;
+    try drawTextured(&t, &where, &white4, &.{}, &row, 0, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_blue, opaque_blue, opaque_blue, opaque_blue }, &out);
+
+    // A radial gradient's row reads its places' entries on the line, a texture of its own on its middle.
+    const places = [8]f32{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    row = radialRow(0, 0);
+    try drawTextured(&t, &where, &white4, &places, &row, RADIAL, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_red, opaque_red, opaque_red, opaque_red }, &out);
+    row[6] = 1.5;
+    try drawTextured(&t, &where, &white4, &places, &row, RADIAL, texture, &out);
+    try testing.expectEqualSlices(u32, &.{ opaque_blue, opaque_blue, opaque_blue, opaque_blue }, &out);
+}
+
+test "a vertex whose texel is no finite number leaves its triangle's texels no numbers" {
+    // SwiftShader sums each vertex' texel into the plane's constant, the others' times nothing:
+    // an infinite one makes it no number, and every sample reads the first texel, clamped.
+    var out: [4]u32 = undefined;
+    const t = target(4, 1, 1);
+    const where = rectangle(0, 0, 4, 1);
+    const inf = std.math.inf(f32);
+    inline for (.{ inf, std.math.nan(f32) }) |none| {
+        const texels = [8]f32{ 100, 0, 104, 0, none, 0, none, 0 };
+        try drawTextured(&t, &where, &white4, &texels, &identity, 0, entries_ramp, &out);
+        try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0 }, &entriesOf(4, &out));
+        // A radial gradient's place that is no number is read at the row's least entry.
+        try drawTextured(&t, &where, &white4, &texels, &radialRow(0, 8), RADIAL, entries_ramp, &out);
+        try testing.expectEqualSlices(u32, &.{ 8, 8, 8, 8 }, &entriesOf(4, &out));
+    }
+
+    // Rows of no numbers and of numbers past any ramp draw, and trap nowhere.
+    const texels = [8]f32{ 0, 0, 1, 0, 1, 1, 0, 1 };
+    for ([_]f32{ inf, -inf, std.math.nan(f32), 3e38, -3e38, 1e-40 }) |w| {
+        var row = identity;
+        row[7] = w;
+        row[6] = w;
+        try drawTextured(&t, &where, &white4, &texels, &row, RADIAL | MIRROR, entries_ramp, &out);
+        try drawTextured(&t, &where, &white4, &texels, &row, SMOOTH, entries_ramp, &out);
+    }
 }

@@ -1,5 +1,6 @@
 import {
   RASTER_MIRROR,
+  RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
@@ -10,11 +11,21 @@ import {
 import type { Backend, Target } from "../backend.js";
 import { CLEAR, type Commands, RUN } from "../commands.js";
 import type { Filters } from "../filters.js";
-import type { Geometries } from "../geometry.js";
+import { type Geometries, samplesStage } from "../geometry.js";
 import type { Keeps } from "../keeps.js";
-import type { Rows } from "../rows.js";
-import { DRAW, MIRROR, NORMAL, REPEAT, type SceneList, SMOOTH, SNAP } from "../scene.js";
-import type { TextureData, Textures } from "../textures.js";
+import { RAMP_BYTES, RAMP_COUNT, RAMP_STOPS, rampOf } from "../ramps.js";
+import { ROW_FLOATS, type Rows } from "../rows.js";
+import {
+  DRAW,
+  MIRROR,
+  NORMAL,
+  RADIAL_FILL,
+  REPEAT,
+  type SceneList,
+  SMOOTH,
+  SNAP,
+} from "../scene.js";
+import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -29,6 +40,20 @@ const TEXTURE_SIDE = 32767;
 
 /** How an entry reads its texture, which an entry of none says nothing by. */
 const SAMPLING = SMOOTH | REPEAT | MIRROR;
+
+/** Where a row holds the line its draws read their texture on, and a radial gradient's focal point. */
+const ROW_LINE = 6;
+const ROW_RADIAL = 7;
+
+/** Whether the machine keeps a word's low byte first, as a texel's red is in rampOf's swapped words. */
+const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+
+/** A ramp built from its record (rampOf): its 256 texels, RGBA bytes, as of the texture's version. */
+interface BuiltRamp {
+  bytes: Uint8Array;
+  words: Uint32Array;
+  version: number;
+}
 
 export interface CpuBackendOptions extends RasterKernelOptions {
   /**
@@ -54,12 +79,19 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * BitmapData's draws in native's raster kernel (RasterKernel), a draw set
  * up once and drawn a band at a time, with the arithmetic of the WebGL
  * backend's fill program as SwiftShader computes it, from the same scene
- * list, rows and geometries. It draws CLEAR, and RUN of fills of one colour and of
+ * list, rows and geometries. It draws CLEAR, and RUN of fills of one colour, of
  * textures of their own (bitmap fills, as SwiftShader's sampler reads
- * them) under their rows' transforms and colour transforms; `supports`
- * says whether a frame's commands ask for no more, and a draw whose
- * commands ask for more is drawn as nothing. It draws no stage frames and
- * never loses what it draws on.
+ * them) and of gradients, linear and radial, under their rows' transforms
+ * and colour transforms; `supports` says whether a frame's commands ask
+ * for no more, and a draw whose commands ask for more is drawn as nothing.
+ * It draws no stage frames and never loses what it draws on.
+ *
+ * A gradient's ramp, a line of the lines' texture on the GPU, built there
+ * from its record (Textures.addRamp), is built here from the same record
+ * by rampOf, the GPU's entries byte for byte, and given to the kernel as a
+ * texture of its own, 256 texels by 1, which the row's line reads the one
+ * row of; a radial gradient's fill reads it at each sample's own place
+ * (the kernel's RASTER_RADIAL).
  *
  * A texture's pixels stay its registry's: it never lets them go as a GPU
  * does once it has uploaded them (TextureData's pixels), and the kernel's
@@ -100,6 +132,8 @@ export class CpuBackend implements Backend {
   private readonly versions: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
   private readonly named: (RasterTexture | undefined)[] = [];
+  /** The ramps built from their records, by their textures' ids. */
+  private readonly ramps: (BuiltRamp | undefined)[] = [];
 
   /** The raster kernel's options among `options`: SwiftShader's 4 sub-pixel bits by default. */
   constructor(options: CpuBackendOptions = {}) {
@@ -183,21 +217,27 @@ export class CpuBackend implements Backend {
   /**
    * Whether it draws every command of a frame as the GPU does: CLEAR, and
    * RUN in the normal blend of entries that are no mesh, plane, shader
-   * fill, radial gradient or advanced text, whose geometries' arrays are
-   * held or whose geometries are gone (the GPU draws nothing for those),
-   * and whose textures, where they name any, are gone (nothing again) or
-   * hold bytes or one colour here: no line of the lines' texture, as a
-   * gradient's ramp is, no host image, no floats. False for any other
-   * command or flag, for a geometry whose arrays its registry let go of
-   * once a GPU copied them (Geometries.release), and for any texture where
-   * another backend takes the registries (drainsRegistries). What it accepts
-   * the kernel may still refuse whole, as it reads the arrays: a fill whose
+   * fill or advanced text, whose geometries' arrays are held or whose
+   * geometries are gone (the GPU draws nothing for those), and whose
+   * textures, where they name any, are gone (nothing again) or hold bytes,
+   * one colour or a ramp's record here: no host image, no floats. A line of
+   * the lines' texture, as a gradient's ramp is, must be read on its own
+   * line by its row (Rows.line), unsmoothed and at no vertex the stage's
+   * pixel (TARGET_TEXEL), and a record must hold 1 to RAMP_STOPS stops; a
+   * textured entry whose row holds a focal point
+   * (Rows.radial) must be a radial gradient's (RADIAL_FILL), as which
+   * program draws it is else its run's to say. False for any other command
+   * or flag, for a geometry whose arrays its registry let go of once a GPU
+   * copied them (Geometries.release), and for any texture where another
+   * backend takes the registries (drainsRegistries). What it accepts the
+   * kernel may still refuse whole, as it reads the arrays: a fill whose
    * colours are not half its positions, an input past its 48 MiB, memory
    * it runs out of; such a draw is drawn as nothing and counted (refused).
    */
   supports(
     commands: Commands,
     scene: SceneList,
+    rows: Rows,
     geometries: Geometries,
     textures: Textures,
   ): boolean {
@@ -210,7 +250,14 @@ export class CpuBackend implements Backend {
         case RUN:
           if (
             ops[at + 3] !== NORMAL ||
-            !this.runSupported(scene, geometries, textures, ops[at + 1], ops[at + 1] + ops[at + 2])
+            !this.runSupported(
+              scene,
+              rows,
+              geometries,
+              textures,
+              ops[at + 1],
+              ops[at + 1] + ops[at + 2],
+            )
           ) {
             return false;
           }
@@ -292,7 +339,7 @@ export class CpuBackend implements Backend {
       return pixels;
     }
 
-    if (!this.supports(commands, scene, geometries, textures)) {
+    if (!this.supports(commands, scene, rows, geometries, textures)) {
       this.unsupported++;
       return pixels;
     }
@@ -363,7 +410,8 @@ export class CpuBackend implements Backend {
             snap |
               (sampler & SMOOTH ? RASTER_SMOOTH : 0) |
               (sampler & REPEAT ? RASTER_REPEAT : 0) |
-              (sampler & MIRROR ? RASTER_MIRROR : 0),
+              (sampler & MIRROR ? RASTER_MIRROR : 0) |
+              (sampler & RADIAL_FILL ? RASTER_RADIAL : 0),
             data.texels ?? null,
             texture,
           );
@@ -482,6 +530,7 @@ export class CpuBackend implements Backend {
     for (let k = 0; k < removed.length; k++) {
       this.kernel.dropTexture(removed[k]);
       this.named[removed[k]] = undefined;
+      this.ramps[removed[k]] = undefined;
     }
 
     // A version for every time a texture's pixels were set, never begun over, so that an id's
@@ -499,7 +548,8 @@ export class CpuBackend implements Backend {
 
   /**
    * Texture `id` as the kernel takes it, its pixels where the registry holds
-   * them now; null for one that is gone.
+   * them now, or for a ramp's record the ramp built from it; null for one
+   * that is gone.
    */
   private textureOf(textures: Textures, id: number): RasterTexture | null {
     const data = textures.get(id);
@@ -517,9 +567,43 @@ export class CpuBackend implements Backend {
     texture.version = this.versions[id] ?? 0;
     texture.width = data.width;
     texture.height = data.height;
-    texture.pixels = data.pixels as Uint8Array | null;
+    texture.pixels = data.ramp
+      ? this.builtRamp(id, data.pixels as Uint8Array, texture.version)
+      : (data.pixels as Uint8Array | null);
     texture.fill = data.fill ?? 0;
     return texture;
+  }
+
+  /**
+   * The ramp `record` holds, texture `id`'s as of `version`, as the 256
+   * texels the GPU builds of it: built by rampOf once a version, straight
+   * into the bytes as words where the machine is little-endian.
+   */
+  private builtRamp(id: number, record: Uint8Array, version: number): Uint8Array {
+    let ramp = this.ramps[id];
+    if (!ramp) {
+      const bytes = new Uint8Array(LINE_TEXELS * 4);
+      ramp = { bytes, words: new Uint32Array(bytes.buffer), version: -1 };
+      this.ramps[id] = ramp;
+    }
+
+    if (ramp.version !== version) {
+      ramp.version = version;
+      const { bytes, words } = ramp;
+      rampOf(record, words, LITTLE_ENDIAN);
+      if (!LITTLE_ENDIAN) {
+        // ARGB words there: each read before its bytes are written over it.
+        for (let i = 0; i < LINE_TEXELS; i++) {
+          const pixel = words[i];
+          bytes[i * 4] = pixel >>> 16;
+          bytes[i * 4 + 1] = pixel >>> 8;
+          bytes[i * 4 + 2] = pixel;
+          bytes[i * 4 + 3] = pixel >>> 24;
+        }
+      }
+    }
+
+    return ramp.bytes;
   }
 
   /** The kernel's draw begun over, cleared to `clear`, premultiplied ARGB, with no fills. */
@@ -538,6 +622,7 @@ export class CpuBackend implements Backend {
   /** Whether entries `first` up to `end` of a RUN are all drawn as `supports` says. */
   private runSupported(
     scene: SceneList,
+    rows: Rows,
     geometries: Geometries,
     textures: Textures,
     first: number,
@@ -548,8 +633,9 @@ export class CpuBackend implements Backend {
         continue;
       }
 
-      // MESH, PLANE, SHADED and RADIAL_FILL are other programs' draws.
-      if (scene.sampler[i] & ~(SNAP | SAMPLING)) {
+      // MESH, PLANE and SHADED are other programs' draws.
+      const sampler = scene.sampler[i];
+      if (sampler & ~(SNAP | SAMPLING | RADIAL_FILL)) {
         return false;
       }
 
@@ -568,7 +654,34 @@ export class CpuBackend implements Backend {
       }
 
       const texture = scene.texture[i] < 0 ? null : textures.get(scene.texture[i]);
-      if (texture && !(this.drains && readable(texture))) {
+      if (!texture) {
+        continue;
+      }
+
+      if (!(this.drains && readable(texture))) {
+        return false;
+      }
+
+      // A row that holds a focal point is a radial gradient's to the radial fill program alone,
+      // which draws a run with a radial gradient's fill in it: without the flag, the entry's
+      // neighbours decide how the GPU reads it.
+      const at = scene.row[i] * ROW_FLOATS;
+      const focal = rows.data[at + ROW_RADIAL];
+      if (focal > 0 && !(sampler & RADIAL_FILL)) {
+        return false;
+      }
+
+      // A line is the kernel's as a texture of its own: the GPU's too only read on its own
+      // line, texel by texel, a radial gradient's at a place (a least entry of 0 or more), and
+      // never at the stage's pixel, which the GPU reads the lines' texture at, another's line.
+      const line = texture.line;
+      if (
+        line !== undefined &&
+        (sampler & SMOOTH ||
+          rows.data[at + ROW_LINE] !== line + 0.5 ||
+          (focal > 0 && focal < 1) ||
+          samplesStage(data))
+      ) {
         return false;
       }
     }
@@ -579,13 +692,27 @@ export class CpuBackend implements Backend {
 
 /**
  * Whether the kernel reads `texture` from what its registry holds: bytes
- * for its size or one colour, within the kernel's limit, and a texture of
- * its own, which a row's line (Rows.line), a gradient's ramp's, is not.
+ * for its size or one colour, within the kernel's limit, or a ramp's
+ * record of 1 to RAMP_STOPS stops, which the backend builds the texels of.
+ * A line is one of the lines' texture's only at its size, as it is added.
  */
 function readable(texture: TextureData): boolean {
   const { width, height, pixels } = texture;
-  if (texture.line !== undefined || texture.source) {
+  if (texture.source) {
     return false;
+  }
+
+  if (texture.line !== undefined && (width !== LINE_TEXELS || height !== 1)) {
+    return false;
+  }
+
+  if (texture.ramp) {
+    return (
+      pixels instanceof Uint8Array &&
+      pixels.length >= RAMP_BYTES &&
+      pixels[RAMP_COUNT] >= 1 &&
+      pixels[RAMP_COUNT] <= RAMP_STOPS
+    );
   }
 
   if (!(width >= 1 && height >= 1 && width <= TEXTURE_SIDE && height <= TEXTURE_SIDE)) {

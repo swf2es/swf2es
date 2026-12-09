@@ -117,6 +117,14 @@ export const RASTER_SNAP = 1;
 export const RASTER_SMOOTH = 2;
 export const RASTER_REPEAT = 4;
 export const RASTER_MIRROR = 8;
+/**
+ * A fill the radial fill program draws, as the scene's RADIAL_FILL: where its
+ * row holds a focal point (render's Rows.radial), its texels are a gradient
+ * square's places, a unit its radius, and each sample reads its texture, a
+ * ramp of 256 texels, at the entry its own place out from the focal point
+ * comes to, no lower than the row's least.
+ */
+export const RASTER_RADIAL = 16;
 
 /** The widest and tallest texture the module reads (raster.zig's max_texture). */
 const TEXTURE_SIDE = 32767;
@@ -254,12 +262,18 @@ export class RasterKernel {
    * A geometry drawn over the fills before it, under the row whose floats
    * start at `rows[row * 16]`: positions two a vertex, colours straight
    * RGBA with red lowest, indices three a triangle (render's Geometry and
-   * Rows). `flags` is 0 or RASTER_SNAP. With `texture`, the fill is its
+   * Rows). `flags` is 0 or RASTER_SNAP, without a texture. With `texture`, the fill is its
    * texels' colours times the vertices', read at `texels`, two floats a
    * vertex in the texture's texels (at its first texel's corner with none),
    * as `flags` say besides (RASTER_SMOOTH, RASTER_REPEAT, RASTER_MIRROR); a
    * vertex whose first is render's TARGET_TEXEL samples the stage's pixel.
-   * The arrays, the texture's pixels among them, are read by `finish`.
+   * A row that names a line (render's Rows.line) reads the texture on that
+   * line whatever the texels' second, as the fill program does: a gradient's
+   * ramp, which is a line of a texture of many on the GPU, is given here as
+   * a texture of its own, 256 by 1, which any line reads the one row of.
+   * With RASTER_RADIAL and a focal point in the row, the texels are a radial
+   * gradient's places. The arrays, the texture's pixels among them, are
+   * read by `finish`.
    */
   fill(
     positions: Float32Array,

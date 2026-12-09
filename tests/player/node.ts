@@ -57,9 +57,6 @@ const NOT_IN_NODE: Record<string, string> = {
     "till blend layers (slice 4a)",
   "hidden-render-groups":
     "traces pixels of a masked draw, which the CPU drawer draws as nothing till masks (slice 3a)",
-  "line-close":
-    "traces pixels of a draw with a gradient fill, which the CPU drawer draws as nothing " +
-    "till gradients (slice 2b)",
   "short-text-field":
     "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
     "draws as nothing till text (slice 4d)",

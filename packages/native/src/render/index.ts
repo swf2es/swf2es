@@ -32,6 +32,7 @@ export { DxtEncoder } from "./dxt-encoder.js";
 export { LineBuilder, type LineBuilderOptions, type LineGeometry } from "./lines.js";
 export {
   RASTER_MIRROR,
+  RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
