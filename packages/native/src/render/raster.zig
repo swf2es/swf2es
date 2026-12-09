@@ -986,7 +986,9 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
     const n = points.len;
     for (0..n) |i| {
         const next = if (i + 1 == n) 0 else i + 1;
-        if (poly.forward) edge(v, band, from, to, points[i], points[next]) else edge(v, band, from, to, points[next], points[i]);
+        const a = if (poly.forward) points[i] else points[next];
+        const b = if (poly.forward) points[next] else points[i];
+        edge(v, band, from, to, a, b);
     }
 
     const fill = &fills[poly.fill];
@@ -1252,21 +1254,25 @@ const Drawing = struct {
     fn step(d: *Drawing) ?Rows {
         if (d.next == d.bands) return null;
 
-        const t = &d.t;
+        // The draw's parts copied to this call's own, and the fill kept out of line: read through
+        // `d`, which outlives the call, or with the fill inlined here (some 700 bytes more), small
+        // fills measured a twentieth slower (15.5 µs for 14.8, 64 by 64 pixels at 2 samples a side).
+        const t = d.t;
+        const v = d.v;
+        const scene = d.scene;
+        var band = d.band;
         const n: usize = t.samples;
-        const width = d.band.width;
+        const width = band.width;
         const first = d.next * d.band_px;
         const count = @min(d.band_px, t.height - first);
-        d.band.top = @intCast(first * n);
-        d.band.bottom = @intCast((first + count) * n);
-        const samples = d.band.samples[0 .. count * n * width];
+        band.top = @intCast(first * n);
+        band.bottom = @intCast((first + count) * n);
+        const samples = band.samples[0 .. count * n * width];
         @memset(samples, t.clear);
-        const polys = d.scene.polys[0..d.scene.count];
+        const polys = scene.polys[0..scene.count];
         const exact_only = t.flags & EXACT != 0;
-        // Out of line: inlined into this, its one caller in the module, the fill is some 700
-        // bytes more and no faster.
         for (d.refs[d.starts[d.next]..d.starts[d.next + 1]]) |index| {
-            @call(.never_inline, fillPoly, .{ &d.v, t, &d.scene, d.fills, &d.band, &polys[index], exact_only });
+            @call(.never_inline, fillPoly, .{ &v, &t, &scene, d.fills, &band, &polys[index], exact_only });
         }
         d.next += 1;
 
