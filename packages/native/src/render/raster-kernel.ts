@@ -140,6 +140,10 @@ const BAND_SAMPLES = 65536;
 /** raster.zig's Params, 17 words, and FillParams, 11. */
 const PARAMS = 68;
 const FILL = 44;
+/** The most fills whose lists keep their room from one draw to the next (forget). */
+const FILLS_KEPT = 64;
+const NO_FLOATS = new Float32Array(0);
+const NO_WORDS = new Uint32Array(0);
 /** A row's floats (render's ROW_FLOATS): the transform, the gradient's two, the colour transform. */
 const ROW_FLOATS = 16;
 /** The most a draw copies in; the module's memory holds its textures and what it sets up besides. */
@@ -504,20 +508,39 @@ export class RasterKernel {
     return READY;
   }
 
-  /** The fills named let go of, and their arrays with them. */
+  /**
+   * The fills named let go of, and their arrays with them. A few are let go
+   * of where they lie in the lists, which then keep their room for the next
+   * draw's: a list cut to no length is given new room as it is next written,
+   * some 45 ns a list in V8, which over these was a quarter of a small
+   * draw's time. The numbers' lists hold nothing to let go of.
+   */
   private forget(): void {
+    const count = this.count;
     this.count = 0;
     this.bytes = 0;
     this.invalid = false;
-    this.positions.length = 0;
-    this.colors.length = 0;
-    this.indices.length = 0;
-    this.rows.length = 0;
-    this.rowAt.length = 0;
-    this.fillFlags.length = 0;
-    this.texels.length = 0;
-    this.textures.length = 0;
     this.named.clear();
+    if (count > FILLS_KEPT) {
+      this.positions.length = 0;
+      this.colors.length = 0;
+      this.indices.length = 0;
+      this.rows.length = 0;
+      this.rowAt.length = 0;
+      this.fillFlags.length = 0;
+      this.texels.length = 0;
+      this.textures.length = 0;
+      return;
+    }
+
+    for (let i = 0; i < count; i++) {
+      this.positions[i] = NO_FLOATS;
+      this.colors[i] = NO_WORDS;
+      this.indices[i] = NO_WORDS;
+      this.rows[i] = NO_FLOATS;
+      this.texels[i] = null;
+      this.textures[i] = null;
+    }
   }
 
   /** Whether the instance holds a copy of a texture the draw names none of. */
