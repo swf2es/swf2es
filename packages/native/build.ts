@@ -108,6 +108,13 @@ const BINARIES: Binary[] = [
     ],
     note: "; jxrlib is under the BSD 2-Clause License",
   },
+  {
+    path: "image",
+    modules: { binary: "image" },
+    imports: [],
+    vendored: [join(vendor, "wuffs/release/c/wuffs-v0.4.c"), join(vendor, "wuffs/LICENSE")],
+    note: "; Wuffs is under the Apache License 2.0 or the MIT License",
+  },
 ];
 
 /** Our notice for the LZMA SDK, which has no licence file to copy. */
@@ -271,6 +278,7 @@ function notices(): string {
       SWIFTSHADER_RASTER,
     ],
     ["@swf2es/native/atf: jxrlib", readFileSync(join(vendor, "jxrlib/LICENSE"), "utf8")],
+    ["@swf2es/native/image: Wuffs", readFileSync(join(vendor, "wuffs/LICENSE"), "utf8")],
     ["@swf2es/native: Zig's standard library and compiler-rt", ZIG],
   ];
 

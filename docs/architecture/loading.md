@@ -18,7 +18,8 @@ different sequence: progress precedes its construction, so a listener it
 installs in frame 1 sees only `init` and `complete`.
 
 PNG, JPEG and GIF files use the same Loader queue, sniffed from their bytes
-and decoded through the host's image decoder. The content is a `Bitmap` with
+and decoded through the host's image decoder (the browser's, or Wuffs' where
+there is none, as `bitmaps.md` says). The content is a `Bitmap` with
 its own `loaderInfo` and `root`; image dimensions and MIME type become available
 after progress and before `INIT`. SWF-only metadata throws Error #2098 for an
 image, and dimensions throw #2099 before any content is ready. Alpha capability

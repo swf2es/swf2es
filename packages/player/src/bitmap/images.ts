@@ -1,7 +1,9 @@
 // The images in a SWF's JPEG tags, decoded when the SWF is linked, before
 // its scripts run, so that a bitmap class's constructor finds its pixels
 // at hand as Flash's does. The host may give a decoder; the browser's
-// serves otherwise, and without either an image is one Flash cannot read.
+// serves otherwise, and where there is no browser's (node, Deno, Bun),
+// Wuffs' in @swf2es/native/image. A host that gives null decodes none,
+// and every image is then one Flash cannot read.
 import {
   type BitmapCharacter,
   type BitmapPixels,
@@ -66,6 +68,64 @@ export async function decodeInBrowser(
   } catch {
     return null;
   }
+}
+
+/**
+ * The player's decoder unless its host gives one: the browser's
+ * (decodeInBrowser) where there is a 2D canvas to draw on, and elsewhere
+ * decodeNatively, which gives the same pixels as Chrome's decoders.
+ */
+export function decodeImage(
+  data: Uint8Array,
+  format: "jpeg" | "png" | "gif",
+): Promise<DecodedImage | null> {
+  return hasCanvas2d() ? decodeInBrowser(data, format) : decodeNatively(data, format);
+}
+
+let canvas2d: boolean | null = null;
+
+/**
+ * Whether decodeInBrowser can draw: Deno has createImageBitmap and an
+ * OffscreenCanvas, but no 2D context on it. Asked once.
+ */
+function hasCanvas2d(): boolean {
+  if (canvas2d === null) {
+    try {
+      canvas2d =
+        typeof createImageBitmap !== "undefined" &&
+        typeof OffscreenCanvas !== "undefined" &&
+        new OffscreenCanvas(1, 1).getContext("2d") !== null;
+    } catch {
+      canvas2d = false;
+    }
+  }
+
+  return canvas2d;
+}
+
+type NativeImage = typeof import("@swf2es/native/image");
+
+// A specifier in a variable, which no bundler follows, and comments that
+// tell Rspack, webpack and Vite to leave the import as it is, so that a
+// browser build carries none of the module's 250 KB.
+const NATIVE_IMAGE = "@swf2es/native/image";
+
+let native: Promise<NativeImage | null> | null = null;
+
+/**
+ * Wuffs' decoder, from @swf2es/native/image, which is loaded the first
+ * time it is asked for: never in a browser. Null where the module cannot be
+ * loaded or read the image.
+ */
+export async function decodeNatively(
+  data: Uint8Array,
+  format: "jpeg" | "png" | "gif",
+): Promise<DecodedImage | null> {
+  native ??= (
+    import(/* webpackIgnore: true */ /* @vite-ignore */ NATIVE_IMAGE) as Promise<NativeImage>
+  ).catch(() => null);
+  const module = await native;
+  return module ? module.decodeImage(data, format) : null;
 }
 
 /** The first frame's pixels as ImageDecoder gives them, in a format of four bytes a pixel; null for another. */

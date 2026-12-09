@@ -17,6 +17,34 @@ function unheardEvent(rt: Scripting["rt"], error: unknown): boolean {
   }
 }
 
+/** A run's System.gc: whether a SWF asked for a collection since the last frame. */
+export interface Collections {
+  asked: boolean;
+}
+
+/** A task of its own, after the job that asked for it. */
+const task = () => new Promise((done) => setTimeout(done, 0));
+
+/**
+ * V8's full collection, before the next frame, three times, each in a task
+ * of its own: V8 keeps what a job reached through a WeakRef alive until the
+ * job ends, so a collection within the frame would take nothing it
+ * touched; and after a SWF that allocated much in the same document, one
+ * collection, or now and then two, left the weak-listeners case's panels
+ * (15 of 30 runs failed with one, 3 of 40 with two, none of 140 with
+ * three). In adl, too, a weak listener collected at System.gc is heard no
+ * more from the next frame on. Nothing is collected where the engine
+ * gives no `gc` (Chrome without --js-flags=--expose-gc, node without
+ * --expose-gc).
+ */
+async function collect(): Promise<void> {
+  const gc = (globalThis as { gc?: () => void }).gc;
+  for (let i = 0; i < 3; i++) {
+    await task();
+    gc?.();
+  }
+}
+
 /**
  * Whether `swf` is played with a Scripting, as the web element decides: an
  * AS3 SWF with code, or with no code but buttons or fields that need its
@@ -45,7 +73,8 @@ function localSandbox(bytes: Uint8Array): string {
  * What a case's Scripting is given whoever plays it: its traces into
  * `trace`, the errors nothing caught into `uncaught`, and, played from
  * `fileUrl` (`file:///name.swf`, as Flash played it from disk), that URL
- * and its sandbox. `scripting` is the Scripting made with them.
+ * and its sandbox. `scripting` is the Scripting made with them, and its
+ * System.gc calls go into `collections`, for playFrames.
  */
 export function scriptingOptions(
   bytes: Uint8Array,
@@ -54,6 +83,7 @@ export function scriptingOptions(
   scripting: () => Scripting,
   fileUrl: string | undefined,
   air: boolean,
+  collections: Collections,
 ): ScriptingOptions {
   return {
     // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
@@ -64,6 +94,9 @@ export function scriptingOptions(
     sandboxType: fileUrl && !air ? localSandbox(bytes) : undefined,
     // A navigateToURL to "_self" would take the page itself away.
     navigate: null,
+    collectGarbage: () => {
+      collections.asked = true;
+    },
     // An ErrorEvent no listener heard (#2044) ends no run: Flash tells its debugger of it and
     // plays on, tracing nothing, and a test without a socket or a Context3D has many.
     onUncaught: (error) => {
@@ -99,19 +132,27 @@ export function avm1Options(
  * `player.start()`, which played the first: `frameDone` is called with
  * each frame where a host would draw it, at once after the frame's last
  * step, before anything the frame queued runs. `stop` throws the first
- * error nothing caught: a run ends after the frame it came in.
+ * error nothing caught: a run ends after the frame it came in. A frame
+ * whose System.gc asked for a collection (`collections`) has it before
+ * the next.
  */
 export async function playFrames(
   player: Player,
   scripting: Scripting | null,
   frames: number,
   stop: () => void,
+  collections: Collections,
   frameDone: (frame: number) => void,
 ): Promise<void> {
   for (let frame = 1; frame <= frames; frame++) {
     if (frame > 1) {
       // What a frame asked to load is linked between frames, as in a browser's.
       await scripting?.settled();
+      if (collections.asked) {
+        collections.asked = false;
+        await collect();
+      }
+
       player.tick();
       stop();
     }

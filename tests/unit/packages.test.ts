@@ -172,6 +172,28 @@ test("swf2es' bundle holds the packages whose notices it carries", () => {
   assert.deepEqual([...held].sort(), [...BUNDLED_PACKAGES].sort());
 });
 
+test("neither swf2es' bundle nor the Web Workers' tree holds @swf2es/native/image", () => {
+  // A run from the middle of Wuffs' binary, which no other module shares.
+  const binary = readFileSync(`${root}packages/native/dist/image/binary.js`, "utf8");
+  const start = binary.indexOf('"AGFzbQ') + 50_000;
+  const marker = binary.slice(start, start + 64);
+  const trees = [`${root}packages/swf2es/dist/`, `${root}packages/player-hosts/dist/thread/`];
+  for (const dist of trees) {
+    assert.ok(existsSync(dist), `no ${dist}: pnpm build`);
+    for (const file of readdirSync(dist, { recursive: true, encoding: "utf8" })) {
+      assert.doesNotMatch(file, /native\/(dist\/)?image\//, dist + file);
+      if (file.endsWith(".js")) {
+        assert.ok(!readFileSync(dist + file, "utf8").includes(marker), `${dist + file} holds it`);
+      } else if (file.endsWith(".js.map")) {
+        const { sources } = JSON.parse(readFileSync(dist + file, "utf8")) as { sources: string[] };
+        for (const source of sources) {
+          assert.doesNotMatch(source, /native\/dist\/image\//, dist + file);
+        }
+      }
+    }
+  }
+});
+
 test("the embedded avmplus ABCs are the submodule's", { skip }, () => {
   for (const library of LIBRARIES) {
     const source = readFileSync(root + library.module, "utf8");

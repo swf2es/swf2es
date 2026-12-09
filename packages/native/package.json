@@ -1,7 +1,7 @@
 {
   "name": "@swf2es/native",
   "version": "0.1.52",
-  "description": "swf2es's WebAssembly modules: bitmap kernels, MP3, ADPCM and Nellymoser decoding, zlib and LZMA, fill and line tessellation, and ATF textures",
+  "description": "swf2es's WebAssembly modules: bitmap kernels, MP3, ADPCM and Nellymoser decoding, zlib and LZMA, fill and line tessellation, ATF textures, and PNG, JPEG and GIF decoding",
   "keywords": [
     "swf",
     "flash",
@@ -9,7 +9,10 @@
     "zlib",
     "lzma",
     "mp3",
-    "tessellation"
+    "tessellation",
+    "png",
+    "jpeg",
+    "gif"
   ],
   "homepage": "https://swf2es.dev/",
   "bugs": "https://github.com/swf2es/swf2es/issues",
@@ -32,6 +35,10 @@
     "./compress": {
       "types": "./dist/compress/index.d.ts",
       "default": "./dist/compress/index.js"
+    },
+    "./image": {
+      "types": "./dist/image/index.d.ts",
+      "default": "./dist/image/index.js"
     },
     "./memory": {
       "types": "./dist/memory.d.ts",

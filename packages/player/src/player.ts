@@ -7,7 +7,7 @@ import { backgroundColor, definesImports, readSwf, type Swf } from "@swf2es/form
 import type { Avm1 } from "./avm1/avm1.js";
 import { Avm1Keyboard } from "./avm1/keyboard.js";
 import { Avm1Pointer } from "./avm1/pointer.js";
-import { decodeImages, decodeInBrowser } from "./bitmap/images.js";
+import { decodeImage, decodeImages } from "./bitmap/images.js";
 import { drawKernelFrame, drawKernelLetGo, drawKernelUsed } from "./bitmap/kernel.js";
 import { AdvanceWalk, walkChecks } from "./display/advance.js";
 import { Container, type DisplayObject, MovieClip, unloads } from "./display/display.js";
@@ -183,7 +183,7 @@ export class Player {
     const s = this.scripting;
     if (!s) {
       // Its bitmap fills' images, which a SWF with scripts decodes as it links.
-      await decodeImages(this.library, decodeInBrowser);
+      await decodeImages(this.library, decodeImage);
       if (this.avm1 && definesImports(this.swf)) {
         await this.avm1.importAssets(this.swf, this.library, this.avm1.url, this.root);
         this.root.enterFirstFrame();

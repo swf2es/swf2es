@@ -1,5 +1,6 @@
 // flash.system.System: statics about the player's memory, of which there
-// is nothing here to tell or do, and setClipboard.
+// is little here to tell or do (gc asks the host for a collection, where
+// it can make one), and setClipboard.
 import { avm2 } from "@swf2es/runtime";
 import { TEXT } from "../../../scripting/clipboard.js";
 import type { Scripting } from "../../../scripting.js";
@@ -79,7 +80,7 @@ export function systemNatives(s: Scripting): avm2.Natives {
     }
 
     static gc(): void {
-      // JavaScript's collector decides.
+      s.collectGarbage?.();
     }
 
     static pauseForGCIfCollectionImminent(_imminence: Value): void {
