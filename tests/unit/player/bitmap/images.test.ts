@@ -5,6 +5,7 @@ import { test } from "node:test";
 import type { Bitmap } from "../../../../packages/format/dist/index.js";
 import {
   type DecodedImage,
+  decodeImage,
   decodeImages,
   decodeInBrowser,
 } from "../../../../packages/player/dist/bitmap/images.js";
@@ -12,6 +13,7 @@ import type {
   BitmapCharacter,
   Library,
 } from "../../../../packages/player/dist/display/timeline.js";
+import { pngCases, writePng } from "../../native-image/png.ts";
 
 function library(definitions: Bitmap[]): { library: Library; characters: BitmapCharacter[] } {
   const characters = definitions.map(
@@ -119,4 +121,23 @@ test("what WebCodecs refuses goes to the canvas", async () => {
       g[k] = v;
     }
   }
+});
+
+test("without a browser's canvas, the default decoder is Wuffs' (@swf2es/native/image)", async () => {
+  assert.equal((globalThis as Record<string, unknown>).OffscreenCanvas, undefined);
+  const c = pngCases().find((c) => c.colorType === 6 && c.depth === 16 && c.interlaced);
+  assert.ok(c);
+  const { png, rgba } = writePng(c);
+  const image = await decodeImage(png, "png");
+  assert.deepEqual(image && [image.width, image.height, image.rgba], [c.width, c.height, rgba]);
+
+  const { library: lib, characters } = library([
+    { id: 1, type: "image", format: "png", data: png, alpha: null, opaque: false },
+  ]);
+  await decodeImages(lib, decodeImage);
+  assert.deepEqual(
+    [characters[0].pixels?.width, characters[0].pixels?.height, characters[0].pixels?.transparent],
+    [c.width, c.height, true],
+  );
+  assert.equal(await decodeImage(Uint8Array.of(1, 2, 3), "jpeg"), null);
 });

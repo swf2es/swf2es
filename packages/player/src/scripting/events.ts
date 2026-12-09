@@ -14,9 +14,88 @@ export const AT_TARGET = 2;
 const BUBBLING_PHASE = 3;
 
 export interface Listener {
+  /** The function it calls, or null for a weak listener's, which `weak` refers to. */
   fn: Value;
   capture: boolean;
   priority: number;
+  /**
+   * A weak listener's function (useWeakReference), which it does not keep alive: once that is
+   * collected, the listener is gone, as Flash's is once its collector has run.
+   */
+  weak?: WeakRef<object>;
+}
+
+/** The events Flash broadcasts to every display object that listens, on the display list or not, target only. */
+export const BROADCAST = new Set(["enterFrame", "frameConstructed", "exitFrame", "render"]);
+/**
+ * The events Flash broadcasts to every EventDispatcher that listens, display
+ * object or not, target only: the player's activation, which, unlike a
+ * frame's events, holds no listener alive (Scripting.activationTargets).
+ */
+export const ACTIVATION = new Set(["activate", "deactivate"]);
+
+/** The function `l` calls: undefined for a weak listener whose function was collected. */
+export function handlerOf(l: Listener): Value | undefined {
+  return l.weak === undefined ? l.fn : l.weak.deref();
+}
+
+/** Whether a listener in `list` would be called: a strong one, or a weak one whose function lives. */
+export function hears(list: readonly Listener[] | undefined): boolean {
+  if (list === undefined) {
+    return false;
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    const weak = list[i].weak;
+    if (weak === undefined || weak.deref() !== undefined) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** Whether `list` has a strong listener, which keeps a broadcast's target alive. */
+export const holdsTarget = (list: readonly Listener[]) => list.some((l) => l.weak === undefined);
+
+/**
+ * `o`'s listeners for `type` changed: the broadcast of it holds `o` as
+ * those left ask, or no longer reaches it if none is. One a broadcast no
+ * longer reached (stopAll) stays so.
+ */
+export function listenersChanged(s: Scripting, o: AsObject, type: string): void {
+  const list = o.$listeners?.get(type) as Listener[] | undefined;
+  const none = list === undefined || list.length === 0;
+  if (BROADCAST.has(type)) {
+    if (none) {
+      s.broadcastTargets(type).delete(o);
+    } else {
+      s.broadcastTargets(type).hold(o, holdsTarget(list));
+    }
+  } else if (none && ACTIVATION.has(type)) {
+    s.activationTargets(type).delete(o);
+  }
+}
+
+/** `o`'s weak listeners for `type` whose function was collected taken off, as a dispatch finds them. */
+function dropCollected(s: Scripting, o: AsObject, type: string): void {
+  const list = o.$listeners?.get(type) as Listener[] | undefined;
+  if (list === undefined) {
+    return;
+  }
+
+  let kept = 0;
+  for (let i = 0; i < list.length; i++) {
+    const l = list[i];
+    if (l.weak === undefined || l.weak.deref() !== undefined) {
+      list[kept++] = l;
+    }
+  }
+
+  if (kept < list.length) {
+    list.length = kept;
+    listenersChanged(s, o, type);
+  }
 }
 
 /**
@@ -84,21 +163,35 @@ function invoke(
   // events reach thousands of objects so.
   const listeners = list.length === 1 ? list : [...list];
   const count = listeners.length;
+  let collected = false;
   for (let i = 0; i < count; i++) {
     const l = listeners[i];
     if (l.capture !== (phase === CAPTURING_PHASE)) {
       continue;
     }
 
+    let fn = l.fn;
+    if (fn === null && l.weak !== undefined) {
+      fn = l.weak.deref();
+      if (fn === undefined) {
+        collected = true;
+        continue;
+      }
+    }
+
     try {
-      s.rt.call(l.fn, null, event);
+      s.rt.call(fn, null, event);
     } catch (error) {
-      s.reportUncaught(error, l.fn);
+      s.reportUncaught(error, fn);
     }
 
     if (event[f.stopped] === 2) {
-      return;
+      break;
     }
+  }
+
+  if (collected) {
+    dropCollected(s, o, event[f.type]);
   }
 }
 
@@ -109,12 +202,12 @@ function invoke(
  * each object put on the list or taken off, are made only where heard.
  */
 export function heard(target: AsObject, type: string, owner: AsObject = target): boolean {
-  if ((target.$listeners?.get(type) as Listener[] | undefined)?.length) {
+  if (hears(target.$listeners?.get(type))) {
     return true;
   }
 
   for (let d = displayOf(owner)?.parent; d; d = d.parent) {
-    if ((d.object?.$listeners?.get(type) as Listener[] | undefined)?.length) {
+    if (hears(d.object?.$listeners?.get(type))) {
       return true;
     }
   }
@@ -232,11 +325,6 @@ export function dispatchEvent(s: Scripting, target: AsObject, event: AsObject): 
 }
 
 /**
- * Broadcast targets held weakly, in the order first added: a listener for
- * ACTIVATE or DEACTIVATE keeps no object alive, nor its timeline playing.
- * One collected drops out as it goes.
- */
-/**
  * Each of `o`'s listeners that `drop` picks taken through AS3's removeEventListener, so that its
  * bookkeeping (activation targets, a microphone's resync) runs as for a script's own removal.
  */
@@ -245,21 +333,27 @@ export function removeListenersWhere(
   o: AsObject,
   drop: (fn: Value) => boolean,
 ): void {
-  const picked: [string, Listener][] = [];
+  const picked: [string, Value, boolean][] = [];
   for (const [type, list] of (o.$listeners as Map<string, Listener[]> | undefined) ?? []) {
     for (const listener of list) {
-      if (drop(listener.fn)) {
-        picked.push([type, listener]);
+      const fn = handlerOf(listener);
+      if (fn !== undefined && drop(fn)) {
+        picked.push([type, fn, listener.capture]);
       }
     }
   }
 
   const remove = s.rt.publicName("removeEventListener");
-  for (const [type, listener] of picked) {
-    s.rt.callProperty(o, remove, type, listener.fn, listener.capture);
+  for (const [type, fn, capture] of picked) {
+    s.rt.callProperty(o, remove, type, fn, capture);
   }
 }
 
+/**
+ * Broadcast targets held weakly, in the order first added: a listener for
+ * ACTIVATE or DEACTIVATE keeps no object alive, nor its timeline playing.
+ * One collected drops out as it goes.
+ */
 export class WeakTargets {
   private readonly refs = new Set<WeakRef<AsObject>>();
   private readonly byObject = new WeakMap<AsObject, WeakRef<AsObject>>();
@@ -298,5 +392,168 @@ export class WeakTargets {
     }
 
     return live;
+  }
+}
+
+/** A display object a broadcast reaches whose listeners are all weak, by when it first listened. */
+interface WeakTarget {
+  /** Null once it stopped listening or was collected. */
+  ref: WeakRef<AsObject> | null;
+  readonly seq: number;
+}
+
+/**
+ * The display objects a frame's broadcast reaches, in the order they first
+ * listened. As Flash's list, it keeps one with a strong listener for the
+ * event alive, on the display list or not, and one whose listeners are all
+ * weak only while something else does; that one hears the event until it
+ * is collected.
+ */
+export class BroadcastTargets {
+  /**
+   * Those with a strong listener, held, by when each first listened, in
+   * that order as a Map keeps its keys: with no weak ones, which is most
+   * often, a broadcast walks this alone, as cheap as a Set.
+   */
+  private strong = new Map<AsObject, number>();
+  /** The highest number in `strong`, or below. */
+  private lastStrong = -1;
+  /** Whether one came back to `strong` from weak, at the Map's end but not in its place. */
+  private unsorted = false;
+  /** Those with weak listeners only, in the same order. */
+  private weak: WeakTarget[] = [];
+  private readonly weakTargets = new WeakMap<AsObject, WeakTarget>();
+  /** The entries in `weak` left empty. */
+  private weakGone = 0;
+  private next = 0;
+
+  /** `o` listening, held strongly if `strong`; one already listening keeps its place. */
+  add(o: AsObject, strong: boolean): void {
+    const seq = this.strong.get(o);
+    if (seq !== undefined) {
+      if (!strong) {
+        this.strong.delete(o);
+        this.addWeak(o, seq);
+      }
+
+      return;
+    }
+
+    const target = this.weak.length > 0 ? this.weakTargets.get(o) : undefined;
+    if (target !== undefined) {
+      if (strong) {
+        this.dropWeak(o, target);
+        this.addStrong(o, target.seq);
+      }
+
+      return;
+    }
+
+    const next = this.next++;
+    if (strong) {
+      this.addStrong(o, next);
+    } else {
+      this.addWeak(o, next);
+    }
+  }
+
+  /** `o`, if it listens, held strongly if `strong`. */
+  hold(o: AsObject, strong: boolean): void {
+    if (this.strong.has(o) || (this.weak.length > 0 && this.weakTargets.has(o))) {
+      this.add(o, strong);
+    }
+  }
+
+  delete(o: AsObject): void {
+    if (this.strong.delete(o) || this.weak.length === 0) {
+      return;
+    }
+
+    const target = this.weakTargets.get(o);
+    if (target !== undefined) {
+      this.dropWeak(o, target);
+    }
+  }
+
+  /** Whether `o` listens, strongly or weakly. */
+  has(o: AsObject): boolean {
+    return this.strong.has(o) || (this.weak.length > 0 && this.weakTargets.has(o));
+  }
+
+  /** Those listening and alive, in order, found first: a listener may add or remove others. */
+  live(): AsObject[] {
+    if (this.unsorted) {
+      // Once for all that came back since the last broadcast, not once each.
+      this.strong = new Map([...this.strong].sort((a, b) => a[1] - b[1]));
+      this.unsorted = false;
+    }
+
+    const weak = this.weak;
+    if (weak.length === 0) {
+      return [...this.strong.keys()];
+    }
+
+    const live: AsObject[] = [];
+    let w = 0;
+    // forEach, as for-of makes an entry for each.
+    this.strong.forEach((seq, o) => {
+      while (w < weak.length && weak[w].seq < seq) {
+        this.reach(weak[w++], live);
+      }
+
+      live.push(o);
+    });
+    while (w < weak.length) {
+      this.reach(weak[w++], live);
+    }
+
+    this.compactWeak();
+    return live;
+  }
+
+  private reach(target: WeakTarget, live: AsObject[]): void {
+    const o = target.ref?.deref();
+    if (o !== undefined) {
+      live.push(o);
+    } else if (target.ref !== null) {
+      target.ref = null;
+      this.weakGone++;
+    }
+  }
+
+  private addStrong(o: AsObject, seq: number): void {
+    this.strong.set(o, seq);
+    if (seq > this.lastStrong) {
+      this.lastStrong = seq;
+    } else {
+      // Back from weak, it takes its place again at the next broadcast.
+      this.unsorted = true;
+    }
+  }
+
+  private addWeak(o: AsObject, seq: number): void {
+    const target: WeakTarget = { ref: new WeakRef(o), seq };
+    let at = this.weak.length;
+    while (at > 0 && this.weak[at - 1].seq > seq) {
+      at--;
+    }
+
+    this.weak.splice(at, 0, target);
+    this.weakTargets.set(o, target);
+  }
+
+  private dropWeak(o: AsObject, target: WeakTarget): void {
+    this.weakTargets.delete(o);
+    target.ref = null;
+    this.weakGone++;
+    this.compactWeak();
+  }
+
+  /** The empty entries given back once they are most of `weak`. */
+  private compactWeak(): void {
+    if (this.weakGone > 16 && this.weakGone * 2 > this.weak.length) {
+      this.weak = this.weak.filter((target) => target.ref !== null);
+      this.weakGone = 0;
+    }
   }
 }

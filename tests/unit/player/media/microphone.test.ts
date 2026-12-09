@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { avm2 } from "@swf2es/runtime";
 import type {
@@ -19,6 +21,9 @@ import { Scripting } from "../../../../packages/player/dist/scripting.js";
 import { bare } from "../../../player/cases.ts";
 import { libraryAbcs } from "../../../player/libraries.ts";
 import { compiler } from "../../../player/scripts.ts";
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
 
 const out = fileURLToPath(new URL("../../out/microphone/", import.meta.url));
 const wasm = await WebAssembly.compile(
@@ -417,6 +422,27 @@ test("a child's loopback and listeners go with it; the parent's loopback stays",
     assert.ok(!h.s.activationTargets("activate").live().includes(h.mic));
     stopMicrophones(h.s, parent);
     assert.equal(microphoneStates.get(h.mic)?.loopback, false);
+    assert.equal(h.opens[0].closed, 1);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    h.player.destroy();
+    h.s.destroy();
+  }
+});
+
+test("a weak sampleData listener collected closes the microphone at its next samples", async () => {
+  const h = await setup();
+  try {
+    const listen = () =>
+      h.call(h.mic, "addEventListener", "sampleData", { $f: () => {} }, false, 0, true);
+    listen();
+    assert.equal(h.opens.length, 1);
+    h.opens[0].events.state("granted");
+    h.player.tick();
+    // A task of its own: V8 keeps what this one made through a WeakRef until it ends.
+    await new Promise((done) => setTimeout(done, 0));
+    gc();
+    h.opens[0].events.samples(new Float32Array(4800), 48000);
     assert.equal(h.opens[0].closed, 1);
     assert.deepEqual(h.errors, []);
   } finally {

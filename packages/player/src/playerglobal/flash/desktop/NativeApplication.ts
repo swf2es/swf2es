@@ -8,7 +8,12 @@
 // has no window and was launched with no arguments, from nowhere.
 // What the values are where no host says: adl's (AIR 51.3).
 import { avm2 } from "@swf2es/runtime";
-import { dispatchEvent, dispatchToListener } from "../../../scripting/events.js";
+import {
+  dispatchEvent,
+  dispatchToListener,
+  handlerOf,
+  type Listener,
+} from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
 import { nativeWindowOf } from "../display/NativeWindow.js";
 import { addListener, removeListener } from "../events/EventDispatcher.js";
@@ -36,10 +41,10 @@ export function nativeApplicationNatives(s: Scripting): avm2.Natives {
   /** The launch, to each listener added since it was last handed out, at the frame's end. */
   const handOut = () => {
     const app = application as AsObject;
-    const listening = app.$listeners?.get(INVOKE) ?? [];
+    const listening: Listener[] = app.$listeners?.get(INVOKE) ?? [];
     for (const fn of awaiting.splice(0)) {
       // Taken off again before the frame ended, it hears nothing.
-      if (!listening.some((l: { fn: Value; capture: boolean }) => l.fn === fn && !l.capture)) {
+      if (!listening.some((l) => handlerOf(l) === fn && !l.capture)) {
         continue;
       }
 
@@ -85,8 +90,22 @@ export function nativeApplicationNatives(s: Scripting): avm2.Natives {
       return false;
     }
 
-    addEventListener(type: Value, fn: Value, useCapture: Value, priority: Value): void {
-      const added = addListener(s, this as unknown as AsObject, type, fn, useCapture, priority);
+    addEventListener(
+      type: Value,
+      fn: Value,
+      useCapture: Value,
+      priority: Value,
+      useWeakReference: Value,
+    ): void {
+      const added = addListener(
+        s,
+        this as unknown as AsObject,
+        type,
+        fn,
+        useCapture,
+        priority,
+        useWeakReference,
+      );
       if (added && type === INVOKE && !useCapture) {
         if (awaiting.length === 0) {
           s.afterExitFrame.push(handOut);

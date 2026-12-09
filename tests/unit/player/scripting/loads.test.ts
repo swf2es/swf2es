@@ -25,6 +25,7 @@ import { bare, innerSwf } from "../../../player/cases.ts";
 import { libraryAbcs } from "../../../player/libraries.ts";
 import { compiler } from "../../../player/scripts.ts";
 import * as w from "../../../swf-writer.ts";
+import { pngCases, writePng } from "../../native-image/png.ts";
 import { loadsSwfs } from "./name-order.ts";
 
 // This file's own out directory: the other test files compile at the same time.
@@ -1886,6 +1887,64 @@ test("image URL loads sniff bytes and publish Bitmap metadata after progress", {
   }
 
   assert.deepEqual(formats, ["png", "jpeg", "gif"]);
+  assert.deepEqual(errors, []);
+});
+
+test("in node, a loaded PNG, JPEG or GIF decodes with the default decoder, Wuffs'", {
+  skip,
+}, async (t) => {
+  const rgbaCase = pngCases().find((c) => c.colorType === 6 && c.depth === 8 && !c.interlaced);
+  assert.ok(rgbaCase);
+  const png = writePng(rgbaCase, 5);
+  const files = {
+    png: png.png,
+    jpeg: new Uint8Array(
+      readFileSync(new URL("../../native-image/baseline-420.jpg", import.meta.url)),
+    ),
+    gif: new Uint8Array(readFileSync(new URL("../../native-image/offset.gif", import.meta.url))),
+  };
+  let bytes = files.png;
+  const errors: unknown[] = [];
+  const s = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    onUncaught: (error) => errors.push(error),
+    url: "https://example.test/main.swf",
+    fetch: async () => ({ bytes, status: 200, headers: [], url: "https://example.test/image" }),
+  });
+  t.after(() => s.destroy());
+  await s.loadLibraries(libraryAbcs());
+
+  const sizes: number[][] = [];
+  for (const format of ["png", "jpeg", "gif"] as const) {
+    bytes = files[format];
+    const { loader, info, get, events } = loaderOf(s);
+    s.loads.requestLoadUrl(loader, "image");
+    await deliver(s);
+    assert.ok(events.includes("complete"), `${format}: ${events}`);
+    assert.equal(get(info, "contentType"), `image/${format}`);
+    const data = get(get(loader, "content"), "bitmapData");
+    sizes.push([get(data, "width"), get(data, "height")]);
+    if (format === "png") {
+      const pixel = (x: number, y: number) =>
+        s.rt.callProperty(data, s.rt.publicName("getPixel32"), x, y) >>> 0;
+      // Each pixel's alpha, as the PNG has it (its colours come back through premultiplication).
+      for (const [x, y] of [
+        [0, 0],
+        [7, 4],
+        [12, 10],
+      ]) {
+        const at: number = (y * rgbaCase.width + x) * 4;
+        const a: number = png.rgba[at + 3];
+        assert.equal(pixel(x, y) >>> 24, a, `alpha at ${x},${y}`);
+      }
+    }
+  }
+
+  assert.deepEqual(sizes, [
+    [rgbaCase.width, rgbaCase.height],
+    [37, 23],
+    [60, 40],
+  ]);
   assert.deepEqual(errors, []);
 });
 

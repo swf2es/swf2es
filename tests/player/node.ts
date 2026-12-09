@@ -36,6 +36,7 @@ import { buildJobs, type CaseJob, traced, traceLines, traceMismatch } from "./jo
 import { libraryAbcs } from "./libraries.ts";
 import {
   avm1Options,
+  type Collections,
   describe,
   playFrames,
   playsAvm1,
@@ -155,12 +156,21 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
   // As the page has it: Flash played the SWF from disk, beside its files.
   const fileName = job.url?.split("/").pop();
   const fileUrl = fileName === undefined ? undefined : `file:///${fileName}`;
+  const collections: Collections = { asked: false };
   let scripting: Scripting | null = null;
   try {
     const swf = readSwf(job.swf);
     if (playsAvm2(swf)) {
       const s: Scripting = new Scripting(await createCodegen(codegenWasm), {
-        ...scriptingOptions(job.swf, trace, uncaught, () => s, fileUrl, job.air ?? false),
+        ...scriptingOptions(
+          job.swf,
+          trace,
+          uncaught,
+          () => s,
+          fileUrl,
+          job.air ?? false,
+          collections,
+        ),
         air: job.air,
         apiVersion: job.apiVersion,
         swfVersion: swf.header.version,
@@ -200,7 +210,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
     player.quality = (job.quality ?? "high").toUpperCase();
     await player.start();
     stop();
-    await playFrames(player, scripting, job.frames, stop, () => player.undrawn());
+    await playFrames(player, scripting, job.frames, stop, collections, () => player.undrawn());
     return null;
   } catch (e) {
     return describe(e, scripting);

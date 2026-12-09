@@ -32,7 +32,7 @@ const wasm = await WebAssembly.compile(
 test("an orphan plays for a while, then stops where it is until put back", { skip }, async () => {
   // One held stops too, as the player cannot see what holds it, and carries
   // on when put back; one that listens for ENTER_FRAME, held by it in Flash
-  // too, plays on.
+  // too, plays on, and so does one held that listens weakly.
   const source = readFileSync(new URL("./OrphanAge.as", import.meta.url), "utf8");
   const scripting = new Scripting(await createCodegen(wasm), { print: () => {} });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
@@ -72,6 +72,15 @@ test("an orphan plays for a while, then stops where it is until put back", { ski
   // Stopped after its frame's script ran, not between an advance and the script.
   assert.equal(clip.scriptedFrame, clip.currentFrame);
   assert.ok(runsOf(listening) > 200, `one that listens plays on: ${runsOf(listening)} runs`);
+  // A weak listener holds nothing, but one held elsewhere plays on all the same, as in Flash.
+  const weaklyListening = scripting.rt.getProperty(
+    player.root.object as avm2.AsObject,
+    avm2.qname(avm2.publicNs, "weaklyListening"),
+  ) as avm2.AsObject;
+  assert.ok(
+    runsOf(weaklyListening) > 200,
+    `one held that listens weakly plays on: ${runsOf(weaklyListening)} runs`,
+  );
 
   // Put back, it plays on from the frame it stopped on.
   (player.root as unknown as Container).addChildAt(clip, 0);

@@ -30,3 +30,7 @@
 	path = vendor/jxrlib
 	url = https://github.com/swf2es/jxrlib.git
 	branch = master
+[submodule "vendor/wuffs"]
+	path = vendor/wuffs
+	url = https://github.com/swf2es/wuffs.git
+	shallow = true
