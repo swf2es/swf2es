@@ -18,6 +18,8 @@
 //   node tests/player/node.ts [case...]   check the cases, or those named
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { readSwf } from "@swf2es/format";
 import {
@@ -71,6 +73,13 @@ const NOT_IN_NODE: Record<string, string> = {
   "loader-images": IMAGES,
   "avm1-sound-lockroot": SOUND,
 };
+
+// A case's System.gc collects before the next frame (play.ts), as on the page, whose Chrome is
+// launched with --expose-gc: the weak-listeners case traces what a collection took.
+if (!("gc" in globalThis)) {
+  setFlagsFromString("--expose-gc");
+  Object.assign(globalThis, { gc: runInNewContext("gc") });
+}
 
 const names = process.argv.slice(2);
 
