@@ -12,9 +12,11 @@ import { compareImages } from "./compare.ts";
 
 /**
  * How far a channel of a CPU draw may be from the GPU's, by section 5's
- * table: 0 for solid fills and lines, and colour transforms, which is all
- * the CPU draws yet. Later slices pick by what a draw uses (bitmap fills,
- * blend layers, filters), as the table does.
+ * table: 0 for solid fills and lines, colour transforms, and bitmap fills
+ * nearest and smoothed, which is all the CPU draws yet (smoothed ones were
+ * given 1 to begin with, and measured at 0 on SwiftShader, whose sampler
+ * the kernel follows). Later slices pick by what a draw uses (blend
+ * layers, filters), as the table does.
  */
 export const TOLERANCE = 0;
 

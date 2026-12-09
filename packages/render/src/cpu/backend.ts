@@ -1,12 +1,20 @@
-import { RASTER_SNAP, RasterKernel, type RasterKernelOptions } from "@swf2es/native/render";
+import {
+  RASTER_MIRROR,
+  RASTER_REPEAT,
+  RASTER_SMOOTH,
+  RASTER_SNAP,
+  RasterKernel,
+  type RasterKernelOptions,
+  type RasterTexture,
+} from "@swf2es/native/render";
 import type { Backend, Target } from "../backend.js";
 import { CLEAR, type Commands, RUN } from "../commands.js";
 import type { Filters } from "../filters.js";
-import { type Geometries, samplesStage } from "../geometry.js";
+import type { Geometries } from "../geometry.js";
 import type { Keeps } from "../keeps.js";
 import type { Rows } from "../rows.js";
-import { DRAW, NORMAL, type SceneList, SNAP } from "../scene.js";
-import type { Textures } from "../textures.js";
+import { DRAW, MIRROR, NORMAL, REPEAT, type SceneList, SMOOTH, SNAP } from "../scene.js";
+import type { TextureData, Textures } from "../textures.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -15,6 +23,12 @@ import type { Textures } from "../textures.js";
  * (RenderView's drawAlone).
  */
 const TEXTURE_LIMIT = 32768;
+
+/** The widest and tallest texture the kernel reads (raster.zig's max_texture). */
+const TEXTURE_SIDE = 32767;
+
+/** How an entry reads its texture, which an entry of none says nothing by. */
+const SAMPLING = SMOOTH | REPEAT | MIRROR;
 
 export interface CpuBackendOptions extends RasterKernelOptions {
   /**
@@ -28,21 +42,32 @@ export interface CpuBackendOptions extends RasterKernelOptions {
   /**
    * Whether it takes what the registries list as added and removed, as a
    * backend that alone draws a view's frames must (true by default); false
-   * where another backend of the same view takes them.
+   * where another backend of the same view takes them. It then draws no
+   * textured fill: the other backend lets a texture's pixels go as it
+   * uploads them, and the lists that say when they changed are not its own.
    */
   drainsRegistries?: boolean;
 }
 
 /**
  * A backend that draws on the CPU (the CPU rasterizer's design, #1013):
- * BitmapData's draws in native's raster kernel (RasterKernel), one call
- * into it a draw, with the arithmetic of the WebGL backend's fill program
- * as SwiftShader computes it, from the same scene list, rows and
- * geometries. It draws CLEAR, and RUN of untextured fills under their
- * rows' transforms and colour transforms; `supports` says whether a
- * frame's commands ask for no more, and a draw whose commands ask for more
- * is drawn as nothing. It draws no stage frames, holds no textures and
+ * BitmapData's draws in native's raster kernel (RasterKernel), a draw set
+ * up once and drawn a band at a time, with the arithmetic of the WebGL
+ * backend's fill program as SwiftShader computes it, from the same scene
+ * list, rows and geometries. It draws CLEAR, and RUN of fills of one colour and of
+ * textures of their own (bitmap fills, as SwiftShader's sampler reads
+ * them) under their rows' transforms and colour transforms; `supports`
+ * says whether a frame's commands ask for no more, and a draw whose
+ * commands ask for more is drawn as nothing. It draws no stage frames and
  * never loses what it draws on.
+ *
+ * A texture's pixels stay its registry's: it never lets them go as a GPU
+ * does once it has uploaded them (TextureData's pixels), and the kernel's
+ * instance keeps a copy of each texture a draw named, made again only for
+ * pixels the registry listed as set since (pending), counted here as the
+ * texture's version, and let go of as the registry lists it removed. The
+ * instance let go of (release), the copies go with it, and the next draw
+ * copies in what it names from the registry.
  */
 export class CpuBackend implements Backend {
   /** The stage's samples a pixel, which no frame of its own is drawn with yet (execute). */
@@ -52,7 +77,12 @@ export class CpuBackend implements Backend {
   readonly textureLimit: number;
   /** Draws whose commands ask for more than it draws (`supports`), drawn as nothing. */
   unsupported = 0;
-  /** Draws the kernel could not take, out of memory or past its limits, drawn as nothing. */
+  /**
+   * Draws the kernel could not take, drawn as nothing: past its limits, or
+   * out of memory, as a draw is whose textures are more than its instance's
+   * 128 MiB together (one past some 30 million texels, or several that
+   * large), which a GPU with the memory draws.
+   */
   refused = 0;
   private width = 0;
   private height = 0;
@@ -64,6 +94,12 @@ export class CpuBackend implements Backend {
   private drawWidth = 0;
   private drawHeight = 0;
   private drawSamples = 1;
+  /** The stage fill program's uStage for the draw begun. */
+  private readonly stage = new Float32Array(4);
+  /** How many times each texture's pixels were added or set, by id: its version to the kernel. */
+  private readonly versions: number[] = [];
+  /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
+  private readonly named: (RasterTexture | undefined)[] = [];
 
   /** The raster kernel's options among `options`: SwiftShader's 4 sub-pixel bits by default. */
   constructor(options: CpuBackendOptions = {}) {
@@ -80,6 +116,16 @@ export class CpuBackend implements Backend {
   /** Whether the kernel holds an instance, with its memory, which a draw makes as it needs one. */
   get held(): boolean {
     return this.kernel.held;
+  }
+
+  /** The bytes of the textures' copies the kernel's instance holds. */
+  get textureBytes(): number {
+    return this.kernel.textureBytes;
+  }
+
+  /** How many times a texture's pixels were copied into the kernel's instance. */
+  get textureCopies(): number {
+    return this.kernel.textureCopies;
   }
 
   /**
@@ -136,17 +182,25 @@ export class CpuBackend implements Backend {
 
   /**
    * Whether it draws every command of a frame as the GPU does: CLEAR, and
-   * RUN in the normal blend of entries that sample no texture, are no
-   * mesh, plane, shader fill, radial gradient or advanced text, nor
-   * sample the stage's pixel, and whose geometries' arrays are held or
-   * whose geometries are gone (the GPU draws nothing for those). False for
-   * any other command or flag, and for a geometry whose arrays its registry
-   * let go of once a GPU copied them (Geometries.release). What it accepts
+   * RUN in the normal blend of entries that are no mesh, plane, shader
+   * fill, radial gradient or advanced text, whose geometries' arrays are
+   * held or whose geometries are gone (the GPU draws nothing for those),
+   * and whose textures, where they name any, are gone (nothing again) or
+   * hold bytes or one colour here: no line of the lines' texture, as a
+   * gradient's ramp is, no host image, no floats. False for any other
+   * command or flag, for a geometry whose arrays its registry let go of
+   * once a GPU copied them (Geometries.release), and for any texture where
+   * another backend takes the registries (drainsRegistries). What it accepts
    * the kernel may still refuse whole, as it reads the arrays: a fill whose
    * colours are not half its positions, an input past its 48 MiB, memory
    * it runs out of; such a draw is drawn as nothing and counted (refused).
    */
-  supports(commands: Commands, scene: SceneList, geometries: Geometries): boolean {
+  supports(
+    commands: Commands,
+    scene: SceneList,
+    geometries: Geometries,
+    textures: Textures,
+  ): boolean {
     const ops = commands.ops;
     for (let k = 0; k < commands.length; k++) {
       const at = k * 4;
@@ -156,7 +210,7 @@ export class CpuBackend implements Backend {
         case RUN:
           if (
             ops[at + 3] !== NORMAL ||
-            !runSupported(scene, geometries, ops[at + 1], ops[at + 1] + ops[at + 2])
+            !this.runSupported(scene, geometries, textures, ops[at + 1], ops[at + 1] + ops[at + 2])
           ) {
             return false;
           }
@@ -238,7 +292,7 @@ export class CpuBackend implements Backend {
       return pixels;
     }
 
-    if (!this.supports(commands, scene, geometries)) {
+    if (!this.supports(commands, scene, geometries, textures)) {
       this.unsupported++;
       return pixels;
     }
@@ -252,6 +306,13 @@ export class CpuBackend implements Backend {
     view[2] = -1 + (2 * target.x) / target.width;
     view[3] = -(1 - (2 * target.y) / target.height);
     this.unit = target.scale / target.pixel;
+    // And its uStage: a sample's place in the stage's pixels, which a collapsed fill reads its
+    // texture by (TARGET_TEXEL).
+    const stage = this.stage;
+    stage[0] = -target.x;
+    stage[1] = -target.y;
+    stage[2] = 1;
+    stage[3] = 1 / target.scale;
     this.drawWidth = width;
     this.drawHeight = height;
     this.drawSamples = samples;
@@ -278,9 +339,34 @@ export class CpuBackend implements Backend {
       // RUN: entries the GPU draws nothing for left out as it leaves them out (drawEntries).
       for (let i = ops[at + 1], end = i + ops[at + 2]; i < end; i++) {
         const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
-        if (data) {
-          const flags = scene.sampler[i] & SNAP ? RASTER_SNAP : 0;
-          kernel.fill(data.positions, data.colors, data.indices, rows.data, scene.row[i], flags);
+        if (!data) {
+          continue;
+        }
+
+        const sampler = scene.sampler[i];
+        const snap = sampler & SNAP ? RASTER_SNAP : 0;
+        const id = scene.texture[i];
+        if (id < 0) {
+          kernel.fill(data.positions, data.colors, data.indices, rows.data, scene.row[i], snap);
+          continue;
+        }
+
+        // A texture gone draws nothing, as on the GPU, which holds none for it then.
+        const texture = this.textureOf(textures, id);
+        if (texture) {
+          kernel.fill(
+            data.positions,
+            data.colors,
+            data.indices,
+            rows.data,
+            scene.row[i],
+            snap |
+              (sampler & SMOOTH ? RASTER_SMOOTH : 0) |
+              (sampler & REPEAT ? RASTER_REPEAT : 0) |
+              (sampler & MIRROR ? RASTER_MIRROR : 0),
+            data.texels ?? null,
+            texture,
+          );
         }
       }
     }
@@ -315,7 +401,7 @@ export class CpuBackend implements Backend {
     return false;
   }
 
-  /** It holds no textures to read. */
+  /** Its textures are the registry's pixels, which whoever set them holds: none are read from it. */
   readTexture(_id: number, _width: number, _height: number): Uint8Array | null {
     return null;
   }
@@ -375,7 +461,9 @@ export class CpuBackend implements Backend {
   /**
    * What the registries added, changed and removed since a backend last
    * looked, taken: the CPU reads a geometry's arrays from its registry as it
-   * draws, and keeps no copy to update. Unless another backend takes them.
+   * draws, and keeps no copy to update; a texture's pixels it reads there
+   * too, the kernel's copy of them made again for one set since, and let go
+   * of for one removed. Unless another backend takes them.
    */
   private take(geometries: Geometries, textures: Textures, keeps: Keeps): void {
     // TODO(cpu-raster phase 5): a view holding both backends must not let this one empty the
@@ -389,9 +477,49 @@ export class CpuBackend implements Backend {
     geometries.updated.length = 0;
     geometries.flattened.length = 0;
     geometries.removed.length = 0;
-    textures.pending.length = 0;
-    textures.removed.length = 0;
+    // Removed first: an id let go of and given to another texture since is in both lists.
+    const removed = textures.removed;
+    for (let k = 0; k < removed.length; k++) {
+      this.kernel.dropTexture(removed[k]);
+      this.named[removed[k]] = undefined;
+    }
+
+    // A version for every time a texture's pixels were set, never begun over, so that an id's
+    // next texture does not come to a version the kernel holds of the one before.
+    const pending = textures.pending;
+    const versions = this.versions;
+    for (let k = 0; k < pending.length; k++) {
+      versions[pending[k]] = (versions[pending[k]] ?? 0) + 1;
+    }
+
+    removed.length = 0;
+    pending.length = 0;
     keeps.removed.length = 0;
+  }
+
+  /**
+   * Texture `id` as the kernel takes it, its pixels where the registry holds
+   * them now; null for one that is gone.
+   */
+  private textureOf(textures: Textures, id: number): RasterTexture | null {
+    const data = textures.get(id);
+    if (!data) {
+      return null;
+    }
+
+    let texture = this.named[id];
+    if (!texture) {
+      texture = { id, generation: 0, version: 0, width: 0, height: 0, pixels: null, fill: 0 };
+      this.named[id] = texture;
+    }
+
+    texture.generation = textures.generation(id);
+    texture.version = this.versions[id] ?? 0;
+    texture.width = data.width;
+    texture.height = data.height;
+    texture.pixels = data.pixels as Uint8Array | null;
+    texture.fill = data.fill ?? 0;
+    return texture;
   }
 
   /** The kernel's draw begun over, cleared to `clear`, premultiplied ARGB, with no fills. */
@@ -403,44 +531,70 @@ export class CpuBackend implements Backend {
       view: this.view,
       unit: this.unit,
       clear,
+      stage: this.stage,
     });
   }
-}
 
-/** Whether entries `first` up to `end` of a RUN are all drawn as `supports` says. */
-function runSupported(
-  scene: SceneList,
-  geometries: Geometries,
-  first: number,
-  end: number,
-): boolean {
-  for (let i = first; i < end; i++) {
-    if (scene.kind[i] !== DRAW) {
-      continue;
-    }
+  /** Whether entries `first` up to `end` of a RUN are all drawn as `supports` says. */
+  private runSupported(
+    scene: SceneList,
+    geometries: Geometries,
+    textures: Textures,
+    first: number,
+    end: number,
+  ): boolean {
+    for (let i = first; i < end; i++) {
+      if (scene.kind[i] !== DRAW) {
+        continue;
+      }
 
-    // Untextured: SMOOTH, REPEAT and MIRROR, which sample a texture, and MESH, PLANE, SHADED and
-    // RADIAL_FILL refused with it.
-    if (scene.texture[i] >= 0 || scene.sampler[i] & ~SNAP) {
-      return false;
-    }
-
-    const id = scene.geometry[i];
-    const data = geometries.get(id);
-    if (!data) {
-      if (geometries.holds(id)) {
+      // MESH, PLANE, SHADED and RADIAL_FILL are other programs' draws.
+      if (scene.sampler[i] & ~(SNAP | SAMPLING)) {
         return false;
       }
 
-      continue;
+      const id = scene.geometry[i];
+      const data = geometries.get(id);
+      if (!data) {
+        if (geometries.holds(id)) {
+          return false;
+        }
+
+        continue;
+      }
+
+      if (data.glyphs || data.depths) {
+        return false;
+      }
+
+      const texture = scene.texture[i] < 0 ? null : textures.get(scene.texture[i]);
+      if (texture && !(this.drains && readable(texture))) {
+        return false;
+      }
     }
 
-    if (data.glyphs || data.depths || samplesStage(data)) {
-      return false;
-    }
+    return true;
+  }
+}
+
+/**
+ * Whether the kernel reads `texture` from what its registry holds: bytes
+ * for its size or one colour, within the kernel's limit, and a texture of
+ * its own, which a row's line (Rows.line), a gradient's ramp's, is not.
+ */
+function readable(texture: TextureData): boolean {
+  const { width, height, pixels } = texture;
+  if (texture.line !== undefined || texture.source) {
+    return false;
   }
 
-  return true;
+  if (!(width >= 1 && height >= 1 && width <= TEXTURE_SIDE && height <= TEXTURE_SIDE)) {
+    return false;
+  }
+
+  return pixels
+    ? pixels instanceof Uint8Array && pixels.length >= width * height * 4
+    : texture.fill !== null;
 }
 
 /** A clear colour's channel, 0 to 1, as a byte: GL's conversion of a float to a normalized byte. */
