@@ -50,6 +50,16 @@ package
 			var a:TextField = getChildAt(0) as TextField;
 			var b:TextField = getChildAt(1) as TextField;
 			var c:TextField = getChildAt(2) as TextField;
+			var fractional:TextField = getChildAt(3) as TextField;
+			fractional.visible = false;
+			var tagFormat:TextFormat = fractional.getTextFormat();
+			trace("fractional paragraph", tagFormat.leftMargin, tagFormat.rightMargin, tagFormat.indent,
+					tagFormat.leading, fractional.defaultTextFormat.indent, fractional.htmlText);
+			trace("zero sign", 1 / tagFormat.leading, 1 / fractional.defaultTextFormat.leading);
+			fractional.multiline = true;
+			fractional.htmlText = "<p>a</p><textformat rightmargin='1'><p>b</p></textformat>";
+			trace("mixed right margin", fractional.getTextFormat(0, 1).rightMargin,
+					fractional.getTextFormat(2, 3).rightMargin, fractional.getTextFormat().rightMargin);
 			trace("authored", a.text.length, a.defaultTextFormat.leftMargin, a.defaultTextFormat.indent);
 			a.htmlText = "<font color=\"#cc6600\">[ab] kab ab ba bak ab ba kab ab bak</font><br>";
 			a.autoSize = "left";

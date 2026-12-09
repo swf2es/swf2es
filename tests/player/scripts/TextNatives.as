@@ -13,10 +13,83 @@ package
 	{
 		public function TextNatives()
 		{
+			sameAssignments();
 			sheets();
 			styled();
 			runs();
 			paragraphs();
+			var field:TextField = new TextField();
+			for each (var html:String in ["a<font size='20'>b<font size='24'>c</font>d</font>e",
+					"a<font size='20'>b</font>c<font size='20'>d</font>e",
+					"<a href='x' target='a'>a</a><font size='20'>b</font><a href='x' target='b'>c</a>d",
+					"a<font size='20'>b</font><b>c</b>d", "a<font size='20'>b</font><textformat indent='4'>c</textformat>d"])
+			{
+				field.htmlText = html;
+				trace("nested fonts", field.htmlText);
+			}
+			field.multiline = true;
+			field.condenseWhite = true;
+			field.htmlText = " <b> a </b> <i> b </i><br>  c&#32; d&nbsp; e ";
+			trace("condensed HTML", field.text.split("\r").join("|"), field.getTextFormat(1, 2).bold);
+			field.condenseWhite = false;
+			trace("toggle after HTML", "[" + field.text.split("\r").join("|") + "]");
+			field.condenseWhite = true;
+			field.htmlText = "&#9;&#32;x  &#32;  y&#13;<b> z</b>";
+			trace("condensed entities", field.text, field.length, field.getTextFormat(field.length - 1).bold);
+			field.htmlText = "<li><b><br></b></li>x<font color='#113355'><br></font>";
+			trace("empty bullet", field.htmlText);
+		}
+
+		private function sameAssignments():void
+		{
+			var t:TextField = new TextField();
+			t.multiline = true;
+			t.htmlText = "<b>a</b><i>b</i>";
+			t.setSelection(1, 1);
+			t.text = "ab";
+			trace("same plain", t.getTextFormat(0, 1).bold, t.getTextFormat(1, 2).italic, t.selectionBeginIndex);
+
+			t.defaultTextFormat = new TextFormat("Assigned");
+			t.text = "ab";
+			trace("same plain after default", t.getTextFormat(0, 1).font, t.selectionBeginIndex);
+
+			t = new TextField();
+			t.multiline = true;
+			t.defaultTextFormat = new TextFormat("A", 12);
+			t.htmlText = "<p>x</p>";
+			t.replaceText(1, 2, "");
+			t.htmlText = '<P ALIGN="LEFT"><FONT FACE="A" SIZE="12" COLOR="#000000" LETTERSPACING="0" KERNING="0">x</FONT></P>';
+			trace("same literal HTML", t.length, t.selectionBeginIndex);
+
+			for each (var html:String in ["<p>x</p>", "<li>x</li>", "<textformat indent='2'><p>x</p></textformat>"])
+			{
+				t.htmlText = html;
+				t.replaceText(1, 2, "");
+				var same:String = t.htmlText;
+				t.htmlText = same;
+				trace("same HTML", t.length, t.selectionBeginIndex);
+				t.defaultTextFormat = new TextFormat();
+				t.htmlText = same;
+				trace("after default", t.length);
+			}
+			t.htmlText = "<b>x</b>y";
+			t.setSelection(0, 1);
+			t.styleSheet = new StyleSheet();
+			trace("attached sheet", t.length, t.selectionEndIndex);
+			t.htmlText = "<b>x</b>y";
+			t.setSelection(0, 1);
+			t.text = "xy";
+			trace("same styled text", t.htmlText, t.selectionBeginIndex, t.selectionEndIndex);
+			t.text = "uv";
+			trace("changed styled text", t.htmlText, t.selectionBeginIndex);
+			try
+			{
+				t.defaultTextFormat = new TextFormat();
+			}
+			catch (error:Error)
+			{
+				trace("styled default", error.errorID);
+			}
 		}
 
 		private function style(o:Object):String
@@ -111,6 +184,14 @@ package
 			{
 				trace("replaceText with a sheet", e.errorID);
 			}
+			var hidden:TextField = new TextField();
+			hidden.multiline = true;
+			hidden.styleSheet = sheet;
+			hidden.htmlText = "a<li class='gone'>b</li>c";
+			trace("hidden list item", hidden.text.split("\r").join("|"), hidden.length);
+			hidden.htmlText = "a<span class='gone'><li></li></span>c";
+			trace("list item in hidden span", hidden.text.split("\r").join("|"));
+
 			field.styleSheet = null;
 			trace("no sheet", field.styleSheet, field.htmlText);
 		}

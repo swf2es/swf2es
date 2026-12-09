@@ -52,6 +52,9 @@ jobs:
   test:
     name: test (${{ matrix.mode }}, ${{ matrix.part.name }})
     runs-on: ubuntu-latest
+    # The longest part, player, takes about 20 minutes, growing, and setup a few more with a cold
+    # oracle cache; a test that hangs fails the job instead of holding it for GitHub's six hours.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

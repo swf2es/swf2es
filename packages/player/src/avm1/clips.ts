@@ -103,8 +103,7 @@ export class ScriptClips {
     depth: number,
     [x, y, width, height]: [number, number, number, number],
   ): DisplayObject {
-    const field = new TextObject(null);
-    field.fonts = parent.library.fonts;
+    const field = new TextObject(null, true, parent.library);
     field.width = width;
     field.height = height;
     field.matrix = { ...field.matrix, tx: x, ty: y };

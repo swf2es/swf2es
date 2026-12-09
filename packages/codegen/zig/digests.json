@@ -1,9 +1,9 @@
 {
   "zig": "0.17.0",
-  "inputs": "7065461a69abe935b6ef35139f1de64daf69df6904a8eba293d35495e59f5c8d",
+  "inputs": "9dc2d4ce8a6924c810bb55a927ea1c7a789a55873ffb148bd1b0136d9a6c7dbf",
   "modules": {
-    "dist/codegen.wasm": "643b2e1486b5f11b162e7f6ad24c18117a09cfb426e362695ac6847f71c8de9b",
-    "dist-test/testing.wasm": "b1e6b94604befdeedf5354e8865b852e1218fd697a6bbf8c5d9aa479a021e403",
-    "dist-test/testing-poison.wasm": "a6420f0644b53dec0f49a46a3991a64727656e806ea93461f79a57d8f61d1e2b"
+    "dist/codegen.wasm": "136f71329a41d87a645724a957b8224f3990cc6b9bd5ed14084a8de69692007f",
+    "dist-test/testing.wasm": "c0763a664f4b885880732678028c88312e55761edb7910777a40624c05df2f84",
+    "dist-test/testing-poison.wasm": "85c0e138a538b12970226580191da7480689c34b93613cbc3c064d2a9bca046b"
   }
 }

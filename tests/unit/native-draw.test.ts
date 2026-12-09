@@ -128,6 +128,117 @@ test("the kernel draws what a draw a pixel at a time draws, every pixel", () => 
   assert.ok(kernel.drawn - before > 400 && skipped + kernel.drawn - before === 600);
 });
 
+test("smoothed minification draws the bilinear interior natively and composites every edge once", (t) => {
+  const kernel = drawKernel();
+  assert.ok(kernel);
+  const r = random(1337);
+  const source = store(r, 85, 67, true);
+  const m = { a: 0.75, b: 0, c: 0, d: 0.875, tx: 1.25, ty: 2.5 };
+
+  for (const clip of [null, { x: 8, y: 8, width: 40, height: 30 }]) {
+    const into = store(r, 74, 66, true);
+    const expected = copy(into);
+    const before: number = kernel.drawn;
+    drawBitmap(into, source, m, null, "normal", clip, true, true, null, 15);
+    assert.equal(kernel.drawn, before + 1);
+
+    const js = t.mock.method(kernel, "draw", () => "refused" as const);
+    drawBitmap(expected, source, m, null, "normal", clip, true, true, null, 15);
+    js.mock.restore();
+    assert.deepEqual(into.pixels, expected.pixels);
+    assert.equal(into.version, 1);
+    assert.equal(expected.version, 1);
+  }
+});
+
+test("tiny clipped draws halve only the source texels they need and reuse them until a write", (t) => {
+  const source = new BitmapStore(512, 512, true, 0xff123456);
+  const target = new BitmapStore(1, 1, true, 0);
+  const m = { a: 0.25, b: 0, c: 0, d: 0.25, tx: -40, ty: -60 };
+  const full = t.mock.method(source, "halfSize");
+  const part = t.mock.method(source, "clippedMip");
+  const draw = () => drawBitmap(target, source, m, null, "normal", null, false, true, null, 23);
+  draw();
+  assert.equal(part.mock.callCount(), 1);
+  const first = part.mock.calls[0].result;
+  assert.ok(first && first.width * first.height < 64);
+  assert.equal(target.getPixel32(0, 0), 0xff123456);
+  assert.equal(source.solidPixel, 0xff123456);
+  draw();
+  assert.equal(part.mock.calls[1].result, first);
+
+  source.setPixel32(162, 243, 0xffffffff);
+  draw();
+  assert.notEqual(part.mock.calls[2].result, first);
+  assert.equal(target.getPixel32(0, 0), 0xff204060);
+  assert.equal(full.mock.callCount(), 0);
+});
+
+test("larger repeated clips promote to a full native mip until the source changes", (t) => {
+  const kernel = drawKernel();
+  assert.ok(kernel);
+  const source = new BitmapStore(1024, 1024, false, 0);
+  // An opaque store after erase draws its stored RGB with alpha forced to 255.
+  source.pixels.fill(0x44112233);
+  source.holdsAlpha = true;
+  const opaqueCopy = t.mock.getter(source, "drawable");
+  const target = new BitmapStore(64, 64, true, 0);
+  const m = { a: 0.375, b: 0, c: 0, d: 0.375, tx: -5.25, ty: -9.5 };
+  const draw = () => drawBitmap(target, source, m, null, "normal", null, true, true, null, 23);
+  draw();
+  assert.equal(source.cachedHalf, null);
+  assert.equal(target.getPixel32(0, 0), 0xff112233);
+
+  const before = kernel.drawn;
+  draw();
+  assert.ok(source.cachedHalf);
+  assert.equal(kernel.drawn, before + 1);
+  assert.equal(target.getPixel32(0, 0), 0xff112233);
+
+  source.setPixel32(0, 0, 0xff99aabb);
+  draw();
+  assert.equal(source.cachedHalf, null);
+  assert.equal(opaqueCopy.mock.callCount(), 0);
+});
+
+test("clipped mip pixels and edge coverage match draws from complete mip levels", () => {
+  const r = random(1338);
+  const source = store(r, 160, 192, true);
+  const full = copy(source);
+  full.halfSize().halfSize().halfSize();
+  const cases = [
+    { a: 0.25, b: 0, c: 0, d: 0.25, tx: -3, ty: -7 },
+    { a: 0.375, b: 0, c: 0, d: 0.15, tx: 1.75, ty: 2.25 },
+    { a: -0.02, b: 0.23, c: 0.31, d: 0.04, tx: 2.5, ty: 0.25 },
+    { a: -0.125, b: 0, c: 0, d: -0.125, tx: 20.25, ty: 24.5 },
+  ];
+  for (const m of cases) {
+    for (const smooth of [false, true]) {
+      for (const blend of ["normal", "multiply", "alpha", "erase"]) {
+        for (const [x, y] of [
+          [0, 0],
+          [1, 2],
+          [15, 7],
+          [19, 23],
+          [60, 28],
+        ]) {
+          const clip = { x, y, width: 3, height: 2 };
+          const into = store(r, 66, 50, false);
+          const expected = copy(into);
+          drawBitmap(into, source, m, null, blend, clip, smooth, false, "bitmap", 14);
+          drawBitmap(expected, full, m, null, blend, clip, smooth, false, "bitmap", 14);
+          assert.deepEqual(
+            into.pixels,
+            expected.pixels,
+            JSON.stringify({ m, smooth, blend, x, y }),
+          );
+          assert.equal(into.version, expected.version);
+        }
+      }
+    }
+  }
+});
+
 test("wide source rows behind a small clip stay in JS only where copying costs more", () => {
   const kernel = drawKernel();
   assert.ok(kernel);

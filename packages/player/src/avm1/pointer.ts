@@ -11,7 +11,8 @@ import { ClipEvent } from "@swf2es/format";
 import { hitsOwnPoint, hitsPoint, toStage } from "../display/bounds.js";
 import {
   ButtonObject,
-  type Container,
+  CONTENT,
+  Container,
   type DisplayObject,
   MovieClip,
   parentage,
@@ -21,9 +22,11 @@ import { apply, invert } from "../display/geometry.js";
 import { type Drag, dragTo } from "../input/drag.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";
+import { maxScrollV } from "../text/layout.js";
 import type { Avm1 } from "./avm1.js";
 import { stateOf } from "./globals/TextField.js";
 
+type PickMode = "button" | "drop" | "scroll" | "wheel";
 type ButtonEvent = readonly [DisplayObject, number];
 
 /** Where an object the pointer holds was: its parent, its depth and its character. */
@@ -125,7 +128,7 @@ export class Avm1Pointer implements Pointer {
       const visible = d.visible;
       d.visible = false;
       try {
-        this.avm1.dropTargets.set(d, this.pick(x, y, true));
+        this.avm1.dropTargets.set(d, this.pick(x, y, "drop"));
       } finally {
         d.visible = visible;
       }
@@ -157,18 +160,35 @@ export class Avm1Pointer implements Pointer {
   }
 
   /**
-   * The wheel over the player: a move to `p` first, then Mouse's listeners'
-   * onMouseWheel with the delta and what is under the pointer. The SWF
-   * takes it where Mouse has listeners; the page scrolls otherwise.
+   * Flash scrolls a selectable field before Mouse.onMouseWheel. Several steps
+   * in one frame deliver one onScroller at the final position.
    */
   wheel(p: PointerState, delta: number): boolean {
     this.handle("move", p);
-    if (delta === 0 || !this.avm1.input.mouseHeard) {
-      return false;
+    const target = this.pick(p.x, p.y, "scroll");
+    const field =
+      target instanceof TextObject && target.selectable && target.mouseWheelEnabled ? target : null;
+    const max = field ? maxScrollV(field) : 1;
+    if (delta === 0) {
+      return max > 1;
     }
 
-    this.avm1.input.mouseWheel(delta, this.hover);
-    return true;
+    if (field && max > 1) {
+      const line = Math.max(1, Math.min(field.scrollV - delta, max));
+      if (line !== field.scrollV) {
+        field.scrollV = line;
+        field.invalidate(CONTENT);
+        field.scrollTold?.(field);
+        this.redraws++;
+      }
+    }
+
+    const heard = this.avm1.input.mouseHeard;
+    if (heard) {
+      this.avm1.input.mouseWheel(delta, this.pick(p.x, p.y, "wheel"));
+    }
+
+    return heard || max > 1;
   }
 
   /** The host broadcasts first, before either VM chooses the button an event reaches. */
@@ -533,8 +553,8 @@ export class Avm1Pointer implements Pointer {
    * clip in button mode there, searched from the topmost level down
    * (Ruffle's mouse_pick_avm1).
    */
-  private pick(x: number, y: number, any = false): DisplayObject | null {
-    return any || this.pickable ? this.targetAt(x, y, any) : null;
+  private pick(x: number, y: number, mode: PickMode = "button"): DisplayObject | null {
+    return mode === "drop" || this.pickable ? this.targetAt(x, y, mode) : null;
   }
 
   /** Whether this movie has a button or a clip in button mode under the host's pointer, not a field. */
@@ -545,7 +565,7 @@ export class Avm1Pointer implements Pointer {
 
   /** What a right click at (x, y) is on: what `_droptarget` would name there, the clip whose drawing is there. */
   contentAt(x: number, y: number): DisplayObject | null {
-    return this.targetAt(x, y, true);
+    return this.targetAt(x, y, "drop");
   }
 
   /** Whether this movie has a button or selectable field under the host's pointer. */
@@ -553,14 +573,14 @@ export class Avm1Pointer implements Pointer {
     return this.targetAt(x, y) !== null;
   }
 
-  private targetAt(x: number, y: number, any = false): DisplayObject | null {
+  private targetAt(x: number, y: number, mode: PickMode = "button"): DisplayObject | null {
     if (this.root) {
-      return this.pickIn(this.root, x, y, any);
+      return this.pickIn(this.root, x, y, mode);
     }
 
     const children = this.stage.children;
     for (let i = children.length - 1; i >= 0; i--) {
-      const found = this.pickIn(children[i], x, y, any);
+      const found = this.pickIn(children[i], x, y, mode);
       if (found) {
         return found;
       }
@@ -570,16 +590,27 @@ export class Avm1Pointer implements Pointer {
   }
 
   /**
-   * What `d` picks at (x, y): with `any`, as `_droptarget` names it, also
+   * What `d` picks at (x, y): in drop mode, as `_droptarget` names it, also
    * a clip whose own drawing is there, the topmost of what is in it
    * deciding, and one in button mode by its own drawing, not its hitArea.
    */
-  private pickIn(d: DisplayObject, x: number, y: number, any = false): DisplayObject | null {
+  private pickIn(
+    d: DisplayObject,
+    x: number,
+    y: number,
+    mode: PickMode = "button",
+  ): DisplayObject | null {
     if (!d.visible || d.clipDepth > 0 || d.maskOf) {
       return null;
     }
 
-    if (!any && d instanceof TextObject) {
+    if ((mode === "wheel" || mode === "scroll") && d instanceof TextObject) {
+      return (mode === "wheel" || d.selectable) && hitsOwnPoint(d, x, y, this.stage, true)
+        ? d
+        : null;
+    }
+
+    if (mode === "button" && d instanceof TextObject) {
       return d.selectable && hitsPoint(d, x, y, false, this.stage) ? d : null;
     }
 
@@ -587,8 +618,8 @@ export class Avm1Pointer implements Pointer {
     // there taking the pointer from it, then its hit test state, tested as
     // its child, whatever state it shows.
     if (d instanceof ButtonObject) {
-      const shown = this.pickChildren(d, x, y, any);
-      if (shown) {
+      const shown = this.pickChildren(d, x, y, mode);
+      if (shown || mode === "wheel") {
         return shown;
       }
 
@@ -615,34 +646,61 @@ export class Avm1Pointer implements Pointer {
     // A clip in button mode takes the pointer itself, its children's
     // buttons with it, where its hitArea, or else it, is drawn; where it
     // misses, its children may still be hit.
-    if (this.avm1.input.buttonMode(d)) {
-      const area = any ? null : this.avm1.input.hitArea(d);
+    if (mode !== "wheel" && this.avm1.input.buttonMode(d)) {
+      const area = mode === "drop" ? null : this.avm1.input.hitArea(d);
       if (hitsPoint(area ?? d, x, y, true, this.stage, true)) {
         return d;
       }
+
+      if (mode === "scroll") {
+        // With no explicit hitArea, its visible text counts as button artwork
+        // even in the blank part of a nonselectable field.
+        return !area && this.pickChildren(d, x, y, "wheel") ? d : null;
+      }
     }
 
-    const child = this.pickChildren(d, x, y, any);
+    const child = this.pickChildren(d, x, y, mode);
     // A clip's own drawing, as the drawing API makes it, below its children.
     return (
-      child ?? (any && d.drawing !== null && hitsOwnPoint(d, x, y, this.stage, true) ? d : null)
+      child ??
+      ((mode === "drop" || mode === "wheel") &&
+      d.drawing !== null &&
+      hitsOwnPoint(d, x, y, this.stage, true)
+        ? d
+        : null)
     );
   }
 
-  private pickChildren(d: Container, x: number, y: number, any: boolean): DisplayObject | null {
+  private pickChildren(d: Container, x: number, y: number, mode: PickMode): DisplayObject | null {
     const children = d.children;
     for (let i = children.length - 1; i >= 0; i--) {
       const child = children[i];
-      const found =
+      if (
         child instanceof MovieClip ||
         child instanceof ButtonObject ||
-        (!any && child instanceof TextObject)
-          ? this.pickIn(child, x, y, any)
-          : any && d instanceof MovieClip && this.drawnAt(child, x, y)
-            ? d
-            : null;
-      if (found) {
-        return found;
+        (mode !== "drop" && child instanceof TextObject)
+      ) {
+        const found = this.pickIn(child, x, y, mode);
+        if (found) {
+          return found;
+        }
+      } else if (mode === "wheel" && child.visible && child.clipDepth === 0 && !child.maskOf) {
+        // The global listener gets the owner of the artwork currently shown,
+        // including a button's visible records, independent of its hit area.
+        if (child instanceof Container) {
+          const found = this.pickChildren(child, x, y, mode);
+          if (found) {
+            return found;
+          }
+        } else if (hitsOwnPoint(child, x, y, this.stage, true)) {
+          for (let owner: DisplayObject | null = d; owner; owner = owner.parent) {
+            if (owner instanceof MovieClip) {
+              return owner;
+            }
+          }
+        }
+      } else if (mode === "drop" && d instanceof MovieClip && this.drawnAt(child, x, y)) {
+        return d;
       }
     }
 

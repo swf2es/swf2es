@@ -8,6 +8,8 @@
 package
 {
 	import flash.display.MovieClip;
+	import flash.text.StyleSheet;
+	import flash.text.TextField;
 
 	public class Main extends MovieClip
 	{
@@ -21,6 +23,16 @@ package
 			trace("by name", this["isPlaying"]);
 			trace("in", "isPlaying" in this);
 			trace("own", hasOwnProperty("isPlaying"));
+		}
+
+		public function setHtmlSize(field:TextField):void
+		{
+			field.htmlText = "<font size='140'><span class='large'>x</span></font>";
+		}
+
+		public function updateStyle(sheet:StyleSheet):void
+		{
+			sheet.setStyle(".large", {color: "#FF0000"});
 		}
 
 		pub function get isPlaying():String

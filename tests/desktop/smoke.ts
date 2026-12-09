@@ -706,7 +706,7 @@ async function air(): Promise<void> {
   // tells its response as AIR does, which its files do not.
   const served = await httpSite({ "/data.txt": ["text/plain", "served"] });
   await withApp(
-    { ...both, sockets: {} },
+    { ...both, sockets: {}, fitMovie: true },
     [
       "--log-sockets",
       "--ignore-certificate-errors=127.0.0.1",
@@ -735,6 +735,11 @@ async function air(): Promise<void> {
           ...(secure ? ["wss-address close", "wss-name"] : []),
         ].every((what) => stdout.some((l) => l.startsWith(`air: ${what}`)));
       await until("the AIR application", settled);
+      assert.equal(
+        await running.evaluate('document.getElementById("player").clientWidth === innerWidth'),
+        true,
+        "an AIR descriptor keeps its own window",
+      );
       for (const line of [
         "air: websocket open smoke",
         "air: websocket text pong",

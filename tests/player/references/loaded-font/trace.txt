@@ -1,1 +1,3 @@
 loaded font width true
+loaded bounds 2
+linked bounds unscrolled 2 true

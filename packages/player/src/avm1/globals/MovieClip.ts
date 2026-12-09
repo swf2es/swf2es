@@ -273,8 +273,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
         // A number, as in Flash 4: "false" is NaN, which leaves it be.
         const n = numberOf(value, version);
         if (n !== null) {
-          f.target.visible = n !== 0;
-          f.target.invalidate(TRANSFORM);
+          f.target.setVisible(n !== 0);
           if (n === 0) {
             f.movie.hidden(f.target);
           }

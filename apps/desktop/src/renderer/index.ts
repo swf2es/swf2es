@@ -47,6 +47,17 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const player = byId<Swf2esPlayerElement>("player");
 const welcome = byId<HTMLElement>("welcome");
 const failure = byId<HTMLElement>("failure");
+let fitMovie: boolean | undefined;
+
+function updateFit(): void {
+  player.classList.toggle("fit-movie", fitMovie === true && !airLaunch);
+}
+
+desktop.onFitMovie((enabled) => {
+  fitMovie = enabled;
+  updateFit();
+});
+
 let captureEpoch = -1;
 const captureHosts = new Map<number, CaptureHost | null>();
 desktop.capture.onStop((epoch) => {
@@ -115,6 +126,7 @@ function play(movie: OpenedMovie): void {
   embed(movie.params);
   welcome.hidden = true;
   player.hidden = false;
+  updateFit();
   player.load(movie.url).then(
     () => {
       if (generation === loadGeneration) {
@@ -202,6 +214,7 @@ if (state.stage3D) {
   });
 }
 
+fitMovie ??= state.fitMovie;
 useLibraries(state.libraries);
 started = true;
 const movie = pending === undefined ? state.movie : pending;

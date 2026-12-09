@@ -1,3 +1,6 @@
+fractional paragraph 0 1 -1 0 -1 <TEXTFORMAT LEFTMARGIN="0" RIGHTMARGIN="1" INDENT="-1" LEADING="0"><P ALIGN="LEFT"><FONT FACE="Pixel" SIZE="16" COLOR="#000000" LETTERSPACING="0" KERNING="0">a</FONT></P></TEXTFORMAT>
+zero sign Infinity Infinity
+mixed right margin 1 1 null
 authored 0 10 -10
 a format 10 -10 10 -10
 a text [ab] kab ab ba bak ab ba kab ab bak|

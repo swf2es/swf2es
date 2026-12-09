@@ -107,6 +107,7 @@ import { staticTextNatives } from "./flash/text/StaticText.js";
 import { styleSheetNatives } from "./flash/text/StyleSheet.js";
 import { textFieldNatives } from "./flash/text/TextField.js";
 import { textRendererNatives } from "./flash/text/TextRenderer.js";
+import { textSnapshotNatives } from "./flash/text/TextSnapshot.js";
 import { traceNatives } from "./flash/trace/Trace.js";
 import { contextMenuNatives } from "./flash/ui/ContextMenu.js";
 import { gameInputNatives } from "./flash/ui/GameInput.js";
@@ -210,6 +211,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...simpleButtonNatives(s),
     ...timerNatives(s),
     ...staticTextNatives(),
+    ...textSnapshotNatives(s),
     ...fontNatives(s),
     ...fontDescriptionNatives(s),
     ...tabStopNatives(s),

@@ -9,6 +9,7 @@ import {
   Container,
   type DisplayObject,
   MovieClip,
+  parentage,
   scriptWork,
 } from "../display/display.js";
 import { stopCameras } from "../media/camera.js";
@@ -42,6 +43,20 @@ export class Lifecycle {
    */
   private readonly orphans = new Map<number, Orphan>();
   private readonly madeThisFrame: DisplayObject[] = [];
+  private detachedQualities?: WeakMap<DisplayObject, string>;
+
+  /** AIR keeps a detached tree's raster quality until its root is reparented. */
+  detachedQuality(root: DisplayObject): string {
+    this.detachedQualities ??= new WeakMap();
+    const saved = this.detachedQualities.get(root);
+    if (saved !== undefined) {
+      return saved;
+    }
+
+    this.detachedQualities.set(root, this.s.quality);
+    return this.s.quality;
+  }
+
   /**
    * The children whose removal is being told of, by the error Flash throws
    * at a script that removes one again from a listener meanwhile: #2094
@@ -73,9 +88,28 @@ export class Lifecycle {
    * order, as Flash dispatches them.
    */
   added(display: DisplayObject): void {
-    this.dropOrphan(display.serial);
+    // A display object with no orphan entry has never been in the map.
+    if (display.orphanEntry !== null) {
+      this.dropOrphan(display.serial);
+    }
+
+    let checkedAt = -1;
+    let attached = false;
+    if (this.s.air) {
+      let root = display;
+      while (root.parent) {
+        root = root.parent;
+      }
+
+      checkedAt = parentage.changes;
+      attached = root === this.s.stage;
+      if (!attached) {
+        this.detachedQuality(root);
+      }
+    }
+
     this.dispatch(display.object, "added", true);
-    if (this.onStage(display)) {
+    if (checkedAt === parentage.changes ? attached : this.onStage(display)) {
       this.eachObject(display, (o) => this.dispatch(o, "addedToStage", false));
     }
   }
@@ -160,6 +194,15 @@ export class Lifecycle {
     this.dispatch(display.object, "removed", true);
     if (this.onStage(display)) {
       this.eachObject(display, (o) => this.dispatch(o, "removedFromStage", false));
+    }
+
+    if (this.s.air) {
+      if (display instanceof Container && display.children.length) {
+        this.detachedQualities ??= new WeakMap();
+        this.detachedQualities.set(display, this.s.quality);
+      } else {
+        this.detachedQualities?.delete(display);
+      }
     }
   }
 

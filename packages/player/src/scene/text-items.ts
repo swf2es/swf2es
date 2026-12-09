@@ -140,9 +140,19 @@ export class TextItems {
     color: ColorTransform | null,
     resolution: number,
     unit: number,
+    pixel: number,
   ): void {
     // Its colour as a multiplier, and that before the object's, in slots of its own: the row
     // made of them copies them.
+    if (item.kind === "highlight") {
+      // Flash paints selections in their own colour, even under a tinted parent.
+      if (color && color.aMul === 0 && color.aAdd === 0) {
+        return;
+      }
+
+      color = null;
+    }
+
     const tint = item.color;
     const own = this.itemColor;
     own.rMul = ((tint >>> 16) & 0xff) / 255;
@@ -189,25 +199,47 @@ export class TextItems {
       return;
     }
 
-    let m = this.rectPlace;
-    if (item.kind === "glyph") {
-      m = item.m;
+    let row: number;
+    if (item.kind === "underline") {
+      const a = places[at];
+      const b = places[at + 1];
+      const c = places[at + 2];
+      const d = places[at + 3];
+      const det = a * d - b * c;
+      if (det === 0) {
+        return;
+      }
+
+      // Flash snaps a horizontal underline in the target and keeps it one screen
+      // pixel thick. Under rotation its short side is normal to the baseline.
+      const step = pixel / unit;
+      const normal = (Math.sign(det) * step) / Math.hypot(a, b);
+      let x = a * item.x + c * item.y + places[at + 4];
+      let y = b * item.x + d * item.y + places[at + 5];
+      if (b === 0) {
+        y = (d > 0 ? Math.floor(y / step) : Math.ceil(y / step)) * step;
+      } else if (a === 0) {
+        x = (c > 0 ? Math.floor(x / step) : Math.ceil(x / step)) * step;
+      }
+
+      row = rows.add(a * item.width, b * item.width, -b * normal, a * normal, x, y, colored);
     } else {
-      m.a = item.width;
-      m.d = item.height;
-      m.tx = item.x;
-      m.ty = item.y;
+      let m = this.rectPlace;
+      if (item.kind === "glyph" || item.kind === "highlight") {
+        m = item.m;
+      } else {
+        m.a = item.width;
+        m.d = item.height;
+        m.tx = item.x;
+        m.ty = item.y;
+      }
+
+      row = placedRowAt(rows, places, at, m, colored);
     }
 
     this.geometries.use(geometry.id);
     // A glyph's outline on quarters of a stage pixel, as Flash places it.
-    scene.draw(
-      geometry.id,
-      placedRowAt(rows, places, at, m, colored),
-      NORMAL,
-      -1,
-      item.kind === "glyph" ? SNAP : 0,
-    );
+    scene.draw(geometry.id, row, NORMAL, -1, item.kind === "glyph" ? SNAP : 0);
   }
 
   /**

@@ -96,6 +96,8 @@ export interface DeviceMetrics {
   advance(char: string): number;
   ascent: number;
   descent: number;
+  /** Average character width in pixels, for the default tab grid. */
+  readonly averageWidth: number;
 }
 
 let canvas:
@@ -119,6 +121,12 @@ function context(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 }
 
 const measured = new Map<string, DeviceMetrics>();
+// Canvas has no average character width. Estimate it with the legacy OpenType
+// OS/2 xAvgCharWidth weights for lowercase Latin letters and a space.
+const AVERAGE_WEIGHTS = [
+  64, 14, 27, 35, 100, 20, 14, 42, 63, 3, 6, 35, 20, 56, 56, 17, 4, 49, 56, 71, 31, 10, 18, 3, 18,
+  2, 166,
+];
 
 /** The CSS font a device format is measured and drawn in. */
 export function cssFont(font: string, size: number, bold: boolean, italic: boolean): string {
@@ -151,6 +159,7 @@ export function deviceMetrics(
     const widths = new Map<string, number>();
     c.font = css;
     const box = c.measureText("Mg");
+    let average: number | undefined;
     metrics = {
       advance: (char) => {
         let w = widths.get(char);
@@ -162,11 +171,28 @@ export function deviceMetrics(
 
         return w;
       },
+      get averageWidth() {
+        if (average === undefined) {
+          let sum = 0;
+          for (let i = 0; i < AVERAGE_WEIGHTS.length; i++) {
+            sum += this.advance("abcdefghijklmnopqrstuvwxyz "[i]) * AVERAGE_WEIGHTS[i];
+          }
+
+          average = sum / 1000;
+        }
+
+        return average;
+      },
       ascent: box.fontBoundingBoxAscent ?? size * 0.9,
       descent: box.fontBoundingBoxDescent ?? size * 0.2,
     };
   } else {
-    metrics = { advance: () => size / 2, ascent: size * 0.9, descent: size * 0.2 };
+    metrics = {
+      advance: () => size / 2,
+      averageWidth: size / 2,
+      ascent: size * 0.9,
+      descent: size * 0.2,
+    };
   }
 
   measured.set(key, metrics);

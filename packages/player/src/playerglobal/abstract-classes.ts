@@ -32,7 +32,6 @@ const ABSTRACT = [
   "flash.system::System",
   "flash.system::Worker",
   "flash.system::WorkerDomain",
-  "flash.text::TextSnapshot",
   "flash.text.engine::TextLineMirrorRegion",
   "flash.ui::Keyboard",
   "flash.ui::Mouse",
@@ -40,7 +39,11 @@ const ABSTRACT = [
 ];
 
 /** Also restricted: a script's subclass is refused too, naming itself. */
-const RESTRICTED = ["flash.display3D::VertexBuffer3D", "flash.ui::GameInputControl"];
+const RESTRICTED = [
+  "flash.display3D::VertexBuffer3D",
+  "flash.text::TextSnapshot",
+  "flash.ui::GameInputControl",
+];
 
 /**
  * Restricted display classes, whose own `new` displayFor refuses: a script's

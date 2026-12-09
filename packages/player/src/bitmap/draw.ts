@@ -2,7 +2,7 @@
 // over its own bounds alone, then composited as a bitmap is
 // (composite.ts). AS3's BitmapData.draw and AVM1's share it.
 
-import { bounds } from "../display/bounds.js";
+import { paintBounds } from "../display/bounds.js";
 import { Container } from "../display/container.js";
 import { type DisplayObject, pickWork } from "../display/display.js";
 import { transformRect } from "../display/geometry.js";
@@ -55,7 +55,7 @@ function drawObject(
   // pixel wider for anti-aliasing and as far as its filters draw past it,
   // within the clip and the bitmap; the snapshot's cost is then the
   // object's size, not the bitmap's.
-  const local = bounds(d, true);
+  const local = paintBounds(d, true);
   if (!local) {
     return;
   }

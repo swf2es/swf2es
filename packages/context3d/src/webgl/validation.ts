@@ -20,8 +20,9 @@ export function validateIndices(index: BufferState, first: number, count: number
   }
 
   let ranges = index.ranges;
-  // Both parts are at most the buffer's length (524287), so these keys are exact and distinct.
-  const key = count >= MIN_RANGE ? first * (values.length + 1) + count : -1;
+  // Large AIR buffers can exceed the range where packing two offsets is exact.
+  const key =
+    count >= MIN_RANGE && values.length <= 2 ** 26 ? first * (values.length + 1) + count : -1;
   if (key >= 0 && index.checkedVersion === index.version) {
     if (!ranges && index.checkedCount >= MIN_RANGE) {
       ranges = new Map();

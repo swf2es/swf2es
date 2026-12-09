@@ -108,6 +108,7 @@ interface Shot {
 interface Run {
   trace: string[];
   error: string | null;
+  corner: number[];
   shots: Shot[];
 }
 
@@ -151,11 +152,25 @@ function halves(image: Image, rows: number): { mean: number; off: number } {
  * The glowing line's bitmap along its middle: each column's mean channel, the most any strays
  * from their median, where tiles drawn apart would part, as the line is the same all along.
  */
-function line(image: Image, resolution: number): number {
+function line(image: Image, resolution: number, checkGlow: boolean): number {
   const x0 = Math.ceil((LINE.x + 20) * resolution);
   const x1 = Math.floor((LINE.x + LINE.width - 20) * resolution);
   const y0 = Math.round(LINE.bitmap * resolution);
   const rows = Math.floor(LINE.rows * resolution);
+  if (checkGlow) {
+    // Inside the glow but above the stroke, the bitmap should have the vector line's colour.
+    const row = Math.floor((LINE.bitmap + 0.5) * resolution);
+    const at = (row * image.width + x0) * 4;
+    const reference = at + Math.round(10 * resolution) * image.width * 4;
+    assert.ok(image.data[reference + 2] < 200, "missing vector glow");
+    for (let channel = 0; channel < 3; channel++) {
+      assert.ok(
+        Math.abs(image.data[at + channel] - image.data[reference + channel]) < 16,
+        "missing bitmap glow",
+      );
+    }
+  }
+
   const columns: number[] = [];
   for (let x = x0; x < x1; x++) {
     let total = 0;
@@ -193,7 +208,7 @@ const bytes = (width: number, height: number, zoom: number) =>
  * What the bitmaps shown hold at a step: the art's (180 by 216 shown at 200/180 a stage pixel),
  * the one drawn into each frame (60 by 40 at 1.25), the one disposed on frame 25 (40 by 30 at
  * 1.4), the one scaled up on frame 12 (40 by 30, at 1 then 1.4), the one a pixel is set in on
- * frame 15 (30 by 20 at 1.5) and the glowing line's (390 by 10 at 1); none for the one drawn
+ * frame 15 (30 by 20 at 1.5) and the glowing line's (700 by 440 at 1); none for the one drawn
  * from itself. After the lost context, only the one drawn into since.
  */
 function expected(resolution: number, name: string): number {
@@ -202,7 +217,7 @@ function expected(resolution: number, name: string): number {
   const spare = bytes(40, 30, resolution * 1.4);
   const grown = bytes(40, 30, resolution * (name === "2.7" ? 1 : 1.4));
   const poke = bytes(30, 20, resolution * 1.5);
-  const wide = bytes(390, 10, resolution);
+  const wide = bytes(700, 440, resolution);
   switch (name) {
     case "2.7":
       return art + live + spare + grown + poke + wide;
@@ -241,6 +256,7 @@ await withPage("displayBitmapsSwf", async (evaluate) => {
     }
 
     assert.equal(value.error, null, `${mode}: ${value.error}`);
+    assert.deepEqual(value.corner, [255, 255, 255, 255], `${mode}: first frame's stage corner`);
     const read = new Map<string, number[]>();
     for (const line of value.trace) {
       const [name, ...values] = line.split(" ");
@@ -267,7 +283,7 @@ await withPage("displayBitmapsSwf", async (evaluate) => {
         return {
           ...halves(image, Math.round(ART_ROWS * resolution)),
           bytes: shot.bytes,
-          line: line(image, resolution),
+          line: line(image, resolution, mode === "display" && !STEPS[i].lose),
           poke: region(image, POKE, resolution),
         };
       }),

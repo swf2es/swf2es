@@ -124,8 +124,10 @@ const CHECK_CASES = [
   "line-close-probes",
   "line-order",
   "scale9-changes",
+  "short-text-field",
   "text-advanced-draw",
   "text-autosize-text-later",
+  "text-snapshot-selection",
   "three-d-mixed",
 ];
 const listed = drawer === "cpu" ? CPU_CASES : drawer === "check" ? CHECK_CASES : [];

@@ -60,6 +60,12 @@ const NOT_IN_NODE: Record<string, string> = {
   "line-close":
     "traces pixels of a draw with a gradient fill, which the CPU drawer draws as nothing " +
     "till gradients (slice 2b)",
+  "short-text-field":
+    "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
+    "draws as nothing till text (slice 4d)",
+  "text-snapshot-selection":
+    "traces pixels of a draw masked by selected static text, which the CPU drawer draws as " +
+    "nothing till masks (slice 3a)",
   "bitmap-encode-jpeg": IMAGES,
   "bitmap-symbols": IMAGES,
   "loader-image-alpha": IMAGES,

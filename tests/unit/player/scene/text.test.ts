@@ -1,9 +1,11 @@
 // How the renderer draws text: where a field clips what it lays out.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TextObject } from "../../../../packages/player/dist/display/display.js";
 import {
   deviceRasterScale,
   deviceTextResolution,
+  fieldItems,
   overruns,
 } from "../../../../packages/player/dist/scene/text.js";
 
@@ -61,4 +63,18 @@ test("text that only meets its field's edge, the field's size rounded off from t
   const inner = { left: 2, top: 2, width: width - 4, height: 20 };
   assert.equal(overruns(inner, 2, 2, 1202 / 20, 14), false);
   assert.equal(overruns(inner, 2, 2, 1203 / 20, 14), true);
+});
+
+test("device text resumes in a new run at a tab stop", () => {
+  const field = new TextObject(null);
+  field.model.defaultFormat = { ...field.model.defaultFormat, tabStops: [30] };
+  field.model.setText("a\tb");
+  const items = fieldItems(field, { advanced: false, clip: null, clipFrom: 0, clipTo: 0 });
+  assert.deepEqual(
+    items.filter((item) => item.kind === "device").map((item) => [item.text, item.x]),
+    [
+      ["a", 2],
+      ["b", 32],
+    ],
+  );
 });

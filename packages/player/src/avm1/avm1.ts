@@ -730,7 +730,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       avm1.DONT_ENUM,
     );
     // Last, as Flash defines it: _global's names are enumerated from the last defined.
-    realm.global.define("TextSnapshot", textSnapshotClass(realm), avm1.DONT_ENUM);
+    realm.global.define("TextSnapshot", textSnapshotClass(realm, this), avm1.DONT_ENUM);
     this.adopt(main);
     this.made(root);
     const face = root.avm1;
@@ -768,6 +768,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.swfs.set(library, swf);
     library.avm1 = {
+      legacyHtmlFontCap: this.standalone && swf.version < 12,
       placing: (display, places, place) => {
         // Only a clip's is read, as it is made: a shape's would wait for the collector.
         if (display instanceof MovieClip) {

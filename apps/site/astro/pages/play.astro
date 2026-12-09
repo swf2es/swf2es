@@ -105,27 +105,34 @@ const failure = `(() => {
     <noscript><p class="status error">The player needs JavaScript, which this browser has turned off.</p></noscript>
 
     <section class="controls" aria-label="Player controls">
-      <label title="How smoothly edges and bitmaps are drawn: Low is the fastest, Best the smoothest">Quality
-        <select id="quality">
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high" selected>High</option>
-          <option value="best">Best</option>
-        </select>
-      </label>
-      <label title="How the SWF fits the player">Scale
-        <select id="scale">
-          <option value="showAll" selected>Show all</option>
-          <option value="noBorder">No border</option>
-          <option value="exactFit">Exact fit</option>
-          <option value="noScale">No scale</option>
-        </select>
-      </label>
-      <label title="Turns Stage3D (GPU 3D for SWFs that use it) on or off, restarting the SWF"><input id="stage3d" type="checkbox"> Stage3D</label>
-      <button id="reload" type="button" title="Plays the SWF again from the start" disabled>Restart</button>
-      <button id="close" type="button" title="Stops and closes the SWF" disabled>Close</button>
-      <button id="fullscreen" type="button" title="Fills the screen with the player">Full screen</button>
-      <button id="meter-toggle" class="toggle" type="button" aria-pressed="false" aria-keyshortcuts="Control+Shift+F" title="Shows or hides the performance meter (fps, frame time, memory). Ctrl+Shift+F shows it, moves it through the corners, then hides it">Show stats</button>
+      <div class="control-settings">
+        <label title="How smoothly edges and bitmaps are drawn: Low is the fastest, Best the smoothest">Quality
+          <select id="quality">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high" selected>High</option>
+            <option value="best">Best</option>
+          </select>
+        </label>
+        <label title="How the SWF fits the player">Scale
+          <select id="scale">
+            <option value="showAll" selected>Show all</option>
+            <option value="noBorder">No border</option>
+            <option value="exactFit">Exact fit</option>
+            <option value="noScale">No scale</option>
+          </select>
+        </label>
+      </div>
+      <div class="render-switches">
+        <label title="Enables GPU 3D for SWFs that use Stage3D. Changing this restarts the SWF."><input id="stage3d" type="checkbox" role="switch"> Enable Stage3D</label>
+        <label title="Renders vector art drawn into bitmaps at display resolution. Changing this restarts the SWF."><input id="sharp-bitmaps" type="checkbox" role="switch"> Sharp Bitmaps</label>
+      </div>
+      <div class="playback-controls">
+        <button id="reload" type="button" title="Plays the SWF again from the start" disabled>Restart</button>
+        <button id="close" type="button" title="Stops and closes the SWF" disabled>Close</button>
+        <button id="fullscreen" type="button" title="Fills the screen with the player">Full screen</button>
+        <button id="meter-toggle" class="toggle" type="button" aria-pressed="false" aria-keyshortcuts="Control+Shift+F" title="Shows or hides the performance meter (fps, frame time, memory). Ctrl+Shift+F shows it, moves it through the corners, then hides it">Show stats</button>
+      </div>
     </section>
 
     <div class="panels">
@@ -155,16 +162,13 @@ const failure = `(() => {
     <section class="panel about" aria-labelledby="about-title">
       <h2 id="about-title">What to expect</h2>
       <ul>
-        <li><strong>ActionScript 3</strong> (AVM2) runs, compiled to JavaScript as the SWF loads. A camera plays in a Video; video streams (NetStream) are not implemented.</li>
-        <li><strong>Stage3D is off until you tick it.</strong> Tick Stage3D in the player controls before opening a Stage3D SWF; changing it restarts the current SWF. It needs WebGL 2.</li>
-        <li><strong>ActionScript 1 and 2</strong> (AVM1) run too, compiled to JavaScript, including clips and their events, buttons, mouse and keyboard input, drawing, editable text fields and CSS, sound, filters and blend modes, <code>BitmapData</code>, <code>SharedObject</code>, and loading with <code>loadMovie</code>, <code>MovieClipLoader</code>, <code>LoadVars</code> and <code>XML</code>. File dialogs and transfers through <code>FileReference</code>, browser scripting through <code>ExternalInterface</code>, HTTP remoting through <code>NetConnection</code>, and <code>LocalConnection</code> messaging between SWFs within one player (including AVM1 and AVM2) are supported. Compatibility is still incomplete: video streams and printing are not implemented, and some SWFs have rendering or interaction differences.</li>
-        <li><strong>No sockets.</strong> A browser cannot open TCP connections and this static site runs no relay, so <code>Socket</code> and <code>XMLSocket</code> fail as refused.</li>
-        <li><strong>Cross-origin loads.</strong> A SWF by URL, and whatever it loads from another site, arrive only where that server allows it (CORS headers).</li>
-        <li><strong>Files you open</strong> play as if from this site's <code>local/</code> folder, by their names: what one loads by a relative URL is not there, and each name keeps its own saved data (SharedObjects) in this browser.</li>
-        <li>The page keeps the code it compiled in this browser's IndexedDB, so a SWF starts faster next time.</li>
-        <li>ActionScript 3 links against avmplus' <code>builtin.abc</code> (MPL-2.0) and swf2es's own playerglobal, never Adobe's. See the <a href={`${base}notices/`}>licences</a>.</li>
+        <li><strong>ActionScript 1, 2 and 3</strong> run. Compatibility varies by SWF. See <a href={`${base}compatibility/`}>current coverage</a>.</li>
+        <li><strong>Stage3D</strong> requires WebGL 2. Changing Stage3D or Sharp Bitmaps restarts the SWF.</li>
+        <li><strong>SWFs that load other files</strong>, open their hosted URL so relative asset URLs resolve correctly. The server must allow cross-origin access (CORS).</li>
+        <li><strong>Sockets</strong> work through configured WebSocket relays. This demo has no relay configured. See <a href={`${base}docs/sockets-and-files/`}>socket setup</a>.</li>
+        <li><strong>Streamed video and printing</strong> are not yet supported.</li>
       </ul>
-      <p class="build">Build <code>{build}</code></p>
+      <p class="build">Build <code>{build}</code> · <a href={`${base}notices/`}>Licences</a></p>
     </section>
 </div>
 </StarlightPage>

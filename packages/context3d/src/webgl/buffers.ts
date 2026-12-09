@@ -3,9 +3,11 @@ import { Context3DError } from "../errors.js";
 
 import type { WebGLContext3D } from "./context.js";
 import { range } from "./state.js";
+import { WideVertices } from "./wide-buffers.js";
 
 export interface BufferState {
   handle: WebGLBuffer;
+  wide: WideVertices | null;
   indices: Uint16Array | null;
   uploaded: Uint8Array;
   prefix: number;
@@ -25,6 +27,7 @@ export interface VertexBinding {
   valid: boolean;
   /** Layout stored in the owned VAO, independent of whether this attribute is enabled. */
   applied: boolean;
+  packedVersion: number;
   checkedIndex: BufferState | null;
   checkedIndexVersion: number;
   checkedVertexVersion: number;
@@ -67,6 +70,11 @@ function uploadBuffer(
 
   state.indices?.set(data, start);
   uploaded(state, start, amount);
+  if (state.wide) {
+    state.wide.bytes.set(new Uint8Array(data.buffer), start * stride * 4);
+    return;
+  }
+
   gl.bindVertexArray(vao);
   gl.bindBuffer(target, handle);
   gl.bufferSubData(target, start * size * (stride === 0 ? 2 : 4), data);
@@ -103,6 +111,11 @@ function uploadBufferBytes(
   }
 
   uploaded(state, start, amount);
+  if (state.wide) {
+    state.wide.bytes.set(data.subarray(offset, offset + length), start * bytesPerEntry);
+    return;
+  }
+
   gl.bindVertexArray(vao);
   gl.bindBuffer(target, handle);
   gl.bufferSubData(target, start * bytesPerEntry, data, offset, length);
@@ -115,8 +128,9 @@ export function allocateBuffer(
   dynamic: boolean,
 ): Buffer3D {
   ctx.alive();
-  range(1, count - 1, stride === 0 ? 524287 : 65535);
-  range(0, stride, 64);
+  const countLimitPerBuffer = stride === 0 ? 983039 : 65535;
+  range(1, count - 1, ctx.ignoreResourceLimits ? 0x7fffffff : countLimitPerBuffer);
+  range(0, stride, ctx.ignoreResourceLimits ? 0x7fffffff : 64);
   const countLimit = stride === 0 ? ctx.limits.maxIndexBuffers : ctx.limits.maxVertexBuffers;
   const used = stride === 0 ? ctx.buffers.size - ctx.vertexBuffers : ctx.vertexBuffers;
   if (ctx.buffers.size >= ctx.limits.maxBuffers || used >= countLimit) {
@@ -128,6 +142,10 @@ export function allocateBuffer(
   const byteLimit = stride === 0 ? ctx.limits.maxIndexBufferBytes : ctx.limits.maxVertexBufferBytes;
   if (ctx.bufferBytes + bytes > ctx.limits.maxBufferBytes || usedBytes + bytes > byteLimit) {
     throw new Context3DError("limit", "Context3D experiment: buffer memory limit");
+  }
+
+  if (!Number.isSafeInteger(bytes)) {
+    throw new Context3DError("bufferAllocation", "Context3D cannot back this buffer size");
   }
 
   const gl = ctx.gl;
@@ -143,10 +161,36 @@ export function allocateBuffer(
   gl.bindVertexArray(ctx.vao);
   gl.bindBuffer(target, handle);
   gl.bufferData(target, bytes, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+  // Only oversized AIR buffers need to ask the driver before reserving their CPU copy.
+  if (
+    (count > countLimitPerBuffer || stride > 64) &&
+    gl.getBufferParameter(target, gl.BUFFER_SIZE) !== bytes
+  ) {
+    gl.deleteBuffer(handle);
+    throw new Context3DError("bufferAllocation", "Context3D cannot back this buffer size");
+  }
+
+  let wide: WideVertices | null;
+  let indices: Uint16Array | null;
+  let uploadedEntries: Uint8Array;
+  try {
+    wide = stride >= 64 ? new WideVertices(count, stride) : null;
+    indices = stride === 0 ? new Uint16Array(count) : null;
+    uploadedEntries = new Uint8Array(count);
+  } catch (error) {
+    gl.deleteBuffer(handle);
+    if (error instanceof RangeError) {
+      throw new Context3DError("bufferAllocation", "Context3D cannot back this buffer size");
+    }
+
+    throw error;
+  }
+
   const state: BufferState = {
     handle,
-    indices: stride === 0 ? new Uint16Array(count) : null,
-    uploaded: new Uint8Array(count),
+    wide,
+    indices,
+    uploaded: uploadedEntries,
     prefix: 0,
     version: 0,
     checkedVersion: -1,
@@ -195,6 +239,7 @@ export function allocateBuffer(
         ctx.vertexBuffers--;
         ctx.vertexBufferBytes -= bytes;
       }
+      state.wide = null;
       state.indices = null;
       state.ranges = null;
       state.uploaded = new Uint8Array(0);

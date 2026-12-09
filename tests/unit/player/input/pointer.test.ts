@@ -913,7 +913,7 @@ const GAPS_SOURCE = readFileSync(new URL("./MouseGaps.as", import.meta.url), "ut
  * lines traced since the last. Moves, presses and releases are 300 ms apart
  * unless a call says otherwise, too far apart for a double click.
  */
-async function gaps() {
+async function gaps(label = false) {
   const wasm = await WebAssembly.compile(
     await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
   );
@@ -923,7 +923,23 @@ async function gaps() {
   const lines: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), { print: (line) => lines.push(line) });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
-  const player = new Player(bare(abc, 1, "MouseGaps", 400, 300), scripting);
+  const movie = label
+    ? w.swf({
+        width: 400,
+        height: 300,
+        frameCount: 1,
+        tags: [
+          w.fileAttributes(true),
+          w.editText(1, "", 2000, 400, 0, { wasStatic: true, readOnly: true }),
+          w.doAbc(abc, "MouseGaps"),
+          w.symbolClass([[0, "MouseGaps"]]),
+          w.place({ character: 1, depth: 1, name: "label", matrix: { tx: 0, ty: 4000 } }),
+          w.showFrame(),
+          w.end(),
+        ],
+      })
+    : bare(abc, 1, "MouseGaps", 400, 300);
+  const player = new Player(movie, scripting);
   await player.start();
   lines.length = 0;
   const pointer = player.pointer;
@@ -948,6 +964,73 @@ async function gaps() {
 
   return { input, cmd, frame, player, pointer, scripting };
 }
+
+test("text links take the hand and dispatch their text before mouseUp, unless dragged", {
+  skip,
+}, async () => {
+  const { cmd, input, pointer } = await gaps();
+  cmd("field", "links");
+  cmd("set", "links", "htmlText", "<a href='event:hello'><u>abcdefgh</u></a> plain");
+  cmd("listen", "stage", "link");
+  for (const selectable of [true, false]) {
+    cmd("set", "links", "selectable", selectable);
+    input("move", 6, 208);
+    assert.equal(pointer.cursor(), "pointer");
+    input("down", 6, 208);
+    assert.deepEqual(input("up", 6, 208), [
+      "link links hello true false @6,208",
+      "mouseUp links null false 6,8 @6,208",
+      "click links null false 6,8 @6,208",
+    ]);
+
+    input("down", 6, 208);
+    input("move", 18, 208);
+    assert.ok(input("up", 18, 208).every((line) => !line.startsWith("link ")));
+    input("down", 6, 208);
+    input("move", 18, 208);
+    input("move", 6, 208);
+    assert.equal(input("up", 6, 208)[0], "link links hello true false @6,208");
+    input("move", 54, 208);
+    assert.equal(pointer.cursor(), selectable ? "text" : "default");
+  }
+});
+
+test("published static labels take selection, links and wheel input while ordinary mouse events pass over them", {
+  skip,
+}, async () => {
+  const { player, scripting, cmd, input, pointer, frame } = await gaps(true);
+  try {
+    const field = player.root.depths.get(1);
+    assert.ok(field instanceof TextObject && field.object);
+    const rt = scripting.rt;
+    const set = (key: string, value: string | boolean) =>
+      rt.setProperty(field.object, rt.publicName(key), value);
+    set("htmlText", "<a href='event:hello'>abcdefgh</a> plain");
+    cmd("listen", "stage", "link");
+    set("selectable", false);
+
+    input("move", 110, 10);
+    assert.deepEqual(input("move", 2, 208), []);
+    assert.equal(pointer.cursor(), "pointer");
+    assert.deepEqual(input("down", 2, 208), []);
+    assert.deepEqual(input("up", 2, 208), ["link label hello true false @2,208"]);
+    assert.equal(pointer.wheel({ x: 2, y: 208 }, 3), true);
+    assert.deepEqual(cmd("set", "b", "visible", true), [
+      "mouseWheel label null false 2,8 3 @2,208",
+    ]);
+    assert.ok(input("move", 90, 208).some((line) => line.startsWith("mouseOut b ")));
+    set("selectable", true);
+    frame();
+    assert.equal(pointer.cursor(), "text");
+    assert.deepEqual(input("down", 90, 208), []);
+    assert.deepEqual(input("up", 90, 208), []);
+    set("selectable", false);
+    frame();
+    assert.equal(pointer.cursor(), "default");
+  } finally {
+    player.destroy();
+  }
+});
 
 test("what the main root would take goes to the stage, and a disabled object's hit to its nearest enabled ancestor", {
   skip,

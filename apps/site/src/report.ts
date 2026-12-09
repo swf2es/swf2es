@@ -27,6 +27,7 @@ export interface ReportFacts {
   quality: string;
   scale: string;
   stage3D?: boolean;
+  sharpBitmaps: boolean;
   swf: SwfFacts | null;
   /** The last errors, oldest first. */
   errors: string[];
@@ -77,6 +78,7 @@ function body(facts: ReportFacts, errors: string[]): string {
     `- Browser: ${facts.userAgent}`,
     `- Renderer: ${facts.renderer}`,
     `- Quality: ${facts.quality}, scale: ${facts.scale}`,
+    `- Sharp Bitmaps: ${facts.sharpBitmaps ? "enabled" : "disabled"}`,
     `- Stage3D: ${facts.stage3D ? "enabled" : "disabled"}`,
   );
   if (errors.length > 0) {

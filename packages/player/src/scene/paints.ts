@@ -90,8 +90,12 @@ class StoreCopy implements GpuCopy {
       return this.store.lostOnGpu(this);
     }
 
-    this.paints.readBack(this.store);
+    this.unpin();
     return argbOf(bytes);
+  }
+
+  unpin(): void {
+    this.paints.readBack(this.store);
   }
 
   copy(source: BitmapStore, rect: PixelRect, dx: number, dy: number): boolean {
@@ -242,7 +246,9 @@ export class Paints {
     if (kept?.pinned) {
       kept.pinned = false;
       this.collected.unregister(kept);
-      this.textures.idleFor(kept.handle.id, IDLE_FRAMES);
+      if (this.textures.alive(kept.handle)) {
+        this.textures.idleFor(kept.handle.id, IDLE_FRAMES);
+      }
     }
   }
 

@@ -81,6 +81,38 @@ package
 			probe("script-default", script(null));
 			probe("script-input", script(TextFieldType.INPUT));
 
+			var breaks:TextField = script(TextFieldType.INPUT);
+			var fmt:TextFormat = breaks.defaultTextFormat;
+			fmt.leading = 3;
+			breaks.defaultTextFormat = fmt;
+			trace("empty input metrics", breaks.textHeight, breaks.getLineMetrics(0).height);
+			breaks.type = TextFieldType.DYNAMIC;
+			trace("empty dynamic metrics", breaks.textHeight, breaks.getLineMetrics(0).height);
+			breaks.text = "a\r\nb\n\rc";
+			trace("paired newlines", breaks.length, breaks.numLines, breaks.getLineLength(1), breaks.text.split("\r").join("|"));
+			breaks.htmlText = "a\r\nb";
+			trace("paired HTML newlines", breaks.length, breaks.numLines, breaks.getLineOffset(2));
+			breaks.replaceText(0, breaks.length, "a\r\nb");
+			trace("paired replacement newlines", breaks.length, breaks.numLines, breaks.getLineOffset(2));
+
+			breaks.htmlText = "a<br>\r\nb";
+			breaks.setSelection(3, 4);
+			trace("HTML break views", breaks.text.split("\r").join("|"), breaks.selectedText,
+					breaks.getLineText(1).charCodeAt(0), breaks.getLineText(2).charCodeAt(0));
+			breaks.replaceText(2, 3, "c");
+			breaks.appendText("\rd");
+			trace("edited break views", breaks.length, breaks.text.split("\r").join("|"));
+			breaks.htmlText = "a\r\nb";
+			breaks.setSelection(1, 2);
+			breaks.text = "a\r\rb";
+			trace("reset layout selection", breaks.selectionBeginIndex, breaks.selectionEndIndex);
+			breaks.htmlText = "a\r\nb";
+			breaks.setSelection(1, 2);
+			breaks.text = breaks.text;
+			trace("reset public selection", breaks.length, breaks.selectionBeginIndex, breaks.selectionEndIndex);
+			breaks.text = "a\r\nb";
+			trace("plain break views", breaks.text.split("\r").join("|"), breaks.getLineText(1).charCodeAt(0));
+
 			// The type changed after the text, with nothing set since.
 			var e:TextField = script(null);
 			e.htmlText = "kab<br>";

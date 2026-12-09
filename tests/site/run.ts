@@ -556,7 +556,7 @@ async function check(): Promise<void> {
             // Every control says what it does when hovered, on itself or its label.
             assert.deepEqual(
               await value<string[]>(
-                "['quality', 'scale', 'stage3d', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
+                "['quality', 'scale', 'stage3d', 'sharp-bitmaps', 'reload', 'close', 'fullscreen', 'meter-toggle', 'trace-logging', 'copy-log', 'clear-log', 'report'].filter((id) => { const e = document.getElementById(id); return !(e.title || e.closest('label')?.title || '').trim(); })",
               ),
               [],
             );
@@ -1397,6 +1397,94 @@ async function check(): Promise<void> {
           },
         ],
         [
+          "the sidebar filters pages, opens matching groups and restores them when cleared",
+          async () => {
+            try {
+              for (const width of [1360, 390]) {
+                await send("Emulation.setDeviceMetricsOverride", {
+                  width,
+                  height: 1100,
+                  deviceScaleFactor: 1,
+                  mobile: false,
+                });
+                const previous = await value<number>("performance.timeOrigin");
+                await send("Page.navigate", { url: `${base}docs/install/` });
+                await until(
+                  `performance.timeOrigin !== ${previous} && document.readyState === 'complete' && !!document.getElementById('sidebar-filter') && !document.getElementById('sidebar-filter').disabled`,
+                );
+                if (width === 390) {
+                  await value("document.querySelector('.sl-menu-button').click()");
+                }
+
+                const originalLinks = await value<string[]>(
+                  "[...document.querySelectorAll('#sidebar-navigation .top-level a')].map(e => e.href)",
+                );
+                const groups = "[...document.querySelectorAll('#sidebar-navigation details')]";
+                const before = await value<boolean[]>(
+                  `(() => {
+                    ${groups}.forEach(e => e.open = false);
+                    document.querySelector('#sidebar-navigation a[href$="/docs/from-a-cdn/"]').closest('details').open = true;
+                    return ${groups}.map(e => e.open);
+                  })()`,
+                );
+                await value("document.getElementById('sidebar-filter').focus()");
+                await send("Input.insertText", { text: " HEADLESS " });
+                const visible =
+                  "[...document.querySelectorAll('#sidebar-navigation .top-level a')].filter(e => !e.closest('li').hidden)";
+                assert.deepEqual(await value(`${visible}.map(e => e.textContent.trim())`), [
+                  "Headless Node",
+                ]);
+                assert.equal(await value(`${visible}[0].closest('details').open`), true);
+                await value("document.getElementById('sidebar-filter').select()");
+                await send("Input.insertText", { text: "desktop" });
+                const desktop = await value<{ visible: number; pages: number; open: boolean }>(
+                  `(() => {
+                    const visible = ${visible};
+                    const group = visible[0].closest('details');
+                    return {
+                      visible: visible.length,
+                      pages: group.querySelectorAll('a').length,
+                      open: group.open && visible.every(a => a.closest('details') === group),
+                    };
+                  })()`,
+                );
+                assert.ok(desktop.visible > 1, "searching for a group hid its pages");
+                assert.equal(desktop.visible, desktop.pages);
+                assert.equal(desktop.open, true);
+                await value("document.getElementById('sidebar-filter').select()");
+                await send("Input.insertText", { text: "overview" });
+                assert.deepEqual(await value(`${visible}.map(e => e.textContent.trim())`), [
+                  "Overview",
+                ]);
+                assert.equal(await value(`${visible}[0].closest('details')`), null);
+                await value("document.getElementById('sidebar-filter').select()");
+                await send("Input.insertText", { text: "no-such-sidebar-page" });
+                assert.equal(
+                  await value("document.getElementById('sidebar-filter-status').textContent"),
+                  "No matching pages.",
+                );
+                assert.equal(await value(`${visible}.length`), 0);
+                await value(
+                  "(() => { const input = document.getElementById('sidebar-filter'); input.value = ''; input.dispatchEvent(new Event('input')); })()",
+                );
+                assert.deepEqual(await value(`${visible}.map(e => e.href)`), originalLinks);
+                assert.equal(
+                  await value("document.getElementById('sidebar-filter-status').textContent"),
+                  "",
+                );
+                assert.deepEqual(await value(`${groups}.map(e => e.open)`), before);
+              }
+            } finally {
+              await send("Emulation.setDeviceMetricsOverride", {
+                width: 1000,
+                height: 1100,
+                deviceScaleFactor: 1,
+                mobile: false,
+              });
+            }
+          },
+        ],
+        [
           "the guide's pages are there, and every link within the site leads somewhere",
           async () => {
             const crawled = await value<{ pages: [string, string][]; broken: string[] }>(
@@ -1408,6 +1496,24 @@ async function check(): Promise<void> {
             for (const page of guide) {
               assert.equal(titles.get(`${BASE}${page.id}/`), page.title, `${page.id} is missing`);
             }
+
+            const optionsOutline = await value<{ levels: string[]; linked: boolean }>(
+              `(async () => {
+                const page = new DOMParser().parseFromString(
+                  await (await fetch(${JSON.stringify(`${base}docs/the-element-and-its-options/`)})).text(), "text/html");
+                const headings = ["stage3d", "create-the-webgl2-backend", "load-the-backend-on-demand"];
+                return {
+                  levels: headings.map(id => page.getElementById(id)?.tagName),
+                  linked: headings.every(id => page.querySelector('starlight-toc a[href="#' + id + '"]')),
+                };
+              })()`,
+            );
+            assert.deepEqual(optionsOutline.levels, ["H2", "H3", "H3"]);
+            assert.equal(
+              optionsOutline.linked,
+              true,
+              "nested Stage3D sections are missing from the contents",
+            );
 
             const first = `${BASE}${guide[0].id}/`;
             for (const path of [

@@ -173,6 +173,16 @@ export const threeDCases: PlayerCase[] = [
     maxOutliers: 50,
   },
   {
+    name: "detached-transform",
+    swf: (abc) => bare(abc, 2, "DetachedTransform"),
+    script: "DetachedTransform",
+    air: true,
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "three-d-bounds",
     swf: (abc) => bare(abc, 3, "ThreeDBounds", 500, 400),
     script: "ThreeDBounds",

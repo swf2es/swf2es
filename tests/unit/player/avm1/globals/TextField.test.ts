@@ -57,3 +57,65 @@ t.removeTextField(); createTextField("r", 9, 0, 0, 1, 1); r.removeTextField(); t
     ],
   );
 });
+
+test("plain text and htmlText assignments replace invisible carriage returns", async () => {
+  assert.deepEqual(
+    await traces([
+      `var f = createTextField("f", 5, 0, 0, 100, 100);
+f.multiline = true;
+f.replaceText(0, 0, "a\\r\\nb");
+trace(f.length + "/" + f.text.length);
+f.htmlText = f.text;
+trace(f.length + "/" + f.text.length);
+f.html = true;
+f.htmlText = "a\\r\\nb";
+f.text = f.text;
+trace(f.length + "/" + f.text.length);`,
+    ]),
+    ["4/3", "3/3", "3/3"],
+  );
+});
+
+test("HTML assignment in SWF 7 and 8 uses the tag and scripted defaults", async () => {
+  for (const version of [7, 8]) {
+    const script = `
+      createTextField("other", 5, 0, 0, 50, 20);
+      for (var i = 0; i < 2; i++) {
+        var field = i == 0 ? t : other;
+        field.html = true;
+        var fmt = new TextFormat();
+        fmt.align = "right";
+        fmt.size = 18;
+        field.setNewTextFormat(fmt);
+        field.htmlText = "<b>x</b>";
+        trace(field.getNewTextFormat().align + " " + field.getTextFormat(0, 1).size);
+      }`;
+    assert.deepEqual(
+      await traces([script], version),
+      version === 7 ? ["left 12", "left 12"] : ["right 12", "right 18"],
+    );
+  }
+});
+
+test("equal plain text keeps a style sheet's original markup", async () => {
+  for (const version of [7, 8]) {
+    const script = `
+      t.html = true;
+      t.styleSheet = new TextField.StyleSheet();
+      t.htmlText = "<b>x</b>";
+      t.text = t.text;
+      trace(t.htmlText + " " + t.getTextFormat(0, 1).bold);`;
+    assert.deepEqual(await traces([script], version), ["<b>x</b> true"]);
+  }
+});
+
+test("a standalone AVM1 field caps its HTML font sizes through SWF 11", async () => {
+  const script = `t.html = true;
+t.htmlText = "<font size='127'>a</font><font size='128'>b</font><font size='256'>c</font>";
+trace(t.getTextFormat(0, 1).size + " " + t.getTextFormat(1, 2).size + " " + t.getTextFormat(2, 3).size);`;
+  for (const version of [8, 11, 12]) {
+    assert.deepEqual(await traces([script], version), [
+      version < 12 ? "127 127 127" : "127 128 256",
+    ]);
+  }
+});

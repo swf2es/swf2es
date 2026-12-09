@@ -6,6 +6,7 @@ package
 	import flash.display.Sprite;
 	import flash.events.Event;
 	import flash.events.MouseEvent;
+	import flash.events.TextEvent;
 	import flash.geom.Rectangle;
 	import flash.text.TextField;
 
@@ -15,6 +16,7 @@ package
 	// probe also logged each line, and took cmd, through ExternalInterface.
 	public class MouseGaps extends Sprite
 	{
+		public var label:TextField;
 		private var named:Object = {};
 
 		private function box(name:String, x:Number, y:Number, size:Number):Sprite
@@ -53,6 +55,11 @@ package
 				{
 					line += " " + m.delta;
 				}
+			}
+
+			if (e is TextEvent)
+			{
+				line += " " + TextEvent(e).text + " " + e.bubbles + " " + e.cancelable;
 			}
 
 			trace(line + " @" + stage.mouseX + "," + stage.mouseY);

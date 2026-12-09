@@ -7,6 +7,7 @@ import { as1, bare, cornerFont, type PlayerCase, probeFont, stemFont } from "./c
 
 function loadedFont(compile: Compile): Uint8Array {
   const inner = w.swf({
+    version: 13,
     width: 100,
     height: 50,
     frameRate: 24,
@@ -20,8 +21,12 @@ function loadedFont(compile: Compile): Uint8Array {
         descent: 200,
         glyphs: [{ char: "A", advance: 500, boxes: [[0, -500, 400, 0]] }],
       }),
+      w.editText(2, "", 2000, 480, 0, { multiline: true, font: 1, useOutlines: true }),
       w.doAbc(compile("LoadedFontInner"), "LoadedFontInner"),
-      w.symbolClass([[0, "LoadedFontInner"]]),
+      w.symbolClass([
+        [0, "LoadedFontInner"],
+        [2, "LinkedField"],
+      ]),
       w.showFrame(),
       w.end(),
     ],
@@ -451,6 +456,79 @@ function staticTextProbe(abc: Uint8Array): Uint8Array {
   });
 }
 
+function textSnapshot(abc: Uint8Array, script = "SnapshotProbe"): Uint8Array {
+  const sameName = script === "SnapshotTwins" ? "Twin" : undefined;
+  const ab: [number, number][] = [
+    [2, 300],
+    [3, 400],
+  ];
+  return w.swf({
+    width: 200,
+    height: 120,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      probeFont(5),
+      w.staticText({
+        id: 1,
+        version: 2,
+        bounds: [0, 1400, -800, 800],
+        records: [
+          { font: 5, height: 400, color: 0xff000000, x: 0, y: 0, glyphs: ab },
+          {
+            y: 600,
+            glyphs: [
+              [1, 450],
+              [4, 200],
+            ],
+          },
+        ],
+      }),
+      w.staticText({
+        id: 2,
+        bounds: [0, 1400, -800, 300],
+        records: [{ font: 5, height: 400, x: 0, y: 0, glyphs: ab }],
+      }),
+      w.font3({
+        id: 6,
+        name: "Snapshot",
+        ascent: 800,
+        descent: 200,
+        glyphs: ["É", "İ", "Σ"].map((char) => ({ char, advance: 500, boxes: [] })),
+      }),
+      w.staticText({
+        id: 3,
+        matrix:
+          script === "SnapshotGeometry"
+            ? { a: 1.5, b: 0.25, c: 0.5, d: 1.25, tx: 175, ty: -111 }
+            : undefined,
+        bounds: [0, 1200, -800, 300],
+        records: [
+          {
+            font: 6,
+            height: 400,
+            glyphs: [
+              [0, 300],
+              [1, 300],
+              [2, 300],
+            ],
+          },
+        ],
+      }),
+      w.place({ depth: 3, character: 3 }),
+      w.doAbc(abc, script),
+      w.symbolClass([[0, script]]),
+      w.place({ depth: 1, character: 1, name: sameName, matrix: { tx: 800, ty: 800 } }),
+      w.place({ depth: 2, character: 2, name: sameName, matrix: { tx: 800, ty: 2000 } }),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // A field inset from its origin, as authored, for scripts/FieldPosition.as.
 function fieldPosition(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -513,6 +591,7 @@ function textInputScroll(abc: Uint8Array): Uint8Array {
 // (scripts/TextScrollHits.as): what the hit tests give for each.
 function textScrollHits(abc: Uint8Array): Uint8Array {
   return w.swf({
+    version: 12, // Last version with unscrolled character bounds.
     width: 330,
     height: 200,
     frameRate: 24,
@@ -851,7 +930,7 @@ function textAdvancedEmptyEdges(abc: Uint8Array): Uint8Array {
 }
 
 // Text drawn in Probe (scripts/TextDraw.as).
-function textDraw(abc: Uint8Array): Uint8Array {
+function textDraw(abc: Uint8Array, script = "TextDraw"): Uint8Array {
   return w.swf({
     width: 400,
     height: 150,
@@ -861,8 +940,8 @@ function textDraw(abc: Uint8Array): Uint8Array {
       w.fileAttributes(true),
       w.backgroundColor(0xffffff),
       probeFont(1),
-      w.doAbc(abc, "TextDraw"),
-      w.symbolClass([[0, "TextDraw"]]),
+      w.doAbc(abc, script),
+      w.symbolClass([[0, script]]),
       w.showFrame(),
       w.end(),
     ],
@@ -984,11 +1063,17 @@ function textIndent(abc: Uint8Array): Uint8Array {
       w.backgroundColor(0xffffff),
       pixelFont(1),
       chat,
+      w.editText(3, "a", 1600, 500, 0, {
+        font: 1,
+        fontHeight: 320,
+        layout: { leftMargin: 15, rightMargin: 31, indent: -35, leading: -15 },
+      }),
       w.doAbc(abc, "TextIndent"),
       w.symbolClass([[0, "TextIndent"]]),
       w.place({ depth: 1, character: 2, matrix: { tx: 100, ty: 100 } }),
       w.place({ depth: 2, character: 2, matrix: { tx: 100, ty: 1400 } }),
       w.place({ depth: 3, character: 2, matrix: { tx: 100, ty: 2000 } }),
+      w.place({ depth: 4, character: 3 }),
       w.showFrame(),
       w.end(),
     ],
@@ -1067,6 +1152,51 @@ export const textCases: PlayerCase[] = [
     capture: [1, 2, 3],
     tolerance: 32,
     maxOutliers: 60,
+  },
+  {
+    name: "text-snapshot-selection",
+    swf: (abc) => textSnapshot(abc, "SnapshotSelection"),
+    script: "SnapshotSelection",
+    frames: 4,
+    capture: [2, 3],
+    tolerance: 64,
+    maxOutliers: 0,
+  },
+  {
+    name: "text-snapshot-twins",
+    swf: (abc) => textSnapshot(abc, "SnapshotTwins"),
+    script: "SnapshotTwins",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "text-snapshot-geometry",
+    swf: (abc) => textSnapshot(abc, "SnapshotGeometry"),
+    script: "SnapshotGeometry",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "text-snapshot-ranges",
+    swf: (abc) => textSnapshot(abc, "SnapshotRanges"),
+    script: "SnapshotRanges",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "text-snapshot",
+    swf: textSnapshot,
+    script: "SnapshotProbe",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
   },
   {
     name: "static-text-probe",
@@ -1166,6 +1296,35 @@ export const textCases: PlayerCase[] = [
     frames: 1,
     capture: [],
     tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "field-autosize-geometry",
+    swf: (abc) => textDraw(abc, "FieldAutosizeGeometry"),
+    script: "FieldAutosizeGeometry",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "text-field-markup",
+    swf: (abc) => textDraw(abc, "TextFieldMarkup"),
+    script: "TextFieldMarkup",
+    frames: 1,
+    capture: [1],
+    // The fractional ends of the rules differ by one shade.
+    tolerance: 1,
+    maxOutliers: 0,
+  },
+  {
+    name: "short-text-field",
+    swf: (abc) => textDraw(abc, "ShortTextField"),
+    script: "ShortTextField",
+    frames: 1,
+    capture: [1],
+    // Normal glyph edges can differ by one of the four subpixel samples.
+    tolerance: 64,
     maxOutliers: 0,
   },
   {

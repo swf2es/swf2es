@@ -1,0 +1,22 @@
+---
+import Default from "@astrojs/starlight/components/PageTitle.astro";
+
+const { sidebar, hasSidebar, entry } = Astro.locals.starlightRoute;
+const group = sidebar.find(
+  (item) =>
+    item.type === "group" && item.entries.some((page) => page.type === "link" && page.isCurrent),
+);
+---
+
+<div class="page-heading">
+  {
+    hasSidebar && group && (
+      <p class="page-breadcrumb">
+        <span>{group.label}</span>
+        <span aria-hidden="true">›</span>
+        <span aria-current="page">{entry.data.title}</span>
+      </p>
+    )
+  }
+  <Default />
+</div>

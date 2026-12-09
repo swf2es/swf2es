@@ -602,6 +602,15 @@ export class Bytes {
    * it by default, at the position; the length grows to the position after.
    */
   write(source: Uint8Array, offset = 0, count = source.length): void {
+    // Overwriting existing unshared bytes keeps the domain memory's view valid.
+    const position = this.position;
+    const end = position + count;
+    if (offset === 0 && this.shared === null && end <= this.length && count === source.length) {
+      this.position = end >>> 0;
+      this.buffer.set(source, position);
+      return;
+    }
+
     // Before the buffer is read: making room may replace it.
     const at = this.claim(count);
     copyBytes(this.buffer, at, source, offset, count);

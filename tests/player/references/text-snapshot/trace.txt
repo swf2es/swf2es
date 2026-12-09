@@ -1,0 +1,25 @@
+snapshot false 9
+"a" 0 0 4
+"A" -1 0 4
+"bW" 1 1 -1
+"Wc" 2 2 2
+"cab" 3 3 3
+"b\nW" -1 -1 -1
+"dynamic" -1 -1 -1
+"É" 6 6 6
+"é" -1 6 6
+"İ" 7 7 7
+"i" -1 7 7
+"Σ" 8 8 8
+"σ" -1 8 8
+"ς" -1 -1 -1
+"a\u0000z" 0 0 4
+"" -1 -1 -1
+coercion 4
+range -1 -1
+null TypeError: Error #2007: Parameter textToFind must be non-null.
+moved 9 5 4
+old search 2 3
+new search -1 2
+derived ArgumentError: Error #2012: DerivedSnapshot$ class cannot be instantiated.
+empty 0 -1

@@ -10,6 +10,7 @@ package
 
 		public function Plain()
 		{
+			trace("initial stage", stage.stageWidth, stage.stageHeight);
 			graphics.beginFill(0x3060c0);
 			graphics.drawRect(10, 10, 40, 30);
 			graphics.endFill();

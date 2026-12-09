@@ -14,6 +14,8 @@ package
 	import flash.events.UncaughtErrorEvent;
 	import flash.system.ApplicationDomain;
 	import flash.system.LoaderContext;
+	import flash.text.StyleSheet;
+	import flash.text.TextField;
 	import flash.utils.ByteArray;
 	import flash.utils.getQualifiedClassName;
 
@@ -45,6 +47,20 @@ package
 		private function init(e:Event):void
 		{
 			trace("init", loader.contentLoaderInfo.swfVersion, getQualifiedClassName(loader.content));
+			var field:TextField = new TextField();
+			addChild(field);
+			field.htmlText = "<font size='140'>x</font>";
+			trace("root HTML size", field.getTextFormat().size);
+			Object(loader.content).setHtmlSize(field);
+			trace("loaded HTML size", field.getTextFormat().size);
+			field.styleSheet = new StyleSheet();
+			Object(loader.content).setHtmlSize(field);
+			var replacement:StyleSheet = new StyleSheet();
+			replacement.setStyle(".large", {color: "#0000FF"});
+			field.styleSheet = replacement;
+			trace("root restyle", field.getTextFormat().size, field.getTextFormat().color);
+			Object(loader.content).updateStyle(replacement);
+			trace("loaded restyle", field.getTextFormat().size, field.getTextFormat().color);
 		}
 
 		private function uncaught(e:UncaughtErrorEvent):void

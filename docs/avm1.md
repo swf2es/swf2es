@@ -967,8 +967,18 @@ children's in the order they are drawn, as it was when made: `new
 TextSnapshot(clip)`, or `clip.getTextSnapshot()`, which makes one by
 whatever `_global.TextSnapshot` is then. `getCount`, `getText(from, to,
 newlines)` (at least one character, the indices clamped, a "\n" between
-texts with newlines) and `findText(from, text, caseSensitive)` (ASCII's
-case aside) answer undefined for other argument counts, as Flash's do.
+texts with newlines) and `findText(from, text, caseSensitive)` (using Flash's
+Unicode case mapping for case-insensitive searches) answer undefined for other argument counts, as Flash's do.
+`setSelected` and `getSelected` address authored glyphs by index.
+`getSelectedText(true)` includes line endings; `setSelectColor(rgb)` changes
+the highlight. Taking another snapshot clears the selection and restores
+yellow. Snapshots share the current selection on the texts at the captured depths.
+`getTextRunInfo(from, to)` includes both ends. Each glyph record holds its
+font, colour, selection, index within the text record, height, matrix and
+four corners. `hitTestTextNearPos(x, y[, distance])` takes coordinates in
+the snapshot clip. It returns the index of the glyph under the point, or
+of the nearest glyph whose centre falls within the search radius. A miss
+returns -1.
 Its methods are enumerable, from SWF 6, and `_global` defines it last,
 so it is the first name enumerated, as in Flash.
 
@@ -1910,8 +1920,7 @@ AVM1, so nothing is expected from it.
 - **Input and text.** Touches reach only an AS3 movie's pointer.
   `onScroller` from the user, `asfunction:` links, the HTML of SWF 6 and
   7 fields as Flash reads it, and layout metrics (`textWidth`,
-  `maxscroll`) where AS3's fields part from Flash's too; TextSnapshot's
-  selection, `hitTestTextNearPos` and `getTextRunInfo` do nothing.
+  `maxscroll`) where AS3's fields part from Flash's too.
 - **The corpus.** `mixed_avm/` (12 tests, AS3 loading AS2 and the
   reverse) and `from_gnash/` (404, Gnash's test suite for each class at
   SWF 5 to 8, many of them Ruffle's known failures) are not run, and the

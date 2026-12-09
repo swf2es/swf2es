@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, afterEach, test as nodeTest, type TestContext } from "node:test";
 import { parseProxy } from "../../apps/desktop/src/main/proxy.ts";
 import {
   MAX_BUFFERED,
@@ -33,7 +33,76 @@ const PONG = 10;
 const bytes = (text: string) => new TextEncoder().encode(text);
 const text = (data: Uint8Array) => new TextDecoder().decode(data);
 
-/** Connections whose events are kept, and a wait for the next of a type. */
+/**
+ * How long a case waits for an event, and how long it may take in all: far
+ * past what any takes on a loaded machine, and short of the connections'
+ * own 30 s, which no case waits out: a stuck case fails and says where.
+ */
+const WAIT = 20_000;
+const CASE = 60_000;
+
+/** A case, bounded: one stuck fails as itself, and the teardown lets node --test go on. */
+function test(name: string, fn: (t: TestContext) => void | Promise<void>): void {
+  nodeTest(name, { timeout: CASE }, fn);
+}
+
+/**
+ * What a case opened, closed after it whether it passed or not: a server
+ * left listening by a case that failed keeps node --test's process, and
+ * with it the failure's report, from ever ending.
+ */
+const opened: (() => unknown)[] = [];
+afterEach(async () => {
+  // Each in turn, the connections before their servers; one that throws skips none of the rest.
+  const errors: unknown[] = [];
+  for (const close of opened.splice(0).reverse()) {
+    try {
+      await close();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new AggregateError(errors, "closing what the case opened failed");
+  }
+});
+
+/** A WebSocket server, closed after the case. */
+async function listening(...args: Parameters<typeof webSocketServer>) {
+  const server = await webSocketServer(...args);
+  opened.push(() => server.close());
+
+  return server;
+}
+
+/** A proxy, closed after the case. */
+async function proxying(...args: Parameters<typeof testProxy>) {
+  const proxy = await testProxy(...args);
+  opened.push(() => proxy.close());
+
+  return proxy;
+}
+
+/** A server that takes connections and says nothing, its connections ended after the case. */
+async function silentServer(): Promise<{ port: number; held: Socket[] }> {
+  const held: Socket[] = [];
+  const server = createServer((socket) => {
+    held.push(socket);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  opened.push(() => {
+    for (const socket of held) {
+      socket.destroy();
+    }
+
+    return new Promise((done) => server.close(done));
+  });
+
+  return { port: (server.address() as AddressInfo).port, held };
+}
+
+/** Connections whose events are kept, and a wait for the next of a type; dropped after the case. */
 function recorded(options?: WebSocketOptions) {
   const events: WebSocketEvent[] = [];
   let read = 0;
@@ -42,13 +111,21 @@ function recorded(options?: WebSocketOptions) {
     events.push(event);
     wake();
   }, options);
-  /** The next event not yet read, which must be of `type`. */
+  opened.push(() => connections.closeAll());
+  /** The next event not yet read, which must be of `type`, within WAIT. */
   const next = async <T extends WebSocketEvent["type"]>(
     type: T,
   ): Promise<Extract<WebSocketEvent, { type: T }>> => {
     while (read >= events.length) {
-      await new Promise<void>((done) => {
-        wake = done;
+      await new Promise<void>((done, fail) => {
+        const timer = setTimeout(() => {
+          const seen = events.map((event) => event.type).join(", ") || "none";
+          fail(new Error(`no ${type} event within ${WAIT} ms; the events before: ${seen}`));
+        }, WAIT);
+        wake = () => {
+          clearTimeout(timer);
+          done();
+        };
       });
     }
 
@@ -178,7 +255,7 @@ const echo: Handlers = {
 
 test("carries text and binary messages both ways, and the subprotocol the server chose", async () => {
   let offered: string[] = [];
-  const server = await webSocketServer({
+  const server = await listening({
     protocol: (protocols) => {
       offered = protocols;
       return protocols[1];
@@ -207,7 +284,7 @@ test("carries text and binary messages both ways, and the subprotocol the server
 
   // The request as adl's: the subprotocols joined by ", ", no extension, no Origin.
   let request: Peer["request"] | undefined;
-  const watched = await webSocketServer({
+  const watched = await listening({
     open: (peer) => {
       request = peer.request;
     },
@@ -230,7 +307,7 @@ test("a text message's bytes go and come as they are, a BOM and what is no UTF-8
       }
     },
   });
-  const server = await webSocketServer(handlers);
+  const server = await listening(handlers);
   const { connections, next } = recorded();
   connections.connect(1, `ws://127.0.0.1:${server.port}/`, []);
   await next("open");
@@ -267,7 +344,7 @@ test("pings and pongs go as the application sends them; the server's ping is ans
       }
     },
   });
-  const server = await webSocketServer(handlers);
+  const server = await listening(handlers);
   const { connections, events, next } = recorded();
   connections.connect(1, `ws://127.0.0.1:${server.port}/`, []);
   await next("open");
@@ -293,7 +370,7 @@ test("pings and pongs go as the application sends them; the server's ping is ans
 
 test("closes with any code a frame may carry and the application's reason, and tells the server's", async () => {
   const { list, handlers } = peers({ message: (peer, data) => peer.close(Number(data)) });
-  const server = await webSocketServer(handlers);
+  const server = await listening(handlers);
   const url = `ws://127.0.0.1:${server.port}/`;
   const { connections, next } = recorded();
   const closing = async (id: number, payload: number[]) => {
@@ -362,7 +439,7 @@ test("refuses what is no ws: or wss: URL, or no list of subprotocols, as an erro
 });
 
 test("a server not there fails the connection; one that refuses the handshake, the handshake", async () => {
-  const server = await webSocketServer({
+  const server = await listening({
     refuse: (request) => (request.url === "/forbidden" ? 403 : undefined),
     protocol: (offered) =>
       offered.length === 0 ? "z" : offered.includes("x") ? undefined : offered[0],
@@ -386,7 +463,7 @@ test("a server not there fails the connection; one that refuses the handshake, t
   assert.equal((await next("open")).protocol, "z");
   connections.closeAll();
   // One chosen that was not offered: adl's handshake fails, the URL alone.
-  const other = await webSocketServer({ protocol: () => "z" });
+  const other = await listening({ protocol: () => "z" });
   connections.connect(5, `ws://127.0.0.1:${other.port}/`, ["x"]);
   assert.deepEqual(await next("error"), { type: "error", failure: "subprotocol" });
   assert.equal((await next("close")).code, 1006);
@@ -403,7 +480,7 @@ test("a server not there fails the connection; one that refuses the handshake, t
 test("a page's connections drop without a word when it goes, and a frame while connecting ends one", async () => {
   const { list, handlers } = peers();
   let ended = 0;
-  const server = await webSocketServer({
+  const server = await listening({
     ...handlers,
     open: (peer) => {
       handlers.open?.(peer);
@@ -435,10 +512,8 @@ test("a page's connections drop without a word when it goes, and a frame while c
   await server.close();
 });
 
-test("fails a connection whose peer stops reading, past what it may buffer", {
-  timeout: 60_000,
-}, async () => {
-  const server = await webSocketServer({ open: (peer) => peer.pause() });
+test("fails a connection whose peer stops reading, past what it may buffer", async () => {
+  const server = await listening({ open: (peer) => peer.pause() });
   const { connections, events, next } = recorded();
   connections.connect(1, `ws://127.0.0.1:${server.port}/`, []);
   await next("open");
@@ -456,13 +531,11 @@ test("fails a connection whose peer stops reading, past what it may buffer", {
   await server.close();
 });
 
-test("fails a connection whose peer pings and stops reading the pongs", {
-  timeout: 60_000,
-}, async () => {
+test("fails a connection whose peer pings and stops reading the pongs", async () => {
   const ping = Buffer.from([0x89, 125, ...new Uint8Array(125)]);
   const flood = Buffer.concat(new Array(20_000).fill(ping));
   let stop = false;
-  const server = await webSocketServer({
+  const server = await listening({
     open: async (peer) => {
       peer.pause();
       const socket = peer.request.socket;
@@ -487,8 +560,8 @@ test("connects to the address the name resolves to now, if a connection may reac
   const B = "127.0.0.3";
   const first = peers();
   const second = peers();
-  const a = await webSocketServer(first.handlers, undefined, { host: A });
-  const b = await webSocketServer(second.handlers, undefined, { host: B, port: a.port });
+  const a = await listening(first.handlers, undefined, { host: A });
+  const b = await listening(second.handlers, undefined, { host: B, port: a.port });
   // The first answer A, every later one B, as DNS that rebinds the name.
   const answers = new Map([
     ["rebind.test", [A, B]],
@@ -553,8 +626,8 @@ test("a wss: certificate is checked against the URL's name; a self-signed one is
     return;
   }
 
-  const self = await webSocketServer(echo, made.self);
-  const leaf = await webSocketServer(echo, made.leaf);
+  const self = await listening(echo, made.self);
+  const leaf = await listening(echo, made.leaf);
   const options: WebSocketOptions = {
     resolve: async (host) => (host.endsWith(".test") || host === "localhost" ? ["127.0.0.1"] : []),
     ca: made.ca,
@@ -615,7 +688,7 @@ test("a wss: certificate is checked against the URL's name; a self-signed one is
   assert.deepEqual(asked, ["127.0.0.1", "localhost"]);
 
   // A ws: server has no certificate to ask about.
-  const plain = await webSocketServer({});
+  const plain = await listening({});
   const unasked = recorded({
     unverified: () => {
       throw new Error("asked of a ws: URL");
@@ -631,10 +704,10 @@ test("a wss: certificate is checked against the URL's name; a self-signed one is
 
 test("through a proxy, by name, over TLS too, its certificate as the switch says", async () => {
   const made = certificates();
-  const plain = await webSocketServer(echo);
-  const secure = made ? await webSocketServer(echo, made.self) : null;
+  const plain = await listening(echo);
+  const secure = made ? await listening(echo, made.self) : null;
   for (const kind of ["socks5", "http"] as const) {
-    const proxy = await testProxy(kind, {
+    const proxy = await proxying(kind, {
       credentials: { username: "me", password: "pw" },
       refuse: (_host, port) => (port === 4 ? (kind === "socks5" ? 5 : 403) : null),
     });
@@ -704,7 +777,7 @@ test("through a proxy, by name, over TLS too, its certificate as the switch says
 
 test("a URL with credentials is refused, nothing sent, as adl connects nowhere with one", async () => {
   let reached = 0;
-  const server = await webSocketServer({ open: () => reached++ });
+  const server = await listening({ open: () => reached++ });
   const warned: string[] = [];
   const { connections, next } = recorded({ warn: (message) => warned.push(message) });
   connections.connect(1, `ws://me:secret@127.0.0.1:${server.port}/`, []);
@@ -723,7 +796,7 @@ test("a message past the largest one taken fails the connection", async () => {
   const { list, handlers } = peers({
     message: (peer, data) => peer.send(new Uint8Array(Number(data))),
   });
-  const server = await webSocketServer(handlers);
+  const server = await listening(handlers);
   const { connections, next } = recorded({ maxPayload: 1024 });
   connections.connect(1, `ws://127.0.0.1:${server.port}/`, []);
   await next("open");
@@ -754,20 +827,12 @@ test("a connection that takes too long to be made, or a certificate unanswered, 
   assert.deepEqual(warned, ["no WebSocket to slow.test:1234: it took too long"]);
 
   // A server that takes the connection and never begins TLS.
-  const sockets: Socket[] = [];
-  const silent = createServer((socket) => sockets.push(socket));
-  await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
-  const port = (silent.address() as { port: number }).port;
+  const { port } = await silentServer();
   const tls = recorded({ timeout, warn: (message) => warned.push(message) });
   tls.connections.connect(1, `wss://127.0.0.1:${port}/`, []);
   await tls.next("error");
   await tls.next("close");
   assert.equal(warned.at(-1), `no WebSocket to 127.0.0.1:${port}: it took too long`);
-  for (const socket of sockets) {
-    socket.destroy();
-  }
-
-  silent.close();
 
   // A self-signed certificate the page never answers about: refused, a late answer unheard.
   const made = certificates();
@@ -776,8 +841,10 @@ test("a connection that takes too long to be made, or a certificate unanswered, 
     return;
   }
 
-  const self = await webSocketServer(echo, made.self);
-  const asked = recorded({ timeout, resolve: async () => ["127.0.0.1"] });
+  // The timeout bounds the connection and its TLS until the question too, which 200 ms did not
+  // always cover on a loaded machine: a stall there failed the connection before it asked.
+  const self = await listening(echo, made.self);
+  const asked = recorded({ timeout: 2_000, resolve: async () => ["127.0.0.1"] });
   asked.connections.connect(1, `wss://localhost:${self.port}/`, []);
   await asked.next("certificate");
   assert.deepEqual(await asked.next("error"), { type: "error" });
@@ -819,41 +886,28 @@ test("a connection closed while its host is resolved says nothing on stderr", as
 
 test("a connection closed while its proxy tunnel is made says nothing on stderr", async () => {
   // A proxy that takes connections and never answers.
-  const held: Socket[] = [];
-  const silent = createServer((socket) => {
-    held.push(socket);
+  const { port, held } = await silentServer();
+  const warned: string[] = [];
+  const { connections, events, next } = recorded({
+    proxy: parseProxy(`http://127.0.0.1:${port}`),
+    warn: (message) => warned.push(message),
   });
-  await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
-  const { port } = silent.address() as AddressInfo;
-  try {
-    const warned: string[] = [];
-    const { connections, events, next } = recorded({
-      proxy: parseProxy(`http://127.0.0.1:${port}`),
-      warn: (message) => warned.push(message),
-    });
 
-    // The page gone: nothing told, nothing said.
-    connections.connect(1, "ws://far.test:80/", []);
-    await until(() => held.length === 1);
-    connections.closeAll();
-    await settle();
-    assert.deepEqual(events, []);
+  // The page gone: nothing told, nothing said.
+  connections.connect(1, "ws://far.test:80/", []);
+  await until(() => held.length === 1);
+  connections.closeAll();
+  await settle();
+  assert.deepEqual(events, []);
 
-    // Closed by the page as it connects: an error and a close for it, but nothing said.
-    connections.connect(1, "ws://far.test:80/", []);
-    await until(() => held.length === 2);
-    connections.frame(1, CLOSE, new Uint8Array([0x03, 0xe8]));
-    await next("error");
-    assert.equal((await next("close")).code, 1006);
-    await settle();
-    assert.deepEqual(warned, []);
-  } finally {
-    for (const socket of held) {
-      socket.destroy();
-    }
-
-    await new Promise((done) => silent.close(done));
-  }
+  // Closed by the page as it connects: an error and a close for it, but nothing said.
+  connections.connect(1, "ws://far.test:80/", []);
+  await until(() => held.length === 2);
+  connections.frame(1, CLOSE, new Uint8Array([0x03, 0xe8]));
+  await next("error");
+  assert.equal((await next("close")).code, 1006);
+  await settle();
+  assert.deepEqual(warned, []);
 });
 
 test("an expired self-signed certificate is refused without a question", async (t) => {
@@ -887,7 +941,7 @@ test("an expired self-signed certificate is refused without a question", async (
     return;
   }
 
-  const old = await webSocketServer(echo, {
+  const old = await listening(echo, {
     key: readFileSync(join(dir, "old.key")),
     cert: readFileSync(join(dir, "old.pem")),
   });

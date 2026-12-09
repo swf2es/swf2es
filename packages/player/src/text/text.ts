@@ -54,7 +54,14 @@ export const DEFAULT_FORMAT: CharFormat = {
   display: "block",
 };
 
+const NON_HTML_SPACE = /[^ \t\n\r]/;
+const LEADING_HTML_SPACE = /^[ \t\n\r]+/;
+const HTML_SPACE_RUN = /[ \t\n\r]{2,}|[\t\n\r]/g;
+const HTML_TAGS = new Set(["p", "font", "b", "i", "u", "a", "textformat", "li", "span"]);
+
 const FORMAT_KEYS = Object.keys(DEFAULT_FORMAT) as (keyof CharFormat)[];
+// Flash compares the whole-pixel sizes exposed to ActionScript across a range.
+const RANGE_KEYS = FORMAT_KEYS.filter((key) => key !== "size");
 
 /** A TextFormat that sets nothing. */
 export function emptyFormat(): PartialFormat {
@@ -67,6 +74,25 @@ export function emptyFormat(): PartialFormat {
   return out;
 }
 
+/** Truncating a negative fraction still exposes a positive zero to ActionScript. */
+function wholePixels(value: number | null): number | null {
+  return value === null ? null : Math.trunc(value) + 0;
+}
+
+/** A field hands scripts whole-pixel measurements and their own tab stops. */
+export function scriptFormat(format: PartialFormat): PartialFormat {
+  return {
+    ...format,
+    size: wholePixels(format.size),
+    leftMargin: wholePixels(format.leftMargin),
+    rightMargin: wholePixels(format.rightMargin),
+    indent: wholePixels(format.indent),
+    leading: wholePixels(format.leading),
+    blockIndent: wholePixels(format.blockIndent),
+    tabStops: format.tabStops === null ? null : [...format.tabStops],
+  };
+}
+
 /** `base` with what `change` sets. */
 export function applied(base: CharFormat, change: PartialFormat): CharFormat {
   const out = { ...base };
@@ -77,31 +103,122 @@ export function applied(base: CharFormat, change: PartialFormat): CharFormat {
     }
   }
 
+  // An empty face on a TextFormat leaves the field's font in place.
+  out.font ||= base.font;
   return out;
 }
 
 function same(a: CharFormat, b: CharFormat): boolean {
-  return (
-    a === b ||
-    FORMAT_KEYS.every((k) =>
-      k === "tabStops" ? a.tabStops.join() === b.tabStops.join() : a[k] === b[k],
-    )
+  if (a === b) {
+    return true;
+  }
+
+  // Most neighboring runs already differ in one of these font attributes.
+  if (a.font !== b.font || a.size !== b.size || a.color !== b.color) {
+    return false;
+  }
+
+  return FORMAT_KEYS.every((k) =>
+    k === "tabStops"
+      ? a.tabStops === b.tabStops || a.tabStops.join() === b.tabStops.join()
+      : a[k] === b[k],
   );
+}
+
+/** A paragraph break carries its paragraph's layout and the last FONT, SPAN or styled block's character format. */
+function paragraphEnd(font: CharFormat, paragraph: CharFormat): CharFormat {
+  if (
+    font.align === paragraph.align &&
+    font.leftMargin === paragraph.leftMargin &&
+    font.rightMargin === paragraph.rightMargin &&
+    font.indent === paragraph.indent &&
+    font.leading === paragraph.leading &&
+    font.blockIndent === paragraph.blockIndent &&
+    font.bullet === paragraph.bullet &&
+    font.tabStops === paragraph.tabStops &&
+    font.display === paragraph.display
+  ) {
+    return font;
+  }
+
+  return {
+    ...font,
+    align: paragraph.align,
+    leftMargin: paragraph.leftMargin,
+    rightMargin: paragraph.rightMargin,
+    indent: paragraph.indent,
+    leading: paragraph.leading,
+    blockIndent: paragraph.blockIndent,
+    bullet: paragraph.bullet,
+    tabStops: paragraph.tabStops,
+    display: paragraph.display,
+  };
 }
 
 /** Text as a field keeps it: Flash's line ends are \r. */
 function normalize(text: string): string {
-  return text.replace(/\r\n|\n/g, "\r");
+  // Flash counts CR and LF separately, including the two in CRLF.
+  return text.replaceAll("\n", "\r");
 }
 
 export class TextModel {
+  condenseWhite = false;
+
+  constructor(
+    private readonly swfVersion = 8,
+    private readonly legacyHtmlFontCap = false,
+  ) {}
+
   text = "";
+  // For HTML and scripted replacements a literal CR occupies a layout index
+  // but is absent from the text getter. Keep the source only when it contains one.
+  private literalReturns: { source: string; visible?: string } | null = null;
+
+  samePlainText(text: string): boolean {
+    return this.literalReturns === null && this.text === text;
+  }
+
+  /** Only the serializer's three block openings can start this field's nonempty htmlText. */
+  sameHtml(html: string): boolean {
+    if (!this.text.length || !html.length) {
+      return !this.text.length && !html.length;
+    }
+
+    return (
+      (html.startsWith('<P ALIGN="') ||
+        html.startsWith("<LI>") ||
+        html.startsWith("<TEXTFORMAT ")) &&
+      html === this.toHtml()
+    );
+  }
+
+  get visibleText(): string {
+    const returns = this.literalReturns;
+    if (!returns) {
+      return this.text;
+    }
+
+    returns.visible ??= normalize(returns.source.replaceAll("\r", ""));
+    return returns.visible;
+  }
+
+  /** An empty line exposes its original terminator, LF for an ordinary line break. */
+  lineText(begin: number, end: number): string {
+    if (end === begin + 1 && this.text.charCodeAt(begin) === 13) {
+      return this.literalReturns?.source[begin] === "\r" ? "\r" : "\n";
+    }
+
+    return this.text.slice(begin, end);
+  }
+
   /** Each character's format; runs share one object. */
   formats: CharFormat[] = [];
   /** Counts the changes, text, formats or the default, for a layout to know it is current. */
   revision = 0;
   /** Told after the text or its formats change, not the default format: the field keeps its scroll within them. */
   changed: (() => void) | null = null;
+  /** A link may be present after an edit; plain text skips pointer layout entirely. */
+  mayHaveLinks = false;
   private fallback: CharFormat = { ...DEFAULT_FORMAT };
 
   /** The format of text set as a whole, and of an empty field's line. */
@@ -117,7 +234,9 @@ export class TextModel {
   /** The text, all in the default format, as `text` sets it. */
   setText(text: string): void {
     this.revision++;
+    this.literalReturns = null;
     this.text = normalize(text);
+    this.mayHaveLinks = !!this.defaultFormat.url;
     this.formats = new Array(this.text.length).fill(this.defaultFormat);
     this.changed?.();
   }
@@ -127,10 +246,20 @@ export class TextModel {
    * in the format of the character before, else of the one it replaces,
    * else the default.
    */
-  replace(begin: number, end: number, text: string): void {
+  replace(begin: number, end: number, text: string, scripted = false): void {
     this.revision++;
     const inserted = normalize(text);
+    if (this.literalReturns || (scripted && text.includes("\r"))) {
+      const previous = this.literalReturns?.source ?? this.text.replaceAll("\r", "\n");
+      const source =
+        previous.slice(0, begin) +
+        (scripted ? text : inserted.replaceAll("\r", "\n")) +
+        previous.slice(end);
+      this.literalReturns = source.includes("\r") ? { source } : null;
+    }
+
     const format = this.formats[begin - 1] ?? this.formats[begin] ?? this.defaultFormat;
+    this.mayHaveLinks ||= !!format.url;
     this.text = this.text.slice(0, begin) + inserted + this.text.slice(end);
     // Not splice with the formats spread: a long text would be more arguments than a call takes.
     this.formats = this.formats
@@ -141,14 +270,27 @@ export class TextModel {
 
   /** What [begin, end) has in common: each value null where its characters differ; the default's for none. */
   formatOf(begin: number, end: number): PartialFormat {
-    const out = { ...(this.formats[begin] ?? this.defaultFormat) } as PartialFormat;
+    const first = this.formats[begin] ?? this.defaultFormat;
+    const out = { ...first, size: Math.trunc(first.size) } as PartialFormat;
+    let previous: CharFormat | undefined;
     for (let i = begin + 1; i < end; i++) {
       const f = this.formats[i];
-      for (const k of FORMAT_KEYS) {
+      if (f === previous) {
+        continue;
+      }
+
+      previous = f;
+      if (out.size !== Math.trunc(f.size)) {
+        out.size = null;
+      }
+
+      for (const k of RANGE_KEYS) {
         const v = out[k];
         if (
           v !== null &&
-          (k === "tabStops" ? (v as number[]).join() !== f.tabStops.join() : v !== f[k])
+          (k === "tabStops"
+            ? v !== f.tabStops && (v as number[]).join() !== f.tabStops.join()
+            : v !== f[k])
         ) {
           (out as Record<string, unknown>)[k] = null;
         }
@@ -176,6 +318,7 @@ export class TextModel {
   /** [begin, end) given what `change` sets, as setTextFormat does. */
   setFormat(change: PartialFormat, begin: number, end: number): void {
     this.revision++;
+    this.mayHaveLinks ||= !!change.url;
     const made = new Map<CharFormat, CharFormat>();
     for (let i = begin; i < end; i++) {
       const old = this.formats[i];
@@ -195,23 +338,31 @@ export class TextModel {
   private paragraphs(): { format: CharFormat; text: string }[][] {
     const out: { format: CharFormat; text: string }[][] = [];
     let runs: { format: CharFormat; text: string }[] = [];
+    let start = 0;
     for (let i = 0; i < this.text.length; i++) {
-      const c = this.text[i];
-      if (c === "\r") {
-        out.push(runs);
-        runs = [];
-        continue;
+      const format = this.formats[i];
+      const first = this.formats[start];
+      // Only the first run writes paragraph attributes. A change to a margin
+      // or bullet mid-line does not close and reopen its inline HTML tags.
+      if (
+        first !== format &&
+        format !== this.formats[i - 1] &&
+        (fontDifference(first, format) || styleDifference(first, format))
+      ) {
+        runs.push({ format: first, text: this.text.slice(start, i) });
+        start = i;
       }
 
-      const last = runs[runs.length - 1];
-      if (last && same(last.format, this.formats[i])) {
-        last.text += c;
-      } else {
-        runs.push({ format: this.formats[i], text: c });
+      if (this.text.charCodeAt(i) === 13) {
+        runs.push({ format: this.formats[start], text: this.text.slice(start, i) });
+        out.push(runs);
+        runs = [];
+        start = i + 1;
       }
     }
 
-    if (runs.length) {
+    if (start < this.text.length) {
+      runs.push({ format: this.formats[start], text: this.text.slice(start) });
       out.push(runs);
     }
 
@@ -222,7 +373,7 @@ export class TextModel {
   toHtml(): string {
     const out: string[] = [];
     for (const runs of this.paragraphs()) {
-      const first = runs[0]?.format ?? this.defaultFormat;
+      const first = runs[0].format;
       const block: string[] = [];
       const extra: string[] = [];
       for (const [key, name] of [
@@ -233,7 +384,7 @@ export class TextModel {
         ["blockIndent", "BLOCKINDENT"],
       ] as const) {
         if (first[key] !== 0) {
-          extra.push(`${name}="${first[key]}"`);
+          extra.push(`${name}="${Math.trunc(first[key])}"`);
         }
       }
 
@@ -244,13 +395,17 @@ export class TextModel {
       // A bullet's paragraph is an LI alone, with no P.
       block.push(first.bullet ? "<LI>" : `<P ALIGN="${first.align.toUpperCase()}">`);
 
-      let open = 0;
-      let current: CharFormat | null = null;
+      block.push(`<FONT ${fontAttributes(first, null)}>`);
+      let current = first;
+      let fonts: OpenFonts | undefined;
       for (const { format, text } of runs) {
-        const attributes = fontAttributes(format, current);
-        if (attributes) {
-          block.push(`<FONT ${attributes}>`);
-          open++;
+        const difference = format === current ? null : fontDifference(format, current);
+        if (difference) {
+          fonts ??= new OpenFonts(first, difference);
+          const closed = fonts.enter(format);
+          block.push(
+            closed ? "</FONT>".repeat(closed) : `<FONT ${fontAttributes(format, current)}>`,
+          );
         }
 
         current = format;
@@ -274,12 +429,7 @@ export class TextModel {
         block.push(run);
       }
 
-      if (!runs.length) {
-        block.push(`<FONT ${fontAttributes(first, null)}>`);
-        open++;
-      }
-
-      block.push("</FONT>".repeat(open));
+      block.push("</FONT>".repeat(fonts?.stack.length ?? 1));
       block.push(first.bullet ? "</LI>" : "</P>");
       out.push(
         extra.length
@@ -302,101 +452,220 @@ export class TextModel {
     multiline: boolean,
     trimTrailingBreak = false,
     styles: ((selector: string) => PartialFormat | null) | null = null,
+    legacyFontCap: boolean | (() => boolean) = this.legacyHtmlFontCap,
   ): void {
     this.revision++;
     let text = "";
+    const condense = this.condenseWhite;
+    const legacy = this.swfVersion < 8;
+    multiline ||= this.swfVersion < 7;
+    const acrossTags = condense && !legacy;
+    let skipSpace = true;
+    let links = false;
+    let lastFont = this.defaultFormat;
+    let paragraph: "closed" | "plain" | "styled" = "closed";
     const formats: CharFormat[] = [];
     const stack: CharFormat[] = [this.defaultFormat];
     const top = () => stack[stack.length - 1];
     const add = (s: string, format: CharFormat) => {
       text += s;
+      if (acrossTags) {
+        const last = s.charCodeAt(s.length - 1);
+        skipSpace = last === 32 || last === 9 || last === 10 || last === 13;
+      }
+
+      links ||= !!format.url;
       for (let k = 0; k < s.length; k++) {
         formats.push(format);
       }
     };
     const line = () => {
       if (multiline) {
-        add("\r", top());
+        add("\n", top());
       }
     };
     // Under a sheet, the elements a style displays: a tag of the sheet's
     // own is a block unless inline, ending its line when closed by name, as
     // adl has it (the corpus's `edittext_stylesheet_display`); one displayed
     // as none hides what it holds until then.
-    const open: { name: string; block: boolean; hides: boolean }[] = [];
+    type StyledTag = { name: string; block: boolean; hides: boolean; carry: boolean };
+    const open: (string | StyledTag)[] = [];
     let hidden = 0;
 
-    const tag = /<(\/?)([a-zA-Z]+)([^>]*)>/g;
+    const tag = /<(\/?)([^\t\n\r />]+)((?:[\t\n\r /](?:[^<>"']|"[^"<]*"|'[^'<]*')*)?)>/y;
     let at = 0;
-    for (let m = tag.exec(html); m; m = tag.exec(html)) {
-      const plain = html.slice(at, m.index);
-      if (plain && hidden === 0) {
-        add(normalize(unescapeHtml(plain)), top());
+    while (at < html.length) {
+      const start = html.indexOf("<", at);
+      const end = start < 0 ? html.length : start;
+      if (hidden === 0 && at < end) {
+        let part = html.slice(at, end);
+        // Flash condenses literal whitespace before expanding entities.
+        // Through SWF 7 a node made entirely of literal whitespace disappears.
+        if (!legacy || NON_HTML_SPACE.test(part)) {
+          if (condense) {
+            part = part.replace(HTML_SPACE_RUN, " ");
+          }
+
+          part = unescapeHtml(part);
+          if (acrossTags && skipSpace) {
+            part = part.replace(LEADING_HTML_SPACE, "");
+          }
+
+          if (part.length) {
+            add(part, top());
+          }
+        }
       }
 
-      at = m.index + m[0].length;
+      if (start < 0) {
+        break;
+      }
+
+      if (html.startsWith("<!--", start) || html.startsWith("<![CDATA[", start)) {
+        const close = html.startsWith("<!--", start) ? "-->" : "]]>";
+        const end = html.indexOf(close, start + 4);
+        if (end < 0) {
+          break;
+        }
+
+        at = end + close.length;
+        continue;
+      }
+
+      // Flash consumes unknown elements, but stops reading at an incomplete tag.
+      tag.lastIndex = start;
+      const m = tag.exec(html);
+      if (!m) {
+        break;
+      }
+
+      at = tag.lastIndex;
       const closing = m[1] === "/";
       const name = m[2].toLowerCase();
       if (name === "br") {
-        line();
-        continue;
-      }
-
-      // Under a style sheet any tag may carry a style.
-      const known = ["p", "font", "b", "i", "u", "a", "textformat", "li", "span"];
-      if (!known.includes(name) && !styles) {
-        continue;
-      }
-
-      if (closing && open[open.length - 1]?.name === name) {
-        const element = open.pop() as (typeof open)[number];
-        hidden -= element.hides ? 1 : 0;
-        if (element.block && !text.endsWith("\r")) {
-          add("\r", top());
-        }
-      }
-
-      if (closing) {
-        // A paragraph's line end is in the paragraph's format, as adl has it.
-        if (name === "p" || name === "li") {
+        if (!closing) {
           line();
         }
 
-        if (stack.length > 1) {
-          stack.pop();
+        continue;
+      }
+
+      const custom = !HTML_TAGS.has(name);
+      if (custom && !styles) {
+        continue;
+      }
+
+      const current = open[open.length - 1];
+      const style = typeof current === "string" ? undefined : current;
+      if (closing) {
+        if (name === "span" || name === "font") {
+          lastFont = top();
         }
 
+        const matches = (style?.name ?? current) === name;
+        // A crossed P end terminates the current paragraph and carries its
+        // break format forward. The intervening element keeps its own end tag.
+        if (name === "p" && paragraph !== "closed") {
+          if (paragraph === "styled") {
+            lastFont = top();
+          }
+
+          if (multiline || !matches) {
+            const end = paragraphEnd(lastFont, top());
+            if (multiline) {
+              add("\n", end);
+            }
+
+            if (!matches) {
+              stack[stack.length - 1] = end;
+            }
+          }
+
+          paragraph = "closed";
+        }
+
+        if (!matches) {
+          continue;
+        }
+
+        open.pop();
+        if (style) {
+          hidden -= style.hides ? 1 : 0;
+          if (style.carry) {
+            lastFont = top();
+          }
+
+          if (style.block && !text.endsWith("\n") && !text.endsWith("\r")) {
+            add("\n", top());
+          }
+        }
+
+        if (name === "li" && !style?.hides) {
+          line();
+        }
+
+        stack.pop();
         continue;
       }
 
       const attributes = attributesOf(m[3]);
       let f = { ...top() };
+      if (name === "p") {
+        paragraph = "plain";
+      }
+
       if (styles) {
-        // The tag's style, a link's, then its class's, each over the last;
-        // the display decides the element, not its characters' format.
-        const selectors = [name, ...(name === "a" ? ["a:link"] : [])];
-        if (attributes.class) {
+        // P, LI and A accept tag and class selectors. A SPAN takes only its
+        // class, and a custom element only its tag.
+        const named = name === "p" || name === "li" || name === "a";
+        const selectors: string[] = [];
+        if (custom || named) {
+          selectors.push(name);
+        }
+        if (name === "a") {
+          selectors.push("a:link");
+        }
+        if ((named || name === "span") && attributes.class) {
           selectors.push(`.${attributes.class.toLowerCase()}`);
         }
 
         let display = "block";
+        let matched = false;
         for (const selector of selectors) {
           const style = styles(selector);
           if (style) {
             f = applied(f, { ...style, display: null });
             display = style.display ?? display;
+            matched = true;
           }
         }
 
+        if (custom && !matched) {
+          continue;
+        }
+
+        if (matched && name === "p") {
+          paragraph = "styled";
+        }
+
         const hides = display === "none";
-        open.push({ name, block: !known.includes(name) && display !== "inline", hides });
+        open.push({
+          name,
+          block: custom && matched && display !== "inline",
+          hides,
+          carry: matched && (name === "li" || custom),
+        });
         hidden += hides ? 1 : 0;
+      } else {
+        open.push(name);
       }
 
       switch (name) {
         case "p":
-          if (attributes.align) {
-            f.align = attributes.align.toLowerCase();
+          if (attributes.align !== undefined) {
+            const align = attributes.align.toLowerCase();
+            f.align =
+              align === "center" || align === "right" || align === "justify" ? align : "left";
           }
           break;
         case "font":
@@ -405,19 +674,24 @@ export class TextModel {
           }
 
           if (attributes.size) {
-            const size = attributes.size;
-            f.size = /^[+-]/.test(size) ? f.size + Number(size) : Number(size);
+            const size = htmlSize(attributes.size, f.size);
+            if (size !== null) {
+              if (size > 127 && typeof legacyFontCap === "function") {
+                legacyFontCap = legacyFontCap();
+              }
+              f.size = size > 127 && legacyFontCap ? 127 : size;
+            }
           }
 
           if (attributes.color) {
-            f.color = Number.parseInt(attributes.color.replace("#", ""), 16) || 0;
+            f.color = htmlColor(attributes.color, f.color);
           }
 
-          if (attributes.letterspacing) {
+          if (!legacy && attributes.letterspacing) {
             f.letterSpacing = Number(attributes.letterspacing) || 0;
           }
 
-          if (attributes.kerning) {
+          if (!legacy && attributes.kerning) {
             f.kerning = attributes.kerning !== "0";
           }
           break;
@@ -435,6 +709,10 @@ export class TextModel {
           f.target = attributes.target ?? "";
           break;
         case "li":
+          if (!style?.hides && text.length && !text.endsWith("\n") && !text.endsWith("\r")) {
+            line();
+          }
+
           f.bullet = true;
           break;
         case "textformat":
@@ -459,19 +737,135 @@ export class TextModel {
       stack.push(f);
     }
 
-    const rest = html.slice(at);
-    if (rest && hidden === 0) {
-      add(normalize(unescapeHtml(rest)), top());
-    }
-
-    if (trimTrailingBreak && text.endsWith("\r")) {
+    if (trimTrailingBreak && (text.endsWith("\n") || text.endsWith("\r"))) {
       text = text.slice(0, -1);
       formats.pop();
     }
 
-    this.text = text;
+    this.literalReturns = text.includes("\r") ? { source: text } : null;
+    this.text = normalize(text);
     this.formats = formats;
+    this.mayHaveLinks = links;
     this.changed?.();
+  }
+}
+
+type FontField =
+  | "font"
+  | "size"
+  | "color"
+  | "letterSpacing"
+  | "kerning"
+  | "bold"
+  | "italic"
+  | "underline"
+  | "url"
+  | "target";
+type FontValue = CharFormat[FontField];
+
+function fontDifference(a: CharFormat, b: CharFormat): FontField | null {
+  if (a.font !== b.font) {
+    return "font";
+  }
+  if (a.size !== b.size && !(Number.isNaN(a.size) && Number.isNaN(b.size))) {
+    return "size";
+  }
+  if (a.color !== b.color && !(Number.isNaN(a.color) && Number.isNaN(b.color))) {
+    return "color";
+  }
+  if (
+    a.letterSpacing !== b.letterSpacing &&
+    !(Number.isNaN(a.letterSpacing) && Number.isNaN(b.letterSpacing))
+  ) {
+    return "letterSpacing";
+  }
+  if (a.kerning !== b.kerning) {
+    return "kerning";
+  }
+
+  return null;
+}
+
+function styleDifference(a: CharFormat, b: CharFormat): FontField | null {
+  for (const key of ["bold", "italic", "underline", "url", "target"] as const) {
+    if (a[key] !== b[key]) {
+      return key;
+    }
+  }
+
+  return null;
+}
+
+/** Each index splits open FONTs by one differing attribute. Even a paragraph
+ * with thousands of distinct styles takes at most ten lookups per transition. */
+interface FontIndex {
+  key: FontField;
+  entries: Map<FontValue, number | FontIndex>;
+}
+
+class OpenFonts {
+  readonly stack: CharFormat[];
+  private readonly root: FontIndex;
+
+  constructor(first: CharFormat, key: FontField) {
+    this.stack = [first];
+    this.root = { key, entries: new Map([[first[key], 0]]) };
+  }
+
+  /** Reuse an ancestor opened with this font, style and link, or push a new FONT. */
+  enter(format: CharFormat): number {
+    let node = this.root;
+    for (;;) {
+      const value = format[node.key];
+      const entry = node.entries.get(value);
+      if (entry === undefined) {
+        node.entries.set(value, this.stack.length);
+        break;
+      }
+
+      if (typeof entry !== "number") {
+        node = entry;
+        continue;
+      }
+
+      const other = this.stack[entry];
+      const key =
+        format === other ? null : (fontDifference(format, other) ?? styleDifference(format, other));
+      if (key) {
+        node.entries.set(value, {
+          key,
+          entries: new Map([
+            [other[key], entry],
+            [format[key], this.stack.length],
+          ]),
+        });
+        break;
+      }
+
+      const closed = this.stack.length - entry - 1;
+      for (let i = this.stack.length - 1; i > entry; i--) {
+        this.remove(this.root, this.stack[i]);
+      }
+      this.stack.length = entry + 1;
+
+      return closed;
+    }
+
+    this.stack.push(format);
+    return 0;
+  }
+
+  private remove(node: FontIndex, format: CharFormat): void {
+    const value = format[node.key];
+    const entry = node.entries.get(value);
+    if (typeof entry === "object") {
+      this.remove(entry, format);
+      if (entry.entries.size > 0) {
+        return;
+      }
+    }
+
+    node.entries.delete(value);
   }
 }
 
@@ -483,7 +877,7 @@ function fontAttributes(format: CharFormat, current: CharFormat | null): string 
   }
 
   if (!current || current.size !== format.size) {
-    out.push(`SIZE="${format.size}"`);
+    out.push(`SIZE="${Math.trunc(format.size)}"`);
   }
 
   if (!current || current.color !== format.color) {
@@ -503,6 +897,75 @@ function fontAttributes(format: CharFormat, current: CharFormat | null): string 
   return out.join(" ");
 }
 
+/** A leading sign makes the size relative only when it starts the attribute. */
+function htmlSize(value: string, inherited: number): number | null {
+  let i = 0;
+  let c = value.charCodeAt(i);
+  while (c === 32 || c === 9 || c === 10 || c === 13) {
+    c = value.charCodeAt(++i);
+  }
+
+  const signed = c === 43 || c === 45;
+  const relative = signed && i === 0;
+  const negative = c === 45;
+  if (signed) {
+    i++;
+  }
+
+  const first = i;
+  let size = 0;
+  for (; i < value.length; i++) {
+    const digit = value.charCodeAt(i) - 48;
+    if (digit < 0 || digit > 9) {
+      break;
+    }
+
+    size = (size * 10 + digit) | 0;
+  }
+
+  if (i === first) {
+    return null;
+  }
+
+  // Flash wraps the size in signed 32-bit twips before applying the pixel limits.
+  const twips = (relative ? Math.round(inherited * 20) : 0) + (negative ? -size : size) * 20;
+  return Math.max(1, (twips | 0) / 20);
+}
+
+/** Flash reads a signed hexadecimal prefix after #, keeping its low 24 bits. */
+function htmlColor(value: string, inherited: number): number {
+  if (value.charCodeAt(0) !== 35) {
+    return inherited;
+  }
+
+  let i = 1;
+  let c = value.charCodeAt(i);
+  while (c === 32 || (c >= 9 && c <= 13)) {
+    c = value.charCodeAt(++i);
+  }
+
+  const negative = c === 45;
+  if (negative || c === 43) {
+    i++;
+  }
+
+  const first = i;
+  let rgb = 0;
+  for (; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const lower = code | 32;
+    if (code >= 48 && code <= 57) {
+      rgb = (rgb << 4) + code - 48;
+    } else if (lower >= 97 && lower <= 102) {
+      rgb = (rgb << 4) + lower - 87;
+    } else {
+      break;
+    }
+  }
+
+  return i === first ? inherited : (negative ? -rgb : rgb) & 0xffffff;
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -512,6 +975,10 @@ function escapeHtml(text: string): string {
 }
 
 function unescapeHtml(text: string): string {
+  if (!text.includes("&")) {
+    return text;
+  }
+
   return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
     if (name[0] === "#") {
       const code =

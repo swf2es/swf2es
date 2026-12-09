@@ -207,8 +207,9 @@ player's own hit test (`input/pointer.ts`'s `PointerInput`, its pick in
 `input/hit-test.ts`). It shows the cursor the player chooses, as Ruffle
 does: a hand over a button that uses one, disabled or not, or under the
 nearest sprite in `buttonMode` whose `useHandCursor` and `enabled` are
-true, and an I-beam over selectable text; a link in text shows no hand
-yet. That is `Mouse.cursor`'s `"auto"`; `"arrow"`, `"button"`, `"ibeam"`
+true. A link under the pointer shows a hand, and other selectable text shows
+an I-beam. Releasing an `event:` link dispatches a bubbling `TextEvent.LINK`
+before `mouseUp`. That is `Mouse.cursor`'s `"auto"`; `"arrow"`, `"button"`, `"ibeam"`
 and `"hand"` force CSS `default`, `pointer`, `text` and `grab` over
 the whole stage (`"hand"` is Flash's dragging hand, as Ruffle shows it),
 and any other name is ArgumentError 2008, as in Flash. `Mouse.hide()`
@@ -508,7 +509,11 @@ it goes in at the caret, over the selection, and `Event.CHANGE` follows.
 Backspace, Delete, the arrows, Home and End move and delete, Up and Down
 by a line, Shift extends the selection, Ctrl+A selects all (Ctrl with
 Alt is AltGr, and types), and Enter adds a line only to a multiline
-field. A press in a selectable field puts its caret at the nearer side
+field. Published static labels stored as DefineEditText pass a hit on
+nonselectable plain text to the artwork behind them. Selection and links
+can take the pointer. Over an active static label Flash Player 32 keeps
+the previous hover chain and handles focus, links and the wheel.
+A press in a selectable field puts its caret at the nearer side
 of the character pressed, and a drag from there selects, by words after
 a double click and by lines after a triple click, as Ruffle's does (two
 presses within half a second and two pixels make a double). A click
@@ -695,8 +700,10 @@ new text, a format, an edit or a caret; AVM1's `replaceText` scrolls the field
 back to its start. adl measures a field anew only now and then, so a new
 size tells late, at the next change, and sometimes twice, and Flash
 Player 32 kept a field scrolled past a deleted line till the next frame,
-telling that twice: none of these is followed. Nor does AVM1's wheel scroll a field yet, which the corpus's
-`edittext_onscroller` drives.
+telling that twice. For wheel input, Flash Player 32 scrolls the field before
+`Mouse.onMouseWheel`. The field delivers one `onScroller` per frame
+for the final position, even across several wheel steps. This also works without a global Mouse listener
+(`edittext_onscroller`).
 
 A key's release goes elsewhere when the page or the window loses focus
 while it is held, and never reaches the player. The host tells the

@@ -209,7 +209,7 @@ test("the API: each listed native is declared, and leaves its member missing", (
     score.packages.find((p) => p.name === pkg)?.rows.find((r) => r.name === name);
 
   assert.deepEqual(score.unmatched, []);
-  assert.deepEqual(row("flash.display", "DisplayObjectContainer")?.missing, ["textSnapshot"]);
+  assert.deepEqual(row("flash.display", "DisplayObjectContainer")?.missing, []);
   // A static getter and a property's two accessors are one member each.
   assert.ok(row("flash.net.drm", "DRMManager")?.missing.includes("static isSupported"));
   assert.deepEqual(

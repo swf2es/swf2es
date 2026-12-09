@@ -7,6 +7,7 @@
 const std = @import("std");
 const Error = std.mem.Allocator.Error;
 const ir_ = @import("../ir/ir.zig");
+const blocks = @import("blocks.zig");
 const memory = @import("memory.zig");
 const method_ = @import("method.zig");
 const MethodEmitter = method_.MethodEmitter;
@@ -186,9 +187,26 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
             try out.text(")");
         },
         .getslot => {
-            try em.assign(i, false);
-            try em.member(src);
-            try refs.slotMember(out, a);
+            const bit = em.reusableSlots & blocks.slotBit(a);
+            if (bit != 0) {
+                if (em.loadedSlots & bit == 0) {
+                    em.loadedSlots |= bit;
+                    try out.text("const $r");
+                    try out.uint(a);
+                    try out.text(" = ");
+                    try em.member(src);
+                    try refs.slotMember(out, a);
+                    try out.text(";\n");
+                }
+
+                try em.assign(i, false);
+                try out.text("$r");
+                try out.uint(a);
+            } else {
+                try em.assign(i, false);
+                try em.member(src);
+                try refs.slotMember(out, a);
+            }
         },
         .setslot => {
             try em.member(src);

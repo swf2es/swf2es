@@ -626,6 +626,16 @@ export const bitmapCases: PlayerCase[] = [
     tolerance: 25,
     maxOutliers: 0,
   },
+  ...[14, 15].map((version) => ({
+    name: `bitmap-minify-v${version}`,
+    script: "BitmapMinify",
+    swf: (abc: Uint8Array) => bare(abc, 2, "BitmapMinify", 100, 50, version),
+    frames: 2,
+    root: true,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  })),
   {
     name: "draw-bitmaps",
     swf: drawBitmaps,

@@ -19,7 +19,11 @@ rejects with what kept it from playing; `destroy()`; and the events
 and `fscommand`, which also goes to the page's `<id>_DoFSCommand` as the
 plug-in's did. Its size is its
 attributes', or its SWF's stage, in `:host` rules the page's own styles
-override. A SWF with no code plays with no VM, unless it defines a
+override. The host CSS properties `--swf2es-stage-width` and
+`--swf2es-stage-height` give the intrinsic size in pixels when both
+dimensions are positive. Desktop uses them to fit fixed-size movies.
+
+A SWF with no code plays with no VM, unless it defines a
 button or a text field: those take the pointer and the keys with no
 script, as Flash's do, so such a SWF gets the VM its FileAttributes
 name, Scripting or AVM1, with nothing to run in it. So does a SWF
@@ -197,6 +201,149 @@ out. No value of the attribute overrides a page's `cache: false`. The
 opt-out is per element only: a module script has no `currentScript` to
 carry an attribute on its tag, and a query on its URL would load a second
 copy of the module beside the one the page imports.
+
+## Player configuration details
+
+The guide keeps setup examples short. These notes describe the timing,
+persistence and compatibility behaviour behind the public options.
+
+### API version selection
+
+Flash ran a SWF, and everything it loaded, at its root SWF's API version:
+a class or member of a later Flash Player than the root's version was not
+there for its code, so an old SWF whose class named a getter of its own
+`isPlaying` loaded, where a later root's would refuse it (VerifyError
+#1053). The player runs every SWF at the latest API version by default,
+which shows all of them whatever the SWF's version. `apiversion="root"`
+on an element, or `configure({ apiVersion: "root" })` for all of them,
+runs each at its root's, as Flash did: the root's version from its
+header, and what it loads at the same; its workers run at the latest, as
+they did in AIR. A number names a
+root's SWF version instead, as `apiversion="12"`, for a SWF whose real
+root was another, such as one a wrapper of another version loaded; and
+`"latest"` the default. An AIR application stays at the latest with
+`"root"`. Like `base`, it is read when a movie loads. Modules compiled
+ahead of time are found only at the version they were compiled at
+(`--api`; see [precompilation](../guide.md#compile-ahead-of-time)).
+
+### Performance meter
+
+The player's context menu has a "Show stats" item ("Hide stats" while it
+shows), just above "About swf2es", that shows a small performance meter
+in the player's top left corner. It shows the SWF's frames played a
+second against its frame rate ("fps"), how many of them a second reached
+the screen ("shown"), the player's ms in a frame (median and worst over
+the last second), draw calls, the JS heap where the browser reports it,
+and the WebAssembly memories. The two frame figures part where the
+display or the drawing cannot keep up: a SWF faster than the display, or
+one whose drawing slows the display's frames, plays more than one frame
+between two the browser shows and keeps its speed, and the frames in
+between are never seen; so a 60 fps SWF on a display or GPU that
+manages 30 a second shows "60.0 / 60 fps" and "30.0 fps" shown. Where
+the host lags further still, the player plays one frame a display frame
+and drops the time it cannot catch up, as Flash does, and "fps" falls
+below the rate. Choosing the item is the viewer's
+choice and is kept in localStorage for every element of the origin; each
+element applies it as its SWF starts, and the meter is off by default.
+`performancemeter="false"` on an element leaves the item out and ignores
+the kept choice, hiding a meter it showed. `configure({ performanceMeter:
+false })` supplies that default where the element has no attribute;
+`performancemeter="true"` overrides it. Removing an attribute reapplies the
+page default and, where allowed, the stored choice. A script can show or hide the meter
+with `element.performanceMeter = true` or `false` whatever the item, for
+the page alone: it keeps nothing, so a page that wants its own control
+remembered (the play page's Show stats button) writes the same key,
+`swf2es.performanceMeter` set to `"1"`. While the meter shows, the menu
+also has "Move stats", which moves it to the player element's next
+corner, from top left to top right, bottom left and bottom right (in a
+letterboxed or noScale player, a corner may be in the bars beside the
+stage); Flash's menus have no submenus, nor has this one. The meter
+never takes the pointer, in whichever corner. The corner is kept like
+the choice to show it, under `swf2es.performanceMeterCorner` (none for
+top left), and the opt-outs leave the item out too. A script moves it
+with `element.performanceMeterCorner = "top-left"`, `"top-right"`,
+`"bottom-left"` or `"bottom-right"`, for the page alone. The element
+fires `performancemeterchange` (`event.detail.shown` and
+`event.detail.corner`) as the meter shows, hides or moves. While hidden
+it costs nothing: it hears no frames, runs no timer and leaves the WebGL
+context alone. While shown, it counts draw calls by wrapping the
+context's draw functions. Its background is 70% opaque, so the SWF shows
+through, and each figure has a thin halo of the background colour to
+keep it readable over white text or busy content; there is no backdrop
+blur, which would cost the GPU every frame. A page can style it with the
+custom properties `--swf2es-meter-font`, `--swf2es-meter-color`,
+`--swf2es-meter-background`, `--swf2es-meter-border`,
+`--swf2es-meter-muted` and `--swf2es-meter-opacity` (the background's,
+from 0 to 1; 1 makes it opaque) on the element; by default it takes the
+browser's light or dark colours. The opacity multiplies the background's
+own alpha: a page whose background is already translucent, as `rgba(0,
+0, 0, 0.6)`, sets `--swf2es-meter-opacity: 1`, or the box and the
+figures' halo come out fainter still (and none at all for
+`transparent`). In a forced-colours (high contrast) mode, which drops
+the halo, the box is opaque.
+
+### Frame statistics
+
+A page can measure the player itself, as the meter does, by
+setting `element.frameListener` to a function. After each animation frame
+the player calls it with a `FrameStats` object: `time`, the frame's time
+by `performance.now()`; `frames`, the SWF's frames it played, often 0
+where the display runs faster than the SWF; `frameRate`, the SWF's rate
+then; `play`, the ms those frames took (scripts, events, timeline and
+sound); `drew`, whether it drew the stage; `draw`, the ms drawing took on
+the CPU, with the little work just before it (keeping the text input's
+focus, choosing samples again after a quality change), and 0 where it did
+not draw; and `shown`, false for the frames a timer plays while the page
+gets no animation frames, which draw nothing. Tell a drawn frame by
+`drew`, not by `draw`: a browser with a coarse clock (Safari's, or
+Firefox's on a page that is not cross-origin isolated) may time a short
+drawing as 0 ms. The same object comes each time, overwritten by the next
+frame, so copy what you keep. There is one listener: setting it replaces
+the one before. It holds across loads until set to `null`; without one
+the player measures nothing, and the listener's own time is not counted
+as the player's, so it does not change how frames are paced.
+`element.wasmMemory` gives the bytes of the WebAssembly memories behind
+the player: `codegen`, its compiler's, and `native`, the bitmap kernels',
+tessellators' and decoders' on the page, which every player on it shares.
+A Flash Worker's thread holds its own, which are not counted.
+`element.gl` is the WebGL context it draws with, for counting draw calls.
+
+### Stage3D profiles and resolution
+
+With Stage3D on, a back buffer may be from 32 to 16384 pixels a side in
+every profile, as Flash Player 32 and AIR 51 take one on a desktop GPU,
+so a SWF that sizes its back buffer to its stage plays on a 2K or 4K
+screen. `maxBackBufferWidth` and `maxBackBufferHeight` read 16384
+whatever the GPU. Where the GPU allows less, the back buffer is drawn at
+the largest size it allows and stretched to the size asked for; AIR
+would read the GPU's own limit there and refuse larger sizes. In the
+`baselineConstrained` profile AIR draws no back buffer larger than the
+stage (Error #3710, or #3723 for SWFs before version 30); swf2es draws
+it.
+
+A back buffer configured with `wantsBestResolution` is drawn at the
+screen's pixels: its size times `Stage.contentsScaleFactor`, which is the
+page's `devicePixelRatio` (1 for an AIR application whose descriptor does
+not ask for `<requestedDisplayResolution>high</requestedDisplayResolution>`,
+as in AIR). `backBufferWidth`, `backBufferHeight` and `drawToBitmapData`
+then count those pixels, the scissor rectangle stays in stage pixels, and
+the canvas keeps its size on the page. The ratio holds the browser's zoom
+too, which Flash kept apart as `browserZoomFactor` (1 here), so
+`wantsBestResolutionOnBrowserZoom` adds nothing; a best-resolution back
+buffer follows the ratio as the page is zoomed or moved to another screen,
+and must be cleared again. It costs the ratio squared in memory: a
+1920 by 1080 back buffer at a ratio of 2 is 3840 by 2160, 33 MB for each
+of its colour, depth and stencil, and the canvas's two buffers, about
+130 MB, and 265 MB more in multisampled buffers at 4x antialiasing; one of
+3840 by 2160 at a ratio of 2 is four times all that.
+
+Every Stage3D profile is served, from `baselineConstrained` to
+`standardExtended`, `requestContext3DMatchingProfiles` taking the best
+asked for, as Flash does on a desktop GPU. The standard profiles run AGAL 2
+and 3 programs (conditionals, derivatives, depth output and their larger
+register files), half-float textures and up to four colour outputs at once;
+the packed 16-bit formats work in every profile. Instanced drawing, which
+only AIR has, is not there yet.
 
 ## Workers in the page
 

@@ -638,10 +638,6 @@ export class RenderView implements Drawer {
       this.spans.drop();
     }
 
-    // Stores shown at display resolution drawn, again where the scale they are shown at moved,
-    // before the walk shows them.
-    this.displayBitmaps?.frame();
-
     // The drawing buffer, which a browser may hold smaller than the canvas asks for.
     const target = this.target;
     target.width = this.backend.targetWidth;
@@ -714,6 +710,22 @@ export class RenderView implements Drawer {
       target,
     );
     this.endFrame();
+
+    // The walk has found each bitmap's scale and its stage commands have run. Capture the
+    // art now, while it still shows the frame the SWF drew into the bitmap.
+    if (this.displayBitmaps) {
+      // Offscreen draws bind their own framebuffer. Leave the presented stage available to read.
+      const state = this.webgl?.state;
+      const presented = state?.boundFramebuffer;
+      try {
+        this.displayBitmaps.frame();
+      } finally {
+        if (presented !== undefined) {
+          state?.bindFramebuffer(presented);
+        }
+      }
+    }
+
     this.drawnRoot = root;
     this.drawnQuality = this.stageQuality;
     this.inputsInto(this.drawnInputs);
@@ -1368,6 +1380,7 @@ export class RenderView implements Drawer {
             color,
             resolution,
             this.target.scale,
+            this.target.pixel,
           );
         } else if (!glyphsDrawn && advanced.handle) {
           glyphsDrawn = true;

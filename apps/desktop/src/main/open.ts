@@ -209,15 +209,9 @@ export async function openAir(command: AirCommand, cwd: string): Promise<void> {
     window.setSize(opened.width, opened.height);
   }
 
-  // Played from app:/, as AIR plays it: its relative URLs, and loaderInfo.url, are the application's.
-  const url = `app:/${opened.relative
-    .split("/")
-    .filter((s) => s !== "")
-    .map(encodeURIComponent)
-    .join("/")}`;
   show(
     command.descriptor,
-    { url, name: opened.title, sandbox: "application", air: opened.launch },
+    { url: opened.url, name: opened.title, sandbox: "application", air: opened.launch },
     { kind: "application" },
     {},
   );

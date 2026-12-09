@@ -189,6 +189,20 @@ try {
     await until("the remote SWF reloaded", params(4));
     assert.equal(count("params: from=query"), 2);
   });
+  // The descriptor names the local file; its URL query reaches the root constructor.
+  writeFileSync(`${out}site/game.swf`, as3);
+  const descriptor = `${out}site/app.xml`;
+  writeFileSync(
+    descriptor,
+    `<application xmlns="http://ns.adobe.com/air/application/51.3">
+      <id>org.swf2es.params</id><filename>Params</filename><versionNumber>1.0</versionNumber>
+      <initialWindow><content>game.swf?fps=120&amp;lang=en</content></initialWindow>
+    </application>`,
+  );
+  await withApp(screen.env, settings, [descriptor], async ({ stdout, until }) => {
+    await until("the descriptor's content SWF", () => stdout.includes("params: data beside"));
+    assert.ok(stdout.includes("params: fps=120 lang=en"), stdout.join("\n"));
+  });
   console.log("desktop params test: ok");
 } finally {
   http.close();

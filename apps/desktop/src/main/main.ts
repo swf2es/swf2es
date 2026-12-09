@@ -352,6 +352,7 @@ function listen(): void {
     setListening(true);
     return {
       stage3D: settings.stage3D,
+      fitMovie: settings.fitMovie,
       apiVersion,
       bitmapResolution: bitmapResolutionOverride ?? settings.bitmapResolution,
       libraries: settings.libraries(),

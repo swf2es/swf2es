@@ -95,7 +95,7 @@ export interface GlyphItem {
 
 /** A rectangle in the text's pixels, of one colour, ARGB straight. */
 export interface RectItem {
-  kind: "rect";
+  kind: "rect" | "underline";
   x: number;
   y: number;
   width: number;
@@ -125,7 +125,13 @@ export interface DeviceItem {
   pens: number[];
 }
 
-export type TextItem = GlyphItem | RectItem | DeviceItem;
+interface HighlightItem {
+  kind: "highlight";
+  m: Affine;
+  color: number;
+}
+
+export type TextItem = GlyphItem | RectItem | DeviceItem | HighlightItem;
 
 type Affine = { a: number; b: number; c: number; d: number; tx: number; ty: number };
 
@@ -215,9 +221,25 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
         run = [];
       }
     };
+    let underline: RectItem | null = null;
     for (const c of line.chars) {
       if (!c.shown) {
         continue;
+      }
+
+      if (c.format.underline && c.advance > 0) {
+        const color = (0xff000000 | c.format.color) >>> 0;
+        const x = (dx + c.x) / 20;
+        if (!underline || underline.color !== color) {
+          // A one-pixel rule halfway down the descent, including under spaces.
+          const y = baseline + line.descent / 40;
+          underline = { kind: "underline", x, y, width: 0, height: 1, color };
+          items.push(underline);
+        }
+
+        underline.width = (dx + c.x + c.advance) / 20 - underline.x;
+      } else {
+        underline = null;
       }
 
       if (c.font) {
@@ -232,6 +254,8 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
             color: 0xff000000 | c.format.color,
           });
         }
+      } else if (o.model.text.charCodeAt(c.index) === 9 && !o.displayAsPassword) {
+        flush();
       } else if (run.length > 0 && run[0].format !== c.format) {
         flush();
         run.push(c);
@@ -251,7 +275,7 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
     left: o.left + GUTTER / 20,
     top: o.top + GUTTER / 20,
     width: o.width - (2 * GUTTER) / 20,
-    height: o.height - (2 * GUTTER) / 20,
+    height: o.textClipBottom(first) - GUTTER / 20,
   };
   const top = (dy + layout.lines[first].y) / 20;
   if (overruns(inner, left / 20, top, (right - left) / 20, bottom / 20 - top)) {
@@ -279,7 +303,32 @@ export function staticItems(o: StaticTextObject, omitted: TextOmissions): TextIt
   omitted.advanced ||= Boolean(o.definition.csm?.useFlashType);
   const items: TextItem[] = [];
 
-  for (const placed of o.glyphs.glyphs) {
+  const layout = o.glyphs;
+  const bits = layout.selected;
+  if (bits) {
+    for (let i = bits.indexOf(1); i >= 0 && i < layout.glyphs.length; i = bits.indexOf(1, i + 1)) {
+      const g = layout.glyphs[i];
+      const unit = g.height / g.font.em / 20;
+      const x = g.x / 20;
+      const y = g.y / 20 - g.font.ascent * unit;
+      const w = g.glyph.advance * unit;
+      const h = (g.font.ascent + g.font.descent) * unit;
+      items.push({
+        kind: "highlight",
+        color: layout.selectColor ?? 0xffffff00,
+        m: {
+          a: m.a * w,
+          b: m.b * w,
+          c: m.c * h,
+          d: m.d * h,
+          tx: m.a * x + m.c * y + m.tx / 20,
+          ty: m.b * x + m.d * y + m.ty / 20,
+        },
+      });
+    }
+  }
+
+  for (const placed of layout.glyphs) {
     // The fill is in the font's units over 20: a height in twips over the em puts it in pixels.
     const s = placed.height / placed.font.em;
     const x = placed.x / 20;

@@ -33,6 +33,7 @@ export async function play(
   source: string,
   options: Avm1Options = {},
   version = 8,
+  placed: Uint8Array[] = [],
 ): Promise<Played> {
   const swf = w.swf({
     version,
@@ -40,6 +41,7 @@ export async function play(
     height: 10,
     frameCount: 1,
     tags: [
+      ...placed,
       w.doAction([...script(source, version)(flashAssembler()).end().bytes()]),
       w.showFrame(),
       w.end(),

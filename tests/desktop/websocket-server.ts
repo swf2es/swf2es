@@ -205,8 +205,8 @@ function serve(socket: Duplex, request: IncomingMessage, handlers: Handlers): vo
 /**
  * A server on a port of `host`'s, 127.0.0.1 by default, that the system
  * picks unless `port` is given, with TLS if `tls` is given; a plain
- * request is answered 426. Its connections end with
- * `server.closeAllConnections()` and the sockets `sockets` holds.
+ * request is answered 426. close() ends every connection it took, and
+ * may be called again.
  */
 export async function webSocketServer(
   handlers: Handlers,
@@ -215,12 +215,17 @@ export async function webSocketServer(
 ): Promise<{ server: Server; port: number; close(): Promise<void> }> {
   const server = tls ? createSecureServer(tls) : createServer();
   const sockets = new Set<Duplex>();
+  const keep = (socket: Duplex) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  };
+  // Every connection as it comes, a TLS one as its TCP socket, whose destruction ends the TLS
+  // socket over it: close() ends those not yet upgraded as well as those that were.
+  server.on("connection", keep);
   server.on("request", (_request, response) => {
     response.writeHead(426, { Connection: "close" }).end();
   });
   server.on("upgrade", (request: IncomingMessage, socket: Duplex) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
     serve(socket, request, handlers);
   });
   await new Promise<void>((done) => server.listen(port, host, done));

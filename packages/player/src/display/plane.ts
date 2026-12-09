@@ -7,7 +7,7 @@
 import type { Matrix } from "@swf2es/format";
 import { filterRect } from "../bitmap/filters.js";
 import type { PixelRect } from "../bitmap/pixel-rect.js";
-import { bounds, toStage } from "./bounds.js";
+import { bounds, paintBounds, toStage } from "./bounds.js";
 import type { DisplayObject } from "./displayobject.js";
 import { apply, concat, isProjective } from "./geometry.js";
 
@@ -143,7 +143,7 @@ export function placeQuad(
  * null for nothing.
  */
 export function drawnRect(o: DisplayObject): PixelRect | null {
-  const r = bounds(o, true, true);
+  const r = paintBounds(o, true, true);
   let rect: PixelRect | null = r && {
     x: r.xMin,
     y: r.yMin,

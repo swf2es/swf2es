@@ -7,7 +7,7 @@
 
 export interface AirDescriptor {
   id: string;
-  /** The content SWF's path, relative to the application's directory, "/"-separated. */
+  /** The content SWF's relative URL, with forward slashes in its path. */
   content: string;
   title: string | null;
   width: number | null;
@@ -76,7 +76,7 @@ export function readAirDescriptor(xml: string): AirDescriptor {
 
   return {
     id,
-    content: content.replaceAll("\\", "/"),
+    content: content.replace(/^[^?#]+/, (path) => path.replaceAll("\\", "/")),
     title: window === null ? null : element(window, "title"),
     width: window === null ? null : size(element(window, "width")),
     height: window === null ? null : size(element(window, "height")),

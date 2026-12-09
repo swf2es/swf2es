@@ -194,7 +194,7 @@ export class TextEditor {
         ? field.multiline
           ? "\r"
           : ""
-        : k.charCode >= 32 && k.charCode <= 0x10ffff
+        : k.charCode >= 32 && k.charCode !== 0x7f && k.charCode <= 0x10ffff
           ? String.fromCodePoint(k.charCode)
           : "";
     return text !== "" && this.type(field, text);

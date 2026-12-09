@@ -152,6 +152,18 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       this.$checking = value;
     }
 
+    declare $ignoreResourceLimits: boolean;
+
+    get ignoreResourceLimits(): boolean {
+      return this.$ignoreResourceLimits ?? false;
+    }
+
+    set ignoreResourceLimits(value: boolean) {
+      contexts.get(this as unknown as AsObject)?.backend.setIgnoreResourceLimits?.(value);
+      // AIR keeps this property writable even after the context is disposed.
+      this.$ignoreResourceLimits = value;
+    }
+
     get backBufferWidth(): number {
       return contexts.get(this as unknown as AsObject)?.backWidth ?? 0;
     }

@@ -3790,7 +3790,346 @@ function setters(label, m) {
   });
 }
 
+function snapshotSelection(): Uint8Array {
+  const actions = (source: string) =>
+    w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]);
+  return w.swf({
+    version: 8,
+    width: 140,
+    height: 80,
+    frameCount: 6,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      w.font3({
+        id: 1,
+        name: "Boxes",
+        ascent: 768,
+        descent: 256,
+        glyphs: [..."ABCDE"].map((char) => ({
+          char,
+          advance: 512,
+          boxes: [[0, -512, 256, 0]],
+        })),
+      }),
+      w.staticText({
+        id: 2,
+        bounds: [0, 800, -500, 800],
+        records: [
+          {
+            font: 1,
+            height: 640,
+            color: 0xff000000,
+            x: 0,
+            y: 0,
+            glyphs: [
+              [0, 320],
+              [1, 320],
+            ],
+          },
+          { x: 0, y: 680, glyphs: [[2, 320]] },
+        ],
+      }),
+      w.staticText({
+        id: 3,
+        bounds: [0, 800, -500, 200],
+        records: [
+          {
+            font: 1,
+            height: 640,
+            color: 0xff000000,
+            x: 0,
+            y: 0,
+            glyphs: [
+              [3, 320],
+              [4, 320],
+            ],
+          },
+        ],
+      }),
+      w.place({ depth: 1, character: 2, name: "Twin", matrix: { tx: 200, ty: 540 } }),
+      w.place({ depth: 3, character: 3, name: "Twin", matrix: { tx: 1400, ty: 540 } }),
+      actions(`
+        var s = this.getTextSnapshot(); trace("glyphs " + s.getCount() + " " + s.getText(0,100));
+        s.setSelected(4,5,true);
+        trace("wrapped end " + s.getSelected(1,-2147483648) + " " + s.getText(1,-2147483648));
+        s.setSelected(0,5,false); s.setSelected(1,-2147483648,true); trace("wrapped selection " + s.getSelectedText());
+        s.setSelected(0,5,false); s.setSelected(1,4,true);
+        trace("across " + s.getSelectedText() + " " + s.getSelectedText(true).split("\n").join("|"));
+        trace("ranges " + [s.getSelected(1,1),s.getSelected(0,1),s.getSelected(0,2),s.getSelected(3,1),s.getSelected(100,100)].join());
+        var t = new TextSnapshot(this); trace("fresh <" + s.getSelectedText() + "> <" + t.getSelectedText() + ">");
+        s.setSelected(99,99,true); t.setSelected(-3,-8,true); trace("shared " + s.getSelectedText());
+        t.setSelected(0,1,false); t.setSelected(4,5); t.setSelected(4,5,false,0);
+        trace("arity " + s.getSelectedText() + " " + t.getSelected(4) + " " + t.getSelected(4,5,0) + " " + t.getSelectedText(1,2));
+        t.setSelected(1,2,"false"); trace("coerced " + s.getSelectedText());
+      `),
+      w.showFrame(),
+      actions(`
+        t.setSelectColor(0x8855cc99); t.setSelectColor(); t.setSelectColor(0xff0000,1);
+        s.setSelected(1,3,true); s.setSelected(4,5,false);
+        trace("custom " + t.getSelectedText(true).split("\n").join("|"));
+      `),
+      w.showFrame(),
+      actions(`
+        var u = this.getTextSnapshot(); u.setSelected(0,5,true);
+        trace("default " + s.getSelectedText(true).split("\n").join("|"));
+      `),
+      w.showFrame(),
+      w.remove(1),
+      actions(`
+        trace("removed " + s.getText(0,5) + " " + s.getSelectedText());
+        s.setSelected(0,2,true); trace("gone " + s.getSelected(0,2));
+      `),
+      w.showFrame(),
+      w.place({ depth: 1, character: 3, name: "Replacement", matrix: { tx: 200, ty: 540 } }),
+      actions(`
+        s.setSelected(0,2,true);
+        trace("replaced " + s.getSelectedText() + " " + s.getSelectedText(true).split("\n").join("|"));
+      `),
+      w.showFrame(),
+      w.staticText({ id: 4, bounds: [0, 100, 0, 100], records: [] }),
+      w.place({ depth: 2, character: 4 }),
+      actions(`
+        var invalid = this.getTextSnapshot(); invalid.setSelected(0,5,true);
+        trace("invalid " + invalid.getCount() + " " + invalid.getSelected(0,5) + " " + invalid.getSelectedText());
+        trace("before and after its depth " + s.getSelectedText());
+        stop();
+      `),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** AVM1 exposes per-glyph records and tests points in the snapshot clip's coordinates. */
+function snapshotGeometry(): Uint8Array {
+  return avm1Swf(
+    8,
+    [
+      cornerFont(1),
+      w.staticText({
+        id: 2,
+        bounds: [0, 1000, -400, 200],
+        records: [
+          {
+            font: 1,
+            height: 400,
+            color: 0x112233,
+            x: 0,
+            y: 0,
+            glyphs: [
+              [0, 220],
+              [1, 200],
+            ],
+          },
+          { color: 0xaabbcc, x: 430, glyphs: [[0, 200]] },
+        ],
+      }),
+      w.sprite(3, 1, [
+        w.place({ depth: 1, character: 2, matrix: { tx: 400, ty: 200 } }),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.sprite(4, 1, [
+        w.place({ depth: 1, character: 2, matrix: { tx: 600, ty: 200 } }),
+        w.showFrame(),
+        w.end(),
+      ]),
+    ],
+    [
+      [
+        w.place({ depth: 6, character: 3, name: "holder" }),
+        w.place({ depth: 1, character: 2, name: "first", matrix: { tx: 200, ty: 500 } }),
+        w.place({
+          depth: 2,
+          character: 2,
+          name: "second",
+          matrix: { a: 0, b: 1, c: -1, d: 0, tx: 1300, ty: 800 },
+        }),
+        as1(
+          `var nested = holder.getTextSnapshot();
+trace("nested " + nested.getTextRunInfo(0, 0)[0].matrix_tx);
+var s = this.getTextSnapshot();
+var r = s.getTextRunInfo(0, 20);
+var keys = [];
+for (var k in r[0]) { keys.push(k); }
+trace("keys " + keys.join(","));
+trace("types " + typeof r + " " + (r instanceof Array) + " " + (r[0] instanceof Object));
+for (var i = 0; i < r.length; i++) {
+  var row = [];
+  for (var j = 0; j < keys.length; j++) { row.push(r[i][keys[j]]); }
+  trace("glyph " + i + " " + row.join(","));
+}
+trace("range " + s.getTextRunInfo(-3, 0).length + " " + s.getTextRunInfo(1, 2).length +
+  " " + s.getTextRunInfo(4, 1).length + " " + s.getTextRunInfo(20, 21).length);
+trace("coerce " + s.getTextRunInfo(-3, 0)[0].matrix_tx + " " +
+  s.getTextRunInfo("1.9", "2.9")[0].matrix_tx + " " + s.getTextRunInfo(0/0, 0)[0].matrix_tx +
+  " " + s.hitTestTextNearPos("10", "25", "0"));
+trace("arity " + typeof s.getTextRunInfo() + " " + typeof s.getTextRunInfo(0) + " " +
+  typeof s.getTextRunInfo(0, 2, 1) + " " + typeof s.hitTestTextNearPos() +
+  " " + typeof s.hitTestTextNearPos(10) + " " + typeof s.hitTestTextNearPos(10, 25, 4, 1));
+trace("hits " + s.hitTestTextNearPos(10, 25) + " " + s.hitTestTextNearPos(21, 25, 0) +
+  " " + s.hitTestTextNearPos(65, 51, 0) + " " + s.hitTestTextNearPos(-100, 25) +
+  " " + s.hitTestTextNearPos(-100, 25, 1000));
+var distances = [-100, -1, 0, 1, 100, 2317, 2317.05, 3277, 32766.9999, 32767, -1/0, 1/0, 0/0];
+var near = [];
+for (var j = 0; j < distances.length; j++) { near.push(s.hitTestTextNearPos(-3,25,distances[j])); }
+trace("distance " + near.join(","));
+trace("distant glyph " + s.hitTestTextNearPos((250-32766)/20, 375/20, 1/0) + " " +
+  s.hitTestTextNearPos((250-32767)/20, 375/20, 1/0) + " " +
+  s.hitTestTextNearPos((250-32765)/20, (375-362)/20, 1/0) + " " +
+  s.hitTestTextNearPos((250-32766)/20, (375-256)/20, 1/0));
+trace("nonfinite " + s.hitTestTextNearPos(1/0, 25, 1/0) + " " +
+  s.hitTestTextNearPos(10, -1/0, 1/0) + " " + s.hitTestTextNearPos(0/0, 25, 1/0));
+var empty = this.createEmptyMovieClip("empty", 100).getTextSnapshot();
+trace("empty " + empty.getTextRunInfo(0, 0).length + " " + empty.hitTestTextNearPos(10,25));
+s.setSelected(1, 2, true);
+trace("selection " + r[1].selected + " " + s.getTextRunInfo(1,1)[0].selected);
+trace("proto " + typeof r[0].toString + " " + typeof r[0].__proto__ + " " + ({} instanceof Object));
+r[0].font = "changed";
+trace("mutable " + r[0].font + " " + delete r[0].color + " " + typeof r[0].color +
+  " " + s.getTextRunInfo(0,0)[0].font);
+`,
+          8,
+        ),
+      ],
+      [
+        w.remove(6),
+        w.place({ depth: 7, character: 4, name: "holder" }),
+        w.remove(1),
+        w.place({ depth: 2, move: true, matrix: { tx: 1100, ty: 200 } }),
+        as1(
+          `var moved = s.getTextRunInfo(0, 20);
+trace("nested other depth " + nested.getTextRunInfo(0, 0)[0].matrix_tx);
+trace("removed " + moved.length + " " + moved[0].matrix_tx + " " + s.hitTestTextNearPos(10,25) +
+  " " + s.hitTestTextNearPos(55,10));`,
+          8,
+        ),
+      ],
+      [
+        w.remove(7),
+        w.place({ depth: 6, character: 4, name: "changed" }),
+        w.place({ depth: 1, character: 2, name: "first", matrix: { tx: 300, ty: 200 } }),
+        as1(
+          `var replaced = s.getTextRunInfo(0, 20);
+trace("nested other name " + nested.getTextRunInfo(0, 0)[0].matrix_tx);
+trace("replaced " + replaced.length + " " + replaced[0].matrix_tx + " " + s.hitTestTextNearPos(15,10));`,
+          8,
+        ),
+      ],
+      [
+        w.remove(2),
+        w.place({ depth: 2, character: 2, name: "first", matrix: { tx: 1400, ty: 400 } }),
+        as1(
+          `var twins = this.getTextSnapshot();
+var rr = twins.getTextRunInfo(0, 10);
+trace("twins " + twins.getCount() + " " + rr.length + " " + rr[3].matrix_tx + " " +
+  twins.hitTestTextNearPos(70, 20));`,
+          8,
+        ),
+      ],
+      [
+        w.remove(1),
+        w.place({ depth: 1, character: 2, name: "different", matrix: { tx: 500, ty: 200 } }),
+        as1(
+          `var old = twins.getTextRunInfo(0, 10);
+trace("renamed " + old.length + " " + old[0].matrix_tx + " " + old[3].matrix_tx);
+trace("original " + s.getTextRunInfo(0, 10).length + " " + s.hitTestTextNearPos(25, 10));`,
+          8,
+        ),
+      ],
+      [
+        w.remove(1),
+        w.remove(2),
+        w.place({ depth: 5, character: 2, name: "first", matrix: { tx: 600, ty: 200 } }),
+        as1(
+          `var shifted = twins.getTextRunInfo(0, 10);
+trace("other depth " + shifted.length + " " + shifted[0].matrix_tx); stop();`,
+          8,
+        ),
+      ],
+    ],
+  );
+}
+
+/** Glyphs A and É overlap; their centres and Σ's are 20 pixels apart. */
+function snapshotSearch(): Uint8Array {
+  return avm1Swf(
+    8,
+    [
+      w.font3({
+        id: 1,
+        name: "Snapshot",
+        ascent: 768,
+        descent: 256,
+        glyphs: [..."AÉİΣ"].map((char) => ({ char, advance: 512, boxes: [] })),
+      }),
+      w.staticText({
+        id: 2,
+        bounds: [0, 1800, -400, 200],
+        records: [
+          {
+            font: 1,
+            height: 400,
+            x: 0,
+            y: 0,
+            glyphs: [
+              [0, 0],
+              [1, 400],
+              [3, 400],
+              [2, 400],
+              [0, 200],
+            ],
+          },
+        ],
+      }),
+    ],
+    [
+      [
+        w.place({ depth: 1, character: 2, matrix: { tx: 200, ty: 400 } }),
+        as1(
+          `var s = this.getTextSnapshot();
+trace("text " + s.getText(0, 10));
+trace("accent " + s.findText(0, "é", false) + " " + s.findText(0, "é", true));
+trace("sigma " + s.findText(0, "σ", false) + " " + s.findText(0, "ς", false));
+trace("dotted I " + s.findText(0, "i", false) + " " + s.findText(1, "a", false));
+trace("overlap " + s.hitTestTextNearPos(15, 18));
+trace("tie " + s.hitTestTextNearPos(24.95, 18, 20) + " " + s.hitTestTextNearPos(25, 18, 20) + " " + s.hitTestTextNearPos(25.05, 18, 20));`,
+          8,
+        ),
+      ],
+    ],
+  );
+}
+
 export const avm1Cases: PlayerCase[] = [
+  {
+    name: "avm1-text-snapshot-search",
+    swf: snapshotSearch,
+    traced: true,
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-text-snapshot-geometry",
+    swf: snapshotGeometry,
+    traced: true,
+    frames: 6,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-snapshot-selection",
+    swf: snapshotSelection,
+    traced: true,
+    frames: 6,
+    capture: [2, 3],
+    tolerance: 32,
+    maxOutliers: 0,
+  },
   ...[6, 8].map(
     (version): PlayerCase => ({
       name: `avm1-morph-bounds-swf${version}`,

@@ -5,6 +5,7 @@
   --fg: var(--sl-color-white);
   --muted: var(--sl-color-gray-3);
   --panel: var(--sl-color-bg-nav);
+  --panel-bg: color-mix(in srgb, var(--sl-color-bg) 95%, black);
   --border: var(--sl-color-hairline-light);
   --accent: var(--sl-color-text-accent);
   --accent-fg: var(--sl-color-black);
@@ -14,6 +15,11 @@
   --info: var(--sl-color-gray-3);
   --mono: var(--__sl-font-mono);
   line-height: 1.45;
+}
+
+:root[data-theme="light"] .player-app {
+  --control-border: color-mix(in srgb, var(--swf2es-border) 65%, var(--muted));
+  --panel-bg: color-mix(in srgb, var(--sl-color-bg) 97%, var(--swf2es-button));
 }
 
 .player-app a {
@@ -41,7 +47,7 @@
   font-size: 0.95rem;
   color: var(--fg);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border, var(--border));
   border-radius: 6px;
   padding: 6px 12px;
   min-height: 36px;
@@ -65,6 +71,10 @@
   color: var(--accent-fg);
   border-color: var(--accent);
   font-weight: 600;
+}
+
+:root[data-theme="light"] .player-app :is(button, .button):not(:disabled):not(.primary):hover {
+  background: color-mix(in srgb, var(--sl-color-bg) 94%, var(--swf2es-button));
 }
 
 /* A toggle button, as Show stats: pressed, it takes the accent's outline. */
@@ -262,7 +272,8 @@ body.dragging .player-app .stage {
 .player-app .controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  justify-content: space-between;
+  gap: 8px 16px;
   align-items: center;
 }
 
@@ -271,6 +282,88 @@ body.dragging .player-app .stage {
   gap: 6px;
   align-items: center;
   font-size: 0.9rem;
+}
+
+.player-app .control-settings,
+.player-app .render-switches,
+.player-app .playback-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.player-app .render-switches {
+  justify-content: center;
+}
+
+.player-app .playback-controls {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.player-app .playback-controls button {
+  padding-inline: 10px;
+}
+
+@media (min-width: 70rem) {
+  .player-app .control-settings,
+  .player-app .playback-controls {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 45rem) {
+  .player-app .controls > div {
+    flex-basis: 100%;
+  }
+
+  .player-app .render-switches,
+  .player-app .playback-controls {
+    justify-content: flex-start;
+  }
+}
+
+.player-app .render-switches label {
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.player-app input[role="switch"] {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  width: 2rem;
+  height: 1.125rem;
+  min-height: 0;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--muted);
+  border-radius: 1rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.player-app input[role="switch"]::before {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.player-app input[role="switch"]:checked {
+  justify-content: flex-end;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+@media (forced-colors: active) {
+  .player-app input[role="switch"]::before {
+    background: ButtonText;
+  }
 }
 
 .player-app .panels {
@@ -287,8 +380,8 @@ body.dragging .player-app .stage {
 }
 
 .player-app .panel {
-  background: var(--panel);
-  border: 1px solid var(--border);
+  background: var(--panel-bg);
+  border: 1px solid var(--swf2es-border);
   border-radius: 6px;
   padding: 10px 12px;
   margin-top: 12px;
@@ -323,8 +416,7 @@ body.dragging .player-app .stage {
   font-size: 0.85rem;
 }
 
-.player-app .trace-toggle input,
-.player-app .controls input[type="checkbox"] {
+.player-app .trace-toggle input {
   min-height: 0;
   margin: 0;
   padding: 0;
@@ -341,6 +433,8 @@ body.dragging .player-app .stage {
 .player-app .log {
   height: 16rem;
   overflow: auto;
+  scrollbar-color: var(--muted) transparent;
+  scrollbar-width: thin;
   font-family: var(--mono);
   font-size: 0.8rem;
   white-space: pre-wrap;
@@ -381,7 +475,7 @@ body.dragging .player-app .stage {
 
 .player-app .demos {
   list-style: none;
-  margin: 0;
+  margin: 12px 0 0;
   padding: 0;
   display: grid;
   gap: 8px;
@@ -394,6 +488,19 @@ body.dragging .player-app .stage {
 
 .player-app .demos button {
   margin-right: 4px;
+}
+
+@media (min-width: 60rem) {
+  .player-app .demos li {
+    display: grid;
+    grid-template-columns: 18rem minmax(0, 1fr);
+    gap: 12px;
+    align-items: baseline;
+  }
+
+  .player-app .demos button {
+    margin-right: 0;
+  }
 }
 
 .player-app .about ul {

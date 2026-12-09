@@ -1,0 +1,6 @@
+text AÉΣİA
+accent 1 -1
+sigma 2 -1
+dotted I 3 4
+overlap 0
+tie 0 0 2

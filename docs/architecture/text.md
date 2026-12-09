@@ -13,12 +13,21 @@ the default format; `appendText` and `replaceText` put theirs in the
 format of the character before; `getTextFormat` of a range gives null
 for what its characters differ in, and `setTextFormat` sets what a
 TextFormat sets.
+AVM1 reads authored HTML with the tag's font, size and color. The HTML
+supplies bold and italic. Before SWF 8 the default alignment resets to left.
+From SWF 8 a tag with layout restores its alignment and margins, while a
+field without layout keeps its scripted paragraph settings. An absent
+initial HTML string starts left even when the tag specifies an alignment.
 `htmlText` is written as adl writes it: a `P` for each paragraph (an
 `LI` alone for a bullet's), in a `TEXTFORMAT` for its margins, indent,
 leading or tab stops, with a `FONT` of all five font attributes and,
-for each later run, a `FONT` inside it of what changed; `A`, `B`, `I`
+a nested `FONT` for the attributes that change. Returning to an open font
+with its original emphasis and link closes the intervening tags. `A`, `B`, `I`
 and `U` about a run's text, in that order out to in. It is read as adl
 reads it, a paragraph's end and a `BR` a line only in a multiline field.
+The break at a paragraph's end keeps its paragraph attributes and the
+character format of the last closed font, span or matching styled block.
+A list item's end and a BR use their current format.
 A TextFormat keeps each value as Flash converts it, null for one it does
 not set: whole numbers rounded, a half away from zero, NaN and the
 infinities -2147483648 as x86 converts them, `align` one of Flash's or
@@ -51,7 +60,7 @@ a field that had HTML when the sheet was set on it, as adl does
 (`text-natives`, the corpus's `stylesheet` and `edittext_stylesheet`).
 
 Setting a TextField's `width` or `height` resizes its field, as Flash
-does, not its scale. The renderer draws the background, the border over
+does. Each dimension write settles any pending autosize before it writes the new value. The renderer draws the background, the border over
 the pixels at both edges, then the text as its layout (below) places it,
 from the line scrolled to and no line that fits only part of the way,
 clipped inside the gutter: a character of an embedded font as its glyph's
@@ -64,8 +73,7 @@ canvas rasterizes white and its row colours. A device font
 other by its name; where the machine has no such font, a serif one, as
 Flash's default is, unless the name is a well-known sans-serif or
 monospace system font (Tahoma, Verdana, Consolas), which gets one of its
-kind. Bullets, underlines, input and selection are still
-to come.
+kind. Each underlined run draws a rule in its text colour, including under spaces.
 
 A field whose `antiAliasType` is advanced has its embedded glyphs drawn
 as Flash's Saffron draws them (`scene/advanced.ts`, `text/saffron.ts`
@@ -114,32 +122,56 @@ layout is Flash's to the twip. adl, with fonts of rectangles built by
 the tests' SWF writer, sets the rules. A character's advance is its
 glyph's at the format's size, which is a whole number, truncated to
 twips, plus `letterSpacing`. A kerning pair, with `kerning` on, shortens
-the second character's advance. A character the font lacks takes no
-room and has no boundaries; a font's characters are found by a binary
-search of its code table. A line is as tall as its tallest run's ascent
-and descent, each truncated to twips, plus the format's `leading` (not
-the font's); its width counts its trailing spaces. Lines break at a
+the second character's advance. A character the font lacks normally takes no
+room. A missing space widened by justification has bounds across that width.
+The player finds a glyph by binary search of the font's code table. A line
+is as tall as its tallest run's ascent and descent, each truncated to twips, plus the format's `leading` (not
+the font's). Through SWF 7 its width counts trailing spaces. From SWF 8,
+left-aligned lines count them while centered, right-aligned and justified
+lines leave them out. This includes nonbreaking spaces. Each space retains
+its advance and character bounds.
+Justifying a line widens its inner spaces without changing its measured
+width. Lines break at a
 newline, and with `wordWrap` before a word that does not fit without
 its trailing space (one ending at the room's edge fits), or between
-characters for a word longer than the line. A line starts 2 pixels in,
-the gutter, then the margin, block indent and, on a paragraph's first
-line, its indent, and a bullet's 36 pixels; a negative indent, a hanging
+characters for a word longer than the line. When wrapping words containing
+tabs, Flash can choose different line breaks.
+
+A tab advances to the first explicit stop past the pen, relative to the
+paragraph's left margin. After the last stop it takes no room. Default
+stops form a grid from the field's edge, four average character widths
+apart. For embedded fonts Flash averages the tab's ascent and descent and
+truncates the result to twips. For device fonts the browser estimates the
+average from the host font's character advances.
+
+A line starts 2 pixels in, the gutter, then the margin, block indent and,
+on a paragraph's first line, its indent, and a bullet's 36 pixels; a negative indent, a hanging
 one, takes the first line left as far as the gutter but gives it no
 more room (`text-indent`); centred, it is placed in the room left,
 right-aligned one twip further left, and justified, a wrapped line but
 the paragraph's last has its inner spaces share the room. `textHeight`
 is the lines' heights, leading and all, less the last one's leading
-where there are two lines or more; a last line left empty by a newline
+where there are two lines or more. An empty input field has one line of
+height, including leading. CR and LF each occupy one layout index, even
+in a CRLF pair. A literal CR in HTML or a scripted replacement
+occupies that index but is omitted by the text getter. A last line left empty by a newline
 counts only while the field's type is input, whether a timeline placed
 it or a script made it, and a change of type lays it out again
 (`text-final-newline`). adl's `numLines` can lag a relayout until the
-next one, which swf2es's does not; tab stops, the boundaries adl leaves out for lines beyond the
-field's height, and those of a timeline's field, which adl gives 2
-pixels further right and down than its lines, are still to come.
+next one, which swf2es's does not. Character bounds are culled above
+the visible lines and past the line after the last one shown whole. Fields
+created by SWF 13 or later measure y from the first visible line. The x
+coordinate ignores horizontal scrolling. For a timeline field, adl offsets
+the bounds two pixels from its origin.
 `autoSize` makes the field the text's size and 4 pixels, keeping its
-left, centre or right edge; an input field's a little more, 250/1024 of
-its default size, so that a caret at its text's end needs no scroll
-(`text-input-scroll`). The fit a script's change of the text, the
+left edge, centre or right edge fixed in local coordinates. The placement matrix
+keeps its origin, and the reported position follows the transformed top-left
+corner. A centred field fits an equal number of twips on either side.
+An unwrapped input field reserves room for
+its caret. With an embedded font this is a quarter of its default
+ascent and descent combined, each truncated to twips first. An empty
+final italic line gets an additional allowance based on its height. Device fonts
+use 250/1024 of the default size (`text-input-scroll`). The fit a script's change of the text, the
 size or `autoSize` asks for waits, as Flash's does, until the field's
 place, size or bounds are asked, it is drawn or hit, or the frame is
 drawn, and is by the `autoSize` of then: a label given its text and then
@@ -171,3 +203,21 @@ and without the shape flag over its tag's rectangle; it is no
 InteractiveObject, so the mouse finds its parent there. adl clips a
 filtered one to its bounds, as it caches it as a bitmap of them; the
 player does not, which only shows for a glyph past them.
+
+AS3's `DisplayObjectContainer.textSnapshot` captures the direct static text
+children in display order. `charCount` and `findText` count glyphs across
+lines and children, and a snapshot keeps its text after a child moves.
+The snapshot builds its case-insensitive search string on the first such
+search. A snapshot of a container on stage can read inclusive character
+ranges with `getText`. A snapshot taken off stage keeps its count and
+search text but returns an empty range even after the container is added.
+Flash looks the original container up again by its instance-name path.
+Moving or renaming it can hide its captured ranges until the path resolves
+again. Run information reports character cells in container coordinates. Hit
+testing checks those cells, then searches for the nearest glyph centre
+within the supplied radius. Flash squares the radius in signed 32-bit
+twips and stops the search short of 32767 twips. Both operations use the
+text object's current transform.
+Selection belongs to the placed static text. Snapshots share it until a
+fresh snapshot clears it. Selected glyphs get a highlight behind their
+outlines, including glyphs without a visible fill.

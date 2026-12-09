@@ -6,7 +6,9 @@ import { test } from "node:test";
 import { readFont, tags } from "../../../../packages/format/dist/index.js";
 import { TextObject } from "../../../../packages/player/dist/display/display.js";
 import { FontSet } from "../../../../packages/player/dist/text/fonts.js";
+import { emptyFormat } from "../../../../packages/player/dist/text/text.js";
 import { stemFont } from "../../../player/cases.ts";
+import { font3 } from "../../../swf-writer.ts";
 
 function field(antiAliasType: string, gridFitType: string, size: number, text: string): TextObject {
   const bytes = stemFont(1);
@@ -67,6 +69,47 @@ test("advanced text wraps by where its characters land", () => {
   }
 });
 
+test("word wrap follows the movie version and Flash's punctuation and space rules", () => {
+  const fonts = new FontSet();
+  const bytes = font3({
+    id: 1,
+    name: "Equal",
+    ascent: 800,
+    descent: 200,
+    glyphs: Array.from(" a-一〔〗ぁا\u00a0\u2011", (char) => ({ char, advance: 512, boxes: [] })),
+  });
+  fonts.add(
+    readFont(bytes, { code: tags.DefineFont3, offset: 6, length: bytes.length - 6, long: true }),
+  );
+
+  for (const version of [6, 7, 8]) {
+    const o = new TextObject(null, true, null, version);
+    o.fonts = fonts;
+    o.embedFonts = o.wordWrap = true;
+    o.model.defaultFormat = { ...o.model.defaultFormat, font: "Equal", size: 10 };
+    o.width = 26;
+    o.model.setText("a aa-aaa");
+    assert.deepEqual(
+      o.layout.lines.map((l) => l.end - l.start),
+      version < 8 ? [4, 4] : [2, 3, 3],
+    );
+    if (version === 8) {
+      for (const [text, end] of [
+        ["a a-ぁ", 2],
+        ["a a-〗", 2],
+        ["a a一\u00a0a", 3],
+        ["a a-\u00a0\u00a0a", 6],
+        ["a a-\u2011a", 4],
+        ["a a〔aaa", 3],
+        ["a aaاa", 4],
+      ] as const) {
+        o.model.setText(text);
+        assert.equal(o.layout.lines[0].end, end, text);
+      }
+    }
+  }
+});
+
 test("antiAliasType lays a field's text out again", () => {
   const o = field("normal", "pixel", 10, "llllllll");
   assert.equal(o.layout.width, 8 * 44);
@@ -119,4 +162,41 @@ test("a pen a negative spacing takes left of 0 lands at 0, not -0", () => {
   for (const c of o.layout.lines[0].chars) {
     assert.ok(!Object.is(c.x, -0) && !Object.is(c.advance, -0));
   }
+});
+
+test("an autosized input reserves room from its default embedded font", () => {
+  function extra(o: TextObject): number {
+    o.autoSize = "left";
+    o.fit();
+    const dynamic = o.width;
+    o.type = "input";
+    o.fit();
+    return Math.round((o.width - dynamic) * 20);
+  }
+
+  // Stem at 10 px: 175 twips of ascent and 48 of descent.
+  assert.equal(extra(field("normal", "pixel", 10, "")), 55);
+  const larger = field("normal", "pixel", 10, "");
+  larger.model.setHtml("<font size='24'>a</font>", false);
+  assert.equal(extra(larger), 55);
+  assert.equal(extra(formatted("normal", 10, "", { italic: true })), 111);
+  assert.equal(extra(formatted("normal", 10, "a", { italic: true })), 55);
+  assert.equal(extra(formatted("normal", 10, "a\r", { italic: true })), 110);
+  const trailing = formatted("normal", 10, "", { italic: true });
+  trailing.model.setHtml("<font size='24'>a<br></font>", true);
+  assert.equal(extra(trailing), 55 + 134);
+  assert.equal(extra(formatted("normal", 10, "", { font: "Missing" })), 0);
+});
+
+test("a hard break contributes its own font height to the preceding line", () => {
+  const o = field("normal", "pixel", 20, "a\ra");
+  o.model.setFormat({ ...emptyFormat(), size: 10 }, 0, 1);
+  assert.deepEqual([o.layout.lines[0].ascent, o.layout.lines[0].descent], [351, 97]);
+  o.model.setFormat({ ...emptyFormat(), size: 10 }, 1, 2);
+  assert.deepEqual([o.layout.lines[0].ascent, o.layout.lines[0].descent], [175, 48]);
+
+  o.embedFonts = false;
+  o.model.setFormat({ ...emptyFormat(), size: 0 }, 1, 2);
+  assert.ok(Number.isFinite(o.layout.height));
+  assert.ok(o.layout.lines[0].ascent > 0);
 });

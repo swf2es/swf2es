@@ -1,0 +1,56 @@
+---
+import Default from "@astrojs/starlight/components/Sidebar.astro";
+---
+
+<div class="sidebar-filter-control">
+  <label class="sr-only" for="sidebar-filter">Filter sidebar</label>
+  <input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter sidebar" autocomplete="off" spellcheck="false" disabled>
+  <p id="sidebar-filter-status" class="sidebar-filter-status" role="status" aria-atomic="true"></p>
+</div>
+<div id="sidebar-navigation">
+  <Default />
+</div>
+
+<script>
+  const input = document.getElementById("sidebar-filter") as HTMLInputElement;
+  const navigation = document.getElementById("sidebar-navigation") as HTMLElement;
+  const status = document.getElementById("sidebar-filter-status") as HTMLElement;
+  const links = [...navigation.querySelectorAll<HTMLAnchorElement>(".top-level a")];
+  const groups = [...navigation.querySelectorAll<HTMLDetailsElement>(".top-level details")];
+  const searchText = links.map((link) => {
+    const group = link.closest("details")?.querySelector("summary")?.textContent ?? "";
+
+    return `${link.textContent ?? ""} ${group}`.toLowerCase();
+  });
+  const open = new Map<HTMLDetailsElement, boolean>();
+
+  input.disabled = false;
+  input.addEventListener("input", () => {
+    const query = input.value.trim().toLowerCase();
+    if (query && open.size === 0) {
+      for (const group of groups) {
+        open.set(group, group.open);
+      }
+    }
+
+    for (const [index, link] of links.entries()) {
+      const item = link.closest("li") as HTMLLIElement;
+      item.hidden = !searchText[index].includes(query);
+    }
+
+    for (const group of groups) {
+      const matches = [...group.querySelectorAll("a")].some(
+        (link) => !(link.closest("li") as HTMLLIElement).hidden,
+      );
+      (group.closest("li") as HTMLLIElement).hidden = !matches;
+      group.open = query ? matches : (open.get(group) ?? group.open);
+    }
+
+    status.textContent = links.some((link) => !(link.closest("li") as HTMLLIElement).hidden)
+      ? ""
+      : "No matching pages.";
+    if (!query) {
+      open.clear();
+    }
+  });
+</script>

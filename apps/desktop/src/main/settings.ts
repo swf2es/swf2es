@@ -21,6 +21,7 @@ export interface Settings {
   theme?: Theme;
   /** View › Sharp Bitmaps as last set; absent until it is, which is off. */
   sharpBitmaps?: boolean;
+  fitMovie?: boolean;
   playerglobal?: string;
   /** Most recent first. */
   recent: string[];
@@ -81,6 +82,14 @@ export class SettingsFile {
     return this.update({ httpCache: enabled });
   }
 
+  get fitMovie(): boolean {
+    return this.current.fitMovie === true;
+  }
+
+  setFitMovie(enabled: boolean): boolean {
+    return this.update({ fitMovie: enabled });
+  }
+
   /** Where BitmapData.draw keeps vector art: Flash's resolution unless the user chose the screen's. */
   get bitmapResolution(): BitmapResolution {
     return this.current.sharpBitmaps ? "display" : "stage";
@@ -133,6 +142,7 @@ export class SettingsFile {
         stage3DChoice: typeof read.stage3DChoice === "boolean" ? read.stage3DChoice : undefined,
         httpCache: typeof read.httpCache === "boolean" ? read.httpCache : undefined,
         theme: isTheme(read.theme) ? read.theme : undefined,
+        fitMovie: typeof read.fitMovie === "boolean" ? read.fitMovie : undefined,
         sharpBitmaps: typeof read.sharpBitmaps === "boolean" ? read.sharpBitmaps : undefined,
         playerglobal: text(read.playerglobal),
         recent: strings(read.recent),

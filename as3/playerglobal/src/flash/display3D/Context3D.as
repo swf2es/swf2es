@@ -27,6 +27,13 @@ package flash.display3D
 
 		public native function set enableErrorChecking(enable:Boolean):void;
 
+		// AIR 50 exposes this even to SWF 13, the first version with Stage3D.
+		[API("675")]
+		public native function get ignoreResourceLimits():Boolean;
+
+		[API("675")]
+		public native function set ignoreResourceLimits(value:Boolean):void;
+
 		public native function configureBackBuffer(width:int, height:int, antiAlias:int, enableDepthAndStencil:Boolean = true, wantsBestResolution:Boolean = false, wantsBestResolutionOnBrowserZoom:Boolean = false):void;
 
 		public native function clear(red:Number = 0, green:Number = 0, blue:Number = 0, alpha:Number = 1, depth:Number = 1, stencil:uint = 0, mask:uint = 4294967295):void;

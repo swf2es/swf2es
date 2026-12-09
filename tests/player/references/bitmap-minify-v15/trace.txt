@@ -1,0 +1,14 @@
+level 0.5 ff0e0e7f ff0e0e7f
+level 0.25 ff2a2a7f ff2a2a7f
+level 0.125 ff62627f ff62627f
+quarter turn ff0eb67f
+one axis ff1c00ff
+odd ff1c1c00
+overlap false 46467f 7e7e7f
+overlap true 46467f 7e7e7f
+edge 0
+interior 383800
+after write ff234567
+alpha 771a5a87
+checker ff7f7f7f ff7f7f7f
+strip ff808080 ffa7a7a7

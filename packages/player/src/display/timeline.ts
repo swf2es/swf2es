@@ -119,6 +119,8 @@ export interface Timeline {
  * removal, which a clip with an unload handler outlives for a frame.
  */
 export interface TimelineActions {
+  /** Before SWF 12, a field in a standalone AVM1 player caps an HTML font size at 127. */
+  readonly legacyHtmlFontCap: boolean;
   /** A display object about to be placed by record `place` of `places`, before it is made: its clip actions. */
   placing(display: DisplayObject, places: Places, place: number): void;
   made(display: DisplayObject): void;

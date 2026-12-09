@@ -4,6 +4,8 @@ import { test } from "node:test";
 import type { TextObject } from "../../../../packages/player/dist/display/display.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { fieldItems, type TextOmissions } from "../../../../packages/player/dist/scene/text.js";
+import { emptyFormat, TextModel } from "../../../../packages/player/dist/text/text.js";
+import { probeFont } from "../../../player/cases/common.ts";
 import * as w from "../../../swf-writer.ts";
 
 /** What a field's drawing leaves out, as fieldItems tells it. */
@@ -37,9 +39,22 @@ test("a field's tag text is read as HTML where the tag says so, in the tag's fon
   const first = field.model.formats[0];
   assert.deepEqual(
     [first.font, first.bold, first.size, first.color],
-    ["Verdana", true, 14, 0x336699],
+    ["Verdana", false, 14, 0x336699],
   );
   assert.equal(field.model.formats[4].color, 0xff0000);
+});
+
+test("HTML line breaks, list items and font attributes follow the field's SWF version", () => {
+  for (const version of [6, 7, 8]) {
+    const model = new TextModel(version);
+    const html = "a<br>b</br>c<li><font kerning='1' letterspacing='3'>d</font></li>e";
+    model.setHtml(html, false);
+    assert.equal(model.text, version === 6 ? "a\rbc\rd\re" : "abcde");
+    model.setHtml(html, true);
+    assert.equal(model.text, "a\rbc\rd\re");
+    assert.equal(model.formats[5].kerning, version >= 8);
+    assert.equal(model.formats[5].letterSpacing, version >= 8 ? 3 : 0);
+  }
 });
 
 test("a centred field's text is drawn where its layout centres it, past the 2 pixel gutter", () => {
@@ -52,8 +67,39 @@ test("a centred field's text is drawn where its layout centres it, past the 2 pi
   assert.equal(line.x / 20 - 2, 200 - 2 - (line.x + line.width) / 20);
 });
 
-test("a long append keeps a format for every character", async () => {
-  const { TextModel } = await import("../../../../packages/player/dist/text/text.js");
+test("SWF 7 and 8 measure justified text before stretching its spaces", () => {
+  for (const [version, width] of [
+    [7, 681],
+    [8, 487],
+  ]) {
+    const player = new Player(
+      w.swf({
+        version,
+        width: 100,
+        height: 100,
+        frameCount: 1,
+        tags: [
+          probeFont(1),
+          w.editText(3, "a a  b", 700, 1000, 3, {
+            font: 1,
+            fontHeight: 400,
+            useOutlines: true,
+            multiline: true,
+            wordWrap: true,
+          }),
+          w.place({ depth: 1, character: 3 }),
+          w.showFrame(),
+          w.end(),
+        ],
+      }),
+    );
+    const field = player.root.depths.get(1) as TextObject;
+    assert.equal(field.layout.lines[0].width, width);
+    assert.equal(field.layout.lines[0].chars[1].advance, 230);
+  }
+});
+
+test("a long append keeps a format for every character", () => {
   const model = new TextModel();
   model.setText("ab");
   model.replace(2, 2, "x".repeat(200_000));
@@ -63,8 +109,26 @@ test("a long append keeps a format for every character", async () => {
   assert.deepEqual([model.text.length, model.formats.length], [1_004, 1_004]);
 });
 
-test("compact HTML removes only the final line break", async () => {
-  const { TextModel } = await import("../../../../packages/player/dist/text/text.js");
+test("HTML keeps an inline style across changes to paragraph formatting", () => {
+  const model = new TextModel();
+  model.setHtml("<i>ab<textformat leftmargin='10'>cd</textformat>ef</i>", false);
+  assert.equal(model.formats[2].leftMargin, 10);
+  assert.match(model.toHtml(), /<I>abcdef<\/I><\/FONT>/);
+  model.setFormat({ ...emptyFormat(), underline: true }, 2, 4);
+  assert.match(model.toHtml(), /<U>cd<\/U>/);
+  model.defaultFormat = { ...model.defaultFormat, align: "right" };
+  for (const [attrs, align] of [
+    ["", "right"],
+    [" align=''", "left"],
+    [" align='end'", "left"],
+    [" align='CENTER'", "center"],
+  ]) {
+    model.setHtml(`<p${attrs}>a</p>`, false);
+    assert.equal(model.formats[0].align, align);
+  }
+});
+
+test("compact HTML removes only the final line break", () => {
   const model = new TextModel();
   const html = "first<br>second<br>";
 
@@ -74,6 +138,24 @@ test("compact HTML removes only the final line break", async () => {
   model.setHtml(html, true, true);
   assert.equal(model.text, "first\rsecond");
   assert.equal(model.formats.length, "first\rsecond".length);
+});
+
+test("a long unterminated HTML tag ends the text at its opening bracket", () => {
+  const model = new TextModel();
+  model.setHtml("abc<" + "9".repeat(100_000), false);
+  assert.equal(model.text, "abc");
+});
+
+test("link hit testing follows the visible line after a width change reduces the line count", () => {
+  const field = placed(w.editText(3, "", 1000, 400, 0));
+  field.wordWrap = true;
+  field.model.setHtml("<a href='event:open'>a b c d e f g h i j k l</a>", true);
+  field.scrollV = field.layout.lines.length;
+  assert.ok(field.scrollV > 1);
+  field.width = 500;
+  assert.equal(field.layout.lines.length, 1);
+  assert.equal(field.linkAt(4, 5), "event:open");
+  assert.equal(field.linkAt(400, 5), "");
 });
 
 test("a long unbroken word wraps between its characters in time that grows with it, not its square", async () => {
@@ -176,4 +258,33 @@ test("text a horizontal scroll moves past the gutter is clipped", async () => {
 
   field.scrollH = 30;
   assert.ok(clip());
+});
+
+test("crossed inline ends keep the innermost format until it closes", () => {
+  const model = new TextModel();
+  model.setHtml("<b>a<i>b</b>c</i>d</b>e", true);
+  assert.equal(model.text, "abcde");
+  assert.deepEqual(
+    model.formats.map((f) => [f.bold, f.italic]),
+    [
+      [true, false],
+      [true, true],
+      [true, true],
+      [true, false],
+      [false, false],
+    ],
+  );
+
+  model.setHtml("<p align='right'>a<textformat indent='4'>b</p>c</textformat>d</p>e", true);
+  assert.equal(model.text, "ab\rcde");
+  assert.deepEqual(
+    model.formats.map((f) => f.indent),
+    [0, 4, 4, 4, 0, 0],
+  );
+
+  model.setHtml("<b>a<unknown>b</b>c</unknown>d", true, false, () => null);
+  assert.deepEqual(
+    model.formats.map((f) => f.bold),
+    [true, true, false, false],
+  );
 });

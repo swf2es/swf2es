@@ -240,3 +240,9 @@ export function shifted(m: Matrix, r: Rect): Matrix {
     ty: m.ty - m.b * r.xMin - m.d * r.yMin,
   };
 }
+
+/** The nearest whole number, a half to the even one. */
+export function halfEven(v: number): number {
+  const r = Math.round(v);
+  return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}

@@ -19,7 +19,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, resolve, sep } from "node:path";
 import { readAirDescriptor } from "@swf2es/format";
 import type { AirFileStat, AirLaunch } from "../shared/api.js";
 import { resolveCase } from "./case-paths.ts";
@@ -63,8 +63,8 @@ export function airLaunch(
   directories: { documents: string; desktop: string; cache: string },
 ): {
   content: string;
-  /** The content's path under the application's directory, "/"-separated, as its app:/ URL has it. */
-  relative: string;
+  /** The root SWF's app:/ URL, including its parameters. */
+  url: string;
   launch: AirLaunch;
   title: string;
   width: number | null;
@@ -73,6 +73,14 @@ export function airLaunch(
   const xml = readFileSync(command.descriptor, "utf8");
   const descriptor = readAirDescriptor(xml);
   const application = command.root ?? dirname(command.descriptor);
+
+  // The URL suffix belongs to LoaderInfo. Only the decoded path names a file.
+  const pathEnd = descriptor.content.search(/[?#]|$/);
+  const path = descriptor.content.slice(0, pathEnd);
+  const suffix = descriptor.content.slice(pathEnd);
+  const pathname = posix.join("/", decodeURIComponent(path).replaceAll("\\", "/"));
+  const url = `app:${pathname.split("/").map(encodeURIComponent).join("/")}${suffix}`;
+
   // Each application's own, as AIR keeps one under the user's data by its id.
   const applicationStorage = join(
     userData,
@@ -82,8 +90,8 @@ export function airLaunch(
   );
   mkdirSync(applicationStorage, { recursive: true });
   return {
-    content: resolveCase(resolve(application, ...descriptor.content.split("/"))),
-    relative: descriptor.content,
+    content: resolveCase(join(application, pathname)),
+    url,
     launch: {
       descriptor: xml,
       id: descriptor.id,
@@ -92,7 +100,7 @@ export function airLaunch(
       separator: sep,
       directories: { application, applicationStorage, user: homedir(), ...directories },
     },
-    title: descriptor.title ?? basename(descriptor.content),
+    title: descriptor.title ?? basename(pathname),
     width: descriptor.width,
     height: descriptor.height,
   };

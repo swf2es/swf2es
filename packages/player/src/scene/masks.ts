@@ -154,11 +154,16 @@ export class Masks {
       for (const item of o instanceof TextObject
         ? fieldItems(o, omitted)
         : staticItems(o, omitted)) {
-        const geometry = item.kind === "glyph" ? this.parts.glyphGeometry(item.glyph) : null;
-        if (item.kind === "glyph" && geometry) {
-          const glyphRow = placedRow(rows, a, b, c, d, tx, ty, item.m, null);
+        if (item.kind !== "glyph" && item.kind !== "highlight") {
+          continue;
+        }
+
+        const geometry =
+          item.kind === "glyph" ? this.parts.glyphGeometry(item.glyph) : this.parts.unitQuad();
+        if (geometry) {
+          const row = placedRow(rows, a, b, c, d, tx, ty, item.m, null);
           this.geometries.use(geometry.id);
-          scene.draw(geometry.id, glyphRow, NORMAL, -1, SNAP);
+          scene.draw(geometry.id, row, NORMAL, -1, item.kind === "glyph" ? SNAP : 0);
         }
       }
     }

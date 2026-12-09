@@ -16,6 +16,14 @@ export interface PlacedGlyph {
   color: number;
 }
 
+export interface StaticGlyphs {
+  glyphs: PlacedGlyph[];
+  text: string | null;
+  selected?: Uint8Array;
+  selectedCount?: number;
+  selectColor?: number;
+}
+
 /**
  * The text's glyphs as placed, each record keeping what the one before set,
  * transparent and at the origin until one sets it, as adl draws a text that
@@ -29,7 +37,7 @@ export interface PlacedGlyph {
 export function placeGlyphs(
   character: StaticTextCharacter,
   characters: Map<number, Character>,
-): { glyphs: PlacedGlyph[]; text: string | null } {
+): StaticGlyphs {
   const glyphs: PlacedGlyph[] = [];
   const chars: string[] = [];
   let unknown = false;
