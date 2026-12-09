@@ -47,14 +47,11 @@ import {
 } from "./play.ts";
 import { contentType } from "./serve.ts";
 
-const IMAGES =
-  "decodes PNG, GIF or JPEG images, which the player does with the browser's decoders (bitmap/images.ts): node has none";
 const SOUND =
   "waits for a sound's end: node has no audio host (browserAudioHost needs AudioContext), so the sound never ends";
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "draw-erase": `its draws trace as Flash's, but its last line is of a PNG loaded back: ${IMAGES}`,
   "draw-root-blend":
     "traces pixels of draws in blend modes, which the CPU drawer draws as nothing " +
     "till blend layers (slice 4a)",
@@ -66,11 +63,6 @@ const NOT_IN_NODE: Record<string, string> = {
   "text-snapshot-selection":
     "traces pixels of a draw masked by selected static text, which the CPU drawer draws as " +
     "nothing till masks (slice 3a)",
-  "bitmap-encode-jpeg": IMAGES,
-  "bitmap-symbols": IMAGES,
-  "loader-image-alpha": IMAGES,
-  "loader-image-formats": IMAGES,
-  "loader-images": IMAGES,
   "avm1-sound-lockroot": SOUND,
 };
 
