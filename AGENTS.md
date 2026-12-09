@@ -162,6 +162,10 @@ node tests/player/raster-textures.ts [--gpu] [cases, 3000]   # its textured fill
                               # bitmap fills nearest and smoothed, clamped, repeated and mirrored,
                               # of one colour and at the stage's pixel, byte for byte, by hand
                               # and through the CPU backend (part of pnpm test)
+node tests/player/raster-gradients.ts [--gpu] [cases, 3000]   # and its gradients: ramps from
+                              # records and of bytes, on lines and of their own, linear and radial
+                              # about focal points, padded, reflected and repeated, byte for byte,
+                              # each entry read the GPU's (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/radial-place.ts [--gpu]   # radial gradients' places as the fill program finds

@@ -134,8 +134,8 @@ it (`jobs.ts`) and played as the page plays it (`play.ts`, which the page
 shares), each frame left undrawn, its draws into bitmaps drawn on the CPU
 (`@swf2es/player/cpu`), and its trace held to Flash's. The cases whose
 traces need what node lacks are listed in the runner, each with why: those
-that trace pixels of draws the CPU drawer does not draw yet (gradients,
-masks, blend modes), each naming the slice of
+that trace pixels of draws the CPU drawer does not draw yet (masks, blend
+modes), each naming the slice of
 docs/cpu-raster.md that draws them, those that decode PNG, GIF or JPEG
 images, and one that waits for a sound's end. They run too, and must still
 differ: one that passes fails the run until it is taken off the list.
@@ -149,8 +149,8 @@ far, and fails one of them that has the CPU leave a draw out. Under
 `check` both drawers draw each one (`check-drawer.ts`): the GPU's pixels
 are kept, so the frames are those of a run without the flag, and the
 CPU's are compared with them by the image tests' rule (`compare.ts`) at
-section 5's tolerance, 0 for the solid fills, bitmap fills and colour
-transforms it draws yet. A store the GPU's draw left newest on the GPU
+section 5's tolerance, 0 for the solid fills, bitmap fills, gradients and
+colour transforms it draws yet. A store the GPU's draw left newest on the GPU
 (`drawnOnGpu`) is read back as the CPU's drawer next makes a texture of
 it: its `Paints` asks the store's texels, which the store reads from the
 GPU's copy, so the CPU never reads pixels a draw has since replaced. A draw drawn apart fails its case, its two snapshots and their
