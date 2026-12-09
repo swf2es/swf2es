@@ -281,10 +281,18 @@ n = 4), after which the resolve is exact too.
 **Bands.** The command buffer runs one band of pixel rows at a time: n·h
 sample rows, at most about 256 KiB of samples, so clearing, filling,
 stencilling and resolving stay in cache. Triangles are binned into the
-bands their y-range touches once per draw, in draw order. The resolve
-writes the band's pixels straight into the output block. A whole
-16-sample buffer for a large bitmap would not fit the instance's ceiling
-anyway (128 MiB, `arena.zig`).
+bands their y-range touches once per draw, in draw order. A draw is set
+up by one call and drawn a band at a call (`rasterDraw`, `rasterBand`;
+slice 2a): the caller takes each band's resolved pixels before the next
+is drawn, so the instance holds a draw's geometry, its textures and one
+band, never the target, and nothing is allocated after the set-up, so no
+band can fail. A whole 16-sample buffer for a large bitmap would not fit
+the instance's ceiling anyway (128 MiB, `arena.zig`), and with the output
+held whole a 4096×4096 texture did not fit beside a 4096×4096 target.
+What is still refused is a draw whose textures of bytes do not fit the
+instance together (one past some 30 million texels, 8192×4096); a texture
+of one colour is held as one texel, which reads the same under every
+sampler.
 
 **Shading,** after `fillFragment`. A triangle with three equal colours and
 no texture is a constant span, transformed and premultiplied once.
@@ -293,8 +301,40 @@ texture the straight colour is `t.rgb / t.a * vColor.rgb` and
 `t.a * vColor.a`, a clear texel staying clear; then
 `clamp(straight * mul + add, 0, 1)`, premultiplied, written as
 `round(c · 255)`, all in f32 as the shader works. Textures read nearest
-or bilinear under clamp, repeat or mirror; bilinear weights are assumed to
-be 8-bit fractions, as GPUs filter (slice 2a).
+or bilinear under clamp, repeat or mirror, as SwiftShader's sampler reads
+an RGBA8 texture through `textureLod` (slice 2a measured; `Sampler` in
+`raster.zig` is translated from its `SamplerCore.cpp`):
+
+- Bilinear weights are f32, not the 8-bit fractions the first draft
+  assumed: ANGLE asks SwiftShader for precise filtering. The coordinate is
+  taken into one turn (clamp to 0 and the float below 1; mirror
+  `2·|u/2 − roundEven(u/2)|`; repeat `u − floor(u)`), times the size, less a
+  half; its floor is the first texel and the fraction left the second's
+  weight, and pairs mix as `a + f·(b − a)`, across and then down. A texel's
+  channel is `byte · 256`, normalized after the mixing by the float nearest
+  1/65280.
+- Nearest is not `floor(u · size)`: `u · 65536` is cut towards zero to an
+  int, its low 16 bits are a place in one turn (clamped to 0..65535/65536
+  first, or flipped on odd turns for mirror), and the texel is
+  `(place · size) >> 16`. A coordinate exactly on a texel's edge can read
+  the texel before it where the size is no power of two (a third of the
+  way across 3 texels reads texel 0), one less than a 65536th below zero
+  repeats to the first texel, and a texture past 256 texels resolves a
+  texel to a part of itself only. The kernel reads textures up to 32,767
+  a side.
+- The straight colour is a division by the texel's alpha, not a product
+  with its reciprocal.
+- The stage's pixel (`TARGET_TEXEL`) is `floor(f + 1/64) + 0.5` of the
+  sample's centre through `uStage`; a triangle samples it by its last
+  vertex, GL's provoking one.
+
+Against SwiftShader the unresolved samples of textured fills match byte
+for byte, smoothed and not, under every wrap (0 of 32,221,664 sample
+channels in 3,000 scenes of `tests/player/raster-textures.ts`, driven by
+hand and through `CpuBackend`, one texture in eight of one colour). Other
+GPUs'
+samplers differ in weight precision and nearest rounding; `--gpu` reports
+them without asserting.
 
 **Compositing.** Premultiplied source-over for the normal blend inside a
 draw, `s + d·(255−sa)/255`, rounded to nearest: the GPU's blend unit
@@ -401,7 +441,7 @@ runs report but do not fail on.
 | Colour transforms, source-over in a draw | 0 | 1e |
 | Resolve (halving) | 0 | 1b |
 | Bitmap fills, nearest | 0 | 2a |
-| Bitmap fills, bilinear | 1 a channel | 2a |
+| Bitmap fills, bilinear | 0 (measured, 2a; the starting value was 1 a channel) | 2a |
 | Linear gradients (ramps by `rampOf`) | 0 | 2b |
 | Radial gradients | a ramp step, where the place is within a float's error of an entry's edge | 2b |
 | Masks, scroll rectangles | 0 | 3a |
@@ -590,6 +630,20 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   smoothing, the stage texel of collapsed repeating fills. Accepted by node
   `draw-bitmaps`, `draw-erase` and `avm1-draw-erase`; `check` on the bitmap
   cases that draw (`draw-bitmaps`, `bitmap-placement`, `bitmap-rects`).
+  Done (#1335): the copies in the instance are a cache of the registry's
+  pixels, which the CPU backend never lets go (the instance is released
+  when idle, and the pixel source is 5a's); `bitmap-rects` is off node's
+  list, and `draw-erase` stays on it for its last line alone, a PNG
+  loaded back, which node cannot decode; `draw-bitmaps` draws no display
+  object through the drawer, so `check` has nothing of it to compare;
+  `bitmap-placement` and `bitmap-rects` compare 231 draws at 0. The
+  module draws a band of the target at a call and hands its pixels back
+  before the next, so its instance (128 MiB at most) holds a draw's
+  geometry, its textures and one band, never the target: a 4096 by 4096
+  texture is drawn into a target as large. A texture of one colour is held
+  as one texel. Still refused: a draw whose textures of bytes do not fit
+  the instance together (one past some 30 million texels, or several that
+  large), which wants a larger declared maximum or textures read in tiles.
 - **2b. Gradients.** Records spanned by `rampOf`; linear ramps; radial
   places in f32 rounded to entries, focal points and the three spreads.
   Accepted by unit tests against `rampOf` and `display/gradients.ts`'s
@@ -754,11 +808,40 @@ Decided on 2026-12-05:
     (#1324): `render.wasm` 208,499 → 224,536 bytes (+16,037), gzip −9
     +6,546, brotli +5,592; first-load decode and compile 4.03 → 4.29 ms in
     Chrome (medians of 21, within the runs' spread), the kernel's own
-    functions compiled lazily on its first draw.
+    functions compiled lazily on its first draw. Slice 2a (#1335):
+    224,536 → 230,975 bytes (+6,439), gzip −9 +2,491, brotli +1,986, of
+    which the draw handed back a band at a call is +2,363, +824 and +529;
+    first-load decode and compile 3.88 → 4.01 ms (medians of 31; two
+    earlier sets read 3.87 → 4.25 and 4.19 → 3.88 ms), so within the runs'
+    spread.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
     references, as for every case now.
+
+14. **The CPU backend's outputs and lifetime** (decided 2026-12-06, slices
+    1c and 1d): `snapshot` stays premultiplied RGBA, as the interface says,
+    and `snapshotArgb` gives the kernel's ARGB words without a swap, which
+    `RenderView.snapshot` takes when a backend has it. `RasterKernel` keeps
+    an instance over 16 MiB while the next draw is large, and lets it go
+    only when that draw needs at most 8 MiB or under a quarter of what it
+    holds: growing it again costs about 0.27 ms a MiB. The instance's
+    ceiling stays 128 MiB, the module's maximum. `cpuDrawer()` lets its
+    instance go after 120 frames with no draw, counted per `tick` through
+    `Drawer.frame()`, which also ends the view's frame so its registries
+    expire what no draw names. `textureLimit` (32,768 by default; a GPU's
+    limit can be named so both draw at the same samples) and
+    `drainsRegistries` (true where the CPU backend is the view's only one)
+    are options.
+15. **Unsupported draws come back clear and are counted** (1c, 1d):
+    `unsupported` counts draws `supports` refused and draws whose device
+    text was left out; `refused` counts draws the kernel could not take,
+    or too large for the texture limit at one sample. `?drawer=check`
+    (1e) compares every draw both drawers take at the tolerance table's
+    values and counts the rest; `tests/player/check-floors.json` holds each
+    case's compared draws, which may only go up, and a case that draws
+    into bitmaps must be in `CHECK_CASES`, checked by every run of the
+    player's cases.
 
 Nothing is open now; a question a slice raises is added here with its
 date.
