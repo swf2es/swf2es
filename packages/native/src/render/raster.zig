@@ -55,6 +55,14 @@
 //!   least. A triangle with a vertex whose texel is not finite has texels
 //!   that are no numbers throughout, the plane's constant being summed
 //!   from all three.
+//! - A mask is counted in a stencil, a byte a sample of the band, as the
+//!   GPU path counts it in its target's (drawMask in render's
+//!   webgl/draws.ts): a mask's fills raise by one the samples they cover
+//!   that hold the count of the masks pushed before it, once however they
+//!   overlap, and lower them again as it is popped; a fill within masks
+//!   reaches the samples that hold their count. A mask covers the samples
+//!   a fill of its triangles would, by the same top-left rule and the same
+//!   clipping, whatever its colours and its texture.
 //! - The resolve halves n times a side, each halving the mean of four
 //!   bytes rounded to nearest, a half up, as the GPU path's does.
 //!
@@ -172,12 +180,34 @@ pub const Texture = struct {
     height: u32,
 };
 
+/// What a fill is to the band's stencil, each sample's count of the masks
+/// that cover it. A mask's fill draws no colour: pushed, it raises to
+/// `depth + 1` the samples it covers that hold `depth`, the count of the
+/// masks pushed before it; popped, it lowers to `depth - 1` those that hold
+/// `depth`, the count with it. Any other fill is drawn where the samples
+/// hold `depth`, the masks it lies within, and with none everywhere,
+/// whatever they hold. A count stays within a byte: one raised at 255 or
+/// lowered at 0 stays, as GL's.
+pub const Stencil = struct {
+    depth: u8 = 0,
+    op: Op = .keep,
+
+    pub const Op = enum(u2) { keep, push, pop };
+
+    /// Whether the fill reads or writes the stencil at all.
+    inline fn used(s: Stencil) bool {
+        return s.op != .keep or s.depth != 0;
+    }
+};
+
 /// A geometry drawn under a row: positions two floats a vertex, colours
 /// straight RGBA with red lowest, indices three a triangle, and the row's
 /// 16 floats (rows.ts): the transform, then the colour transform. With a
 /// texture, its texels' colours times the vertices', read where the
 /// vertices' texels say, two floats a vertex in the texture's texels, or
-/// at its first texel's corner with none.
+/// at its first texel's corner with none. A mask's fill (Stencil) is its
+/// triangles' coverage alone: its colours, which it may have none of, its
+/// texels and its texture are not read.
 pub const Fill = struct {
     positions: []const f32,
     colors: []const u32,
@@ -186,6 +216,7 @@ pub const Fill = struct {
     flags: u32 = 0,
     texels: []const f32 = &.{},
     texture: ?Texture = null,
+    stencil: Stencil = .{},
 };
 
 /// The target in samples, and the numbers SwiftShader places a vertex on it by.
@@ -759,6 +790,8 @@ const Poly = struct {
     /// The vertex SwiftShader sets its planes up from: the least in clip y, but for ties.
     first: u8,
     flat: bool,
+    /// What its fill is to the stencil (Stencil): nothing, a fill within masks, or a mask's.
+    stencil: enum(u8) { none, tested, mask },
 };
 
 const Error = error{ OutOfMemory, InvalidParams };
@@ -801,7 +834,7 @@ fn place(v: *const Viewport, t: *const Target, fill: *const Fill, out: *const Ve
     const snap = fill.flags & SNAP != 0;
     const quarter = t.unit * 4.0;
     const most = std.math.floatMax(f32);
-    for (0..fill.colors.len) |i| {
+    for (0..fill.positions.len / 2) |i| {
         const ax = fill.positions[i * 2];
         const ay = fill.positions[i * 2 + 1];
         var px = (m[0] * ax + m[2] * ay) + m[4];
@@ -879,7 +912,8 @@ const Clip = struct {
 
 /// A fill's triangles set up: rejected, clipped, and their polygons kept.
 fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts: *const Vertices) Error!void {
-    const count = fill.colors.len;
+    const count = fill.positions.len / 2;
+    const masking = fill.stencil.op != .keep;
     var i: usize = 0;
     while (i + 3 <= fill.indices.len) : (i += 3) {
         const ia = fill.indices[i];
@@ -904,8 +938,9 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
             .clipped = false,
             .forward = false,
             .first = 0,
-            // A textured one's colour is each sample's own.
-            .flat = fill.texture == null and fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
+            // A textured one's colour is each sample's own; a mask's fill has none.
+            .flat = !masking and fill.texture == null and fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
+            .stencil = if (masking) .mask else if (fill.stencil.depth != 0) .tested else .none,
         };
 
         // Which way round, from the triangle's own vertices, in f32 as SwiftShader finds it:
@@ -988,6 +1023,8 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
 /// A band of the target: its sample rows, and each row's span of the polygon being filled.
 const Band = struct {
     samples: []u32,
+    /// Each sample's count of the masks that cover it, in a draw with masks; else none.
+    stencil: []u8,
     left: []i32,
     right: []i32,
     /// Its first sample row, and the one past its last.
@@ -997,6 +1034,10 @@ const Band = struct {
 
     fn row(b: *const Band, y: i32) []u32 {
         return b.samples[@as(usize, @intCast(y - b.top)) * b.width ..][0..b.width];
+    }
+
+    fn counts(b: *const Band, y: i32) []u8 {
+        return b.stencil[@as(usize, @intCast(y - b.top)) * b.width ..][0..b.width];
     }
 };
 
@@ -1067,12 +1108,10 @@ const Flat = struct {
     }
 };
 
-/// The polygon's part within the band filled, source over what is there.
-fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, exact_only: bool) void {
-    const from = @max(poly.y_min, band.top);
-    const to = @min(poly.y_max, band.bottom);
-    if (from >= to) return;
-
+/// The polygon's span of each sample row of the band from `from` to before
+/// `to`, into the band's left and right: the first sample its left edges
+/// leave it, and the one past the last its right edges do.
+inline fn spans(v: *const Viewport, scene: *const Scene, band: *Band, poly: *const Poly, from: i32, to: i32) void {
     const first: usize = @intCast(from - band.top);
     const rows: usize = @intCast(to - from);
     @memset(band.left[first..][0..rows], 0);
@@ -1085,8 +1124,69 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
         const b = if (poly.forward) points[next] else points[i];
         edge(v, band, from, to, a, b);
     }
+}
 
+/// How many of `counts` from its first on hold `depth`, or with `held` false do not.
+fn stretch(counts: []const u8, depth: u8, comptime held: bool) usize {
+    const V = @Vector(16, u8);
+    const all: V = @splat(depth);
+    var i: usize = 0;
+    while (i + 16 <= counts.len) : (i += 16) {
+        const same: u16 = @bitCast(@as(V, counts[i..][0..16].*) == all);
+        const stop = if (held) ~same else same;
+        if (stop != 0) return i + @ctz(stop);
+    }
+
+    while (i < counts.len and (counts[i] == depth) == held) i += 1;
+
+    return i;
+}
+
+/// Each of `counts` that holds `depth` set to `next`, sixteen at a time: left to the compiler,
+/// the loop came out a byte at a time.
+fn recount(counts: []u8, depth: u8, next: u8) void {
+    const V = @Vector(16, u8);
+    const from: V = @splat(depth);
+    const to: V = @splat(next);
+    var i: usize = 0;
+    while (i + 16 <= counts.len) : (i += 16) {
+        const held: V = counts[i..][0..16].*;
+        counts[i..][0..16].* = @select(u8, held == from, to, held);
+    }
+
+    while (i < counts.len) : (i += 1) {
+        if (counts[i] == depth) counts[i] = next;
+    }
+}
+
+/// The next stretch of a sample row's samples from `x.*` up to `r` that
+/// hold `depth` in their counts, the row's: its first and the one past its
+/// last, `x.*` moved there; null with none left.
+inline fn nextRun(counts: []const u8, depth: u8, x: *i32, r: i32) ?[2]i32 {
+    const from: usize = @intCast(x.*);
+    const end: usize = @intCast(r);
+    const a = from + stretch(counts[from..end], depth, false);
+    if (a == end) return null;
+
+    const b = a + stretch(counts[a..end], depth, true);
+    x.* = @intCast(b);
+    return .{ @intCast(a), @intCast(b) };
+}
+
+/// The polygon's part within the band filled, source over what is there:
+/// all of it, or for a fill within masks the samples that hold their count
+/// (Stencil), a stretch of them at a time. One loop draws both, so that
+/// each kind of sample is shaded from one place alone, which the compiler
+/// then keeps in that loop.
+fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, exact_only: bool) void {
+    const from = @max(poly.y_min, band.top);
+    const to = @min(poly.y_max, band.bottom);
+    if (from >= to) return;
+
+    spans(v, scene, band, poly, from, to);
     const fill = &fills[poly.fill];
+    const masked = poly.stencil == .tested;
+    const depth = fill.stencil.depth;
     const transform = Transform.of(fill.row);
     const colors = [3]u32{
         fill.colors[fill.indices[poly.tri]],
@@ -1105,7 +1205,19 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
             if (l >= r) continue;
 
             textured.row(y);
-            for (band.row(y)[@intCast(l)..@intCast(r)], 0..) |*d, k| d.* = textured.sample(l + @as(i32, @intCast(k)), d.*);
+            var a = l;
+            var b = r;
+            var x = l;
+            while (true) {
+                if (masked) {
+                    const run = nextRun(band.counts(y), depth, &x, r) orelse break;
+                    a = run[0];
+                    b = run[1];
+                }
+
+                for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| d.* = textured.sample(a + @as(i32, @intCast(k)), d.*);
+                if (!masked) break;
+            }
         }
 
         return;
@@ -1120,50 +1232,89 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
         const r = band.right[at];
         if (l >= r) continue;
 
-        const span = band.row(y)[@intCast(l)..@intCast(r)];
-        if (flat) |f| {
-            if (f.constant) {
-                @memset(span, f.pixel);
-                continue;
+        var a = l;
+        var b = r;
+        var x = l;
+        while (true) {
+            if (masked) {
+                const run = nextRun(band.counts(y), depth, &x, r) orelse break;
+                a = run[0];
+                b = run[1];
             }
 
-            if (f.window < 0.25 and !f.solid) {
-                // The destination is often one pixel along a span: its answer is kept.
-                var last: u32 = 0;
-                var last_out: u32 = 0;
-                var have = false;
-                var rowed = false;
-                for (span, 0..) |*d, k| {
-                    if (have and d.* == last) {
-                        d.* = last_out;
-                        continue;
+            const span = band.row(y)[@intCast(a)..@intCast(b)];
+            shade: {
+                if (flat) |f| {
+                    if (f.constant) {
+                        @memset(span, f.pixel);
+                        break :shade;
                     }
 
-                    const t = over(f.s, f.k, d.*);
-                    if (nearTie(t, f.window)) {
-                        if (exact == null) exact = Exact.of(v, &poly.p0, poly.first, colors, transform);
-                        if (!rowed) {
-                            exact.?.row(y);
-                            rowed = true;
+                    if (f.window < 0.25 and !f.solid) {
+                        // The destination is often one pixel along a span: its answer is kept.
+                        var last: u32 = 0;
+                        var last_out: u32 = 0;
+                        var have = false;
+                        var rowed = false;
+                        for (span, 0..) |*d, k| {
+                            if (have and d.* == last) {
+                                d.* = last_out;
+                                continue;
+                            }
+
+                            const t = over(f.s, f.k, d.*);
+                            if (nearTie(t, f.window)) {
+                                if (exact == null) exact = Exact.of(v, &poly.p0, poly.first, colors, transform);
+                                if (!rowed) {
+                                    exact.?.row(y);
+                                    rowed = true;
+                                }
+
+                                d.* = exact.?.sample(a + @as(i32, @intCast(k)), d.*);
+                                continue;
+                            }
+
+                            last = d.*;
+                            last_out = pack(t);
+                            have = true;
+                            d.* = last_out;
                         }
 
-                        d.* = exact.?.sample(l + @as(i32, @intCast(k)), d.*);
-                        continue;
+                        break :shade;
                     }
-
-                    last = d.*;
-                    last_out = pack(t);
-                    have = true;
-                    d.* = last_out;
                 }
 
-                continue;
+                if (exact == null) exact = Exact.of(v, &poly.p0, poly.first, colors, transform);
+                exact.?.row(y);
+                for (span, 0..) |*d, k| d.* = exact.?.sample(a + @as(i32, @intCast(k)), d.*);
             }
-        }
 
-        if (exact == null) exact = Exact.of(v, &poly.p0, poly.first, colors, transform);
-        exact.?.row(y);
-        for (span, 0..) |*d, k| d.* = exact.?.sample(l + @as(i32, @intCast(k)), d.*);
+            if (!masked) break;
+        }
+    }
+}
+
+/// A mask's polygon's part within the band counted into the samples'
+/// counts, up as the mask is pushed and down as it is popped, where they
+/// hold the count of the masks before it (Stencil): so once a sample
+/// however the mask's triangles overlap.
+fn maskPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly) void {
+    const from = @max(poly.y_min, band.top);
+    const to = @min(poly.y_max, band.bottom);
+    if (from >= to) return;
+
+    spans(v, scene, band, poly, from, to);
+    const stencil = fills[poly.fill].stencil;
+    const depth = stencil.depth;
+    const next = if (stencil.op == .push) depth +| 1 else depth -| 1;
+    var y = from;
+    while (y < to) : (y += 1) {
+        const at: usize = @intCast(y - band.top);
+        const l = band.left[at];
+        const r = band.right[at];
+        if (l >= r) continue;
+
+        recount(band.counts(y)[@intCast(l)..@intCast(r)], depth, next);
     }
 }
 
@@ -1236,8 +1387,12 @@ const Drawing = struct {
 
         var triangles: usize = 0;
         var most: usize = 0;
+        var stencilled = false;
         for (fills) |*fill| {
-            if (fill.positions.len != fill.colors.len * 2 or fill.flags & ~fill_flags != 0) return error.InvalidParams;
+            // A mask's fill is its positions alone: its colours are not read, and it need hold none.
+            const colored = fill.stencil.op == .keep;
+            if (fill.positions.len % 2 != 0 or (colored and fill.positions.len != fill.colors.len * 2)) return error.InvalidParams;
+            if (fill.flags & ~fill_flags != 0) return error.InvalidParams;
             if (fill.texels.len != 0 and fill.texels.len != fill.positions.len) return error.InvalidParams;
             if (fill.texture) |texture| {
                 if (texture.width == 0 or texture.height == 0 or texture.width > max_texture or texture.height > max_texture) return error.InvalidParams;
@@ -1245,7 +1400,8 @@ const Drawing = struct {
             }
 
             triangles += fill.indices.len / 3;
-            most = @max(most, fill.colors.len);
+            most = @max(most, fill.positions.len / 2);
+            stencilled = stencilled or fill.stencil.used();
         }
 
         const v = Viewport.of(t);
@@ -1317,6 +1473,9 @@ const Drawing = struct {
 
         const samples = try gpa.alloc(u32, band_rows * width);
         errdefer gpa.free(samples);
+        // The samples' counts of masks, only where a fill counts or reads them.
+        const stencil: []u8 = if (stencilled) try gpa.alloc(u8, band_rows * width) else &.{};
+        errdefer if (stencil.len != 0) gpa.free(stencil);
         const left = try gpa.alloc(i32, band_rows);
         errdefer gpa.free(left);
         const right = try gpa.alloc(i32, band_rows);
@@ -1328,7 +1487,7 @@ const Drawing = struct {
             .scene = scene,
             .starts = starts,
             .refs = refs,
-            .band = .{ .samples = samples, .left = left, .right = right, .top = 0, .bottom = 0, .width = width },
+            .band = .{ .samples = samples, .stencil = stencil, .left = left, .right = right, .top = 0, .bottom = 0, .width = width },
             .band_px = band_px,
             .bands = bands,
         };
@@ -1337,6 +1496,7 @@ const Drawing = struct {
     fn end(d: *Drawing) void {
         d.gpa.free(d.band.right);
         d.gpa.free(d.band.left);
+        if (d.band.stencil.len != 0) d.gpa.free(d.band.stencil);
         d.gpa.free(d.band.samples);
         d.gpa.free(d.refs);
         d.gpa.free(d.starts);
@@ -1364,10 +1524,17 @@ const Drawing = struct {
         band.bottom = @intCast((first + count) * n);
         const samples = band.samples[0 .. count * n * width];
         @memset(samples, t.clear);
+        // No mask covers a sample yet: a band's counts are its own, as each sample's are.
+        if (band.stencil.len != 0) @memset(band.stencil[0..samples.len], 0);
         const polys = scene.polys[0..scene.count];
         const exact_only = t.flags & EXACT != 0;
         for (d.refs[d.starts[d.next]..d.starts[d.next + 1]]) |index| {
-            @call(.never_inline, fillPoly, .{ &v, &t, &scene, d.fills, &band, &polys[index], exact_only });
+            const poly = &polys[index];
+            if (poly.stencil != .mask) {
+                @call(.never_inline, fillPoly, .{ &v, &t, &scene, d.fills, &band, poly, exact_only });
+            } else {
+                @call(.never_inline, maskPoly, .{ &v, &scene, d.fills, &band, poly });
+            }
         }
         d.next += 1;
 
@@ -1411,7 +1578,10 @@ const Params = extern struct {
 
 /// A fill's blocks: positions, colours, indices and the row's 16 floats;
 /// and, each 0 for none, its texels, in the input as those are, and its
-/// texture's bytes, among what the instance keeps (rasterKeep).
+/// texture's bytes, among what the instance keeps (rasterKeep). Then what
+/// it is to the stencil (Stencil): the count of masks in the low byte, and
+/// above it 0 for a fill that draws, 1 for a mask's pushed and 2 for one's
+/// popped, whose colours are not read, and need be nowhere.
 const FillParams = extern struct {
     positions: u32,
     colors: u32,
@@ -1424,6 +1594,7 @@ const FillParams = extern struct {
     texture: u32,
     texture_width: u32,
     texture_height: u32,
+    stencil: u32,
 };
 
 /// rasterDraw's answers but for a draw set up.
@@ -1454,7 +1625,14 @@ fn rasterDraw(address: usize) callconv(.c) usize {
     for (fills, 0..) |*fill, k| {
         const r = @as(*const FillParams, @ptrFromInt(p.fills + k * @sizeOf(FillParams))).*;
         if (r.vertex_count > std.math.maxInt(u32) / 8 or r.index_count > std.math.maxInt(u32) / 4) return answer_refused;
-        if (!input.holds(r.positions, r.vertex_count * 8, 4) or !input.holds(r.colors, r.vertex_count * 4, 4)) return answer_refused;
+        const stencil: Stencil = .{ .depth = @truncate(r.stencil), .op = switch (r.stencil >> 8) {
+            0 => .keep,
+            1 => .push,
+            2 => .pop,
+            else => return answer_refused,
+        } };
+        const colored = stencil.op == .keep;
+        if (!input.holds(r.positions, r.vertex_count * 8, 4) or (colored and !input.holds(r.colors, r.vertex_count * 4, 4))) return answer_refused;
         if (!input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return answer_refused;
         if (r.texels != 0 and !input.holds(r.texels, r.vertex_count * 8, 4)) return answer_refused;
         // The sides first: the product of two words that are none would not fit a u64.
@@ -1468,7 +1646,7 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         // No pointer is made of an address that may be 0, as an empty block's may.
         fill.* = .{
             .positions = if (r.vertex_count == 0) &.{} else @as([*]const f32, @ptrFromInt(r.positions))[0 .. r.vertex_count * 2],
-            .colors = if (r.vertex_count == 0) &.{} else @as([*]const u32, @ptrFromInt(r.colors))[0..r.vertex_count],
+            .colors = if (!colored or r.vertex_count == 0) &.{} else @as([*]const u32, @ptrFromInt(r.colors))[0..r.vertex_count],
             .indices = if (r.index_count == 0) &.{} else @as([*]const u32, @ptrFromInt(r.indices))[0..r.index_count],
             .row = @ptrFromInt(r.row),
             .flags = r.flags,
@@ -1478,6 +1656,7 @@ fn rasterDraw(address: usize) callconv(.c) usize {
                 .width = r.texture_width,
                 .height = r.texture_height,
             },
+            .stencil = stencil,
         };
     }
 
@@ -2306,5 +2485,255 @@ test "a vertex whose texel is no finite number leaves its triangle's texels no n
         row[6] = w;
         try drawTextured(&t, &where, &white4, &texels, &row, RADIAL | MIRROR, entries_ramp, &out);
         try drawTextured(&t, &where, &white4, &texels, &row, SMOOTH, entries_ramp, &out);
+    }
+}
+
+/// A mask's fill of `positions`, a rectangle's, pushed or popped at `depth`: no colours.
+fn maskOf(positions: *const [8]f32, depth: u8, op: Stencil.Op) Fill {
+    return .{ .positions = positions, .colors = &.{}, .indices = &quad, .row = &identity, .stencil = .{ .depth = depth, .op = op } };
+}
+
+/// A rectangle's fill of one colour within `depth` masks.
+fn fillOf(positions: *const [8]f32, colors: *const [4]u32, depth: u8) Fill {
+    return .{ .positions = positions, .colors = colors, .indices = &quad, .row = &identity, .stencil = .{ .depth = depth } };
+}
+
+test "a fill within a mask is drawn on the samples the mask covers, by the top-left rule" {
+    // The mask's edges through the samples' centres: its left and top take theirs, as a fill's.
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 1);
+    const mask = rectangle(0.5, 0.5, 2.5, 2.5);
+    const whole = rectangle(0, 0, 4, 4);
+    try draw(testing.allocator, &t, &.{ maskOf(&mask, 0, .push), fillOf(&whole, &white4, 1), maskOf(&mask, 1, .pop) }, &out, band_samples);
+    const o: u32 = 0xffffffff;
+    try testing.expectEqualSlices(u32, &.{ o, o, 0, 0, o, o, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, &out);
+    // A mask draws no colour itself, and one of no triangles covers nothing.
+    try draw(testing.allocator, &t, &.{maskOf(&whole, 0, .push)}, &out, band_samples);
+    try testing.expectEqualSlices(u32, &@as([16]u32, @splat(0)), &out);
+    const none: Fill = .{ .positions = &whole, .colors = &.{}, .indices = &.{}, .row = &identity, .stencil = .{ .op = .push } };
+    try draw(testing.allocator, &t, &.{ none, fillOf(&whole, &white4, 1) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &@as([16]u32, @splat(0)), &out);
+}
+
+test "a mask's fills cover a sample once however they overlap" {
+    // Two rectangles that share the middle column: counted twice there, the samples would hold
+    // 2, which a fill within the one mask does not reach, and popped once would be left at 1.
+    var out: [3]u32 = undefined;
+    const t = target(3, 1, 1);
+    const left = rectangle(0, 0, 2, 1);
+    const right = rectangle(1, 0, 3, 1);
+    const whole = rectangle(0, 0, 3, 1);
+    const half: [4]u32 = @splat(0x80ffffff);
+    try draw(testing.allocator, &t, &.{
+        maskOf(&left, 0, .push),
+        maskOf(&right, 0, .push),
+        fillOf(&whole, &half, 1),
+        maskOf(&left, 1, .pop),
+        maskOf(&right, 1, .pop),
+        // Another mask after it finds every sample at none again.
+        maskOf(&right, 0, .push),
+        fillOf(&whole, &half, 1),
+    }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0x80808080, 0xc0c0c0c0, 0xc0c0c0c0 }, &out);
+}
+
+test "a mask within a mask covers where both do, and popped leaves the one before it" {
+    var out: [4]u32 = undefined;
+    const t = target(4, 1, 1);
+    const outer = rectangle(0, 0, 3, 1);
+    const inner = rectangle(2, 0, 4, 1);
+    const whole = rectangle(0, 0, 4, 1);
+    const red: [4]u32 = @splat(0xff0000ff);
+    const green: [4]u32 = @splat(0xff00ff00);
+    const blue: [4]u32 = @splat(0x80ff0000);
+    try draw(testing.allocator, &t, &.{
+        maskOf(&outer, 0, .push),
+        // Before the inner one: the outer's three samples.
+        fillOf(&whole, &red, 1),
+        maskOf(&inner, 1, .push),
+        // Within both: the third sample alone, not the fourth, which the outer leaves out.
+        fillOf(&whole, &green, 2),
+        maskOf(&inner, 2, .pop),
+        // The outer's again, the third among them.
+        fillOf(&whole, &blue, 1),
+        maskOf(&outer, 1, .pop),
+    }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0xff7f0080, 0xff7f0080, 0xff007f80, 0 }, &out);
+    // A fill within no mask is drawn everywhere, whatever the samples hold: here the outer
+    // mask's count, never popped.
+    try draw(testing.allocator, &t, &.{ maskOf(&outer, 0, .push), fillOf(&whole, &red, 0) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &@as([4]u32, @splat(0xffff0000)), &out);
+    // And a fill within more masks than cover a sample nowhere.
+    try draw(testing.allocator, &t, &.{ maskOf(&outer, 0, .push), fillOf(&whole, &red, 2) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &@as([4]u32, @splat(0)), &out);
+    // Nor where a sample counts more masks than the fill lies within: a count is compared for
+    // equality, as the GPU's stencil is, so a fill within the outer mask alone leaves the third
+    // sample while the inner one is pushed.
+    try draw(testing.allocator, &t, &.{ maskOf(&outer, 0, .push), maskOf(&inner, 1, .push), fillOf(&whole, &red, 1) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0xffff0000, 0xffff0000, 0, 0 }, &out);
+
+    // The same along a row longer than the sixteen counts compared at a time, a textured fill's too.
+    var wide: [40]u32 = undefined;
+    const row = target(40, 1, 1);
+    const all = rectangle(0, 0, 40, 1);
+    const right = rectangle(21, 0, 40, 1);
+    const texel = [4]u8{ 255, 0, 0, 255 };
+    var textured = fillOf(&all, &white4, 1);
+    textured.texels = &all;
+    textured.texture = .{ .texels = &texel, .width = 1, .height = 1 };
+    for ([_]Fill{ fillOf(&all, &red, 1), textured }) |fill| {
+        try draw(testing.allocator, &row, &.{ maskOf(&all, 0, .push), maskOf(&right, 1, .push), fill }, &wide, band_samples);
+        for (wide, 0..) |pixel, x| try testing.expectEqual(@as(u32, if (x < 21) 0xffff0000 else 0), pixel);
+    }
+}
+
+test "a sample counts 255 masks, and no further either way" {
+    var out: [2]u32 = undefined;
+    const t = target(2, 1, 1);
+    const whole = rectangle(0, 0, 2, 1);
+    const left = rectangle(0, 0, 1, 1);
+    var fills: [260]Fill = undefined;
+    for (0..255) |k| fills[k] = maskOf(&whole, @intCast(k), .push);
+    fills[255] = fillOf(&whole, &white4, 255);
+    try draw(testing.allocator, &t, fills[0..256], &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ white, white }, &out);
+    // One more pushed leaves the count where it is: what lay within 255 still does.
+    fills[255] = maskOf(&left, 255, .push);
+    fills[256] = fillOf(&whole, &white4, 255);
+    try draw(testing.allocator, &t, fills[0..257], &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ white, white }, &out);
+    // Popped from none, a count stays none: a mask pushed after it is the first.
+    try draw(testing.allocator, &t, &.{ maskOf(&whole, 0, .pop), maskOf(&left, 0, .push), fillOf(&whole, &white4, 1) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ white, 0 }, &out);
+}
+
+test "masks draw the same in bands of any height, and sample by sample" {
+    var prng: std.Random.DefaultPrng = .init(59);
+    const random = prng.random();
+    var whole: [40 * 40]u32 = undefined;
+    var other: [40 * 40]u32 = undefined;
+    var masked: usize = 0;
+    for (0..80) |round| {
+        const samples: u32 = @as(u32, 1) << random.uintLessThan(u2, 3);
+        var t = target(40, 40, samples);
+        t.clear = if (random.boolean()) 0 else 0xff336699;
+        // Two masks, the second within the first, and a fill before, within and after each.
+        var positions: [5][18]f32 = undefined;
+        var colors: [5][9]u32 = undefined;
+        var rows: [5][16]f32 = undefined;
+        for (0..5) |k| randomFills(random, 40, 40, &positions[k], &colors[k], &rows[k]);
+        var mask_at: [2][18]f32 = undefined;
+        for (&mask_at) |*at| {
+            var unused: [9]u32 = undefined;
+            var row: [16]f32 = undefined;
+            randomFills(random, 40, 40, at, &unused, &row);
+            // Wide enough to cover something: its first triangle over a good part of the target.
+            at[0..6].* = .{ random.float(f32) * 10 - 5, random.float(f32) * 10 - 5, 30 + random.float(f32) * 20, random.float(f32) * 12, random.float(f32) * 12, 30 + random.float(f32) * 20 };
+        }
+
+        var indices: [9]u32 = undefined;
+        for (&indices, 0..) |*index, k| index.* = @intCast(k);
+        const texels = [4]u8{ 255, 128, 0, 255 } ++ [4]u8{ 0, 64, 128, 128 };
+        const texture: Texture = .{ .texels = &texels, .width = 2, .height = 1 };
+        var fills: [9]Fill = undefined;
+        const order = [9]struct { u8, u8, Stencil.Op }{
+            .{ 0, 0, .keep }, .{ 5, 0, .push }, .{ 1, 1, .keep }, .{ 6, 1, .push }, .{ 2, 2, .keep },
+            .{ 6, 2, .pop },  .{ 3, 1, .keep }, .{ 5, 1, .pop },  .{ 4, 0, .keep },
+        };
+        for (order, &fills) |o, *fill| {
+            // Every other round the masks are never popped: their counts are a band's own, and
+            // the next band's begin at none whatever the last one's rows were left holding.
+            const popped = o[2] != .pop or round % 2 == 0;
+            fill.* = if (o[0] >= 5) .{
+                .positions = &mask_at[o[0] - 5],
+                .colors = &.{},
+                .indices = if (popped) &indices else indices[0..0],
+                .row = &identity,
+                .flags = if (round % 3 == 0) SNAP else 0,
+                .stencil = .{ .depth = o[1], .op = o[2] },
+            } else .{
+                .positions = &positions[o[0]],
+                .colors = &colors[o[0]],
+                .indices = &indices,
+                .row = &rows[o[0]],
+                // One in three of the fills within masks reads a texture, at its positions.
+                .texels = if (o[0] == round % 3 + 1) &positions[o[0]] else &.{},
+                .texture = if (o[0] == round % 3 + 1) texture else null,
+                .flags = if (o[0] == round % 3 + 1) REPEAT | SMOOTH else 0,
+                .stencil = .{ .depth = o[1] },
+            };
+        }
+
+        try draw(testing.allocator, &t, &fills, &whole, 1 << 24);
+        // A row of pixels a band, then three.
+        try draw(testing.allocator, &t, &fills, &other, 1);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        try draw(testing.allocator, &t, &fills, &other, 3 * 40 * samples * samples);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        t.flags = EXACT;
+        try draw(testing.allocator, &t, &fills, &other, band_samples);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        // Without the masks, more is drawn: they left something out.
+        t.flags = 0;
+        for (&fills) |*fill| fill.stencil = if (fill.stencil.op == .keep) .{} else .{ .depth = 200, .op = .pop };
+        try draw(testing.allocator, &t, &fills, &other, band_samples);
+        masked += @intFromBool(!std.mem.eql(u32, &whole, &other));
+    }
+
+    try testing.expect(masked > 60);
+}
+
+test "a stretch of samples within a mask is found from any sample of a row" {
+    // Counts of 16 at a time and one by one: 40 samples, their stretches wherever.
+    var prng: std.Random.DefaultPrng = .init(61);
+    const random = prng.random();
+    var counts: [40]u8 = undefined;
+    for (0..400) |_| {
+        const density = random.uintLessThan(u8, 8);
+        for (&counts) |*count| count.* = if (random.uintLessThan(u8, 8) < density) 3 else random.uintLessThan(u8, 3);
+        const l = random.uintLessThan(usize, 40);
+        const r = l + random.uintLessThan(usize, 41 - l);
+        var seen: [40]bool = @splat(false);
+        var x: i32 = @intCast(l);
+        while (nextRun(&counts, 3, &x, @intCast(r))) |run| {
+            try testing.expect(run[0] < run[1] and run[0] >= @as(i32, @intCast(l)) and run[1] <= @as(i32, @intCast(r)));
+            for (@intCast(run[0])..@intCast(run[1])) |i| seen[i] = true;
+        }
+
+        for (seen, 0..) |was, i| try testing.expectEqual(i >= l and i < r and counts[i] == 3, was);
+    }
+}
+
+test "a mask's fill of positions that are no pairs, and a fill's of no colours, draw nothing" {
+    var out: [4]u32 = undefined;
+    const t = target(2, 2, 1);
+    const whole = rectangle(0, 0, 2, 2);
+    const odd: Fill = .{ .positions = whole[0..7], .colors = &.{}, .indices = &quad, .row = &identity, .stencil = .{ .op = .push } };
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{odd}, &out, band_samples));
+    // A fill that draws needs its colours, within masks too.
+    const bare: Fill = .{ .positions = &whole, .colors = &.{}, .indices = &quad, .row = &identity, .stencil = .{ .depth = 1 } };
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{bare}, &out, band_samples));
+    // A mask's may hold some, unread, its vertices' or not.
+    const colored: Fill = .{ .positions = &whole, .colors = white4[0..3], .indices = &quad, .row = &identity, .stencil = .{ .op = .push } };
+    try draw(testing.allocator, &t, &.{ colored, fillOf(&whole, &white4, 1) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &@as([4]u32, @splat(white)), &out);
+}
+
+test "counts are raised sixteen at a time as one at a time" {
+    var prng = std.Random.DefaultPrng.init(5);
+    const random = prng.random();
+    for (0..200) |_| {
+        var counts: [53]u8 = undefined;
+        for (&counts) |*count| count.* = random.uintLessThan(u8, 4);
+        var expected = counts;
+        const from = random.uintLessThan(usize, 20);
+        const to = from + random.uintLessThan(usize, counts.len - from + 1);
+        const depth = random.uintLessThan(u8, 4);
+        for (expected[from..to]) |*count| {
+            if (count.* == depth) count.* = depth + 1;
+        }
+
+        recount(counts[from..to], depth, depth + 1);
+        try testing.expectEqualSlices(u8, &expected, &counts);
     }
 }

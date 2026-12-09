@@ -197,7 +197,22 @@ places, a unit its radius, each sample's taken out from the focal point to
 the circle and to the ramp's nearest entry, no lower than the row's least.
 A vertex whose texel is the renderer's `TARGET_TEXEL` samples the stage's
 pixel under each sample, by the target's `stage` (the stage fill program's
-`uStage`). The instance keeps a copy of each texture a draw named, by its
+`uStage`).
+
+A mask is fills of its own among the others, in draw order:
+`mask(positions, indices, rows, row, flags, masks, push)` names one,
+pushed before the fills it masks and, the same geometry again, popped
+after them, with `masks` the masks pushed before it and not yet popped;
+and a fill's last argument is the masks it lies within, 255 at most. The
+kernel keeps a byte a sample of the band for them, as the GPU keeps its
+stencil, only in a draw that names any: a mask's triangles, read for
+where they lie alone, raise by one the samples they cover that hold
+`masks`, so once however they overlap and only within the masks before,
+and lower them again as it is popped; a fill within masks is drawn on the
+samples that hold their count. The renderer's scroll rectangles and text
+gutters are such masks, of a unit quad under a row.
+
+The instance keeps a copy of each texture a draw named, by its
 `id`, and a later draw copies its pixels in again only where its
 `generation`, `version` or size is another (`holdsTexture`), until
 `dropTexture(id)` or the instance goes: the copies are a cache, and the
@@ -269,6 +284,12 @@ tests draw with, sample for sample:
   least entry; and a triangle with a texel that is not finite at any
   vertex has texels of no number throughout, its plane's constant being
   the sum of all three vertices' terms;
+- a mask covers the samples a fill of its triangles covers, by the same
+  rounding, clipping and top-left rule, whatever its colours, texture and
+  flags but `RASTER_SNAP`; its count is the stencil's, kept a sample and
+  compared for equality, so a mask popped by other triangles than pushed
+  it leaves counts behind as the GPU's does, and a count stays within a
+  byte;
 - the halving rounds the mean of four samples to nearest, a half up, in
   whole numbers, as the WebGL backend halves a draw's samples.
 
@@ -290,7 +311,17 @@ between draws, read along and about focal points from the centre to the
 circle itself, padded, reflected and repeated, under matrices that turn,
 shrink to a hair, collapse and reach far past the ramp, with places on
 entries' edges and of no number; ramps whose texels name their entries
-count each entry read against the GPU's. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+count each entry read against the GPU's.
+`node tests/player/raster-masks.ts [--gpu] [cases]` does so for masks:
+scenes as the view makes them, masks of rectangles on whole pixels and off
+them, of the unit quad under a row, of fans, slivers and triangles across
+the target's sides, of several draws that overlap and of none, of draws
+of every paint, a mesh's and a texture's that is gone, one within another
+as deep as a view goes and, some, to the 255 a stencil counts and past
+it, with fills of every paint within and between them; and scenes of
+commands no planner writes, masks never popped, popped by other draws,
+and cleared under; by the kernel driven by hand and through the CPU
+backend. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
@@ -300,6 +331,9 @@ halved; every draw is the same shaded sample by sample; a texture of one
 colour draws as its size of that colour's bytes; a draw that names one id
 as two textures is refused; a gradient's fill whose vertices lie at one
 place is that entry's colour, along a ramp and out from a focal point;
+masks and flat fills within the target are what a stencil kept here a
+sample at a time makes of them, to 255 masks deep and at counts that are
+not the masks pushed;
 and malformed draws, through the wrapper and
 as random words given to the module, are refused or drawn a band at a
 time without a trap. `node --test

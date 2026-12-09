@@ -1,10 +1,11 @@
 // Triangles rasterized by the render module's raster kernel (raster.zig,
 // through raster-kernel.ts): what a draw is, how a texture is read and
-// kept, and how a gradient's ramp is read along a line and about a focal
-// point, by cases small enough to read;
+// kept, how a gradient's ramp is read along a line and about a focal
+// point, and how masks are counted a sample at a time, by cases small
+// enough to read;
 // tests/fuzz/raster.ts holds random ones to the rule, and
-// tests/player/raster-kernel.ts, raster-textures.ts and raster-gradients.ts
-// to the GPU.
+// tests/player/raster-kernel.ts, raster-textures.ts, raster-gradients.ts
+// and raster-masks.ts to the GPU.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -846,4 +847,236 @@ test("a fill's flags past the kernel's are refused, and rows and places of no nu
   assert.deepEqual(entriesOf(Array.from(out)), [8, 8, 8, 8]);
   assert.ok(attempt(0, gradientRow(0), none));
   assert.deepEqual(entriesOf(Array.from(out)), [0, 0, 0, 0]);
+});
+
+/** What a draw with masks names in turn: a fill within `masks` of them, or a mask pushed or popped. */
+type Step =
+  | { fill: Drawn; masks: number }
+  | { mask: Drawn; masks: number; push: boolean; flags?: number };
+
+function drawMasked(kernel: RasterKernel, into: RasterTarget, steps: Step[]): number[] {
+  const out = new Uint32Array(into.width * into.height);
+  kernel.begin(into);
+  for (const step of steps) {
+    if ("mask" in step) {
+      const { positions, indices } = step.mask;
+      kernel.mask(positions, indices, row(), 0, step.flags ?? 0, step.masks, step.push);
+      continue;
+    }
+
+    const fill = step.fill;
+    kernel.fill(
+      fill.positions,
+      fill.colors ?? new Uint32Array(fill.positions.length / 2).fill(WHITE),
+      fill.indices,
+      fill.row ?? row(),
+      0,
+      fill.flags ?? 0,
+      fill.texels ?? null,
+      fill.texture ?? null,
+      step.masks,
+    );
+  }
+
+  assert.ok(kernel.finish(out));
+
+  return Array.from(out);
+}
+
+const push = (mask: Drawn, masks = 0, flags = 0): Step => ({ mask, masks, push: true, flags });
+const pop = (mask: Drawn, masks = 0, flags = 0): Step => ({ mask, masks, push: false, flags });
+const within = (fill: Drawn, masks: number): Step => ({ fill, masks });
+const HALF = new Uint32Array(4).fill(0x80ffffff);
+
+test("a fill within a mask is drawn on the samples the mask covers, as a fill would cover them", () => {
+  const kernel = new RasterKernel();
+  // Edges through the samples' centres: the left and the top take theirs, as a fill's do.
+  const mask = rectangle(0.5, 0.5, 2.5, 2.5);
+  const whole = rectangle(0, 0, 4, 4);
+  const drawn = drawMasked(kernel, target(4, 4), [push(mask), within(whole, 1), pop(mask)]);
+  const o = WHITE;
+  assert.deepEqual(drawn, [o, o, 0, 0, o, o, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  // The same samples a fill of the mask's triangles covers.
+  assert.deepEqual(draw(kernel, target(4, 4), [mask]), drawn);
+
+  // A mask draws nothing itself, on the clear colour or on what is there; one of no triangles
+  // covers nothing, and what lies within it is not drawn.
+  assert.deepEqual(
+    drawMasked(kernel, target(2, 1, 1, 0x11223344), [push(whole), pop(whole)]),
+    [0x11223344, 0x11223344],
+  );
+  const none = { positions: new Float32Array(0), indices: new Uint32Array(0) };
+  assert.deepEqual(
+    drawMasked(kernel, target(2, 1), [push(none), within(whole, 1), pop(none)]),
+    [0, 0],
+  );
+
+  // A snapped mask's vertices lie on quarters of a pixel, a half to the even one, as a fill's.
+  const snapped = rectangle(0.625, 0, 2, 1);
+  const steps = (flags: number) => [
+    push(snapped, 0, flags),
+    within(whole, 1),
+    pop(snapped, 0, flags),
+  ];
+  assert.deepEqual(drawMasked(kernel, target(2, 1), steps(0)), [0, WHITE]);
+  assert.deepEqual(drawMasked(kernel, target(2, 1), steps(RASTER_SNAP)), [WHITE, WHITE]);
+});
+
+test("a mask's fills cover a sample once however they overlap, and popped leave none covered", () => {
+  const kernel = new RasterKernel();
+  const left = rectangle(0, 0, 2, 1);
+  const right = rectangle(1, 0, 3, 1);
+  const whole = { ...rectangle(0, 0, 3, 1), colors: HALF };
+  // The middle sample is both rectangles': counted twice it would hold 2, which a fill within
+  // the one mask would not reach, and popped once would stay 1, within the next mask too.
+  const drawn = drawMasked(kernel, target(3, 1), [
+    push(left),
+    push(right),
+    within(whole, 1),
+    pop(left),
+    pop(right),
+    push(right),
+    within(whole, 1),
+    pop(right),
+    // Within no mask again: everywhere.
+    within(whole, 0),
+  ]);
+  assert.deepEqual(drawn, [0xc0c0c0c0, 0xe0e0e0e0, 0xe0e0e0e0]);
+});
+
+test("a mask within a mask covers where both do, and popped leaves the one before it", () => {
+  const kernel = new RasterKernel();
+  const outer = rectangle(0, 0, 3, 1);
+  const inner = rectangle(2, 0, 4, 1);
+  const fill = (color: number) => ({
+    ...rectangle(0, 0, 4, 1),
+    colors: new Uint32Array(4).fill(color),
+  });
+  const drawn = drawMasked(kernel, target(4, 1), [
+    push(outer),
+    within(fill(0xff0000ff), 1),
+    push(inner, 1),
+    // The third sample alone: the fourth is the inner one's, and not the outer's.
+    within(fill(0xff00ff00), 2),
+    pop(inner, 1),
+    within(fill(0x80ff0000), 1),
+    pop(outer),
+  ]);
+  assert.deepEqual(drawn, [0xff7f0080, 0xff7f0080, 0xff007f80, 0]);
+
+  // A count is compared for equality, as the GPU's stencil is: a fill within the outer mask
+  // alone leaves the third sample, which counts two, while the inner one is pushed.
+  assert.deepEqual(
+    drawMasked(kernel, target(4, 1), [push(outer), push(inner, 1), within(fill(0xff0000ff), 1)]),
+    [RED, RED, 0, 0],
+  );
+
+  // At 2 and 4 samples a side a mask's edge is its samples': half of a pixel's, halved.
+  const edge = rectangle(0, 0, 0.5, 1);
+  for (const samples of [2, 4]) {
+    assert.deepEqual(
+      drawMasked(kernel, target(2, 1, samples), [push(edge), within(fill(WHITE), 1), pop(edge)]),
+      [0x80808080, 0],
+    );
+  }
+});
+
+test("textured fills and fills of three colours are masked as fills of one", () => {
+  const kernel = new RasterKernel();
+  const mask = rectangle(1, 0, 3, 1);
+  const texture = textureOf(1, 2, RED_BLUE);
+  const bitmap = textured(texture, 0, 0, 4, 1, 0, [0, 0, 2, 0, 2, 1, 0, 1]);
+  assert.deepEqual(drawMasked(kernel, target(4, 1), [push(mask), within(bitmap, 1), pop(mask)]), [
+    0,
+    RED,
+    BLUE,
+    0,
+  ]);
+  const shaded = {
+    ...rectangle(0, 0, 4, 1),
+    colors: Uint32Array.of(0xff000000, 0xff0000ff, 0xff0000ff, 0xff000000),
+  };
+  const all = draw(kernel, target(4, 1), [shaded]);
+  assert.deepEqual(drawMasked(kernel, target(4, 1), [push(mask), within(shaded, 1), pop(mask)]), [
+    0,
+    all[1],
+    all[2],
+    0,
+  ]);
+});
+
+test("a sample counts 254 masks before a mask and 255 about a fill, and what is no count is refused", () => {
+  const kernel = new RasterKernel();
+  const whole = rectangle(0, 0, 2, 1);
+  const left = rectangle(0, 0, 1, 1);
+  const steps: Step[] = [];
+  for (let masks = 0; masks < 254; masks++) {
+    steps.push(push(whole, masks));
+  }
+
+  // The 255th, of the left sample alone, and a fill within them all.
+  steps.push(
+    push(left, 254),
+    within(whole, 255),
+    pop(left, 254),
+    within({ ...whole, colors: HALF }, 254),
+  );
+  assert.deepEqual(drawMasked(kernel, target(2, 1), steps), [0xffffffff, 0x80808080]);
+
+  const out = new Uint32Array(2).fill(7);
+  const colors = new Uint32Array(4).fill(WHITE);
+  const refused = (name: (kernel: RasterKernel) => void, why: string) => {
+    kernel.begin(target(2, 1));
+    name(kernel);
+    assert.ok(!kernel.finish(out), why);
+  };
+  for (const masks of [255, 256, -1, 0.5, Number.NaN]) {
+    for (const pushed of [true, false]) {
+      refused(
+        (k) => k.mask(whole.positions, whole.indices, row(), 0, 0, masks, pushed),
+        `a mask after ${masks}`,
+      );
+    }
+  }
+
+  for (const masks of [256, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    refused(
+      (k) => k.fill(whole.positions, colors, whole.indices, row(), 0, 0, null, null, masks),
+      `a fill within ${masks}`,
+    );
+  }
+
+  refused((k) => k.mask(new Float32Array(7), whole.indices, row(), 0, 0, 0, true), "half a vertex");
+  refused(
+    (k) => k.mask(whole.positions, whole.indices, row(), 1, 0, 0, true),
+    "a row past the rows",
+  );
+  refused(
+    (k) => k.mask(whole.positions, whole.indices, row(), 0, 32, 0, true),
+    "a flag that is none",
+  );
+  assert.deepEqual(Array.from(out), [7, 7]);
+  assert.ok(kernel.held);
+
+  // Vertices that are no numbers and indices past them cover nothing, and are no trap.
+  const odd = {
+    positions: Float32Array.of(0, 0, Number.NaN, 0, 2, 2, Infinity, 2),
+    indices: Uint32Array.of(0, 1, 2, 0, 2, 3, 0, 9, 2, 1),
+  };
+  assert.deepEqual(
+    drawMasked(kernel, target(2, 1), [push(odd), within(whole, 1), pop(odd)]),
+    [0, 0],
+  );
+});
+
+test("masks hold through the bands of a target, each band's samples counted on their own", () => {
+  // Taller than a band at 4 samples a side: a mask down the left half, a fill across.
+  const kernel = new RasterKernel();
+  const mask = rectangle(0, 0, 100, 300);
+  const whole = rectangle(0, 0, 200, 300);
+  const drawn = drawMasked(kernel, target(200, 300, 4), [push(mask), within(whole, 1), pop(mask)]);
+  for (let y = 0; y < 300; y += 7) {
+    assert.equal(drawn[y * 200 + 99], WHITE, `row ${y}`);
+    assert.equal(drawn[y * 200 + 100], 0, `row ${y}`);
+  }
 });
