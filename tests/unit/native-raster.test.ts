@@ -565,6 +565,15 @@ test("a texture of one colour is held as one texel, and reads as its size of tha
   );
   assert.equal(kernel.textureBytes, 4 + 4 + 24);
   assert.equal(kernel.textureCopies, copies + 2);
+
+  // Of another colour under the version it had, it is another texture too: a draw may not
+  // name the two as one, so neither does a draw after another.
+  const recoloured: RasterTexture = { ...small, version: 3, fill: RED };
+  assert.deepEqual(draw(kernel, target(1, 1), [textured(recoloured, 0, 0, 1, 1)]), [RED]);
+  assert.equal(kernel.textureCopies, copies + 3);
+  assert.deepEqual(draw(kernel, target(1, 1), [textured({ ...recoloured }, 0, 0, 1, 1)]), [RED]);
+  assert.equal(kernel.textureCopies, copies + 3);
+  assert.equal(kernel.textureBytes, 4 + 4 + 24);
 });
 
 test("a draw that names one id as two textures is refused", () => {

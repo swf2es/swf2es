@@ -196,10 +196,11 @@ pixel under each sample, by the target's `stage` (the stage fill program's
 `generation`, `version` or size is another (`holdsTexture`), until
 `dropTexture(id)` or the instance goes: the copies are a cache, and the
 caller keeps the pixels of whatever it may name again. A texture of one
-colour is held as one texel, which reads the same however it is read. A
-draw that runs out of memory holding other draws' textures lets those go
-and runs again. One id is one texture throughout a draw: a draw that names
-an id as of two generations, versions or sizes is refused.
+colour is held as one texel, which reads the same however it is read, and
+written again where the colour is another. A draw that runs out of memory
+holding other draws' textures lets those go and runs again. One id is one
+texture throughout a draw: a draw that names an id as of two generations,
+versions or sizes is refused.
 
 An instance a draw grew past 16 MiB is kept while
 draws as large follow, which would each grow a new one's memory again, and

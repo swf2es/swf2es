@@ -57,8 +57,9 @@ export interface RasterTarget {
 /**
  * A texture a fill samples, and where its pixels are now. The instance
  * keeps its copy of texture `id` while `generation`, `version` and the size
- * stay the same, so whoever names it counts a version for every change of
- * its pixels, and a generation for every other texture the id comes to name.
+ * stay the same (and, of a texture of one colour, the colour), so whoever
+ * names it counts a version for every change of its pixels, and a
+ * generation for every other texture the id comes to name.
  * One id is one texture throughout a draw: a draw whose fills name an id
  * as of two generations, versions or sizes, or with pixels and with none,
  * is refused, as its copy could be only one of them.
@@ -85,8 +86,9 @@ interface Held {
   version: number;
   width: number;
   height: number;
-  /** Whether it is of one colour, and its copy the one texel. */
+  /** Whether it is of one colour, and its copy the one texel; and then the colour. */
   solid: boolean;
+  fill: number;
   offset: number;
   bytes: number;
 }
@@ -527,15 +529,7 @@ export class RasterKernel {
     const stale: RasterTexture[] = [];
     for (const texture of this.named.values()) {
       const held = this.byId.get(texture.id);
-      const solid = texture.pixels === null;
-      if (
-        held &&
-        held.generation === texture.generation &&
-        held.version === texture.version &&
-        held.width === texture.width &&
-        held.height === texture.height &&
-        held.solid === solid
-      ) {
+      if (held && copied(held, texture)) {
         continue;
       }
 
@@ -610,6 +604,7 @@ export class RasterKernel {
           width: texture.width,
           height: texture.height,
           solid: texture.pixels === null,
+          fill: 0,
           offset: end,
           bytes,
         };
@@ -623,6 +618,7 @@ export class RasterKernel {
       held.width = texture.width;
       held.height = texture.height;
       held.solid = texture.pixels === null;
+      held.fill = held.solid ? texture.fill : 0;
       this.textureCopies++;
       const at = this.keptAt + held.offset;
       if (texture.pixels) {
@@ -705,6 +701,20 @@ function validTexture(texture: RasterTexture): boolean {
  */
 function copyBytes(texture: RasterTexture): number {
   return texture.pixels ? texture.width * texture.height * 4 : 4;
+}
+
+/** Whether `held` is the copy of `texture` as it is now: what `same` asks of two textures. */
+function copied(held: Held, texture: RasterTexture): boolean {
+  const solid = texture.pixels === null;
+
+  return (
+    held.generation === texture.generation &&
+    held.version === texture.version &&
+    held.width === texture.width &&
+    held.height === texture.height &&
+    held.solid === solid &&
+    (!solid || held.fill === texture.fill)
+  );
 }
 
 /** Whether two textures of one id are the same texture to the instance's copy of it. */
