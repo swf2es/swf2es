@@ -2,7 +2,8 @@
 // zig-out/bin/: mp3 (minimp3), audio (ADPCM and Nellymoser), compress
 // (zlib and the LZMA SDK), render
 // (bitmap's SIMD kernels, the triangle rasterizer, libtess2's and lyon's fills and the lines) and atf
-// (jxrlib's JPEG XR decoder). build.ts runs
+// (jxrlib's JPEG XR decoder) and image (Wuffs' PNG, JPEG and GIF
+// decoders). build.ts runs
 // this with the pinned Zig and checks the results in as base64; `zig build
 // test` runs the bitmap kernel's, the fill flattener's, the band filler's,
 // the blurs' and the sound decoders' tests on the host.
@@ -25,6 +26,7 @@ pub fn build(b: *std.Build) void {
     // Wasm SIMD, which every engine the player runs on has, for the bitmap kernels.
     render(b, wasm(b, &.{ .bulk_memory, .simd128 }), optimize, include);
     atf(b, wasm(b, &.{.bulk_memory}));
+    image(b, wasm(b, &.{.bulk_memory}), include);
 }
 
 fn wasm(b: *std.Build, features: []const std.Target.wasm.Feature) std.Build.ResolvedTarget {
@@ -333,5 +335,40 @@ fn atf(b: *std.Build, target: std.Build.ResolvedTarget) void {
     module.entry = .disabled;
     module.stack_size = 256 * 1024;
     module.max_memory = 256 * 1024 * 1024;
+    b.installArtifact(module);
+}
+
+/// PNG, JPEG and GIF images, for hosts without a decoder of their own:
+/// src/image/root.zig and wuffs.c over Wuffs' release, unchanged. Small
+/// rather than fast: -Os decodes some 2% slower than -O2 and -O3, and is
+/// a tenth smaller.
+fn image(b: *std.Build, target: std.Build.ResolvedTarget, include: std.Build.LazyPath) void {
+    const optimize: std.builtin.Optimize = .ReleaseSmall;
+    const exports = [_][]const u8{ "reset", "alloc", "decodeImage", "resultPointer", "resultWidth", "resultHeight" };
+
+    const wuffs = b.path(vendor ++ "wuffs");
+    const root = b.createModule(.{
+        .root_source_file = b.path("src/image/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = true,
+        .strip = true,
+    });
+    root.export_symbol_names = &exports;
+    // The module's own libc headers, then the package's, which they take with #include_next.
+    for ([_]std.Build.LazyPath{ b.path("src/image/include"), include, wuffs }) |dir| {
+        root.addIncludePath(dir);
+    }
+
+    root.addCSourceFiles(.{
+        .root = b.path("src/image"),
+        .files = &.{"wuffs.c"},
+        .flags = &.{ "-Os", "-DNDEBUG", "-mbulk-memory", "-fno-stack-protector" },
+    });
+
+    const module = b.addExecutable(.{ .name = "image", .root_module = root });
+    module.entry = .disabled;
+    module.stack_size = 256 * 1024;
+    module.max_memory = 1024 * 1024 * 1024;
     b.installArtifact(module);
 }

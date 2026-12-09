@@ -21,6 +21,7 @@ package
 		public var bound:Bound;
 		public var kept:Bound;
 		public var listening:Bound;
+		public var weaklyListening:Bound;
 		public function Main()
 		{
 			kept = bound;
@@ -29,6 +30,12 @@ package
 			listening.addEventListener(Event.ENTER_FRAME, function(e:Event):void
 				{
 				});
+			weaklyListening = new Bound();
+			weaklyListening.addEventListener(Event.ENTER_FRAME, onFrame, false, 0, true);
+		}
+
+		private function onFrame(e:Event):void
+		{
 		}
 	}
 }

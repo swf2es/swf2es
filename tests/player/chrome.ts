@@ -458,7 +458,8 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
       return results;
     },
     options.gpu ?? false,
-    options,
+    // V8's collector at hand, for a SWF's System.gc (page.ts, collect).
+    { ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] },
   );
 }
 

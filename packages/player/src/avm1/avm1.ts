@@ -28,7 +28,7 @@ import type { Codegen } from "@swf2es/codegen";
 import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
-import { decodeInBrowser, type ImageDecode } from "../bitmap/images.js";
+import { decodeImage, type ImageDecode } from "../bitmap/images.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -249,7 +249,8 @@ export interface Avm1Options {
   sendToUrl?: boolean;
   /**
    * What decodes the images loadMovie brings, and those in the SWFs it
-   * loads: the browser's by default.
+   * loads: the browser's by default, or Wuffs' where there is none
+   * (images.ts' decodeImage).
    */
   decodeImage?: ImageDecode | null;
   /**
@@ -495,9 +496,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.sendToUrl ?? true,
     );
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
-    const decodeImage = options.decodeImage === undefined ? decodeInBrowser : options.decodeImage;
-    this.loads = new MovieLoads(this, decodeImage);
-    this.imports = new Avm1Imports((url) => this.readImport(url), decodeImage);
+    const decode = options.decodeImage === undefined ? decodeImage : options.decodeImage;
+    this.loads = new MovieLoads(this, decode);
+    this.imports = new Avm1Imports((url) => this.readImport(url), decode);
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
     this.media = new Avm1Sounds(this, this.audio, options.mixer ?? null);
     this.sounds = this.media.sounds;

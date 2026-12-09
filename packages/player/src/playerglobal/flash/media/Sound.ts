@@ -30,7 +30,7 @@ import {
   setMixerMix,
   stopChannel,
 } from "../../../media/sounds.js";
-import { dispatchEvent } from "../../../scripting/events.js";
+import { dispatchEvent, hears } from "../../../scripting/events.js";
 import type { BytesProgress } from "../../../scripting/loads.js";
 import type { Scripting } from "../../../scripting.js";
 
@@ -607,7 +607,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
         !sound.character &&
         !sound.bytes &&
         !sound.abort &&
-        ((this as AsObject).$listeners?.get("sampleData")?.length ?? 0) > 0;
+        hears((this as AsObject).$listeners?.get("sampleData"));
       if (!dynamic && !sound.character && !sound.bytes && !sound.abort) {
         return null;
       }

@@ -16,11 +16,16 @@ swf2es's WebAssembly modules, built with the repository's pinned Zig:
 - `@swf2es/native/atf`: Stage3D's ATF textures, read and decoded to what a
   desktop GPU takes, their JPEG XR images by jxrlib; and JPEG XR files
   written as Flash's `BitmapData.encode` writes them, by jxrlib's encoder.
+- `@swf2es/native/image`: synchronous PNG, JPEG and GIF decoding with
+  Wuffs, to straight RGBA, for hosts without decoders of their own (node,
+  Deno, Bun); the player loads it only there. Its pixels are Chrome's,
+  byte for byte, JPEG's included, as Wuffs upsamples and transforms as
+  libjpeg-turbo does.
 - `@swf2es/native/memory`: `nativeMemory()`, the bytes the other modules'
   live instances hold in their memories, for a host that shows them.
 
 The package depends on no other package and uses no DOM or node APIs.
-`compress`, `mp3`, `audio` and `atf` each compile their own module. What the renderer
+`compress`, `mp3`, `audio`, `atf` and `image` each compile their own module. What the renderer
 computes is one module, `render` (`src/render/`), compiled once; each user
 instantiates it apart, so each has its own memory and lifetime, and a large
 bitmap job never grows the tessellator's memory, nor does disposing one
@@ -67,8 +72,9 @@ folder, builds `zig-out/bin/*.wasm` like any Zig project (`.zig-cache/` and
 The wrappers, the Zig and the build are Apache-2.0. `LICENSE.third-party`
 carries each vendored library's notice: zlib is under the zlib license,
 the LZMA SDK files are in the public domain, minimp3 is CC0-1.0,
-libtess2 is under SGI Free Software License B, and jxrlib is under the BSD
-2-Clause License; lyon, the crates it uses and Rust's core and alloc,
+libtess2 is under SGI Free Software License B, jxrlib is under the BSD
+2-Clause License, and Wuffs is under the Apache License 2.0 or the MIT
+License, at the user's choice; lyon, the crates it uses and Rust's core and alloc,
 in the render module through swf2es/tessellate's archive, under the MIT
 License (`src/render/lyon/LICENSE.third-party`, the release's notices); and those of the code derived from FFmpeg's Nellymoser
 decoder (`src/audio/nellymoser.zig`), under the MIT License, of the code
@@ -809,3 +815,83 @@ headers, and checks that nothing traps or throws but `AtfError` and that
 every level decoded is the size it should be; 450,000 cases traps none.
 The 768 ATFs of a set of Alternativa3D demos, old-header Compressed up to
 2048 pixels, decode in 3.6 s in node, 68 ms the largest.
+
+## image
+
+`decodeImage(data, format, limit?)` decodes a PNG, a JPEG or a GIF to
+straight (not premultiplied) RGBA, rows from the top, or gives null for
+a file that is not of its format, is corrupt or cut short, or has more
+than `limit` pixels (at most `MAX_IMAGE_PIXELS`, 2^25, so that a
+progressive JPEG's coefficients and the pixels fit the module's 1 GiB of
+memory; Flash's Loader is not as bounded, and decodes a PNG of 16384 by
+16384, though a BitmapData it constructs holds at most 2^24 - 1 pixels).
+It is for hosts with no decoder of their own: the player's default
+decoder takes the browser's where there is a canvas, and this only
+elsewhere (node, Deno, Bun), loading it on first use, so that no browser
+build carries it.
+
+The decoders are Wuffs' (`vendor/wuffs`, swf2es/wuffs, a fork of
+google/wuffs-mirror-release-c, `release/c/wuffs-v0.4.c`), compiled
+unchanged at `-Os` with only the base, PNG, JPEG, GIF, zlib, deflate, LZW,
+CRC-32 and Adler-32 modules: the module is about 186 KB, 77 KB gzipped
+(`-O2` is 207 KB and 2% faster). Wuffs
+allocates nothing: `src/image/wuffs.c` takes the decoder, its work buffer
+and the pixels from `root.zig`'s bump arena, which each call resets, and
+`src/image/include/` declares what it needs of libc beyond `include/`.
+The instance is kept between images as compress's is (`src/instance.ts`).
+
+The pixels are Chrome's, as the player's browser path gets them
+(`tests/player/native-images.ts` compares them): PNG's every colour type
+and depth, palettes and tRNS, Adam7, 16-bit samples their high byte;
+JPEG baseline and progressive, 4:4:4, 4:2:2, 4:2:0, 4:4:0 and 4:1:1,
+restart intervals, greyscale and CMYK, as Wuffs' JPEG decoder upsamples
+chroma with libjpeg-turbo's triangle filter and its inverse DCT and colour
+conversion round as libjpeg-turbo's do; a GIF's first frame on its
+logical screen, transparent where the frame is not. Two things differ
+from Chrome's, neither of which the player can tell apart: a grey or RGB PNG's pixel of tRNS's colour is transparent black
+(Chrome keeps its colour, which premultiplying drops), and a YCCK JPEG
+(Adobe's transform 2) is within 1 a channel. Gamma and colour profiles
+are not applied, as the browser path, with `colorSpaceConversion:
+"none"`, applies none. Nor is a JPEG's EXIF orientation, which Flash
+ignores too (adl shows a 16 by 8 JPEG of orientation 6 as 16 by 8): the
+browser path is the one that differs there, as Chrome's
+`createImageBitmap` turns such a JPEG, `imageOrientation: "none"` or not.
+
+What is refused follows Flash, as adl shows it, where Chrome is laxer.
+Flash checks a PNG's chunks as far as its image data goes: each CRC from
+IHDR through the run of IDATs, an ancillary chunk's too, which Wuffs
+skips unchecked and `src/image/wuffs.c` checks walking the chunks first,
+and zlib's Adler-32, which Chrome ignores. After the last IDAT nothing is
+checked and IEND is not wanted, only a byte or more: a wrong CRC there,
+IEND cut short or a chunk whose length runs past the end are shown, a
+file that stops at the last IDAT's CRC is not. A JPEG without a scan, its
+tables and then its EOI, is refused, as Flash refuses it (IOError 2124),
+where Wuffs would give a frame it wrote no pixel of; every image's pixels
+are cleared first all the same, so that none shows what the arena held.
+
+Where Flash is laxer, both paths refuse:
+
+- Flash decodes a JPEG without its EOI, one whose baseline scan is cut
+  short, and a GIF whose LZW data is cut short, at their full size, which
+  Chrome and Wuffs refuse; a progressive JPEG cut short all three refuse.
+- Flash decodes some PNGs cut short in part, the rest transparent: one
+  whose only IDAT ends halfway, IEND after it, and one whose second IDAT
+  has a wrong CRC.
+- Flash shows a PNG whose zlib stream ends before an IDAT with a wrong
+  CRC (an empty one, or one of the Adler-32 alone), and one whose IDAT
+  lacks the Adler-32 before IEND, as the data is all there.
+- Flash shows a PNG with a second IHDR before its IDATs, and one with an
+  unknown critical chunk whose CRC is right; Wuffs refuses both.
+
+A 1600 by 1200 picture decodes in about 22 ms as a 4:2:0 JPEG, 49 ms
+progressive, 17 ms as an RGB PNG, 20 ms as RGBA and 3 ms as a GIF, in node
+on a desktop CPU. Wuffs is memory safe by construction: a corrupt image is
+an error, never a stray read or write. `node tests/fuzz/image.ts [cases]
+[seed]` mutates PNGs of every layout (mostly with their CRCs made right
+again, so that corrupt data reaches the inflater, and a third of them with
+their scanlines changed and compressed again, so that they pass Adler-32
+and reach the filters) and the JPEG and GIF fixtures, and checks that
+nothing traps or throws, that the same bytes decode alike, also with the
+arena filled with 0x00 and then 0xa5 first, so that no pixel is left over
+from an earlier image, and that a valid image decodes right after; 40,000
+cases find nothing.

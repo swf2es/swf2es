@@ -600,16 +600,37 @@ keeps them by weak reference, and so does the player
 (`scripting/lifecycle.ts`), with `WeakRef`, so
 an orphan nothing refers to stops as Flash's does, and a test that wants
 one to play on holds it). What refers to it includes the frame events it
-listens for: an `ENTER_FRAME` listener keeps a clip alive in Flash, the
-well-known leak, and the player's broadcast sets hold their listeners as
-strongly. Flash frees an orphan nothing refers to almost at once, by
+listens for: a strong `ENTER_FRAME` listener keeps a clip alive in Flash,
+the well-known leak, ticking on with nothing else referring to it, and
+the player's broadcast lists (`BroadcastTargets`, `scripting/events.ts`)
+hold such a listener's object as strongly. A weak one
+(`useWeakReference`) holds neither its function nor its object: measured
+in adl, a panel of shapes taken off the list whose only `ENTER_FRAME`
+listener is weak, a method of its own or a closure, ticks until
+`System.gc` and from the next frame on is heard no more, while one with a
+strong listener ticks on. That panel, which its children refer to, waits
+for the collector; one that Flash's reference counting frees stops almost
+at once, where the player's runs on until V8 collects it, which may take
+minutes. A weak closure on an object still held stops once collected,
+and a weak method of an object still alive goes on, a method closure
+living as long as its receiver (`weak-listeners`). So a broadcast list
+holds an object while it has a strong listener for the event and only by
+a `WeakRef` otherwise, in the order it first listened either way, and a
+weak listener holds its function by a `WeakRef`, dropped by the dispatch
+that finds it collected; `hasEventListener` and `willTrigger` leave such
+ones out. A listener added again, strong or weak, at any priority, stays
+as first added, as in Flash. The player's tests force V8's collector at
+a SWF's `System.gc`, before the next frame (`collectGarbage`). Flash frees an orphan nothing refers to almost at once, by
 reference counting, where the browser's collector may wait minutes, and
 a game's removed characters would play on by the thousand; so an orphan
 plays for 120 frames at most, then stops on a frame whose script has
 run, its timeline sounds stopped, and carries on from there if a script
 puts it back. The player cannot see what a script holds, so one held
 stops too, where Flash's plays on; one whose subtree listens for a
-frame's events plays on, as those hold it in Flash as well. A clip a script makes with `new`, added or not, runs its first
+frame's events plays on: a strong listener holds it in Flash as well,
+and with weak ones only, a held orphan plays on as Flash's does, and one
+held by nothing until it is collected (the orphan's entry refers to it
+weakly). A clip a script makes with `new`, added or not, runs its first
 frame's script at the end of that frame's script phase, after the
 display list's, in the order made, and sits out the next frame's
 advance: made in frame 1, it is on its frame 1 through frame 2 and on

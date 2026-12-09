@@ -39,6 +39,15 @@
 //   dropped without dispose(); what each card's texture and record hold
 //   must go with it, and the texture held must not grow with the cards.
 //
+// And panels a menu shows, each listening for frame and wheel events
+// with methods of its own it never removes, on the stage for a few frames
+// and then forgotten (scripts/LeakPanels.as):
+//
+// - weak: the listeners weak, which hold nothing: each panel must go, as
+//   in Flash, and the heap stay bounded;
+// - strong: the listeners strong, which hold their panel through the
+//   frame's broadcast, as Flash does: each panel must stay.
+//
 // And that what lives on still works once the rest is collected:
 //
 // - kept: a main SWF keeps a text field a child's code made in an
@@ -180,6 +189,7 @@ const abcs = compileScripts([
   { name: "LeakMain", source: main },
   { name: "LeakKept", source: kept },
   "LeakBitmaps",
+  "LeakPanels",
   { name: "LeakKeptChild", source: keptChild },
   {
     name: "LeakProbe",
@@ -211,6 +221,12 @@ const bitmapsSwf = oneFrame([
   w.doAbc(abcs.get("LeakBitmaps") as Uint8Array, "LeakBitmaps"),
   w.symbolClass([[0, "LeakBitmaps"]]),
 ]);
+const panelsSwf = oneFrame([
+  w.doAbc(abcs.get("LeakPanels") as Uint8Array, "LeakPanels"),
+  w.symbolClass([[0, "LeakPanels"]]),
+]);
+/** What a panel the strong mode keeps must add to the heap at least: half its numbers. */
+const PANEL = 128 * 1024;
 const keptSwf = oneFrame([
   w.doAbc(abcs.get("LeakKept") as Uint8Array, "LeakKept"),
   w.symbolClass([[0, "LeakKept"]]),
@@ -384,6 +400,8 @@ await withSteppedPage(
       "shared",
       "churn",
       "bitmaps",
+      "weak",
+      "strong",
     ]) {
       if (modes.length && !modes.includes(mode)) {
         continue;
@@ -432,7 +450,9 @@ await withSteppedPage(
               )
             : mode === "bitmaps"
               ? await page.open(bitmapsSwf, "/leak/bitmaps.swf", cached, true)
-              : await page.open(gearSwf, `/leak/gear.swf?mode=${mode}&kinds=${KINDS}`, cached);
+              : mode === "weak" || mode === "strong"
+                ? await page.open(panelsSwf, `/leak/panels.swf?mode=${mode}`, cached)
+                : await page.open(gearSwf, `/leak/gear.swf?mode=${mode}&kinds=${KINDS}`, cached);
         for (const n of [WARM, LOADS]) {
           if (error) {
             break;
@@ -463,7 +483,8 @@ await withSteppedPage(
       const loads = LOADS - WARM;
       const perLoad = (heaps[1] - heaps[0]) / loads;
       const ms = (performance.now() - warmed) / loads;
-      const ok = perLoad <= BOUND;
+      // The strong panels must stay, held by their listeners as Flash holds them.
+      const ok = mode === "strong" ? perLoad >= PANEL : perLoad <= BOUND;
       const liveOk = live.length < 2 || (live[1] - live[0]) / loads <= BOUND;
       const ceiling = cached || mode === "shared" ? COMPACTING_CEILING : CODEGEN_CEILING;
       const codegenOk =
@@ -474,7 +495,7 @@ await withSteppedPage(
       failed ||= !ok || !codegenOk || !memoriesOk || !displayOk;
       console.log(
         `${mode}: heap ${mb(heaps[0])} after ${WARM} loads, ${mb(heaps[1])} after ${LOADS}, ` +
-          `${(perLoad / 1024).toFixed(1)} KB a load${ok ? "" : ` (more than ${BOUND / 1024} KB)`}; ` +
+          `${(perLoad / 1024).toFixed(1)} KB a load${ok ? "" : mode === "strong" ? ` (less than ${PANEL / 1024} KB: let go of)` : ` (more than ${BOUND / 1024} KB)`}; ` +
           (codegen.length
             ? `codegen ${mb(codegen[0])} to ${mb(codegen[1])}, its live ABCs' ` +
               `${mb(live[0])} to ${mb(live[1])}${codegenOk ? "" : " (grew)"}; `

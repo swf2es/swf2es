@@ -348,7 +348,9 @@ export class MicrophoneState {
       }
     }
 
+    // A weak listener collected was taken off by no script, which would have resynced the device.
     if (!heard(this.object, "sampleData")) {
+      this.sync();
       return;
     }
 

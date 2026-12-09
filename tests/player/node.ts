@@ -18,6 +18,8 @@
 //   node tests/player/node.ts [case...]   check the cases, or those named
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { readSwf } from "@swf2es/format";
 import {
@@ -36,6 +38,7 @@ import { buildJobs, type CaseJob, traced, traceLines, traceMismatch } from "./jo
 import { libraryAbcs } from "./libraries.ts";
 import {
   avm1Options,
+  type Collections,
   describe,
   playFrames,
   playsAvm1,
@@ -44,27 +47,26 @@ import {
 } from "./play.ts";
 import { contentType } from "./serve.ts";
 
-const IMAGES =
-  "decodes PNG, GIF or JPEG images, which the player does with the browser's decoders (bitmap/images.ts): node has none";
 const SOUND =
   "waits for a sound's end: node has no audio host (browserAudioHost needs AudioContext), so the sound never ends";
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "draw-erase": `its draws trace as Flash's, but its last line is of a PNG loaded back: ${IMAGES}`,
   "draw-root-blend":
     "traces pixels of draws in blend modes, which the CPU drawer draws as nothing " +
     "till blend layers (slice 4a)",
   "short-text-field":
     "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
     "draws as nothing till text (slice 4d)",
-  "bitmap-encode-jpeg": IMAGES,
-  "bitmap-symbols": IMAGES,
-  "loader-image-alpha": IMAGES,
-  "loader-image-formats": IMAGES,
-  "loader-images": IMAGES,
   "avm1-sound-lockroot": SOUND,
 };
+
+// A case's System.gc collects before the next frame (play.ts), as on the page, whose Chrome is
+// launched with --expose-gc: the weak-listeners case traces what a collection took.
+if (!("gc" in globalThis)) {
+  setFlagsFromString("--expose-gc");
+  Object.assign(globalThis, { gc: runInNewContext("gc") });
+}
 
 const names = process.argv.slice(2);
 
@@ -150,12 +152,21 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
   // As the page has it: Flash played the SWF from disk, beside its files.
   const fileName = job.url?.split("/").pop();
   const fileUrl = fileName === undefined ? undefined : `file:///${fileName}`;
+  const collections: Collections = { asked: false };
   let scripting: Scripting | null = null;
   try {
     const swf = readSwf(job.swf);
     if (playsAvm2(swf)) {
       const s: Scripting = new Scripting(await createCodegen(codegenWasm), {
-        ...scriptingOptions(job.swf, trace, uncaught, () => s, fileUrl, job.air ?? false),
+        ...scriptingOptions(
+          job.swf,
+          trace,
+          uncaught,
+          () => s,
+          fileUrl,
+          job.air ?? false,
+          collections,
+        ),
         air: job.air,
         apiVersion: job.apiVersion,
         swfVersion: swf.header.version,
@@ -195,7 +206,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
     player.quality = (job.quality ?? "high").toUpperCase();
     await player.start();
     stop();
-    await playFrames(player, scripting, job.frames, stop, () => player.undrawn());
+    await playFrames(player, scripting, job.frames, stop, collections, () => player.undrawn());
     return null;
   } catch (e) {
     return describe(e, scripting);

@@ -4,20 +4,21 @@
 // events through it.
 import { avm2 } from "@swf2es/runtime";
 import { microphoneStates } from "../../../media/microphone.js";
-import { dispatchEvent, displayOf, type Listener } from "../../../scripting/events.js";
+import {
+  ACTIVATION,
+  BROADCAST,
+  dispatchEvent,
+  displayOf,
+  handlerOf,
+  hears,
+  holdsTarget,
+  type Listener,
+  listenersChanged,
+} from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
-
-/** The events Flash broadcasts to every display object that listens, on the display list or not, target only. */
-const BROADCAST = new Set(["enterFrame", "frameConstructed", "exitFrame", "render"]);
-/**
- * The events Flash broadcasts to every EventDispatcher that listens, display
- * object or not, target only: the player's activation, which, unlike a
- * frame's events, holds no listener alive (Scripting.activationTargets).
- */
-const ACTIVATION = new Set(["activate", "deactivate"]);
 
 function listeners(o: AsObject): Map<string, Listener[]> {
   if (!o.$listeners) {
@@ -36,7 +37,18 @@ function eventType(s: Scripting, type: Value): string {
   return type as string;
 }
 
-/** `fn` added to `o`'s listeners for `type`, as EventDispatcher.addEventListener adds it; whether it was new. */
+/** `list` without its weak listeners whose function was collected, so that a long-lived dispatcher's stays bounded. */
+function dropCollected(list: Listener[]): Listener[] {
+  return list.some((l) => handlerOf(l) === undefined)
+    ? list.filter((l) => handlerOf(l) !== undefined)
+    : list;
+}
+
+/**
+ * `fn` added to `o`'s listeners for `type`, as EventDispatcher.addEventListener adds it; whether it
+ * was new. A weak listener (`useWeakReference`) does not keep `fn` alive, nor a display object a
+ * frame's broadcast reaches.
+ */
 export function addListener(
   s: Scripting,
   o: AsObject,
@@ -44,19 +56,28 @@ export function addListener(
   fn: Value,
   useCapture: Value,
   priority: Value,
+  useWeakReference: Value = false,
 ): boolean {
   const key = eventType(s, type);
   if (typeof fn !== "object" && typeof fn !== "function") {
     return false;
   }
 
-  const list = listeners(o).get(key) ?? [];
+  const list = dropCollected(listeners(o).get(key) ?? []);
   const capture = !!useCapture;
-  if (list.some((l) => l.fn === fn && l.capture === capture)) {
+  // Added again, strong or weak, at any priority, a listener stays as it was first added, as
+  // Flash keeps it.
+  if (list.some((l) => handlerOf(l) === fn && l.capture === capture)) {
     return false;
   }
 
-  const listener = { fn, capture, priority: Number(priority) | 0 };
+  const weak = !!useWeakReference && fn !== null;
+  const listener: Listener = {
+    fn: weak ? null : fn,
+    capture,
+    priority: Number(priority) | 0,
+    weak: weak ? new WeakRef(fn as object) : undefined,
+  };
   // Higher priority first; the same priority in the order added.
   let at = list.length;
   while (at > 0 && list[at - 1].priority < listener.priority) {
@@ -68,7 +89,7 @@ export function addListener(
   // A display object listening for a frame event is broadcast to, wherever it is; any
   // dispatcher listening for activation is, held weakly.
   if (BROADCAST.has(key) && o.$display) {
-    s.broadcastTargets(key).add(o);
+    s.broadcastTargets(key).add(o, holdsTarget(list));
   } else if (ACTIVATION.has(key)) {
     s.activationTargets(key).add(o);
   }
@@ -90,14 +111,11 @@ export function removeListener(
 ): void {
   const key = eventType(s, type);
   const list = o.$listeners?.get(key);
-  const at = list?.findIndex((l: Listener) => l.fn === fn && l.capture === !!useCapture) ?? -1;
+  const at =
+    list?.findIndex((l: Listener) => handlerOf(l) === fn && l.capture === !!useCapture) ?? -1;
   if (list && at >= 0) {
     list.splice(at, 1);
-    if (list.length === 0 && BROADCAST.has(key)) {
-      s.broadcastTargets(key).delete(o);
-    } else if (list.length === 0 && ACTIVATION.has(key)) {
-      s.activationTargets(key).delete(o);
-    }
+    listenersChanged(s, o, key);
     if (key === "sampleData") {
       microphoneStates.get(o)?.sync();
     }
@@ -118,8 +136,14 @@ export function eventDispatcherNatives(s: Scripting): avm2.Natives {
       this.$target = target ?? null;
     }
 
-    addEventListener(type: Value, fn: Value, useCapture: Value, priority: Value): void {
-      addListener(s, this, type, fn, useCapture, priority);
+    addEventListener(
+      type: Value,
+      fn: Value,
+      useCapture: Value,
+      priority: Value,
+      useWeakReference: Value,
+    ): void {
+      addListener(s, this, type, fn, useCapture, priority, useWeakReference);
     }
 
     removeEventListener(type: Value, fn: Value, useCapture: Value): void {
@@ -127,13 +151,13 @@ export function eventDispatcherNatives(s: Scripting): avm2.Natives {
     }
 
     hasEventListener(type: Value): boolean {
-      return (this.$listeners?.get(typeOf(type))?.length ?? 0) > 0;
+      return hears(this.$listeners?.get(typeOf(type)));
     }
 
     willTrigger(type: Value): boolean {
       const key = typeOf(type);
       for (let o: AsObject | null = this; o; o = displayOf(o)?.parent?.object ?? null) {
-        if ((o.$listeners?.get(key)?.length ?? 0) > 0) {
+        if (hears(o.$listeners?.get(key))) {
           return true;
         }
       }

@@ -17,8 +17,8 @@ must give **identical output** in both modes.
 ```sh
 git submodule update --init   # oracle/avmplus (Tamarin tests), tests/programs/as3pb and
                               # com-lz4-as3 (program tests), and
-                              # vendor/minimp3, vendor/zlib, vendor/lzma-sdk, vendor/libtess2 and vendor/jxrlib
-                              # (C compiled into packages/native's wasm)
+                              # vendor/minimp3, vendor/zlib, vendor/lzma-sdk, vendor/libtess2, vendor/jxrlib
+                              # and vendor/wuffs (C compiled into packages/native's wasm)
 pnpm install
 pnpm build       # the pinned Zig → codegen.wasm (Zig downloaded once), then tsc -b for all
                  # packages, then the browser build
@@ -79,6 +79,9 @@ node tests/fuzz/pbj.ts [cases, 2000] [seed, 1]   # malformed Pixel Bender byteco
 node tests/fuzz/atf.ts [cases, 2000] [seed, 1]   # malformed ATF textures: their reading and
                               # JPEG XR and LZMA decoding never trap nor throw but AtfError, and
                               # each level decoded is its size
+node tests/fuzz/image.ts [cases, 2000] [seed, 1]   # malformed PNGs, JPEGs and GIFs: Wuffs'
+                              # decoders never trap nor throw, refuse with null, decode the same
+                              # bytes alike, and a valid image decodes right after
 node tests/fuzz/tessellate.ts [cases, 2000] [seed, 1]   # native fills match independent point
                               # coverage under both winding rules, including crossing contours
 node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triangles: meshes cover
@@ -173,6 +176,9 @@ node tests/player/raster-masks.ts [--gpu] [cases, 3000]   # and its masks: masks
                               # the CPU backend (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
+node tests/player/native-images.ts [--update]   # the images node decodes with Wuffs
+                              # (@swf2es/native/image) against what Chrome's decoders give, and
+                              # tests/unit/native-image/digests.json (part of pnpm test)
 node tests/player/radial-place.ts [--gpu]   # radial gradients' places as the fill program finds
                               # them in Chrome against the CPU's radialPlace (part of pnpm test)
 node tests/web/run.ts               # @swf2es/web's element, replaceFlash and ExternalInterface in
@@ -282,8 +288,8 @@ node tests/bench/codegen-compile.ts [--reference <ref>] [--runs N]   # compile t
                               # <ref> against this tree's, interleaved, a warm-up pass each, N even
                               # (8): the libraries, the conformance cases, AVM1 blocks,
                               # SWF2ES_LOCAL_SWFS's SWFs and a rebuild; and both codegen.wasm's sizes
-pnpm --filter @swf2es/native build:wasm   # rebuild packages/native's wasm (compress, mp3, and render:
-                              # bitmap, tessellate, lines) with the pinned Zig, after the zig tests;
+pnpm --filter @swf2es/native build:wasm   # rebuild packages/native's wasm (compress, mp3, image, and
+                              # render: bitmap, tessellate, lines) with the pinned Zig, after the zig tests;
                               # pnpm build only checks their inputs' digests
 pnpm bench [file.abc...]      # time the ABC parser, the decoder and the verifier
 node tests/bench/untyped/run.ts [<dir A> <dir B>] [runs]   # untyped property access through the

@@ -71,6 +71,7 @@ import {
 import { CheckingDrawer, type CpuCounts, type DrawChecks } from "./check-drawer.ts";
 import {
   avm1Options,
+  type Collections,
   describe,
   playFrames,
   playsAvm1,
@@ -233,6 +234,7 @@ async function scriptingFor(
     apiVersion = "latest",
     logFetch = false,
     realTime = false,
+    collections = { asked: false },
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -244,6 +246,8 @@ async function scriptingFor(
     logFetch?: boolean;
     /** getTimer and timers by the wall clock, as a benchmark needs, not by the frames. */
     realTime?: boolean;
+    /** Where its System.gc calls go, for playFrames. */
+    collections?: Collections;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -273,7 +277,7 @@ async function scriptingFor(
     ? `file:///${swfUrl.pathname.split("/").pop()}${swfUrl.search}`
     : undefined;
   const scripting: Scripting = new Scripting(codegen, {
-    ...scriptingOptions(bytes, trace, uncaught, () => scripting, fileUrl, air),
+    ...scriptingOptions(bytes, trace, uncaught, () => scripting, fileUrl, air, collections),
     moduleCache,
     air,
     apiVersion,
@@ -653,6 +657,7 @@ async function runSwf(
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const images: Record<number, string> = {};
   const trace: string[] = [];
+  const collections: Collections = { asked: false };
   let gl = "none";
   let scripting: Scripting | null = null;
   let cpu: CpuCounts | null = null;
@@ -670,6 +675,7 @@ async function runSwf(
       apiVersion,
       logFetch,
       realTime,
+      collections,
     });
     const player = new Player(
       bytes,
@@ -704,7 +710,7 @@ async function runSwf(
     stopOnUncaught();
     const replay = input ? new Replay(player, input, viewport) : null;
     let drawn = -1;
-    await playFrames(player, scripting, frames, stopOnUncaught, (frame) => {
+    await playFrames(player, scripting, frames, stopOnUncaught, collections, (frame) => {
       // Ruffle plays a frame's input after the frame, before it draws.
       if (replay) {
         replay.frame();

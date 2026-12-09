@@ -729,6 +729,15 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "weak-listeners",
+    swf: (abc) => bare(abc, 1),
+    script: "WeakListeners",
+    frames: 31,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "init",
     swf: bound,
     script: "Init",
