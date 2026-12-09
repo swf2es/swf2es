@@ -22,7 +22,9 @@
   "line-close-probes": 1,
   "line-order": 1,
   "scale9-changes": 3,
+  "short-text-field": 12,
   "text-advanced-draw": 0,
   "text-autosize-text-later": 2,
+  "text-snapshot-selection": 5,
   "three-d-mixed": 0
 }
