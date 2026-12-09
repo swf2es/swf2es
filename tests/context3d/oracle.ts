@@ -20,6 +20,7 @@ const fixture =
     "ByteBudgets",
     "ResourceObjects",
     "ResourceLimits",
+    "IgnoreResourceLimits",
     "FrameValidation",
     "FrameValidationFlat",
     "Reconfigure",

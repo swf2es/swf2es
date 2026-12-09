@@ -2,8 +2,11 @@ package
 {
 	import flash.display.Loader;
 	import flash.display.MovieClip;
+	import flash.events.Event;
 	import flash.system.ApplicationDomain;
 	import flash.system.LoaderContext;
+	import flash.text.TextField;
+	import flash.text.TextFormat;
 	import flash.utils.ByteArray;
 
 	public class Main extends MovieClip
@@ -16,7 +19,21 @@ package
 			addChild(loader);
 			var context:LoaderContext = new LoaderContext(false, ApplicationDomain.currentDomain);
 			context.allowCodeImport = true;
+			loader.contentLoaderInfo.addEventListener(Event.COMPLETE, loaded);
 			loader.loadBytes(decode(INNER), context);
+		}
+
+		private function loaded(event:Event):void
+		{
+			var cls:Class = ApplicationDomain.currentDomain.getDefinition("LinkedField") as Class;
+			var field:TextField = new cls();
+			field.defaultTextFormat = new TextFormat("Probe", 20);
+			field.multiline = true;
+			field.height = 24;
+			field.text = "A\nA\nA";
+			var y:Number = field.getCharBoundaries(2).y;
+			field.scrollV = 2;
+			trace("linked bounds unscrolled", field.scrollV, field.getCharBoundaries(2).y == y);
 		}
 
 		private static function decode(text:String):ByteArray

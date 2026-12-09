@@ -68,6 +68,10 @@ fetch-electron` does so ahead, for the tests.
   Buffer and texture byte allowances follow the shared backend's AIR-backed
   limits, with separate host budgets for target attachments. Supported
   formats and remaining gaps are in [Context3D](../../packages/context3d/README.md).
+- **Fit fixed-size movie to window.** Choose this in View for a movie that
+  stays small when you enlarge the window. The app scales the movie and its
+  controls together, with black bars where needed. The choice takes effect
+  during playback and is remembered for the next run.
 - **Sharp bitmaps.** View › Sharp Bitmaps keeps vector art a SWF draws
   into a BitmapData at the screen's resolution rather than Flash's (the
   player's `bitmapResolution: "display"`), so a map flattened into a bitmap

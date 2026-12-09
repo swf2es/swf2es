@@ -7,14 +7,21 @@ import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   BitmapObject,
+  CONTENT,
   Container,
   ShapeObject,
 } from "../../../../packages/player/dist/display/display.js";
+import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
+import { StaleCache } from "../../../../packages/player/dist/display/shapeobject.js";
+import type { ShapeCharacter } from "../../../../packages/player/dist/display/timeline.js";
 import {
   DisplayBitmaps,
+  type DisplayHost,
   texelsOf,
 } from "../../../../packages/player/dist/scene/display-bitmaps.js";
+import { StaleShapes } from "../../../../packages/player/dist/scene/stale-shapes.js";
 import { Textures } from "../../../../packages/render/dist/index.js";
+import { layerSide } from "../../../../packages/render/dist/webgl/index.js";
 
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
@@ -25,7 +32,7 @@ test("a store takes the texels its pixels cover at a scale, the last partly cove
   assert.equal(texelsOf(1, 0.2), 1);
 });
 
-function follower(budget = 1 << 30) {
+function follower(budget = 1 << 30, host: Partial<DisplayHost> = {}) {
   const draws: number[] = [];
   const display = new DisplayBitmaps(
     new Textures(),
@@ -37,6 +44,7 @@ function follower(budget = 1 << 30) {
         return true;
       },
       fill: () => true,
+      ...host,
     },
     budget,
   );
@@ -84,6 +92,61 @@ test("a store drawn into from one colour gets a texture once shown larger, at th
   draw(display, store, new ShapeObject(null));
   assert.deepEqual(draws, [2.7, 2.7]);
   assert.equal(display.texture(store), shown);
+});
+
+test("sharp bitmap strips cover the draw within the sampled layer and device limits", (t) => {
+  for (const [width, height, zoom, blur, limit, count] of [
+    [1024, 600, 2, 4, 8192, 3],
+    [600, 1024, 2, 4, 8192, 3],
+    [1024, 600, 2, 4, 4096, 6],
+    // Two strips fit before the pool rounds their layers up. Three fit after rounding.
+    [1440, 900, 1.25, 0, 8192, 3],
+    // One fewer walk would draw more filter padding than the grid.
+    [2560, 800, 2, 158, 8192, 24],
+  ]) {
+    const tiles: number[][] = [];
+    const { display } = follower(undefined, {
+      textureLimit: () => limit,
+      draw: (_object, _matrix, x, y, w, h, samples, _zoom, _id, _opaque, margin) => {
+        const across = layerSide((w + 2 * margin) * samples);
+        const down = layerSide((h + 2 * margin) * samples);
+        assert.ok(across <= limit && down <= limit && across * down <= 2 ** 24);
+        assert.equal(samples, 4);
+        assert.equal(margin, blur ? Math.ceil((zoom * blur) / 2) + 2 : 0);
+        tiles.push([x, y, w, h]);
+        return true;
+      },
+    });
+    t.after(() => display.destroy());
+    const store = new BitmapStore(width, height, true, 0);
+    const shape = new ShapeObject(null);
+    if (blur) {
+      shape.filters = [{ ...filterDefaults("blur"), blurX: blur, blurY: blur }];
+    }
+
+    draw(display, store, shape);
+    display.shown(store, zoom);
+    display.frame();
+    assert.equal(tiles.length, count);
+
+    let right = 0;
+    let top = 0;
+    let bottom = 0;
+    for (const [x, y, w, h] of tiles) {
+      assert.deepEqual([x, y], [right, top]);
+      right += w;
+      assert.ok(right <= width * zoom && h > 0 && w > 0);
+      if (x === 0) {
+        bottom = top + h;
+      }
+      assert.equal(top + h, bottom);
+      if (right === width * zoom) {
+        right = 0;
+        top = bottom;
+      }
+    }
+    assert.deepEqual([right, top], [0, height * zoom]);
+  }
 });
 
 test("shown at about a pixel a stage pixel, or over the budget, a store keeps no texture", (t) => {
@@ -151,6 +214,60 @@ test("a draw that changes colours, shows the store itself or whose object change
   display.shown(changed, 2);
   display.frame();
   assert.equal(display.texture(changed), null);
+});
+
+test("visibility belongs to each recorded draw's root, including when that root is another draw's child", (t) => {
+  const { display } = follower();
+  t.after(() => display.destroy());
+  const parent = new Container();
+  const child = new ShapeObject(null);
+  parent.addChildAt(child, 0);
+  const own = new BitmapStore(20, 20, true, 0);
+  const nested = new BitmapStore(20, 20, true, 0);
+  draw(display, own, child);
+  draw(display, nested, parent);
+
+  child.setVisible(false);
+  parent.setVisible(false);
+  display.shown(own, 2);
+  display.shown(nested, 2);
+  display.frame();
+  assert.equal(display.texture(own)?.zoom, 2);
+  assert.equal(display.texture(nested), null);
+
+  const changed = new BitmapStore(20, 20, true, 0);
+  draw(display, changed, child);
+  child.invalidate(CONTENT);
+  child.setVisible(true);
+  display.shown(changed, 2);
+  display.frame();
+  assert.equal(display.texture(changed), null);
+});
+
+test("a stale cached shape keeps the artwork in the bitmap even after a stage frame retires its cache", (t) => {
+  const { display } = follower();
+  t.after(() => display.destroy());
+  const store = new BitmapStore(20, 20, true, 0);
+  const old: ShapeCharacter = {
+    type: "shape",
+    id: 1,
+    shape: { bounds: { xMin: 0, xMax: 400, yMin: 0, yMax: 400 }, edgeBounds: null },
+    layers: [],
+  };
+  const replacement = { ...old, id: 2 };
+  const shape = new ShapeObject(replacement);
+  shape.stale = new StaleCache(old, shape);
+  shape.setVisible(false);
+
+  const stage = new StaleShapes();
+  const matrix = Float64Array.of(1, 0, 0, 1, 0, 0);
+  assert.equal(stage.staleShape(shape, false, true, matrix, 0), old);
+  draw(display, store, shape);
+  shape.setVisible(true);
+  assert.equal(stage.staleShape(shape, false, false, matrix, 0), replacement);
+  display.shown(store, 2);
+  display.frame();
+  assert.equal(display.texture(store), null);
 });
 
 test("a record no Bitmap shows for 300 frames lets go of what it drew; a lost context ends it", (t) => {

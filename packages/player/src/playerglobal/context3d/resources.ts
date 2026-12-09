@@ -46,21 +46,22 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
 
   /** Context3D's natives that make resources; the others are context.ts's ContextNatives. */
   class ContextResourceNatives {
+    declare $ignoreResourceLimits?: boolean;
+
     createVertexBuffer(
       count: number,
       stride: number,
       usage: string | null = "staticDraw",
     ): AsObject {
       const dynamic = dynamicUsage(usage);
-      // As AIR 51 refuses them: a negative count of values, none, and more than 64.
-      if (stride < 0) {
+      if (count < 0 || stride < 0) {
         throw s.rt.error("Error", 2004);
       }
-      if (stride === 0) {
-        throw s.rt.error("ArgumentError", 3671);
-      }
-      if (stride > 64) {
+      if (!this.$ignoreResourceLimits && (count > 65535 || stride > 64)) {
         throw s.rt.error("ArgumentError", 3670);
+      }
+      if (count === 0 || stride === 0) {
+        throw s.rt.error("ArgumentError", 3671);
       }
 
       const owner = this as unknown as AsObject;
@@ -82,6 +83,16 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     createIndexBuffer(count: number, usage: string | null = "staticDraw"): AsObject {
       const dynamic = dynamicUsage(usage);
       const owner = this as unknown as AsObject;
+      if (count < 0) {
+        throw s.rt.error("Error", 2004);
+      }
+      if (count === 0) {
+        throw s.rt.error("ArgumentError", 3671);
+      }
+      if (!this.$ignoreResourceLimits && count > 983039) {
+        throw s.rt.error("ArgumentError", 3670);
+      }
+
       const resource = allocate(owner, () => context(owner).createBuffer(count, 0, dynamic));
       const object = construct("IndexBuffer3D", resource);
       buffers.set(
@@ -125,7 +136,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       const backend = entry.backend;
       const compressed = textureFormat(entry, format);
       const most = profileLimits(entry.profile).textureSize;
-      if (width > most || height > most) {
+      if (!this.$ignoreResourceLimits && (width > most || height > most)) {
         throw s.rt.error("ArgumentError", 3683, most);
       }
       streamingLevels(levels, Math.max(width, height));
@@ -164,7 +175,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       if (width <= 0 || height <= 0) {
         throw s.rt.error("ArgumentError", 3681);
       }
-      if (width > most || height > most) {
+      if (!this.$ignoreResourceLimits && (width > most || height > most)) {
         throw s.rt.error("ArgumentError", 3766, most);
       }
       if (compressedFormat(kind)) {
@@ -193,7 +204,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       const entry = state(this as unknown as AsObject);
       const backend = entry.backend;
       const compressed = textureFormat(entry, format);
-      if (size > MOST_CUBE) {
+      if (!this.$ignoreResourceLimits && size > MOST_CUBE) {
         throw s.rt.error("ArgumentError", 3705);
       }
       streamingLevels(levels, size);

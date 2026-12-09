@@ -170,6 +170,7 @@ export async function shaderFixture(
     | "ContextStartup"
     | "ByteBudgets"
     | "ResourceObjects"
+    | "IgnoreResourceLimits"
     | "ResourceLimits"
     | "AGALValidation"
     | "Arithmetic"
@@ -218,12 +219,17 @@ export async function shaderFixture(
     | "MultipleTargets",
   /** Whether the context offers S3TC; without it, compressed textures decode on the CPU. */
   s3tc = true,
+  air = fixture === "IgnoreResourceLimits",
 ) {
   const codegen = await createCodegen(
     await WebAssembly.compile(await (await fetch("/codegen/codegen.wasm")).arrayBuffer()),
   );
   const trace: string[] = [];
-  const scripting = new Scripting(codegen, { print: (line) => trace.push(line), audio: null });
+  const scripting = new Scripting(codegen, {
+    print: (line) => trace.push(line),
+    audio: null,
+    air,
+  });
   // As AIR's reference ran, on a screen of 192 DPI.
   if (fixture === "BestResolution") {
     scripting.setContentsScaleFactor(2);
@@ -297,7 +303,10 @@ export async function shaderFixture(
           : fixture === "AGALProfiles"
             ? 6
             : 1;
-    check(owned.length === expectedContexts, "unexpected shader context count");
+    check(
+      owned.length === (fixture === "IgnoreResourceLimits" && air ? 2 : expectedContexts),
+      "unexpected shader context count",
+    );
     for (let i = 0; i < owned.length; i++) {
       check(owned[i].gl.getError() === owned[i].gl.NO_ERROR, "GL error after shader fixture");
     }

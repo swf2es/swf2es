@@ -19,6 +19,7 @@ export { messages } from "./messages.js";
 export { publicNs, qname } from "./names.js";
 export { byteArrayHook, setDomainMemory } from "./natives/bytearray.js";
 export { Bytes, bytesOf, GLOBAL_MEMORY_MIN_SIZE } from "./natives/bytes.js";
+export { lowerCase } from "./natives/case.js";
 export {
   type SyncRef,
   syncError,

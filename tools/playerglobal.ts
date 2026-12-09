@@ -311,16 +311,17 @@ const NEWER_CLASSES = new Set([
   "flash.media::AVResult",
 ]);
 
-// What Harman's AIR added to a class Flash Player has, after either
-// playerglobal: ours has it too, marked AIR_15_0 (41), so that only an AIR
-// application's code sees it, until the versions roots see are measured.
+// Harman AIR additions to classes also present in Flash Player, with their AIR-only marks.
+// AIR 51 exposes ignoreResourceLimits to SWF 13, the first version with Context3D.
 const AIR_NEWER = new Set([
-  "flash.media::Camera static getter permissionStatus",
-  "flash.media::Camera instance method requestPermission",
-  "flash.media::Microphone static getter permissionStatus",
-  "flash.media::Microphone instance method requestPermission",
-  "flash.net::Socket instance getter tcpNoDelay",
-  "flash.net::Socket instance setter tcpNoDelay",
+  "flash.display3D::Context3D instance getter {package:@v15}::ignoreResourceLimits",
+  "flash.display3D::Context3D instance setter {package:@v15}::ignoreResourceLimits",
+  "flash.media::Camera static getter {package:@v41}::permissionStatus",
+  "flash.media::Camera instance method {package:@v41}::requestPermission",
+  "flash.media::Microphone static getter {package:@v41}::permissionStatus",
+  "flash.media::Microphone instance method {package:@v41}::requestPermission",
+  "flash.net::Socket instance getter {package:@v41}::tcpNoDelay",
+  "flash.net::Socket instance setter {package:@v41}::tcpNoDelay",
 ]);
 
 /**
@@ -367,8 +368,7 @@ export function check(ours: Uint8Array, flash: Uint8Array): string[] {
 
     for (const key of shape.keys()) {
       const plain = `${name} ${key.replace(/\{[^}]*\}::/, "")}`;
-      const airNewer = key.includes("@v41}::") && AIR_NEWER.has(plain);
-      if (!ref.has(key) && !NEWER.has(plain) && !airNewer) {
+      if (!ref.has(key) && !NEWER.has(plain) && !AIR_NEWER.has(`${name} ${key}`)) {
         out.push(`${name} ${key}: only ours`);
       }
     }

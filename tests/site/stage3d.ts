@@ -207,6 +207,34 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
       },
     ],
     [
+      "Sharp Bitmaps switches the running renderer independently of Stage3D",
+      async () => {
+        await navigate("play/");
+        assert.deepEqual(
+          await value(
+            "[...document.querySelectorAll('.controls [role=switch]')].map(e => [e.labels[0].textContent.trim(), e.checked])",
+          ),
+          [
+            ["Enable Stage3D", false],
+            ["Sharp Bitmaps", false],
+          ],
+        );
+        await click("sharp-bitmaps");
+        await open();
+        const displayDraws =
+          "document.getElementById('player').player.scripting.drawer.displayDraws";
+        assert.equal(await value(displayDraws), true);
+        assert.equal(await value(backendRequests), 0);
+        await click("stage3d");
+        await ready();
+        assert.equal(await value(displayDraws), true);
+        await clear();
+        await click("sharp-bitmaps");
+        await ready();
+        assert.equal(await value(displayDraws), false);
+      },
+    ],
+    [
       "a SWF asking for noScale is shown at its own size, with Stage3D and without",
       async () => {
         await navigate("play/");

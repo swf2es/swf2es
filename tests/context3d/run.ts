@@ -40,6 +40,7 @@ const scripts = compileScripts(
     "ByteBudgets",
     "ResourceObjects",
     "ResourceLimits",
+    "IgnoreResourceLimits",
     "FrameValidation",
     "FrameValidationFlat",
     "Reconfigure",
@@ -101,6 +102,7 @@ for (const name of [
   "ByteBudgets",
   "ResourceObjects",
   "ResourceLimits",
+  "IgnoreResourceLimits",
   "FrameValidation",
   "FrameValidationFlat",
   "Reconfigure",
@@ -150,7 +152,8 @@ for (const name of [
     name === "BackBuffer" ||
     name === "BackBufferConstrained" ||
     name === "BestResolution" ||
-    name === "ContextArguments"
+    name === "ContextArguments" ||
+    name === "IgnoreResourceLimits"
       ? 51
       : name === "AtfLegacy"
         ? 13
@@ -433,6 +436,7 @@ if (!process.argv.includes("--build-only")) {
         "ByteBudgets",
         "ResourceObjects",
         "ResourceLimits",
+        "IgnoreResourceLimits",
         "FrameValidation",
         "FrameValidationFlat",
         "Reconfigure",
@@ -472,6 +476,15 @@ if (!process.argv.includes("--build-only")) {
         );
         console.log(`context3d: ${fixture} matches AIR`);
       }
+      const flashLimits = await evaluate<{ trace: string[] }>(
+        'import("/repo/tests/context3d/page.ts").then(m => m.shaderFixture("IgnoreResourceLimits", true, false))',
+      );
+      assert.equal(flashLimits.exception, null, JSON.stringify(flashLimits));
+      assert.deepEqual(flashLimits.value?.trace, [
+        "ignoreresourcelimits present false",
+        "ignoreresourcelimits complete",
+      ]);
+
       // Not AIR's: it draws no back buffer larger than the stage in baselineConstrained.
       const constrained = await evaluate<{ trace: string[] }>(
         'import("/repo/tests/context3d/page.ts").then(m => m.shaderFixture("BackBufferConstrained"))',

@@ -8,6 +8,7 @@ const facts = {
   renderer: "WebGL 2",
   quality: "high",
   scale: "showAll",
+  sharpBitmaps: false,
   swf: null,
 };
 

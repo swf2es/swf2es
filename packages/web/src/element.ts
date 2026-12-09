@@ -1239,7 +1239,14 @@ export class Swf2esPlayerElement extends ElementBase {
     const [w, h] = this.#stageSize ?? [550, 400];
     const width = cssLength(attribute(this, "width")) ?? `${w}px`;
     const height = cssLength(attribute(this, "height")) ?? `${h}px`;
-    this.#sizing.textContent = `:host { width: ${width}; height: ${height} }`;
+
+    // A host can fit the authored rectangle independently of its embedding dimensions.
+    // With no positive rectangle, var() uses the host's fallback for both axes.
+    const sized = !!this.#stageSize && w > 0 && h > 0;
+    this.#sizing.textContent =
+      `:host { width: ${width}; height: ${height};` +
+      ` --swf2es-stage-width: ${sized ? `${w}px` : "initial"};` +
+      ` --swf2es-stage-height: ${sized ? `${h}px` : "initial"} }`;
   }
 
   /**

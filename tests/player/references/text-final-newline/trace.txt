@@ -22,6 +22,16 @@ script-input input nowrap none kab 18 1 22
 script-input input wrap html kab| 36 2 40
 script-input input wrap plain kab| 36 2 40
 script-input input wrap none kab 18 1 22
+empty input metrics 21 21
+empty dynamic metrics 0 21
+paired newlines 7 5 1 a||b||c
+paired HTML newlines 4 3 3
+paired replacement newlines 4 3 3
+HTML break views a||b b 13 10
+edited break views 7 a|c|bd
+reset layout selection 0 0
+reset public selection 3 0 0
+plain break views a||b 10
 script-switch dynamic nowrap html kab| 18 2 22
 script-switch input nowrap html kab| 36 2 40
 script-switch dynamic nowrap html kab| 18 2 22

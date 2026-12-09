@@ -54,6 +54,7 @@ const demoList = byId<HTMLElement>("demos");
 const quality = byId<HTMLSelectElement>("quality");
 const scale = byId<HTMLSelectElement>("scale");
 const stage3D = byId<HTMLInputElement>("stage3d");
+const sharpBitmaps = byId<HTMLInputElement>("sharp-bitmaps");
 const reload = byId<HTMLButtonElement>("reload");
 const close = byId<HTMLButtonElement>("close");
 const fullscreen = byId<HTMLButtonElement>("fullscreen");
@@ -174,6 +175,7 @@ let current: {
   facts: SwfFacts;
   base: string | null;
   stage3D: boolean;
+  sharpBitmaps: boolean;
   /** The AIR application `bytes` is the content SWF of; null for a SWF. */
   air: AirApp | null;
 } | null = null;
@@ -281,7 +283,15 @@ async function play(
 
   const generation = ++loadGeneration;
   const enabled = stage3D.checked;
-  current = { bytes, name, facts: f, base, stage3D: enabled, air };
+  current = {
+    bytes,
+    name,
+    facts: f,
+    base,
+    stage3D: enabled,
+    sharpBitmaps: sharpBitmaps.checked,
+    air,
+  };
   close.disabled = false;
   ask.hidden = true;
   showFacts(name, f);
@@ -313,7 +323,7 @@ async function play(
       return;
     }
 
-    configure({ stage3D: factory });
+    configure({ stage3D: factory, bitmapResolution: current.sharpBitmaps ? "display" : "stage" });
     await (air ? player.loadAir(air) : player.load(bytes));
     if (generation !== loadGeneration) {
       return;
@@ -608,17 +618,15 @@ player.addEventListener("stagelayout", (e) => {
   stage.classList.toggle("authored", scaleMode === "noScale");
 });
 
-stage3D.addEventListener("change", () => {
+function restart(): void {
   if (current && !player.hidden) {
     void play(current.bytes, current.name, current.facts.origin, current.base, current.air);
   }
-});
+}
 
-reload.addEventListener("click", () => {
-  if (current) {
-    void play(current.bytes, current.name, current.facts.origin, current.base, current.air);
-  }
-});
+stage3D.addEventListener("change", restart);
+sharpBitmaps.addEventListener("change", restart);
+reload.addEventListener("click", restart);
 
 close.addEventListener("click", () => {
   cancelInput();
@@ -672,6 +680,7 @@ function updateReport(): void {
     quality: quality.value,
     scale: scale.value,
     stage3D: current?.stage3D ?? stage3D.checked,
+    sharpBitmaps: current?.sharpBitmaps ?? sharpBitmaps.checked,
     swf: current?.facts ?? null,
     errors: errors.map(scrub),
   });
@@ -706,7 +715,8 @@ async function listDemos(): Promise<void> {
       download.href = new URL(`demos/${demo.file}`, SITE).href;
       download.download = demo.file;
       download.textContent = "Download";
-      item.append(button, about, source, " · ", download);
+      about.append(source, " · ", download);
+      item.append(button, about);
       demoList.append(item);
     }
   } catch {

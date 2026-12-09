@@ -5,6 +5,7 @@ import type { As3 } from "../../../as3/types.js";
 import { hitsOwnPoint } from "../../../display/bounds.js";
 import { Container, type DisplayObject, MovieClip, pickWork } from "../../../display/display.js";
 import type { Scripting } from "../../../scripting.js";
+import { textSnapshotOf } from "../text/TextSnapshot.js";
 
 type Value = avm2.Value;
 
@@ -74,6 +75,10 @@ export function containerNatives(s: Scripting): avm2.Natives {
   class DisplayObjectContainerNatives {
     declare $display: Container;
     declare $mouseChildren: boolean | undefined;
+
+    get textSnapshot(): Value {
+      return textSnapshotOf(s, this.$display);
+    }
 
     get numChildren(): number {
       return this.$display.children.length;

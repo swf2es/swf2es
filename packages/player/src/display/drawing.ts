@@ -31,6 +31,13 @@ import {
 } from "./shapes.js";
 
 const TWIPS = 20;
+// The data entries consumed by each GraphicsPathCommand, from NO_OP through CUBIC_CURVE_TO.
+const PATH_COORDINATES = [0, 2, 2, 4, 4, 4, 6];
+/** Flash stores a pen coordinate in signed twips, using int.MIN_VALUE on overflow. */
+function coordinate(n: number): number {
+  return n >= -2147483648 / TWIPS && n <= 2147483647 / TWIPS ? n : -2147483648 / TWIPS;
+}
+
 /** The quadratic approximation of a quarter ellipse Flash's drawRoundRect uses: two curves, meeting at 45°. */
 const TAN_22_5 = Math.SQRT2 - 1;
 const COS_45 = Math.SQRT1_2;
@@ -85,10 +92,11 @@ export class Drawing {
   /** Counts the changes to `layers`, which change in place: what is kept of them goes by it. */
   version = 0;
   /** The bounds without lines and with them, as of a version: a 9-slice's owner asks on every change. */
-  private kept: [
-    { version: number; r: Rect | null } | null,
-    { version: number; r: Rect | null } | null,
-  ] = [null, null];
+  private kept: ({ version: number; r: Rect | null; reported: Rect | null } | null)[] = [
+    null,
+    null,
+  ];
+  private unpainted: Rect | null = null;
   private fill: { fill: Paint; contours: Path[]; winding: Winding } | null = null;
   /** The layer the open fill is in, for the entries a change of winding adds beside it. */
   private fillLayer: ShapeLayer | null = null;
@@ -122,6 +130,8 @@ export class Drawing {
   culled = false;
   private x = 0;
   private y = 0;
+
+  constructor(private readonly trackUnpainted = true) {}
 
   beginFill(fill: Paint): void {
     this.endFill();
@@ -252,26 +262,26 @@ export class Drawing {
   }
 
   lineTo(x: number, y: number): void {
-    LINE_POINTS[0] = x;
-    LINE_POINTS[1] = y;
+    LINE_POINTS[0] = coordinate(x);
+    LINE_POINTS[1] = coordinate(y);
     this.command(LINE, LINE_POINTS);
   }
 
   curveTo(cx: number, cy: number, x: number, y: number): void {
-    CURVE_POINTS[0] = cx;
-    CURVE_POINTS[1] = cy;
-    CURVE_POINTS[2] = x;
-    CURVE_POINTS[3] = y;
+    CURVE_POINTS[0] = coordinate(cx);
+    CURVE_POINTS[1] = coordinate(cy);
+    CURVE_POINTS[2] = coordinate(x);
+    CURVE_POINTS[3] = coordinate(y);
     this.command(CURVE, CURVE_POINTS);
   }
 
   cubicCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): void {
-    CUBIC_POINTS[0] = c1x;
-    CUBIC_POINTS[1] = c1y;
-    CUBIC_POINTS[2] = c2x;
-    CUBIC_POINTS[3] = c2y;
-    CUBIC_POINTS[4] = x;
-    CUBIC_POINTS[5] = y;
+    CUBIC_POINTS[0] = coordinate(c1x);
+    CUBIC_POINTS[1] = coordinate(c1y);
+    CUBIC_POINTS[2] = coordinate(c2x);
+    CUBIC_POINTS[3] = coordinate(c2y);
+    CUBIC_POINTS[4] = coordinate(x);
+    CUBIC_POINTS[5] = coordinate(y);
     this.command(CUBIC, CUBIC_POINTS);
   }
 
@@ -369,6 +379,10 @@ export class Drawing {
 
     let i = 0;
     for (const command of commands) {
+      if (i + (PATH_COORDINATES[command] ?? 0) > data.length) {
+        break;
+      }
+
       switch (command) {
         case 1:
           this.move(data[i], data[i + 1]);
@@ -596,6 +610,7 @@ export class Drawing {
   clear(): void {
     this.version++;
     this.layers.length = 0;
+    this.unpainted = null;
     this.fill = null;
     this.fillLayer = null;
     this.stroke = null;
@@ -632,16 +647,17 @@ export class Drawing {
       });
     }
 
+    this.unpainted = other.unpainted;
     this.culled = other.culled;
 
     this.version++;
   }
 
-  /** The drawing's extent, in pixels, curves at their true extremes; the lines' paths count, and with `lines` their half widths too. */
-  bounds(lines: boolean): Rect | null {
+  /** The extent of painted paths, with stroke widths when `lines` is set. Flash also reports unpainted segments to scripts. */
+  bounds(lines: boolean, reported = false): Rect | null {
     const kept = this.kept[lines ? 1 : 0];
     if (kept?.version === this.version) {
-      return kept.r;
+      return reported ? kept.reported : kept.r;
     }
 
     let r: Rect | null = null;
@@ -671,8 +687,9 @@ export class Drawing {
       }
     }
 
-    this.kept[lines ? 1 : 0] = { version: this.version, r };
-    return r;
+    const measured = union(r, this.unpainted);
+    this.kept[lines ? 1 : 0] = { version: this.version, r, reported: measured };
+    return reported ? measured : r;
   }
 
   /** The open stroke ends; taken away if it drew nothing, with its layer if that is left empty. */
@@ -695,8 +712,8 @@ export class Drawing {
   /** A move, closing the open contour for good: a fill's contour and a stroke's path begin there. */
   private move(x: number, y: number): void {
     this.closing = null;
-    this.x = x;
-    this.y = y;
+    this.x = coordinate(x);
+    this.y = coordinate(y);
     if (this.fill) {
       this.beginContour();
     }
@@ -728,6 +745,26 @@ export class Drawing {
 
     if (this.stroke) {
       append(this.stroke.paths, kind, points);
+    } else if (!this.fill && this.trackUnpainted) {
+      // Flash measures even a point-sized segment. Keep its extent apart from the painted paths.
+      if (kind === LINE) {
+        this.unpainted = union(this.unpainted, {
+          xMin: Math.min(this.x, points[0]),
+          yMin: Math.min(this.y, points[1]),
+          xMax: Math.max(this.x, points[0]),
+          yMax: Math.max(this.y, points[1]),
+        });
+      } else {
+        const e = extent([MOVE, this.x, this.y, kind, ...points]);
+        if (e) {
+          this.unpainted = union(this.unpainted, {
+            xMin: e[0],
+            yMin: e[1],
+            xMax: e[2],
+            yMax: e[3],
+          });
+        }
+      }
     }
 
     this.x = points[points.length - 2];

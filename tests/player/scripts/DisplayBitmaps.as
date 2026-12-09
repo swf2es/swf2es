@@ -82,7 +82,7 @@ package
 			shown.width = ART_WIDTH;
 			shown.height = ART_HEIGHT;
 			left.addChildAt(shown, left.getChildIndex(ground));
-			left.removeChild(ground);
+			ground.visible = false;
 			left.removeChild(details);
 
 			_strip = new Sprite();
@@ -103,10 +103,14 @@ package
 			_poke.draw(blobs(30, 20));
 			strip(_poke, 350, 1.5);
 
-			// A glowing line across the stage, drawn into a bitmap wider than a tile of its draw at
-			// display resolution, and as vectors under it.
-			var wide:BitmapData = new BitmapData(390, 10, true, 0);
-			wide.draw(glowing());
+			// A mark offstage makes the draw tall enough to need strips at display resolution.
+			// The visible glow crosses a strip boundary and must be continuous there.
+			var wide:BitmapData = new BitmapData(700, 440, true, 0);
+			var marked:Sprite = glowing();
+			marked.graphics.beginFill(0);
+			marked.graphics.drawRect(698, 438, 2, 2);
+			marked.graphics.endFill();
+			wide.draw(marked);
 			var wideShown:Bitmap = new Bitmap(wide);
 			wideShown.x = 5;
 			wideShown.y = 300;

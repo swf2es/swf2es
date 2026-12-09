@@ -46,7 +46,8 @@ class ClipDrawing extends Drawing {
   private outlinedResult: Rect | null = null;
 
   constructor(private readonly versionOfSwf: number) {
-    super();
+    // This class measures every segment using the movie version's rules.
+    super(false);
   }
 
   override lineStyle(line: Line | null): void {

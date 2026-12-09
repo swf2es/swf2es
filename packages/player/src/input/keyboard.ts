@@ -91,7 +91,16 @@ const focusableByMouse = (d: DisplayObject): boolean => d instanceof TextObject 
 export function setFocus(s: Scripting, next: DisplayObject | null, highlight = false): void {
   const previous = s.focus;
   s.focusHighlight = highlight && next !== null && highlightable(s, next);
+  const field = next instanceof TextObject && (!s.air || s.stage?.encloses(next)) ? next : null;
   if (previous === next) {
+    if (field) {
+      if (field.caret || field.anchor) {
+        field.scrollTo(field.caret);
+      } else {
+        field.settle();
+      }
+    }
+
     return;
   }
 
@@ -140,17 +149,22 @@ export function setFocus(s: Scripting, next: DisplayObject | null, highlight = f
     }
   }
 
-  // A field given the focus scrolls to its caret, as adl's does.
-  if (next instanceof TextObject && next !== previous) {
-    next.scrollTo(next.caret);
-  }
-
   if (previous) {
     focusEvent(s, "focusOut", previous, next, false);
   }
 
   if (next && s.focus === next) {
     focusEvent(s, "focusIn", next, previous, false);
+  }
+
+  // Listeners see the pending fit and can change it, even by moving focus
+  // again. AIR fits an onstage field and preserves its scroll on first focus.
+  if (field && (!s.air || s.stage?.encloses(field))) {
+    if (!s.air && (field.caret || field.anchor)) {
+      field.scrollTo(field.caret);
+    } else {
+      field.settle();
+    }
   }
 }
 

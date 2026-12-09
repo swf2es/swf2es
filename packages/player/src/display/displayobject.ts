@@ -22,6 +22,9 @@ export const CONTENT = 4;
 /** A Bitmap's pixels changed in place: the texture uploads again, nothing is rebuilt. */
 export const PIXELS = 8;
 
+// A visibility write dirties the transform as usual, including in overrides of invalidate.
+const VISIBILITY = 16;
+
 /**
  * A count that moves whenever something changes that a round of frame
  * scripts (Scripting.runFrameScripts) reads to find a script to run: a
@@ -524,20 +527,19 @@ export class DisplayObject {
    * scene list a view last wrote, which only that view reads; null for none.
    */
   span: object | null = null;
-  /**
-   * pickWork.changes as it last changed (`invalidate`): what a renderer drew
-   * of it into a bitmap draws so again while this is no later than then.
-   */
-  changedAt = 0;
-  /**
-   * changedAt but for the changes `invalidate` was told were moves: its 2D
-   * matrix translated, its scale, turn and skew (a b c d) as they were, and
-   * nothing else. Since then it draws as it did, wherever it stands, which a
-   * filtered object's mask is held to apart from its place
-   * (FilterLayers.keptOutput). Not a scale: a 9-slice and line widths
-   * follow an object's own a b c d, whatever its place on the stage.
-   */
+  /** Last change other than visibility, which BitmapData.draw ignores on its source. */
+  changedForDrawAt = 0;
+  /** Last change other than a pure translation, for a filtered object's mask (FilterLayers). */
   changedInPlaceAt = 0;
+  /** Every change advances at least one of the two stamps. */
+  get changedAt(): number {
+    return Math.max(this.changedForDrawAt, this.changedInPlaceAt);
+  }
+
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.invalidate(TRANSFORM | VISIBILITY);
+  }
 
   /** A store it shows or fills with changed its pixels, or was disposed. */
   pixelsChanged(disposed: boolean): void {
@@ -550,10 +552,15 @@ export class DisplayObject {
    * changedInPlaceAt be; told so of more than TRANSFORM, it is a change.
    */
   invalidate(what: number, move = false): void {
+    const stamp = ++pickWork.changes;
+    if (what !== (TRANSFORM | VISIBILITY)) {
+      this.changedForDrawAt = stamp;
+    }
+
+    what &= ~VISIBILITY;
     this.dirty |= what;
-    this.changedAt = ++pickWork.changes;
     if (!move || what !== TRANSFORM) {
-      this.changedInPlaceAt = this.changedAt;
+      this.changedInPlaceAt = stamp;
     }
 
     for (let p = this.parent; p && !p.descendantsDirty; p = p.parent) {
@@ -959,8 +966,7 @@ export class DisplayObject {
 
     const visible = places.visible(i);
     if (visible !== null) {
-      this.visible = visible;
-      this.invalidate(TRANSFORM);
+      this.setVisible(visible);
       if (!visible) {
         this.focusDrop?.(this);
       }

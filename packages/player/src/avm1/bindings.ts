@@ -173,8 +173,8 @@ export class VariableBindings {
       if (initial) {
         if (avm1.has(object, name, version)) {
           setHtmlText(field, avm1.stringOf(avm1.get(object, name, version), version));
-        } else if (field.model.text !== "") {
-          avm1.set(object, name, field.model.text, version);
+        } else if (field.model.visibleText !== "") {
+          avm1.set(object, name, field.model.visibleText, version);
         }
       }
 

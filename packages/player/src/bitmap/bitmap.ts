@@ -290,6 +290,8 @@ export interface GpuCopy {
   copy(source: BitmapStore, rect: PixelRect, dx: number, dy: number): boolean;
   /** `rect`, within the store, set to `pixel`, premultiplied ARGB. */
   fill(rect: PixelRect, pixel: number): boolean;
+  /** The CPU reconstructed the pixels, so the texture may go idle as after a read. */
+  unpin?(): void;
   /** Free the texture. */
   destroy(): void;
 }
@@ -335,6 +337,11 @@ export class BitmapStore {
   gpu: GpuCopy | null = null;
   /** Whether the GPU's copy was written last, so the CPU's is behind until read. */
   private gpuNewer = false;
+  /** A full GPU fill can be reproduced on the CPU until another write changes the texture. */
+  private gpuFill: number | null = null;
+  /** The next bitmap mip level, made on demand and released with the first change. */
+  private smaller: BitmapStore | null = null;
+  private mipWindow: { x: number; y: number; factor: number; bitmap: BitmapStore } | null = null;
   /** Counts each change, so a texture of the store knows to upload again. */
   version = 0;
   /**
@@ -426,6 +433,7 @@ export class BitmapStore {
   set pixels(pixels: Uint32Array) {
     this.cpu = pixels;
     this.solid = null;
+    this.gpuFill = null;
     this.own();
     this.gpuNewer = false;
   }
@@ -461,15 +469,7 @@ export class BitmapStore {
 
   private read(keep: boolean): Uint32Array {
     if (this.gpuNewer && this.gpu) {
-      // A draw wrote the store last: the pixels let go of are not wanted, but where the copy
-      // went with a lost context, whose read gives back the store's pixels as they were, which
-      // are the library's still where they were shared.
-      const read = this.gpu.read();
-      if (!(this.shared && read === this.cpu)) {
-        this.cpu = read;
-        this.solid = null;
-        this.own();
-      }
+      this.readGpu(this.gpu);
     } else if (this.released && this.source !== null) {
       this.cpu = this.source(keep);
       this.released = false;
@@ -478,6 +478,31 @@ export class BitmapStore {
     this.gpuNewer = false;
     this.made();
     return this.cpu;
+  }
+
+  private readGpu(copy: GpuCopy): void {
+    if (this.gpuFill !== null) {
+      if (this.shared || this.cpu.length !== this.width * this.height) {
+        this.solid = this.gpuFill;
+        this.own();
+      } else {
+        this.cpu.fill(this.gpuFill);
+      }
+
+      copy.unpin?.();
+      this.gpuFill = null;
+      return;
+    }
+
+    // A draw wrote the store last: the pixels let go of are not wanted, but where the copy
+    // went with a lost context, whose read gives back the store's pixels as they were, which
+    // are the library's still where they were shared.
+    const read = copy.read();
+    if (!(this.shared && read === this.cpu)) {
+      this.cpu = read;
+      this.solid = null;
+      this.own();
+    }
   }
 
   /**
@@ -503,6 +528,7 @@ export class BitmapStore {
 
   /** A draw wrote `copy`: the store changed, and the CPU's pixels and every other copy are behind it until read. */
   drawnOnGpu(copy: GpuCopy): void {
+    this.gpuFill = null;
     this.gpu = copy;
     this.gpuNewer = true;
     this.changed();
@@ -516,6 +542,10 @@ export class BitmapStore {
    */
   lostOnGpu(copy: GpuCopy): Uint32Array {
     if (this.gpu === copy) {
+      if (this.gpuFill !== null) {
+        this.readGpu(copy);
+      }
+
       this.gpu = null;
       this.gpuNewer = false;
     }
@@ -531,12 +561,13 @@ export class BitmapStore {
    * this way: moves of whole pixels and fills, never arithmetic. Whether
    * it was done.
    */
-  onGpu(op: (copy: GpuCopy) => boolean): boolean {
+  onGpu(op: (copy: GpuCopy) => boolean, fullFill: number | null = null): boolean {
     const copy = this.gpu;
     if (!this.gpuNewer || !copy || !op(copy)) {
       return false;
     }
 
+    this.gpuFill = fullFill;
     // The op may have read the pixels back, for a texture of this store that
     // was behind: the CPU then holds them as they were before it.
     this.gpuNewer = true;
@@ -662,7 +693,8 @@ export class BitmapStore {
 
     const pixel = this.premultiplied(argb);
     const before = this.version;
-    if (!this.onGpu((copy) => copy.fill(c, pixel))) {
+    const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
+    if (!this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
       for (let y = c.y; y < c.y + c.height; y++) {
         this.pixels.fill(pixel, y * this.width + c.x, y * this.width + c.x + c.width);
       }
@@ -1097,8 +1129,89 @@ export class BitmapStore {
     this.changed();
   }
 
+  /** A full level already available to a clipped draw. */
+  get cachedHalf(): BitmapStore | null {
+    return this.smaller;
+  }
+
+  halfSize(): BitmapStore {
+    if (!this.smaller) {
+      this.mipWindow = null;
+      this.smaller = this.halve(0, 0, this.width / 2, this.height / 2);
+    }
+
+    return this.smaller;
+  }
+
+  /** Larger clips benefit from the full native draw on reuse. A write resets the choice. */
+  prefersClippedMip(destinationPixels: number): boolean {
+    return destinationPixels <= 1024 || this.mipWindow === null;
+  }
+
+  /** Only the requested texels of a mip, still rounding at every halving. Keep the last
+   * window for repeated draws, releasing it with the same writes as the full levels. */
+  clippedMip(factor: number, rect: PixelRect): BitmapStore {
+    const kept = this.mipWindow;
+    const { x, y, width, height } = rect;
+    if (
+      kept?.factor === factor &&
+      kept.x === x &&
+      kept.y === y &&
+      kept.bitmap.width === width &&
+      kept.bitmap.height === height
+    ) {
+      return kept.bitmap;
+    }
+
+    const half = factor / 2;
+    let bitmap = this.halve(x * factor, y * factor, width * half, height * half);
+    while (bitmap.width > width) {
+      bitmap = bitmap.halfSize();
+    }
+
+    this.mipWindow = { x, y, factor, bitmap };
+    return bitmap;
+  }
+
+  /** Reduce the region starting at (x, y) to width × height premultiplied samples. */
+  private halve(x: number, y: number, width: number, height: number): BitmapStore {
+    const solid = this.solidPixel;
+    if (solid !== null) {
+      const bitmap = new BitmapStore(width, height, this.transparent, 0);
+      bitmap.solid = this.holdsAlpha ? (solid | 0xff000000) >>> 0 : solid;
+      return bitmap;
+    }
+
+    // Erase can leave alpha in an opaque source. For drawing, forcing alpha after the
+    // average is equivalent to making every input opaque and avoids a whole-source copy.
+    const from = this.readable;
+    const opaque = this.holdsAlpha ? 0xff000000 : 0;
+    const pixels = new Uint32Array(width * height);
+    for (let row = 0; row < height; row++) {
+      let i = (y + row * 2) * this.width + x;
+      const end = (row + 1) * width;
+      for (let j = row * width; j < end; j++, i += 2) {
+        const a = from[i];
+        const b = from[i + 1];
+        const c = from[i + this.width];
+        const d = from[i + this.width + 1];
+        const rb = (a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff);
+        const ag =
+          ((a >>> 8) & 0xff00ff) +
+          ((b >>> 8) & 0xff00ff) +
+          ((c >>> 8) & 0xff00ff) +
+          ((d >>> 8) & 0xff00ff);
+        pixels[j] = opaque | ((rb >>> 2) & 0xff00ff) | (((ag >>> 2) & 0xff00ff) << 8);
+      }
+    }
+
+    return new BitmapStore(width, height, this.transparent, 0, pixels);
+  }
+
   /** A change: counted, and told to each Bitmap showing the store. */
   changed(): void {
+    this.smaller = null;
+    this.mipWindow = null;
     this.version++;
     for (const ref of this.views) {
       const view = ref.deref();

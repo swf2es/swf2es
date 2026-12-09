@@ -400,9 +400,8 @@ export class Symbols {
       ) {
         if (symbol.character.type === "text") {
           // A new linked TextField has its symbol's bounds, but not its timeline's initial text.
-          const text = new TextObject(symbol.character, false, symbol.library);
-          text.fonts = symbol.library.fonts;
-          return text;
+          const creator = this.s.code.codeLibrary() ?? library;
+          return new TextObject(symbol.character, false, symbol.library, creator.version);
         }
 
         const display = displayFor(symbol.character, symbol.library);
@@ -438,11 +437,8 @@ export class Symbols {
           return new BitmapObject(null);
         case "flash.media::Video":
           return new VideoObject();
-        case "flash.text::TextField": {
-          const text = new TextObject(null);
-          text.fonts = (this.s.code.codeLibrary() ?? library).fonts;
-          return text;
-        }
+        case "flash.text::TextField":
+          return new TextObject(null, true, this.s.code.codeLibrary() ?? library);
       }
     }
 

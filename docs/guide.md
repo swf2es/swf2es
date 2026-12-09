@@ -1,9 +1,42 @@
 # Using swf2es
 
-How to put swf2es on a page, compile ahead of time, run a SWF in node or
-on the desktop, and give it sockets and files. The
-[README](../README.md) has the short version; [architecture.md](architecture.md)
-how it all works.
+swf2es plays SWF files in the browser and on the desktop, compiling their
+ActionScript to JavaScript as they load.
+
+## Overview
+
+Choose a starting point for playing a SWF, adding one to a website, or
+using the developer tools.
+
+### Play a SWF
+
+Use the [web player](https://swf2es.dev/play/) to try a SWF in your browser. The
+[desktop player](#play-a-swf-on-the-desktop) opens local SWFs and hosted
+URLs in a window, and also plays AIR applications.
+
+### Put a SWF on your website
+
+[Load swf2es from a CDN](#from-a-cdn) for a page without a build step, or
+[embed a SWF](#embed-a-swf-in-a-page) with the web package in your own
+project. To update a page that already embeds Flash, use
+[the Flash tag replacement](#replace-the-flash-tags-on-an-existing-page).
+
+[Player options](#the-element-and-its-options) control playback and how
+the SWF interacts with your page. The integration guides cover
+[JavaScript communication](#externalinterface), [sockets and files](#sockets-and-files),
+[workers](#workers), and [Content-Security-Policy](#webassembly-and-csp).
+
+### Use the developer tools
+
+[Compile ahead of time](#compile-ahead-of-time) to prepare a SWF's
+ActionScript modules before it loads, including for use in the browser.
+You can also [run a SWF headless in Node](#run-a-swf-headless-in-node) or
+[generate TypeScript declarations](#declarations-of-a-swfs-classes) for
+its ActionScript classes.
+
+Compatibility varies by SWF; the [Compatibility page](https://swf2es.dev/compatibility/)
+shows current coverage. The [README](../README.md) has a short introduction, and
+[architecture.md](architecture.md) explains how the components fit together.
 
 ## Install
 
@@ -21,29 +54,85 @@ Each package's README says what it is for.
 
 A page without a bundler loads `swf2es`, the browser build: `@swf2es/web`
 and everything it loads, bundled by Rspack into a folder of ES modules
-that find one another by relative URL (`packages/swf2es`). One tag
-defines the element:
+that find one another by relative URL (`packages/swf2es`).
+
+### Add a player
+
+One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.47"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.52"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
 
-The module exports what `@swf2es/web` does; import it from the same URL
-to call `configure` or `watchFlash`, so that the page has one copy.
-Players in the markup start as it loads, before such a script runs, so a
-page that configures its players adds them from that script; one that
-only keeps them out of the module cache can give each `cache="false"`
-instead ([below](#embed-a-swf-in-a-page)). Until
-1.0 a minor release may break a page, so pin a version: on unpkg at least
+### Configure before loading
+
+Import `configure` from the same URL as the browser build so that the page
+has one copy. Load a module beside your HTML:
+
+```html title="index.html"
+<div id="player"></div>
+<script type="module" src="./player.js"></script>
+```
+
+Configure the page in `player.js`, then create the player:
+
+```js title="player.js"
+import { configure } from "https://unpkg.com/swf2es@0.1.52";
+
+configure({
+  cache: { maxBytes: 128 * 1024 * 1024 },
+  relativeUrls: "movie",
+});
+
+const movie = document.createElement("swf2es-player");
+movie.setAttribute("src", "movie.swf");
+movie.setAttribute("width", "800");
+movie.setAttribute("height", "600");
+document.getElementById("player").append(movie);
+```
+
+Players with a `src` already in the markup can start as the module loads,
+before the script calls `configure`. An element can instead omit `src`
+and call `load()` after configuration, as in the
+[embedding example](#embed-a-swf-in-a-page). To disable its cache alone,
+use `cache="false"` on the element.
+
+See [page-wide configuration](#page-wide-configuration) for more options,
+and [Stage3D](#stage3d) for its surface factory and CDN backend import.
+
+### Replace existing Flash embeds
+
+For a page with Flash `<object>` or `<embed>` tags, use this in
+`player.js` instead of creating a player yourself:
+
+```js title="player.js"
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.52";
+
+configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
+
+// Replace Flash tags now and as the page adds more.
+const stop = watchFlash();
+```
+
+Call `stop()` to stop watching for changes. `replaceFlash()` replaces
+only the Flash tags already on the page. See
+[replacing Flash tags](#replace-the-flash-tags-on-an-existing-page) for
+plug-in detection and other options.
+
+### Pin the version
+
+Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.47`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.52`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
 workers, and Stage3D's code only on a page that configures it.
+
+### Content-Security-Policy
 
 A page with a Content-Security-Policy allows, in `script-src`, the CDN's
 origin, `'wasm-unsafe-eval'` and `'unsafe-eval'`: the player evaluates
@@ -56,10 +145,15 @@ with the CDN's origin and `blob:` ([Workers](#workers)):
 script-src 'self' https://unpkg.com 'unsafe-eval' 'wasm-unsafe-eval'; worker-src https://unpkg.com blob:
 ```
 
+This permits the external `player.js` above. Inline scripts need their
+own nonce or hash in the policy.
+
 A policy that sets `connect-src` or `default-src` lists the CDN there too,
 for `codegen.wasm`. A cross-origin isolated page, which workers sharing
 memory need, works with either CDN: both send
 `Cross-Origin-Resource-Policy: cross-origin` and CORS headers.
+
+### Host the files yourself
 
 To host it yourself, serve the package's `dist/` folder as it is
 (`npm pack swf2es` has it) and load `dist/swf2es.js` from it; serve
@@ -86,8 +180,10 @@ setting up.
 main attributes as an `<embed>`. The page calls `configure()` once, before the
 first player loads:
 
+### Minimal embed
+
 ```html
-<swf2es-player id="movie" src="movie.swf" width="800" height="600"
+<swf2es-player id="movie" width="800" height="600"
   flashvars="lang=en" scale="showAll" allowscriptaccess="sameDomain">
 </swf2es-player>
 
@@ -101,14 +197,18 @@ first player loads:
 
   const movie = document.getElementById("movie");
   movie.addEventListener("error", (e) => console.error(e.detail.error));
-  await movie.ready; // resolves once the SWF plays
+  await movie.load("movie.swf"); // resolves once the SWF plays
 </script>
 ```
+
+### Serve the modules
 
 The packages are ES modules, so serve them with a bundler or an import map
 for `@swf2es/*` (`tests/player/serve.ts` has one), the renderer's
 `@swf2es/player/scene`, `@swf2es/render/webgl`, `@swf2es/render/ramps`
 and `@swf2es/context3d/device` among them.
+
+### Compiled module cache
 
 The element keeps the modules it compiles from a SWF's ActionScript 3, and
 from the libraries it links against, in the page's IndexedDB (a database
@@ -132,226 +232,382 @@ The attribute is read when a movie loads. Only `"false"` means anything:
 `cache="true"` does not turn the cache back on where `configure` set it
 off.
 
+### Custom ActionScript libraries
+
 `configure({ libraries: { builtin, playerglobal } })` takes URLs of
 other ABCs to load in place of the shipped ones, each optional: a page
 that would rather play on Flash Player's own playerglobal gives its URL.
 
 ## The element and its options
 
-Capture uses the browser's permission prompt when a SWF attaches a camera
-to a Video, listens for microphone samples, or enables microphone loopback.
-It requires a secure context (HTTPS or localhost); an embedding iframe must
-allow `camera` and/or `microphone` for the devices it uses. Device names may be blank until the
-user grants permission. Set `allowcapture="false"` on an element, or
-`configure({ allowCapture: false })` for new loads, to refuse capture.
-Changing that attribute to false also stops the current capture; reload
-before enabling it again. Replacing or destroying the player stops its
-tracks, including a permission request that finishes later.
+Use HTML attributes for one player and `configure()` for page-wide
+settings. Set configuration before the first SWF loads.
 
-The element also takes `salign`, `wmode`, `bgcolor`, `base`, `quality`,
-`allownetworking`, `relativeurls` and `cache`
-([above](#embed-a-swf-in-a-page)). As in Flash's plug-in, relative
-URLs resolve against the page, or against `base`, where `base="."` is
-the SWF's directory and any other value is relative to the page. A player page
-that shows SWFs from elsewhere sets `relativeurls="movie"` on the
-element, or `configure({ relativeUrls: "movie" })` for all of them, to
-resolve them against each SWF's own URL instead. Like `base`, the
-attribute is read when a movie loads, not watched while it plays; Flash
-tags have no such parameter, so for players `replaceFlash` makes only
-`configure` sets it.
+### Page-wide configuration
 
-Flash ran a SWF, and everything it loaded, at its root SWF's API version:
-a class or member of a later Flash Player than the root's version was not
-there for its code, so an old SWF whose class named a getter of its own
-`isPlaying` loaded, where a later root's would refuse it (VerifyError
-#1053). The player runs every SWF at the latest API version by default,
-which shows all of them whatever the SWF's version. `apiversion="root"`
-on an element, or `configure({ apiVersion: "root" })` for all of them,
-runs each at its root's, as Flash did: the root's version from its
-header, and what it loads at the same; its workers run at the latest, as
-they did in AIR. A number names a
-root's SWF version instead, as `apiversion="12"`, for a SWF whose real
-root was another, such as one a wrapper of another version loaded; and
-`"latest"` the default. An AIR application stays at the latest with
-`"root"`. Like `base`, it is read when a movie loads. Modules compiled
-ahead of time are found only at the version they were compiled at
-(`--api`, below).
+```js
+import { configure } from "@swf2es/web";
 
-Content often draws vector art into a BitmapData the stage's size and shows
-it through a Bitmap scaled to fit, as a map flattened for speed. Flash
-stretches those pixels when the stage is shown larger, and so does the
-player, so in a large window or on a dense screen such art looks blocky
-beside vectors drawn directly. `configure({ bitmapResolution: "display" })`
-shows such a bitmap at the screen's resolution instead, up to 4 screen
-pixels a stage pixel, for as long as scripts only draw display objects into
-it and fill it since it was of one colour, and draws it again when the
-scale it is shown at changes: it then looks as the vectors would. It departs
-from Flash only on the screen: the bitmap itself, and every pixel scripts
-read of it, are as with the option off. Anything else that changes the
-bitmap, such as setPixel or copyPixels into it, shows it as Flash would from
-then on. It costs texture memory, the square of the scale times the bitmap's
-(about 33 MB for a stage-sized bitmap shown at 3840 by 2160), at most 256 MB
-for all of them by default (`bitmapResolutionBudget` on the renderer), the GPU
-time of drawing that many more pixels when the SWF draws into a bitmap shown
-so, and the art drawn, which the renderer keeps while the bitmap is shown to
-draw it again. A bitmap is drawn at the screen's resolution once a Bitmap
-shows it, from what was drawn into it before: art changed between draws
-before then, such as one Shape redrawn and drawn several times, leaves the
-bitmap as Flash shows it; so does taking it off the stage for longer than
-1,800 rendered frames (300 for one never shown), after which it shows as
-Flash does until it is filled whole and drawn into again. It is off by
-default,
-`"stage"`; [Bitmaps](architecture/bitmaps.md) has the details.
+configure({
+  cache: { maxBytes: 128 * 1024 * 1024 },
+  relativeUrls: "movie",
+  apiVersion: "root",
+  bitmapResolution: "display",
+  allowCapture: false,
+});
+```
 
-It has `load(url | bytes)` and `destroy()`, which
-gives back its GL context, audio and sockets. It fires `load`, `error` and
-`fscommand` events, and with Stage3D on, `stagelayout` as the SWF starts
-and whenever it sets its stage's `scaleMode` or `align` (`event.detail`
-holds both): a page may size the element to the SWF's own size while it
-asks for `noScale`, as an embedding at that size shows it.
+Defaults are 64 MiB of module cache, page-relative asset URLs, the latest
+API version, stage-resolution bitmaps and browser consent for capture.
 
-Browsers hold a page's sound until the user first clicks or presses a key
-in it, where Flash Player's plug-in played it at once. When a SWF's sound
-waits so, the element fires `audioblocked` and shows a "Click to unmute"
-button over the stage; a click on it, or Enter or Space, lets the sound
-play, as far in as a streamed soundtrack has gone meanwhile, and does not
-reach the SWF. A click or key on the SWF itself lets the sound play too,
-the SWF hearing it as usual. Either way the element fires
-`audiounblocked`, as it does when the SWF that held the sound is
-destroyed or another is loaded in its place; a SWF that plays no sound
-shows no button. Each element on a page shows a button of its own, whose
-click unmutes its own SWF.
-`unmuteprompt="false"` on the element, or `configure({ unmutePrompt:
-false })` for the page's elements, leaves the button out, for a page that
-shows its own: its click handler calls `element.player?.audio?.resume()`,
-which a browser allows only while it handles the user's click or key. The
-desktop app's window lets sound play at once.
+Call `configure()` before loading. Later calls replace the supplied fields;
+already-loaded compiler and library URLs stay in use. Element attributes
+can override page defaults, but cannot re-enable caching or capture
+disabled by the page.
 
-A SWF goes full screen by setting `Stage.displayState`, as under Flash
-Player's plug-in: only with `allowfullscreen="true"` on the element
-(`allowfullscreeninteractive="true"` for `"fullScreenInteractive"`), and
-only from a mouse or key handler, as the browser's Fullscreen API asks
-too; otherwise the setter throws SecurityError #2152. The element then
-covers the screen, the stage placed by its scale mode, or its
-`fullScreenSourceRect` alone, fitted and centred. Esc leaves, and the SWF
-gets its `FullScreenEvent` either way. `replaceFlash` carries both
-parameters over. An AIR application needs neither attribute, but still
-the click. A page that makes the element full screen itself
-(`element.requestFullscreen()`) puts the stage in full screen too.
-`configure({ fullScreen })` takes a full screen of the embedder's own
-instead, as the desktop app's window, which needs no click.
+See the [full interface](#configuration-reference) and
+[CDN setup](#configure-before-loading).
 
-The player's context menu has a "Show stats" item ("Hide stats" while it
-shows), just above "About swf2es", that shows a small performance meter
-in the player's top left corner. It shows the SWF's frames played a
-second against its frame rate ("fps"), how many of them a second reached
-the screen ("shown"), the player's ms in a frame (median and worst over
-the last second), draw calls, the JS heap where the browser reports it,
-and the WebAssembly memories. The two frame figures part where the
-display or the drawing cannot keep up: a SWF faster than the display, or
-one whose drawing slows the display's frames, plays more than one frame
-between two the browser shows and keeps its speed, and the frames in
-between are never seen; so a 60 fps SWF on a display or GPU that
-manages 30 a second shows "60.0 / 60 fps" and "30.0 fps" shown. Where
-the host lags further still, the player plays one frame a display frame
-and drops the time it cannot catch up, as Flash does, and "fps" falls
-below the rate. Choosing the item is the viewer's
-choice and is kept in localStorage for every element of the origin; each
-element applies it as its SWF starts, and the meter is off by default.
-`performancemeter="false"` on an element, or `configure({
-performanceMeter: false })` for all of them, leaves the item out and
-ignores the kept choice, hiding a meter it showed; removing the
-attribute applies the choice again. A script can show or hide the meter
-with `element.performanceMeter = true` or `false` whatever the item, for
-the page alone: it keeps nothing, so a page that wants its own control
-remembered (the play page's Show stats button) writes the same key,
-`swf2es.performanceMeter` set to `"1"`. While the meter shows, the menu
-also has "Move stats", which moves it to the player element's next
-corner, from top left to top right, bottom left and bottom right (in a
-letterboxed or noScale player, a corner may be in the bars beside the
-stage); Flash's menus have no submenus, nor has this one. The meter
-never takes the pointer, in whichever corner. The corner is kept like
-the choice to show it, under `swf2es.performanceMeterCorner` (none for
-top left), and the opt-outs leave the item out too. A script moves it
-with `element.performanceMeterCorner = "top-left"`, `"top-right"`,
-`"bottom-left"` or `"bottom-right"`, for the page alone. The element
-fires `performancemeterchange` (`event.detail.shown` and
-`event.detail.corner`) as the meter shows, hides or moves. While hidden
-it costs nothing: it hears no frames, runs no timer and leaves the WebGL
-context alone. While shown, it counts draw calls by wrapping the
-context's draw functions. Its background is 70% opaque, so the SWF shows
-through, and each figure has a thin halo of the background colour to
-keep it readable over white text or busy content; there is no backdrop
-blur, which would cost the GPU every frame. A page can style it with the
-custom properties `--swf2es-meter-font`, `--swf2es-meter-color`,
-`--swf2es-meter-background`, `--swf2es-meter-border`,
-`--swf2es-meter-muted` and `--swf2es-meter-opacity` (the background's,
-from 0 to 1; 1 makes it opaque) on the element; by default it takes the
-browser's light or dark colours. The opacity multiplies the background's
-own alpha: a page whose background is already translucent, as `rgba(0,
-0, 0, 0.6)`, sets `--swf2es-meter-opacity: 1`, or the box and the
-figures' halo come out fainter still (and none at all for
-`transparent`). In a forced-colours (high contrast) mode, which drops
-the halo, the box is opaque.
+### Element attributes
 
-A page can measure the player itself, as the meter does, by
-setting `element.frameListener` to a function. After each animation frame
-the player calls it with a `FrameStats` object: `time`, the frame's time
-by `performance.now()`; `frames`, the SWF's frames it played, often 0
-where the display runs faster than the SWF; `frameRate`, the SWF's rate
-then; `play`, the ms those frames took (scripts, events, timeline and
-sound); `drew`, whether it drew the stage; `draw`, the ms drawing took on
-the CPU, with the little work just before it (keeping the text input's
-focus, choosing samples again after a quality change), and 0 where it did
-not draw; and `shown`, false for the frames a timer plays while the page
-gets no animation frames, which draw nothing. Tell a drawn frame by
-`drew`, not by `draw`: a browser with a coarse clock (Safari's, or
-Firefox's on a page that is not cross-origin isolated) may time a short
-drawing as 0 ms. The same object comes each time, overwritten by the next
-frame, so copy what you keep. There is one listener: setting it replaces
-the one before. It holds across loads until set to `null`; without one
-the player measures nothing, and the listener's own time is not counted
-as the player's, so it does not change how frames are paced.
-`element.wasmMemory` gives the bytes of the WebAssembly memories behind
-the player: `codegen`, its compiler's, and `native`, the bitmap kernels',
-tessellators' and decoders' on the page, which every player on it shares.
-A Flash Worker's thread holds its own, which are not counted.
-`element.gl` is the WebGL context it draws with, for counting draw calls.
+```html
+<swf2es-player src="movie.swf" width="800" height="600"
+  quality="high" scale="showAll" bgcolor="#202028"
+  flashvars="lang=en" allowscriptaccess="sameDomain">
+</swf2es-player>
+```
 
-With Stage3D on, a back buffer may be from 32 to 16384 pixels a side in
-every profile, as Flash Player 32 and AIR 51 take one on a desktop GPU,
-so a SWF that sizes its back buffer to its stage plays on a 2K or 4K
-screen. `maxBackBufferWidth` and `maxBackBufferHeight` read 16384
-whatever the GPU. Where the GPU allows less, the back buffer is drawn at
-the largest size it allows and stretched to the size asked for; AIR
-would read the GPU's own limit there and refuse larger sizes. In the
-`baselineConstrained` profile AIR draws no back buffer larger than the
-stage (Error #3710, or #3723 for SWFs before version 30); swf2es draws
-it.
+| Attribute | Purpose |
+| --- | --- |
+| `src` | The SWF's URL; `load()` can also take its bytes. |
+| `width`, `height` | The element's size, in pixels or CSS lengths. |
+| `scale` | `showAll`, `noBorder`, `exactFit` or `noScale`. |
+| `salign` | Align the stage with `T`, `B`, `L`, `R` or their combinations. |
+| `quality` | `low`, `medium`, `high` or `best`. |
+| `bgcolor` | Override the stage's background colour. |
+| `wmode` | `transparent` lets the page show through the stage. |
+| `flashvars` | URL-encoded name/value pairs passed to the SWF. |
+| `allowscriptaccess` | `sameDomain`, `always` or `never` for JavaScript communication. |
+| `allownetworking` | `all`, `internal` or `none` for networking and page access. |
+| `base`, `relativeurls` | Where the SWF's relative asset URLs resolve. |
+| `cache` | `false` disables the module cache for this element. |
 
-A back buffer configured with `wantsBestResolution` is drawn at the
-screen's pixels: its size times `Stage.contentsScaleFactor`, which is the
-page's `devicePixelRatio` (1 for an AIR application whose descriptor does
-not ask for `<requestedDisplayResolution>high</requestedDisplayResolution>`,
-as in AIR). `backBufferWidth`, `backBufferHeight` and `drawToBitmapData`
-then count those pixels, the scissor rectangle stays in stage pixels, and
-the canvas keeps its size on the page. The ratio holds the browser's zoom
-too, which Flash kept apart as `browserZoomFactor` (1 here), so
-`wantsBestResolutionOnBrowserZoom` adds nothing; a best-resolution back
-buffer follows the ratio as the page is zoomed or moved to another screen,
-and must be cleared again. It costs the ratio squared in memory: a
-1920 by 1080 back buffer at a ratio of 2 is 3840 by 2160, 33 MB for each
-of its colour, depth and stencil, and the canvas's two buffers, about
-130 MB, and 265 MB more in multisampled buffers at 4x antialiasing; one of
-3840 by 2160 at a ratio of 2 is four times all that.
+Capture, audio, fullscreen, API-version and worker attributes are
+described below and in [Worker settings](#workers).
 
-Every Stage3D profile is served, from `baselineConstrained` to
-`standardExtended`, `requestContext3DMatchingProfiles` taking the best
-asked for, as Flash does on a desktop GPU. The standard profiles run AGAL 2
-and 3 programs (conditionals, derivatives, depth output and their larger
-register files), half-float textures and up to four colour outputs at once;
-the packed 16-bit formats work in every profile. Instanced drawing, which
-only AIR has, is not there yet.
+### Camera and microphone
+
+The browser asks for permission when a SWF uses a device. Capture needs
+HTTPS or localhost; an iframe must allow `camera` and/or `microphone`.
+Device names may be blank before consent.
+
+```html
+<swf2es-player src="movie.swf" allowcapture="false"></swf2es-player>
+```
+
+`configure({ allowCapture: false })` refuses capture for new loads.
+Changing `allowcapture` to `false` also stops active capture; reload before
+enabling it again. Replacing or destroying a player stops its devices,
+including permission requests that finish later.
+
+### Relative asset URLs
+
+Asset URLs resolve against the page by default. `base="."` uses the
+SWF's directory; other `base` values resolve against the page. To use
+each SWF's URL as its base:
+
+```js
+configure({ relativeUrls: "movie" });
+```
+
+An element can set `relativeurls="movie"` instead. These settings apply
+when a movie loads. For Flash tags replaced by `replaceFlash()`, use
+`configure()` to set `relativeUrls`.
+
+### API version
+
+Choose which Flash API classes and members a SWF can see:
+
+- `"latest"` — the default; exposes all implemented APIs.
+- `"root"` — uses the root SWF's version for it and its loaded SWFs, as
+  Flash did. AIR applications and workers stay at the latest version.
+- A number — uses that SWF version, such as `12`.
+
+```html
+<swf2es-player src="movie.swf" apiversion="root"></swf2es-player>
+```
+
+For all players, use `configure({ apiVersion: "root" })`. The setting is
+read at load time. Precompiled modules must use the same API version
+([AOT options](#compile-ahead-of-time)).
+
+### Sharp bitmaps
+
+```js
+configure({ bitmapResolution: "display" });
+```
+
+Draws eligible vector-backed bitmaps at display resolution, keeping them
+sharp when enlarged. Script-visible pixels stay unchanged. Direct pixel
+writes and other unsupported updates fall back to stage resolution.
+
+The default is `"stage"`. Display resolution uses more GPU memory and
+drawing work; scales are capped at 4× and the default total budget is
+256 MiB. See [bitmap rendering details](architecture/bitmaps.md#bitmaps-at-the-displays-resolution)
+for eligibility, replay and lifetime limits.
+
+### Loading and lifecycle
+
+`load(url | bytes)` starts or replaces a movie. `ready` waits for the
+current load, and `destroy()` releases its graphics, audio and sockets.
+
+```js
+const movie = document.querySelector("swf2es-player");
+movie.addEventListener("error", (event) => console.error(event.detail.error));
+await movie.load("another.swf");
+```
+
+Events include `load`, `error` and `fscommand`. With Stage3D enabled,
+`stagelayout` reports changes to `scaleMode` and `align` in `event.detail`.
+Call `movie.destroy()` when the player is no longer needed.
+
+### Sound and unmute
+
+Browsers hold sound until a click or keypress. The player shows a
+“Click to unmute” button and fires `audioblocked`, then `audiounblocked`
+when playback resumes. Clicking or typing on the SWF also unmutes it.
+
+```html
+<swf2es-player src="movie.swf" unmuteprompt="false"></swf2es-player>
+```
+
+Use this attribute, or `configure({ unmutePrompt: false })`, for your own
+control. Its click/key handler calls `movie.player?.audio?.resume()`.
+The built-in button unmutes without forwarding that input to the SWF.
+The desktop app allows sound immediately.
+
+### Full screen
+
+```html
+<swf2es-player src="movie.swf" allowfullscreen="true"
+  allowfullscreeninteractive="true"></swf2es-player>
+```
+
+These attributes let a SWF request fullscreen from a click or key handler;
+Esc exits. AIR applications need the gesture but not these attributes.
+The SWF receives `FullScreenEvent` on entry and exit.
+
+A page can also call `movie.requestFullscreen()` from a user gesture.
+Custom desktop hosts can supply `configure({ fullScreen })` instead.
+See [fullscreen behaviour](architecture/services.md#full-screen) for
+layout and security details.
+
+### Performance meter
+
+```js
+const movie = document.querySelector("swf2es-player");
+movie.performanceMeter = true;
+movie.performanceMeterCorner = "top-right";
+```
+
+Right-click the player for **Show stats**, **Hide stats** or **Move stats**.
+The meter starts hidden. Menu choices persist for the origin; code changes
+affect that player without updating storage.
+
+The meter shows played fps, displayed fps, frame time, draw calls and
+memory. Played and displayed fps can differ when rendering falls behind.
+It does no ongoing work while hidden.
+
+`performancemeter="false"` hides the menu controls and ignores stored
+preferences for that player. `configure({ performanceMeter: false })`
+sets the page default. Scripts can still set the properties.
+`performancemeterchange` reports `shown` and `corner` in `event.detail`.
+
+See the [web embedding reference](architecture/web.md#performance-meter) for styling,
+persistence keys and measurement details.
+
+### Frame statistics
+
+Set `movie.frameListener` to receive a reused `FrameStats` object for each
+frame update. Copy values you keep, and set the listener to `null` to
+stop. Use `drew` to detect drawing; a coarse clock can report zero time.
+
+| Field | Meaning |
+| --- | --- |
+| `time` | Timestamp from `performance.now()`. |
+| `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
+| `play`, `draw` | CPU time in milliseconds. |
+| `drew` | Whether the stage was drawn. |
+| `shown` | False for background timer frames. |
+
+For an existing player and `<output id="frame-time">`, update once a second:
+
+```js
+const movie = document.querySelector("swf2es-player");
+const output = document.getElementById("frame-time");
+let nextUpdate = 0;
+
+movie.frameListener = (stats) => {
+  if (stats.time < nextUpdate) {
+    return;
+  }
+
+  nextUpdate = stats.time + 1000;
+  output.textContent = `${stats.play.toFixed(2)} ms play, ${stats.draw.toFixed(2)} ms draw`;
+};
+```
+
+`movie.wasmMemory` reports compiler/native Wasm memory, and `movie.gl`
+exposes the rendering context. See the [web embedding reference](architecture/web.md#frame-statistics)
+for timing and memory accounting details.
+
+### Stage3D
+
+Stage3D needs a surface factory or lazy loader. The factory supplies a
+canvas and Context3D backend for each context; the player releases it on
+disposal or stop. Without one, `requestContext3D` reports ErrorEvent #3702.
+
+#### Create the WebGL2 backend
+
+For a bundled page, install the optional backend alongside the web package:
+
+```sh
+npm install @swf2es/web @swf2es/context3d
+```
+
+Keep the factory in its own module so it can load on demand:
+
+```js title="stage3d.js"
+import { WebGLContext3D } from "@swf2es/context3d/webgl";
+
+export function createStage3D() {
+  const canvas = document.createElement("canvas");
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: true,
+  });
+  if (!gl) {
+    throw new Error("WebGL2 is unavailable");
+  }
+
+  const destroy = () => gl.getExtension("WEBGL_lose_context")?.loseContext();
+  try {
+    return { canvas, context: new WebGLContext3D(gl), destroy };
+  } catch (error) {
+    destroy();
+    throw error;
+  }
+}
+```
+
+For a page using the browser build from a CDN, use this import in
+`stage3d.js` instead. Keep its version the same as the browser build's:
+
+```js
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.52/dist/webgl/index.js";
+```
+
+#### Load the backend on demand
+
+Configure the loader before loading the SWF. This example uses a bundler;
+for the CDN build, import `configure` from the pinned browser-build URL
+shown [above](#configure-before-loading).
+
+```html
+<swf2es-player id="movie" width="800" height="600"></swf2es-player>
+
+<script type="module">
+  import { configure } from "@swf2es/web";
+
+  configure({
+    stage3D: {
+      async load() {
+        const { createStage3D } = await import("./stage3d.js");
+        return createStage3D;
+      },
+    },
+  });
+
+  const movie = document.getElementById("movie");
+  movie.addEventListener("error", (event) => console.error(event.detail.error));
+  await movie.load("stage3d.swf");
+</script>
+```
+
+The backend loads on the first Context3D request and requires WebGL 2.
+A failed load leaves Stage3D unavailable for that movie. Set `stage3D: null`
+before loading another movie to disable it.
+
+#### Profiles and display resolution
+
+All profiles through `standardExtended` are served, with back-buffer sizes
+from 32 to 16384 pixels a side. Lower GPU limits reduce the actual drawing
+resolution. Best-resolution buffers can follow the display's pixel ratio
+and consume substantially more memory.
+
+See the [backend reference](../packages/context3d/README.md) for profiles
+and the [web embedding reference](architecture/web.md#stage3d-profiles-and-resolution) for resolution,
+compatibility differences and memory costs.
+
+### Configuration reference
+
+Import `Configuration` as a type when checking your own settings:
+
+```ts
+import { configure, type Configuration } from "@swf2es/web";
+
+const options: Configuration = {
+  relativeUrls: "movie",
+  cache: { maxBytes: 128 * 1024 * 1024 },
+};
+configure(options);
+```
+
+The full interface has the following shape. `Stage3DSurfaceFactory`,
+`Stage3DSurfaceLoader`, `RelativeUrls`, `SocketProxy` and `WindowFullScreen`
+are exported by `@swf2es/web`; the other named types are exported by
+`@swf2es/player`. See the
+[typed source](../packages/web/src/config.ts) for each field's contract.
+
+```ts
+interface Configuration {
+  libraries?: { builtin?: string; playerglobal?: string };
+  codegen?: string;
+  socketProxy?: ((host: string, port: number) => string | null) | SocketProxy[];
+  secureSocketProxy?: ((host: string, port: number) => string | null) | SocketProxy[];
+  sockets?: SocketHost;
+  capture?: CaptureHost | null;
+  allowCapture?: boolean;
+  webSockets?: WebSocketHost;
+  fileHost?: FileHost | null;
+  fetch?: FetchHost;
+  loadPolicyFile?: (url: string) => void;
+  sandboxType?: string;
+  relativeUrls?: RelativeUrls;
+  cache?: boolean | { maxBytes?: number };
+  apiVersion?: ApiVersionOption;
+  stage3D?: Stage3DSurfaceFactory | Stage3DSurfaceLoader | null;
+  workers?: boolean;
+  workerUrl?: string | URL;
+  unmutePrompt?: boolean;
+  performanceMeter?: boolean;
+  bitmapResolution?: "stage" | "display";
+  build?: string;
+  fullScreen?: WindowFullScreen | null;
+  air?: {
+    application: AirApplication;
+    fileSystem?: FileSystemHost | null;
+    encryptedStore?: EncryptedStoreHost | null;
+  } | null;
+}
+```
+
+Host options such as `sockets`, `fetch`, `fileHost`, `capture` and `air`
+are for embedders supplying their own services. Ordinary browser pages
+can use the built-in hosts and configure only the settings they need.
 
 ## WebAssembly and CSP
 
@@ -419,10 +675,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.47/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.52/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.47";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.52";
 
   watchFlash();
 </script>
@@ -468,6 +724,8 @@ untrusted SWFs, do not give script access to any of them
 
 ## Compile ahead of time
 
+### Compile the modules
+
 The `swf2es` command (`packages/cli`) writes the same modules the player
 would compile, a log for each, and a `manifest.json` of their keys:
 
@@ -484,6 +742,8 @@ version the player plays at (its `apiVersion`): `latest` by default,
 movie, the version from the SWF's header, or a SWF version, that of the
 root that loads it. A player at another version compiles the modules
 itself. In a checkout, `node packages/cli/dist/main.js` is the command.
+
+### Use precompiled modules
 
 The player reads them as a module cache. Chain an IndexedDB cache behind
 it to keep whatever the command did not compile:
@@ -507,6 +767,8 @@ await scripting.loadLibraries([builtinLibrary, playerglobalLibrary]);
 const player = new Player(await bytes("movie.swf"), scripting);
 await player.start(); // nothing compiled: every module came from movie.swf2es
 ```
+
+### Matching domains and API versions
 
 A module the command wrote is found only for the SWF in the position it
 was compiled for: loaded after the same libraries into a domain that sees
@@ -589,26 +851,132 @@ scripting.rt.callProp(hero, "attack", null, 2);
 
 ## Play a SWF on the desktop
 
-`@swf2es/desktop` is an Electron app that plays SWFs in a window, the
-`<swf2es-player>` element inside. With Node 22.18 or later, npm runs it
-with nothing to set up:
+The desktop player opens SWFs and AIR applications in their own window.
+Start it from the terminal, then use File › Open or drag a file onto the
+window.
+
+### Requirements
+
+Install Node.js 22.18 or later, including npm. The first launch downloads
+Electron's binary, about 100 MB, once.
+
+### Open a local SWF
 
 ```sh
-npx @swf2es/desktop movie.swf                       # a local SWF
-npx @swf2es/desktop https://example.com/movie.swf   # one by its URL
-npx @swf2es/desktop app.xml                         # an AIR application, by its descriptor
-npx @swf2es/desktop                                 # the window: File › Open, or drop a SWF or a descriptor on it
+npx @swf2es/desktop movie.swf
 ```
 
-The first run downloads Electron's binary, about 100 MB, once. npx may run a version it cached before
-rather than a newer one: `npx @swf2es/desktop@latest` takes the newest. Installed
-(`npm install -g @swf2es/desktop`), the command is `swf2es-desktop`.
+To open the window first and choose a file from its menus:
 
-Each SWF plays in the sandbox Flash Player gave it. A local SWF goes by its
-UseNetwork bit: it reads the files beside it and reaches no network, or
-reaches the network, and sockets you allow, and reads no local file. A SWF
-opened by its URL plays in Flash's remote sandbox. ActionScript 3 plays on
-the builtin.abc and playerglobal the player ships.
+```sh
+npx @swf2es/desktop
+```
+
+### Open a hosted SWF
+
+```sh
+npx @swf2es/desktop https://example.com/movie.swf
+```
+
+The player loads the SWF's assets under Flash's sandbox and policy rules.
+See [networking and permissions](#desktop-networking-and-permissions) if
+content cannot reach its files or servers.
+
+### Open an AIR application
+
+Open the application's descriptor, or drop it onto the player window:
+
+```sh
+npx @swf2es/desktop app.xml
+```
+
+The descriptor names the application's content SWF. See
+[AIR applications](#run-on-the-desktop) for root directories and application
+arguments.
+
+### Update or install the player
+
+npx may run a version it cached before rather than a newer one.
+`npx @swf2es/desktop@latest` takes the newest. To install a command you can
+run without npx:
+
+```sh
+npm install -g @swf2es/desktop
+swf2es-desktop movie.swf
+```
+
+Continue with [playback and settings](#desktop-playback-and-settings),
+[command-line options](#desktop-command-line-options), or
+[troubleshooting](#desktop-troubleshooting).
+
+## Desktop playback and settings
+
+The View menu controls how the player looks and draws. Menu choices such
+as Stage3D, Sharp Bitmaps and Theme are remembered. Flags such as
+`--theme` and `--bitmap-resolution` override a setting for one run.
+
+### Fullscreen controls
+
+A SWF or an AIR application that sets `Stage.displayState` takes the
+window full screen, with no click needed, as in AIR and Flash's projector;
+Esc or F11 leaves. F11 is the View menu's key for it; a SWF or an
+application that acts on F11 itself, setting `Stage.displayState` in its
+`keyDown` listener, has the key to itself, and one press toggles once.
+
+### Fit a fixed-size movie to the window
+
+If a movie stays small when you enlarge the window, turn on View › Fit
+Fixed-Size Movie to Window. The movie sees its original stage size while
+Desktop scales the picture and controls together, including in fullscreen.
+Black bars fill any extra space. The setting is off by default and can
+be changed during playback. A movie with no stage area uses the window size.
+AIR apps opened by descriptor use their own window size.
+
+### Stage3D playback
+
+A SWF gets a Context3D, as in Flash Player and AIR on a desktop: Stage3D
+content plays with nothing to set up. View › Stage3D turns
+it off, after which a SWF's `requestContext3D` gets Error #3702, "Context3D
+not available", and on again; the app remembers the choice and restarts
+the movie playing.
+
+### Sharper drawn bitmaps
+
+View › Sharp Bitmaps keeps vector art a SWF draws into a bitmap at the
+screen's resolution, so that a map flattened into a bitmap the stage's
+size stays as sharp as the stage's own art in a maximised window
+([the bitmap-resolution setting](#sharp-bitmaps)). Scripts read Flash's pixels
+either way. It is off until chosen; the app remembers the choice and
+restarts the movie playing, and `--bitmap-resolution=display` or `stage`
+sets it for a single run.
+
+### App theme
+
+View › Theme makes the app light or dark, or follows the system, the
+default: its pages, the element's performance meter and context menu
+follow, and the title bar and menus where the platform allows. A SWF's
+stage keeps its own background colour. The app remembers the choice, and
+`--theme=light` or `--theme=dark` sets one for a single run.
+
+### HTTP cache
+
+The app caches the SWF's http and https GETs as a browser would, by what
+the server's Cache-Control, Expires, ETag, Last-Modified and Vary say, up to
+512 MB under the system's cache directory, after Flash's sandbox and policy
+files have judged each request, cached or not; each SWF's origin has a
+cache of its own. A response with no Cache-Control or Expires of its own is
+kept for a day at most, by a guess from its Last-Modified, so a SWF updated
+on its server may play in its old version until then: File › Clear HTTP
+Cache empties the cache and picks up the new one. File › HTTP Cache turns it
+off, which the app remembers.
+
+## Desktop command line options
+
+Pass options before the SWF or application descriptor. The
+[Getting started page](#play-a-swf-on-the-desktop) covers opening content
+without extra options.
+
+### Command-line options
 
 | Option | What it does |
 | --- | --- |
@@ -629,6 +997,8 @@ the builtin.abc and playerglobal the player ships.
 | `--proxy=socks5://host:1080` | Sends the SWF's requests, sockets and WebSockets through a SOCKS5 proxy, for this run (`socks5h://` is the same). |
 | `--proxy=http://user:pass@host:3128` | The same through an HTTP proxy, by a `CONNECT` tunnel for each connection; either kind takes a username and password. |
 | `-- arguments...` | After an AIR application's descriptor: the application's own arguments. |
+
+### SWF parameters and application arguments
 
 A SWF built for a page reads what its `<object>` or `<embed>` gave it, and
 gets it from the command line:
@@ -660,6 +1030,29 @@ options, so an application's arguments need one before the package too:
 `npx -- @swf2es/desktop app.xml -- --server=local` (with `-y`, `npx -y --
 @swf2es/desktop …`). The installed command, `swf2es-desktop`, takes them as
 they are.
+
+See [networking and permissions](#desktop-networking-and-permissions)
+for certificate, policy and proxy settings, and
+[troubleshooting](#desktop-troubleshooting) for software rendering.
+
+## Desktop networking and permissions
+
+The desktop player applies Flash's file and network rules to ordinary
+SWFs and asks before their first socket connection to a host and port.
+AIR applications have application-sandbox file and network access without
+that socket prompt.
+Camera and microphone access has its own permission dialog. These
+settings are separate from the browser's CORS and device-permission controls.
+
+### SWF sandboxes
+
+Each SWF plays in the sandbox Flash Player gave it. A local SWF goes by its
+UseNetwork bit: it reads the files beside it and reaches no network, or
+reaches the network, and sockets you allow, and reads no local file. A SWF
+opened by its URL plays in Flash's remote sandbox. ActionScript 3 plays on
+the builtin.abc and playerglobal the player ships.
+
+### Certificate and policy exceptions
 
 `--ignore-certificate-errors` is for a server of your own whose certificate
 it signed itself. Whoever sits between you and such a host can then read and
@@ -694,6 +1087,8 @@ way (`127.1`, `192.168.010.5`) is the address it stands for, a port
 (`https://dev.test`, `dev.test/x`) is left out; the app says each of these
 on stderr.
 
+### Proxy connections
+
 `--proxy` is never remembered either, and the app says on stderr which
 proxy it uses (its credentials, which come from the command line alone,
 never). Every connection the main process makes for the SWF goes through
@@ -707,6 +1102,29 @@ not reached through the proxy either. A proxy that fails or refuses is a
 failed load or socket to the SWF, and a line on stderr saying why. An HTTP
 proxy that allows `CONNECT` only to port 443, as Squid does by default,
 refuses plain http and sockets on other ports.
+
+### Camera and microphone permissions
+
+The desktop app asks before a movie uses your camera or microphone. The dialog
+names the top-level movie's source and the requested kind, camera or microphone.
+A loaded child movie uses that same attribution. Device names may remain blank
+until consent. The window title shows capture while active; View → Stop Camera and Microphone stops both until the movie is
+reloaded. Consent is cleared when the movie or page closes. If a movie freezes
+while stopping capture, the app terminates its renderer to release the devices
+and offers to reload it. A responsive page awaiting a slow device is allowed to
+finish opening, then stops the late stream; the title stays marked until closure
+is confirmed. On macOS, system permission is required as well.
+
+[apps/desktop/README.md](../apps/desktop/README.md) has the rest: the menus,
+the sandboxes in full, sockets, files and AIR applications.
+
+## Desktop troubleshooting
+
+For files or servers a SWF cannot access, start with
+[networking and permissions](#desktop-networking-and-permissions).
+For an older cached SWF, see [clearing the HTTP cache](#http-cache).
+
+### Software rendering and headless systems
 
 The player draws with WebGL 2. Where Chromium takes no GPU, because there
 is none or its blocklist refuses the one there is, as on a server, a CI
@@ -727,15 +1145,14 @@ Where a Wayland session is about (`WAYLAND_DISPLAY`, or
 `XDG_SESSION_TYPE=wayland`), Electron goes to it rather than to Xvfb: add
 `--ozone-platform=x11`.
 
-The app caches the SWF's http and https GETs as a browser would, by what
-the server's Cache-Control, Expires, ETag, Last-Modified and Vary say, up to
-512 MB under the system's cache directory, after Flash's sandbox and policy
-files have judged each request, cached or not; each SWF's origin has a
-cache of its own. A response with no Cache-Control or Expires of its own is
-kept for a day at most, by a guess from its Last-Modified, so a SWF updated
-on its server may play in its old version until then: File › Clear HTTP
-Cache empties the cache and picks up the new one. File › HTTP Cache turns it
-off, which the app remembers.
+### File-name casing on Linux
+
+On Linux, a local file a SWF or an AIR application names that is not there
+as named is found as Windows and macOS find it, ignoring case, so content
+made there finds its files whatever case it names them in. Where two names
+in a directory differ only in case, neither is taken.
+
+### Run from a checkout
 
 In a checkout of the repository the app runs from its sources:
 
@@ -744,51 +1161,9 @@ pnpm build
 pnpm --filter @swf2es/desktop start movie.swf
 ```
 
-A SWF or an AIR application that sets `Stage.displayState` takes the
-window full screen, with no click needed, as in AIR and Flash's projector;
-Esc or F11 leaves. F11 is the View menu's key for it; a SWF or an
-application that acts on F11 itself, setting `Stage.displayState` in its
-`keyDown` listener, has the key to itself, and one press toggles once.
-
-A SWF gets a Context3D, as in Flash Player and AIR on a desktop: Stage3D
-content plays with nothing to set up. View › Stage3D turns
-it off, after which a SWF's `requestContext3D` gets Error #3702, "Context3D
-not available", and on again; the app remembers the choice and restarts
-the movie playing.
-
-View › Sharp Bitmaps keeps vector art a SWF draws into a bitmap at the
-screen's resolution, so that a map flattened into a bitmap the stage's
-size stays as sharp as the stage's own art in a maximised window
-(`configure({ bitmapResolution })`, above). Scripts read Flash's pixels
-either way. It is off until chosen; the app remembers the choice and
-restarts the movie playing, and `--bitmap-resolution=display` or `stage`
-sets it for a single run.
-
-View › Theme makes the app light or dark, or follows the system, the
-default: its pages, the element's performance meter and context menu
-follow, and the title bar and menus where the platform allows. A SWF's
-stage keeps its own background colour. The app remembers the choice, and
-`--theme=light` or `--theme=dark` sets one for a single run.
-
-On Linux, a local file a SWF or an AIR application names that is not there
-as named is found as Windows and macOS find it, ignoring case, so content
-made there finds its files whatever case it names them in. Where two names
-in a directory differ only in case, neither is taken.
-
-The desktop app asks before a movie uses your camera or microphone. The dialog
-names the top-level movie's source and the requested kind, camera or microphone.
-A loaded child movie uses that same attribution. Device names may remain blank
-until consent. The window title shows capture while active; View → Stop Camera and Microphone stops both until the movie is
-reloaded. Consent is cleared when the movie or page closes. If a movie freezes
-while stopping capture, the app terminates its renderer to release the devices
-and offers to reload it. A responsive page awaiting a slow device is allowed to
-finish opening, then stops the late stream; the title stays marked until closure
-is confirmed. On macOS, system permission is required as well.
-
-[apps/desktop/README.md](../apps/desktop/README.md) has the rest: the menus,
-the sandboxes in full, sockets, files and AIR applications.
-
 ## Play an AIR application in a page
+
+### Load an AIR package
 
 The element also plays an AIR application from its package (`.air`), a
 ZIP of its folder, or the files of one. `openAirApp` finds the
@@ -805,6 +1180,8 @@ const movie = document.querySelector("swf2es-player");
 movie.addEventListener("airexit", (e) => console.log("exit", e.detail.code));
 await movie.loadAir(app, { arguments: ["--level", "3"] }); // InvokeEvent's arguments
 ```
+
+### Application files and storage
 
 The application's files are held in memory. `File` sees them under its
 directory, `FileStream` reads them (at once, or over frames with
@@ -825,6 +1202,8 @@ The element is its one window, at the descriptor's size, and
 `flash.display.Screen` has the one screen the page is on (`window.screen`);
 the play page opens `.air` and `.zip` files too.
 
+### HTTP error responses
+
 A `URLLoader` or `URLStream` whose response tells an HTTP error (404, 500)
 gets the response's body in an AIR application, here and in the desktop
 app, as in AIR: with a listener for `httpResponseStatus` added before
@@ -832,11 +1211,15 @@ app, as in AIR: with a listener for `httpResponseStatus` added before
 `ioError`, the body in `data` all the same. A SWF that is no AIR
 application gets `ioError` and no data, as in Flash Player.
 
+### Standalone AIR SWFs
+
 A SWF played on its own that names a class only AIR has, such as
 `NativeApplication` or `File`, plays as an AIR application too: the
 browser's Flash Player would refuse it (VerifyError #1014). Its directory
 holds it alone, and its `app:` URLs load any other file from beside it on
 the server.
+
+### Run on the desktop
 
 The [desktop app](#play-a-swf-on-the-desktop) runs an AIR application from
 its descriptor on disk instead, with the real file system, sockets, WebSockets and the
@@ -855,6 +1238,8 @@ application too, from its own directory; the app asks first, as an
 application reaches your files and the network unasked.
 
 ## Sockets and files
+
+### TCP over WebSocket relays
 
 A browser cannot open TCP connections. Each `flash.net.Socket` goes
 instead through a WebSocket relay that you run, for example
@@ -877,6 +1262,8 @@ to false before it connected. An embedder with a transport of its own
 gives it as `configure({ sockets })`; its `connect(host, port, events,
 options)` gets `options.noDelay` where the SWF set `tcpNoDelay`.
 
+### SecureSocket and TLS
+
 `flash.net.SecureSocket` works in node and the desktop app. The desktop
 asks for the same host-and-port permission as a plain socket, then checks
 the TLS certificate against the original hostname, including through a
@@ -885,6 +1272,8 @@ A SWF can add DER certificates with `addBinaryChainBuildingCertificate`;
 they apply only to that Socket. In AIR mode, a self-signed leaf requires the application to
 accept AIR 51's cancelable `certificateError` event explicitly; Flash Player mode refuses it. Expired,
 wrong-name and broken-chain certificates are refused.
+
+#### TLS relay configuration
 
 In a browser, SecureSocket goes through a relay of its own that is the TLS
 client: it connects to the server with TLS, validates the server's
@@ -909,6 +1298,8 @@ network. A relative `proxyUrl` resolves against the page's base URL, as
 the WebSocket would resolve it. A refused or failed relay fails the socket
 with IOErrorEvent #2031 and status "unknown".
 
+#### Relay trust and failures
+
 The relay must validate the server's certificate and host name. The name it
 validates is its own configured target, not the host the SWF asked for, so
 mapping each host and port to the relay for that server is the page's
@@ -926,12 +1317,16 @@ first and accepts the WebSocket only then fails as Flash does. Without
 its SocketHost's `secure`; any other `SocketHost` may implement that
 capability itself.
 
+### AIR WebSockets
+
 An AIR application's `air.net.WebSocket` uses the page's own `WebSocket`.
 An embedder whose page may not connect, as the desktop app's, whose main
 process holds the connections, gives a `WebSocketHost` of its own as
 `configure({ webSockets })`: its `connect(url, protocols, events)` opens
 a connection, tells `events` its `open`, `message`, `close` and `error`,
 and returns its `send` and `close`.
+
+### File dialogs
 
 FileReference and FileReferenceList use the browser's file chooser. Saving
 uses the File System Access picker where available, or a Blob download;

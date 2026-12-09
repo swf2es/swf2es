@@ -63,6 +63,26 @@ test("locals and arithmetic run as plain JavaScript", { skip }, () => {
   assert.equal(run(script([...code, SETLOCAL3, GETLOCAL3, RETURNVALUE])), 12);
 });
 
+test("a repeated numeric receiver slot is loaded once across a store to a different slot", {
+  skip,
+}, () => {
+  testing.domainReset(50);
+  for (const name of ["builtin", "shell_toplevel"]) {
+    assert.equal(
+      testing.domainAdd(new Uint8Array(readFileSync(new URL(`${name}.abc`, generated))), true),
+      0,
+    );
+  }
+
+  const abc = new URL("../../golden/abcs/conformance/receiver-slot-reads.abc", import.meta.url);
+  assert.equal(testing.domainAdd(new Uint8Array(readFileSync(abc)), false), 0);
+  const module = testing.domainModule("", 2);
+  const method = /function \$_SlotReader\$scalculate\(\) \{([\s\S]*?)\n\}/.exec(module)?.[1];
+  assert.ok(method);
+  assert.equal(method.match(/l0\.\$0\b/g)?.length, 1);
+  assert.match(method, /l0\.\$1 = /);
+});
+
 test("int arithmetic wraps as avmplus' does", { skip }, () => {
   // (1 << 31) - 1, in int: -2147483648 - 1 wraps to 2147483647.
   const code = [PUSHBYTE, 1, PUSHBYTE, 31, LSHIFT, PUSHBYTE, 1, SUBTRACT_I, RETURNVALUE];

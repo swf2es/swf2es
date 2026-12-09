@@ -35,7 +35,6 @@ function virtual(id: string, value: unknown) {
 }
 
 const guidePages = readGuide(root, BASE, blob);
-const guide = guidePages.map(({ id }) => ({ slug: id }));
 
 /**
  * What the pages show of the build, and the base they link under, as the
@@ -117,17 +116,68 @@ export default defineConfig({
       // page, which takes the whole width for its own sections and footer.
       components: {
         Header: "./astro/components/Header.astro",
+        Sidebar: "./astro/components/Sidebar.astro",
+        PageTitle: "./astro/components/PageTitle.astro",
         Hero: "./astro/components/home/Hero.astro",
         ContentPanel: "./astro/components/ContentPanel.astro",
         MarkdownContent: "./astro/components/MarkdownContent.astro",
         Footer: "./astro/components/Footer.astro",
       },
       sidebar: [
-        { label: "Player", link: "/play/" },
-        { label: "Guide", items: guide },
-        { label: "Compatibility", link: "/compatibility/" },
-        { label: "Architecture", link: `${REPOSITORY}/blob/main/docs/architecture.md` },
-        { label: "Licences", link: "/notices/" },
+        { slug: "docs/overview", label: "Overview" },
+        { slug: "docs/install", label: "Install" },
+        {
+          label: "Browser player",
+          items: [
+            { slug: "docs/from-a-cdn", label: "From a CDN" },
+            { slug: "docs/embed-a-swf-in-a-page", label: "Embed a SWF" },
+            { slug: "docs/the-element-and-its-options", label: "Player options" },
+            {
+              slug: "docs/replace-the-flash-tags-on-an-existing-page",
+              label: "Replace Flash embeds",
+            },
+            { slug: "docs/play-an-air-application-in-a-page", label: "AIR in the browser" },
+          ],
+        },
+        {
+          label: "Integration",
+          items: [
+            { slug: "docs/externalinterface", label: "ExternalInterface" },
+            { slug: "docs/sockets-and-files", label: "Sockets and files" },
+            { slug: "docs/workers", label: "Workers" },
+            { slug: "docs/webassembly-and-csp", label: "Security and CSP" },
+          ],
+        },
+        {
+          label: "Desktop player",
+          items: [
+            { slug: "docs/play-a-swf-on-the-desktop", label: "Getting started" },
+            { slug: "docs/desktop-playback-and-settings", label: "Playback and settings" },
+            { slug: "docs/desktop-command-line-options", label: "Command line options" },
+            {
+              slug: "docs/desktop-networking-and-permissions",
+              label: "Networking and permissions",
+            },
+            { slug: "docs/desktop-troubleshooting", label: "Troubleshooting" },
+          ],
+        },
+        {
+          label: "Tools",
+          items: [
+            { slug: "docs/compile-ahead-of-time", label: "Compile ahead of time" },
+            { slug: "docs/run-a-swf-headless-in-node", label: "Headless Node" },
+            { slug: "docs/declarations-of-a-swfs-classes", label: "TypeScript declarations" },
+          ],
+        },
+        {
+          label: "Reference",
+          items: [
+            { slug: "docs/libraries", label: "ActionScript libraries" },
+            { label: "Compatibility", link: "/compatibility/" },
+            { label: "Architecture", link: `${REPOSITORY}/blob/main/docs/architecture.md` },
+            { label: "Licences", link: "/notices/" },
+          ],
+        },
       ],
     }),
   ],

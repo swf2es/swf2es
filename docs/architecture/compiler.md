@@ -452,7 +452,11 @@ which `newclass` builds from the module's layout:
   alone and stay inline. It is code in the module, not made from text at
   run time, so a page without 'unsafe-eval' runs it too. Objects of a class
   of 24 slots were made nine times as fast so, and read four times as
-  fast; of 5 slots, made a third faster.
+  fast; of 5 slots, made a third faster. In a straight-line instance method
+  doing numeric arithmetic, the compiler can keep a repeatedly read
+  numeric slot of `this` in a local. The first read initializes it. Any
+  store to that slot, including through another receiver, disqualifies it.
+  Calls and operations that might invoke user code disqualify the method.
 - **Methods, getters and setters** are on the prototype, named by dispatch
   id, so `callmethod` is a direct call and overriding is JavaScript's own
   inheritance: `$m<id>`, and `$b<id>` for calls the verifier bound (see

@@ -9,6 +9,7 @@ import {
   DRAW_SMOOTH,
   DRAW_TRANSFORM,
   DrawKernel,
+  type DrawResult,
 } from "@swf2es/native/render";
 import { BitmapStore, over } from "./bitmap.js";
 import { drawKernel } from "./kernel.js";
@@ -102,6 +103,7 @@ export function drawBitmap(
   smooth: boolean,
   rows = false,
   layer: Layer = null,
+  bitmapVersion?: number,
 ): void {
   const code = MODES.get(mode);
   const whole = code === ERASE || code === ALPHA;
@@ -116,7 +118,7 @@ export function drawBitmap(
   // its 4 x 4 coverage then reads exactly (a move of 0.49 covers 3/4 and
   // 1/4 of the edge pixels under adl).
   m = { ...m, tx: Math.floor(m.tx * 4) / 4, ty: Math.floor(m.ty * 4) / 4 };
-  const det = m.a * m.d - m.b * m.c;
+  let det = m.a * m.d - m.b * m.c;
   if (det === 0) {
     return;
   }
@@ -149,13 +151,76 @@ export function drawBitmap(
     return;
   }
 
+  // Flash takes another level while a destination pixel spans at least two source pixels
+  // on both axes and both dimensions halve exactly. Translation and coverage stay in place.
+  let width = source.width;
+  let height = source.height;
+  let factor = 1;
+  if (bitmapVersion !== undefined && (bitmapVersion >= 15 || layer === "bitmap")) {
+    const threshold = 4 * det * det;
+    let footprint = Math.min(m.a * m.a + m.c * m.c, m.b * m.b + m.d * m.d);
+    while (footprint >= threshold && width > 1 && height > 1 && !(width & 1 || height & 1)) {
+      width /= 2;
+      height /= 2;
+      footprint /= 4;
+      factor *= 2;
+    }
+
+    if (factor > 1) {
+      m = { ...m, a: m.a * factor, b: m.b * factor, c: m.c * factor, d: m.d * factor };
+      det *= factor * factor;
+      while (source.width > width && source.cachedHalf) {
+        source = source.cachedHalf;
+      }
+    }
+  }
+
   // A layer's blend reads the source as it was: of a Bitmap of the bitmap itself, the part
-  // that can reach the area is copied first.
-  if (whole && source === store) {
+  // that can reach the area is copied first. A reduced source has its own pixels already.
+  if (whole && source === store && factor === 1) {
     [source, m] = reachable(store, m, area);
+    width = source.width;
+    height = source.height;
   }
 
   const transform = ct ? prepareColorTransform(ct) : null;
+  // The inverse: from a destination point to the source's.
+  const ia = m.d / det;
+  const ib = -m.b / det;
+  const ic = -m.c / det;
+  const id = m.a / det;
+  const itx = -(ia * m.tx + ic * m.ty);
+  const ity = -(ib * m.tx + id * m.ty);
+  // Along the edges of an axis-aligned reduction Flash smooths over the source footprint.
+  // A draw that selected an exact mip level is now unscaled.
+  const smoothEdges =
+    bitmapVersion !== undefined &&
+    smooth &&
+    m.b === 0 &&
+    m.c === 0 &&
+    m.a > 0 &&
+    m.d > 0 &&
+    m.a <= 1 &&
+    m.d <= 1 &&
+    (m.a < 1 || m.d < 1);
+
+  let window: PixelRect | null = null;
+  if (source.width > width) {
+    // A small clip or destination can address just a few texels in a large, uncached mip.
+    const count = area.width * area.height;
+    if (count * 16 < width * height && source.prefersClippedMip(count)) {
+      window = mipWindow(area, width, height, ia, ib, ic, id, itx, ity, smoothEdges);
+    }
+
+    if (window) {
+      source = source.clippedMip(source.width / width, window);
+    } else {
+      while (source.width > width) {
+        source = source.halfSize();
+      }
+    }
+  }
+
   // Unscaled at a whole pixel, as every snapshot of a display object is
   // composited: each covered pixel is covered whole and is the source's
   // own, so it is copied straight, as the general path below would.
@@ -167,14 +232,13 @@ export function drawBitmap(
     Number.isInteger(m.tx) &&
     Number.isInteger(m.ty) &&
     source !== store;
-  // The inverse: from a destination point to the source's.
-  const ia = m.d / det;
-  const ib = -m.b / det;
-  const ic = -m.c / det;
-  const id = m.a / det;
-  const itx = -(ia * m.tx + ic * m.ty);
-  const ity = -(ib * m.tx + id * m.ty);
-  if (code === NORMAL && source !== store) {
+  if (moved && window) {
+    m = { ...m, tx: m.tx + window.x, ty: m.ty + window.y };
+  }
+
+  let inside: PixelRect | null = null;
+  let wrote = false;
+  if (code === NORMAL && source !== store && (!window || moved)) {
     const inverse = job.inverse;
     inverse[0] = ia;
     inverse[1] = ib;
@@ -182,8 +246,21 @@ export function drawBitmap(
     inverse[3] = id;
     inverse[4] = itx;
     inverse[5] = ity;
-    if (drawnNatively(store, source, m, moved, area, transform, smooth)) {
-      return;
+    const inner = smoothEdges ? bilinearInterior(source, m, area) : area;
+    if (inner) {
+      const result = drawnNatively(store, source, m, moved, inner, transform, smooth);
+      if (result !== "refused") {
+        wrote = result === "written";
+        if (inner.width === area.width && inner.height === area.height) {
+          if (wrote) {
+            store.changed();
+          }
+
+          return;
+        }
+
+        inside = inner;
+      }
     }
   }
 
@@ -203,7 +280,7 @@ export function drawBitmap(
       const py = y + ((k >> 2) + 0.5) / 4;
       const sx = ia * px + ic * py + itx;
       const sy = ib * px + id * py + ity;
-      if (sx >= 0 && sy >= 0 && sx < source.width && sy < source.height) {
+      if (sx >= 0 && sy >= 0 && sx < width && sy < height) {
         hits++;
       }
     }
@@ -217,8 +294,6 @@ export function drawBitmap(
   // reads them as written.
   let into = source === store ? store.pixels : null;
   const pixels = source === store ? source.readable : source.drawable;
-  // Whether a pixel was put, for the store to count a change: a draw that puts none is none.
-  let wrote = false;
 
   // Through a Bitmap of itself, a BitmapData is drawn in plain scan order,
   // each pixel reading what the ones before it wrote, which smears both
@@ -236,7 +311,7 @@ export function drawBitmap(
         const sx = ia * cx + ic * cy + itx;
         const sy = ib * cx + id * cy + ity;
         let p = smooth
-          ? bilinear(pixels, source.width, source.height, sx - 0.5, sy - 0.5)
+          ? smoothSample(pixels, source.width, source.height, sx, sy, smoothEdges, ia, id)
           : nearest(pixels, source.width, source.height, sx, sy);
         if (transform) {
           p = transformed(p, transform);
@@ -264,24 +339,29 @@ export function drawBitmap(
   // number V8 allocates. Every pixel of a row is read before one is
   // written, which is how Flash draws a BitmapData into itself: a move
   // right keeps the pixels, a move down smears rows.
-  const n = area.width;
-  const buffers = takeRows(n);
-  try {
-    const { pixels: row, hits, us, vs } = buffers;
-    const w = source.width;
-    const h = source.height;
+  // Keep the full mip coordinates through coverage, clamping and filter weights. Only
+  // the final pixel address changes when the rows come from a cropped level.
+  const offset = window ? window.y * source.width + window.x : 0;
+  const buffers = takeRows(area.width);
+  const scan = (left: number, top: number, n: number, count: number) => {
+    if (n <= 0 || count <= 0) {
+      return;
+    }
 
-    for (let y = area.y; y < area.y + area.height; y++) {
+    const { pixels: row, hits, us, vs } = buffers;
+
+    for (let y = top; y < top + count; y++) {
       // Where all 16 samples of a pixel surely fall inside the source, and
       // where none can: only the pixels between are tested sample by sample.
       spanFrom = Number.NEGATIVE_INFINITY;
       spanTo = Number.POSITIVE_INFINITY;
-      const spans = !whole && coveredSpan(ia, ic, itx, w, y) && coveredSpan(ib, id, ity, h, y);
-      const fullFrom = spans ? Math.max(area.x, spanFrom) : 0;
-      const fullTo = spans ? Math.min(area.x + n, spanTo) : 0;
+      const spans =
+        !whole && coveredSpan(ia, ic, itx, width, y) && coveredSpan(ib, id, ity, height, y);
+      const fullFrom = spans ? Math.max(left, spanFrom) : 0;
+      const fullTo = spans ? Math.min(left + n, spanTo) : 0;
       let any = 0;
 
-      for (let x = area.x, k = 0; k < n; x++, k++) {
+      for (let x = left, k = 0; k < n; x++, k++) {
         const cx = x + 0.5;
         const cy = y + 0.5;
         const sx = ia * cx + ic * cy + itx;
@@ -291,7 +371,7 @@ export function drawBitmap(
           // Erase and alpha take a pixel whole where the source is at its centre, as adl
           // draws a shape's edge for them, an edge through the centre counted on its right
           // and below.
-          hit = sx > 0 && sy > 0 && sx <= w && sy <= h ? 16 : 0;
+          hit = sx > 0 && sy > 0 && sx <= width && sy <= height ? 16 : 0;
         } else if (x < fullFrom || x >= fullTo) {
           hit = coverage(x, y);
         }
@@ -310,15 +390,43 @@ export function drawBitmap(
         continue;
       }
 
-      sampleRow(pixels, w, h, us, vs, hits, row, n, smooth);
+      sampleRow(
+        pixels,
+        width,
+        height,
+        us,
+        vs,
+        hits,
+        row,
+        n,
+        smooth,
+        smoothEdges,
+        ia,
+        id,
+        source.width,
+        offset,
+      );
       if (transform) {
         transformRow(row, hits, n, transform);
       }
 
       coverRow(row, hits, n);
       into ??= store.pixels;
-      blendRow(store, into, y * store.width + area.x, row, hits, n, code, keepClear);
+      blendRow(store, into, y * store.width + left, row, hits, n, code, keepClear);
       wrote = true;
+    }
+  };
+
+  try {
+    if (inside) {
+      const x1 = inside.x + inside.width;
+      const y1 = inside.y + inside.height;
+      scan(area.x, area.y, area.width, inside.y - area.y);
+      scan(area.x, inside.y, inside.x - area.x, inside.height);
+      scan(x1, inside.y, area.x + area.width - x1, inside.height);
+      scan(area.x, y1, area.width, area.y + area.height - y1);
+    } else {
+      scan(area.x, area.y, area.width, area.height);
     }
   } finally {
     giveRowsBack(buffers);
@@ -327,6 +435,51 @@ export function drawBitmap(
   if (wrote) {
     store.changed();
   }
+}
+
+/** Bound the source footprint of the destination in full mip coordinates. The two-texel
+ * margin keeps a crop boundary out of bilinear sampling and its special edge rule. */
+function mipWindow(
+  area: PixelRect,
+  width: number,
+  height: number,
+  ia: number,
+  ib: number,
+  ic: number,
+  id: number,
+  itx: number,
+  ity: number,
+  smoothEdges: boolean,
+): PixelRect | null {
+  const x0 = area.x;
+  const x1 = x0 + area.width;
+  const y0 = area.y;
+  const y1 = y0 + area.height;
+  const xa = Math.min(ia * x0, ia * x1) + Math.min(ic * y0, ic * y1) + itx;
+  const xb = Math.max(ia * x0, ia * x1) + Math.max(ic * y0, ic * y1) + itx;
+  const ya = Math.min(ib * x0, ib * x1) + Math.min(id * y0, id * y1) + ity;
+  const yb = Math.max(ib * x0, ib * x1) + Math.max(id * y0, id * y1) + ity;
+  const x = Math.max(0, Math.min(width - 1, Math.floor(xa) - 2));
+  const y = Math.max(0, Math.min(height - 1, Math.floor(ya) - 2));
+  const right = Math.min(width, Math.max(x + 1, Math.ceil(xb + (smoothEdges ? ia : 0)) + 2));
+  const bottom = Math.min(height, Math.max(y + 1, Math.ceil(yb + (smoothEdges ? id : 0)) + 2));
+  const w = right - x;
+  const h = bottom - y;
+  return w * h * 4 < width * height ? { x, y, width: w, height: h } : null;
+}
+
+/** Destination centres that take ordinary bilinear samples, for the native kernel. Leave a
+ * pixel of margin on each side so float rounding near the cutoff takes the same JS test. */
+function bilinearInterior(source: BitmapStore, m: Affine, area: PixelRect): PixelRect | null {
+  const x = Math.max(area.x, Math.floor(m.tx + 1.5 * m.a - 0.5) + 1);
+  const y = Math.max(area.y, Math.floor(m.ty + 1.5 * m.d - 0.5) + 1);
+  const right = Math.min(area.x + area.width, Math.floor(m.tx + (source.width - 0.5) * m.a - 0.5));
+  const bottom = Math.min(
+    area.y + area.height,
+    Math.floor(m.ty + (source.height - 0.5) * m.d - 0.5),
+  );
+
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 
 /** The draw kernel's job, filled for each draw: drawBitmap allocates nothing for it. */
@@ -338,9 +491,8 @@ const REACH = 2 ** 30;
 /**
  * A draw in the normal blend mode of another store, by the draw kernel
  * (draw.zig), whose pixels are those of the paths below, to the bit, the
- * matrix's inverse in `job.inverse` already: whether it drew it, which it
- * does not for numbers it cannot take as they are, nor where the realm has
- * no kernel.
+ * matrix's inverse already in `job.inverse`. Refuses numbers it cannot take
+ * as they are, or a draw in a realm with no kernel.
  */
 function drawnNatively(
   store: BitmapStore,
@@ -350,10 +502,10 @@ function drawnNatively(
   area: PixelRect,
   ct: PreparedColorTransform | null,
   smooth: boolean,
-): boolean {
+): DrawResult {
   // A store the GPU drew last is read back only by a draw that puts a pixel, as below.
   if (store.newerOnGpu) {
-    return false;
+    return "refused";
   }
 
   // The source rows the draw reads: the area's, moved; else those its corners reach, and one
@@ -363,7 +515,7 @@ function drawnNatively(
   let bottom: number;
   if (moved) {
     if (Math.abs(m.tx) >= 2 ** 31 || Math.abs(m.ty) >= 2 ** 31) {
-      return false;
+      return "refused";
     }
 
     top = area.y - m.ty;
@@ -391,7 +543,7 @@ function drawnNatively(
     const high = Math.max(ya, yb, yc, yd);
     const far = Math.max(Math.abs(xa), Math.abs(xb), Math.abs(xc), Math.abs(xd));
     if (!(Math.abs(low) < REACH && Math.abs(high) < REACH && far < REACH)) {
-      return false;
+      return "refused";
     }
 
     top = Math.max(0, Math.min(source.height - 1, Math.floor(low) - 1));
@@ -409,7 +561,7 @@ function drawnNatively(
     t[6] = ct.bAdd;
     t[7] = ct.aAdd;
     if (!t.every(Number.isFinite)) {
-      return false;
+      return "refused";
     }
   }
 
@@ -418,12 +570,12 @@ function drawnNatively(
   const sourcePixels = source.width * (bottom - top);
   const copiedPerPixel = moved ? 32 : 128;
   if (sourcePixels > Math.max(1024, area.width * area.height * copiedPerPixel)) {
-    return false;
+    return "refused";
   }
 
   const kernel = drawKernel();
   if (!kernel) {
-    return false;
+    return "refused";
   }
 
   job.source = source.drawable;
@@ -449,16 +601,11 @@ function drawnNatively(
   // The job holds no store's pixels past the draw.
   job.source = EMPTY;
   job.into = EMPTY;
-  if (result === "refused") {
-    return false;
-  }
-
   if (result === "written") {
     kernel.writeBack(job, store.pixels);
-    store.changed();
   }
 
-  return true;
+  return result;
 }
 
 const EMPTY = new Uint32Array(0);
@@ -585,6 +732,11 @@ function sampleRow(
   row: Uint32Array,
   n: number,
   smooth: boolean,
+  smoothEdges: boolean,
+  stepX: number,
+  stepY: number,
+  stride: number,
+  offset: number,
 ): void {
   for (let k = 0; k < n; k++) {
     if (hits[k] === 0) {
@@ -592,8 +744,8 @@ function sampleRow(
     }
 
     row[k] = smooth
-      ? bilinear(from, width, height, us[k] - 0.5, vs[k] - 0.5)
-      : nearest(from, width, height, us[k], vs[k]);
+      ? smoothSample(from, width, height, us[k], vs[k], smoothEdges, stepX, stepY, stride, offset)
+      : nearest(from, width, height, us[k], vs[k], stride, offset);
   }
 }
 
@@ -781,22 +933,86 @@ function reachable(store: BitmapStore, m: Affine, area: PixelRect): [BitmapStore
   return [copy, { ...m, tx: m.tx + m.a * x0 + m.c * y0, ty: m.ty + m.b * x0 + m.d * y0 }];
 }
 
-function nearest(from: Uint32Array, width: number, height: number, x: number, y: number): number {
+function nearest(
+  from: Uint32Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  stride = width,
+  offset = 0,
+): number {
   const px = Math.min(width - 1, Math.max(0, Math.floor(x)));
   const py = Math.min(height - 1, Math.max(0, Math.floor(y)));
-  return from[py * width + px];
+  return from[py * stride + px - offset];
+}
+
+/** At a reduced bitmap's edge the smoothing window starts half a texel before the sample
+ * and stops at the bitmap's edge. The remaining texels are weighted by their coverage. */
+function smoothSample(
+  pixels: Uint32Array,
+  width: number,
+  height: number,
+  sx: number,
+  sy: number,
+  smoothEdges: boolean,
+  stepX: number,
+  stepY: number,
+  stride = width,
+  offset = 0,
+): number {
+  const x = sx - 0.5;
+  const y = sy - 0.5;
+  if (!smoothEdges || (x >= 1 && y >= 1 && x < width - 1 && y < height - 1)) {
+    return bilinear(pixels, width, height, x, y, stride, offset);
+  }
+
+  const left = Math.max(0, x);
+  const top = Math.max(0, y);
+  const right = Math.min(width, x + stepX);
+  const bottom = Math.min(height, y + stepY);
+  if (right <= left || bottom <= top) {
+    return nearest(pixels, width, height, x, y, stride, offset);
+  }
+
+  let a = 0;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let row = Math.floor(top); row < bottom; row++) {
+    const dy = Math.min(row + 1, bottom) - Math.max(row, top);
+    for (let col = Math.floor(left); col < right; col++) {
+      const weight = dy * (Math.min(col + 1, right) - Math.max(col, left));
+      const pixel = pixels[row * stride + col - offset];
+      a += (pixel >>> 24) * weight;
+      r += ((pixel >>> 16) & 255) * weight;
+      g += ((pixel >>> 8) & 255) * weight;
+      b += (pixel & 255) * weight;
+    }
+  }
+
+  const area = (right - left) * (bottom - top);
+  return ((Math.round(a / area) << 24) | ((r / area) << 16) | ((g / area) << 8) | (b / area)) >>> 0;
 }
 
 /** Bilinear between the four premultiplied pixels round (x, y), clamped to the edges. */
-function bilinear(from: Uint32Array, width: number, height: number, x: number, y: number): number {
+function bilinear(
+  from: Uint32Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  stride = width,
+  offset = 0,
+): number {
   const x0 = Math.floor(x);
   const y0 = Math.floor(y);
   const fx = x - x0;
   const fy = y - y0;
   const left = Math.min(width - 1, Math.max(0, x0));
   const right = Math.min(width - 1, Math.max(0, x0 + 1));
-  const top = Math.min(height - 1, Math.max(0, y0)) * width;
-  const bottom = Math.min(height - 1, Math.max(0, y0 + 1)) * width;
+  const top = Math.min(height - 1, Math.max(0, y0)) * stride - offset;
+  const bottom = Math.min(height - 1, Math.max(0, y0 + 1)) * stride - offset;
   const p00 = from[top + left];
   const p10 = from[top + right];
   const p01 = from[bottom + left];

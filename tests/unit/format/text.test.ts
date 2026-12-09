@@ -85,7 +85,7 @@ test("legacy font info reads narrow and wide codes, style flags, UTF-8 names and
 test("DefineEditText reads conditional fields before the variable and initial text", () => {
   const w = new BitWriter().u16(17);
   rect(w, 20, 2020, 40, 440);
-  w.u8(0x87).u8(0xa2); // text, color, max length, font, font class, layout, HTML
+  w.u8(0x87).u8(0xa6); // text, color, max length, font, font class, layout, was static, HTML
   w.u16(13).string("ui.Font").u16(240);
   w.u32(0x80402010).u16(32);
   w.u8(2).u16(10).u16(20).u16(30).u16(0xfffe);
@@ -108,8 +108,11 @@ test("DefineEditText reads conditional fields before the variable and initial te
   assert.equal(edit.align, 2);
   assert.equal(edit.leading, -2);
   assert.equal(edit.variable, "caption");
+  assert.equal(edit.hasText, true);
+  assert.equal(edit.hasLayout, true);
   assert.equal(edit.text, "Loading");
   assert.equal(edit.html, true);
+  assert.equal(edit.wasStatic, true);
 });
 
 test("DefineEditText without initial text still reads its variable", () => {
@@ -124,6 +127,9 @@ test("DefineEditText without initial text still reads its variable", () => {
     long: false,
   });
 
+  assert.equal(edit.wasStatic, false);
+  assert.equal(edit.hasText, false);
+  assert.equal(edit.hasLayout, false);
   assert.equal(edit.variable, "status");
   assert.equal(edit.text, "");
   assert.equal(edit.fontHeight, null);

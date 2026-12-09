@@ -2,11 +2,11 @@
 // TextModel (text/text.ts), its properties as adl reports them; a TextFormat's
 // values stored as Flash converts them, null for one it does not set.
 import { avm2 } from "@swf2es/runtime";
-import { CONTENT, scrollMoved, type TextObject } from "../../../display/display.js";
+import { CONTENT, pickWork, scrollMoved, type TextObject } from "../../../display/display.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
 import { GUTTER, lineOf, maxScrollH, maxScrollV, shownLines, TWIPS } from "../../../text/layout.js";
-import { applied, emptyFormat, type PartialFormat } from "../../../text/text.js";
+import { applied, emptyFormat, type PartialFormat, scriptFormat } from "../../../text/text.js";
 import { embeddedFonts } from "./Font.js";
 import { useSheet } from "./StyleSheet.js";
 
@@ -95,7 +95,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
   /** A TextFormat object of `values`. */
   const textFormat = (values: PartialFormat): AsObject => {
     const o = s.rt.construct(s.rt.classNamed("flash.text::TextFormat")) as AsObject;
-    o.$format = { ...values, tabStops: values.tabStops ? [...values.tabStops] : null };
+    o.$format = scriptFormat(values);
     return o;
   };
   /**
@@ -119,12 +119,18 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     return i;
   };
 
-  /** [begin, end) as getTextFormat and setTextFormat take them: -1 for the start or the end; RangeError 2006 past them. */
+  /** Both defaults mean the whole field. A start alone selects a single character. */
   const range = (field: TextObject, begin: Value, end: Value): [number, number] => {
     const length = field.model.text.length;
-    const b = begin === undefined || s.rt.toInt(begin) === -1 ? 0 : s.rt.toInt(begin);
-    const e = end === undefined || s.rt.toInt(end) === -1 ? length : s.rt.toInt(end);
-    if (b < 0 || e < b || e > length) {
+    const from = s.rt.toInt(begin);
+    const to = s.rt.toInt(end);
+    if (from === -1 && to === -1) {
+      return [0, length];
+    }
+
+    const b = from === -1 ? 0 : from;
+    const e = to === -1 ? b + 1 : to;
+    if (b < 0 || b >= length || e <= 0 || e < b || e > length) {
       throw s.rt.error("RangeError", 2006);
     }
 
@@ -251,7 +257,10 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     set tabStops(v: Value) {
       const values = ((v as AsObject | null)?.$a as Value[] | undefined) ?? null;
       formatOf(this).tabStops =
-        values === null ? null : values.map((n) => rounded(s.rt.toNumber(n)));
+        values?.map((n) => {
+          const stop = rounded(s.rt.toNumber(n));
+          return stop >= -0x80000000 && stop <= 0x7fffffff ? stop : -0x80000000;
+        }) ?? null;
     }
     // An unknown display is null, as adl leaves it.
     get display(): Value {
@@ -264,11 +273,14 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     }
   }
 
+  // Only oversized HTML fonts need the executing script's SWF version.
+  const legacyFontCap = () => (s.code.runningLibrary()?.version ?? s.rt.swfVersion) < 13;
+
   class TextFieldNatives {
     declare $display: TextObject;
 
     get text(): string {
-      return this.$display.model.text;
+      return this.$display.model.visibleText;
     }
     set text(v: Value) {
       if (v === null || v === undefined) {
@@ -277,19 +289,20 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
 
       const field = this.$display;
       const text = s.rt.toString(v);
-      // A field not of type input selects nothing at its start for new text.
-      // An input field keeps its selection, cut to the text, as Flash Player
-      // does in Ruffle's avm2/selection, though adl moves it to the start too.
-      const moves = field.type !== "input" && text !== field.model.text;
-      // Under a sheet, text is read as HTML too, as adl reads it.
-      if (field.styleSheet) {
-        setStyledHtml(field, text);
-      } else {
-        field.model.setText(text);
+      if (!field.defaultFormatPending && field.model.samePlainText(text)) {
+        return;
       }
 
-      if (moves) {
-        field.select(0, 0, null);
+      field.defaultFormatPending = false;
+      if (field.styleSheet) {
+        setStyledHtml(field, text);
+        htmlMoves(field);
+      } else {
+        field.model.setText(text);
+        // An input field keeps its selection, as in Flash Player's avm2/selection.
+        if (field.type !== "input") {
+          field.select(0, 0, null);
+        }
       }
 
       changed(this);
@@ -305,35 +318,37 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("TypeError", 2007, "value");
       }
 
-      // Under a sheet, the HTML it has set again is not read again.
-      if (this.$display.styleSheet) {
-        const html = s.rt.toString(v);
-        if (html !== this.$display.htmlSource) {
-          setStyledHtml(this.$display, html);
-          htmlMoves(this.$display);
+      const field = this.$display;
+      const html = s.rt.toString(v);
+      if (field.styleSheet) {
+        if (html !== field.htmlSource) {
+          field.defaultFormatPending = false;
+          setStyledHtml(field, html);
+          htmlMoves(field);
           changed(this);
         }
 
         return;
       }
 
-      this.$display.model.setHtml(
-        s.rt.toString(v),
-        this.$display.multiline,
-        s.trimTrailingHtmlBreak,
-      );
-      htmlMoves(this.$display);
+      if (!field.defaultFormatPending && field.model.sameHtml(html)) {
+        return;
+      }
+
+      field.defaultFormatPending = false;
+      field.model.setHtml(html, field.multiline, s.trimTrailingHtmlBreak, null, legacyFontCap);
+      htmlMoves(field);
       changed(this);
     }
     get length(): number {
       return this.$display.model.text.length;
     }
     getRawText(): string {
-      return this.$display.model.text;
+      return this.$display.model.visibleText.replaceAll("\r", "\n");
     }
     appendText(v: Value): void {
       const model = this.$display.model;
-      model.replace(model.text.length, model.text.length, s.rt.toString(v));
+      model.replace(model.text.length, model.text.length, s.rt.toString(v), true);
       // An input field keeps its selection; another's caret follows the text.
       if (this.$display.type !== "input") {
         caretAtEnd(this.$display);
@@ -350,7 +365,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       const b = Math.max(0, Math.min(model.text.length, s.rt.toInt(begin)));
       const e = Math.max(b, Math.min(model.text.length, s.rt.toInt(end)));
       const text = s.rt.toString(v);
-      model.replace(b, e, text);
+      model.replace(b, e, text, true);
       // An input field keeps its selection; another's caret follows what came
       // in. Either is scrolled to where it went in (adl).
       if (this.$display.type !== "input") {
@@ -383,13 +398,20 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("TypeError", 2007, "format");
       }
 
+      if (this.$display.styleSheet) {
+        throw s.rt.error("Error", 2009);
+      }
+
       const model = this.$display.model;
       model.defaultFormat = applied(model.defaultFormat, formatOf(v as AsObject));
+      this.$display.defaultFormatPending = true;
     }
     getTextFormat(begin: Value = -1, end: Value = -1): Value {
       const field = this.$display;
       const [b, e] = range(field, begin, end);
-      return textFormat(field.model.formatOf(b, e));
+      return b === e
+        ? s.rt.construct(s.rt.classNamed("flash.text::TextFormat"))
+        : textFormat(field.model.formatOf(b, e));
     }
     setTextFormat(format: Value, begin: Value = -1, end: Value = -1): void {
       if (format === null || format === undefined) {
@@ -491,7 +513,12 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       return this.$display.selectable;
     }
     set selectable(v: Value) {
-      this.$display.selectable = !!v;
+      const field = this.$display;
+      if (field.wasStatic && field.selectable !== !!v) {
+        pickWork.changes++;
+      }
+
+      field.selectable = !!v;
     }
     get displayAsPassword(): boolean {
       return this.$display.displayAsPassword;
@@ -522,14 +549,14 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       return this.$display.sharpness;
     }
     set sharpness(v: Value) {
-      this.$display.sharpness = s.rt.toNumber(v);
+      this.$display.sharpness = Math.fround(Math.max(-400, Math.min(400, s.rt.toNumber(v))));
       this.$display.invalidate(CONTENT);
     }
     get thickness(): number {
       return this.$display.thickness;
     }
     set thickness(v: Value) {
-      this.$display.thickness = s.rt.toNumber(v);
+      this.$display.thickness = Math.fround(Math.max(-200, Math.min(200, s.rt.toNumber(v))));
       this.$display.invalidate(CONTENT);
     }
     get mouseWheelEnabled(): boolean {
@@ -582,7 +609,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     }
     getLineText(lineIndex: Value): string {
       const line = this.$display.layout.lines[lineAt(this.$display, lineIndex)];
-      return this.$display.model.text.slice(line.start, line.end);
+      return this.$display.model.lineText(line.start, line.end);
     }
     getLineIndexOfChar(charIndex: Value): number {
       const i = s.rt.toInt(charIndex);
@@ -594,10 +621,8 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       return lineOf(field.layout, i);
     }
     /**
-     * Where a character is in the field, its text unscrolled, as adl gives it
-     * however the field is scrolled: null for one past the text, a newline,
-     * one its font lacks, or one on a line above the first shown or past the
-     * one after the last shown whole.
+     * Flash gives bounds through the line after the last one shown whole.
+     * From SWF 13 it measures y from the first visible line.
      */
     getCharBoundaries(charIndex: Value): Value {
       const i = s.rt.toInt(charIndex);
@@ -606,25 +631,28 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
         return null;
       }
 
-      const at = lineOf(field.layout, i);
-      const bottom = field.scrollV + shownLines(field, field.scrollV - 1) - 1;
-      if (at < field.scrollV - 1 || at > bottom) {
+      const layout = field.layout;
+      const at = lineOf(layout, i);
+      const first = field.scrollV - 1;
+      if (at < first || at > first + shownLines(field, first)) {
         return null;
       }
 
-      const line = field.layout.lines[at];
+      const line = layout.lines[at];
       const c = line.chars[i - line.start];
-      if (!c?.shown) {
+      // Justifying a space can give it bounds even if its embedded font lacks a space.
+      if (!c || (!c.shown && c.advance === 0)) {
         return null;
       }
 
       // A field placed from a DefineEditText tag gives them from its origin and two pixels on (adl).
-      const dx = field.definition ? field.left + 2 : 0;
-      const dy = field.definition ? field.top + 2 : 0;
+      const dx = field.left + (field.definition ? 2 : 0);
+      const dy = field.top + (field.definition ? 2 : 0);
+      const scroll = field.swfVersion >= 13 ? layout.lines[first].y - GUTTER : 0;
       return s.rt.construct(
         s.rt.classNamed("flash.geom::Rectangle"),
         c.x / TWIPS + dx,
-        line.y / TWIPS + dy,
+        (line.y - scroll) / TWIPS + dy,
         c.advance / TWIPS,
         (line.ascent + line.descent) / TWIPS,
       );
@@ -697,7 +725,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     }
     get selectedText(): string {
       const [begin, end] = this.$display.selection;
-      return this.$display.model.text.slice(begin, end);
+      return this.$display.model.visibleText.slice(begin, end);
     }
     get caretIndex(): number {
       return this.$display.caret;
@@ -714,7 +742,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       const field = this.$display;
       const [begin, end] = field.selection;
       const text = s.rt.toString(v);
-      field.model.replace(begin, end, text);
+      field.model.replace(begin, end, text, true);
       // Scrolled to where it went in, not to the caret after it (adl).
       field.select(begin + text.length, begin + text.length, begin);
       changed(this);
@@ -802,10 +830,17 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
         return;
       }
 
-      // adl styles the HTML again on a change to the sheet only for a field
-      // that had HTML from a sheet when given this one (`edittext_stylesheet`).
+      field.defaultFormatPending = false;
+      // The first sheet reads the field's current HTML, even if it was set
+      // as plain text. Subsequent sheets also subscribe it to style changes.
       if (field.htmlSource === null) {
         field.restyle = null;
+        if (field.model.text.length) {
+          setStyledHtml(field, field.model.toHtml());
+          htmlMoves(field);
+          changed(this);
+        }
+
         return;
       }
 
@@ -816,6 +851,8 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
           changed({ $display: field });
         }
       };
+      field.restyle();
+      htmlMoves(field);
     }
   }
 
@@ -840,10 +877,16 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     // Its private _styles, which StyleSheet's natives keep.
     const styles = ((field.styleSheet as AsObject).$styles as AsObject | null | undefined) ?? null;
     field.htmlSource = html;
-    field.model.setHtml(html, field.multiline, s.trimTrailingHtmlBreak, (selector) => {
-      const style = styles ? s.rt.getProperty(styles, s.rt.publicName(selector)) : null;
-      return style && typeof style === "object" ? formatOf(style as AsObject) : null;
-    });
+    field.model.setHtml(
+      html,
+      field.multiline,
+      s.trimTrailingHtmlBreak,
+      (selector) => {
+        const style = styles ? s.rt.getProperty(styles, s.rt.publicName(selector)) : null;
+        return style && typeof style === "object" ? formatOf(style as AsObject) : null;
+      },
+      legacyFontCap,
+    );
   };
 
   /**

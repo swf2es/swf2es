@@ -2260,12 +2260,14 @@ async function displayBitmapsSwf(
 ): Promise<{
   trace: string[];
   error: string | null;
+  corner: number[];
   shots: { width: number; height: number; pixels: string | null; bytes: number; count: number }[];
 }> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const trace: string[] = [];
   const uncaught: unknown[] = [];
   const shots = [];
+  const corner = new Uint8Array(4);
   const scripting = await scriptingFor(bytes, trace, null, uncaught, {});
   if (!scripting) {
     throw new Error("not an AS3 SWF");
@@ -2317,12 +2319,17 @@ async function displayBitmapsSwf(
           player.tick();
         }
 
-        first = false;
         if (uncaught.length > 0) {
           throw uncaught[0];
         }
 
         view.render(player.stage);
+        if (first) {
+          // The stage's white corner must still be readable after the first offscreen captures.
+          const gl = view.gl;
+          gl.readPixels(gl.drawingBufferWidth - 1, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, corner);
+          first = false;
+        }
       }
 
       let pixels: string | null = null;
@@ -2345,9 +2352,9 @@ async function displayBitmapsSwf(
       });
     }
 
-    return { trace, error: null, shots };
+    return { trace, error: null, corner: Array.from(corner), shots };
   } catch (e) {
-    return { trace, error: describe(e, scripting), shots };
+    return { trace, error: describe(e, scripting), corner: [], shots };
   } finally {
     view.destroy();
   }

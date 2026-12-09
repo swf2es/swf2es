@@ -219,7 +219,9 @@ which brings the texture back once (`BitmapStore.readable`). A scroll, a
 fill and a copy that only moves whole pixels or replaces them with a
 colour run on the texture too (`onGpu`), as copies and clears the GPU
 does exactly, so that a SWF that draws and then scrolls on every frame,
-or stamps clips into a backdrop, never waits for the GPU. An opaque
+or stamps clips into a backdrop, never waits for the GPU. After a fill of the
+whole texture, a CPU read can reconstruct its pixels from the remembered
+premultiplied colour, even if the context was lost in between. An opaque
 store holding alpha, whose pixels read two ways, and a store larger than
 a texture draw through the snapshot. A texture not drawn for a while is
 let go of, and made again from the store when shown again, but not one
@@ -256,14 +258,16 @@ change no version and leave the record as it is.
 
 Each frame a Bitmap on the stage shows a store with a record, the walk notes
 the screen pixels one of the store's pixels takes there (`DisplayBitmaps.shown`),
-the largest where several show it, the others then smoothed down. At the next
-frame's start, where that is more than 1.1, the record is drawn
+the largest where several show it, the others then smoothed down. At the end of that
+frame, where the scale is at least 1.1, the record is drawn
 into a texture of the renderer's own, made at that scale exactly (2.7 stays
 2.7), at most 4, within a texture and 16M texels: each draw as the stage would
 draw the art at that scale, lines, filters and text at that many units a
-pixel, hairlines a texel wide, at the draw's own 4 × 4 samples, in tiles of at
-most 4096 / samples texels a side so the samples' layer never outgrows what a
-draw at a texel a pixel takes. Filters read past what they draw: a draw of
+pixel, hairlines a texel wide, at the draw's own sampling rate. Each tile's
+sampled layer must fit the device's texture limit and a 16M-texel budget.
+Strips spanning the shorter axis replace square tiles when they save passes
+and draw at most as many padded pixels. The strip calculation includes the
+texture pool's size rounding. Filters read past what they draw. A draw of
 objects with filters draws each tile wider by their reach (half a blur's width
 a pass, a shadow's distance, those within others added) and composites only
 the tile's own texels (`drawIntoTexture`'s margin); where the reach leaves a
@@ -295,7 +299,8 @@ with the option off, until a fill of the whole of it starts its record again.
 A record can be drawn again only while what it drew would draw the same:
 `DisplayObject.invalidate` stamps each object with `pickWork.changes`
 (`changedAt`), and a draw's object qualifies while nothing in its subtree is
-stamped later than the draw, none of the stores its fills sample changed
+stamped later than the draw (a visibility change on the source itself is ignored,
+as in the original draw), none of the stores its fills sample changed
 version, and nothing in it hangs on what lies outside the subtree or changes
 unseen: a mask, 3D, a shader, a displacement map or a video. Where it no
 longer does, the record ends and the Bitmap shows the store. When the scale

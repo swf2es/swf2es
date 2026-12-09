@@ -41,10 +41,9 @@ const DEFAULT_LIMITS: WebGLContext3DLimits = {
 };
 const LIMIT_NAMES = Object.keys(DEFAULT_LIMITS) as (keyof WebGLContext3DLimits)[];
 
-export function resourceLimits(
-  overrides: Partial<WebGLContext3DLimits>,
-): Readonly<WebGLContext3DLimits> {
-  const limits = { ...DEFAULT_LIMITS };
+export function resourceLimits(overrides: Partial<WebGLContext3DLimits>) {
+  const profile = { ...DEFAULT_LIMITS };
+  const host = { ...DEFAULT_LIMITS };
   for (let i = 0; i < LIMIT_NAMES.length; i++) {
     const name = LIMIT_NAMES[i];
     const value = overrides[name];
@@ -53,9 +52,13 @@ export function resourceLimits(
         throw new RangeError(`Context3D resource limit ${name} must be a nonnegative safe integer`);
       }
 
-      limits[name] = value;
+      profile[name] = value;
+      host[name] = value;
+    } else if (name !== "maxTargetDepthBytes" && name !== "maxTargetColorBytes") {
+      // Attachment storage is a backend budget even when the host supplies no overrides.
+      host[name] = Infinity;
     }
   }
 
-  return Object.freeze(limits);
+  return { profile: Object.freeze(profile), host: Object.freeze(host) };
 }

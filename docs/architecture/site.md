@@ -16,7 +16,9 @@ it needs. Its pages, under the base path:
   chunks, `codegen.wasm` and `worker.js` beside itself. Its own scripts
   (`src/`) are bundled by Rspack (`bundle.ts`) from what `tsc` wrote into
   `app/main.js`, `@swf2es/web` left out for that URL, with Stage3D's backend
-  in `app/stage3d.js`, loaded once Stage3D is ticked. A first visit loads
+  in `app/stage3d.js`, loaded when Stage3D is enabled. The adjacent Sharp Bitmaps
+  switch selects display resolution for vector art drawn into bitmaps. Both
+  switches start off, and changing either restarts the current SWF. A first visit loads
   some 17 files, two levels deep, where the packages' own modules under an
   import map were over 900, ten levels deep, in waves of round trips that
   Pages' CDN also answered with 429 when they came too fast. The page

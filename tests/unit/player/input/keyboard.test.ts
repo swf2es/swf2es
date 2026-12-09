@@ -221,7 +221,7 @@ test("a keyDown listener that takes focus away, or the field off the stage, type
 
   // Ctrl+A follows the new focus too: the field the listener focused selects all.
   stage.addChildAt(field, 0);
-  field.model.text = "abc";
+  field.model.setText("abc");
   setFocus(scripting, next);
   keyboard.handle("down", { keyCode: 65, charCode: 97, ctrlKey: true });
   equal(scripting.focus, field);
@@ -283,6 +283,9 @@ test("a key without edits sends its events and moves focus; text edits with no k
   equal(first.model.text, "");
   assert.ok(keyboard.text({ keyCode: 0, charCode: 97 }));
   assert.ok(keyboard.text({ keyCode: 0, charCode: 98 }));
+  // A host can deliver DEL as a character before sending the editing command.
+  equal(keyboard.text({ keyCode: 0, charCode: 0x7f }), false);
+  equal(first.model.text, "ab");
   assert.ok(keyboard.text({ keyCode: 8, charCode: 8 }));
   equal(first.model.text, "a");
   assert.deepEqual(heard, ["down 65", "change", "change", "change"]);
@@ -671,4 +674,74 @@ test("a key handler's write reaches the host when the key's handling ends", () =
   // A key whose handlers write nothing writes nothing to the host.
   keyboard.handle("up", { keyCode: 66, charCode: 98 });
   equal(written.length, 1);
+});
+
+test("reassigning focus settles a field in Flash Player and an onstage field in AIR", () => {
+  for (const air of [false, true]) {
+    for (const attached of [false, true]) {
+      const { scripting, stage } = setUp();
+      Object.assign(scripting, { air, stage });
+      const field = new TextObject(null);
+      if (attached) {
+        stage.addChildAt(field, stage.children.length);
+      }
+
+      setFocus(scripting, field);
+      field.width = 100;
+      field.autoSize = "center";
+      field.deferFit();
+      setFocus(scripting, field);
+      field.wordWrap = true;
+      field.settle();
+      assert.equal(field.width, !air || attached ? 4 : 100);
+    }
+  }
+});
+
+test("focus listeners can change a pending fit before the field takes its new bounds", () => {
+  const {
+    fields: [old, field],
+    scripting,
+    listen,
+  } = setUp("previous", "field");
+  setFocus(scripting, old);
+  field.type = "dynamic";
+  field.width = 100;
+  field.autoSize = "center";
+  field.deferFit();
+  listen(old, "focusOut", () => {
+    field.wordWrap = true;
+  });
+  setFocus(scripting, field);
+  assert.equal(field.width, 100);
+});
+
+test("reassigning focus reveals a nonzero caret even when the field was manually scrolled", () => {
+  for (const air of [false, true]) {
+    const {
+      fields: [field],
+      scripting,
+      stage,
+    } = setUp("field");
+    Object.assign(scripting, { stage, air });
+    field.height = 15;
+    field.model.setText("a\rb\rc\rd\re\rf");
+    field.multiline = true;
+    field.select(8, 8);
+    field.scrollV = 1;
+    setFocus(scripting, field);
+    assert.equal(field.scrollV > 1, !air);
+    field.scrollV = 1;
+    setFocus(scripting, field);
+    assert.ok(field.scrollV > 1);
+    field.select(0, 0);
+    field.scrollV = 3;
+    setFocus(scripting, field);
+    assert.equal(field.scrollV, 3);
+
+    field.select(8, 0);
+    field.scrollV = 3;
+    setFocus(scripting, field);
+    assert.equal(field.scrollV, 1);
+  }
 });

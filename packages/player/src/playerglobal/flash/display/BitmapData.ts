@@ -195,6 +195,7 @@ function drawInto(
     !!smoothing,
     !bitmap,
     bitmap ? "bitmap" : null,
+    s.rt.swfVersion,
   );
 }
 

@@ -11,6 +11,7 @@ import { BitmapStore, rgbaInto, rgbaOf } from "../../../../packages/player/dist/
 import { Paints, paintSampler } from "../../../../packages/player/dist/scene/paints.js";
 import {
   CLAMP,
+  IDLE_FRAMES,
   KEEP_FRAMES,
   MIRROR,
   REPEAT,
@@ -140,6 +141,108 @@ test("a texture added again after a lost context or going idle takes the bytes i
   assert.equal(textures.alive(handle), false, "let go of after the 2 idle frames asked for");
   handle = paints.storeTexture(store);
   assert.equal(frame(textures, handle.id).get(handle.id), bytes);
+});
+
+test("a full GPU fill supplies the next CPU pixels and lets the texture go idle", () => {
+  const full = { x: -1, y: -2, width: 5, height: 6 };
+  const shared = Uint32Array.of(1, 2, 3, 4);
+  for (const transparent of [true, false]) {
+    const textures = new Textures();
+    const paints = new Paints(textures, {
+      fill: () => true,
+      copy: () => true,
+      read: () => assert.fail("read back a full fill"),
+    });
+    const store = BitmapStore.of({ width: 2, height: 2, transparent, pixels: shared });
+    const handle = paints.storeTexture(store);
+    paints.drawn(store);
+    store.fillRect(full, 0x80402010);
+    assert.equal(store.newerOnGpu, true);
+
+    const pixel = transparent ? 0x80201008 : 0xff402010;
+    assert.deepEqual(store.readable, new Uint32Array(4).fill(pixel));
+    assert.deepEqual(shared, Uint32Array.of(1, 2, 3, 4));
+    const own = store.pixels;
+
+    paints.drawn(store);
+    store.fillRect(full, 0);
+    assert.equal(store.pixels, own);
+    assert.deepEqual(own, new Uint32Array(4).fill(transparent ? 0 : 0xff000000));
+
+    for (let i = 0; i <= IDLE_FRAMES + 2; i++) {
+      frame(textures);
+    }
+
+    assert.equal(textures.alive(handle), false);
+  }
+});
+
+test("reading a full fill after context loss leaves a reused texture id pinned", () => {
+  const textures = new Textures();
+  const paints = new Paints(textures, {
+    fill: () => true,
+    copy: () => true,
+    read: () => assert.fail("read back a full fill"),
+  });
+  const a = new BitmapStore(2, 1, true, 0);
+  const old = paints.storeTexture(a);
+  paints.drawn(a);
+  a.fillRect({ x: 0, y: 0, width: 2, height: 1 }, 0xff123456);
+  textures.lost();
+
+  const b = new BitmapStore(2, 1, true, 0);
+  const current = paints.storeTexture(b);
+  assert.equal(current.id, old.id);
+  paints.drawn(b);
+  assert.equal(a.getPixel32(1, 0), 0xff123456);
+  for (let i = 0; i <= IDLE_FRAMES + 2; i++) {
+    frame(textures);
+  }
+
+  assert.equal(textures.alive(current), true);
+
+  const first = paints.storeTexture(a);
+  paints.drawn(a);
+  a.fillRect({ x: 0, y: 0, width: 2, height: 1 }, 0xffabcdef);
+  textures.lost();
+  const restored = paints.storeTexture(a);
+  assert.equal(textures.alive(first), false);
+  assert.deepEqual(
+    frame(textures, restored.id).get(restored.id),
+    Uint8Array.of(0xab, 0xcd, 0xef, 255, 0xab, 0xcd, 0xef, 255),
+  );
+});
+
+test("a draw, partial fill or copy after a full GPU fill still reads the texture", () => {
+  const textures = new Textures();
+  let reads = 0;
+  const paints = new Paints(textures, {
+    fill: () => true,
+    copy: () => true,
+    read: () => {
+      reads++;
+      return Uint8Array.of(0x10, 0x20, 0x30, 0xff, 0, 0, 0, 0);
+    },
+  });
+  const full = { x: 0, y: 0, width: 2, height: 1 };
+  const part = { ...full, width: 1 };
+  const store = new BitmapStore(2, 1, true, 0);
+  const source = new BitmapStore(1, 1, false, 0);
+  paints.storeTexture(store);
+
+  for (const change of [
+    () => paints.drawn(store),
+    () => store.fillRect(part, 0xff102030),
+    () => store.copyPixels(source, part, 1, 0, false),
+  ]) {
+    paints.drawn(store);
+    store.fillRect(full, 0x80ff0000);
+    change();
+
+    const before = reads;
+    assert.deepEqual(store.pixels, Uint32Array.of(0xff102030, 0));
+    assert.equal(reads, before + 1);
+  }
 });
 
 test("a store of one colour as made is cleared to it, with no bytes, till it is written", () => {

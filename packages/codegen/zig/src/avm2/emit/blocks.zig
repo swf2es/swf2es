@@ -21,6 +21,108 @@ fn u(r: i32) usize {
     return @intCast(r);
 }
 
+/// Three or more reads can repay a new local on polymorphic receivers. Keep
+/// the proof within one straight-line method. A store through any alias rules
+/// out its slot, and an operation that could run user code rules out the method.
+pub fn receiverSlots(em: *MethodEmitter, global: u32) u64 {
+    const ir = em.ir;
+    if (ir.blockCount != 1 or ir.handlerCount != 0 or ir.count < 6 or ir.blockScope[0] != 0) {
+        return 0;
+    }
+
+    const traits = &em.domain.traits;
+    const owner = traits.methodTraits.get(global);
+    if (owner == .none or traits.kind.get(owner.index()) != .instance) {
+        return 0;
+    }
+
+    if (em.domain.builtin(ir.entryType[0]) != .other) {
+        return 0;
+    }
+
+    @memcpy(em.regType[0..ir.frameSize], ir.entryType[0..ir.frameSize]);
+    var seen: u64 = 0;
+    var twice: u64 = 0;
+    var repeated: u64 = 0;
+    var written: u64 = 0;
+    for (0..ir.count) |index| {
+        const i: u32 = @intCast(index);
+        const dst = ir.dst[i];
+        const src = ir.src[i];
+        if (dst == 0) {
+            return 0;
+        }
+
+        switch (ir.op[i]) {
+            .getslot, .setslot => {
+                if (em.regType[u(src)] != ir.entryType[0]) {
+                    return 0;
+                }
+
+                const bit = slotBit(ir.a[i]);
+                if (ir.op[i] == .setslot) {
+                    if (!values.isNumeric(em, src + 1)) {
+                        return 0;
+                    }
+
+                    written |= bit;
+                } else {
+                    switch (em.domain.builtin(ir.type[i])) {
+                        .number, .int, .uint => {},
+                        else => return 0,
+                    }
+                    repeated |= twice & bit;
+                    twice |= seen & bit;
+                    seen |= bit;
+                }
+            },
+            .swap => em.regType[u(src)] = em.regType[u(src + 1)],
+            // Local zero is the only object admitted. Stack and scope moves
+            // can copy it; numeric parameters and locals cannot alias it.
+            .getlocal0, .getlocal1, .getlocal2, .getlocal3, .getlocal => {
+                if (src != 0 and !values.isNumeric(em, src)) {
+                    return 0;
+                }
+            },
+            .setlocal0,
+            .setlocal1,
+            .setlocal2,
+            .setlocal3,
+            .setlocal,
+            .pushscope,
+            .getscopeobject,
+            .popscope,
+            .dup,
+            .pop,
+            .kill,
+            .debug,
+            .debugline,
+            .debugfile,
+            .returnvalue,
+            .returnvoid,
+            .pushbyte,
+            .pushshort,
+            .pushint,
+            .pushuint,
+            .pushdouble,
+            .pushnan,
+            => {},
+            else => if (!pureValue(em, i) or ir.type[i] == ir.entryType[0]) return 0,
+        }
+
+        if (dst >= 0) {
+            em.regType[u(dst)] = ir.type[i];
+        }
+    }
+
+    return repeated & ~written;
+}
+
+/// Bound the scratch space independently of a class's slot count.
+pub fn slotBit(slot: u32) u64 {
+    return if (slot < 64) @as(u64, 1) << @intCast(slot) else 0;
+}
+
 /// Write block k: its case label, then its instructions, following register types.
 pub fn block(em: *MethodEmitter, k: u32) Error!void {
     try em.out.text("case ");
@@ -34,6 +136,7 @@ pub fn blockBody(em: *MethodEmitter, k: u32) Error!void {
     const out = &em.out;
     const ir = em.ir;
     const entry = k * ir.frameSize;
+    em.loadedSlots = 0;
     em.clearRaw(0);
     em.resetEnd = -1;
     @memcpy(em.regType[0..ir.frameSize], ir.entryType[entry..][0..ir.frameSize]);

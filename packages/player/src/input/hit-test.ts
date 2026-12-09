@@ -20,8 +20,16 @@ import {
   pickWork,
   ShapeObject,
   StaticTextObject,
+  TextObject,
 } from "../display/display.js";
-import { concat, invert, isProjective, type Projective, type Rect } from "../display/geometry.js";
+import {
+  apply,
+  concat,
+  invert,
+  isProjective,
+  type Projective,
+  type Rect,
+} from "../display/geometry.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the
@@ -29,6 +37,16 @@ import { concat, invert, isProjective, type Projective, type Rect } from "../dis
  */
 const PROPAGATE = "propagate";
 type Pick = DisplayObject | typeof PROPAGATE | null;
+
+/** The link under the actual pointer; only geometry picks sample half a pixel to its left. */
+export function textLinkAt(field: TextObject, stage: Container, x: number, y: number): string {
+  if (!field.model.mayHaveLinks) {
+    return "";
+  }
+
+  const m = invert(toStage(field, stage));
+  return m ? field.linkAt(...apply(m, x, y)) : "";
+}
 
 /**
  * An InteractiveObject's kind: what picks for itself, rather than through
@@ -199,7 +217,22 @@ export function pointerTarget(
     }
 
     if (!(d instanceof Container)) {
-      return !missesShape(d, lx, ly) && hitsOwnLocal(d, lx, ly, probe, true) ? own(d) : null;
+      if (missesShape(d, lx, ly) || !hitsOwnLocal(d, lx, ly, probe, true)) {
+        return null;
+      }
+
+      // Flash authors can publish static labels as DefineEditText. Their nonselectable
+      // text passes hits up like artwork; links still take the pointer at their glyphs.
+      if (
+        d instanceof TextObject &&
+        d.wasStatic &&
+        !d.selectable &&
+        !(mouseEnabled(d) && textLinkAt(d, stage, x, y))
+      ) {
+        return PROPAGATE;
+      }
+
+      return own(d);
     }
 
     // Nothing under it reaches the point: most of a crowded list is passed

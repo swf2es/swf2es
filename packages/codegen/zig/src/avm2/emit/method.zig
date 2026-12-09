@@ -204,6 +204,9 @@ pub const MethodEmitter = struct {
     tryStack: List(u32) = .empty,
     /// What writing blocks in place keeps, a frame a block (structure.save).
     saved: List(i32) = .empty,
+    /// Repeated numeric slots of local zero and the ones already read in this body.
+    reusableSlots: u64 = 0,
+    loadedSlots: u64 = 0,
     /// What each scope and stack register copies, if it is a copy.
     copyOf: []Fact = &.{},
     /// A register from which up none is a copy.
@@ -336,6 +339,7 @@ pub const MethodEmitter = struct {
 
         try self.debugLines();
         try copies.flowCopies(self);
+        self.reusableSlots = blocks.receiverSlots(self, global);
         const marks = self.map.count();
 
         // Structured control flow where the graph is reducible and each

@@ -39,6 +39,14 @@ index buffers, programs, 2D textures, rectangle textures and cube textures.
 and `maxTextures` retain aggregate caps, defaulting to 8,192 and 12,288; an
 explicit lower cap still limits the combined types.
 
+AIR 50 added `Context3D.ignoreResourceLimits`. Each new context starts with the
+flag off. With it on, allocations can exceed the default buffer, texture and
+program quotas. AIR also permits larger individual buffers and rectangle
+textures. On desktop AIR 51, oversized mipmapped and cube textures still fail
+to allocate (#3684). Explicit constructor budgets, attachment budgets and GPU
+limits still apply. Switching the flag off restores the quotas on subsequent
+allocations and keeps existing resources alive.
+
 Byte limits are independent by resource type and follow the observed AIR baseline
 allowances for buffers and BGRA textures:
 

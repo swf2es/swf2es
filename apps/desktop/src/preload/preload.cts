@@ -181,6 +181,9 @@ const api: DesktopApi = {
     },
   },
   start: () => ipcRenderer.invoke("desktop:start"),
+  onFitMovie: (listener) => {
+    ipcRenderer.on("desktop:fit-movie", (_event, enabled: boolean) => listener(enabled));
+  },
   onOpen: (listener) => {
     ipcRenderer.on("desktop:open", (_event, movie: OpenedMovie) => listener(movie));
   },

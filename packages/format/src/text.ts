@@ -10,6 +10,8 @@ export interface EditText {
   bounds: Rect;
   variable: string;
   text: string;
+  hasText: boolean;
+  hasLayout: boolean;
   color: number | null;
   fontId: number | null;
   fontClass: string | null;
@@ -27,6 +29,7 @@ export interface EditText {
   autoSize: boolean;
   selectable: boolean;
   border: boolean;
+  wasStatic: boolean;
   html: boolean;
   useOutlines: boolean;
 }
@@ -64,6 +67,8 @@ export function readEditText(bytes: Uint8Array, tag: Tag): EditText {
     id,
     bounds,
     variable: readString(r),
+    hasText,
+    hasLayout: (flags2 & 0x20) !== 0,
     text: hasText ? readString(r) : "",
     color,
     fontId,
@@ -82,6 +87,7 @@ export function readEditText(bytes: Uint8Array, tag: Tag): EditText {
     autoSize: (flags2 & 0x40) !== 0,
     selectable: (flags2 & 0x10) === 0,
     border: (flags2 & 0x08) !== 0,
+    wasStatic: (flags2 & 0x04) !== 0,
     html: (flags2 & 0x02) !== 0,
     useOutlines: (flags2 & 0x01) !== 0,
   };

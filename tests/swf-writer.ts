@@ -920,6 +920,7 @@ export function editText(
     wordWrap?: boolean;
     useOutlines?: boolean;
     readOnly?: boolean;
+    wasStatic?: boolean;
     /** In twips; the indent may be negative, as the tag's 16 bits hold it. */
     layout?: { leftMargin: number; rightMargin: number; indent: number; leading: number };
     /** The AVM1 variable the field shows. */
@@ -943,6 +944,7 @@ export function editText(
   w.u8(
     (fontClass !== undefined ? 0x80 : 0) |
       (align || layout ? 0x20 : 0) |
+      (options.wasStatic ? 0x04 : 0) |
       (options.html ? 0x02 : 0) |
       (options.useOutlines ? 0x01 : 0),
   );

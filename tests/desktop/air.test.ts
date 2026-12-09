@@ -79,7 +79,7 @@ test("an application's launch, its storage made, and the file system its File re
   );
 
   assert.equal(opened.content, join(app, "bin", "Main.swf"));
-  assert.equal(opened.relative, "bin/Main.swf");
+  assert.equal(opened.url, "app:/bin/Main.swf");
   assert.equal(opened.title, "Tom & Jerry's");
   assert.deepEqual([opened.width, opened.height], [960, 550]);
   assert.equal(opened.launch.id, "org.example.app");
@@ -102,6 +102,26 @@ test("an application's launch, its storage made, and the file system its File re
   assert.equal(statOf(join(app, "nope")), null);
   assert.deepEqual(listOf(join(app, "bin")), ["Main.swf"]);
   assert.equal(listOf(join(app, "nope")), null);
+});
+
+test("an AIR content URL decodes its path and keeps its query and fragment", () => {
+  const descriptor = join(home, "content.xml");
+  writeFileSync(
+    descriptor,
+    DESCRIPTOR.replace("bin/Main.swf", "bin/Some%20Game.swf?key=a%26b&amp;path=a\\b#part").replace(
+      "<title>Tom &amp; Jerry&#39;s</title>",
+      "",
+    ),
+  );
+  const opened = airLaunch({ descriptor, root: home, arguments: [] }, home, home, {
+    documents: home,
+    desktop: home,
+    cache: home,
+  });
+
+  assert.equal(opened.content, join(home, "bin", "Some Game.swf"));
+  assert.equal(opened.title, "Some Game.swf");
+  assert.equal(opened.url, "app:/bin/Some%20Game.swf?key=a%26b&path=a\\b#part");
 });
 
 test("an application's EncryptedLocalStore, kept encrypted from one run to the next", () => {

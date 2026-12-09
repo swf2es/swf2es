@@ -8,7 +8,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { CONTENT, type DisplayObject, TextObject } from "../../display/display.js";
 import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
-import { applied, emptyFormat, type PartialFormat } from "../../text/text.js";
+import { applied, type CharFormat, emptyFormat, type PartialFormat } from "../../text/text.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
 import { DEPTH_BIAS } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
@@ -34,6 +34,10 @@ export interface TextFieldHost {
 /** What a field has only for AVM1, beside what the player keeps for both VMs. */
 export interface FieldState {
   html: boolean;
+  /** Initial font and paragraph metrics, shared with the model until a script changes them. */
+  initial: CharFormat;
+  /** The default last used to parse HTML. Formats are replaced, never modified in place. */
+  htmlDefault: CharFormat | null;
   variable: string | null;
   /** Its tabIndex, undefined for none. */
   tabIndex: number | undefined;
@@ -52,6 +56,8 @@ export function stateOf(field: TextObject): FieldState {
     const edit = field.definition?.definition;
     state = {
       html: edit?.html ?? false,
+      initial: field.model.defaultFormat,
+      htmlDefault: null,
       variable: edit?.variable ? edit.variable : null,
       tabIndex: undefined,
       styleSheet: undefined,
@@ -86,6 +92,42 @@ const isHtml = (field: TextObject) => {
   return state.html || state.styleSheet !== undefined;
 };
 
+/** Restore the defaults Flash reads HTML with. A scripted SWF 8+ field keeps its own. */
+function resetHtmlFormat(field: TextObject): boolean {
+  const state = stateOf(field);
+  const old = field.model.defaultFormat;
+  if (state.htmlDefault === old || (!field.definition && field.swfVersion >= 8)) {
+    return false;
+  }
+
+  const initial = state.initial;
+  const legacy = field.swfVersion < 8;
+  const layout = !legacy && field.definition?.definition.hasLayout;
+  const format = {
+    ...old,
+    font: initial.font,
+    size: initial.size,
+    color: initial.color,
+    bold: false,
+    italic: false,
+    underline: false,
+    url: "",
+    target: "",
+    align: layout ? field.tagAlign : old.align,
+    leftMargin: layout ? initial.leftMargin : old.leftMargin,
+    rightMargin: layout ? initial.rightMargin : old.rightMargin,
+    indent: layout ? initial.indent : old.indent,
+    leading: layout ? initial.leading : old.leading,
+  };
+  if (legacy) {
+    format.align = "left";
+  }
+
+  state.htmlDefault = format;
+  field.model.defaultFormat = format;
+  return true;
+}
+
 /**
  * HTML read into the field: under a style sheet, styled by it, and kept,
  * as htmlText gives it back and a new sheet styles it again.
@@ -106,11 +148,12 @@ function parseHtml(field: TextObject, html: string): void {
  * changes nothing, its formats included (Ruffle's set_text).
  */
 function setText(field: TextObject, text: string): void {
-  if (text === field.model.text) {
+  if (field.model.samePlainText(text)) {
     return;
   }
 
   if (stateOf(field).styleSheet !== undefined) {
+    resetHtmlFormat(field);
     parseHtml(field, text);
   } else {
     field.model.setText(text);
@@ -124,12 +167,12 @@ function setText(field: TextObject, text: string): void {
  * a field not HTML as its text. The HTML it has already changes nothing.
  */
 export function setHtmlText(field: TextObject, html: string): void {
-  if (html === htmlTextOf(field)) {
+  if (!isHtml(field)) {
+    setText(field, html);
     return;
   }
 
-  if (!isHtml(field)) {
-    setText(field, html);
+  if (!resetHtmlFormat(field) && html === htmlTextOf(field)) {
     return;
   }
 
@@ -140,7 +183,7 @@ export function setHtmlText(field: TextObject, html: string): void {
 /** The field's text as HTML, the HTML a sheet styled as it was set, where it is HTML; else its text. */
 export function htmlTextOf(field: TextObject): string {
   if (!isHtml(field)) {
-    return field.model.text;
+    return field.model.visibleText;
   }
 
   return field.htmlSource ?? field.model.toHtml();
@@ -228,7 +271,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     const state = stateOf(field);
     const [begin, end] = state.selected ? field.selection : [0, 0];
     state.selected = true;
-    field.model.replace(begin, end, text);
+    field.model.replace(begin, end, text, true);
     // Scrolled to where it went in, not to the caret after it (Flash Player).
     field.select(begin + text.length, begin + text.length, begin);
     changed(field);
@@ -309,7 +352,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       return undefined;
     }
 
-    model.replace(Math.min(from, model.text.length), Math.min(to, model.text.length), text);
+    model.replace(Math.min(from, model.text.length), Math.min(to, model.text.length), text, true);
     // Scrolled back to its start, as adl does.
     field.scrollV = 1;
     field.scrollH = 0;
@@ -440,7 +483,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
   );
   property(
     "text",
-    (field) => field.model.text,
+    (field) => field.model.visibleText,
     (field, value, version) => {
       setText(field, avm1.stringOf(value, version));
       host.textChanged(field);
@@ -599,6 +642,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       if (stateOf(field).styleSheet === undefined) {
         field.htmlSource = null;
       } else if (field.htmlSource !== null) {
+        resetHtmlFormat(field);
         parseHtml(field, field.htmlSource);
       }
 

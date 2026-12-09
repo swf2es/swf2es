@@ -31,11 +31,8 @@ export function displayFor(
     }
     case "static":
       return new StaticTextObject(character, library.characters);
-    case "text": {
-      const text = new TextObject(character, true, library);
-      text.fonts = library.fonts;
-      return text;
-    }
+    case "text":
+      return new TextObject(character, true, library);
     // Its states are made where it is constructed (Scripting.construct).
     case "button": {
       const button = new ButtonObject();

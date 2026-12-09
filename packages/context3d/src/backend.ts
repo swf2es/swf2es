@@ -303,6 +303,8 @@ export interface Context3D {
   samplerFormats: boolean;
   /** The profile it was made for: what its programs, textures and targets may be. */
   profile: Profile;
+  /** AIR's resource quotas may be lifted. A host's own budgets always apply. */
+  setIgnoreResourceLimits?(ignore: boolean): void;
   /** Optional acceleration for pixels uploaded to compressed textures. */
   setDxtEncoder?(encoder: DxtEncoder): void;
   /**

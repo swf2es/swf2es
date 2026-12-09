@@ -7,7 +7,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
-import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
+import {
+  BitmapObject,
+  Container,
+  ShapeObject,
+} from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { RenderView } from "../../../../packages/player/dist/scene/view.js";
 import {
@@ -327,4 +331,45 @@ test("a stage's frame goes to the backend's execute, at the target's size", () =
   v.render(shape);
   assert.equal(backend.draws.length, 2);
   v.destroy();
+});
+
+test("an enlarged bitmap retains its first visible frame when its source animates", (t) => {
+  const backend = new RecordingBackend();
+  backend.drawsInto = true;
+  const v = new RenderView({
+    width: 40,
+    height: 30,
+    resolution: 2,
+    backend,
+    bitmapResolution: "display",
+  });
+  t.after(() => v.destroy());
+  const source = new Container();
+  const child = square();
+  source.addChildAt(child, 0);
+  const store = new BitmapStore(20, 20, true, 0);
+  drawDisplayObject(
+    v,
+    store,
+    source,
+    { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+    null,
+    "normal",
+    null,
+    4,
+  );
+
+  const stage = new Container();
+  v.render(stage);
+  assert.equal(v.displayBitmapBytes, 0);
+  stage.addChildAt(new BitmapObject(store), 0);
+  v.render(stage);
+  assert.equal(v.unchanged(stage), false);
+  child.setVisible(false);
+  v.render(stage);
+  assert.equal(v.displayBitmapBytes, 40 * 40 * 4);
+  assert.deepEqual(
+    backend.draws.filter((d) => d.method === "drawIntoTexture").map((d) => d.entries.length),
+    [1, 1],
+  );
 });

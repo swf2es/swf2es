@@ -6,8 +6,33 @@ ab 13 w 15.15 h 12.65 lines 1 | x 2 w 15.15 h 12.65 a 10.15 d 2.5 l 0 len 2 off 
   chars 0:(x=2, y=2, w=6.3, h=12.65) 1:(x=8.3, y=2, w=8.85, h=12.65)
 abc 10.5 w 14.55 h 9.75 lines 1 | x 2 w 14.55 h 9.75 a 7.8 d 1.95 l 0 len 3 off 0
   chars 0:(x=2, y=2, w=4.85, h=9.75) 1:(x=6.85, y=2, w=6.8, h=9.75) 2:(x=13.65, y=2, w=2.9, h=9.75)
+tab after negative spacing -15 (x=-28.4, y=2, w=28.4, h=11.65)
+tab after negative spacing -30 (x=-73.4, y=2, w=27, h=11.65)
+default tabs w 68.45 h 11.65 lines 1 | x 7 w 68.45 h 11.65 a 9.35 d 2.3 l 0 len 6 off 0
+  chars 0:(x=7, y=2, w=5.85, h=11.65) 1:(x=12.85, y=2, w=10.35, h=11.65) 2:(x=23.2, y=2, w=5.85, h=11.65) 3:(x=29.05, y=2, w=17.35, h=11.65) 4:(x=46.4, y=2, w=23.2, h=11.65) 5:(x=69.6, y=2, w=5.85, h=11.65)
+custom tabs w 45.85 h 11.65 lines 1 | x 2 w 45.85 h 11.65 a 9.35 d 2.3 l 0 len 5 off 0
+  chars 0:(x=2, y=2, w=5.85, h=11.65) 1:(x=7.85, y=2, w=24.15, h=11.65) 2:(x=32, y=2, w=10, h=11.65) 3:null 4:(x=42, y=2, w=5.85, h=11.65)
+out-of-range tab stop -2147483648,30 (x=2, y=2, w=30, h=11.65)
+large tab stops w 6.05 h 11.65 lines 1 | x 2 w 6.05 h 11.65 a 9.35 d 2.3 l 0 len 2 off 0
+  chars 0:(x=2, y=2, w=0.2, h=11.65) 1:(x=2.2, y=2, w=5.85, h=11.65)
+word with a tab w 28.2 h 11.65 lines 1 | x 2 w 28.2 h 11.65 a 9.35 d 2.3 l 0 len 5 off 0
+  chars 0:(x=2, y=2, w=5.85, h=11.65) 1:(x=7.85, y=2, w=2.9, h=11.65) 2:(x=10.75, y=2, w=5.85, h=11.65) 3:(x=16.6, y=2, w=5.4, h=11.65) 4:(x=22, y=2, w=8.2, h=11.65)
+wide tab w 12.9 h 23.3 lines 2 | x 2 w 12.9 h 11.65 a 9.35 d 2.3 l 0 len 2 off 0 | x 2 w 8.2 h 11.65 a 9.35 d 2.3 l 0 len 1 off 2
+  chars 0:(x=2, y=2, w=10, h=11.65) 1:(x=12, y=2, w=2.9, h=11.65) 2:(x=2, y=13.65, w=8.2, h=11.65)
+wrapped tabs w 30.85 h 23.3 lines 2 | x 2 w 30.85 h 11.65 a 9.35 d 2.3 l 0 len 4 off 0 | x 2 w 30.85 h 11.65 a 9.35 d 2.3 l 0 len 3 off 4
+  chars 0:(x=2, y=2, w=5.85, h=11.65) 1:(x=7.85, y=2, w=5.85, h=11.65) 2:(x=13.7, y=2, w=13.3, h=11.65) 3:(x=27, y=2, w=5.85, h=11.65) 4:(x=2, y=13.65, w=8.2, h=11.65) 5:(x=10.2, y=13.65, w=16.8, h=11.65) 6:(x=27, y=13.65, w=5.85, h=11.65)
+larger tab w 73.45 h 23.4 lines 1 | x 2 w 73.45 h 23.4 a 18.75 d 4.65 l 0 len 5 off 0
+  chars 0:(x=2, y=2, w=5.85, h=23.4) 1:(x=7.85, y=2, w=38.95, h=23.4) 2:(x=46.8, y=2, w=5.85, h=23.4) 3:(x=52.65, y=2, w=16.95, h=23.4) 4:(x=69.6, y=2, w=5.85, h=23.4)
 trailing w 33.1 h 19.5 lines 1 | x 2 w 33.1 h 19.5 a 15.6 d 3.9 l 0 len 4 off 0
   chars 0:(x=2, y=2, w=9.75, h=19.5) 1:(x=11.75, y=2, w=13.65, h=19.5) 2:(x=25.4, y=2, w=4.85, h=19.5) 3:(x=30.25, y=2, w=4.85, h=19.5)
+right with trailing spaces w 23.4 h 19.5 lines 1 | x 74.55 w 23.4 h 19.5 a 15.6 d 3.9 l 0 len 4 off 0
+  chars 0:(x=74.55, y=2, w=9.75, h=19.5) 1:(x=84.3, y=2, w=13.65, h=19.5) 2:(x=97.95, y=2, w=4.85, h=19.5) 3:(x=102.8, y=2, w=4.85, h=19.5)
+trailing spaces before NBSP w 23.4 h 19.5 lines 1 | x 74.55 w 23.4 h 19.5 a 15.6 d 3.9 l 0 len 5 off 0
+  chars 0:(x=74.55, y=2, w=9.75, h=19.5) 1:(x=84.3, y=2, w=13.65, h=19.5) 2:(x=97.95, y=2, w=4.85, h=19.5) 3:(x=102.8, y=2, w=4.85, h=19.5) 4:null
+center before newline w 13.65 h 39 lines 2 | x 45.1 w 9.75 h 19.5 a 15.6 d 3.9 l 0 len 4 off 0 | x 43.15 w 13.65 h 19.5 a 15.6 d 3.9 l 0 len 1 off 4
+  chars 0:(x=45.1, y=2, w=9.75, h=19.5) 1:(x=54.85, y=2, w=4.85, h=19.5) 2:(x=59.7, y=2, w=4.85, h=19.5) 3:null 4:(x=43.15, y=21.5, w=13.65, h=19.5)
+justified wrapped spaces w 24.35 h 39 lines 2 | x 2 w 24.35 h 19.5 a 15.6 d 3.9 l 0 len 5 off 0 | x 2 w 13.65 h 19.5 a 15.6 d 3.9 l 0 len 1 off 5
+  chars 0:(x=2, y=2, w=9.75, h=19.5) 1:(x=11.75, y=2, w=11.5, h=19.5) 2:(x=23.25, y=2, w=9.75, h=19.5) 3:(x=33, y=2, w=4.85, h=19.5) 4:(x=37.85, y=2, w=4.85, h=19.5) 5:(x=2, y=21.5, w=13.65, h=19.5)
 empty w 0 h 0 lines 1 | x 2 w 0 h 19.5 a 15.6 d 3.9 l 0 len 0 off 0
   chars 
 missing z w 23.4 h 19.5 lines 1 | x 2 w 23.4 h 19.5 a 15.6 d 3.9 l 0 len 3 off 0
@@ -40,5 +65,8 @@ autosize empty 4 4
 indent wrap 58.5 16 (x=6, y=21.5, w=9.75, h=19.5) (x=16, y=41, w=9.75, h=19.5) 6
 negative spacing, missing 17.4 (x=2, y=2, w=6.75, h=19.5) (x=8.75, y=2, w=10.65, h=19.5)
 two sizes 21.4 29.25 23.4 5.85 (x=2, y=2, w=14.6, h=29.25) (x=16.6, y=2, w=6.8, h=29.25)
+fractional sizes 12 2 <P ALIGN="LEFT"><FONT FACE="Probe" SIZE="12" COLOR="#000000" LETTERSPACING="0" KERNING="0">WW<FONT SIZE="12">WW</FONT></FONT></P> 47.2
+whole size reapplied 46.8
+nested wrapped sizes 38 150
 sizes 10 12 12
 missing font: 0 0 null 1 0

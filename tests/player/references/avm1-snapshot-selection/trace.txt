@@ -1,0 +1,16 @@
+glyphs 5 ABCDE
+wrapped end true BCDE
+wrapped selection BCDE
+across BCD B|C|D
+ranges true,false,true,true,false
+fresh <> <>
+shared AE
+arity E undefined undefined undefined
+coerced BE
+custom B|C
+default AB|C|DE
+removed ABCDE DE
+gone false
+replaced ABDE DE|DE
+invalid undefined undefined undefined
+before and after its depth DE

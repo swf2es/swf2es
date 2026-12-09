@@ -1854,6 +1854,15 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 440,
   },
   {
+    name: "unpainted-bounds",
+    swf: (abc) => bare(abc, 2, "UnpaintedBounds"),
+    script: "UnpaintedBounds",
+    frames: 2,
+    capture: [2],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "read-graphics-data",
     swf: (abc) => bare(abc, 1, "ReadGraphicsData"),
     script: "ReadGraphicsData",

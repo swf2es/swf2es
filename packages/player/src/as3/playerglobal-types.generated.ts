@@ -1621,6 +1621,7 @@ export interface As3_flash_display3D_Context3D extends As3_flash_events_EventDis
   drawTriangles(indexBuffer: avm2.Ref<As3_flash_display3D_IndexBuffer3D> | null, firstIndex?: number, numTriangles?: number): void;
   readonly driverInfo: string | null;
   enableErrorChecking: boolean;
+  ignoreResourceLimits: boolean;
   maxBackBufferHeight: number;
   maxBackBufferWidth: number;
   present(): void;

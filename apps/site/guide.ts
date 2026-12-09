@@ -351,7 +351,9 @@ export function guideLoader(options: { root: string; blob: string }): Loader {
         store.clear();
 
         for (const page of readGuide(options.root, base, options.blob)) {
-          const rendered = await renderMarkdown(page.body);
+          // The section's h2 became the page title; its children now follow that h1.
+          const body = topHeading(page.body, 2);
+          const rendered = await renderMarkdown(body);
           // A page without headings of its own would list only "Overview" beside its text.
           // Starlight lists h2 and h3.
           const tableOfContents = (rendered.metadata?.headings ?? []).some(
@@ -364,8 +366,8 @@ export function guideLoader(options: { root: string; blob: string }): Loader {
           store.set({
             id: page.id,
             data,
-            body: page.body,
-            digest: generateDigest(page.body),
+            body,
+            digest: generateDigest(body),
             rendered,
           });
         }

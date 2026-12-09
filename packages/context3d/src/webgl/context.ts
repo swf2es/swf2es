@@ -69,6 +69,7 @@ import {
   uploadTextureBytes,
 } from "./textures.js";
 import { validateIndices, validateVertices } from "./validation.js";
+import { HighIndices } from "./wide-buffers.js";
 
 /** What AGAL's sampler must name to read each texture format: RGBA, DXT1 or DXT5. */
 const SAMPLER_FORMATS: Record<TextureFormat, number> = {
@@ -121,6 +122,7 @@ function constants(registers: number): Constants {
  * hold parts of it as functions over it.
  */
 export class WebGLContext3D implements Context3D {
+  private highIndices: HighIndices | null = null;
   readonly gl: WebGL2RenderingContext;
   /** @internal */
   readonly drawState: GlState;
@@ -230,8 +232,20 @@ export class WebGLContext3D implements Context3D {
   topDown = new Uint8Array(0);
   /** @internal */
   readonly vao: WebGLVertexArrayObject;
+  private readonly budgets: ReturnType<typeof resourceLimits>;
   /** @internal */
-  readonly limits: Readonly<WebGLContext3DLimits>;
+  ignoreResourceLimits = false;
+  private rectangleLimit: number | undefined;
+
+  /** @internal */
+  get limits(): Readonly<WebGLContext3DLimits> {
+    return this.ignoreResourceLimits ? this.budgets.host : this.budgets.profile;
+  }
+
+  setIgnoreResourceLimits(ignore: boolean): void {
+    this.ignoreResourceLimits = ignore;
+  }
+
   private dxtEncoder: DxtEncoder | null = null;
 
   /** The host's whole-level encoder; a refusal retains the TypeScript path. */
@@ -240,7 +254,7 @@ export class WebGLContext3D implements Context3D {
   }
 
   constructor(gl: WebGL2RenderingContext, limits: Partial<WebGLContext3DLimits> = {}) {
-    this.limits = resourceLimits(limits);
+    this.budgets = resourceLimits(limits);
     this.gl = gl;
     if (gl.getContextAttributes()?.antialias) {
       throw new Context3DError(
@@ -842,12 +856,13 @@ export class WebGLContext3D implements Context3D {
     this.alive();
     const limits = profileLimits(this.profile);
     const most = rectangle ? limits.rectangleSize : limits.textureSize;
-    range(1, width - 1, most);
-    range(1, height - 1, most);
+    const relaxed = this.ignoreResourceLimits && most !== 0;
+    range(1, width - 1, relaxed ? 0x7fffffff : most);
+    range(1, height - 1, relaxed ? 0x7fffffff : most);
     if (cube && width !== height) {
       throw new Context3DError("textureShape", "Context3D cube faces must be square");
     }
-    if (cube && width > MOST_CUBE) {
+    if (!relaxed && cube && width > MOST_CUBE) {
       throw new Context3DError("textureSize", "Context3D cube faces must be at most 1024");
     }
 
@@ -859,6 +874,17 @@ export class WebGLContext3D implements Context3D {
         "texturePowerOfTwo",
         "Context3D texture size must be a power of two",
       );
+    }
+    const oversized = width > most || height > most || (cube && width > MOST_CUBE);
+    if (relaxed && oversized) {
+      // AIR can back larger rectangles. For mipped and cube textures it reports a
+      // texture creation failure at the profile's backing size even with quotas off.
+      if (rectangle) {
+        this.rectangleLimit ??= this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+      }
+      if (!rectangle || Math.max(width, height) > (this.rectangleLimit ?? 0)) {
+        throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
+      }
     }
     if (compressedFormat(format) && rectangle) {
       throw new Context3DError("unsupported", "Context3D rectangle textures are not compressed");
@@ -906,6 +932,11 @@ export class WebGLContext3D implements Context3D {
     const target = cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
     gl.bindTexture(target, handle);
     gl.texStorage2D(target, levels, storage, width, height);
+    if (oversized && !gl.getTexParameter(target, gl.TEXTURE_IMMUTABLE_FORMAT)) {
+      gl.deleteTexture(handle);
+      throw new Context3DError("textureAllocation", "Context3D cannot back this texture size");
+    }
+
     const state: TextureState = {
       handle,
       storage,
@@ -1738,6 +1769,7 @@ export class WebGLContext3D implements Context3D {
         packed,
         valid,
         applied: false,
+        packedVersion: -1,
         checkedIndex: null,
         checkedIndexVersion: -1,
         checkedVertexVersion: -1,
@@ -1841,17 +1873,21 @@ export class WebGLContext3D implements Context3D {
 
       validateVertices(buffer, index, binding, first, count, maximum);
 
-      if (!binding.applied) {
+      if (!binding.applied || (buffer.wide && binding.packedVersion !== buffer.version)) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer.handle);
+        const offset = buffer.wide
+          ? buffer.wide.pack(gl, slot, binding.offset, binding.packed ? 1 : binding.size)
+          : binding.offset * 4;
         gl.vertexAttribPointer(
           slot,
           binding.size,
           binding.packed ? gl.UNSIGNED_BYTE : gl.FLOAT,
           binding.packed,
-          binding.buffer.stride * 4,
-          binding.offset * 4,
+          buffer.wide ? 0 : binding.buffer.stride * 4,
+          offset,
         );
         binding.applied = true;
+        binding.packedVersion = buffer.version;
       }
 
       const bit = 1 << slot;
@@ -1959,11 +1995,17 @@ export class WebGLContext3D implements Context3D {
       state.fragmentVersions,
       state.fragmentValues,
     );
-    if (this.indexBuffer !== index.handle) {
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index.handle);
-      this.indexBuffer = index.handle;
+    if (maximum === 0xffff && index.indices) {
+      this.indexBuffer = null;
+      this.highIndices ??= new HighIndices(gl);
+      this.highIndices.draw(gl, index.indices, first, count);
+    } else {
+      if (this.indexBuffer !== index.handle) {
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index.handle);
+        this.indexBuffer = index.handle;
+      }
+      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
     }
-    gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
     this.changedTarget();
   }
 
@@ -2057,6 +2099,10 @@ export class WebGLContext3D implements Context3D {
     }
 
     this.disposed = true;
+    if (this.highIndices) {
+      this.gl.deleteBuffer(this.highIndices.handle);
+      this.highIndices = null;
+    }
     for (const buffer of this.buffers.keys()) {
       buffer.dispose();
     }

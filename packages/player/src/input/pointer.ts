@@ -15,7 +15,7 @@ import { dispatchEvent, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import { maxScrollV } from "../text/layout.js";
 import { type Drag, dragTo, dropTargets, objectUnder } from "./drag.js";
-import { pickChecks, pointerTarget } from "./hit-test.js";
+import { pickChecks, pointerTarget, textLinkAt } from "./hit-test.js";
 import type { KeyboardInput } from "./keyboard.js";
 
 export interface PointerState {
@@ -93,6 +93,7 @@ export class PointerInput implements Pointer {
   /** Whether the pointer has left the player, and not come back to it since. */
   private gone = false;
   private pressed: DisplayObject | null = null;
+  private pressedLink = "";
   /** What the middle and the right button were last pressed on, by button, until let go. */
   private pressedOther: (DisplayObject | null)[] = [null, null, null];
   /** Whether the middle and the right button's last press were heard, by button (see taken). */
@@ -258,7 +259,10 @@ export class PointerInput implements Pointer {
     related: DisplayObject | null = null,
     delta = 0,
   ): void {
-    if (!target.object) {
+    if (
+      !target.object ||
+      (target instanceof TextObject && target.wasStatic && type !== "mouseWheel")
+    ) {
       return;
     }
 
@@ -626,7 +630,9 @@ export class PointerInput implements Pointer {
   /** Move the hover to `target`: out and roll outs from what it was over, roll overs and over on what it is. */
   private hoverTo(target: DisplayObject | null, p: PointerState, down: boolean): void {
     const previous = this.hover;
-    if (target === previous) {
+    // A published static label can act on its links and selection while
+    // Flash keeps the hover chain at the last ordinary mouse target.
+    if (target === previous || (target instanceof TextObject && target.wasStatic)) {
       return;
     }
 
@@ -716,6 +722,8 @@ export class PointerInput implements Pointer {
     if (type === "down") {
       this.held = true;
       this.pressed = target;
+      this.pressedLink =
+        target instanceof TextObject ? textLinkAt(target, this.stage, p.x, p.y) : "";
       // Ruffle's rule: within half a second and two pixels of the last
       // press; and on its target, as Flash Player 32 counts a double click.
       const last = this.lastPress;
@@ -741,6 +749,32 @@ export class PointerInput implements Pointer {
       const pressed = this.pressed;
       if (pressed instanceof ButtonObject && pressed !== target && pressed.enabled) {
         pressed.releasedOutside();
+      }
+
+      const url = this.pressedLink;
+      this.pressedLink = "";
+      // Flash compares the release to the press; a drag that comes back still activates the link.
+      const down = this.lastPress;
+      if (
+        url.startsWith("event:") &&
+        target === pressed &&
+        target instanceof TextObject &&
+        target.object &&
+        !p.canceled &&
+        down &&
+        Math.abs(p.x - down.x) < 5 &&
+        Math.abs(p.y - down.y) < 5 &&
+        textLinkAt(target, this.stage, p.x, p.y) === url
+      ) {
+        const s = this.scripting;
+        const event = s.rt.construct(
+          s.rt.classNamed("flash.events::TextEvent"),
+          "link",
+          true,
+          false,
+          url.slice(6),
+        );
+        dispatchEvent(s, target.object, event);
       }
 
       if (target) {
@@ -779,7 +813,7 @@ export class PointerInput implements Pointer {
     const name = button === 2 ? "right" : "middle";
     if (type === "down") {
       this.pressedOther[button] = target;
-      const object = target?.object;
+      const object = target instanceof TextObject && target.wasStatic ? null : target?.object;
       this.heardOther[button] =
         !!object && (heard(object, `${name}MouseDown`) || heard(object, `${name}Click`));
       if (target) {
@@ -818,7 +852,7 @@ export class PointerInput implements Pointer {
    * same name, and otherwise the one over what the pointer is on, as Ruffle
    * chooses it: a hand over a button that uses one, or under the nearest
    * sprite in buttonMode whose useHandCursor and enabled are true; an
-   * I-beam over selectable text, whose links do not show a hand yet.
+   * I-beam over selectable text, a hand over a link.
    */
   cursor(): Cursor {
     const s = this.scripting;
@@ -839,13 +873,20 @@ export class PointerInput implements Pointer {
       return legacy;
     }
 
-    const d = this.hover;
+    const d =
+      this.last && this.found instanceof TextObject && this.found.wasStatic
+        ? this.found
+        : this.hover;
     // A disabled button keeps its hand, as Ruffle's AVM2 button does.
     if (d instanceof ButtonObject) {
       return d.useHandCursor ? "pointer" : "default";
     }
 
     if (d instanceof TextObject) {
+      if (this.last && textLinkAt(d, this.stage, this.last.x, this.last.y)) {
+        return "pointer";
+      }
+
       return d.selectable ? "text" : "default";
     }
 
