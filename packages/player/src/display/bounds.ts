@@ -166,7 +166,11 @@ function measure(
       const b = measure(child, lines, drawn, kind);
       // A 3D child with a corner behind the eye is not drawn, and counts for nothing.
       if (b && !(child.space && behindEye(b, child.placed))) {
-        r = union(r, placedRect(child, b, drawn));
+        // A scrolled child's rectangle lies where the child does, not where its scroll shifts
+        // what it draws to (`placed`): Flash's bounds of the parent hold it there, and it is
+        // drawn there.
+        const flat = child.scroll && !child.space;
+        r = union(r, flat ? transformRect(b, child.matrix) : placedRect(child, b, drawn));
       }
     }
   }
