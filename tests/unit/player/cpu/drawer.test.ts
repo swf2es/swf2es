@@ -1,8 +1,9 @@
 // The CPU drawer (@swf2es/player/cpu, the CPU rasterizer's design, #1013,
-// slices 1d, 2a and 2b): BitmapData's draws of display objects on the CPU
-// in node, bitmaps and bitmap fills among them, read from their stores as
-// they are now, and gradients, held to the ramps rampOf builds and to the
-// places radialPixels finds; what it does not draw yet drawn as nothing and
+// slices 1d, 2a, 2b and 3a): BitmapData's draws of display objects on the
+// CPU in node, bitmaps and bitmap fills among them, read from their stores
+// as they are now, gradients, held to the ramps rampOf builds and to the
+// places radialPixels finds, and masks, scroll rectangles and nine-slice
+// clips; what it does not draw yet drawn as nothing and
 // counted, its kernel's instance let go of once draws stop coming, as the
 // player's frames tell it.
 import assert from "node:assert/strict";
@@ -18,6 +19,7 @@ import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobj
 import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import type { Rect } from "../../../../packages/player/dist/display/geometry.js";
 import {
   index,
   leastEntry,
@@ -97,6 +99,69 @@ test("what the CPU backend does not draw yet is drawn as nothing and counted", (
   drawDisplayObject(drawer, store, square(), identity, null, "normal", null, 4);
   assert.equal(store.pixels[5 * 20 + 5], RED);
   assert.equal(drawer.unsupported, 1);
+  drawer.destroy();
+});
+
+test("a scroll rectangle, a mask and both keep a draw to the pixels they cover", () => {
+  const drawer = cpuDrawer();
+  const drawn = (object: Container) => {
+    const pixels = drawer.snapshot(object, identity, 16, 16, 1);
+    const red: string[] = [];
+    for (let i = 0; i < pixels.length; i++) {
+      assert.ok(pixels[i] === RED || pixels[i] === 0, `pixel ${i} is whole`);
+      if (pixels[i] === RED) {
+        red.push(`${i % 16},${Math.floor(i / 16)}`);
+      }
+    }
+
+    return red;
+  };
+  /** The pixels from (x0, y0) to before (x1, y1). */
+  const block = (x0: number, y0: number, x1: number, y1: number) => {
+    const all: string[] = [];
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        all.push(`${x},${y}`);
+      }
+    }
+
+    return all;
+  };
+  const holder = () => {
+    const container = new Container();
+    container.addChildAt(square(), 0);
+    return container;
+  };
+
+  // The square's (2, 3) to (12, 13), all of it.
+  assert.deepEqual(drawn(holder()), block(2, 3, 12, 13));
+
+  // Its (4, 5) to (9, 9), shown from the container's origin.
+  const scrolled = holder();
+  scrolled.scroll = { xMin: 4, yMin: 5, xMax: 9, yMax: 9 };
+  assert.deepEqual(drawn(scrolled), block(0, 0, 5, 4));
+
+  // A mask's pixels of it: another square, at (x, y), beside it in a container, which may scroll.
+  const maskedBy = (x: number, y: number, scroll: Rect | null, about: Rect | null) => {
+    const masked = holder();
+    const outer = new Container();
+    const mask = square(undefined, x, y);
+    outer.addChildAt(masked, 0);
+    outer.addChildAt(mask, 1);
+    masked.setMask(mask);
+    masked.scroll = scroll;
+    outer.scroll = about;
+    return outer;
+  };
+  assert.deepEqual(drawn(maskedBy(8, 1, null, null)), block(8, 3, 12, 11));
+
+  // Both: the mask's pixels of those the scroll rectangle shows, the square's (9, 4) to (12, 9)
+  // from the origin; and a scroll rectangle about them all, which shows its (2, 0) to (16, 3).
+  const scroll = { xMin: 9, yMin: 4, xMax: 14, yMax: 9 };
+  assert.deepEqual(drawn(maskedBy(1, 1, scroll, null)), block(1, 1, 3, 5));
+  const about = { xMin: 2, yMin: 0, xMax: 16, yMax: 3 };
+  assert.deepEqual(drawn(maskedBy(1, 1, scroll, about)), block(0, 1, 1, 3));
+  assert.equal(drawer.unsupported + drawer.refused, 0);
   drawer.destroy();
 });
 
@@ -324,6 +389,31 @@ test("a draw in a blend mode is drawn as nothing, and counted", async () => {
 b.draw(this); trace(px(b, 15, 10));`);
   assert.deepEqual(lines, ["0"]);
   assert.equal(drawer.unsupported, 1);
+  player.destroy();
+  drawer.destroy();
+});
+
+test("a mask keeps AVM1's draw to the pixels it covers", async () => {
+  const { lines, drawer, player } = await avm1Play(`${px}this.createEmptyMovieClip("m", 9);
+m.beginFill(0); m.moveTo(12, 7); m.lineTo(20, 7); m.lineTo(20, 15); m.lineTo(12, 15); m.endFill();
+a.setMask(m);
+b.draw(this);
+trace([px(b, 12, 7), px(b, 19, 14), px(b, 11, 7), px(b, 20, 14), px(b, 12, 15), px(b, 12, 6)].join(" "));`);
+  assert.deepEqual(lines, [`${RED} ${RED} 0 0 0 0`]);
+  assert.equal(drawer.unsupported + drawer.refused, 0);
+  player.destroy();
+  drawer.destroy();
+});
+
+test("a clip scaled under a nine-slice grid is drawn in its slices", async () => {
+  // The 20 pixel square half as wide again: its sides' 5 pixels kept, its middle stretched.
+  const { lines, drawer, player } =
+    await avm1Play(`${px}a.scale9Grid = new flash.geom.Rectangle(5, 5, 10, 10);
+a._xscale = 150;
+b.draw(this);
+trace([px(b, 10, 5), px(b, 24, 15), px(b, 39, 24), px(b, 9, 5), px(b, 10, 25)].join(" "));`);
+  assert.deepEqual(lines, [`${RED} ${RED} ${RED} 0 0`]);
+  assert.equal(drawer.unsupported + drawer.refused, 0);
   player.destroy();
   drawer.destroy();
 });

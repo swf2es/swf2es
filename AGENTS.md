@@ -169,6 +169,11 @@ node tests/player/raster-gradients.ts [--gpu] [cases, 3000]   # and its gradient
                               # records and of bytes, on lines and of their own, linear and radial
                               # about focal points, padded, reflected and repeated, byte for byte,
                               # each entry read the GPU's (part of pnpm test)
+node tests/player/raster-masks.ts [--gpu] [cases, 3000]   # and its masks: masks within masks to
+                              # the 255 a stencil counts and past it, of every paint, overlapping,
+                              # of nothing, clipped by the target, scroll rectangles' unit quads,
+                              # and commands no planner writes, byte for byte, by hand and through
+                              # the CPU backend (part of pnpm test)
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/native-images.ts [--update]   # the images node decodes with Wuffs

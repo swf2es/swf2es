@@ -21,10 +21,17 @@
 // are no gradient's too. Gradients' fills whose vertices all lie at one place, the middle of an
 // entry along a ramp or as many 256ths out from a focal point toward any point of the circle,
 // are that entry's colour, wrapped as the fill's flags say and no lower than the row's least,
-// read on the row's line. Last, numbers that are none, positions and texels past any target or texture, indices past the
-// vertices, and params of random words given to the module itself, its textures' addresses
-// within what it keeps or anywhere: refused or drawn a band at a time, each band's rows the
-// next of the target's, never a trap.
+// read on the row's line. Masks, pushed and popped among flat fills within the target, are held
+// to counts kept here a sample at a time, as a stencil's are: a mask's triangles raise by one
+// the samples the rule covers that hold the count of the masks before it, once however they
+// overlap, and lower them as it is popped, and a fill is drawn where the samples hold the count
+// of the masks it lies within; masks one within another to the 255 a sample counts, masks popped
+// by other triangles than pushed them or never, and masks and fills at counts no planner writes.
+// The scenes have masks among their fills too, of any of their fills' triangles, clipped or
+// not, at any count. Last, numbers that are none, positions and texels past any target or
+// texture, indices past the vertices, and params of random words given to the module itself,
+// its fills masks' at any count, its textures' addresses within what it keeps or anywhere:
+// refused or drawn a band at a time, each band's rows the next of the target's, never a trap.
 // Run with: node tests/fuzz/raster.ts [cases, 2000] [seed, 1]
 import assert from "node:assert/strict";
 import {
@@ -67,6 +74,10 @@ interface Fill {
   flags: number;
   texels?: Float32Array;
   texture?: RasterTexture;
+  /** The masks it lies within, or for a mask's fill those pushed before it. */
+  masks?: number;
+  /** A mask's fill, pushed or popped: its triangles alone are read. */
+  mask?: "push" | "pop";
 }
 
 const kernels = [
@@ -82,6 +93,13 @@ function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32
   const out = new Uint32Array(target.width * target.height);
   kernel.begin(target);
   for (const fill of fills) {
+    if (fill.mask) {
+      const snap = fill.flags & RASTER_SNAP;
+      const push = fill.mask === "push";
+      kernel.mask(fill.positions, fill.indices, fill.row, 0, snap, fill.masks ?? 0, push);
+      continue;
+    }
+
     kernel.fill(
       fill.positions,
       fill.colors,
@@ -91,6 +109,7 @@ function draw(kernel: RasterKernel, target: RasterTarget, fills: Fill[]): Uint32
       fill.flags,
       fill.texels ?? null,
       fill.texture ?? null,
+      fill.masks ?? 0,
     );
   }
 
@@ -367,6 +386,12 @@ const stats = {
   entries: 0,
   solid: 0,
   clashes: 0,
+  masked: 0,
+  masks: 0,
+  kept: 0,
+  chains: 0,
+  miscounted: 0,
+  stencilled: 0,
   words: 0,
   taken: 0,
 };
@@ -645,6 +670,229 @@ function blends(round: number): void {
   stats.blends++;
 }
 
+/**
+ * Masks and flat fills within the target, against a stencil kept here: each sample's count of
+ * the masks that cover it, raised, lowered and compared as GL's is, the samples a triangle
+ * covers read by the top-left rule a sample at a time.
+ */
+function masked(round: number): void {
+  const { bits, plain, exact } = kernels[round % 3 === 0 ? 1 : 0];
+  const n = 1 << below(3);
+  const w = 4 + below(Math.floor(40 / n));
+  const h = 4 + below(Math.floor(40 / n));
+  const width = w * n;
+  const height = h * n;
+  const clear = [0, 0xff000000 | below(1 << 24)][below(2)] >>> 0;
+  const target = samplesOf(w, h, n, clear);
+  const expected = new Uint32Array(width * height).fill(clear);
+  const counts = new Uint8Array(width * height);
+  const covered = new Uint8Array(width * height);
+  const steps: Fill[] = [];
+
+  /** Triangles within the target: any three, rectangles as scroll rectangles are, or all of it. */
+  const shape = (kind: number, masking: boolean): Fill => {
+    const points: number[] = [];
+    const indices: number[] = [];
+    switch (kind) {
+      case 0: {
+        // Within the samples' centres; a mask's may be slivers, which cover as any triangle.
+        const spot = (size: number) => 0.5 + random() * (size - 1);
+        for (let i = 0; i < 9; i++) {
+          points.push(spot(w), spot(h));
+          indices.push(i);
+        }
+
+        break;
+      }
+
+      case 1:
+        points.push(0, 0, w, 0, w, h, 0, h);
+        indices.push(0, 1, 2, 0, 2, 3);
+        break;
+      default: {
+        // One rectangle or two that may overlap, on whole pixels, on samples' edges and
+        // centres, or anywhere.
+        const step = [1, 1, 2, 4, 8, 0][below(6)];
+        const on = (v: number) => (step ? Math.round(v * step) / step : v);
+        for (let k = kind === 2 ? 1 : 2; k > 0; k--) {
+          const [x0, y0] = [on(random() * (w - 1)), on(random() * (h - 1))];
+          const [x1, y1] = [on(x0 + random() * (w - x0)), on(y0 + random() * (h - y0))];
+          const at = points.length / 2;
+          points.push(x0, y0, x1, y0, x1, y1, x0, y1);
+          indices.push(at, at + 1, at + 2, at, at + 2, at + 3);
+        }
+      }
+    }
+
+    const alpha = [255, 255, 128, below(256)][below(4)];
+    return {
+      positions: Float32Array.from(points),
+      colors: new Uint32Array(points.length / 2).fill(((alpha << 24) | below(1 << 24)) >>> 0),
+      indices: Uint32Array.from(indices),
+      row: identity(),
+      flags: masking && random() < 0.25 ? RASTER_SNAP : 0,
+    };
+  };
+
+  /** Each triangle of `fill` in turn, its samples marked in `covered`, given to `each`. */
+  const triangles = (fill: Fill, each: () => void) => {
+    const { at, inside } = place(target, bits, fill);
+    assert.ok(inside);
+    const kept: number[] = [];
+    for (let t = 0; t + 3 <= fill.indices.length; t += 3) {
+      const [a, b, c] = fill.indices.subarray(t, t + 3);
+      if (!fill.mask) {
+        // No slivers among fills, as in `blends`: their colour is not the vertices' to a byte.
+        let longest = 0;
+        for (const [from, to] of [
+          [a, b],
+          [b, c],
+          [c, a],
+        ]) {
+          longest = Math.max(
+            longest,
+            (at[from * 2] - at[to * 2]) ** 2 + (at[from * 2 + 1] - at[to * 2 + 1]) ** 2,
+          );
+        }
+
+        if (longest > THIN * Math.abs(area(at, a, b, c))) {
+          continue;
+        }
+      }
+
+      kept.push(a, b, c);
+      covered.fill(0);
+      cover(covered, width, height, bits, at, a, b, c);
+      each();
+    }
+
+    fill.indices = Uint32Array.from(kept);
+  };
+
+  /** A step taken here as a stencil takes it, and named for the kernel. */
+  const step = (fill: Fill, masks: number, mask?: "push" | "pop") => {
+    fill.masks = masks;
+    fill.mask = mask;
+    steps.push(fill);
+    if (mask) {
+      // Pushed, the samples at the count before it are raised; popped, those at the count with it
+      // lowered. Raised or lowered, a sample is no longer at that count for the next triangle.
+      const from = mask === "push" ? masks : masks + 1;
+      const to = mask === "push" ? masks + 1 : masks;
+      triangles(fill, () => {
+        for (let i = 0; i < counts.length; i++) {
+          if (covered[i] && counts[i] === from) {
+            counts[i] = to;
+            stats.masks++;
+          }
+        }
+      });
+
+      return;
+    }
+
+    const color = fill.colors[0];
+    const alpha = color >>> 24;
+    triangles(fill, () => {
+      for (let i = 0; i < counts.length; i++) {
+        if (!covered[i]) {
+          continue;
+        }
+
+        if (masks !== 0 && counts[i] !== masks) {
+          stats.kept++;
+          continue;
+        }
+
+        const d = expected[i];
+        const over = (c: number, shift: number) =>
+          Math.round((c * alpha + ((d >>> shift) & 0xff) * (255 - alpha)) / 255) << shift;
+        expected[i] =
+          (over(255, 24) |
+            over(color & 0xff, 16) |
+            over((color >>> 8) & 0xff, 8) |
+            over((color >>> 16) & 0xff, 0)) >>>
+          0;
+      }
+    });
+  };
+
+  // One round in four begins within masks of the whole target up to the last counts a byte
+  // holds, where the masks after them reach 255, which is as far as a mask is pushed.
+  let depth = 0;
+  const open: Fill[] = [];
+  if (round % 32 === 6) {
+    for (let k = 250 + below(5); k > 0; k--) {
+      open.push(shape(1, true));
+      step(open[depth], depth++, "push");
+    }
+
+    stats.chains++;
+  }
+
+  for (let k = 6 + below(9); k > 0; k--) {
+    const kind = random();
+    if (kind < 0.4) {
+      step(shape(below(4), false), depth);
+    } else if (kind < 0.65 && depth < 255) {
+      open.push(shape(below(4), true));
+      step(open[depth], depth++, "push");
+    } else if (kind < 0.85 && depth > 0) {
+      // Popped by the triangles that pushed it, or by others, which leaves counts behind.
+      const own = open.pop() as Fill;
+      step(random() < 0.8 ? { ...own } : shape(below(4), true), --depth, "pop");
+    } else {
+      // At a count that is not the masks pushed: a fill within others, a mask over others, a
+      // pop of none.
+      const masks = Math.max(0, Math.min(254, depth - 2 + below(5)));
+      const mask = ([undefined, "push", "pop"] as const)[below(3)];
+      step(shape(below(4), mask !== undefined), masks, mask);
+      stats.miscounted++;
+    }
+  }
+
+  assert.deepEqual(draw(plain, target, steps), expected, `round ${round}: masks counted`);
+  assert.deepEqual(draw(exact, target, steps), expected, `round ${round}: sample by sample`);
+  stats.masked++;
+}
+
+/**
+ * A scene's fills with masks among them: some of the fills masks pushed, of their triangles
+ * alone, the fills after them within, and popped later, by theirs or by another's, or never;
+ * and in an odd scene at counts of any sort.
+ */
+function stencilled(fills: Fill[], odd: boolean): Fill[] {
+  const out: Fill[] = [];
+  const open: Fill[] = [];
+  for (const fill of fills) {
+    const kind = random();
+    if (kind < 0.3 && open.length < 6) {
+      out.push({ ...fill, mask: "push", masks: open.length });
+      open.push(fill);
+    } else if (kind < 0.45 && open.length > 0) {
+      const own = open.pop() as Fill;
+      out.push({ ...(random() < 0.8 ? own : fill), mask: "pop", masks: open.length });
+    } else {
+      out.push({ ...fill, masks: open.length });
+    }
+  }
+
+  while (open.length > 0 && random() < 0.6) {
+    out.push({ ...(open.pop() as Fill), mask: "pop", masks: open.length });
+  }
+
+  for (const fill of out) {
+    if (odd && random() < 0.3) {
+      // A mask is pushed after 254 at most; a fill lies within 255.
+      fill.masks = [0, 1, 254, below(255), fill.mask ? 254 : 255][below(5)];
+    }
+  }
+
+  stats.stencilled++;
+
+  return out;
+}
+
 /** Fills of every kind: triangles within, across and along the target, colours and rows of all sorts. */
 function scene(w: number, h: number, odd: boolean): Fill[] {
   const fills: Fill[] = [];
@@ -852,7 +1100,8 @@ function scenes(round: number, odd: boolean): void {
   const w = 1 + below(Math.floor(64 / n));
   const h = 1 + below(Math.floor(48 / n));
   const clear = [0, 0xff336699, 0x80402010][below(3)];
-  const fills = scene(w, h, odd);
+  const drawn = scene(w, h, odd);
+  const fills = random() < 0.5 ? stencilled(drawn, odd) : drawn;
   const target: RasterTarget = {
     width: w,
     height: h,
@@ -1194,6 +1443,35 @@ function refusals(): void {
   assert.ok(!attempt(good, triangle, 1));
   assert.ok(!attempt(good, triangle, -1));
   assert.ok(!attempt(good, triangle, 0, new Uint32Array(63)));
+
+  // A count of masks is a whole number a byte holds, and a mask is pushed after 254 at most.
+  const counted = (masks: number, mask?: "push" | "pop", other: Partial<Fill> = {}, row = 0) => {
+    const fill = { ...triangle, ...other };
+    kernel.begin(good);
+    if (mask) {
+      kernel.mask(fill.positions, fill.indices, fill.row, row, fill.flags, masks, mask === "push");
+    } else {
+      kernel.fill(fill.positions, fill.colors, fill.indices, fill.row, 0, 0, null, null, masks);
+    }
+
+    return kernel.finish(out);
+  };
+  for (const masks of [-1, 256, 0.5, 1e10, Number.NaN, Number.NEGATIVE_INFINITY]) {
+    assert.ok(!counted(masks), `a fill within ${masks} masks`);
+    assert.ok(!counted(masks, "push"), `a mask pushed after ${masks}`);
+    assert.ok(!counted(masks, "pop"), `a mask popped after ${masks}`);
+  }
+
+  assert.ok(!counted(255, "push") && !counted(255, "pop"));
+  assert.ok(!counted(0, "push", { positions: new Float32Array(5) }));
+  assert.ok(!counted(0, "push", { flags: 32 }));
+  assert.ok(!counted(0, "push", {}, 1));
+  assert.ok(!counted(0, "pop", {}, -1));
+  assert.ok(out.every((pixel) => pixel === 7));
+  // A fill within 255, a mask after 254 and one popped with none pushed are drawn: nothing.
+  assert.ok(counted(255) && counted(254, "push") && counted(254, "pop") && counted(0, "pop"));
+  assert.ok(out.every((pixel) => pixel === 0));
+  out.fill(7);
   assert.ok(out.every((pixel) => pixel === 7));
   assert.ok(kernel.held, "a refusal let the instance go");
 
@@ -1273,7 +1551,7 @@ function words(): void {
     }
 
     for (let k = 0; k < fills && k < 4; k++) {
-      const at = base + 17 + k * 11;
+      const at = base + 17 + k * 12;
       for (let i = 0; i < 4; i++) {
         memory[at + i] = address();
       }
@@ -1296,6 +1574,11 @@ function words(): void {
       memory[at + 8] = texture;
       memory[at + 9] = side();
       memory[at + 10] = side();
+      // What it is to the stencil: a fill, a mask pushed or popped, or neither, at any count,
+      // the last a byte holds and none among them.
+      const kind = random();
+      const masks = [0, 1, 254, 255, below(256)][below(5)];
+      memory[at + 11] = kind < 0.4 ? 0 : kind < 0.95 ? (below(3) << 8) | masks : word();
     }
   }
 
@@ -1342,6 +1625,7 @@ for (let round = 0; round < cases; round++) {
       break;
     case 6:
       blends(round);
+      masked(round);
       break;
     case 7:
       scenes(round, true);
@@ -1361,9 +1645,14 @@ assert.ok(
   "no texture of one colour, or no clash",
 );
 assert.ok(
+  cases < 200 || (stats.kept > 20 * stats.masked && stats.masks > 100 * stats.masked),
+  `${stats.masks} samples counted and ${stats.kept} kept from fills in ${stats.masked} scenes of masks`,
+);
+assert.ok(cases < 200 || (stats.chains > 0 && stats.miscounted > 0 && stats.stencilled > 0));
+assert.ok(
   cases < 200 || (stats.radial * 4 > stats.gradients && stats.entries > 50 * stats.gradients),
   `${stats.radial} radial fills and ${stats.entries} samples in ${stats.gradients} scenes of gradients`,
 );
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
 );

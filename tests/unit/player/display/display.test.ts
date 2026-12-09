@@ -660,7 +660,9 @@ test("a scrolled object's bounds are its scroll's size at its origin, and its po
   child.scroll = child.scrollRect;
   assert.deepEqual(bounds(child, true), { xMin: 0, yMin: 0, xMax: 50, yMax: 40 });
   assert.deepEqual(toStage(child, null), { a: 2, b: 0, c: 0, d: 2, tx: 80, ty: 10 });
-  assert.deepEqual(bounds(parent, true), { xMin: 80, yMin: 10, xMax: 180, yMax: 90 });
+  // Its parent's bounds hold the rectangle where the object lies, not where its points shift to:
+  // it is drawn there, and Flash's getBounds of the parent answers so (the case draw-clips).
+  assert.deepEqual(bounds(parent, true), { xMin: 100, yMin: 50, xMax: 200, yMax: 130 });
 });
 
 test("a container's frame children are its own children, a leaf's one empty list for all", () => {

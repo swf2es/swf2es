@@ -3,10 +3,12 @@
 // begun, the fills drawn into it named in draw order, and the pixels
 // taken at the end. The fills' arrays are read then, not when they are
 // named, so a draw copies its geometry into the module once and keeps
-// none of it after. Its own instance, as each of the module's wrappers
-// has: one that a draw grew past KEEP_BYTES is held, with its memory,
-// while large draws follow it, and let go of as the first draw far
-// smaller begins, which makes another (or by `release`).
+// none of it after. A mask is fills of its own among them, in draw order
+// too: pushed, then the fills within it, then popped, each fill told how
+// many masks were pushed before it. Its own instance, as each of the
+// module's wrappers has: one that a draw grew past KEEP_BYTES is held,
+// with its memory, while large draws follow it, and let go of as the
+// first draw far smaller begins, which makes another (or by `release`).
 //
 // A textured fill names its texture and where its pixels are (RasterTexture).
 // The instance keeps a copy of each texture a draw named, by its id, and
@@ -137,9 +139,18 @@ const OUT_OF_MEMORY = 1;
 const READY = 2;
 /** raster.zig's band_samples: the samples of a band, which a draw's memory holds one of. */
 const BAND_SAMPLES = 65536;
-/** raster.zig's Params, 17 words, and FillParams, 11. */
+/** raster.zig's Params, 17 words, and FillParams, 12. */
 const PARAMS = 68;
-const FILL = 44;
+const FILL = 48;
+/** FillParams' stencil word above its count of masks: a mask's fill pushed, and one popped. */
+const MASK_PUSH = 1 << 8;
+const MASK_POP = 2 << 8;
+/** The most masks a sample's count holds, a byte's as the GPU's stencil is. */
+const MASKS_MOST = 255;
+/** The most fills whose lists keep their room from one draw to the next (forget). */
+const FILLS_KEPT = 64;
+const NO_FLOATS = new Float32Array(0);
+const NO_WORDS = new Uint32Array(0);
 /** A row's floats (render's ROW_FLOATS): the transform, the gradient's two, the colour transform. */
 const ROW_FLOATS = 16;
 /** The most a draw copies in; the module's memory holds its textures and what it sets up besides. */
@@ -172,13 +183,18 @@ export class RasterKernel {
   // Its fills, each list's i-th one's.
   private count = 0;
   private readonly positions: Float32Array[] = [];
-  private readonly colors: Uint32Array[] = [];
+  /** None for a mask's fill. */
+  private readonly colors: (Uint32Array | null)[] = [];
   private readonly indices: Uint32Array[] = [];
   private readonly rows: Float32Array[] = [];
   private readonly rowAt: number[] = [];
   private readonly fillFlags: number[] = [];
   private readonly texels: (Float32Array | null)[] = [];
   private readonly textures: (RasterTexture | null)[] = [];
+  /** What each is to the stencil: FillParams' stencil word. */
+  private readonly stencils: number[] = [];
+  /** Whether any fill reads or writes the stencil, which the band then holds. */
+  private stencilled = false;
   /** The textures the draw's fills name, by id. */
   private readonly named = new Map<number, RasterTexture>();
 
@@ -274,6 +290,10 @@ export class RasterKernel {
    * With RASTER_RADIAL and a focal point in the row, the texels are a radial
    * gradient's places. The arrays, the texture's pixels among them, are
    * read by `finish`.
+   *
+   * `masks` is how many masks the fill lies within, those pushed before it
+   * and not yet popped (`mask`), 255 at most: with any, it is drawn only on
+   * the samples all of them cover.
    */
   fill(
     positions: Float32Array,
@@ -284,6 +304,7 @@ export class RasterKernel {
     flags: number,
     texels: Float32Array | null = null,
     texture: RasterTexture | null = null,
+    masks = 0,
   ): void {
     const at = row * ROW_FLOATS;
     const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
@@ -291,6 +312,7 @@ export class RasterKernel {
     if (
       positions.length !== colors.length * 2 ||
       !whole ||
+      !counted(masks) ||
       (sampled && sampled.length !== positions.length) ||
       (texture && !validTexture(texture))
     ) {
@@ -314,12 +336,57 @@ export class RasterKernel {
     this.fillFlags[i] = flags;
     this.texels[i] = sampled;
     this.textures[i] = texture;
+    this.stencils[i] = masks;
+    this.stencilled ||= masks > 0;
     if (texture && !named) {
       this.named.set(texture.id, texture);
     }
 
     this.bytes +=
       colors.length * 12 + indices.length * 4 + ROW_FLOATS * 4 + (sampled ? sampled.length * 4 : 0);
+  }
+
+  /**
+   * A mask's fill, pushed (`push`) or popped: a geometry as `fill` takes
+   * one, of which only where its triangles lie is read, so it has no
+   * colours, and `flags` is 0 or RASTER_SNAP. `masks` is how many masks
+   * were pushed before its own and not yet popped, 254 at most, as a
+   * sample counts 255. A mask is pushed by naming its fills so, before the
+   * fills it masks, which name one mask more; and popped by naming the
+   * same fills again after them, with the same `masks`. Its fills together
+   * cover a sample once however they overlap, and only where the masks
+   * before it do: the GPU's stencil, counted a sample at a time (render's
+   * STENCIL_PUSH and STENCIL_POP).
+   */
+  mask(
+    positions: Float32Array,
+    indices: Uint32Array,
+    rows: Float32Array,
+    row: number,
+    flags: number,
+    masks: number,
+    push: boolean,
+  ): void {
+    const at = row * ROW_FLOATS;
+    const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
+    if (positions.length % 2 !== 0 || !whole || !counted(masks) || masks === MASKS_MOST) {
+      this.invalid = true;
+      return;
+    }
+
+    const i = this.count++;
+    this.positions[i] = positions;
+    this.colors[i] = null;
+    this.indices[i] = indices;
+    this.rows[i] = rows;
+    this.rowAt[i] = at;
+    this.fillFlags[i] = flags;
+    this.texels[i] = null;
+    this.textures[i] = null;
+    // Popped, the count the samples hold has its own mask in it.
+    this.stencils[i] = push ? MASK_PUSH | masks : MASK_POP | (masks + 1);
+    this.stencilled = true;
+    this.bytes += positions.length * 4 + indices.length * 4 + ROW_FLOATS * 4;
   }
 
   /**
@@ -403,7 +470,8 @@ export class RasterKernel {
       textures += this.named.has(held.id) ? 0 : held.bytes;
     }
 
-    if (!this.room(bytes + BAND_SAMPLES * 4 + textures)) {
+    // A band's samples, and their counts of masks where the draw has any.
+    if (!this.room(bytes + BAND_SAMPLES * (this.stencilled ? 5 : 4) + textures)) {
       return REFUSED;
     }
 
@@ -441,15 +509,19 @@ export class RasterKernel {
 
     let block = fills + count * FILL;
     for (let i = 0; i < count; i++) {
-      const colors = this.colors[i] as Uint32Array;
+      const positions = this.positions[i] as Float32Array;
+      const colors = this.colors[i] as Uint32Array | null;
       const indices = this.indices[i] as Uint32Array;
       const f = (fills + i * FILL) >> 2;
       words[f] = block;
-      floats.set(this.positions[i] as Float32Array, block >> 2);
-      block += colors.length * 8;
-      words[f + 1] = block;
-      words.set(colors, block >> 2);
-      block += colors.length * 4;
+      floats.set(positions, block >> 2);
+      block += positions.length * 4;
+      words[f + 1] = colors ? block : 0;
+      if (colors) {
+        words.set(colors, block >> 2);
+        block += colors.length * 4;
+      }
+
       words[f + 2] = block;
       words.set(indices, block >> 2);
       block += indices.length * 4;
@@ -461,7 +533,7 @@ export class RasterKernel {
       }
 
       block += ROW_FLOATS * 4;
-      words[f + 4] = colors.length;
+      words[f + 4] = positions.length / 2;
       words[f + 5] = indices.length;
       words[f + 6] = this.fillFlags[i] as number;
       const texels = this.texels[i];
@@ -476,6 +548,7 @@ export class RasterKernel {
       words[f + 8] = held ? this.keptAt + held.offset : 0;
       words[f + 9] = held ? (held.solid ? 1 : held.width) : 0;
       words[f + 10] = held ? (held.solid ? 1 : held.height) : 0;
+      words[f + 11] = this.stencils[i] as number;
     }
 
     const answer = wasm.rasterDraw(input);
@@ -504,20 +577,41 @@ export class RasterKernel {
     return READY;
   }
 
-  /** The fills named let go of, and their arrays with them. */
+  /**
+   * The fills named let go of, and their arrays with them. A few are let go
+   * of where they lie in the lists, which then keep their room for the next
+   * draw's: a list cut to no length is given new room as it is next written,
+   * some 45 ns a list in V8, which over these was a quarter of a small
+   * draw's time. The numbers' lists hold nothing to let go of.
+   */
   private forget(): void {
+    const count = this.count;
     this.count = 0;
     this.bytes = 0;
     this.invalid = false;
-    this.positions.length = 0;
-    this.colors.length = 0;
-    this.indices.length = 0;
-    this.rows.length = 0;
-    this.rowAt.length = 0;
-    this.fillFlags.length = 0;
-    this.texels.length = 0;
-    this.textures.length = 0;
+    this.stencilled = false;
     this.named.clear();
+    if (count > FILLS_KEPT) {
+      this.positions.length = 0;
+      this.colors.length = 0;
+      this.indices.length = 0;
+      this.rows.length = 0;
+      this.rowAt.length = 0;
+      this.fillFlags.length = 0;
+      this.texels.length = 0;
+      this.textures.length = 0;
+      this.stencils.length = 0;
+      return;
+    }
+
+    for (let i = 0; i < count; i++) {
+      this.positions[i] = NO_FLOATS;
+      this.colors[i] = null;
+      this.indices[i] = NO_WORDS;
+      this.rows[i] = NO_FLOATS;
+      this.texels[i] = null;
+      this.textures[i] = null;
+    }
   }
 
   /** Whether the instance holds a copy of a texture the draw names none of. */
@@ -692,6 +786,11 @@ export class RasterKernel {
       this.floats = new Float32Array(buffer);
     }
   }
+}
+
+/** Whether `masks` is a count of masks a sample holds: a whole number, 255 at most. */
+function counted(masks: number): boolean {
+  return Number.isInteger(masks) && masks >= 0 && masks <= MASKS_MOST;
 }
 
 /** Whether `texture` is one the module reads: whole sizes within its limit, and pixels for them. */
