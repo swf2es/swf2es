@@ -731,6 +731,26 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 3600,
   },
   {
+    // Masks, scroll rectangles and nine-slice objects drawn into bitmaps (scripts/DrawClips.as):
+    // scenes whose edges lie on whole pixels, under masks one within another, scroll rectangles
+    // and a nine-slice grid, drawn at low and at high quality and through a clipRect, traced,
+    // with the bounds a draw of a scrolled object's parent goes by; and a sheet of round and
+    // turned masks, scroll rectangles under matrices and nine-slice plates at each quality, and
+    // through a matrix, a colour transform and a clipRect, shown live and drawn. The scenes
+    // traced are Flash's exactly, shown too. On the sheets the masks' and the plates' round
+    // edges are each rasteriser's own, most at low and medium quality, where a pixel is all or
+    // a quarter of a fill; through the matrix a checker's texels fall a pixel to either side,
+    // and a scroll rectangle off whole pixels lies a part of a pixel from where Flash has it:
+    // some 5,100 channels in all.
+    name: "draw-clips",
+    swf: (abc) => bare(abc, 1, "DrawClips", 894, 266),
+    script: "DrawClips",
+    frames: 3,
+    capture: [3],
+    tolerance: 32,
+    maxOutliers: 5400,
+  },
+  {
     name: "palette-compare",
     swf: (abc) => bare(abc, 1, "PaletteCompare"),
     script: "PaletteCompare",

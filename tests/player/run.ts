@@ -94,6 +94,10 @@ const CPU_CASES = [
   // Slice 2b, gradients.
   "draw-gradients",
   "line-close",
+  // Slice 3a, masks and scroll rectangles.
+  "draw-clips",
+  "hidden-render-groups",
+  "text-snapshot-selection",
 ];
 
 /**
@@ -110,6 +114,7 @@ const CHECK_CASES = [
   "bitmap-rects",
   "blend-nested-invert",
   "displacement-draw",
+  "draw-clips",
   "draw-erase",
   "draw-gradients",
   "draw-idle",

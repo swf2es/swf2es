@@ -55,14 +55,9 @@ const NOT_IN_NODE: Record<string, string> = {
   "draw-root-blend":
     "traces pixels of draws in blend modes, which the CPU drawer draws as nothing " +
     "till blend layers (slice 4a)",
-  "hidden-render-groups":
-    "traces pixels of a masked draw, which the CPU drawer draws as nothing till masks (slice 3a)",
   "short-text-field":
     "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
     "draws as nothing till text (slice 4d)",
-  "text-snapshot-selection":
-    "traces pixels of a draw masked by selected static text, which the CPU drawer draws as " +
-    "nothing till masks (slice 3a)",
   "bitmap-encode-jpeg": IMAGES,
   "bitmap-symbols": IMAGES,
   "loader-image-alpha": IMAGES,
