@@ -1,9 +1,10 @@
 // The CPU drawer (@swf2es/player/cpu, the CPU rasterizer's design, #1013,
-// slices 1d and 2a): BitmapData's draws of display objects on the CPU in
-// node, bitmaps and bitmap fills among them, read from their stores as they
-// are now; what it does not draw yet drawn as nothing and counted, its
-// kernel's instance let go of once draws stop coming, as the player's
-// frames tell it.
+// slices 1d, 2a and 2b): BitmapData's draws of display objects on the CPU
+// in node, bitmaps and bitmap fills among them, read from their stores as
+// they are now, and gradients, held to the ramps rampOf builds and to the
+// places radialPixels finds; what it does not draw yet drawn as nothing and
+// counted, its kernel's instance let go of once draws stop coming, as the
+// player's frames tell it.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -14,8 +15,16 @@ import { BitmapStore, type GpuCopy } from "../../../../packages/player/dist/bitm
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
 import { CpuDrawer, cpuDrawer } from "../../../../packages/player/dist/cpu/index.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobject.js";
+import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import {
+  index,
+  leastEntry,
+  radialPixels,
+  radialPlace,
+  ramp,
+} from "../../../../packages/player/dist/display/gradients.js";
 import type { Paint } from "../../../../packages/player/dist/display/shapes.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
@@ -72,21 +81,14 @@ test("its snapshot is premultiplied ARGB, and it never draws into a store itself
 });
 
 test("what the CPU backend does not draw yet is drawn as nothing and counted", () => {
+  // A child in a blend mode, a layer of its own on the GPU.
   const drawer = cpuDrawer();
-  const gradient: Paint = {
-    type: "gradient",
-    radial: false,
-    focal: 0,
-    stops: [
-      { ratio: 0, color: RED },
-      { ratio: 255, color: 0xff0000ff },
-    ],
-    spread: 0,
-    linearRgb: false,
-    matrix: { a: 0.01, b: 0, c: 0, d: 0.01, tx: 7, ty: 8 },
-  };
+  const blended = new Container();
+  const child = square();
+  child.setBlendMode("multiply");
+  blended.addChildAt(child, 0);
   const store = new BitmapStore(20, 20, true, 0xff00ff00);
-  drawDisplayObject(drawer, store, square(gradient), identity, null, "normal", null, 4);
+  drawDisplayObject(drawer, store, blended, identity, null, "normal", null, 4);
   assert.ok(store.pixels.every((p) => p === 0xff00ff00));
   assert.equal(drawer.unsupported, 1);
   assert.equal(drawer.refused, 0);
@@ -360,5 +362,330 @@ test("the player tells the drawer its frames; idle, its kernel's instance goes",
   assert.equal(again[10 * 40 + 15], RED);
   assert.ok(drawer.held);
   player.destroy();
+  drawer.destroy();
+});
+
+type Gradient = Extract<Paint, { type: "gradient" }>;
+type GradientMatrix = Gradient["matrix"];
+
+/** A ramp whose entries name themselves: black to red, entry i's red i. */
+const ENTRIES = [
+  { ratio: 0, color: 0xff000000 },
+  { ratio: 255, color: RED },
+];
+/** Stops of several colours, one half transparent. */
+const COLOURS = [
+  { ratio: 0, color: 0xffff0000 },
+  { ratio: 60, color: 0xff20c040 },
+  { ratio: 150, color: 0x800000ff },
+  { ratio: 255, color: 0xffffffff },
+];
+
+/** A gradient's fill of a rectangle from the origin, `width` by `height`. */
+function gradientShape(paint: Gradient, width: number, height: number): ShapeObject {
+  const shape = new ShapeObject(null);
+  const drawing = new Drawing();
+  drawing.beginFill(paint);
+  drawing.drawRect(0, 0, width, height);
+  drawing.endFill();
+  shape.drawing = drawing;
+  return shape;
+}
+
+/** The gradient square over a box of `width` by `height` at (x, y), turned by `turn`. */
+function boxOf(width: number, height: number, turn = 0, x = 0, y = 0): GradientMatrix {
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  return {
+    a: (cos * width) / 1638.4,
+    b: (sin * width) / 1638.4,
+    c: (-sin * height) / 1638.4,
+    d: (cos * height) / 1638.4,
+    tx: x + width / 2,
+    ty: y + height / 2,
+  };
+}
+
+/** Entry `p` of a ramp spread 0 pad, 1 reflect, 2 repeat, no lower than `least`. */
+function spreadOf(p: number, spread: number, least = 0): number {
+  const wrapped =
+    spread === 2
+      ? ((p % 256) + 256) % 256
+      : spread === 1
+        ? (511 - Math.abs(511 - 2 * (((p % 512) + 512) % 512))) >> 1
+        : Math.max(0, Math.min(255, p));
+
+  return Math.max(least, wrapped);
+}
+
+/**
+ * How far a single float's place may lie from the reference's, in doubles,
+ * for each unit of the largest place among the shape's corners: the
+ * corners' places are single floats, and each sample's is found between
+ * them in single floats, some tens of a float's last place.
+ */
+const FLOAT_ERROR = 4e-6;
+
+/** The corners of a shape `width` by `height` from the origin, each half a pixel back, as a fill samples. */
+function cornersOf(width: number, height: number): number[][] {
+  return [
+    [-0.5, -0.5],
+    [width - 0.5, -0.5],
+    [width - 0.5, height - 0.5],
+    [-0.5, height - 0.5],
+  ];
+}
+
+test("a linear gradient is its ramp's entries along its square, each pixel's at its top left corner", () => {
+  // The square over 256 pixels from the origin: pixel x reads entry x, as Flash's ramps are
+  // read back entry by entry (the gradient-ramps case), through the ramp rampOf builds of
+  // the stops, in RGB and spanned in linear light.
+  const drawer = cpuDrawer();
+  for (const linearRgb of [false, true]) {
+    const stops = COLOURS.map((stop) => ({ ...stop, color: (stop.color | 0xff000000) >>> 0 }));
+    const paint: Gradient = {
+      type: "gradient",
+      radial: false,
+      focal: 0,
+      stops,
+      spread: 0,
+      linearRgb,
+      matrix: boxOf(256, 2),
+    };
+    const pixels = drawer.snapshot(gradientShape(paint, 256, 2), identity, 256, 2, 1);
+    const colors = ramp(stops, linearRgb);
+    assert.deepEqual(Array.from(pixels.subarray(0, 256)), Array.from(colors));
+    assert.deepEqual(Array.from(pixels.subarray(256)), Array.from(colors));
+  }
+
+  // Squares of other sizes, turned and moved, the three spreads: each pixel the entry of the
+  // place at its top left corner (index), or the one beside it where that place is within a
+  // single float's error of the edge between two; and before the ramp's start, reflected or
+  // repeated, the entry after within a 256th of its edge, as SwiftShader's sampler cuts a place
+  // in 65536ths of the ramp toward zero (docs/cpu-raster.md, section 3), which the CPU follows.
+  let pixelsRead = 0;
+  let onEdges = 0;
+  const [width, height] = [90, 40];
+  const cases = [
+    { m: boxOf(70, 70, 0, 7.3, 0), spread: 0 },
+    { m: boxOf(33.7, 20, 0.5, 20, 9), spread: 1 },
+    { m: boxOf(21.3, 50, -1.1, 40, 3), spread: 2 },
+    { m: boxOf(300, 300, 2.9, -90, -200), spread: 0 },
+    { m: boxOf(12.5, 12.5, Math.PI / 2, 31, 2), spread: 1 },
+    { m: boxOf(1000, 4, 0.01, -400, 5), spread: 2 },
+  ];
+  for (const { m, spread } of cases) {
+    const paint: Gradient = {
+      type: "gradient",
+      radial: false,
+      focal: 0,
+      stops: ENTRIES,
+      spread,
+      linearRgb: false,
+      matrix: m,
+    };
+    const pixels = drawer.snapshot(gradientShape(paint, width, height), identity, width, height, 1);
+    const det = m.a * m.d - m.b * m.c;
+    // The place along the square in entries: x through the matrix's inverse, 0 to 256 across it.
+    const placeAt = (x: number, y: number) =>
+      (((m.d * (x - m.tx) - m.c * (y - m.ty)) / det + 819.2) / 1638.4) * 256;
+    const error =
+      FLOAT_ERROR *
+      Math.max(256, ...cornersOf(width, height).map(([x, y]) => Math.abs(placeAt(x, y))));
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const place = placeAt(x, y);
+        const drawn = (pixels[y * width + x] >>> 16) & 0xff;
+        assert.equal(pixels[y * width + x] >>> 24, 0xff);
+        pixelsRead++;
+        if (drawn === index(place / 256, spread)) {
+          continue;
+        }
+
+        onEdges++;
+        const cut = place < 0 ? 1 / 256 : 0;
+        const beside = [
+          spreadOf(Math.floor(place - error), spread),
+          spreadOf(Math.floor(place + error + cut), spread),
+        ];
+        assert.ok(beside.includes(drawn), `(${x}, ${y}): entry ${drawn} at place ${place}`);
+      }
+    }
+  }
+
+  assert.equal(pixelsRead, cases.length * width * height);
+  assert.ok(onEdges < pixelsRead / 200, `${onEdges} of ${pixelsRead} pixels on an entry's edge`);
+  assert.equal(drawer.unsupported + drawer.refused, 0);
+  drawer.destroy();
+});
+
+test("a radial gradient is radialPixels', each pixel's place about the focal point rounded to its entry", () => {
+  const drawer = cpuDrawer();
+  const [width, height] = [80, 60];
+  const region = { x: 0, y: 0, width, height };
+  let pixelsRead = 0;
+  let onEdges = 0;
+  const cases = [
+    { m: boxOf(60, 60, 0, 10, 0), focal: 0, spread: 0 },
+    { m: boxOf(60, 60, 0, 10, 0), focal: 0, spread: 1 },
+    { m: boxOf(47, 31, 0.6, 12, 9), focal: 0.5, spread: 0 },
+    { m: boxOf(47, 31, 0.6, 12, 9), focal: -0.75, spread: 2 },
+    { m: boxOf(25, 25, -2, 30, 20), focal: 1, spread: 1 },
+    { m: boxOf(25, 25, -2, 30, 20), focal: -1, spread: 0 },
+    { m: boxOf(400, 300, 1, -100, -100), focal: 0.99, spread: 0 },
+    { m: boxOf(13, 90, 0.2, 33, -10), focal: 0, spread: 2 },
+    { m: boxOf(13, 90, 0.2, 33, -10), focal: 0.3, spread: 1 },
+    // Collapsed, the square has no inverse: the centre's entry throughout.
+    { m: { a: 0, b: 0, c: 0, d: 0, tx: 20, ty: 20 }, focal: 0, spread: 0 },
+    { m: { a: 0.02, b: 0.01, c: 0.04, d: 0.02, tx: -300, ty: 0 }, focal: 0.5, spread: 2 },
+  ];
+  for (const { m, focal, spread } of cases) {
+    const entries = ramp(ENTRIES, false);
+    const fill = { radial: true, focal, spread };
+    const paint: Gradient = {
+      type: "gradient",
+      ...fill,
+      stops: ENTRIES,
+      linearRgb: false,
+      matrix: m,
+    };
+    const pixels = drawer.snapshot(gradientShape(paint, width, height), identity, width, height, 1);
+    const expected = radialPixels(entries, m, focal, spread, region, width, height);
+    const det = m.a * m.d - m.b * m.c || Number.POSITIVE_INFINITY;
+    const least = leastEntry(fill);
+    // A point of the shape on the gradient's square, a unit its radius, as radialPixels finds it.
+    const squareAt = (x: number, y: number) => {
+      const [sx, sy] = [x - m.tx, y - m.ty];
+      return [(m.d * sx - m.c * sy) / det / 819.2, (m.a * sy - m.b * sx) / det / 819.2];
+    };
+    const error =
+      FLOAT_ERROR *
+      Math.max(1, ...cornersOf(width, height).flatMap(([x, y]) => squareAt(x, y).map(Math.abs)));
+    let apart = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const at = y * width + x;
+        pixelsRead++;
+        if (pixels[at] === expected[at]) {
+          continue;
+        }
+
+        // Another entry than radialPixels' only where a point within a single float's error of
+        // the pixel's on the square has it: beside the edge between two entries, or beside
+        // the line through a focal point on the circle, past which the place has no end.
+        apart++;
+        const [px, py] = squareAt(x, y);
+        let [from, to] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+        for (const [ex, ey] of [
+          [0, 0],
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ]) {
+          const place = radialPlace(px + ex * error, py + ey * error, focal) * 256 + 0.5;
+          from = Math.min(from, place * (1 - FLOAT_ERROR) - FLOAT_ERROR);
+          to = Math.max(to, place * (1 + FLOAT_ERROR) + FLOAT_ERROR);
+        }
+
+        const drawn = (pixels[at] >>> 16) & 0xff;
+        let found = to - from >= 512;
+        for (let p = Math.floor(from); !found && p <= Math.floor(to); p++) {
+          found = spreadOf(p, spread, least) === drawn;
+        }
+
+        assert.ok(
+          pixels[at] >>> 24 === 0xff && found,
+          `focal ${focal}, spread ${spread}, (${x}, ${y}): entry ${drawn}, places ${from} to ${to}`,
+        );
+      }
+    }
+
+    onEdges += apart;
+    // The colours themselves, half transparent among them, spanned in linear light: exactly
+    // radialPixels' wherever the entries were.
+    const stops = COLOURS;
+    const colours = drawer.snapshot(
+      gradientShape({ ...paint, stops, linearRgb: true }, width, height),
+      identity,
+      width,
+      height,
+      1,
+    );
+    const colors = ramp(stops, true);
+    for (let at = 0; at < width * height; at++) {
+      const entry = (pixels[at] >>> 16) & 0xff;
+      assert.equal(colours[at], straightOver(colors[entry]), `pixel ${at}, entry ${entry}`);
+    }
+  }
+
+  assert.equal(pixelsRead, cases.length * width * height);
+  assert.ok(onEdges < pixelsRead / 200, `${onEdges} of ${pixelsRead} pixels on an entry's edge`);
+  assert.equal(drawer.unsupported + drawer.refused, 0);
+  drawer.destroy();
+});
+
+/**
+ * A ramp's entry, premultiplied as Flash premultiplies it, as the fill
+ * program draws it over nothing: made straight, a channel at a time, and
+ * premultiplied again by the blend unit, as a bitmap's texel is.
+ */
+function straightOver(entry: number): number {
+  const alpha = entry >>> 24;
+  if (alpha === 0) {
+    return 0;
+  }
+
+  const channel = (shift: number) => {
+    const straight = Math.fround(
+      Math.fround(((entry >>> shift) & 0xff) / 255) / Math.fround(alpha / 255),
+    );
+    return Math.round(Math.min(1, straight) * Math.fround(alpha / 255) * 255);
+  };
+
+  return ((alpha << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)) >>> 0;
+}
+
+test("a gradient under a colour transform that clamps a stop is the ramp of the stops transformed", () => {
+  // Flash transforms the stops and spans the ramp between them (transformsStops): the draw's
+  // colour transform adding red past a byte, the ramp is built again of the stops clamped.
+  const drawer = cpuDrawer();
+  const stops = [
+    { ratio: 0, color: 0xff800000 },
+    { ratio: 255, color: 0xffff00ff },
+  ];
+  const paint: Gradient = {
+    type: "gradient",
+    radial: false,
+    focal: 0,
+    stops,
+    spread: 0,
+    linearRgb: false,
+    matrix: boxOf(256, 1),
+  };
+  const ct = { rMul: 1, gMul: 1, bMul: 0.5, aMul: 1, rAdd: 100, gAdd: 0, bAdd: 0, aAdd: 0 };
+  const store = new BitmapStore(256, 1, true, 0);
+  const shape = gradientShape(paint, 256, 1);
+  const parent = new Container();
+  parent.addChildAt(shape, 0);
+  shape.colorTransform = ct;
+  drawDisplayObject(drawer, store, parent, identity, null, "normal", null, 1);
+  const moved = stops.map(({ ratio, color }) => ({
+    ratio,
+    color:
+      (0xff000000 |
+        (Math.min(255, ((color >>> 16) & 0xff) + 100) << 16) |
+        Math.floor((color & 0xff) * 0.5)) >>>
+      0,
+  }));
+  assert.deepEqual(Array.from(store.pixels), Array.from(ramp(moved, false)));
+  // And drawn itself, its own colour transform no part of the draw: the stops' own ramp.
+  const plain = new BitmapStore(256, 1, true, 0);
+  drawDisplayObject(drawer, plain, shape, identity, null, "normal", null, 1);
+  assert.deepEqual(Array.from(plain.pixels), Array.from(ramp(stops, false)));
+  assert.equal(drawer.unsupported + drawer.refused, 0);
   drawer.destroy();
 });

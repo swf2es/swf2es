@@ -30,8 +30,8 @@ player.destroy();
 
 `BitmapData.draw` of a display object needs a drawer. In node,
 `cpuDrawer()` from `@swf2es/player/cpu` draws on the CPU: solid fills,
-lines, bitmaps and bitmap fills so far. A drawn object holding what it
-cannot draw yet (gradients, masks, or blend modes or filters on anything
+lines, bitmaps, bitmap fills and gradients so far. A drawn object holding
+what it cannot draw yet (masks, or blend modes or filters on anything
 inside it) comes back as nothing, counted in `unsupported`; `draw()`'s own
 colour transform and blend mode arguments do apply. Set it as `scripting.drawer`, and as
 `player.avm1.drawer` for an AVM1 SWF.

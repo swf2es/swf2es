@@ -569,19 +569,31 @@ works SwiftShader's arithmetic: the view
 and unit the WebGL backend's `drawInto` sets for a draw's layer, each
 fill's geometry under its row, snapped where `SNAP` says, and the target
 halved from its samples as `drawSampled` halves it. So far it draws CLEAR
-and RUN of fills of one colour and of textures of their own, bitmaps and
-bitmap fills, under their rows' transforms and colour transforms: a
-texture read as SwiftShader's sampler reads it, nearest or smoothed,
-clamped, repeated or mirrored, and at the stage's pixel where a collapsed
-repeating fill's vertices say so (`TARGET_TEXEL`), by the `uStage`
-`drawInto` sets. `supports` says whether a frame's commands ask for no more
-(no mask, layer, filter, kept or held output, mesh, plane, shader fill,
-radial gradient or advanced text, no texture that is a line of the lines'
-texture, as a gradient's ramp is, a host's image or a kernel's floats, and
-no geometry whose arrays a GPU's copy let go of), and a draw that asks more
-is drawn as nothing and counted (`unsupported`; one the kernel refuses,
-`refused`), for the caller to draw elsewhere or count. An entry whose
-texture is gone draws nothing, as on the GPU.
+and RUN of fills of one colour, of textures of their own, bitmaps and
+bitmap fills, and of gradients, under their rows' transforms and colour
+transforms: a texture read as SwiftShader's sampler reads it, nearest or
+smoothed, clamped, repeated or mirrored, and at the stage's pixel where a
+collapsed repeating fill's vertices say so (`TARGET_TEXEL`), by the
+`uStage` `drawInto` sets. A gradient's ramp, a line of the lines' texture
+on the GPU, is a texture of its own to the kernel, 256 texels by 1: built
+from its record by `rampOf` where it is one (`Textures.addRamp`), once for
+each time the record is set, the entries the GPU builds byte for byte. A
+linear gradient's fill reads it at its texels, a radial one's
+(`RADIAL_FILL`, the kernel's `RASTER_RADIAL`) at each sample's place out
+from the row's focal point, as the radial fill program finds it, in the
+same single floats. `supports` says whether a frame's commands ask for no
+more (no mask, layer, filter, kept or held output, mesh, plane, shader
+fill or advanced text, no texture that is a host's image or a kernel's
+floats, and no geometry whose arrays a GPU's copy let go of), and a draw
+that asks more is drawn as nothing and counted (`unsupported`; one the
+kernel refuses, `refused`), for the caller to draw elsewhere or count. It
+refuses too what no view draws and the lines' texture would answer
+otherwise on the GPU: a line read on no line of its row's or on another's,
+smoothed, at the stage's pixel, or set to another size; a ramp's record of
+no stops or more than 16; and a textured entry whose row holds a focal
+point without `RADIAL_FILL`, which its run's other entries would decide
+the program of. An entry whose texture is gone draws nothing, as on the
+GPU.
 
 A texture's pixels stay its registry's: the CPU backend never lets
 `TextureData.pixels` go as the WebGL backend does once it has uploaded

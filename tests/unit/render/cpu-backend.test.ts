@@ -1,12 +1,14 @@
 // The renderer's CPU backend (@swf2es/render/cpu): what it supports of a
 // frame's commands, and how it draws scene lists built by hand through the
-// raster kernel, as the WebGL backend draws them into a BitmapData. Its
+// raster kernel, as the WebGL backend draws them into a BitmapData, a
+// gradient's ramp built from its record as rampOf builds it. Its
 // exactness against the GPU is the checking drawer's (?drawer=check), and
 // the kernel's own against SwiftShader tests/player/raster-kernel.ts's.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   RASTER_MIRROR,
+  RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
@@ -31,9 +33,15 @@ import {
   PLANE,
   plan,
   RADIAL_FILL,
+  RAMP_BYTES,
+  RAMP_COLORS,
+  RAMP_COUNT,
+  RAMP_LINEAR,
+  RAMP_RATIOS,
   REPEAT,
   Rows,
   RUN,
+  rampOf,
   SceneList,
   SHADED,
   SMOOTH,
@@ -106,7 +114,7 @@ function draw(f: Frame, width: number, height: number, n = 1, background = 0, ta
 
 function supports(f: Frame): boolean {
   plan(f.scene, 0, f.commands);
-  return f.backend.supports(f.commands, f.scene, f.geometries, f.textures);
+  return f.backend.supports(f.commands, f.scene, f.rows, f.geometries, f.textures);
 }
 
 /** A fill of `data` drawn under a new row of `m` and `ct`, with `sampler`'s flags, of `texture`. */
@@ -134,6 +142,75 @@ const RED = 0xffff0000;
 const BLUE = 0xff0000ff;
 /** Two texels, red and blue: premultiplied RGBA bytes. */
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
+
+/** A ramp's record (ramps.ts) of `stops`, each a ratio and straight red, green, blue and alpha. */
+function recordOf(stops: number[][], linear = false): Uint8Array {
+  const record = new Uint8Array(RAMP_BYTES);
+  record[RAMP_COUNT] = stops.length;
+  record[RAMP_LINEAR] = linear ? 1 : 0;
+  stops.forEach(([ratio, ...color], i) => {
+    record[RAMP_RATIOS + i] = ratio;
+    record.set(color, RAMP_COLORS + i * 4);
+  });
+
+  return record;
+}
+
+/** The ramp `record` holds as a texture's bytes, premultiplied RGBA: rampOf's entries. */
+function rampBytes(record: Uint8Array): Uint8Array {
+  const bytes = new Uint8Array(1024);
+  rampOf(record, new Uint32Array(256)).forEach((entry, i) => {
+    bytes.set([(entry >> 16) & 0xff, (entry >> 8) & 0xff, entry & 0xff, entry >>> 24], i * 4);
+  });
+
+  return bytes;
+}
+
+/** A ramp whose texels name their entries: entry i opaque, its red i. */
+function entryBytes(): Uint8Array {
+  const bytes = new Uint8Array(1024);
+  for (let i = 0; i < 256; i++) {
+    bytes.set([i, 0, 0, 255], i * 4);
+  }
+
+  return bytes;
+}
+
+/** The entries of entryBytes that opaque pixels read. */
+const entriesOf = (pixels: number[]) => pixels.map((pixel) => (pixel >>> 16) & 0xff);
+
+interface Gradient {
+  m?: number[];
+  ct?: ColorRow | null;
+  /** The spread: 0, REPEAT or MIRROR. */
+  sampler?: number;
+  /** A radial gradient's focal point and least entry; a linear one's has neither. */
+  focal?: number;
+  least?: number;
+}
+
+/**
+ * A gradient's fill of `data`, as the player's view draws one: its texture
+ * read on its line where it is one, and about its focal point where the
+ * gradient is radial. The row's index.
+ */
+function gradient(f: Frame, data: GeometryData, texture: number, how: Gradient = {}): number {
+  const id = f.geometries.add(data).id;
+  const m = how.m ?? [1, 0, 0, 1, 0, 0];
+  const row = f.rows.add(m[0], m[1], m[2], m[3], m[4], m[5], how.ct ?? null);
+  const line = f.textures.lineOf(texture);
+  if (line >= 0) {
+    f.rows.line(row, line);
+  }
+
+  if (how.focal !== undefined) {
+    f.rows.radial(row, how.focal, how.least ?? 0);
+  }
+
+  const radial = how.focal !== undefined ? RADIAL_FILL : 0;
+  f.scene.draw(id, row, NORMAL, texture, (how.sampler ?? 0) | radial);
+  return row;
+}
 
 test("it supports CLEAR and RUN of fills, snapped or not, of one colour or a texture's", () => {
   const f = frame();
@@ -177,17 +254,14 @@ test("it refuses every other command, flag and kind of fill", () => {
     assert.ok(!supports(f), why);
   };
 
-  for (const sampler of [MESH, PLANE, SHADED, RADIAL_FILL]) {
+  for (const sampler of [MESH, PLANE, SHADED]) {
     refused((f) => fill(f, rectangle(0, 0, 1, 1), undefined, null, sampler), `sampler ${sampler}`);
   }
 
-  // Textures that are no bytes of their own: a line of the lines' texture, as a gradient's
-  // ramp is, drawn or built from its record; a host's image; a kernel's floats; and bytes for
+  // Textures that are no bytes of their own: a host's image; a kernel's floats; and bytes for
   // fewer texels than its size, or a side past the kernel's.
   const texture = (add: (f: Frame) => number, why: string) =>
     refused((f) => fill(f, textured(0, 0, 1, 1), undefined, null, 0, add(f)), why);
-  texture((f) => f.textures.addLine(new Uint8Array(1024))?.id ?? -1, "a line texture");
-  texture((f) => f.textures.addRamp(new Uint8Array(128))?.id ?? -1, "a ramp's record");
   texture((f) => f.textures.addSource(2, 2, {}).id, "a host's image");
   texture((f) => f.textures.add(1, 1, new Float32Array(4)).id, "floats");
   texture((f) => f.textures.add(2, 2, new Uint8Array(12)).id, "bytes for three texels of four");
@@ -475,7 +549,7 @@ test("a run leaves out its entries that are no draw, and draws whose geometry is
   fill(f, rectangle(2, 0, 3, 1));
   f.commands.push(CLEAR, f.commands.param4(0, 0, 0, 0));
   f.commands.push(RUN, 0, f.scene.length, NORMAL);
-  assert.ok(f.backend.supports(f.commands, f.scene, f.geometries, f.textures));
+  assert.ok(f.backend.supports(f.commands, f.scene, f.rows, f.geometries, f.textures));
   const drawn = f.backend.snapshotArgb(
     f.commands,
     f.scene,
@@ -803,4 +877,263 @@ test("textured fills are drawn as the kernel draws them given the texels, flags 
   }
 
   assert.ok(covered > 2000, `${covered} pixels drawn`);
+});
+
+test("a linear gradient's fill reads its ramp, built from its record as rampOf builds it", () => {
+  // Three opaque stops, in RGB and spanned in linear light: 256 pixels a texel each are the
+  // ramp's entries, whichever line of the lines' texture the GPU would keep it on.
+  const stops = [
+    [0, 255, 0, 0, 255],
+    [100, 0, 255, 0, 255],
+    [255, 10, 20, 255, 255],
+  ];
+  const over = [0, 0, 256, 0, 256, 1, 0, 1];
+  for (const linear of [false, true]) {
+    const f = frame();
+    f.textures.addLine(new Uint8Array(1024));
+    const record = recordOf(stops, linear);
+    const ramp = f.textures.addRamp(record)?.id ?? -1;
+    assert.equal(f.textures.lineOf(ramp), 1);
+    gradient(f, textured(0, 0, 256, 1, over), ramp);
+    assert.ok(supports(f));
+    assert.deepEqual(draw(f, 256, 1), Array.from(rampOf(record, new Uint32Array(256))));
+    assert.equal(f.backend.unsupported + f.backend.refused, 0);
+    // The record stays the registry's, as a texture's pixels do.
+    assert.equal(f.textures.get(ramp)?.pixels, record);
+  }
+
+  // Stops of every alpha, going back, of no width and past the ramp's end, padded, repeated and
+  // reflected, under a colour transform, at 1 and 2 samples a side: each draw that of a texture
+  // of its own holding rampOf's entries.
+  let seed = 5;
+  const rand = (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  let drawn = 0;
+  for (let k = 0; k < 40; k++) {
+    const count = 1 + rand(16);
+    let ratio = 0;
+    const record = recordOf(
+      Array.from({ length: count }, () => {
+        ratio = Math.max(0, Math.min(255, ratio + rand(80) - 10));
+        return [ratio, rand(256), rand(256), rand(256), k & 1 ? 255 : rand(256)];
+      }),
+      k % 3 === 0,
+    );
+    const how: Gradient = {
+      sampler: [0, REPEAT, MIRROR][k % 3],
+      m: [1.5, 0.25, -0.25, 1.5, 1, 1],
+      ct:
+        k & 2
+          ? { rMul: 0.5, gMul: 1, bMul: 1, aMul: 0.75, rAdd: 0.1, gAdd: 0, bAdd: 0, aAdd: 0 }
+          : null,
+    };
+    const from = rand(600) - 300;
+    const data = textured(0, 0, 12, 4, [
+      from,
+      0,
+      from + 200 + rand(600),
+      0,
+      from + 300,
+      1,
+      from,
+      1,
+    ]);
+    const [a, b] = [frame(), frame()];
+    gradient(a, data, a.textures.addRamp(record)?.id ?? -1, how);
+    gradient(b, data, b.textures.add(256, 1, rampBytes(record)).id, how);
+    const n = 1 + (k & 1);
+    const pixels = draw(a, 20, 8, n);
+    assert.deepEqual(pixels, draw(b, 20, 8, n), `ramp ${k}`);
+    assert.equal(a.backend.unsupported + a.backend.refused, 0);
+    drawn += pixels.filter((pixel) => pixel !== 0).length;
+  }
+
+  assert.ok(drawn > 2000, `${drawn} pixels drawn`);
+});
+
+test("a radial gradient's fill reads its ramp at each sample's place, no lower than its row's least entry", () => {
+  // Eight pixels out from the centre of a circle of radius 16: entry 256 times each place and
+  // a half, cut, on whichever line the ramp is.
+  const f = frame();
+  f.textures.addLine(new Uint8Array(1024));
+  const ramp = f.textures.addLine(entryBytes())?.id ?? -1;
+  const out = [0, 0, 0.5, 0, 0.5, 0, 0, 0];
+  const radial = (how: Gradient, texels = out) => {
+    f.scene.reset();
+    gradient(f, textured(0, 0, 8, 1, texels), ramp, how);
+    assert.ok(supports(f));
+    return entriesOf(draw(f, 8, 1));
+  };
+  assert.deepEqual(radial({ focal: 0 }), [8, 24, 40, 56, 72, 88, 104, 120]);
+  assert.deepEqual(radial({ focal: 0, least: 30 }), [30, 30, 40, 56, 72, 88, 104, 120]);
+  const past = [0.75, 0, 2.75, 0, 2.75, 0, 0.75, 0];
+  assert.deepEqual(radial({ focal: 0 }, past), [224, 255, 255, 255, 255, 255, 255, 255]);
+  assert.deepEqual(
+    radial({ focal: 0, sampler: MIRROR }, past),
+    [224, 223, 159, 95, 31, 32, 96, 160],
+  );
+  assert.deepEqual(
+    radial({ focal: 0, sampler: REPEAT }, past),
+    [224, 32, 96, 160, 224, 32, 96, 160],
+  );
+  const across = [-1, 0, 1, 0, 1, 0, -1, 0];
+  assert.deepEqual(radial({ focal: 0.5 }, across), [235, 192, 149, 107, 64, 21, 64, 192]);
+  assert.deepEqual(radial({ focal: -0.5 }, across), [192, 64, 21, 64, 107, 149, 192, 235]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+
+  // A ramp that found no line, a texture of its own: the same entries, with no line in its row.
+  const own = f.textures.add(256, 1, entryBytes()).id;
+  f.scene.reset();
+  const row = gradient(f, textured(0, 0, 8, 1, out), own, { focal: 0 });
+  assert.equal(f.rows.data[row * 16 + 6], 0);
+  assert.deepEqual(entriesOf(draw(f, 8, 1)), [8, 24, 40, 56, 72, 88, 104, 120]);
+
+  // It is the kernel's radial fill, given the row: the same draw by hand.
+  const kernel = new RasterKernel();
+  kernel.begin({ width: 8, height: 1, samples: 1, view: [0.25, 2, -1, -1], unit: 1, clear: 0 });
+  const data = textured(0, 0, 8, 1, across);
+  f.scene.reset();
+  const at = gradient(f, data, ramp, { focal: 0.25, least: 3, sampler: MIRROR });
+  kernel.fill(
+    data.positions,
+    data.colors,
+    data.indices,
+    f.rows.data,
+    at,
+    RASTER_RADIAL | RASTER_MIRROR,
+    data.texels,
+    { id: 1, generation: 1, version: 1, width: 256, height: 1, pixels: entryBytes(), fill: 0 },
+  );
+  const byHand = new Uint32Array(8);
+  assert.ok(kernel.finish(byHand));
+  assert.deepEqual(draw(f, 8, 1), Array.from(byHand));
+});
+
+test("a ramp is built again only for a record set since, and let go of with its texture", () => {
+  const f = frame();
+  const backend = f.backend;
+  const red = recordOf([[0, 255, 0, 0, 255]]);
+  const blue = recordOf([[0, 0, 0, 255, 255]]);
+  const ramp = f.textures.addRamp(red)?.id ?? -1;
+  gradient(f, textured(0, 0, 2, 1), ramp);
+  assert.deepEqual(draw(f, 2, 1), [RED, RED]);
+  assert.equal(backend.textureCopies, 1);
+  assert.equal(backend.textureBytes, 1024);
+  for (let k = 0; k < 3; k++) {
+    assert.deepEqual(draw(f, 2, 1), [RED, RED]);
+  }
+
+  assert.equal(backend.textureCopies, 1);
+
+  // Refilled from another record, as a gradient's is for another colour transform taken into
+  // its stops, or the same bytes changed in place: built and copied once more each time.
+  f.textures.refill(ramp, 256, 1, blue);
+  assert.deepEqual(draw(f, 2, 1), [BLUE, BLUE]);
+  assert.equal(backend.textureCopies, 2);
+  blue.set([0, 255, 0, 255], RAMP_COLORS);
+  assert.deepEqual(draw(f, 2, 1), [BLUE, BLUE], "not set, not built again");
+  f.textures.refill(ramp, 256, 1, blue);
+  assert.deepEqual(draw(f, 2, 1), [0xff00ff00, 0xff00ff00]);
+  assert.equal(backend.textureCopies, 3);
+
+  // The instance let go of, the ramp is built for the next from the record the registry holds.
+  backend.release();
+  assert.deepEqual(draw(f, 2, 1), [0xff00ff00, 0xff00ff00]);
+  assert.equal(backend.textureCopies, 4);
+
+  // Removed, and its id and line another ramp's: that one's record is built, not the ramp before.
+  f.textures.remove(ramp);
+  const next = f.textures.addRamp(red)?.id ?? -1;
+  assert.equal(next, ramp);
+  assert.deepEqual(draw(f, 2, 1), [RED, RED]);
+  assert.equal(backend.textureCopies, 5);
+  assert.equal(backend.textureBytes, 1024);
+});
+
+test("it refuses a gradient's fill it would not read as the GPU reads the lines' texture", () => {
+  const supported = (build: (f: Frame) => void) => {
+    const f = frame();
+    f.textures.addLine(entryBytes());
+    build(f);
+    return supports(f);
+  };
+  const line = (f: Frame) => f.textures.addLine(entryBytes())?.id ?? -1;
+  const quad = () => textured(0, 0, 2, 1);
+  assert.ok(supported((f) => gradient(f, quad(), line(f))));
+  assert.ok(supported((f) => gradient(f, quad(), line(f), { focal: 0.5, sampler: REPEAT })));
+  assert.ok(
+    supported((f) =>
+      gradient(f, quad(), f.textures.addRamp(recordOf([[0, 1, 2, 3, 4]]))?.id ?? -1),
+    ),
+  );
+
+  // A record of no stops or more than a ramp has, or shorter than a record: what the GPU's
+  // builder makes of those is its own.
+  for (const count of [0, 17, 255]) {
+    const record = recordOf([[0, 1, 2, 3, 4]]);
+    record[RAMP_COUNT] = count;
+    assert.ok(
+      !supported((f) => gradient(f, quad(), f.textures.addRamp(record)?.id ?? -1)),
+      `${count} stops`,
+    );
+  }
+
+  assert.ok(
+    !supported((f) =>
+      gradient(f, quad(), f.textures.addRamp(new Uint8Array(64).fill(1))?.id ?? -1),
+    ),
+    "half a record",
+  );
+
+  // A line read on no line or another's, where the GPU reads the lines' texture's other rows.
+  assert.ok(!supported((f) => fill(f, quad(), undefined, null, 0, line(f))), "no line in its row");
+  assert.ok(
+    !supported((f) => {
+      const row = gradient(f, quad(), line(f));
+      f.rows.line(row, 0);
+    }),
+    "another's line",
+  );
+  // Smoothed, it would be mixed with the lines beside it.
+  assert.ok(!supported((f) => gradient(f, quad(), line(f), { sampler: SMOOTH })), "smoothed");
+  // At the stage's pixel the GPU reads the lines' texture as the stage's.
+  const onStage = new Array(8).fill(TARGET_TEXEL);
+  assert.ok(!supported((f) => gradient(f, textured(0, 0, 2, 1, onStage), line(f))), "on the stage");
+  // A line set to another size is no line of 256 texels.
+  assert.ok(
+    !supported((f) => {
+      const id = line(f);
+      f.textures.set(id, 2, 1, Uint8Array.from(RED_BLUE));
+      gradient(f, quad(), id);
+    }),
+    "a line of two texels",
+  );
+
+  // A row with a focal point whose entry is no radial gradient's: the run's other entries say
+  // which program draws it. A texture of its own is refused so too.
+  const stray = (f: Frame, texture: number) => {
+    const row = gradient(f, quad(), texture);
+    f.rows.radial(row, 0.5);
+  };
+  assert.ok(!supported((f) => stray(f, line(f))), "a focal point without the flag");
+  assert.ok(!supported((f) => stray(f, f.textures.add(2, 1, Uint8Array.from(RED_BLUE)).id)));
+  // A row's seventh float below a radial gradient's least: its fill reads its texels' own line.
+  assert.ok(
+    !supported((f) => {
+      const row = gradient(f, quad(), line(f), { focal: 0 });
+      f.rows.data[row * 16 + 7] = 0.5;
+    }),
+    "half a focal point",
+  );
+
+  // An untextured fill's row and flags say nothing, as on the GPU.
+  assert.ok(
+    supported((f) => {
+      fill(f, rectangle(0, 0, 1, 1), undefined, null, RADIAL_FILL);
+      f.rows.radial(f.rows.count - 1, 0.5, 8);
+      f.rows.line(f.rows.count - 1, 7);
+    }),
+  );
 });
