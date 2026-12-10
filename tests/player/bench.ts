@@ -2852,7 +2852,8 @@ if (args.includes("--node")) {
     json: args.includes("--json"),
     digest: args.includes("--digest"),
   });
-  process.exit(0);
+  // benchNode sets exitCode where the runs drew different pixels.
+  process.exit(process.exitCode ?? 0);
 }
 
 const result = await benchPlayer(swf, frames, {
