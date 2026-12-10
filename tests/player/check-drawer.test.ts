@@ -151,6 +151,11 @@ test("a draw's filtered layers are compared at their tolerance, a share of their
   assert.equal(nested.mismatches.length, 0);
   assert.equal(nested.filtered.pixels, size);
 
+  // A layer wholly off the draw has no pixels, and shares none.
+  const off = drawn(0, [size + 10, 0, 5, 1]);
+  assert.equal(off.filtered.pixels, 0);
+  assert.equal(off.filtered.share, 0);
+
   // A draw with none is held to the tolerance of the rest.
   const cpu = cpuDrawer(() => Uint32Array.of(0xff33669a));
   const checking = new CheckingDrawer(gpuDrawer(solid(0xff336699)).drawer, cpu.drawer);

@@ -47,10 +47,14 @@ interface Measure {
 /**
  * How many of the filtered pixels' channels of a draw with no filter that
  * reads straight colour may be past FILTERED_TOLERANCE, and how far apart
- * any may be, as SwiftShader measures them (600 draws): 33.1 in 1,000, and
- * 35, where a gradient filter's alpha a level apart picks the next entry
- * of a table that steps steeply there (case 18's 20, a gradient glow's
- * stops 8 entries apart); a blur and a shadow 9.
+ * any may be, as SwiftShader measures them (600 draws). The share, 33.1 in
+ * 1,000, is random case 52's: a blur in a nested layer, then a drop shadow
+ * of distance 0, strength 3.5 and hideObject, whose strength multiplies the
+ * GPU's float blur's rounding against adl's integer steps (9 apart at
+ * most). The furthest, 35, is case 61's (a blur, a gradient glow, add) and
+ * the other gradient filters': an alpha a level apart takes the next entry
+ * of their table of 256, which steps steeply where two stops lie close
+ * (case 18's 20, a gradient glow's stops 8 entries apart).
  */
 const PLAIN_OUTLIERS = 34 / 1000;
 const PLAIN_FURTHEST = 35;

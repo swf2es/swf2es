@@ -229,7 +229,11 @@ export class CheckingDrawer implements Drawer {
       filtered.draws++;
       filtered.pixels += filteredPixels;
       filtered.outliers += d.outliers;
-      filtered.share = Math.max(filtered.share, d.outliers / filteredPixels);
+      // A chain may run on a layer wholly off the draw, which leaves no pixels to share.
+      if (filteredPixels > 0) {
+        filtered.share = Math.max(filtered.share, d.outliers / filteredPixels);
+      }
+
       filtered.maxDifference = Math.max(filtered.maxDifference, d.filteredMax);
       outliers = d.outliers + d.outside;
       maxDifference = d.maxDifference;

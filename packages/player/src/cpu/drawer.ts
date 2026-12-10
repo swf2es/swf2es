@@ -117,6 +117,9 @@ export class CpuDrawer implements Drawer {
     samples: number,
   ): Uint32Array {
     const backend = this.backend;
+    // A draw the backend never runs, too large or refused by drawAlone, has no filtered layers:
+    // left as they were, the checking drawer would hold it to the last draw's.
+    backend.filteredRects.length = 0;
     // As the view's drawAlone refuses it: clear, which it would give back uncounted.
     if (width > 0 && height > 0 && Math.max(width, height) > backend.textureLimit) {
       this.tooLarge++;

@@ -342,6 +342,25 @@ test("a texture limit below the draw's samples takes fewer, as on a GPU", () => 
   coarse.destroy();
 });
 
+test("a draw's filtered layers are its own, none for one too large to draw", () => {
+  const drawer = cpuDrawer({ textureLimit: 40 });
+  const blurred = new Container();
+  const child = square();
+  child.filters = [{ ...filterDefaults("blur"), blurX: 4, blurY: 4 }];
+  blurred.addChildAt(child, 0);
+  drawer.snapshot(blurred, identity, 20, 20, 1);
+  assert.equal(drawer.filteredRects.length, 4);
+
+  // Past the limit the backend never runs: no rects, not the last draw's.
+  drawer.snapshot(blurred, identity, 41, 20, 1);
+  assert.equal(drawer.filteredRects.length, 0);
+  drawer.snapshot(blurred, identity, 20, 20, 1);
+  assert.equal(drawer.filteredRects.length, 4);
+  drawer.snapshot(square(), identity, 20, 20, 1);
+  assert.equal(drawer.filteredRects.length, 0);
+  drawer.destroy();
+});
+
 const codegen = await createCodegen(
   await WebAssembly.compile(
     await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
