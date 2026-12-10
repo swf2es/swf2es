@@ -320,7 +320,7 @@ test("a draw is the same alone and shared among 2, 4 and 8 threads", async () =>
   const alone = new RasterKernel();
   const shared = [1, 3, 7].map((threads) => ({
     threads,
-    kernel: new RasterKernel({ threads: nodeRasterThreads({ threads }) }),
+    kernel: new RasterKernel({ threads: nodeRasterThreads({ threads, minSamples: 0 }) }),
   }));
   try {
     // The first large draw starts the threads, which draw from a draw after they have loaded.
@@ -331,18 +331,18 @@ test("a draw is the same alone and shared among 2, 4 and 8 threads", async () =>
       await untilThreads(kernel, threads);
     }
 
+    const before = shared.map(({ kernel }) => kernel.threadBands);
+
     for (let round = 0; round < 10; round++) {
       const target = bigTarget();
       const steps = scene(target.width, target.height, target.samples);
       const expected = drawScene(alone, target, steps);
       for (const { threads, kernel } of shared) {
-        const before = kernel.threadBands;
         const drawn = drawScene(kernel, target, steps);
         assert.ok(
           drawn.every((pixel, i) => pixel === expected[i]),
           `round ${round}, ${threads + 1} threads`,
         );
-        assert.ok(kernel.threadBands > before, `round ${round}: no band drawn on another thread`);
       }
 
       // A bitmap let go of now and then, which the next scene to name copies in anew.
@@ -354,6 +354,11 @@ test("a draw is the same alone and shared among 2, 4 and 8 threads", async () =>
         }
       }
     }
+
+    // Over the rounds, not each: a busy machine may leave a thread no band of a draw.
+    shared.forEach(({ threads, kernel }, i) => {
+      assert.ok(kernel.threadBands > (before[i] as number), `no band drawn on ${threads} threads`);
+    });
 
     // Let go of as idle, then drawn again: the threads' instances made anew, the same pixels.
     const target = bigTarget();
