@@ -529,8 +529,9 @@ test("a band the caller fails ends the draw at once, and the threads draw the ne
 
   for (const fail of [
     () => 0,
+    // As a trap throws: the test's lib has no WebAssembly.RuntimeError type.
     () => {
-      throw new WebAssembly.RuntimeError("unreachable");
+      throw new Error("unreachable");
     },
   ]) {
     const wasm = exportsOf(kernel);
