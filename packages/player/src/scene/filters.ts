@@ -81,6 +81,12 @@ interface Planned {
   wanted: number;
   padding: number;
   inset: number;
+  /**
+   * How far in from the layer's left, top, right and bottom edges the
+   * filter's input lies: the object grown by the filters before it, each
+   * by its rect as generateFilterRect grows it, a shadow toward its side.
+   */
+  box: number[];
 }
 
 /**
@@ -100,7 +106,7 @@ export function planFilters(
     const kind = drawnKind(record);
     if (kind > 0) {
       const wanted = paddingOf(kind, record, units);
-      planned.push({ record, kind, wanted, padding: Math.min(wanted, cap), inset: 0 });
+      planned.push({ record, kind, wanted, padding: Math.min(wanted, cap), inset: 0, box: [] });
     }
   }
 
@@ -112,6 +118,15 @@ export function planFilters(
   for (let i = planned.length - 1; i >= 0; i--) {
     inset += planned[i].padding;
     planned[i].inset = inset;
+  }
+
+  const grown = [0, 0, 0, 0];
+  for (const p of planned) {
+    p.box = grown.map((g) => inset - g);
+    const growth = growthOf(p, units);
+    for (let side = 0; side < 4; side++) {
+      grown[side] += growth[side];
+    }
   }
 
   const passes = planned.map((p) => passOf(p, units, inset));
@@ -313,6 +328,35 @@ function paddingOf(kind: number, f: FilterRecord, units: number): number {
   return Number.isNaN(padding) ? 0 : padding;
 }
 
+/**
+ * How far a filter grows its input each way, left, top, right and bottom,
+ * in the target's units and within its padding: a blur's, glow's, bevel's
+ * and gradient filter's by the rect adl's bitmap of it takes
+ * (filterGrowth), an inner one's and a colour matrix by nothing, the rest
+ * by their padding.
+ */
+function growthOf(p: Planned, units: number): number[] {
+  switch (p.kind) {
+    case COLOR_MATRIX:
+      return [0, 0, 0, 0];
+    case BLUR:
+    case GLOW:
+    case BEVEL:
+    case GRADIENT:
+      // An inner filter draws within what it filters.
+      if (isInner(p.record)) {
+        return [0, 0, 0, 0];
+      }
+
+      return filterGrowth(p.record).map((g) => {
+        const grows = Math.ceil(g * units);
+        return Number.isNaN(grows) ? 0 : Math.max(0, Math.min(p.padding, grows));
+      });
+    default:
+      return [p.padding, p.padding, p.padding, p.padding];
+  }
+}
+
 /** A filter's values, in the order its kind lists them (@swf2es/render's filters.ts). */
 function passOf(p: Planned, units: number, padding: number): Pass {
   const f = p.record;
@@ -384,7 +428,7 @@ function passOf(p: Planned, units: number, padding: number): Pass {
 
     case COLOR_MATRIX: {
       // Column-major for GLSL: column j is input channel j's part of each output.
-      const values = new Float32Array(20);
+      const values = new Float32Array(24);
       for (let row = 0; row < 4; row++) {
         for (let col = 0; col < 4; col++) {
           values[col * 4 + row] = f.matrix[row * 5 + col] || 0;
@@ -393,6 +437,7 @@ function passOf(p: Planned, units: number, padding: number): Pass {
         values[16 + row] = (f.matrix[row * 5 + 4] || 0) / 255;
       }
 
+      values.set(p.box, 20);
       pass.values = values;
       break;
     }

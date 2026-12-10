@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
+import { readPbj } from "../../../../packages/format/dist/index.js";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import { BitmapStore, type GpuCopy } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
@@ -31,6 +32,7 @@ import {
 import type { Paint } from "../../../../packages/player/dist/display/shapes.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
+import { PbjAssembler } from "../../../pbj-assembler.ts";
 import * as w from "../../../swf-writer.ts";
 
 const RED = 0xffff0000;
@@ -102,11 +104,22 @@ test("a child in a blend mode is composited in its layer as the GPU composites i
 });
 
 test("what the CPU backend does not draw yet is drawn as nothing and counted", () => {
-  // A child with a blur, a filtered layer whose filters it does not run yet.
+  // A child with a ShaderFilter, a filtered layer whose chain it does not run.
   const drawer = cpuDrawer();
   const filtered = new Container();
   const child = square();
-  child.filters = [filterDefaults("blur")];
+  const kernel = readPbj(
+    new PbjAssembler()
+      .version(1)
+      .name("k")
+      .param("out", "float4", "f0.rgba", "dst")
+      .ld("f0.r", 1)
+      .ld("f0.a", 1)
+      .bytes(),
+  );
+  child.filters = [
+    { ...filterDefaults("shader"), shaderUse: { kernel, values: new Map(), images: new Map() } },
+  ];
   filtered.addChildAt(child, 0);
   const store = new BitmapStore(20, 20, true, 0xff00ff00);
   drawDisplayObject(drawer, store, filtered, identity, null, "normal", null, 4);
@@ -329,6 +342,25 @@ test("a texture limit below the draw's samples takes fewer, as on a GPU", () => 
   coarse.destroy();
 });
 
+test("a draw's filtered layers are its own, none for one too large to draw", () => {
+  const drawer = cpuDrawer({ textureLimit: 40 });
+  const blurred = new Container();
+  const child = square();
+  child.filters = [{ ...filterDefaults("blur"), blurX: 4, blurY: 4 }];
+  blurred.addChildAt(child, 0);
+  drawer.snapshot(blurred, identity, 20, 20, 1);
+  assert.equal(drawer.filteredRects.length, 4);
+
+  // Past the limit the backend never runs: no rects, not the last draw's.
+  drawer.snapshot(blurred, identity, 41, 20, 1);
+  assert.equal(drawer.filteredRects.length, 0);
+  drawer.snapshot(blurred, identity, 20, 20, 1);
+  assert.equal(drawer.filteredRects.length, 4);
+  drawer.snapshot(square(), identity, 20, 20, 1);
+  assert.equal(drawer.filteredRects.length, 0);
+  drawer.destroy();
+});
+
 const codegen = await createCodegen(
   await WebAssembly.compile(
     await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
@@ -403,7 +435,7 @@ trace(px(b, 15, 10) + " " + px(b, 5, 5) + " " + px(b, 30, 10));`);
   drawer.destroy();
 });
 
-test("a clip in a blend mode is composited by AVM1's draw, and one filtered is counted", async () => {
+test("a clip in a blend mode is composited by AVM1's draw, and one filtered is filtered", async () => {
   // Difference onto a clear bitmap: the clip's own red.
   const blended = await avm1Play(`${px}a.blendMode = "difference";
 b.draw(this); trace(px(b, 15, 10));`);
@@ -412,11 +444,13 @@ b.draw(this); trace(px(b, 15, 10));`);
   blended.player.destroy();
   blended.drawer.destroy();
 
+  // Blurred: the square's inside red still, as adl draws it.
   const { lines, drawer, player } =
     await avm1Play(`${px}a.filters = [new flash.filters.BlurFilter()];
 b.draw(this); trace(px(b, 15, 10));`);
-  assert.deepEqual(lines, ["0"]);
-  assert.equal(drawer.unsupported, 1);
+  assert.deepEqual(lines, [`${RED}`]);
+  assert.equal(drawer.unsupported, 0);
+  assert.equal(drawer.refused, 0);
   player.destroy();
   drawer.destroy();
 });

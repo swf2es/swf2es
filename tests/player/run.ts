@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 import { plainFileName, runFlash } from "../../oracle/flash.ts";
 import { isAs3, readSwf } from "../../packages/format/dist/index.js";
 import { cases } from "./cases.ts";
-import { KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
+import { FILTERED_FURTHEST, FILTERED_TOLERANCE, KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
 import { type DrawerResult, runPlayer } from "./chrome.ts";
 import { compareImages, decodePng, differenceImage, encodePng, type Image } from "./image.ts";
 import { buildJobs, traced, traceLines, traceMismatch, traceReference } from "./jobs.ts";
@@ -102,6 +102,11 @@ const CPU_CASES = [
   // Slice 4a, blend layers.
   "draw-root-blend",
   "blend-nested-invert",
+  // Slice 4c, filtered layers.
+  "filters-draw-quality",
+  "filter-masks",
+  "filtered-colors",
+  "filter-chain-edges",
 ];
 
 /**
@@ -127,6 +132,7 @@ const CHECK_CASES = [
   "draw-scroll",
   "draw-triangles",
   "draw-triangles-culling",
+  "filter-chain-edges",
   "filter-distances",
   "filter-masks",
   "filtered-colors",
@@ -244,6 +250,7 @@ if (update) {
   const results = await runPlayer(jobs, { mounts: [["/files/", files]], drawer });
   let failed = 0;
   const drawn = { compared: 0, unsupported: 0, refused: 0, mismatches: 0 };
+  const filtered = { draws: 0, pixels: 0, outliers: 0, share: 0, maxDifference: 0 };
   const raised: string[] = [];
   for (const [i, c] of chosen.entries()) {
     const r = results[i];
@@ -323,6 +330,12 @@ if (update) {
       drawn.unsupported += r.drawer.unsupported;
       drawn.refused += r.drawer.refused;
       drawn.mismatches += r.drawer.mismatches.length;
+      const f = r.drawer.filtered;
+      filtered.draws += f.draws;
+      filtered.pixels += f.pixels;
+      filtered.outliers += f.outliers;
+      filtered.share = Math.max(filtered.share, f.share);
+      filtered.maxDifference = Math.max(filtered.maxDifference, f.maxDifference);
     }
 
     if (problems.length) {
@@ -353,6 +366,14 @@ if (update) {
         `${drawn.mismatches} drawn apart; ${drawn.unsupported} the CPU does not draw yet ` +
         `and ${drawn.refused} it refused, not compared`,
     );
+    if (filtered.draws > 0) {
+      console.log(
+        `${filtered.draws} of them with filtered layers, of ${filtered.pixels} pixels, at a ` +
+          `tolerance of ${FILTERED_TOLERANCE}: ${filtered.outliers} channels past it, at most ` +
+          `${(filtered.share * 1000).toFixed(3)} in 1,000 of a draw's filtered pixels, max ` +
+          `difference ${filtered.maxDifference}`,
+      );
+    }
   } else if (drawer === "cpu") {
     console.log(
       `${drawn.unsupported} draws the CPU does not draw yet, drawn as nothing, ` +
@@ -379,9 +400,14 @@ function drawerProblems(name: string, result: DrawerResult): string[] {
       !m.gpu && m.width * m.height > KEPT_PIXELS
         ? `; its pixels not kept, past ${KEPT_PIXELS} of them`
         : "";
+    const allowed =
+      m.filteredPixels > 0
+        ? ` (allowed ${m.allowed} in its filtered layers, ${m.beyond} outside them or past ` +
+          `${FILTERED_FURTHEST})`
+        : "";
     problems.push(
       `draw ${m.draw}, ${m.width}×${m.height} at ${m.samples} samples: the CPU's ${m.outliers} ` +
-        `outliers from the GPU's, max difference ${m.maxDifference}${unkept}`,
+        `outliers from the GPU's${allowed}, max difference ${m.maxDifference}${unkept}`,
     );
     if (!m.gpu || !m.cpu) {
       continue;

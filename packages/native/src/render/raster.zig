@@ -228,12 +228,23 @@ pub const Fill = struct {
     blend: ?Blend = null,
     /// Where a layer ends: the samples a side it is halved to before it is composited, each
     /// block of them their mean, as a filtered layer of no filters is at a bitmap's pixels
-    /// (render's planChain, HALVE_PASS and BACK_PASS); 1, as drawn.
+    /// (render's planChain, HALVE_PASS and BACK_PASS); 1, as drawn. Where a layer with a
+    /// `texture` begins: the samples a side each of its texels covers (Held).
     coarse: u8 = 1,
 };
 
-/// A fill, or a layer: begun over its rectangle of the target (`rect`), clear and of no
-/// masks, the fills after it drawn into it through a view of its own (the fill program's
+/// A layer begun with a texture (Fill.texture) is begun holding it, each texel over a block of
+/// `coarse` samples a side from the layer's corner, and the texture is its rectangle's size in
+/// blocks: a filtered layer's output, run at a bitmap's pixels and drawn back a texel a pixel
+/// (render's planChain, BACK_PASS), its fills drawn into it after as into any layer. Its texels
+/// are premultiplied RGBA bytes, as any texture's.
+const Held = struct {
+    texture: Texture,
+    block: usize,
+};
+
+/// A fill, or a layer: begun over its rectangle of the target (`rect`), clear, or holding
+/// its texture (Held), and of no masks, the fills after it drawn into it through a view of its own (the fill program's
 /// uView and the stage fill program's uStage, the first eight of its `row`) up to the pop
 /// that ends it, which composites it onto the target or layer below by its `blend`, through
 /// the masks there (its `stencil.depth`), over its rectangle cut to that one's (render's
@@ -1647,6 +1658,28 @@ fn clearLayer(samples: []u32, counts: []u8, width: usize, top: i32, bottom: i32,
     }
 }
 
+/// A layer begun holding `held`: its samples within `on`, of the target, and the band, its
+/// texels', each texel's from the layer's corner at `rect` a block of them, and their counts of
+/// masks none.
+fn fillLayer(samples: []u32, counts: []u8, width: usize, top: i32, bottom: i32, on: Rect, rect: Rect, held: Held) void {
+    const rows = bandRows(on, top, bottom);
+    const x0: usize = @intCast(on.x);
+    const x1: usize = @intCast(on.x + on.width);
+    const texels = held.texture.texels;
+    const tw: usize = held.texture.width;
+    var y = rows[0];
+    while (y < rows[1]) : (y += 1) {
+        const at = @as(usize, @intCast(y - top)) * width;
+        const line = @as(usize, @intCast(y - rect.y)) / held.block * tw;
+        for (samples[at + x0 .. at + x1], x0..) |*sample, x| {
+            const t = (line + @as(usize, @intCast(@as(i32, @intCast(x)) - rect.x)) / held.block) * 4;
+            sample.* = (@as(u32, texels[t + 3]) << 24) | (@as(u32, texels[t]) << 16) | (@as(u32, texels[t + 1]) << 8) | texels[t + 2];
+        }
+
+        if (counts.len != 0) @memset(counts[at + x0 .. at + x1], 0);
+    }
+}
+
 /// Four pixels' mean, a channel at a time, a half up: a halving's (HALVE_PASS, `halve`).
 inline fn mean4(a: u32, b: u32, c: u32, d: u32) u32 {
     var pixel: u32 = 0;
@@ -1883,6 +1916,13 @@ const Drawing = struct {
                     .push => {
                         const r = fill.rect;
                         if (r.width < 1 or r.height < 1 or r.width > max_side or r.height > max_side) return error.InvalidParams;
+                        // Held, the texture is the rectangle's size in blocks.
+                        if (fill.texture) |texture| {
+                            const c = fill.coarse;
+                            if (c != 1 and c != 2 and c != 4) return error.InvalidParams;
+                            if (@as(i64, texture.width) * c != r.width or @as(i64, texture.height) * c != r.height) return error.InvalidParams;
+                        }
+
                         if (@abs(r.x) > max_offset or @abs(r.y) > max_offset or top + 1 >= max_layers) return error.InvalidParams;
                         const below = &levels[open[top]];
                         var lt = t.*;
@@ -2109,7 +2149,10 @@ const Drawing = struct {
             const fill = &d.fills[poly.fill];
             const level = &d.levels[levelOf(d.level_of, poly.fill)];
             switch (poly.kind) {
-                .push => clearLayer(d.samplesAt(&band, level.depth), d.countsAt(&band, level.depth), width, band.top, band.bottom, level.on),
+                .push => if (fill.texture) |texture|
+                    fillLayer(d.samplesAt(&band, level.depth), d.countsAt(&band, level.depth), width, band.top, band.bottom, level.on, level.rect, .{ .texture = texture, .block = fill.coarse })
+                else
+                    clearLayer(d.samplesAt(&band, level.depth), d.countsAt(&band, level.depth), width, band.top, band.bottom, level.on),
                 .pop => {
                     const upper = d.samplesAt(&band, level.depth);
                     if (fill.coarse > 1) coarsen(upper, width, band.top, band.bottom, level.on, fill.coarse);
@@ -2211,7 +2254,8 @@ const Params = extern struct {
 /// above it 0 for a fill that draws, 1 for a mask's pushed and 2 for one's
 /// popped, whose colours are not read, and need be nowhere. Then what it is
 /// to the layers (LayerOp) in the low four bits of `op`, and above them how
-/// coarse a layer popped is (Fill.coarse); its rectangle (Fill.rect); its
+/// coarse a layer popped is, or how many samples a side a texel of a layer
+/// pushed with a texture covers (Fill.coarse); its rectangle (Fill.rect); its
 /// blend (Fill.blend) in `blend`, none where that is 0: GL's blending, one
 /// more, in its low four bits, then the mode above them, fresh at bit 12,
 /// solid at 13 and the below at 14; and its colour transform's row, 0 for
@@ -3638,6 +3682,55 @@ test "a pop with no push, and layers nested past the most, are refused; a push n
     for (&deep) |*fill| fill.* = pushOf(&row, rect);
     try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &deep, &out, band_samples));
     try draw(testing.allocator, &t, deep[0 .. max_layers - 1], &out, band_samples);
+}
+
+test "a layer begun with a texture holds a texel a block, in bands of any height" {
+    // Four texels by three, premultiplied RGBA, red first.
+    const texels = [_]u8{
+        255, 0,   0,   255, 0,  128, 0,  128, 0,  0,  0,  0,   10,  20,  30,  40,
+        1,   2,   3,   4,   50, 60,  70, 80,  90, 90, 90, 255, 200, 100, 50,  255,
+        0,   0,   255, 255, 7,  7,   7,  7,   0,  0,  0,  0,   255, 255, 255, 255,
+    };
+    const texture: Texture = .{ .texels = &texels, .width = 4, .height = 3 };
+    for ([_]u32{ 1, 2, 4 }) |samples| {
+        const n: i32 = @intCast(samples);
+        // The layer one pixel in and one down, on the target's whole pixels; its last column past it.
+        const t = target(4, 4, samples);
+        const rect: Rect = .{ .x = n, .y = n, .width = 4 * n, .height = 3 * n };
+        const row = layerRow(samples, rect);
+        var push = pushOf(&row, rect);
+        push.texture = texture;
+        push.coarse = @intCast(samples);
+        const fills = [_]Fill{ push, popOf(.{ .gl = .over }, 0, 1) };
+        for ([_]usize{ 1, 64, band_samples }) |budget| {
+            var out: [16]u32 = undefined;
+            try draw(testing.allocator, &t, &fills, &out, budget);
+            for (0..4) |y| {
+                for (0..4) |x| {
+                    const want: u32 = if (x == 0 or y == 0) 0 else blk: {
+                        const k = ((y - 1) * 4 + x - 1) * 4;
+                        break :blk (@as(u32, texels[k + 3]) << 24) | (@as(u32, texels[k]) << 16) | (@as(u32, texels[k + 1]) << 8) | texels[k + 2];
+                    };
+                    try testing.expectEqual(want, out[y * 4 + x]);
+                }
+            }
+        }
+    }
+}
+
+test "a layer begun with a texture not its rectangle's size in blocks is refused" {
+    const texels: [96]u8 = @splat(0);
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 2);
+    const rect: Rect = .{ .x = 0, .y = 0, .width = 6, .height = 4 };
+    const row = layerRow(2, rect);
+    for ([_][3]u32{ .{ 3, 2, 1 }, .{ 2, 3, 2 }, .{ 3, 2, 3 }, .{ 3, 2, 0 }, .{ 6, 4, 2 } }) |c| {
+        var push = pushOf(&row, rect);
+        push.texture = .{ .texels = texels[0 .. c[0] * c[1] * 4], .width = c[0], .height = c[1] };
+        push.coarse = @intCast(c[2]);
+        const fills = [_]Fill{ push, popOf(.{ .gl = .over }, 0, 1) };
+        try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &fills, &out, band_samples));
+    }
 }
 
 fn drawLayered(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: []u32) !void {

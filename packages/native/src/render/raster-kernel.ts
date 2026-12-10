@@ -471,9 +471,33 @@ export class RasterKernel {
    * program's uView and the stage fill program's uStage as the WebGL backend
    * sets them for a layer (render's drawInto), their masks counted from
    * none. A layer never ended draws nothing.
+   *
+   * With `held`, the layer begins holding that texture rather than clear,
+   * each texel over a block of `block` samples a side (1, 2 or 4) from its
+   * corner, the texture its rectangle's size in blocks and of pixels, not
+   * of one colour: a filtered layer's output, run at a bitmap's pixels and
+   * drawn back a texel a pixel (render's planChain), which the target's
+   * halving then gives back as it is.
    */
-  layer(rect: RasterRect, view: ArrayLike<number>, stage: ArrayLike<number>): void {
-    if (!validRect(rect, true) || this.open === LAYERS_MOST) {
+  layer(
+    rect: RasterRect,
+    view: ArrayLike<number>,
+    stage: ArrayLike<number>,
+    held: RasterTexture | null = null,
+    block = 1,
+  ): void {
+    const named = held ? this.named.get(held.id) : undefined;
+    if (
+      !validRect(rect, true) ||
+      this.open === LAYERS_MOST ||
+      (held !== null &&
+        (!validTexture(held) ||
+          held.pixels === null ||
+          (block !== 1 && block !== 2 && block !== 4) ||
+          held.width * block !== rect.width ||
+          held.height * block !== rect.height ||
+          (named !== undefined && named !== held && !same(named, held))))
+    ) {
       this.invalid = true;
       return;
     }
@@ -502,9 +526,13 @@ export class RasterKernel {
     this.rowAt[i] = at;
     this.fillFlags[i] = 0;
     this.texels[i] = null;
-    this.textures[i] = null;
+    this.textures[i] = held;
     this.stencils[i] = 0;
-    this.note(i, OP_PUSH, rect, null);
+    this.note(i, held ? OP_PUSH | (block << 4) : OP_PUSH, rect, null);
+    if (held && !named) {
+      this.named.set(held.id, held);
+    }
+
     this.open++;
     this.pushes++;
     this.deepest = Math.max(this.deepest, this.open);

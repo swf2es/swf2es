@@ -20,6 +20,22 @@ import { compareImages } from "./compare.ts";
  */
 export const TOLERANCE = 0;
 
+/**
+ * How far a channel of a CPU draw within its filtered layers whose chains
+ * ran (FILTER, HOLD) may be from the GPU's, how many of those channels may
+ * be further, a share of the layers' pixels, and how far those may be
+ * (section 5's table); the rest of the draw is held to TOLERANCE. Set from
+ * what the cases measure on SwiftShader: a channel 3 apart at most, past
+ * the 1 aimed at (filters-draw-quality's inner glows, bevels and gradient
+ * filters: the GPU's float formulas against adl's integer steps, which the
+ * CPU follows and comes closer to Flash by), and none past 3, within the 1
+ * in 1,000 aimed at. tests/player/raster-filters.ts holds random chains to
+ * bounds of their own.
+ */
+export const FILTERED_TOLERANCE = 3;
+export const FILTERED_OUTLIERS = 1 / 1000;
+export const FILTERED_FURTHEST = 8;
+
 /** How many mismatches of a run keep both drawers' pixels, for a failure to show them. */
 const KEPT = 3;
 
@@ -32,6 +48,10 @@ type SnapshotArgs = Parameters<Drawer["snapshot"]>;
 export interface CpuCounts extends Drawer {
   readonly unsupported: number;
   readonly refused: number;
+  /** The pixels of the filtered layers whose chains it ran, of every draw. */
+  readonly filteredPixels?: number;
+  /** The last draw's filtered layers whose chains it ran, in its pixels: x, y, width, height each. */
+  readonly filteredRects?: readonly number[];
   destroy(): void;
 }
 
@@ -42,9 +62,17 @@ export interface DrawMismatch<Pixels = Uint32Array> {
   width: number;
   height: number;
   samples: number;
-  /** Channels further apart than the tolerance, and the furthest apart. */
+  /**
+   * Channels further apart than their tolerance, TOLERANCE or within the
+   * filtered layers FILTERED_TOLERANCE, and the furthest apart.
+   */
   outliers: number;
   maxDifference: number;
+  /** The pixels of its filtered layers, and the outliers they allow (FILTERED_OUTLIERS). */
+  filteredPixels: number;
+  allowed: number;
+  /** Channels apart outside the filtered layers, or within them past FILTERED_FURTHEST, which none may be. */
+  beyond: number;
   /**
    * Both drawers' pixels, premultiplied, for the first few mismatches of no
    * more than KEPT_PIXELS: ARGB words here.
@@ -64,6 +92,19 @@ export interface DrawChecks<Pixels = Uint32Array> {
   /** Draws the CPU refused as too large, or its kernel could not take, not compared. */
   refused: number;
   mismatches: DrawMismatch<Pixels>[];
+  /** What the compared draws with filtered layers came to, mismatched or not. */
+  filtered: FilteredChecks;
+}
+
+/** The compared draws with filtered layers: the measurement FILTERED_TOLERANCE is set from. */
+export interface FilteredChecks {
+  draws: number;
+  /** Their filtered layers' pixels, and their channels past FILTERED_TOLERANCE. */
+  pixels: number;
+  outliers: number;
+  /** The largest share of a draw's filtered pixels its outliers came to, and its furthest channel. */
+  share: number;
+  maxDifference: number;
 }
 
 /** A draw into a store the drawer refused, which the player asks a snapshot of next. */
@@ -93,6 +134,7 @@ export class CheckingDrawer implements Drawer {
     unsupported: 0,
     refused: 0,
     mismatches: [],
+    filtered: { draws: 0, pixels: 0, outliers: 0, share: 0, maxDifference: 0 },
   };
 
   private readonly drawer: Drawer;
@@ -175,13 +217,48 @@ export class CheckingDrawer implements Drawer {
 
     checks.compared++;
     const [, , width, height, samples] = args;
-    // ARGB words compared as bytes: each channel against its own, whatever their order.
-    const d = compareImages(
-      { width, height, data: new Uint8Array(theirs.buffer, theirs.byteOffset, theirs.byteLength) },
-      { width, height, data: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength) },
-      TOLERANCE,
-    );
-    if (d.outliers === 0) {
+    const rects = cpu.filteredRects ?? [];
+    const d = rects.length > 0 ? compareFiltered(theirs, pixels, width, height, rects) : null;
+    const filteredPixels = d ? d.filteredPixels : 0;
+    const allowed = Math.floor(filteredPixels * FILTERED_OUTLIERS);
+    let outliers: number;
+    let maxDifference: number;
+    let beyond = 0;
+    if (d) {
+      const filtered = checks.filtered;
+      filtered.draws++;
+      filtered.pixels += filteredPixels;
+      filtered.outliers += d.outliers;
+      // A chain may run on a layer wholly off the draw, which leaves no pixels to share.
+      if (filteredPixels > 0) {
+        filtered.share = Math.max(filtered.share, d.outliers / filteredPixels);
+      }
+
+      filtered.maxDifference = Math.max(filtered.maxDifference, d.filteredMax);
+      outliers = d.outliers + d.outside;
+      maxDifference = d.maxDifference;
+      beyond = d.beyond + d.outside;
+    } else {
+      // ARGB words compared as bytes: each channel against its own, whatever their order.
+      const all = compareImages(
+        {
+          width,
+          height,
+          data: new Uint8Array(theirs.buffer, theirs.byteOffset, theirs.byteLength),
+        },
+        {
+          width,
+          height,
+          data: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+        },
+        TOLERANCE,
+      );
+      outliers = all.outliers;
+      maxDifference = all.maxDifference;
+      beyond = all.outliers;
+    }
+
+    if (beyond === 0 && outliers <= allowed) {
       return;
     }
 
@@ -192,11 +269,71 @@ export class CheckingDrawer implements Drawer {
       width,
       height,
       samples,
-      outliers: d.outliers,
-      maxDifference: d.maxDifference,
+      outliers,
+      maxDifference,
+      filteredPixels,
+      allowed,
+      beyond,
       ...(kept ? { gpu: pixels.slice(), cpu: theirs.slice() } : {}),
     });
   }
+}
+
+/**
+ * The CPU's pixels `cpu` against the GPU's `gpu`, `width` by `height`, by
+ * channel: within `rects`, the filtered layers (x, y, width, height each),
+ * past FILTERED_TOLERANCE an outlier, and past FILTERED_FURTHEST one beyond
+ * any allowance; outside them, past TOLERANCE; the layers' pixels counted
+ * once where they nest.
+ */
+function compareFiltered(
+  cpu: Uint32Array,
+  gpu: Uint32Array,
+  width: number,
+  height: number,
+  rects: readonly number[],
+): {
+  filteredPixels: number;
+  outliers: number;
+  beyond: number;
+  outside: number;
+  maxDifference: number;
+  filteredMax: number;
+} {
+  const inside = new Uint8Array(width * height);
+  for (let r = 0; r < rects.length; r += 4) {
+    const x0 = Math.max(0, rects[r]);
+    const x1 = Math.min(width, rects[r] + rects[r + 2]);
+    const y1 = Math.min(height, rects[r + 1] + rects[r + 3]);
+    for (let y = Math.max(0, rects[r + 1]); y < y1; y++) {
+      inside.fill(1, y * width + x0, y * width + Math.max(x0, x1));
+    }
+  }
+
+  let filteredPixels = 0;
+  let outliers = 0;
+  let beyond = 0;
+  let outside = 0;
+  let maxDifference = 0;
+  let filteredMax = 0;
+  for (let i = 0; i < inside.length; i++) {
+    const a = cpu[i];
+    const b = gpu[i];
+    filteredPixels += inside[i];
+    for (let shift = 0; shift < 32; shift += 8) {
+      const d = Math.abs(((a >>> shift) & 0xff) - ((b >>> shift) & 0xff));
+      maxDifference = Math.max(maxDifference, d);
+      if (inside[i]) {
+        filteredMax = Math.max(filteredMax, d);
+        outliers += d > FILTERED_TOLERANCE ? 1 : 0;
+        beyond += d > FILTERED_FURTHEST ? 1 : 0;
+      } else {
+        outside += d > TOLERANCE ? 1 : 0;
+      }
+    }
+  }
+
+  return { filteredPixels, outliers, beyond, outside, maxDifference, filteredMax };
 }
 
 /** Whether `args` ask for the draw `refused` names: the same object, matrix, size and samples. */

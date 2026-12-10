@@ -26,7 +26,12 @@ export const BEVEL = 3;
  * its rect grows past them in stage pixels, left, top, right and bottom.
  */
 export const GRADIENT = 4;
-/** A colour matrix: its 4 by 4 part by columns, then its offsets over 255. */
+/**
+ * A colour matrix: its 4 by 4 part by columns, then its offsets over 255;
+ * how far in from the layer's left, top, right and bottom its input lies,
+ * which it maps, clear pixels too, and past which it leaves clear (a record
+ * without them maps the whole layer).
+ */
 export const COLOR_MATRIX = 5;
 /**
  * A convolution: its columns and rows; the edge colour's red, green, blue

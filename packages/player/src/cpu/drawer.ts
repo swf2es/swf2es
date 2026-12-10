@@ -62,8 +62,8 @@ export class CpuDrawer implements Drawer {
       subpixelBits: options.subpixelBits,
     });
     // The stage's size, colour and samples are a stage frame's, which it never draws. Its
-    // quality stays HIGH: in a draw only a filtered layer's whole-pixel smoothing reads it
-    // (WHOLE_ALIASED at LOW), so filters (phase 4) will need the player's quality passed in.
+    // quality stays HIGH: in a draw only a ShaderFilter's whole-pixel smoothing reads it
+    // (WHOLE_ALIASED at LOW), which the CPU does not run.
     this.view = new RenderView({ width: 1, height: 1, backend: this.backend });
   }
 
@@ -86,6 +86,23 @@ export class CpuDrawer implements Drawer {
     return this.tooLarge + this.backend.refused;
   }
 
+  /**
+   * The pixels of the filtered layers whose chains it ran, of every draw:
+   * the area the checking drawer allows its outliers in.
+   */
+  get filteredPixels(): number {
+    return this.backend.filteredPixels;
+  }
+
+  /**
+   * The last draw's filtered layers whose chains ran, in its pixels: x, y,
+   * width and height of each, where the checking drawer holds the CPU to
+   * the filtered tolerance, and to the plain one everywhere else.
+   */
+  get filteredRects(): readonly number[] {
+    return this.backend.filteredRects;
+  }
+
   /** Whether the raster kernel holds an instance, with its memory, till idle (`frame`). */
   get held(): boolean {
     return this.backend.held;
@@ -100,6 +117,9 @@ export class CpuDrawer implements Drawer {
     samples: number,
   ): Uint32Array {
     const backend = this.backend;
+    // A draw the backend never runs, too large or refused by drawAlone, has no filtered layers:
+    // left as they were, the checking drawer would hold it to the last draw's.
+    backend.filteredRects.length = 0;
     // As the view's drawAlone refuses it: clear, which it would give back uncounted.
     if (width > 0 && height > 0 && Math.max(width, height) > backend.textureLimit) {
       this.tooLarge++;

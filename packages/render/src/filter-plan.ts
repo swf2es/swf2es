@@ -308,6 +308,7 @@ export function planChain(
             filters.kind[i],
             filters.values,
             filters.start[i],
+            filters.start[i + 1],
             filters.texture[i],
             plan.result,
             w,
@@ -326,12 +327,13 @@ export function planChain(
 /** A layer's object in the pixels its filters run at (planChain's `pixel`). */
 const coarseObject: KernelObject = { x: 0, y: 0, width: 0, height: 0 };
 
-/** One filter, its values from `v[at]`, over slot `input`: the slot it drew into, or `input`. */
+/** One filter, its values from `v[at]` to `v[end]`, over slot `input`: the slot it drew into, or `input`. */
 function planFilter(
   plan: FilterPlan,
   kind: number,
   v: Float32Array,
   at: number,
+  end: number,
   texture: number,
   input: number,
   width: number,
@@ -348,7 +350,7 @@ function planFilter(
     case GRADIENT:
       return hasTexture(texture) ? gradient(plan, v, at, texture, input, width, height) : input;
     case COLOR_MATRIX:
-      return colorMatrix(plan, v, at, input, width, height);
+      return colorMatrix(plan, v, at, end, input, width, height);
     case CONVOLUTION:
       return convolution(plan, v, at, input, width, height);
     case DISPLACEMENT:
@@ -498,18 +500,29 @@ function gradient(
   return out;
 }
 
+/** A colour matrix over its box (filters.ts), the whole layer where its record has none. */
 function colorMatrix(
   plan: FilterPlan,
   v: Float32Array,
   at: number,
+  end: number,
   input: number,
   width: number,
   height: number,
 ): number {
+  const boxed = end - at >= 24;
   const out = plan.slot(width, height);
   plan.pass(MATRIX_PASS, input, width, height, out, width, height);
   plan.uniformFrom("uMatrix", MATRIX4, v, at, 16);
   plan.uniformFrom("uOffset", FLOATS, v, at + 16, 4);
+  plan.uniform(
+    "uBox",
+    4,
+    boxed ? v[at + 20] : 0,
+    boxed ? v[at + 21] : 0,
+    width / plan.resolution - (boxed ? v[at + 22] : 0),
+    height / plan.resolution - (boxed ? v[at + 23] : 0),
+  );
   return out;
 }
 

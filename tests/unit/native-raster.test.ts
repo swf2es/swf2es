@@ -1101,6 +1101,9 @@ interface Layered {
   fills: Drawn[];
   blend: RasterBlend;
   coarse?: number;
+  /** A texture the layer begins holding, a texel over `block` samples a side. */
+  held?: RasterTexture;
+  block?: number;
 }
 
 /** A draw of `under`'s fills and then each of `layers`, each its fills in a layer composited. */
@@ -1139,6 +1142,8 @@ function drawLayers(kernel: RasterKernel, into: RasterTarget, under: Drawn[], la
         -1 - (2 * rect.y) / h,
       ],
       [rect.x, rect.y, 1, 1 / into.samples],
+      layer.held ?? null,
+      layer.block ?? 1,
     );
     for (const fill of layer.fills) {
       plain(fill);
@@ -1215,6 +1220,61 @@ test("a layer halved to blocks is each block's mean composited", () => {
     ),
     null,
   );
+});
+
+test("a layer begun holding a texture is its texels a block each, under its fills, composited", () => {
+  const kernel = new RasterKernel();
+  // Two by one texels, premultiplied RGBA: red at half alpha, then clear.
+  const held: RasterTexture = {
+    id: -1,
+    generation: 0,
+    version: 1,
+    width: 2,
+    height: 1,
+    pixels: Uint8Array.of(128, 0, 0, 128, 0, 0, 0, 0),
+    fill: 0,
+  };
+  const under = [colored(rectangle(0, 0, 3, 1), 0xff204060)];
+  for (const n of [1, 2, 4]) {
+    const rect = { x: n, y: 0, width: 2 * n, height: n };
+    const drawn = drawLayers(kernel, target(3, 1, n), under, [
+      { rect, fills: [], blend: blendOf(RASTER_GL_OVER), held, block: n, coarse: n },
+    ]);
+    // Half red over the blue-green: each channel halved, red's half added.
+    assert.deepEqual(drawn, [0xff604020, 0xffb02010, 0xff604020], `at ${n}`);
+    // Its fills drawn over it, as over a clear layer.
+    const over = drawLayers(
+      kernel,
+      target(3, 1, n),
+      [],
+      [
+        {
+          rect,
+          fills: [colored(rectangle(2, 0, 3, 1), 0xff00ff00)],
+          blend: blendOf(RASTER_GL_OVER),
+          held,
+          block: n,
+          coarse: n,
+        },
+      ],
+    );
+    assert.deepEqual(over, [0, 0x80800000, 0xff00ff00], `at ${n}`);
+    // Not its rectangle's size in blocks, or of no pixels, it is refused.
+    const refused = (texture: RasterTexture, block: number) =>
+      drawLayers(
+        kernel,
+        target(3, 1, n),
+        [],
+        [{ rect, fills: [], blend: blendOf(RASTER_GL_OVER), held: texture, block, coarse: n }],
+      );
+    assert.equal(
+      refused({ ...held, id: -2, width: 1, pixels: held.pixels?.subarray(0, 4) ?? null }, n),
+      null,
+    );
+    assert.equal(refused({ ...held, id: -3, pixels: null }, n), null);
+    assert.equal(refused(held, 3), null);
+    kernel.dropTexture(-1);
+  }
 });
 
 test("layers that do not balance, or lie off the samples, are refused or draw nothing", () => {
