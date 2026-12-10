@@ -20,6 +20,20 @@ import { compareImages } from "./compare.ts";
  */
 export const TOLERANCE = 0;
 
+/**
+ * How far a channel of a CPU draw with filtered layers whose chains ran
+ * (FILTER, HOLD) may be from the GPU's, and how many of its channels may be
+ * further, a share of the filtered layers' pixels (section 5's table): set
+ * from what SwiftShader measures, past the 1 a channel and 1 in 1,000 aimed
+ * at. The cases' furthest channel is 3 (filters-draw-quality's inner glows,
+ * bevels and gradient filters: the GPU's float formulas against adl's
+ * integer steps, which the CPU follows and comes closer to Flash by);
+ * tests/player/raster-filters.ts's random draws of one filter put 3.5 in
+ * 1,000 channels past 3.
+ */
+export const FILTERED_TOLERANCE = 3;
+export const FILTERED_OUTLIERS = 4 / 1000;
+
 /** How many mismatches of a run keep both drawers' pixels, for a failure to show them. */
 const KEPT = 3;
 
@@ -32,6 +46,8 @@ type SnapshotArgs = Parameters<Drawer["snapshot"]>;
 export interface CpuCounts extends Drawer {
   readonly unsupported: number;
   readonly refused: number;
+  /** The pixels of the filtered layers whose chains it ran, of every draw. */
+  readonly filteredPixels?: number;
   destroy(): void;
 }
 
@@ -45,6 +61,9 @@ export interface DrawMismatch<Pixels = Uint32Array> {
   /** Channels further apart than the tolerance, and the furthest apart. */
   outliers: number;
   maxDifference: number;
+  /** The pixels of its filtered layers, and the outliers they allow (FILTERED_OUTLIERS). */
+  filteredPixels: number;
+  allowed: number;
   /**
    * Both drawers' pixels, premultiplied, for the first few mismatches of no
    * more than KEPT_PIXELS: ARGB words here.
@@ -64,6 +83,19 @@ export interface DrawChecks<Pixels = Uint32Array> {
   /** Draws the CPU refused as too large, or its kernel could not take, not compared. */
   refused: number;
   mismatches: DrawMismatch<Pixels>[];
+  /** What the compared draws with filtered layers came to, mismatched or not. */
+  filtered: FilteredChecks;
+}
+
+/** The compared draws with filtered layers: the measurement FILTERED_TOLERANCE is set from. */
+export interface FilteredChecks {
+  draws: number;
+  /** Their filtered layers' pixels, and their channels past FILTERED_TOLERANCE. */
+  pixels: number;
+  outliers: number;
+  /** The largest share of a draw's filtered pixels its outliers came to, and its furthest channel. */
+  share: number;
+  maxDifference: number;
 }
 
 /** A draw into a store the drawer refused, which the player asks a snapshot of next. */
@@ -93,6 +125,7 @@ export class CheckingDrawer implements Drawer {
     unsupported: 0,
     refused: 0,
     mismatches: [],
+    filtered: { draws: 0, pixels: 0, outliers: 0, share: 0, maxDifference: 0 },
   };
 
   private readonly drawer: Drawer;
@@ -162,7 +195,9 @@ export class CheckingDrawer implements Drawer {
     const checks = this.checks;
     const unsupported = cpu.unsupported;
     const refused = cpu.refused;
+    const filteredBefore = cpu.filteredPixels ?? 0;
     const theirs = cpu.snapshot(...args);
+    const filteredPixels = (cpu.filteredPixels ?? 0) - filteredBefore;
     if (cpu.unsupported !== unsupported) {
       checks.unsupported++;
       return;
@@ -179,9 +214,19 @@ export class CheckingDrawer implements Drawer {
     const d = compareImages(
       { width, height, data: new Uint8Array(theirs.buffer, theirs.byteOffset, theirs.byteLength) },
       { width, height, data: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength) },
-      TOLERANCE,
+      filteredPixels > 0 ? FILTERED_TOLERANCE : TOLERANCE,
     );
-    if (d.outliers === 0) {
+    const allowed = Math.floor(filteredPixels * FILTERED_OUTLIERS);
+    if (filteredPixels > 0) {
+      const filtered = checks.filtered;
+      filtered.draws++;
+      filtered.pixels += filteredPixels;
+      filtered.outliers += d.outliers;
+      filtered.share = Math.max(filtered.share, d.outliers / filteredPixels);
+      filtered.maxDifference = Math.max(filtered.maxDifference, d.maxDifference);
+    }
+
+    if (d.outliers <= allowed) {
       return;
     }
 
@@ -194,6 +239,8 @@ export class CheckingDrawer implements Drawer {
       samples,
       outliers: d.outliers,
       maxDifference: d.maxDifference,
+      filteredPixels,
+      allowed,
       ...(kept ? { gpu: pixels.slice(), cpu: theirs.slice() } : {}),
     });
   }

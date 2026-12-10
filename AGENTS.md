@@ -181,6 +181,11 @@ node tests/player/raster-blends.ts [--gpu] [cases, 1500]   # and its layers: eve
                               # alpha masks, nested, masked, colour-transformed, drawn straight,
                               # halved and held, across the target's sides and bands, through the
                               # CPU backend byte for byte, each formula mutated (part of pnpm test)
+node tests/player/raster-filters.ts [--gpu] [cases, 600]   # and its filtered layers: random chains
+                              # of every filter it runs, held and nested, against the GPU's: one
+                              # filter's within the checking drawer's bounds, chains' measured
+                              # and reported (part of pnpm test);
+                              # --bench [--runs N] times filtered draws, CPU against GPU, by size
 node tests/player/pixel-bender.ts [--gpu]   # Pixel Bender kernels as GLSL in Chrome against the CPU
                               # interpreter on random images (part of pnpm test)
 node tests/player/native-images.ts [--update]   # the images node decodes with Wuffs

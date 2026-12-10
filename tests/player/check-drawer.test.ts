@@ -4,7 +4,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Drawer } from "@swf2es/player";
-import { CheckingDrawer, type CpuCounts, KEPT_PIXELS } from "./check-drawer.ts";
+import {
+  CheckingDrawer,
+  type CpuCounts,
+  FILTERED_OUTLIERS,
+  FILTERED_TOLERANCE,
+  KEPT_PIXELS,
+} from "./check-drawer.ts";
 
 const o = {} as Parameters<Drawer["snapshot"]>[0];
 const other = {} as Parameters<Drawer["snapshot"]>[0];
@@ -37,9 +43,10 @@ function gpuDrawer(pixels: (size: number) => Uint32Array, into = true) {
 function cpuDrawer(
   pixels: (size: number) => Uint32Array,
   outcome: () => "drawn" | "unsupported" | "refused" = () => "drawn",
+  filtered = 0,
 ) {
   const calls = { snapshot: 0, frame: 0 };
-  const counts = { unsupported: 0, refused: 0 };
+  const counts = { unsupported: 0, refused: 0, filteredPixels: 0 };
   const drawer: CpuCounts = {
     get unsupported() {
       return counts.unsupported;
@@ -47,8 +54,12 @@ function cpuDrawer(
     get refused() {
       return counts.refused;
     },
+    get filteredPixels() {
+      return counts.filteredPixels;
+    },
     snapshot(_o, _m, width, height) {
       calls.snapshot++;
+      counts.filteredPixels += filtered;
       const how = outcome();
       if (how !== "drawn") {
         counts[how]++;
@@ -83,7 +94,53 @@ test("a draw both drew alike is compared and the GPU's pixels given back", () =>
     unsupported: 0,
     refused: 0,
     mismatches: [],
+    filtered: { draws: 0, pixels: 0, outliers: 0, share: 0, maxDifference: 0 },
   });
+});
+
+test("a draw with filtered layers is compared at their tolerance, a share of their pixels apart", () => {
+  const size = 4000;
+  const allowed = size * FILTERED_OUTLIERS;
+  const gpuPixels = solid(0xff336699);
+  // Channels a level further apart than the tolerance, `apart` of them.
+  const drawn = (apart: number, by = FILTERED_TOLERANCE) => {
+    const cpu = cpuDrawer(
+      (n) => {
+        const pixels = gpuPixels(n);
+        for (let i = 0; i < n; i++) {
+          pixels[i] = i < apart ? 0xff336699 + by + 1 : 0xff336699 + (i % 2 ? by : 0);
+        }
+
+        return pixels;
+      },
+      () => "drawn",
+      size,
+    );
+    const checking = new CheckingDrawer(gpuDrawer(gpuPixels).drawer, cpu.drawer);
+    checking.snapshot(o, m, size, 1, 1);
+    return checking.checks;
+  };
+  const within = drawn(allowed);
+  assert.equal(within.mismatches.length, 0);
+  assert.deepEqual(within.filtered, {
+    draws: 1,
+    pixels: size,
+    outliers: allowed,
+    share: FILTERED_OUTLIERS,
+    maxDifference: FILTERED_TOLERANCE + 1,
+  });
+  const past = drawn(allowed + 1);
+  assert.equal(past.mismatches.length, 1);
+  assert.deepEqual(
+    [past.mismatches[0].outliers, past.mismatches[0].filteredPixels, past.mismatches[0].allowed],
+    [allowed + 1, size, allowed],
+  );
+  // A draw with none is held to the tolerance of the rest.
+  const cpu = cpuDrawer(() => Uint32Array.of(0xff33669a));
+  const checking = new CheckingDrawer(gpuDrawer(solid(0xff336699)).drawer, cpu.drawer);
+  checking.snapshot(o, m, 1, 1, 1);
+  assert.equal(checking.checks.mismatches.length, 1);
+  assert.equal(checking.checks.filtered.draws, 0);
 });
 
 test("a channel a level apart is a mismatch at no tolerance, its pixels kept", () => {
@@ -169,6 +226,7 @@ test("with no CPU drawer it only counts draws, and passes every call through", (
     unsupported: 0,
     refused: 0,
     mismatches: [],
+    filtered: { draws: 0, pixels: 0, outliers: 0, share: 0, maxDifference: 0 },
   });
   assert.deepEqual([gpu.calls.drawInto, gpu.calls.snapshot, gpu.calls.frame], [1, 2, 1]);
 });
