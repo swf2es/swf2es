@@ -247,12 +247,15 @@ pub const Rect = struct {
     width: i32 = 0,
     height: i32 = 0,
 
+    /// Where `a` and `b` both lie; none, at the origin, where they do not meet, so that an
+    /// empty cut's corner lies nowhere past either.
     fn cut(a: Rect, b: Rect) Rect {
         const x0 = @max(a.x, b.x);
         const y0 = @max(a.y, b.y);
         const x1 = @min(a.x + a.width, b.x + b.width);
         const y1 = @min(a.y + a.height, b.y + b.height);
-        return .{ .x = x0, .y = y0, .width = @max(0, x1 - x0), .height = @max(0, y1 - y0) };
+        if (x0 >= x1 or y0 >= y1) return .{};
+        return .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
     }
 };
 
@@ -953,12 +956,15 @@ const Textured = struct {
 
     /// Sample x of the row over `d`.
     inline fn sample(e: *const Textured, x: i32, d: u32) u32 {
-        const s = e.source(x) orelse return d;
+        const s = e.source(x, true) orelse return d;
         return pack(over(s, @splat(1.0 - s[3]), d));
     }
 
     /// Sample x of the row's premultiplied colour, not yet blended; none where its texel is clear.
-    inline fn source(e: *const Textured, x: i32) ?F4 {
+    /// `hot` in a fill's samples' loop, which keeps the texture's read inlined there: with a
+    /// second caller, a blend's fill drawn straight, it went out of line, and a bitmap's sample
+    /// cost 24.2 ns for 23.3.
+    inline fn source(e: *const Textured, x: i32, comptime hot: bool) ?F4 {
         const xf = @as(f32, @floatFromInt(x)) - e.planes.x0;
         const w = xf * e.planes.wa + e.planes.dw;
         const rhw = 1.0 / w;
@@ -987,7 +993,7 @@ const Textured = struct {
             ty = e.line;
         }
 
-        const texel = e.sampler.read(tx, ty);
+        const texel = @call(if (hot) .always_inline else .never_inline, Sampler.read, .{ &e.sampler, tx, ty });
         const alpha = texel[3];
         if (alpha == 0.0) return null;
 
@@ -1612,7 +1618,7 @@ fn blendPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills
             const sx = a - ox;
             for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| {
                 const at_x = sx + @as(i32, @intCast(k));
-                const front: F4 = if (textured) |*t| t.source(at_x) orelse @splat(0.0) else exact.source(at_x);
+                const front: F4 = if (textured) |*t| t.source(at_x, false) orelse @splat(0.0) else exact.source(at_x);
                 d.* = Blending.apply(blend, layer_transform, front, d.*);
             }
 
@@ -1822,8 +1828,12 @@ const Drawing = struct {
                 if (texture.texels.len != @as(u64, texture.width) * texture.height * 4) return error.InvalidParams;
             }
 
-            if (fill.blend) |b| {
+            if (fill.blend) |*b| {
                 if (b.mode >= 64 or (fill.op == .fill and fill.stencil.op != .keep)) return error.InvalidParams;
+                // A fill drawn straight is kept to its scissor, which spans are cut to and moved
+                // by a layer's corner: within a layer's limits, so that no sum overflows.
+                const r = fill.rect;
+                if (fill.op == .fill and (r.width < 0 or r.height < 0 or r.width > max_side or r.height > max_side or @abs(r.x) > max_offset or @abs(r.y) > max_offset)) return error.InvalidParams;
             }
 
             switch (fill.op) {
@@ -3540,6 +3550,72 @@ test "a fill drawn straight in a blend mode is cut to its scissor and blended un
     const s = Transform.of(&identity).shade(straight(0x80ff8040));
     const added = pack(clamp01(s + destination(0xff204060)) * @as(F4, @splat(255.0)));
     try testing.expectEqualSlices(u32, &.{ 0xff204060, added, added, 0xff204060 }, &out);
+}
+
+test "layers wholly off the target, right of, below and left of it, draw nothing, with masks or none" {
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 1);
+    const whole = rectangle(0, 0, 4, 4);
+    const red: [4]u32 = @splat(0xff0000ff);
+    const off = [_]Rect{
+        // Right of it, beside its rows and past them; below it; left of it, beside its rows.
+        .{ .x = 100000, .y = 0, .width = 16, .height = 4 },
+        .{ .x = 100000, .y = 100000, .width = 16, .height = 16 },
+        .{ .x = 4, .y = -2, .width = 2, .height = 8 },
+        .{ .x = 0, .y = 100000, .width = 4, .height = 4 },
+        .{ .x = -2, .y = 4, .width = 8, .height = 2 },
+        .{ .x = -100, .y = 0, .width = 16, .height = 4 },
+        .{ .x = -2, .y = 0, .width = 2, .height = 4 },
+    };
+    for (off) |rect| {
+        const row = layerRow(1, rect);
+        const inside = rectangle(0, 0, @floatFromInt(rect.width), @floatFromInt(rect.height));
+        for ([_]Blend{ .{ .gl = .over }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = DIFFERENCE } }) |blend| {
+            for ([_]u8{ 1, 2 }) |coarse| {
+                try draw(testing.allocator, &t, &.{
+                    fillOf(&whole, &white4, 0),
+                    pushOf(&row, rect),
+                    fillOf(&inside, &red, 0),
+                    popOf(blend, 0, coarse),
+                }, &out, band_samples);
+                try testing.expectEqualSlices(u32, &@as([16]u32, @splat(white)), &out);
+
+                // Within masks below it, and masks of its own.
+                try draw(testing.allocator, &t, &.{
+                    fillOf(&whole, &white4, 0),
+                    maskOf(&whole, 0, .push),
+                    pushOf(&row, rect),
+                    maskOf(&inside, 0, .push),
+                    fillOf(&inside, &red, 1),
+                    maskOf(&inside, 1, .pop),
+                    popOf(blend, 1, coarse),
+                    maskOf(&whole, 1, .pop),
+                }, &out, band_samples);
+                try testing.expectEqualSlices(u32, &@as([16]u32, @splat(white)), &out);
+            }
+        }
+    }
+}
+
+test "a fill drawn straight whose scissor lies past a layer's limits is refused" {
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 1);
+    const rect: Rect = .{ .x = -5, .width = 16, .height = 4 };
+    const row = layerRow(1, rect);
+    const whole = rectangle(0, 0, 16, 4);
+    for ([_]Rect{
+        .{ .x = std.math.minInt(i32), .width = 4, .height = 4 },
+        .{ .x = std.math.maxInt(i32), .width = 4, .height = 4 },
+        .{ .y = std.math.minInt(i32), .width = 4, .height = 4 },
+        .{ .width = std.math.maxInt(i32), .height = 4 },
+        .{ .width = 4, .height = -1 },
+    }) |scissor| {
+        var fill = fillOf(&whole, &white4, 0);
+        fill.blend = .{ .gl = .add };
+        fill.rect = scissor;
+        try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{ pushOf(&row, rect), fill, popOf(.{ .gl = .over }, 0, 1) }, &out, band_samples));
+        try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{fill}, &out, band_samples));
+    }
 }
 
 test "a pop with no push, and layers nested past the most, are refused; a push never popped draws nothing" {
