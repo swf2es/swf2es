@@ -164,7 +164,9 @@
 // in --threads (0,1,3,7 by default), --runs R (3) runs of each interleaved:
 // each draw's time, the frames', the CPU time of every thread a frame, the
 // speedup over one thread, the threads' start and memory, and what a shared
-// draw posts to them (bench-node.ts).
+// draw posts to them (bench-node.ts). --digest adds a digest of every draw's
+// pixels, which must be the same at every count of threads, and is for a
+// change to the kernel that means to keep them to compare with one before.
 //
 // --readback N plays instead a script that each frame makes a new
 // BitmapData of 546 by 693, transparent (--opaque: opaque) and clear,
@@ -281,7 +283,7 @@
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
 //     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
 //     | --scroll N | --readback N [--opaque] | --stamps N | --pen N
-//     | --avatar N [--filtered K] [--changing] [--node [--threads 0,1,3,7] [--runs R]]
+//     | --avatar N [--filtered K] [--changing] [--node [--threads 0,1,3,7] [--runs R] [--digest]]
 //     | --triangles N [--culled] | --redraw N | --burst N [--every K] | --vectors N | --text N [--normal | --device]
 //     | --deck N [--paint solid|gradient|bitmap] [--ratio-change] [--deck-turn T]
 //     | --bitmaps N [--drawn K] [--respawn]
@@ -2848,6 +2850,7 @@ if (args.includes("--node")) {
     threads,
     runs: option("runs", 3),
     json: args.includes("--json"),
+    digest: args.includes("--digest"),
   });
   process.exit(0);
 }
