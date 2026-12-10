@@ -119,7 +119,8 @@ pub const RADIAL: u32 = 16;
 const fill_flags = SNAP | SMOOTH | REPEAT | MIRROR | RADIAL;
 /// A texel's u at or below which a vertex samples the stage's pixel (geometry.ts, TARGET_TEXEL, halved).
 const stage_texel: f32 = -5e29;
-/// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour.
+/// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour,
+/// and one at a time, never four rows at once (fillRows): for tests, which hold the one to the other.
 pub const EXACT: u32 = 1;
 
 /// The widest and tallest target in samples: a side of 8192 pixels at 4 samples.
@@ -897,6 +898,12 @@ fn texelOf(t: *const Target, fill: *const Fill, vertex: u32) [2]f32 {
     return .{ px, py };
 }
 
+/// Whether a textured triangle whose last vertex is `last` samples the stage's pixel: the last
+/// vertex, GL's provoking one, says.
+fn samplesStage(fill: *const Fill, last: u32) bool {
+    return fill.texels.len != 0 and fill.texels[last * 2] <= stage_texel;
+}
+
 /// A textured triangle's planes, its colours' and its texels', and a sample
 /// shaded by them as the fill program's fragment shader shades it: the
 /// texel's colour made straight, times the vertices', through the row's
@@ -923,8 +930,7 @@ const Textured = struct {
     fn of(v: *const Viewport, t: *const Target, fill: *const Fill, poly: *const Poly, colors: [3]u32, transform: Transform, texture: *const Texture) Textured {
         const s = Setup.of(v, &poly.p0, poly.first);
         const corners = [3]u32{ fill.indices[poly.tri], fill.indices[poly.tri + 1], fill.indices[poly.tri + 2] };
-        // The last vertex, GL's provoking one, says whether the triangle samples the stage.
-        const on_stage = fill.texels.len != 0 and fill.texels[corners[2] * 2] <= stage_texel;
+        const on_stage = samplesStage(fill, corners[2]);
         const t0 = texelOf(t, fill, corners[poly.first]);
         const t1 = texelOf(t, fill, corners[(poly.first + 1) % 3]);
         const t2 = texelOf(t, fill, corners[(poly.first + 2) % 3]);
@@ -1036,6 +1042,9 @@ const Poly = struct {
     /// The vertex SwiftShader sets its planes up from: the least in clip y, but for ties.
     first: u8,
     flat: bool,
+    /// Whether its samples are shaded four rows at a time (fillRows), as one at a time they
+    /// would be: a textured fill's, not within masks nor reading the stage.
+    lanes: bool = false,
     /// What it is: a fill's, one's within masks, or a mask's (Stencil); or where a layer is
     /// pushed or popped (LayerOp), of no triangle, its rows the layer's.
     kind: enum(u8) { none, tested, mask, push, pop },
@@ -1259,6 +1268,13 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
             // Vertices at the ends of an int's range bound nothing: no window is one of any width.
             const far = x_min < -sane or x_max > sane or y_min < -sane or y_max > sane;
             poly.drift = if (far) std.math.inf(f32) else s.drift(ex, ey);
+        }
+
+        // A fill of one colour stays with fillPoly: four rows of it at a time drew bench.ts
+        // --pen's translucent dots 6% slower and --avatar's fills no faster, as its sample costs
+        // too little for the lanes to win back what walking four spans at once costs.
+        if (poly.kind == .none and fill.blend == null and fill.texture != null) {
+            poly.lanes = !samplesStage(fill, ic);
         }
 
         if (poly.clipped) poly.verts = try scene.keep(points[0..n]);
@@ -1554,6 +1570,321 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
 
             if (!masked) break;
         }
+    }
+}
+
+// Four sample rows at a time. A fill's triangles are mostly slivers, a character's curves
+// tessellated: in bench.ts --avatar a span is 1 to 15 samples, three in four of them under 4,
+// so lanes along a row would run mostly empty, and the samples' arithmetic, a chain of four
+// divisions, waits on itself one sample at a time. Rows next to each other of a sliver have
+// spans of much the same length, so each lane takes a sample row and the four walk their spans
+// together: every operation is the one-sample path's, in its order, lane for lane, plain SIMD
+// with no fused multiply-add, so each sample comes out as that path's to the bit. A lane past
+// its span reads and writes a word of scratch, not the band.
+
+const U4 = @Vector(4, u32);
+const L4 = @Vector(4, bool);
+
+/// truncated, lane for lane.
+inline fn truncated4(x: F4) I4 {
+    const inside = (x >= @as(F4, @splat(-2147483648.0))) & (x < @as(F4, @splat(2147483648.0)));
+    // Converted only where it lies within an int, as the conversion of any other is undefined.
+    const whole: I4 = @intFromFloat(@select(f32, inside, x, @as(F4, @splat(0.0))));
+    return @select(i32, inside, whole, @as(I4, @splat(std.math.minInt(i32))));
+}
+
+/// roundEven, lane for lane.
+inline fn roundEven4(x: F4) F4 {
+    const whole: F4 = @splat(8388608.0);
+    const a = @abs(x);
+    const rounded: U4 = @bitCast((a + whole) - whole);
+    const sign = @as(U4, @bitCast(x)) & @as(U4, @splat(0x80000000));
+    return @select(f32, a < whole, @as(F4, @bitCast(rounded | sign)), x);
+}
+
+/// Each lane's channel `c` of four pixels or texels, a byte of each word, as a float.
+inline fn channel4(words: U4, comptime c: u5) F4 {
+    return @floatFromInt((words >> @splat(c * 8)) & @as(U4, @splat(0xff)));
+}
+
+/// Sampler.turn, lane for lane.
+inline fn turn4(u: F4, wrap: Wrap) U4 {
+    const turn: F4 = @splat(65536.0);
+    const low: U4 = @splat(0xffff);
+    switch (wrap) {
+        .clamp => {
+            const zero: F4 = @splat(0.0);
+            const top: F4 = @splat(65535.0 / 65536.0);
+            const above = @select(f32, u > zero, u, zero);
+            const within = @select(f32, above < top, above, top);
+            return @as(U4, @bitCast(truncated4(within * turn))) & low;
+        },
+        .mirror => {
+            const whole: U4 = @bitCast(truncated4(u * turn));
+            const flip: U4 = @bitCast(@as(I4, @bitCast(whole << @splat(15))) >> @splat(31));
+            return (whole ^ flip) & low;
+        },
+        .repeat => return @as(U4, @bitCast(truncated4(u * turn))) & low,
+    }
+}
+
+/// Sampler.about, lane for lane: the two texels about each coordinate, and the second's weight.
+const About4 = struct {
+    first: U4,
+    second: U4,
+    weight: F4,
+
+    inline fn of(u: F4, size: i32, wrap: Wrap) About4 {
+        const zero: F4 = @splat(0.0);
+        const below: F4 = @splat(below_one);
+        var c = u;
+        switch (wrap) {
+            .clamp => {
+                c = @select(f32, c > zero, c, zero);
+                c = @select(f32, c < below, c, below);
+            },
+            .mirror => {
+                c = c * @as(F4, @splat(0.5));
+                c = @as(F4, @splat(2.0)) * @abs(c - roundEven4(c));
+                c = @select(f32, c < below, c, below);
+            },
+            .repeat => {
+                c = c - @floor(c);
+                c = @select(f32, c < below, c, below);
+            },
+        }
+
+        c = c * @as(F4, @splat(@floatFromInt(size)));
+        c -= @as(F4, @splat(0.5));
+        const whole = @floor(c);
+        var first = truncated4(whole);
+        var second = first +% @as(I4, @splat(1));
+        const none: I4 = @splat(0);
+        const last: I4 = @splat(size - 1);
+        if (wrap == .repeat) {
+            first = @select(i32, first < none, last, first);
+            second = @select(i32, second >= @as(I4, @splat(size)), none, second);
+        } else {
+            first = @max(first, none);
+            second = @min(second, last);
+        }
+
+        // Within the texture whatever the coordinate was, as Sampler.about's.
+        const first_in: I4 = @max(none, @min(first, last));
+        const second_in: I4 = @max(none, @min(second, last));
+        return .{ .first = @bitCast(first_in), .second = @bitCast(second_in), .weight = c - whole };
+    }
+};
+
+/// Four texels' words, each lane's at its index among the texture's texels: all within the
+/// texture, as turn4 and About4 find them.
+inline fn texels4(texels: []const u8, index: U4) U4 {
+    var words: U4 = undefined;
+    inline for (0..4) |k| {
+        const at = @as(usize, index[k]) * 4;
+        words[k] = std.mem.readInt(u32, texels[at..][0..4], .little);
+    }
+
+    return words;
+}
+
+/// Sampler.read, lane for lane, with the texture's bytes: B, G, R and A, each four lanes.
+inline fn read4(s: *const Sampler, texels: []const u8, comptime smooth: bool, tx: F4, ty: F4) [4]F4 {
+    const u = tx / @as(F4, @splat(s.fw));
+    const v = ty / @as(F4, @splat(s.fh));
+    const width: U4 = @splat(@intCast(s.width));
+    const scale: F4 = @splat(256.0);
+    const norm: F4 = @splat(inv_ff00);
+    // A texel's bytes are R, G, B and A; a pixel's B, G, R and A.
+    const order = [4]u5{ 2, 1, 0, 3 };
+    var out: [4]F4 = undefined;
+    if (!smooth) {
+        const height: U4 = @splat(@intCast(s.height));
+        const x = (turn4(u, s.wrap) * width) >> @splat(16);
+        const y = (turn4(v, s.wrap) * height) >> @splat(16);
+        const words = texels4(texels, y * width + x);
+        inline for (0..4) |c| out[c] = channel4(words, order[c]) * scale * norm;
+        return out;
+    }
+
+    const across = About4.of(u, s.width, s.wrap);
+    const down = About4.of(v, s.height, s.wrap);
+    const w00 = texels4(texels, down.first * width + across.first);
+    const w10 = texels4(texels, down.first * width + across.second);
+    const w01 = texels4(texels, down.second * width + across.first);
+    const w11 = texels4(texels, down.second * width + across.second);
+    inline for (0..4) |c| {
+        const c00 = channel4(w00, order[c]) * scale;
+        const c10 = channel4(w10, order[c]) * scale;
+        const c01 = channel4(w01, order[c]) * scale;
+        const c11 = channel4(w11, order[c]) * scale;
+        const upper = c00 + across.weight * (c10 - c00);
+        const lower = c01 + across.weight * (c11 - c01);
+        out[c] = (upper + down.weight * (lower - upper)) * norm;
+    }
+
+    return out;
+}
+
+/// Radial.place, lane for lane: each of its answers found, and the one its branches take kept.
+inline fn place4(px: F4, py: F4, f: f32) F4 {
+    const zero: F4 = @splat(0.0);
+    const one: F4 = @splat(1.0);
+    const focal: F4 = @splat(f);
+    const dx = px - focal;
+    const ax = @abs(dx);
+    const ay = @abs(py);
+    const across = @select(f32, ax > ay, ax, ay);
+    const dd = dx * dx + py * py;
+    const fd = focal * dx;
+    const k = 1.0 - f * f;
+    const inner = fd * fd + dd * @as(F4, @splat(k));
+    const root = @sqrt(@select(f32, inner > zero, inner, zero));
+    const den = root - fd;
+    const inside = @select(f32, den > zero, dd / den, one);
+    const outside = if (k > 0.0) (root + fd) / @as(F4, @splat(k)) else one;
+    const far = @select(f32, fd <= zero, inside, outside);
+    const near = @select(f32, dd < @as(F4, @splat(1e-12)), @as(F4, @splat(if (f != 0.0) 1.0 else 0.0)), far);
+    return @select(f32, across > @as(F4, @splat(1e18)), across, near);
+}
+
+/// `over` of four premultiplied sources, a channel a vector, onto four pixels: 255ths not yet rounded.
+inline fn over4(s: [4]F4, d: U4) [4]F4 {
+    const k = @as(F4, @splat(1.0)) - s[3];
+    var t: [4]F4 = undefined;
+    inline for (0..4) |c| {
+        const below = channel4(d, c) * @as(F4, @splat(257.0)) * @as(F4, @splat(inv_65535));
+        t[c] = clamp01(s[c] + below * k) * @as(F4, @splat(255.0));
+    }
+
+    return t;
+}
+
+/// pack, lane for lane.
+inline fn pack4(t: [4]F4) U4 {
+    const whole: F4 = @splat(8388608.0);
+    var pixel: U4 = @splat(0);
+    inline for (0..4) |c| {
+        const rounded: U4 = @intFromFloat((t[c] + whole) - whole);
+        pixel |= rounded << @splat(c * 8);
+    }
+
+    return pixel;
+}
+
+/// Four sample rows of a band from `y`, those before `to`: where each lane's span starts and
+/// ends, in the band's columns, and the longest. A lane past `to` has an empty span.
+const Quad = struct {
+    left: I4,
+    right: I4,
+    longest: i32,
+
+    inline fn of(band: *const Band, y: i32, to: i32) Quad {
+        var q: Quad = .{ .left = @splat(0), .right = @splat(0), .longest = 0 };
+        inline for (0..4) |k| {
+            const row = y + @as(i32, k);
+            if (row < to) {
+                const at: usize = @intCast(row - band.top);
+                q.left[k] = band.left[at];
+                q.right[k] = band.right[at];
+                q.longest = @max(q.longest, q.right[k] - q.left[k]);
+            }
+        }
+
+        return q;
+    }
+
+    /// The words lanes `live` draw at column `x` of their rows, the band's; a lane that is not,
+    /// one of `scratch`.
+    inline fn words(band: *Band, y: i32, x: I4, live: L4, scratch: *[4]u32) [4]*u32 {
+        var at: [4]*u32 = undefined;
+        inline for (0..4) |k| {
+            at[k] = if (live[k]) &band.row(y + @as(i32, k))[@intCast(x[k] + band.x)] else &scratch[k];
+        }
+
+        return at;
+    }
+};
+
+/// A textured triangle's part within the band, four sample rows at a time: the samples
+/// Textured.sample shades one at a time, but the stage's pixel's, which are left to it.
+fn texturedRows(comptime smooth: bool, comptime radial: bool, e: *const Textured, texels: []const u8, band: *Band, from: i32, to: i32) void {
+    const p = &e.planes;
+    const t = &p.transform;
+    var y = from;
+    while (y < to) : (y += 4) {
+        const q = Quad.of(band, y, to);
+        if (q.longest <= 0) continue;
+
+        // Each lane's row's part of the planes, as Textured.row finds a row's.
+        var yf: F4 = undefined;
+        inline for (0..4) |k| yf[k] = @as(f32, @floatFromInt(y + @as(i32, k))) - p.y0;
+        const dw = @as(F4, @splat(1.0)) + yf * @as(F4, @splat(p.wb));
+        var dv: [4]F4 = undefined;
+        inline for (0..4) |c| dv[c] = @as(F4, @splat(p.c[c])) + yf * @as(F4, @splat(p.b[c]));
+        const td0 = @as(F4, @splat(e.tc[0])) + yf * @as(F4, @splat(e.tb[0]));
+        const td1 = @as(F4, @splat(e.tc[1])) + yf * @as(F4, @splat(e.tb[1]));
+        var i: i32 = 0;
+        while (i < q.longest) : (i += 1) {
+            const x = q.left + @as(I4, @splat(i));
+            const live = x < q.right;
+            // Textured.source.
+            const xf = @as(F4, @floatFromInt(x)) - @as(F4, @splat(p.x0));
+            const rhw = @as(F4, @splat(1.0)) / (xf * @as(F4, @splat(p.wa)) + dw);
+            var color: [4]F4 = undefined;
+            inline for (0..4) |c| color[c] = (xf * @as(F4, @splat(p.a[c])) + dv[c]) * rhw;
+            var tx = (xf * @as(F4, @splat(e.ta[0])) + td0) * rhw;
+            var ty = (xf * @as(F4, @splat(e.ta[1])) + td1) * rhw;
+            if (radial) {
+                const entry = place4(tx, ty, e.focal) * @as(F4, @splat(256.0)) + @as(F4, @splat(0.5));
+                const least: F4 = @splat(e.least);
+                tx = @select(f32, entry > least, entry, least);
+                ty = @splat(e.line);
+            }
+
+            const texel = read4(&e.sampler, texels, smooth, tx, ty);
+            const alpha = texel[3];
+            // A clear texel draws nothing.
+            const drawn = live & (alpha != @as(F4, @splat(0.0)));
+            if (!@reduce(.Or, drawn)) continue;
+
+            var shaded: [4]F4 = undefined;
+            inline for (0..3) |c| shaded[c] = clamp01(texel[c] / alpha * color[c] * @as(F4, @splat(t.mul[c])) + @as(F4, @splat(t.add[c])));
+            shaded[3] = clamp01(alpha * color[3] * @as(F4, @splat(t.mul[3])) + @as(F4, @splat(t.add[3])));
+            inline for (0..3) |c| shaded[c] = shaded[c] * shaded[3];
+
+            var scratch: [4]u32 = @splat(0);
+            const at = Quad.words(band, y, x, drawn, &scratch);
+            var d: U4 = undefined;
+            inline for (0..4) |k| d[k] = at[k].*;
+            const out = pack4(over4(shaded, d));
+            inline for (0..4) |k| at[k].* = out[k];
+        }
+    }
+}
+
+/// A textured fill's polygon within the band, its samples shaded four rows at a time (Poly.lanes).
+fn fillRows(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly) void {
+    const from = @max(poly.y_min, band.top);
+    const to = @min(poly.y_max, band.bottom);
+    if (from >= to) return;
+
+    spans(v, scene, band, poly, from, to);
+    const fill = &fills[poly.fill];
+    const transform = Transform.of(fill.row);
+    const colors = [3]u32{
+        fill.colors[fill.indices[poly.tri]],
+        fill.colors[fill.indices[poly.tri + 1]],
+        fill.colors[fill.indices[poly.tri + 2]],
+    };
+    const texture = &fill.texture.?;
+    // Out of line, as fillPoly's.
+    const textured = @call(.never_inline, Textured.of, .{ v, into, fill, poly, colors, transform, texture });
+    switch (@as(u2, @intFromBool(textured.sampler.smooth)) | @as(u2, @intFromBool(textured.radial)) << 1) {
+        0 => texturedRows(false, false, &textured, texture.texels, band, from, to),
+        1 => texturedRows(true, false, &textured, texture.texels, band, from, to),
+        2 => texturedRows(false, true, &textured, texture.texels, band, from, to),
+        3 => texturedRows(true, true, &textured, texture.texels, band, from, to),
     }
 }
 
@@ -2201,6 +2532,10 @@ inline fn drawPoly(v: *const Viewport, t: *const Target, scene: *const Scene, fi
         @call(.never_inline, maskPoly, .{ v, scene, fills, band, poly });
     } else if (fill.blend != null) {
         @call(.never_inline, blendPoly, .{ v, t, scene, fills, band, poly });
+    } else if (poly.lanes and !exact_only) {
+        // Apart from fillPoly, whose loops of one colour then compile as they did alone: beside
+        // the lanes, bench.ts --readback's opaque fills drew 6% slower.
+        @call(.never_inline, fillRows, .{ v, t, scene, fills, band, poly });
     } else {
         @call(.never_inline, fillPoly, .{ v, t, scene, fills, band, poly, exact_only });
     }
@@ -3083,6 +3418,64 @@ fn entriesOf(comptime n: usize, out: *const [n]u32) [n]u32 {
     var read: [n]u32 = undefined;
     for (out, &read) |pixel, *entry| entry.* = if (pixel >> 24 == 0xff) (pixel >> 16) & 0xff else 999;
     return read;
+}
+
+test "textured fills draw four rows at a time as one sample at a time" {
+    var prng: std.Random.DefaultPrng = .init(97);
+    const random = prng.random();
+    var rows: [40 * 40]u32 = undefined;
+    var one: [40 * 40]u32 = undefined;
+    var bytes: [32 * 32 * 4]u8 = undefined;
+    var drawn: usize = 0;
+    for (0..400) |round| {
+        const samples: u32 = @as(u32, 1) << random.uintLessThan(u2, 3);
+        const width: u32 = 4 + random.uintLessThan(u32, 37);
+        const height: u32 = 4 + random.uintLessThan(u32, 37);
+        var t = target(width, height, samples);
+        t.clear = if (random.boolean()) 0 else 0xff336699;
+        t.bits = if (round % 5 == 0) 8 else 4;
+        // A texture of random bytes, a few texels clear, premultiplied or not as may be.
+        const tw = 1 + random.uintLessThan(u32, 32);
+        const th = 1 + random.uintLessThan(u32, 32);
+        random.bytes(bytes[0 .. tw * th * 4]);
+        for (0..tw * th) |k| {
+            if (random.uintLessThan(u32, 8) == 0) bytes[k * 4 + 3] = 0;
+        }
+
+        const texture: Texture = .{ .texels = bytes[0 .. tw * th * 4], .width = tw, .height = th };
+        var positions: [2][24]f32 = undefined;
+        var colors: [2][12]u32 = undefined;
+        var row: [2][16]f32 = undefined;
+        for (0..2) |k| randomFills(random, @floatFromInt(width), @floatFromInt(height), &positions[k], &colors[k], &row[k]);
+        // Its texels its places, scaled to the texture or, for a radial gradient, its square.
+        const radial = random.uintLessThan(u32, 3) == 0;
+        var texels: [24]f32 = undefined;
+        for (&texels, 0..) |*texel, k| {
+            const unit: f32 = if (radial) 2.0 / @as(f32, @floatFromInt(width)) else @as(f32, @floatFromInt(if (k % 2 == 0) tw else th)) / @as(f32, @floatFromInt(width)) * 1.5;
+            texel.* = positions[0][k] * unit - @as(f32, if (radial) 1.0 else 0.0);
+        }
+
+        if (radial) row[0] = radialRow(random.float(f32) * 1.8 - 0.9, @floatFromInt(random.uintLessThan(u32, 60)));
+        const wrap: u32 = switch (random.uintLessThan(u32, 3)) {
+            0 => 0,
+            1 => REPEAT,
+            else => MIRROR,
+        };
+        var indices: [12]u32 = undefined;
+        for (&indices, 0..) |*index, k| index.* = @intCast(k);
+        const fills = [2]Fill{
+            .{ .positions = &positions[0], .colors = &colors[0], .indices = &indices, .row = &row[0], .texels = &texels, .texture = texture, .flags = wrap | (if (random.boolean()) SMOOTH else 0) | (if (radial) RADIAL else 0) },
+            .{ .positions = &positions[1], .colors = &colors[1], .indices = &indices, .row = &row[1] },
+        };
+        const count = width * height;
+        try draw(testing.allocator, &t, &fills, rows[0..count], band_samples);
+        t.flags = EXACT;
+        try draw(testing.allocator, &t, &fills, one[0..count], band_samples);
+        try testing.expectEqualSlices(u32, one[0..count], rows[0..count]);
+        for (rows[0..count]) |p| drawn += @intFromBool(p != t.clear);
+    }
+
+    try testing.expect(drawn > 50_000);
 }
 
 test "a radial gradient's place runs from 0 at its focal point to 1 on the circle" {

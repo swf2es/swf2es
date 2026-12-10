@@ -129,8 +129,9 @@ export interface RasterKernelOptions {
   subpixelBits?: 4 | 8;
   /**
    * Every sample shaded by the per-sample arithmetic, where a fill of one
-   * colour is else drawn as that colour wherever the two cannot differ: for
-   * tests, which hold the one to the other.
+   * colour is else drawn as that colour wherever the two cannot differ, and
+   * one sample at a time, where textured fills are else shaded four sample
+   * rows at once: for tests, which hold the one to the other.
    */
   exact?: boolean;
   /**
