@@ -180,37 +180,54 @@ export class RasterPool {
           this.loadedOne();
         }
       };
-      thread = host.start(
-        (message) => {
-          if (message !== READY) {
-            return;
-          }
+      const receive = (message: unknown) => {
+        if (message !== READY) {
+          return;
+        }
 
-          if (thread === null) {
-            ready = true;
-          } else if (this.threads.includes(thread)) {
-            this.ready.add(thread);
-          }
-
-          settled();
-        },
-        () => {
-          if (thread === null) {
-            lost = true;
-          } else {
-            this.lose(thread);
-          }
-
-          settled();
-        },
-      );
-      if (!lost) {
-        this.threads.push(thread);
-        if (ready) {
+        if (thread === null) {
+          ready = true;
+        } else if (this.threads.includes(thread)) {
           this.ready.add(thread);
         }
 
+        settled();
+      };
+      const failed = () => {
+        if (thread === null) {
+          lost = true;
+        } else {
+          this.lose(thread);
+        }
+
+        settled();
+      };
+      try {
+        thread = host.start(receive, failed);
+      } catch {
+        // No worker could be made here (none in this scope, or refused by a policy): a thread lost.
+        failed();
+        continue;
+      }
+
+      if (lost) {
+        continue;
+      }
+
+      this.threads.push(thread);
+      if (ready) {
+        this.ready.add(thread);
+      }
+
+      try {
         thread.post(PING);
+      } catch {
+        failed();
+        try {
+          thread.terminate();
+        } catch {
+          // Ended already.
+        }
       }
     }
   }

@@ -1010,7 +1010,13 @@ export class RasterKernel {
         return null;
       }
 
-      this.pool = new RasterPool(this.host);
+      try {
+        this.pool = new RasterPool(this.host);
+      } catch {
+        // The host could not start threads at all: drawn alone.
+        this.host = null;
+        return null;
+      }
     }
 
     return this.pool;
@@ -1065,13 +1071,14 @@ export class RasterKernel {
           break;
         }
 
+        // Counted as the caller's once claimed, drawn or not: settle waits for the threads' alone.
+        mine++;
         if (this.take(into, wasm.rasterBandAt(band)) === 0) {
           answer = REFUSED;
           break;
         }
 
         pool.mine(band);
-        mine++;
       }
     } finally {
       pool.settle(seq, mine);
@@ -1167,10 +1174,18 @@ export class RasterKernel {
       }
 
       const texture = words[f + TEXTURE_WORD] as number;
-      const held = texture
-        ? this.byId.get((draw.textures[texture - 1] as { id: number }).id)
-        : null;
-      words[f + TEXTURE_WORD] = held ? this.keptAt + held.offset : 0;
+      if (texture === 0) {
+        continue;
+      }
+
+      const named = draw.textures[texture - 1];
+      const held = named ? this.byId.get(named.id) : undefined;
+      if (!held) {
+        // Not held here, which hold should have made sure of: the caller draws the bands.
+        return;
+      }
+
+      words[f + TEXTURE_WORD] = this.keptAt + held.offset;
     }
 
     const wasm = this.wasm as RasterExports;

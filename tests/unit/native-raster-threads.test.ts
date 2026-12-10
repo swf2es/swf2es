@@ -512,3 +512,60 @@ test("threads started ahead load, and exit as their kernel is disposed", async (
   await Promise.all(exits);
   assert.equal(kernel.threads, 0);
 });
+
+/** The kernel's instance's exports, as a test replaces one of them. */
+function exportsOf(kernel: RasterKernel): Record<string, unknown> {
+  return (kernel as unknown as { wasm: Record<string, unknown> }).wasm;
+}
+
+test("a band the caller fails ends the draw at once, and the threads draw the next", () => {
+  const target = bigTarget();
+  const steps = scene(target.width, target.height, target.samples);
+  const expected = drawScene(new RasterKernel(), target, steps);
+  // A thread that takes no band, so that the caller claims every one.
+  const idle = inline(1, () => {});
+  const kernel = new RasterKernel({ threads: idle.host });
+  drawScene(kernel, target, steps);
+
+  for (const fail of [
+    () => 0,
+    () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    },
+  ]) {
+    const wasm = exportsOf(kernel);
+    (kernel as unknown as { wasm: Record<string, unknown> }).wasm = { ...wasm, rasterBandAt: fail };
+    const started = Date.now();
+    kernel.begin(target);
+    for (const step of steps) {
+      step(kernel);
+    }
+
+    assert.equal(kernel.finish(new Uint32Array(target.width * target.height)), false);
+    assert.ok(Date.now() - started < 1000, "the caller waited for a band it had claimed");
+    (kernel as unknown as { wasm: Record<string, unknown> | null }).wasm = kernel.held
+      ? wasm
+      : null;
+    assert.equal(kernel.threads, 1, "sharing ended");
+    assert.deepEqual(drawScene(kernel, target, steps), expected);
+  }
+
+  kernel.dispose();
+});
+
+test("a host that cannot start a thread leaves the kernel drawing alone", async () => {
+  const target = bigTarget();
+  const steps = scene(target.width, target.height, target.samples);
+  const expected = drawScene(new RasterKernel(), target, steps);
+  const host: RasterThreadHost = {
+    threads: 2,
+    start() {
+      throw new Error("Worker is not defined");
+    },
+  };
+  const kernel = new RasterKernel({ threads: host });
+  assert.deepEqual(drawScene(kernel, target, steps), expected);
+  assert.deepEqual(drawScene(kernel, target, steps), expected);
+  assert.equal(await kernel.startThreads(), 0);
+  kernel.dispose();
+});
