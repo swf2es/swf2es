@@ -654,10 +654,11 @@ export const filterCases: PlayerCase[] = [
     // grown by the filters before them alone, then read by a blur, a shadow or a glow; on the
     // stage and drawn into bitmaps (scripts/FilterChainEdges.as). Both drawers alike: within
     // 16 a channel but where a convolution's bias fills a pixel right and down of the object,
-    // which adl's bitmap of it in a draw has not, and the far side of a shadow before it, which
-    // adl does not grow; past that 141, up to 128: a circle's anti-aliased edge, drawn
-    // otherwise than adl draws it, whose straight colour an alpha offset magnifies after a
-    // blur, and so on the stage, which filters its samples.
+    // which adl's bitmap of it in a draw has not, and, after a shadow, the object grown all
+    // round by the shadow's padding, where adl grows it to the shadow's side alone; past that
+    // 141, up to 128: a circle's anti-aliased edge, drawn otherwise than adl draws it, whose
+    // straight colour an alpha offset magnifies after a blur, and so on the stage, which
+    // filters its samples.
     name: "filter-chain-edges",
     swf: (abc) => bare(abc, 1, "FilterChainEdges", 320, 460),
     script: "FilterChainEdges",

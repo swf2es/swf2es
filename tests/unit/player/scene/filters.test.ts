@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  type Filter,
   type FilterKind,
   filterDefaults,
   paddingCap,
 } from "../../../../packages/player/dist/display/filters.js";
 import { planFilters } from "../../../../packages/player/dist/scene/filters.js";
-import { BLUR, CONVOLUTION, GLOW } from "../../../../packages/render/dist/index.js";
+import { BLUR, COLOR_MATRIX, CONVOLUTION, GLOW } from "../../../../packages/render/dist/index.js";
 
 test("filters pad by their reach at the units a stage pixel, each inset by those after it", () => {
   const blur = { ...filterDefaults("blur"), blurX: 8, blurY: 4, quality: 2 };
@@ -53,6 +54,31 @@ test("blurs drawn outside the object pad as far as adl's bitmap of them on the s
   assert.deepEqual(padding("glow", { blurX: 4, blurY: 4, inner: true }), [2, false]);
   assert.deepEqual(padding("bevel", {}), [6, false]);
   assert.deepEqual(padding("colorMatrix", {}), [0, true]);
+});
+
+test("a colour matrix maps the object grown by the filters before it, as far in from the layer's sides", () => {
+  const matrix = { ...filterDefaults("colorMatrix") };
+  const blur = { ...filterDefaults("blur"), blurX: 8, blurY: 8, quality: 2 };
+  const box = (filters: Filter[], units = 1) => {
+    const plan = planFilters(filters, units);
+    assert.ok(plan);
+    const pass = plan.passes.find((p) => p.kind === COLOR_MATRIX);
+    assert.ok(pass);
+    return [plan.padding, ...pass.values.slice(20)];
+  };
+
+  // First, the object alone: the whole padding in; after a blur, the blur's bitmap, the layer.
+  assert.deepEqual(box([matrix, blur]), [9, 9, 9, 9, 9]);
+  assert.deepEqual(box([blur, matrix]), [9, 0, 0, 0, 0]);
+  assert.deepEqual(box([blur, matrix], 2), [18, 0, 0, 0, 0]);
+  assert.deepEqual(box([blur, matrix, blur]), [18, 9, 9, 9, 9]);
+  // An inner glow grows nothing; a shadow to its side alone, right and down at 45°.
+  const inner = { ...filterDefaults("glow"), blurX: 4, blurY: 4, inner: true };
+  assert.deepEqual(box([inner, matrix]), [2, 2, 2, 2, 2]);
+  assert.deepEqual(
+    box([{ ...filterDefaults("dropShadow"), distance: 4 }, matrix]),
+    [6, 6, 6, 2, 2],
+  );
 });
 
 test("a padding past the room is cut alike from the furthest reaching", () => {

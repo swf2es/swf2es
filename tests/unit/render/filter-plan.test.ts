@@ -110,6 +110,21 @@ test("filters in a chain read each other's output, and one whose texture is gone
   assert.equal(plan.result, 2);
 });
 
+test("a colour matrix keeps to its record's box, the whole layer where it has none", () => {
+  const matrix = Array.from({ length: 20 }, (_, i) => (i % 5 === 0 ? 1 : 0));
+  const box = (values: number[]) => {
+    const plan = planned((f) => f.add(COLOR_MATRIX, values));
+    const pass = plan.passes[0];
+    const at = plan.uniformName.indexOf("uBox", pass.first);
+    assert.ok(at >= 0 && at < pass.end);
+    return Array.from(plan.values.slice(plan.uniformAt[at], plan.uniformAt[at] + 4));
+  };
+
+  // From its left, top, right and bottom insets to the corners of a layer of 40 by 30.
+  assert.deepEqual(box([...matrix, 3, 4, 5, 6]), [3, 4, 35, 24]);
+  assert.deepEqual(box(matrix), [0, 0, 40, 30]);
+});
+
 test("a blur close enough coarser is drawn back between its texels", () => {
   const plan = planned((f) => f.add(BLUR, [64, 64, 1, 3]));
   const last = plan.passes[plan.count - 1];
