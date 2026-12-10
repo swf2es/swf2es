@@ -14,6 +14,7 @@
   "draw-scroll": 25,
   "draw-triangles": 0,
   "draw-triangles-culling": 2,
+  "filter-chain-edges": 12,
   "filter-distances": 32,
   "filter-masks": 1,
   "filtered-colors": 2,

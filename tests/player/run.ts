@@ -106,6 +106,7 @@ const CPU_CASES = [
   "filters-draw-quality",
   "filter-masks",
   "filtered-colors",
+  "filter-chain-edges",
 ];
 
 /**
@@ -131,6 +132,7 @@ const CHECK_CASES = [
   "draw-scroll",
   "draw-triangles",
   "draw-triangles-culling",
+  "filter-chain-edges",
   "filter-distances",
   "filter-masks",
   "filtered-colors",

@@ -294,6 +294,61 @@ test("a chain runs each filter over the one before's output, as large", () => {
   }
 });
 
+test("a colour matrix maps the object grown by the filters before it, and leaves the rest clear", () => {
+  // adl's drawing of a chain: an alpha offset fills the clear pixels of the bitmap the filters
+  // before it grew, none past it (tests/player's filter-chain-edges).
+  const kernel = new BitmapKernel();
+  const offset: Filter = {
+    ...filterDefaults("colorMatrix"),
+    matrix: [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 128],
+  };
+  const shadow: Filter = {
+    ...filterDefaults("dropShadow"),
+    distance: 4,
+    angle: 0,
+    blurX: 2,
+    blurY: 2,
+  };
+  const blur: Filter = { ...filterDefaults("blur"), blurX: 4, blurY: 4 };
+  const alphas = (records: Filter[]) => {
+    const plan = planFilters(records, 1);
+    assert.ok(plan);
+    const inset = plan.padding;
+    const ow = 6;
+    const width = ow + 2 * inset;
+    const layer = new Uint32Array(width * width);
+    for (let y = 0; y < ow; y++) {
+      layer.fill(0xffd04020, (y + inset) * width + inset, (y + inset) * width + inset + ow);
+    }
+
+    const filters = new Filters();
+    for (const pass of plan.passes) {
+      filters.add(pass.kind, pass.values, -1);
+    }
+
+    const out = runChain(kernel, filters, filters.close(), new Textures(), layer, width, width);
+    assert.ok(out);
+    // The middle row's alphas, the object's from `inset`.
+    const row = (inset + (ow >> 1)) * width;
+    return { inset, ow, row: Array.from(out.subarray(row, row + width), (p) => p >>> 24) };
+  };
+
+  // First: the object's pixels alone, all opaque already, and nothing round them.
+  const first = alphas([offset, blur]);
+  const plain = alphas([blur]);
+  assert.deepEqual(
+    first.row.slice(0, first.inset - plain.inset),
+    new Array(first.inset - plain.inset).fill(0),
+  );
+  // After a blur: every pixel the blur grew the object by, clear ones too, and none past.
+  const after = alphas([blur, offset]);
+  assert.ok(after.row.every((a) => a >= 128));
+  // After a shadow cast right: the object and its right, not its left.
+  const cast = alphas([shadow, offset]);
+  assert.deepEqual(cast.row.slice(0, cast.inset), new Array(cast.inset).fill(0));
+  assert.ok(cast.row.slice(cast.inset).every((a) => a >= 128));
+});
+
 test("a chain the CPU does not run, or at other units, is refused", () => {
   const textures = new Textures();
   const filters = new Filters();

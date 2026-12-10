@@ -215,7 +215,7 @@ function runFilter(
     case GRADIENT:
       return gradient(kernel, filters, i, textures, source);
     case COLOR_MATRIX:
-      return colorMatrix(kernel, v, at, source);
+      return colorMatrix(kernel, v, at, filters.start[i + 1] - at >= 24, source);
     case CONVOLUTION:
       return convolution(kernel, v, at, source);
     case DISPLACEMENT:
@@ -366,12 +366,15 @@ function gradient(
  * A colour matrix (COLOR_MATRIX) of each pixel's straight colour, as
  * applyFilter maps a bitmap's: the pixels about what the layer holds, its
  * bounds and one more each way, one by one, the rest the map of a clear
- * pixel, premultiplied as a store premultiplies a colour.
+ * pixel, premultiplied as a store premultiplies a colour; over the record's
+ * box alone, the object grown by the filters before it, past which adl
+ * leaves the layer clear.
  */
 function colorMatrix(
   kernel: BitmapKernel,
   v: Float32Array,
   at: number,
+  boxed: boolean,
   source: BitmapSource,
 ): Uint32Array | null {
   const { width, height, pixels } = source;
@@ -407,7 +410,17 @@ function colorMatrix(
     height: content.height + 2,
   };
   const out = new Uint32Array(width * height);
-  const ok = kernel.copy(out, width, pixels, width, { x: 0, y: 0, width, height }, 0, 0, true, {
+  const inset = (k: number) => (boxed ? Math.ceil(v[at + 20 + k]) || 0 : 0);
+  const x0 = Math.max(0, inset(0));
+  const y0 = Math.max(0, inset(1));
+  const x1 = Math.min(width, width - inset(2));
+  const y1 = Math.min(height, height - inset(3));
+  if (!(x1 > x0 && y1 > y0)) {
+    return out;
+  }
+
+  const box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const ok = kernel.copy(out, width, pixels, width, box, x0, y0, true, {
     op: "matrix",
     matrix: m,
     near,

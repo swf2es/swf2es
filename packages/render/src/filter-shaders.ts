@@ -293,18 +293,27 @@ void main(void) {
 
 /**
  * A colour matrix of a pixel's straight colour, its offsets in 255ths,
- * transparent pixels too. Each texel read at its centre: a read a float's
- * error off it takes a trace of its neighbours, which over a transparent
- * texel is their straight colour at an alpha of next to nothing, and the
- * matrix makes much of it.
+ * transparent pixels too, over uBox, the object grown by the filters
+ * before it, as adl maps its bitmap; clear past it, which an alpha offset
+ * would otherwise fill to the layer's edge. Each texel read at its centre:
+ * a read a float's error off it takes a trace of its neighbours, which over
+ * a transparent texel is their straight colour at an alpha of next to
+ * nothing, and the matrix makes much of it.
  */
 export const MATRIX = `in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform highp vec4 uInputPixel;
+uniform highp vec4 uInputSize;
+uniform vec4 uBox;
 uniform mat4 uMatrix;
 uniform vec4 uOffset;
 void main(void) {
+  vec2 p = floor(vTextureCoord * uInputSize.xy) + 0.5;
+  if (any(lessThan(p, uBox.xy)) || any(greaterThanEqual(p, uBox.zw))) {
+    finalColor = vec4(0.0);
+    return;
+  }
   vec4 src = texture(uTexture, (floor(vTextureCoord * uInputPixel.xy) + 0.5) * uInputPixel.zw);
   vec4 straight = src.a > 0.0 ? vec4(src.rgb / src.a, src.a) : vec4(0.0);
   vec4 s = clamp(uMatrix * straight + uOffset, 0.0, 1.0);
