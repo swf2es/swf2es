@@ -489,10 +489,11 @@ the fuzzer fail on:
   HELD), is halved to the bitmap's pixels first, each block's mean
   rounded a half up as the filter's halving pass rounds it, when the
   draw's pixel is 2 or 4 samples (`planChain`); its rectangle lies on
-  whole blocks. Filters that run wait for 4c: `supports` refuses them,
-  and a shader's blend (`KERNEL`) and the COMPOSITE of a kept output; a
-  LAYER_POP that keeps its output is composited, nothing kept, so the
-  frames that composite what it kept are the ones refused.
+  whole blocks. Since 4c its chain runs then (below); `supports` still
+  refuses a `SHADER` filter, a shader's blend (`KERNEL`) and the
+  COMPOSITE of a kept output; a LAYER_POP that keeps its output is
+  composited, nothing kept, so the frames that composite what it kept
+  are the ones refused.
 
 A band's samples are as many again for each depth of layers a draw
 holds, and a draw without layers allocates and runs what it did before.
@@ -536,6 +537,48 @@ requires the same pixels. Kept outputs never occur in a draw
 (`keptOutput` is asked only where `!this.drawRoot`), so the CPU needs none
 of the GPU's. A `SHADER` filter sends the draw to the GPU, and in node is
 unsupported.
+
+As built in 4c (`render/src/cpu/filters.ts`, `runChain`): the backend
+draws the layer, halves it to the bitmap's pixels and reads it back, runs
+each record on it in turn as `applyFilter` would, each output's rectangle
+the layer's grown by the record's padding as `planFilters` grew it, and
+hands the result back to the kernel as a texture its layer push holds
+(`layer(rect, view, stage, held, block)`: a texel a block of `coarse`
+samples, under the layer's own fills, composited by the pop as any
+layer). The chain runs only where the target's scale, pixel and filter
+pixel are equal and its resolution 1, which every BitmapData draw is;
+elsewhere the draw is refused. A record's offset is the f32 the planner
+stored, which `filters.ts` reads with `shadowOffset`'s rules (a part a
+whisker off whole is whole, the far rule, NaN); the planner works it out
+in f64 and rounds it to an f32, so on a 256th's boundary (a distance of
+4.5 at -120°) it lands a 256th, and so a pixel, off `applyFilter`'s,
+which the translation's unit test skips and both drawers share. The
+colour matrix maps the box its record gives (below), clear pixels too, to
+the offsets' colour, and leaves the rest clear; the convolution reads a
+sub-bitmap of the box and its reach; the displacement's colour mode fills
+the ring outside the map.
+
+What adl does in a chain, as `filter-chain-edges` traces it: each filter
+works over the object's bitmap grown by the rects of the filters before
+it, and a colour matrix maps every pixel of that and nothing past it (an
+alpha offset of 128 makes the clear pixels there 0x80000000 and leaves
+the rest of the layer clear). So the planner gives each COLOR_MATRIX
+record four insets, from the layer's left, top, right and bottom to that
+box: the chain's padding less what the filters before it grew the object
+by (a blur, glow, bevel or gradient filter by its growth, `ceil` of its
+rect's at the units on each side, so a shadow to its side alone, capped
+at its padding; an inner one and a colour matrix by none; the
+convolution and the displacement by their padding on every side). Both drawers
+map the box alone: the CPU copies it through the kernel's matrix, the
+GPU's pass clears texels outside it. Before, both mapped the whole
+padded layer, which a following blur, shadow or glow then read as an
+opaque slab past the object (155 to 255 a channel from Flash). In a
+BitmapData draw adl's bitmap of the object has no extra pixel right and
+down, which the stage's has and the convolution's box keeps (a bias
+filling it is 51 to 55 off in a draw, 5 on the stage), and a
+convolution after a shadow reads the object grown all round by the
+shadow's padding, where adl grows it to the shadow's side alone (64 off);
+both are left as they are, the case's comment names them.
 
 **Text.** Advanced text: a CPU port of `glyphsFragment`, coverage by the
 distance to the glyph's segments (the outlines `uploadOutlines` hands the
@@ -592,7 +635,7 @@ runs report but do not fail on.
 | Radial gradients | 0 (measured, 2b; the starting value was a ramp step, where the place is within a float's error of an entry's edge) | 2b |
 | Masks, scroll rectangles | 0 (measured, 3a) | 3a |
 | Blend layers | 0 (measured, 4a; the starting value was 1 a channel) | 4a |
-| Filtered layers | 1 a channel, few outliers; see below | 4c |
+| Filtered layers | 3 a channel within them, outliers up to 1 in 1,000 of their pixels, none past 8 (measured, 4c; the target was 1 a channel); see below | 4c |
 | Advanced text | the case's tolerance against Flash | 4d |
 
 Each starting value is replaced, in the slice named, by what was measured
@@ -625,6 +668,90 @@ draw at MEDIUM or HIGH (the convolution; 6 to 24 for the others). Two tests hold
   those cases and random filtered draws on SwiftShader and sets both
   numbers from it. Should it measure more than the target, 4c writes the
   measured bound here, and why, rather than loosening it quietly.
+
+Measured in 4c, on SwiftShader. Against Flash the CPU comes closer than
+the GPU but not by a tighter pair: `filters-draw-quality` is 3 a channel
+off at most for both drawers, with 42 channels past 2 for the CPU against
+the GPU's 648 (521 past 1 against 1,586); `filter-masks`,
+`filtered-colors` and `filter-chain-edges` draw the same for both (the
+last within 16 a channel of Flash but at 141 channels, at the causes its
+comment names). So no case records a `cpuTolerance`. Against the GPU the
+target does not hold:
+
+- The cases' 86 filtered draws are at most 3 a channel apart, none past
+  3: inner glows, bevels and the gradient filters of
+  `filters-draw-quality`, where the GPU's float formulas meet adl's
+  integer steps, which the CPU follows.
+- `tests/player/raster-filters.ts`'s 600 random draws, random chains of
+  one to three filters, some in a filtered layer inside another
+  (`inner === 2`), split by what can magnify a level's difference:
+  - No filter that reads straight colour (217 draws, 297,629 pixels): 33
+    in 1,000 of a draw's channels past 3 at most, 2.3 past 8, furthest
+    35. The share is random case 52's: a blur in a nested layer, then a
+    drop shadow of distance 0, strength 3.5 and hideObject, whose strength
+    multiplies the GPU's float blur's rounding against adl's integer steps
+    (9 apart at most). The furthest is case 61's (a blur, a gradient glow,
+    add), and past 8 the rest are gradient filters too: one looks its
+    colour up by the blurred alpha in a table of 256, so an alpha a level
+    apart takes the next entry, which is 20 to 35 away where two stops lie
+    close (case 18, a drop shadow, bevel and gradient glow: 20, its glow's
+    stops 8 entries apart). Asserted (`PLAIN_OUTLIERS`, `PLAIN_FURTHEST`).
+  - A filter that reads straight colour (the colour matrix, the
+    convolution, the displacement), first (122 draws) or after another
+    (198): up to 254 and 255. It divides by alpha, so a level at an alpha
+    of a few levels becomes tens: at the object's anti-aliased edge when
+    it comes first, at a blur's or glow's fringe after. Reported.
+  - Composited as an alpha mask or erased (63 draws): up to 254 at 36 in
+    1,000. Such a composite keeps what is below where the layer's alpha is
+    0 and takes nearly all of it at 1, so a level at a glow's last pixel
+    becomes 127 or more. Reported.
+
+  An earlier version of this section put all of these down to straight
+  colour. Part of it was the colour matrix mapping the whole padded layer
+  on both drawers, while the GPU's later passes read the edge texel past
+  the layer and the kernels read clear there: fixed, as above, by the
+  matrix's box, after which no chain without a straight-colour reader
+  goes past 35.
+
+The checking drawer compares the pixels of a draw's filtered layers (the
+backend's `filteredRects`, a nested layer's pixels counted once) at 3 a
+channel, with outliers up to 1 in 1,000 of them and none past 8
+(`FILTERED_TOLERANCE`, `FILTERED_OUTLIERS`, `FILTERED_FURTHEST`), and the
+rest of the draw at 0, which the cases hold with none past 3. The budget
+counts channels against pixels, as the share in `raster-filters.ts` does:
+1 outlying channel for each 1,000 pixels, so 1 in 4,000 of the channels.
+`raster-filters.ts` asserts its random chains' bounds itself.
+
+**Findings for WebGL**, from checking the CPU against it:
+
+- The colour matrix's pass read its input a float's error off a texel's
+  centre, through a smooth sampler: over a clear texel that took a trace
+  of a neighbour, whose straight colour the matrix then magnified (a
+  channel 14 for 0). It now reads each texel at its centre: in random
+  draws of the colour matrix alone, from 204 channels past 1 to 1.
+- The colour matrix mapped the whole padded layer, where adl maps the
+  object grown by the filters before it: fixed by the box above, in both
+  drawers. This and the one before went to `dev` too, in a pull request
+  of their own, with `filter-chain-edges`.
+- The inner glow's, the bevel's and the gradient filters' formulas are
+  floats, where adl steps in ints: up to 3 a channel off adl's integer
+  kernels, which the CPU follows. Left for slice D1's passes at whole
+  pixels.
+- The planner's filter offsets are f32s, rounded from the f64 distance
+  and angle, a 256th and so a pixel off `applyFilter` on a 256th's
+  boundary. Worked out in f64 and stored truncated to 256ths, which an
+  f32 keeps exactly, both drawers would match `applyFilter`, and the
+  `cpu-filters` test's skip (`sameIn256ths`) could go.
+- A padding cut by `paddingCap` (`filter-layers.ts`) leaves the layer's
+  edge not clear, where the GPU's passes read the edge texel again past
+  it and the kernels read clear: a blur of 9 at quality 3 and a shadow
+  at a cap of 3 are 72 apart, and a blur of 9 alone is lopsided on the
+  GPU. Flash caps nothing, so neither drawer is Flash's there.
+
+Not verified against Flash: `growthOf` grows the object by the
+convolution's and the displacement's whole padding on every side, so a
+colour matrix after either maps that box, and no reference has a matrix
+after a convolution.
 
 Tests:
 
@@ -926,7 +1053,21 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   native kernels, composited; the records' translation and its unit test.
   Needs slice D1 merged into `cpu-raster` first. Accepted by section 5's
   two filter tests, whose bounds this slice confirms at the target (1 a
-  channel) or sets from what it measures.
+  channel) or sets from what it measures. Done: the bounds measured are
+  3 a channel and 1 in 1,000 within the filtered layers (section 5);
+  `filters-draw-quality`, `filter-masks`, `filtered-colors` and the new
+  `filter-chain-edges` join the cases the CPU draws alone.
+  A filtered layer costs on SwiftShader, CPU against GPU with its read
+  back (`raster-filters.ts --bench`, medians of 15): a blur of 8 in two
+  passes 0.68 ms against 1.95 at 64 pixels a side, 6.4 against 10.1 at
+  256, 20.0 against 34.2 at 512; a glow and a shadow 0.33 against 3.9,
+  5.6 against 8.4, 31.9 against 31.5; a bevel 0.42 against 2.0, 7.9
+  against 4.5, 29.8 against 19.0; a 3 by 3 convolution 0.81 against 0.70,
+  8.6 against 5.4, 29.9 against 20.8; a colour matrix 0.57 against 0.64,
+  6.8 against 3.0, 20.2 against 10.7. At 4 samples a side the CPU's draw
+  of the layer weighs more (a glow and a shadow at 256: 78 ms against 40).
+  On an RTX 4060 the GPU takes 0.2 to 10 ms for all of them, 2 to 85
+  times less.
 - **4d. Advanced text.** The glyph program's port. Accepted by
   `text-advanced-draw` under `?drawer=cpu` at its tolerance.
 
@@ -1111,6 +1252,10 @@ Decided on 2026-12-05:
     −9 +3,336, brotli +2,618); first-load decode and compile 4.02 → 3.82
     ms (medians of 31 runs, within their spread). A displacement over 200
     by 200 pixels costs 0.44 ms for the JS's 2.9.
+    Slice 4c: `render.wasm` 267,432 → 268,419 bytes (+987; gzip +254,
+    brotli +198), the layer push holding a texture; first-load decode and
+    compile 0.88 → 0.92 ms with a native base64 decode (medians of 31
+    runs; 19.9 → 20.1 decoding by `atob`).
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
