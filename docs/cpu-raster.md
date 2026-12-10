@@ -49,7 +49,16 @@ normal blend, and the 1, 2 and 4 sample grids. Then gradients and bitmap
 fills, then masks and scroll rectangles, then blend layers and filters.
 
 Later: advanced text's glyph program, `drawTriangles` meshes (`MESH`),
-and the CPU backend drawing whole stage frames in node.
+and the CPU backend drawing whole stage frames: in node, and in the
+desktop app and the browser where there is no usable GPU, in place of
+SwiftShader's WebGL. Chromium has been retiring its automatic fallback to
+SwiftShader for WebGL, and Electron follows it; a CPU stage would also be
+exact and free of context loss and driver bugs. It needs the coverage the
+slices build (filters, text and every blend path; Stage3D and video stay
+WebGL's), and speed SwiftShader gets from code compiled for each shader
+and every core: the stage's draws spread over workers by band, and SIMD
+in the sample loops. So the slices keep the kernel free of state that
+belongs to one target, and its bands independent of each other.
 
 Never, or only when asked for:
 
