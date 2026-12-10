@@ -2413,6 +2413,24 @@ fn rasterBand() callconv(.c) usize {
     return @intFromPtr(&band_answer);
 }
 
+/// How many bands the draw rasterDraw set up is drawn in: 0 with none set
+/// up. Instances on several threads, each set up with the same draw, share
+/// its bands out among them by index (rasterBandAt), as no band reads
+/// another's samples.
+fn rasterBands() callconv(.c) usize {
+    if (!set_up_live or set_up_generation != arena.generation) return 0;
+    return set_up.bands;
+}
+
+/// Band `index` of the draw rasterDraw set up, drawn, whatever bands were
+/// drawn before it: what rasterBand answers, or 0 where there is no such
+/// band or no draw set up.
+fn rasterBandAt(index: usize) callconv(.c) usize {
+    if (!set_up_live or set_up_generation != arena.generation or index >= set_up.bands) return 0;
+    set_up.next = index;
+    return rasterBand();
+}
+
 /// The instance's first `bytes` kept from draw to draw, for the textures
 /// raster-kernel.ts writes there, more or fewer than before, those kept
 /// before staying where they are: their address, or 0 where memory runs
@@ -2425,6 +2443,8 @@ comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&rasterDraw, .{ .name = "rasterDraw" });
         @export(&rasterBand, .{ .name = "rasterBand" });
+        @export(&rasterBands, .{ .name = "rasterBands" });
+        @export(&rasterBandAt, .{ .name = "rasterBandAt" });
         @export(&rasterKeep, .{ .name = "rasterKeep" });
     }
 }
@@ -3757,6 +3777,22 @@ test "a layered draw that runs out of memory is refused whole, holding nothing" 
     try testing.checkAllAllocationFailures(testing.allocator, drawLayered, .{ &t, &fills, &out });
 }
 
+/// The fills drawn into `out` as `draw` draws them, but their bands in a random order, as
+/// instances on several threads that share them out draw them (rasterBandAt).
+fn drawOutOfOrder(gpa: std.mem.Allocator, random: std.Random, t: *const Target, fills: []const Fill, out: []u32, budget: usize) Error!void {
+    var drawing = try Drawing.begin(gpa, t, fills, budget);
+    defer drawing.end();
+    const order = try gpa.alloc(usize, drawing.bands);
+    defer gpa.free(order);
+    for (order, 0..) |*b, k| b.* = k;
+    random.shuffle(usize, order);
+    for (order) |b| {
+        drawing.next = b;
+        const rows = drawing.step() orelse return error.InvalidParams;
+        @memcpy(out[rows.first * t.width ..][0..rows.pixels.len], rows.pixels);
+    }
+}
+
 test "layers draw the same in bands of any height, and sample by sample" {
     var prng: std.Random.DefaultPrng = .init(83);
     const random = prng.random();
@@ -3842,6 +3878,9 @@ test "layers draw the same in bands of any height, and sample by sample" {
         try draw(testing.allocator, &t, fills[0..n], &other, 1);
         try testing.expectEqualSlices(u32, &whole, &other);
         try draw(testing.allocator, &t, fills[0..n], &other, 3 * 24 * samples * samples);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        @memset(&other, 0);
+        try drawOutOfOrder(testing.allocator, random, &t, fills[0..n], &other, 24 * samples * samples);
         try testing.expectEqualSlices(u32, &whole, &other);
         t.flags = EXACT;
         try draw(testing.allocator, &t, fills[0..n], &other, band_samples);
