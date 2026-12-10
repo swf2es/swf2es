@@ -98,7 +98,8 @@ const { value, exception } = await withPage(
     const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
     const below = (n) => Math.floor(rand() * n);
     const WRAP_BITS = [R.CLAMP, R.REPEAT, R.MIRROR];
-    const PAINTS = ["one colour", "three colours", "bitmap", "linear", "radial"];
+    // The stage's pixel, read by the stage fill program, compares a layer's stage row.
+    const PAINTS = ["one colour", "three colours", "bitmap", "linear", "radial", "stage's pixel"];
     const MODES = R.BLEND_NAMES.map((_, mode) => mode).concat([R.ALPHA_MASK]);
     const nameOf = (mode) => (mode === R.ALPHA_MASK ? "alpha mask" : R.BLEND_NAMES[mode]);
     const DIRECT = MODES.filter((mode) => R.blendsDirect(mode)).map((mode) => "direct " + nameOf(mode));
@@ -246,6 +247,12 @@ const { value, exception } = await withPage(
           break;
         }
 
+        case "stage's pixel":
+          // A collapsed repeating bitmap's fill, which the stage fill program alone draws.
+          draw.texels = new Float32Array(points.length).fill(R.TARGET_TEXEL);
+          draw.texture = bitmap.handle.id;
+          draw.sampler = R.REPEAT;
+          break;
         default:
       }
 
@@ -333,8 +340,8 @@ const { value, exception } = await withPage(
           result.crossing++;
         }
 
-        // The kernel's bands, of 65536 samples, as the samples are drawn.
-        const band = Math.floor(65536 / W);
+        // The kernel's bands: whole pixels' rows of samples, as many as fit in 65536 samples.
+        const band = Math.max(1, Math.floor(65536 / (W * n))) * n;
         if (Math.floor(Math.max(0, y) / band) !== Math.floor((Math.min(H, y + height) - 1) / band)) {
           result.banded++;
         }
@@ -434,7 +441,8 @@ const { value, exception } = await withPage(
         const part = [rand() * w * 0.5, rand() * h * 0.5, w * 0.5, h * 0.5];
         // Rectangles, the whole target's and the part's, which the layer surely meets.
         for (const [px, py, pw, ph] of [[-1, -1, w + 2, h + 2], part]) {
-          const paint = below(PAINTS.length);
+          // Not the stage's pixel, whose texel may be clear, which no formula reads otherwise.
+          const paint = below(PAINTS.length - 1);
           enter(drawOf(px, py, px + pw, py + ph, paint, true), ids);
           result.paints[PAINTS[paint]] = (result.paints[PAINTS[paint]] ?? 0) + 1;
         }
@@ -486,7 +494,12 @@ const { value, exception } = await withPage(
               mutation = commands.length - 1;
               // The flat rectangle too, over most of the layer, and so over what is below.
               commands.push(R.RUN, inside, count + 1, R.NORMAL);
-              commands.push(R.LAYER_POP, reading[below(reading.length)], -1, -1);
+              // What is below inverted or subtracted keeps its alpha, which is all alpha and
+              // erase read of it: those show only what is below cleared.
+              {
+                const modes = formula === "below 3" ? reading : reading.filter((m) => m !== R.ALPHA && m !== R.ERASE);
+                commands.push(R.LAYER_POP, modes[below(modes.length)], -1, -1);
+              }
               commands.push(R.LAYER_POP, R.NORMAL, -1, -1);
               break;
             case "fresh":
@@ -803,7 +816,14 @@ for (const [key, [held, changed]] of Object.entries(result.mutations)) {
   assert.ok(held >= Math.min(4, scenes / 400) && changed > held * 0.6, `a change of ${key} shows`);
 }
 
-for (const paint of ["one colour", "three colours", "bitmap", "linear", "radial"]) {
+for (const paint of [
+  "one colour",
+  "three colours",
+  "bitmap",
+  "linear",
+  "radial",
+  "stage's pixel",
+]) {
   assert.ok((result.paints[paint] ?? 0) > scenes / 4, `fills of ${paint} were drawn`);
 }
 

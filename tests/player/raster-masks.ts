@@ -765,8 +765,9 @@ const { value, exception } = await withPage(
             }
 
             result.empty += triangles === 0 ? 1 : 0;
-            // Whether its draws span bands: the kernel draws 65536 samples' rows at a time.
-            const band = Math.floor(65536 / (w * n));
+            // Whether its draws span bands: the kernel draws whole pixels' rows of samples, as
+            // many as fit in 65536 samples, at a time (raster.zig's begin).
+            const band = Math.max(1, Math.floor(65536 / (w * n * n))) * n;
             let top = Infinity;
             let bottom = -Infinity;
             for (let i = first; i < end; i++) {
