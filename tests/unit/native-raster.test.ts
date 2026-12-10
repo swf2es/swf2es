@@ -1,20 +1,25 @@
 // Triangles rasterized by the render module's raster kernel (raster.zig,
 // through raster-kernel.ts): what a draw is, how a texture is read and
 // kept, how a gradient's ramp is read along a line and about a focal
-// point, and how masks are counted a sample at a time, by cases small
-// enough to read;
+// point, how masks are counted a sample at a time, and how layers are
+// composited, by cases small enough to read;
 // tests/fuzz/raster.ts holds random ones to the rule, and
-// tests/player/raster-kernel.ts, raster-textures.ts, raster-gradients.ts
-// and raster-masks.ts to the GPU.
+// tests/player/raster-kernel.ts, raster-textures.ts, raster-gradients.ts,
+// raster-masks.ts and raster-blends.ts to the GPU.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  RASTER_GL_MULTIPLY,
+  RASTER_GL_OFF,
+  RASTER_GL_OVER,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
+  type RasterBlend,
   RasterKernel,
+  type RasterRect,
   type RasterTarget,
   type RasterTexture,
 } from "@swf2es/native/render";
@@ -1079,4 +1084,169 @@ test("masks hold through the bands of a target, each band's samples counted on t
     assert.equal(drawn[y * 200 + 99], WHITE, `row ${y}`);
     assert.equal(drawn[y * 200 + 100], 0, `row ${y}`);
   }
+});
+
+// Render's blend modes, as raster.zig numbers them.
+const DIFFERENCE = 6;
+const ERASE = 11;
+
+/** A blend of `mode` by GL's `gl`, onto a target or layer whose colour is there. */
+function blendOf(gl: number, mode = 0, below = 0): RasterBlend {
+  return { gl, mode, fresh: false, solid: false, below, rows: null, row: 0 };
+}
+
+interface Layered {
+  /** The layer's rectangle; the whole target's where none is given. */
+  rect?: RasterRect;
+  fills: Drawn[];
+  blend: RasterBlend;
+  coarse?: number;
+}
+
+/** A draw of `under`'s fills and then each of `layers`, each its fills in a layer composited. */
+function drawLayers(kernel: RasterKernel, into: RasterTarget, under: Drawn[], layers: Layered[]) {
+  const out = new Uint32Array(into.width * into.height);
+  const plain = (fill: Drawn) =>
+    kernel.fill(
+      fill.positions,
+      fill.colors ?? new Uint32Array(fill.positions.length / 2).fill(WHITE),
+      fill.indices,
+      fill.row ?? row(),
+      0,
+      fill.flags ?? 0,
+    );
+  kernel.begin(into);
+  for (const fill of under) {
+    plain(fill);
+  }
+
+  for (const layer of layers) {
+    const rect = layer.rect ?? {
+      x: 0,
+      y: 0,
+      width: into.width * into.samples,
+      height: into.height * into.samples,
+    };
+    // The fill program's view and the stage's for a layer at the rectangle, as drawInto sets them.
+    const w = rect.width;
+    const h = rect.height;
+    kernel.layer(
+      rect,
+      [
+        (2 * into.samples) / w,
+        (2 * into.samples) / h,
+        -1 - (2 * rect.x) / w,
+        -1 - (2 * rect.y) / h,
+      ],
+      [rect.x, rect.y, 1, 1 / into.samples],
+    );
+    for (const fill of layer.fills) {
+      plain(fill);
+    }
+
+    kernel.composite(layer.blend, 0, layer.coarse ?? 1);
+  }
+
+  return kernel.finish(out) ? Array.from(out) : null;
+}
+
+const colored = (fill: Drawn, color: number): Drawn => ({
+  ...fill,
+  colors: new Uint32Array(fill.positions.length / 2).fill(color),
+});
+
+test("a layer composited source over is its fills drawn on the target", () => {
+  const kernel = new RasterKernel();
+  const fills = [
+    colored(rectangle(0, 0, 3, 1), 0x80ff0000),
+    colored(rectangle(1, 0, 4, 1), 0x800000ff),
+  ];
+  const under = [colored(rectangle(0, 0, 4, 1), 0xff204060)];
+  const layered = drawLayers(kernel, target(4, 1), under, [
+    { fills, blend: blendOf(RASTER_GL_OVER) },
+  ]);
+  // Each layer pixel rounded to a byte first, as the GPU's layer texture holds it.
+  const flat = drawLayers(kernel, target(4, 1), [...under, ...fills], []);
+  assert.ok(layered && flat);
+  assert.equal(layered[0], flat[0]);
+  assert.equal(layered[3], flat[3]);
+});
+
+test("a layer is composited in its mode, and only over its rectangle", () => {
+  // Grey over 0x336699: multiply by GL's blending, difference by the program's formula, erase.
+  const kernel = new RasterKernel();
+  // Vertex colours are RGBA, red in the low byte.
+  const under = [colored(rectangle(0, 0, 4, 1), 0xff996633)];
+  const grey = [colored(rectangle(0, 0, 4, 1), 0xff808080)];
+  const rect = { x: 1, y: 0, width: 2, height: 1 };
+  const composited = (blend: RasterBlend) =>
+    drawLayers(kernel, target(4, 1), under, [{ rect, fills: grey, blend }]);
+  assert.deepEqual(
+    composited(blendOf(RASTER_GL_MULTIPLY, 2)),
+    [0xff336699, 0xff1a334d, 0xff1a334d, 0xff336699],
+  );
+  assert.deepEqual(
+    composited(blendOf(RASTER_GL_OFF, DIFFERENCE)),
+    [0xff336699, 0xff4d1a19, 0xff4d1a19, 0xff336699],
+  );
+  assert.deepEqual(composited(blendOf(RASTER_GL_OFF, ERASE)), [0xff336699, 0, 0, 0xff336699]);
+});
+
+test("a layer halved to blocks is each block's mean composited", () => {
+  // Of a pixel's 2 by 2 samples the left two white: 127.5, up to 128 once halved.
+  const kernel = new RasterKernel();
+  const strip = [rectangle(0, 0, 0.5, 1)];
+  assert.deepEqual(
+    drawLayers(
+      kernel,
+      target(1, 1, 2),
+      [],
+      [{ fills: strip, blend: blendOf(RASTER_GL_OVER), coarse: 2 }],
+    ),
+    [0x80808080],
+  );
+  // A block that does not divide the target's samples a side is refused.
+  assert.equal(
+    drawLayers(
+      kernel,
+      target(1, 1, 2),
+      [],
+      [{ fills: strip, blend: blendOf(RASTER_GL_OVER), coarse: 4 }],
+    ),
+    null,
+  );
+});
+
+test("layers that do not balance, or lie off the samples, are refused or draw nothing", () => {
+  const kernel = new RasterKernel();
+  const out = new Uint32Array(2).fill(7);
+  kernel.begin(target(2, 1));
+  kernel.composite(blendOf(RASTER_GL_OVER));
+  assert.equal(kernel.finish(out), false);
+  assert.deepEqual(Array.from(out), [7, 7]);
+
+  // A layer never composited draws nothing of itself, as on the GPU.
+  kernel.begin(target(2, 1));
+  kernel.layer({ x: 0, y: 0, width: 2, height: 1 }, [1, 2, -1, -1], [0, 0, 1, 1]);
+  const fill = rectangle(0, 0, 2, 1);
+  kernel.fill(fill.positions, new Uint32Array(4).fill(WHITE), fill.indices, row(), 0, 0);
+  assert.equal(kernel.finish(out), true);
+  assert.deepEqual(Array.from(out), [0, 0]);
+
+  for (const rect of [
+    { x: 0, y: 0, width: 0, height: 1 },
+    { x: 0.5, y: 0, width: 1, height: 1 },
+    { x: 0, y: 0, width: 40000, height: 1 },
+  ]) {
+    kernel.begin(target(2, 1));
+    kernel.layer(rect, [1, 2, -1, -1], [0, 0, 1, 1]);
+    kernel.composite(blendOf(RASTER_GL_OVER));
+    assert.equal(kernel.finish(out), false, JSON.stringify(rect));
+  }
+
+  // A blend whose mode or GL blending is none the kernel has.
+  kernel.begin(target(2, 1));
+  kernel.layer({ x: 0, y: 0, width: 2, height: 1 }, [1, 2, -1, -1], [0, 0, 1, 1]);
+  kernel.composite(blendOf(9));
+  assert.equal(kernel.finish(out), false);
 });

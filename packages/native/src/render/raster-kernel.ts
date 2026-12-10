@@ -10,6 +10,12 @@
 // with its memory, while large draws follow it, and let go of as the
 // first draw far smaller begins, which makes another (or by `release`).
 //
+// A layer is fills of its own among them too (`layer`, `composite`): begun
+// over its rectangle of the target, the fills within it drawn into it, and
+// composited onto what is below it in a blend mode as it ends, as the
+// renderer's LAYER_PUSH and LAYER_POP draw one; and a fill may be drawn
+// straight onto what is below it in a blend mode, as render's blendDirect.
+//
 // A textured fill names its texture and where its pixels are (RasterTexture).
 // The instance keeps a copy of each texture a draw named, by its id, and
 // a later draw copies one in again only where its generation, version or
@@ -128,6 +134,43 @@ export const RASTER_MIRROR = 8;
  */
 export const RASTER_RADIAL = 16;
 
+/**
+ * How a layer's pixels, or a fill's drawn straight in a blend mode, come
+ * onto what is below them, as the WebGL backend's composite program and
+ * GL's blending do (render's webgl/composite.ts): GL's blending, where it
+ * computes the mode, the pixel then alone (RASTER_GL_OVER and the rest), or
+ * none, the program's formula (BLEND_FRONT) of the pixel and what is below
+ * then replacing it (RASTER_GL_OFF); the formula's uMode taken apart, its
+ * mode, its fresh and solid flags and its below; and the layer's colour
+ * transform, the row whose floats start at `rows[row * 16]` (its last eight
+ * read), or none.
+ */
+export interface RasterBlend {
+  gl: number;
+  mode: number;
+  fresh: boolean;
+  solid: boolean;
+  below: number;
+  rows: Float32Array | null;
+  row: number;
+}
+
+/** GL's blendings a RasterBlend names: none, normal's, add's, screen's, multiply's, an alpha mask's. */
+export const RASTER_GL_OFF = 0;
+export const RASTER_GL_OVER = 1;
+export const RASTER_GL_ADD = 2;
+export const RASTER_GL_SCREEN = 3;
+export const RASTER_GL_MULTIPLY = 4;
+export const RASTER_GL_ALPHA_MASK = 5;
+
+/** A rectangle of samples, from its top left corner. */
+export interface RasterRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** The widest and tallest texture the module reads (raster.zig's max_texture). */
 const TEXTURE_SIDE = 32767;
 
@@ -139,9 +182,19 @@ const OUT_OF_MEMORY = 1;
 const READY = 2;
 /** raster.zig's band_samples: the samples of a band, which a draw's memory holds one of. */
 const BAND_SAMPLES = 65536;
-/** raster.zig's Params, 17 words, and FillParams, 12. */
+/** raster.zig's Params, 17 words, and FillParams, 19. */
 const PARAMS = 68;
-const FILL = 48;
+const FILL = 76;
+/** FillParams' op: a fill, a layer pushed, one popped (raster.zig's LayerOp); the coarseness above. */
+const OP_PUSH = 1;
+const OP_POP = 2;
+/** The deepest layers nest (raster.zig's max_layers), and the farthest a layer's corner lies (max_offset). */
+const LAYERS_MOST = 4095;
+const OFFSET_MOST = 1 << 24;
+/** The widest and tallest layer (raster.zig's max_side). */
+const SIDE_MOST = 32768;
+/** What raster.zig sets up for each layer and fill beside their blocks (Level, a fill's level). */
+const LEVEL_BYTES = 192;
 /** FillParams' stencil word above its count of masks: a mask's fill pushed, and one popped. */
 const MASK_PUSH = 1 << 8;
 const MASK_POP = 2 << 8;
@@ -151,6 +204,8 @@ const MASKS_MOST = 255;
 const FILLS_KEPT = 64;
 const NO_FLOATS = new Float32Array(0);
 const NO_WORDS = new Uint32Array(0);
+/** A popped layer's row, which the module does not read. */
+const NO_ROW = new Float32Array(16);
 /** A row's floats (render's ROW_FLOATS): the transform, the gradient's two, the colour transform. */
 const ROW_FLOATS = 16;
 /** The most a draw copies in; the module's memory holds its textures and what it sets up besides. */
@@ -195,6 +250,21 @@ export class RasterKernel {
   private readonly stencils: number[] = [];
   /** Whether any fill reads or writes the stencil, which the band then holds. */
   private stencilled = false;
+  /** What each is to the layers: FillParams' op, its rectangle, its blend word and row (none: 0). */
+  private readonly ops: number[] = [];
+  private readonly rects: number[] = [];
+  private readonly blends: number[] = [];
+  private readonly blendRows: (Float32Array | null)[] = [];
+  private readonly blendRowAt: number[] = [];
+  /** The layers' rows, their views and stages, one after another, and how many floats are taken. */
+  private layerRows = new Float32Array(ROW_FLOATS * 8);
+  private layerRowsTaken = 0;
+  /** The layers pushed and not yet popped, and the most at once, each a band's samples more. */
+  private open = 0;
+  private deepest = 0;
+  private pushes = 0;
+  /** The most samples a side any layer is halved to blocks of, which a band holds whole. */
+  private coarsest = 1;
   /** The textures the draw's fills name, by id. */
   private readonly named = new Map<number, RasterTexture>();
 
@@ -305,6 +375,8 @@ export class RasterKernel {
     texels: Float32Array | null = null,
     texture: RasterTexture | null = null,
     masks = 0,
+    blend: RasterBlend | null = null,
+    scissor: RasterRect | null = null,
   ): void {
     const at = row * ROW_FLOATS;
     const whole = Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length;
@@ -313,6 +385,7 @@ export class RasterKernel {
       positions.length !== colors.length * 2 ||
       !whole ||
       !counted(masks) ||
+      (blend !== null && (scissor === null || !validRect(scissor, false))) ||
       (sampled && sampled.length !== positions.length) ||
       (texture && !validTexture(texture))
     ) {
@@ -338,6 +411,7 @@ export class RasterKernel {
     this.textures[i] = texture;
     this.stencils[i] = masks;
     this.stencilled ||= masks > 0;
+    this.note(i, 0, blend ? scissor : null, blend);
     if (texture && !named) {
       this.named.set(texture.id, texture);
     }
@@ -386,7 +460,135 @@ export class RasterKernel {
     // Popped, the count the samples hold has its own mask in it.
     this.stencils[i] = push ? MASK_PUSH | masks : MASK_POP | (masks + 1);
     this.stencilled = true;
+    this.note(i, 0, null, null);
     this.bytes += positions.length * 4 + indices.length * 4 + ROW_FLOATS * 4;
+  }
+
+  /**
+   * A layer begun over `rect`, a rectangle of the target's samples, clear
+   * and of no masks: the fills named after it, up to the `composite` that
+   * ends it, are drawn into it, through `view` and `stage`, the fill
+   * program's uView and the stage fill program's uStage as the WebGL backend
+   * sets them for a layer (render's drawInto), their masks counted from
+   * none. A layer never ended draws nothing.
+   */
+  layer(rect: RasterRect, view: ArrayLike<number>, stage: ArrayLike<number>): void {
+    if (!validRect(rect, true) || this.open === LAYERS_MOST) {
+      this.invalid = true;
+      return;
+    }
+
+    // Grown, the rows written before stay where they are, in the list those layers name.
+    const at = this.layerRowsTaken;
+    if (at + ROW_FLOATS > this.layerRows.length) {
+      const grown = new Float32Array(this.layerRows.length * 2);
+      grown.set(this.layerRows);
+      this.layerRows = grown;
+    }
+
+    const row = this.layerRows;
+    for (let k = 0; k < 4; k++) {
+      row[at + k] = view[k] as number;
+      row[at + 4 + k] = stage[k] as number;
+    }
+
+    row.fill(0, at + 8, at + ROW_FLOATS);
+    this.layerRowsTaken = at + ROW_FLOATS;
+    const i = this.count++;
+    this.positions[i] = NO_FLOATS;
+    this.colors[i] = null;
+    this.indices[i] = NO_WORDS;
+    this.rows[i] = row;
+    this.rowAt[i] = at;
+    this.fillFlags[i] = 0;
+    this.texels[i] = null;
+    this.textures[i] = null;
+    this.stencils[i] = 0;
+    this.note(i, OP_PUSH, rect, null);
+    this.open++;
+    this.pushes++;
+    this.deepest = Math.max(this.deepest, this.open);
+    this.bytes += ROW_FLOATS * 4;
+  }
+
+  /**
+   * The layer begun last and not yet ended composited by `blend` onto the
+   * target or layer it was begun on, within the `masks` pushed there before
+   * it and not yet popped, over its rectangle cut to that one's (render's
+   * Compositor.compositeLayer). With `coarse` 2 or 4 it is first halved to
+   * blocks of that many samples a side, each its mean, as a filtered layer
+   * of no filters is at a bitmap's pixels; its rectangle lies on whole
+   * blocks, and the target's samples a side are a multiple of it.
+   */
+  composite(blend: RasterBlend, masks = 0, coarse = 1): void {
+    if (this.open === 0 || !counted(masks) || (coarse !== 1 && coarse !== 2 && coarse !== 4)) {
+      this.invalid = true;
+      return;
+    }
+
+    const i = this.count++;
+    this.positions[i] = NO_FLOATS;
+    this.colors[i] = null;
+    this.indices[i] = NO_WORDS;
+    this.rows[i] = NO_ROW;
+    this.rowAt[i] = 0;
+    this.fillFlags[i] = 0;
+    this.texels[i] = null;
+    this.textures[i] = null;
+    this.stencils[i] = masks;
+    this.stencilled ||= masks > 0;
+    this.note(i, OP_POP | (coarse << 4), null, blend);
+    this.coarsest = Math.max(this.coarsest, coarse);
+    this.open--;
+    this.bytes += ROW_FLOATS * 4;
+  }
+
+  /** Fill `i`'s part in the layers: its op, its rectangle, and its blend, checked. */
+  private note(i: number, op: number, rect: RasterRect | null, blend: RasterBlend | null): void {
+    this.ops[i] = op;
+    this.blends[i] = 0;
+    this.blendRows[i] = null;
+    // Written for every fill, a plain one's none, so that the list holds no holes.
+    this.rects[i * 4] = rect ? rect.x : 0;
+    this.rects[i * 4 + 1] = rect ? rect.y : 0;
+    this.rects[i * 4 + 2] = rect ? rect.width : 0;
+    this.rects[i * 4 + 3] = rect ? rect.height : 0;
+
+    if (!blend) {
+      return;
+    }
+
+    const { gl, mode, below, rows, row } = blend;
+    const at = row * ROW_FLOATS;
+    const whole =
+      rows === null || (Number.isInteger(row) && at >= 0 && at + ROW_FLOATS <= rows.length);
+    if (
+      !Number.isInteger(gl) ||
+      gl < RASTER_GL_OFF ||
+      gl > RASTER_GL_ALPHA_MASK ||
+      !Number.isInteger(mode) ||
+      mode < 0 ||
+      mode > 63 ||
+      !Number.isInteger(below) ||
+      below < 0 ||
+      below > 3 ||
+      !whole
+    ) {
+      this.invalid = true;
+      return;
+    }
+
+    this.blends[i] =
+      (gl + 1) |
+      (mode << 4) |
+      (blend.fresh ? 1 << 12 : 0) |
+      (blend.solid ? 1 << 13 : 0) |
+      (below << 14);
+    this.blendRows[i] = rows;
+    this.blendRowAt[i] = at;
+    if (rows) {
+      this.bytes += ROW_FLOATS * 4;
+    }
   }
 
   /**
@@ -429,6 +631,8 @@ export class RasterKernel {
     const { width, height, count } = this;
     const pixels = width * height;
     const bytes = PARAMS + count * FILL + this.bytes;
+    // What the module sets up for the layers, and each fill's layer, beside the fills' blocks.
+    const setup = (this.pushes + 1) * LEVEL_BYTES + count * 8;
     // A size that is no whole number would be another as a word.
     const whole = width >>> 0 === width && height >>> 0 === height;
     if (this.invalid || !whole || pixels === 0 || into.length < pixels || bytes > INPUT_BYTES) {
@@ -437,9 +641,9 @@ export class RasterKernel {
 
     // Out of memory, perhaps for the copies of textures this draw names none of: once more
     // without them. Not a draw refused as invalid, which is that alone too.
-    let answer = this.attempt(into, bytes, false);
+    let answer = this.attempt(into, bytes, setup, false);
     if (answer === OUT_OF_MEMORY && this.idle()) {
-      answer = this.attempt(into, bytes, true);
+      answer = this.attempt(into, bytes, setup, true);
     }
 
     return answer === READY;
@@ -449,7 +653,7 @@ export class RasterKernel {
    * The draw run in an instance that holds its textures, and with `alone`
    * no others: READY once drawn, or why not.
    */
-  private attempt(into: Uint32Array, bytes: number, alone: boolean): number {
+  private attempt(into: Uint32Array, bytes: number, setup: number, alone: boolean): number {
     const { width, height, count } = this;
     if (alone) {
       for (const held of [...this.copies]) {
@@ -470,8 +674,17 @@ export class RasterKernel {
       textures += this.named.has(held.id) ? 0 : held.bytes;
     }
 
-    // A band's samples, and their counts of masks where the draw has any.
-    if (!this.room(bytes + BAND_SAMPLES * (this.stencilled ? 5 : 4) + textures)) {
+    // A band's samples, and their counts of masks where the draw has any, for the target and
+    // each depth of layers: as raster.zig's begin sizes it, of whole rows of pixels and of the
+    // coarsest layer's blocks, so more than BAND_SAMPLES where one such row is.
+    const n = this.samples || 1;
+    const coarse = Math.max(1, Math.floor(this.coarsest / n));
+    const pixelRows = Math.floor(
+      Math.min(height, Math.floor(BAND_SAMPLES / (width * n * n))) / coarse,
+    );
+    const band = Math.max(coarse, pixelRows * coarse) * n * width * n;
+    const bands = band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
+    if (!this.room(bytes + setup + bands + textures)) {
       return REFUSED;
     }
 
@@ -549,6 +762,21 @@ export class RasterKernel {
       words[f + 9] = held ? (held.solid ? 1 : held.width) : 0;
       words[f + 10] = held ? (held.solid ? 1 : held.height) : 0;
       words[f + 11] = this.stencils[i] as number;
+      const op = this.ops[i] as number;
+      const blended = this.blends[i] as number;
+      words[f + 12] = op;
+      for (let k = 0; k < 4; k++) {
+        words[f + 13 + k] = (this.rects[i * 4 + k] as number) | 0;
+      }
+
+      words[f + 17] = blended;
+      const blendRows = this.blendRows[i];
+      words[f + 18] = blendRows ? block : 0;
+      if (blendRows) {
+        const from = this.blendRowAt[i] as number;
+        floats.set(blendRows.subarray(from, from + ROW_FLOATS), block >> 2);
+        block += ROW_FLOATS * 4;
+      }
     }
 
     const answer = wasm.rasterDraw(input);
@@ -590,6 +818,11 @@ export class RasterKernel {
     this.bytes = 0;
     this.invalid = false;
     this.stencilled = false;
+    this.open = 0;
+    this.deepest = 0;
+    this.pushes = 0;
+    this.coarsest = 1;
+    this.layerRowsTaken = 0;
     this.named.clear();
     if (count > FILLS_KEPT) {
       this.positions.length = 0;
@@ -601,6 +834,12 @@ export class RasterKernel {
       this.texels.length = 0;
       this.textures.length = 0;
       this.stencils.length = 0;
+      this.ops.length = 0;
+      this.rects.length = 0;
+      this.layerRows = new Float32Array(ROW_FLOATS * 8);
+      this.blends.length = 0;
+      this.blendRows.length = 0;
+      this.blendRowAt.length = 0;
       return;
     }
 
@@ -611,6 +850,7 @@ export class RasterKernel {
       this.rows[i] = NO_FLOATS;
       this.texels[i] = null;
       this.textures[i] = null;
+      this.blendRows[i] = null;
     }
   }
 
@@ -791,6 +1031,27 @@ export class RasterKernel {
 /** Whether `masks` is a count of masks a sample holds: a whole number, 255 at most. */
 function counted(masks: number): boolean {
   return Number.isInteger(masks) && masks >= 0 && masks <= MASKS_MOST;
+}
+
+/**
+ * Whether `rect` is a rectangle of whole samples the module takes: a
+ * layer's, of some size within the limits; a scissor's, of any size.
+ */
+function validRect(rect: RasterRect, layer: boolean): boolean {
+  const { x, y, width, height } = rect;
+  const least = layer ? 1 : 0;
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    Math.abs(x) <= OFFSET_MOST &&
+    Math.abs(y) <= OFFSET_MOST &&
+    width >= least &&
+    height >= least &&
+    width <= SIDE_MOST &&
+    height <= SIDE_MOST
+  );
 }
 
 /** Whether `texture` is one the module reads: whole sizes within its limit, and pixels for them. */

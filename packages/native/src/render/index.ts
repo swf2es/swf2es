@@ -31,13 +31,21 @@ export {
 export { DxtEncoder } from "./dxt-encoder.js";
 export { LineBuilder, type LineBuilderOptions, type LineGeometry } from "./lines.js";
 export {
+  RASTER_GL_ADD,
+  RASTER_GL_ALPHA_MASK,
+  RASTER_GL_MULTIPLY,
+  RASTER_GL_OFF,
+  RASTER_GL_OVER,
+  RASTER_GL_SCREEN,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
+  type RasterBlend,
   RasterKernel,
   type RasterKernelOptions,
+  type RasterRect,
   type RasterTarget,
   type RasterTexture,
 } from "./raster-kernel.js";

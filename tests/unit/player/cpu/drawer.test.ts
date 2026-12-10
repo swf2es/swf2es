@@ -1,9 +1,9 @@
 // The CPU drawer (@swf2es/player/cpu, the CPU rasterizer's design, #1013,
-// slices 1d, 2a, 2b and 3a): BitmapData's draws of display objects on the
-// CPU in node, bitmaps and bitmap fills among them, read from their stores
-// as they are now, gradients, held to the ramps rampOf builds and to the
-// places radialPixels finds, and masks, scroll rectangles and nine-slice
-// clips; what it does not draw yet drawn as nothing and
+// slices 1d, 2a, 2b, 3a and 4a): BitmapData's draws of display objects on
+// the CPU in node, bitmaps and bitmap fills among them, read from their
+// stores as they are now, gradients, held to the ramps rampOf builds and to
+// the places radialPixels finds, masks, scroll rectangles and nine-slice
+// clips, and blend modes; what it does not draw yet drawn as nothing and
 // counted, its kernel's instance let go of once draws stop coming, as the
 // player's frames tell it.
 import assert from "node:assert/strict";
@@ -19,6 +19,7 @@ import { BitmapObject } from "../../../../packages/player/dist/display/bitmapobj
 import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
 import type { Rect } from "../../../../packages/player/dist/display/geometry.js";
 import {
   index,
@@ -82,15 +83,33 @@ test("its snapshot is premultiplied ARGB, and it never draws into a store itself
   drawer.destroy();
 });
 
-test("what the CPU backend does not draw yet is drawn as nothing and counted", () => {
-  // A child in a blend mode, a layer of its own on the GPU.
+test("a child in a blend mode is composited in its layer as the GPU composites it", () => {
+  // Multiply over a green square under it: red times green is black, green where it is alone.
   const drawer = cpuDrawer();
   const blended = new Container();
   const child = square();
   child.setBlendMode("multiply");
-  blended.addChildAt(child, 0);
-  const store = new BitmapStore(20, 20, true, 0xff00ff00);
+  blended.addChildAt(square({ type: "solid", color: 0xff00ff00 }, 0, 0), 0);
+  blended.addChildAt(child, 1);
+  const store = new BitmapStore(20, 20, true, 0);
   drawDisplayObject(drawer, store, blended, identity, null, "normal", null, 4);
+  assert.equal(store.pixels[5 * 20 + 5], 0xff000000);
+  assert.equal(store.pixels[0], 0xff00ff00);
+  assert.equal(store.pixels[12 * 20 + 11], RED);
+  assert.equal(drawer.unsupported, 0);
+  assert.equal(drawer.refused, 0);
+  drawer.destroy();
+});
+
+test("what the CPU backend does not draw yet is drawn as nothing and counted", () => {
+  // A child with a blur, a filtered layer whose filters it does not run yet.
+  const drawer = cpuDrawer();
+  const filtered = new Container();
+  const child = square();
+  child.filters = [filterDefaults("blur")];
+  filtered.addChildAt(child, 0);
+  const store = new BitmapStore(20, 20, true, 0xff00ff00);
+  drawDisplayObject(drawer, store, filtered, identity, null, "normal", null, 4);
   assert.ok(store.pixels.every((p) => p === 0xff00ff00));
   assert.equal(drawer.unsupported, 1);
   assert.equal(drawer.refused, 0);
@@ -384,8 +403,17 @@ trace(px(b, 15, 10) + " " + px(b, 5, 5) + " " + px(b, 30, 10));`);
   drawer.destroy();
 });
 
-test("a draw in a blend mode is drawn as nothing, and counted", async () => {
-  const { lines, drawer, player } = await avm1Play(`${px}a.blendMode = "multiply";
+test("a clip in a blend mode is composited by AVM1's draw, and one filtered is counted", async () => {
+  // Difference onto a clear bitmap: the clip's own red.
+  const blended = await avm1Play(`${px}a.blendMode = "difference";
+b.draw(this); trace(px(b, 15, 10));`);
+  assert.deepEqual(blended.lines, [`${RED}`]);
+  assert.equal(blended.drawer.unsupported, 0);
+  blended.player.destroy();
+  blended.drawer.destroy();
+
+  const { lines, drawer, player } =
+    await avm1Play(`${px}a.filters = [new flash.filters.BlurFilter()];
 b.draw(this); trace(px(b, 15, 10));`);
   assert.deepEqual(lines, ["0"]);
   assert.equal(drawer.unsupported, 1);

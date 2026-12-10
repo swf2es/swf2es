@@ -217,7 +217,96 @@ pub const Fill = struct {
     texels: []const f32 = &.{},
     texture: ?Texture = null,
     stencil: Stencil = .{},
+    /// What it is to the draw's layers (LayerOp): drawn into the layer it lies in, or a layer begun or ended.
+    op: LayerOp = .fill,
+    /// A layer's rectangle of the target, in its samples, where it begins; a fill's scissor
+    /// where it is drawn in a blend mode (`blend`), in the samples of the target or layer it
+    /// lies in. Nothing of either is drawn outside it.
+    rect: Rect = .{},
+    /// How a layer is composited as it ends; or a fill drawn straight onto what is below in a
+    /// blend mode (render's blendDirect), as its layer would be, its pixel left unrounded.
+    blend: ?Blend = null,
+    /// Where a layer ends: the samples a side it is halved to before it is composited, each
+    /// block of them their mean, as a filtered layer of no filters is at a bitmap's pixels
+    /// (render's planChain, HALVE_PASS and BACK_PASS); 1, as drawn.
+    coarse: u8 = 1,
 };
+
+/// A fill, or a layer: begun over its rectangle of the target (`rect`), clear and of no
+/// masks, the fills after it drawn into it through a view of its own (the fill program's
+/// uView and the stage fill program's uStage, the first eight of its `row`) up to the pop
+/// that ends it, which composites it onto the target or layer below by its `blend`, through
+/// the masks there (its `stencil.depth`), over its rectangle cut to that one's (render's
+/// LAYER_PUSH and LAYER_POP). A layer pushed and never popped draws nothing.
+pub const LayerOp = enum(u2) { fill, push, pop };
+
+/// A rectangle of samples, from its top left corner.
+pub const Rect = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    width: i32 = 0,
+    height: i32 = 0,
+
+    /// Where `a` and `b` both lie; none, at the origin, where they do not meet, so that an
+    /// empty cut's corner lies nowhere past either.
+    fn cut(a: Rect, b: Rect) Rect {
+        const x0 = @max(a.x, b.x);
+        const y0 = @max(a.y, b.y);
+        const x1 = @min(a.x + a.width, b.x + b.width);
+        const y1 = @min(a.y + a.height, b.y + b.height);
+        if (x0 >= x1 or y0 >= y1) return .{};
+        return .{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
+    }
+};
+
+/// How a layer's pixel, or a fill's drawn straight in a blend mode, comes onto
+/// what is below it, as the WebGL backend's composite program and blending do
+/// it (render's webgl/composite.ts and programs.ts' BLEND_FRONT): through GL's
+/// blending where it computes the mode, the pixel then alone; else the
+/// program's formula of the pixel and what is below, read from a copy of it,
+/// whose result replaces it. A layer's pixel is a byte's: its layer is a
+/// texture of bytes, read as SwiftShader reads one (`fetch`).
+pub const Blend = struct {
+    gl: Gl = .over,
+    /// BLEND_FRONT's uMode taken apart: the mode, where `gl` is off, and its flags.
+    mode: u8 = 0,
+    fresh: bool = false,
+    solid: bool = false,
+    below: u8 = 0,
+    /// The row of the layer's colour transform (LAYER_COLOR), or none: a row, not the
+    /// transform itself, whose vectors would make every Fill twice as large.
+    row: ?*const [16]f32 = null,
+
+    fn transform(b: *const Blend) ?Transform {
+        return if (b.row) |row| Transform.of(row) else null;
+    }
+
+    /// GL's blending: none, the program's result replacing what is below; normal's and
+    /// layer's, add's, screen's, multiply's onto an opaque target, an alpha mask's.
+    pub const Gl = enum(u3) { off, over, add, screen, multiply, alpha_mask };
+};
+
+/// The blend modes as BLEND_FRONT takes them apart (render's scene.ts).
+const MULTIPLY = 2;
+const SCREEN = 3;
+const LIGHTEN = 4;
+const DARKEN = 5;
+const DIFFERENCE = 6;
+const ADD = 7;
+const SUBTRACT = 8;
+const INVERT = 9;
+const ALPHA = 10;
+const ERASE = 11;
+const OVERLAY = 12;
+const HARDLIGHT = 13;
+/// How a pixel in a layer drawn for its blend mode alone reads what is below (scene.ts).
+const BELOW_INVERTED = 1;
+const BELOW_SUBTRACTED = 2;
+const BELOW_CLEARED = 3;
+/// The deepest layers nest, within the target: what a draw nests deeper is refused.
+const max_layers = 4096;
+/// How far a layer's corner may lie from the target's, in samples.
+const max_offset = 1 << 24;
 
 /// The target in samples, and the numbers SwiftShader places a vertex on it by.
 const Viewport = struct {
@@ -360,6 +449,139 @@ const Transform = struct {
     }
 };
 
+/// A pixel's bytes as SwiftShader reads an RGBA8 texture's by texelFetch, a
+/// layer's or the copy of what is below it: each byte the high one of 16
+/// bits, times the float nearest 1/65280, as its sampler normalizes them.
+inline fn fetch(p: u32) F4 {
+    const bytes: B4 = @bitCast(p);
+    const wide: I4 = bytes;
+    return @as(F4, @floatFromInt(wide * @as(I4, @splat(256)))) * @as(F4, @splat(inv_ff00));
+}
+
+/// GLSL's max and min as SwiftShader's: the second operand where the comparison fails.
+inline fn maxOf(x: F4, y: F4) F4 {
+    return @select(f32, x > y, x, y);
+}
+
+inline fn minOf(x: F4, y: F4) F4 {
+    return @select(f32, x < y, x, y);
+}
+
+/// BLEND_FRONT's straight colour: divided by its alpha, or nothing where that is none.
+inline fn unmultiplied(c: F4) F4 {
+    return if (c[3] > 0.0) c / @as(F4, @splat(c[3])) else @splat(0.0);
+}
+
+/// BLEND_FRONT's hardlight: a multiply below a half of `cf`, a screen from it, chosen by
+/// GLSL's mix of the two by step, which SwiftShader computes as `a * (y - x) + x`.
+inline fn hardlight(cb: F4, cf: F4) F4 {
+    const one: F4 = @splat(1.0);
+    const two: F4 = @splat(2.0);
+    const multiply = two * cb * cf;
+    const screen = one - two * (one - cb) * (one - cf);
+    const a = @select(f32, cf < @as(F4, @splat(0.5)), @as(F4, @splat(0.0)), one);
+    return a * (screen - multiply) + multiply;
+}
+
+/// A pixel left clear by an erase or an alpha blend in a layer drawn for its blend mode alone:
+/// clear but for a red no premultiplied colour has (BLEND_FRONT's DRAWN_CLEAR).
+const drawn_clear = F4{ 0, 0, inv_255, 0 };
+const drawn_below: f32 = 0.5 / 255.0;
+
+/// BLEND_FRONT's `drawn`: a pixel so cleared marked as one, where the layer is fresh.
+inline fn markDrawn(c: F4, fresh: bool) F4 {
+    return if (fresh and c[3] < drawn_below) drawn_clear else c;
+}
+
+/// Blend's arithmetic, each operation an f32's in the shader's order, as
+/// SwiftShader computes it, with no fused multiply-add.
+const Blending = struct {
+    /// `front`, a premultiplied pixel, onto `d`, the pixel below: the pixel written. Its
+    /// layer's colour transform first, on its straight colour where it covers anything
+    /// (LAYER_COLOR); then GL's blending of it and the bytes below, read as the blend reads a
+    /// destination, or the program's formula of it and those bytes read as a texture's; the
+    /// result rounded once to bytes, a half to even.
+    inline fn apply(b: *const Blend, transform: ?Transform, front_in: F4, d: u32) u32 {
+        var front = front_in;
+        if (transform) |*t| {
+            if (front[3] > 0.0) {
+                var s = front / @as(F4, @splat(front[3]));
+                s[3] = front[3];
+                front = t.shade(s);
+            }
+        }
+
+        const one: F4 = @splat(1.0);
+        const scale: F4 = @splat(255.0);
+        const k: F4 = @splat(1.0 - front[3]);
+        return pack(scale * clamp01(switch (b.gl) {
+            .over => front + destination(d) * k,
+            .add => front + destination(d),
+            .screen => front + destination(d) * (one - front),
+            .multiply => blk: {
+                // DST_COLOR for the colour, ONE for the alpha; ONE_MINUS_SRC_ALPHA below both.
+                const dst = destination(d);
+                var src = front * dst;
+                src[3] = front[3];
+                break :blk src + dst * k;
+            },
+            .alpha_mask => destination(d) * @as(F4, @splat(front[3])),
+            .off => formula(b, front, fetch(d)),
+        }));
+    }
+
+    /// BLEND_FRONT's formula of `front` and `back`, what is below as a texture's bytes read.
+    fn formula(b: *const Blend, front: F4, below: F4) F4 {
+        const zero: F4 = @splat(0.0);
+        const one: F4 = @splat(1.0);
+        // Normal's, layer's, screen's and add's pixel is the layer's alone: GL's blending computes those.
+        if (b.below == 0 and (b.mode == 0 or b.mode == 1 or b.mode == SCREEN or b.mode == ADD)) return front;
+        if (b.fresh and @reduce(.And, below == zero)) return front;
+        if (b.below != 0 and front[3] == 0.0 and !b.solid) return below;
+
+        var back = below;
+        if (back[3] == 0.0 or b.below == BELOW_CLEARED) {
+            back = zero;
+        } else if (b.below == BELOW_INVERTED) {
+            back = @splat(back[3]);
+        } else if (b.below == BELOW_SUBTRACTED) {
+            back = .{ 0, 0, 0, back[3] };
+        }
+
+        const fa: F4 = @splat(front[3]);
+        const ba: F4 = @splat(back[3]);
+        const cb = unmultiplied(back);
+        const cf = unmultiplied(front);
+        const mixed = switch (b.mode) {
+            MULTIPLY => cb * cf,
+            LIGHTEN => maxOf(cb, cf),
+            DARKEN => minOf(cb, cf),
+            DIFFERENCE => @abs(cb - cf),
+            OVERLAY => hardlight(cf, cb),
+            HARDLIGHT => hardlight(cb, cf),
+            ADD => return minOf(front + back, one),
+            SCREEN => return front + back * (one - front),
+            SUBTRACT => {
+                var c = maxOf(back - front, zero);
+                c[3] = minOf(fa + ba, one)[3];
+                return c;
+            },
+            INVERT => {
+                var c = (one - back) * fa + back * (one - fa);
+                c[3] = front[3] + back[3] * (1.0 - front[3]);
+                return c;
+            },
+            ALPHA => return markDrawn(if (front[3] > 0.0 or b.solid) back * fa else back, b.fresh),
+            ERASE => return markDrawn(back * (one - fa), b.fresh),
+            else => return front + back * (one - fa),
+        };
+
+        var c = (front * (one - ba) + back * (one - fa)) + @as(F4, @splat(front[3] * back[3])) * mixed;
+        c[3] = front[3] + back[3] * (1.0 - front[3]);
+        return c;
+    }
+};
+
 /// A triangle's setup as SwiftShader's: its vertices from the first, a
 /// sample apart, and the matrix its plane equations are made with.
 const Setup = struct {
@@ -446,12 +668,17 @@ const Exact = struct {
 
     /// Sample x of the row over `d`: the colour interpolated in perspective, w a plane of its own.
     inline fn sample(e: *const Exact, x: i32, d: u32) u32 {
+        const s = e.source(x);
+        return pack(over(s, @splat(1.0 - s[3]), d));
+    }
+
+    /// Sample x of the row's premultiplied colour, not yet blended.
+    inline fn source(e: *const Exact, x: i32) F4 {
         const xf = @as(f32, @floatFromInt(x)) - e.x0;
         const w = xf * e.wa + e.dw;
         const rhw = 1.0 / w;
         const color = (@as(F4, @splat(xf)) * e.a + e.dv) * @as(F4, @splat(rhw));
-        const s = e.transform.shade(color);
-        return pack(over(s, @splat(1.0 - s[3]), d));
+        return e.transform.shade(color);
     }
 };
 
@@ -729,6 +956,15 @@ const Textured = struct {
 
     /// Sample x of the row over `d`.
     inline fn sample(e: *const Textured, x: i32, d: u32) u32 {
+        const s = e.source(x, true) orelse return d;
+        return pack(over(s, @splat(1.0 - s[3]), d));
+    }
+
+    /// Sample x of the row's premultiplied colour, not yet blended; none where its texel is clear.
+    /// `hot` in a fill's samples' loop, which keeps the texture's read inlined there: with a
+    /// second caller, a blend's fill drawn straight, it went out of line, and a bitmap's sample
+    /// cost 24.2 ns for 23.3.
+    inline fn source(e: *const Textured, x: i32, comptime hot: bool) ?F4 {
         const xf = @as(f32, @floatFromInt(x)) - e.planes.x0;
         const w = xf * e.planes.wa + e.planes.dw;
         const rhw = 1.0 / w;
@@ -757,14 +993,13 @@ const Textured = struct {
             ty = e.line;
         }
 
-        const texel = e.sampler.read(tx, ty);
+        const texel = @call(if (hot) .always_inline else .never_inline, Sampler.read, .{ &e.sampler, tx, ty });
         const alpha = texel[3];
-        if (alpha == 0.0) return d;
+        if (alpha == 0.0) return null;
 
         var straight_color = texel / @as(F4, @splat(alpha)) * color;
         straight_color[3] = alpha * color[3];
-        const s = e.planes.transform.shade(straight_color);
-        return pack(over(s, @splat(1.0 - s[3]), d));
+        return e.planes.transform.shade(straight_color);
     }
 };
 
@@ -790,8 +1025,9 @@ const Poly = struct {
     /// The vertex SwiftShader sets its planes up from: the least in clip y, but for ties.
     first: u8,
     flat: bool,
-    /// What its fill is to the stencil (Stencil): nothing, a fill within masks, or a mask's.
-    stencil: enum(u8) { none, tested, mask },
+    /// What it is: a fill's, one's within masks, or a mask's (Stencil); or where a layer is
+    /// pushed or popped (LayerOp), of no triangle, its rows the layer's.
+    kind: enum(u8) { none, tested, mask, push, pop },
 };
 
 const Error = error{ OutOfMemory, InvalidParams };
@@ -940,7 +1176,7 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
             .first = 0,
             // A textured one's colour is each sample's own; a mask's fill has none.
             .flat = !masking and fill.texture == null and fill.colors[ia] == fill.colors[ib] and fill.colors[ia] == fill.colors[ic],
-            .stencil = if (masking) .mask else if (fill.stencil.depth != 0) .tested else .none,
+            .kind = if (masking) .mask else if (fill.stencil.depth != 0) .tested else .none,
         };
 
         // Which way round, from the triangle's own vertices, in f32 as SwiftShader finds it:
@@ -1020,7 +1256,10 @@ fn setup(v: *const Viewport, scene: *Scene, fill: *const Fill, index: u32, verts
     }
 }
 
-/// A band of the target: its sample rows, and each row's span of the polygon being filled.
+/// A band of the target, or of a layer on it: its sample rows, and each row's span of the
+/// polygon being filled. A layer's rows and columns are its own, from its corner, which lies
+/// at `x` of the target's columns and `top` rows above the band's first; it keeps the
+/// target's samples' places, `width` a row, so that it lies on what it is composited onto.
 const Band = struct {
     samples: []u32,
     /// Each sample's count of the masks that cover it, in a draw with masks; else none.
@@ -1031,6 +1270,11 @@ const Band = struct {
     top: i32,
     bottom: i32,
     width: usize,
+    /// Where its first column lies among the target's, and the columns of its own a span is
+    /// kept within: the target's.
+    x: i32 = 0,
+    lo: i32 = 0,
+    hi: i32 = 0,
 
     fn row(b: *const Band, y: i32) []u32 {
         return b.samples[@as(usize, @intCast(y - b.top)) * b.width ..][0..b.width];
@@ -1067,9 +1311,13 @@ fn edge(v: *const Viewport, band: *Band, from: i32, to: i32, a: [2]i32, b: [2]i3
     const step = @divFloor(dx * v.f, den);
     const step_rest = dx * v.f - step * den;
     const into = if (down) band.left else band.right;
+    // Read once: the spans written could be the band's own fields, for all the compiler knows.
+    const lo = band.lo;
+    const hi = band.hi;
+    const top = band.top;
     var y = low;
     while (y < high) : (y += 1) {
-        into[@intCast(y - band.top)] = @intCast(std.math.clamp(x, 0, v.w));
+        into[@intCast(y - top)] = @intCast(std.math.clamp(x, lo, hi));
         x += step;
         rest += step_rest;
         if (rest >= den) {
@@ -1184,8 +1432,10 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
     if (from >= to) return;
 
     spans(v, scene, band, poly, from, to);
+    // Spans are found in the band's own columns and walked in the target's.
+    const ox = band.x;
     const fill = &fills[poly.fill];
-    const masked = poly.stencil == .tested;
+    const masked = poly.kind == .tested;
     const depth = fill.stencil.depth;
     const transform = Transform.of(fill.row);
     const colors = [3]u32{
@@ -1200,8 +1450,8 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
         var y = from;
         while (y < to) : (y += 1) {
             const at: usize = @intCast(y - band.top);
-            const l = band.left[at];
-            const r = band.right[at];
+            const l = band.left[at] + ox;
+            const r = band.right[at] + ox;
             if (l >= r) continue;
 
             textured.row(y);
@@ -1215,7 +1465,8 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
                     b = run[1];
                 }
 
-                for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| d.* = textured.sample(a + @as(i32, @intCast(k)), d.*);
+                const sx = a - ox;
+                for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| d.* = textured.sample(sx + @as(i32, @intCast(k)), d.*);
                 if (!masked) break;
             }
         }
@@ -1228,8 +1479,8 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
     var y = from;
     while (y < to) : (y += 1) {
         const at: usize = @intCast(y - band.top);
-        const l = band.left[at];
-        const r = band.right[at];
+        const l = band.left[at] + ox;
+        const r = band.right[at] + ox;
         if (l >= r) continue;
 
         var a = l;
@@ -1243,6 +1494,7 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
             }
 
             const span = band.row(y)[@intCast(a)..@intCast(b)];
+            const sx = a - ox;
             shade: {
                 if (flat) |f| {
                     if (f.constant) {
@@ -1270,7 +1522,7 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
                                     rowed = true;
                                 }
 
-                                d.* = exact.?.sample(a + @as(i32, @intCast(k)), d.*);
+                                d.* = exact.?.sample(sx + @as(i32, @intCast(k)), d.*);
                                 continue;
                             }
 
@@ -1286,7 +1538,7 @@ fn fillPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills:
 
                 if (exact == null) exact = Exact.of(v, &poly.p0, poly.first, colors, transform);
                 exact.?.row(y);
-                for (span, 0..) |*d, k| d.* = exact.?.sample(a + @as(i32, @intCast(k)), d.*);
+                for (span, 0..) |*d, k| d.* = exact.?.sample(sx + @as(i32, @intCast(k)), d.*);
             }
 
             if (!masked) break;
@@ -1307,6 +1559,7 @@ fn maskPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: 
     const stencil = fills[poly.fill].stencil;
     const depth = stencil.depth;
     const next = if (stencil.op == .push) depth +| 1 else depth -| 1;
+    const ox = band.x;
     var y = from;
     while (y < to) : (y += 1) {
         const at: usize = @intCast(y - band.top);
@@ -1314,7 +1567,160 @@ fn maskPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: 
         const r = band.right[at];
         if (l >= r) continue;
 
-        recount(band.counts(y)[@intCast(l)..@intCast(r)], depth, next);
+        recount(band.counts(y)[@intCast(l + ox)..@intCast(r + ox)], depth, next);
+    }
+}
+
+/// A fill drawn straight onto what is below it in a blend mode (Fill.blend),
+/// within its scissor: each sample it covers, within the masks it lies in,
+/// blended as its layer's pixel would be, but of its colour not rounded to a
+/// byte, as the WebGL backend's blend program draws it (blendFillFragment),
+/// a texel that is clear blended as a pixel of nothing.
+fn blendPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly) void {
+    const fill = &fills[poly.fill];
+    const cut = fill.rect;
+    const from = @max(@max(poly.y_min, band.top), cut.y);
+    const to = @min(@min(poly.y_max, band.bottom), cut.y +| cut.height);
+    if (from >= to) return;
+
+    spans(v, scene, band, poly, from, to);
+    const blend = &fill.blend.?;
+    const layer_transform = blend.transform();
+    const ox = band.x;
+    const masked = poly.kind == .tested;
+    const depth = fill.stencil.depth;
+    const transform = Transform.of(fill.row);
+    const colors = [3]u32{
+        fill.colors[fill.indices[poly.tri]],
+        fill.colors[fill.indices[poly.tri + 1]],
+        fill.colors[fill.indices[poly.tri + 2]],
+    };
+    var textured: ?Textured = if (fill.texture) |*texture| Textured.of(v, into, fill, poly, colors, transform, texture) else null;
+    var exact = if (textured) |t| t.planes else Exact.of(v, &poly.p0, poly.first, colors, transform);
+    var y = from;
+    while (y < to) : (y += 1) {
+        const at: usize = @intCast(y - band.top);
+        const l = @max(band.left[at], cut.x) + ox;
+        const r = @min(band.right[at], cut.x +| cut.width) + ox;
+        if (l >= r) continue;
+
+        if (textured) |*t| t.row(y) else exact.row(y);
+        var a = l;
+        var b = r;
+        var x = l;
+        while (true) {
+            if (masked) {
+                const run = nextRun(band.counts(y), depth, &x, r) orelse break;
+                a = run[0];
+                b = run[1];
+            }
+
+            const sx = a - ox;
+            for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| {
+                const at_x = sx + @as(i32, @intCast(k));
+                const front: F4 = if (textured) |*t| t.source(at_x, false) orelse @splat(0.0) else exact.source(at_x);
+                d.* = Blending.apply(blend, layer_transform, front, d.*);
+            }
+
+            if (!masked) break;
+        }
+    }
+}
+
+/// The rows of `rect`, of the target, within the band whose first row is `top` and whose
+/// last is before `bottom`.
+fn bandRows(rect: Rect, top: i32, bottom: i32) [2]i32 {
+    return .{ @max(rect.y, top), @min(rect.y + rect.height, bottom) };
+}
+
+/// A layer begun: its samples within `rect`, of the target, and the band, clear, and their
+/// counts of masks none.
+fn clearLayer(samples: []u32, counts: []u8, width: usize, top: i32, bottom: i32, rect: Rect) void {
+    const rows = bandRows(rect, top, bottom);
+    const x0: usize = @intCast(rect.x);
+    const x1: usize = @intCast(rect.x + rect.width);
+    var y = rows[0];
+    while (y < rows[1]) : (y += 1) {
+        const at = @as(usize, @intCast(y - top)) * width;
+        @memset(samples[at + x0 .. at + x1], 0);
+        if (counts.len != 0) @memset(counts[at + x0 .. at + x1], 0);
+    }
+}
+
+/// Four pixels' mean, a channel at a time, a half up: a halving's (HALVE_PASS, `halve`).
+inline fn mean4(a: u32, b: u32, c: u32, d: u32) u32 {
+    var pixel: u32 = 0;
+    inline for (.{ 0, 8, 16, 24 }) |shift| {
+        const sum = ((a >> shift) & 0xff) + ((b >> shift) & 0xff) + ((c >> shift) & 0xff) + ((d >> shift) & 0xff);
+        pixel |= ((sum + 2) >> 2) << shift;
+    }
+
+    return pixel;
+}
+
+/// A layer's samples within `rect`, of the target, and the band, halved to blocks of
+/// `coarse` a side and drawn back over them, each sample its block's mean: a halving at 2,
+/// two at 4, each rounding, as a filtered layer of no filters is halved to a bitmap's pixels
+/// and drawn back (planChain). `rect` and the band lie on whole blocks.
+fn coarsen(samples: []u32, width: usize, top: i32, bottom: i32, rect: Rect, coarse: u8) void {
+    const rows = bandRows(rect, top, bottom);
+    const c: usize = coarse;
+    const x0: usize = @intCast(rect.x);
+    const x1: usize = @intCast(rect.x + rect.width);
+    var y = rows[0];
+    while (y < rows[1]) : (y += @intCast(coarse)) {
+        const at = @as(usize, @intCast(y - top)) * width;
+        var x = x0;
+        while (x < x1) : (x += c) {
+            const p = samples[at + x ..];
+            const mean = if (c == 2) mean4(p[0], p[1], p[width], p[width + 1]) else mean4(
+                mean4(p[0], p[1], p[width], p[width + 1]),
+                mean4(p[2], p[3], p[width + 2], p[width + 3]),
+                mean4(p[2 * width], p[2 * width + 1], p[3 * width], p[3 * width + 1]),
+                mean4(p[2 * width + 2], p[2 * width + 3], p[3 * width + 2], p[3 * width + 3]),
+            );
+            for (0..c) |dy| @memset(samples[at + dy * width + x ..][0..c], mean);
+        }
+    }
+}
+
+/// A layer, its samples `upper`, composited by `blend` onto what is below
+/// it, `lower`, over `rect`, of the target, within the band: every sample
+/// there, where the masks below it pass (`depth` of them, the counts
+/// `counts`), whatever the layer holds, as the composite program covers its
+/// rectangle (render's Compositor.compositeLayer). A clear pixel of the
+/// layer leaves what is below as it is wherever the formula would.
+fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: usize, top: i32, bottom: i32, rect: Rect, blend: *const Blend, depth: u8) void {
+    const rows = bandRows(rect, top, bottom);
+    // GL's blending of nothing onto a pixel gives it back, but an alpha mask's, which clears it.
+    const keeps = blend.gl != .off and blend.gl != .alpha_mask;
+    const layer_transform = blend.transform();
+    const r: i32 = rect.x + rect.width;
+    var y = rows[0];
+    while (y < rows[1]) : (y += 1) {
+        const at = @as(usize, @intCast(y - top)) * width;
+        var a = rect.x;
+        var b = r;
+        var x = rect.x;
+        while (true) {
+            if (depth != 0) {
+                const run = nextRun(counts[at..][0..width], depth, &x, r) orelse break;
+                a = run[0];
+                b = run[1];
+            }
+
+            for (@intCast(a)..@intCast(b)) |i| {
+                const f = upper[at + i];
+                if (f == 0 and keeps) continue;
+
+                var front = fetch(f);
+                // A pixel of no alpha is none, whatever else it holds (compositeFragment).
+                if (front[3] == 0.0) front = @splat(0.0);
+                lower[at + i] = Blending.apply(blend, layer_transform, front, lower[at + i]);
+            }
+
+            if (depth == 0) break;
+        }
     }
 }
 
@@ -1358,14 +1764,36 @@ const Rows = struct {
     pixels: []const u32,
 };
 
+/// The target, or a layer of the draw (LayerOp): where it lies on the target, in
+/// samples, and where its composite reaches, cut to what it is composited
+/// onto and to the target; the target its fills are drawn into, and how deep
+/// it lies among the layers.
+const Level = struct {
+    rect: Rect,
+    /// Its rectangle within the target's, where its samples are kept.
+    on: Rect,
+    cover: Rect,
+    t: Target,
+    v: Viewport,
+    depth: u32,
+};
+
 /// A draw set up: its triangles' polygons by the bands they reach, and the
-/// one band's samples that each band is drawn in, in turn.
+/// one band's samples that each band is drawn in, in turn, with a band of
+/// samples for each layer as deep as they nest.
 const Drawing = struct {
     gpa: std.mem.Allocator,
     t: Target,
     v: Viewport,
     fills: []const Fill,
     scene: Scene,
+    /// The target, then each layer, in the order they are pushed; and the one each fill lies
+    /// in, or the layer it pushes or pops.
+    levels: []Level,
+    level_of: []u32,
+    /// A band's samples, and their counts of masks, for each depth of layers but the target's.
+    layer_samples: [][]u32,
+    layer_counts: [][]u8,
     /// Where each band's polygons start among `refs`, in draw order.
     starts: []u32,
     refs: []u32,
@@ -1388,9 +1816,10 @@ const Drawing = struct {
         var triangles: usize = 0;
         var most: usize = 0;
         var stencilled = false;
+        var pushes: usize = 0;
         for (fills) |*fill| {
             // A mask's fill is its positions alone: its colours are not read, and it need hold none.
-            const colored = fill.stencil.op == .keep;
+            const colored = fill.op == .fill and fill.stencil.op == .keep;
             if (fill.positions.len % 2 != 0 or (colored and fill.positions.len != fill.colors.len * 2)) return error.InvalidParams;
             if (fill.flags & ~fill_flags != 0) return error.InvalidParams;
             if (fill.texels.len != 0 and fill.texels.len != fill.positions.len) return error.InvalidParams;
@@ -1399,7 +1828,24 @@ const Drawing = struct {
                 if (texture.texels.len != @as(u64, texture.width) * texture.height * 4) return error.InvalidParams;
             }
 
-            triangles += fill.indices.len / 3;
+            if (fill.blend) |*b| {
+                if (b.mode >= 64 or (fill.op == .fill and fill.stencil.op != .keep)) return error.InvalidParams;
+                // A fill drawn straight is kept to its scissor, which spans are cut to and moved
+                // by a layer's corner: within a layer's limits, so that no sum overflows.
+                const r = fill.rect;
+                if (fill.op == .fill and (r.width < 0 or r.height < 0 or r.width > max_side or r.height > max_side or @abs(r.x) > max_offset or @abs(r.y) > max_offset)) return error.InvalidParams;
+            }
+
+            switch (fill.op) {
+                .fill => triangles += fill.indices.len / 3,
+                // A layer's ops are a polygon each, its rows the layer's.
+                .push, .pop => {
+                    triangles += 1;
+                    if (fill.stencil.op != .keep) return error.InvalidParams;
+                },
+            }
+
+            pushes += @intFromBool(fill.op == .push);
             most = @max(most, fill.positions.len / 2);
             stencilled = stencilled or fill.stencil.used();
         }
@@ -1407,32 +1853,124 @@ const Drawing = struct {
         const v = Viewport.of(t);
         const n: usize = t.samples;
         const width: usize = @intCast(v.w);
+        const whole: Rect = .{ .width = v.w, .height = v.h };
+
+        // The layers, the target first, and the one each fill lies in: the target, or the layer
+        // pushed last and not yet popped; with no layer, none, every fill the target's (levelOf),
+        // as a lookup for each polygon costs a small draw's time.
+        const levels = try gpa.alloc(Level, pushes + 1);
+        errdefer gpa.free(levels);
+        const level_of: []u32 = if (pushes == 0) &.{} else try gpa.alloc(u32, fills.len);
+        errdefer if (pushes != 0) gpa.free(level_of);
+        var deepest: u32 = 0;
+        // The most samples a side a layer is halved to, which the bands' rows lie on whole blocks of.
+        var coarsest: u32 = 1;
+        levels[0] = .{ .rect = whole, .on = whole, .cover = whole, .t = t.*, .v = v, .depth = 0 };
+        if (pushes == 0) {
+            // A pop of no layer is refused.
+            for (fills) |*fill| {
+                if (fill.op == .pop) return error.InvalidParams;
+            }
+        } else {
+            const open = try gpa.alloc(u32, pushes + 1);
+            defer gpa.free(open);
+            open[0] = 0;
+            var top: usize = 0;
+            var count: u32 = 1;
+            for (fills, 0..) |*fill, index| {
+                switch (fill.op) {
+                    .fill => level_of[index] = open[top],
+                    .push => {
+                        const r = fill.rect;
+                        if (r.width < 1 or r.height < 1 or r.width > max_side or r.height > max_side) return error.InvalidParams;
+                        if (@abs(r.x) > max_offset or @abs(r.y) > max_offset or top + 1 >= max_layers) return error.InvalidParams;
+                        const below = &levels[open[top]];
+                        var lt = t.*;
+                        lt.width = @intCast(r.width);
+                        lt.height = @intCast(r.height);
+                        lt.samples = 1;
+                        lt.clear = 0;
+                        lt.view = fill.row[0..4].*;
+                        lt.stage = fill.row[4..8].*;
+                        levels[count] = .{
+                            .rect = r,
+                            .on = r.cut(whole),
+                            .cover = r.cut(below.rect).cut(whole),
+                            .t = lt,
+                            .v = Viewport.of(&lt),
+                            .depth = @intCast(top + 1),
+                        };
+                        top += 1;
+                        open[top] = count;
+                        level_of[index] = count;
+                        deepest = @max(deepest, @as(u32, @intCast(top)));
+                        count += 1;
+                    },
+                    .pop => {
+                        if (top == 0 or fill.blend == null) return error.InvalidParams;
+                        // Halved within the layer's own blocks, which lie on the band's.
+                        const c = fill.coarse;
+                        const r = levels[open[top]].rect;
+                        if (c != 1 and c != 2 and c != 4) return error.InvalidParams;
+                        if (c > 1 and (@mod(v.w, c) != 0 or @mod(v.h, c) != 0 or @mod(r.x, c) != 0 or @mod(r.y, c) != 0 or @mod(r.width, c) != 0 or @mod(r.height, c) != 0)) return error.InvalidParams;
+                        coarsest = @max(coarsest, c);
+                        level_of[index] = open[top];
+                        top -= 1;
+                    },
+                }
+            }
+        }
 
         var scene: Scene = .{ .gpa = gpa, .polys = try gpa.alloc(Poly, triangles) };
         errdefer gpa.free(scene.polys);
         errdefer if (scene.clipped.len != 0) gpa.free(scene.clipped);
         {
-            const verts: Vertices = .{
-                .x = try gpa.alloc(f32, most),
-                .y = try gpa.alloc(f32, most),
-                .at = try gpa.alloc([2]i32, most),
-                .flags = try gpa.alloc(u8, most),
-            };
-            defer gpa.free(verts.x);
-            defer gpa.free(verts.y);
-            defer gpa.free(verts.at);
-            defer gpa.free(verts.flags);
+            // Each freed as the next fails: a host's allocator holds what a failed draw took.
+            const xs = try gpa.alloc(f32, most);
+            defer gpa.free(xs);
+            const ys = try gpa.alloc(f32, most);
+            defer gpa.free(ys);
+            const at = try gpa.alloc([2]i32, most);
+            defer gpa.free(at);
+            const flags = try gpa.alloc(u8, most);
+            defer gpa.free(flags);
+            const verts: Vertices = .{ .x = xs, .y = ys, .at = at, .flags = flags };
             for (fills, 0..) |*fill, index| {
-                place(&v, t, fill, &verts);
-                try setup(&v, &scene, fill, @intCast(index), &verts);
+                const level = &levels[levelOf(level_of, index)];
+                if (fill.op != .fill) {
+                    scene.polys[scene.count] = .{
+                        .p0 = @splat(@splat(0)),
+                        .y_min = 0,
+                        .y_max = level.rect.height,
+                        .verts = 0,
+                        .fill = @intCast(index),
+                        .tri = 0,
+                        .drift = 0,
+                        .n = 0,
+                        .clipped = false,
+                        .forward = false,
+                        .first = 0,
+                        .flat = false,
+                        .kind = if (fill.op == .push) .push else .pop,
+                    };
+                    scene.count += 1;
+                    continue;
+                }
+
+                place(&level.v, &level.t, fill, &verts);
+                try setup(&level.v, &scene, fill, @intCast(index), &verts);
             }
         }
 
         // Each band's polygons, in draw order: counted, then placed. Counted as changes, one more
         // from a polygon's first band and one fewer past its last, so that many polygons over many
         // bands are counted before any of them is placed; what a band starts at is a u32, and a draw
-        // of more places than that holds is refused before any is allocated.
-        const band_px: usize = @max(1, @min(t.height, budget / (width * n)));
+        // of more places than that holds is refused before any is allocated. A layer's polygons'
+        // rows are its own, which lie from its corner's on the target; those past the target's
+        // rows reach no band.
+        // Of whole blocks of the coarsest layer's, which may be more than a pixel's samples.
+        const block: usize = @max(1, coarsest / n);
+        const band_px: usize = @max(block, @min(t.height, budget / (width * n)) / block * block);
         const band_rows = band_px * n;
         const bands = (t.height + band_px - 1) / band_px;
         const starts = try gpa.alloc(u32, bands + 2);
@@ -1440,10 +1978,9 @@ const Drawing = struct {
         @memset(starts, 0);
         const polys = scene.polys[0..scene.count];
         for (polys) |*p| {
-            const from = @as(usize, @intCast(p.y_min)) / band_rows;
-            const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
-            starts[from + 1] +%= 1;
-            starts[last + 2] -%= 1;
+            const reach = bandsOf(p, levels[levelOf(level_of, p.fill)].rect.y, v.h, band_rows) orelse continue;
+            starts[reach[0] + 1] +%= 1;
+            starts[reach[1] + 2] -%= 1;
         }
 
         var within: u32 = 0;
@@ -1462,9 +1999,8 @@ const Drawing = struct {
             defer gpa.free(next);
             @memcpy(next, starts[0..bands]);
             for (polys, 0..) |*p, index| {
-                const from = @as(usize, @intCast(p.y_min)) / band_rows;
-                const last = @as(usize, @intCast(p.y_max - 1)) / band_rows;
-                for (from..last + 1) |b| {
+                const reach = bandsOf(p, levels[levelOf(level_of, p.fill)].rect.y, v.h, band_rows) orelse continue;
+                for (reach[0]..reach[1] + 1) |b| {
                     refs[next[b]] = @intCast(index);
                     next[b] += 1;
                 }
@@ -1476,6 +2012,25 @@ const Drawing = struct {
         // The samples' counts of masks, only where a fill counts or reads them.
         const stencil: []u8 = if (stencilled) try gpa.alloc(u8, band_rows * width) else &.{};
         errdefer if (stencil.len != 0) gpa.free(stencil);
+        // A band of samples, and of counts, for each depth of layers.
+        // None allocated for a draw of no layers, as each allocation costs a small draw's time.
+        const layer_samples: [][]u32 = if (deepest == 0) &.{} else try gpa.alloc([]u32, deepest);
+        errdefer if (deepest != 0) gpa.free(layer_samples);
+        const layer_counts: [][]u8 = if (deepest == 0) &.{} else try gpa.alloc([]u8, deepest);
+        errdefer if (deepest != 0) gpa.free(layer_counts);
+        var made: usize = 0;
+        errdefer for (0..made) |k| {
+            gpa.free(layer_samples[k]);
+            if (stencilled) gpa.free(layer_counts[k]);
+        };
+        while (made < deepest) : (made += 1) {
+            layer_samples[made] = try gpa.alloc(u32, band_rows * width);
+            layer_counts[made] = if (stencilled) gpa.alloc(u8, band_rows * width) catch |err| {
+                gpa.free(layer_samples[made]);
+                return err;
+            } else &.{};
+        }
+
         const left = try gpa.alloc(i32, band_rows);
         errdefer gpa.free(left);
         const right = try gpa.alloc(i32, band_rows);
@@ -1485,9 +2040,13 @@ const Drawing = struct {
             .v = v,
             .fills = fills,
             .scene = scene,
+            .levels = levels,
+            .level_of = level_of,
+            .layer_samples = layer_samples,
+            .layer_counts = layer_counts,
             .starts = starts,
             .refs = refs,
-            .band = .{ .samples = samples, .stencil = stencil, .left = left, .right = right, .top = 0, .bottom = 0, .width = width },
+            .band = .{ .samples = samples, .stencil = stencil, .left = left, .right = right, .top = 0, .bottom = 0, .width = width, .hi = v.w },
             .band_px = band_px,
             .bands = bands,
         };
@@ -1496,12 +2055,29 @@ const Drawing = struct {
     fn end(d: *Drawing) void {
         d.gpa.free(d.band.right);
         d.gpa.free(d.band.left);
+        for (d.layer_samples, d.layer_counts) |s, c| {
+            d.gpa.free(s);
+            if (c.len != 0) d.gpa.free(c);
+        }
+        if (d.layer_counts.len != 0) d.gpa.free(d.layer_counts);
+        if (d.layer_samples.len != 0) d.gpa.free(d.layer_samples);
         if (d.band.stencil.len != 0) d.gpa.free(d.band.stencil);
         d.gpa.free(d.band.samples);
         d.gpa.free(d.refs);
         d.gpa.free(d.starts);
         if (d.scene.clipped.len != 0) d.gpa.free(d.scene.clipped);
         d.gpa.free(d.scene.polys);
+        if (d.level_of.len != 0) d.gpa.free(d.level_of);
+        d.gpa.free(d.levels);
+    }
+
+    /// The band's samples, and their counts, of a layer `depth` deep: the target's at none.
+    fn samplesAt(d: *const Drawing, band: *const Band, depth: u32) []u32 {
+        return if (depth == 0) band.samples else d.layer_samples[depth - 1];
+    }
+
+    fn countsAt(d: *const Drawing, band: *const Band, depth: u32) []u8 {
+        return if (depth == 0) band.stencil else d.layer_counts[depth - 1];
     }
 
     /// The next band drawn, and its pixels, which the band after it draws
@@ -1530,10 +2106,36 @@ const Drawing = struct {
         const exact_only = t.flags & EXACT != 0;
         for (d.refs[d.starts[d.next]..d.starts[d.next + 1]]) |index| {
             const poly = &polys[index];
-            if (poly.stencil != .mask) {
-                @call(.never_inline, fillPoly, .{ &v, &t, &scene, d.fills, &band, poly, exact_only });
-            } else {
-                @call(.never_inline, maskPoly, .{ &v, &scene, d.fills, &band, poly });
+            const fill = &d.fills[poly.fill];
+            const level = &d.levels[levelOf(d.level_of, poly.fill)];
+            switch (poly.kind) {
+                .push => clearLayer(d.samplesAt(&band, level.depth), d.countsAt(&band, level.depth), width, band.top, band.bottom, level.on),
+                .pop => {
+                    const upper = d.samplesAt(&band, level.depth);
+                    if (fill.coarse > 1) coarsen(upper, width, band.top, band.bottom, level.on, fill.coarse);
+                    compositeLayer(d.samplesAt(&band, level.depth - 1), d.countsAt(&band, level.depth - 1), upper, width, band.top, band.bottom, level.cover, &fill.blend.?, fill.stencil.depth);
+                },
+                else => {
+                    if (level.depth == 0) {
+                        drawPoly(&v, &t, &scene, d.fills, &band, poly, fill, exact_only);
+                        continue;
+                    }
+
+                    // The band of the layer it lies in: its rows and columns from the layer's
+                    // corner, its samples where they lie on the target. Its viewport and target
+                    // copied to the call's own, as the target's are.
+                    var on = band;
+                    on.samples = d.samplesAt(&band, level.depth);
+                    on.stencil = d.countsAt(&band, level.depth);
+                    on.top = band.top - level.rect.y;
+                    on.bottom = band.bottom - level.rect.y;
+                    on.x = level.rect.x;
+                    on.lo = level.on.x - level.rect.x;
+                    on.hi = level.on.x + level.on.width - level.rect.x;
+                    const lv = level.v;
+                    const lt = level.t;
+                    drawPoly(&lv, &lt, &scene, d.fills, &on, poly, fill, exact_only);
+                },
             }
         }
         d.next += 1;
@@ -1549,6 +2151,32 @@ const Drawing = struct {
         return .{ .first = first, .pixels = samples[0 .. count * t.width] };
     }
 };
+
+/// Polygon `poly` of `fill` drawn into `band`: a mask's, a fill blended straight, or a fill.
+inline fn drawPoly(v: *const Viewport, t: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, fill: *const Fill, exact_only: bool) void {
+    if (poly.kind == .mask) {
+        @call(.never_inline, maskPoly, .{ v, scene, fills, band, poly });
+    } else if (fill.blend != null) {
+        @call(.never_inline, blendPoly, .{ v, t, scene, fills, band, poly });
+    } else {
+        @call(.never_inline, fillPoly, .{ v, t, scene, fills, band, poly, exact_only });
+    }
+}
+
+/// The level fill `index` lies in, of a draw's `level_of`: the target's in a draw of no layers.
+inline fn levelOf(level_of: []const u32, index: usize) u32 {
+    return if (level_of.len == 0) 0 else level_of[index];
+}
+
+/// The bands from the first to the last that polygon `p` reaches, its rows its layer's from
+/// `top`, the layer's corner's row on the target; none where it lies past the target's `rows`.
+fn bandsOf(p: *const Poly, top: i32, rows: i32, band_rows: usize) ?[2]usize {
+    const from = @max(p.y_min +| top, 0);
+    const to = @min(p.y_max +| top, rows);
+    if (from >= to) return null;
+
+    return .{ @as(usize, @intCast(from)) / band_rows, @as(usize, @intCast(to - 1)) / band_rows };
+}
 
 /// The fills drawn into `out`, the target's pixels as premultiplied ARGB,
 /// a band of at most `budget` samples at a time.
@@ -1581,7 +2209,13 @@ const Params = extern struct {
 /// texture's bytes, among what the instance keeps (rasterKeep). Then what
 /// it is to the stencil (Stencil): the count of masks in the low byte, and
 /// above it 0 for a fill that draws, 1 for a mask's pushed and 2 for one's
-/// popped, whose colours are not read, and need be nowhere.
+/// popped, whose colours are not read, and need be nowhere. Then what it is
+/// to the layers (LayerOp) in the low four bits of `op`, and above them how
+/// coarse a layer popped is (Fill.coarse); its rectangle (Fill.rect); its
+/// blend (Fill.blend) in `blend`, none where that is 0: GL's blending, one
+/// more, in its low four bits, then the mode above them, fresh at bit 12,
+/// solid at 13 and the below at 14; and its colour transform's row, 0 for
+/// none. A pushed layer's row holds its view, then its stage.
 const FillParams = extern struct {
     positions: u32,
     colors: u32,
@@ -1595,6 +2229,13 @@ const FillParams = extern struct {
     texture_width: u32,
     texture_height: u32,
     stencil: u32,
+    op: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    blend: u32,
+    blend_row: u32,
 };
 
 /// rasterDraw's answers but for a draw set up.
@@ -1631,7 +2272,35 @@ fn rasterDraw(address: usize) callconv(.c) usize {
             2 => .pop,
             else => return answer_refused,
         } };
-        const colored = stencil.op == .keep;
+        const op: LayerOp = switch (r.op & 0xf) {
+            0 => .fill,
+            1 => .push,
+            2 => .pop,
+            else => return answer_refused,
+        };
+        if (r.op >> 12 != 0 or r.blend >> 16 != 0) return answer_refused;
+        var blend: ?Blend = null;
+        if (r.blend != 0) {
+            if (r.blend_row != 0 and !input.holds(r.blend_row, 64, 4)) return answer_refused;
+            blend = .{
+                .gl = switch (r.blend & 0xf) {
+                    1 => .off,
+                    2 => .over,
+                    3 => .add,
+                    4 => .screen,
+                    5 => .multiply,
+                    6 => .alpha_mask,
+                    else => return answer_refused,
+                },
+                .mode = @truncate(r.blend >> 4),
+                .fresh = (r.blend >> 12) & 1 != 0,
+                .solid = (r.blend >> 13) & 1 != 0,
+                .below = @truncate(r.blend >> 14),
+                .row = if (r.blend_row == 0) null else @ptrFromInt(r.blend_row),
+            };
+        }
+
+        const colored = op == .fill and stencil.op == .keep;
         if (!input.holds(r.positions, r.vertex_count * 8, 4) or (colored and !input.holds(r.colors, r.vertex_count * 4, 4))) return answer_refused;
         if (!input.holds(r.indices, r.index_count * 4, 4) or !input.holds(r.row, 64, 4)) return answer_refused;
         if (r.texels != 0 and !input.holds(r.texels, r.vertex_count * 8, 4)) return answer_refused;
@@ -1657,6 +2326,10 @@ fn rasterDraw(address: usize) callconv(.c) usize {
                 .height = r.texture_height,
             },
             .stencil = stencil,
+            .op = op,
+            .rect = .{ .x = r.x, .y = r.y, .width = r.width, .height = r.height },
+            .blend = blend,
+            .coarse = @truncate(r.op >> 4),
         };
     }
 
@@ -2736,4 +3409,356 @@ test "counts are raised sixteen at a time as one at a time" {
         recount(counts[from..to], depth, depth + 1);
         try testing.expectEqualSlices(u8, &expected, &counts);
     }
+}
+
+/// A layer pushed over `rect`, of samples, on a target of `samples` a pixel, its view and stage
+/// as the WebGL backend's drawInto sets them for it.
+fn layerRow(samples: u32, rect: Rect) [16]f32 {
+    const n: f32 = @floatFromInt(samples);
+    const x: f32 = @floatFromInt(rect.x);
+    const y: f32 = @floatFromInt(rect.y);
+    const w: f32 = @floatFromInt(rect.width);
+    const h: f32 = @floatFromInt(rect.height);
+    return .{ 2 * n / w, 2 * n / h, -1 + 2 * (0 - x) / w, -(1 - 2 * (0 - y) / h), x, y, 1, 1 / n, 0, 0, 0, 0, 0, 0, 0, 0 };
+}
+
+fn pushOf(row: *const [16]f32, rect: Rect) Fill {
+    return .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = row, .op = .push, .rect = rect };
+}
+
+fn popOf(blend: Blend, depth: u8, coarse: u8) Fill {
+    return .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = &identity, .op = .pop, .blend = blend, .stencil = .{ .depth = depth }, .coarse = coarse };
+}
+
+test "a layer in the normal blend onto a clear target is its fills" {
+    var direct: [16]u32 = undefined;
+    var layered: [16]u32 = undefined;
+    for ([_]u32{ 1, 2, 4 }) |samples| {
+        const t = target(4, 4, samples);
+        const where = rectangle(0.3, 0.6, 3.1, 2.9);
+        const colors = [4]u32{ 0x80ff8040, 0x40ffffff, 0xc0102030, 0xff00ff00 };
+        const fill: Fill = .{ .positions = &where, .colors = &colors, .indices = &quad, .row = &identity };
+        try draw(testing.allocator, &t, &.{fill}, &direct, band_samples);
+        const rect: Rect = .{ .width = @intCast(4 * samples), .height = @intCast(4 * samples) };
+        const row = layerRow(samples, rect);
+        try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fill, popOf(.{ .gl = .over }, 0, 1) }, &layered, band_samples);
+        try testing.expectEqualSlices(u32, &direct, &layered);
+    }
+}
+
+test "a layer is drawn within its rectangle, through its own view, and composited where it lies on the target" {
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 1);
+    // Past the target's left and top: its fills lie where they would on the target.
+    const rect: Rect = .{ .x = -1, .y = 1, .width = 3, .height = 2 };
+    const row = layerRow(1, rect);
+    const whole = rectangle(-4, -4, 8, 8);
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &white4, 0), popOf(.{ .gl = .over }, 0, 1) }, &out, band_samples);
+    const o: u32 = white;
+    try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0, o, o, 0, 0, o, o, 0, 0, 0, 0, 0, 0 }, &out);
+    // A fill's sample on the layer's right edge is outside it, as at the target's.
+    const right = rectangle(1.5, 0, 2, 4);
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&right, &white4, 0), popOf(.{ .gl = .over }, 0, 1) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0, 0, o, 0, 0, 0, o, 0, 0, 0, 0, 0, 0 }, &out);
+}
+
+test "a composite reads what is below as its blend mode does" {
+    var out: [1]u32 = undefined;
+    var t = target(1, 1, 1);
+    t.clear = 0xff336699;
+    const rect: Rect = .{ .width = 1, .height = 1 };
+    const row = layerRow(1, rect);
+    const whole = rectangle(0, 0, 1, 1);
+    const grey: [4]u32 = @splat(0xff808080);
+    const cases = [_]struct { Blend, u32 }{
+        // 0x33 × 128 / 255 = 25.6, 0x66 × 128 / 255 = 51.2, 0x99 × 128 / 255 = 76.8.
+        .{ .{ .gl = .off, .mode = MULTIPLY }, 0xff1a334d },
+        .{ .{ .gl = .multiply }, 0xff1a334d },
+        .{ .{ .gl = .off, .mode = DIFFERENCE }, 0xff4d1a19 },
+        .{ .{ .gl = .off, .mode = LIGHTEN }, 0xff808099 },
+        .{ .{ .gl = .off, .mode = DARKEN }, 0xff336680 },
+        .{ .{ .gl = .add }, 0xffb3e6ff },
+        .{ .{ .gl = .off, .mode = SUBTRACT }, 0xff000019 },
+        .{ .{ .gl = .off, .mode = INVERT }, 0xffcc9966 },
+        // An alpha mask keeps what is below by the layer's alpha: all of it.
+        .{ .{ .gl = .alpha_mask }, 0xff336699 },
+        .{ .{ .gl = .off, .mode = ERASE }, 0 },
+    };
+    for (cases) |c| {
+        try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(c[0], 0, 1) }, &out, band_samples);
+        try testing.expectEqual(c[1], out[0]);
+    }
+
+    // The layer's colour transform on its straight colour: half its alpha, then normal.
+    var halved = identity;
+    halved[11] = 0.5;
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(.{ .gl = .over, .row = &halved }, 0, 1) }, &out, band_samples);
+    try testing.expectEqual(@as(u32, 0xff5a738d), out[0]);
+}
+
+test "a composite is drawn where the masks below it pass, and a layer's masks count from none" {
+    var out: [4]u32 = undefined;
+    const t = target(4, 1, 1);
+    const rect: Rect = .{ .width = 4, .height = 1 };
+    const row = layerRow(1, rect);
+    const left = rectangle(0, 0, 3, 1);
+    const right = rectangle(1, 0, 4, 1);
+    const whole = rectangle(0, 0, 4, 1);
+    try draw(testing.allocator, &t, &.{
+        maskOf(&left, 0, .push),
+        pushOf(&row, rect),
+        // Within the layer, one mask, whatever the target holds.
+        maskOf(&right, 0, .push),
+        fillOf(&whole, &white4, 1),
+        maskOf(&right, 1, .pop),
+        popOf(.{ .gl = .over }, 1, 1),
+        maskOf(&left, 1, .pop),
+    }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0, white, white, 0 }, &out);
+}
+
+test "a coarse layer is halved to its blocks' means before it is composited" {
+    var out: [1]u32 = undefined;
+    var t = target(1, 1, 2);
+    t.clear = white;
+    const rect: Rect = .{ .width = 2, .height = 2 };
+    const row = layerRow(2, rect);
+    const half = rectangle(0, 0, 0.5, 1);
+    // Sample by sample: two of black, two of white; halved, 127.5 up.
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&half, &white4, 0), popOf(.{ .gl = .off, .mode = DIFFERENCE }, 0, 1) }, &out, band_samples);
+    try testing.expectEqual(@as(u32, 0xff808080), out[0]);
+    // Halved first, a white of half its alpha: 1 - 128/255 of the white below, 127.
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&half, &white4, 0), popOf(.{ .gl = .off, .mode = DIFFERENCE }, 0, 2) }, &out, band_samples);
+    try testing.expectEqual(@as(u32, 0xff7f7f7f), out[0]);
+    // A layer off its blocks, or on a target not of whole blocks, is refused.
+    const odd: Rect = .{ .x = 1, .width = 2, .height = 2 };
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{ pushOf(&row, odd), popOf(.{}, 0, 2) }, &out, band_samples));
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{ pushOf(&row, rect), popOf(.{}, 0, 4) }, &out, band_samples));
+}
+
+test "a fill drawn straight in a blend mode is cut to its scissor and blended unrounded" {
+    var out: [4]u32 = undefined;
+    var t = target(4, 1, 1);
+    t.clear = 0xff204060;
+    const whole = rectangle(0, 0, 4, 1);
+    const colors: [4]u32 = @splat(0x80ff8040);
+    var fill = fillOf(&whole, &colors, 0);
+    fill.blend = .{ .gl = .add };
+    fill.rect = .{ .x = 1, .width = 2, .height = 1 };
+    try draw(testing.allocator, &t, &.{fill}, &out, band_samples);
+    // 0x60 + 128 × 255 / 255 … each channel the shade's own, not its byte's.
+    const s = Transform.of(&identity).shade(straight(0x80ff8040));
+    const added = pack(clamp01(s + destination(0xff204060)) * @as(F4, @splat(255.0)));
+    try testing.expectEqualSlices(u32, &.{ 0xff204060, added, added, 0xff204060 }, &out);
+}
+
+test "layers wholly off the target, right of, below and left of it, draw nothing, with masks or none" {
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 1);
+    const whole = rectangle(0, 0, 4, 4);
+    const red: [4]u32 = @splat(0xff0000ff);
+    const off = [_]Rect{
+        // Right of it, beside its rows and past them; below it; left of it, beside its rows.
+        .{ .x = 100000, .y = 0, .width = 16, .height = 4 },
+        .{ .x = 100000, .y = 100000, .width = 16, .height = 16 },
+        .{ .x = 4, .y = -2, .width = 2, .height = 8 },
+        .{ .x = 0, .y = 100000, .width = 4, .height = 4 },
+        .{ .x = -2, .y = 4, .width = 8, .height = 2 },
+        .{ .x = -100, .y = 0, .width = 16, .height = 4 },
+        .{ .x = -2, .y = 0, .width = 2, .height = 4 },
+    };
+    for (off) |rect| {
+        const row = layerRow(1, rect);
+        const inside = rectangle(0, 0, @floatFromInt(rect.width), @floatFromInt(rect.height));
+        for ([_]Blend{ .{ .gl = .over }, .{ .gl = .alpha_mask }, .{ .gl = .off, .mode = DIFFERENCE } }) |blend| {
+            for ([_]u8{ 1, 2 }) |coarse| {
+                try draw(testing.allocator, &t, &.{
+                    fillOf(&whole, &white4, 0),
+                    pushOf(&row, rect),
+                    fillOf(&inside, &red, 0),
+                    popOf(blend, 0, coarse),
+                }, &out, band_samples);
+                try testing.expectEqualSlices(u32, &@as([16]u32, @splat(white)), &out);
+
+                // Within masks below it, and masks of its own.
+                try draw(testing.allocator, &t, &.{
+                    fillOf(&whole, &white4, 0),
+                    maskOf(&whole, 0, .push),
+                    pushOf(&row, rect),
+                    maskOf(&inside, 0, .push),
+                    fillOf(&inside, &red, 1),
+                    maskOf(&inside, 1, .pop),
+                    popOf(blend, 1, coarse),
+                    maskOf(&whole, 1, .pop),
+                }, &out, band_samples);
+                try testing.expectEqualSlices(u32, &@as([16]u32, @splat(white)), &out);
+            }
+        }
+    }
+}
+
+test "a fill drawn straight whose scissor lies past a layer's limits is refused" {
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 1);
+    const rect: Rect = .{ .x = -5, .width = 16, .height = 4 };
+    const row = layerRow(1, rect);
+    const whole = rectangle(0, 0, 16, 4);
+    for ([_]Rect{
+        .{ .x = std.math.minInt(i32), .width = 4, .height = 4 },
+        .{ .x = std.math.maxInt(i32), .width = 4, .height = 4 },
+        .{ .y = std.math.minInt(i32), .width = 4, .height = 4 },
+        .{ .width = std.math.maxInt(i32), .height = 4 },
+        .{ .width = 4, .height = -1 },
+    }) |scissor| {
+        var fill = fillOf(&whole, &white4, 0);
+        fill.blend = .{ .gl = .add };
+        fill.rect = scissor;
+        try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{ pushOf(&row, rect), fill, popOf(.{ .gl = .over }, 0, 1) }, &out, band_samples));
+        try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{fill}, &out, band_samples));
+    }
+}
+
+test "a pop with no push, and layers nested past the most, are refused; a push never popped draws nothing" {
+    var out: [4]u32 = undefined;
+    const t = target(2, 2, 1);
+    const rect: Rect = .{ .width = 2, .height = 2 };
+    const row = layerRow(1, rect);
+    const whole = rectangle(0, 0, 2, 2);
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{popOf(.{}, 0, 1)}, &out, band_samples));
+    // Nor is a pop of no blend, a mask's blend, or a layer of no size.
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{ pushOf(&row, rect), .{ .positions = &.{}, .colors = &.{}, .indices = &.{}, .row = &identity, .op = .pop } }, &out, band_samples));
+    var blended = maskOf(&whole, 0, .push);
+    blended.blend = .{};
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{blended}, &out, band_samples));
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &.{pushOf(&row, .{ .width = 0, .height = 2 })}, &out, band_samples));
+    try draw(testing.allocator, &t, &.{ fillOf(&whole, &white4, 0), pushOf(&row, rect), fillOf(&whole, &@as([4]u32, @splat(0xff0000ff)), 0) }, &out, band_samples);
+    try testing.expectEqualSlices(u32, &@as([4]u32, @splat(white)), &out);
+
+    var deep: [max_layers + 1]Fill = undefined;
+    for (&deep) |*fill| fill.* = pushOf(&row, rect);
+    try testing.expectError(error.InvalidParams, draw(testing.allocator, &t, &deep, &out, band_samples));
+    try draw(testing.allocator, &t, deep[0 .. max_layers - 1], &out, band_samples);
+}
+
+fn drawLayered(gpa: std.mem.Allocator, t: *const Target, fills: []const Fill, out: []u32) !void {
+    try draw(gpa, t, fills, out, 64);
+}
+
+test "a layered draw that runs out of memory is refused whole, holding nothing" {
+    var out: [16]u32 = undefined;
+    const t = target(4, 4, 2);
+    const outer: Rect = .{ .x = -2, .y = 2, .width = 8, .height = 6 };
+    const inner: Rect = .{ .x = 2, .y = 0, .width = 4, .height = 8 };
+    const outer_row = layerRow(2, outer);
+    const inner_row = layerRow(2, inner);
+    const whole = rectangle(0, 0, 4, 4);
+    const fills = [_]Fill{
+        maskOf(&whole, 0, .push),
+        pushOf(&outer_row, outer),
+        fillOf(&whole, &white4, 0),
+        pushOf(&inner_row, inner),
+        fillOf(&whole, &white4, 0),
+        popOf(.{ .gl = .off, .mode = DIFFERENCE }, 0, 1),
+        popOf(.{ .gl = .over }, 1, 1),
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, drawLayered, .{ &t, &fills, &out });
+}
+
+test "layers draw the same in bands of any height, and sample by sample" {
+    var prng: std.Random.DefaultPrng = .init(83);
+    const random = prng.random();
+    var whole: [24 * 24]u32 = undefined;
+    var other: [24 * 24]u32 = undefined;
+    var differs: usize = 0;
+    for (0..120) |round| {
+        const samples: u32 = @as(u32, 1) << random.uintLessThan(u2, 3);
+        var t = target(24, 24, samples);
+        t.clear = if (random.boolean()) 0 else 0xff336699;
+        const side: i32 = @intCast(24 * samples);
+        var positions: [6][18]f32 = undefined;
+        var colors: [6][9]u32 = undefined;
+        var rows: [6][16]f32 = undefined;
+        for (0..6) |k| randomFills(random, 24, 24, &positions[k], &colors[k], &rows[k]);
+        var indices: [9]u32 = undefined;
+        for (&indices, 0..) |*index, k| index.* = @intCast(k);
+        // Two layers, the second within the first, each anywhere about the target, on whole blocks
+        // where coarse, whatever the target's samples; a mask on the target, and one within the
+        // inner layer.
+        var rects: [2]Rect = undefined;
+        var layer_rows: [2][16]f32 = undefined;
+        var coarse: [2]u8 = undefined;
+        for (&rects, &layer_rows, &coarse) |*rect, *row, *c| {
+            c.* = if (random.uintLessThan(u32, 3) == 0) @intCast(2 * random.uintLessThan(u32, 2) + 2) else 1;
+            const cs: i32 = c.*;
+            rect.* = .{
+                .x = @divFloor(random.intRangeAtMost(i32, -side, side), cs) * cs,
+                .y = @divFloor(random.intRangeAtMost(i32, -side, side), cs) * cs,
+                .width = (random.intRangeAtMost(i32, 1, side) + cs - 1) & -cs,
+                .height = (random.intRangeAtMost(i32, 1, side) + cs - 1) & -cs,
+            };
+            row.* = layerRow(samples, rect.*);
+        }
+
+        const gls = [_]Blend.Gl{ .off, .over, .add, .screen, .multiply, .alpha_mask };
+        var blends: [3]Blend = undefined;
+        for (&blends) |*b| {
+            b.* = .{
+                .gl = gls[random.uintLessThan(usize, gls.len)],
+                .mode = random.uintLessThan(u8, 14),
+                .fresh = random.boolean(),
+                .solid = random.boolean(),
+                .below = random.uintLessThan(u8, 4),
+                .row = if (random.boolean()) &rows[5] else null,
+            };
+        }
+
+        var fills: [13]Fill = undefined;
+        var n: usize = 0;
+        const fill = struct {
+            fn of(p: *const [18]f32, c: *const [9]u32, i: *const [9]u32, r: *const [16]f32, depth: u8) Fill {
+                return .{ .positions = p, .colors = c, .indices = i, .row = r, .stencil = .{ .depth = depth } };
+            }
+        }.of;
+        fills[n] = fill(&positions[0], &colors[0], &indices, &rows[0], 0);
+        n += 1;
+        fills[n] = .{ .positions = &positions[1], .colors = &.{}, .indices = indices[0..3], .row = &identity, .stencil = .{ .op = .push } };
+        n += 1;
+        fills[n] = pushOf(&layer_rows[0], rects[0]);
+        n += 1;
+        fills[n] = fill(&positions[2], &colors[2], &indices, &rows[2], 0);
+        n += 1;
+        fills[n] = pushOf(&layer_rows[1], rects[1]);
+        n += 1;
+        fills[n] = .{ .positions = &positions[4], .colors = &.{}, .indices = indices[0..3], .row = &identity, .stencil = .{ .op = .push } };
+        n += 1;
+        fills[n] = fill(&positions[3], &colors[3], &indices, &rows[3], 1);
+        n += 1;
+        fills[n] = popOf(blends[0], 0, coarse[1]);
+        n += 1;
+        // One drawn straight onto the outer layer, cut to a scissor of its own.
+        fills[n] = fill(&positions[4], &colors[4], &indices, &rows[4], 0);
+        fills[n].blend = blends[2];
+        fills[n].rect = .{ .x = random.intRangeAtMost(i32, -4, side), .y = random.intRangeAtMost(i32, -4, side), .width = random.intRangeAtMost(i32, 0, side), .height = random.intRangeAtMost(i32, 0, side) };
+        n += 1;
+        fills[n] = popOf(blends[1], 1, coarse[0]);
+        n += 1;
+        fills[n] = fill(&positions[5], &colors[5], &indices, &rows[5], 1);
+        n += 1;
+
+        try draw(testing.allocator, &t, fills[0..n], &whole, 1 << 24);
+        try draw(testing.allocator, &t, fills[0..n], &other, 1);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        try draw(testing.allocator, &t, fills[0..n], &other, 3 * 24 * samples * samples);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        t.flags = EXACT;
+        try draw(testing.allocator, &t, fills[0..n], &other, band_samples);
+        try testing.expectEqualSlices(u32, &whole, &other);
+        t.flags = 0;
+        // Without its layers it draws otherwise: they did something.
+        try draw(testing.allocator, &t, &.{ fills[0], fills[3], fills[10] }, &other, band_samples);
+        differs += @intFromBool(!std.mem.eql(u32, &whole, &other));
+        _ = round;
+    }
+
+    try testing.expect(differs > 90);
 }

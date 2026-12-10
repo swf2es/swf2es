@@ -52,9 +52,6 @@ const SOUND =
 
 /** The traced cases node does not play as Chrome does, each with why. */
 const NOT_IN_NODE: Record<string, string> = {
-  "draw-root-blend":
-    "traces pixels of draws in blend modes, which the CPU drawer draws as nothing " +
-    "till blend layers (slice 4a)",
   "short-text-field":
     "traces the bounds of advanced anti-aliased text drawn into bitmaps, which the CPU drawer " +
     "draws as nothing till text (slice 4d)",

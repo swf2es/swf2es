@@ -32,15 +32,25 @@
 // texture, indices past the vertices, and params of random words given to the module itself,
 // its fills masks' at any count, its textures' addresses within what it keeps or anywhere:
 // refused or drawn a band at a time, each band's rows the next of the target's, never a trap.
+// Layers too: opaque fills in layers nested at any depth, over rectangles of the samples within,
+// across or past the target, composited source over, are those fills drawn on the target cut
+// to each layer's rectangle, and a layer never composited draws nothing; a composite of no
+// layer, a layer past the 4095 the kernel takes, or past the memory, is refused; and layers of
+// any blend, mode, masks, block and rectangle, balanced or not, are refused or drawn, never a
+// trap, the module's own params' layer words random too.
 // Run with: node tests/fuzz/raster.ts [cases, 2000] [seed, 1]
 import assert from "node:assert/strict";
 import {
+  RASTER_GL_ALPHA_MASK,
+  RASTER_GL_OVER,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
+  type RasterBlend,
   RasterKernel,
+  type RasterRect,
   type RasterTarget,
   type RasterTexture,
 } from "../../packages/native/dist/render/index.js";
@@ -394,6 +404,13 @@ const stats = {
   stencilled: 0,
   words: 0,
   taken: 0,
+  layered: 0,
+  layers: 0,
+  unpopped: 0,
+  deepest: 0,
+  refusedLayers: 0,
+  wild: 0,
+  wildDrawn: 0,
 };
 
 function mesh(round: number): void {
@@ -1248,7 +1265,8 @@ function gradients(round: number): void {
       colors[i] = random() < 0.5 ? 0xffffffff : (random() * 2 ** 32) >>> 0;
     }
 
-    const row = random() < 0.3 ? turned() : identity();
+    const turn = random() < 0.3;
+    const row = turn ? turned() : identity();
     if (random() < 0.4) {
       for (let i = 8; i < 12; i++) {
         row[i] = random() * 2;
@@ -1268,7 +1286,11 @@ function gradients(round: number): void {
       // The focal point as the row holds it, a float beside its least entry.
       row[7] = [0, 0, random() * 1.8 - 0.9, 0.5, -0.75][below(5)] + 2 + least * 4;
       const focal = f(f(row[7] - 2) - least * 4);
-      const out = random() < 0.1 ? 0 : below(900);
+      // The focal point itself off the centre only under a row that keeps the texels' planes
+      // exact: under a turned one a sample's place is a rounding's width off it, toward any side,
+      // where the ramp's every entry lies.
+      const atFocal = random() < 0.1 && (!turn || focal === 0);
+      const out = atFocal ? 0 : below(900);
       const toward = random() * Math.PI * 2;
       const place = out / 256;
       texels.fill(focal + place * (Math.cos(toward) - focal));
@@ -1359,6 +1381,293 @@ function spelled(fill: Fill): Fill {
   }
 
   return { ...fill, texture: { ...texture, id: texture.id + TEXTURE_IDS, pixels } };
+}
+
+/**
+ * The draw begun on `kernel`, finished without the catch `finish` keeps a
+ * trap in, so that a trap fails the fuzz.
+ */
+function untrapped(kernel: RasterKernel, into: Uint32Array): boolean {
+  const open = kernel as unknown as { run(into: Uint32Array): boolean; forget(): void };
+  try {
+    return open.run(into);
+  } finally {
+    open.forget();
+  }
+}
+
+/** The fill program's view and the stage's for a layer over `rect` of a target of `n` samples a side. */
+function layerAt(kernel: RasterKernel, rect: RasterRect, n: number): void {
+  const { x, y, width: w, height: h } = rect;
+  kernel.layer(
+    rect,
+    [(2 * n) / w, (2 * n) / h, -1 - (2 * x) / w, -1 - (2 * y) / h],
+    [x, y, 1, 1 / n],
+  );
+}
+
+const OVER: RasterBlend = {
+  gl: RASTER_GL_OVER,
+  mode: 0,
+  fresh: false,
+  solid: false,
+  below: 0,
+  rows: null,
+  row: 0,
+};
+
+type LayerStep = { fill: Fill } | { push: RasterRect } | { pop: true };
+
+/** A rectangle's fill on whole samples, `n` a side of a pixel, of one opaque colour or a clear one. */
+function sampleRect(x0: number, y0: number, x1: number, y1: number, n: number): Fill {
+  const positions = Float32Array.of(x0 / n, y0 / n, x1 / n, y0 / n, x1 / n, y1 / n, x0 / n, y1 / n);
+  const color = random() < 0.1 ? 0 : (0xff000000 | (random() * 2 ** 24)) >>> 0;
+  return {
+    positions,
+    colors: new Uint32Array(4).fill(color),
+    indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
+    row: identity(),
+    flags: 0,
+  };
+}
+
+/** `steps` drawn by `kernel`, or false where it refused them. */
+function drawSteps(
+  kernel: RasterKernel,
+  target: RasterTarget,
+  steps: LayerStep[],
+  out: Uint32Array,
+) {
+  kernel.begin(target);
+  for (const step of steps) {
+    if ("fill" in step) {
+      const { positions, colors, indices, row, flags } = step.fill;
+      kernel.fill(positions, colors, indices, row, 0, flags);
+    } else if ("push" in step) {
+      layerAt(kernel, step.push, target.samples);
+    } else {
+      kernel.composite(OVER);
+    }
+  }
+
+  return untrapped(kernel, out);
+}
+
+/**
+ * Opaque fills, on whole samples, in layers nested at random over
+ * rectangles of samples within, across or past the target, composited
+ * source over or never: the fills each layer holds drawn on the target, cut
+ * to the rectangles of the layers about them, those of a layer never
+ * composited left out. Then layers as deep as the kernel takes and one
+ * past, a layer past the memory, a composite of none; and random layers of
+ * any blend, drawn or refused, never a trap.
+ */
+function layers(round: number): void {
+  const { plain, exact } = kernels[round % 3 === 0 ? 1 : 0];
+  const n = 1 << below(3);
+  const w = 1 + below(Math.floor(40 / n));
+  const h = 1 + below(Math.floor(32 / n));
+  const W = w * n;
+  const H = h * n;
+  const target: RasterTarget = {
+    width: w,
+    height: h,
+    samples: n,
+    view: [2 / w, 2 / h, -1, -1],
+    unit: 1,
+    clear: [0, 0xff336699, 0x80402010][below(3)],
+  };
+  const steps: LayerStep[] = [];
+  // The fills each open layer holds, cut to its rectangle and those about it; the target's first.
+  const open: { rect: RasterRect; fills: Fill[] }[] = [
+    { rect: { x: 0, y: 0, width: W, height: H }, fills: [] },
+  ];
+  const cut = (x0: number, y0: number, x1: number, y1: number) => {
+    for (const { rect } of open) {
+      x0 = Math.max(x0, rect.x);
+      y0 = Math.max(y0, rect.y);
+      x1 = Math.min(x1, rect.x + rect.width);
+      y1 = Math.min(y1, rect.y + rect.height);
+    }
+
+    return [x0, y0, x1, y1];
+  };
+  const span = (side: number) => {
+    const a = below(side + 8) - 4;
+    return [a, a + 1 + below(side + 4)];
+  };
+  for (let k = 4 + below(20); k > 0; k--) {
+    const choice = random();
+    if (choice < 0.5) {
+      const [x0, x1] = span(W);
+      const [y0, y1] = span(H);
+      const fill = sampleRect(x0, y0, x1, y1, n);
+      steps.push({ fill });
+      const [cx0, cy0, cx1, cy1] = cut(x0, y0, x1, y1);
+      if (cx0 < cx1 && cy0 < cy1) {
+        const kept = sampleRect(cx0, cy0, cx1, cy1, n);
+        kept.colors = fill.colors;
+        open[open.length - 1].fills.push(kept);
+      }
+    } else if (choice < 0.75 || open.length === 1) {
+      // Far past the target now and then: the kernel takes offsets of 2^24 samples.
+      const [x0, x1] = random() < 0.05 ? [100000, 100004] : span(W);
+      const [y0, y1] = span(H);
+      const rect = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+      steps.push({ push: rect });
+      open.push({ rect, fills: [] });
+      stats.layers++;
+    } else {
+      steps.push({ pop: true });
+      const { fills } = open.pop() as { fills: Fill[] };
+      open[open.length - 1].fills.push(...fills);
+    }
+  }
+
+  // A layer left open draws nothing of what it holds.
+  stats.unpopped += open.length - 1;
+  stats.deepest = Math.max(stats.deepest, open.length - 1);
+  const out = new Uint32Array(w * h);
+  assert.ok(drawSteps(plain, target, steps, out), `round ${round}: layers refused`);
+  assert.deepEqual(out, draw(plain, target, open[0].fills), `round ${round}: layers' fills`);
+  const exactOut = new Uint32Array(w * h);
+  assert.ok(drawSteps(exact, target, steps, exactOut));
+  assert.deepEqual(exactOut, out, `round ${round}: layers sample by sample`);
+  stats.layered++;
+
+  // A composite of no layer is refused, and the pixels left as they were.
+  const before = out.slice();
+  const none: LayerStep[] = [{ fill: sampleRect(0, 0, W, H, n) }, { pop: true }];
+  assert.ok(!drawSteps(plain, target, none, out), `round ${round}: a composite of no layer`);
+  assert.deepEqual(out, before, `round ${round}: a refused draw's pixels`);
+  stats.refusedLayers++;
+
+  if (round % 40 === 1) {
+    // Layers as deep as the kernel takes, which a band at a time for each may not fit in the
+    // memory; and one past, refused before any memory is asked for.
+    for (const depth of [64 + below(512), 4095, 4096]) {
+      const deep: LayerStep[] = [];
+      for (let k = 0; k < depth; k++) {
+        deep.push({ push: { x: 0, y: 0, width: W, height: H } });
+      }
+
+      const fill = sampleRect(0, 0, W, H, n);
+      deep.push({ fill });
+      for (let k = 0; k < depth; k++) {
+        deep.push({ pop: true });
+      }
+
+      const drawn = drawSteps(plain, target, deep, out);
+      if (depth > 4095) {
+        assert.ok(!drawn, `round ${round}: ${depth} layers drawn`);
+      } else if (drawn) {
+        assert.deepEqual(out, draw(plain, target, [fill]), `round ${round}: ${depth} layers`);
+        stats.deepest = Math.max(stats.deepest, depth);
+      }
+
+      if (!drawn) {
+        stats.refusedLayers++;
+      }
+    }
+
+    // Layers of the largest side over a target as large: past what the memory holds, or drawn.
+    const big: RasterTarget = {
+      ...target,
+      width: 32768 / n,
+      height: 64,
+      view: [2 / (32768 / n), 2 / 64, -1, -1],
+    };
+    const wide: LayerStep[] = [];
+    for (let k = 0; k < 8; k++) {
+      wide.push({ push: { x: 0, y: 0, width: 32768, height: 32768 } });
+    }
+
+    wide.push({ fill: sampleRect(0, 0, 8, 8, n) });
+    for (let k = 0; k < 8; k++) {
+      wide.push({ pop: true });
+    }
+
+    if (!drawSteps(plain, big, wide, new Uint32Array(big.width * big.height))) {
+      stats.refusedLayers++;
+    }
+  }
+
+  // Layers of any blend, masks, block and rectangle, balanced or not: drawn or refused.
+  const wildOut = new Uint32Array(w * h);
+  plain.begin(target);
+  let depth = 0;
+  for (let k = 2 + below(24); k > 0; k--) {
+    const choice = random();
+    const masks = random() < 0.8 ? 0 : [1, 254, 255, below(300)][below(4)];
+    if (choice < 0.35) {
+      const fill = sampleRect(below(W + 4) - 2, below(H + 4) - 2, W, H, n);
+      const blend =
+        random() < 0.2
+          ? {
+              ...OVER,
+              gl: below(RASTER_GL_ALPHA_MASK + 2),
+              mode: below(16),
+            }
+          : null;
+      const scissor = blend
+        ? { x: below(W) - 1, y: below(H), width: below(W + 2), height: 1 + below(H) }
+        : null;
+      plain.fill(
+        fill.positions,
+        fill.colors,
+        fill.indices,
+        fill.row,
+        0,
+        0,
+        null,
+        null,
+        masks,
+        blend,
+        scissor,
+      );
+    } else if (choice < 0.45) {
+      plain.mask(
+        Float32Array.of(0, 0, w, 0, 0, h),
+        Uint32Array.of(0, 1, 2),
+        identity(),
+        0,
+        0,
+        masks,
+        random() < 0.6,
+      );
+    } else if (choice < 0.75) {
+      const odd = random() < 0.1;
+      const rect = {
+        x: odd ? [0.5, -(2 ** 25), 2 ** 25, Number.NaN][below(4)] : below(W + 8) - 4,
+        y: below(H + 8) - 4,
+        width: odd ? [0, -1, 40000][below(3)] : 1 + below(W + 4),
+        height: 1 + below(H + 4),
+      };
+      layerAt(plain, rect, n);
+      depth++;
+    } else {
+      const blend: RasterBlend = {
+        gl: random() < 0.97 ? below(RASTER_GL_ALPHA_MASK + 1) : below(10) - 2,
+        mode: random() < 0.97 ? below(14) : below(80) - 8,
+        fresh: random() < 0.3,
+        solid: random() < 0.3,
+        below: random() < 0.97 ? below(4) : below(9) - 2,
+        rows: random() < 0.3 ? identity() : null,
+        row: random() < 0.97 ? 0 : below(3) - 1,
+      };
+      const coarse = random() < 0.8 ? 1 : [2, 4, 3, 0][below(4)];
+      // Now and then one of no layer.
+      if (depth > 0 || random() < 0.2) {
+        plain.composite(blend, masks, coarse);
+        depth--;
+      }
+    }
+  }
+
+  stats.wild++;
+  if (untrapped(plain, wildOut)) {
+    stats.wildDrawn++;
+  }
 }
 
 /** What is no draw is refused, and the instance kept: nothing of it reached the module's memory. */
@@ -1551,7 +1860,7 @@ function words(): void {
     }
 
     for (let k = 0; k < fills && k < 4; k++) {
-      const at = base + 17 + k * 12;
+      const at = base + 17 + k * 19;
       for (let i = 0; i < 4; i++) {
         memory[at + i] = address();
       }
@@ -1579,6 +1888,20 @@ function words(): void {
       const kind = random();
       const masks = [0, 1, 254, 255, below(256)][below(5)];
       memory[at + 11] = kind < 0.4 ? 0 : kind < 0.95 ? (below(3) << 8) | masks : word();
+      // What it is to the layers: mostly a plain fill; else a layer pushed or popped, in blocks
+      // of any size, over a rectangle of any place and size, by a blend of any word, under a row
+      // or none.
+      const layered = random() < 0.25;
+      const op = layered ? below(3) : 0;
+      const coarse = random() < 0.9 ? [1, 1, 2, 4][below(4)] : below(256);
+      memory[at + 12] = !layered || random() < 0.97 ? op | (coarse << 4) : word();
+      for (let i = 13; i < 17; i++) {
+        memory[at + i] = random() < 0.9 ? below(48) - (i < 15 ? 8 : 0) : word();
+      }
+
+      const blend = below(7) | (below(16) << 4) | (below(16) << 12);
+      memory[at + 17] = !layered ? 0 : random() < 0.9 ? blend : word();
+      memory[at + 18] = !layered || random() < 0.5 ? 0 : address();
     }
   }
 
@@ -1626,6 +1949,11 @@ for (let round = 0; round < cases; round++) {
     case 6:
       blends(round);
       masked(round);
+      layers(round);
+      break;
+    case 1:
+      mesh(round);
+      layers(round);
       break;
     case 7:
       scenes(round, true);
@@ -1653,6 +1981,16 @@ assert.ok(
   cases < 200 || (stats.radial * 4 > stats.gradients && stats.entries > 50 * stats.gradients),
   `${stats.radial} radial fills and ${stats.entries} samples in ${stats.gradients} scenes of gradients`,
 );
+assert.ok(
+  cases < 200 ||
+    (stats.layers > 3 * stats.layered &&
+      stats.unpopped > 0 &&
+      stats.deepest >= 64 &&
+      stats.refusedLayers > stats.layered &&
+      stats.wildDrawn > 0 &&
+      stats.wildDrawn < stats.wild),
+  `${stats.layers} layers in ${stats.layered} scenes, ${stats.unpopped} never composited, ${stats.deepest} deep at most; ${stats.wildDrawn} of ${stats.wild} random ones drawn`,
+);
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time, without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes the same sample by sample, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time; ${stats.layered} scenes of ${stats.layers} layers as their fills cut to them, ${stats.unpopped} never composited, ${stats.deepest} deep at most, ${stats.refusedLayers} draws of layers refused and ${stats.wildDrawn} of ${stats.wild} of random ones drawn; without a trap`,
 );

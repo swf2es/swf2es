@@ -1,27 +1,61 @@
 import {
+  RASTER_GL_ADD,
+  RASTER_GL_ALPHA_MASK,
+  RASTER_GL_MULTIPLY,
+  RASTER_GL_OFF,
+  RASTER_GL_OVER,
+  RASTER_GL_SCREEN,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
   RASTER_SMOOTH,
   RASTER_SNAP,
+  type RasterBlend,
   RasterKernel,
   type RasterKernelOptions,
+  type RasterRect,
   type RasterTexture,
 } from "@swf2es/native/render";
 import type { Backend, Target } from "../backend.js";
-import { CLEAR, type Commands, RUN, STENCIL_POP, STENCIL_PUSH } from "../commands.js";
+import {
+  CLEAR,
+  type Commands,
+  FILTER,
+  HELD,
+  HOLD_POP,
+  HOLD_PUSH,
+  LAYER_POP,
+  LAYER_PUSH,
+  LAYER_SOLID,
+  operandBelow,
+  operandMode,
+  operandSolid,
+  RUN,
+  STENCIL_POP,
+  STENCIL_PUSH,
+} from "../commands.js";
 import type { Filters } from "../filters.js";
 import { type Geometries, samplesStage } from "../geometry.js";
 import type { Keeps } from "../keeps.js";
 import { RAMP_BYTES, RAMP_COUNT, RAMP_STOPS, rampOf } from "../ramps.js";
 import { ROW_FLOATS, type Rows } from "../rows.js";
 import {
+  ADD,
+  ALPHA_MASK,
+  blendsDirect,
   DRAW,
+  KERNEL,
+  MESH,
   MIRROR,
+  MULTIPLY,
   NORMAL,
+  PLANE,
   RADIAL_FILL,
   REPEAT,
+  readsBelow,
+  SCREEN,
   type SceneList,
+  SHADED,
   SMOOTH,
   SNAP,
 } from "../scene.js";
@@ -51,6 +85,35 @@ const SAMPLING = SMOOTH | REPEAT | MIRROR;
 /** Where a row holds the line its draws read their texture on, and a radial gradient's focal point. */
 const ROW_LINE = 6;
 const ROW_RADIAL = 7;
+
+/** The flags BLEND_FRONT takes from its uMode beside the mode (render's webgl/programs.ts). */
+const FRESH = 64;
+const SOLID_FRONT = 128;
+const BELOW_STEP = 256;
+
+/**
+ * The target a draw's fills go into as the WebGL backend draws them: the
+ * draw's own, or a layer on it (LAYER_PUSH, HELD), its rectangle of the
+ * draw's samples; whether it is opaque throughout, as only the draw's may be
+ * (Commands.opaqueStage), and a layer drawn for its blend mode alone
+ * (SceneList.fresh); and the masks pushed on it, the count and those past
+ * what a sample counts (the WebGL backend's Masks), each layer's from none.
+ */
+interface Level {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  opaque: boolean;
+  fresh: boolean;
+  /** How it reads what is below, and whether it is its filters' bitmap: its composite's. */
+  below: number;
+  solid: boolean;
+  /** The samples a side it is halved to before it is composited (RasterKernel's composite). */
+  coarse: number;
+  depth: number;
+  past: number;
+}
 
 /** Whether the machine keeps a word's low byte first, as a texel's red is in rampOf's swapped words. */
 const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
@@ -91,7 +154,12 @@ export interface CpuBackendOptions extends RasterKernelOptions {
  * them) and of gradients, linear and radial, under their rows' transforms
  * and colour transforms, within the masks STENCIL_PUSH pushes and
  * STENCIL_POP pops: masks, scroll rectangles and a text's gutter, each a
- * mask's draws to the view (scene/masks.ts). `supports` says whether a
+ * mask's draws to the view (scene/masks.ts); and layers, LAYER_PUSH to
+ * LAYER_POP, composited in every blend mode but a shader's, alpha masks
+ * among them, a layer of one flat fill in a mode that blendsDirect drawn
+ * straight onto what is below as the WebGL backend does (blendDirect), and
+ * held layers (HOLD_PUSH, HELD), drawn where they are composited, all of no
+ * filters. `supports` says whether a
  * frame's commands ask for no more, and a draw whose commands ask for more
  * is drawn as nothing. It draws no stage frames and never loses what it
  * draws on.
@@ -127,6 +195,26 @@ export class CpuBackend implements Backend {
   readonly textureLimit: number;
   /** Draws whose commands ask for more than it draws (`supports`), drawn as nothing. */
   unsupported = 0;
+  /** The target and the layers open on it, the draw's first, as snapshotArgb walks a draw. */
+  private readonly levels: Level[] = [];
+  private open = 0;
+  /** The held layers of the draw walked: where each one's content starts and ends among the commands. */
+  private readonly holdFirst: number[] = [];
+  private readonly holdEnd: number[] = [];
+  /** The target of the draw walked. */
+  private target: Target | null = null;
+  private readonly layerView = new Float32Array(4);
+  private readonly layerStage = new Float32Array(4);
+  private readonly rect: RasterRect = { x: 0, y: 0, width: 0, height: 0 };
+  private readonly blend: RasterBlend = {
+    gl: 0,
+    mode: 0,
+    fresh: false,
+    solid: false,
+    below: 0,
+    rows: null,
+    row: 0,
+  };
   /**
    * Draws the kernel could not take, drawn as nothing: past its limits, or
    * out of memory, as a draw is whose textures are more than its instance's
@@ -233,10 +321,10 @@ export class CpuBackend implements Backend {
   }
 
   /**
-   * Whether it draws every command of a frame as the GPU does: CLEAR;
-   * STENCIL_PUSH and STENCIL_POP of entries that are no advanced text,
-   * meshes among them, which a mask covers as fills, each pop after a push
-   * of its own; and
+   * Whether it draws every command of a frame as the GPU does: CLEAR, of
+   * the draw's own target alone; STENCIL_PUSH and STENCIL_POP of entries
+   * that are no advanced text, meshes among them, which a mask covers as
+   * fills, each pop after a push of its own on the same target; and
    * RUN in the normal blend of entries that are no mesh, plane, shader
    * fill or advanced text, whose geometries' arrays are held or whose
    * geometries are gone (the GPU draws nothing for those), and whose
@@ -247,13 +335,20 @@ export class CpuBackend implements Backend {
    * pixel (TARGET_TEXEL), and a record must hold 1 to RAMP_STOPS stops; a
    * textured entry whose row holds a focal point
    * (Rows.radial) must be a radial gradient's (RADIAL_FILL), as which
-   * program draws it is else its run's to say. False for any other command
-   * or flag, for a geometry whose arrays its registry let go of once a GPU
+   * program draws it is else its run's to say. LAYER_PUSH and LAYER_POP,
+   * each pop after a push of its own, in any blend mode but a shader's
+   * (KERNEL), and HOLD_PUSH, HOLD_POP and HELD, a held layer's content its
+   * draws, masks and the held layers before it; FILTER, and a held layer's
+   * chain, only where the chain is of no filters (`filters`), and then, at
+   * a `target`'s filterPixel past 1, of a layer whose rectangle lies on
+   * whole pixels, which it is halved to as the GPU halves it. False for
+   * any other command or flag, for a geometry whose arrays its registry let go of once a GPU
    * copied them (Geometries.release), and for any texture where another
    * backend takes the registries (drainsRegistries). What it accepts the
    * kernel may still refuse whole, as it reads the arrays: a fill whose
    * colours are not half its positions, an input past its 48 MiB, memory
-   * it runs out of; such a draw is drawn as nothing and counted (refused).
+   * it runs out of, layers nested deeper than its memory holds; such a
+   * draw is drawn as nothing and counted (refused).
    */
   supports(
     commands: Commands,
@@ -261,27 +356,48 @@ export class CpuBackend implements Backend {
     rows: Rows,
     geometries: Geometries,
     textures: Textures,
+    filters: Filters | null = null,
+    target: Target | null = null,
   ): boolean {
     const ops = commands.ops;
-    // The masks pushed and not popped, those past what a sample counts too.
-    let pushed = 0;
+    const params = commands.params;
+    // A draw that says none halves nothing, as the WebGL backend's filters take it.
+    const pixel = target?.filterPixel ?? 1;
+    // The masks pushed and not popped on each target open, the draw's first, and where each
+    // layer's params are; and the held layers.
+    const pushed = [0];
+    const rects = [0];
+    let holds = 0;
+    let ahead = true;
     for (let k = 0; k < commands.length; k++) {
       const at = k * 4;
-      switch (ops[at]) {
+      const op = ops[at];
+      if (op !== HOLD_PUSH) {
+        ahead = false;
+      }
+
+      switch (op) {
         case CLEAR:
+          if (pushed.length > 1) {
+            return false;
+          }
+
           break;
         case STENCIL_PUSH:
-        case STENCIL_POP:
+        case STENCIL_POP: {
           // A pop with no push before it is no planner's: the GPU's count would go below nothing.
-          pushed += ops[at] === STENCIL_PUSH ? 1 : -1;
+          const top = pushed.length - 1;
+          pushed[top] += op === STENCIL_PUSH ? 1 : -1;
           if (
-            pushed < 0 ||
+            pushed[top] < 0 ||
             !this.maskSupported(scene, geometries, ops[at + 1], ops[at + 1] + ops[at + 2])
           ) {
             return false;
           }
 
           break;
+        }
+
         case RUN:
           if (
             ops[at + 3] !== NORMAL ||
@@ -294,6 +410,89 @@ export class CpuBackend implements Backend {
               ops[at + 1] + ops[at + 2],
             )
           ) {
+            return false;
+          }
+
+          break;
+        case LAYER_PUSH:
+          if (this.drawsDirect(commands, k, scene, geometries, textures)) {
+            if (
+              !this.runSupported(scene, rows, geometries, textures, ops[at + 5], ops[at + 5] + 1)
+            ) {
+              return false;
+            }
+
+            // Its run and its pop with it.
+            k += 2;
+            break;
+          }
+
+          pushed.push(0);
+          rects.push(ops[at + 1]);
+          break;
+        case FILTER:
+          if (
+            pushed.length === 1 ||
+            !emptyChain(filters, ops[at + 1]) ||
+            !onPixels(params, rects[rects.length - 1], pixel)
+          ) {
+            return false;
+          }
+
+          break;
+        case LAYER_POP:
+          if (pushed.length === 1 || ops[at + 1] >= KERNEL) {
+            return false;
+          }
+
+          pushed.pop();
+          rects.pop();
+          break;
+        case HOLD_PUSH: {
+          // Before anything else, as the planner puts them, each of draws, masks and the held
+          // layers before it, and of no filters.
+          if (!ahead || !onPixels(params, ops[at + 1], pixel)) {
+            return false;
+          }
+
+          let masks = 0;
+          let end = k + 1;
+          for (; end < commands.length && ops[end * 4] !== HOLD_POP; end++) {
+            const op = ops[end * 4];
+            const first = ops[end * 4 + 1];
+            const last = first + ops[end * 4 + 2];
+            if (op === RUN) {
+              if (
+                ops[end * 4 + 3] !== NORMAL ||
+                !this.runSupported(scene, rows, geometries, textures, first, last)
+              ) {
+                return false;
+              }
+            } else if (op === STENCIL_PUSH || op === STENCIL_POP) {
+              masks += op === STENCIL_PUSH ? 1 : -1;
+              if (masks < 0 || !this.maskSupported(scene, geometries, first, last)) {
+                return false;
+              }
+            } else if (
+              op !== HELD ||
+              ops[end * 4 + 1] >= holds ||
+              operandMode(ops[end * 4 + 2]) >= KERNEL
+            ) {
+              return false;
+            }
+          }
+
+          if (end === commands.length || !emptyChain(filters, ops[end * 4 + 1])) {
+            return false;
+          }
+
+          holds++;
+          k = end;
+          break;
+        }
+
+        case HELD:
+          if (ops[at + 1] >= holds || operandMode(ops[at + 2]) >= KERNEL) {
             return false;
           }
 
@@ -361,7 +560,7 @@ export class CpuBackend implements Backend {
     rows: Rows,
     geometries: Geometries,
     textures: Textures,
-    _filters: Filters,
+    filters: Filters,
     keeps: Keeps,
     target: Target,
     width: number,
@@ -374,7 +573,7 @@ export class CpuBackend implements Backend {
       return pixels;
     }
 
-    if (!this.supports(commands, scene, rows, geometries, textures)) {
+    if (!this.supports(commands, scene, rows, geometries, textures, filters, target)) {
       this.unsupported++;
       return pixels;
     }
@@ -401,109 +600,439 @@ export class CpuBackend implements Backend {
 
     const kernel = this.kernel;
     const ops = commands.ops;
-    const params = commands.params;
-    // The masks pushed, and those pushed past what a sample counts, as the WebGL backend's Masks.
-    let depth = 0;
-    let past = 0;
+    this.target = target;
+    // The draw's own target first, a layer the target's size to the WebGL backend (`canvas`).
+    this.open = 0;
+    this.openLevel(0, 0, target.width, target.height, commands.opaqueStage, false, 0, false);
     this.begin(0);
-    for (let k = 0; k < commands.length; k++) {
-      const at = k * 4;
-      if (ops[at] === CLEAR) {
-        // The whole target, whatever masks are pushed, and its samples' counts of them with it,
-        // as the GPU clears its stencil: what was drawn before goes, masks' draws too. The masks
-        // stay pushed, covering nothing.
-        const from = ops[at + 1];
-        this.begin(
-          ((byteOf(params[from + 3]) << 24) |
-            (byteOf(params[from]) << 16) |
-            (byteOf(params[from + 1]) << 8) |
-            byteOf(params[from + 2])) >>>
-            0,
-        );
-        continue;
+    // The held layers, ahead of the rest, drawn where they are composited (HELD).
+    let k = 0;
+    let holds = 0;
+    for (; k < commands.length && ops[k * 4] === HOLD_PUSH; k++, holds++) {
+      this.holdFirst[holds] = k;
+      while (ops[k * 4] !== HOLD_POP) {
+        k++;
       }
 
-      if (ops[at] !== RUN) {
-        // A mask pushed or popped (drawMask): past the most a sample counts it is left out, and
-        // its pop with it, so that what lies in it is drawn within the masks before it alone.
-        const push = ops[at] === STENCIL_PUSH;
-        if (push ? depth >= STENCIL_MOST || past > 0 : past > 0) {
-          past += push ? 1 : -1;
-          continue;
-        }
-
-        depth -= push ? 0 : 1;
-        for (let i = ops[at + 1], end = i + ops[at + 2]; i < end; i++) {
-          const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
-          if (data) {
-            kernel.mask(
-              data.positions,
-              data.indices,
-              rows.data,
-              scene.row[i],
-              scene.sampler[i] & SNAP ? RASTER_SNAP : 0,
-              depth,
-              push,
-            );
-          }
-        }
-
-        depth += push ? 1 : 0;
-        continue;
-      }
-
-      // RUN: entries the GPU draws nothing for left out as it leaves them out (drawEntries).
-      for (let i = ops[at + 1], end = i + ops[at + 2]; i < end; i++) {
-        const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
-        if (!data) {
-          continue;
-        }
-
-        const sampler = scene.sampler[i];
-        const snap = sampler & SNAP ? RASTER_SNAP : 0;
-        const id = scene.texture[i];
-        if (id < 0) {
-          kernel.fill(
-            data.positions,
-            data.colors,
-            data.indices,
-            rows.data,
-            scene.row[i],
-            snap,
-            null,
-            null,
-            depth,
-          );
-          continue;
-        }
-
-        // A texture gone draws nothing, as on the GPU, which holds none for it then.
-        const texture = this.textureOf(textures, id);
-        if (texture) {
-          kernel.fill(
-            data.positions,
-            data.colors,
-            data.indices,
-            rows.data,
-            scene.row[i],
-            snap |
-              (sampler & SMOOTH ? RASTER_SMOOTH : 0) |
-              (sampler & REPEAT ? RASTER_REPEAT : 0) |
-              (sampler & MIRROR ? RASTER_MIRROR : 0) |
-              (sampler & RADIAL_FILL ? RASTER_RADIAL : 0),
-            data.texels ?? null,
-            texture,
-            depth,
-          );
-        }
-      }
+      this.holdEnd[holds] = k;
     }
 
+    this.walk(commands, scene, rows, geometries, textures, k, commands.length);
     if (!kernel.finish(pixels)) {
       this.refused++;
     }
 
     return pixels;
+  }
+
+  /**
+   * Commands `from` up to `end` of a draw named to the kernel, onto the
+   * target or layer open: what each one draws, as the WebGL backend's run
+   * draws it.
+   */
+  private walk(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    from: number,
+    end: number,
+  ): void {
+    const kernel = this.kernel;
+    const ops = commands.ops;
+    const params = commands.params;
+    for (let k = from; k < end; k++) {
+      const at = k * 4;
+      const level = this.levels[this.open - 1] as Level;
+      switch (ops[at]) {
+        case CLEAR: {
+          // The whole target, whatever masks are pushed, and its samples' counts of them with it,
+          // as the GPU clears its stencil: what was drawn before goes, masks' draws too. The masks
+          // stay pushed, covering nothing.
+          const p = ops[at + 1];
+          this.begin(
+            ((byteOf(params[p + 3]) << 24) |
+              (byteOf(params[p]) << 16) |
+              (byteOf(params[p + 1]) << 8) |
+              byteOf(params[p + 2])) >>>
+              0,
+          );
+          break;
+        }
+
+        case STENCIL_PUSH:
+        case STENCIL_POP: {
+          // A mask pushed or popped (drawMask): past the most a sample counts it is left out, and
+          // its pop with it, so that what lies in it is drawn within the masks before it alone.
+          const push = ops[at] === STENCIL_PUSH;
+          if (push ? level.depth >= STENCIL_MOST || level.past > 0 : level.past > 0) {
+            level.past += push ? 1 : -1;
+            break;
+          }
+
+          level.depth -= push ? 0 : 1;
+          for (let i = ops[at + 1], last = i + ops[at + 2]; i < last; i++) {
+            const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
+            if (data) {
+              kernel.mask(
+                data.positions,
+                data.indices,
+                rows.data,
+                scene.row[i],
+                scene.sampler[i] & SNAP ? RASTER_SNAP : 0,
+                level.depth,
+                push,
+              );
+            }
+          }
+
+          level.depth += push ? 1 : 0;
+          break;
+        }
+
+        case RUN:
+          this.fillRun(
+            scene,
+            rows,
+            geometries,
+            textures,
+            ops[at + 1],
+            ops[at + 1] + ops[at + 2],
+            level.depth,
+            null,
+            null,
+          );
+          break;
+        case LAYER_PUSH: {
+          if (this.drawsDirect(commands, k, scene, geometries, textures)) {
+            this.drawDirect(commands, k, scene, rows, geometries, textures, level);
+            // Its run and its pop with it.
+            k += 2;
+            break;
+          }
+
+          const p = ops[at + 1];
+          this.pushLayer(
+            params[p],
+            params[p + 1],
+            params[p + 2],
+            params[p + 3],
+            (ops[at + 3] & 1) === 1,
+            ops[at + 3] >> 1,
+            (ops[at + 2] & LAYER_SOLID) !== 0,
+          );
+          break;
+        }
+
+        case FILTER:
+          // Of no filters (supports), it halves the layer to the bitmap's pixels and back.
+          level.coarse = (this.target as Target).filterPixel ?? 1;
+          break;
+        case LAYER_POP:
+          this.popLayer(rows, ops[at + 1], ops[at + 2]);
+          break;
+        case HELD: {
+          // Its content drawn into a layer of its own here, halved as its chain is planned, then
+          // composited as the WebGL backend composites its output (compositeHeld).
+          const hold = ops[at + 1];
+          const first = this.holdFirst[hold] as number;
+          const p = ops[first * 4 + 1];
+          const operand = ops[at + 2];
+          this.pushLayer(
+            params[p],
+            params[p + 1],
+            params[p + 2],
+            params[p + 3],
+            false,
+            operandBelow(operand),
+            operandSolid(operand),
+          );
+          this.walk(
+            commands,
+            scene,
+            rows,
+            geometries,
+            textures,
+            first + 1,
+            this.holdEnd[hold] as number,
+          );
+          (this.levels[this.open - 1] as Level).coarse = (this.target as Target).filterPixel ?? 1;
+          this.popLayer(rows, operandMode(operand), ops[at + 3]);
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * A level opened over a rectangle of the draw's target, opaque or not,
+   * fresh or not, its composite reading what is below as `below` says and
+   * of its filters' bitmap or not, with no masks pushed and drawn as it is.
+   */
+  private openLevel(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    opaque: boolean,
+    fresh: boolean,
+    below: number,
+    solid: boolean,
+  ): void {
+    let level = this.levels[this.open];
+    if (!level) {
+      level = { x, y, width, height, opaque, fresh, below, solid, coarse: 1, depth: 0, past: 0 };
+      this.levels[this.open] = level;
+    }
+
+    level.x = x;
+    level.y = y;
+    level.width = width;
+    level.height = height;
+    level.opaque = opaque;
+    level.fresh = fresh;
+    level.below = below;
+    level.solid = solid;
+    level.coarse = 1;
+    level.depth = 0;
+    level.past = 0;
+    this.open++;
+  }
+
+  /**
+   * A layer begun over a rectangle of the draw's target, as the WebGL
+   * backend's LAYER_PUSH begins one: the view its fills are drawn through
+   * the one drawInto sets for it, its rows running down from its corner.
+   */
+  private pushLayer(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    fresh: boolean,
+    below: number,
+    solid: boolean,
+  ): void {
+    const target = this.target as Target;
+    const view = this.layerView;
+    view[0] = (2 * target.scale) / width;
+    view[1] = (2 * target.scale) / height;
+    view[2] = -1 + (2 * (target.x - x)) / width;
+    view[3] = -(1 - (2 * (target.y - y)) / height);
+    const stage = this.layerStage;
+    stage[0] = x - target.x;
+    stage[1] = y - target.y;
+    stage[2] = 1;
+    stage[3] = 1 / target.scale;
+    const rect = this.rect;
+    rect.x = x;
+    rect.y = y;
+    rect.width = width;
+    rect.height = height;
+    this.openLevel(x, y, width, height, false, fresh, below, solid);
+    this.kernel.layer(rect, view, stage);
+  }
+
+  /**
+   * The layer open composited onto the target or layer below it in blend
+   * mode `mode`, coloured by row `row` (or -1), within the masks pushed
+   * there (Compositor.compositeLayer, maskBy).
+   */
+  private popLayer(rows: Rows, mode: number, row: number): void {
+    this.open--;
+    const open = this.levels[this.open] as Level;
+    const under = this.levels[this.open - 1] as Level;
+    const blend = this.blendOf(mode, under, open.below, open.solid, rows, row);
+    this.kernel.composite(blend, under.depth, open.coarse);
+  }
+
+  /**
+   * How a layer, of its filters' bitmap or not (`solid`) and reading what is
+   * below as `below` says, is composited onto `under` in blend mode `mode`,
+   * as Compositor.compositeLayer sets it: through GL's blending where that
+   * computes the mode (readsBelow), else the program's formula; and the
+   * formula's uMode taken apart as BLEND_FRONT takes it, whatever it adds up
+   * to, as an alpha mask's number does with a below.
+   */
+  private blendOf(
+    mode: number,
+    under: Level,
+    below: number,
+    solid: boolean,
+    rows: Rows,
+    row: number,
+  ): RasterBlend {
+    const reads = readsBelow(mode, under.opaque, below);
+    const uMode =
+      (reads ? mode : NORMAL) +
+      (under.fresh ? FRESH : 0) +
+      (solid ? SOLID_FRONT : 0) +
+      below * BELOW_STEP;
+    const blend = this.blend;
+    blend.gl = reads ? RASTER_GL_OFF : glBlendOf(mode);
+    blend.mode = uMode & (FRESH - 1);
+    blend.fresh = (uMode & FRESH) !== 0;
+    blend.solid = (uMode & SOLID_FRONT) !== 0;
+    blend.below = Math.trunc(uMode / BELOW_STEP);
+    blend.rows = row >= 0 ? rows.data : null;
+    blend.row = row >= 0 ? row : 0;
+    return blend;
+  }
+
+  /**
+   * Whether the layer pushed at command `k` is drawn straight onto the
+   * target below, as the WebGL backend's drawsDirect finds: unfiltered, not
+   * kept, one run of a flat geometry alone drawn normally in it, in a mode
+   * that blendsDirect, of no mesh, plane or shader fill, no glyphs, at no
+   * vertex the stage's pixel, and of no texture gone (Draws.blendable).
+   */
+  private drawsDirect(
+    commands: Commands,
+    k: number,
+    scene: SceneList,
+    geometries: Geometries,
+    textures: Textures,
+  ): boolean {
+    const ops = commands.ops;
+    const at = k * 4;
+    const run = at + 4;
+    const pop = at + 8;
+    if (
+      !(
+        k + 2 < commands.length &&
+        ops[at + 2] === 0 &&
+        ops[run] === RUN &&
+        ops[run + 2] === 1 &&
+        ops[run + 3] === NORMAL &&
+        ops[pop] === LAYER_POP &&
+        ops[pop + 3] < 0 &&
+        blendsDirect(ops[pop + 1])
+      )
+    ) {
+      return false;
+    }
+
+    const i = ops[run + 1];
+    if (scene.kind[i] !== DRAW || scene.sampler[i] & (MESH | PLANE | SHADED)) {
+      return false;
+    }
+
+    const id = scene.geometry[i];
+    const data = geometries.get(id);
+    const texture = scene.texture[i];
+    return (
+      !!data &&
+      geometries.flat(id) &&
+      !data.glyphs &&
+      !samplesStage(data) &&
+      (texture < 0 || !!textures.get(texture))
+    );
+  }
+
+  /**
+   * The layer pushed at command `k`, drawsDirect, drawn as the WebGL
+   * backend's blendDirect draws it: its fill onto `under`, within the
+   * layer's rectangle cut to `under`'s, in its blend mode, coloured by the
+   * layer's row, blended as the layer's pixel would be but of its colour
+   * not rounded to a byte.
+   */
+  private drawDirect(
+    commands: Commands,
+    k: number,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    under: Level,
+  ): void {
+    const ops = commands.ops;
+    const params = commands.params;
+    const p = ops[k * 4 + 1];
+    const pop = k * 4 + 8;
+    // Where the layer lies on `under` (Compositor.cover): rows run down on any layer.
+    const dx = params[p] - under.x;
+    const dy = params[p + 1] - under.y;
+    const rect = this.rect;
+    rect.x = Math.max(0, dx);
+    rect.y = Math.max(0, dy);
+    rect.width = Math.min(under.width, dx + params[p + 2]) - rect.x;
+    rect.height = Math.min(under.height, dy + params[p + 3]) - rect.y;
+    if (!(rect.width > 0 && rect.height > 0)) {
+      return;
+    }
+
+    // Not of its filters' bitmap: drawBlended's uMode has no such flag.
+    const blend = this.blendOf(ops[pop + 1], under, ops[k * 4 + 3] >> 1, false, rows, ops[pop + 2]);
+    const i = ops[k * 4 + 5];
+    this.fillRun(scene, rows, geometries, textures, i, i + 1, under.depth, blend, rect);
+  }
+
+  /**
+   * Entries `first` up to `end` of a RUN filled within `depth` masks, or one
+   * drawn straight in a blend mode within a scissor: those the GPU draws
+   * nothing for left out as it leaves them out (drawEntries).
+   */
+  private fillRun(
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    first: number,
+    end: number,
+    depth: number,
+    blend: RasterBlend | null,
+    scissor: RasterRect | null,
+  ): void {
+    const kernel = this.kernel;
+    for (let i = first; i < end; i++) {
+      const data = scene.kind[i] === DRAW ? geometries.get(scene.geometry[i]) : null;
+      if (!data) {
+        continue;
+      }
+
+      const sampler = scene.sampler[i];
+      const snap = sampler & SNAP ? RASTER_SNAP : 0;
+      const id = scene.texture[i];
+      if (id < 0) {
+        kernel.fill(
+          data.positions,
+          data.colors,
+          data.indices,
+          rows.data,
+          scene.row[i],
+          snap,
+          null,
+          null,
+          depth,
+          blend,
+          scissor,
+        );
+        continue;
+      }
+
+      // A texture gone draws nothing, as on the GPU, which holds none for it then.
+      const texture = this.textureOf(textures, id);
+      if (texture) {
+        kernel.fill(
+          data.positions,
+          data.colors,
+          data.indices,
+          rows.data,
+          scene.row[i],
+          snap |
+            (sampler & SMOOTH ? RASTER_SMOOTH : 0) |
+            (sampler & REPEAT ? RASTER_REPEAT : 0) |
+            (sampler & MIRROR ? RASTER_MIRROR : 0) |
+            (sampler & RADIAL_FILL ? RASTER_RADIAL : 0),
+          data.texels ?? null,
+          texture,
+          depth,
+          blend,
+          scissor,
+        );
+      }
+    }
   }
 
   /** Not drawn into a texture, which it holds none of: the caller composites a snapshot. */
@@ -835,4 +1364,45 @@ function readable(texture: TextureData): boolean {
 /** A clear colour's channel, 0 to 1, as a byte: GL's conversion of a float to a normalized byte. */
 function byteOf(channel: number): number {
   return Math.round(Math.min(1, Math.max(0, channel)) * 255);
+}
+
+/** GL's blending for blend mode `mode` where it computes it (setModeBlend). */
+function glBlendOf(mode: number): number {
+  switch (mode) {
+    case ADD:
+      return RASTER_GL_ADD;
+    case SCREEN:
+      return RASTER_GL_SCREEN;
+    case MULTIPLY:
+      return RASTER_GL_MULTIPLY;
+    case ALPHA_MASK:
+      return RASTER_GL_ALPHA_MASK;
+    default:
+      return RASTER_GL_OVER;
+  }
+}
+
+/** Whether chain `chain` of `filters` holds none, as a layer's that only halves it may. */
+function emptyChain(filters: Filters | null, chain: number): boolean {
+  return (
+    chain >= 0 &&
+    filters !== null &&
+    chain + 1 < filters.chains.length &&
+    filters.chains[chain + 1] === filters.chains[chain]
+  );
+}
+
+/**
+ * Whether the rectangle at params `from` lies on whole pixels of `pixel`
+ * samples a side, which a filtered layer is halved to (planChain).
+ */
+function onPixels(params: Float32Array, from: number, pixel: number): boolean {
+  return (
+    pixel === 1 ||
+    ((pixel === 2 || pixel === 4) &&
+      params[from] % pixel === 0 &&
+      params[from + 1] % pixel === 0 &&
+      params[from + 2] % pixel === 0 &&
+      params[from + 3] % pixel === 0)
+  );
 }
