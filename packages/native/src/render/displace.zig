@@ -7,6 +7,14 @@
 //! order in f64: where the read lands is `sx * 256 + trunc((c - 128) *
 //! scale)` converted by toInt32, so a scale of NaN or Infinity, or a place
 //! past an int, reads where the JS read. bitmap.zig wraps it for Wasm.
+//!
+//! The source comes as a block of what a tile reads, each axis of it one of
+//! two kinds (Axis): the bitmap's own places along it, a read past the rect
+//! taken there by the mode; or a window of the places the tile reads, each
+//! holding the pixel the place reads, the mode already taken, so that the
+//! window is the tile and its reach wherever the tile lies. A block too
+//! large for the memory comes a chunk at a time, the tile's sums kept
+//! between them (`acc`), each corner counted in the one chunk that holds it.
 const std = @import("std");
 const color = @import("color.zig");
 
@@ -17,12 +25,24 @@ pub const Mode = enum(u32) { wrap, clamp, ignore, color, _ };
 /// The map's channel each way: none reads 128, which moves nothing (but NaN and Infinity).
 pub const Channel = enum(u32) { none, red, green, blue, alpha, _ };
 
+/// One axis of the block: where `absolute`, the bitmap's places from `lo1`,
+/// `n1` of them; else the window's places from `lo1` (`n1`) and then from
+/// `lo2` (`n2`), each holding the pixel the place reads.
+pub const Axis = extern struct {
+    absolute: u32,
+    lo1: i32,
+    n1: u32,
+    lo2: i32,
+    n2: u32,
+};
+
 /// One call's inputs, written by bitmap-kernel.ts at the start of the input
 /// region; coordinates are the source bitmap's pixels.
 pub const Params = extern struct {
     scale_x: f64,
     scale_y: f64,
-    /// The tile: w × h pixels of output from (x, y), in row order at `out`.
+    /// The tile: w × h pixels of output from (x, y), in row order at `out`,
+    /// within the rect.
     x: i32,
     y: i32,
     w: u32,
@@ -32,14 +52,16 @@ pub const Params = extern struct {
     ry: i32,
     rw: u32,
     rh: u32,
-    /// The source bitmap's width and height, and the block of it copied to
-    /// `pixels`: every pixel of the bitmap the tile reads.
+    /// The source bitmap's width and height.
     sw: u32,
     sh: u32,
-    bx: u32,
-    by: u32,
-    bw: u32,
-    bh: u32,
+    /// The block's axes, and the chunk of it at `pixels`: cw × ch from (cx, cy) of the block.
+    ax: Axis,
+    ay: Axis,
+    cx: u32,
+    cy: u32,
+    cw: u32,
+    ch: u32,
     pixels: u32,
     /// The map's width and height, 0 for none; where its corner lies (ox,
     /// oy); and the block of it copied to `map`: every pixel the tile reads.
@@ -58,18 +80,26 @@ pub const Params = extern struct {
     /// The colour mode's colour, straight ARGB, premultiplied here as the JS did.
     color: u32,
     out: u32,
+    /// The tile's sums, four words a pixel, between chunks: where `pass` is not first and last.
+    acc: u32,
+    /// 1: the first chunk, 2: the last; a block whole is both.
+    pass: u32,
     unused: u32,
 };
 
 comptime {
     // The offsets bitmap-kernel.ts writes the fields at.
     std.debug.assert(@offsetOf(Params, "x") == 16);
-    std.debug.assert(@offsetOf(Params, "component_x") == 112);
-    std.debug.assert(@sizeOf(Params) == 136);
+    std.debug.assert(@offsetOf(Params, "ax") == 56);
+    std.debug.assert(@offsetOf(Params, "cx") == 96);
+    std.debug.assert(@offsetOf(Params, "component_x") == 152);
+    std.debug.assert(@sizeOf(Params) == 184);
 }
 
-/// What the kernel takes of a tile's and a block's sides, as blur.zig takes them.
-const most_side = 0x100000;
+/// What the kernel takes: sides as long as a BitmapData's (2^27 past the
+/// 107,374,182 Flash allows), and a tile's, a chunk's or a map block's
+/// pixels as many as the memory could hold.
+const most_side = 1 << 27;
 const most_pixels: u64 = 1 << 28;
 
 fn sized(w: u32, h: u32) bool {
@@ -81,53 +111,83 @@ fn within(at: u32, size: u32, length: u32) bool {
     return @as(u64, at) + size <= length;
 }
 
+fn validAxis(a: Axis, length: u32) bool {
+    return switch (a.absolute) {
+        1 => a.n2 == 0 and a.lo2 == 0 and a.lo1 >= 0 and within(@intCast(a.lo1), a.n1, length),
+        0 => @as(u64, a.n1) + a.n2 <= most_side,
+        else => false,
+    };
+}
+
+fn extent(a: Axis) u32 {
+    return a.n1 + a.n2;
+}
+
 /// Whether Params are as the wrapper gives them: else the kernel refuses them.
 pub fn valid(p: *const Params) bool {
     if (!sized(p.w, p.h)) return false;
     if (p.rw == 0 or p.rh == 0 or p.rw > std.math.maxInt(i32) or p.rh > std.math.maxInt(i32)) return false;
     if (p.sw == 0 or p.sh == 0 or p.sw > most_side or p.sh > most_side) return false;
-    if (!within(p.bx, p.bw, p.sw) or !within(p.by, p.bh, p.sh)) return false;
-    if (@as(u64, p.bw) * p.bh > most_pixels) return false;
+    if (!validAxis(p.ax, p.sw) or !validAxis(p.ay, p.sh)) return false;
+    if (!within(p.cx, p.cw, extent(p.ax)) or !within(p.cy, p.ch, extent(p.ay))) return false;
+    if (@as(u64, p.cw) * p.ch > most_pixels) return false;
     if ((p.mw == 0) != (p.mh == 0) or p.mw > most_side or p.mh > most_side) return false;
     if (!within(p.mbx, p.mbw, p.mw) or !within(p.mby, p.mbh, p.mh)) return false;
     if (@as(u64, p.mbw) * p.mbh > most_pixels) return false;
     if (@backingInt(p.component_x) > @backingInt(Channel.alpha) or @backingInt(p.component_y) > @backingInt(Channel.alpha)) return false;
+    if (p.pass == 0 or p.pass > 3) return false;
     return @backingInt(p.mode) <= @backingInt(Mode.color) and p.unused == 0;
 }
 
-/// The bytes the pixels, the map's and the output take, of params `valid` passed.
-pub fn bytes(p: *const Params) struct { pixels: usize, map: usize, out: usize } {
+/// The bytes the chunk, the map's block, the output and the sums take, of params `valid` passed.
+pub fn bytes(p: *const Params) struct { pixels: usize, map: usize, out: usize, acc: usize } {
+    const n = @as(usize, p.w) * p.h;
     return .{
-        .pixels = @as(usize, p.bw) * p.bh * 4,
+        .pixels = @as(usize, p.cw) * p.ch * 4,
         .map = @as(usize, p.mbw) * p.mbh * 4,
-        .out = @as(usize, p.w) * p.h * 4,
+        .out = n * 4,
+        .acc = if (p.pass == 3) 0 else n * 16,
     };
 }
 
-/// A block of a bitmap: its pixels, where it lies, and the bitmap's size.
-const Block = struct {
-    pixels: []const u32,
-    x: i64,
-    y: i64,
-    w: i64,
-    h: i64,
-    width: i64,
-    height: i64,
+/// A corner that reads nothing (past the bitmap) or the filter's colour (past the rect).
+const nothing: i64 = -1;
+const paint: i64 = -2;
 
-    /// The pixel at (x, y) of the bitmap: 0 past it, as the JS read. The
-    /// wrapper's block holds every pixel the tile reads within it, so a
-    /// read past the block is never made.
-    inline fn at(b: Block, x: i64, y: i64) u32 {
-        if (x < 0 or y < 0 or x >= b.width or y >= b.height) return 0;
-        const bx = x - b.x;
-        const by = y - b.y;
-        if (bx < 0 or by < 0 or bx >= b.w or by >= b.h) return 0;
-        return b.pixels[@intCast(by * b.w + bx)];
+/// An axis of the block, with the rect's span and the bitmap's length along it.
+const Line = struct {
+    absolute: bool,
+    lo1: i64,
+    n1: i64,
+    lo2: i64,
+    n2: i64,
+    rlo: i64,
+    rlen: i64,
+    length: i64,
+    mode: Mode,
+
+    fn of(a: Axis, rlo: i32, rlen: u32, length: u32, mode: Mode) Line {
+        return .{ .absolute = a.absolute == 1, .lo1 = a.lo1, .n1 = a.n1, .lo2 = a.lo2, .n2 = a.n2, .rlo = rlo, .rlen = rlen, .length = length, .mode = mode };
     }
 
-    /// Whether (x, y) lies within the bitmap.
-    inline fn holds(b: Block, x: i64, y: i64) bool {
-        return x >= 0 and y >= 0 and x < b.width and y < b.height;
+    /// Where along the block place `c` reads: its index, nothing, or the colour.
+    inline fn index(l: Line, c: i64) i64 {
+        const ic = c - l.rlo;
+        const past = ic < 0 or ic >= l.rlen;
+        if (past and l.mode == .color) return paint;
+        if (!l.absolute) {
+            const i = c - l.lo1;
+            if (i >= 0 and i < l.n1) return i;
+            const k = c - l.lo2;
+            // The wrapper's window holds every place the tile reads.
+            return if (k >= 0 and k < l.n2) l.n1 + k else nothing;
+        }
+
+        var s = c;
+        if (past) s = l.rlo + if (l.mode == .wrap) @mod(ic, l.rlen) else @max(0, @min(l.rlen - 1, ic));
+        if (s < 0 or s >= l.length) return nothing;
+        const i = s - l.lo1;
+        return if (i >= 0 and i < l.n1) i else nothing;
     }
 };
 
@@ -163,39 +223,46 @@ const Moves = struct {
     }
 };
 
-/// The source rect and the mode, which say what a read past the rect gives.
-const Rect = struct {
+const V = @Vector(4, u32);
+
+inline fn lanes(c: u32) V {
+    return @as(@Vector(4, u8), @bitCast(c));
+}
+
+/// Four pixels weighed in 256ths, each channel's sum: a channel a lane.
+inline fn sum(c00: u32, c10: u32, c01: u32, c11: u32, w00: u32, w10: u32, w01: u32, w11: u32) V {
+    return lanes(c00) * @as(V, @splat(w00)) + lanes(c10) * @as(V, @splat(w10)) +
+        lanes(c01) * @as(V, @splat(w01)) + lanes(c11) * @as(V, @splat(w11));
+}
+
+/// Sums truncated: weights that sum to 256 at most keep each under 256 × 256.
+inline fn pixelOf(v: V) u32 {
+    return @bitCast(@as(@Vector(4, u8), @truncate(v >> @splat(8))));
+}
+
+/// The chunk, and what a corner of the block reads in this pass: the
+/// colour in the first alone, nothing past the bitmap or the chunk.
+const Chunk = struct {
+    pixels: []const u32,
     x: i64,
     y: i64,
     w: i64,
     h: i64,
-    mode: Mode,
     colour: u32,
+    first: bool,
 
-    /// The source at (cx, cy), the rect's mode past it.
-    inline fn read(r: Rect, source: Block, cx: i64, cy: i64) u32 {
-        var ix = cx - r.x;
-        var iy = cy - r.y;
-        if (ix >= 0 and iy >= 0 and ix < r.w and iy < r.h) return source.at(cx, cy);
-        switch (r.mode) {
-            .wrap => {
-                ix = @mod(ix, r.w);
-                iy = @mod(iy, r.h);
-            },
-            .color => return r.colour,
-            else => {
-                ix = @max(0, @min(r.w - 1, ix));
-                iy = @max(0, @min(r.h - 1, iy));
-            },
-        }
-
-        return source.at(r.x + ix, r.y + iy);
+    inline fn at(c: Chunk, i: i64, j: i64) u32 {
+        if (i == paint or j == paint) return if (c.first) c.colour else 0;
+        const ci = i - c.x;
+        const cj = j - c.y;
+        if (i < 0 or j < 0 or ci < 0 or cj < 0 or ci >= c.w or cj >= c.h) return 0;
+        return c.pixels[@intCast(cj * c.w + ci)];
     }
 };
 
-/// The tile of the displaced source into `out`, from the blocks of the
-/// source and the map the params name.
-pub fn displace(p: *const Params, pixels: []const u32, map: []const u32, out: []u32) void {
+/// The tile of the displaced source into `out` (or its sums into `acc`),
+/// from the chunk of the source's block and the map's block the params name.
+pub fn displace(p: *const Params, pixels: []const u32, map: []const u32, out: []u32, acc: []V) void {
     @setFloatMode(.strict);
     // The offset each channel's value makes, in 256ths, as the JS truncated
     // (c - 128) × scale: the same product for every pixel, none's at 128.
@@ -212,35 +279,46 @@ pub fn displace(p: *const Params, pixels: []const u32, map: []const u32, out: []
     const ints_x = Moves.of(&moves_x, p.x, p.w);
     const ints_y = Moves.of(&moves_y, p.y, p.h);
 
-    const source: Block = .{ .pixels = pixels, .x = p.bx, .y = p.by, .w = p.bw, .h = p.bh, .width = p.sw, .height = p.sh };
-    const mapped: Block = .{ .pixels = map, .x = p.mbx, .y = p.mby, .w = p.mbw, .h = p.mbh, .width = p.mw, .height = p.mh };
-    const rect: Rect = .{ .x = p.rx, .y = p.ry, .w = p.rw, .h = p.rh, .mode = p.mode, .colour = color.premultiply(p.color) };
-    const left = rect.x;
-    const top = rect.y;
-    const right = rect.x + rect.w - 1;
-    const bottom = rect.y + rect.h - 1;
+    const lx = Line.of(p.ax, p.rx, p.rw, p.sw, p.mode);
+    const ly = Line.of(p.ay, p.ry, p.rh, p.sh, p.mode);
+    const first = p.pass & 1 != 0;
+    const last = p.pass & 2 != 0;
+    const chunk: Chunk = .{ .pixels = pixels, .x = p.cx, .y = p.cy, .w = p.cw, .h = p.ch, .colour = color.premultiply(p.color), .first = first };
+    const left: i64 = p.rx;
+    const top: i64 = p.ry;
+    const right = left + p.rw - 1;
+    const bottom = top + p.rh - 1;
+    // A block whole: where both corners along each axis lie within the rect
+    // and the block's first run, which then holds them as they are, read from it.
+    const direct = first and last and p.cx == 0 and p.cy == 0 and p.cw == extent(p.ax) and p.ch == extent(p.ay);
+    const stride: usize = p.cw;
     const w: usize = p.w;
-    // Where all four corners lie within the rect and the block, which holds
-    // only the bitmap's pixels, they are read from the block as they are.
-    const inner_x0 = @max(source.x, left);
-    const inner_y0 = @max(source.y, top);
-    const inner_x1 = @min(source.x + source.w, right + 1) - 1;
-    const inner_y1 = @min(source.y + source.h, bottom + 1) - 1;
 
     for (0..p.h) |row| {
         const sy: i64 = @as(i64, p.y) + @as(i64, @intCast(row));
         const my = sy - p.oy;
-        const line = out[row * w ..][0..w];
-        for (line, 0..) |*o, column| {
+        for (0..w) |column| {
+            const k = row * w + column;
             const sx: i64 = @as(i64, p.x) + @as(i64, @intCast(column));
             const mx = sx - p.ox;
             // Where the map is not, the pixel keeps its own.
-            if (!mapped.holds(mx, my)) {
-                o.* = source.at(sx, sy);
+            if (mx < 0 or my < 0 or mx >= p.mw or my >= p.mh) {
+                const own = chunk.at(lx.index(sx), ly.index(sy));
+                if (first and last) {
+                    out[k] = own;
+                } else {
+                    const v = lanes(own) << @splat(8);
+                    acc[k] = if (first) v else acc[k] + v;
+                    if (last) out[k] = pixelOf(acc[k]);
+                }
+
                 continue;
             }
 
-            const m = mapped.at(mx, my);
+            const bx = mx - p.mbx;
+            const by = my - p.mby;
+            // The wrapper's map block holds every pixel the tile reads of the map.
+            const m = if (bx >= 0 and by >= 0 and bx < p.mbw and by < p.mbh) map[@intCast(by * p.mbw + bx)] else 0;
             // Where to read, in 256ths, converted to an int as the JS's shifts converted it.
             const cx = channelOf(m, p.component_x);
             const cy = channelOf(m, p.component_y);
@@ -261,42 +339,32 @@ pub fn displace(p: *const Params, pixels: []const u32, map: []const u32, out: []
             const w10 = (fx * (256 - fy)) >> 8;
             const w01 = ((256 - fx) * fy) >> 8;
             const w11 = (fx * fy) >> 8;
-            if (x0 >= inner_x0 and x0 < inner_x1 and y0 >= inner_y0 and y0 < inner_y1) {
-                const at: usize = @intCast((y0 - source.y) * source.w + (x0 - source.x));
-                const stride: usize = @intCast(source.w);
-                o.* = mix(pixels[at], pixels[at + 1], pixels[at + stride], pixels[at + stride + 1], w00, w10, w01, w11);
-                continue;
+            if (direct) {
+                const i = x0 - lx.lo1;
+                const j = y0 - ly.lo1;
+                if (i >= 0 and j >= 0 and i + 1 < lx.n1 and j + 1 < ly.n1 and x0 >= left and x0 < right and y0 >= top and y0 < bottom) {
+                    const at: usize = @as(usize, @intCast(j)) * stride + @as(usize, @intCast(i));
+                    out[k] = pixelOf(sum(pixels[at], pixels[at + 1], pixels[at + stride], pixels[at + stride + 1], w00, w10, w01, w11));
+                    continue;
+                }
             }
 
-            o.* = mix(
-                rect.read(source, x0, y0),
-                rect.read(source, x0 + 1, y0),
-                rect.read(source, x0, y0 + 1),
-                rect.read(source, x0 + 1, y0 + 1),
-                w00,
-                w10,
-                w01,
-                w11,
-            );
+            const ia = lx.index(x0);
+            const ib = lx.index(x0 + 1);
+            const ja = ly.index(y0);
+            const jb = ly.index(y0 + 1);
+            const v = sum(chunk.at(ia, ja), chunk.at(ib, ja), chunk.at(ia, jb), chunk.at(ib, jb), w00, w10, w01, w11);
+            if (first and last) {
+                out[k] = pixelOf(v);
+            } else {
+                acc[k] = if (first) v else acc[k] + v;
+                if (last) out[k] = pixelOf(acc[k]);
+            }
         }
     }
 }
 
-/// Four pixels weighed in 256ths, each channel's sum truncated: a channel a lane.
-inline fn mix(c00: u32, c10: u32, c01: u32, c11: u32, w00: u32, w10: u32, w01: u32, w11: u32) u32 {
-    const V = @Vector(4, u32);
-    const lanes = struct {
-        inline fn of(c: u32) V {
-            return @as(@Vector(4, u8), @bitCast(c));
-        }
-    }.of;
-    const v = lanes(c00) * @as(V, @splat(w00)) + lanes(c10) * @as(V, @splat(w10)) +
-        lanes(c01) * @as(V, @splat(w01)) + lanes(c11) * @as(V, @splat(w11));
-    // Weights that sum to 256 at most keep each sum under 256 × 256.
-    return @bitCast(@as(@Vector(4, u8), @truncate(v >> @splat(8))));
-}
-
-/// Params over a whole source and map, both copied whole, the tile the rect.
+/// Params over a whole source and map, both copied whole and absolute, the tile the rect.
 fn whole(sw: u32, sh: u32, mw: u32, mh: u32) Params {
     return .{
         .scale_x = 0,
@@ -311,10 +379,12 @@ fn whole(sw: u32, sh: u32, mw: u32, mh: u32) Params {
         .rh = sh,
         .sw = sw,
         .sh = sh,
-        .bx = 0,
-        .by = 0,
-        .bw = sw,
-        .bh = sh,
+        .ax = .{ .absolute = 1, .lo1 = 0, .n1 = sw, .lo2 = 0, .n2 = 0 },
+        .ay = .{ .absolute = 1, .lo1 = 0, .n1 = sh, .lo2 = 0, .n2 = 0 },
+        .cx = 0,
+        .cy = 0,
+        .cw = sw,
+        .ch = sh,
         .pixels = 0,
         .mw = mw,
         .mh = mh,
@@ -330,6 +400,8 @@ fn whole(sw: u32, sh: u32, mw: u32, mh: u32) Params {
         .mode = .wrap,
         .color = 0,
         .out = 0,
+        .acc = 0,
+        .pass = 3,
         .unused = 0,
     };
 }
@@ -341,14 +413,14 @@ test "a map of 128 everywhere, or none, leaves the source as it was" {
     var p = whole(3, 2, 3, 2);
     p.scale_x = 50;
     p.scale_y = -7;
-    displace(&p, &source, &grey, &out);
+    displace(&p, &source, &grey, &out, &.{});
     try std.testing.expectEqualSlices(u32, &source, &out);
 
     p.mw = 0;
     p.mh = 0;
     p.mbw = 0;
     p.mbh = 0;
-    displace(&p, &source, &.{}, &out);
+    displace(&p, &source, &.{}, &out, &.{});
     try std.testing.expectEqualSlices(u32, &source, &out);
 }
 
@@ -359,21 +431,79 @@ test "a whole pixel's move reads its neighbour, wrapped, clamped or the colour p
     var out: [3]u32 = undefined;
     var p = whole(3, 1, 3, 1);
     p.scale_x = -2;
-    displace(&p, &source, &map, &out);
+    displace(&p, &source, &map, &out, &.{});
     try std.testing.expectEqualSlices(u32, &.{ 0xff000002, 0xff000003, 0xff000001 }, &out);
 
     p.mode = .clamp;
-    displace(&p, &source, &map, &out);
+    displace(&p, &source, &map, &out, &.{});
     try std.testing.expectEqualSlices(u32, &.{ 0xff000002, 0xff000003, 0xff000003 }, &out);
 
     p.mode = .color;
     p.color = 0x80ff0000;
-    displace(&p, &source, &map, &out);
+    displace(&p, &source, &map, &out, &.{});
     try std.testing.expectEqualSlices(u32, &.{ 0xff000002, 0xff000003, color.premultiply(0x80ff0000) }, &out);
 
     p.mode = .ignore;
-    displace(&p, &source, &map, &out);
+    displace(&p, &source, &map, &out, &.{});
     try std.testing.expectEqualSlices(u32, &.{ 0xff000002, 0xff000003, 0xff000003 }, &out);
+}
+
+test "a window holds the pixel each place reads, the mode taken, and gives what the bitmap's places give" {
+    var source: [5 * 4]u32 = undefined;
+    for (&source, 0..) |*v, i| v.* = 0xff000000 | @as(u32, @intCast(i * 0x010203));
+    var map: [5 * 4]u32 = undefined;
+    for (&map, 0..) |*v, i| v.* = 0xff000000 | @as(u32, @intCast((i * 0x9e3779b9) & 0xffffff));
+    var absolute: [5 * 4]u32 = undefined;
+    var windowed: [5 * 4]u32 = undefined;
+    for ([_]Mode{ .wrap, .clamp, .ignore, .color }) |mode| {
+        var p = whole(5, 4, 5, 4);
+        p.scale_x = 3.5;
+        p.scale_y = -2.25;
+        p.mode = mode;
+        p.color = 0x80336699;
+        displace(&p, &source, &map, &absolute, &.{});
+
+        // The window: the rect and as far round it as these scales reach, 2 each way.
+        const reach = 2;
+        var block: [(5 + 2 * reach) * (4 + 2 * reach)]u32 = undefined;
+        for (0..4 + 2 * reach) |j| for (0..5 + 2 * reach) |i| {
+            const fold = struct {
+                fn of(c: i64, n: i64, m: Mode) i64 {
+                    if (c >= 0 and c < n) return c;
+                    return if (m == .wrap) @mod(c, n) else @max(0, @min(n - 1, c));
+                }
+            }.of;
+            const sx = fold(@as(i64, @intCast(i)) - reach, 5, mode);
+            const sy = fold(@as(i64, @intCast(j)) - reach, 4, mode);
+            block[j * (5 + 2 * reach) + i] = source[@intCast(sy * 5 + sx)];
+        };
+        p.ax = .{ .absolute = 0, .lo1 = -reach, .n1 = 5 + 2 * reach, .lo2 = 0, .n2 = 0 };
+        p.ay = .{ .absolute = 0, .lo1 = -reach, .n1 = 4 + 2 * reach, .lo2 = 0, .n2 = 0 };
+        p.cw = 5 + 2 * reach;
+        p.ch = 4 + 2 * reach;
+        displace(&p, &block, &map, &windowed, &.{});
+        try std.testing.expectEqualSlices(u32, &absolute, &windowed);
+
+        // The same window in two runs along x, its rows longer than the first.
+        var split = p;
+        split.ax = .{ .absolute = 0, .lo1 = -reach, .n1 = 4, .lo2 = 4 - reach, .n2 = 5 + 2 * reach - 4 };
+        displace(&split, &block, &map, &windowed, &.{});
+        try std.testing.expectEqualSlices(u32, &absolute, &windowed);
+
+        // The same block in chunks of rows, the sums kept between them.
+        var acc: [5 * 4]V = undefined;
+        var chunked: [5 * 4]u32 = undefined;
+        var top: u32 = 0;
+        while (top < p.ch) : (top += 3) {
+            var q = p;
+            q.cy = top;
+            q.ch = @min(3, p.ch - top);
+            q.pass = (if (top == 0) @as(u32, 1) else 0) | (if (top + 3 >= p.ch) @as(u32, 2) else 0);
+            displace(&q, block[top * p.cw ..][0 .. q.ch * p.cw], &map, &chunked, &acc);
+        }
+
+        try std.testing.expectEqualSlices(u32, &absolute, &chunked);
+    }
 }
 
 test "half a pixel's move averages two neighbours, each weight truncated" {
@@ -384,7 +514,7 @@ test "half a pixel's move averages two neighbours, each weight truncated" {
     var p = whole(2, 1, 2, 1);
     p.scale_x = 2;
     p.mode = .clamp;
-    displace(&p, &source, &map, &out);
+    displace(&p, &source, &map, &out, &.{});
     try std.testing.expectEqual(@as(u32, 0xff00007f), out[0]);
 }
 
@@ -397,7 +527,7 @@ test "a scale of NaN or Infinity reads at the bitmap's corner, as toInt32 takes 
         p.scale_x = scale;
         p.scale_y = scale;
         p.component_y = .none;
-        displace(&p, &source, &map, &out);
+        displace(&p, &source, &map, &out, &.{});
         // y reads 128, and 0 × NaN or Infinity is NaN: the corner both ways.
         try std.testing.expectEqualSlices(u32, &.{ 0xff000001, 0xff000001, 0xff000001, 0xff000001 }, &out);
     }
@@ -414,7 +544,9 @@ test "a place past an int wraps as the JS's shift wrapped it" {
     p.ox = 1 << 23;
     p.mode = .color;
     p.color = 0xffabcdef;
-    displace(&p, &source, &map, &out);
+    p.sw = (1 << 23) + 1;
+    p.ax = .{ .absolute = 1, .lo1 = 1 << 23, .n1 = 1, .lo2 = 0, .n2 = 0 };
+    displace(&p, &source, &map, &out, &.{});
     try std.testing.expectEqual(@as(u32, 0xffabcdef), out[0]);
 }
 
@@ -433,6 +565,10 @@ test "a channel read alone is the channel of the pixel unmultiplied" {
 test "params the wrapper never gives are refused" {
     const ok = whole(4, 4, 2, 2);
     try std.testing.expect(valid(&ok));
+    var long = whole(1, 1, 1, 1);
+    long.sw = 107374182;
+    long.ax.n1 = 1;
+    try std.testing.expect(valid(&long));
     var bad = ok;
     bad.w = 0;
     try std.testing.expect(!valid(&bad));
@@ -443,10 +579,25 @@ test "params the wrapper never gives are refused" {
     bad.rh = 0;
     try std.testing.expect(!valid(&bad));
     bad = ok;
-    bad.bx = 1;
+    bad.sw = (1 << 27) + 1;
     try std.testing.expect(!valid(&bad));
     bad = ok;
-    bad.bw = std.math.maxInt(u32);
+    bad.ax.lo1 = 1;
+    try std.testing.expect(!valid(&bad));
+    bad = ok;
+    bad.ax.lo1 = -1;
+    try std.testing.expect(!valid(&bad));
+    bad = ok;
+    bad.ax.absolute = 2;
+    try std.testing.expect(!valid(&bad));
+    bad = ok;
+    bad.ay.n2 = 1;
+    try std.testing.expect(!valid(&bad));
+    bad = ok;
+    bad.cw = 5;
+    try std.testing.expect(!valid(&bad));
+    bad = ok;
+    bad.cy = std.math.maxInt(u32);
     try std.testing.expect(!valid(&bad));
     bad = ok;
     bad.mh = 0;
@@ -461,6 +612,9 @@ test "params the wrapper never gives are refused" {
     bad.mode = @fromBackingInt(@intCast(4));
     try std.testing.expect(!valid(&bad));
     bad = ok;
+    bad.pass = 0;
+    try std.testing.expect(!valid(&bad));
+    bad = ok;
     bad.unused = 1;
     try std.testing.expect(!valid(&bad));
 }
@@ -470,9 +624,10 @@ test "every place and value at the ends of their ranges reads within the blocks"
     for (&source, 0..) |*v, i| v.* = @truncate(i *% 0x9e3779b9);
     const map = [_]u32{ 0xffff00ff, 0x00000000, 0x80ff0040, 0xff00ff00, 0x01020304, 0xffffffff };
     var out: [3 * 2]u32 = undefined;
+    var acc: [3 * 2]V = undefined;
     const scales = [_]f64{ 0, -0.0, 1, -1, 0.5, 65535, -65535, 1e300, -1e300, std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64), 5e-324 };
     const places = [_]i32{ 0, -1, 1 << 23, -(1 << 23), (1 << 30) - 4, -(1 << 30), std.math.maxInt(i32) - 3, std.math.minInt(i32) };
-    for (scales) |sx| for (scales) |sy| for (places) |at| for (0..4) |mode| {
+    for (scales) |sx| for (scales) |sy| for (places) |at| for (0..4) |mode| for ([_]u32{ 0, 1 }) |absolute| for ([_]u32{ 1, 2, 3 }) |pass| {
         var p = whole(3, 2, 3, 2);
         p.scale_x = sx;
         p.scale_y = sy;
@@ -482,9 +637,15 @@ test "every place and value at the ends of their ranges reads within the blocks"
         p.ry = at;
         p.ox = at;
         p.oy = at;
+        p.rw = if (mode == 1) std.math.maxInt(i32) else 3;
+        if (absolute == 0) {
+            p.ax = .{ .absolute = 0, .lo1 = at, .n1 = 2, .lo2 = at +% 1, .n2 = 1 };
+            p.ay = .{ .absolute = 0, .lo1 = at, .n1 = 1, .lo2 = at -% 1, .n2 = 1 };
+        }
         p.component_x = @fromBackingInt(@intCast(mode));
         p.component_y = @fromBackingInt(@intCast(4 - mode));
         p.mode = @fromBackingInt(@intCast(mode));
-        displace(&p, &source, &map, &out);
+        p.pass = pass;
+        displace(&p, &source, &map, &out, &acc);
     };
 }

@@ -102,7 +102,8 @@ export fn layerFilter(address: usize) usize {
 }
 
 /// Displaces the tile the displacement Params at `address` describe into
-/// their output: its address, or 0 where the params are invalid.
+/// their output, or their sums for a chunk of the block: the output's
+/// address, or 0 where the params are invalid.
 export fn displaceFilter(address: usize) usize {
     if (!holds(address, @sizeOf(displacement.Params), @alignOf(displacement.Params))) return 0;
     // A copy, which the output, wherever it lies in the input, leaves be.
@@ -111,10 +112,12 @@ export fn displaceFilter(address: usize) usize {
     if (!displacement.valid(p)) return 0;
     const n = displacement.bytes(p);
     if (!holds(p.pixels, n.pixels, @alignOf(u32)) or !holds(p.map, n.map, @alignOf(u32)) or !holds(p.out, n.out, @alignOf(u32))) return 0;
+    if (n.acc > 0 and !holds(p.acc, n.acc, @alignOf(@Vector(4, u32)))) return 0;
     const pixels = @as([*]const u32, @ptrFromInt(p.pixels))[0 .. n.pixels / 4];
     const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. n.map / 4];
     const out = @as([*]u32, @ptrFromInt(p.out))[0 .. n.out / 4];
-    displacement.displace(p, pixels, map, out);
+    const acc: []@Vector(4, u32) = if (n.acc > 0) @as([*]@Vector(4, u32), @ptrFromInt(p.acc))[0 .. n.acc / 16] else &.{};
+    displacement.displace(p, pixels, map, out, acc);
     return p.out;
 }
 

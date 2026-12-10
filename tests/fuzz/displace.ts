@@ -1,7 +1,8 @@
 // The displacement map's kernel (displace.zig, by BitmapKernel.displace) on
 // what the player never gives it as well as what it does. Random sources,
-// maps and areas, the areas within the rect, across it or apart from it,
-// rects far past the bitmap and as long as an int allows, scales of any
+// maps and areas, the areas within the rect as the player gives them, or
+// across it or apart from it, which the wrapper refuses; rects far past the
+// bitmap and as long as an int allows, scales of any
 // number, points whole, infinite, fractional or NaN, components and modes
 // of any value: the wrapper refuses them or gives the reference's pixels
 // (the JS the player had, displacement-reference.ts), bit for bit, and the
@@ -88,14 +89,17 @@ function wrapped(round: number): void {
     width: length(source.width),
     height: length(source.height),
   };
-  // The area within the rect, as the player gives it, or anywhere.
-  const inside = random() < 0.6;
+  // The area within the rect, as the player gives it, or across its edge, or anywhere.
+  const inside = random() < 0.8;
+  const ax = rect.x + below(Math.max(1, Math.min(64, rect.width)));
+  const ay = rect.y + below(Math.max(1, Math.min(64, rect.height)));
+  const within = random() < 0.85;
   const area = inside
     ? {
-        x: rect.x + below(Math.max(1, Math.min(64, rect.width))),
-        y: rect.y + below(Math.max(1, Math.min(64, rect.height))),
-        width: 1 + below(32),
-        height: 1 + below(28),
+        x: ax,
+        y: ay,
+        width: 1 + below(within ? Math.max(1, Math.min(32, rect.x + rect.width - ax)) : 32),
+        height: 1 + below(within ? Math.max(1, Math.min(28, rect.y + rect.height - ay)) : 28),
       }
     : { x: coordinate(0), y: coordinate(0), width: length(32), height: length(28) };
   const f: Filter = {
@@ -140,8 +144,9 @@ const module = renderInstance(() => {
   throw new Error("the displacement kernel takes no tessellator");
 }) as unknown as Module;
 
-// displace.zig's Params: two f64 scales, then 30 words.
-const PARAMS = 144;
+// displace.zig's Params: two f64 scales, then 42 words; the blocks after them on 16.
+const PARAMS = 192;
+const WORDS = 42;
 
 /** Params of random words, their blocks within the input or not: refused, or an output within the memory. */
 function words(round: number): void {
@@ -160,21 +165,26 @@ function words(round: number): void {
       0,
       word(),
     ]);
-  const ints = new Uint32Array(buffer, input + 16, 30);
-  for (let k = 0; k < 30; k++) {
+  const ints = new Uint32Array(buffer, input + 16, WORDS);
+  for (let k = 0; k < WORDS; k++) {
     ints[k] = random() < 0.2 ? word() : small();
   }
 
   // Blocks within the bitmaps now and then, and the addresses within the input.
-  for (const k of [14, 23, 28]) {
+  for (const k of [24, 33, 38, 39]) {
     ints[k] = address();
   }
 
+  // The fields of a few values in range now and then: the axes' kinds, the channels, the mode,
+  // the pass and the unused word.
   if (random() < 0.5) {
-    ints[29] = 0;
-    ints[24] = below(5);
-    ints[25] = below(5);
-    ints[26] = below(4);
+    ints[10] = below(2);
+    ints[15] = below(2);
+    ints[34] = below(5);
+    ints[35] = below(5);
+    ints[36] = below(4);
+    ints[40] = 1 + below(3);
+    ints[41] = 0;
   }
 
   new Float64Array(buffer, input, 2).set([

@@ -226,7 +226,108 @@ test("a displacement of a large bitmap is displaced whole, in tiles, as the refe
   }
 });
 
-test("a displacement over a million pixels every frame keeps its instance", () => {
+type Rect = { x: number; y: number; width: number; height: number };
+
+/** A store of `width` × `height` random words, filled fast enough for bitmaps of tens of millions. */
+function noise(width: number, height: number, seed: number): BitmapStore {
+  const store = new BitmapStore(width, height, true, 0);
+  const pixels = store.pixels;
+  let state = seed;
+  for (let i = 0; i < pixels.length; i++) {
+    state = (Math.imul(state, 1664525) + 1013904223) | 0;
+    pixels[i] = state;
+  }
+
+  return store;
+}
+
+/** The kernel's displacement over `area` against the reference's over windows of it: each corner and the middle. */
+function assertWindows(
+  kernel: BitmapKernel,
+  source: BitmapStore,
+  rect: Rect,
+  area: Rect,
+  f: Filter & { type: "displacementMap" },
+  map: BitmapStore | null,
+  label: string,
+): void {
+  const out = kernel.displace(source, rect, area, f, map);
+  assert.ok(out, `${label}: drawn`);
+  const ww = Math.min(64, area.width);
+  const wh = Math.min(64, area.height);
+  for (const [x, y] of [
+    [0, 0],
+    [area.width - ww, area.height - wh],
+    [area.width - ww, 0],
+    [0, area.height - wh],
+    [(area.width - ww) >> 1, Math.floor((area.height - wh) / 3)],
+  ]) {
+    const window = displaceReference(
+      source,
+      rect,
+      { x: area.x + x, y: area.y + y, width: ww, height: wh },
+      f,
+      map,
+    );
+    for (let row = 0; row < wh; row++) {
+      const at = (y + row) * area.width + x;
+      assert.deepEqual(
+        Array.from(out.subarray(at, at + ww)),
+        Array.from(window.subarray(row * ww, row * ww + ww)),
+        `${label}, window at ${x}, ${y}, row ${row}`,
+      );
+    }
+  }
+}
+
+test("displacements as large as a BitmapData holds are drawn, as the reference has them", () => {
+  const kernel = new BitmapKernel();
+  // Wrapping a bitmap past the memory whole, its tiles' reach across the rect's edges; reaches
+  // past the memory's tiles; reaches past even a block of the whole, in chunks (over part of
+  // the rect, as each tile reads all of it); sides past 2^20.
+  const whole = (width: number, height: number) => ({ x: 0, y: 0, width, height });
+  for (const [width, height, f, area] of [
+    [6000, 6000, { mode: "wrap", scaleX: 10, scaleY: 10 }, whole(6000, 6000)],
+    [4096, 4000, { mode: "clamp", scaleX: 2048, scaleY: 2048 }, whole(4096, 4000)],
+    [3400, 3400, { mode: "wrap", scaleX: 2000, scaleY: -2000 }, whole(3400, 3400)],
+    [
+      6000,
+      6000,
+      { mode: "clamp", scaleX: 65535, scaleY: -65535 },
+      { x: 3900, y: 17, width: 1500, height: 90 },
+    ],
+    [
+      5800,
+      5800,
+      { mode: "color", scaleX: 65535, scaleY: -65535 },
+      { x: 0, y: 5700, width: 200, height: 100 },
+    ],
+    // A row past the memory, read anywhere: in runs of it.
+    [
+      40_000_000,
+      1,
+      { mode: "clamp", scaleX: 1e10, scaleY: 0 },
+      { x: 39_999_000, y: 0, width: 1000, height: 1 },
+    ],
+    [1_100_000, 1, { mode: "wrap", scaleX: 40, scaleY: 7 }, whole(1_100_000, 1)],
+    [3, 1_100_000, { mode: "ignore", scaleX: 2, scaleY: 900 }, whole(3, 1_100_000)],
+  ] as const) {
+    const source = noise(width, height, width ^ height);
+    const map = noise(width, height, width + height);
+    const filter = {
+      ...filterDefaults("displacementMap"),
+      ...f,
+      componentX: 1,
+      componentY: 2,
+      color: 0x336699,
+      alpha: 0.5,
+    } as Filter & { type: "displacementMap" };
+    const label = `${f.mode} ${width}x${height} scale ${f.scaleX}`;
+    assertWindows(kernel, source, whole(width, height), area, filter, map, label);
+  }
+});
+
+test("a displacement over millions of pixels every frame keeps its instance", () => {
   const wasm = globalThis.WebAssembly as unknown as {
     Instance: new (module: WebAssembly.Module, imports?: object) => WebAssembly.Instance;
   };
@@ -241,36 +342,44 @@ test("a displacement over a million pixels every frame keeps its instance", () =
   try {
     const r = random(3);
     const kernel = new BitmapKernel();
-    const source = {
-      width: 1024,
-      height: 1024,
-      transparent: true,
-      pixels: pixelsOf(r, 1 << 20, true),
-    };
-    const map = {
-      width: 1024,
-      height: 1024,
-      transparent: true,
-      pixels: pixelsOf(r, 1 << 20, true),
-    };
-    const area = { x: 0, y: 0, width: 1024, height: 1024 };
     const capacities: number[] = [];
-    for (const mode of ["wrap", "clamp", "wrap", "color", "ignore"]) {
-      const f = {
-        ...filterDefaults("displacementMap"),
-        componentX: 1,
-        componentY: 2,
-        scaleX: 30,
-        scaleY: 30,
-        mode,
+    for (const [side, modes] of [
+      [1024, ["wrap", "clamp", "wrap", "color", "ignore"]],
+      [2048, ["wrap", "wrap", "clamp", "wrap", "color"]],
+    ] as const) {
+      const source = {
+        width: side,
+        height: side,
+        transparent: true,
+        pixels: pixelsOf(r, side * side, true),
       };
-      assert.ok(kernel.displace(source, area, area, f, map));
-      capacities.push(kernel.capacity);
+      const map = {
+        width: side,
+        height: side,
+        transparent: true,
+        pixels: pixelsOf(r, side * side, true),
+      };
+      const area = { x: 0, y: 0, width: side, height: side };
+      for (const mode of modes) {
+        const f = {
+          ...filterDefaults("displacementMap"),
+          componentX: 1,
+          componentY: 2,
+          scaleX: 30,
+          scaleY: 30,
+          mode,
+        };
+        assert.ok(kernel.displace(source, area, area, f, map));
+        capacities.push(kernel.capacity);
+      }
     }
 
     assert.equal(instances, 1);
     assert.ok(capacities[0] > 0 && capacities[0] <= 8 << 20, `${capacities[0]} bytes`);
-    assert.ok(capacities.every((c) => c === capacities[0]));
+    assert.ok(
+      capacities.every((c) => c <= 8 << 20),
+      capacities.join(", "),
+    );
   } finally {
     wasm.Instance = Instance;
   }
@@ -299,6 +408,9 @@ test("values the player never keeps are refused, and nothing is written", () => 
     assert.equal(kernel.displace(source, area, rect, f, null), null, JSON.stringify(rect));
   }
 
+  // An area past the rect, which applyFilter, filtering the rect's pixels, never gives.
+  const across = { x: 1, y: 0, width: 4, height: 4 };
+  assert.equal(kernel.displace(source, area, across, f, null), null);
   assert.equal(
     kernel.displace({ ...source, pixels: new Uint32Array(15) }, area, area, f, null),
     null,
