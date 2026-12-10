@@ -203,14 +203,19 @@ export interface RasterRect {
 /** The widest and tallest texture the module reads (raster.zig's max_texture). */
 const TEXTURE_SIDE = 32767;
 
-// raster.zig's flag.
+// raster.zig's flags.
 const EXACT = 1;
+const ALONE = 2;
 /** rasterDraw's answers: a draw refused as invalid, one memory ran out for, one set up. */
 const REFUSED = 0;
 const OUT_OF_MEMORY = 1;
 const READY = 2;
-/** raster.zig's band_samples: the samples of a band, which a draw's memory holds one of. */
+/**
+ * raster.zig's band_samples: the samples of a band, which a draw's memory holds one of; and
+ * band_samples_alone, a band's of a draw no thread shares (ALONE).
+ */
 const BAND_SAMPLES = 65536;
+const BAND_SAMPLES_ALONE = 262144;
 /** raster.zig's Params, 17 words, and FillParams, 19. */
 const PARAMS = 68;
 const FILL = 76;
@@ -760,19 +765,20 @@ export class RasterKernel {
     // A band's samples, and their counts of masks where the draw has any, for the target and
     // each depth of layers: as raster.zig's begin sizes it, of whole rows of pixels and of the
     // coarsest layer's blocks, so more than BAND_SAMPLES where one such row is.
+    // Shared or not decided first, as a draw drawn here alone is drawn in taller bands.
+    const pool = this.sharing();
     const n = this.samples || 1;
     const coarse = Math.max(1, Math.floor(this.coarsest / n));
-    const pixelRows = Math.floor(
-      Math.min(height, Math.floor(BAND_SAMPLES / (width * n * n))) / coarse,
-    );
+    const budget = pool ? BAND_SAMPLES : BAND_SAMPLES_ALONE;
+    const pixelRows = Math.floor(Math.min(height, Math.floor(budget / (width * n * n))) / coarse);
     const band = Math.max(coarse, pixelRows * coarse) * n * width * n;
     const extra = setup + band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
 
     // Out of memory, perhaps for the copies of textures this draw names none of: once more
     // without them. Not a draw refused as invalid, which is that alone too.
-    let answer = this.attempt(into, bytes, extra, false);
+    let answer = this.attempt(into, bytes, extra, false, pool);
     if (answer === OUT_OF_MEMORY && this.idle()) {
-      answer = this.attempt(into, bytes, extra, true);
+      answer = this.attempt(into, bytes, extra, true, pool);
     }
 
     return answer === READY;
@@ -780,18 +786,24 @@ export class RasterKernel {
 
   /**
    * The draw run in an instance that holds its textures, and with `alone`
-   * no others: READY once drawn, or why not.
+   * no others, its bands shared with `pool`'s threads or, with none, drawn
+   * here alone: READY once drawn, or why not.
    */
-  private attempt(into: Uint32Array, bytes: number, extra: number, alone: boolean): number {
+  private attempt(
+    into: Uint32Array,
+    bytes: number,
+    extra: number,
+    alone: boolean,
+    pool: RasterPool | null,
+  ): number {
     const input = this.reserve(bytes, extra, alone);
     if (input === REFUSED || input === OUT_OF_MEMORY) {
       return input;
     }
 
-    const end = this.write(input);
+    const end = this.write(input, pool === null);
     const wasm = this.wasm as RasterExports;
     // Posted before this instance sets it up, so that the threads set it up meanwhile.
-    const pool = this.sharing();
     const seq = pool
       ? pool.post(
           this.buffer as ArrayBuffer,
@@ -880,7 +892,8 @@ export class RasterKernel {
   }
 
   /** The draw's params and fills written into the instance's input at `input`: where they end. */
-  private write(input: number): number {
+  /** The draw written into the input at `input`, `alone` with no thread to share its bands. */
+  private write(input: number, alone: boolean): number {
     const { width, height, count, words, floats } = this;
     const fills = input + PARAMS;
     const p = input >> 2;
@@ -891,7 +904,7 @@ export class RasterKernel {
     floats.set(this.view, p + 4);
     floats[p + 8] = this.unit;
     words[p + 9] = this.clear;
-    words[p + 10] = this.flags;
+    words[p + 10] = alone ? this.flags | ALONE : this.flags;
     words[p + 11] = fills;
     words[p + 12] = count;
     floats.set(this.stage, p + 13);

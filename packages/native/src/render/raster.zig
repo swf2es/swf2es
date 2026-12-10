@@ -122,6 +122,9 @@ const stage_texel: f32 = -5e29;
 /// A draw's flag: every sample shaded by the per-sample arithmetic, never as a fill of one colour,
 /// and one at a time, never four rows at once (fillRows): for tests, which hold the one to the other.
 pub const EXACT: u32 = 1;
+/// rasterDraw's flag: a draw this instance draws alone, no thread sharing its bands, which are
+/// then taller (band_samples_alone).
+pub const ALONE: u32 = 2;
 
 /// The widest and tallest target in samples: a side of 8192 pixels at 4 samples.
 const max_side = 32768;
@@ -131,6 +134,13 @@ const max_texture = 32767;
 const sane = 1 << 28;
 /// Samples a band holds, about 256 KiB of them, so that a band's passes stay in cache.
 const band_samples = 65536;
+/// And a band of a draw no thread shares (ALONE). Each band a triangle reaches sets its edges and
+/// planes up again, which a character's slivers, a few samples each, pay for many times: four
+/// times the rows drew bench.ts --avatar 6% faster, --readback 12%, and a megabyte of samples
+/// still stays in a core's cache. Shared draws keep the shorter bands, which share out evenly:
+/// the avatar's six filtered layers, each a draw of its own, drew 10 to 20% slower in tall ones
+/// on four threads.
+const band_samples_alone = 262144;
 
 const F4 = @Vector(4, f32);
 const I4 = @Vector(4, i32);
@@ -2630,8 +2640,9 @@ var set_up_live = false;
 var band_answer: [3]u32 = .{ 0, 0, 0 };
 
 /// The draw the Params at `address` in the input describe, set up for
-/// rasterBand to draw: 2, or 0 where the params or the blocks they name
-/// are invalid, or 1 where memory runs out.
+/// rasterBand to draw, in taller bands where its flags say ALONE: 2, or 0
+/// where the params or the blocks they name are invalid, or 1 where memory
+/// runs out.
 fn rasterDraw(address: usize) callconv(.c) usize {
     set_up_live = false;
     if (!input.holds(address, @sizeOf(Params), @alignOf(Params))) return answer_refused;
@@ -2720,10 +2731,12 @@ fn rasterDraw(address: usize) callconv(.c) usize {
         .view = p.view,
         .unit = p.unit,
         .clear = p.clear,
-        .flags = p.flags,
+        // The draw's own flags; ALONE is the instance's, not its target's.
+        .flags = p.flags & ~ALONE,
         .stage = p.stage,
     };
-    set_up = Drawing.begin(arena.allocator, &t, fills, band_samples) catch |err| return switch (err) {
+    const budget: usize = if (p.flags & ALONE != 0) band_samples_alone else band_samples;
+    set_up = Drawing.begin(arena.allocator, &t, fills, budget) catch |err| return switch (err) {
         error.OutOfMemory => answer_no_memory,
         error.InvalidParams => answer_refused,
     };
