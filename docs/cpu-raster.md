@@ -602,17 +602,62 @@ tolerance against the triangles.
 - One draw is one wasm call. In slice 1 the geometries are copied in for
   each draw; later the instance keeps geometries by id and generation, and
   textures by version, beside the per-call arena: an atlas on the CPU.
-- Kernels written for 4-lane SIMD: constant spans as 128-bit stores of four
-  pixels, source-over four pixels at a time, a resolve reading 4×4 samples
-  into one pixel.
-- Later: a "uniform pixel" flag per band pixel, so a pixel whose samples
-  are all equal (interiors, empty space) costs one write, not 16.
 - Threads, where the host gives them (slice 5e): see below.
-- Estimate for the measured case (not measured): about 6M samples at 4×4 at
-  most, as the draw covers only the object's bounds (`drawObject` clips to
-  them). Dense bands in cache: 3 to 8 ms; with uniform pixels, 1 to 3 ms;
-  against 45 ms under SwiftShader. The scan and read after the draw stay as
-  they are.
+- SIMD where the profile says, not along spans. The plan was 4-lane
+  kernels along a span (constant spans as 128-bit stores, source-over four
+  pixels at a time, a 4×4 resolve) and a "uniform pixel" flag. A profile
+  of `bench.ts --avatar 40 --filtered 6 --node` (render.wasm built with
+  its name section, the inner loops put out of line in a scratch build to
+  time each, counters of the work each does) found otherwise:
+  - **Slivers.** A character's curves tessellate into triangles a few
+    pixels wide: 180 to 1,140 vertices a fill, some 46K triangles a draw,
+    each reached by about 3.5 bands and covering about 31 samples in each.
+    Every span is 1 to 15 samples, three in four of the textured ones
+    under 4. Lanes along a span would run mostly empty.
+  - **Where the time goes**, one thread, 134 ms a draw: textured fills'
+    samples 45% (linear gradients 24%, the bitmap 15%, radial gradients
+    6%: 24, 43 and 32 ns a sample, a chain of f32 operations with up to
+    four divisions waiting on one another); edges and spans 15%; the
+    per-row and per-triangle loop 12%; translucent fills of one colour
+    11% (7 ns a sample); layers and composites 6%; draw setup 4%; JS 2.5%;
+    the resolve 2%; constant spans 0.6%; the filter kernels 0.8%. A draw
+    of one opaque colour (`--readback 500`) spends half its time on edges
+    and the row loop, 13% on clearing and constant spans, 11% resolving.
+  - **Uniform pixels** are 82% of the avatar's, but 67% are the clear
+    colour around it; about 10% of each kind of fill's samples lie in
+    pixels a triangle covers whole. The flag's ceiling is about 5% there
+    (resolve, clear, composites, flat fills' whole pixels), 15 to 20% for
+    a large solid draw, and a sample of a textured fill differs from its
+    neighbours whatever the flag says.
+- **Four sample rows at a time** (done): a sliver's rows next to each
+  other have spans of much the same length, so textured fills (linear,
+  radial, bitmap) walk four sample rows together, a row a lane, every
+  operation the one-sample path's in its order, plain simd128 with no
+  fused multiply-add: the same bytes. The avatar draws in 98.5 ms for
+  134.5 alone and 35 ms for 44.5 on four threads; render.wasm grows by
+  14 KB. They are drawn apart from fillPoly, whose loops of one colour
+  drew 6% slower with the lanes beside them. Fills of one colour stay
+  one sample at a time: four rows of translucent ones drew `--pen` 6%
+  slower and the avatar no faster. EXACT draws keep one sample at a
+  time, which the unit tests and `tests/fuzz/raster.ts` hold the rows
+  to.
+- **Taller bands for draws drawn alone** (done): 256K samples, not 64K,
+  where no thread shares the draw, so that a triangle's edges and planes
+  are set up in fewer bands: 6% on the avatar alone, 10% on the readback
+  scene (the avatar alone 92 ms). A draw out of memory in them, as one of
+  many layers nested runs out four times as soon, is drawn again in the
+  shorter ones. Shared draws keep 64K, which share out
+  evenly.
+- What is left, by its ceiling on the avatar: edge setup (two 64-bit
+  divisions each time a band reaches a triangle) 5 to 8%; compositeLayer
+  four samples at a time along its rows, about 3%; the uniform-pixel flag,
+  about 5% (more for large solid draws, where marking the rows and columns
+  nothing touched gets most of it for less); one 256-entry table a channel
+  for translucent fills of one colour, at most 8% (their f32 lanes gained
+  nothing; integer source-over is not the f32 one's bytes); a one-pass 4×4
+  resolve, about 1% (5% on solid draws); the filter kernels on the
+  threads, at most 4% of a four-thread frame, where each thread's own
+  setup (6%) and the caller's waiting (5%) cost more.
 - Measured by `tests/player/bench.ts --readback N` under SwiftShader and
   with `--gpu`, a new `--drawer cpu|gpu|auto` to force the drawer, and a
   node mode of the same SWF with `cpuDrawer()`, timing the draw alone;
@@ -693,7 +738,10 @@ threads), node 24, `bench.ts --avatar 40 --filtered 6 --node` (a 620 by 860
 BitmapData drawn with `drawWithQuality` BEST, 4 by 4 samples, from 40 parts
 of solid, gradient and bitmap fills and lines, 6 of them glowing or
 shadowed), medians of 5 interleaved runs of 20 frames each, the runs'
-medians within 1 to 3% of each other but for an odd slow run:
+medians within 1 to 3% of each other but for an odd slow run. These are
+from before textured fills were shaded four rows at a time and draws drawn
+alone took taller bands (section 4), which brought one thread to about 92
+ms and four to about 35:
 
 | threads in all | draw ms | speedup | CPU ms a frame | start ms | MB a thread |
 |---|---|---|---|---|---|
