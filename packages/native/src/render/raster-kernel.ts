@@ -975,16 +975,23 @@ export class RasterKernel {
     return many;
   }
 
-  /** The threads, where the draw begun is large enough to share among them and some have loaded. */
+  /**
+   * The threads, where the draw begun is large enough to share among them,
+   * its textures not too large to share (RasterPool's `takes`), and some
+   * have loaded.
+   */
   private sharing(): RasterPool | null {
     const n = this.samples || 1;
+    const samples = this.width * this.height * n * n;
     const least = this.host?.minSamples ?? SHARED_SAMPLES;
-    if (!this.host || this.width * this.height * n * n < least) {
+    if (!this.host || samples < least) {
       return null;
     }
 
     const pool = this.poolOf();
-    return pool && pool.size > 0 ? pool : null;
+    // With no least, as tests ask, every draw is shared whatever its textures cost to copy.
+    const worth = least > 0 ? samples : Number.POSITIVE_INFINITY;
+    return pool && pool.size > 0 && pool.takes(this.named.values(), worth) ? pool : null;
   }
 
   /**

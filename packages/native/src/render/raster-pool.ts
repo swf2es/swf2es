@@ -32,7 +32,8 @@ export interface RasterThreadHost {
    * The fewest samples (pixels times samples squared) a draw must have to
    * be shared: by default 256K (512 by 512 pixels at one sample, 128 by
    * 128 at four a side), below which posting it and setting it up on each
-   * thread costs about what its bands save. Tests share every draw with 0.
+   * thread costs about what its bands save. Tests share every draw with 0,
+   * whatever its textures cost to copy.
    */
   readonly minSamples?: number;
   /**
@@ -94,6 +95,13 @@ const CLAIM = 0;
 export const DONE = 1;
 export const SEQ = 2;
 const CONTROL_WORDS = 4;
+/**
+ * The most bytes of textures' pixels kept shared, and the most a draw may
+ * name and be shared: each such texture is held once more in shared memory
+ * and once in each thread's instance, besides the registry's and the
+ * caller's instance's copies.
+ */
+const SHARED_TEXTURE_BYTES = 32 << 20;
 /** Each band's state, its first row and its rows: drawn by a thread, failed there, drawn by the caller. */
 export const BAND_WORDS = 3;
 export const DRAWN = 1;
@@ -295,6 +303,8 @@ export class RasterPool {
       table.push(this.share(texture));
     }
 
+    this.trim(index);
+
     relocate(new Uint32Array(this.input, 0, bytes >> 2), index);
     const draw: SharedDraw = {
       seq,
@@ -406,19 +416,73 @@ export class RasterPool {
     }
   }
 
-  /** `texture`'s shared copy, made anew where it is of another generation, version or size. */
-  private share(texture: SharedTextureSource): SharedTexture {
+  /**
+   * Whether a draw naming `textures` should be shared: not where their
+   * pixels together pass SHARED_TEXTURE_BYTES, nor where those to copy
+   * anew (the shared copy, then one into each thread's instance) come to
+   * more than a byte a sample of the draw's.
+   */
+  takes(textures: Iterable<SharedTextureSource>, samples: number): boolean {
+    let all = 0;
+    let fresh = 0;
+    for (const texture of textures) {
+      if (!texture.pixels) {
+        continue;
+      }
+
+      const bytes = texture.width * texture.height * 4;
+      all += bytes;
+      if (!this.current(texture)) {
+        fresh += bytes;
+      }
+    }
+
+    return all <= SHARED_TEXTURE_BYTES && fresh * (this.ready.size + 1) <= samples;
+  }
+
+  /** Whether `texture`'s shared copy is of its generation, version and size. */
+  private current(texture: SharedTextureSource): boolean {
     const held = this.shared.get(texture.id);
     const solid = texture.pixels === null;
-    if (
-      held &&
+    return (
+      held !== undefined &&
       held.generation === texture.generation &&
       held.version === texture.version &&
       held.width === texture.width &&
       held.height === texture.height &&
       (held.pixels === null) === solid &&
       (!solid || held.fill === texture.fill)
-    ) {
+    );
+  }
+
+  /**
+   * The shared copies past SHARED_TEXTURE_BYTES let go of, but those of
+   * `named`: a thread holds a copy of its own once it has drawn with one,
+   * so the shared copy is needed only to copy from again.
+   */
+  private trim(named: Map<number, number>): void {
+    let bytes = 0;
+    for (const texture of this.shared.values()) {
+      bytes += texture.pixels ? texture.pixels.byteLength : 0;
+    }
+
+    for (const [id, texture] of this.shared) {
+      if (bytes <= SHARED_TEXTURE_BYTES) {
+        return;
+      }
+
+      if (!named.has(id) && texture.pixels) {
+        bytes -= texture.pixels.byteLength;
+        this.shared.delete(id);
+      }
+    }
+  }
+
+  /** `texture`'s shared copy, made anew where it is of another generation, version or size. */
+  private share(texture: SharedTextureSource): SharedTexture {
+    const held = this.shared.get(texture.id);
+    const solid = texture.pixels === null;
+    if (held && this.current(texture)) {
       return held;
     }
 

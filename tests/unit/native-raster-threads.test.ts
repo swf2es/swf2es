@@ -569,3 +569,70 @@ test("a host that cannot start a thread leaves the kernel drawing alone", async 
   assert.equal(await kernel.startThreads(), 0);
   kernel.dispose();
 });
+
+test("a draw whose textures cost more to copy than its bands save is drawn alone", () => {
+  let posted = 0;
+  const threads = inline(1, (message, kernel) => {
+    posted++;
+    kernel.drawShared(message as Parameters<RasterKernel["drawShared"]>[0]);
+  });
+  const kernel = new RasterKernel({ threads: threads.host });
+  const alone = new RasterKernel();
+  // 512 by 512 at one sample, the least shared; a bitmap of 1024 by 512, 2 MB, to copy twice.
+  const target: RasterTarget = {
+    width: 512,
+    height: 512,
+    samples: 1,
+    view: [2 / 512, 2 / 512, -1, -1],
+    unit: 1,
+    clear: 0,
+  };
+  const pixels = new Uint8Array(1024 * 512 * 4);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = i % 4 === 3 ? 255 : below(256);
+  }
+
+  const texture: RasterTexture = {
+    id: 9,
+    generation: 1,
+    version: 1,
+    width: 1024,
+    height: 512,
+    pixels,
+    fill: 0,
+  };
+  const square = {
+    positions: Float32Array.from([0, 0, 512, 0, 512, 512, 0, 512]),
+    colors: Uint32Array.from([~0, ~0, ~0, ~0]),
+    indices: Uint32Array.from([0, 1, 2, 0, 2, 3]),
+    texels: Float32Array.from([0, 0, 1024, 0, 1024, 512, 0, 512]),
+  };
+  const steps: Step[] = [
+    (k) =>
+      k.fill(
+        square.positions,
+        square.colors,
+        square.indices,
+        identityRow(),
+        0,
+        RASTER_SMOOTH,
+        square.texels,
+        texture,
+      ),
+  ];
+
+  // The first draw starts the thread; the second would copy the bitmap: drawn alone.
+  drawScene(kernel, target, steps);
+  const expected = drawScene(alone, target, steps);
+  assert.deepEqual(drawScene(kernel, target, steps), expected);
+  assert.equal(posted, 0);
+
+  // One of 128 by 128, 64 KB copied twice, is worth the copy.
+  texture.version = 2;
+  texture.width = 128;
+  texture.height = 128;
+  square.texels.set([0, 0, 128, 0, 128, 128, 0, 128]);
+  assert.deepEqual(drawScene(kernel, target, steps), drawScene(alone, target, steps));
+  assert.equal(posted, 1);
+  kernel.dispose();
+});
