@@ -3,6 +3,7 @@
 // interleaved: the time of each BitmapData draw of a display object, of
 // each frame, what the threads cost to start and hold, and what a shared
 // draw posts to them (docs/cpu-raster.md, "Threads").
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
@@ -22,6 +23,8 @@ export interface NodeBenchOptions {
   threads: number[];
   runs: number;
   json: boolean;
+  /** Whether to digest every draw's pixels, the warm-up's too. */
+  digest: boolean;
 }
 
 /** One configuration's run: its draws' and frames' times, and what it cost. */
@@ -39,6 +42,8 @@ interface Run {
   posting: number;
   textures: number;
   bands: number;
+  /** The digest of every draw's pixels, in order, with options.digest. */
+  digest: string;
 }
 
 const median = (values: number[]) => {
@@ -113,11 +118,13 @@ async function runOnce(
   }
 
   const draws: number[] = [];
+  const hash = options.digest ? createHash("sha256") : null;
   const snapshot = drawer.snapshot.bind(drawer);
   drawer.snapshot = (...args) => {
     const start = performance.now();
     const pixels = snapshot(...args);
     draws.push(performance.now() - start);
+    hash?.update(new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
     return pixels;
   };
   scripting.drawer = drawer;
@@ -160,6 +167,7 @@ async function runOnce(
     posting: counts.posting / measured,
     textures: counts.textures / measured,
     bands: drawer.threadBands,
+    digest: hash ? hash.digest("hex").slice(0, 16) : "",
   };
   player.destroy();
   drawer.destroy();
@@ -208,8 +216,14 @@ export async function benchNode(swf: Uint8Array, options: NodeBenchOptions): Pro
       postMs: median(all.map((run) => run.posting)),
       texturesKB: median(all.map((run) => run.textures)) / 1024,
       threadBands: median(all.map((run) => run.bands)),
+      digests: [...new Set(all.map((run) => run.digest))],
     };
   });
+  const digests = new Set(rows.flatMap((row) => row.digests));
+  if (digests.size > 1) {
+    process.exitCode = 1;
+  }
+
   if (options.json) {
     console.log(JSON.stringify(rows, null, 2));
     return;
@@ -238,5 +252,12 @@ export async function benchNode(swf: Uint8Array, options: NodeBenchOptions): Pro
         row.texturesKB.toFixed(0).padStart(12),
       ].join(" "),
     );
+  }
+
+  if (options.digest) {
+    console.log(`pixels' digest ${[...digests].join(" and ")}`);
+    if (digests.size > 1) {
+      console.log("the runs drew different pixels");
+    }
   }
 }
