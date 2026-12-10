@@ -36,7 +36,9 @@ npm install @swf2es/player-hosts
   is on the loopback.
 - `@swf2es/player-hosts/node`: `nodeSocketHost()`, flash.net.Socket over
   node's TCP and flash.net.SecureSocket over TLS, and `nodeWorkerHost()`,
-  flash.system.Worker on worker threads. TLS uses node's default and system
+  flash.system.Worker on worker threads, and `nodeRasterThreads()`, worker
+  threads the CPU drawer (`@swf2es/player/cpu`) draws a large draw's bands
+  on, which run `@swf2es/player-hosts/node-raster-thread`. TLS uses node's default and system
   trust stores, plus certificates the SWF adds to that socket. The node
   entry also exports `tlsSocket()` for hosts that provide their own TCP
   routing and permission checks.
