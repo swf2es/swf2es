@@ -88,6 +88,9 @@ node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triang
                               # each sample once, as the top-left rule read a sample at a time,
                               # flat fills blend as whole numbers, halved as their samples halved
                               # here, the same shaded sample by sample; malformed draws never trap
+node tests/fuzz/displace.ts [cases, 2000] [seed, 1]   # BitmapData's displacement map in native:
+                              # random filters, rects and maps give the JS reference's pixels bit
+                              # for bit or are refused, and params of random words never trap
 node tests/fuzz/domains.ts [steps, 3000] [seed, 1]   # drops, evictions, revivals and rebuilds of
                               # application domains change no module against a reference
 node tests/fuzz/recovery.ts [seeds, 20] [first seed, 1] [steps, 300]   # panics injected into
