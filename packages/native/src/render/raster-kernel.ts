@@ -530,13 +530,16 @@ export class RasterKernel {
   /** Fill `i`'s part in the layers: its op, its rectangle, and its blend, checked. */
   private note(i: number, op: number, rect: RasterRect | null, blend: RasterBlend | null): void {
     this.ops[i] = op;
-    this.rects[i * 4] = rect ? rect.x : 0;
-    this.rects[i * 4 + 1] = rect ? rect.y : 0;
-    this.rects[i * 4 + 2] = rect ? rect.width : 0;
-    this.rects[i * 4 + 3] = rect ? rect.height : 0;
     this.blends[i] = 0;
     this.blendRows[i] = null;
-    this.blendRowAt[i] = 0;
+    // A plain fill's rectangle is none, which `attempt` writes without reading these.
+    if (op !== 0 || blend) {
+      this.rects[i * 4] = rect ? rect.x : 0;
+      this.rects[i * 4 + 1] = rect ? rect.y : 0;
+      this.rects[i * 4 + 2] = rect ? rect.width : 0;
+      this.rects[i * 4 + 3] = rect ? rect.height : 0;
+    }
+
     if (!blend) {
       return;
     }
@@ -738,12 +741,16 @@ export class RasterKernel {
       words[f + 9] = held ? (held.solid ? 1 : held.width) : 0;
       words[f + 10] = held ? (held.solid ? 1 : held.height) : 0;
       words[f + 11] = this.stencils[i] as number;
-      words[f + 12] = this.ops[i] as number;
+      const op = this.ops[i] as number;
+      const blended = this.blends[i] as number;
+      words[f + 12] = op;
+      // A rectangle a layer's op or a fill blended straight has; a plain fill's none.
+      const rected = op !== 0 || blended !== 0;
       for (let k = 0; k < 4; k++) {
-        words[f + 13 + k] = (this.rects[i * 4 + k] as number) | 0;
+        words[f + 13 + k] = rected ? (this.rects[i * 4 + k] as number) | 0 : 0;
       }
 
-      words[f + 17] = this.blends[i] as number;
+      words[f + 17] = blended;
       const blendRows = this.blendRows[i];
       words[f + 18] = blendRows ? block : 0;
       if (blendRows) {

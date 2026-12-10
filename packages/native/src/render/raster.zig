@@ -270,8 +270,13 @@ pub const Blend = struct {
     fresh: bool = false,
     solid: bool = false,
     below: u8 = 0,
-    /// The layer's colour transform (LAYER_COLOR), or none.
-    transform: ?Transform = null,
+    /// The row of the layer's colour transform (LAYER_COLOR), or none: a row, not the
+    /// transform itself, whose vectors would make every Fill twice as large.
+    row: ?*const [16]f32 = null,
+
+    fn transform(b: *const Blend) ?Transform {
+        return if (b.row) |row| Transform.of(row) else null;
+    }
 
     /// GL's blending: none, the program's result replacing what is below; normal's and
     /// layer's, add's, screen's, multiply's onto an opaque target, an alpha mask's.
@@ -493,9 +498,9 @@ const Blending = struct {
     /// (LAYER_COLOR); then GL's blending of it and the bytes below, read as the blend reads a
     /// destination, or the program's formula of it and those bytes read as a texture's; the
     /// result rounded once to bytes, a half to even.
-    inline fn apply(b: *const Blend, front_in: F4, d: u32) u32 {
+    inline fn apply(b: *const Blend, transform: ?Transform, front_in: F4, d: u32) u32 {
         var front = front_in;
-        if (b.transform) |*t| {
+        if (transform) |*t| {
             if (front[3] > 0.0) {
                 var s = front / @as(F4, @splat(front[3]));
                 s[3] = front[3];
@@ -1300,9 +1305,13 @@ fn edge(v: *const Viewport, band: *Band, from: i32, to: i32, a: [2]i32, b: [2]i3
     const step = @divFloor(dx * v.f, den);
     const step_rest = dx * v.f - step * den;
     const into = if (down) band.left else band.right;
+    // Read once: the spans written could be the band's own fields, for all the compiler knows.
+    const lo = band.lo;
+    const hi = band.hi;
+    const top = band.top;
     var y = low;
     while (y < high) : (y += 1) {
-        into[@intCast(y - band.top)] = @intCast(std.math.clamp(x, band.lo, band.hi));
+        into[@intCast(y - top)] = @intCast(std.math.clamp(x, lo, hi));
         x += step;
         rest += step_rest;
         if (rest >= den) {
@@ -1544,6 +1553,7 @@ fn maskPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: 
     const stencil = fills[poly.fill].stencil;
     const depth = stencil.depth;
     const next = if (stencil.op == .push) depth +| 1 else depth -| 1;
+    const ox = band.x;
     var y = from;
     while (y < to) : (y += 1) {
         const at: usize = @intCast(y - band.top);
@@ -1551,7 +1561,7 @@ fn maskPoly(v: *const Viewport, scene: *const Scene, fills: []const Fill, band: 
         const r = band.right[at];
         if (l >= r) continue;
 
-        recount(band.counts(y)[@intCast(l + band.x)..@intCast(r + band.x)], depth, next);
+        recount(band.counts(y)[@intCast(l + ox)..@intCast(r + ox)], depth, next);
     }
 }
 
@@ -1569,6 +1579,7 @@ fn blendPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills
 
     spans(v, scene, band, poly, from, to);
     const blend = &fill.blend.?;
+    const layer_transform = blend.transform();
     const ox = band.x;
     const masked = poly.kind == .tested;
     const depth = fill.stencil.depth;
@@ -1602,7 +1613,7 @@ fn blendPoly(v: *const Viewport, into: *const Target, scene: *const Scene, fills
             for (band.row(y)[@intCast(a)..@intCast(b)], 0..) |*d, k| {
                 const at_x = sx + @as(i32, @intCast(k));
                 const front: F4 = if (textured) |*t| t.source(at_x) orelse @splat(0.0) else exact.source(at_x);
-                d.* = Blending.apply(blend, front, d.*);
+                d.* = Blending.apply(blend, layer_transform, front, d.*);
             }
 
             if (!masked) break;
@@ -1677,6 +1688,7 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
     const rows = bandRows(rect, top, bottom);
     // GL's blending of nothing onto a pixel gives it back, but an alpha mask's, which clears it.
     const keeps = blend.gl != .off and blend.gl != .alpha_mask;
+    const layer_transform = blend.transform();
     const r: i32 = rect.x + rect.width;
     var y = rows[0];
     while (y < rows[1]) : (y += 1) {
@@ -1698,7 +1710,7 @@ fn compositeLayer(lower: []u32, counts: []const u8, upper: []const u32, width: u
                 var front = fetch(f);
                 // A pixel of no alpha is none, whatever else it holds (compositeFragment).
                 if (front[3] == 0.0) front = @splat(0.0);
-                lower[at + i] = Blending.apply(blend, front, lower[at + i]);
+                lower[at + i] = Blending.apply(blend, layer_transform, front, lower[at + i]);
             }
 
             if (depth == 0) break;
@@ -1834,16 +1846,22 @@ const Drawing = struct {
         const whole: Rect = .{ .width = v.w, .height = v.h };
 
         // The layers, the target first, and the one each fill lies in: the target, or the layer
-        // pushed last and not yet popped.
+        // pushed last and not yet popped; with no layer, none, every fill the target's (levelOf),
+        // as a lookup for each polygon costs a small draw's time.
         const levels = try gpa.alloc(Level, pushes + 1);
         errdefer gpa.free(levels);
-        const level_of = try gpa.alloc(u32, fills.len);
-        errdefer gpa.free(level_of);
+        const level_of: []u32 = if (pushes == 0) &.{} else try gpa.alloc(u32, fills.len);
+        errdefer if (pushes != 0) gpa.free(level_of);
         var deepest: u32 = 0;
         // The most samples a side a layer is halved to, which the bands' rows lie on whole blocks of.
         var coarsest: u32 = 1;
-        {
-            levels[0] = .{ .rect = whole, .on = whole, .cover = whole, .t = t.*, .v = v, .depth = 0 };
+        levels[0] = .{ .rect = whole, .on = whole, .cover = whole, .t = t.*, .v = v, .depth = 0 };
+        if (pushes == 0) {
+            // A pop of no layer is refused.
+            for (fills) |*fill| {
+                if (fill.op == .pop) return error.InvalidParams;
+            }
+        } else {
             const open = try gpa.alloc(u32, pushes + 1);
             defer gpa.free(open);
             open[0] = 0;
@@ -1908,7 +1926,7 @@ const Drawing = struct {
             defer gpa.free(flags);
             const verts: Vertices = .{ .x = xs, .y = ys, .at = at, .flags = flags };
             for (fills, 0..) |*fill, index| {
-                const level = &levels[level_of[index]];
+                const level = &levels[levelOf(level_of, index)];
                 if (fill.op != .fill) {
                     scene.polys[scene.count] = .{
                         .p0 = @splat(@splat(0)),
@@ -1950,7 +1968,7 @@ const Drawing = struct {
         @memset(starts, 0);
         const polys = scene.polys[0..scene.count];
         for (polys) |*p| {
-            const reach = bandsOf(p, levels[level_of[p.fill]].rect.y, v.h, band_rows) orelse continue;
+            const reach = bandsOf(p, levels[levelOf(level_of, p.fill)].rect.y, v.h, band_rows) orelse continue;
             starts[reach[0] + 1] +%= 1;
             starts[reach[1] + 2] -%= 1;
         }
@@ -1971,7 +1989,7 @@ const Drawing = struct {
             defer gpa.free(next);
             @memcpy(next, starts[0..bands]);
             for (polys, 0..) |*p, index| {
-                const reach = bandsOf(p, levels[level_of[p.fill]].rect.y, v.h, band_rows) orelse continue;
+                const reach = bandsOf(p, levels[levelOf(level_of, p.fill)].rect.y, v.h, band_rows) orelse continue;
                 for (reach[0]..reach[1] + 1) |b| {
                     refs[next[b]] = @intCast(index);
                     next[b] += 1;
@@ -1985,10 +2003,11 @@ const Drawing = struct {
         const stencil: []u8 = if (stencilled) try gpa.alloc(u8, band_rows * width) else &.{};
         errdefer if (stencil.len != 0) gpa.free(stencil);
         // A band of samples, and of counts, for each depth of layers.
-        const layer_samples = try gpa.alloc([]u32, deepest);
-        errdefer gpa.free(layer_samples);
-        const layer_counts = try gpa.alloc([]u8, deepest);
-        errdefer gpa.free(layer_counts);
+        // None allocated for a draw of no layers, as each allocation costs a small draw's time.
+        const layer_samples: [][]u32 = if (deepest == 0) &.{} else try gpa.alloc([]u32, deepest);
+        errdefer if (deepest != 0) gpa.free(layer_samples);
+        const layer_counts: [][]u8 = if (deepest == 0) &.{} else try gpa.alloc([]u8, deepest);
+        errdefer if (deepest != 0) gpa.free(layer_counts);
         var made: usize = 0;
         errdefer for (0..made) |k| {
             gpa.free(layer_samples[k]);
@@ -2030,15 +2049,15 @@ const Drawing = struct {
             d.gpa.free(s);
             if (c.len != 0) d.gpa.free(c);
         }
-        d.gpa.free(d.layer_counts);
-        d.gpa.free(d.layer_samples);
+        if (d.layer_counts.len != 0) d.gpa.free(d.layer_counts);
+        if (d.layer_samples.len != 0) d.gpa.free(d.layer_samples);
         if (d.band.stencil.len != 0) d.gpa.free(d.band.stencil);
         d.gpa.free(d.band.samples);
         d.gpa.free(d.refs);
         d.gpa.free(d.starts);
         if (d.scene.clipped.len != 0) d.gpa.free(d.scene.clipped);
         d.gpa.free(d.scene.polys);
-        d.gpa.free(d.level_of);
+        if (d.level_of.len != 0) d.gpa.free(d.level_of);
         d.gpa.free(d.levels);
     }
 
@@ -2060,6 +2079,7 @@ const Drawing = struct {
         // `d`, which outlives the call, or with the fill inlined here (some 700 bytes more), small
         // fills measured a twentieth slower (15.5 µs for 14.8, 64 by 64 pixels at 2 samples a side).
         const t = d.t;
+        const v = d.v;
         const scene = d.scene;
         var band = d.band;
         const n: usize = t.samples;
@@ -2077,7 +2097,7 @@ const Drawing = struct {
         for (d.refs[d.starts[d.next]..d.starts[d.next + 1]]) |index| {
             const poly = &polys[index];
             const fill = &d.fills[poly.fill];
-            const level = &d.levels[d.level_of[poly.fill]];
+            const level = &d.levels[levelOf(d.level_of, poly.fill)];
             switch (poly.kind) {
                 .push => clearLayer(d.samplesAt(&band, level.depth), d.countsAt(&band, level.depth), width, band.top, band.bottom, level.on),
                 .pop => {
@@ -2086,26 +2106,25 @@ const Drawing = struct {
                     compositeLayer(d.samplesAt(&band, level.depth - 1), d.countsAt(&band, level.depth - 1), upper, width, band.top, band.bottom, level.cover, &fill.blend.?, fill.stencil.depth);
                 },
                 else => {
-                    // The band of the layer it lies in: its rows and columns from the layer's
-                    // corner, its samples where they lie on the target.
-                    var on = band;
-                    if (level.depth != 0) {
-                        on.samples = d.samplesAt(&band, level.depth);
-                        on.stencil = d.countsAt(&band, level.depth);
-                        on.top = band.top - level.rect.y;
-                        on.bottom = band.bottom - level.rect.y;
-                        on.x = level.rect.x;
-                        on.lo = level.on.x - level.rect.x;
-                        on.hi = level.on.x + level.on.width - level.rect.x;
+                    if (level.depth == 0) {
+                        drawPoly(&v, &t, &scene, d.fills, &band, poly, fill, exact_only);
+                        continue;
                     }
 
-                    if (poly.kind == .mask) {
-                        @call(.never_inline, maskPoly, .{ &level.v, &scene, d.fills, &on, poly });
-                    } else if (fill.blend != null) {
-                        @call(.never_inline, blendPoly, .{ &level.v, &level.t, &scene, d.fills, &on, poly });
-                    } else {
-                        @call(.never_inline, fillPoly, .{ &level.v, &level.t, &scene, d.fills, &on, poly, exact_only });
-                    }
+                    // The band of the layer it lies in: its rows and columns from the layer's
+                    // corner, its samples where they lie on the target. Its viewport and target
+                    // copied to the call's own, as the target's are.
+                    var on = band;
+                    on.samples = d.samplesAt(&band, level.depth);
+                    on.stencil = d.countsAt(&band, level.depth);
+                    on.top = band.top - level.rect.y;
+                    on.bottom = band.bottom - level.rect.y;
+                    on.x = level.rect.x;
+                    on.lo = level.on.x - level.rect.x;
+                    on.hi = level.on.x + level.on.width - level.rect.x;
+                    const lv = level.v;
+                    const lt = level.t;
+                    drawPoly(&lv, &lt, &scene, d.fills, &on, poly, fill, exact_only);
                 },
             }
         }
@@ -2122,6 +2141,22 @@ const Drawing = struct {
         return .{ .first = first, .pixels = samples[0 .. count * t.width] };
     }
 };
+
+/// Polygon `poly` of `fill` drawn into `band`: a mask's, a fill blended straight, or a fill.
+inline fn drawPoly(v: *const Viewport, t: *const Target, scene: *const Scene, fills: []const Fill, band: *Band, poly: *const Poly, fill: *const Fill, exact_only: bool) void {
+    if (poly.kind == .mask) {
+        @call(.never_inline, maskPoly, .{ v, scene, fills, band, poly });
+    } else if (fill.blend != null) {
+        @call(.never_inline, blendPoly, .{ v, t, scene, fills, band, poly });
+    } else {
+        @call(.never_inline, fillPoly, .{ v, t, scene, fills, band, poly, exact_only });
+    }
+}
+
+/// The level fill `index` lies in, of a draw's `level_of`: the target's in a draw of no layers.
+inline fn levelOf(level_of: []const u32, index: usize) u32 {
+    return if (level_of.len == 0) 0 else level_of[index];
+}
 
 /// The bands from the first to the last that polygon `p` reaches, its rows its layer's from
 /// `top`, the layer's corner's row on the target; none where it lies past the target's `rows`.
@@ -2251,7 +2286,7 @@ fn rasterDraw(address: usize) callconv(.c) usize {
                 .fresh = (r.blend >> 12) & 1 != 0,
                 .solid = (r.blend >> 13) & 1 != 0,
                 .below = @truncate(r.blend >> 14),
-                .transform = if (r.blend_row == 0) null else Transform.of(@ptrFromInt(r.blend_row)),
+                .row = if (r.blend_row == 0) null else @ptrFromInt(r.blend_row),
             };
         }
 
@@ -3447,7 +3482,7 @@ test "a composite reads what is below as its blend mode does" {
     // The layer's colour transform on its straight colour: half its alpha, then normal.
     var halved = identity;
     halved[11] = 0.5;
-    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(.{ .gl = .over, .transform = Transform.of(&halved) }, 0, 1) }, &out, band_samples);
+    try draw(testing.allocator, &t, &.{ pushOf(&row, rect), fillOf(&whole, &grey, 0), popOf(.{ .gl = .over, .row = &halved }, 0, 1) }, &out, band_samples);
     try testing.expectEqual(@as(u32, 0xff5a738d), out[0]);
 }
 
@@ -3597,7 +3632,7 @@ test "layers draw the same in bands of any height, and sample by sample" {
                 .fresh = random.boolean(),
                 .solid = random.boolean(),
                 .below = random.uintLessThan(u8, 4),
-                .transform = if (random.boolean()) Transform.of(&rows[5]) else null,
+                .row = if (random.boolean()) &rows[5] else null,
             };
         }
 
