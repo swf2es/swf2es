@@ -73,6 +73,8 @@ interface Result {
   unpopped: number;
   crossed: number;
   cleared: number;
+  /** Masks whose draws span bands of the kernel's. */
+  banded: number;
   /** The CPU backend's: channels not the GPU's, scenes left out or refused. */
   backendWrong: number;
   backendHalvedWrong: number;
@@ -118,7 +120,7 @@ const { value, exception } = await withPage(
     const WRAP_BITS = [R.CLAMP, R.REPEAT, R.MIRROR];
     const RASTER_BITS = [0, RASTER_REPEAT, RASTER_MIRROR];
     const PAINTS = ["one colour", "three colours", "bitmap", "linear", "radial"];
-    const MASK_PAINTS = [...PAINTS, "texture gone", "mesh", "stage's pixel"];
+    const MASK_PAINTS = [...PAINTS, "texture gone", "mesh", "plane", "shaded", "stage's pixel"];
 
     /** A texture in both registries, which must name it alike. */
     function both(add) {
@@ -319,7 +321,8 @@ const { value, exception } = await withPage(
       }
 
       const name = MASK_PAINTS[paint];
-      const colors = new Uint32Array(name === "mesh" ? 0 : count);
+      const meshes = name === "mesh" || name === "plane" || name === "shaded";
+      const colors = new Uint32Array(meshes ? 0 : count);
       const alpha = [255, 255, 128, below(256)][below(4)];
       const one = () => ((alpha << 24) | below(1 << 24)) >>> 0;
       const first = name === "one colour" || name === "three colours" ? one() : (alpha << 24 | 0xffffff) >>> 0;
@@ -342,7 +345,7 @@ const { value, exception } = await withPage(
 
       const draw = { positions, colors, indices: Uint32Array.from(indices), m, ct, paint: name,
         snap: rand() < 0.2, texels: null, depths: null, texture: -1, sampler: 0, flags: 0, named: null,
-        ramp: null, focal: 0, least: 0 };
+        ramp: null, focal: 0, least: 0, stage };
       const wrap = below(3);
       // Where the texels lie: the stage's points through a map of the paint's own.
       const mapped = (t) => {
@@ -393,7 +396,10 @@ const { value, exception } = await withPage(
         }
 
         case "mesh":
-          // drawTriangles' triangles: its u, v and t, no colours, and the mesh program's flag.
+        case "plane":
+        case "shaded":
+          // drawTriangles' triangles: its u, v and t, no colours, and the flag of the mesh
+          // program, of a mesh read from a kept output, or of a shader's.
           draw.texels = new Float32Array(points.length);
           draw.depths = new Float32Array(count).fill(1);
           for (let i = 0; i < points.length; i++) {
@@ -401,7 +407,7 @@ const { value, exception } = await withPage(
           }
 
           draw.texture = bitmap.handle.id;
-          draw.sampler = [R.MESH, R.MESH | R.SMOOTH, R.PLANE, R.SHADED][below(4)];
+          draw.sampler = name === "plane" ? R.PLANE : name === "shaded" ? R.SHADED : [R.MESH, R.MESH | R.SMOOTH][below(2)];
           break;
         case "stage's pixel":
           // A collapsed repeating bitmap's fill, which the stage fill program alone draws.
@@ -482,7 +488,7 @@ const { value, exception } = await withPage(
     const result = { renderer, subpixelBits, stencilBits: gl.getParameter(gl.STENCIL_BITS), cases: ${cases},
       channels: 0, wrong: 0, furthest: 0, wrongCases: 0, drawn: 0, drawnCases: 0, kept: 0, keptCases: 0,
       halved: 0, halvedWrong: 0, masks: 0, empty: 0, maskDraws: 0, past: 0, depths: [0, 0, 0, 0, 0, 0],
-      within: {}, maskPaints: {}, kinds: {}, unpopped: 0, crossed: 0, cleared: 0,
+      within: {}, maskPaints: {}, kinds: {}, unpopped: 0, crossed: 0, cleared: 0, banded: 0,
       backendWrong: 0, backendHalvedWrong: 0, backendLeftOut: 0, examples: [] };
 
     for (let k = 0; k < ${cases}; k++) {
@@ -490,9 +496,10 @@ const { value, exception } = await withPage(
       // One scene in forty nests masks to the stencil's last counts and past them; one in eight
       // is of commands written by hand; the rest are a view's, planned.
       const kind = k % 40 === 17 ? "to 255 and past" : k % 8 === 5 ? "by hand" : "planned";
-      // One in three of those by hand is of more samples than the kernel draws at a time, so
-      // that what its masks leave counted in one band meets the next band's.
-      const large = kind === "by hand" && (k >> 3) % 3 === 0;
+      // One in three of those by hand, and one in sixteen planned, is of more samples than the
+      // kernel draws at a time, so that what its masks leave counted in one band meets the next
+      // band's.
+      const large = kind === "by hand" ? (k >> 3) % 3 === 0 : kind === "planned" && k % 16 === 3;
       const w = large ? Math.floor((260 + below(60)) / n) : 2 + below(Math.floor(96 / n));
       const h = large ? Math.floor((260 + below(60)) / n) : 2 + below(Math.floor(96 / n));
       const draws = [];
@@ -758,6 +765,21 @@ const { value, exception } = await withPage(
             }
 
             result.empty += triangles === 0 ? 1 : 0;
+            // Whether its draws span bands: the kernel draws 65536 samples' rows at a time.
+            const band = Math.floor(65536 / (w * n));
+            let top = Infinity;
+            let bottom = -Infinity;
+            for (let i = first; i < end; i++) {
+              const draw = byEntry.get(i);
+              for (let v = 1; draw && v < draw.stage.length; v += 2) {
+                top = Math.min(top, draw.stage[v] * n);
+                bottom = Math.max(bottom, draw.stage[v] * n);
+              }
+            }
+
+            top = Math.max(0, top);
+            bottom = Math.min(h * n - 1, bottom);
+            result.banded += top < bottom && Math.floor(top / band) !== Math.floor(bottom / band) ? 1 : 0;
           } else if (op === R.STENCIL_POP) {
             depth--;
           } else if (op === R.RUN && depth > 0) {
@@ -848,7 +870,7 @@ console.log(
   `  ${result.masks} masks of ${result.maskDraws} draws, ${result.empty} of no triangles, ${result.past} left out past 255; ${result.kept} samples another colour without the masks, in ${result.keptCases} scenes; scenes by their deepest mask: ${result.depths[0]} of none, ${result.depths[1]} of 1, ${result.depths[2]} of 2, ${result.depths[3]} of 3 to 8, ${result.depths[4]} of 9 to 254, ${result.depths[5]} of 255 or more`,
 );
 console.log(
-  `  commands by hand: ${result.unpopped} scenes with a mask never popped, ${result.crossed} with one popped by other draws, ${result.cleared} cleared under a mask`,
+  `  commands by hand: ${result.unpopped} scenes with a mask never popped, ${result.crossed} with one popped by other draws, ${result.cleared} cleared under a mask; ${result.banded} masks across bands`,
 );
 console.log(
   `  through the CPU backend: ${result.backendWrong} sample channels and ${result.backendHalvedWrong} halved channels differ, ${result.backendLeftOut} scenes left out or refused`,
@@ -893,9 +915,15 @@ for (const paint of ["one colour", "three colours", "bitmap", "linear", "radial"
   assert.ok((result.within[paint] ?? 0) > scenes / 10, `fills of ${paint} were drawn within masks`);
 }
 
-for (const paint of ["bitmap", "linear", "radial", "texture gone", "mesh", "stage's pixel"]) {
+for (const paint of ["bitmap", "linear", "radial", "texture gone", "stage's pixel"]) {
   assert.ok((result.maskPaints[paint] ?? 0) > scenes / 10, `masks were of ${paint}`);
 }
+
+for (const paint of ["mesh", "plane", "shaded"]) {
+  assert.ok((result.maskPaints[paint] ?? 0) > scenes / 20, `masks were of ${paint}`);
+}
+
+assert.ok(scenes < 200 || result.banded > scenes / 6, "masks spanned bands");
 
 assert.equal(result.backendLeftOut, 0, "the CPU backend drew every scene");
 if (!gpu) {

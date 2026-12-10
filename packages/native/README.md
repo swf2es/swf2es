@@ -218,6 +218,25 @@ and lower them again as it is popped; a fill within masks is drawn on the
 samples that hold their count. The renderer's scroll rectangles and text
 gutters are such masks, of a unit quad under a row.
 
+A layer is fills of its own too: `layer(rect, view, stage)` begins one
+over a rectangle of the target's samples, clear and of no masks, which
+the fills named after it are drawn into, through its own `view` and
+`stage` as the WebGL backend's `drawInto` sets them; and
+`composite(blend, masks, coarse)` ends the last one begun, composited
+onto the target or layer below over its rectangle cut to that one's,
+within `masks` there. A `RasterBlend` names GL's blending (none, normal's,
+add's, screen's, multiply's or an alpha mask's, `RASTER_GL_*`) or the
+composite program's mode, with its flags (a layer drawn for its mode
+alone, the bitmap of a filter, what is below it read as such a layer
+does) and the row of a colour transform; `coarse` 2 or 4 halves the
+layer to blocks of that many samples a side first, as a filtered layer
+of no filters is at a bitmap's pixels. A fill given a blend and a
+scissor is drawn straight onto what is below in that mode, as
+`blendsDirect` draws a layer of one flat fill. Each depth of layers
+keeps a band of its own, so the instance never holds a layer either;
+4095 are open at once at most, and a layer never composited draws
+nothing.
+
 The instance keeps a copy of each texture a draw named, by its
 `id`, and a later draw copies its pixels in again only where its
 `generation`, `version` or size is another (`holdsTexture`), until
@@ -296,6 +315,12 @@ tests draw with, sample for sample:
   compared for equality, so a mask popped by other triangles than pushed
   it leaves counts behind as the GPU's does, and a count stays within a
   byte;
+- a layer's composite is the composite program's (`compositeFragment`,
+  `BLEND_FRONT`) in f32, operation for operation: a texel read as
+  `byte * 256` by the float nearest 1/65280, a mix as `a * (y - x) + x`,
+  and the result rounded to a byte, ties to even; GL's blendings take the
+  byte below as `byte * 257 / 65535`. A layer halved to blocks is each
+  block's mean rounded a half up, as a filter's halving pass has it;
 - the halving rounds the mean of four samples to nearest, a half up, in
   whole numbers, as the WebGL backend halves a draw's samples.
 
@@ -327,7 +352,15 @@ as deep as a view goes and, some, to the 255 a stencil counts and past
 it, with fills of every paint within and between them; and scenes of
 commands no planner writes, masks never popped, popped by other draws,
 and cleared under; by the kernel driven by hand and through the CPU
-backend. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
+backend. `node tests/player/raster-blends.ts [--gpu] [cases]` does so for
+layers, through the CPU backend: layers as the view makes them, in every
+blend mode and as alpha masks, nested, within masks and holding them,
+under colour transforms, fresh, reading below and solid, over rectangles
+within, across and past the target and over several bands, filtered
+layers of no filters halved to a bitmap's pixels, some held, and layers
+of one flat fill drawn straight; and commands no planner writes; each
+formula mutated in turn, which must change the samples of the scenes that
+hold it. `node tests/fuzz/raster.ts [cases] [seed]` holds it to what is
 known without a GPU: meshes whose triangles share edges cover each sample
 once, as the top-left rule read a sample at a time in whole numbers, and
 those a side of the target cuts do but within a sub-pixel unit and a half
@@ -339,8 +372,11 @@ as two textures is refused; a gradient's fill whose vertices lie at one
 place is that entry's colour, along a ramp and out from a focal point;
 masks and flat fills within the target are what a stencil kept here a
 sample at a time makes of them, to 255 masks deep and at counts that are
-not the masks pushed;
-and malformed draws, through the wrapper and
+not the masks pushed; opaque fills in layers nested at any depth are
+those fills cut to the layers' rectangles, and a layer never composited
+draws nothing;
+and malformed draws and layers, unbalanced, past the 4095 the kernel takes
+or past the memory, through the wrapper and
 as random words given to the module, are refused or drawn a band at a
 time without a trap. `node --test
 tests/unit/native-raster.test.ts` reads small cases, and `zig build test`

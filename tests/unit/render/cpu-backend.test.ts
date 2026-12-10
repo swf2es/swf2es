@@ -1,8 +1,9 @@
 // The renderer's CPU backend (@swf2es/render/cpu): what it supports of a
 // frame's commands, and how it draws scene lists built by hand through the
 // raster kernel, as the WebGL backend draws them into a BitmapData, a
-// gradient's ramp built from its record as rampOf builds it, and masks
-// counted as its stencil counts them. Its
+// gradient's ramp built from its record as rampOf builds it, masks
+// counted as its stencil counts them, and layers composited in each blend
+// mode as its composite program and blending compose them. Its
 // exactness against the GPU is the checking drawer's (?drawer=check), and
 // the kernel's own against SwiftShader tests/player/raster-kernel.ts's.
 import assert from "node:assert/strict";
@@ -18,18 +19,29 @@ import {
 import { CpuBackend } from "../../../packages/render/dist/cpu/index.js";
 import {
   ADD,
+  ALPHA_MASK,
+  BLUR,
   CLEAR,
+  COMPOSITE,
   type ColorRow,
   Commands,
+  DIFFERENCE,
+  ERASE,
+  FILTER,
   Filters,
   Geometries,
   type GeometryData,
+  HELD,
+  KERNEL,
   Keeps,
+  LAYER_POP,
+  LAYER_PUSH,
   MASK_BEGIN,
   MASK_POP,
   MASK_USE,
   MESH,
   MIRROR,
+  MULTIPLY,
   NORMAL,
   PLANE,
   plan,
@@ -286,8 +298,187 @@ test("it refuses every other command, flag and kind of fill", () => {
     const layer = f.scene.layerBegin(-1, -1, 0, true);
     f.scene.layerRect(layer, 0, 0, 2, 2);
     fill(f, rectangle(0, 0, 2, 2));
-    f.scene.layerEnd(ADD, -1);
-  }, "a layer");
+    f.scene.layerEnd(KERNEL, -1);
+  }, "a layer in a shader's blend");
+  refused((f) => {
+    const layer = f.scene.layerBegin(0);
+    f.scene.layerRect(layer, 0, 0, 2, 2);
+    fill(f, rectangle(0, 0, 2, 2));
+    f.filters.add(BLUR, [4, 4, 1]);
+    f.scene.layerEnd(NORMAL, -1, f.filters.close());
+  }, "a filtered layer whose filters it does not run");
+  refused((f) => f.scene.keptLayer(0, NORMAL, -1, 0, 0, 2, 2), "a kept output");
+});
+
+test("it refuses layers' commands no planner writes: a pop of no push, a CLEAR in a layer", () => {
+  const f = frame();
+  fill(f, rectangle(0, 0, 2, 2));
+  const params = f.commands.param8(0, 0, 2, 2, 0, 0, -1, -1);
+  const supported = (ops: number[][]) => {
+    f.commands.reset();
+    for (const op of ops) {
+      f.commands.push(op[0], op[1], op[2], op[3]);
+    }
+
+    return f.backend.supports(f.commands, f.scene, f.rows, f.geometries, f.textures);
+  };
+  assert.ok(
+    supported([
+      [LAYER_PUSH, params, 2, 0],
+      [RUN, 0, 1, NORMAL],
+      [LAYER_POP, DIFFERENCE, -1, -1],
+    ]),
+  );
+  // A layer never popped draws nothing of itself, as on the GPU, which never composites it.
+  assert.ok(
+    supported([
+      [LAYER_PUSH, params, 2, 0],
+      [RUN, 0, 1, NORMAL],
+    ]),
+  );
+  assert.ok(
+    !supported([
+      [RUN, 0, 1, NORMAL],
+      [LAYER_POP, NORMAL, -1, -1],
+    ]),
+  );
+  assert.ok(
+    !supported([
+      [LAYER_PUSH, params, 2, 0],
+      [CLEAR, f.commands.param4(0, 0, 0, 0), 0, 0],
+    ]),
+  );
+  assert.ok(!supported([[COMPOSITE, f.commands.param5(0, 0, 2, 2, 0), NORMAL, -1]]));
+  // FILTER with no filters, and no filters given, nor outside a layer.
+  assert.ok(
+    !supported([
+      [LAYER_PUSH, params, 1, 0],
+      [FILTER, 0, 0, 0],
+      [LAYER_POP, NORMAL, -1, -1],
+    ]),
+  );
+  assert.ok(!supported([[FILTER, 0, 0, 0]]));
+});
+
+/** A layer over the whole of a `width` by `height` target holding `data`, ended in `mode`. */
+function layered(
+  f: Frame,
+  data: GeometryData,
+  mode: number,
+  width: number,
+  height: number,
+  row = -1,
+) {
+  const layer = f.scene.layerBegin(-1, -1, undefined, true);
+  f.scene.layerRect(layer, 0, 0, width, height);
+  fill(f, data);
+  f.scene.layerEnd(mode, row);
+}
+
+test("a layer is composited in its blend mode as the GPU's composite computes it", () => {
+  // Grey over 0x336699: multiply, by GL's blending onto the opaque stage or by the program
+  // onto one that is not, which reads the straight colour below; the program's difference; an
+  // alpha mask's d × sa; an erase.
+  const grey = rectangle(0, 0, 1, 1, 0xff808080);
+  const cases: [number, number, number][] = [
+    [MULTIPLY, 0xff336699, 0xff1a334d],
+    [MULTIPLY, 0xfe336699, 0xff1a344d],
+    [DIFFERENCE, 0xff336699, 0xff4d1a19],
+    [ALPHA_MASK, 0xff336699, 0xff336699],
+    [ERASE, 0xff336699, 0],
+  ];
+  for (const [mode, background, expected] of cases) {
+    const f = frame();
+    layered(f, grey, mode, 1, 1);
+    assert.deepEqual(draw(f, 1, 1, 1, background), [expected], `mode ${mode}`);
+    assert.equal(f.backend.unsupported + f.backend.refused, 0);
+  }
+
+  // Under its colour transform, its alpha halved, on its straight colour.
+  const f = frame();
+  const row = f.rows.add(1, 0, 0, 1, 0, 0, {
+    rMul: 1,
+    gMul: 1,
+    bMul: 1,
+    aMul: 0.5,
+    rAdd: 0,
+    gAdd: 0,
+    bAdd: 0,
+    aAdd: 0,
+  });
+  layered(f, grey, NORMAL, 1, 1, row);
+  assert.deepEqual(draw(f, 1, 1, 1, 0xff336699), [0xff5a738d]);
+});
+
+test("a layer of one flat fill in a mode the GPU draws straight is drawn so, within the layer", () => {
+  // Add onto 0x204060 of half-alpha blue-ish: each channel its shade's own, not rounded first.
+  const f = frame();
+  const layer = f.scene.layerBegin();
+  f.scene.layerRect(layer, 1, 0, 2, 1);
+  fill(f, { ...rectangle(0, 0, 4, 1, 0x80ff8040), flat: true });
+  f.scene.layerEnd(ADD, -1);
+  assert.deepEqual(draw(f, 4, 1, 1, 0xff204060), [0xff204060, 0xff4080e0, 0xff4080e0, 0xff204060]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
+});
+
+test("a filtered layer of no filters, held or not, is halved to the bitmap's pixels first", () => {
+  // Half a pixel's samples white: difference over white, a sample at a time, is half black;
+  // halved first, a white of half alpha, 1 − 128/255 of the white below.
+  const halved = (filtered: boolean, held: boolean) => {
+    const f = frame();
+    const layer = f.scene.layerBegin(filtered ? 0 : -1, -1, undefined, !filtered);
+    f.scene.layerRect(layer, 0, 0, 2, 2);
+    fill(f, rectangle(0, 0, 0.5, 1));
+    if (!held) {
+      // A layer within it, which no held layer holds: halved by its FILTER instead.
+      const inner = f.scene.layerBegin(-1, -1, undefined, true);
+      f.scene.layerRect(inner, 0, 0, 2, 2);
+      f.scene.layerEnd(NORMAL, -1);
+    }
+
+    f.scene.layerEnd(DIFFERENCE, -1, filtered ? f.filters.close() : -1);
+    const pixels = draw(f, 1, 1, 2, WHITE);
+    const ops = Array.from(
+      f.commands.ops.filter((_, i) => i % 4 === 0 && i < f.commands.length * 4),
+    );
+    assert.equal(ops.includes(HELD), filtered && held);
+    assert.equal(ops.includes(FILTER), filtered && !held);
+    assert.equal(f.backend.unsupported + f.backend.refused, 0);
+    return pixels;
+  };
+  assert.deepEqual(halved(false, false), [0xff808080]);
+  assert.deepEqual(halved(true, false), [0xff7f7f7f]);
+  assert.deepEqual(halved(true, true), [0xff7f7f7f]);
+  // Off the bitmap's pixels it is not drawn.
+  const f = frame();
+  const layer = f.scene.layerBegin(0);
+  f.scene.layerRect(layer, 1, 0, 2, 2);
+  fill(f, rectangle(0, 0, 0.5, 1));
+  f.scene.layerEnd(DIFFERENCE, -1, f.filters.close());
+  assert.deepEqual(draw(f, 2, 1, 2, WHITE), [0, 0]);
+  assert.equal(f.backend.unsupported, 1);
+});
+
+test("a layer's masks count from none, and its composite is kept to the masks below it", () => {
+  const f = frame();
+  /** A mask of `data` begun: its draw's entry. */
+  const mask = (data: GeometryData) => {
+    f.scene.marker(MASK_BEGIN);
+    const first = f.scene.length;
+    fill(f, data);
+    f.scene.marker(MASK_USE, first, 1);
+    return first;
+  };
+  const outer = mask(rectangle(0, 0, 3, 1));
+  const layer = f.scene.layerBegin(-1, -1, undefined, true);
+  f.scene.layerRect(layer, 0, 0, 4, 1);
+  const inner = mask(rectangle(1, 0, 4, 1));
+  fill(f, rectangle(0, 0, 4, 1, 0xff0000ff));
+  f.scene.marker(MASK_POP, inner, 1);
+  f.scene.layerEnd(NORMAL, -1);
+  f.scene.marker(MASK_POP, outer, 1);
+  assert.deepEqual(draw(f, 4, 1), [0, RED, RED, 0]);
+  assert.equal(f.backend.unsupported + f.backend.refused, 0);
 });
 
 test("a fill is drawn under its row's transform, on the GPU's sample grid", () => {

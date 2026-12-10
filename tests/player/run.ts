@@ -91,6 +91,7 @@ const CPU_CASES = [
   "filter-distances",
   "displacement-draw",
   "avm1-drawing-swf8",
+  "text-autosize-text-later",
   // Slice 2b, gradients.
   "draw-gradients",
   "line-close",
@@ -98,6 +99,9 @@ const CPU_CASES = [
   "draw-clips",
   "hidden-render-groups",
   "text-snapshot-selection",
+  // Slice 4a, blend layers.
+  "draw-root-blend",
+  "blend-nested-invert",
 ];
 
 /**
