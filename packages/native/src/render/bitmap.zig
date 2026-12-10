@@ -111,12 +111,17 @@ export fn displaceFilter(address: usize) usize {
     const p = &params;
     if (!displacement.valid(p)) return 0;
     const n = displacement.bytes(p);
-    if (!holds(p.pixels, n.pixels, @alignOf(u32)) or !holds(p.map, n.map, @alignOf(u32)) or !holds(p.out, n.out, @alignOf(u32))) return 0;
-    if (n.acc > 0 and !holds(p.acc, n.acc, @alignOf(@Vector(4, u32)))) return 0;
-    const pixels = @as([*]const u32, @ptrFromInt(p.pixels))[0 .. n.pixels / 4];
-    const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. n.map / 4];
-    const out = @as([*]u32, @ptrFromInt(p.out))[0 .. n.out / 4];
-    const acc: []@Vector(4, u32) = if (n.acc > 0) @as([*]@Vector(4, u32), @ptrFromInt(p.acc))[0 .. n.acc / 16] else &.{};
+    // Sizes past the address space are refused here, not wrapped.
+    const pixel_bytes = std.math.cast(usize, n.pixels) orelse return 0;
+    const map_bytes = std.math.cast(usize, n.map) orelse return 0;
+    const out_bytes = std.math.cast(usize, n.out) orelse return 0;
+    const acc_bytes = std.math.cast(usize, n.acc) orelse return 0;
+    if (!holds(p.pixels, pixel_bytes, @alignOf(u32)) or !holds(p.map, map_bytes, @alignOf(u32)) or !holds(p.out, out_bytes, @alignOf(u32))) return 0;
+    if (acc_bytes > 0 and !holds(p.acc, acc_bytes, @alignOf(@Vector(4, u32)))) return 0;
+    const pixels = @as([*]const u32, @ptrFromInt(p.pixels))[0 .. pixel_bytes / 4];
+    const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. map_bytes / 4];
+    const out = @as([*]u32, @ptrFromInt(p.out))[0 .. out_bytes / 4];
+    const acc: []@Vector(4, u32) = if (acc_bytes > 0) @as([*]@Vector(4, u32), @ptrFromInt(p.acc))[0 .. acc_bytes / 16] else &.{};
     displacement.displace(p, pixels, map, out, acc);
     return p.out;
 }

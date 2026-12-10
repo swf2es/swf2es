@@ -561,6 +561,8 @@ const BAND_BYTES = 1 << 20;
 export class BitmapKernel {
   private instance: NativeExports | null = null;
   private readonly keep: number;
+  /** What a displacement's call may take of the module: less in tests, to cut blocks into chunks. */
+  private displaceMost = MOST_BYTES;
 
   constructor(options: BitmapKernelOptions = {}) {
     this.keep = options.retainMemory ?? 8 << 20;
@@ -1221,7 +1223,7 @@ export class BitmapKernel {
       for (const absoluteY of [false, true]) {
         const { most, copies } = blocks(side, absoluteX, absoluteY);
         const peak = DISPLACE_PARAMS + most + tile;
-        if (peak + SLACK > MOST_BYTES) {
+        if (peak + SLACK > this.displaceMost) {
           continue;
         }
 
@@ -1238,7 +1240,11 @@ export class BitmapKernel {
 
     // In chunks: tiles as large as leave most of the memory to the block's
     // chunks, as each tile copies the whole block; each axis the shorter.
-    const big = Math.max(16, Math.floor(Math.sqrt(DISPLACE_CHUNKED_TILE / 24)));
+    const most = this.displaceMost;
+    const big = Math.max(
+      16,
+      Math.floor(Math.sqrt(Math.min(DISPLACE_CHUNKED_TILE, (most - SLACK) / 3) / 24)),
+    );
     const window = (l: DisplaceLine, at: number, size: number) => {
       const w = displaceWindow(l, at, Math.min(big, size));
       return w ? w.n1 + w.n2 + 2 : Number.POSITIVE_INFINITY;
@@ -1248,7 +1254,7 @@ export class BitmapKernel {
       side: big,
       absoluteX: displaceAbsolute(lx).n1 <= window(lx, area.x, area.width),
       absoluteY: displaceAbsolute(ly).n1 <= window(ly, area.y, area.height),
-      chunkBytes: MOST_BYTES - SLACK - DISPLACE_PARAMS - 16 - tileBytes,
+      chunkBytes: most - SLACK - DISPLACE_PARAMS - 16 - tileBytes,
       chunked: true,
     };
   }

@@ -302,6 +302,13 @@ test("displacements as large as a BitmapData holds are drawn, as the reference h
       { mode: "color", scaleX: 65535, scaleY: -65535 },
       { x: 0, y: 5700, width: 200, height: 100 },
     ],
+    // A block in three chunks, the one between them neither the first nor the last.
+    [
+      8000,
+      8000,
+      { mode: "clamp", scaleX: 1e7, scaleY: -1e7 },
+      { x: 100, y: 7900, width: 300, height: 100 },
+    ],
     // A row past the memory, read anywhere: in runs of it.
     [
       40_000_000,
@@ -324,6 +331,83 @@ test("displacements as large as a BitmapData holds are drawn, as the reference h
     } as Filter & { type: "displacementMap" };
     const label = `${f.mode} ${width}x${height} scale ${f.scaleX}`;
     assertWindows(kernel, source, whole(width, height), area, filter, map, label);
+  }
+});
+
+/** A kernel whose displacements may take only `bytes` of the module past its slack, as a test hook. */
+function smallKernel(bytes: number): BitmapKernel {
+  const kernel = new BitmapKernel();
+  (kernel as unknown as { displaceMost: number }).displaceMost = (64 << 10) + bytes;
+  return kernel;
+}
+
+type Line = { start: number; extent: number; length: number; scale: number; mode: number };
+type Plan = { absoluteX: boolean; absoluteY: boolean; chunkBytes: number; chunked: boolean };
+
+function planOf(kernel: BitmapKernel, area: Rect, lx: Line, ly: Line): Plan {
+  return (kernel as unknown as { displacePlan(a: Rect, x: Line, y: Line): Plan }).displacePlan(
+    area,
+    lx,
+    ly,
+  );
+}
+
+test("blocks cut into many chunks, by rows and by runs of a row, give the reference's pixels", () => {
+  const kernel = smallKernel(48 << 10);
+  const r = random(23);
+  const pick = <T>(values: readonly T[]) => values[Math.floor(r() * values.length)];
+  // A block of 200 by 200 pixels read anywhere: six chunks or so of what this kernel may take.
+  const plan = planOf(
+    kernel,
+    { x: 0, y: 0, width: 200, height: 200 },
+    { start: 0, extent: 200, length: 200, scale: 1e10, mode: 1 },
+    { start: 0, extent: 200, length: 200, scale: 1e10, mode: 1 },
+  );
+  assert.ok(plan.chunked && 4 * 200 * 200 > 3 * plan.chunkBytes, JSON.stringify(plan));
+
+  for (let k = 0; k < 400; k++) {
+    // Now and then a row longer than a chunk, cut into runs.
+    const wide = r() < 0.1;
+    const width = wide ? 9000 + Math.floor(r() * 3000) : 20 + Math.floor(r() * 200);
+    const height = wide ? 1 + Math.floor(r() * 3) : 20 + Math.floor(r() * 180);
+    const source = noise(width, height, k * 7 + 1);
+    const map = noise(
+      Math.max(1, width + Math.floor(r() * 20) - 10),
+      Math.max(1, height + Math.floor(r() * 20) - 10),
+      k,
+    );
+    const rect = {
+      x: Math.floor(r() * 20) - 10,
+      y: Math.floor(r() * 20) - 10,
+      width: Math.max(1, width + Math.floor(r() * 30) - 10),
+      height: Math.max(1, height + Math.floor(r() * 30) - 10),
+    };
+    const ax = rect.x + Math.floor(r() * Math.min(40, rect.width));
+    const ay = rect.y + Math.floor(r() * Math.min(40, rect.height));
+    const area = {
+      x: ax,
+      y: ay,
+      width: 1 + Math.floor(r() * Math.min(300, rect.x + rect.width - ax)),
+      height: 1 + Math.floor(r() * Math.min(120, rect.y + rect.height - ay)),
+    };
+    const f = {
+      ...filterDefaults("displacementMap"),
+      componentX: pick([1, 2, 4, 8, 0]),
+      componentY: pick([1, 2, 4, 8, 0]),
+      scaleX: pick([1e10, -3e9, 65535, Number.NaN, 7.5, 0]),
+      scaleY: pick([1e10, -3e9, 65535, Number.POSITIVE_INFINITY, -2.25, 0]),
+      mode: pick(["wrap", "clamp", "ignore", "color"]),
+      color: 0x336699,
+      alpha: 0.5,
+      mapPoint: [Math.floor(r() * 9) - 4, Math.floor(r() * 9) - 4] as [number, number],
+    } as Filter & { type: "displacementMap" };
+    const out = kernel.displace(source, rect, area, f, map);
+    const expected = displaceReference(source, rect, area, f, map);
+    assert.ok(out, `case ${k}: drawn`);
+    assert.ok(
+      out.every((v, i) => v === expected[i]),
+      `case ${k}: ${JSON.stringify({ width, height, rect, area, f })}`,
+    );
   }
 });
 

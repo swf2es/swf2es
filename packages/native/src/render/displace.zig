@@ -82,7 +82,7 @@ pub const Params = extern struct {
     out: u32,
     /// The tile's sums, four words a pixel, between chunks: where `pass` is not first and last.
     acc: u32,
-    /// 1: the first chunk, 2: the last; a block whole is both.
+    /// 1: the first chunk, 2: the last, both: a block whole, neither: a chunk between.
     pass: u32,
     unused: u32,
 };
@@ -135,16 +135,16 @@ pub fn valid(p: *const Params) bool {
     if (!within(p.mbx, p.mbw, p.mw) or !within(p.mby, p.mbh, p.mh)) return false;
     if (@as(u64, p.mbw) * p.mbh > most_pixels) return false;
     if (@backingInt(p.component_x) > @backingInt(Channel.alpha) or @backingInt(p.component_y) > @backingInt(Channel.alpha)) return false;
-    if (p.pass == 0 or p.pass > 3) return false;
+    if (p.pass > 3) return false;
     return @backingInt(p.mode) <= @backingInt(Mode.color) and p.unused == 0;
 }
 
 /// The bytes the chunk, the map's block, the output and the sums take, of params `valid` passed.
-pub fn bytes(p: *const Params) struct { pixels: usize, map: usize, out: usize, acc: usize } {
-    const n = @as(usize, p.w) * p.h;
+pub fn bytes(p: *const Params) struct { pixels: u64, map: u64, out: u64, acc: u64 } {
+    const n = @as(u64, p.w) * p.h;
     return .{
-        .pixels = @as(usize, p.cw) * p.ch * 4,
-        .map = @as(usize, p.mbw) * p.mbh * 4,
+        .pixels = @as(u64, p.cw) * p.ch * 4,
+        .map = @as(u64, p.mbw) * p.mbh * 4,
         .out = n * 4,
         .acc = if (p.pass == 3) 0 else n * 16,
     };
@@ -499,6 +499,8 @@ test "a window holds the pixel each place reads, the mode taken, and gives what 
             q.cy = top;
             q.ch = @min(3, p.ch - top);
             q.pass = (if (top == 0) @as(u32, 1) else 0) | (if (top + 3 >= p.ch) @as(u32, 2) else 0);
+            // Three chunks: the one between them, neither first nor last, is the wrapper's too.
+            try std.testing.expect(valid(&q));
             displace(&q, block[top * p.cw ..][0 .. q.ch * p.cw], &map, &chunked, &acc);
         }
 
@@ -612,7 +614,7 @@ test "params the wrapper never gives are refused" {
     bad.mode = @fromBackingInt(@intCast(4));
     try std.testing.expect(!valid(&bad));
     bad = ok;
-    bad.pass = 0;
+    bad.pass = 4;
     try std.testing.expect(!valid(&bad));
     bad = ok;
     bad.unused = 1;
