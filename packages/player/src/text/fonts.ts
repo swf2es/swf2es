@@ -120,7 +120,13 @@ function context(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
   return canvas?.context ?? null;
 }
 
-const measured = new Map<string, DeviceMetrics>();
+/**
+ * Metrics measured, by font, then size, then style: bold 1 and italic 2 of
+ * four slots. Layout asks for them for every character, mostly of the
+ * format it asked for last, which `last` answers before any map.
+ */
+const measured = new Map<string, Map<number, (DeviceMetrics | undefined)[]>>();
+const last = { font: "", size: Number.NaN, style: -1, metrics: null as DeviceMetrics | null };
 // Canvas has no average character width. Estimate it with the legacy OpenType
 // OS/2 xAvgCharWidth weights for lowercase Latin letters and a space.
 const AVERAGE_WEIGHTS = [
@@ -147,9 +153,26 @@ export function deviceMetrics(
   bold: boolean,
   italic: boolean,
 ): DeviceMetrics {
-  const key = `${font}|${size}|${bold}|${italic}`;
-  let metrics = measured.get(key);
+  const style = (bold ? 1 : 0) | (italic ? 2 : 0);
+  if (last.metrics !== null && last.style === style && last.size === size && last.font === font) {
+    return last.metrics;
+  }
+
+  let sizes = measured.get(font);
+  if (!sizes) {
+    sizes = new Map();
+    measured.set(font, sizes);
+  }
+
+  let styles = sizes.get(size);
+  if (!styles) {
+    styles = [undefined, undefined, undefined, undefined];
+    sizes.set(size, styles);
+  }
+
+  let metrics = styles[style];
   if (metrics) {
+    remember(font, size, style, metrics);
     return metrics;
   }
 
@@ -195,6 +218,14 @@ export function deviceMetrics(
     };
   }
 
-  measured.set(key, metrics);
+  styles[style] = metrics;
+  remember(font, size, style, metrics);
   return metrics;
+}
+
+function remember(font: string, size: number, style: number, metrics: DeviceMetrics): void {
+  last.font = font;
+  last.size = size;
+  last.style = style;
+  last.metrics = metrics;
 }

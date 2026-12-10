@@ -927,10 +927,22 @@ export class RenderView implements Drawer {
         : null);
     // A 3D object's content is drawn in its own space into a bitmap, which its quad then places in
     // perspective (drawPlane); its filters run in the bitmap, its blend on the quad.
+    // Its transform to the target in stage pixels, a draw's at the zoom it is drawn at.
+    const toPixels = this.drawRoot !== null ? 1 / (this.screenScale ?? 1) : 1;
     const filtering =
       hidden || plane || o.filters.length === 0
         ? null
-        : this.filterLayers.filterPlan(o, this.filterUnits, this.scale, this.drawRoot !== null);
+        : this.filterLayers.filterPlan(
+            o,
+            this.filterUnits,
+            this.scale,
+            this.drawRoot !== null,
+            a * toPixels,
+            b * toPixels,
+            c * toPixels,
+            d * toPixels,
+            this.target.scale / (this.target.filterPixel ?? 1),
+          );
     // Its colour, which a 3D object's bitmap takes, all above it drawn into it.
     const full = color;
     // A ShaderFilter's kernel runs over Flash's bitmap of the object, of whole pixels.

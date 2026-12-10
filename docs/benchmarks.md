@@ -23,7 +23,11 @@ plays it in swf2es and in Ruffle's web build, each in headless Chrome,
 and in Flash, as AIR's `adl -nodebug` runs it (the debugger slows its JIT
 by about 1.7× on object creation). The players take turns in an order
 that changes each run, every section traces its time by the SWF's own
-clock, and every other line must be as Flash traces it.
+clock, and every other line must be as Flash traces it. adl is the one
+`oracle/flash.ts` takes: by default the one in swf2es's container
+(`oracle/containers.ts`), on Xvfb, where the dated figures below came from a
+desktop's adl on Xwayland, which may move the display benchmarks;
+`ADL=/path/to/sdk/bin/adl` times a desktop's.
 
     node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
       [--write-swf OUT] [bench...]

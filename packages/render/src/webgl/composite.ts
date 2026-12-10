@@ -303,6 +303,15 @@ export class Compositor {
       top = Math.max(top, (lying ? boxes[at + 1] : 0) + boxes[at + 3]);
     }
 
+    // Resolved into, the copy is no smaller than the multisampled buffers, as a layer's texture
+    // (TargetPool.resolve): a box that covers what the open render pass drew, as a blend's
+    // composite just drawn there does, is resolved in the pass, and SwiftShader resolves the
+    // buffers whole.
+    if (lying && under.msaa) {
+      right = Math.max(right, under.msaa.width);
+      top = Math.max(top, under.msaa.height);
+    }
+
     if (!this.back || this.backWidth < right || this.backHeight < top) {
       if (this.back) {
         state.dropTexture(this.back);

@@ -326,7 +326,8 @@ void main(void) {
  * object's pixels as adl filters them, in the input's pixels from its
  * frame's corner; past it the nearest edge's or uEdge; summed, divided,
  * biased, clamped and premultiplied as bitmap/filters' convolve does, the
- * fixed-point way too (uReciprocal not 0) where every tap lies in the box.
+ * fixed-point way too (uReciprocal not 0) where every tap lies in the box;
+ * drawn over the box grown by the reach.
  */
 export const CONVOLUTION = `in vec2 vTextureCoord;
 out vec4 finalColor;

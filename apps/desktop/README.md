@@ -271,7 +271,14 @@ fetch-electron` does so ahead, for the tests.
   internet, which any web page could reach too.
 - **Sockets** (`flash.net.Socket`) connect over TCP through the main
   process. The first connection to each server asks: Allow Once, Always
-  Allow for This SWF (remembered in `settings.json`) or Deny.
+  Allow for This SWF (remembered in `settings.json`) or Deny. Where no one
+  is there to answer, `--allow-socket=host:port[,host:port...]` (given
+  again for more; `host:*` for every port of a host, never every host)
+  lets the SWF the command line opens connect to those servers unasked,
+  and the SWFs it loads with it, as the user's answers do; for this run,
+  kept nowhere. A remote SWF still needs the server's socket policy,
+  unless `--ignore-policy-files` stands in for it. Anything it does not
+  read (`*:843`, a missing port) stops the app.
 - **WebSockets** (`air.net.WebSocket`, AIR's and not Flash Player's)
   connect through the main process too, with the WebSocket client of
   Electron's Node, for an AIR application alone: to any `ws:` or `wss:`

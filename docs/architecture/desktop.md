@@ -654,7 +654,18 @@ first connection to each host and port asks, Allow Once (until the SWF
 closes), Always Allow for This
 SWF (kept in the settings by the SWF's real path) or Deny (until it
 closes); connections there while the question is open wait on its
-answer, and where no one can be asked it is a refusal. A remote SWF then
+answer, and where no one can be asked it is a refusal.
+`--allow-socket=host:port,...` (`src/main/allowed-sockets.ts`) answers
+for the user, for the SWF the command line opens alone (a second
+start's too, and kept as it is reloaded, as `--flashvars` is): each
+server it names, its host compared as a URL's (`hostOf`) and its port or
+`*` for every port, is allowed without the question, never kept in the
+settings. Like the user's answers it is the root SWF's, so what it loads
+shares it. It names hosts exactly, without their root's dot; a wildcard
+host, or an entry it does
+not read, stops the app rather than leaving it at a question no one
+answers. It stands for the user's answer alone: the SWF still needs the
+network, and a remote one the socket policy below. A remote SWF then
 needs the server's socket policy too, as Flash Player 9.0.124 and later
 asked of every socket, its own server's included: the main process
 connects to port 843, sends `<policy-file-request/>` and its NUL and
