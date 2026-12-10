@@ -447,6 +447,56 @@ masks (`ALPHA_MASK`). The GPU's direct blends (`blendDirect`, sharing a
 copy of what is below) are an optimisation for a GPU that cannot read its
 target; the CPU reads the band directly, and must give the same pixels.
 
+Measured on SwiftShader (slice 4a), over 1,500 random scenes at 1, 2 and 4
+samples a side, no channel of a sample or of a halved pixel differs, so
+the table's row is 0. What the kernel and `CpuBackend` reproduce, each
+held by a mutation that `tests/player/raster-blends.ts`, the unit tests or
+the fuzzer fail on:
+
+- A layer is a band of its own for each depth, of the layer's rectangle
+  of samples (`LAYER_PUSH`'s params), cleared as it begins and drawn
+  through its own view and stage, as `drawInto` sets them; its masks
+  count from none, as the GL backend's stencil does in a layer's target.
+  What lies outside the rectangle, or outside the target's, is not
+  drawn, and a layer never popped draws nothing. 4,095 are open at once
+  at most; a draw past them, or past the memory its bands take, is
+  refused. Each depth takes a whole band, as the target's does: 256 KiB
+  of samples, and 64 KiB of mask counts where the draw has masks, so
+  that within the kernel's 128 MiB a draw of masks is refused at about
+  350 to 400 layers nested at once (more without masks, fewer as its
+  fills and textures take room). The wrapper's estimate of a draw's
+  memory, which decides when an instance grown past what it keeps is let
+  go, sizes the bands as the kernel does, more than 65,536 samples where
+  a row of pixels' samples is.
+- Its composite is `compositeFragment` in f32, operation for operation:
+  a texel read as `byte * 256` times the float nearest 1/65280, the
+  colour transform on its straight colour where the layer has one, then
+  `BLEND_FRONT` for the mode, a mix as `a * (y - x) + x`, and the result
+  rounded to a byte, ties to even. The flags are `uMode`'s: a layer drawn
+  for its mode alone (`fresh`) and what is below read as such a layer
+  does (`below`: inverted, subtracted or cleared) from the push, a
+  filter's bitmap (`solid`) from the operand, and `BLEND_FRONT`'s early
+  return for normal, layer, screen and add with nothing below. Where the
+  GL backend blends instead (normal, layer, add, screen, multiply,
+  `ALPHA_MASK`), the kernel blends as GL does: the byte below taken as
+  `byte * 257 / 65535`, multiply's colour `s * d + d * (1 - sa)`, an alpha
+  mask's `d * sa`. A composite is kept to the masks below it.
+- A layer of one flat fill in a mode `blendable` takes is drawn straight
+  onto what is below (the GPU's `blendDirect`), each sample the mode's
+  formula over the sample below, within the layer's cover cut to what is
+  below.
+- A filtered layer of an empty chain, by FILTER or held (HOLD_PUSH,
+  HELD), is halved to the bitmap's pixels first, each block's mean
+  rounded a half up as the filter's halving pass rounds it, when the
+  draw's pixel is 2 or 4 samples (`planChain`); its rectangle lies on
+  whole blocks. Filters that run wait for 4c: `supports` refuses them,
+  and a shader's blend (`KERNEL`) and the COMPOSITE of a kept output; a
+  LAYER_POP that keeps its output is composited, nothing kept, so the
+  frames that composite what it kept are the ones refused.
+
+A band's samples are as many again for each depth of layers a draw
+holds, and a draw without layers allocates and runs what it did before.
+
 **Filters.** Filtered layers are held layers (HOLD_PUSH/POP, drawn ahead
 of the stage) or FILTER over a layer. On the CPU each is drawn whole into
 its rectangle, widened to whole pixels, at n samples; resolved as the
@@ -541,7 +591,7 @@ runs report but do not fail on.
 | Linear gradients (ramps by `rampOf`) | 0 | 2b |
 | Radial gradients | 0 (measured, 2b; the starting value was a ramp step, where the place is within a float's error of an entry's edge) | 2b |
 | Masks, scroll rectangles | 0 (measured, 3a) | 3a |
-| Blend layers | 1 a channel | 4a |
+| Blend layers | 0 (measured, 4a; the starting value was 1 a channel) | 4a |
 | Filtered layers | 1 a channel, few outliers; see below | 4c |
 | Advanced text | the case's tolerance against Flash | 4d |
 
@@ -803,6 +853,22 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   `ALPHA_MASK`, HOLD/HELD without filters. Accepted by node
   `draw-root-blend`, and `check` on `blend-nested-invert` and the blends
   cases that draw.
+  Done (#1408): the kernel composites layers a band of its own for each
+  depth, as the composite program and GL's blending compose them, and
+  draws a layer of one flat fill straight as `blendDirect` does; and
+  `CpuBackend` drives it from LAYER_PUSH, LAYER_POP, FILTER of no
+  filters, HOLD_PUSH/POP and HELD as the WebGL backend's snapshot does
+  (section 3), the GPU's byte for byte. `draw-root-blend` traces as Flash
+  does in node and is off node's list; `check` compares its 15 draws and
+  `blend-nested-invert`'s 4 at 0, and both are in `CPU_CASES`, with
+  `text-autosize-text-later`, whose draws the CPU now takes all of. No
+  other blends case draws into bitmaps; `check --all` compares 439 draws
+  at 0. Folded in from 3a's review: the gradients fuzz expects the
+  ramp's end at an off-centre focal point only under rows whose texels'
+  planes are exact (under a turned one, the sample's place lies a
+  rounding off it, toward any entry), `raster-masks.ts` names `PLANE`
+  and `SHADED` masks apart, and draws more planned scenes whose masks span
+  bands.
 - **4b. The displacement map in native.** A Zig kernel for `displace`,
   `applyFilter` switched to it, held to the JS bit for bit by a test that
   keeps the JS as its reference. Accepted when `displacement-map`,
@@ -969,6 +1035,30 @@ Decided on 2026-12-05:
     unmasked sample cost 24.9 ns. The wrapper's `forget` no longer cuts
     its lists after a small draw, which V8 gave new room each time: an 8
     by 8 draw of one fill costs 0.93 µs for 1.47.
+    Slice 4a (#1408): `render.wasm` 234,398 → 258,961 bytes (+24,563;
+    gzip −9 +7,237, brotli +5,986); first-load decode and compile 3.69 →
+    3.95 ms (medians of 31 runs), most of it the base64's decode. A
+    layer's composite costs 6.4 ns a sample of the layer in normal, 6.7
+    in multiply, 8.9 in difference (the program's formula), 6.3 as an
+    alpha mask and 7.3 halved to blocks first. A draw's samples cost what
+    they did, or less: a bitmap's 23.3 ns for 23.6, a gradient's level,
+    an untextured one 8.5 for 8.7, a mask of the whole target pushed and
+    popped 0.60 for 0.67 (one of stripes 2.58 for 2.42). The blend fill's
+    loop made a second caller of the texture's read, which LLVM then put
+    out of line in a fill's loop too (24.2 ns a bitmap's sample); it is
+    inlined there and kept out of line in the blend loop, for 1,372 bytes.
+    Small draws of no layers still pay a little: an 8 by 8 draw of one
+    fill 1.04 µs for 0.93, a masked one 2.18 for 2.0, 128 by 128 pixels
+    11.2 for 10.6. A profile puts the rest in the draw's setup
+    (`Drawing.begin`, about 50 ns), the wrapper's attempt and forget
+    (20) and the band's walk (14), a follow-up; putting the layers'
+    clearing, halving and composite inline in the band's step was 12%
+    slower on a flat 128 by 128 draw. The first cut cost a small draw a
+    fifth more (1.09 µs): a level looked up for each polygon, lists of
+    layers allocated by every draw, and a colour transform's vectors in
+    each fill's blend, which doubled a `Fill`'s size; a draw of no layers
+    now allocates and looks up none, and a blend holds its transform's
+    row.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
