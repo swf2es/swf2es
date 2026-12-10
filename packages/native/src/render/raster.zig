@@ -3434,61 +3434,148 @@ fn entriesOf(comptime n: usize, out: *const [n]u32) [n]u32 {
 }
 
 test "textured fills draw four rows at a time as one sample at a time" {
+    // Over bands of any height (a triangle taken up again at each band's top), within layers
+    // (whose rows begin at their own column) and with texel maps turned, scaled and moved far
+    // off, so that every lane's own place, column and wrap is held to the samples one by one.
     var prng: std.Random.DefaultPrng = .init(97);
     const random = prng.random();
-    var rows: [40 * 40]u32 = undefined;
-    var one: [40 * 40]u32 = undefined;
-    var bytes: [32 * 32 * 4]u8 = undefined;
+    const most_w = 90;
+    const most_h = 70;
+    const rows = try testing.allocator.alloc(u32, most_w * most_h);
+    defer testing.allocator.free(rows);
+    const banded = try testing.allocator.alloc(u32, most_w * most_h);
+    defer testing.allocator.free(banded);
+    const one = try testing.allocator.alloc(u32, most_w * most_h);
+    defer testing.allocator.free(one);
+    var bytes: [64 * 64 * 4]u8 = undefined;
+    const budgets = [_]usize{ 64, 333, 4096, band_samples, band_samples_alone };
     var drawn: usize = 0;
-    for (0..400) |round| {
+    var layered: usize = 0;
+    for (0..300) |_| {
         const samples: u32 = @as(u32, 1) << random.uintLessThan(u2, 3);
-        const width: u32 = 4 + random.uintLessThan(u32, 37);
-        const height: u32 = 4 + random.uintLessThan(u32, 37);
+        const width: u32 = 1 + random.uintLessThan(u32, most_w);
+        const height: u32 = 1 + random.uintLessThan(u32, most_h);
         var t = target(width, height, samples);
-        t.clear = if (random.boolean()) 0 else 0xff336699;
-        t.bits = if (round % 5 == 0) 8 else 4;
-        // A texture of random bytes, a few texels clear, premultiplied or not as may be.
-        const tw = 1 + random.uintLessThan(u32, 32);
-        const th = 1 + random.uintLessThan(u32, 32);
+        t.clear = switch (random.uintLessThan(u32, 3)) {
+            0 => 0,
+            1 => 0xff336699,
+            else => 0x80402010,
+        };
+        t.bits = if (random.boolean()) 8 else 4;
+        const tw = 1 + random.uintLessThan(u32, 64);
+        const th = 1 + random.uintLessThan(u32, 64);
         random.bytes(bytes[0 .. tw * th * 4]);
         for (0..tw * th) |k| {
-            if (random.uintLessThan(u32, 8) == 0) bytes[k * 4 + 3] = 0;
+            switch (random.uintLessThan(u32, 6)) {
+                0 => bytes[k * 4 + 3] = 0,
+                1 => bytes[k * 4 + 3] = 255,
+                else => {},
+            }
         }
 
         const texture: Texture = .{ .texels = bytes[0 .. tw * th * 4], .width = tw, .height = th };
-        var positions: [2][24]f32 = undefined;
-        var colors: [2][12]u32 = undefined;
-        var row: [2][16]f32 = undefined;
-        for (0..2) |k| randomFills(random, @floatFromInt(width), @floatFromInt(height), &positions[k], &colors[k], &row[k]);
-        // Its texels its places, scaled to the texture or, for a radial gradient, its square.
-        const radial = random.uintLessThan(u32, 3) == 0;
-        var texels: [24]f32 = undefined;
-        for (&texels, 0..) |*texel, k| {
-            const unit: f32 = if (radial) 2.0 / @as(f32, @floatFromInt(width)) else @as(f32, @floatFromInt(if (k % 2 == 0) tw else th)) / @as(f32, @floatFromInt(width)) * 1.5;
-            texel.* = positions[0][k] * unit - @as(f32, if (radial) 1.0 else 0.0);
-        }
-
-        if (radial) row[0] = radialRow(random.float(f32) * 1.8 - 0.9, @floatFromInt(random.uintLessThan(u32, 60)));
-        const wrap: u32 = switch (random.uintLessThan(u32, 3)) {
-            0 => 0,
-            1 => REPEAT,
-            else => MIRROR,
-        };
+        var positions: [3][24]f32 = undefined;
+        var colors: [3][12]u32 = undefined;
+        var row: [3][16]f32 = undefined;
+        var texels: [3][24]f32 = undefined;
+        var layer_rows: [3][16]f32 = undefined;
+        var fills: [9]Fill = undefined;
         var indices: [12]u32 = undefined;
         for (&indices, 0..) |*index, k| index.* = @intCast(k);
-        const fills = [2]Fill{
-            .{ .positions = &positions[0], .colors = &colors[0], .indices = &indices, .row = &row[0], .texels = &texels, .texture = texture, .flags = wrap | (if (random.boolean()) SMOOTH else 0) | (if (radial) RADIAL else 0) },
-            .{ .positions = &positions[1], .colors = &colors[1], .indices = &indices, .row = &row[1] },
-        };
-        const count = width * height;
-        try draw(testing.allocator, &t, &fills, rows[0..count], band_samples);
+        const wf: f32 = @floatFromInt(width);
+        const hf: f32 = @floatFromInt(height);
+        var count: usize = 0;
+        const pushes = random.uintLessThan(u32, 4);
+        for (0..pushes) |l| {
+            const sw: i32 = @intCast(width * samples);
+            const sh: i32 = @intCast(height * samples);
+            const rect: Rect = .{
+                .x = random.intRangeLessThan(i32, -8, sw),
+                .y = random.intRangeLessThan(i32, -8, sh),
+                .width = 1 + random.intRangeLessThan(i32, 0, sw + 8),
+                .height = 1 + random.intRangeLessThan(i32, 0, sh + 8),
+            };
+            layer_rows[l] = layerRow(samples, rect);
+            fills[count] = pushOf(&layer_rows[l], rect);
+            count += 1;
+        }
+
+        layered += @intFromBool(pushes > 0);
+        for (0..3) |k| {
+            randomFills(random, wf, hf, &positions[k], &colors[k], &row[k]);
+            const kind = random.uintLessThan(u32, 4);
+            if (kind == 3) {
+                fills[count] = .{ .positions = &positions[k], .colors = &colors[k], .indices = &indices, .row = &row[k] };
+                count += 1;
+                continue;
+            }
+
+            // Its texels its places turned and scaled to the texture or, for a radial
+            // gradient, its square; some moved far off, where a texel's place loses bits.
+            const radial = kind == 2;
+            const angle = random.float(f32) * 6.2831853;
+            const scale: f32 = if (radial) 6.0 / @max(wf, hf) else (0.05 + random.float(f32) * 4.0) * @as(f32, @floatFromInt(tw)) / wf;
+            const far: f32 = switch (random.uintLessThan(u32, 4)) {
+                0 => 1e4,
+                1 => -3e5,
+                else => 0,
+            };
+            const off: f32 = if (radial) -3 else far;
+            const ca = @cos(angle) * scale;
+            const sa = @sin(angle) * scale;
+            for (0..12) |v| {
+                const px = positions[k][v * 2];
+                const py = positions[k][v * 2 + 1];
+                texels[k][v * 2] = px * ca - py * sa + off;
+                texels[k][v * 2 + 1] = px * sa + py * ca + off;
+            }
+
+            if (radial) {
+                row[k] = radialRow(random.float(f32) * 1.98 - 0.99, @floatFromInt(random.uintLessThan(u32, 60)));
+            }
+
+            // A gradient's ramp, or a bitmap's one row, read at a row of the texture.
+            if (radial or kind == 1) {
+                if (random.boolean()) row[k][6] = @as(f32, @floatFromInt(random.uintLessThan(u32, th))) + 0.5;
+            }
+
+            const wrap: u32 = switch (random.uintLessThan(u32, 3)) {
+                0 => 0,
+                1 => REPEAT,
+                else => MIRROR,
+            };
+            const smooth: u32 = if (random.boolean()) SMOOTH else 0;
+            const snap: u32 = if (random.uintLessThan(u32, 4) == 0) SNAP else 0;
+            fills[count] = .{
+                .positions = &positions[k],
+                .colors = &colors[k],
+                .indices = &indices,
+                .row = &row[k],
+                .texels = &texels[k],
+                .texture = texture,
+                .flags = wrap | smooth | snap | (if (radial) RADIAL else 0),
+            };
+            count += 1;
+        }
+
+        for (0..pushes) |_| {
+            fills[count] = popOf(.{ .gl = .over }, 0, 1);
+            count += 1;
+        }
+
+        const n = width * height;
+        const budget = budgets[random.uintLessThan(usize, budgets.len)];
+        const other = budgets[random.uintLessThan(usize, budgets.len)];
+        try draw(testing.allocator, &t, fills[0..count], rows[0..n], budget);
+        try draw(testing.allocator, &t, fills[0..count], banded[0..n], other);
         t.flags = EXACT;
-        try draw(testing.allocator, &t, &fills, one[0..count], band_samples);
-        try testing.expectEqualSlices(u32, one[0..count], rows[0..count]);
-        for (rows[0..count]) |p| drawn += @intFromBool(p != t.clear);
+        try draw(testing.allocator, &t, fills[0..count], one[0..n], other);
+        try testing.expectEqualSlices(u32, one[0..n], rows[0..n]);
+        try testing.expectEqualSlices(u32, rows[0..n], banded[0..n]);
+        for (rows[0..n]) |p| drawn += @intFromBool(p != t.clear);
     }
 
-    try testing.expect(drawn > 50_000);
+    try testing.expect(drawn > 60_000 and layered > 150);
 }
 
 test "a radial gradient's place runs from 0 at its focal point to 1 on the circle" {
