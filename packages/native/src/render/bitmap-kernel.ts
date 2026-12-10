@@ -310,6 +310,55 @@ interface DisplaceAxis {
   n2: number;
 }
 
+/**
+ * Whether the block of axes `ax` and `ay`, its chunk (cx, cy, cw, ch) of
+ * them, is the one `last` holds, which it then holds: the numbers compared
+ * one by one, as a key made of them for each tile cost a string. `last`'s
+ * first is 0 until it holds one.
+ */
+function sameBlock(
+  last: Float64Array,
+  ax: DisplaceAxis,
+  ay: DisplaceAxis,
+  cx = 0,
+  cy = 0,
+  cw = 0,
+  ch = 0,
+): boolean {
+  const same =
+    last[0] === 1 &&
+    last[1] === ax.absolute &&
+    last[2] === ax.lo1 &&
+    last[3] === ax.n1 &&
+    last[4] === ax.lo2 &&
+    last[5] === ax.n2 &&
+    last[6] === ay.absolute &&
+    last[7] === ay.lo1 &&
+    last[8] === ay.n1 &&
+    last[9] === ay.lo2 &&
+    last[10] === ay.n2 &&
+    last[11] === cx &&
+    last[12] === cy &&
+    last[13] === cw &&
+    last[14] === ch;
+  last[0] = 1;
+  last[1] = ax.absolute;
+  last[2] = ax.lo1;
+  last[3] = ax.n1;
+  last[4] = ax.lo2;
+  last[5] = ax.n2;
+  last[6] = ay.absolute;
+  last[7] = ay.lo1;
+  last[8] = ay.n1;
+  last[9] = ay.lo2;
+  last[10] = ay.n2;
+  last[11] = cx;
+  last[12] = cy;
+  last[13] = cw;
+  last[14] = ch;
+  return same;
+}
+
 /** One axis of a displacement: the rect along it, the bitmap's length, the scale and the mode. */
 interface DisplaceLine {
   start: number;
@@ -1036,7 +1085,7 @@ export class BitmapKernel {
       }
 
       // The block last copied, which a tile reading the same block reads again.
-      let copied = "";
+      const copied = new Float64Array(15);
       for (let ty = area.y; ty < area.y + area.height; ty += side) {
         for (let tx = area.x; tx < area.x + area.width; tx += side) {
           const t = {
@@ -1084,16 +1133,15 @@ export class BitmapKernel {
 
           for (const [k, [cx, cy, cw, ch]] of chunks.entries()) {
             const buffer = wasm.memory.buffer;
-            const key = `${ax.absolute} ${ax.lo1} ${ax.n1} ${ax.lo2} ${ax.n2} ${ay.absolute} ${ay.lo1} ${ay.n1} ${ay.lo2} ${ay.n2} ${cx} ${cy} ${cw} ${ch}`;
-            // An empty block (the rect past the bitmap along an axis) copies nothing.
-            if (key !== copied && cw * ch > 0) {
+            // An empty block (the rect past the bitmap along an axis) copies nothing, and leaves
+            // the block last copied where it was.
+            if (cw * ch > 0 && !sameBlock(copied, ax, ay, cx, cy, cw, ch)) {
               copyPlaces(
                 source,
                 new Uint32Array(buffer, pointer + blockAt, cw * ch),
                 displacePlaces(lx, ax, cx, cw),
                 displacePlaces(ly, ay, cy, ch),
               );
-              copied = key;
             }
 
             const pass = (k === 0 ? 1 : 0) | (k === chunks.length - 1 ? 2 : 0);
@@ -1201,16 +1249,14 @@ export class BitmapKernel {
     const blocks = (side: number, absoluteX: boolean, absoluteY: boolean) => {
       let most = 0;
       let copies = 0;
-      let last = "";
+      const last = new Float64Array(15);
       for (let ty = area.y; ty < area.y + area.height; ty += side) {
         const ay = displaceAxis(ly, ty, Math.min(side, area.y + area.height - ty), absoluteY);
         for (let tx = area.x; tx < area.x + area.width; tx += side) {
           const ax = displaceAxis(lx, tx, Math.min(side, area.x + area.width - tx), absoluteX);
           const bytes = 4 * (ax.n1 + ax.n2) * (ay.n1 + ay.n2);
-          const key = `${ax.absolute} ${ax.lo1} ${ax.n1} ${ax.lo2} ${ax.n2} ${ay.absolute} ${ay.lo1} ${ay.n1} ${ay.lo2} ${ay.n2}`;
           most = Math.max(most, bytes);
-          copies += key === last ? 0 : bytes;
-          last = key;
+          copies += sameBlock(last, ax, ay) ? 0 : bytes;
         }
       }
 
