@@ -256,10 +256,15 @@ export class RasterKernel {
   private readonly blends: number[] = [];
   private readonly blendRows: (Float32Array | null)[] = [];
   private readonly blendRowAt: number[] = [];
+  /** The layers' rows, their views and stages, one after another, and how many floats are taken. */
+  private layerRows = new Float32Array(ROW_FLOATS * 8);
+  private layerRowsTaken = 0;
   /** The layers pushed and not yet popped, and the most at once, each a band's samples more. */
   private open = 0;
   private deepest = 0;
   private pushes = 0;
+  /** The most samples a side any layer is halved to blocks of, which a band holds whole. */
+  private coarsest = 1;
   /** The textures the draw's fills name, by id. */
   private readonly named = new Map<number, RasterTexture>();
 
@@ -473,18 +478,28 @@ export class RasterKernel {
       return;
     }
 
-    const row = new Float32Array(ROW_FLOATS);
-    for (let k = 0; k < 4; k++) {
-      row[k] = view[k] as number;
-      row[4 + k] = stage[k] as number;
+    // Grown, the rows written before stay where they are, in the list those layers name.
+    const at = this.layerRowsTaken;
+    if (at + ROW_FLOATS > this.layerRows.length) {
+      const grown = new Float32Array(this.layerRows.length * 2);
+      grown.set(this.layerRows);
+      this.layerRows = grown;
     }
 
+    const row = this.layerRows;
+    for (let k = 0; k < 4; k++) {
+      row[at + k] = view[k] as number;
+      row[at + 4 + k] = stage[k] as number;
+    }
+
+    row.fill(0, at + 8, at + ROW_FLOATS);
+    this.layerRowsTaken = at + ROW_FLOATS;
     const i = this.count++;
     this.positions[i] = NO_FLOATS;
     this.colors[i] = null;
     this.indices[i] = NO_WORDS;
     this.rows[i] = row;
-    this.rowAt[i] = 0;
+    this.rowAt[i] = at;
     this.fillFlags[i] = 0;
     this.texels[i] = null;
     this.textures[i] = null;
@@ -523,6 +538,7 @@ export class RasterKernel {
     this.stencils[i] = masks;
     this.stencilled ||= masks > 0;
     this.note(i, OP_POP | (coarse << 4), null, blend);
+    this.coarsest = Math.max(this.coarsest, coarse);
     this.open--;
     this.bytes += ROW_FLOATS * 4;
   }
@@ -532,13 +548,11 @@ export class RasterKernel {
     this.ops[i] = op;
     this.blends[i] = 0;
     this.blendRows[i] = null;
-    // A plain fill's rectangle is none, which `attempt` writes without reading these.
-    if (op !== 0 || blend) {
-      this.rects[i * 4] = rect ? rect.x : 0;
-      this.rects[i * 4 + 1] = rect ? rect.y : 0;
-      this.rects[i * 4 + 2] = rect ? rect.width : 0;
-      this.rects[i * 4 + 3] = rect ? rect.height : 0;
-    }
+    // Written for every fill, a plain one's none, so that the list holds no holes.
+    this.rects[i * 4] = rect ? rect.x : 0;
+    this.rects[i * 4 + 1] = rect ? rect.y : 0;
+    this.rects[i * 4 + 2] = rect ? rect.width : 0;
+    this.rects[i * 4 + 3] = rect ? rect.height : 0;
 
     if (!blend) {
       return;
@@ -661,8 +675,15 @@ export class RasterKernel {
     }
 
     // A band's samples, and their counts of masks where the draw has any, for the target and
-    // each depth of layers.
-    const bands = BAND_SAMPLES * (this.stencilled ? 5 : 4) * (this.deepest + 1);
+    // each depth of layers: as raster.zig's begin sizes it, of whole rows of pixels and of the
+    // coarsest layer's blocks, so more than BAND_SAMPLES where one such row is.
+    const n = this.samples || 1;
+    const coarse = Math.max(1, Math.floor(this.coarsest / n));
+    const pixelRows = Math.floor(
+      Math.min(height, Math.floor(BAND_SAMPLES / (width * n * n))) / coarse,
+    );
+    const band = Math.max(coarse, pixelRows * coarse) * n * width * n;
+    const bands = band * (this.stencilled ? 5 : 4) * (this.deepest + 1);
     if (!this.room(bytes + setup + bands + textures)) {
       return REFUSED;
     }
@@ -744,10 +765,8 @@ export class RasterKernel {
       const op = this.ops[i] as number;
       const blended = this.blends[i] as number;
       words[f + 12] = op;
-      // A rectangle a layer's op or a fill blended straight has; a plain fill's none.
-      const rected = op !== 0 || blended !== 0;
       for (let k = 0; k < 4; k++) {
-        words[f + 13 + k] = rected ? (this.rects[i * 4 + k] as number) | 0 : 0;
+        words[f + 13 + k] = (this.rects[i * 4 + k] as number) | 0;
       }
 
       words[f + 17] = blended;
@@ -802,6 +821,8 @@ export class RasterKernel {
     this.open = 0;
     this.deepest = 0;
     this.pushes = 0;
+    this.coarsest = 1;
+    this.layerRowsTaken = 0;
     this.named.clear();
     if (count > FILLS_KEPT) {
       this.positions.length = 0;
@@ -815,6 +836,7 @@ export class RasterKernel {
       this.stencils.length = 0;
       this.ops.length = 0;
       this.rects.length = 0;
+      this.layerRows = new Float32Array(ROW_FLOATS * 8);
       this.blends.length = 0;
       this.blendRows.length = 0;
       this.blendRowAt.length = 0;
