@@ -102,6 +102,10 @@ const CPU_CASES = [
   // Slice 4a, blend layers.
   "draw-root-blend",
   "blend-nested-invert",
+  // Slice 4c, filtered layers.
+  "filters-draw-quality",
+  "filter-masks",
+  "filtered-colors",
 ];
 
 /**
