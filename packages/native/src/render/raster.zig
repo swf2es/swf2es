@@ -136,7 +136,7 @@ const sane = 1 << 28;
 const band_samples = 65536;
 /// And a band of a draw no thread shares (ALONE). Each band a triangle reaches sets its edges and
 /// planes up again, which a character's slivers, a few samples each, pay for many times: four
-/// times the rows drew bench.ts --avatar 6% faster, --readback 12%, and a megabyte of samples
+/// times the rows drew bench.ts --avatar 6% faster, --readback 10%, and a megabyte of samples
 /// still stays in a core's cache. Shared draws keep the shorter bands, which share out evenly:
 /// the avatar's six filtered layers, each a draw of its own, drew 10 to 20% slower in tall ones
 /// on four threads.
