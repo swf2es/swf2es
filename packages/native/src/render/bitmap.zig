@@ -1,11 +1,12 @@
 //! What the bitmap kernels' wrapper (bitmap-kernel.ts) calls: the module's
 //! arena (arena.zig), which resetArena resets before each call, and
-//! convolve.zig's, blur.zig's and pixels.zig's kernels over the input
+//! convolve.zig's, blur.zig's, displace.zig's and pixels.zig's kernels over the input
 //! written into it.
 const std = @import("std");
 const kernel = @import("convolve.zig");
 const filters = @import("blur.zig");
 const ops = @import("pixels.zig");
+const displacement = @import("displace.zig");
 const arena = @import("arena.zig");
 
 const page = 65536;
@@ -98,6 +99,23 @@ export fn layerFilter(address: usize) usize {
     const pixels = @as([*]u32, @ptrFromInt(p.pixels))[0..count];
     filters.layer(arena.allocator, pixels, reads[0..p.reads], p, table) catch return 0;
     return p.pixels;
+}
+
+/// Displaces the tile the displacement Params at `address` describe into
+/// their output: its address, or 0 where the params are invalid.
+export fn displaceFilter(address: usize) usize {
+    if (!holds(address, @sizeOf(displacement.Params), @alignOf(displacement.Params))) return 0;
+    // A copy, which the output, wherever it lies in the input, leaves be.
+    const params = @as(*const displacement.Params, @ptrFromInt(address)).*;
+    const p = &params;
+    if (!displacement.valid(p)) return 0;
+    const n = displacement.bytes(p);
+    if (!holds(p.pixels, n.pixels, @alignOf(u32)) or !holds(p.map, n.map, @alignOf(u32)) or !holds(p.out, n.out, @alignOf(u32))) return 0;
+    const pixels = @as([*]const u32, @ptrFromInt(p.pixels))[0 .. n.pixels / 4];
+    const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. n.map / 4];
+    const out = @as([*]u32, @ptrFromInt(p.out))[0 .. n.out / 4];
+    displacement.displace(p, pixels, map, out);
+    return p.out;
 }
 
 /// The destination and source rows a copy's params name, within the input: null where they are not.

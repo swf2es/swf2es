@@ -71,12 +71,31 @@ export interface LayerFilter {
   table: Uint32Array | null;
 }
 
+/**
+ * A displacement map's values, as the player's filter objects keep them:
+ * its point in whole pixels, or infinite; each component 1 red, 2 green, 4
+ * blue or 8 alpha, any other none; scales any number, NaN and the
+ * infinities among them; the mode "wrap", "clamp", "ignore" or "color",
+ * any other clamping; and the colour mode's colour and alpha.
+ */
+export interface DisplacementFilter {
+  mapPoint: readonly number[];
+  componentX: number;
+  componentY: number;
+  scaleX: number;
+  scaleY: number;
+  mode: string;
+  color: number;
+  alpha: number;
+}
+
 interface NativeExports extends PixelExports {
   memory: WebAssembly.Memory;
   resetArena(bytes: number): number;
   convolve(params: number): number;
   blurFilter(params: number): number;
   layerFilter(params: number): number;
+  displaceFilter(params: number): number;
 }
 
 // blur.zig's Kind and Flags.
@@ -175,13 +194,15 @@ function within(
 
 /**
  * `area` in tiles, `bytes` of a tile `w` by `h` within TILE_BYTES where its
- * reach (`far`) lets it: tiles four times the reach a side at least. Null
- * where they do not fit the module.
+ * reach (`far`) lets it: tiles four times the reach a side at least; and
+ * `fixed` more, which every tile takes however small. Null where they do
+ * not fit the module.
  */
 function tiles(
   area: BitmapRect,
   far: number,
   bytes: (w: number, h: number) => number,
+  fixed = 0,
 ): BitmapRect[] | null {
   const of = (side: number) => bytes(Math.min(side, area.width), Math.min(side, area.height));
   let side = Math.max(area.width, area.height);
@@ -190,7 +211,7 @@ function tiles(
     side = Math.ceil(side / 2);
   }
 
-  if (!(of(side) + SLACK <= MOST_BYTES)) {
+  if (!(of(side) + fixed + SLACK <= MOST_BYTES)) {
     return null;
   }
 
@@ -211,6 +232,102 @@ function tiles(
 
 /** What a call's input and scratch may take of the module's 128 MiB, the stack's and statics' room left. */
 const MOST_BYTES = 120 * 1024 * 1024;
+
+// displace.zig's Params, its Mode and its Channel, from the component's bit.
+const DISPLACE_PARAMS = 144;
+const DISPLACE_MODES = new Map([
+  ["wrap", 0],
+  ["clamp", 1],
+  ["ignore", 2],
+  ["color", 3],
+]);
+const DISPLACE_CHANNELS = new Map([
+  [1, 1],
+  [2, 2],
+  [4, 3],
+  [8, 4],
+]);
+/** How far a rect or an area may lie, so that the kernel's ints hold every place it takes. */
+const DISPLACE_EDGE = 2 ** 30;
+
+/** Whether `r` is a rect of whole pixels with an area, within DISPLACE_EDGE. */
+function placedRect(r: BitmapRect): boolean {
+  return (
+    [r.x, r.y, r.width, r.height].every(Number.isInteger) &&
+    r.width > 0 &&
+    r.height > 0 &&
+    r.x >= -DISPLACE_EDGE &&
+    r.y >= -DISPLACE_EDGE &&
+    r.x + r.width <= DISPLACE_EDGE &&
+    r.y + r.height <= DISPLACE_EDGE
+  );
+}
+
+/** Whether `v` is a map point's coordinate as the player keeps one: whole, or infinite. */
+function placed(v: number): boolean {
+  return Number.isInteger(v) || v === Number.POSITIVE_INFINITY || v === Number.NEGATIVE_INFINITY;
+}
+
+/** Whether a bitmap's pixels are its size, of a side displace.zig takes. */
+function bitmapOf(b: BitmapSource): boolean {
+  return (
+    Number.isInteger(b.width) &&
+    Number.isInteger(b.height) &&
+    b.width > 0 &&
+    b.height > 0 &&
+    b.width <= 0x100000 &&
+    b.height <= 0x100000 &&
+    b.pixels.length === b.width * b.height
+  );
+}
+
+/**
+ * How far a displacement of `scale` reads from a pixel, each way, in whole
+ * pixels and one more, where it reads near it: null where it may read
+ * anywhere, as a place of NaN, Infinity or past an int lands where the
+ * conversion takes it. A place stays within an int for pixels within `far`
+ * of 0.
+ */
+function displaceReach(scale: number, far: number): number | null {
+  const most = 128 * Math.abs(scale);
+  return Number.isFinite(most) && (far + 2) * 256 + most < 2 ** 31
+    ? Math.ceil(most / 256) + 2
+    : null;
+}
+
+/**
+ * The span [from, to) of the source along one axis a tile from `at`,
+ * `size` long, reads, within the bitmap's `length`: where it reads near, as
+ * far round the tile as it reaches, cut to the rect but where it wraps
+ * past it; else the rect and the tile both, between which every read lies.
+ */
+function displaceSpan(
+  at: number,
+  size: number,
+  scale: number,
+  start: number,
+  extent: number,
+  wrap: boolean,
+  length: number,
+): [number, number] {
+  const reach = displaceReach(scale, Math.max(Math.abs(at), Math.abs(at + size)));
+  let lo = Math.min(start, at);
+  let hi = Math.max(start + extent, at + size);
+  if (reach !== null) {
+    const from = at - reach;
+    const to = at + size + reach;
+    const inside = from >= start && to <= start + extent;
+    const meets = from < start + extent && to > start;
+    if (inside || (!wrap && meets)) {
+      lo = from;
+      hi = to;
+    }
+  }
+
+  lo = Math.max(0, lo);
+  hi = Math.min(length, hi);
+  return hi > lo ? [lo, hi] : [0, 0];
+}
 
 /** `area` of the source into `into`, row by row; 0 past the bitmap. */
 function copy(source: BitmapSource, area: BitmapRect, into: Uint32Array): void {
@@ -318,8 +435,9 @@ const BAND_BYTES = 1 << 20;
 
 /**
  * BitmapData's CPU filters in the render module: a convolution
- * (convolve.zig), and a blur, a glow, a drop shadow, a bevel and a gradient
- * glow or bevel (blur.zig), on one instance, its scratch bounded. It
+ * (convolve.zig), a blur, a glow, a drop shadow, a bevel and a gradient
+ * glow or bevel (blur.zig), and a displacement map (displace.zig), on one
+ * instance, its scratch bounded. It
  * compiles the render module as it is made, and throws where the host
  * refuses it. Results own their buffers; rejection leaves the source
  * untouched.
@@ -704,6 +822,200 @@ export class BitmapKernel {
         for (let row = 0; row < t.height; row++) {
           result.set(
             placed.subarray(row * t.width, (row + 1) * t.width),
+            (t.y - area.y + row) * area.width + t.x - area.x,
+          );
+        }
+      }
+
+      return result;
+    }, true);
+  };
+
+  /**
+   * A displacement map over `area` of the source (displace.zig), each pixel
+   * reading the source at itself moved by `map`'s channels where the map,
+   * its corner at the rect's moved by the filter's point, lies; past the
+   * rect as the mode says; owned by the caller. Null where the values are
+   * not the player's or the pixels would not fit. Large areas are filtered
+   * in tiles, each with the blocks of the source and the map it reads. A
+   * trap is made again in a new instance once. Never writes to the source
+   * or the map, which may be the same.
+   */
+  readonly displace = (
+    source: BitmapSource,
+    rect: BitmapRect,
+    area: BitmapRect,
+    f: DisplacementFilter,
+    map: BitmapSource | null,
+  ): Uint32Array | null => {
+    const [pointX, pointY] = f.mapPoint;
+    if (
+      !bitmapOf(source) ||
+      (map !== null && !bitmapOf(map)) ||
+      !placedRect(rect) ||
+      !placedRect(area) ||
+      !sized(area) ||
+      !placed(pointX) ||
+      !placed(pointY)
+    ) {
+      return null;
+    }
+
+    const wrap = f.mode === "wrap";
+    const mode = DISPLACE_MODES.get(f.mode) ?? 1;
+    const componentX = DISPLACE_CHANNELS.get(f.componentX) ?? 0;
+    const componentY = DISPLACE_CHANNELS.get(f.componentY) ?? 0;
+    // The colour as the JS made it, in whole 255ths down, its alpha and colour converted as ints.
+    const a = Math.floor(f.alpha * 255);
+    const colour = ((a << 24) | (f.color & 0xffffff)) >>> 0;
+    // Where the map's corner lies; a point past an int's reach of the rect lies past every pixel.
+    const ox = rect.x + pointX;
+    const oy = rect.y + pointY;
+    const mapped = map !== null && Math.abs(pointX) < 2 ** 32 && Math.abs(pointY) < 2 ** 32;
+
+    // A tile's block of the source: as far round it as it reads near, else the rect and the
+    // area's span of the bitmap, which no tile, however small, reads less of.
+    const farX = Math.max(Math.abs(area.x), Math.abs(area.x + area.width));
+    const farY = Math.max(Math.abs(area.y), Math.abs(area.y + area.height));
+    const reachX = displaceReach(f.scaleX, farX);
+    const reachY = displaceReach(f.scaleY, farY);
+    const [hx0, hx1] = displaceSpan(
+      area.x,
+      area.width,
+      NaN,
+      rect.x,
+      rect.width,
+      wrap,
+      source.width,
+    );
+    const [hy0, hy1] = displaceSpan(
+      area.y,
+      area.height,
+      NaN,
+      rect.y,
+      rect.height,
+      wrap,
+      source.height,
+    );
+    const sideX = (w: number) =>
+      reachX === null ? hx1 - hx0 : Math.min(hx1 - hx0, w + 2 * reachX);
+    const sideY = (h: number) =>
+      reachY === null ? hy1 - hy0 : Math.min(hy1 - hy0, h + 2 * reachY);
+    const both = reachX === null && reachY === null;
+    const parts = tiles(
+      area,
+      Math.max(reachX ?? 0, reachY ?? 0),
+      (w, h) => DISPLACE_PARAMS + 4 * ((both ? 0 : sideX(w) * sideY(h)) + 2 * w * h),
+      both ? 4 * (hx1 - hx0) * (hy1 - hy0) : 0,
+    );
+    if (!parts) {
+      return null;
+    }
+
+    const result = new Uint32Array(area.width * area.height);
+    return this.call((wasm) => {
+      for (const t of parts) {
+        const [bx, bx1] = displaceSpan(
+          t.x,
+          t.width,
+          f.scaleX,
+          rect.x,
+          rect.width,
+          wrap,
+          source.width,
+        );
+        const [by, by1] = displaceSpan(
+          t.y,
+          t.height,
+          f.scaleY,
+          rect.y,
+          rect.height,
+          wrap,
+          source.height,
+        );
+        const bw = bx1 - bx;
+        const bh = by1 - by;
+        // The map's pixels the tile reads: none where it lies past them.
+        let [mw, mh, mbx, mby, mbw, mbh] = [0, 0, 0, 0, 0, 0];
+        if (map && mapped) {
+          mbx = Math.max(0, t.x - ox);
+          mby = Math.max(0, t.y - oy);
+          mbw = Math.min(map.width, t.x + t.width - ox) - mbx;
+          mbh = Math.min(map.height, t.y + t.height - oy) - mby;
+          if (mbw > 0 && mbh > 0) {
+            mw = map.width;
+            mh = map.height;
+          } else {
+            [mbx, mby, mbw, mbh] = [0, 0, 0, 0];
+          }
+        }
+
+        const n = t.width * t.height;
+        const pointer = wasm.resetArena(DISPLACE_PARAMS + 4 * (bw * bh + mbw * mbh + n));
+        if (!pointer) {
+          return null;
+        }
+
+        const buffer = wasm.memory.buffer;
+        const pixels = pointer + DISPLACE_PARAMS;
+        const mapAt = pixels + bw * bh * 4;
+        const out = mapAt + mbw * mbh * 4;
+        new Float64Array(buffer, pointer, 2).set([f.scaleX, f.scaleY]);
+        new Int32Array(buffer, pointer + 16, 30).set([
+          t.x,
+          t.y,
+          t.width,
+          t.height,
+          rect.x,
+          rect.y,
+          rect.width,
+          rect.height,
+          source.width,
+          source.height,
+          bx,
+          by,
+          bw,
+          bh,
+          pixels,
+          mw,
+          mh,
+          mw ? ox : 0,
+          mw ? oy : 0,
+          mbx,
+          mby,
+          mbw,
+          mbh,
+          mapAt,
+          componentX,
+          componentY,
+          mode,
+          colour,
+          out,
+          0,
+        ]);
+        const block = new Uint32Array(buffer, pixels, bw * bh);
+        for (let row = 0; row < bh; row++) {
+          const from = (by + row) * source.width + bx;
+          block.set(source.pixels.subarray(from, from + bw), row * bw);
+        }
+
+        if (map && mw) {
+          const into = new Uint32Array(buffer, mapAt, mbw * mbh);
+          for (let row = 0; row < mbh; row++) {
+            const from = (mby + row) * map.width + mbx;
+            into.set(map.pixels.subarray(from, from + mbw), row * mbw);
+          }
+        }
+
+        const done = wasm.displaceFilter(pointer);
+        if (!done) {
+          return null;
+        }
+
+        const tile = new Uint32Array(wasm.memory.buffer, done, n);
+        for (let row = 0; row < t.height; row++) {
+          result.set(
+            tile.subarray(row * t.width, (row + 1) * t.width),
             (t.y - area.y + row) * area.width + t.x - area.x,
           );
         }

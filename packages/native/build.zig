@@ -6,7 +6,7 @@
 // decoders). build.ts runs
 // this with the pinned Zig and checks the results in as base64; `zig build
 // test` runs the bitmap kernel's, the fill flattener's, the band filler's,
-// the blurs' and the sound decoders' tests on the host.
+// the blurs', the displacement map's and the sound decoders' tests on the host.
 const std = @import("std");
 
 /// The C libraries are pinned git submodules of the repository, under
@@ -38,10 +38,10 @@ fn wasm(b: *std.Build, features: []const std.Target.wasm.Feature) std.Build.Reso
     });
 }
 
-/// The kernels', the fill flattener's, the band filler's, the blurs' and the sound decoders' tests, on the host.
+/// The kernels', the fill flattener's, the band filler's, the blurs', the displacement map's and the sound decoders' tests, on the host.
 fn tests(b: *std.Build) void {
-    const test_step = b.step("test", "Run the bitmap kernel's, the fill flattener's, the band filler's, the blurs' and the sound decoders' tests on the host");
-    inline for (.{ .{ "bitmap", "src/render/convolve.zig" }, .{ "flatten", "src/render/flatten.zig" }, .{ "bands", "src/render/bands.zig" }, .{ "earclip", "src/render/earclip.zig" }, .{ "crossings", "src/render/crossings.zig" }, .{ "validate", "src/render/validate.zig" }, .{ "monotone", "src/render/monotone.zig" }, .{ "blur", "src/render/blur.zig" }, .{ "pixels", "src/render/pixels.zig" }, .{ "draw", "src/render/draw.zig" }, .{ "raster", "src/render/raster.zig" }, .{ "dxt", "src/render/dxt.zig" }, .{ "adpcm", "src/audio/adpcm.zig" }, .{ "nellymoser", "src/audio/nellymoser.zig" }, .{ "png", "src/compress/png.zig" }, .{ "jpeg", "src/compress/jpeg.zig" } }) |unit| {
+    const test_step = b.step("test", "Run the bitmap kernel's, the fill flattener's, the band filler's, the blurs', the displacement map's and the sound decoders' tests on the host");
+    inline for (.{ .{ "bitmap", "src/render/convolve.zig" }, .{ "flatten", "src/render/flatten.zig" }, .{ "bands", "src/render/bands.zig" }, .{ "earclip", "src/render/earclip.zig" }, .{ "crossings", "src/render/crossings.zig" }, .{ "validate", "src/render/validate.zig" }, .{ "monotone", "src/render/monotone.zig" }, .{ "blur", "src/render/blur.zig" }, .{ "displace", "src/render/displace.zig" }, .{ "pixels", "src/render/pixels.zig" }, .{ "draw", "src/render/draw.zig" }, .{ "raster", "src/render/raster.zig" }, .{ "dxt", "src/render/dxt.zig" }, .{ "adpcm", "src/audio/adpcm.zig" }, .{ "nellymoser", "src/audio/nellymoser.zig" }, .{ "png", "src/compress/png.zig" }, .{ "jpeg", "src/compress/jpeg.zig" } }) |unit| {
         const module = b.createModule(.{ .root_source_file = b.path(unit[1]), .target = b.graph.host });
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = unit[0], .root_module = module })).step);
     }
@@ -235,6 +235,7 @@ fn render(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         "rasterDraw",
         "rasterBand",
         "rasterKeep",
+        "displaceFilter",
     };
 
     const library = b.path(vendor ++ "libtess2");
