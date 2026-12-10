@@ -13,9 +13,13 @@
 //
 // It measures how far the CPU's pixels are from the GPU's: the furthest
 // channel, and the channels further than FILTERED_TOLERANCE as a share of
-// the filtered layers' pixels, of each kind of filter, which the checking
-// drawer's FILTERED_TOLERANCE and FILTERED_OUTLIERS are set from; and
-// asserts that the draws of a chain of one filter hold them.
+// the filtered layers' pixels, of each kind of filter and by what the
+// chain does; and asserts PLAIN_OUTLIERS and PLAIN_FURTHEST of the draws
+// with no filter that reads straight colour. The rest it reports: a colour
+// matrix, a convolution or a displacement divides by alpha, which makes a
+// level at a low alpha tens, after another filter or at the object's
+// anti-aliased edges; and an alpha mask's or an erase's composite takes
+// all of what is below or none at a level's alpha.
 //
 // --gpu runs on the machine's GPU, whose passes round otherwise: it reports,
 // and asserts nothing of the pixels. --bench times instead a draw of one
@@ -40,6 +44,17 @@ interface Measure {
   shares: number[];
 }
 
+/**
+ * How many of the filtered pixels' channels of a draw with no filter that
+ * reads straight colour may be past FILTERED_TOLERANCE, and how far apart
+ * any may be, as SwiftShader measures them (600 draws): 33.1 in 1,000, and
+ * 35, where a gradient filter's alpha a level apart picks the next entry
+ * of a table that steps steeply there (case 18's 20, a gradient glow's
+ * stops 8 entries apart); a blur and a shadow 9.
+ */
+const PLAIN_OUTLIERS = 34 / 1000;
+const PLAIN_FURTHEST = 35;
+
 /** The tolerances the share of outliers is measured at, besides FILTERED_TOLERANCE. */
 const LEVELS = [1, 2, 3, 4, 6, 8, 16, 32];
 
@@ -52,8 +67,24 @@ interface Result {
   modes: Record<string, number>;
   /** All draws, and those whose chain holds a filter of each kind. */
   all: Measure;
-  /** The draws of a chain of one filter, which no later filter's straight colour magnifies. */
-  single: Measure;
+  /**
+   * The draws with no filter reading straight colour (a colour matrix, a
+   * convolution, a displacement), a nested layer's filter counted first,
+   * which would magnify another's rounding, or the object's own at its
+   * edges' low alpha, composited otherwise than `stepped`'s.
+   */
+  plain: Measure;
+  /** Those whose one filter reading straight colour comes first, before any other. */
+  first: Measure;
+  /** And those with one after another filter. */
+  after: Measure;
+  /**
+   * The draws with none composited as an alpha mask or erased, which keep
+   * what is below where the layer is clear and take nearly all of it where
+   * its alpha is a level: a level apart at a glow's last pixel is half the
+   * channel or more.
+   */
+  stepped: Measure;
   kinds: Record<string, Measure>;
   examples: string[];
 }
@@ -105,6 +136,8 @@ const { value, exception } = await withPage(
     const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
     const below = (n) => Math.floor(rand() * n);
     const pick = (values) => values[below(values.length)];
+    // The filters that read straight colour, which magnifies a difference at a low alpha.
+    const STRAIGHT = ["colorMatrix", "convolution", "displacementMap"];
     const KINDS = ["blur", "glow", "dropShadow", "bevel", "gradientGlow", "gradientBevel", "colorMatrix",
       "convolution", "displacementMap"];
     const MODES = [R.NORMAL, R.NORMAL, R.LAYER, R.MULTIPLY, R.SCREEN, R.ADD, R.DIFFERENCE, R.ERASE, R.ALPHA,
@@ -319,7 +352,7 @@ const { value, exception } = await withPage(
 
     const LEVELS = ${JSON.stringify(LEVELS)};
     const measure = () => ({ draws: 0, pixels: 0, outliers: 0, share: 0, furthest: 0, shares: LEVELS.map(() => 0) });
-    const result = { renderer, cases: ${cases}, leftOut: 0, held: 0, nested: 0, modes: {}, all: measure(), single: measure(),
+    const result = { renderer, cases: ${cases}, leftOut: 0, held: 0, nested: 0, modes: {}, all: measure(), plain: measure(), first: measure(), after: measure(), stepped: measure(),
       kinds: {}, examples: [] };
 
     for (let k = 0; k < ${cases}; k++) {
@@ -366,11 +399,15 @@ const { value, exception } = await withPage(
 
       // A layer of its own in it, which makes its FILTER, and now and then a filtered one.
       const inner = below(3);
+      // The kinds in the order they filter: a nested layer's first.
+      const sequence = records.map((f) => f.kind);
       if (inner > 0) {
         result.nested++;
         let innerPlan = null;
         if (inner === 2) {
-          innerPlan = planFilters([filterOf(pick(["blur", "glow", "dropShadow", "colorMatrix"]))], 1);
+          const kind = pick(["blur", "glow", "dropShadow", "colorMatrix"]);
+          sequence.unshift(kind);
+          innerPlan = planFilters([filterOf(kind)], 1);
         }
 
         const ip = innerPlan ? innerPlan.padding : 0;
@@ -452,8 +489,20 @@ const { value, exception } = await withPage(
         }
       };
       add(result.all);
-      if (records.length === 1 && inner < 2) {
-        add(result.single);
+      const readers = sequence.map((kind) => STRAIGHT.includes(kind));
+      if (readers.some((reads, i) => reads && i > 0)) {
+        add(result.after);
+      } else if (readers[0]) {
+        add(result.first);
+      } else if (mode === R.ALPHA || mode === R.ERASE) {
+        add(result.stepped);
+      } else {
+        add(result.plain);
+        if (furthest > 8 && result.examples.length < 24) {
+          result.examples.push("case " + k + " of no straight colour (" + w + "x" + h + " at " + n + ", " +
+            sequence.join(", ") + ", " + R.BLEND_NAMES[mode] + "): furthest " + furthest + ", " + outliers +
+            " channels past " + ${FILTERED_TOLERANCE});
+        }
       }
       for (const kind of new Set(records.map((f) => f.kind + (f.inner || f.type === "inner" ? " inner" : "")))) {
         add((result.kinds[kind] ??= measure()));
@@ -502,7 +551,10 @@ console.log(
     `${result.nested} holding a layer; ${result.leftOut} left out or refused`,
 );
 console.log(`  ${line("all", result.all)}`);
-console.log(`  ${line("one filter", result.single)}`);
+console.log(`  ${line("no straight colour", result.plain)}`);
+console.log(`  ${line("straight colour first", result.first)}`);
+console.log(`  ${line("straight colour after a filter", result.after)}`);
+console.log(`  ${line("none, composited as an alpha mask or erased", result.stepped)}`);
 for (const [kind, m] of Object.entries(result.kinds).sort()) {
   console.log(`  ${line(kind, m)}`);
 }
@@ -538,12 +590,15 @@ if (!gpu) {
 }
 
 if (!gpu) {
-  // A chain of more than one filter is only reported: a filter that reads
-  // straight colour (the colour matrix, the convolution, the displacement)
-  // divides by alpha, which makes a level's difference at an alpha of a few
-  // levels tens of levels.
+  // Chains with a filter that reads straight colour, or composited as an
+  // alpha mask or erased, are only reported (Result's plain, first, after
+  // and stepped).
   assert.ok(
-    result.single.share <= FILTERED_OUTLIERS,
-    `one filter's draws: ${(result.single.share * 1000).toFixed(3)} in 1,000 channels past ${FILTERED_TOLERANCE}`,
+    result.plain.share <= PLAIN_OUTLIERS,
+    `no straight colour: ${(result.plain.share * 1000).toFixed(3)} in 1,000 channels past ${FILTERED_TOLERANCE}`,
+  );
+  assert.ok(
+    result.plain.furthest <= PLAIN_FURTHEST,
+    `no straight colour: ${result.plain.furthest} apart`,
   );
 }
