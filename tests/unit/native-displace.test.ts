@@ -411,6 +411,32 @@ test("blocks cut into many chunks, by rows and by runs of a row, give the refere
   }
 });
 
+test("a rect past the bitmap along an axis copies nothing of its windows", () => {
+  // Wrapping a rect below the bitmap at a scale that reaches millions of pixels across: every
+  // layout copies nothing, and the bitmap's places are taken, whose places need not be made.
+  const kernel = new BitmapKernel();
+  const rect = { x: 0, y: 400, width: 2000, height: 1500 };
+  const plan = planOf(
+    kernel,
+    rect,
+    { start: 0, extent: 2000, length: 2000, scale: 8e6, mode: 0 },
+    { start: 400, extent: 1500, length: 300, scale: 3, mode: 0 },
+  );
+  assert.deepEqual([plan.absoluteX, plan.absoluteY, plan.chunked], [true, true, false]);
+
+  const source = noise(2000, 300, 5);
+  const map = noise(2000, 1500, 6);
+  const f = {
+    ...filterDefaults("displacementMap"),
+    componentX: 1,
+    componentY: 2,
+    scaleX: 8e6,
+    scaleY: 3,
+    mode: "wrap",
+  } as Filter & { type: "displacementMap" };
+  assertWindows(kernel, source, rect, rect, f, map, "wrap below the bitmap");
+});
+
 test("a displacement over millions of pixels every frame keeps its instance", () => {
   const wasm = globalThis.WebAssembly as unknown as {
     Instance: new (module: WebAssembly.Module, imports?: object) => WebAssembly.Instance;

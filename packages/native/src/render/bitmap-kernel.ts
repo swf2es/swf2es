@@ -1085,7 +1085,8 @@ export class BitmapKernel {
           for (const [k, [cx, cy, cw, ch]] of chunks.entries()) {
             const buffer = wasm.memory.buffer;
             const key = JSON.stringify([ax, ay, cx, cy, cw, ch]);
-            if (key !== copied) {
+            // An empty block (the rect past the bitmap along an axis) copies nothing.
+            if (key !== copied && cw * ch > 0) {
               copyPlaces(
                 source,
                 new Uint32Array(buffer, pointer + blockAt, cw * ch),
@@ -1219,8 +1220,10 @@ export class BitmapKernel {
     const side = sideWithin(8, DISPLACE_TILE);
     const tile = 8 * Math.min(side, area.width) * Math.min(side, area.height);
     let best: { absoluteX: boolean; absoluteY: boolean; block: number; cost: number } | null = null;
-    for (const absoluteX of [false, true]) {
-      for (const absoluteY of [false, true]) {
+    // The bitmap's places first, which a window then has to copy less than to be taken: an empty
+    // axis costs nothing either way, and its window's places need not be made.
+    for (const absoluteX of [true, false]) {
+      for (const absoluteY of [true, false]) {
         const { most, copies } = blocks(side, absoluteX, absoluteY);
         const peak = DISPLACE_PARAMS + most + tile;
         if (peak + SLACK > this.displaceMost) {
