@@ -122,7 +122,8 @@ export fn displaceFilter(address: usize) usize {
     const map = @as([*]const u32, @ptrFromInt(p.map))[0 .. map_bytes / 4];
     const out = @as([*]u32, @ptrFromInt(p.out))[0 .. out_bytes / 4];
     const acc: []@Vector(4, u32) = if (acc_bytes > 0) @as([*]@Vector(4, u32), @ptrFromInt(p.acc))[0 .. acc_bytes / 16] else &.{};
-    displacement.displace(p, pixels, map, out, acc);
+    // Inlined, as it was before the sizes were checked here: out of line it ran 16% slower.
+    @call(.always_inline, displacement.displace, .{ p, pixels, map, out, acc });
     return p.out;
 }
 

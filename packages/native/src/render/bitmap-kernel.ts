@@ -1084,7 +1084,7 @@ export class BitmapKernel {
 
           for (const [k, [cx, cy, cw, ch]] of chunks.entries()) {
             const buffer = wasm.memory.buffer;
-            const key = JSON.stringify([ax, ay, cx, cy, cw, ch]);
+            const key = `${ax.absolute} ${ax.lo1} ${ax.n1} ${ax.lo2} ${ax.n2} ${ay.absolute} ${ay.lo1} ${ay.n1} ${ay.lo2} ${ay.n2} ${cx} ${cy} ${cw} ${ch}`;
             // An empty block (the rect past the bitmap along an axis) copies nothing.
             if (key !== copied && cw * ch > 0) {
               copyPlaces(
@@ -1207,7 +1207,7 @@ export class BitmapKernel {
         for (let tx = area.x; tx < area.x + area.width; tx += side) {
           const ax = displaceAxis(lx, tx, Math.min(side, area.x + area.width - tx), absoluteX);
           const bytes = 4 * (ax.n1 + ax.n2) * (ay.n1 + ay.n2);
-          const key = JSON.stringify([ax, ay]);
+          const key = `${ax.absolute} ${ax.lo1} ${ax.n1} ${ax.lo2} ${ax.n2} ${ay.absolute} ${ay.lo1} ${ay.n1} ${ay.lo2} ${ay.n2}`;
           most = Math.max(most, bytes);
           copies += key === last ? 0 : bytes;
           last = key;

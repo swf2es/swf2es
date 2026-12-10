@@ -283,85 +283,89 @@ pub fn displace(p: *const Params, pixels: []const u32, map: []const u32, out: []
     const ly = Line.of(p.ay, p.ry, p.rh, p.sh, p.mode);
     const first = p.pass & 1 != 0;
     const last = p.pass & 2 != 0;
-    const chunk: Chunk = .{ .pixels = pixels, .x = p.cx, .y = p.cy, .w = p.cw, .h = p.ch, .colour = color.premultiply(p.color), .first = first };
     const left: i64 = p.rx;
     const top: i64 = p.ry;
     const right = left + p.rw - 1;
     const bottom = top + p.rh - 1;
-    // A block whole: where both corners along each axis lie within the rect
-    // and the block's first run, which then holds them as they are, read from it.
+    // A block whole, which holds a place within the rect as it is.
     const direct = first and last and p.cx == 0 and p.cy == 0 and p.cw == extent(p.ax) and p.ch == extent(p.ay);
+    const chunk: Chunk = .{ .pixels = pixels, .x = p.cx, .y = p.cy, .w = p.cw, .h = p.ch, .colour = color.premultiply(p.color), .first = first };
+    // Where both corners lie within the rect and the block's first run each way, read from
+    // it: empty where they may not.
+    const x_lo: i64 = if (direct) @max(lx.lo1, left) else 1;
+    const x_hi: i64 = if (direct) @min(lx.lo1 + lx.n1 - 2, right - 1) else 0;
+    const y_lo: i64 = if (direct) @max(ly.lo1, top) else 1;
+    const y_hi: i64 = if (direct) @min(ly.lo1 + ly.n1 - 2, bottom - 1) else 0;
     const stride: usize = p.cw;
     const w: usize = p.w;
+    // The loop twice: for a block in one chunk (`one`, known when compiled), which stores
+    // straight to `out`, and for a chunk of one, summed into `acc`.
+    inline for (.{ true, false }) |one| if (one == (first and last)) {
+        for (0..p.h) |row| {
+            const sy: i64 = @as(i64, p.y) + @as(i64, @intCast(row));
+            const my = sy - p.oy;
+            for (0..w) |column| {
+                const k = row * w + column;
+                const sx: i64 = @as(i64, p.x) + @as(i64, @intCast(column));
+                const mx = sx - p.ox;
+                // Where the map is not, the pixel keeps its own.
+                if (mx < 0 or my < 0 or mx >= p.mw or my >= p.mh) {
+                    const own = chunk.at(lx.index(sx), ly.index(sy));
+                    if (one) {
+                        out[k] = own;
+                    } else {
+                        const v = lanes(own) << @splat(8);
+                        acc[k] = if (first) v else acc[k] + v;
+                        if (last) out[k] = pixelOf(acc[k]);
+                    }
 
-    for (0..p.h) |row| {
-        const sy: i64 = @as(i64, p.y) + @as(i64, @intCast(row));
-        const my = sy - p.oy;
-        for (0..w) |column| {
-            const k = row * w + column;
-            const sx: i64 = @as(i64, p.x) + @as(i64, @intCast(column));
-            const mx = sx - p.ox;
-            // Where the map is not, the pixel keeps its own.
-            if (mx < 0 or my < 0 or mx >= p.mw or my >= p.mh) {
-                const own = chunk.at(lx.index(sx), ly.index(sy));
-                if (first and last) {
-                    out[k] = own;
-                } else {
-                    const v = lanes(own) << @splat(8);
-                    acc[k] = if (first) v else acc[k] + v;
-                    if (last) out[k] = pixelOf(acc[k]);
+                    continue;
                 }
 
-                continue;
-            }
+                const bx = mx - p.mbx;
+                const by = my - p.mby;
+                // The wrapper's map block holds every pixel the tile reads of the map.
+                const m = if (bx >= 0 and by >= 0 and bx < p.mbw and by < p.mbh) map[@intCast(by * p.mbw + bx)] else 0;
+                // Where to read, in 256ths, converted to an int as the JS's shifts converted it.
+                const cx = channelOf(m, p.component_x);
+                const cy = channelOf(m, p.component_y);
+                const px: i32 = if (ints_x) |*ints| @as(i32, @intCast(sx * 256)) + ints[cx] else color.toInt32(@as(f64, @floatFromInt(sx)) * 256 + moves_x[cx]);
+                const py: i32 = if (ints_y) |*ints| @as(i32, @intCast(sy * 256)) + ints[cy] else color.toInt32(@as(f64, @floatFromInt(sy)) * 256 + moves_y[cy]);
+                var x0: i64 = px >> 8;
+                var y0: i64 = py >> 8;
+                const fx: u32 = @as(u32, @bitCast(px)) & 255;
+                const fy: u32 = @as(u32, @bitCast(py)) & 255;
+                // Ignoring, a place past the rect takes the pixel's own, its fraction kept.
+                if (p.mode == .ignore) {
+                    if (x0 < left or x0 > right) x0 = sx;
+                    if (y0 < top or y0 > bottom) y0 = sy;
+                }
 
-            const bx = mx - p.mbx;
-            const by = my - p.mby;
-            // The wrapper's map block holds every pixel the tile reads of the map.
-            const m = if (bx >= 0 and by >= 0 and bx < p.mbw and by < p.mbh) map[@intCast(by * p.mbw + bx)] else 0;
-            // Where to read, in 256ths, converted to an int as the JS's shifts converted it.
-            const cx = channelOf(m, p.component_x);
-            const cy = channelOf(m, p.component_y);
-            const px: i32 = if (ints_x) |*t| @as(i32, @intCast(sx * 256)) + t[cx] else color.toInt32(@as(f64, @floatFromInt(sx)) * 256 + moves_x[cx]);
-            const py: i32 = if (ints_y) |*t| @as(i32, @intCast(sy * 256)) + t[cy] else color.toInt32(@as(f64, @floatFromInt(sy)) * 256 + moves_y[cy]);
-            var x0: i64 = px >> 8;
-            var y0: i64 = py >> 8;
-            const fx: u32 = @as(u32, @bitCast(px)) & 255;
-            const fy: u32 = @as(u32, @bitCast(py)) & 255;
-            // Ignoring, a place past the rect takes the pixel's own, its fraction kept.
-            if (p.mode == .ignore) {
-                if (x0 < left or x0 > right) x0 = sx;
-                if (y0 < top or y0 > bottom) y0 = sy;
-            }
-
-            // The corners' weights in 256ths, each truncated, as adl's fixed point has them.
-            const w00 = ((256 - fx) * (256 - fy)) >> 8;
-            const w10 = (fx * (256 - fy)) >> 8;
-            const w01 = ((256 - fx) * fy) >> 8;
-            const w11 = (fx * fy) >> 8;
-            if (direct) {
-                const i = x0 - lx.lo1;
-                const j = y0 - ly.lo1;
-                if (i >= 0 and j >= 0 and i + 1 < lx.n1 and j + 1 < ly.n1 and x0 >= left and x0 < right and y0 >= top and y0 < bottom) {
-                    const at: usize = @as(usize, @intCast(j)) * stride + @as(usize, @intCast(i));
+                // The corners' weights in 256ths, each truncated, as adl's fixed point has them.
+                const w00 = ((256 - fx) * (256 - fy)) >> 8;
+                const w10 = (fx * (256 - fy)) >> 8;
+                const w01 = ((256 - fx) * fy) >> 8;
+                const w11 = (fx * fy) >> 8;
+                if (one and x0 >= x_lo and x0 <= x_hi and y0 >= y_lo and y0 <= y_hi) {
+                    const at: usize = @as(usize, @intCast(y0 - ly.lo1)) * stride + @as(usize, @intCast(x0 - lx.lo1));
                     out[k] = pixelOf(sum(pixels[at], pixels[at + 1], pixels[at + stride], pixels[at + stride + 1], w00, w10, w01, w11));
                     continue;
                 }
-            }
 
-            const ia = lx.index(x0);
-            const ib = lx.index(x0 + 1);
-            const ja = ly.index(y0);
-            const jb = ly.index(y0 + 1);
-            const v = sum(chunk.at(ia, ja), chunk.at(ib, ja), chunk.at(ia, jb), chunk.at(ib, jb), w00, w10, w01, w11);
-            if (first and last) {
-                out[k] = pixelOf(v);
-            } else {
-                acc[k] = if (first) v else acc[k] + v;
-                if (last) out[k] = pixelOf(acc[k]);
+                const ia = lx.index(x0);
+                const ib = lx.index(x0 + 1);
+                const ja = ly.index(y0);
+                const jb = ly.index(y0 + 1);
+                const v = sum(chunk.at(ia, ja), chunk.at(ib, ja), chunk.at(ia, jb), chunk.at(ib, jb), w00, w10, w01, w11);
+                if (one) {
+                    out[k] = pixelOf(v);
+                } else {
+                    acc[k] = if (first) v else acc[k] + v;
+                    if (last) out[k] = pixelOf(acc[k]);
+                }
             }
         }
-    }
+    };
 }
 
 /// Params over a whole source and map, both copied whole and absolute, the tile the rect.
