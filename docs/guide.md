@@ -989,6 +989,7 @@ without extra options.
 | `--ignore-certificate-errors=dev.test,localhost` | The same for the hosts named alone, on any port. |
 | `--ignore-policy-files` | Lets the SWF read every public host's data, send it headers and open sockets to it as if its cross-domain policy files allowed it, for this run. This machine and private networks still need their own policy file. |
 | `--ignore-policy-files=data.example,localhost` | The same for the hosts named alone, exactly (not their subdomains), this machine's and private networks' too. |
+| `--allow-socket=game.example:9000,127.0.0.1:*` | Lets the SWF the command line opens connect sockets to those servers without asking, for this run (`*`: every port of that host). Repeatable. A remote SWF still needs the server's socket policy. |
 | `--no-http-cache` | Neither reads nor keeps the HTTP cache, for this run. |
 | `--api-version=root` | Plays the SWF and what it loads at its own SWF version's API version (its workers at the latest), as Flash did, which hides the classes and members of later players; an AIR application stays at the latest. `latest`, the default, shows them all; a number plays them at a root of that SWF version's. |
 | `--theme=dark` | The app's look for this run: `system`, `light` or `dark`, over View › Theme's, which stays as it was unless one is chosen from that menu during the run. |
@@ -1041,6 +1042,27 @@ The desktop player applies Flash's file and network rules to ordinary
 SWFs and asks before their first socket connection to a host and port.
 AIR applications have application-sandbox file and network access without
 that socket prompt.
+
+Where no one is there to answer the prompt, on a server or in a test,
+`--allow-socket` answers it for the SWF the command line opens, for the
+servers it names alone:
+
+```sh
+npx @swf2es/desktop --allow-socket=game.example:9000,game.example:9001 https://game.example/client.swf
+npx @swf2es/desktop --allow-socket=127.0.0.1:* local-client.swf   # every port of that host
+```
+
+Each entry is a host and a port, or `*` for every port of that host; an
+IPv6 address goes in brackets (`[::1]:843`). There is no wildcard host:
+`*:843` stops the app, as does any entry it cannot read, rather than
+leaving it at a prompt. It is for this run, saved nowhere, and does not
+cover a SWF opened later from the menus, the recent list or a drop, even
+the same one; it stays as the SWF is reloaded. Like Allow Once and Always
+Allow, it belongs to the SWF the window plays, so the SWFs that one loads
+share it. It
+answers only the prompt: a SWF without network access still gets no
+socket, and a remote SWF still needs the server's socket policy, unless
+`--ignore-policy-files` stands in for it.
 Camera and microphone access has its own permission dialog. These
 settings are separate from the browser's CORS and device-permission controls.
 

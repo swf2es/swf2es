@@ -541,6 +541,11 @@ export class TextItems {
 }
 
 function samePens(a: number[], b: number[]): boolean {
+  // An unchanged field gives the pens it gave as the run was kept (scene/text.ts, deviceRun).
+  if (a === b) {
+    return true;
+  }
+
   if (a.length !== b.length) {
     return false;
   }

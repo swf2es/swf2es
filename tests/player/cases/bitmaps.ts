@@ -665,6 +665,17 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Parents' bounds with scrolled children, and draws of them that take the children
+    // whole (scripts/ScrollBounds.as).
+    name: "scroll-bounds",
+    swf: (abc) => bare(abc, 1, "ScrollBounds", 200, 150),
+    script: "ScrollBounds",
+    frames: 8,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     // Drawn bitmaps unshown for longer than an idle texture is kept, then read and shown
     // (scripts/DrawIdle.as).
     name: "draw-idle",
