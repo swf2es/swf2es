@@ -10,9 +10,9 @@ import { lookup } from "node:dns/promises";
 import { connect, isIP, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import * as tls from "node:tls";
+import { type AddressClass, addressClass } from "@swf2es/player-hosts/addresses";
 import WebSocket from "ws";
 import type { WebSocketEvent } from "../shared/api.js";
-import { type AddressClass, addressClass } from "./addresses.ts";
 import { abortable, bare, defaultCa } from "./network-rules.ts";
 import { connectThrough, type ProxyConfig, ProxyError } from "./proxy.ts";
 

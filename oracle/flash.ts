@@ -6,8 +6,8 @@
 //   node oracle/flash.ts <file.swf> [frames, default 1] [frame to capture...] [low|medium|high|best]
 //   node oracle/flash.ts --root <file.swf> [frames, default 2]
 //
-// adl and amxmlc are the ADL and AMXMLC environment variables, else, on
-// Linux, the AIR SDK's in swf2es's own container (oracle/containers.ts),
+// adl and amxmlc are the SWF2ES_ADL and SWF2ES_AMXMLC environment variables,
+// else, on Linux, the AIR SDK's in swf2es's own container (oracle/containers.ts),
 // else an AIR SDK's on PATH (oracle/air-tools.ts); a run says which adl on
 // its first line. An adl that runs AIR's Windows runtime under Wine in a flatpak sees
 // only the home directory, and a container only the directories it mounts,

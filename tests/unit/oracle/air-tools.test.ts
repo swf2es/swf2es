@@ -8,24 +8,24 @@ const root = resolve("/air-tools-test");
 const cwd = join(root, "work");
 const linux = { platform: "linux" as const, cwd, engine: "podman" };
 
-test("ADL and AMXMLC win over the container and the SDK", () => {
+test("SWF2ES_ADL and SWF2ES_AMXMLC win over the container and the SDK", () => {
   const sdk = join(root, "sdk", "bin", "adl");
-  assert.deepEqual(airTool("adl", { ...linux, env: { ADL: sdk } }), {
+  assert.deepEqual(airTool("adl", { ...linux, env: { SWF2ES_ADL: sdk } }), {
     command: sdk,
     args: [],
     image: null,
-    from: "ADL",
+    from: "SWF2ES_ADL",
   });
-  assert.equal(airTool("amxmlc", { ...linux, env: { AMXMLC: sdk } }).from, "AMXMLC");
+  assert.equal(airTool("amxmlc", { ...linux, env: { SWF2ES_AMXMLC: sdk } }).from, "SWF2ES_AMXMLC");
 });
 
 test("a relative path is made absolute, as adl is spawned in another directory", () => {
   assert.equal(
-    airTool("adl", { ...linux, env: { ADL: join("sdk", "adl") } }).command,
+    airTool("adl", { ...linux, env: { SWF2ES_ADL: join("sdk", "adl") } }).command,
     join(cwd, "sdk", "adl"),
   );
   // A bare name stays one, for PATH to find.
-  assert.equal(airTool("adl", { ...linux, env: { ADL: "adl" } }).command, "adl");
+  assert.equal(airTool("adl", { ...linux, env: { SWF2ES_ADL: "adl" } }).command, "adl");
 });
 
 test("on Linux with an engine, the built-in container runs the tool", () => {

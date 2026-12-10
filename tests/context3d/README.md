@@ -75,7 +75,7 @@ the shared assertions, shader fixture and tracked WebGL context; it does not
 own a running test's resources.
 
 `reference.json` is the trace from the same AS3 source in AIR, using direct
-render mode. To check it in AIR (adl as `oracle/flash.ts` takes it: `ADL`,
+render mode. To check it in AIR (adl as `oracle/flash.ts` takes it: `SWF2ES_ADL`,
 else swf2es's container, `oracle/containers.ts`, else an AIR SDK on PATH; in
 the container, with `SWF2ES_FLASH_GPU=/dev/dri/renderD<n>`, an Intel or AMD
 GPU's render node, as on the CPU some probes differ from the references):
@@ -141,13 +141,14 @@ in Chrome at a device scale factor of 2 (`Sharpness.as`): the back buffer
 is allocated at the screen's pixels and shown at its CSS size, a
 checkerboard of its own pixels survives, and at 1 nothing changes.
 
-`AMXMLC` and `ADL` select the SDK commands. `--bestresolution` needs Wine's
-prefix at 192 DPI, which a container's is not: run it with `ADL` naming a
-desktop's adl. `composition-oracle.ts`, `viewport-oracle.ts` and
-`stage-layout-oracle.ts` capture adl's window from the host's X display, and
-so take the host's adl, and refuse a container that `ADL` names. The reference runner is separate
-from `oracle/flash.ts`: that harness uses CPU display-list capture, which
-does not capture Stage3D.
+`SWF2ES_AMXMLC` and `SWF2ES_ADL` select the SDK commands. `--bestresolution`
+needs Wine's prefix at 192 DPI, which a container's is not: run it with
+`SWF2ES_ADL` naming a desktop's adl. `composition-oracle.ts`,
+`viewport-oracle.ts` and `stage-layout-oracle.ts` capture adl's window from
+the host's X display, and so take the host's adl, and refuse a container
+that `SWF2ES_ADL` names. The reference runner is separate from
+`oracle/flash.ts`: that harness uses CPU display-list capture, which does
+not capture Stage3D.
 
 The native adapter exchanges buffers, programs, textures and pixels through
 `@swf2es/context3d`; the adapter imports no renderer or WebGL code. The WebGL2

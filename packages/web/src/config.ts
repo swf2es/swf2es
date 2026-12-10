@@ -12,6 +12,7 @@ import {
   type FetchHost,
   type FileHost,
   type FileSystemHost,
+  type MemoryUsage,
   type ModuleCache,
   playerglobalLibrary,
   type SocketHost,
@@ -93,6 +94,14 @@ export interface Configuration {
   fetch?: FetchHost;
   /** Takes the policy files a SWF names with Security.loadPolicyFile, for such a fetch. */
   loadPolicyFile?: (url: string) => void;
+  /**
+   * What flash.system.System reports of memory: none by default, where it
+   * reports 0, as before. `browserMemory()` (@swf2es/player) reads
+   * Chrome's performance.memory, which counts the whole page's heap, the
+   * player's own caches and compiler included, so a SWF that acts once
+   * totalMemory passes a mark may act sooner than in Flash.
+   */
+  memory?: (() => MemoryUsage) | null;
   /** Security.sandboxType of the SWFs the element plays next: "remote" by default. */
   sandboxType?: string;
   /**

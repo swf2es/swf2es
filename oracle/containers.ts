@@ -217,7 +217,7 @@ function requireLinux(): void {
   if (process.platform !== "linux") {
     throw new Error(
       "the Flash runtimes' containers run on Linux only (they use the host's network, which " +
-        "elsewhere is a VM's): name a desktop's adl and amxmlc in ADL and AMXMLC",
+        "elsewhere is a VM's): name a desktop's adl and amxmlc in SWF2ES_ADL and SWF2ES_AMXMLC",
     );
   }
 }

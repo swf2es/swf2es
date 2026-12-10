@@ -32,9 +32,9 @@ pnpm check       # Biome format + lint; `pnpm format` applies fixes
 pnpm typecheck   # tests/ and oracle/ (.ts run directly by node)
 pnpm test        # unit, conformance, library, program, fuzz, golden, player, web, site, packaging
                  # and desktop tests (needs podman or docker, and the pinned Chrome for Testing;
-                 # leave CHROME unset: it names another browser, warned about unless it is Chrome
-                 # of the pinned version, as the references and draw counts are that build's; the
-                 # desktop's are skipped without Electron's binary)
+                 # leave SWF2ES_CHROME unset: it names another browser, warned about unless it is
+                 # Chrome of the pinned version, as the references and draw counts are that build's;
+                 # the desktop's are skipped without Electron's binary)
 pnpm test:checked # the same with the player's shortcuts and the renderer's spans checked
                   # against full walks, and the compiler's tests on its 0xAA build
 pnpm dlx knip                 # unused files, exports and dependencies (knip.json); before
@@ -54,9 +54,9 @@ pnpm tamarin:swf2es [--update-baseline | --relax] [prefix...]   # the same tests
                               # swf2es-baseline.json (compiles them itself, without avmshell)
 node oracle/flash.ts file.swf [frames] [capture...] [low|medium|high|best]
                               # what Flash traces and draws, with AIR's adl (not in CI); adl and
-                              # amxmlc are ADL and AMXMLC, else, on Linux with podman or docker,
-                              # the AIR SDK's in swf2es's container (oracle/containers/, built on
-                              # first use: accept the licences at its prompt or with
+                              # amxmlc are SWF2ES_ADL and SWF2ES_AMXMLC, else, on Linux with podman
+                              # or docker, the AIR SDK's in swf2es's container (oracle/containers/,
+                              # built on first use: accept the licences at its prompt or with
                               # SWF2ES_FLASH_ACCEPT_LICENSES=yes), else an AIR SDK's on PATH;
                               # a run's first line says which adl. The oracles below take it so too
 pnpm flash:build [adl|fp32|fp11|wine...]   # build the Flash runtimes' images again (adl by
@@ -277,8 +277,8 @@ pnpm as3                      # the AS3 libraries under as3/, compiled by ASC 1 
                               # Player's API and into playerglobal-library.ts; as3:air, the AIR
                               # library into air-library.ts
 pnpm as3:format               # format them and the tests' scripts with Apache Royale's asformat,
-                              # in its default style (ASFORMAT names its script if it is not on
-                              # the PATH); tools/as3-format.ts names what it leaves as written
+                              # in its default style (SWF2ES_ASFORMAT names its script if it is not
+                              # on the PATH); tools/as3-format.ts names what it leaves as written
 SWF2ES_PLAYERGLOBAL=adobe ... # the unit, player, web and corpus tests on Flash Player's
                               # playerglobal in place of the player's own (tests/player/libraries.ts)
 node packages/codegen/zig/build.ts [--update | --verify]   # the compiler, as pnpm build builds
@@ -371,7 +371,8 @@ node tests/bench/bytearray/run.ts [<dir A> <dir B>] [runs]   # ByteArray's reads
                               # varints, growth, appends, an overriding subclass), as the ones above
 node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash] [bench...]
                               # the enumeration and dictionary benchmarks as SWFs, timed in swf2es
-                              # and Ruffle's web build (DIR, or RUFFLE) in Chrome and in adl -nodebug
+                              # and Ruffle's web build (DIR, or SWF2ES_RUFFLE) in Chrome and in adl
+                              # -nodebug
 node tests/bench/players.ts --only swf2es,flash vector   # indexed reads, writes, push and pop on
                               # Vectors of int, Number, String, Object and a class, and on Arrays
 node tests/bench/random.ts [runs] [calls]   # Flash's generator against JavaScript's Math.random
@@ -395,11 +396,11 @@ of its own.
   `render` on `context3d` (and `native`, in `render/cpu` alone), `codegen` and `runtime` on
   `format`, `cli` on `format`, `codegen`, `runtime` and `player` (its libraries alone),
   `player` on `format`, `codegen`, `runtime`, `context3d`, `native` and `render`,
-  `player-hosts` on `player`, `web` on `codegen`, `format`, `player` and `player-hosts`, and
-  `swf2es`, the browser build, on `codegen`, `player-hosts` and `web`, which it bundles.
-  `codegen` never imports the runtime implementation. `native`, `format`, `codegen`,
-  `runtime`, `context3d`'s and `render`'s cores, and `render/cpu` load no DOM or node types.
-  Apps (`apps/*`) may use any package; no package may use an app.
+  `player-hosts` on `codegen` and `player`, `web` on `codegen`, `format`, `player` and
+  `player-hosts`, and `swf2es`, the browser build, on `codegen`, `player-hosts` and `web`,
+  which it bundles. `codegen` never imports the runtime implementation. `native`, `format`,
+  `codegen`, `runtime`, `context3d`'s and `render`'s cores, and `render/cpu` load no DOM or
+  node types. Apps (`apps/*`) may use any package; no package may use an app.
   `tests/unit/boundaries.test.ts` checks this; change the table there only
   together with docs/architecture/overview.md.
 - **The Tamarin baseline is avmshell's behaviour**, failures included:

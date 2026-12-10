@@ -15,6 +15,7 @@ import {
   readStaticText,
   readSwf,
   readSymbolClass,
+  scanShape,
   tags,
 } from "@swf2es/format";
 import * as w from "../../swf-writer.ts";
@@ -600,4 +601,130 @@ test("a static text record the tag's end cuts off is left out", () => {
     s.records.map((r) => r.glyphs.length),
     [1],
   );
+});
+
+test("scanShape matches readShape on styles, filled lines, style changes and truncation", () => {
+  const shapes = [
+    square,
+    w.shape({
+      id: 11,
+      bounds: [-20, 400, -40, 600],
+      fills: [
+        0xffff0000,
+        { bitmap: 7, type: 0x40, matrix: { a: 20, d: 20 } },
+        {
+          type: 0x10,
+          stops: [
+            [0, 0xffff0000],
+            [255, 0xff0000ff],
+          ],
+          matrix: { a: 0.5, d: 0.5, tx: 100, ty: 100 },
+        },
+        { bitmap: 7, type: 0x41, matrix: { a: 10, d: 10 } },
+      ],
+      lines: [
+        { width: 20, color: 0xff00ff00 },
+        { width: 40, color: 0, fill: { bitmap: 9, type: 0x42, matrix: { a: 1, d: 1 } } },
+        {
+          width: 10,
+          color: 0,
+          fill: {
+            type: 0x13,
+            stops: [
+              [0, 0xffffffff],
+              [255, 0xff000000],
+            ],
+            focal: 0.5,
+          },
+        },
+      ],
+      paths: [
+        {
+          fill1: 2,
+          line: 2,
+          commands: [
+            { move: [0, 0] },
+            { line: [200, 0] },
+            { line: [200, 100] },
+            { curve: [100, 300, 0, 100] },
+            { line: [0, 0] },
+          ],
+        },
+        {
+          fill1: 1,
+          line: 1,
+          styles: {
+            fills: [{ bitmap: 15, type: 0x43, matrix: { a: 2, d: 2 } }],
+            lines: [{ width: 20, color: 0, fill: { bitmap: 16, type: 0x40 } }],
+          },
+          commands: [{ move: [10, 10] }, { line: [50, 10] }, { line: [10, 10] }],
+        },
+      ],
+      version: 4,
+    }),
+    w.shape({
+      id: 12,
+      bounds: [0, 400, 0, 400],
+      fills: [
+        { bitmap: 3, type: 0x41, matrix: { a: 20, d: 20 } },
+        { bitmap: 5, type: 0x40, matrix: { a: 10, d: 10 } },
+      ],
+      lines: [{ width: 20, color: 0x000080 }],
+      paths: [
+        {
+          fill1: 1,
+          line: 1,
+          commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }],
+        },
+      ],
+      newStyles: true,
+    }),
+  ];
+
+  const swf = readSwf(w.swf({ version: 10, width: 100, height: 100, frameCount: 1, tags: shapes }));
+  const expectedBitmaps = (full: ReturnType<typeof readShape>): number[] => {
+    const ids: number[] = [];
+    const add = (fill: { type: string; bitmap?: number } | null) => {
+      if (fill?.type === "bitmap" && fill.bitmap !== undefined && !ids.includes(fill.bitmap)) {
+        ids.push(fill.bitmap);
+      }
+    };
+
+    for (const fill of full.fills) {
+      add(fill);
+    }
+
+    for (const line of full.lines) {
+      add(line.fill);
+    }
+
+    for (const record of full.records) {
+      if (record.type === "style" && record.styles) {
+        for (const fill of record.styles.fills) {
+          add(fill);
+        }
+
+        for (const line of record.styles.lines) {
+          add(line.fill);
+        }
+      }
+    }
+
+    return ids;
+  };
+
+  for (const t of swf.tags) {
+    if (t.code === tags.End) {
+      continue;
+    }
+
+    for (const cut of [t.length, Math.max(0, t.length - 5), Math.min(t.length, 6)]) {
+      const full = readShape(swf.bytes, t.code, t.offset, cut, 10);
+      const scanned = scanShape(swf.bytes, t.code, t.offset, cut);
+      assert.equal(scanned.id, full.id);
+      assert.deepEqual(scanned.bounds, full.bounds);
+      assert.deepEqual(scanned.edgeBounds, full.edgeBounds);
+      assert.deepEqual(scanned.bitmaps, expectedBitmaps(full));
+    }
+  }
 });

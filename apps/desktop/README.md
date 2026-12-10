@@ -234,10 +234,19 @@ fetch-electron` does so ahead, for the tests.
   proxy. Whether a host is on this machine or the local network (below)
   is still judged by this machine's DNS, and the proxy is then asked for
   the address judged, not the name, so it reaches nothing the judgement
-  did not; a socket or WebSocket nothing judged (a local SWF's, an AIR
-  application's) goes by its name, for the proxy to resolve. A proxy that
-  is not there, refuses the credentials or refuses a connection is, to
-  the SWF, a server that is not there (IOErrorEvent, a socket's #2031), and
+  did not. A name this machine cannot resolve (a `.onion`, a host behind
+  the proxy) goes to the proxy as the name. The proxy looks such a name
+  up anew for each connection, and whoever answers for it can point it
+  at a host inside the proxy's network between two of them, so no policy
+  file vouches for it, and a SWF reaches it only where
+  `--ignore-policy-files` names it, even a SWF from that host itself;
+  only a `.onion` or `.i2p` name, which no one can rebind, is read by its
+  own SWF unnamed. A SWF from such a host counts as one from the internet
+  for everything else. A socket or WebSocket nothing judged (a local
+  SWF's, an AIR application's) goes by its name, for the proxy to
+  resolve. A proxy that is not there, refuses the credentials or refuses
+  a connection is, to the SWF, a server that is not there (IOErrorEvent,
+  a socket's #2031), and
   a line on stderr says why: `swf2es: not loading http://…: the proxy
   socks5://127.0.0.1:1080 refused: connection refused (SOCKS reply 5)`.
   `--log-network`'s lines name the target, and end in `via proxy`. A

@@ -23,12 +23,6 @@ export interface AllowedSocket {
 
 const SWITCH = "--allow-socket";
 
-/** `text` as a host, compared as trustworthy() compares one: without its root's dot. */
-function hostName(text: string): string | null {
-  const host = hostOf(text)?.replace(/\.$/, "");
-  return host ? host : null;
-}
-
 /** The server `entry` names, or why it names none. */
 function allowedSocket(entry: string): AllowedSocket | string {
   const match = /^(\[[^\]]*\]|[^:]*):(\d{1,5}|\*)$/.exec(entry);
@@ -40,7 +34,7 @@ function allowedSocket(entry: string): AllowedSocket | string {
     return `${entry} names no host: a host is named exactly, never by a wildcard`;
   }
 
-  const host = hostName(match[1]);
+  const host = hostOf(match[1]);
   if (host === null) {
     return `${entry} names no host name or address`;
   }
@@ -103,7 +97,7 @@ export function socketAllowedBy(
   host: string,
   port: number,
 ): boolean {
-  const name = hostName(host);
+  const name = hostOf(host);
   return (
     name !== null && sockets.some((s) => s.host === name && (s.port === null || s.port === port))
   );

@@ -1,4 +1,4 @@
-// Flash's policy files (apps/desktop/src/main/policy.ts) in node: the
+// Flash's policy files (packages/player-hosts/src/policy.ts) in node: the
 // parser, and what a policy grants, by Adobe's Cross Domain Policy File
 // Specification, its examples among the cases.
 import assert from "node:assert/strict";
@@ -9,15 +9,20 @@ import {
   allowsSocket,
   domainMatches,
   forbiddenHeader,
+  namedPolicyFile,
   type Policy,
   parsePolicy,
   parsePorts,
   policyContentType,
   type Requester,
+  type SocketPolicy,
+  sitePolicies,
+  socketPoliciesAllow,
   type UrlPolicy,
   urlMetaPolicy,
+  urlPolicyOf,
   usablePolicies,
-} from "../../apps/desktop/src/main/policy.ts";
+} from "@swf2es/player-hosts/policy";
 
 const DOCTYPE =
   '<?xml version="1.0"?>\n' +
@@ -306,4 +311,121 @@ test("a SWF sends none of the headers Flash refused it", () => {
   for (const name of ["Content-Type", "SOAPAction", "X-Requested-With", "Accept"]) {
     assert.equal(forbiddenHeader(name), false, name);
   }
+});
+
+test("Security.loadPolicyFile names a URL's policy or a socket server's", () => {
+  assert.deepEqual(namedPolicyFile("xmlsocket://[::1]:5000"), {
+    kind: "socket",
+    host: "::1",
+    port: 5000,
+  });
+  assert.deepEqual(namedPolicyFile("xmlsocket://Example.COM:843"), {
+    kind: "socket",
+    host: "example.com",
+    port: 843,
+  });
+  const named = namedPolicyFile("https://example.com/dir/policy.xml#part");
+  assert.equal(named?.kind === "url" && named.url.href, "https://example.com/dir/policy.xml");
+  for (const bad of [
+    "xmlsocket://example.com",
+    "ftp://example.com/p.xml",
+    "http://u:p@a.test/",
+    "x",
+  ]) {
+    assert.equal(namedPolicyFile(bad), null, bad);
+  }
+});
+
+test("a response is a URL policy file only as the specification has it", () => {
+  const url = new URL("http://data.test/crossdomain.xml");
+  const body = new TextEncoder().encode(
+    '<cross-domain-policy><allow-access-from domain="*"/></cross-domain-policy>',
+  );
+  const xml: [string, string][] = [["Content-Type", "text/xml; charset=utf-8"]];
+  assert.equal(urlPolicyOf(url, 200, xml, body)?.contentType, "text/xml");
+  assert.equal(urlPolicyOf(url, 302, xml, body), null);
+  assert.equal(urlPolicyOf(url, 200, xml, null), null);
+  assert.equal(urlPolicyOf(url, 200, [["Content-Type", "image/png"]], body), null);
+  assert.equal(
+    urlPolicyOf(
+      url,
+      200,
+      [...xml, ["X-Permitted-Cross-Domain-Policies", "none-this-response"]],
+      body,
+    ),
+    null,
+  );
+  assert.equal(urlPolicyOf(url, 200, xml, new TextEncoder().encode("<html/>")), null);
+});
+
+test("a site's policies are its master's, and the named ones its meta-policy lets count", async () => {
+  const fetched: string[] = [];
+  const files: Record<string, UrlPolicy> = {
+    "http://data.test/crossdomain.xml": served(
+      "http://data.test/crossdomain.xml",
+      '<site-control permitted-cross-domain-policies="all"/>',
+    ),
+    "http://data.test/a/policy.xml": served(
+      "http://data.test/a/policy.xml",
+      '<allow-access-from domain="swf.test"/>',
+    ),
+  };
+  const get = async (url: URL) => {
+    fetched.push(url.href);
+    return files[url.href] ?? null;
+  };
+  const named = [new URL("http://data.test/a/policy.xml"), new URL("http://other.test/a/p.xml")];
+  const inside = new URL("http://data.test/a/b/data.txt");
+  const policies = await sitePolicies(inside, named, get);
+  assert.equal(allowsAccess(policies, http("swf.test"), inside), true);
+  assert.deepEqual(fetched, ["http://data.test/crossdomain.xml", "http://data.test/a/policy.xml"]);
+
+  // Outside the named file's directory, only the master counts.
+  const outside = new URL("http://data.test/c.txt");
+  assert.equal(
+    allowsAccess(await sitePolicies(outside, named, get), http("swf.test"), outside),
+    false,
+  );
+});
+
+test("a socket server's master policy is asked first, then the named ports' and its own", async () => {
+  const socket = (port: number, body: string): SocketPolicy => ({ policy: policy(body), port });
+  const asked: [number, boolean][] = [];
+  const allow = (ports: Record<number, SocketPolicy>) => (at: number, master: boolean) => {
+    asked.push([at, master]);
+    return Promise.resolve(ports[at] ?? null);
+  };
+  const grant = '<allow-access-from domain="*" to-ports="5000"/>';
+
+  assert.equal(
+    await socketPoliciesAllow(local, 5000, [6000, 5000], 843, allow({ 843: socket(843, grant) })),
+    true,
+  );
+  assert.deepEqual(asked, [[843, true]]);
+
+  asked.length = 0;
+  assert.equal(
+    await socketPoliciesAllow(local, 5000, [6000, 5000], 843, allow({ 5000: socket(5000, grant) })),
+    true,
+  );
+  assert.deepEqual(asked, [
+    [843, true],
+    [6000, false],
+    [5000, false],
+  ]);
+
+  // A master policy whose meta-policy is master-only lets no other count.
+  asked.length = 0;
+  const masterOnly = socket(843, '<site-control permitted-cross-domain-policies="master-only"/>');
+  assert.equal(
+    await socketPoliciesAllow(
+      local,
+      5000,
+      [5000],
+      843,
+      allow({ 843: masterOnly, 5000: socket(5000, grant) }),
+    ),
+    false,
+  );
+  assert.deepEqual(asked, [[843, true]]);
 });

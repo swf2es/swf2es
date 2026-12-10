@@ -27,7 +27,7 @@ clock, and every other line must be as Flash traces it. adl is the one
 `oracle/flash.ts` takes: by default the one in swf2es's container
 (`oracle/containers.ts`), on Xvfb, where the dated figures below came from a
 desktop's adl on Xwayland, which may move the display benchmarks;
-`ADL=/path/to/sdk/bin/adl` times a desktop's.
+`SWF2ES_ADL=/path/to/sdk/bin/adl` times a desktop's.
 
     node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
       [--write-swf OUT] [bench...]
@@ -47,7 +47,7 @@ desktop's adl on Xwayland, which may move the display benchmarks;
   `display-frames`, `as3pb` and `lz4`: see "AVM2 against Flash" below;
 - `avm1-*`: see "AVM1 against Flash".
 
-`avm1` and `avm2` name the groups. `--ruffle DIR` (or `RUFFLE`) names
+`avm1` and `avm2` name the groups. `--ruffle DIR` (or `SWF2ES_RUFFLE`) names
 Ruffle's unpacked self-hosted build; without it Ruffle is left out.
 `--write-swf OUT` writes each benchmark's SWF into OUT and plays none,
 to profile one in node or open it elsewhere. The draft comparison branch

@@ -54,6 +54,7 @@ import {
   type FullScreenHost,
   globalWebSocketHost,
   hostTouchPoints,
+  type MemoryUsage,
   type ModuleCache,
   memoryStore,
   type Navigate,
@@ -328,6 +329,10 @@ export class Scripting {
   readonly fsCommand: ((command: string, args: string, callers: string[]) => void) | null;
   /** What System.gc asks of the host, or nothing does. */
   readonly collectGarbage: (() => void) | null;
+  /** What flash.system.System reports of memory: the host's, or none, where it reports 0. */
+  readonly memory: (() => MemoryUsage) | null;
+  /** What System.exit asks for, with its code: a host that can end the player; none by default. */
+  readonly exit: ((code: number) => void) | null;
   /** What plays every library's timeline and button sounds. */
   private readonly timelineSounds = timelineSoundsOf(soundHostOf(this));
   /** The host's fetch of a URL's bytes, for Loader.load, aborted when the load is closed or replaced; null where there is none. */
@@ -551,6 +556,19 @@ export class Scripting {
        * which leaves it to JavaScript's collector, as a page has no other.
        */
       collectGarbage?: (() => void) | null;
+      /**
+       * What flash.system.System reports of memory, in bytes: none by
+       * default, where System reports 0. browserMemory() reads the
+       * browser's where it tells it, the whole page's heap; nodeMemory()
+       * (@swf2es/player-hosts/node) the process's.
+       */
+      memory?: (() => MemoryUsage) | null;
+      /**
+       * What System.exit asks for, with its code, as Flash Player's
+       * standalone player quit: none by default, as a page's plug-in
+       * ignored it.
+       */
+      exit?: ((code: number) => void) | null;
       /** Whether sendToURL sends: true by default; false drops what it sends, as allowNetworking "internal" did. */
       sendToUrl?: boolean;
       /** Where to keep compiled modules across page loads: none by default (see ModuleCache). */
@@ -636,6 +654,8 @@ export class Scripting {
     );
     this.fsCommand = options.fsCommand ?? null;
     this.collectGarbage = options.collectGarbage ?? null;
+    this.memory = options.memory ?? null;
+    this.exit = options.exit ?? null;
     this.workers = new Workers(this, options);
     const apiVersion = runtimeApiVersion(options, options.air ?? false);
     // Modules compiled at another version than this VM's would see other names.

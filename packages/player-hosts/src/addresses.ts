@@ -1,10 +1,11 @@
-// Where an IP address is, for the network the desktop app reaches for a
-// SWF: on the internet, on a private network (a LAN, a link, a cloud's
-// metadata service at 169.254.169.254), or on this machine. A SWF reaches
-// a place more private than the one it came from only as that place's own
-// policy file allows, as Chromium's Private Network Access asks a server
-// there before a public page may. Some addresses no request may reach.
-// Pure, so that node tests it (tests/desktop/network.test.ts).
+// Where an IP address is, for the network a SWF reaches through the desktop
+// app or node's hosts (node-network.ts): on the internet, on a private
+// network (a LAN, a link, a cloud's metadata service at 169.254.169.254),
+// or on this machine. A SWF reaches a place more private than the one it
+// came from only as that place's own policy file allows, as Chromium's
+// Private Network Access asks a server there before a public page may.
+// Some addresses no request may reach. Shared by both, so that they place
+// every address alike (tests/unit/player-hosts/addresses.test.ts).
 import { isIPv4, isIPv6 } from "node:net";
 
 export type AddressClass = "public" | "private" | "loopback";

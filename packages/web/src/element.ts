@@ -942,6 +942,7 @@ export class Swf2esPlayerElement extends ElementBase {
       parameters: parseFlashVars(attribute(this, "flashvars")),
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
+      memory: configuration().memory ?? null,
       sandboxType: session.air ? "application" : configuration().sandboxType,
       // An AIR application's: AIR's API, its application and its file system.
       air: session.air !== null || !!configuration().air,

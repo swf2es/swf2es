@@ -483,10 +483,11 @@ export const filterCases: PlayerCase[] = [
     script: "FilteredColors",
     frames: 2,
     capture: [1, 2],
-    // Within 5 a channel but for some 170: the corners of a glow under an alpha offset, as in
-    // blend-filtered-alpha, up to 49 off; a glow's edge along a mask's, 35; a bitmap's, 10.
+    // Within 5 a channel but for 94 (68 pixels; the budget is that count, no margin): the corners
+    // of a glow under an alpha offset, as in blend-filtered-alpha, up to 62 off; a glow's edge
+    // along a mask's, 35; a bitmap's, 10.
     tolerance: 5,
-    maxOutliers: 170,
+    maxOutliers: 94,
   },
   {
     name: "filter-objects",
@@ -653,8 +654,8 @@ export const filterCases: PlayerCase[] = [
     // A colour matrix's alpha offset and a convolution's bias, which adl fills over the object's
     // bitmap grown by the filters before them alone, a pixel wider right and down where a Shape
     // reaches that edge, in a container too, then read by a blur, a shadow or a glow; on the stage
-    // and drawn into bitmaps (scripts/FilterChainEdges.as). Within 14 a channel but at 180
-    // channels (142 pixels, the same on every run of the pinned browser; the budget is that count,
+    // and drawn into bitmaps (scripts/FilterChainEdges.as). Within 14 a channel but at 169
+    // channels (135 pixels, the same on every run of the pinned browser; the budget is that count,
     // no margin), up to 128, where an alpha offset magnifies the straight colour of a level's
     // difference at a low alpha: after a blur or a glow, at a circle's anti-aliased edge, and on
     // the stage, which filters its samples. Within the 14: in a draw, [alpha offset, shadow]'s
@@ -666,7 +667,7 @@ export const filterCases: PlayerCase[] = [
     frames: 1,
     capture: [1],
     tolerance: 14,
-    maxOutliers: 180,
+    maxOutliers: 169,
   },
   {
     // As "filter-chain-edges" on turned and scaled Shapes, whose bitmap in adl has a pixel more

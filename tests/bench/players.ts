@@ -26,7 +26,7 @@
 //     [--write-swf OUT] [bench...]
 //
 // DIR is Ruffle's self-hosted web build, unpacked (its ruffle.js inside),
-// or RUFFLE names it; without one Ruffle is left out. Flash needs adl as
+// or SWF2ES_RUFFLE names it; without one Ruffle is left out. Flash needs adl as
 // oracle/flash.ts does. The players take turns, in an order that changes
 // each run, so that none always runs after another; the table gives each
 // section's median in each, and the others against swf2es. --write-swf
@@ -109,7 +109,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     runs: { type: "string", default: "3" },
-    ruffle: { type: "string", default: process.env.RUFFLE },
+    ruffle: { type: "string", default: process.env.SWF2ES_RUFFLE },
     only: { type: "string", default: PLAYERS.join(",") },
     "write-swf": { type: "string" },
   },
@@ -121,7 +121,7 @@ const players = values.only
   .filter((p): p is PlayerName => (PLAYERS as readonly string[]).includes(p))
   .filter((p) => p !== "ruffle" || ruffle !== undefined);
 if (values.only.includes("ruffle") && ruffle === undefined) {
-  console.log("Ruffle left out: --ruffle or RUFFLE names its self-hosted web build");
+  console.log("Ruffle left out: --ruffle or SWF2ES_RUFFLE names its self-hosted web build");
 }
 
 const benches = (positionals.length ? positionals : Object.keys(BENCHES)).flatMap(

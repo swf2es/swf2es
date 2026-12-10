@@ -56,7 +56,7 @@ public or private, would redistribute Adobe's and HARMAN's software.
 
 - Linux with podman (rootless is fine) or docker (`SWF2ES_CONTAINER`
   chooses). Elsewhere the engine's host network is a VM's, and the oracles
-  need a desktop's adl in `ADL` and `AMXMLC`.
+  need a desktop's adl in `SWF2ES_ADL` and `SWF2ES_AMXMLC`.
 - Network access while an image builds: about 900 MB of packages and the
   runtime's download (the AIR SDK is 600 MB, of which the image keeps 80).
 - Disk: the base image is 3.0 GB; adl adds 0.3 GB, each projector image

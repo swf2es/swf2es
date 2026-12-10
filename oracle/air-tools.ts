@@ -1,5 +1,5 @@
-// Which adl and amxmlc the Flash oracles run. In order: the ADL and AMXMLC
-// environment variables, a desktop's or an SDK's; else, on Linux with podman
+// Which adl and amxmlc the Flash oracles run. In order: the SWF2ES_ADL and
+// SWF2ES_AMXMLC environment variables, a desktop's or an SDK's; else, on Linux with podman
 // or docker, the AIR SDK's in swf2es's own container (oracle/containers.ts),
 // which runs it under Wine and gives the same on every machine; else an AIR
 // SDK's adl and amxmlc on PATH.
@@ -22,7 +22,7 @@ export interface AirTool {
   args: string[];
   /** The container's image, if it runs in one. */
   image: string | null;
-  /** Where it was found: "ADL", "AMXMLC", "container" or "SDK on PATH". */
+  /** Where it was found: "SWF2ES_ADL", "SWF2ES_AMXMLC", "container" or "SDK on PATH". */
   from: string;
 }
 
@@ -59,7 +59,7 @@ function engineOf(options: AirToolOptions, env: NodeJS.ProcessEnv): string | nul
 export function airTool(name: AirToolName, options: AirToolOptions = {}): AirTool {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
-  const variable = name.toUpperCase();
+  const variable = `SWF2ES_${name.toUpperCase()}`;
   const named = env[variable];
   if (named) {
     const command = named.includes("/") || named.includes(sep) ? resolve(cwd, named) : named;

@@ -1,8 +1,8 @@
-// Where an address is (apps/desktop/src/main/addresses.ts), in every form
+// Where an address is (packages/player-hosts/src/addresses.ts), in every form
 // an IPv4 address takes inside an IPv6 one, and the ports never reached.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressClass, badPort } from "../../apps/desktop/src/main/addresses.ts";
+import { addressClass, badPort } from "@swf2es/player-hosts/addresses";
 
 test("addresses are this machine, a private network, the internet, or nowhere", () => {
   const cases: [string, string | null][] = [

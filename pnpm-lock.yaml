@@ -133,6 +133,9 @@ importers:
 
   packages/player-hosts:
     dependencies:
+      '@swf2es/codegen':
+        specifier: workspace:*
+        version: link:../codegen
       '@swf2es/player':
         specifier: workspace:*
         version: link:../player
@@ -203,6 +206,9 @@ importers:
       '@swf2es/desktop':
         specifier: workspace:*
         version: link:../../apps/desktop
+      '@swf2es/player-hosts':
+        specifier: workspace:*
+        version: link:../../packages/player-hosts
 
   tests/fuzz:
     dependencies:

@@ -45,7 +45,7 @@ git submodule update --init
 
 `flash.ts` runs SWFs in AIR's adl and gives what they trace and draw, the
 reference for the player; `air-tools.ts` says which adl and amxmlc it
-runs: `ADL` and `AMXMLC`, else, on Linux with podman or docker, the AIR
+runs: `SWF2ES_ADL` and `SWF2ES_AMXMLC`, else, on Linux with podman or docker, the AIR
 SDK under Wine in a container built from `containers/` on first use
 (`containers.ts`; licences and the rest in
 [containers/README.md](containers/README.md)), else an AIR SDK on PATH.

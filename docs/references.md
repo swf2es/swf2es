@@ -25,7 +25,7 @@ add a conformance case for the difference.
   podman or docker container built from `oracle/containers/`
   (`oracle/containers.ts`, [its README](../oracle/containers/README.md)) is
   the default adl; a desktop's AIR SDK under Wine gives the same where
-  named by `ADL` and `AMXMLC`, or found on PATH without podman or docker.
+  named by `SWF2ES_ADL` and `SWF2ES_AMXMLC`, or found on PATH without podman or docker.
   The same images hold Flash Player 32's and 11's projectors
   (`oracle/projector.ts`), which no test runs yet.
 

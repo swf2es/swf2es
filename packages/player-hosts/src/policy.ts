@@ -3,7 +3,8 @@
 // later applied them: the parser, and what a set of policy files grants a
 // requesting SWF. A URL policy file grants reading a site's data and
 // sending it headers; a socket policy file grants connecting to ports.
-// Pure, without Electron, so that node tests it (tests/desktop/policy.test.ts).
+// Pure, so that the desktop's network (apps/desktop) and node's (node-network.ts) share
+// it, and node tests it (tests/unit/player-hosts/policy.test.ts).
 
 export type MetaPolicy = "none" | "master-only" | "by-content-type" | "by-ftp-filename" | "all";
 
@@ -559,6 +560,145 @@ export function allowsSocket(
   }
 
   return meta === "all" && others.some((p) => socketGrants(p, requester, port));
+}
+
+/** A policy file Security.loadPolicyFile named: a URL's, or a socket server's on a port. */
+export type NamedPolicyFile =
+  | { kind: "url"; url: URL }
+  | { kind: "socket"; host: string; port: number };
+
+/**
+ * What Security.loadPolicyFile's `text` names: an http or https URL's
+ * policy file, without its fragment, or "xmlsocket://host:port"'s socket
+ * policy, its host lower case and without brackets; null for anything
+ * else, a URL with credentials among them.
+ */
+export function namedPolicyFile(text: string): NamedPolicyFile | null {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol === "xmlsocket:") {
+    const port = Number(url.port);
+    // Lower case by hand: the URL standard keeps an unknown scheme's host as written.
+    const host = url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+    return host && Number.isInteger(port) && port > 0 ? { kind: "socket", host, port } : null;
+  }
+
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+    return null;
+  }
+
+  url.hash = "";
+  return { kind: "url", url };
+}
+
+/**
+ * The URL policy file a response to `url` is, or null where it is none:
+ * any status but 200 or no body (redirects are not followed: the
+ * specification ignores one to another domain, and one within a site
+ * would move the file's scope), a Content-Type that is not one a policy
+ * file may have, X-Permitted-Cross-Domain-Policies' none-this-response,
+ * or not a policy.
+ */
+export function urlPolicyOf(
+  url: URL,
+  status: number,
+  headers: readonly (readonly [name: string, value: string])[],
+  bytes: Uint8Array | null,
+): UrlPolicy | null {
+  if (status !== 200 || !bytes) {
+    return null;
+  }
+
+  const header = (name: string) =>
+    headers
+      .filter(([n]) => n.toLowerCase() === name)
+      .flatMap(([, v]) => v.split(","))
+      .map((v) => v.trim().toLowerCase())
+      .filter((v) => v !== "");
+  const contentType = (header("content-type")[0] ?? "").split(";")[0].trim();
+  const permitted = header("x-permitted-cross-domain-policies");
+  if (!policyContentType(contentType) || permitted.includes("none-this-response")) {
+    return null;
+  }
+
+  const policy = parsePolicy(new TextDecoder().decode(bytes));
+  return policy && { policy, url, contentType, permitted };
+}
+
+/**
+ * The policy files of `target`'s site that count: its master policy file,
+ * /crossdomain.xml, and, as the master's meta-policy allows, those of
+ * `named` (Security.loadPolicyFile's) in its origin whose directory holds
+ * `target`. `get` fetches one, null where there is none.
+ */
+export async function sitePolicies(
+  target: URL,
+  named: readonly URL[],
+  get: (url: URL) => Promise<UrlPolicy | null>,
+): Promise<UrlPolicy[]> {
+  const master = await get(new URL("/crossdomain.xml", target.origin));
+  const meta = urlMetaPolicy(master);
+  const others: UrlPolicy[] = [];
+  if (meta === "all" || meta === "by-content-type") {
+    for (const url of named) {
+      const directory = url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1);
+      if (
+        url.origin === target.origin &&
+        url.pathname !== "/crossdomain.xml" &&
+        target.pathname.startsWith(directory)
+      ) {
+        const other = await get(url);
+        if (other) {
+          others.push(other);
+        }
+      }
+    }
+  }
+
+  return usablePolicies(master, others);
+}
+
+/**
+ * Whether a socket server's policies let `requester` connect to `port`, as
+ * Flash Player 9.0.124 and later asked them: its master policy, on
+ * `masterPort` (843), then, as its meta-policy allows, those on `ports`
+ * one at a time (the ones Security.loadPolicyFile named for the server,
+ * then `port` itself). `get` asks the server for the policy on a port,
+ * `master` telling which, and gives null where none came.
+ */
+export async function socketPoliciesAllow(
+  requester: Requester,
+  port: number,
+  ports: readonly number[],
+  masterPort: number,
+  get: (at: number, master: boolean) => Promise<SocketPolicy | null>,
+): Promise<boolean> {
+  const master = await get(masterPort, true);
+  if (allowsSocket(master, [], requester, port)) {
+    return true;
+  }
+
+  if (socketMetaPolicy(master) !== "all") {
+    return false;
+  }
+
+  for (const at of new Set(ports)) {
+    if (at === masterPort) {
+      continue;
+    }
+
+    const other = await get(at, false);
+    if (other && allowsSocket(master, [other], requester, port)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**

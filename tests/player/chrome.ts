@@ -3,7 +3,7 @@
 // WebGL (SwiftShader) draws them, so the result does not depend on the
 // machine's GPU. The browser is the Chrome for Testing build that the root's
 // playwright-core pins, so that what the tests draw moves only with that
-// version; CHROME names another.
+// version; SWF2ES_CHROME names another.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -192,7 +192,7 @@ function pinnedVersion(): string | undefined {
   }
 }
 
-/** Warns when CHROME is not the pinned build: not Chrome, or Chrome of another version. */
+/** Warns when SWF2ES_CHROME is not the pinned build: not Chrome, or Chrome of another version. */
 function checkNamed(named: string): void {
   // chrome.exe opens a window for --version rather than printing it.
   if (process.platform === "win32") {
@@ -217,21 +217,21 @@ function checkNamed(named: string): void {
   const pinned = pinnedVersion();
   if (!version.startsWith("Google Chrome")) {
     console.error(
-      `warning: CHROME is ${version}, not Google Chrome; the references and draw counts are from the pinned Chrome for Testing${pinned ? ` ${pinned}` : ""}`,
+      `warning: SWF2ES_CHROME is ${version}, not Google Chrome; the references and draw counts are from the pinned Chrome for Testing${pinned ? ` ${pinned}` : ""}`,
     );
   } else if (pinned && version.match(/\d+(?:\.\d+)+/)?.[0] !== pinned) {
     console.error(
-      `warning: CHROME is ${version}, the pinned build is ${pinned}; results may differ`,
+      `warning: SWF2ES_CHROME is ${version}, the pinned build is ${pinned}; results may differ`,
     );
   }
 }
 
 /**
- * The Chrome for Testing build playwright-core pins, or CHROME. The
+ * The Chrome for Testing build playwright-core pins, or SWF2ES_CHROME. The
  * references and draw counts are that build's, and another Chromium, or
  * Chrome of another version, may draw other pixels (one that adds noise
  * to canvases against fingerprinting failed over a hundred cases), so none
- * stands in for a missing build, and one CHROME names that is not the
+ * stands in for a missing build, and one SWF2ES_CHROME names that is not the
  * pinned build is warned about.
  */
 async function browser(): Promise<string> {
@@ -239,7 +239,7 @@ async function browser(): Promise<string> {
     return executable;
   }
 
-  const named = process.env.CHROME;
+  const named = process.env.SWF2ES_CHROME;
   if (named) {
     checkNamed(named);
     executable = named;
@@ -250,7 +250,7 @@ async function browser(): Promise<string> {
   const path = chromium.executablePath();
   if (!existsSync(path)) {
     throw new Error(
-      `the tests' Chrome for Testing is not installed (no ${path}): run \`pnpm exec playwright-core install --no-shell chromium\`, or name a browser in CHROME`,
+      `the tests' Chrome for Testing is not installed (no ${path}): run \`pnpm exec playwright-core install --no-shell chromium\`, or name a browser in SWF2ES_CHROME`,
     );
   }
 

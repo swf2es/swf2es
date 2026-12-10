@@ -87,12 +87,12 @@
   draw counts checked again. Another Chromium draws other pixels (one
   that adds noise to canvases against fingerprinting failed over a
   hundred cases), and so may Chrome of another version: none on the PATH
-  stands in for a missing build, `CHROME` is best left unset, and a
+  stands in for a missing build, `SWF2ES_CHROME` is best left unset, and a
   browser it names is warned about unless it is Google Chrome of the
   pinned version. CI caches the build by playwright-core's version.
   Firefox and WebKit install the same way (`pnpm exec playwright-core
   install firefox webkit`), for a later runner across engines. The
-  oracles take adl and amxmlc from `ADL` and `AMXMLC`, else, on Linux
+  oracles take adl and amxmlc from `SWF2ES_ADL` and `SWF2ES_AMXMLC`, else, on Linux
   with podman or docker, from swf2es's own container
   (`oracle/containers.ts`, its image built from `oracle/containers/`),
   else from an AIR SDK on PATH (`oracle/air-tools.ts`), and say which adl
@@ -109,7 +109,7 @@
   gives the container an Intel or AMD GPU's render node to draw on. The
   context3d oracles that capture adl's window from the host's display
   (composition, viewport and stage layout) take no container for adl:
-  `ADL`'s, or an AIR SDK's on PATH; their amxmlc may still come from the
+  `SWF2ES_ADL`'s, or an AIR SDK's on PATH; their amxmlc may still come from the
   container.
   [Ruffle's test corpus](https://github.com/ruffle-rs/ruffle/tree/master/tests/tests/swfs)
   supplies thousands of SWFs with Flash Player's traces, and some with its

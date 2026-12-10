@@ -9,7 +9,8 @@
 // --ignore-certificate-errors[=host,...] leaves HTTPS and WSS certificates unchecked.
 // --ignore-policy-files[=host,...] takes every public host's, or those hosts', cross-domain
 //   policy files to grant the SWF; this machine and private networks only when named.
-// --proxy=socks5://[user:pass@]host:port (or http://...) sends the SWF's network through a proxy.
+// --proxy=socks5://[user:pass@]host:port (or http://...) sends the SWF's network through a proxy;
+//   a name this machine cannot resolve goes to it unresolved.
 // --allow-socket=host:port[,host:port...] lets the SWF the command line opens connect those
 //   sockets without asking (host:* for every port of a host); a remote one still needs a policy.
 // --no-http-cache neither reads nor keeps the HTTP cache.
