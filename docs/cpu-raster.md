@@ -503,10 +503,10 @@ its rectangle, widened to whole pixels, at n samples; resolved as the
 draw's output is; then its chain runs at a unit a pixel through native's
 kernels, as `applyFilter` runs them: `blur.zig` for blur, glow, drop
 shadow, bevel and the gradient filters (`BitmapKernel.blur` and `layer`),
-`convolve.zig` for the convolution, and `pixels.zig`'s matrix copy for the
-colour matrix. The displacement map is JS in the player
-(`bitmap/filters.ts`, `displace`), which `render` cannot import, so slice
-4b moves it into native, held to the JS. The output is then sampled a
+`convolve.zig` for the convolution, `pixels.zig`'s matrix copy for the
+colour matrix, and `displace.zig` for the displacement map
+(`BitmapKernel.displace`), which slice 4b moved there from the player's
+JS, which `render` cannot import, to the bit. The output is then sampled a
 texel a pixel by the band pass (HELD, COMPOSITE of a layer), so its
 resolve gives it back exactly.
 
@@ -874,6 +874,54 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
   keeps the JS as its reference. Accepted when `displacement-map`,
   `displacement-draw`, `displacement-live` and `apply-filter` are
   unchanged.
+  Done (#1413): `displace.zig` in the `render` binary, `BitmapKernel.displace`
+  over it, and `applyFilter` on it; the player's JS is gone, kept as
+  `tests/unit/player/bitmap/displacement-reference.ts`. The JS's
+  arithmetic, which the kernel keeps in the same order: where the map
+  lies (its corner at the rect's moved by `mapPoint`, a point the player
+  keeps whole or infinite), a pixel reads the map's pixel unmultiplied by
+  the store's reciprocals, takes its channel (1 red, 2 green, 4 blue, 8
+  alpha, any other 128), and reads the source at `sx * 256 + trunc((c -
+  128) * scale)` in 256ths, an f64 sum converted by ToInt32 as the JS's
+  `>> 8` and `& 255` converted it: so a scale of NaN or Infinity, even
+  with a channel of 128 (0 × NaN), reads at 0, and a place past 2^23
+  pixels wraps round an int. The corners' weights are `(256 - fx) * (256 -
+  fy) >> 8` and the like, each truncated, and each channel's sum `>> 8`.
+  Past the rect (not the bitmap) a corner wraps, takes the filter's
+  colour (`floor(alpha * 255)` and the colour as ints, premultiplied), or
+  is clamped, as any mode other than wrap, ignore and color is; ignore
+  first takes the pixel's own place on an axis whose read lies past the
+  rect, its fraction kept, and then clamps. Within the rect but past the
+  bitmap a corner is 0, and where the map is not the pixel keeps its own.
+  The output is a new buffer, so a source, map and destination that are
+  one bitmap read as they were. The kernel sums the place as ints where
+  every place of a tile stays within one, which the f64 gives exactly
+  (15.4 to 10.3 ns a pixel). A tile's block of the source is, along each
+  axis, the bitmap's places the rect holds or a window of the places the
+  tile reads, each holding the pixel the mode reads there, so that a
+  wrapping tile's block is the tile and its reach wherever it lies; the
+  wrapper takes whichever copies least, counting an instance made again
+  past `retainMemory` (the bitmap's places first, so that an empty axis
+  copies nothing), and a block past the module's memory goes a chunk at a
+  time, by rows or runs of a row, the tile's sums kept between chunks.
+  Sides go to 2^27. So nothing the player passes and the JS drew is
+  refused: review found the first version returning null wrapping 6000 by
+  6000 pixels, at a scale of 2048 on 4096 by 4000, and on a side past
+  2^20, and then a block in three chunks or more (its chunks between
+  refused). Chunked over a whole area of 7000 by 7000 or more (scales
+  past about 32,000) the kernel is 1.3 to 1.7 times slower than the JS,
+  as each tile copies the whole block.
+  `native-displace.test.ts` holds `applyFilter` to the reference on
+  10,000 random cases (100,000 more by other seeds, locally), large
+  bitmaps in tiles, those sizes, chunked blocks (many, under a test hook
+  that shrinks the memory a call may take) and the instance kept over
+  2048 by 2048 wrapped; `tests/fuzz/displace.ts` holds the wrapper to it
+  on areas across or apart from the rect, odd scales and points, and the
+  module on params of random words. A call over 200 by 200 pixels takes
+  0.44 ms for the JS's 2.9 (100 by 100 0.13 for 0.78, 500 by 500 2.8 for
+  19.4), in every mode, with `displace` inlined into its export (16%
+  slower out of line) and its loop compiled apart for a block in one
+  chunk; 6000 by 6000 wrapped 0.37 s for 2.0.
 - **4c. Filtered layers.** Resolved, filtered at a pixel a unit by the
   native kernels, composited; the records' translation and its unit test.
   Needs slice D1 merged into `cpu-raster` first. Accepted by section 5's
@@ -1059,6 +1107,10 @@ Decided on 2026-12-05:
     each fill's blend, which doubled a `Fill`'s size; a draw of no layers
     now allocates and looks up none, and a blend holds its transform's
     row.
+    Slice 4b (#1413): `render.wasm` 258,961 → 267,432 bytes (+8,471; gzip
+    −9 +3,336, brotli +2,618); first-load decode and compile 4.02 → 3.82
+    ms (medians of 31 runs, within their spread). A displacement over 200
+    by 200 pixels costs 0.44 ms for the JS's 2.9.
 13. **References for new cases are drawn locally** (decided 2026-12-05):
     adl runs on a developer's machine (`node tests/player/run.ts --update`,
     `oracle/flash.ts`), not in CI, so whoever adds a case draws its
