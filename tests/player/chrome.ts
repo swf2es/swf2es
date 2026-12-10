@@ -74,6 +74,8 @@ export interface RunOptions {
    * stage's WebGL view by default.
    */
   drawer?: "cpu" | "check";
+  /** Threads the CPU's drawer draws every draw's bands on besides the page's (page.ts's ?threads). */
+  threads?: number;
 }
 
 const QUALITIES = ["low", "medium", "high", "best"];
@@ -182,7 +184,7 @@ export async function withPage<T>(
   gpu = false,
   options: RunOptions = {},
 ): Promise<T> {
-  const { timeout, mounts, csp, page = "", isolated = true, args = [], drawer } = options;
+  const { timeout, mounts, csp, page = "", isolated = true, args = [], drawer, threads } = options;
   const { server, url } = await serve(mounts, csp, isolated);
   const profile = mkdtempSync(join(tmpdir(), "swf2es-chrome-"));
   let chrome: ChildProcess | null = null;
@@ -267,6 +269,7 @@ export async function withPage<T>(
         ...(process.env.SWF2ES_CHECKED ? ["checked"] : []),
         ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
         ...(drawer ? [`drawer=${drawer}`] : []),
+        ...(threads ? [`threads=${threads}`] : []),
       ];
       await devtools.send("Page.navigate", {
         url: `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`,
