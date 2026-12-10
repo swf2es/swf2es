@@ -7,6 +7,7 @@ import type { Drawer } from "@swf2es/player";
 import {
   CheckingDrawer,
   type CpuCounts,
+  FILTERED_FURTHEST,
   FILTERED_OUTLIERS,
   FILTERED_TOLERANCE,
   KEPT_PIXELS,
@@ -43,10 +44,10 @@ function gpuDrawer(pixels: (size: number) => Uint32Array, into = true) {
 function cpuDrawer(
   pixels: (size: number) => Uint32Array,
   outcome: () => "drawn" | "unsupported" | "refused" = () => "drawn",
-  filtered = 0,
+  filteredRects: number[] = [],
 ) {
   const calls = { snapshot: 0, frame: 0 };
-  const counts = { unsupported: 0, refused: 0, filteredPixels: 0 };
+  const counts = { unsupported: 0, refused: 0 };
   const drawer: CpuCounts = {
     get unsupported() {
       return counts.unsupported;
@@ -54,12 +55,11 @@ function cpuDrawer(
     get refused() {
       return counts.refused;
     },
-    get filteredPixels() {
-      return counts.filteredPixels;
+    get filteredRects() {
+      return filteredRects;
     },
     snapshot(_o, _m, width, height) {
       calls.snapshot++;
-      counts.filteredPixels += filtered;
       const how = outcome();
       if (how !== "drawn") {
         counts[how]++;
@@ -98,23 +98,23 @@ test("a draw both drew alike is compared and the GPU's pixels given back", () =>
   });
 });
 
-test("a draw with filtered layers is compared at their tolerance, a share of their pixels apart", () => {
+test("a draw's filtered layers are compared at their tolerance, a share of their pixels apart", () => {
   const size = 4000;
   const allowed = size * FILTERED_OUTLIERS;
   const gpuPixels = solid(0xff336699);
-  // Channels a level further apart than the tolerance, `apart` of them.
-  const drawn = (apart: number, by = FILTERED_TOLERANCE) => {
+  // Channels a level further apart than the tolerance, `apart` of them, `by` past it.
+  const drawn = (apart: number, rects = [0, 0, size, 1], by = FILTERED_TOLERANCE + 1) => {
     const cpu = cpuDrawer(
       (n) => {
         const pixels = gpuPixels(n);
         for (let i = 0; i < n; i++) {
-          pixels[i] = i < apart ? 0xff336699 + by + 1 : 0xff336699 + (i % 2 ? by : 0);
+          pixels[i] = i < apart ? 0xff336699 + by : 0xff336699 + (i % 2 ? FILTERED_TOLERANCE : 0);
         }
 
         return pixels;
       },
       () => "drawn",
-      size,
+      rects,
     );
     const checking = new CheckingDrawer(gpuDrawer(gpuPixels).drawer, cpu.drawer);
     checking.snapshot(o, m, size, 1, 1);
@@ -135,6 +135,22 @@ test("a draw with filtered layers is compared at their tolerance, a share of the
     [past.mismatches[0].outliers, past.mismatches[0].filteredPixels, past.mismatches[0].allowed],
     [allowed + 1, size, allowed],
   );
+
+  // One channel past the furthest an outlier may be is a mismatch, however few.
+  const far = drawn(1, [0, 0, size, 1], FILTERED_FURTHEST + 1);
+  assert.equal(far.mismatches.length, 1);
+  assert.equal(far.mismatches[0].beyond, 1);
+
+  // Outside the filtered layers a draw is held to the plain tolerance.
+  const outside = drawn(0, [size / 2, 0, size / 2, 1]);
+  assert.equal(outside.mismatches.length, 1);
+  assert.equal(outside.mismatches[0].beyond, size / 4);
+
+  // A nested layer's pixels are its outer one's, counted once.
+  const nested = drawn(0, [0, 0, size, 1, 10, 0, 100, 1]);
+  assert.equal(nested.mismatches.length, 0);
+  assert.equal(nested.filtered.pixels, size);
+
   // A draw with none is held to the tolerance of the rest.
   const cpu = cpuDrawer(() => Uint32Array.of(0xff33669a));
   const checking = new CheckingDrawer(gpuDrawer(solid(0xff336699)).drawer, cpu.drawer);

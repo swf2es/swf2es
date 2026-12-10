@@ -234,11 +234,16 @@ export class CpuBackend implements Backend {
   /** native's filter kernels, which applyFilter runs, made as a chain first runs. */
   private bitmaps: BitmapKernel | null = null;
   /**
-   * The pixels of the filtered layers whose chains ran, of every draw: the
-   * area the checking drawer allows its outliers in (docs/cpu-raster.md,
-   * section 5).
+   * The pixels of the filtered layers whose chains ran, of every draw, a
+   * nested one's counted once: the area the checking drawer allows its
+   * outliers in (docs/cpu-raster.md, section 5).
    */
   filteredPixels = 0;
+  /**
+   * The last draw's filtered layers whose chains ran, in its pixels: x, y,
+   * width and height of each, a nested one's within its outer one's.
+   */
+  readonly filteredRects: number[] = [];
   private readonly rect: RasterRect = { x: 0, y: 0, width: 0, height: 0 };
   private readonly blend: RasterBlend = {
     gl: 0,
@@ -610,6 +615,7 @@ export class CpuBackend implements Backend {
     height: number,
     samples: number,
   ): Uint32Array {
+    this.filteredRects.length = 0;
     this.take(geometries, textures, keeps);
     const pixels = new Uint32Array(Math.max(0, width) * Math.max(0, height));
     if (pixels.length === 0) {
@@ -671,6 +677,7 @@ export class CpuBackend implements Backend {
     this.walk(commands, scene, rows, geometries, textures, k, commands.length);
     const drawn = kernel.finish(pixels);
     this.forgetOutputs();
+    this.filteredPixels += coveredPixels(this.filteredRects, width, height);
     if (!drawn) {
       this.refused++;
     }
@@ -840,7 +847,7 @@ export class CpuBackend implements Backend {
       return null;
     }
 
-    this.filteredPixels += w * h;
+    this.filteredRects.push(x / n, y / n, w, h);
     const bytes = new Uint8Array(w * h * 4);
     for (let i = 0, at = 0; i < output.length; i++, at += 4) {
       const pixel = output[i];
@@ -1713,4 +1720,38 @@ function onPixels(params: Float32Array, from: number, pixel: number): boolean {
       params[from + 2] % pixel === 0 &&
       params[from + 3] % pixel === 0)
   );
+}
+
+/** How many of a `width` by `height` draw's pixels `rects` (x, y, width, height each) cover, once each. */
+function coveredPixels(rects: readonly number[], width: number, height: number): number {
+  if (rects.length === 0) {
+    return 0;
+  }
+
+  if (rects.length === 4) {
+    const x0 = Math.max(0, rects[0]);
+    const y0 = Math.max(0, rects[1]);
+    const x1 = Math.min(width, rects[0] + rects[2]);
+    const y1 = Math.min(height, rects[1] + rects[3]);
+    return Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+  }
+
+  const covered = new Uint8Array(width * height);
+  let count = 0;
+  for (let r = 0; r < rects.length; r += 4) {
+    const x0 = Math.max(0, rects[r]);
+    const x1 = Math.min(width, rects[r] + rects[r + 2]);
+    for (
+      let y = Math.max(0, rects[r + 1]);
+      y < Math.min(height, rects[r + 1] + rects[r + 3]);
+      y++
+    ) {
+      for (let at = y * width + x0; at < y * width + x1; at++) {
+        count += covered[at] ^ 1;
+        covered[at] = 1;
+      }
+    }
+  }
+
+  return count;
 }

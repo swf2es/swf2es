@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 import { plainFileName, runFlash } from "../../oracle/flash.ts";
 import { isAs3, readSwf } from "../../packages/format/dist/index.js";
 import { cases } from "./cases.ts";
-import { FILTERED_TOLERANCE, KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
+import { FILTERED_FURTHEST, FILTERED_TOLERANCE, KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
 import { type DrawerResult, runPlayer } from "./chrome.ts";
 import { compareImages, decodePng, differenceImage, encodePng, type Image } from "./image.ts";
 import { buildJobs, traced, traceLines, traceMismatch, traceReference } from "./jobs.ts";
@@ -400,7 +400,11 @@ function drawerProblems(name: string, result: DrawerResult): string[] {
       !m.gpu && m.width * m.height > KEPT_PIXELS
         ? `; its pixels not kept, past ${KEPT_PIXELS} of them`
         : "";
-    const allowed = m.filteredPixels > 0 ? ` (allowed ${m.allowed} in its filtered layers)` : "";
+    const allowed =
+      m.filteredPixels > 0
+        ? ` (allowed ${m.allowed} in its filtered layers, ${m.beyond} outside them or past ` +
+          `${FILTERED_FURTHEST})`
+        : "";
     problems.push(
       `draw ${m.draw}, ${m.width}×${m.height} at ${m.samples} samples: the CPU's ${m.outliers} ` +
         `outliers from the GPU's${allowed}, max difference ${m.maxDifference}${unkept}`,

@@ -94,6 +94,15 @@ export class CpuDrawer implements Drawer {
     return this.backend.filteredPixels;
   }
 
+  /**
+   * The last draw's filtered layers whose chains ran, in its pixels: x, y,
+   * width and height of each, where the checking drawer holds the CPU to
+   * the filtered tolerance, and to the plain one everywhere else.
+   */
+  get filteredRects(): readonly number[] {
+    return this.backend.filteredRects;
+  }
+
   /** Whether the raster kernel holds an instance, with its memory, till idle (`frame`). */
   get held(): boolean {
     return this.backend.held;
