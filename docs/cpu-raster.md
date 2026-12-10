@@ -58,7 +58,9 @@ slices build (filters, text and every blend path; Stage3D and video stay
 WebGL's), and speed SwiftShader gets from code compiled for each shader
 and every core: the stage's draws spread over workers by band, and SIMD
 in the sample loops. So the slices keep the kernel free of state that
-belongs to one target, and its bands independent of each other.
+belongs to one target, and its bands independent of each other; slice 5e
+spreads a large BitmapData draw's bands over threads already (section 4,
+"Threads").
 
 Never, or only when asked for:
 
@@ -605,8 +607,7 @@ tolerance against the triangles.
   into one pixel.
 - Later: a "uniform pixel" flag per band pixel, so a pixel whose samples
   are all equal (interiors, empty space) costs one write, not 16.
-- No threads: SharedArrayBuffer needs cross-origin isolation, and node needs
-  none for a first version.
+- Threads, where the host gives them (slice 5e): see below.
 - Estimate for the measured case (not measured): about 6M samples at 4×4 at
   most, as the draw covers only the object's bounds (`drawObject` clips to
   them). Dense bands in cache: 3 to 8 ms; with uniform pixels, 1 to 3 ms;
@@ -617,6 +618,122 @@ tolerance against the triangles.
   node mode of the same SWF with `cpuDrawer()`, timing the draw alone;
   recorded in docs/benchmarks.md. Each speed change is isolated in a bench
   mode first, then measured on the readback scene.
+
+### Threads
+
+A large draw's bands are drawn on threads besides the caller's
+(`RasterKernelOptions.threads`, `cpuDrawer({ threads })`). The host starts
+them: `nodeRasterThreads()` from `@swf2es/player-hosts/node` (worker
+threads), `webRasterThreads()` from `@swf2es/player-hosts/workers` (module
+Web Workers, from the workers' tree). By default one fewer than the cores,
+3 at most; the option names any count.
+
+- **One instance per thread, the same binary.** Each thread runs
+  `serveRasterThread` with an instance of the `render` module of its own:
+  no second, threaded build of native, and no shared wasm memory. The
+  caller's kernel writes the draw's input into its own instance as it does
+  alone, copies it into a SharedArrayBuffer with its addresses made
+  relative, and posts it; each thread copies it into its instance, sets the
+  draw up (`rasterDraw`), and the caller sets it up meanwhile. Setting up is
+  2.3 to 2.5% of a draw of a character's size, so doing it on every thread
+  costs little.
+- **Bands claimed by index.** A word in shared memory holds the next band
+  and the draw's sequence number; each thread, the caller's among them,
+  claims a band by compare-and-exchange, draws it with the new export
+  `rasterBandAt` and claims another. A thread writes its band into a shared
+  output and marks it drawn; the caller draws its own into the target, then
+  closes the claims, waits for the bands claimed (`Atomics.wait`, or reading
+  the count where it may not wait, as on a browser's page), copies the
+  bands drawn, and draws any a thread failed. No band reads another's
+  samples, so the pixels are the same however many threads draw and
+  whichever draws each band: the unit tests, `node.ts`, `run.ts --drawer cpu`
+  and `check`, and `raster-filters.ts` hold it at 1, 2, 4 and 8 threads (the
+  latter three print a digest of every pixel the CPU drew). A thread that
+  keeps a band 5 s ends the sharing: the caller draws that band and every
+  later draw alone. A band the caller fails ends the draw at once, refused
+  as a draw alone is; a thread missing a texture the draw names claims no
+  band; a host that cannot start a thread (no `Worker` in that scope, a
+  policy that refuses one) leaves the kernel drawing alone.
+- **Textures shared once.** A texture a draw names is copied into shared
+  memory when it is first named or changes (keyed by id, generation and
+  version, as the GPU's uploads), and each thread keeps its own instance
+  copy as the caller's kernel does; a texture dropped is dropped on the
+  threads with the next draw. A bitmap that changes every frame and is used
+  as a fill is copied once a frame, as a GPU uploads it once: the bench's
+  128 by 128 one adds 64 KB a draw.
+- **What textures cost.** A texture a shared draw names is held up to
+  3 + N times with N threads: the registry's pixels, the caller's
+  instance's copy, the shared copy, and one in each thread's instance; and
+  a wasm memory never shrinks, so a thread's instance holds its peak till
+  it is let go (`KEEP_BYTES`, as the caller's: grown past 16 MiB, an
+  instance goes once draws need far less). Two limits bound it. The shared
+  copies are kept to 32 MiB (`SHARED_TEXTURE_BYTES`), those the draw does
+  not name let go of first, and a draw naming more than that is drawn
+  alone. And a draw is drawn alone where the textures it must copy anew,
+  times the threads and one, come to more than a byte a sample of the
+  draw: copying them would cost more than the bands save (a 2 MB bitmap
+  changed every frame in a 512 by 512 draw at one sample is drawn alone,
+  a 64 KB one is shared). So a thread's instance holds at most 32 MiB of
+  textures more than the scene's, besides the draw's own memory.
+- **Thresholds.** A draw under 256K samples (`SHARED_SAMPLES`; 512 by 512 at
+  one sample, 128 by 128 at four a side) is drawn alone: on 3 threads one of
+  64K took 5% longer shared, one of 256K half the time. The threads start
+  with the first draw that large, or ahead by `startThreads()`, and draw from
+  the first draw after they have answered; they live as long as the drawer,
+  end on `destroy()`, and do not keep node running.
+- **No shared memory, one thread.** BitmapData's draws are synchronous, so
+  the caller must block for the threads' bands, which needs SharedArrayBuffer:
+  a browser gives it only to a cross-origin-isolated page. Elsewhere no
+  thread starts and the draw is drawn alone, the same pixels. Posting bands
+  back as transferables would need the caller to yield; that suits phase 6's
+  stage frames, which are asynchronous, not a draw a script waits on.
+
+Measured on an i9-13900H (6 performance and 8 efficiency cores, 20
+threads), node 24, `bench.ts --avatar 40 --filtered 6 --node` (a 620 by 860
+BitmapData drawn with `drawWithQuality` BEST, 4 by 4 samples, from 40 parts
+of solid, gradient and bitmap fills and lines, 6 of them glowing or
+shadowed), medians of 5 interleaved runs of 20 frames each, the runs'
+medians within 1 to 3% of each other but for an odd slow run:
+
+| threads in all | draw ms | speedup | CPU ms a frame | start ms | MB a thread |
+|---|---|---|---|---|---|
+| 1 | 137.4 | 1.00 | 144.9 | | |
+| 2 | 79.7 | 1.72 | 152.4 | 53 | 8 |
+| 3 | 62.5 | 2.20 | | 48 | 17 |
+| 4 | 51.8 | 2.65 | 162.9 | 62 | 11 |
+| 6 | 43.6 | 3.15 | | 63 | 18 |
+| 8 | 40.7 | 3.37 | 198.7 | 66 | 12 |
+| 12 | 37.9 | 3.63 | | 76 | 16 |
+
+(The CPU time, of every thread, from a second set of runs at 1, 2, 4 and 8
+threads, whose draws took 133.6, 78.8, 51.5 and 40.2 ms. A thread's
+memory is the process' resident growth over one thread's, divided by the
+threads: noisy, 6 to 18 MB.)
+
+The same 40 parts without filters: 123.6, 64.6, 34.8 and 23.1 ms at 1, 2, 4
+and 8 threads (1.91, 3.55 and 5.35 times), CPU 132.9, 138.8, 148.6 and
+187.6 ms; 12 parts without filters: 32.4, 17.4, 10.3 and 8.9 ms (1.87,
+3.15, 3.65 times), CPU 39.2, 42.7, 48.1 and 83.0. A changing bitmap fill
+(`--changing`) shares 398 KB of textures a draw for 334 and draws 2.85
+times faster on 4 threads. A draw posts its input once for each kernel
+draw it makes (954 KB a frame here, as each filtered layer is a draw of
+its own), in 0.21 to 0.30 ms a frame. What stays on the caller is what
+caps the filtered case: the filters' kernels, the layers' resolves and
+composites, and the shorter draws of filtered layers. Running the filter
+kernels on the threads too is the next gain, not done here.
+
+The default stops at 3 threads besides the caller's: 2.6 to 3.6 times
+faster for 12 to 23% more CPU, where 7 give 3.3 to 5.4 for 37 to 112% more.
+
+A shared-memory threaded build (wasm threads, one memory for all) would
+save the input's copy and each thread's setup, and let the filter kernels
+share the layers in place. It would pay off where those dominate: many
+small draws near the threshold, or draws whose fills name large textures
+that change every frame (a video, a camera, a BitmapData redrawn and used
+as a fill each frame), whose copy then costs a memcpy of the whole texture
+per draw. Neither does here (0.3 ms of a 40 to 130 ms frame), and the build
+would serve node and isolated pages alone, as a second binary to build,
+check and ship. It is not built.
 
 ## 5. Correctness
 
@@ -1089,6 +1206,14 @@ draw-counts.json are unchanged, and `filter-coverage.ts`,
 - **5d. Speed.** The persistent geometry and texture cache, uniform
   pixels, a `drawInto` inside the instance; each kept only for a gain that
   repeats, measured in a bench mode of its own.
+- **5e. Parallel bands.** A large draw's bands on threads besides the
+  caller's, one instance of the `render` module on each (section 4,
+  "Threads"); `rasterBands` and `rasterBandAt` exported; the hosts'
+  `nodeRasterThreads` and `webRasterThreads`; `bench.ts --avatar --node`.
+  Accepted by the same pixels at 1, 2, 4 and 8 threads on the unit tests,
+  `node.ts`, `run.ts --drawer cpu` and `check` and `raster-filters.ts`, and
+  a speedup that repeats. Done: section 4's numbers; `render.wasm`
+  268,419 → 268,595 bytes (+176, gzip −9 +66).
 
 **Phase 6, optional:** stage frames in node (`execute` into a buffer), so
 that the PNG references can be compared in node and servers can make
@@ -1150,7 +1275,9 @@ Decided on 2026-12-05:
      from `web-worker.js`, which reaches nothing of `player/cpu`, so no
      file of it joins `dist/thread/` and `THREAD_PACKAGES` is unchanged;
      `build-thread.test.ts` gains a check that no `render/cpu` file is in
-     the tree. The `render` binary there grows with the kernels, as in
+     the tree. Slice 5e adds `web-raster-thread.js` to the tree's entries,
+     which reaches only native's kernel (`player/raster-thread.js`), and
+     the check still holds. The `render` binary there grows with the kernels, as in
      pages.
    - npm: installing `@swf2es/render` alone now installs `@swf2es/native`
      too, about 0.7 MB of binaries; an install with the player has it
@@ -1284,6 +1411,14 @@ Decided on 2026-12-05:
     case's compared draws, which may only go up, and a case that draws
     into bitmaps must be in `CHECK_CASES`, checked by every run of the
     player's cases.
+
+16. **Threads: one instance of the same binary on each** (decided
+    2026-12-10, slice 5e). Rather than a threaded shared-memory build (a
+    second native binary, node and isolated pages alone) or threads in node
+    alone: it works wherever there are workers and shared memory, the copies
+    it costs are measured small (section 4, "Threads"), and a page without
+    cross-origin isolation draws alone, the same pixels. Textures are shared
+    once per change, keyed as the GPU keys its uploads.
 
 Nothing is open now; a question a slice raises is added here with its
 date.
