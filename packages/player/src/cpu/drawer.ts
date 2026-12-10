@@ -62,8 +62,8 @@ export class CpuDrawer implements Drawer {
       subpixelBits: options.subpixelBits,
     });
     // The stage's size, colour and samples are a stage frame's, which it never draws. Its
-    // quality stays HIGH: in a draw only a filtered layer's whole-pixel smoothing reads it
-    // (WHOLE_ALIASED at LOW), so filters (phase 4) will need the player's quality passed in.
+    // quality stays HIGH: in a draw only a ShaderFilter's whole-pixel smoothing reads it
+    // (WHOLE_ALIASED at LOW), which the CPU does not run.
     this.view = new RenderView({ width: 1, height: 1, backend: this.backend });
   }
 
@@ -84,6 +84,14 @@ export class CpuDrawer implements Drawer {
    */
   get refused(): number {
     return this.tooLarge + this.backend.refused;
+  }
+
+  /**
+   * The pixels of the filtered layers whose chains it ran, of every draw:
+   * the area the checking drawer allows its outliers in.
+   */
+  get filteredPixels(): number {
+    return this.backend.filteredPixels;
   }
 
   /** Whether the raster kernel holds an instance, with its memory, till idle (`frame`). */

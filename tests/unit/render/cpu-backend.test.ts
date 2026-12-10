@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  BitmapKernel,
   RASTER_MIRROR,
   RASTER_RADIAL,
   RASTER_REPEAT,
@@ -31,6 +32,7 @@ import {
   Filters,
   Geometries,
   type GeometryData,
+  GLOW,
   HELD,
   KERNEL,
   Keeps,
@@ -457,6 +459,95 @@ test("a filtered layer of no filters, held or not, is halved to the bitmap's pix
   f.scene.layerEnd(DIFFERENCE, -1, f.filters.close());
   assert.deepEqual(draw(f, 2, 1, 2, WHITE), [0, 0]);
   assert.equal(f.backend.unsupported, 1);
+});
+
+test("a filtered layer's chain runs at the bitmap's pixels as applyFilter's kernels run it, held or not", () => {
+  const kernel = new BitmapKernel();
+  const shadow = {
+    kind: "dropShadow" as const,
+    inner: false,
+    knockout: false,
+    hideObject: false,
+    type: "",
+    invert: false,
+    quality: 1,
+    blurX: 3,
+    blurY: 3,
+    strength: 1.5,
+    alpha: 0.75,
+    highlightAlpha: 0,
+    shadowAlpha: 0,
+    color: 0xff0000,
+    highlightColor: 0,
+    shadowColor: 0,
+    table: null,
+  };
+  for (const held of [true, false]) {
+    for (const n of [1, 2, 4]) {
+      // A layer of 10 by 8 pixels, its object off whole pixels, so that its halving shows.
+      const drawn = (filtered: boolean) => {
+        const f = frame();
+        const layer = f.scene.layerBegin(3);
+        f.scene.layerRect(layer, n, 0, 10 * n, 8 * n);
+        fill(f, rectangle(3.25, 2.5, 7.75, 5, 0xff2060a0));
+        if (!held) {
+          const inner = f.scene.layerBegin(-1, -1, undefined, true);
+          f.scene.layerRect(inner, n, 0, 10 * n, 8 * n);
+          fill(f, rectangle(5, 4, 6.5, 7, 0x80ffffff));
+          f.scene.layerEnd(NORMAL, -1);
+        }
+
+        if (filtered) {
+          f.filters.add(BLUR, [2, 3, 2, 1]);
+          f.filters.add(GLOW, [3, 3, 1, 1, 1, 0, 0, 0.75, 1.5, 2, -1, 0, 0, 0]);
+        }
+
+        f.scene.layerEnd(NORMAL, -1, f.filters.close());
+        const pixels = draw(f, 12, 8, n, 0);
+        const ops = Array.from(
+          f.commands.ops.filter((_, i) => i % 4 === 0 && i < f.commands.length * 4),
+        );
+        assert.equal(ops.includes(HELD), held, `held ${held} at ${n}`);
+        assert.equal(f.backend.unsupported + f.backend.refused, 0, `held ${held} at ${n}`);
+        assert.equal(f.backend.filteredPixels, filtered ? 10 * 8 : 0);
+        return Uint32Array.from(pixels);
+      };
+      // Over a clear bitmap the layer drawn back is the bitmap, as its own output resolves.
+      const plain = drawn(false);
+      const layer = new Uint32Array(10 * 8);
+      for (let y = 0; y < 8; y++) {
+        layer.set(plain.subarray(y * 12 + 1, y * 12 + 11), y * 10);
+      }
+
+      const source = { width: 10, height: 8, transparent: true, pixels: layer };
+      const whole = { x: 0, y: 0, width: 10, height: 8 };
+      const blurred = kernel.blur(source, whole, 2, 3, 2) as Uint32Array;
+      const filtered = kernel.layer({ ...source, pixels: blurred }, whole, shadow, [[-2, 1]]);
+      const expected = new Uint32Array(12 * 8);
+      for (let y = 0; y < 8; y++) {
+        expected.set((filtered as Uint32Array).subarray(y * 10, y * 10 + 10), y * 12 + 1);
+      }
+
+      assert.deepEqual(drawn(true), expected, `held ${held} at ${n}`);
+    }
+  }
+});
+
+test("a filtered layer's chain it runs only at the bitmap's pixels, and a unit a pixel", () => {
+  const unsupported = (target: Target, values = [2, 2, 1, 1]) => {
+    const f = frame();
+    const layer = f.scene.layerBegin(2);
+    f.scene.layerRect(layer, 0, 0, target.width, target.height);
+    fill(f, rectangle(1, 1, 2, 2));
+    f.filters.add(BLUR, values);
+    f.scene.layerEnd(NORMAL, -1, f.filters.close());
+    draw(f, 4, 4, target.pixel, 0, target);
+    return f.backend.unsupported;
+  };
+  assert.equal(unsupported(drawTarget(4, 4, 2)), 0);
+  assert.equal(unsupported(drawTarget(4, 4, 2), [2, 2, 1, 2]), 1);
+  assert.equal(unsupported({ ...drawTarget(4, 4, 2), scale: 4 }), 1);
+  assert.equal(unsupported({ ...drawTarget(4, 4, 2), filterPixel: 1 }), 1);
 });
 
 test("a layer's masks count from none, and its composite is kept to the masks below it", () => {

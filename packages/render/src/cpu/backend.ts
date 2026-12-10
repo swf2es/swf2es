@@ -1,4 +1,5 @@
 import {
+  BitmapKernel,
   RASTER_GL_ADD,
   RASTER_GL_ALPHA_MASK,
   RASTER_GL_MULTIPLY,
@@ -60,6 +61,7 @@ import {
   SNAP,
 } from "../scene.js";
 import { LINE_TEXELS, type TextureData, type Textures } from "../textures.js";
+import { chainRuns, runChain } from "./filters.js";
 
 /**
  * The widest or tallest target the raster kernel draws, in samples
@@ -205,6 +207,38 @@ export class CpuBackend implements Backend {
   private target: Target | null = null;
   private readonly layerView = new Float32Array(4);
   private readonly layerStage = new Float32Array(4);
+  /** A filtered layer's own draw's view and stage (filtered), apart from its layers'. */
+  private readonly filteredView = new Float32Array(4);
+  private readonly filteredStage = new Float32Array(4);
+  /**
+   * The outputs of the draw's filtered layers of filters that run, each as a
+   * texture a layer begins holding (RasterKernel's layer): by held layer, and
+   * by the LAYER_PUSH of each layer under FILTER, with where its FILTER is.
+   */
+  private readonly heldOutputs: (RasterTexture | null)[] = [];
+  private readonly layerOutputs = new Map<number, RasterTexture>();
+  private readonly filterAt = new Map<number, number>();
+  /** The outputs named to the kernel's draw begun, let go of as it finishes. */
+  private readonly named: number[] = [];
+  /** Moves on with every output, so that no copy of one is taken for another's. */
+  private outputVersion = 0;
+  /** The draw's outputs made so far, which their ids count. */
+  private outputs = 0;
+  /**
+   * Where the kernel's target lies on the draw's, in its samples: the draw's
+   * own at none, or a filtered layer's drawn alone (filtered), which its
+   * layers' rectangles are moved by.
+   */
+  private originX = 0;
+  private originY = 0;
+  /** native's filter kernels, which applyFilter runs, made as a chain first runs. */
+  private bitmaps: BitmapKernel | null = null;
+  /**
+   * The pixels of the filtered layers whose chains ran, of every draw: the
+   * area the checking drawer allows its outliers in (docs/cpu-raster.md,
+   * section 5).
+   */
+  filteredPixels = 0;
   private readonly rect: RasterRect = { x: 0, y: 0, width: 0, height: 0 };
   private readonly blend: RasterBlend = {
     gl: 0,
@@ -237,7 +271,7 @@ export class CpuBackend implements Backend {
   /** How many times each texture's pixels were added or set, by id: its version to the kernel. */
   private readonly versions: number[] = [];
   /** Each texture as the kernel is told of it, by id: one object a texture, filled as it is named. */
-  private readonly named: (RasterTexture | undefined)[] = [];
+  private readonly told: (RasterTexture | undefined)[] = [];
   /** The ramps built from their records, by their textures' ids. */
   private readonly ramps: (BuiltRamp | undefined)[] = [];
 
@@ -275,6 +309,8 @@ export class CpuBackend implements Backend {
    */
   release(): void {
     this.kernel.release();
+    this.bitmaps?.dispose();
+    this.bitmaps = null;
   }
 
   get targetWidth(): number {
@@ -433,7 +469,10 @@ export class CpuBackend implements Backend {
         case FILTER:
           if (
             pushed.length === 1 ||
-            !emptyChain(filters, ops[at + 1]) ||
+            !(
+              emptyChain(filters, ops[at + 1]) ||
+              this.chainRuns(filters, ops[at + 1], textures, target)
+            ) ||
             !onPixels(params, rects[rects.length - 1], pixel)
           ) {
             return false;
@@ -482,7 +521,11 @@ export class CpuBackend implements Backend {
             }
           }
 
-          if (end === commands.length || !emptyChain(filters, ops[end * 4 + 1])) {
+          const chain = ops[end * 4 + 1];
+          if (
+            end === commands.length ||
+            !(emptyChain(filters, chain) || this.chainRuns(filters, chain, textures, target))
+          ) {
             return false;
           }
 
@@ -601,10 +644,6 @@ export class CpuBackend implements Backend {
     const kernel = this.kernel;
     const ops = commands.ops;
     this.target = target;
-    // The draw's own target first, a layer the target's size to the WebGL backend (`canvas`).
-    this.open = 0;
-    this.openLevel(0, 0, target.width, target.height, commands.opaqueStage, false, 0, false);
-    this.begin(0);
     // The held layers, ahead of the rest, drawn where they are composited (HELD).
     let k = 0;
     let holds = 0;
@@ -617,12 +656,245 @@ export class CpuBackend implements Backend {
       this.holdEnd[holds] = k;
     }
 
+    // The filtered layers whose chains run, each drawn and filtered first, as the GPU's are.
+    if (!this.filterAll(commands, scene, rows, geometries, textures, filters, holds, k)) {
+      this.refused++;
+      return pixels;
+    }
+
+    // The draw's own target first, a layer the target's size to the WebGL backend (`canvas`).
+    this.open = 0;
+    this.originX = 0;
+    this.originY = 0;
+    this.openLevel(0, 0, target.width, target.height, commands.opaqueStage, false, 0, false);
+    this.begin(0);
     this.walk(commands, scene, rows, geometries, textures, k, commands.length);
-    if (!kernel.finish(pixels)) {
+    const drawn = kernel.finish(pixels);
+    this.forgetOutputs();
+    if (!drawn) {
       this.refused++;
     }
 
     return pixels;
+  }
+
+  /**
+   * The output of every filtered layer of the draw whose chain runs (its
+   * holds `holds` held layers, the stage's commands from `from`): its
+   * content drawn alone, resolved to the bitmap's pixels and filtered there
+   * (filtered), held layers first, and a layer's under FILTER before the
+   * layers it lies in, as the commands end them. False where a draw or a
+   * filter was refused.
+   */
+  private filterAll(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    filters: Filters,
+    holds: number,
+    from: number,
+  ): boolean {
+    const ops = commands.ops;
+    this.outputs = 0;
+    this.layerOutputs.clear();
+    this.filterAt.clear();
+    this.heldOutputs.length = holds;
+    for (let h = 0; h < holds; h++) {
+      const first = this.holdFirst[h] as number;
+      const end = this.holdEnd[h] as number;
+      const chain = ops[end * 4 + 1];
+      this.heldOutputs[h] = null;
+      if (emptyChain(filters, chain)) {
+        continue;
+      }
+
+      const output = this.filtered(
+        commands,
+        scene,
+        rows,
+        geometries,
+        textures,
+        filters,
+        ops[first * 4 + 1],
+        false,
+        first + 1,
+        end,
+        chain,
+      );
+      if (!output) {
+        return false;
+      }
+
+      this.heldOutputs[h] = output;
+    }
+
+    const pushes: number[] = [];
+    for (let k = from; k < commands.length; k++) {
+      const at = k * 4;
+      switch (ops[at]) {
+        case LAYER_PUSH:
+          if (this.drawsDirect(commands, k, scene, geometries, textures)) {
+            k += 2;
+          } else {
+            pushes.push(k);
+          }
+
+          break;
+        case LAYER_POP:
+          pushes.pop();
+          break;
+        case FILTER: {
+          const chain = ops[at + 1];
+          const push = pushes[pushes.length - 1] as number;
+          if (emptyChain(filters, chain)) {
+            break;
+          }
+
+          const output = this.filtered(
+            commands,
+            scene,
+            rows,
+            geometries,
+            textures,
+            filters,
+            ops[push * 4 + 1],
+            (ops[push * 4 + 3] & 1) === 1,
+            push + 1,
+            k,
+            chain,
+          );
+          if (!output) {
+            return false;
+          }
+
+          this.layerOutputs.set(push, output);
+          this.filterAt.set(push, k);
+          break;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * A filtered layer's output, as the WebGL backend's planChain makes it in
+   * a draw at a texel a pixel: its content, commands `from` up to `end`,
+   * drawn alone over its rectangle, params from `p`, at the draw's samples,
+   * fresh or not, and halved to the bitmap's pixels as the draw's output is
+   * (the kernel's resolve, each halving a half up); chain `chain` of
+   * `filters` run over those at a unit a pixel by native's kernels, as
+   * applyFilter runs them (runChain); as a texture of RGBA bytes, which a
+   * layer then begins holding, a texel a pixel. Null where the kernel
+   * refused the draw or a filter.
+   */
+  private filtered(
+    commands: Commands,
+    scene: SceneList,
+    rows: Rows,
+    geometries: Geometries,
+    textures: Textures,
+    filters: Filters,
+    p: number,
+    fresh: boolean,
+    from: number,
+    end: number,
+    chain: number,
+  ): RasterTexture | null {
+    const target = this.target as Target;
+    const params = commands.params;
+    const n = target.filterPixel;
+    const x = params[p];
+    const y = params[p + 1];
+    const width = params[p + 2];
+    const height = params[p + 3];
+    const w = width / n;
+    const h = height / n;
+    layerViewOf(target, x, y, width, height, this.filteredView, this.filteredStage);
+    this.kernel.begin({
+      width: w,
+      height: h,
+      samples: n,
+      view: this.filteredView,
+      unit: this.unit,
+      clear: 0,
+      stage: this.filteredStage,
+    });
+    this.open = 0;
+    this.originX = x;
+    this.originY = y;
+    this.openLevel(x, y, width, height, false, fresh, 0, false);
+    this.walk(commands, scene, rows, geometries, textures, from, end);
+    const pixels = new Uint32Array(w * h);
+    const drawn = this.kernel.finish(pixels);
+    this.forgetOutputs();
+    if (!drawn) {
+      return null;
+    }
+
+    this.bitmaps ??= new BitmapKernel();
+    const output = runChain(this.bitmaps, filters, chain, textures, pixels, w, h);
+    if (!output) {
+      return null;
+    }
+
+    this.filteredPixels += w * h;
+    const bytes = new Uint8Array(w * h * 4);
+    for (let i = 0, at = 0; i < output.length; i++, at += 4) {
+      const pixel = output[i];
+      bytes[at] = pixel >>> 16;
+      bytes[at + 1] = pixel >>> 8;
+      bytes[at + 2] = pixel;
+      bytes[at + 3] = pixel >>> 24;
+    }
+
+    // An id no registry's texture has, as the kernel keeps its copies by id.
+    this.outputVersion++;
+    return {
+      id: -1 - this.outputs++,
+      generation: 0,
+      version: this.outputVersion,
+      width: w,
+      height: h,
+      pixels: bytes,
+      fill: 0,
+    };
+  }
+
+  /** The outputs the kernel's draw named let go of from its instance: each is of one draw. */
+  private forgetOutputs(): void {
+    for (const id of this.named) {
+      this.kernel.dropTexture(id);
+    }
+
+    this.named.length = 0;
+  }
+
+  /**
+   * Whether chain `chain` of `filters` runs on the CPU (chainRuns), in a
+   * draw into a bitmap at a texel a pixel, whose filters run at its pixels
+   * (`target`'s filterPixel its samples, at a unit a pixel), and with the
+   * registries' textures its own.
+   */
+  private chainRuns(
+    filters: Filters | null,
+    chain: number,
+    textures: Textures,
+    target: Target | null,
+  ): boolean {
+    return (
+      this.drains &&
+      filters !== null &&
+      target !== null &&
+      chain >= 0 &&
+      chain + 1 < filters.chains.length &&
+      target.filterPixel === target.pixel &&
+      target.scale === target.pixel &&
+      target.resolution === 1 &&
+      chainRuns(filters, chain, textures)
+    );
   }
 
   /**
@@ -713,6 +985,7 @@ export class CpuBackend implements Backend {
           }
 
           const p = ops[at + 1];
+          const output = this.layerOutputs.get(k);
           this.pushLayer(
             params[p],
             params[p + 1],
@@ -721,7 +994,13 @@ export class CpuBackend implements Backend {
             (ops[at + 3] & 1) === 1,
             ops[at + 3] >> 1,
             (ops[at + 2] & LAYER_SOLID) !== 0,
+            output ?? null,
           );
+          // Filtered already, its output held from the start: on to its pop.
+          if (output) {
+            k = this.filterAt.get(k) as number;
+          }
+
           break;
         }
 
@@ -739,6 +1018,7 @@ export class CpuBackend implements Backend {
           const first = this.holdFirst[hold] as number;
           const p = ops[first * 4 + 1];
           const operand = ops[at + 2];
+          const output = this.heldOutputs[hold] ?? null;
           this.pushLayer(
             params[p],
             params[p + 1],
@@ -747,7 +1027,13 @@ export class CpuBackend implements Backend {
             false,
             operandBelow(operand),
             operandSolid(operand),
+            output,
           );
+          if (output) {
+            this.popLayer(rows, operandMode(operand), ops[at + 3]);
+            break;
+          }
+
           this.walk(
             commands,
             scene,
@@ -813,25 +1099,23 @@ export class CpuBackend implements Backend {
     fresh: boolean,
     below: number,
     solid: boolean,
+    output: RasterTexture | null = null,
   ): void {
     const target = this.target as Target;
-    const view = this.layerView;
-    view[0] = (2 * target.scale) / width;
-    view[1] = (2 * target.scale) / height;
-    view[2] = -1 + (2 * (target.x - x)) / width;
-    view[3] = -(1 - (2 * (target.y - y)) / height);
-    const stage = this.layerStage;
-    stage[0] = x - target.x;
-    stage[1] = y - target.y;
-    stage[2] = 1;
-    stage[3] = 1 / target.scale;
+    layerViewOf(target, x, y, width, height, this.layerView, this.layerStage);
+    // On the kernel's target, which a filtered layer drawn alone moves.
     const rect = this.rect;
-    rect.x = x;
-    rect.y = y;
+    rect.x = x - this.originX;
+    rect.y = y - this.originY;
     rect.width = width;
     rect.height = height;
     this.openLevel(x, y, width, height, false, fresh, below, solid);
-    this.kernel.layer(rect, view, stage);
+    // A filtered layer's output, a texel a pixel of the bitmap, as the GPU's draws it back.
+    if (output) {
+      this.named.push(output.id);
+    }
+
+    this.kernel.layer(rect, this.layerView, this.layerStage, output, target.filterPixel);
   }
 
   /**
@@ -1138,7 +1422,7 @@ export class CpuBackend implements Backend {
     const removed = textures.removed;
     for (let k = 0; k < removed.length; k++) {
       this.kernel.dropTexture(removed[k]);
-      this.named[removed[k]] = undefined;
+      this.told[removed[k]] = undefined;
       this.ramps[removed[k]] = undefined;
     }
 
@@ -1166,10 +1450,10 @@ export class CpuBackend implements Backend {
       return null;
     }
 
-    let texture = this.named[id];
+    let texture = this.told[id];
     if (!texture) {
       texture = { id, generation: 0, version: 0, width: 0, height: 0, pixels: null, fill: 0 };
-      this.named[id] = texture;
+      this.told[id] = texture;
     }
 
     texture.generation = textures.generation(id);
@@ -1359,6 +1643,30 @@ function readable(texture: TextureData): boolean {
   return pixels
     ? pixels instanceof Uint8Array && pixels.length >= width * height * 4
     : texture.fill !== null;
+}
+
+/**
+ * The view the WebGL backend's drawInto sets for a layer over `x`, `y`,
+ * `width` and `height` of `target`'s samples, into `view`, and its stage,
+ * into `stage`: its rows running down from its corner.
+ */
+function layerViewOf(
+  target: Target,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  view: Float32Array,
+  stage: Float32Array,
+): void {
+  view[0] = (2 * target.scale) / width;
+  view[1] = (2 * target.scale) / height;
+  view[2] = -1 + (2 * (target.x - x)) / width;
+  view[3] = -(1 - (2 * (target.y - y)) / height);
+  stage[0] = x - target.x;
+  stage[1] = y - target.y;
+  stage[2] = 1;
+  stage[3] = 1 / target.scale;
 }
 
 /** A clear colour's channel, 0 to 1, as a byte: GL's conversion of a float to a normalized byte. */
