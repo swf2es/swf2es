@@ -987,3 +987,65 @@ test("words read into bytes at any offset are each pixel's value in the order gi
     }
   }
 });
+
+// The operations as they were written before, a pixel or a closure at a time, which the faster ones
+// must equal pixel for pixel.
+
+/** A generator of numbers from 0 to 2^32 - 1, the same every run. */
+function generator(seed: number): () => number {
+  let x = seed;
+  return () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return x >>> 0;
+  };
+}
+
+/** A store of random pixels, of few colours where `few`, transparent or opaque, holding alpha or not. */
+function shuffledStore(next: () => number, few: boolean): BitmapStore {
+  const width = 1 + (next() % 24);
+  const height = 1 + (next() % 24);
+  const transparent = next() % 2 === 0;
+  const store = new BitmapStore(width, height, transparent, 0);
+  const colours = [next(), next(), next()];
+  const pixels = store.pixels;
+  for (let i = 0; i < pixels.length; i++) {
+    const argb = few ? colours[next() % 3] : next();
+    pixels[i] = store.premultiplied(argb);
+  }
+
+  // An opaque store an erase left alpha in.
+  if (!transparent && next() % 3 === 0) {
+    store.holdsAlpha = true;
+    for (let i = 0; i < pixels.length; i += 3) {
+      pixels[i] = premultiply((next() & 0xff000000) | (pixels[i] & 0xffffff));
+    }
+  }
+
+  return store;
+}
+
+test("scroll moves the pixels as a pixel at a time does, leaving what nothing moved onto", () => {
+  const next = generator(7);
+  for (let k = 0; k < 400; k++) {
+    const store = shuffledStore(next, false);
+    const { width, height } = store;
+    const x = (next() % (width * 2 + 5)) - width - 2;
+    const y = (next() % (height * 2 + 5)) - height - 2;
+    const old = store.pixels.slice();
+    const expected = old.slice();
+    for (let row = 0; row < height; row++) {
+      for (let col = 0; col < width; col++) {
+        const sx = col - x;
+        const sy = row - y;
+        if (sx >= 0 && sx < width && sy >= 0 && sy < height) {
+          expected[row * width + col] = old[sy * width + sx];
+        }
+      }
+    }
+
+    scroll(store, x, y);
+    assert.deepEqual(store.pixels, expected, `${width}x${height} by ${x}, ${y}`);
+  }
+});

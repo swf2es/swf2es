@@ -280,17 +280,19 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
     return;
   }
 
-  const old = store.pixels.slice();
-  for (let row = 0; row < height; row++) {
-    const sy = row - y;
-    if (sy < 0 || sy >= height) {
-      continue;
-    }
-
-    for (let col = 0; col < width; col++) {
-      const sx = col - x;
-      if (sx >= 0 && sx < width) {
-        store.pixels[row * width + col] = old[sy * width + sx];
+  const pixels = store.pixels;
+  if (moved) {
+    // Each row a memmove, taken in the order that reads every row before it is written over:
+    // from the bottom up for a move down. Rows as wide as the store follow one another, one move.
+    const at = moved.y * width + moved.x;
+    const to = at + y * width + x;
+    if (moved.width === width) {
+      pixels.copyWithin(to, at, at + moved.height * width);
+    } else {
+      for (let r = 0; r < moved.height; r++) {
+        const row = y > 0 ? moved.height - 1 - r : r;
+        const from = at + row * width;
+        pixels.copyWithin(to + row * width, from, from + moved.width);
       }
     }
   }
