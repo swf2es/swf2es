@@ -4,8 +4,9 @@
 // themselves for avmshell (enumeration, dictionary, primitives, typed,
 // untyped and native-collections under their names), random/Random.as,
 // Math.random in loops, vector/VectorAccess.as,
-// indexed access to Vectors and Arrays, and pixels/BitmapPixels.as, a
-// bitmap's pixels set and read whole, each compiled against playerglobal
+// indexed access to Vectors and Arrays, pixels/BitmapPixels.as, a
+// bitmap's pixels set and read whole, and bitmap-ops/BitmapOps.as,
+// BitmapData's other common operations, each compiled against playerglobal
 // into a SWF whose document class is empty: their script runs as it is
 // loaded, its sections tracing their times ("time: dense1k-in 120") by the
 // Date, which each player keeps the same way. Their other lines must be as
@@ -77,6 +78,7 @@ const BENCHES: Record<string, Bench> = {
   dictionary: { source: "dictionary/DictionaryAccess.as" },
   vector: { source: "vector/VectorAccess.as" },
   pixels: { source: "pixels/BitmapPixels.as" },
+  "bitmap-ops": { source: "bitmap-ops/BitmapOps.as" },
   primitives: { source: "primitives/Primitives.as" },
   random: { source: "random/Random.as" },
   typed: { source: "typed/Typed.as" },
