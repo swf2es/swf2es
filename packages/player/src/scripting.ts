@@ -75,7 +75,6 @@ import type { TouchInput } from "./input/touch.js";
 import { LocalConnections } from "./localconnection.js";
 import { type AudioHost, browserAudioHost } from "./media/audio.js";
 import { finishSounds, soundHostOf, stopAllSounds, timelineSoundsOf } from "./media/sounds.js";
-import type { GeomSlots } from "./playerglobal/flash/display/BitmapData.js";
 import {
   airLibrary,
   builtinLibrary,
@@ -174,6 +173,21 @@ const DEFAULT_CLASS = {
   text: "flash.text::TextField",
   static: "flash.text::StaticText",
 };
+
+/**
+ * Where playerglobal's Rectangle and Point keep their fields: the slots of
+ * their AS3 variables, which compiled code reads directly; under a
+ * playerglobal that keeps them otherwise, names no object has, so that
+ * the natives read them by name.
+ */
+export interface GeomSlots {
+  x: string;
+  y: string;
+  width: string;
+  height: string;
+  pointX: string;
+  pointY: string;
+}
 
 export class Scripting {
   readonly rt: avm2.Runtime;
@@ -389,7 +403,7 @@ export class Scripting {
   mapTouchToMouse = true;
   /** Where its events keep what dispatch reads and writes (scripting/events.ts's eventFields). */
   eventFields: EventFields | null = null;
-  /** Where Rectangle and Point keep their fields (flash/display/BitmapData.ts's geomSlots). */
+  /** Where Rectangle and Point keep their fields, found by flash/display/BitmapData.ts's geomSlots. */
   geomSlots: GeomSlots | null = null;
   /** The display object the next DisplayObject allocation is for, while the player constructs a timeline child's class. */
   pending: DisplayObject | null = null;

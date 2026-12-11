@@ -38,7 +38,7 @@ import { encodePng } from "../../../bitmap/png.js";
 import type { Filter } from "../../../display/filters.js";
 import type { BitmapCharacter } from "../../../display/timeline.js";
 import { VideoObject } from "../../../display/videoobject.js";
-import type { Scripting } from "../../../scripting.js";
+import type { GeomSlots, Scripting } from "../../../scripting.js";
 import { filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { colorOf } from "../geom/Transform.js";
 import { programOf } from "./ShaderData.js";
@@ -118,21 +118,6 @@ function rectOf(s: Scripting, v: Value, span = false): PixelRect {
   const r = v as As3<"flash.geom::Rectangle">;
   const read = (k: "x" | "y" | "width" | "height") => s.rt.toNumber(s.rt.prop(r, k));
   return (span ? spanRect : pixelRect)(read("x"), read("y"), read("width"), read("height"));
-}
-
-/**
- * Where playerglobal's Rectangle and Point keep their fields: the slots of
- * their AS3 variables, which compiled code reads directly; under a
- * playerglobal that keeps them otherwise, names no object has, so that
- * the natives read them by name.
- */
-export interface GeomSlots {
-  x: string;
-  y: string;
-  width: string;
-  height: string;
-  pointX: string;
-  pointY: string;
 }
 
 /** `s`'s GeomSlots, found once playerglobal is loaded. */
