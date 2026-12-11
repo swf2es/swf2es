@@ -31,7 +31,12 @@ const method_copies = @import("method/copies.zig");
 const method_registers = @import("method/registers.zig");
 
 /// Whether method m (domain-wide) has an entry for bound calls besides its
-/// checked one (method.ts tells which do; see MethodEmitter.boundEntry).
+/// checked one (see MethodEmitter.boundEntry): any method of some traits,
+/// or instance initializer, that counts its arguments on entry, as all do
+/// but those with a rest, `arguments` or a float parameter. A bound call
+/// passes a count the method takes, its arguments coerced already, so
+/// that entry checks neither; in a method inlined into a hot loop, a
+/// count check never taken still keeps the engine from optimizing the loop.
 pub fn hasBoundEntry(em: *MethodEmitter, m: u32) bool {
     const domain = em.domain;
     const traits = &domain.traits;
@@ -40,19 +45,13 @@ pub fn hasBoundEntry(em: *MethodEmitter, m: u32) bool {
     }
 
     const start = traits.paramStart.get(m);
-    var classes = false;
     for (0..traits.paramCount.get(m)) |p| {
-        const ty = traits.paramType.get(start + @as(u32, @intCast(p)));
-        if (domain.builtin(ty) == .float) {
+        if (domain.builtin(traits.paramType.get(start + @as(u32, @intCast(p)))) == .float) {
             return false;
-        }
-
-        if (refs.isClassRef(em, ty)) {
-            classes = true;
         }
     }
 
-    return classes;
+    return true;
 }
 
 /// Whether method m (domain-wide) is a class's instance initializer.

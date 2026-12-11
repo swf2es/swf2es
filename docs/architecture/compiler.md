@@ -313,20 +313,23 @@ property, its class's getter cannot be replaced or hidden, and the
 lookup costs several times the read; the value is read from its
 register, so an expression is evaluated once.
 
-A call the verifier binds (`callmethod`, a bound setter) has coerced its
-arguments to the callee's parameter types and passes a count the callee
-takes, as avmplus' JIT coerces at the call site. So a method of some
-traits with a parameter of a class's type, the costly coercion on entry
-(`rt.coerceTo` for anything but the class's own instances), and with no
-rest, `arguments` or float parameter, is written as two functions in its
-factory: `$C_m$u`, its code, taking its parameters as given, and `$C_m`,
-its checked entry, which counts and coerces them as above and calls the
-other. The factory gives the checked one, with the other on it as
-`$bound`, and the runtime keeps that under `$b<id>` beside `$m<id>` (the
-method itself where it has none). Bound calls of such a method call
-`$b<id>`; every other path, `*`, closures, `apply`, calls `$m<id>`.
+A call the verifier binds (`callmethod`, a bound getter or setter) has
+coerced its arguments to the callee's parameter types and passes a count
+the callee takes, as avmplus' JIT coerces at the call site. So a method
+of some traits (a getter, setter or static too) with no rest,
+`arguments` or float parameter, each of which counts its arguments on
+entry, is written as two functions in its factory: `$C_m$u`, its code,
+taking its parameters as given, and `$C_m`, its checked entry, which
+counts and coerces them as above and calls the other. The factory gives
+the checked one, with the other on it as `$bound`, and the runtime keeps
+that under `$b<id>` beside `$m<id>` (the method itself where it has
+none). Bound calls of such a method call `$b<id>`; every other path,
+`*`, closures, `apply`, a getter or setter by name, calls `$m<id>`.
 Whether a method has one is read from its signature, the same in its
-module and its callers'.
+module and its callers'. The count's check costs little on its own, but
+in a method V8 inlines into a hot loop it is a side exit, never taken,
+that keeps the loop from being peeled in OSR code, where a Number
+accumulator is then boxed on every iteration.
 
 `callsuper` of a name the base class binds to a method, given a count
 the method takes, is bound as avmplus' JIT binds it (`OP_callsuperid`):

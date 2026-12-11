@@ -273,7 +273,7 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
                 return true;
             }
 
-            try virtual(em, a, src, 0, -1);
+            try virtual(em, a, src, 0, ir.cMethod(i));
         },
         .ir_call_setter => try virtual(em, a, src, 1, ir.cMethod(i)),
         .callmethod => {
