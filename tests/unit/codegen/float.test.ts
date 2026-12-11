@@ -198,9 +198,11 @@ test("float defaults preserve dynamic identity and coerce numeric parameter defa
     testing.domainAdd(avm2.floatLibrary, true);
     assert.equal(testing.domainAdd(bytes, false), 0);
     const body = testing.domainEmit(1) as string;
-    assert.match(body, /^function/);
+    // A function, or a block that declares its two entries and returns the checked one.
+    assert.match(body, /^(?:function|\{)/);
     const rt = avm2.createRuntime();
-    const result = new Function("rt", "$dx", `return ${body}`)(rt, rt.defaultXmlNamespace).call({});
+    const code = body.startsWith("{") ? body : `return ${body}`;
+    const result = new Function("rt", "$dx", code)(rt, rt.defaultXmlNamespace).call({});
     if (!modern) {
       assert.equal(result, undefined);
     } else if (param === 3) {

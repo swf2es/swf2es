@@ -79,7 +79,8 @@ test("a repeated numeric receiver slot is loaded once across a store to a differ
   const abc = new URL("../../golden/abcs/conformance/receiver-slot-reads.abc", import.meta.url);
   assert.equal(testing.domainAdd(new Uint8Array(readFileSync(abc)), false), 0);
   const module = testing.domainModule("", 2);
-  const method = /function \$_SlotReader\$scalculate\(\) \{([\s\S]*?)\n\}/.exec(module)?.[1];
+  // Its code, which a method with an entry for bound calls has in that entry.
+  const method = /function \$_SlotReader\$scalculate(?:\$u)?\(\) \{([\s\S]*?)\n\}/.exec(module)?.[1];
   assert.ok(method);
   assert.equal(method.match(/l0\.\$0\b/g)?.length, 1);
   assert.match(method, /l0\.\$1 = /);
