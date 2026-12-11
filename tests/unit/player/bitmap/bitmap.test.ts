@@ -1153,3 +1153,29 @@ test("fillRect sets each pixel of its rect, clipped, as a pixel at a time does",
     assert.deepEqual(store.pixels, expected, `${width}x${height}`);
   }
 });
+
+test("setPixel keeps each pixel's alpha and sets its colour, and setPixel32 sets both, as premultiplying does", () => {
+  const next = generator(19);
+  for (let k = 0; k < 300; k++) {
+    const store = shuffledStore(next, false);
+    const { width, height } = store;
+    const expected = store.pixels.slice();
+    for (let n = 0; n < 40; n++) {
+      const x = (next() % (width + 2)) - 1;
+      const y = (next() % (height + 2)) - 1;
+      const rgb = next();
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        const alpha = unmultiply(expected[y * width + x]) & 0xff000000;
+        expected[y * width + x] = store.premultiplied((alpha | (rgb & 0xffffff)) >>> 0);
+      }
+
+      store.setPixel(x, y, rgb);
+      if (n % 4 === 0 && x >= 0 && y >= 0 && x < width && y < height) {
+        expected[y * width + x] = store.premultiplied(rgb);
+        store.setPixel32(x, y, rgb);
+      }
+    }
+
+    assert.deepEqual(store.pixels, expected, `${width}x${height}`);
+  }
+});

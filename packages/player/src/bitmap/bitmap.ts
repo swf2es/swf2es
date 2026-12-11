@@ -80,6 +80,19 @@ export function premultiply(argb: number): number {
   );
 }
 
+/**
+ * `premultiply` of `rgb`'s colour at alpha `a`, as the int32 a typed array
+ * stores the same: setPixel's and setPixel32's, without premultiply's
+ * branch and uint32 result, which measured slower there in V8.
+ */
+function premultipliedBits(rgb: number, a: number): number {
+  const rb = (Math.imul(rgb & 0xff00ff, a) + 0x800080) | 0;
+  const g = ((rgb >>> 8) & 0xff) * a + 0x80;
+  return (
+    (a << 24) | (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) | ((g + (g >>> 8)) & 0xff00)
+  );
+}
+
 /** A premultiplied pixel with its alpha divided back out; a clear one's reciprocal is 0, and so is it. */
 export function unmultiply(pixel: number): number {
   const a = pixel >>> 24;
@@ -702,7 +715,8 @@ export class BitmapStore {
       return;
     }
 
-    this.pixels[y * this.width + x] = this.premultiplied(argb);
+    const i = y * this.width + x;
+    this.pixels[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
     this.changed();
   }
 
@@ -712,8 +726,11 @@ export class BitmapStore {
       return;
     }
 
-    const alpha = unmultiply(this.pixels[y * this.width + x]) & 0xff000000;
-    this.pixels[y * this.width + x] = this.premultiplied((alpha | (rgb & 0xffffff)) >>> 0);
+    // An opaque store's pixel is the colour at alpha 255; a transparent one's keeps its alpha,
+    // which a premultiplied pixel holds as it is.
+    const pixels = this.pixels;
+    const i = y * this.width + x;
+    pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
     this.changed();
   }
 
