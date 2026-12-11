@@ -43,6 +43,8 @@ desktop's adl on Xwayland, which may move the display benchmarks;
 - `random`: Math.random summed, scaled to an index and compared, ten
   million calls each (`random/Random.as`); `tests/bench/random.ts` times
   Flash's generator against JavaScript's in node;
+- `draw-path`: a path of 25 commands, its points moved, cleared and drawn
+  again by Graphics.drawPath 40,000 times (`draw-path/DrawPath.as`);
 - `primitives`, `typed`, `untyped`, `native-collections`, `display`,
   `display-readd`, `display-frames`, `as3pb` and `lz4`: see "AVM2 against
   Flash" below;
