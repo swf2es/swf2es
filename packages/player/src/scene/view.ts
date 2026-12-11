@@ -37,7 +37,7 @@ import {
   WHOLE_SMOOTH,
 } from "@swf2es/render";
 import { WebGLBackend } from "@swf2es/render/webgl";
-import { argbOf, type BitmapStore } from "../bitmap/bitmap.js";
+import { argbOf, type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
 import { BitmapObject } from "../display/bitmapobject.js";
 import { concatColorInto, IDENTITY_COLOR, sameColor } from "../display/color.js";
 import { Container } from "../display/container.js";
@@ -612,6 +612,16 @@ export class RenderView implements Drawer {
 
   /** Draw `root`'s display list. */
   render(root: DisplayObject): void {
+    // What it reads of the Bitmaps' marks, the stores' changes after it mark again (noticesRead).
+    noticesRead();
+    try {
+      this.renderList(root);
+    } finally {
+      noticesRead();
+    }
+  }
+
+  private renderList(root: DisplayObject): void {
     // A field a script changed since the last frame ended, or before the first, is fitted before it is drawn.
     settleFits();
     // Drawn, MorphShapes placed at a new ratio meet shape tests at it (ShapeObject.blending).

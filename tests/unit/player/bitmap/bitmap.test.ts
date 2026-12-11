@@ -9,6 +9,7 @@ import { runInNewContext } from "node:vm";
 import {
   argbOf,
   BitmapStore,
+  noticesRead,
   premultiply,
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
@@ -62,12 +63,42 @@ test("a store tells the Bitmaps showing it of a change, and lets go of one dropp
   assert.equal(store.views.size, 2);
   await new Promise((resolve) => setImmediate(resolve));
   gc();
+  // A change after a render, which tells the views again.
+  noticesRead();
   store.setPixel32(1, 1, 0xffffffff);
   assert.equal(store.views.size, 1);
 
   // Shown no more: it leaves the store's views.
   kept.store = null;
   assert.equal(store.views.size, 0);
+});
+
+test("a store tells its Bitmaps of its first change till a render or a draw reads them, and of its disposal always", () => {
+  const store = new BitmapStore(2, 2, true, 0);
+  const shown = new BitmapObject(store);
+  let told = 0;
+  const pixelsChanged = shown.pixelsChanged.bind(shown);
+  shown.pixelsChanged = (disposed: boolean) => {
+    told++;
+    pixelsChanged(disposed);
+  };
+
+  noticesRead();
+  store.setPixel32(0, 0, 0xffffffff);
+  store.setPixel(1, 0, 0xff0000);
+  store.fillRect({ x: 0, y: 1, width: 2, height: 1 }, 0xff00ff00);
+  assert.equal(told, 1);
+  assert.equal(store.version, 3);
+
+  // A render clears the marks: the next change marks the Bitmap again.
+  noticesRead();
+  shown.dirty = 0;
+  store.setPixel32(1, 1, 0xff0000ff);
+  assert.equal(told, 2);
+  assert.notEqual(shown.dirty, 0);
+
+  store.dispose();
+  assert.equal(told, 3);
 });
 
 test("pixelDissolve visits pixels in Flash's order and returns its seeds", async () => {
