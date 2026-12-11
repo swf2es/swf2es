@@ -769,12 +769,21 @@ class Serializer {
 
       if (own !== null && own.size > 0 && value.$a === undefined && this.replacer === null) {
         const hidden: Set<string> | undefined = value.$dontEnum;
-        const keys = Array.from(own.keys());
-        for (let i = 0; i < keys.length; i++) {
-          const name = keys[i];
+        const size = own.size;
+        const keys = new Array<string>(size);
+        const iter = own.keys();
+        let count = 0;
+        for (let i = 0; i < size; i++) {
+          const name = iter.next().value as string;
           if (hidden?.has(name)) {
             continue;
           }
+
+          keys[count++] = name;
+        }
+
+        for (let i = 0; i < count; i++) {
+          const name = keys[i];
 
           let v: Value;
           if (own.has(name)) {
@@ -845,6 +854,7 @@ class Serializer {
         this.invalidateProtoCache();
         element = this.rt.getProperty(value, this.rt.publicName(i));
       }
+
       if (this.protoCacheValid) {
         switch (typeof element) {
           case "number":

@@ -17,8 +17,8 @@ function checkLength(len:int):void
 		"negZero:", a.indexOf(-0), a.lastIndexOf(-0),
 		"last:", a.indexOf(len - 1), a.lastIndexOf(len - 1),
 		"mid:", a.indexOf(15, 10), a.lastIndexOf(15, 20),
-		"negFrom:", a.indexOf(len - 1, -2), a.lastIndexOf(0, -3),
-		"oob:", a.indexOf(0, len + 5), a.lastIndexOf(0, -(len + 5)),
+		"negFrom:", a.indexOf(len - 1, -2), a.indexOf(0, -3), a.lastIndexOf(0, -3),
+		"oob:", a.indexOf(0, len + 5), a.indexOf(0, -(len + 5)), a.lastIndexOf(0, -(len + 5)), a.lastIndexOf(0, len + 5),
 		"miss:", a.indexOf(999), a.lastIndexOf(999),
 		"nan:", a.indexOf(NaN), a.lastIndexOf(NaN)
 	);
