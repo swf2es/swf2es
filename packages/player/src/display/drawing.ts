@@ -87,6 +87,19 @@ function append(paths: Path[], kind: number, points: readonly number[]): void {
   }
 }
 
+// A drawing only reads this prefix while copying vertices or making paths.
+// Sharing it pays for small batches; a large batch builds its own list.
+const MAX_ORDERED_TRIANGLES = 64;
+const orderedIndices: number[] = [];
+
+function inOrder(vertices: number): number[] {
+  for (let i = orderedIndices.length; i < vertices; i++) {
+    orderedIndices.push(i);
+  }
+
+  return orderedIndices;
+}
+
 export class Drawing {
   readonly layers: ShapeLayer[] = [];
   /** Counts the changes to `layers`, which change in place: what is kept of them goes by it. */
@@ -441,7 +454,9 @@ export class Drawing {
   ): void {
     const n = vertices.length >> 1;
     const count = indices ? Math.floor(indices.length / 3) : Math.floor(n / 3);
-    const kept: number[] = [];
+    // Unindexed triangles already follow the shared order until one is skipped.
+    let kept: number[] | null =
+      indices === null && cull === 0 && count <= MAX_ORDERED_TRIANGLES ? null : [];
     // Those culled, which a transform that turns the drawing over draws in their place.
     const other: number[] = [];
     const e: [number, number, number, number, number] = [
@@ -472,7 +487,10 @@ export class Drawing {
       e[3] = Math.max(e[3], y0, y1, y2);
       const turn = cull * ((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0));
       if (turn <= 0) {
-        kept.push(a, b, c);
+        kept?.push(a, b, c);
+      } else if (kept === null) {
+        // Even with culling disabled, a non-finite turn skips this triangle.
+        kept = inOrder(k).slice(0, k);
       }
 
       if (cull && turn >= 0) {
@@ -520,12 +538,12 @@ export class Drawing {
         y0,
       ];
     };
-    const parts = (list: number[]): TriangleParts => {
+    const parts = (list: number[], length = list.length): TriangleParts => {
       const out: TriangleParts = { fills: [] };
       if (uvt && image) {
-        const positions = new Float32Array(list.length * 2);
-        const coordinates = new Float32Array(list.length * 3);
-        for (let i = 0; i < list.length; i++) {
+        const positions = new Float32Array(length * 2);
+        const coordinates = new Float32Array(length * 3);
+        for (let i = 0; i < length; i++) {
           const v = list[i];
           positions[2 * i] = vertices[2 * v];
           positions[2 * i + 1] = vertices[2 * v + 1];
@@ -544,14 +562,14 @@ export class Drawing {
           },
         ];
       } else if (!uvt && paint) {
-        for (let k = 0; k < list.length; k += 3) {
+        for (let k = 0; k < length; k += 3) {
           out.fills.push({ fill: paint, contours: [outline(list, k)], winding: "evenOdd" });
         }
       }
 
-      if (line && (!uvt || image || !paint) && list.length) {
+      if (line && (!uvt || image || !paint) && length) {
         const paths: Path[] = [];
-        for (let k = 0; k < list.length; k += 3) {
+        for (let k = 0; k < length; k += 3) {
           paths.push(outline(list, k));
         }
 
@@ -561,7 +579,7 @@ export class Drawing {
 
       return out;
     };
-    const own = parts(kept);
+    const own = kept === null ? parts(inOrder(count * 3), count * 3) : parts(kept);
     const layer: ShapeLayer = {
       fills: own.fills,
       strokes: own.stroke ? [own.stroke] : [],
