@@ -40,6 +40,10 @@ desktop's adl on Xwayland, which may move the display benchmarks;
   int, Number, String, Object and a class (`vector/VectorAccess.as`);
 - `pixels`: a BitmapData's pixels set and read whole, by ByteArray and by
   Vector (`pixels/BitmapPixels.as`);
+- `bitmap-ops`: BitmapData's other common operations: pixels set and read
+  one at a time, copyPixels, fillRect, draw, colorTransform, threshold,
+  scroll, copyChannel and floodFill (`bitmap-ops/BitmapOps.as`; see
+  "BitmapData operations against Flash" below);
 - `random`: Math.random summed, scaled to an index and compared, ten
   million calls each (`random/Random.as`); `tests/bench/random.ts` times
   Flash's generator against JavaScript's in node;
@@ -900,6 +904,118 @@ interleaved rounds, ms:
 `setVector` on an opaque bitmap is still about four times adl's: a
 `Vector.<uint>`'s elements are doubles read and converted one at a time,
 which another storage for the Vector would fix.
+
+BitmapData operations against Flash (`bitmap-ops`, 2026-12-11), medians
+of five runs, i9-13900H, swf2es in Google Chrome 159.0.8154.58 and in the
+pinned Chrome for Testing 159.0.8154.6 (both SwiftShader), adl -nodebug
+(AIR 51.5.1, in swf2es's container), Ruffle 0.8.0's web build, ms. Each
+section traces a hash of every pixel it wrote, which every player must
+trace as Flash does. Bitmaps are 512 × 512 for the pixel loops, draws and
+floodFill and 1,024 × 768 for the rest; copyPixels copies 64 × 64 tiles
+over the whole destination, fillRect-small fills it by 16 × 16 rects, and
+setPixel-shown and setPixel-locked write a bitmap a Bitmap shows, the
+second between lock and unlock. Flash / swf2es is against Chrome's
+figure. Ruffle's figure is bracketed where its hash is not Flash's.
+
+| Section | swf2es (Chrome) | swf2es (CfT) | Flash | Ruffle | Flash / swf2es |
+|---|---|---|---|---|---|
+| setPixel-opaque | 118 | 98 | 45 | 699 | 0.38× |
+| setPixel-transparent | 116 | 132 | 50 | 709 | 0.43× |
+| setPixel32-opaque | 60 | 65 | 59 | 979 | 0.98× |
+| setPixel32-transparent | 66 | 72 | 66 | 978 | 1.00× |
+| setPixel-shown | 92 | 97 | 58 | 349 | 0.63× |
+| setPixel-locked | 92 | 96 | 23 | 349 | 0.25× |
+| getPixel-opaque | 38 | 39 | 39 | 648 | 1.03× |
+| getPixel-transparent | 59 | 67 | 50 | 648 | 0.85× |
+| getPixel32-opaque | 37 | 33 | 40 | 641 | 1.08× |
+| getPixel32-transparent | 58 | 59 | 57 | 660 | 0.98× |
+| copyPixels-opaque | 99 | 103 | 40 | 57 | 0.40× |
+| copyPixels-merge | 110 | 112 | 19 | 72 | 0.17× |
+| copyPixels-alphaBitmap | 171 | 192 | 31 | [443] | 0.18× |
+| fillRect-full | 94 | 94 | 35 | 36 | 0.37× |
+| fillRect-small | 85 | 92 | 22 | 46 | 0.26× |
+| threshold-opaque | 61 | 100 | 26 | 81 | 0.43× |
+| scroll | 236 | 178 | 4 | 29 | 0.02× |
+| copyChannel | 189 | 189 | 153 | 177 | 0.81× |
+| floodFill | 209 | 161 | 21 | 113 | 0.10× |
+
+Six sections are timed but left out, as swf2es's pixels are not Flash's
+there:
+
+- draw-shape and draw-sprites (a gradient star and rings, and 8 Sprites of
+  5 Shapes each, drawn turned): edge pixels' coverage and a gradient's
+  steps differ. 258 and 189 ms against Flash's 5 and 5.
+- draw-bitmap (a 256 × 256 bitmap drawn scaled 1.7 and turned, smoothed):
+  nearly every pixel within 21 levels of Flash's. 16 ms against 5.
+- colorTransform-opaque and colorTransform-transparent (a transform that
+  also scales alpha by 0.95): a channel premultiplied again as
+  `c * (a + 1) >> 8` is a level off Flash's on an opaque bitmap and tens
+  of levels off on clear pixels, and an identity ColorTransform changes a
+  transparent bitmap's pixels (0x807F7F7F becomes 0x807E7E7E), which
+  Flash leaves as they are. Flash itself gives 0x3F044939 transformed as
+  0x3E0C3546 in the 1,024 × 768 bitmap but 0x3E0C3142 in one of 6 pixels,
+  the value swf2es gives in both. 160 and 161 ms against 8 and 7.
+- threshold-transparent: adl compares a transparent source's pixel as it
+  keeps it, premultiplied (0x80700000 is `==` 0x00380000 under the mask
+  0x00FF0000, and 0x01FFFFFF is `!=` itself), where swf2es compares it
+  unmultiplied in AS3 as well as in AVM1; Ruffle compares as adl does.
+  107 ms against 19.
+
+Where swf2es is behind, furthest first, and why (a Chrome profile of the
+SWF and the natives' code, bitmap/bitmap.ts and bitmap/ops.ts):
+
+- scroll, 0.02×: every pixel is moved in JS through the `pixels` getter,
+  read twice a pixel, after a copy of the whole store; a memmove of each
+  row (`copyWithin`, in the order the move needs) would do it.
+- floodFill, 0.10×: the `pixels` getter twice a pixel visited, a JS Array
+  as the stack with four pushes a pixel, and a `%` for the column; a
+  scanline fill over the array taken once, with an Int32Array stack.
+- copyPixels-merge, 0.17×: about two thirds in the native over kernel and a
+  third copying each 64 × 64 tile into and out of Wasm memory; a store
+  kept in Wasm memory would save the copies, and the kernel wants a look
+  at its 16-bit lanes.
+- copyPixels-alphaBitmap, 0.18×: a JS loop calling `scale` and
+  `composite` for each pixel, with the alpha bitmap's bounds tested at
+  each; a native kernel op as the merge has.
+- setPixel-locked, 0.25×: `lock` and `unlock` do nothing, and each
+  setPixel's `changed()` tells the Bitmap, whose `invalidate` stamps it
+  and walks its parents, once a pixel; `lock` could hold the notice till
+  `unlock`, and a view already dirty need not be told again.
+- fillRect-small, 0.26×: each call reads the Rectangle's four fields by
+  name, allocates two rects and a closure for the GPU path and counts a
+  change; reading the Rectangle's slots and a CPU path without the
+  closure for a store with no newer GPU copy.
+- fillRect-full, 0.37×: one `Uint32Array.fill` a row, 768 a fill; a rect
+  as wide as the store is one range, one fill.
+- setPixel-opaque and -transparent, 0.38× and 0.43× (setPixel32 is
+  level with Flash): the `pixels` getter twice, the old pixel unmultiplied
+  for its alpha and the new one premultiplied; on an opaque store the
+  pixel is `rgb | 0xFF000000`, and on a transparent one the colour can be
+  premultiplied by the kept alpha without unmultiplying.
+- copyPixels-opaque, 0.40×: a `subarray` and `set` for each of a tile's
+  64 rows, and the Point and Rectangle read by name; a plain loop for
+  short rows, or the copy in Wasm.
+- threshold-opaque, 0.43×: the operation called through a table of
+  closures and `unmultiply` called for every pixel, of an opaque source
+  too; a loop for each operation, unmultiplying only a transparent
+  source (or comparing premultiplied, as above).
+- setPixel-shown, 0.63×: the Bitmap told of each pixel, as for
+  setPixel-locked.
+- copyChannel, 0.81×, and getPixel-transparent, 0.85×: near Flash.
+
+The draws spend most of their time in `readPixels`: each round's
+getPixel32 brings the whole store back from the GPU, where the draw was
+rendered at 4 × 4 samples a pixel, on SwiftShader. colorTransform's native
+loop divides each channel by the alpha, three integer divisions a pixel
+even at alpha 255 (20 ns a pixel); a reciprocal table, as `unmultiply`
+has, would do. threshold-transparent is threshold-opaque's loop.
+
+The two Chromes differ by more than the runs do in a few sections, the
+same in a second round of five: Chrome stable is slower on scroll (236
+against 178) and floodFill (209 against 161), and faster on
+threshold-opaque (61 against 100), threshold-transparent (107 against
+156), setPixel-transparent (116 against 132) and copyPixels-alphaBitmap
+(171 against 192).
 
 ### Generated code: as3pb
 
