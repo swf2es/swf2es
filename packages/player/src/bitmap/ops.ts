@@ -300,14 +300,8 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
   store.changed();
 }
 
-const OPERATIONS: Record<string, (a: number, b: number) => boolean> = {
-  "<": (a, b) => a < b,
-  "<=": (a, b) => a <= b,
-  ">": (a, b) => a > b,
-  ">=": (a, b) => a >= b,
-  "==": (a, b) => a === b,
-  "!=": (a, b) => a !== b,
-};
+/** The operations threshold takes, by name, as the codes its loop tests by. */
+const OPERATIONS: Record<string, number> = { "<": 0, "<=": 1, ">": 2, ">=": 3, "==": 4, "!=": 5 };
 
 /** Whether `op` is one threshold takes. */
 export function isThresholdOperation(op: string): boolean {
@@ -341,7 +335,7 @@ export function threshold(
   copySource: boolean,
   premultiplied = false,
 ): number {
-  const test = OPERATIONS[op];
+  const code = OPERATIONS[op];
   const target = (value & mask) >>> 0;
   let count = 0;
   const s = source.clip(rect);
@@ -365,15 +359,34 @@ export function threshold(
   const fill = premultiplied
     ? (premultiply(color >>> 0) | opaque) >>> 0
     : store.premultiplied(color >>> 0);
+  // A source whose every alpha is 255 unmultiplies to itself, as does any pixel under a mask of
+  // alpha alone.
+  const kept =
+    premultiplied || (!source.transparent && !source.holdsAlpha) || (mask & 0xffffff) === 0;
   for (let row = 0; row < d.height; row++) {
+    const to = (d.y + row) * store.width + d.x;
+    const from = (sy + row) * source.width + sx;
     for (let i = 0; i < d.width; i++) {
-      const to = (d.y + row) * store.width + d.x + i;
-      const raw = pixels[(sy + row) * source.width + sx + i];
-      if (test(((premultiplied ? raw : unmultiply(raw)) & mask) >>> 0, target)) {
-        into[to] = fill;
+      const raw = pixels[from + i];
+      const v = ((kept ? raw : unmultiply(raw)) & mask) >>> 0;
+      // The same test each pixel, which the processor predicts: no call, as through a table.
+      if (
+        code === 2
+          ? v > target
+          : code === 0
+            ? v < target
+            : code === 3
+              ? v >= target
+              : code === 1
+                ? v <= target
+                : code === 4
+                  ? v === target
+                  : v !== target
+      ) {
+        into[to + i] = fill;
         count++;
       } else if (copySource) {
-        into[to] = (raw | opaque) >>> 0;
+        into[to + i] = (raw | opaque) >>> 0;
       }
     }
   }

@@ -19,6 +19,7 @@ import {
   floodFill,
   merge,
   scroll,
+  threshold,
 } from "../../../../packages/player/dist/bitmap/ops.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/display.js";
 import { type Affine, referenceDraw, storeOf } from "./draw-reference.ts";
@@ -1127,6 +1128,93 @@ test("floodFill fills the 4-connected region of the start's value, as a pixel at
 
     floodFill(store, x, y, color);
     assert.deepEqual(store.pixels, expected, `${width}x${height} from ${x}, ${y}`);
+  }
+});
+
+test("threshold tests and writes each pixel as the operations a pixel at a time do", () => {
+  const next = generator(13);
+  const ops: Record<string, (a: number, b: number) => boolean> = {
+    "<": (a, b) => a < b,
+    "<=": (a, b) => a <= b,
+    ">": (a, b) => a > b,
+    ">=": (a, b) => a >= b,
+    "==": (a, b) => a === b,
+    "!=": (a, b) => a !== b,
+  };
+  const names = Object.keys(ops);
+  const masks = [0xffffffff, 0xff000000, 0x00ff00ff, 0x0000ff00, 0, 0x80808080];
+  for (let k = 0; k < 600; k++) {
+    const store = shuffledStore(next, true);
+    const source = k % 3 === 0 ? store : shuffledStore(next, true);
+    const rect = {
+      x: (next() % (source.width + 4)) - 2,
+      y: (next() % (source.height + 4)) - 2,
+      width: next() % (source.width + 3),
+      height: next() % (source.height + 3),
+    };
+    const dx = (next() % (store.width + 4)) - 2;
+    const dy = (next() % (store.height + 4)) - 2;
+    const op = names[next() % names.length];
+    const mask = k % 2 ? masks[next() % masks.length] : next();
+    // A pixel's own value now and then, so that == and != hold for some.
+    const value = k % 5 === 0 ? source.getPixel32(0, 0) : next();
+    const color = next();
+    const copySource = next() % 2 === 0;
+    const premultiplied = k % 7 === 0;
+
+    // As the operation was written, on a copy of both.
+    const into = new BitmapStore(store.width, store.height, store.transparent, 0);
+    into.pixels.set(store.pixels);
+    into.holdsAlpha = store.holdsAlpha;
+    const from = source === store ? into : source;
+    let count = 0;
+    const s = from.clip(rect);
+    const d =
+      s &&
+      into.clip({
+        x: dx + s.x - rect.x,
+        y: dy + s.y - rect.y,
+        width: s.width,
+        height: s.height,
+      });
+    if (s && d) {
+      const sx = s.x + (d.x - (dx + s.x - rect.x));
+      const sy = s.y + (d.y - (dy + s.y - rect.y));
+      const target = (value & mask) >>> 0;
+      const opaque = into.transparent ? 0 : 0xff000000;
+      const fill = premultiplied
+        ? (premultiply(color >>> 0) | opaque) >>> 0
+        : into.premultiplied(color >>> 0);
+      for (let row = 0; row < d.height; row++) {
+        for (let i = 0; i < d.width; i++) {
+          const to = (d.y + row) * into.width + d.x + i;
+          const raw = from.pixels[(sy + row) * from.width + sx + i];
+          if (ops[op](((premultiplied ? raw : unmultiply(raw)) & mask) >>> 0, target)) {
+            into.pixels[to] = fill;
+            count++;
+          } else if (copySource) {
+            into.pixels[to] = (raw | opaque) >>> 0;
+          }
+        }
+      }
+    }
+
+    const got = threshold(
+      store,
+      source,
+      rect,
+      dx,
+      dy,
+      op,
+      value,
+      color,
+      mask,
+      copySource,
+      premultiplied,
+    );
+    const label = `${op} ${mask.toString(16)} ${premultiplied}`;
+    assert.equal(got, count, label);
+    assert.deepEqual(store.pixels, into.pixels, label);
   }
 });
 
