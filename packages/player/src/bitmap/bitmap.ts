@@ -726,9 +726,17 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    if (!this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
-      for (let y = c.y; y < c.y + c.height; y++) {
-        this.pixels.fill(pixel, y * this.width + c.x, y * this.width + c.x + c.width);
+    // The GPU's copy filled only where it is newer: no closure made for a fill on the CPU.
+    if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
+      const pixels = this.pixels;
+      const width = this.width;
+      if (c.width === width) {
+        // Rows as wide as the store follow one another: one range.
+        pixels.fill(pixel, c.y * width, (c.y + c.height) * width);
+      } else {
+        for (let y = c.y; y < c.y + c.height; y++) {
+          pixels.fill(pixel, y * width + c.x, y * width + c.x + c.width);
+        }
       }
 
       this.changed();

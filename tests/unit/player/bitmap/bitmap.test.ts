@@ -1129,3 +1129,27 @@ test("floodFill fills the 4-connected region of the start's value, as a pixel at
     assert.deepEqual(store.pixels, expected, `${width}x${height} from ${x}, ${y}`);
   }
 });
+
+test("fillRect sets each pixel of its rect, clipped, as a pixel at a time does", () => {
+  const next = generator(17);
+  for (let k = 0; k < 300; k++) {
+    const store = shuffledStore(next, false);
+    const { width, height } = store;
+    const expected = store.pixels.slice();
+    const rect = {
+      x: (next() % (width + 4)) - 2,
+      y: (next() % (height + 4)) - 2,
+      width: k % 3 === 0 ? width + 4 : next() % (width + 3),
+      height: next() % (height + 3),
+    };
+    const argb = next();
+    for (let y = Math.max(0, rect.y); y < Math.min(height, rect.y + rect.height); y++) {
+      for (let x = Math.max(0, rect.x); x < Math.min(width, rect.x + rect.width); x++) {
+        expected[y * width + x] = store.premultiplied(argb);
+      }
+    }
+
+    store.fillRect(rect, argb);
+    assert.deepEqual(store.pixels, expected, `${width}x${height}`);
+  }
+});
