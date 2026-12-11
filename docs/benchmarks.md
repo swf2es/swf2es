@@ -1043,8 +1043,8 @@ and unlock. Ruffle's figure is bracketed where its hash is not Flash's.
 | copyChannel | 189 | 153 | 177 | 0.81× |
 | floodFill | 34 | 21 | 113 | 0.62× |
 
-#1472 moved most of these, from the 2026-12-11 run before it (dev at
-6b09cf5f8, same Chrome): scroll 236 → 4 ms, by a `copyWithin` a row;
+#1472 moved most of these, from #1470's run before it (2026-12-11, same
+Chrome): scroll 236 → 4 ms, by a `copyWithin` a row;
 floodFill 209 → 34, by scanlines over an Int32Array stack;
 setPixel-shown and setPixel-locked 92 → 26, a store telling its Bitmaps
 of a change once a round; setPixel-opaque and -transparent 118 and 116
