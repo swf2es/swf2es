@@ -16,6 +16,7 @@ import {
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
 import {
   colorBounds,
+  colorTransform,
   floodFill,
   merge,
   scroll,
@@ -1215,6 +1216,49 @@ test("threshold tests and writes each pixel as the operations a pixel at a time 
     const label = `${op} ${mask.toString(16)} ${premultiplied}`;
     assert.equal(got, count, label);
     assert.deepEqual(store.pixels, into.pixels, label);
+  }
+});
+
+test("threshold compares an opaque source's stored pixel, its alpha lowered by colorTransform, as adl does", () => {
+  const source = new BitmapStore(4, 1, false, 0x808080);
+  colorTransform(
+    source,
+    { x: 0, y: 0, width: 4, height: 1 },
+    {
+      rMul: 1,
+      gMul: 1,
+      bMul: 1,
+      aMul: 0.5,
+      rAdd: 0,
+      gAdd: 0,
+      bAdd: 0,
+      aAdd: 0,
+    },
+  );
+  assert.equal(source.pixels[0], 0x7f404040);
+
+  // The counts adl gives for dst.threshold(bd, bd.rect, new Point(), "==", value, 0xFFFF0000, mask).
+  const cases: [value: number, mask: number, count: number][] = [
+    [0x808080, 0xffffff, 0],
+    [0x404040, 0xffffff, 4],
+    [0x7f404040, 0xffffffff, 4],
+    [0x7f808080, 0xffffffff, 0],
+  ];
+  for (const [value, mask, count] of cases) {
+    const store = new BitmapStore(4, 1, true, 0);
+    const got = threshold(
+      store,
+      source,
+      { x: 0, y: 0, width: 4, height: 1 },
+      0,
+      0,
+      "==",
+      value,
+      0xffff0000,
+      mask,
+      false,
+    );
+    assert.equal(got, count, `value ${value.toString(16)}, mask ${mask.toString(16)}`);
   }
 });
 

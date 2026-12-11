@@ -359,8 +359,10 @@ export function threshold(
   const fill = premultiplied
     ? (premultiply(color >>> 0) | opaque) >>> 0
     : store.premultiplied(color >>> 0);
-  // A source whose every alpha is 255 unmultiplies to itself, as does any pixel under a mask of
-  // alpha alone.
+  // Flash compares an opaque source's stored pixel as it is, not unmultiplied, even where
+  // colorTransform left its alpha below 255 (adl); one that holds alpha from a draw or a readback
+  // is unmultiplied, as a transparent one is. Under a mask of alpha alone, unmultiplying changes
+  // nothing compared.
   const kept =
     premultiplied || (!source.transparent && !source.holdsAlpha) || (mask & 0xffffff) === 0;
   for (let row = 0; row < d.height; row++) {
