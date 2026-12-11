@@ -397,65 +397,138 @@ function parse(rt: Runtime, text: string): Value {
   return result;
 }
 
-/** A class instance's public variables and readable accessors but [Transient] ones, the class's own first, as TypeDescriber lists them. */
-function describeProps(rt: Runtime, traits: Traits): DescribedProp[] {
+function hasPendingInterfaces(traits: Traits, ifaces: ReadonlySet<Traits>): boolean {
+  for (let c: Traits | null = traits; c; c = c.base) {
+    if (c.pendingInterfaces !== null) {
+      return true;
+    }
+  }
+
+  for (const iface of ifaces) {
+    if (iface.pendingInterfaces !== null) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * A class instance's public variables and readable accessors (excluding [Transient]
+ * and interface bindings), flattened base-first as avmplus' TypeDescriber::addBindings does.
+ */
+function describeProps(
+  rt: Runtime,
+  traits: Traits,
+): { props: DescribedProp[]; cacheable: boolean } {
   const apiVersion = rt.apiVersion;
-  const variables: string[] = [];
-  const accessors: string[] = [];
-  for (let t: Traits | null = traits; t && t.name !== "Object"; t = t.base) {
-    for (const [name, list] of t.bindings) {
-      for (const b of list) {
+  const chain: Traits[] = [];
+  for (let c: Traits | null = traits; c; c = c.base) {
+    if (!c.base && !c.isInterface) {
+      break;
+    }
+
+    chain.push(c);
+  }
+
+  const found = new Map<string, { name: string; uri: string; value: number }>();
+  for (let ci = chain.length - 1; ci >= 0; ci--) {
+    const owner = chain[ci];
+    for (const [name, list] of owner.bindings) {
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
         // A member of a later version, AIR-only or VM-internal, is not the code's to see.
-        if (
-          b.ns.kind !== NS_Public ||
-          b.ns.uri !== "" ||
-          b.version > apiVersion ||
-          traits.isTransient(b.value)
-        ) {
+        if (b.ns.kind !== NS_Public || b.version > apiVersion) {
           continue;
         }
 
-        const kind = b.value & 7;
-        if (kind === 2 || kind === 3) {
-          variables.push(name);
-        } else if (kind === 5 || kind === 7) {
-          accessors.push(name);
+        const uri = b.ns.uri ?? "";
+        const mapKey = uri === "" ? name : `${uri}\u0000${name}`;
+        found.set(mapKey, { name, uri, value: b.value });
+      }
+    }
+  }
+
+  let cacheable = true;
+  if (!traits.isInterface) {
+    const ifaces = traits.everyInterface();
+    cacheable = !hasPendingInterfaces(traits, ifaces);
+    if (ifaces.size > 0) {
+      // Wipe out bindings declared by implemented interfaces under their own namespace URIs,
+      // matching avmplus' TypeDescriber.
+      for (const iface of ifaces) {
+        for (const [name, list] of iface.bindings) {
+          for (let i = 0; i < list.length; i++) {
+            const b = list[i];
+            if (b.ns.kind !== NS_Public) {
+              continue;
+            }
+
+            const uri = b.ns.uri ?? "";
+            found.delete(uri === "" ? name : `${uri}\u0000${name}`);
+          }
         }
       }
     }
   }
 
-  if (variables.length === 0 && accessors.length === 0) {
-    return [];
+  if (found.size === 0) {
+    return { props: [], cacheable };
   }
 
-  const names =
-    variables.length === 0
-      ? accessors
-      : accessors.length === 0
-        ? variables
-        : [...variables, ...accessors];
-  const props: DescribedProp[] = new Array(names.length);
+  const variables: DescribedProp[] = [];
+  const accessors: DescribedProp[] = [];
   const hooked = traits.properties !== null;
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    if (hooked) {
-      props[i] = { name, key: "", mode: PROP_GET };
+  for (const entry of found.values()) {
+    const kind = entry.value & 7;
+    const isVar = kind === 2 || kind === 3;
+    const isAcc = kind === 5 || kind === 7;
+    if (!isVar && !isAcc) {
       continue;
     }
 
-    const b = traits.find(publicQname(name, rt.userVersions));
-    const kind = b & 7;
-    if (kind === 2 || kind === 3) {
-      props[i] = { name, key: slotKey(b >> 3), mode: PROP_SLOT };
-    } else if (kind === 5 || kind === 7) {
-      props[i] = { name, key: methodKey(b >> 3), mode: PROP_GETTER };
+    if (traits.isTransient(entry.value)) {
+      continue;
+    }
+
+    const name = entry.name;
+    let prop: DescribedProp;
+    if (hooked || entry.uri !== "") {
+      // Custom public-namespace entries still resolve through the unqualified public name,
+      // matching avmplus' JOPropMultiname (throws #1069 on sealed classes without one).
+      prop = { name, key: "", mode: PROP_GET };
+    } else if (isVar) {
+      prop = { name, key: slotKey(entry.value >> 3), mode: PROP_SLOT };
     } else {
-      props[i] = { name, key: "", mode: PROP_GET };
+      prop = { name, key: methodKey(entry.value >> 3), mode: PROP_GETTER };
+    }
+
+    if (isVar) {
+      variables.push(prop);
+    } else {
+      accessors.push(prop);
     }
   }
 
-  return props;
+  if (variables.length === 0) {
+    return { props: accessors, cacheable };
+  }
+
+  if (accessors.length === 0) {
+    return { props: variables, cacheable };
+  }
+
+  const props = new Array<DescribedProp>(variables.length + accessors.length);
+  let n = 0;
+  for (let i = 0; i < variables.length; i++) {
+    props[n++] = variables[i];
+  }
+
+  for (let i = 0; i < accessors.length; i++) {
+    props[n++] = accessors[i];
+  }
+
+  return { props, cacheable };
 }
 
 /**
@@ -745,8 +818,11 @@ class Serializer {
     } else {
       let props = info.props;
       if (props === null) {
-        props = describeProps(rt, traits);
-        info.props = props;
+        const described = describeProps(rt, traits);
+        props = described.props;
+        if (described.cacheable) {
+          info.props = props;
+        }
       }
 
       for (let i = 0; i < props.length; i++) {
@@ -754,14 +830,20 @@ class Serializer {
         let v: Value;
         if (own !== null && own.size > 0 && own.has(p.name)) {
           v = own.get(p.name);
-        } else if (p.mode === PROP_SLOT) {
-          v = value[p.key];
-        } else if (p.mode === PROP_GETTER) {
-          this.invalidateProtoCache();
-          v = traits.proto[p.key].call(value);
         } else {
-          this.invalidateProtoCache();
-          v = rt.getProperty(value, publicQname(p.name, rt.userVersions));
+          switch (p.mode) {
+            case PROP_SLOT:
+              v = value[p.key];
+              break;
+            case PROP_GETTER:
+              this.invalidateProtoCache();
+              v = traits.proto[p.key].call(value);
+              break;
+            default:
+              this.invalidateProtoCache();
+              v = rt.getProperty(value, publicQname(p.name, rt.userVersions));
+              break;
+          }
         }
 
         this.writeProp(out, value, p.name, v);

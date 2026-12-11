@@ -1344,7 +1344,7 @@
   "avm2/json_parse_errors": {"matched":9,"lines":84,"traced":66,"error":null},
   "avm2/json_parse_numbers": {"matched":16,"lines":131,"traced":74,"error":null},
   "avm2/json_stringify": {"matched":12,"lines":12,"traced":12,"error":null},
-  "avm2/json_stringify_function": {"matched":1,"lines":12,"traced":12,"error":null},
+  "avm2/json_stringify_function": {"matched":6,"lines":12,"traced":12,"error":null},
   "avm2/json_stringify_order": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm2/json_version_gated": {"matched":1,"lines":1,"traced":1,"error":null},
   "avm2/key_input_80percent": {"matched":1812,"lines":1812,"traced":1812,"error":null},
