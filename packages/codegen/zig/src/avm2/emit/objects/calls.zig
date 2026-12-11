@@ -76,15 +76,18 @@ pub fn scopeHere(em: *MethodEmitter) Error!void {
 
 /// `new` of what slot `slot` of register `src` holds, with `argc`
 /// arguments after it: in place where the runtime marked the class as one
-/// constructClass would only allocate and initialize (`$new`); anything
-/// else by rt.construct (objects.ts tells why).
+/// constructClass would only allocate and initialize (`$new`), by the
+/// class's own constructor (`$K`, module/traits.zig's make), which V8
+/// inlines at the site, or where a hook allocates its objects and it has
+/// none, by its traits' instance(); anything else by rt.construct
+/// (objects.ts tells why).
 pub fn constructSlot(em: *MethodEmitter, src: i32, slot: u32, argc: u32, ctraits: TypeId) Error!void {
     const out = &em.out;
     em.constructsInPlace = true;
     try out.text("($c = ");
     try em.member(src);
     try refs.slotMember(out, slot);
-    try out.text(")?.$new === true ? ($o = $c.$it.instance(), $c.$it.proto.");
+    try out.text(")?.$new === true ? ($o = $c.$K !== null ? new $c.$K() : $c.$it.instance(), $c.$it.proto.");
     const init = boundConstructor(em, ctraits, argc);
     if (init >= 0) {
         // As avmplus' JIT, which coerces a known constructor's arguments at

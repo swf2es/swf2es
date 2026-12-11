@@ -15,6 +15,7 @@ const hasBoundEntry = method_.hasBoundEntry;
 const refs = @import("refs.zig");
 const values = @import("values.zig");
 const IrOp = @import("../ir/ir.zig").Op;
+const TypeId = @import("../link/traits.zig").TypeId;
 const properties = @import("objects/properties.zig");
 const calls = @import("objects/calls.zig");
 const getProperty = properties.getProperty;
@@ -48,9 +49,32 @@ fn mayBeXml(em: *const MethodEmitter, r: i32) bool {
         ty == em.domain.xmlListType;
 }
 
+/// Whether `ctraits` are the class traits of XML, XMLList or QName, whose
+/// constructors and conversions read the default XML namespace.
+fn isXmlClass(em: *const MethodEmitter, ctraits: TypeId) bool {
+    const domain = em.domain;
+    const itraits = domain.instanceTraitsOf(ctraits);
+    return itraits != .any and
+        (itraits == domain.xmlType or itraits == domain.xmlListType or itraits == domain.qnameType);
+}
+
+/// Whether constructing a value of type `ty` may read the default XML
+/// namespace: where it is XML's, XMLList's or QName's class, or not known
+/// to be a class. Any other class's constructor is a method that runs with
+/// its own, as avmplus' MethodFrame::findDxns stops at the nearest method's
+/// frame, or a native that does not read it. A native constructor that
+/// converts an argument may call its toString or valueOf, which could be a
+/// closure of an XML method that would then read this method's; no case
+/// makes that observable yet.
+fn constructSeesDxns(em: *const MethodEmitter, ty: TypeId) bool {
+    return em.domain.instanceTraitsOf(ty) == .any or isXmlClass(em, ty);
+}
+
 /// Note whether instruction i, `op` on register `src`, can see the default
-/// XML namespace (objects.ts tells which can).
-fn notesDxns(em: *MethodEmitter, op: IrOp, src: i32) void {
+/// XML namespace (objects.ts tells which can). A call bound to a method is
+/// not here: the callee runs with its own (MethodEmitter.checkEntry),
+/// except XML's methods, which calls.virtual notes.
+fn notesDxns(em: *MethodEmitter, i: u32, op: IrOp, src: i32) void {
     switch (op) {
         .getproperty, .setproperty, .initproperty, .deleteproperty, .getdescendants => {
             if (mayBeXml(em, src)) {
@@ -63,7 +87,19 @@ fn notesDxns(em: *MethodEmitter, op: IrOp, src: i32) void {
             }
         },
         .call => {
-            if (mayBeXml(em, src) or em.regType[u(src)] == em.domain.classType) {
+            const ty = em.regType[u(src)];
+            if (mayBeXml(em, src) or ty == em.domain.classType or isXmlClass(em, ty)) {
+                em.seesDxns = true;
+            }
+        },
+        // `new` of a known class.
+        .ir_construct_slot => {
+            if (constructSeesDxns(em, em.ir.cType(i))) {
+                em.seesDxns = true;
+            }
+        },
+        .construct => {
+            if (constructSeesDxns(em, em.regType[u(src)])) {
                 em.seesDxns = true;
             }
         },
@@ -71,8 +107,6 @@ fn notesDxns(em: *MethodEmitter, op: IrOp, src: i32) void {
         .callproplex,
         .callpropvoid,
         .constructprop,
-        .ir_construct_slot,
-        .construct,
         .newfunction,
         .newclass,
         .pushwith,
@@ -92,7 +126,7 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
     const a = ir.a[i];
     const src = ir.src[i];
     if (!em.seesDxns) {
-        notesDxns(em, op, src);
+        notesDxns(em, i, op, src);
     }
 
     switch (op) {

@@ -70,11 +70,17 @@ const LOOKUPS = `package {
         trace("class", e.name, e.errorID);
       }
       trace("stage.nativeWindow", describeType(stage).toXMLString().indexOf("nativeWindow") >= 0);
-      // A member Harman's AIR added to a class Flash Player has.
+      // Members AIR added to classes Flash Player has.
       try {
         trace("tcpNoDelay", new Socket()["tcpNoDelay"]);
       } catch (e:Error) {
         trace("tcpNoDelay", e.name, e.errorID);
+      }
+      try {
+        stage["vsyncEnabled"] = false;
+        trace("vsyncEnabled", stage["vsyncEnabled"]);
+      } catch (e:Error) {
+        trace("vsyncEnabled", e.name, e.errorID);
       }
       trace("sandbox", Security.sandboxType);
     }
@@ -137,6 +143,7 @@ test("on the web AIR's classes are not defined, by name or by code", { skip }, a
     "class ReferenceError 1065",
     "stage.nativeWindow false",
     "tcpNoDelay ReferenceError 1069",
+    "vsyncEnabled ReferenceError 1056",
     "sandbox remote",
   ]);
 });
@@ -158,6 +165,7 @@ test("in AIR they are", { skip }, async () => {
     "supportsMenu true",
     "stage.nativeWindow true",
     "tcpNoDelay false",
+    "vsyncEnabled true",
     "sandbox application",
   ]);
 });
@@ -181,5 +189,5 @@ test("a class that extends one links in AIR alone", { skip }, async () => {
 
   // Flash Player's plugin stops the SWF at the DoABC, Class not found.
   await assert.rejects(play(swf, false), /VerifyError #1014/);
-  assert.equal((await play(swf, true)).length, 13);
+  assert.equal((await play(swf, true)).length, 14);
 });

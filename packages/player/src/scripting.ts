@@ -174,6 +174,21 @@ const DEFAULT_CLASS = {
   static: "flash.text::StaticText",
 };
 
+/**
+ * Where playerglobal's Rectangle and Point keep their fields: the slots of
+ * their AS3 variables, which compiled code reads directly; under a
+ * playerglobal that keeps them otherwise, names no object has, so that
+ * the natives read them by name.
+ */
+export interface GeomSlots {
+  x: string;
+  y: string;
+  width: string;
+  height: string;
+  pointX: string;
+  pointY: string;
+}
+
 export class Scripting {
   readonly rt: avm2.Runtime;
   /**
@@ -388,6 +403,8 @@ export class Scripting {
   mapTouchToMouse = true;
   /** Where its events keep what dispatch reads and writes (scripting/events.ts's eventFields). */
   eventFields: EventFields | null = null;
+  /** Where Rectangle and Point keep their fields, found by flash/display/BitmapData.ts's geomSlots. */
+  geomSlots: GeomSlots | null = null;
   /** The display object the next DisplayObject allocation is for, while the player constructs a timeline child's class. */
   pending: DisplayObject | null = null;
   /** The stage, once the player has made it, and the root it holds. */

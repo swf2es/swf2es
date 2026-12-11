@@ -94,6 +94,9 @@ function inherited(proto: object, key: string): unknown {
   return undefined;
 }
 
+const EMPTY_BYTES = new Uint8Array(0);
+const EMPTY_VIEW = new DataView(EMPTY_BYTES.buffer);
+
 /** By prototype, whether its objects have every fixed-size native a class above them has. */
 const unshadowed = new WeakMap<object, boolean>();
 
@@ -146,8 +149,8 @@ function hasFixedSize(owner: AsObject): boolean {
  */
 export class Bytes {
   /** Replaced by setBuffer, wrap and adopt alone, which keep `room` with it. */
-  buffer: Uint8Array = new Uint8Array(0);
-  view = new DataView(this.buffer.buffer);
+  buffer: Uint8Array = EMPTY_BYTES;
+  view: DataView = EMPTY_VIEW;
   length = 0;
   position = 0;
   littleEndian = false;
@@ -189,8 +192,8 @@ export class Bytes {
   /** The shared memory's words, the length first, and its bytes as words for the atomics. */
   private sharedWords: Int32Array | null = null;
   private sharedInts: Int32Array | null = null;
-  /** Its runtime's capacity count, and its own part of it. */
-  private readonly capacity: { runtime: Count; own: Count };
+  /** Its runtime's capacity count, and its own part of it; registered lazily once non-empty. */
+  private capacity: { runtime: Count; own: Count } | null = null;
 
   constructor(
     readonly rt: Runtime,
@@ -198,15 +201,6 @@ export class Bytes {
   ) {
     this.objectEncoding = rt.defaultObjectEncoding;
     this.direct = hasFixedSize(owner);
-    this.settle();
-    let runtime = runtimeCapacity.get(rt);
-    if (!runtime) {
-      runtime = { bytes: 0 };
-      runtimeCapacity.set(rt, runtime);
-    }
-
-    this.capacity = { runtime, own: { bytes: 0 } };
-    collected.register(this, this.capacity);
   }
 
   /** Whether more than its buffer bounds its length, so that a write past the end has to ask. */
@@ -240,11 +234,34 @@ export class Bytes {
     this.length = data.length;
   }
 
+  /** Updates this runtime's tracked ByteArray capacity, registering in FinalizationRegistry lazily. */
+  private trackCapacity(bytes: number): void {
+    let cap = this.capacity;
+    if (cap === null) {
+      if (bytes === 0) {
+        return;
+      }
+
+      let runtime = runtimeCapacity.get(this.rt);
+      if (!runtime) {
+        runtime = { bytes: 0 };
+        runtimeCapacity.set(this.rt, runtime);
+      }
+
+      cap = { runtime, own: { bytes } };
+      this.capacity = cap;
+      runtime.bytes += bytes;
+      collected.register(this, cap);
+      return;
+    }
+
+    cap.runtime.bytes += bytes - cap.own.bytes;
+    cap.own.bytes = bytes;
+  }
+
   /** `next`, read through `view`, as its buffer: its runtime's capacity count and `room` with it. */
   private use(next: Uint8Array, view: DataView): void {
-    const { runtime, own } = this.capacity;
-    runtime.bytes += next.length - own.bytes;
-    own.bytes = next.length;
+    this.trackCapacity(next.length);
     this.buffer = next;
     this.view = view;
     this.settle();
@@ -287,7 +304,10 @@ export class Bytes {
       throw this.rt.error("flash.errors::MemoryError", 1000);
     }
 
-    next.set(this.buffer.subarray(0, Math.min(capacity, this.length)));
+    if (this.length > 0) {
+      next.set(this.buffer.subarray(0, Math.min(capacity, this.length)));
+    }
+
     this.setBuffer(next);
   }
 
@@ -452,9 +472,7 @@ export class Bytes {
     this.buffer = new Uint8Array(memory.data);
     this.view = new DataView(memory.data);
     this.sharedInts = new Int32Array(memory.data);
-    const { runtime, own } = this.capacity;
-    runtime.bytes += memory.data.byteLength - own.bytes;
-    own.bytes = memory.data.byteLength;
+    this.trackCapacity(memory.data.byteLength);
     if (this.subscribed) {
       this.rt.refreshMemory = () => this.notify();
     }
@@ -489,9 +507,7 @@ export class Bytes {
       }
     }
 
-    const { runtime, own } = this.capacity;
-    runtime.bytes += data.byteLength - own.bytes;
-    own.bytes = data.byteLength;
+    this.trackCapacity(data.byteLength);
   }
 
   /** As ByteArray::CAS, once the index is checked: atomic where the memory is shared. */

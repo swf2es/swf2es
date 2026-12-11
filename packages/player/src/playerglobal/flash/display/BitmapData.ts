@@ -38,7 +38,7 @@ import { encodePng } from "../../../bitmap/png.js";
 import type { Filter } from "../../../display/filters.js";
 import type { BitmapCharacter } from "../../../display/timeline.js";
 import { VideoObject } from "../../../display/videoobject.js";
-import type { Scripting } from "../../../scripting.js";
+import type { GeomSlots, Scripting } from "../../../scripting.js";
 import { filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { colorOf } from "../geom/Transform.js";
 import { programOf } from "./ShaderData.js";
@@ -99,9 +99,46 @@ function rectOf(s: Scripting, v: Value, span = false): PixelRect {
     throw s.rt.error("TypeError", 2007, "rect");
   }
 
+  // The fields' slots, read straight where they hold numbers, as a Rectangle's always do.
+  const f = geomSlots(s);
+  const o = v as AsObject;
+  const x = o[f.x];
+  const y = o[f.y];
+  const width = o[f.width];
+  const height = o[f.height];
+  if (
+    typeof x === "number" &&
+    typeof y === "number" &&
+    typeof width === "number" &&
+    typeof height === "number"
+  ) {
+    return (span ? spanRect : pixelRect)(x, y, width, height);
+  }
+
   const r = v as As3<"flash.geom::Rectangle">;
   const read = (k: "x" | "y" | "width" | "height") => s.rt.toNumber(s.rt.prop(r, k));
   return (span ? spanRect : pixelRect)(read("x"), read("y"), read("width"), read("height"));
+}
+
+/** `s`'s GeomSlots, found once playerglobal is loaded. */
+function geomSlots(s: Scripting): GeomSlots {
+  if (s.geomSlots) {
+    return s.geomSlots;
+  }
+
+  const rect = s.rt.classNamed("flash.geom::Rectangle");
+  const point = s.rt.classNamed("flash.geom::Point");
+  const field = (cls: AsObject, name: string) =>
+    avm2.instanceVarField(cls, name) ?? "$swf2esNoSlot";
+  s.geomSlots = {
+    x: field(rect, "x"),
+    y: field(rect, "y"),
+    width: field(rect, "width"),
+    height: field(rect, "height"),
+    pointX: field(point, "x"),
+    pointY: field(point, "y"),
+  };
+  return s.geomSlots;
 }
 
 /**
@@ -115,12 +152,22 @@ function pointOf(s: Scripting, v: Value, name: string): [number, number] {
     throw s.rt.error("TypeError", 2007, name);
   }
 
-  const p = v as As3<"flash.geom::Point">;
-  const read = (k: "x" | "y") => {
-    const t = Math.trunc(s.rt.toNumber(s.rt.prop(p, k)));
-    return t >= -0x80000000 && t <= 0x7fffffff ? t + 0 : -0x80000000;
-  };
-  return [read("x"), read("y")];
+  const f = geomSlots(s);
+  const o = v as AsObject;
+  let x = o[f.pointX];
+  let y = o[f.pointY];
+  if (typeof x !== "number" || typeof y !== "number") {
+    const p = v as As3<"flash.geom::Point">;
+    x = s.rt.toNumber(s.rt.prop(p, "x"));
+    y = s.rt.toNumber(s.rt.prop(p, "y"));
+  }
+
+  return [pointEdge(x), pointEdge(y)];
+}
+
+function pointEdge(v: number): number {
+  const t = Math.trunc(v);
+  return t >= -0x80000000 && t <= 0x7fffffff ? t + 0 : -0x80000000;
 }
 
 /** A source BitmapData's store; TypeError 2007 for null. */
