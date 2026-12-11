@@ -5,9 +5,11 @@
 // checks in Chrome.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AirApp, airAppForSwf } from "../../../packages/web/dist/air.js";
+import { readSwf } from "@swf2es/format";
+import { AirApp, airAppForSwf, namesAir } from "../../../packages/web/dist/air.js";
 import { AirFiles } from "../../../packages/web/dist/air-files.js";
 import { airItems } from "../../../packages/web/dist/air-items.js";
+import * as w from "../../swf-writer.ts";
 
 test("an application's files: written, made, removed and moved", () => {
   const files = new AirFiles("test", ["app-storage", "user/Documents"], null);
@@ -90,4 +92,45 @@ test("airAppForSwf keys fetched SWFs by url:<origin><pathname> apart from AIR id
   assert.equal(second.items.getItem("token"), null);
   first.release();
   second.release();
+});
+
+test("namesAir detects SWFs that reference VsyncStateChangeAvailabilityEvent", () => {
+  const str = (s: string) => [s.length, ...new TextEncoder().encode(s)];
+  const swfNaming = (pkg: string, name: string) =>
+    readSwf(
+      w.swf({
+        width: 10,
+        height: 10,
+        frameCount: 1,
+        tags: [
+          w.doAbc(
+            Uint8Array.from([
+              16,
+              0,
+              46,
+              0,
+              0, // ints
+              0, // uints
+              0, // doubles
+              3, // strings
+              ...str(pkg),
+              ...str(name),
+              2, // namespaces
+              0x16,
+              1,
+              0, // ns_sets
+              2, // multinames
+              0x07,
+              1,
+              2,
+            ]),
+          ),
+          w.showFrame(),
+          w.end(),
+        ],
+      }),
+    );
+
+  assert.equal(namesAir(swfNaming("flash.events", "VsyncStateChangeAvailabilityEvent")), true);
+  assert.equal(namesAir(swfNaming("flash.events", "Event")), false);
 });

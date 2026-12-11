@@ -2652,6 +2652,7 @@ export interface As3_flash_display_Stage extends As3_flash_display_DisplayObject
   readonly stageVideos: avm2.Ref<As3___AS3___vec_Vector$object> | null;
   stageWidth: number;
   readonly supportedOrientations: avm2.Ref<As3___AS3___vec_Vector$object> | null;
+  vsyncEnabled: boolean;
   readonly wmodeGPU: boolean;
 }
 

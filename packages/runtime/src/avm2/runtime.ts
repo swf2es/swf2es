@@ -36,7 +36,7 @@ import {
 import { type DictionaryKeys, NAMED } from "./dictionary-keys.js";
 import { compileUnit, Domain, definitionNames, findScript, type Script } from "./domain.js";
 import { isViewRangeError, SharedMemoryView } from "./domain-memory.js";
-import { ArgumentsProperties } from "./dynamic-properties.js";
+import { ArgumentsProperties, type DynamicProperties } from "./dynamic-properties.js";
 import {
   ARGUMENTS_HIDDEN,
   continues,
@@ -218,6 +218,17 @@ function protoHas(p: AsObject, name: string): boolean {
 
   const d: Map<string, Value> | null | undefined = p.$d;
   return d ? d.has(name) : false;
+}
+
+/** Whether `d` holds any name starting with `[`, as `[object ...]` strings do. */
+function hasBracketKey(d: Map<string, Value>): boolean {
+  for (const name of d.keys()) {
+    if (name.charCodeAt(0) === 0x5b) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function dynamicValue(o: AsObject, name: string): Value {
@@ -702,9 +713,11 @@ export class Runtime {
       // As the script's initializer, its methods run in an empty scope chain,
       // as avmplus' script traits' declaring scope is, and as the compiler
       // indexes the scopes their closures capture: the global object is
-      // only what they push.
+      // only what they push. Their default XML namespace is the public one,
+      // whatever is set where the script is first needed, as avmplus makes a
+      // script's scope chain (ScriptEnv::createScriptScope).
       for (const [d, factory, id, , params] of script.desc.traits.methods) {
-        const method = withId(factory(this.empty, this.scriptSuper), id);
+        const method = withId(factory(this.empty, this.scriptSuper, publicNs), id);
         this.keepStatic(factory, method);
         installMethod(this, traits, d, method, factory, params);
       }
@@ -736,7 +749,8 @@ export class Runtime {
     if (script.state === 0 || (retry && script.state === 3)) {
       script.state = 1;
       try {
-        script.desc.init(this.empty, this.scriptSuper).call(g);
+        // In the public default XML namespace, as the script's methods are.
+        script.desc.init(this.empty, this.scriptSuper, publicNs).call(g);
       } catch (e) {
         script.state = 3;
         throw e;
@@ -1152,22 +1166,54 @@ export class Runtime {
    * looks for.
    */
   private objectToString: Value = NOT_FOUND;
+  private objectPrototype: AsObject | null = null;
+  private objectProtoVersion = -1;
+  private dictionaryPrototype: AsObject | null = null;
+  private dictionaryProtoVersion = -1;
 
   /** Notes Object.prototype.toString, once the script defining Object has set it. */
   private noteObjectToString(): void {
     const prototype: AsObject | undefined = this.objectTraits.cls?.$prototype;
-    const f = prototype?.$d?.get("toString");
-    if (f?.$f) {
+    const d: DynamicProperties | undefined = prototype?.$d;
+    const f = d?.get("toString");
+    if (d && f?.$f) {
       this.objectToString = f;
+      // Requiring no `[` keys lets dictionaryHasName reject "[object ...]" without probing
+      // Object.prototype while its version is unchanged.
+      if (d.indexed !== null && !hasBracketKey(d)) {
+        this.objectPrototype = prototype;
+        this.objectProtoVersion = d.version;
+      }
     }
   }
 
-  /** The builtin Array class's instance traits, once its static initializer has run. */
-  private arrayTraits: Traits | null = null;
+  /** @internal Notes the builtin Dictionary prototype, called by Dictionary's class hook. */
+  noteDictionaryClass(cls: AsObject): void {
+    const prototype: AsObject | undefined = cls.$prototype;
+    const d: DynamicProperties | undefined = prototype?.$d;
+    if (d && d.indexed !== null && !hasBracketKey(d)) {
+      this.dictionaryPrototype = prototype;
+      this.dictionaryProtoVersion = d.version;
+    }
+  }
+
+  private _arrayTraits: Traits | null = null;
+  private _arrayPrototype: AsObject | null = null;
+
+  /** @internal The builtin Array class's instance traits, read by Array natives. */
+  get arrayTraits(): Traits | null {
+    return this._arrayTraits;
+  }
+
+  /** @internal The builtin Array.prototype object, read by Array natives. */
+  get arrayPrototype(): AsObject | null {
+    return this._arrayPrototype;
+  }
 
   /** Notes the builtin Array class, once its static initializer has run. */
   noteArrayClass(cls: AsObject): void {
-    this.arrayTraits = cls.$it;
+    this._arrayTraits = cls.$it;
+    this._arrayPrototype = cls.$prototype;
     this.arrayConversion.noteArrayClass(cls);
   }
 
@@ -1391,9 +1437,9 @@ export class Runtime {
   /**
    * obj[k] for a key whose type the compiler does not know, by a name with
    * no namespace from the stack, as avmplus' getprop_index and
-   * getpropertyHelper: a number is an index (getIndexed), an object a
-   * Dictionary has as a key is read by itself, and anything else, a QName
-   * and a Dictionary's absent key among them, is looked up by the name it
+   * getpropertyHelper: a number is an index (getIndexed), an object of
+   * traits (no QName, Namespace or float) is read off a Dictionary by
+   * itself, held or not, and anything else is looked up by the name it
    * makes.
    */
   getKeyed(o: Value, mn: Multiname, k: Value): Value {
@@ -1415,6 +1461,13 @@ export class Runtime {
         const v = keys.get(k);
         if (v !== undefined) {
           return v;
+        }
+
+        // An object of traits it does not hold is undefined, as DictionaryObject::getAtomProperty
+        // misses it, with no prototype asked: no name to make, as getProperty's would end the
+        // same. A QName, a Namespace and a float name what they name, and are looked up by it.
+        if (k.$traits !== undefined && k.$local === undefined) {
+          return undefined;
         }
       }
     }
@@ -1984,7 +2037,23 @@ export class Runtime {
       return this.hasProperty(o, publicQname(this.nameString(key), this.userVersions));
     }
 
-    const name = this.builtinObjectString(key) ?? this.toString(key);
+    const builtin = this.builtinObjectString(key);
+    if (builtin !== null) {
+      const dp = this.dictionaryPrototype;
+      const op = this.objectPrototype;
+      if (
+        dp !== null &&
+        op !== null &&
+        o.$p === dp &&
+        dp.$p === op &&
+        (dp.$d as DynamicProperties).version === this.dictionaryProtoVersion &&
+        (op.$d as DynamicProperties).version === this.objectProtoVersion
+      ) {
+        return false;
+      }
+    }
+
+    const name = builtin ?? this.toString(key);
     for (let p = this.protoOf(o); p; p = p.$p) {
       if (protoHas(p, name)) {
         return true;
@@ -2011,18 +2080,36 @@ export class Runtime {
   private builtinObjectString(key: AsObject): string | null {
     const f = this.objectToString;
     const traits: Traits | undefined = key.$traits;
+    if (f === NOT_FOUND || traits === undefined) {
+      return null;
+    }
+
+    const op = this.objectPrototype;
+    const opUnchanged =
+      op !== null && (op.$d as DynamicProperties).version === this.objectProtoVersion;
+    if (traits === this.objectTraits && opUnchanged && key.$p === op) {
+      const d: Map<string, Value> | null = key.$d;
+      if (
+        key.$it === undefined &&
+        key.$f === undefined &&
+        (d === null || d.size === 0 || !d.has("toString"))
+      ) {
+        return "[object Object]";
+      }
+
+      return null;
+    }
+
     // Traits whose names fillCache never caches (a Vector's, a ByteArray's)
     // would be looked up here and again by the toString call: they take it.
     if (
-      f === NOT_FOUND ||
-      traits === undefined ||
       traits.properties !== null ||
       traits.refusesNames ||
       traits.getIndex !== undefined ||
       traits.index !== undefined ||
       key.$it !== undefined ||
       key.$f !== undefined ||
-      key.$d?.has("toString")
+      (key.$d !== null && key.$d !== undefined && key.$d.size > 0 && key.$d.has("toString"))
     ) {
       return null;
     }
@@ -2035,6 +2122,10 @@ export class Runtime {
     }
 
     for (let p: AsObject | null = key.$p; p; p = p.$p) {
+      if (p === op && opUnchanged) {
+        return traits.instanceString();
+      }
+
       const v = this.protoOwn(p, "toString");
       if (v !== NOT_FOUND) {
         return v === f ? traits.instanceString() : null;
@@ -3268,7 +3359,7 @@ export class Runtime {
           ? numberToString(v.value)
           : v === null
             ? "null"
-            : this.toString(this.toPrimitive(v, "string"));
+            : (this.builtinObjectString(v) ?? this.toString(this.toPrimitive(v, "string")));
     }
   }
 
