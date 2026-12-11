@@ -35,6 +35,22 @@ const NO_GAPS: readonly PixelRect[] = [];
 const NATIVE_OVER = 2048;
 const OVER = { op: "over" } as const;
 
+/**
+ * The round of change notices: a store tells the Bitmaps showing it of its
+ * first change in a round alone. They stay marked changed till a render
+ * reads and clears the marks, and a draw of a display object into a bitmap
+ * or a render keeps what it drew by when they were marked (the
+ * DisplayObject's `changedAt`): each starts a round and ends one
+ * (`noticesRead`), so a change after it marks them again. A setPixel loop
+ * over a bitmap shown then marks its Bitmap once, not once a pixel.
+ */
+let noticeRound = 0;
+
+/** A render or a draw of a display object starts or ends: the next change of each store is told. */
+export function noticesRead(): void {
+  noticeRound++;
+}
+
 /** The reciprocals Flash divides alpha out with, 8.8 fixed point. */
 const RECIPROCAL = new Uint32Array(256);
 for (let a = 1; a < 256; a++) {
@@ -61,6 +77,19 @@ export function premultiply(argb: number): number {
       (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) |
       ((g + (g >>> 8)) & 0xff00)) >>>
     0
+  );
+}
+
+/**
+ * `premultiply` of `rgb`'s colour at alpha `a`, as the int32 a typed array
+ * stores the same: setPixel's and setPixel32's, without premultiply's
+ * branch and uint32 result, which measured slower there in V8.
+ */
+function premultipliedBits(rgb: number, a: number): number {
+  const rb = (Math.imul(rgb & 0xff00ff, a) + 0x800080) | 0;
+  const g = ((rgb >>> 8) & 0xff) * a + 0x80;
+  return (
+    (a << 24) | (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) | ((g + (g >>> 8)) & 0xff00)
   );
 }
 
@@ -372,6 +401,8 @@ export class BitmapStore {
   private opaqueCopy: Uint32Array | null = null;
   private opaqueVersion = -1;
   disposed = false;
+  /** The notice round (`noticeRound`) the views were last told of a change in. */
+  private noticed = -1;
   /**
    * The Bitmaps showing the store, told of each change so the renderer
    * looks at them; held weakly, so a Bitmap taken off the display list
@@ -684,7 +715,8 @@ export class BitmapStore {
       return;
     }
 
-    this.pixels[y * this.width + x] = this.premultiplied(argb);
+    const i = y * this.width + x;
+    this.pixels[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
     this.changed();
   }
 
@@ -694,8 +726,11 @@ export class BitmapStore {
       return;
     }
 
-    const alpha = unmultiply(this.pixels[y * this.width + x]) & 0xff000000;
-    this.pixels[y * this.width + x] = this.premultiplied((alpha | (rgb & 0xffffff)) >>> 0);
+    // An opaque store's pixel is the colour at alpha 255; a transparent one's keeps its alpha,
+    // which a premultiplied pixel holds as it is.
+    const pixels = this.pixels;
+    const i = y * this.width + x;
+    pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
     this.changed();
   }
 
@@ -708,9 +743,17 @@ export class BitmapStore {
     const pixel = this.premultiplied(argb);
     const before = this.version;
     const fullFill = c.width === this.width && c.height === this.height ? pixel : null;
-    if (!this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
-      for (let y = c.y; y < c.y + c.height; y++) {
-        this.pixels.fill(pixel, y * this.width + c.x, y * this.width + c.x + c.width);
+    // The GPU's copy filled only where it is newer: no closure made for a fill on the CPU.
+    if (!this.gpuNewer || !this.onGpu((copy) => copy.fill(c, pixel), fullFill)) {
+      const pixels = this.pixels;
+      const width = this.width;
+      if (c.width === width) {
+        // Rows as wide as the store follow one another: one range.
+        pixels.fill(pixel, c.y * width, (c.y + c.height) * width);
+      } else {
+        for (let y = c.y; y < c.y + c.height; y++) {
+          pixels.fill(pixel, y * width + c.x, y * width + c.x + c.width);
+        }
       }
 
       this.changed();
@@ -1243,11 +1286,17 @@ export class BitmapStore {
     return new BitmapStore(width, height, this.transparent, 0, pixels);
   }
 
-  /** A change: counted, and told to each Bitmap showing the store. */
+  /** A change: counted, and told to each Bitmap showing the store, but once a round (`noticeRound`). */
   changed(): void {
     this.smaller = null;
     this.mipWindow = null;
     this.version++;
+    // Disposed, they are told whatever they were told: what they show is gone.
+    if (this.noticed === noticeRound && !this.disposed) {
+      return;
+    }
+
+    this.noticed = noticeRound;
     for (const ref of this.views) {
       const view = ref.deref();
       if (view) {
