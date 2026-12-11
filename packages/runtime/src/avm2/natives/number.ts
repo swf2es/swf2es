@@ -1,8 +1,10 @@
 // Number, int, uint and Boolean, and Math, whose functions Number has
 // copies of.
 
-import type { Value } from "../descriptors.js";
+import type { AsObject, Method, Value } from "../descriptors.js";
 import type { ClassHook } from "../hooks.js";
+import type { CountedMethod } from "../method-factories.js";
+import { NS_Public, namespace, qname } from "../names.js";
 import { numberToString } from "../number-strings.js";
 import {
   convertDoubleToString,
@@ -12,21 +14,103 @@ import {
   DTOSTR_PRECISION,
 } from "../numbers.js";
 import type { Runtime } from "../runtime.js";
-import { conversion, type Natives, plain } from "./define.js";
+import { BIND_Method, boundKey, methodKey, type Traits } from "../traits.js";
+import { AS3, conversion, type Natives, plain } from "./define.js";
+
+const SAFE_RADIX_LIMIT = 9007199254740992;
+
+function numberToStringRadix(rt: Runtime, n: number, radix: number): string {
+  if (radix === 10 || !Number.isFinite(n)) {
+    return numberToString(n);
+  }
+
+  if (radix < 2 || radix > 36) {
+    throw rt.error("RangeError", 1003, radix);
+  }
+
+  const magnitude = n < 0 ? -n : n;
+  if (magnitude < SAFE_RADIX_LIMIT) {
+    const truncated = Math.trunc(n);
+    return truncated === 0 ? "0" : truncated.toString(radix);
+  }
+
+  return convertDoubleToStringRadix(n, radix);
+}
+
+function toStringSlow(rt: Runtime, self: Value, radix: Value, argc: number): string {
+  if (argc > 1) {
+    throw rt.argumentCountError(0, argc);
+  }
+
+  const n = typeof self === "number" ? self : rt.toNumber(self);
+  if (argc === 0) {
+    return numberToString(n);
+  }
+
+  return numberToStringRadix(rt, n, rt.toInt(radix));
+}
+
+function installToString(rt: Runtime, cls: AsObject, kind: "int" | "uint" | "number"): void {
+  const traits = cls.$it as Traits;
+  const binding = traits.find(qname(namespace(NS_Public, AS3), "toString"));
+  if ((binding & 7) !== BIND_Method) {
+    return;
+  }
+
+  const d = binding >> 3;
+  const proto = traits.proto;
+  const original = proto[methodKey(d)];
+  if (!original) {
+    return;
+  }
+
+  let fn: CountedMethod;
+  if (kind === "int") {
+    fn = function (this: Value): string {
+      // biome-ignore lint/complexity/noArguments: zero formal parameters avoids V8 arity mismatch on toString()
+      const argc = arguments.length;
+      if (argc === 0 && typeof this === "number" && (this | 0) === this) {
+        return `${this}`;
+      }
+
+      // biome-ignore lint/complexity/noArguments: read optional radix without adding a formal parameter
+      return toStringSlow(rt, this, arguments[0], argc);
+    };
+  } else if (kind === "uint") {
+    fn = function (this: Value): string {
+      // biome-ignore lint/complexity/noArguments: zero formal parameters avoids V8 arity mismatch on toString()
+      const argc = arguments.length;
+      if (argc === 0 && typeof this === "number" && this >>> 0 === this) {
+        return `${this}`;
+      }
+
+      // biome-ignore lint/complexity/noArguments: read optional radix without adding a formal parameter
+      return toStringSlow(rt, this, arguments[0], argc);
+    };
+  } else {
+    fn = function (this: Value): string {
+      // biome-ignore lint/complexity/noArguments: zero formal parameters avoids V8 arity mismatch on toString()
+      const argc = arguments.length;
+      if (argc === 0 && typeof this === "number") {
+        return numberToString(this);
+      }
+
+      // biome-ignore lint/complexity/noArguments: read optional radix without adding a formal parameter
+      return toStringSlow(rt, this, arguments[0], argc);
+    };
+  }
+
+  fn.$length = (original as CountedMethod).$length ?? original.length;
+  (fn as Method & { $id?: number }).$id = (original as Method & { $id?: number }).$id;
+  proto[methodKey(d)] = fn;
+  proto[boundKey(d)] = fn;
+  rt.installed(fn, fn, traits, d);
+}
 
 export const numberNatives: Natives = {
   // As NumberClass::_numberToString: another radix writes the integer part only.
-  "Number.Number::_numberToString": (rt) => (n: number, radix: number) => {
-    if (radix === 10 || !Number.isFinite(n)) {
-      return numberToString(n);
-    }
-
-    if (radix < 2 || radix > 36) {
-      throw rt.error("RangeError", 1003, radix);
-    }
-
-    return convertDoubleToStringRadix(n, radix);
-  },
+  "Number.Number::_numberToString": (rt) => (n: number, radix: number) =>
+    numberToStringRadix(rt, n, radix),
   // As NumberClass::_convert: toFixed, toPrecision and toExponential.
   "Number.Number::_convert": (rt) => (n: number, precision: number, mode: number) => {
     const min = mode === DTOSTR_PRECISION ? 1 : 0;
@@ -209,8 +293,17 @@ numberNatives["Math.Math::_max"] = plain((x: number, y: number) => Math.max(x, y
 numberNatives["Math.Math::_min"] = plain((x: number, y: number) => Math.min(x, y));
 
 export const numberHooks: Record<string, ClassHook> = {
-  int: conversion((rt, args) => (args.length ? rt.toInt(args[0]) : 0)),
-  uint: conversion((rt, args) => (args.length ? rt.toUint(args[0]) : 0)),
-  Number: conversion((rt, args) => (args.length ? rt.toNumber(args[0]) : 0)),
+  int: {
+    ...conversion((rt, args) => (args.length ? rt.toInt(args[0]) : 0)),
+    created: (rt, cls) => installToString(rt, cls, "int"),
+  },
+  uint: {
+    ...conversion((rt, args) => (args.length ? rt.toUint(args[0]) : 0)),
+    created: (rt, cls) => installToString(rt, cls, "uint"),
+  },
+  Number: {
+    ...conversion((rt, args) => (args.length ? rt.toNumber(args[0]) : 0)),
+    created: (rt, cls) => installToString(rt, cls, "number"),
+  },
   Boolean: conversion((rt, args) => rt.toBoolean(args[0])),
 };
