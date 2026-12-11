@@ -458,39 +458,88 @@ export function floodFill(store: BitmapStore, x: number, y: number, color: numbe
     return;
   }
 
-  const from = store.pixels[y * width + x];
+  const pixels = store.pixels;
+  const from = pixels[y * width + x];
   const to = store.premultiplied(color >>> 0);
   if (from === to) {
     return;
   }
 
-  const stack = [y * width + x];
-  while (stack.length) {
-    const i = stack.pop() as number;
-    if (store.pixels[i] !== from) {
+  // A scanline fill: each run of the start's value found from a pixel of it is filled whole,
+  // and the rows above and below it searched for the runs it touches, whose first pixels are
+  // pushed as (x, y). The same region as a pixel at a time, as `to` is not `from`.
+  let stack = fillStack;
+  let top = 0;
+  stack[top++] = x;
+  stack[top++] = y;
+  while (top > 0) {
+    const sy = stack[--top];
+    const sx = stack[--top];
+    const row = sy * width;
+    if (pixels[row + sx] !== from) {
       continue;
     }
 
-    store.pixels[i] = to;
-    const px = i % width;
-    if (px > 0) {
-      stack.push(i - 1);
+    let left = sx;
+    while (left > 0 && pixels[row + left - 1] === from) {
+      left--;
     }
 
-    if (px < width - 1) {
-      stack.push(i + 1);
+    let right = sx + 1;
+    while (right < width && pixels[row + right] === from) {
+      right++;
     }
 
-    if (i >= width) {
-      stack.push(i - width);
+    pixels.fill(to, row + left, row + right);
+    // At most a run start for every other pixel of the span, in each of two rows.
+    if (top + (right - left + 1) * 2 > stack.length) {
+      stack = growFillStack(top + (right - left + 1) * 2);
     }
 
-    if (i + width < width * height) {
-      stack.push(i + width);
+    for (let ny = sy - 1; ny <= sy + 1; ny += 2) {
+      if (ny < 0 || ny >= height) {
+        continue;
+      }
+
+      const next = ny * width;
+      let inRun = false;
+      for (let nx = left; nx < right; nx++) {
+        if (pixels[next + nx] === from) {
+          if (!inRun) {
+            stack[top++] = nx;
+            stack[top++] = ny;
+            inRun = true;
+          }
+        } else {
+          inRun = false;
+        }
+      }
     }
   }
 
+  // A stack grown for a fill of a huge bitmap is not held on to.
+  if (fillStack.length > KEPT_FILL_STACK) {
+    fillStack = new Int32Array(KEPT_FILL_STACK);
+  }
+
   store.changed();
+}
+
+/** The longest stack floodFill keeps between fills. */
+const KEPT_FILL_STACK = 1 << 16;
+/** floodFill's stack of (x, y) pairs, kept for the next fill; grown as a fill needs. */
+let fillStack: Int32Array = new Int32Array(1024);
+
+function growFillStack(needed: number): Int32Array {
+  let length = fillStack.length * 2;
+  while (length < needed) {
+    length *= 2;
+  }
+
+  const grown = new Int32Array(length);
+  grown.set(fillStack);
+  fillStack = grown;
+  return grown;
 }
 
 /** histogram: four arrays of 256 counts, red, green, blue and alpha, of the rect's unmultiplied pixels. */

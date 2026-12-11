@@ -13,7 +13,12 @@ import {
   unmultiply,
 } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
-import { colorBounds, merge, scroll } from "../../../../packages/player/dist/bitmap/ops.js";
+import {
+  colorBounds,
+  floodFill,
+  merge,
+  scroll,
+} from "../../../../packages/player/dist/bitmap/ops.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/display.js";
 import { type Affine, referenceDraw, storeOf } from "./draw-reference.ts";
 
@@ -1047,5 +1052,49 @@ test("scroll moves the pixels as a pixel at a time does, leaving what nothing mo
 
     scroll(store, x, y);
     assert.deepEqual(store.pixels, expected, `${width}x${height} by ${x}, ${y}`);
+  }
+});
+
+test("floodFill fills the 4-connected region of the start's value, as a pixel at a time does", () => {
+  const next = generator(11);
+  for (let k = 0; k < 400; k++) {
+    const store = shuffledStore(next, true);
+    const { width, height } = store;
+    const x = (next() % (width + 2)) - 1;
+    const y = (next() % (height + 2)) - 1;
+    const color = k % 4 === 0 ? store.getPixel32(0, 0) : next();
+    const expected = store.pixels.slice();
+    if (x >= 0 && y >= 0 && x < width && y < height) {
+      const from = expected[y * width + x];
+      const to = store.premultiplied(color >>> 0);
+      const stack = from === to ? [] : [y * width + x];
+      while (stack.length) {
+        const i = stack.pop() as number;
+        if (expected[i] !== from) {
+          continue;
+        }
+
+        expected[i] = to;
+        const px = i % width;
+        if (px > 0) {
+          stack.push(i - 1);
+        }
+
+        if (px < width - 1) {
+          stack.push(i + 1);
+        }
+
+        if (i >= width) {
+          stack.push(i - width);
+        }
+
+        if (i + width < width * height) {
+          stack.push(i + width);
+        }
+      }
+    }
+
+    floodFill(store, x, y, color);
+    assert.deepEqual(store.pixels, expected, `${width}x${height} from ${x}, ${y}`);
   }
 });
