@@ -46,6 +46,11 @@ function data(o: AsObject): FontDescriptionData {
   return o.$fontDescription;
 }
 
+/** Assigning a face to a format locks it, even when other formats already use it. */
+export function lockFontDescription(font: AsObject): void {
+  data(font).locked = true;
+}
+
 export function fontDescriptionNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 

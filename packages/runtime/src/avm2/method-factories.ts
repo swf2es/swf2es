@@ -29,6 +29,25 @@ const COERCED = new Set<TypeRef>(["String", "Number", "int", "uint", "Boolean", 
 /** Factories nativeFactory made, whose methods coercedNative coerces. */
 const natives = new WeakSet<Factory>();
 
+// Flash includes the native setter in Error.getStackTrace(). Give its frame
+// the same identifier as a compiled setter (errors.ts). A native function
+// can serve more than one binding, so the name belongs to the entry here.
+function debugSetter(name: string, set: Method): Method {
+  const match = /^([\w.]+(?:::\w+)?)#set:(\w+)$/.exec(name);
+  if (!match) {
+    return set;
+  }
+
+  const owner = match[1].replaceAll(".", "$d").replaceAll(":", "$c");
+  const id = `$_${owner}$sset$w${match[2]}`;
+
+  return {
+    [id](this: Value, value: Value) {
+      set.call(this, value);
+    },
+  }[id];
+}
+
 /** A native method, bound by its name; one the runtime lacks throws when called. */
 export function nativeFactory(rt: Runtime, name: string, required: number, max: number): Factory {
   const make = rt.natives[name];
@@ -42,6 +61,10 @@ export function nativeFactory(rt: Runtime, name: string, required: number, max: 
   const factory: Factory = () => {
     if (!f) {
       f = make(rt);
+      if (rt.debugger && name.includes("#set:")) {
+        f = debugSetter(name, f);
+      }
+
       // Checked where a call was not bound (callBound, methodClosure): the
       // verifier binds only a call its argument count fits.
       if (required > 0 || max >= 0) {

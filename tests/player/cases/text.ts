@@ -1234,6 +1234,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "element-format",
+    swf: (abc) => bare(abc, 1, "ElementFormatTest"),
+    script: "ElementFormatTest",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "font-description-natives",
     swf: (abc) => bare(abc, 1, "FontDescriptionNatives"),
     script: "FontDescriptionNatives",
