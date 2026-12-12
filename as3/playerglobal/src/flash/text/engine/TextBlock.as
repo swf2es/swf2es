@@ -141,7 +141,18 @@ package flash.text.engine
 		}
 
 		[API("667")]
-		public native function recreateTextLine(textLine:TextLine, previousLine:TextLine = null, width:Number = 1000000, lineOffset:Number = 0, fitSomething:Boolean = false):TextLine;
+		public function recreateTextLine(textLine:TextLine, previousLine:TextLine = null, width:Number = 1000000, lineOffset:Number = 0, fitSomething:Boolean = false):TextLine
+		{
+			if (textLine == null || textLine === previousLine ||
+					(previousLine && (previousLine.validity != "valid" || previousLine.textBlock !== this)) ||
+					(width < 0 && !fitSomething) || width > TextLine.MAX_LINE_WIDTH)
+			{
+				Error.throwError(ArgumentError, 2004);
+			}
+
+			textLine.userData = null;
+			return DoCreateTextLine(previousLine, width, lineOffset, fitSomething, textLine);
+		}
 
 		[API("667")]
 		public native function releaseLineCreationData():void;

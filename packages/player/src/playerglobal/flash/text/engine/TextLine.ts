@@ -1,29 +1,148 @@
+import { IDENTITY } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { toStage } from "../../../../display/bounds.js";
+import { CONTENT } from "../../../../display/displayobject.js";
 import { apply, invert } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
+import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
-import { type ComposedLine, interval } from "./compose.js";
+import { ComposedLine, interval } from "./compose.js";
 
 type Value = avm2.Value;
 
-/** Replacing a line in place removes its predecessor at this position
- * from the chain, but AIR keeps the old line's block and measurements. */
-export function makeLine(s: Scripting, block: Value, previous: Value, data: ComposedLine): Value {
-  const display = new TextLineObject(data);
-  const line = s.constructAs(display, s.rt.classNamed("flash.text.engine::TextLine"));
-  line.$tabChildren = false;
-  line.$line = data;
-  line.$validity = "valid";
-  line.$textBlock = block;
-
-  const old = previous ? previous.$next : block.$firstLine;
-  const next = old?.$next ?? null;
-  if (old) {
-    old.$validity = "invalid";
-    old.$next = old.$previous = null;
+/** Static lines still belong to the list even though textBlock is null.
+ * Conversely a replaced line can report a block after it left the list. */
+export function releaseRange(first: Value, last: Value): void {
+  const block = first.$lineList;
+  const previous = first.$previous;
+  const next = last.$next;
+  if (previous) {
+    previous.$next = next;
+  } else if (block) {
+    block.$firstLine = next;
   }
 
+  if (next) {
+    next.$previous = previous;
+  } else if (block) {
+    block.$lastLine = previous;
+  }
+
+  let line = first;
+  while (line !== next) {
+    const following = line.$next;
+    line.$validity = "invalid";
+    line.$lineList = line.$textBlock = null;
+    line.$next = line.$previous = null;
+    line = following;
+  }
+
+  // Releasing lines from the front one at a time must not walk the
+  // same invalid suffix on every call.
+  if (block) {
+    if (block.$invalidTail !== first) {
+      for (line = next; line && line !== block.$invalidTail; line = line.$next) {
+        line.$validity = "invalid";
+      }
+    }
+
+    block.$invalidTail = next;
+  }
+}
+
+/** AIR keeps the display object, its parent, name and metadata. */
+function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine): void {
+  const display: TextLineObject = line.$display;
+  line.$textBlock = block;
+  line.$line = data;
+  line.$rawLength = data.end - data.starts[0];
+  display.line = data;
+  display.invalidate(CONTENT);
+  if (display.children.length) {
+    s.rt.callProperty(line, s.rt.publicName("removeChildren"));
+    // A REMOVED handler may have released earlier lines, putting this
+    // one into an invalid suffix just before it becomes valid again.
+    block.$invalidTail = null;
+    if (line.$line !== data) {
+      throw s.rt.error("ArgumentError", 2004);
+    }
+  }
+
+  const listeners = line.$listeners;
+  if (listeners) {
+    line.$listeners = undefined;
+    for (const type of listeners.keys()) {
+      listenersChanged(s, line, type);
+    }
+  }
+
+  line.$mouseEnabled = line.$mouseChildren = true;
+  line.$opaqueBackground = null;
+  display.setMask(null);
+  display.setVisible(true);
+  display.setBlendMode("normal");
+  if (display.cachedAsBitmap) {
+    display.setCachedAsBitmap(false);
+  }
+
+  if (display.filters.length) {
+    display.filters = [];
+  }
+
+  if (display.scrollRect) {
+    display.scrollRect = null;
+    s.scrolled.add(display);
+  }
+
+  display.colorTransform = null;
+  display.setMatrix(IDENTITY);
+}
+
+export function makeLine(
+  s: Scripting,
+  block: Value,
+  previous: Value,
+  data: ComposedLine | null,
+  reuse: Value,
+): Value {
+  let line = reuse;
+  if (!data) {
+    // At zero width AIR resets the line but leaves it out of the list.
+    resetLine(s, line, block, new ComposedLine(0, 0));
+    return null;
+  }
+
+  if (!line) {
+    line = s.constructAs(new TextLineObject(data), s.rt.classNamed("flash.text.engine::TextLine"));
+    line.$line = data;
+    line.$rawLength = data.end - data.starts[0];
+    line.$textBlock = block;
+  }
+
+  // AIR defaults tabChildren to true through SWF 10, false from SWF 11.
+  line.$tabChildren = s.rt.swfVersion < 11;
+
+  // The new length consumes old lines in order. Entirely superseded
+  // lines retain their links to one another and their old measurements.
+  // A partially consumed line keeps its atoms but loses raw characters.
+  const old = (previous ? previous.$next : block.$firstLine) ?? null;
+  let next = old;
+  let remaining = data.end - data.starts[0];
+  let removed = null;
+  while (next && remaining >= next.$rawLength) {
+    next.$lineList = null;
+    next.$validity = "invalid";
+    remaining -= next.$rawLength;
+    removed = next;
+    next = next.$next;
+  }
+
+  if (removed) {
+    old.$previous = removed.$next = null;
+  }
+
+  block.$invalidTail = block.$invalidTail === old ? next : null;
+  line.$lineList = block;
   line.$previous = previous;
   line.$next = next;
   if (previous) {
@@ -38,16 +157,33 @@ export function makeLine(s: Scripting, block: Value, previous: Value, data: Comp
     block.$lastLine = line;
   }
 
+  if (reuse) {
+    // Children see the new links during REMOVED, before composition
+    // consumes any part of the next surviving line.
+    resetLine(s, line, block, data);
+    if (line.$lineList !== block) {
+      return line;
+    }
+  }
+
+  line.$validity = "valid";
+  if (next && remaining && line.$next === next) {
+    next.$rawLength -= remaining;
+    next.$validity = "invalid";
+  }
+
   if (data.graphics) {
-    const sprite = s.rt.classNamed("flash.display::Sprite");
     const add = s.rt.publicName("addChild");
     for (const [atom, graphic] of data.graphics) {
       // A wrapper places the graphic without overwriting its own transform.
-      const holder = s.rt.construct(sprite);
+      const holder = graphic.holder;
       s.rt.setProperty(holder, s.rt.publicName("x"), data.edges[atom]);
       s.rt.setProperty(holder, s.rt.publicName("y"), -graphic.height);
       s.rt.callProperty(line, add, holder);
-      s.rt.callProperty(holder, add, graphic.object);
+      // ADDED handlers can recompose this line in another block.
+      if (line.$line !== data) {
+        break;
+      }
     }
   }
 
@@ -65,9 +201,11 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
   class TextLineNatives {
     declare $line: ComposedLine;
+    declare $rawLength: number;
     declare $display: TextLineObject;
     declare $validity: string;
     declare $textBlock: Value;
+    declare $lineList: Value;
     declare $next: Value;
     declare $previous: Value;
 
@@ -103,6 +241,10 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       }
 
       if (value === "static") {
+        if (this.$lineList) {
+          this.$lineList.$invalidTail = null;
+        }
+
         this.$textBlock = null;
       }
 
@@ -114,7 +256,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
     }
 
     get rawTextLength(): number {
-      return this.$line.end - this.$line.starts[0];
+      return this.$rawLength;
     }
 
     get specifiedWidth(): number {
@@ -202,7 +344,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
 
     getAtomGraphic(index: number): Value {
       check(this.$line, index);
-      return this.$line.graphics?.get(index)?.object ?? null;
+      return this.$line.graphics?.get(index)?.holder.$graphic ?? null;
     }
 
     getAtomTextBlockBeginIndex(index: number): number {

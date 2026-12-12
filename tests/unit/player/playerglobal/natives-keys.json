@@ -1352,6 +1352,8 @@
     "flash.text.engine::TextBlock#get:lineRotation",
     "flash.text.engine::TextBlock#get:textLineCreationResult",
     "flash.text.engine::TextBlock#getTextLineAtCharIndex",
+    "flash.text.engine::TextBlock#releaseLineCreationData",
+    "flash.text.engine::TextBlock#releaseLines",
     "flash.text.engine::TextBlock#set:applyNonLinearFontScaling",
     "flash.text.engine::TextBlock#set:baselineFontDescription",
     "flash.text.engine::TextBlock#set:baselineFontSize",

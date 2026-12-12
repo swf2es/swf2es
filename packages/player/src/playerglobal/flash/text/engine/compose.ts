@@ -14,7 +14,7 @@ export class ComposedLine implements LineDrawing {
   readonly bounds = { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
   readonly starts: number[];
   readonly edges = [0];
-  graphics?: Map<number, { object: Element; height: number }>;
+  graphics?: Map<number, { holder: Element; height: number }>;
   hasTabs = false;
   ascent = 0;
   descent = 0;
@@ -168,7 +168,7 @@ class Cursor {
       const length = contentLength(child);
       if (
         !length ||
-        (child.$traits.name === "flash.text.engine::GraphicElement" && !child.$graphic)
+        (child.$traits.name === "flash.text.engine::GraphicElement" && !child.$holder?.$graphic)
       ) {
         this.position += length;
         continue;
@@ -224,7 +224,7 @@ export function compose(
   if (
     !root.$elements &&
     root.$traits.name === "flash.text.engine::GraphicElement" &&
-    !root.$graphic
+    !root.$holder?.$graphic
   ) {
     return "complete";
   }
@@ -345,13 +345,13 @@ export function compose(
       break;
     }
 
-    if (child.$graphic) {
+    if (child.$holder?.$graphic) {
       if (cursor) {
         cursor.position++;
       }
       line.graphics ??= new Map();
       const height = child.$elementHeight ?? 15;
-      line.graphics.set(atom++, { object: child.$graphic, height });
+      line.graphics.set(atom++, { holder: child.$holder, height });
       line.totalAscent = Math.max(line.totalAscent, height);
       continue;
     }

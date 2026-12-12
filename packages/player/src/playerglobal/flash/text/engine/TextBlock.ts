@@ -3,7 +3,7 @@ import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
 import { contentLength, invalidateLines } from "./ContentElement.js";
 import { compose } from "./compose.js";
-import { makeLine } from "./TextLine.js";
+import { makeLine, releaseRange } from "./TextLine.js";
 import { baselines, engineString, rotations } from "./values.js";
 
 type Value = avm2.Value;
@@ -193,7 +193,8 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       }
 
       for (let line = this.$firstLine; line; line = line.$next) {
-        if (index >= line.$line.starts[0] && index < line.$line.end) {
+        const start = line.$line.starts[0];
+        if (index >= start && index < start + line.$rawLength) {
           return line;
         }
       }
@@ -201,13 +202,52 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       return null;
     }
 
+    releaseLineCreationData(): void {
+      // compose() already discards its cursor and wrapping state on return.
+    }
+
+    releaseLines(start: Value, end: Value): void {
+      const first = coerceArgument(s, start, "flash.text.engine::TextLine");
+      const last = coerceArgument(s, end, "flash.text.engine::TextLine");
+      if (!first || !last) {
+        throw s.rt.error("TypeError", 2007, first ? "lastLine" : "firstLine");
+      }
+
+      if (first.$lineList !== this || last.$lineList !== this) {
+        throw s.rt.error("ArgumentError", 2004);
+      }
+
+      // AIR accepts either order, even after edits have invalidated the indices.
+      for (let a = first, b = last; ; a = a?.$next, b = b?.$next) {
+        if (a === last) {
+          releaseRange(first, last);
+          return;
+        }
+
+        if (b === first) {
+          releaseRange(last, first);
+          return;
+        }
+      }
+    }
+
     "flash.text.engine:TextBlock::DoCreateTextLine"(
       previous: Value,
       width: number,
       offset: number,
       fit: boolean,
+      reuse: Value,
     ): Value {
-      const data = compose(this, previous?.$line.end ?? 0, width, offset, fit);
+      if (!this.$content) {
+        throw s.rt.error("ArgumentError", 2005, "", "");
+      }
+
+      const begin = previous?.$line.end ?? 0;
+      if (reuse) {
+        releaseRange(reuse, reuse);
+      }
+
+      const data = compose(this, begin, width, offset, fit);
       if (data === "unformatted") {
         // Flash reports #2175 to the debugger and returns no line.
         if (s.rt.debugger) {
@@ -220,11 +260,15 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
 
       if (typeof data === "string") {
         this.$result = data;
+        if (reuse && !width && data === "insufficientWidth") {
+          makeLine(s, this, previous, null, reuse);
+        }
+
         return null;
       }
 
       this.$result = data.emergency ? "emergency" : "success";
-      return makeLine(s, this, previous, data);
+      return makeLine(s, this, previous, data, reuse);
     }
   }
 
