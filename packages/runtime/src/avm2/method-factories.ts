@@ -42,36 +42,41 @@ function debugNative(name: string, method: Method): Method {
   const kind = match[2] ? `${match[2]}$w` : "";
   const id = `$N${owner}$s${kind}${match[3]}`;
 
-  if (match[2] === "set") {
-    return {
-      [id](this: Value, value: Value) {
-        method.call(this, value);
-      },
-    }[id];
-  }
-
-  // Check for undefined after the call in both wrappers. Otherwise the
+  // Check for undefined after calls that return a value. Otherwise the
   // browser build folds the return into a tail call and WebKit loses the frame.
-  if (match[2] === "get") {
-    return {
-      [id](this: Value) {
-        const result = method.call(this);
+  let wrapper: CountedMethod & { displayName?: string };
+  switch (match[2]) {
+    case "set":
+      wrapper = {
+        [id](this: Value, value: Value) {
+          method.call(this, value);
+        },
+      }[id];
+      break;
+    case "get":
+      wrapper = {
+        [id](this: Value) {
+          const result = method.call(this);
 
-        return result === undefined ? undefined : result;
-      },
-    }[id];
+          return result === undefined ? undefined : result;
+        },
+      }[id];
+      break;
+    default:
+      wrapper = {
+        [id](this: Value, ...args: Value[]) {
+          const result = Reflect.apply(method, this, args);
+
+          return result === undefined ? undefined : result;
+        },
+      }[id];
+
+      // Variadic methods have no fixed parameter count to install below.
+      wrapper.$length = (method as CountedMethod).$length ?? method.length;
   }
 
-  const wrapper: CountedMethod = {
-    [id](this: Value, ...args: Value[]) {
-      const result = Reflect.apply(method, this, args);
-
-      return result === undefined ? undefined : result;
-    },
-  }[id];
-
-  // Variadic methods have no fixed parameter count to install below.
-  wrapper.$length = (method as CountedMethod).$length ?? method.length;
+  // JavaScriptCore omits a computed method name from Error.stack without this.
+  wrapper.displayName = id;
 
   return wrapper;
 }
