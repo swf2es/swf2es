@@ -3,6 +3,7 @@ package
 	import flash.display.Sprite;
 	import flash.net.LocalConnection;
 	import flash.net.NetConnection;
+	import flash.text.engine.ElementFormat;
 
 	// Error.getStackTrace in the debugger player: the error as a string,
 	// then each method running when it was made, named as Flash names it.
@@ -16,10 +17,10 @@ package
 		{
 			trace(_made);
 			trace("native lengths", new LocalConnection().send.length, new NetConnection().connect.length);
-			var target:* = this;
+			var target:* = new ElementFormat();
 			try
 			{
-				target.contextMenu = {};
+				target.fontDescription = {};
 			}
 			catch (error:Error)
 			{
