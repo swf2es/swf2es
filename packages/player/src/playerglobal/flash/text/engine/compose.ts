@@ -1,0 +1,428 @@
+// Horizontal Flash Text Engine composition. Character positions are UTF-16
+// indices in the block. Each atom contributes one end index and one pen
+// position, even for a surrogate pair or a CRLF.
+import type { avm2 } from "@swf2es/runtime";
+import type { LineDrawing } from "../../../../display/textline.js";
+import type { DeviceItem } from "../../../../text/fonts.js";
+import { deviceMetrics } from "../../../../text/fonts.js";
+import { contentLength } from "./ContentElement.js";
+
+type Element = avm2.AsObject;
+
+export class ComposedLine implements LineDrawing {
+  readonly runs: DeviceItem[] = [];
+  readonly bounds = { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
+  readonly starts: number[];
+  readonly edges = [0];
+  graphics?: Map<number, { object: Element; height: number }>;
+  hasTabs = false;
+  ascent = 0;
+  descent = 0;
+  totalAscent = 0;
+  width = 0;
+  specified: number;
+  emergency = false;
+
+  constructor(begin: number, width: number) {
+    this.starts = [begin];
+    this.specified = width;
+  }
+
+  get end(): number {
+    return this.starts[this.starts.length - 1];
+  }
+
+  get count(): number {
+    return this.starts.length - 1;
+  }
+}
+
+/** Find the interval containing a character or pen position. */
+export function interval(starts: number[], value: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  if (!(value >= starts[0] && value < starts[hi])) {
+    return -1;
+  }
+
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= value) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  return lo;
+}
+
+// Stream leaves twice, for measuring and for drawing. A length walk has
+// already indexed ordinary groups. Detached views can share whole subtrees,
+// including billions of positions occupied only by empty graphics. Remember
+// their lengths for this composition alone and skip empty subtrees in bulk.
+class Cursor {
+  private readonly parents: Element[] = [];
+  private readonly views?: Map<Element, number>;
+  private chains?: Map<Element, Element>;
+  private group: Element;
+  private index = 0;
+  private base = 0;
+  private lastInk = -1;
+  private work = 0;
+  position = 0;
+
+  constructor(root: Element) {
+    this.group = root;
+    if (root.$elements && root.$groupLength === undefined) {
+      this.views = new Map();
+    }
+  }
+
+  rewind(root: Element): void {
+    this.group = root;
+    this.parents.length = 0;
+    this.index = this.base = this.position = this.work = 0;
+    this.lastInk = -1;
+  }
+
+  seek(target: number): Element {
+    while (this.group.$elements) {
+      // Bound the walk as well as the atom list for repeated deep views.
+      if (this.views && ++this.work > 4000000) {
+        return null;
+      }
+
+      const group = this.group;
+      const children = group.$elements;
+      if (this.index === 0 && this.position < target && group.$groupLength !== undefined) {
+        let hi = children.length;
+        while (this.index + 1 < hi) {
+          const mid = (this.index + hi) >>> 1;
+          if (this.base + children[mid].$groupStart <= target) {
+            this.index = mid;
+          } else {
+            hi = mid;
+          }
+        }
+
+        this.position = this.base + children[this.index].$groupStart;
+        if (this.position > this.base) {
+          // A partial walk only proves the suffix empty. The same group
+          // can appear again later, where its prefix must still be read.
+          this.lastInk = this.base;
+        }
+      }
+
+      if (this.index === children.length) {
+        if (this.views) {
+          // A negative length marks a view with no atoms at all.
+          const size = this.position - this.base;
+          this.views.set(group, this.lastInk < this.base ? -size : size);
+        }
+
+        if (!this.parents.length) {
+          return null;
+        }
+
+        this.base = this.parents.pop();
+        this.index = this.parents.pop();
+        this.group = this.parents.pop();
+        continue;
+      }
+
+      let child = children[this.index++];
+      if (this.views && child.$elements?.length === 1) {
+        // A shared subtree may be reached through thousands of nested
+        // single-child groups. Cross each such chain once per composition.
+        const head = child;
+        while (child.$elements?.length === 1) {
+          child = this.chains?.get(child) ?? child.$elements[0];
+        }
+
+        this.chains ??= new Map();
+        this.chains.set(head, child);
+      }
+
+      if (child.$elements) {
+        const size = this.views?.get(child) ?? child.$groupLength;
+        if (size !== undefined && (size <= 0 || this.position + size <= target)) {
+          if (size > 0) {
+            this.lastInk = this.position;
+          }
+
+          this.position += Math.abs(size);
+          continue;
+        }
+
+        if (child.$elements.length) {
+          this.parents.push(group, this.index, this.base);
+          this.group = child;
+          this.base = this.position;
+          this.index = 0;
+        }
+
+        continue;
+      }
+
+      const length = contentLength(child);
+      if (
+        !length ||
+        (child.$traits.name === "flash.text.engine::GraphicElement" && !child.$graphic)
+      ) {
+        this.position += length;
+        continue;
+      }
+
+      this.lastInk = this.position;
+      if (this.position + length > target) {
+        return child;
+      }
+
+      this.position += length;
+    }
+
+    return null;
+  }
+}
+
+const mark = /\p{Mark}/u;
+
+function atomEnd(text: string, start: number, code: number): number {
+  if (code === 13 && text.charCodeAt(start + 1) === 10) {
+    return start + 2;
+  }
+
+  let end = start + (code > 0xffff ? 2 : 1);
+  while (end < text.length && text.charCodeAt(end) >= 0x300) {
+    const next = text.codePointAt(end) ?? 0;
+    if (!mark.test(String.fromCodePoint(next))) {
+      break;
+    }
+
+    end += next > 0xffff ? 2 : 1;
+  }
+
+  return end;
+}
+
+export type Composition = ComposedLine | "complete" | "insufficientWidth" | "unformatted";
+
+export function compose(
+  block: Element,
+  begin: number,
+  width: number,
+  offset: number,
+  fit: boolean,
+): Composition {
+  const root = block.$content;
+  const length = contentLength(root);
+  if (begin >= length) {
+    return "complete";
+  }
+
+  if (
+    !root.$elements &&
+    root.$traits.name === "flash.text.engine::GraphicElement" &&
+    !root.$graphic
+  ) {
+    return "complete";
+  }
+
+  const line = new ComposedLine(begin, width);
+  const cursor = root.$elements ? new Cursor(root) : null;
+  let stop = 0;
+  let at = begin;
+  let pen = 0;
+  let wrap = 0;
+  let wrapWidth = 0;
+  // Make progress even on a shared tree spanning billions of zero-width
+  // characters. No one line can ask for more than MAX_LINE_WIDTH pixels.
+  const limit = 1000000;
+  scan: while (at < length && line.count < limit) {
+    const child = cursor ? cursor.seek(at) : root;
+    if (!child || (cursor && cursor.position >= length)) {
+      break;
+    }
+
+    if (cursor && cursor.position > at) {
+      at = cursor.position;
+      line.starts[line.count] = at;
+    }
+
+    const format = child.$contentFormat?.$elementFormat;
+    if (!format) {
+      return "unformatted";
+    }
+
+    const graphic = child.$traits.name === "flash.text.engine::GraphicElement";
+    const text: string = graphic ? "\ufdef" : child.$contentText;
+    const font = format.fontDescription?.$fontDescription;
+    const family = font?.fontName ?? "_serif";
+    const bold = font?.fontWeight === "bold";
+    const italic = font?.fontPosture === "italic";
+    const size = Number.isFinite(format.fontSize) ? format.fontSize : 0;
+    const metrics = deviceMetrics(family, size, bold, italic);
+    const spacing = format.trackingLeft + format.trackingRight;
+    const base = cursor?.position ?? 0;
+    const until = base + text.length;
+    if (cursor) {
+      cursor.position = until;
+    }
+
+    while (at < until && line.count < limit) {
+      const i = at - base;
+      const code = text.codePointAt(i) ?? 0;
+      const hard = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+      const tab = code === 9;
+      const space = code === 32 || hard;
+      const end = atomEnd(text, i, code);
+      let advance: number;
+      if (graphic) {
+        advance = child.$elementWidth ?? 15;
+      } else if (tab) {
+        const x = pen + offset;
+        const stops = block.$tabs;
+        while (stops && stop < stops.length && (stops[stop].$tabStop?.position ?? 0) <= x) {
+          stop++;
+        }
+
+        const next = stops?.[stop]?.$tabStop?.position;
+        advance = next > x ? next - x : 48 - (x % 48);
+      } else {
+        advance = metrics.advance(hard ? " " : text.slice(i, end)) + spacing;
+      }
+
+      const right = pen + (Number.isFinite(advance) ? Math.max(0, advance) : 0);
+      if (!space && !(right <= width)) {
+        if (wrap > 0) {
+          line.starts.length = wrap + 1;
+          line.edges.length = wrap + 1;
+          line.width = wrapWidth;
+          break scan;
+        }
+
+        if (!line.count && !fit) {
+          return "insufficientWidth";
+        }
+
+        line.emergency = true;
+        if (line.count) {
+          break scan;
+        }
+      }
+
+      at = base + end;
+      pen = right;
+      line.starts.push(at);
+      line.edges.push(pen);
+      if (!space) {
+        line.width = pen;
+      }
+
+      if (hard || line.emergency) {
+        break scan;
+      }
+
+      if (space || tab || graphic || code === 45 || format.breakOpportunity === "any") {
+        wrap = line.count;
+        wrapWidth = line.width;
+      }
+    }
+  }
+
+  if (!line.count) {
+    return "complete";
+  }
+
+  // Only allocate runs for text that stayed on this line. A soft wrap
+  // can discard a partial word spanning several formatted elements.
+  cursor?.rewind(root);
+  let atom = 0;
+  while (atom < line.count) {
+    const child = cursor ? cursor.seek(line.starts[atom]) : root;
+    if (!child) {
+      break;
+    }
+
+    if (child.$graphic) {
+      if (cursor) {
+        cursor.position++;
+      }
+      line.graphics ??= new Map();
+      const height = child.$elementHeight ?? 15;
+      line.graphics.set(atom++, { object: child.$graphic, height });
+      line.totalAscent = Math.max(line.totalAscent, height);
+      continue;
+    }
+
+    const format = child.$contentFormat.$elementFormat;
+    const font = format.fontDescription?.$fontDescription;
+    const family = font?.fontName ?? "_serif";
+    const bold = font?.fontWeight === "bold";
+    const italic = font?.fontPosture === "italic";
+    const size = Number.isFinite(format.fontSize) ? format.fontSize : 0;
+    const metrics = deviceMetrics(family, size, bold, italic);
+    // AIR's default serif face uses these em fractions at every size.
+    const serif = family === "_serif" && !bold && !italic;
+    const shift = format.baselineShift;
+    line.ascent = Math.max(line.ascent, (serif ? (size * 710) / 1024 : metrics.ascent) + shift);
+    line.descent = Math.max(line.descent, (serif ? (size * 221) / 1024 : metrics.descent) - shift);
+    const text: string = child.$contentText;
+    const base = cursor?.position ?? 0;
+    const until = base + text.length;
+    if (cursor) {
+      cursor.position = until;
+    }
+    let run: DeviceItem | undefined;
+    let start = 0;
+    while (atom < line.count && line.starts[atom] < until) {
+      const i = line.starts[atom] - base;
+      const code = text.charCodeAt(i);
+      if (code === 9 || code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
+        line.hasTabs ||= code === 9;
+        if (run) {
+          run.text = text.slice(start, i);
+          run = undefined;
+        }
+      } else {
+        if (!run) {
+          start = i;
+          run = {
+            kind: "device",
+            text: "",
+            family,
+            size,
+            bold,
+            italic,
+            color: ((Math.round(format.alpha * 255) << 24) | (format.color & 0xffffff)) >>> 0,
+            letterSpacing: format.trackingLeft + format.trackingRight,
+            ascent: metrics.ascent,
+            descent: metrics.descent,
+            x: line.edges[atom] + format.trackingLeft,
+            top: -metrics.ascent - shift,
+            pens: [],
+          };
+          line.runs.push(run);
+        }
+
+        const x = line.edges[atom] - run.x + format.trackingLeft;
+        for (let j = line.starts[atom]; j < Math.min(until, line.starts[atom + 1]); j++) {
+          run.pens.push(x);
+        }
+      }
+
+      atom++;
+    }
+
+    if (run) {
+      run.text = text.slice(start, line.starts[atom] - base);
+    }
+  }
+
+  line.totalAscent = Math.max(line.totalAscent, line.ascent);
+  line.bounds.yMin = -Math.ceil(line.totalAscent * 20) / 20;
+  line.bounds.yMax = Math.ceil(line.descent * 20) / 20;
+  line.bounds.xMax = Math.ceil(line.width * 20) / 20;
+  return line;
+}

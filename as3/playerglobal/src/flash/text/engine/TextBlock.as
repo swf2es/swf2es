@@ -117,7 +117,28 @@ package flash.text.engine
 
 		public native function getTextLineAtCharIndex(arg0:int):TextLine;
 
-		public native function createTextLine(previousLine:TextLine = null, width:Number = 1000000, lineOffset:Number = 0, fitSomething:Boolean = false):TextLine;
+		private native function DoCreateTextLine(previous:TextLine, width:Number, offset:Number, fit:Boolean, reuse:TextLine):TextLine;
+
+		public function createTextLine(previousLine:TextLine = null, width:Number = 1000000, lineOffset:Number = 0, fitSomething:Boolean = false):TextLine
+		{
+			if (content == null)
+			{
+				return null;
+			}
+
+			if ((previousLine && (previousLine.validity != "valid" || previousLine.textBlock !== this)) ||
+					(width < 0 && !fitSomething) || width > TextLine.MAX_LINE_WIDTH)
+			{
+				Error.throwError(ArgumentError, 2004);
+			}
+
+			if (width == 0 && !fitSomething)
+			{
+				return null;
+			}
+
+			return DoCreateTextLine(previousLine, width, lineOffset, fitSomething, null);
+		}
 
 		[API("667")]
 		public native function recreateTextLine(textLine:TextLine, previousLine:TextLine = null, width:Number = 1000000, lineOffset:Number = 0, fitSomething:Boolean = false):TextLine;

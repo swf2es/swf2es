@@ -18,10 +18,10 @@ import {
 } from "@swf2es/render";
 import { concatColorInto, IDENTITY_COLOR } from "../display/color.js";
 import { makeRoom, moveLast, same } from "../display/value-lists.js";
-import { cssFont } from "../text/fonts.js";
+import { cssFont, type DeviceItem } from "../text/fonts.js";
 import { DeviceGlyphs, GLYPH_MOST, PHASES, plainText } from "./device-glyphs.js";
 import type { Parts } from "./parts.js";
-import { type DeviceItem, deviceRasterScale, type TextItem } from "./text.js";
+import { deviceRasterScale, type TextItem } from "./text.js";
 
 /**
  * Device texts with runs kept, past which those let go of are looked for and
