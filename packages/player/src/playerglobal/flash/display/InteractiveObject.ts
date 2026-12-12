@@ -23,7 +23,12 @@ export function coerceArgument(s: Scripting, v: Value, qualified: string): Value
     return v;
   }
 
-  throw s.rt.error("TypeError", 1034, s.rt.describe(v), cls.$it.errorName);
+  const error = s.rt.error("TypeError", 1034, s.rt.describe(v), cls.$it.errorName);
+  if (s.rt.debugger) {
+    Object.defineProperty(error, "$omitNativeEntry", { value: true });
+  }
+
+  throw error;
 }
 
 export function interactiveObjectNatives(s: Scripting): avm2.Natives {
