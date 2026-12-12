@@ -1243,6 +1243,15 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "group-element",
+    swf: (abc) => bare(abc, 1, "GroupElementTest"),
+    script: "GroupElementTest",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "text-element",
     swf: (abc) => bare(abc, 1, "TextElementTest"),
     script: "TextElementTest",
