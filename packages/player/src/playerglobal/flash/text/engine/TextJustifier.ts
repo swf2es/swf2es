@@ -1,23 +1,12 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
+import { engineString } from "./values.js";
 
 const lines = ["unjustified", "allButLast", "allIncludingLast", "allButMandatoryBreak"];
 const styles = ["pushInKinsoku", "pushOutOnly", "prioritizeLeastAdjustment"];
 
 export function textJustifierNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
-
-  function choice(name: string, value: string | null, legal: string[]): string {
-    if (value === null) {
-      throw s.rt.error("TypeError", 2007, name);
-    }
-
-    if (!legal.includes(value)) {
-      throw s.rt.error("ArgumentError", 2008, name);
-    }
-
-    return value;
-  }
 
   class TextJustifierNatives {
     declare $locale: string;
@@ -44,7 +33,7 @@ export function textJustifierNatives(s: Scripting): avm2.Natives {
     }
 
     set lineJustification(value: string | null) {
-      this.$lineJustification = choice("lineJustification", value, lines);
+      this.$lineJustification = engineString(s, "lineJustification", value, lines);
     }
   }
 
@@ -116,7 +105,7 @@ export function textJustifierNatives(s: Scripting): avm2.Natives {
     }
 
     set justificationStyle(value: string | null) {
-      this.$style = choice("justificationStyle", value, styles);
+      this.$style = engineString(s, "justificationStyle", value, styles);
     }
 
     get composeTrailingIdeographicSpaces(): boolean {

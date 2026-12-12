@@ -7,6 +7,26 @@ package flash.text.engine
 	{
 		public function TextBlock(content:ContentElement = null, tabStops:Vector.<TabStop> = null, textJustifier:TextJustifier = null, lineRotation:String = "rotate0", baselineZero:String = "roman", bidiLevel:int = 0, applyNonLinearFontScaling:Boolean = true, baselineFontDescription:FontDescription = null, baselineFontSize:Number = 12)
 		{
+			this.content = content;
+			this.tabStops = tabStops;
+			if (textJustifier != null)
+			{
+				this.textJustifier = textJustifier;
+			}
+
+			this.lineRotation = lineRotation;
+			if (baselineZero)
+			{
+				this.baselineZero = baselineZero;
+			}
+
+			this.bidiLevel = bidiLevel;
+			this.applyNonLinearFontScaling = applyNonLinearFontScaling;
+			if (baselineFontDescription != null)
+			{
+				this.baselineFontDescription = baselineFontDescription;
+				this.baselineFontSize = baselineFontSize;
+			}
 		}
 
 		public var userData:*;
@@ -41,9 +61,20 @@ package flash.text.engine
 
 		public native function get lastLine():TextLine;
 
-		public native function get textJustifier():TextJustifier;
+		private native function getTextJustifier():TextJustifier;
 
-		public native function set textJustifier(value:TextJustifier):void;
+		private native function setTextJustifier(value:TextJustifier):void;
+
+		public function get textJustifier():TextJustifier
+		{
+			var value:TextJustifier = getTextJustifier();
+			return value == null ? new SpaceJustifier() : value.clone();
+		}
+
+		public function set textJustifier(value:TextJustifier):void
+		{
+			setTextJustifier(value == null ? null : value.clone());
+		}
 
 		public native function get textLineCreationResult():String;
 
@@ -51,9 +82,30 @@ package flash.text.engine
 
 		public native function set lineRotation(value:String):void;
 
-		public native function get tabStops():Vector.<TabStop>;
+		private native function getTabStops():Vector.<TabStop>;
 
-		public native function set tabStops(value:Vector.<TabStop>):void;
+		private native function setTabStops(value:Vector.<TabStop>):void;
+
+		public function get tabStops():Vector.<TabStop>
+		{
+			return getTabStops();
+		}
+
+		public function set tabStops(value:Vector.<TabStop>):void
+		{
+			if (value != null)
+			{
+				for (var i:int = 0; i < value.length; i++)
+				{
+					if (value[i] == null)
+					{
+						throw new TypeError(Error.getErrorMessage(1009), 1009);
+					}
+				}
+			}
+
+			setTabStops(value);
+		}
 
 		public native function findNextAtomBoundary(arg0:int):int;
 

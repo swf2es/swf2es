@@ -3,18 +3,10 @@ import type { PlayerglobalClasses } from "../../../../as3/types.js";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
 import { lockFontDescription } from "./FontDescription.js";
+import { baselines, engineString, rotations } from "./values.js";
 
 type ElementFormat = PlayerglobalClasses["flash.text.engine::ElementFormat"];
 type Format = Pick<ElementFormat, avm2.WritableName<ElementFormat>>;
-
-const baselines = [
-  "ascent",
-  "descent",
-  "ideographicBottom",
-  "ideographicCenter",
-  "ideographicTop",
-  "roman",
-];
 
 // AMF0 can allocate a typed object without calling its AS3 constructor.
 function data(o: avm2.AsObject): Format {
@@ -83,17 +75,7 @@ export function elementFormatNatives(s: Scripting): avm2.Natives {
   }
 
   function string(name: keyof Format, accepted?: readonly string[]): void {
-    property(name, (value) => {
-      if (value == null) {
-        throw s.rt.error("TypeError", 2007, name);
-      }
-
-      if (accepted && !accepted.includes(value)) {
-        throw s.rt.error("ArgumentError", 2008, name);
-      }
-
-      return value;
-    });
+    property(name, (value) => engineString(s, name, value, accepted));
   }
 
   class ElementFormatNatives {
@@ -135,7 +117,7 @@ export function elementFormatNatives(s: Scripting): avm2.Natives {
 
     return Math.min(1, value);
   });
-  string("textRotation", ["auto", "rotate0", "rotate90", "rotate180", "rotate270"]);
+  string("textRotation", ["auto", ...rotations]);
   string("dominantBaseline", baselines);
   string("alignmentBaseline", [...baselines, "useDominantBaseline"]);
   property("baselineShift");

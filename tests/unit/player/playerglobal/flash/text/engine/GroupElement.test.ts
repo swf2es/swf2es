@@ -72,4 +72,9 @@ test("group edits refuse cycles and read deep or shared content without expandin
   rt.setProperty(text, rt.publicName("text"), "x");
   const root = group(nested);
   assert.equal(rt.callProperty(root, rt.publicName("getElementAtCharIndex"), 0x7fffffff), nested);
+
+  const end = group();
+  rt.callProperty(root, rt.publicName("replaceElements"), 1, 1, list(end));
+  rt.construct(rt.classNamed("flash.text.engine::TextBlock"), root);
+  assert.equal(rt.getProperty(end, rt.publicName("textBlockBeginIndex")), 0x7fffffff);
 });
