@@ -100,6 +100,7 @@ import { securityNatives } from "./flash/system/Security.js";
 import { securityDomainNatives } from "./flash/system/SecurityDomain.js";
 import { systemNatives } from "./flash/system/System.js";
 import { workerHooks, workerNatives } from "./flash/system/Worker.js";
+import { contentElementNatives } from "./flash/text/engine/ContentElement.js";
 import { elementFormatNatives } from "./flash/text/engine/ElementFormat.js";
 import { fontDescriptionNatives } from "./flash/text/engine/FontDescription.js";
 import { tabStopNatives } from "./flash/text/engine/TabStop.js";
@@ -214,6 +215,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...staticTextNatives(),
     ...textSnapshotNatives(s),
     ...fontNatives(s),
+    ...contentElementNatives(s),
     ...elementFormatNatives(s),
     ...fontDescriptionNatives(s),
     ...tabStopNatives(s),
