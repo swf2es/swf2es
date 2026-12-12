@@ -1,6 +1,7 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
+import { blockOf, invalidateLines } from "./ContentElement.js";
 
 export function graphicElementNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
@@ -24,6 +25,7 @@ export function graphicElementNatives(s: Scripting): avm2.Natives {
 
     set elementWidth(value: number) {
       this.$elementWidth = value;
+      invalidateLines(blockOf(this));
     }
 
     get elementHeight(): number {
@@ -32,6 +34,7 @@ export function graphicElementNatives(s: Scripting): avm2.Natives {
 
     set elementHeight(value: number) {
       this.$elementHeight = value;
+      invalidateLines(blockOf(this));
     }
   }
 

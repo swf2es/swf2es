@@ -1,7 +1,9 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
-import { contentLength } from "./ContentElement.js";
+import { contentLength, invalidateLines } from "./ContentElement.js";
+import { compose } from "./compose.js";
+import { makeLine } from "./TextLine.js";
 import { baselines, engineString, rotations } from "./values.js";
 
 type Value = avm2.Value;
@@ -37,6 +39,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
         this.$content.$textBlock = null;
       }
 
+      invalidateLines(this);
       this.$content = element;
       if (element) {
         element.$textBlock = this;
@@ -81,6 +84,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       }
 
       this.$bidi = value;
+      invalidateLines(this);
     }
 
     get applyNonLinearFontScaling(): boolean {
@@ -97,6 +101,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
 
     set lineRotation(value: string | null) {
       this.$rotation = engineString(s, "lineRotation", value, rotations);
+      invalidateLines(this);
     }
 
     "flash.text.engine:TextBlock::getTextJustifier"(): Value {
@@ -116,6 +121,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       }
 
       this.$justifier = value;
+      invalidateLines(this);
     }
 
     "flash.text.engine:TextBlock::getTabStops"(): Value {
@@ -133,6 +139,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     "flash.text.engine:TextBlock::setTabStops"(value: Value): void {
       if (value == null) {
         this.$tabs = null;
+        invalidateLines(this);
         return;
       }
 
@@ -151,31 +158,73 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       }
 
       this.$tabs = stops.slice();
+      invalidateLines(this);
     }
 
-    // Before the first line has been composed, there is no line list.
-    get firstLine(): null {
+    declare $firstLine: Value;
+    declare $lastLine: Value;
+    declare $result: string | null;
+
+    get firstLine(): Value {
+      return this.$firstLine ?? null;
+    }
+
+    get firstInvalidLine(): Value {
+      for (let line = this.$firstLine; line; line = line.$next) {
+        if (line.$validity !== "valid") {
+          return line;
+        }
+      }
+
       return null;
     }
 
-    get firstInvalidLine(): null {
-      return null;
+    get lastLine(): Value {
+      return this.$lastLine ?? null;
     }
 
-    get lastLine(): null {
-      return null;
+    get textLineCreationResult(): string | null {
+      return this.$result ?? null;
     }
 
-    get textLineCreationResult(): null {
-      return null;
-    }
-
-    getTextLineAtCharIndex(index: number): null {
+    getTextLineAtCharIndex(index: number): Value {
       if (this.$content && (index < 0 || index >= contentLength(this.$content))) {
         throw s.rt.error("RangeError", 2006);
       }
 
+      for (let line = this.$firstLine; line; line = line.$next) {
+        if (index >= line.$line.starts[0] && index < line.$line.end) {
+          return line;
+        }
+      }
+
       return null;
+    }
+
+    "flash.text.engine:TextBlock::DoCreateTextLine"(
+      previous: Value,
+      width: number,
+      offset: number,
+      fit: boolean,
+    ): Value {
+      const data = compose(this, previous?.$line.end ?? 0, width, offset, fit);
+      if (data === "unformatted") {
+        // Flash reports #2175 to the debugger and returns no line.
+        if (s.rt.debugger) {
+          const error = s.rt.error("Error", 2175);
+          s.rt.print(s.rt.callProperty(error, s.rt.publicName("getStackTrace")));
+        }
+
+        return null;
+      }
+
+      if (typeof data === "string") {
+        this.$result = data;
+        return null;
+      }
+
+      this.$result = data.emergency ? "emergency" : "success";
+      return makeLine(s, this, previous, data);
     }
   }
 

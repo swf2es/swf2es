@@ -1,7 +1,7 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
-import { contentLength, invalidateText } from "./ContentElement.js";
+import { blockOf, contentLength, invalidateLines, invalidateText } from "./ContentElement.js";
 
 type Element = avm2.AsObject;
 
@@ -187,6 +187,10 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
         }
       }
 
+      if (elements) {
+        invalidateLines(blockOf(this));
+      }
+
       this.$elements = elements?.slice() ?? [];
       this.$contentText = null;
       for (const child of this.$elements) {
@@ -208,6 +212,12 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
       }
 
       this.$elements ??= [];
+      // In AIR an insertion or a deletion through the end leaves the
+      // composed lines valid, even if the last now runs past the content.
+      if (begin !== end && (elements?.length || end < this.$elements.length)) {
+        invalidateLines(blockOf(this));
+      }
+
       const removed = this.$elements.splice(begin, end - begin);
       for (const child of removed) {
         move(child, this, null);
@@ -312,6 +322,7 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
         }
 
         first.$contentText = text;
+        invalidateLines(blockOf(this));
         if (first.$group !== this) {
           invalidateText(first.$group);
         }

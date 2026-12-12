@@ -77,4 +77,65 @@ test("group edits refuse cycles and read deep or shared content without expandin
   rt.callProperty(root, rt.publicName("replaceElements"), 1, 1, list(end));
   rt.construct(rt.classNamed("flash.text.engine::TextBlock"), root);
   assert.equal(rt.getProperty(end, rt.publicName("textBlockBeginIndex")), 0x7fffffff);
+
+  // Empty graphics have raw positions but no atoms. A shared subtree
+  // between two letters must not be expanded into individual pen entries.
+  const format = rt.construct(rt.classNamed("flash.text.engine::ElementFormat"));
+  rt.setProperty(graphic, rt.publicName("elementFormat"), format);
+  let blanks = graphics;
+  for (let i = 0; i < 29; i++) {
+    const shared = group(blanks);
+    const outer = group(shared);
+    ungroup(outer);
+    blanks = group(shared, outer);
+  }
+
+  const letter = () => rt.construct(rt.classNamed("flash.text.engine::TextElement"), "a", format);
+  const block = rt.construct(
+    rt.classNamed("flash.text.engine::TextBlock"),
+    group(letter(), blanks, letter()),
+  );
+  const line = rt.callProperty(block, rt.publicName("createTextLine"));
+  assert.equal(rt.getProperty(line, rt.publicName("atomCount")), 2);
+  assert.equal(rt.getProperty(line, rt.publicName("rawTextLength")), 2 ** 29 + 2);
+  assert.equal(rt.callProperty(line, rt.publicName("getAtomTextBlockBeginIndex"), 1), 2 ** 29 + 1);
+  assert.deepEqual(
+    line.$line.runs.map((r: { pens: number[] }) => r.pens.length),
+    [1, 1],
+  );
+
+  // Starting in the empty suffix must not hide the visible prefix of
+  // the same group when it occurs again later in the block.
+  const newline = rt.construct(rt.classNamed("flash.text.engine::TextElement"), "a\n", format);
+  const empty = rt.construct(
+    rt.classNamed("flash.text.engine::GraphicElement"),
+    null,
+    1,
+    1,
+    format,
+  );
+  const shared = group(group(newline, empty));
+  const outer = group(shared);
+  ungroup(outer);
+  rt.setProperty(block, rt.publicName("content"), group(shared, outer));
+  const firstLine = rt.callProperty(block, rt.publicName("createTextLine"));
+  const second = rt.callProperty(block, rt.publicName("createTextLine"), firstLine);
+  assert.equal(rt.getProperty(second, rt.publicName("textBlockBeginIndex")), 3);
+  assert.equal(rt.getProperty(second, rt.publicName("rawTextLength")), 2);
+
+  let deep = letter();
+  for (let i = 0; i < 12000; i++) {
+    deep = group(deep);
+  }
+
+  for (let i = 0; i < 8; i++) {
+    const view = group(deep);
+    const owner = group(view);
+    ungroup(owner);
+    deep = group(view, owner);
+  }
+
+  rt.setProperty(block, rt.publicName("content"), deep);
+  const repeated = rt.callProperty(block, rt.publicName("createTextLine"));
+  assert.equal(rt.getProperty(repeated, rt.publicName("atomCount")), 256);
 });

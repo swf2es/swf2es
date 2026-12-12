@@ -6,6 +6,12 @@ import { engineString, rotations } from "./values.js";
 
 type Value = avm2.Value;
 
+export function invalidateLines(block: avm2.AsObject): void {
+  for (let line = block?.$firstLine; line; line = line.$next) {
+    line.$validity = "invalid";
+  }
+}
+
 export function invalidateText(group: avm2.AsObject): void {
   for (let o = group; o; o = o.$group) {
     o.$groupText = undefined;
@@ -114,7 +120,7 @@ export function contentLength(element: avm2.AsObject): number {
     : (leaf(element, true)?.length ?? 0);
 }
 
-function blockOf(element: avm2.AsObject): Value {
+export function blockOf(element: avm2.AsObject): Value {
   let root = element;
   while (root.$group) {
     root = root.$group;
@@ -170,6 +176,7 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
       }
 
       this.$contentFormat = format;
+      invalidateLines(blockOf(this));
     }
 
     get eventMirror(): Value {
@@ -186,6 +193,7 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
 
     set textRotation(value: string | null) {
       this.$textRotation = engineString(s, "textRotation", value, rotations);
+      invalidateLines(blockOf(this));
     }
 
     get rawText(): string | null {
@@ -203,9 +211,8 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
 
     set text(value: string | null) {
       this.$contentText = value;
-      if (this.$group) {
-        invalidateText(this.$group);
-      }
+      invalidateText(this.$group);
+      invalidateLines(blockOf(this));
     }
 
     replaceText(begin: number, end: number, replacement: string | null): void {
@@ -223,6 +230,7 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
       }
 
       invalidateText(this.$group);
+      invalidateLines(blockOf(this));
     }
   }
 
