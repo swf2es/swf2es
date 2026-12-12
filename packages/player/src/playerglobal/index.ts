@@ -104,6 +104,7 @@ import { contentElementNatives } from "./flash/text/engine/ContentElement.js";
 import { elementFormatNatives } from "./flash/text/engine/ElementFormat.js";
 import { fontDescriptionNatives } from "./flash/text/engine/FontDescription.js";
 import { tabStopNatives } from "./flash/text/engine/TabStop.js";
+import { textJustifierNatives } from "./flash/text/engine/TextJustifier.js";
 import { fontHooks, fontNatives } from "./flash/text/Font.js";
 import { staticTextNatives } from "./flash/text/StaticText.js";
 import { styleSheetNatives } from "./flash/text/StyleSheet.js";
@@ -219,6 +220,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...elementFormatNatives(s),
     ...fontDescriptionNatives(s),
     ...tabStopNatives(s),
+    ...textJustifierNatives(s),
     ...textFieldNatives(s),
     ...textRendererNatives(s),
     ...traceNatives(),

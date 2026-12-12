@@ -33,19 +33,20 @@ const natives = new WeakSet<Factory>();
 // the same encoding as a compiled method, prefixed with $N (errors.ts). A native function
 // can serve more than one binding, so the name belongs to the entry here.
 function debugNative(name: string, method: Method): Method {
-  const match = /^([\w.]+(?:::\w+)?)#(?:(set|get):)?(\w+)$/.exec(name);
-  if (!match) {
+  // The declaring class's private namespace is absent from Flash's frame.
+  const match = /^([\w.]+(?:::\w+)?)#(?:([\w.]+:\w+)::)?(?:(set|get):)?(\w+)$/.exec(name);
+  if (!match || (match[2] && match[2] !== match[1].replace("::", ":"))) {
     return method;
   }
 
   const owner = match[1].replaceAll(".", "$d").replaceAll(":", "$c");
-  const kind = match[2] ? `${match[2]}$w` : "";
-  const id = `$N${owner}$s${kind}${match[3]}`;
+  const kind = match[3] ? `${match[3]}$w` : "";
+  const id = `$N${owner}$s${kind}${match[4]}`;
 
   // Check for undefined after calls that return a value. Otherwise the
   // browser build folds the return into a tail call and WebKit loses the frame.
   let wrapper: CountedMethod & { displayName?: string };
-  switch (match[2]) {
+  switch (match[3]) {
     case "set":
       wrapper = {
         [id](this: Value, value: Value) {
