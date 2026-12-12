@@ -42,6 +42,11 @@ function data(o: avm2.AsObject): Format {
   return o.$elementFormat;
 }
 
+/** Several content elements may share a format, even after the first locks it. */
+export function lockElementFormat(format: avm2.AsObject): void {
+  data(format).locked = true;
+}
+
 function zeroIfNaN(value: number): number {
   return Number.isNaN(value) ? 0 : value;
 }
