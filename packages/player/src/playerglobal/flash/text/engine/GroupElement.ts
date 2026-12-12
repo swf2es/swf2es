@@ -111,7 +111,13 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
   function validate(group: Element, elements: Element[]): void {
     const seen = elements.length > 1 ? new Set<Element>() : null;
     for (const child of elements) {
-      if (!child || child.$group || seen?.has(child) || contains(child, group)) {
+      if (
+        !child ||
+        child.$group ||
+        child.$textBlock ||
+        seen?.has(child) ||
+        contains(child, group)
+      ) {
         throw s.rt.error("ArgumentError", 2004);
       }
 
@@ -172,6 +178,15 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
 
       // Unlike replaceElements, setElements(null) clears to null and
       // setElements leaves the former children's group links intact.
+      // AIR reports their offset at the end of the new list.
+      if (this.$elements) {
+        for (const child of this.$elements) {
+          if (child.$group === this) {
+            child.$groupStart = undefined;
+          }
+        }
+      }
+
       this.$elements = elements?.slice() ?? [];
       this.$contentText = null;
       for (const child of this.$elements) {
@@ -214,7 +229,7 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
       range(this, begin, end);
       for (let i = begin; i < end; i++) {
         const child = this.$elements[i];
-        if (child.$group !== this && contains(child, this)) {
+        if (child.$textBlock || (child.$group !== this && contains(child, this))) {
           throw s.rt.error("ArgumentError", 2004);
         }
       }
@@ -239,7 +254,7 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
 
       if (group.$elements?.length) {
         for (const child of group.$elements) {
-          if (contains(child, this)) {
+          if (child.$textBlock || contains(child, this)) {
             throw s.rt.error("ArgumentError", 2004);
           }
         }

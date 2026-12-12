@@ -2,10 +2,9 @@ import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
 import { coerceArgument } from "../../display/InteractiveObject.js";
 import { lockElementFormat } from "./ElementFormat.js";
+import { engineString, rotations } from "./values.js";
 
 type Value = avm2.Value;
-
-const rotations = ["rotate0", "rotate90", "rotate180", "rotate270"];
 
 export function invalidateText(group: avm2.AsObject): void {
   for (let o = group; o; o = o.$group) {
@@ -72,7 +71,14 @@ function content(element: avm2.AsObject, key: "$groupText" | "$groupRaw" | "$gro
       group = parents.pop();
     } else {
       const child = group.$elements[index++];
-      shared ||= child.$group !== group;
+      if (child.$group !== group) {
+        shared = true;
+      } else if (typeof text === "number") {
+        // A length walk already has every offset. Save them together so
+        // querying successive children never rescans a growing prefix.
+        child.$groupStart = text;
+      }
+
       if (!child.$elements?.length) {
         part = leaf(child, raw);
       } else if (child[key] !== undefined) {
@@ -108,6 +114,15 @@ export function contentLength(element: avm2.AsObject): number {
     : (leaf(element, true)?.length ?? 0);
 }
 
+function blockOf(element: avm2.AsObject): Value {
+  let root = element;
+  while (root.$group) {
+    root = root.$group;
+  }
+
+  return root.$textBlock ?? null;
+}
+
 export function contentElementNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
@@ -118,12 +133,26 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
     declare $textRotation: string;
     declare $group: avm2.AsObject;
 
-    get textBlock(): null {
-      return null;
+    get textBlock(): Value {
+      return blockOf(this);
     }
 
     get textBlockBeginIndex(): number {
-      return -1;
+      if (!blockOf(this)) {
+        return -1;
+      }
+
+      let index = 0;
+      let child: avm2.AsObject = this;
+      while (child.$group) {
+        const group = child.$group;
+        const length = contentLength(group);
+        index += child.$groupStart ?? length;
+        child = group;
+      }
+
+      // Shared views can span more characters than a signed index holds.
+      return Math.min(0x7fffffff, index);
     }
 
     get groupElement(): Value {
@@ -156,15 +185,7 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
     }
 
     set textRotation(value: string | null) {
-      if (value === null) {
-        throw s.rt.error("TypeError", 2007, "textRotation");
-      }
-
-      if (!rotations.includes(value)) {
-        throw s.rt.error("ArgumentError", 2008, "textRotation");
-      }
-
-      this.$textRotation = value;
+      this.$textRotation = engineString(s, "textRotation", value, rotations);
     }
 
     get rawText(): string | null {
