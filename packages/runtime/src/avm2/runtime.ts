@@ -1521,6 +1521,31 @@ export class Runtime {
   }
 
   /**
+   * delete obj[k] for a key whose type the compiler does not know: a
+   * Dictionary drops an object of traits (no QName, Namespace, float or
+   * XMLList) by itself, held or not, and says true, as deleteProperty does
+   * by the name runtimeName would make of it, whatever the name's
+   * namespaces; anything else is deleted by that name.
+   */
+  deleteKeyed(o: Value, mn: Multiname, k: Value): boolean {
+    if (
+      typeof k === "object" &&
+      k !== null &&
+      k.$traits !== undefined &&
+      k.$local === undefined &&
+      k.$nodes === undefined
+    ) {
+      const keys: DictionaryKeys | undefined = o?.$keys;
+      if (keys !== undefined) {
+        keys.delete(k);
+        return true;
+      }
+    }
+
+    return this.deleteProperty(o, this.runtimeName(mn, k));
+  }
+
+  /**
    * Element i of Vector o set to x, already converted, as
    * VectorBaseObject::setUintProperty checks it: against the length and
    * fixedness as they are after the conversion, which can run AS3 that
