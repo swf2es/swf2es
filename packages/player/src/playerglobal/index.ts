@@ -103,6 +103,8 @@ import { workerHooks, workerNatives } from "./flash/system/Worker.js";
 import { contentElementNatives } from "./flash/text/engine/ContentElement.js";
 import { elementFormatNatives } from "./flash/text/engine/ElementFormat.js";
 import { fontDescriptionNatives } from "./flash/text/engine/FontDescription.js";
+import { graphicElementNatives } from "./flash/text/engine/GraphicElement.js";
+import { groupElementNatives } from "./flash/text/engine/GroupElement.js";
 import { tabStopNatives } from "./flash/text/engine/TabStop.js";
 import { textJustifierNatives } from "./flash/text/engine/TextJustifier.js";
 import { fontHooks, fontNatives } from "./flash/text/Font.js";
@@ -219,6 +221,8 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...contentElementNatives(s),
     ...elementFormatNatives(s),
     ...fontDescriptionNatives(s),
+    ...graphicElementNatives(s),
+    ...groupElementNatives(s),
     ...tabStopNatives(s),
     ...textJustifierNatives(s),
     ...textFieldNatives(s),

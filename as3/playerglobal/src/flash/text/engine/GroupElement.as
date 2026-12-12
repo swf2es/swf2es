@@ -10,6 +10,7 @@ package flash.text.engine
 		public function GroupElement(elements:Vector.<ContentElement> = null, elementFormat:ElementFormat = null, eventMirror:EventDispatcher = null, textRotation:String = "rotate0")
 		{
 			super(elementFormat, eventMirror, textRotation);
+			setElements(elements);
 		}
 
 		public native function get elementCount():int;
