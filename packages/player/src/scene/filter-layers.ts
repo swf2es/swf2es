@@ -78,6 +78,9 @@ export interface KeptOutput {
   maskPlace: Float64Array;
   /** pickWork.changes as it was made: a change in its mask since makes it anew. */
   madeAt: number;
+  /** The masks its children used, in the order the walk met them. */
+  firstMask: number;
+  endMask: number;
 }
 
 /**
@@ -103,6 +106,11 @@ export class FilterLayers {
   private readonly outputs = new WeakMap<DisplayObject, KeptOutput>();
   /** The filtered layers drawn this frame, each its output's record and its layer number. */
   private readonly ran: (KeptOutput | number)[] = [];
+  /** Nested layers share ranges of the walk's masks. Keep only the preceding frame's. */
+  private masks: DisplayObject[] = [];
+  private lastMasks: DisplayObject[] = [];
+  private masksAt = 0;
+  private subtree = false;
   private readonly movedArea = new Float64Array(4);
   /** The textures of the images ShaderFilters' kernels sample, by image. */
   private readonly images = new WeakMap<ShaderImage, TextureHandle>();
@@ -130,6 +138,43 @@ export class FilterLayers {
     private readonly keeps: Keeps,
     private readonly paints: Paints,
   ) {}
+
+  /** A walk that threw may have left layers open. */
+  endFrame(): void {
+    this.ran.length = 0;
+    this.masks.length = 0;
+  }
+
+  /** The object's own mask is checked separately, before opening its layer. */
+  childMask(mask: DisplayObject): void {
+    this.masks.push(mask);
+  }
+
+  /** Only the mask takes the transforms above a walk begun below the stage. */
+  subtreeMasksChanged(root: DisplayObject): boolean {
+    return (
+      (this.subtree || root.parent !== null) &&
+      this.lastMasks.length !== 0 &&
+      this.masksAt !== pickWork.changes
+    );
+  }
+
+  /** A mask off the display list need not have dirtied the stage. */
+  masksChanged(root: DisplayObject): boolean {
+    if (this.subtreeMasksChanged(root)) {
+      return true;
+    }
+
+    if (this.masksAt !== pickWork.changes) {
+      for (const mask of this.lastMasks) {
+        if (!root.encloses(mask)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
 
   /**
    * Whether `o`'s filters' output kept last can be drawn again, its rectangle then in keptRect;
@@ -189,6 +234,8 @@ export class FilterLayers {
         byAlpha: false,
         maskPlace: new Float64Array(6),
         madeAt: 0,
+        firstMask: 0,
+        endMask: 0,
       };
       this.outputs.set(o, k);
     }
@@ -225,7 +272,10 @@ export class FilterLayers {
       l[1] !== b ||
       l[2] !== c ||
       l[3] !== d ||
-      masked;
+      masked ||
+      (k.firstMask !== k.endMask &&
+        k.madeAt !== pickWork.changes &&
+        outsideMaskChanged(o, this.lastMasks, k, x !== k.x || y !== k.y));
     k.seenAt = frames;
     k.sliceKey = sliceKey;
     k.scrolled = o.scroll !== null;
@@ -247,7 +297,15 @@ export class FilterLayers {
     }
 
     k.reused = !changed && same && k.kept && k.handle !== null && this.keeps.alive(k.handle);
+    const first = k.firstMask;
+    k.firstMask = this.masks.length;
     if (k.reused) {
+      // Reusing the child skips its walk. Its masks still clip the parent.
+      for (let i = first; i < k.endMask; i++) {
+        this.masks.push(this.lastMasks[i]);
+      }
+
+      k.endMask = this.masks.length;
       k.changing = 0;
       return k;
     }
@@ -292,11 +350,12 @@ export class FilterLayers {
 
   /** `output`'s object's filters drawn this frame as layer `layer`, for noteKept to measure. */
   ranLayer(output: KeptOutput, layer: number): void {
+    output.endMask = this.masks.length;
     this.ran.push(output, layer);
   }
 
   /** What the filtered layers drawn this frame measured, for their outputs kept to be drawn again. */
-  noteKept(scene: SceneList): void {
+  noteKept(scene: SceneList, subtree = false): void {
     const ran = this.ran;
     for (let i = 0; i < ran.length; i += 2) {
       const k = ran[i] as KeptOutput;
@@ -313,6 +372,12 @@ export class FilterLayers {
     }
 
     ran.length = 0;
+    this.masksAt = pickWork.changes;
+    this.subtree = subtree;
+    const old = this.lastMasks;
+    this.lastMasks = this.masks;
+    this.masks = old;
+    old.length = 0;
   }
 
   /**
@@ -637,6 +702,48 @@ function maskChangedSince(mask: DisplayObject, stamp: number): boolean {
       if (changedSince(children[i], stamp)) {
         return true;
       }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * The subtree's flags cover its own masks. A mask elsewhere can move with
+ * its parent, be detached, or stay put as the filtered object moves. Only
+ * look for these dependencies on layers that drew a child's mask.
+ */
+function outsideMaskChanged(
+  owner: DisplayObject,
+  masks: DisplayObject[],
+  k: KeptOutput,
+  moved: boolean,
+): boolean {
+  let top = owner;
+  while (top.parent) {
+    top = top.parent;
+  }
+
+  for (let i = k.firstMask; i < k.endMask; i++) {
+    const mask = masks[i];
+    if (owner.encloses(mask)) {
+      continue;
+    }
+
+    if (moved || changedSince(mask, k.madeAt)) {
+      return true;
+    }
+
+    let p = mask;
+    while (p.parent) {
+      p = p.parent;
+      if (p.changedAt > k.madeAt) {
+        return true;
+      }
+    }
+
+    if (p !== top) {
+      return true;
     }
   }
 

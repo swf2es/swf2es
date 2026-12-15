@@ -9,15 +9,20 @@ import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawDisplayObject } from "../../../../packages/player/dist/bitmap/draw.js";
 import {
   BitmapObject,
+  CONTENT,
   Container,
   ShapeObject,
+  TRANSFORM,
 } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
 import { RenderView } from "../../../../packages/player/dist/scene/view.js";
 import {
   type Backend,
   CLEAR,
+  COMPOSITE,
   type Commands,
+  FILTER,
   type Geometries,
   NORMAL,
   ROW_FLOATS,
@@ -331,6 +336,141 @@ test("a stage's frame goes to the backend's execute, at the target's size", () =
   v.render(shape);
   assert.equal(backend.draws.length, 2);
   v.destroy();
+});
+
+test("a kept filter follows a child's mask outside the filtered subtree", (t) => {
+  const backend = new RecordingBackend();
+  const v = view(backend);
+  t.after(() => v.destroy());
+  const stage = new Container();
+  const filtered = new Container();
+  const holder = new Container();
+  const child = square();
+  const mask = square();
+  const other = square();
+  stage.addChildAt(filtered, 0);
+  stage.addChildAt(holder, 1);
+  stage.addChildAt(other, 2);
+  filtered.addChildAt(child, 0);
+  holder.addChildAt(mask, 0);
+  filtered.filters = [filterDefaults("colorMatrix")];
+  child.setMask(mask);
+  const reused = (root = stage) => {
+    v.render(root);
+    return backend.draws.at(-1)?.ops.some((op, i) => i % 4 === 0 && op === COMPOSITE);
+  };
+  const move = (o: Container | ShapeObject, tx: number) => {
+    o.matrix = { ...o.matrix, tx };
+    o.invalidate(TRANSFORM, true);
+  };
+
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+  move(other, 2);
+  assert.equal(reused(), true);
+  move(holder, 3);
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+  move(filtered, 1);
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+
+  // The owner's move cancels the viewport's. The mask still moves on screen.
+  move(filtered, 4);
+  v.setViewport(3, 0, 40, 30);
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+
+  // Detaching the mask changes its placement without changing its own matrix.
+  holder.removeChild(mask);
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+  assert.ok(v.unchanged(stage));
+  move(mask, 2);
+  assert.ok(!v.unchanged(stage));
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+
+  // Starting below a translated parent omits its transform on the child alone.
+  move(stage, 1);
+  assert.equal(reused(), false);
+  assert.equal(reused(), true);
+  assert.equal(reused(filtered), false);
+
+  // Even an enclosed mask is placed through ancestors above the render root.
+  filtered.addChildAt(mask, 1);
+  assert.equal(reused(filtered), false);
+  reused(filtered);
+  assert.equal(reused(filtered), true);
+  assert.ok(v.unchanged(filtered));
+  move(stage, 3);
+  assert.ok(!v.unchanged(filtered));
+  assert.equal(reused(filtered), false);
+});
+
+test("the parent of an offstage mask can change what an otherwise still stage draws", (t) => {
+  const backend = new RecordingBackend();
+  const v = view(backend);
+  t.after(() => v.destroy());
+  const stage = new Container();
+  const child = square();
+  const mask = square();
+  const holder = new Container();
+  stage.addChildAt(child, 0);
+  holder.addChildAt(mask, 0);
+  child.setMask(mask);
+  v.render(stage);
+  assert.ok(v.unchanged(stage));
+  holder.matrix = { ...holder.matrix, tx: 4 };
+  holder.invalidate(TRANSFORM, true);
+  assert.ok(!v.unchanged(stage));
+  v.render(stage);
+  assert.ok(v.unchanged(stage));
+});
+
+test("reusing a filtered child carries its alpha mask into the parent's dependencies", (t) => {
+  const backend = new RecordingBackend();
+  const v = view(backend);
+  t.after(() => v.destroy());
+  const stage = new Container();
+  const outer = new Container();
+  const inner = new Container();
+  const child = square();
+  const mask = new Container();
+  const ink = square();
+  mask.addChildAt(ink, 0);
+  stage.addChildAt(outer, 0);
+  stage.addChildAt(mask, 1);
+  outer.addChildAt(inner, 0);
+  inner.addChildAt(child, 0);
+  child.setCachedAsBitmap(true);
+  mask.setCachedAsBitmap(true);
+  child.setMask(mask);
+  const frame = () => {
+    v.render(stage);
+    return backend.draws
+      .at(-1)
+      ?.ops.filter((op, i) => i % 4 === 0 && (op === FILTER || op === COMPOSITE));
+  };
+
+  // An interrupted mask walk must leave the next stage walk able to keep filters.
+  Object.defineProperty(ink, "flatPlaced", {
+    configurable: true,
+    get() {
+      throw new Error("interrupted mask");
+    },
+  });
+  assert.throws(frame, /interrupted mask/);
+  Reflect.deleteProperty(ink, "flatPlaced");
+  inner.filters = [filterDefaults("colorMatrix")];
+  inner.invalidate(CONTENT);
+  assert.deepEqual(frame(), [FILTER]);
+  outer.filters = [filterDefaults("colorMatrix")];
+  outer.invalidate(CONTENT);
+  assert.deepEqual(frame(), [COMPOSITE, FILTER]);
+  assert.deepEqual(frame(), [COMPOSITE]);
+  ink.invalidate(CONTENT);
+  assert.deepEqual(frame(), [FILTER, FILTER]);
 });
 
 test("an enlarged bitmap retains its first visible frame when its source animates", (t) => {

@@ -328,7 +328,13 @@ whose entries go once unused for their idle frames:
   (`webgl/gpu-textures.ts`).
 - **Kept outputs** (`keeps.ts`): the layers kept from one frame to the
   next, as Flash keeps a filtered object's bitmap while nothing in it
-  changed.
+  changed. A child's script mask may live outside the filtered subtree.
+  The walk records these masks in order, so nested layers can share a
+  range. Before reusing a layer, the view also checks masks outside it
+  and their ancestors for changes. A reused child's masks still count
+  towards any filter above it. A mask off the display list can change
+  what the stage draws without setting the stage's flags, so the view
+  checks for those masks before skipping a frame.
 - **Render targets:** pooled by size and samples within a budget, the
   least lately freed let go of first past it (`webgl/pool.ts`,
   `webgl/targets.ts`), for layers, held layers' pages (`shelves.ts`) and

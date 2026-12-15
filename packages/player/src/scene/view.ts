@@ -325,7 +325,7 @@ export class RenderView implements Drawer {
   private soleBlended: DisplayObject | null = null;
   /** The outputs kept: filtered objects' (FilterLayers) and 3D objects' bitmaps (Planes). */
   private readonly keeps = new Keeps();
-  /** Moves on as what every kept output was made at changes: the scale, the stage's quality. */
+  /** Changes with the root, viewport origin, scale or stage quality. */
   private keptGeneration = 0;
   private keptScale = 0;
   private keptQuality = "";
@@ -602,6 +602,11 @@ export class RenderView implements Drawer {
    * less than its own.
    */
   setViewport(x: number, y: number, _width: number, _height: number): void {
+    // Panning can cancel a filtered object's move without moving its mask.
+    if (x !== this.viewX || y !== this.viewY) {
+      this.keptGeneration++;
+    }
+
     this.viewX = x;
     this.viewY = y;
   }
@@ -676,7 +681,7 @@ export class RenderView implements Drawer {
       }
     }
 
-    return !this.backend.lost && !this.backend.stale;
+    return !this.backend.lost && !this.backend.stale && !this.filterLayers.masksChanged(root);
   }
 
   /** The numbers a render draws from, besides its root and its quality, in `to`. */
@@ -711,6 +716,7 @@ export class RenderView implements Drawer {
     try {
       this.renderList(root);
     } finally {
+      this.filterLayers.endFrame();
       noticesRead();
     }
   }
@@ -720,6 +726,12 @@ export class RenderView implements Drawer {
     settleFits();
     // Drawn, MorphShapes placed at a new ratio meet shape tests at it (ShapeObject.blending).
     framePassed();
+    // Starting below the stage omits ancestors' transforms but a mask still
+    // stands where it does on the stage.
+    if (this.drawnRoot !== root || this.filterLayers.subtreeMasksChanged(root)) {
+      this.keptGeneration++;
+    }
+
     // Not drawn until it is all drawn: a render that throws leaves no frame to keep.
     this.drawnRoot = null;
     // Nothing to draw into while the context is lost, and nothing walked: what changed meanwhile
@@ -814,7 +826,7 @@ export class RenderView implements Drawer {
     }
 
     measureLayers(this.scene, this.rows, this.geometries, target);
-    this.filterLayers.noteKept(this.scene);
+    this.filterLayers.noteKept(this.scene, root.parent !== null);
     this.frames++;
     plan(this.scene, this.transparent ? 0 : (0xff000000 | this.background) >>> 0, this.commands);
     this.uploadOutlines();
@@ -988,6 +1000,10 @@ export class RenderView implements Drawer {
     // its pass, not its quad on the stage.
     const plane = !hidden && !root && o.space !== null;
     if (!hidden && !plane && o.mask) {
+      if (!this.snapshotting) {
+        this.filterLayers.childMask(o.mask);
+      }
+
       const mask = !o.maskOf && !o.mask.encloses(o) && !o.mask.space ? o.mask : null;
       if (mask?.parent && !this.inAlphaMask && cached(o) && cached(mask)) {
         alphaMask = mask;
@@ -1993,12 +2009,15 @@ export class RenderView implements Drawer {
     this.walkDepth = at;
     this.placedAlphaMask = mask;
     this.inAlphaMask = true;
-    this.scene.layerBegin();
-    this.walk(mask, null, false);
-    this.scene.layerEnd(ALPHA_MASK, -1);
-    this.placedAlphaMask = placed;
-    this.inAlphaMask = inMask;
-    this.walkDepth = depth;
+    try {
+      this.scene.layerBegin();
+      this.walk(mask, null, false);
+      this.scene.layerEnd(ALPHA_MASK, -1);
+    } finally {
+      this.placedAlphaMask = placed;
+      this.inAlphaMask = inMask;
+      this.walkDepth = depth;
+    }
   }
 
   /**
