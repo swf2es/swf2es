@@ -319,6 +319,45 @@ test("drawTriangles' triangles are a layer of fills of their own, the line aroun
   assert.deepEqual(s.bounds(false), { xMin: 0, yMin: 0, xMax: 10, yMax: 10 });
 });
 
+test("textured triangles snapshot the vectors and skip a non-finite turn in draw order", () => {
+  const drawing = new Drawing();
+  const fill = {
+    type: "image" as const,
+    image: new BitmapStore(1, 1, true, 0xffffffff),
+    matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+    repeat: true,
+    smooth: false,
+  };
+  const vertices = [0, 0, 1, 0, 0, 1, 2, 0, 3, 0, 2, 1, 4, 0, 5, 0, 4, 1];
+  const uvt = Array.from({ length: 27 }, (_, i) => (i - 8) / 3);
+  drawing.beginFill(fill);
+  drawing.drawTriangles(vertices, null, uvt, 0);
+  drawing.endFill();
+  const all = drawing.layers[0].meshes?.[0];
+  assert.ok(all);
+  const expected = new Float32Array(uvt);
+
+  // The prefix from the larger batch is shared with a smaller, solid drawing.
+  const small = new Drawing();
+  small.beginFill(red);
+  small.drawTriangles(vertices.slice(0, 6), null, null, 0);
+  assert.equal(small.layers[0].fills.length, 1);
+
+  // The middle triangle has an infinite cross product. The two either side survive.
+  vertices.splice(6, 6, 0, 0, 1e200, 0, 0, 1e200);
+  drawing.clear();
+  drawing.beginFill(fill);
+  drawing.drawTriangles(vertices, null, uvt, 0);
+  const kept = drawing.layers[0].meshes?.[0];
+  assert.ok(kept);
+  vertices.fill(0);
+  uvt.fill(0);
+  assert.equal(all.positions[8], 3);
+  assert.deepEqual(all.uvt, expected);
+  assert.deepEqual(kept.positions, new Float32Array([0, 0, 1, 0, 0, 1, 4, 0, 5, 0, 4, 1]));
+  assert.deepEqual(kept.uvt, new Float32Array([...expected.slice(0, 9), ...expected.slice(18)]));
+});
+
 test("a gradient set on a line strokes on from the pen with it; a bitmap only while the line has drawn nothing, as in adl", () => {
   const line = {
     width: 80,
