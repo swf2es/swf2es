@@ -1312,7 +1312,7 @@
   "avm2/indexof_xml": {"matched":10,"lines":10,"traced":10,"error":null},
   "avm2/init_callee_cached": {"matched":24,"lines":24,"traced":24,"error":null},
   "avm2/instanceof": {"matched":58,"lines":58,"traced":58,"error":null},
-  "avm2/instantiate_root_character": {"matched":3,"lines":4,"traced":4,"error":null},
+  "avm2/instantiate_root_character": {"matched":4,"lines":4,"traced":4,"error":null},
   "avm2/instantiation_on_enter_frame": {"matched":7,"lines":7,"traced":7,"error":null},
   "avm2/instantiation_on_enterframe_gotoandstop": {"matched":8,"lines":8,"traced":8,"error":null},
   "avm2/int_constr": {"matched":92,"lines":92,"traced":92,"error":null},
