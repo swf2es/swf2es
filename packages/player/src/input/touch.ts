@@ -126,6 +126,7 @@ export class TouchInput {
       undefined,
       s.stageViewportX,
       s.stageViewportY,
+      s.quality,
     );
   }
 

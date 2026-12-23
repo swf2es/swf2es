@@ -36,6 +36,7 @@ export function customContextMenu(s: Scripting, stage: Container, p: PointerStat
     undefined,
     s.stageViewportX,
     s.stageViewportY,
+    s.quality,
   );
   // Over a loaded AVM1 movie, the movie's menu where one of its clips has one, as Flash Player 32 shows it.
   const hosted = s.avm1Input?.menu(p, picked) ?? null;

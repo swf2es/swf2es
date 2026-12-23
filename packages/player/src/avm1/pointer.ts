@@ -612,7 +612,8 @@ export class Avm1Pointer implements Pointer {
     }
 
     if ((mode === "wheel" || mode === "scroll") && d instanceof TextObject) {
-      return (mode === "wheel" || d.selectable) && hitsOwnPoint(d, x, y, this.stage, true)
+      return (mode === "wheel" || d.selectable) &&
+        hitsOwnPoint(d, x, y, this.stage, this.avm1.quality, true)
         ? d
         : null;
     }
@@ -639,7 +640,7 @@ export class Avm1Pointer implements Pointer {
       area.parent = d;
       parentage.changes++;
       try {
-        return hitsPoint(area, x, y, true, this.stage, true) ? d : null;
+        return hitsPoint(area, x, y, true, this.stage, this.avm1.quality, true) ? d : null;
       } finally {
         area.parent = parent;
         parentage.changes++;
@@ -655,7 +656,7 @@ export class Avm1Pointer implements Pointer {
     // misses, its children may still be hit.
     if (mode !== "wheel" && this.avm1.input.buttonMode(d)) {
       const area = mode === "drop" ? null : this.avm1.input.hitArea(d);
-      if (hitsPoint(area ?? d, x, y, true, this.stage, true)) {
+      if (hitsPoint(area ?? d, x, y, true, this.stage, this.avm1.quality, true)) {
         return d;
       }
 
@@ -672,7 +673,7 @@ export class Avm1Pointer implements Pointer {
       child ??
       ((mode === "drop" || mode === "wheel") &&
       d.drawing !== null &&
-      hitsOwnPoint(d, x, y, this.stage, true)
+      hitsOwnPoint(d, x, y, this.stage, this.avm1.quality, true)
         ? d
         : null)
     );
@@ -699,7 +700,7 @@ export class Avm1Pointer implements Pointer {
           if (found) {
             return found;
           }
-        } else if (hitsOwnPoint(child, x, y, this.stage, true)) {
+        } else if (hitsOwnPoint(child, x, y, this.stage, this.avm1.quality, true)) {
           for (let owner: DisplayObject | null = d; owner; owner = owner.parent) {
             if (owner instanceof MovieClip) {
               return owner;
@@ -717,7 +718,10 @@ export class Avm1Pointer implements Pointer {
   /** Whether `d`, a shape or anything but a clip or button, draws at (x, y), shown and no mask. */
   private drawnAt(d: DisplayObject, x: number, y: number): boolean {
     return (
-      d.visible && d.clipDepth === 0 && !d.maskOf && hitsPoint(d, x, y, true, this.stage, true)
+      d.visible &&
+      d.clipDepth === 0 &&
+      !d.maskOf &&
+      hitsPoint(d, x, y, true, this.stage, this.avm1.quality, true)
     );
   }
 
