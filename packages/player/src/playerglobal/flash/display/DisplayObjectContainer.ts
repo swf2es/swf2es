@@ -251,7 +251,16 @@ export function containerNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("TypeError", 2007, "name");
       }
 
-      return this.$display.children.find((d) => d.name === name)?.object ?? null;
+      // With no call for each child: scripts look names up among hundreds.
+      const { children } = this.$display;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child.name === name) {
+          return child.object;
+        }
+      }
+
+      return null;
     }
 
     contains(child: Value): boolean {
