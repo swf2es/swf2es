@@ -4,10 +4,9 @@
 // level of them scrolled and asked whole. Prints each scene's median time
 // and allocation a frame; with --before, another built checkout's too, and
 // the ratios. Each checkout is then played in processes of its own, the two
-// in turn: in one, whichever is loaded second runs slower. The scenes that
-// test nothing are the ones to hold level: a move notes where its object
-// was drawn (display/picture.ts), which content that never tests pays for
-// nothing.
+// in turn: in one, whichever is loaded second runs slower. `moving` tests
+// nothing, and times what a move costs content that never tests: it notes
+// where its object was drawn all the same (display/picture.ts).
 //
 //   node --expose-gc --min-semi-space-size=256 --max-semi-space-size=256 tests/player/hit-bench.ts
 //     [--before DIR] [--squares N] [--frames N] [--runs N] [scene...]

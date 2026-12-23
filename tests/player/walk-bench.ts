@@ -259,9 +259,12 @@ const count = (o: { children?: readonly unknown[] }) => {
 count(player.stage);
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
-const time = (f: () => void) => {
+const time = async (f: () => void) => {
   const runs: number[] = [];
   for (let rep = 0; rep < reps; rep++) {
+    // V8 keeps what a WeakRef was made of or read till the job ends: with
+    // no pause between them, every object --churn placed and dropped.
+    await new Promise((resolve) => setImmediate(resolve));
     const start = performance.now();
     for (let i = 0; i < frames; i++) {
       f();
@@ -278,12 +281,12 @@ const advance = (await import("../../packages/player/dist/display/advance.js").c
   () => null,
 )) as { walkChecks?: { refound: number } } | null;
 // Warmed up first, so that the JIT has settled on both.
-time(() => player.tick());
-time(() => scripting.runFrameScripts(player.stage));
+await time(() => player.tick());
+await time(() => scripting.runFrameScripts(player.stage));
 const refound = advance?.walkChecks?.refound ?? 0;
-const ticks = time(() => player.tick());
+const ticks = await time(() => player.tick());
 const refoundIn = (advance?.walkChecks?.refound ?? 0) - refound;
-const walks = time(() => scripting.runFrameScripts(player.stage));
+const walks = await time(() => scripting.runFrameScripts(player.stage));
 const show = (runs: number[]) =>
   `median ${median(runs).toFixed(0)} us  (${runs.map((r) => r.toFixed(0)).join(", ")})`;
 console.log(
