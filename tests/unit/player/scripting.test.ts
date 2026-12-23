@@ -1646,9 +1646,7 @@ test("input redraws prepare RENDER after the handler, coalescing moves without a
   assert.equal(scripting.frames, frame);
 
   player.pointer?.handle("move", { x: 50, y: 60 });
-  assert.deepEqual(take(), ["mouseMove begin", "mouseMove end"]);
-  assert.equal(advance(10), 0);
-  assert.deepEqual(take(), ["render 50,60"]);
+  assert.deepEqual(take(), ["mouseMove begin", "mouseMove end", "render 50,60"]);
   assert.equal(scripting.frames, frame);
   assert.equal(advance(10), 0);
   assert.deepEqual(take(), []);
@@ -1678,9 +1676,9 @@ test("keyboard and touch redraw requests also prepare RENDER between frames", {
   t.after(() => player.destroy());
   const frame = scripting.frames;
   player.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
-  assert.deepEqual(take(), ["keyDown begin", "keyDown end"]);
+  assert.deepEqual(take(), ["keyDown begin", "keyDown end", "render 0,0"]);
   assert.equal(advance(), 0);
-  assert.deepEqual(take(), ["render 0,0"]);
+  assert.deepEqual(take(), []);
 
   scripting.inputMode = "touchPoint";
   scripting.mapTouchToMouse = false;

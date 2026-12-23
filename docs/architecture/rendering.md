@@ -540,9 +540,14 @@ and `-swf8` cases hold:
   change nothing.
 - A frame is drawn after its scripts and RENDER, slow or not, so
   ENTER_FRAME, frame scripts, EXIT_FRAME and RENDER all test the frame
-  before. A timer tests the last one, or what an `updateAfterEvent`
-  before it drew. The pointer moving on to another target has Flash draw
-  too: before AS3's handlers, after AVM1's.
+  before. A timer or an input tests the last one, or what an
+  `updateAfterEvent` has drawn since: a timer's, or a mouse, key, touch or
+  gesture event's, draws once the event's handlers have run, before the
+  same input's next event (a `mouseUp`'s before its `click`) and before
+  a frame due then, whose ENTER_FRAME finds what a MOUSE_MOVE has just put
+  under the mouse. What a later handler moves without asking is not
+  drawn. The pointer moving on to another target has Flash draw too:
+  before AS3's handlers, after AVM1's.
 - An object put on the list since is in no picture, nor is one that was
   invisible, of alpha 0 (in itself or above), off the stage or scrolled
   out when it was drawn, nor a drawing drawn into since. It is tested

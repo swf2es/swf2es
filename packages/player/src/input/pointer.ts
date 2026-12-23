@@ -12,7 +12,7 @@ import {
 } from "../display/display.js";
 import { apply, invert, type Rect } from "../display/geometry.js";
 import { pictureDrawn } from "../display/picture.js";
-import { dispatchEvent, heard } from "../scripting/events.js";
+import { dispatchEvent, dispatchInput, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import { maxScrollV } from "../text/layout.js";
 import { type Drag, dragTo, dropTargets, objectUnder } from "./drag.js";
@@ -290,7 +290,7 @@ export class PointerInput implements Pointer {
       s.rt.setProp(mouse, "movementX", p.movementX ?? 0);
       s.rt.setProp(mouse, "movementY", p.movementY ?? 0);
     }
-    dispatchEvent(s, target.object, event);
+    dispatchInput(s, target.object, event);
   }
 
   /**

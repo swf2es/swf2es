@@ -1,5 +1,5 @@
-// The picture a script's shape tests go by (display/picture.ts), as frames
-// and timers draw it: with nothing that draws attached, and however many
+// The picture a script's shape tests go by (display/picture.ts), as frames,
+// timers and inputs draw it: with nothing that draws attached, and however many
 // frames a host catches up at once. What the tests find of each kind of
 // object and change is the player's cases', `hit-drawn` and
 // `avm1-hit-drawn`, against Flash's traces.
@@ -30,7 +30,12 @@ try {
   skip = (e as Error).message;
 }
 
-const framesSource = readFileSync(new URL("./HitFrames.as", import.meta.url), "utf8");
+const sources = Object.fromEntries(
+  ["HitFrames", "HitInput"].map((name) => [
+    name,
+    readFileSync(new URL(`./${name}.as`, import.meta.url), "utf8"),
+  ]),
+);
 
 const wasm = await WebAssembly.compile(
   await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
@@ -76,6 +81,25 @@ async function played(source: string): Promise<{ player: Player; lines: string[]
     ],
   });
   const player = new Player(swf, null, avm1);
+  await player.start();
+  return { player, lines };
+}
+
+/** An AS3 SWF of the class `name`, its document, at `rate` frames a second. */
+async function started(
+  name: string,
+  rate: number,
+  realTime: (() => number) | null,
+): Promise<{ player: Player; lines: string[] }> {
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    realTime,
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const swf = bare(compiler(out)(name, sources[name]), 1, name, 400, 100);
+  const player = new Player(swf, scripting);
+  player.frameRate = rate;
   await player.start();
   return { player, lines };
 }
@@ -161,19 +185,10 @@ onMouseDown = function () { trace("down " + clip.hitTest(_xmouse, _ymouse) + " "
 test("an AS3 sprite's test goes by the last frame, or by a timer's updateAfterEvent, however frames fall", {
   skip,
 }, async () => {
-  const swf = bare(compiler(out)("HitFrames", framesSource), 1, "HitFrames", 200, 100);
   const frames = ["frame 45: 45-60", "frame 50: 50-65", "frame 55: 55-70", "frame 60: 60-75"];
   const timers = ["timer 65: 65-80", "timer 70: 70-80", "timer 75: 75-90"];
   const run = async (rate: number, step: number) => {
-    const lines: string[] = [];
-    const scripting = new Scripting(await createCodegen(wasm), {
-      print: (line) => lines.push(line),
-      realTime: null,
-    });
-    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
-    const player = new Player(swf, scripting);
-    player.frameRate = rate;
-    await player.start();
+    const { player, lines } = await started("HitFrames", rate, null);
     for (let at = 0; at < 1000; at += step) {
       player.advance(step);
     }
@@ -187,4 +202,51 @@ test("an AS3 sprite's test goes by the last frame, or by a timer's updateAfterEv
   assert.deepEqual(await run(24, 10), [...frames, ...timers]);
   // Four frames a call, drawn once.
   assert.deepEqual((await run(120, 1000 / 30)).slice(0, 4), frames);
+});
+
+/** HitInput at 20 frames a second, its first played, and what it traces as its host's time passes. */
+async function inputs() {
+  let now = 0;
+  const { player, lines } = await started("HitInput", 20, () => now);
+  const advance = (ms: number) => {
+    now += ms;
+    player.advance(ms);
+    return lines.splice(0);
+  };
+  assert.deepEqual(advance(50), ["enterFrame 40: 41-60"]);
+  return { player, lines, advance };
+}
+
+test("an input's updateAfterEvent draws before the frame due with it, and before its next event", {
+  skip,
+}, async () => {
+  const { player, lines, advance } = await inputs();
+  // A move the host holds until the call that plays the frame.
+  player.pointer?.post({ x: 10, y: 50 });
+  assert.deepEqual(advance(50), ["enterFrame 70: 71-90"]);
+
+  player.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  player.keyboard?.handle("up", { keyCode: 65, charCode: 97 });
+  assert.deepEqual(advance(50), ["enterFrame 130: 131-150"]);
+
+  // A release's click comes after its mouseUp.
+  player.pointer?.handle("down", { x: 10, y: 50, buttons: 1 });
+  player.pointer?.handle("up", { x: 10, y: 50, buttons: 0 });
+  assert.deepEqual(lines, ["click 160: 161-180"]);
+  player.destroy();
+});
+
+test("a timer that asks for no draw is not drawn by what an input or a timer before it asked", {
+  skip,
+}, async () => {
+  const { player, advance } = await inputs();
+  player.keyboard?.handle("down", { keyCode: 65, charCode: 97, altKey: true });
+  assert.deepEqual(advance(20), ["timer 75: 75-90"]);
+  assert.deepEqual(advance(30), ["enterFrame 75: 75-90"]);
+
+  // One timer asks and the next does not, in one call between frames.
+  player.keyboard?.handle("down", { keyCode: 65, charCode: 97, ctrlKey: true });
+  assert.deepEqual(advance(20), ["timer 140: 140-155"]);
+  assert.deepEqual(advance(30), ["enterFrame 140: 140-155"]);
+  player.destroy();
 });

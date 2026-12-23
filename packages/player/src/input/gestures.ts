@@ -3,7 +3,7 @@
 import { toStage } from "../display/bounds.js";
 import type { Container, DisplayObject } from "../display/display.js";
 import { apply, invert } from "../display/geometry.js";
-import { dispatchEvent, heard } from "../scripting/events.js";
+import { dispatchInput, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import type { TouchState } from "./touch.js";
 
@@ -247,6 +247,6 @@ export class Gesture {
       false,
       !!t.ctrlKey,
     );
-    dispatchEvent(s, target.object, event);
+    dispatchInput(s, target.object, event);
   }
 }
