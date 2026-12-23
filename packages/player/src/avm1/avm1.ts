@@ -96,6 +96,7 @@ import { localConnectionClass } from "./globals/LocalConnection.js";
 import {
   ClipNative,
   DEPTH_BIAS,
+  give,
   type Movie,
   movieClipClass,
   NO_SCROLL,
@@ -650,7 +651,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       level: (level) => face(this.namedLevel(level) ?? undefined),
       parent: (object) => {
         const d = display(object);
-        return d === undefined || this.levelNumbers.has(d) ? undefined : face(d.parent);
+        if (d === undefined || d.parent === null || this.levelNumbers.has(d)) {
+          return undefined;
+        }
+
+        return give(d.parent) ?? undefined;
       },
       child: (object, name, caseSensitive) => {
         const d = display(object);
@@ -1021,6 +1026,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       this.queue.run();
+      this.loads.unloadsAsked();
       this.timers.afterFrame(this.rate);
       // The first frame's remoting calls go now, as a later frame's do at its end:
       // before anything the network delivers on the next.
@@ -1261,6 +1267,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         this.queue.run();
       }
 
+      this.loads.unloadsAsked();
       this.timers.afterFrame(this.rate);
       // The frame's remoting calls go, a packet for each connection.
       this.remoting.flush();
@@ -2049,10 +2056,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** unloadMovie: what `d` shows unloaded and it left empty (loads.ts). */
   unloadMovie(d: DisplayObject): void {
-    // A movie an AS3 Loader holds keeps its root, as Flash Player 32 keeps it.
-    if (!(this.hosted && d === this.root)) {
-      this.loads.unloadMovie(d);
-    }
+    this.loads.unloadMovie(d);
+  }
+
+  /** What scripts have asked to unload by now unloaded (loads.ts). */
+  unloadsAsked(): void {
+    this.loads.unloadsAsked();
   }
 
   /** Level `n`'s clip, null where there is none. */
@@ -2143,12 +2152,44 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
+   * `target` unloaded, before it shows another movie or none: its
+   * children's unload events and its own run, and then all scripts gave it
+   * goes, whatever its attributes, its registered class too, as Flash
+   * Player 32 empties a clip: a function saved from what it showed finds
+   * nothing on it. False where an unload event removed it.
+   */
+  empty(target: MovieClip): boolean {
+    this.unload(target);
+    this.queue.run();
+    if (this.removed(target)) {
+      return false;
+    }
+
+    const face = target.avm1;
+    if (face !== null) {
+      for (const p of face.ownProperties()) {
+        face.remove(p);
+      }
+
+      face.define("__proto__", this.clipProto, avm1.DONT_ENUM | avm1.DONT_DELETE);
+      const watchers = face.watchers;
+      if (watchers !== null) {
+        watchers.length = 0;
+        watchers.changed?.(null);
+      }
+    }
+
+    this.clearEffects(target);
+    return true;
+  }
+
+  /**
    * What `target` was drawn with taken off, whether a script or its place
    * gave it, as Flash Player 32 empties a clip for a load, before its
    * onLoadStart, or for an unload; its place and colour stay. What a
    * script gives it from then on outlives the load.
    */
-  clearEffects(target: MovieClip): void {
+  private clearEffects(target: MovieClip): void {
     target.scrollRect = null;
     target.scroll = null;
     target.filters = [];
@@ -2274,18 +2315,44 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return targetOf(this, target ?? this.root, value, version);
   }
 
-  /** Where `d` and what is in it are, the paths their references keep. */
+  /** `d` leaving the display list: the paths references to it and to what is in it keep. */
   private markPaths(d: DisplayObject): void {
     this.capture.removed(d);
-    const native = d.avm1?.display;
-    if (native instanceof ClipNative && native.removedAt === null) {
-      native.removedAt = this.pathOf(d);
-    }
-
+    this.keepPath(d);
     if (d instanceof MovieClip || d instanceof ButtonObject) {
       for (let i = 0; i < d.children.length; i++) {
         this.markPaths(d.children[i]);
       }
+    }
+  }
+
+  /** What scripts got of `d` and of what is in it by now keeps its path, which a new name of `d`'s changes. */
+  renaming(d: DisplayObject): void {
+    // A level's name is in no path.
+    if (!this.levelNumbers.has(d)) {
+      this.keepGiven(d);
+      // What is at a path is another object from now on (ClipNative.live).
+      parentage.changes++;
+    }
+  }
+
+  private keepGiven(d: DisplayObject): void {
+    if (nativeOf(d)?.given) {
+      this.keepPath(d);
+    }
+
+    if (d instanceof MovieClip || d instanceof ButtonObject) {
+      for (const child of d.children) {
+        this.keepGiven(child);
+      }
+    }
+  }
+
+  /** The path references to `d` find a clip at once it is gone, where they have none yet. */
+  private keepPath(d: DisplayObject): void {
+    const native = nativeOf(d);
+    if (native !== null && native.kept === null) {
+      native.kept = this.pathOf(d);
     }
   }
 

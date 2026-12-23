@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type FetchRequest, platformCapabilities } from "../../../../packages/player/dist/hosts.js";
 import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
+import { flashAssembler, script } from "../../../avm1-script.ts";
+import * as w from "../../../swf-writer.ts";
 import { files, movie, play, take } from "./network.ts";
 
 test("the main SWF's URL query and flashvars are its root's variables before its first frame, the flashvars' names winning", async () => {
@@ -92,7 +94,85 @@ this.onEnterFrame = function () {
   assert.deepEqual(take(played), ["14 7"]);
 });
 
-test("a load into a level makes it, its _root and _target its own, and unloading it unloads what it shows a frame on", async () => {
+test("a loaded SWF's saved functions find its variables until the frame it is unloaded in ends, then none, and once its clip is gone those of what runs them", async () => {
+  // As Flash Player 32's projector traces it: a clip whose method it is runs it on itself, and a
+  // native, a getter's read, the focus's events or a timer on level 0.
+  const played = await play(
+    `marker = "root";
+var holder = createEmptyMovieClip("holder", 1);
+holder.loadMovie("child.swf");
+var other = createEmptyMovieClip("other", 2);
+other.marker = "other";
+var frames = 0;
+this.onEnterFrame = function () {
+  if (_global.read == undefined) {
+    return;
+  }
+  frames++;
+  if (frames == 2) {
+    holder.unloadMovie();
+    holder.late = "late";
+    trace("asked " + read() + " " + holder.late + " " + holder._totalframes);
+  }
+  if (frames == 3) {
+    trace("unloaded " + read() + " " + holder.late + " " + holder._totalframes);
+    holder.loadMovie("child.swf");
+    holder.unloadMovie();
+    holder.loadMovie("second.swf");
+  }
+  if (frames == 8) {
+    trace("loaded again " + read() + " " + holder.second);
+    holder.removeMovieClip();
+    other.read = read;
+    other.addProperty("got", read, null);
+    trace("removed " + read() + " " + other.read() + " " + read.call(other) + " " + other.got);
+    var plain = {read: read, toString: read};
+    trace(plain.read() + " " + plain);
+    createTextField("field", 3, 0, 0, 10, 10);
+    other.focusEnabled = true;
+    other.onSetFocus = focused;
+    other.onKillFocus = focused;
+    field.onSetFocus = focused;
+    Selection.setFocus(other);
+    Selection.setFocus(field);
+    Selection.setFocus(null);
+    other.told = told;
+    _global.timer = setInterval(other, "told", 1);
+    delete this.onEnterFrame;
+  }
+};`,
+    {
+      fetch: files({
+        "child.swf": movie(`marker = "child";
+_global.read = function () { return marker; };
+_global.told = function () { trace("timer " + marker + " " + this); clearInterval(timer); };
+_global.focused = function () { trace("focus " + marker + " " + this); };
+this.onUnload = function () { trace("unload " + marker + " " + read()); };`),
+        "second.swf": movie(`marker = "second"; second = true;`),
+      }),
+    },
+  );
+
+  for (let i = 0; i < 14; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), [
+    "asked child late 1",
+    "unload child child",
+    "unloaded undefined undefined 0",
+    "loaded again second true",
+    "removed root other root root",
+    "root root",
+    "focus root _level0.other",
+    "focus root _level0.other",
+    "focus root _level0.field",
+    "timer root _level0.other",
+  ]);
+});
+
+test("a load into a level makes it, its _root and _target its own, and unloading it empties it as the frame ends", async () => {
   const played = await play(
     `trace(typeof _level1);
 var mcl = new MovieClipLoader();
@@ -119,9 +199,9 @@ this.onUnload = function () { trace("unload " + this); };`),
   assert.deepEqual(take(played), [
     "_level1 _level1 / undefined -16384 -16383",
     "unloading _level1",
+    "unload _level1",
   ]);
   await played.deliver();
-  assert.deepEqual(take(played), ["unload _level1"]);
   played.player.tick();
   played.player.tick();
   assert.deepEqual(take(played), ["_level1 0 "]);
@@ -480,4 +560,160 @@ this.onEnterFrame = function () {
   }
 
   assert.deepEqual(lines, ["0 10", "10 10", "20 0", "30 0", "data 30 30", "30 30"]);
+});
+
+test("what scripts unloaded goes with the pointer's next button event; a key's, a field's and a listener's alone wait for the frame's end", async () => {
+  // As Flash Player 32's projector traces it, at a frame a second and the input between two.
+  const played = await play(
+    `var n = 0;
+ask = function (name) {
+  n++;
+  var clip = createEmptyMovieClip(name + n, 100 + n);
+  clip.onUnload = function () { trace("unload " + name); };
+  clip.unloadMovie();
+};
+var square = function (name, x) {
+  var clip = createEmptyMovieClip(name, 1 + x);
+  clip.beginFill(0);
+  clip.lineTo(9, 0);
+  clip.lineTo(9, 9);
+  clip.lineTo(0, 9);
+  clip._x = x;
+  return clip;
+};
+var asks = square("asks", 0);
+asks.onPress = function () { ask("press"); };
+asks.onRelease = function () { ask("release"); };
+square("idle", 10).onRollOver = function () { trace("over"); };
+createTextField("field", 60, 20, 0, 9, 9);
+field.type = "input";
+field.onSetFocus = function () { ask("focus"); };
+Mouse.addListener({onMouseDown: function () { ask("listener"); }});
+keyed.tabEnabled = false;
+stop();`,
+    {},
+    8,
+    [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "keyed",
+        clipActions: w.clipActions(8, [
+          {
+            events: 1 << 17,
+            key: 97,
+            actions: [...script(`_root.ask("key");`, 8)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+    ],
+  );
+  const { player } = played;
+  const pointer = player.pointer;
+  const keyboard = player.keyboard;
+  assert.ok(pointer && keyboard);
+  player.tick();
+  const press = (x: number) => {
+    pointer.handle("move", { x, y: 5 });
+    take(played);
+    pointer.handle("down", { x, y: 5, button: 0 });
+    const down = take(played);
+    pointer.handle("up", { x, y: 5, button: 0 });
+    const up = take(played);
+    player.tick();
+    return [down, up, take(played)];
+  };
+
+  assert.deepEqual(press(5), [["unload listener", "unload press"], ["unload release"], []]);
+  assert.deepEqual(press(15), [["unload listener"], [], []], "a clip of no onPress");
+  assert.deepEqual(press(25), [[], [], ["unload listener", "unload focus"]], "a field");
+  assert.deepEqual(press(35), [[], [], ["unload listener"]], "nothing");
+
+  keyboard.handle("down", { keyCode: 65, charCode: 97 });
+  assert.deepEqual(take(played), []);
+  player.tick();
+  assert.deepEqual(take(played), ["unload key"]);
+
+  // Tab's focus on the first in the order, and Enter's press of it.
+  keyboard.handle("down", { keyCode: 9, charCode: 9 });
+  keyboard.handle("down", { keyCode: 13, charCode: 13 });
+  assert.deepEqual(take(played), []);
+  player.tick();
+  assert.deepEqual(take(played), ["unload press", "unload release"]);
+});
+
+test("a clip a script never got but as a load's or the wheel's argument keeps the path it had then for its references", async () => {
+  // As Flash Player 32's projector traces it, for a load that no listener hears too.
+  const played = await play(
+    `duplicateMovieClip("source", "told", 1);
+duplicateMovieClip("source", "untold", 2);
+duplicateMovieClip("source", "wheeled", 3);
+duplicateMovieClip("source", "unseen", 4);
+var saved = {};
+var loader = new MovieClipLoader();
+loader.addListener({onLoadInit: function (clip) { saved.told = clip; }});
+loader.loadClip("child.swf", "_level0.told");
+loadMovie("child.swf", "_level0.untold");
+setProperty("wheeled", 0, 20);
+Mouse.addListener({onMouseWheel: function (delta, clip) { saved.wheeled = clip; }});
+var frames = 0;
+this.onEnterFrame = function () {
+  frames++;
+  if (frames == 3) {
+    setProperty("told", 13, "told2");
+    setProperty("untold", 13, "untold2");
+    setProperty("wheeled", 13, "wheeled2");
+    setProperty("unseen", 13, "unseen2");
+    saved.untold = untold2;
+    saved.unseen = unseen2;
+  }
+  if (frames == 4) {
+    var names = ["told", "untold", "wheeled", "unseen"];
+    for (var i = 0; i < 4; i++) {
+      removeMovieClip(names[i] + "2");
+      createEmptyMovieClip(names[i], 10 + i);
+      createEmptyMovieClip(names[i] + "2", 20 + i);
+      trace(saved[names[i]]);
+    }
+  }
+};`,
+    { fetch: files({ "child.swf": movie("stop();") }) },
+    8,
+    [
+      w.shape({
+        id: 1,
+        bounds: [0, 100, 0, 100],
+        fills: [0],
+        paths: [
+          {
+            fill1: 1,
+            commands: [
+              { move: [0, 0] },
+              { line: [100, 0] },
+              { line: [100, 100] },
+              { line: [0, 100] },
+              { line: [0, 0] },
+            ],
+          },
+        ],
+      }),
+      w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 2, name: "source" }),
+    ],
+  );
+
+  await played.deliver();
+  played.player.tick();
+  assert.equal(played.player.pointer?.wheel({ x: 22, y: 2 }, 3), true);
+  for (let i = 0; i < 4; i++) {
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), [
+    "_level0.told",
+    "_level0.untold",
+    "_level0.wheeled",
+    "_level0.unseen2",
+  ]);
 });

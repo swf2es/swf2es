@@ -1,0 +1,27 @@
+asked renamed after: after2 1 renamed after inner
+asked renamed before: before2 1 renamed before inner
+asked renamed and back: back 1 renamed and back inner
+asked its name taken: taken2 1 its name taken inner
+asked the taker: taken 1 the taker inner
+asked its parent renamed: parent2 1 its parent renamed inner
+asked a dot in its name: do.tted 1 a dot in its name inner
+asked its name emptied after:  1 its name emptied after inner
+asked what holds one of no name: holder 1 what holds one of no name undefined
+asked the lower of a name: same 1 the lower of a name inner
+asked the upper of a name: same 1 the upper of a name inner
+asked removed with a handler: handled 1 removed with a handler undefined
+asked made again: handled 1 made again inner
+unload removed with a handler
+next renamed after: after2 1 renamed after inner
+next renamed before: before2 0 undefined undefined
+next renamed and back: back 0 undefined undefined
+next its name taken: taken2 1 its name taken inner
+next the taker: taken 0 undefined undefined
+next its parent renamed: parent2 1 its parent renamed inner
+next a dot in its name: do.tted 0 undefined undefined
+next its name emptied after:  1 its name emptied after inner
+next what holds one of no name: holder 0 undefined undefined
+next the lower of a name: same 0 undefined undefined
+next the upper of a name: same 1 the upper of a name inner
+next removed with a handler: handled 0 undefined undefined
+next made again: handled 0 undefined undefined

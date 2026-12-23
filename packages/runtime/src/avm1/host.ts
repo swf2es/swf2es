@@ -24,6 +24,12 @@ export interface DisplayNative {
   /** The display object. */
   readonly target: Target;
   /**
+   * Whether a script has got the object, as a value or as the clip its code
+   * runs on: a reference to it keeps the path it had then, whatever it or a
+   * clip around it is renamed since (Flash Player 32).
+   */
+  given: boolean;
+  /**
    * `_root`, `_parent`, `_global` and `_levelN`, in the version's case; a
    * child by its instance name; a display property (`_x`...), in any case;
    * ABSENT for none of them.
@@ -46,8 +52,9 @@ export interface DisplayNative {
   path(): string;
   /**
    * The AVM1 object a reference to this one reaches now: itself, or once
-   * its display object is gone, the one placed at its path since (a clip's
-   * reference is its path in Flash), null where there is none.
+   * its display object is gone, the one now at the path it had as a script
+   * first got it (a clip's reference is its path in Flash), null where there
+   * is none.
    */
   live(): Avm1Object | null;
   /** GetProperty's property `index` (0 `_x` to 21 `_ymouse`), undefined for none. */

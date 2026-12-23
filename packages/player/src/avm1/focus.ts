@@ -22,7 +22,7 @@ import {
 } from "../display/display.js";
 import { focusBounds } from "../input/focus-highlight.js";
 import type { Avm1 } from "./avm1.js";
-import { nativeOf } from "./globals/MovieClip.js";
+import { give, nativeOf } from "./globals/MovieClip.js";
 import { stateOf } from "./globals/TextField.js";
 
 /** What the tab order reads of the movie's objects, their AS2 properties as code reads them. */
@@ -163,8 +163,8 @@ export class FocusTracker implements TabHost {
       return;
     }
 
-    const oldFace = old?.avm1 ?? null;
-    const newFace = d?.avm1 ?? null;
+    const oldFace = old && give(old);
+    const newFace = d && give(d);
     if (old !== null) {
       this.killed(old, newFace);
     }
@@ -211,14 +211,14 @@ export class FocusTracker implements TabHost {
   /** `old`'s onKillFocus(new), `next` the AS2 face of what took the focus, this movie's or another's. */
   killed(old: DisplayObject, next: avm1.Avm1Object | null): void {
     this.tell(old, (cx, face, version) => {
-      this.movie.rt.callMethod(cx, face, "onKillFocus", [next], version);
+      this.movie.rt.callMethod(cx, face, "onKillFocus", [next], version, undefined, false);
     });
   }
 
   /** `d`'s onSetFocus(old), `old` the AS2 face of what had the focus, this movie's or another's. */
   given(d: DisplayObject, old: avm1.Avm1Object | null): void {
     this.tell(d, (cx, face, version) => {
-      this.movie.rt.callMethod(cx, face, "onSetFocus", [old], version);
+      this.movie.rt.callMethod(cx, face, "onSetFocus", [old], version, undefined, false);
     });
   }
 
