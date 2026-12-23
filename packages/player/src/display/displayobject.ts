@@ -245,16 +245,42 @@ function scaled(to: number, from: number, x: number, y: number): [number, number
   return Number.isFinite(f) ? [x * f, y * f] : null;
 }
 
-/** The sine and cosine of `degrees`, exact at the quarter turns, where Flash's matrix has 0s and 1s and not the doubles' rounding (`replaces`). */
-function sinCos(degrees: number): [number, number] {
-  const quarters = degrees / 90;
-  if (Number.isInteger(quarters)) {
-    const k = ((quarters % 4) + 4) % 4;
-    return [[0, 1, 0, -1][k], [1, 0, -1, 0][k]];
+/** Flash's angles are whole 65536ths of a degree: a quarter turn, and a step of its sine table. */
+const QUARTER_TURN = 90 * 65536;
+const SINE_STEP = 65536 / 4;
+
+/** The sines of each quarter of a degree up to 90, and one past it, in 65536ths. */
+const SINES = Float64Array.from({ length: 362 }, (_, i) => Math.sin(i / 4 / DEGREES) * 65536);
+
+/**
+ * The sine of an angle in 65536ths of a degree, as Flash makes a rotation's:
+ * from a table of quarter degrees, between whose entries it goes only a
+ * quarter of the way to the next, as it takes the rest in degrees for the
+ * rest in steps. So 33.1 degrees has the sine 35717/65536, not 35789, and
+ * a whole or quarter degree the nearest 65536th to its own.
+ */
+function tableSine(angle: number): number {
+  const turn = 4 * QUARTER_TURN;
+  let a = ((angle % turn) + turn) % turn;
+  const negative = a >= 2 * QUARTER_TURN;
+  if (negative) {
+    a -= 2 * QUARTER_TURN;
   }
 
-  const r = degrees / DEGREES;
-  return [Math.sin(r), Math.cos(r)];
+  if (a > QUARTER_TURN) {
+    a = 2 * QUARTER_TURN - a;
+  }
+
+  const i = Math.floor(a / SINE_STEP);
+  const rest = (a - i * SINE_STEP) / 65536;
+  const sine = Math.round(SINES[i] + (SINES[i + 1] - SINES[i]) * rest) / 65536;
+  return negative ? 0 - sine : sine;
+}
+
+/** The sine and cosine Flash turns a matrix by `degrees` with (tableSine). */
+function sinCos(degrees: number): [number, number] {
+  const angle = Math.trunc(degrees * 65536);
+  return [tableSine(angle), tableSine(angle + QUARTER_TURN)];
 }
 
 /** Degrees into Flash's range, -180 to 180 with both ends kept as given; a NaN stays NaN. */
