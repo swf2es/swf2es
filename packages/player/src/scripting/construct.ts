@@ -41,10 +41,7 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
     // Its class is ready as the frame plays, its script run, as the frame's
     // tags have it in Flash; only the instance waits (`delayed_symbolclass`).
     const own = libraryOf(character, library);
-    const name = own.classes.get(character.id);
-    if (name) {
-      s.rt.classNamed(name, own.domain ?? null);
-    }
+    boundClass(s, own, character.id, own.domain ?? null);
 
     s.toConstruct.push({ display, character, library: own });
   };
@@ -90,10 +87,41 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
   library.sounds = s.timelineSounds;
 }
 
-/** The class a timeline's `character` is made as: the one SymbolClass binds it to, else its type's. */
+/**
+ * The class SymbolClass binds `id` to, or null for none. For one that is
+ * not defined, or whose script's initializer throws, Flash traces the
+ * error, dispatches no event, and has the symbol of no class from then on.
+ */
+function boundClass(
+  s: Scripting,
+  library: Library,
+  id: number,
+  domain: avm2.Domain | null,
+): AsObject | null {
+  const name = library.classes.get(id);
+  if (name === undefined) {
+    return null;
+  }
+
+  try {
+    const cls = s.rt.classNamed(name, domain) as AsObject | null | undefined;
+    // None: its script threw before, and runs again, as for getDefinition; still none while
+    // that script runs, where this is asked from within it.
+    return cls ?? (s.rt.definitionNamed(name, domain ?? s.rt.root, null) as AsObject | null);
+  } catch (error) {
+    library.classes.delete(id);
+    s.uncaughtErrors.hostAlone(error);
+    return null;
+  }
+}
+
+/** The class a timeline's `character` is made as: its own, else its type's. */
 function classOf(s: Scripting, library: Library, character: DisplayCharacter): AsObject {
-  const name = library.classes.get(character.id) ?? DEFAULT_CLASS[character.type];
-  return s.rt.classNamed(name, library.domain ?? null);
+  const domain = library.domain ?? null;
+  return (
+    boundClass(s, library, character.id, domain) ??
+    s.rt.classNamed(DEFAULT_CLASS[character.type], domain)
+  );
 }
 
 /**
@@ -447,12 +475,17 @@ function constructGoto(s: Scripting, goto: (typeof s.placing)[number]): void {
  * and then trace TypeError #2023 with the class's local name, call no
  * constructor, dispatch no UncaughtErrorEvent, and stop, a SWF a Loader
  * loads as the main one (measured). So the error is the host's alone, the
- * movie halts, and null is returned.
+ * movie halts, and null is returned. One that is not there, or whose
+ * initializer throws, leaves the root a MovieClip that plays, as any
+ * symbol's does (boundClass).
  */
 export function rootClass(s: Scripting, library: Library, domain: avm2.Domain): AsObject | null {
-  const name = library.classes.get(0);
-  const cls = s.rt.classNamed(name ?? "flash.display::MovieClip", domain);
-  if (name === undefined || extendsClass(cls, "flash.display::Sprite")) {
+  const cls = boundClass(s, library, 0, domain);
+  if (cls === null) {
+    return s.rt.classNamed("flash.display::MovieClip", domain);
+  }
+
+  if (extendsClass(cls, "flash.display::Sprite")) {
     return cls;
   }
 

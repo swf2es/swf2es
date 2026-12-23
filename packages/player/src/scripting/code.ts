@@ -417,9 +417,14 @@ export class Code {
       await capture;
     }
 
+    // One that throws is traced alone, no event's, and the SWF loads on, as in Flash.
     return () => {
       for (const run of runs) {
-        run();
+        try {
+          run();
+        } catch (error) {
+          this.s.uncaughtErrors.hostAlone(error);
+        }
       }
     };
   }
