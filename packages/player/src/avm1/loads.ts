@@ -388,6 +388,7 @@ export class MovieLoads {
       face.watchers?.changed?.(null);
     }
 
+    this.movie.clearEffects(target);
     this.movie.fill(target, new Avm1Swf(null, null, version, load.url, 0));
     this.tell(load, "onLoadStart", [face]);
     if (load.status !== "pending" || this.movie.removed(target)) {
@@ -599,6 +600,7 @@ export class MovieLoads {
     }
 
     this.movie.unload(d);
+    this.movie.clearEffects(d);
     this.movie.fill(
       d,
       new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0),

@@ -15,6 +15,7 @@ import type { AudioHost } from "../../../../packages/player/dist/media/audio.js"
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
 import {
+  scrollMovie,
   sendingMovie,
   sharedMovie,
   soundMovie,
@@ -84,6 +85,17 @@ async function play(movie: Uint8Array, url = "http://example.test/swf/main.swf")
   };
   return { player, scripting, lines, control, later, tick, until };
 }
+
+test("a loaded movie's clips are scrolled as the AS3 player renders", { skip }, async () => {
+  const p = await play(scrollMovie());
+  try {
+    p.control("load");
+    await p.until("avm1:scroll set 50");
+    await p.until("avm1:scroll 15 (x=20, y=10, w=15, h=12)");
+  } finally {
+    p.player.destroy();
+  }
+});
 
 test("a loaded movie's sounds play under SoundMixer: one transform, one stop, 32 channels", {
   skip,

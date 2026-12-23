@@ -6,7 +6,7 @@
 import type { Matrix as Linear } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { coefficient } from "../../../bitmap/ops.js";
-import { bounds, boundsIn, toStage } from "../../../display/bounds.js";
+import { bounds, boundsIn, toStage, unscrolledOnStage } from "../../../display/bounds.js";
 import {
   type DisplayObject,
   ShapeObject,
@@ -407,7 +407,9 @@ export function transformNatives(s: Scripting): avm2.Natives {
         const [x, y] = apply(toStage(d, s.stage), 0, 0);
         r = { xMin: x, yMin: y, xMax: x, yMax: y };
       } else {
-        r = boundsIn(d, s.stage, s.stage, true, true);
+        // A scrolled object's as without its scroll.
+        r =
+          (d.scroll && unscrolledOnStage(d, s.stage)) ?? boundsIn(d, s.stage, s.stage, true, true);
       }
 
       // Math.ceil gives -0 for an edge just left of 0, which Flash reports as 0.

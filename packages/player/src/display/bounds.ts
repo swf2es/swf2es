@@ -53,6 +53,13 @@ export function toStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
   return m;
 }
 
+/** toStage without `d`'s own scroll, which Flash's concatenatedMatrix leaves out, as pixelBounds does. */
+export function unscrolledToStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
+  const m = d.space ? d.placed : d.matrix;
+  const parent = d.parent;
+  return parent && parent !== stage ? concat(m, toStage(parent, stage)) : m;
+}
+
 /**
  * `d`'s bounds in its own space, its children's included: null for an
  * object with nothing in it. A scrolled object's are its scroll's size at
@@ -74,6 +81,16 @@ export function reportedBounds(d: DisplayObject, lines: boolean): Rect | null {
   return measure(d, lines, false, "reported");
 }
 
+/**
+ * `d`'s bounds on the stage as pixelBounds has them, null for nothing: all
+ * it holds, where it would lie without its own scroll; a scroll above it
+ * shifts them, and one in it counts as ever (the `scroll-hits` case).
+ */
+export function unscrolledOnStage(d: DisplayObject, stage: DisplayObject | null): Rect | null {
+  const r = measure(d, true, false, "reported", false);
+  return r && transformRect(r, unscrolledToStage(d, stage));
+}
+
 /** Extents for an offscreen render, including glyphs painted below a short embedded field. */
 export function paintBounds(d: DisplayObject, lines: boolean, drawn = false): Rect | null {
   return measure(d, lines, drawn, "paint");
@@ -84,9 +101,10 @@ function measure(
   lines: boolean,
   drawn: boolean,
   kind: "bounds" | "reported" | "paint",
+  scrolled = true,
 ): Rect | null {
   const scroll = d.scroll;
-  if (scroll) {
+  if (scroll && scrolled) {
     return { xMin: 0, yMin: 0, xMax: scroll.xMax - scroll.xMin, yMax: scroll.yMax - scroll.yMin };
   }
 
@@ -571,7 +589,7 @@ export function hitsPoint(
 
   if (!shape) {
     const [lx, ly] = apply(toLocal, x, y);
-    const r = reportedBounds(d, true);
+    const r = shownBounds(d);
     return r !== null && contains(r, lx, ly);
   }
 
@@ -1084,14 +1102,24 @@ function nearPolyline(points: number[], px: number, py: number, half: number): b
   return false;
 }
 
+/**
+ * `d`'s bounds as a hit test by them takes them, in its own space: a
+ * scrolled object's the rectangle it shows, which lies there as its points
+ * do, not that rectangle's size at the origin as getBounds has it (the
+ * `scroll-hits` case).
+ */
+export function shownBounds(d: DisplayObject): Rect | null {
+  return d.scroll ?? reportedBounds(d, true);
+}
+
 /** Whether the two objects' bounds in the stage's space overlap. */
 export function hitsObject(
   a: DisplayObject,
   b: DisplayObject,
   stage: DisplayObject | null,
 ): boolean {
-  const ra = reportedBounds(a, true);
-  const rb = reportedBounds(b, true);
+  const ra = shownBounds(a);
+  const rb = shownBounds(b);
   if (!ra || !rb) {
     return false;
   }

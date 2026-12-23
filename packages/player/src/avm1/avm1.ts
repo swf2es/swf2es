@@ -39,6 +39,7 @@ import {
   parentage,
   scrollMoved,
   TextObject,
+  takeScrolls,
   VideoObject,
 } from "../display/display.js";
 import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
@@ -97,6 +98,7 @@ import {
   DEPTH_BIAS,
   type Movie,
   movieClipClass,
+  NO_SCROLL,
   nativeOf,
   targetOf,
 } from "./globals/MovieClip.js";
@@ -252,6 +254,8 @@ export interface Avm1Options {
   quality?: { quality: string };
   /** A loaded movie draws and prints with the AS3 player's current renderer. */
   drawing?: { drawer: Drawer | null };
+  /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
+  scrolled?: Set<DisplayObject>;
   /**
    * fscommand's commands, as a plug-in passed them to its page. Without
    * one, "quit" stops the SWF after its frame, as a projector quits and
@@ -483,6 +487,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private ownQuality = "HIGH";
   private readonly sharedQuality: { quality: string } | null;
   private readonly drawing: { drawer: Drawer | null };
+  /** The clips whose scrollRect was set since the stage last rendered, which it takes effect at. */
+  readonly scrollsSet: Set<DisplayObject>;
   focusRect = true;
   soundBufferTime = 5;
   newInvalidBounds = false;
@@ -580,6 +586,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.sharedQuality = options.quality ?? null;
     // A Loader may attach a movie before its host has a renderer.
     this.drawing = options.drawing ?? { drawer: null };
+    this.scrollsSet = options.scrolled ?? new Set();
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
     this.moduleCache = options.moduleCache ?? null;
@@ -1225,6 +1232,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } finally {
       this.timers.end();
     }
+  }
+
+  /** The stage renders once a frame has run: the scroll rectangles set since take effect, as Flash's do. */
+  render(): void {
+    takeScrolls(this.scrollsSet);
   }
 
   /** The fields whose scroll a script, new text or a caret may have moved since the frame began. */
@@ -2073,6 +2085,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.realm.removals++;
     target.replaceTimeline(swf.library?.root ?? frames, swf.library ?? target.library);
+
     // Level 0's SWF is the main one, whose version and size the movie gives; the frame rate
     // stays the first's.
     if (target === this.root) {
@@ -2091,6 +2104,24 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       native.loaded = false;
       native.unloaded = false;
       native.pending = false;
+    }
+  }
+
+  /**
+   * What `target` was drawn with taken off, whether a script or its place
+   * gave it, as Flash Player 32 empties a clip for a load, before its
+   * onLoadStart, or for an unload; its place and colour stay. What a
+   * script gives it from then on outlives the load.
+   */
+  clearEffects(target: MovieClip): void {
+    target.scrollRect = null;
+    target.scroll = null;
+    target.filters = [];
+    target.setBlendMode("normal");
+    target.setCachedAsBitmap(false);
+    const native = nativeOf(target);
+    if (native !== null) {
+      native.scrollRect = NO_SCROLL;
     }
   }
 

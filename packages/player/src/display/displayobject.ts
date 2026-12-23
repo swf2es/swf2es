@@ -1214,6 +1214,16 @@ export function blendsBelow(mode: string): boolean {
   return mode !== "normal" && mode !== "layer";
 }
 
+/** The stage renders: the scrollRects set since it last did, of the objects in `set`, take effect. */
+export function takeScrolls(set: Set<DisplayObject>): void {
+  for (const d of set) {
+    d.scroll = d.scrollRect;
+    d.invalidate(TRANSFORM);
+  }
+
+  set.clear();
+}
+
 /** The root `d` is under, or is: the nearest display object up from it that carries a LoaderInfo; null under none, as for one a script made and did not add. */
 export function rootOf(d: DisplayObject): DisplayObject | null {
   for (let o: DisplayObject | null = d; o; o = o.parent) {

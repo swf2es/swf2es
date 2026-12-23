@@ -685,6 +685,16 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Where hit tests by bounds and pixelBounds have a scrolled object (scripts/ScrollHits.as).
+    name: "scroll-hits",
+    swf: (abc) => bare(abc, 1, "ScrollHits", 200, 150),
+    script: "ScrollHits",
+    frames: 5,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     // Drawn bitmaps unshown for longer than an idle texture is kept, then read and shown
     // (scripts/DrawIdle.as).
     name: "draw-idle",

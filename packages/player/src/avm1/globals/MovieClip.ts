@@ -11,7 +11,13 @@
 import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import { hitsObject, hitsPoint, reportedBounds, toStage } from "../../display/bounds.js";
+import {
+  hitsObject,
+  hitsPoint,
+  reportedBounds,
+  shownBounds,
+  toStage,
+} from "../../display/bounds.js";
 import {
   ButtonObject,
   type DisplayObject,
@@ -28,7 +34,7 @@ import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
 import { drawingMethods } from "./drawing.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
-import { assignTransform, type GeomHost, transformOf } from "./geom.js";
+import { assignTransform, type GeomHost, makeGeom, transformOf } from "./geom.js";
 import { formVars } from "./LoadVars.js";
 
 type Value = avm1.Value;
@@ -74,6 +80,8 @@ export interface Movie extends GeomHost {
   newInvalidBounds: boolean;
   /** The filter objects `filters` reads, once flash.filters is made. */
   readonly filterFaces: FilterFaces | null;
+  /** The objects whose scrollRect was set since the stage last rendered. */
+  readonly scrollsSet: Set<DisplayObject>;
   /** The pointer's position on the stage. */
   readonly mouseX: number;
   readonly mouseY: number;
@@ -757,6 +765,8 @@ export class ClipNative implements avm1.DisplayNative {
    */
   walked = -1;
   gone = false;
+  /** The last rectangle its `scrollRect` was set to, which one cleared comes back to. */
+  scrollRect: Rect = NO_SCROLL;
   /** A clip's clip actions, from its place or the clip it duplicates; null for none. */
   handlers: Handler[] | null = null;
   /** The events of clip actions Flash could not read, which stop the SWF as one comes. */
@@ -970,6 +980,70 @@ export function cacheAsBitmapProperty(
   });
 }
 
+/** The rectangle of a `scrollRect` never set to one. */
+export const NO_SCROLL: Rect = Object.freeze({ xMin: 0, yMin: 0, xMax: 0, yMax: 0 });
+
+/** A Rectangle's properties, in the order `scrollRect` reads them. */
+const RECT_NAMES = ["x", "y", "width", "height"];
+
+/**
+ * A clip's `scrollRect` on MovieClip's prototype, as Flash Player 32 keeps
+ * it: whether it has one, which any value but undefined and null gives it,
+ * and the rectangle, which only an object with x, y, width and height of
+ * its own sets; so a value that is no rectangle brings back the last one,
+ * all 0 before any. Each is cut to a whole pixel and kept in twips, 32 bits
+ * of them, and a property with a getter is 0, unasked. Set, it takes effect
+ * as the stage next renders, and leaves the timeline moving the clip.
+ */
+function scrollRectProperty(movie: Movie, proto: avm1.Avm1Object): void {
+  const p = proto.add("scrollRect", undefined, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
+  p.get = movie.realm.method((self, _, version) => {
+    const r = clipOf(self)?.scrollRect;
+    if (!r) {
+      return undefined;
+    }
+
+    const values = [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin].map((n) => n | 0);
+    const made = makeGeom(movie.realm, "Rectangle", values, version);
+    return made instanceof avm1.Avm1Object ? made : undefined;
+  });
+  p.set = movie.realm.method((self, args, version) => {
+    const clip = clipOf(self);
+    const native = clip && nativeOf(clip);
+    if (!native) {
+      return undefined;
+    }
+
+    const value = args[0];
+    if (value === undefined || value === null) {
+      clip.scrollRect = null;
+    } else {
+      native.scrollRect = rectOf(value, version) ?? native.scrollRect;
+      clip.scrollRect = native.scrollRect;
+    }
+
+    movie.scrollsSet.add(clip);
+    return undefined;
+  });
+}
+
+/** An object's own x, y, width and height as `scrollRect` keeps them; null for anything without the four. */
+function rectOf(value: Value, version: number): Rect | null {
+  if (!(value instanceof avm1.Avm1Object)) {
+    return null;
+  }
+
+  const own = RECT_NAMES.map((name) => value.exact(name));
+  if (own.includes(undefined)) {
+    return null;
+  }
+
+  const [x, y, width, height] = own.map(
+    (p) => ((castInt(avm1.toNumber(p?.value, version)) * 20) | 0) / 20,
+  );
+  return { xMin: x, yMin: y, xMax: x + width, yMax: y + height };
+}
+
 /** The display object a method's argument names from `start`: a clip's AVM1 object, or a path. */
 export function targetOf(
   movie: Movie,
@@ -1102,7 +1176,7 @@ export function movieClipClass(movie: Movie): {
           return hitsPoint(clip, sx, sy, true, stage);
         }
 
-        const r = reportedBounds(clip, true);
+        const r = shownBounds(clip);
         return r !== null && contains(transformRect(r, toStage(clip, stage)), sx, sy);
       }
 
@@ -1253,6 +1327,7 @@ export function movieClipClass(movie: Movie): {
   );
   blendModeProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
   cacheAsBitmapProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
+  scrollRectProperty(movie, proto);
   // A BitmapData, disposed or not, at a depth; anything else does nothing. pixelSnapping is
   // not read (Ruffle).
   method("attachBitmap", avm1.VERSION_8, (clip, args, version) => {
