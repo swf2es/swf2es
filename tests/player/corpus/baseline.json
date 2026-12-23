@@ -318,7 +318,7 @@
   "avm1/hittest_lockroot": {"matched":15,"lines":15,"traced":15,"error":null},
   "avm1/hittest_morph": {"matched":70,"lines":70,"traced":70,"error":null},
   "avm1/hittest_morph_input": {"matched":1,"lines":1,"traced":1,"error":null},
-  "avm1/hittest_winding_rule": {"matched":9,"lines":12,"traced":12,"error":null},
+  "avm1/hittest_winding_rule": {"matched":12,"lines":12,"traced":12,"error":null},
   "avm1/infinite_recursion_function": {"matched":4,"lines":4,"traced":4,"error":null},
   "avm1/infinite_recursion_function_in_setter": {"matched":131,"lines":131,"traced":131,"error":null},
   "avm1/infinite_recursion_virtual_property": {"matched":67,"lines":67,"traced":67,"error":null},
