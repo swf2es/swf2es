@@ -92,6 +92,11 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     o.$format ??= emptyFormat();
     return o.$format;
   };
+  /** What a field takes of a TextFormat, which keeps all 32 bits of its colour: a field's has 24. */
+  const fieldFormat = (o: AsObject): PartialFormat => {
+    const format = formatOf(o);
+    return format.color === null ? format : { ...format, color: format.color & 0xffffff };
+  };
   /** A TextFormat object of `values`. */
   const textFormat = (values: PartialFormat): AsObject => {
     const o = s.rt.construct(s.rt.classNamed("flash.text::TextFormat")) as AsObject;
@@ -164,7 +169,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       return formatOf(this).color;
     }
     set color(v: Value) {
-      formatOf(this).color = v === null || v === undefined ? null : rounded(s.rt.toNumber(v));
+      formatOf(this).color = v === null || v === undefined ? null : s.rt.toInt(v);
     }
     get bold(): Value {
       return formatOf(this).bold;
@@ -262,12 +267,16 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
           return stop >= -0x80000000 && stop <= 0x7fffffff ? stop : -0x80000000;
         }) ?? null;
     }
-    // An unknown display is null, as adl leaves it.
+    // An unknown display is null, as adl leaves it, and null is refused.
     get display(): Value {
       return formatOf(this).display;
     }
     set display(v: Value) {
-      const value = v === null || v === undefined ? null : s.rt.toString(v);
+      if (v === null || v === undefined) {
+        throw s.rt.error("TypeError", 2007, "display");
+      }
+
+      const value = s.rt.toString(v);
       formatOf(this).display =
         value === "block" || value === "inline" || value === "none" ? value : null;
     }
@@ -382,7 +391,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
     }
     /** Every character's colour and the default's, as adl sets them. */
     set textColor(v: Value) {
-      const color = s.rt.toUint(v);
+      const color = s.rt.toUint(v) & 0xffffff;
       const model = this.$display.model;
       model.defaultFormat = { ...model.defaultFormat, color };
       const change = emptyFormat();
@@ -403,7 +412,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
       }
 
       const model = this.$display.model;
-      model.defaultFormat = applied(model.defaultFormat, formatOf(v as AsObject));
+      model.defaultFormat = applied(model.defaultFormat, fieldFormat(v as AsObject));
       this.$display.defaultFormatPending = true;
     }
     getTextFormat(begin: Value = -1, end: Value = -1): Value {
@@ -420,7 +429,7 @@ export function textFieldNatives(s: Scripting): avm2.Natives {
 
       const field = this.$display;
       const [b, e] = range(field, begin, end);
-      field.model.setFormat(formatOf(format as AsObject), b, e);
+      field.model.setFormat(fieldFormat(format as AsObject), b, e);
       changed(this);
     }
 

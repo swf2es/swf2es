@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["oracle/avmplus/**"],
-  "ignoreBinaries": ["import", "magick", "openssl", "prlimit", "wine", "zig"],
+  "ignoreBinaries": ["import", "magick", "nvidia-smi", "openssl", "prlimit", "wine", "zig"],
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true

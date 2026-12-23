@@ -14,6 +14,20 @@ import { nativeWindowOf } from "./NativeWindow.js";
 
 type Value = avm2.Value;
 
+/** What quality may be set to, and what it is then. */
+const QUALITIES = new Map([
+  ["LOW", "LOW"],
+  ["MEDIUM", "MEDIUM"],
+  ["HIGH", "HIGH"],
+  ["BEST", "BEST"],
+  ["8X8", "8X8"],
+  ["8X8LINEAR", "8X8"],
+  ["16X16", "16X16"],
+  ["16X16LINEAR", "16X16"],
+  ["AUTOLOW", "LOW"],
+  ["AUTOHIGH", "HIGH"],
+]);
+
 export function stageNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
@@ -96,11 +110,18 @@ export function stageNatives(s: Scripting): avm2.Natives {
       return s.quality;
     }
 
+    /** In any case; what is none of them leaves it as it was, without an error. */
     set quality(v: Value) {
-      const quality = String(v).toUpperCase();
-      const changed = quality !== s.quality;
-      s.quality = quality;
-      qualitySet(changed);
+      if (v == null) {
+        throw s.rt.error("TypeError", 2007, "quality");
+      }
+
+      const quality = QUALITIES.get(s.rt.toString(v).toUpperCase());
+      if (quality !== undefined) {
+        const changed = quality !== s.quality;
+        s.quality = quality;
+        qualitySet(changed);
+      }
     }
 
     get displayState(): string {

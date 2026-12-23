@@ -1,0 +1,190 @@
+  made rgone in root1 {} | 
+  added rgone {} | 
+  addedToStage rgone {} | 
+  made mgone in m {} | 
+  added mgone {} | 
+  addedToStage mgone {} | 
+  made xgone in x {} | 
+  added xgone {} | 
+  addedToStage xgone {} | 
+  made ygone in y {} | 
+  added ygone {} | 
+  addedToStage ygone {} | 
+  made ngone in n {} | 
+  added ngone {} | 
+  addedToStage ngone {} | 
+  made a in named {} | 
+  added a {} | 
+  addedToStage a {} | 
+  made b in named {a=a} | 
+  added b {a=a} | 
+  addedToStage b {a=a} | 
+removed a on 1
+removed xgone | x1 y1 m1 n1 root11
+removed ygone | x2 y1 m1 n1 root11
+removed mgone | x2 y2 m1 n1 root11
+removed ngone | x2 y2 m2 n1 root11
+removed rgone | x2 y2 m2 n2 root11
+frame 1: 2 [,b,] {a=null b=b}
+  before rearly | x2 y2 m2 n2 root12
+  made in2 in rearly {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in rearly {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after rearly | x2 y2 m2 n2 root12
+added rearly | x2 y2 m2 n2 root12
+  before mearly | x2 y2 m2 n2 root12
+  made in2 in mearly {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in mearly {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after mearly | x2 y2 m2 n2 root12
+added mearly | x2 y2 m2 n2 root12
+  before xearly | x2 y2 m2 n2 root12
+  made in2 in xearly {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in xearly {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after xearly | x2 y2 m2 n2 root12
+added xearly | x2 y2 m2 n2 root12
+  before xlate | x2 y2 m2 n2 root12
+  made in2 in xlate {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in xlate {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after xlate | x2 y2 m2 n2 root12
+added xlate | x2 y2 m2 n2 root12
+  before yearly | x2 y2 m2 n2 root12
+  made in2 in yearly {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in yearly {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after yearly | x2 y2 m2 n2 root12
+added yearly | x2 y2 m2 n2 root12
+  before ylate | x2 y2 m2 n2 root12
+  made in2 in ylate {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in ylate {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after ylate | x2 y2 m2 n2 root12
+added ylate | x2 y2 m2 n2 root12
+  before mlate | x2 y2 m2 n2 root12
+  made in2 in mlate {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in mlate {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after mlate | x2 y2 m2 n2 root12
+added mlate | x2 y2 m2 n2 root12
+  before nearly | x2 y2 m2 n2 root12
+  made in2 in nearly {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in nearly {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after nearly | x2 y2 m2 n2 root12
+added nearly | x2 y2 m2 n2 root12
+  before nlate | x2 y2 m2 n2 root12
+  made in2 in nlate {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in nlate {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after nlate | x2 y2 m2 n2 root12
+added nlate | x2 y2 m2 n2 root12
+  made d in named {a=null b=b} | x2 y2 m2 n2 root12
+  added d {a=null b=b} | x2 y2 m2 n2 root12
+  addedToStage d {a=null b=b} | x2 y2 m2 n2 root12
+  made c in named {a=null b=b d=d} | x2 y2 m2 n2 root12
+  added c {a=null b=b d=d} | x2 y2 m2 n2 root12
+  addedToStage c {a=null b=b d=d} | x2 y2 m2 n2 root12
+  before rlate | x2 y2 m2 n2 root12
+  made in2 in rlate {} | x2 y2 m2 n2 root12
+  added in2 {} | x2 y2 m2 n2 root12
+  addedToStage in2 {} | x2 y2 m2 n2 root12
+  made in4 in rlate {in2=in2} | x2 y2 m2 n2 root12
+  added in4 {in2=in2} | x2 y2 m2 n2 root12
+  addedToStage in4 {in2=in2} | x2 y2 m2 n2 root12
+  after rlate | x2 y2 m2 n2 root12
+added rlate | x2 y2 m2 n2 root12
+removed b on 2
+removed xearly | x1 y2 m2 n2 root12
+removed xlate | x1 y2 m2 n2 root12
+removed yearly | x1 y1 m2 n2 root12
+removed ylate | x1 y1 m2 n2 root12
+removed mearly | x1 y1 m1 n2 root12
+removed mlate | x1 y1 m1 n2 root12
+removed nearly | x1 y1 m1 n1 root12
+removed nlate | x1 y1 m1 n1 root12
+frame 2: 3 [d,c] {a=null b=null c=c d=d}
+  made mgone in m {mearly=null mgone=null mlate=null} | x1 y1 m1 n1 root13
+  added mgone {mearly=null mgone=null mlate=null} | x1 y1 m1 n1 root13
+added mgone | x1 y1 m1 n1 root13
+  addedToStage mgone {mearly=null mgone=null mlate=null} | x1 y1 m1 n1 root13
+  made xgone in x {xearly=null xgone=null xlate=null} | x1 y1 m1 n1 root13
+  added xgone {xearly=null xgone=null xlate=null} | x1 y1 m1 n1 root13
+added xgone | x1 y1 m1 n1 root13
+  addedToStage xgone {xearly=null xgone=null xlate=null} | x1 y1 m1 n1 root13
+  made ygone in y {yearly=null ygone=null ylate=null} | x1 y1 m1 n1 root13
+  added ygone {yearly=null ygone=null ylate=null} | x1 y1 m1 n1 root13
+added ygone | x1 y1 m1 n1 root13
+  addedToStage ygone {yearly=null ygone=null ylate=null} | x1 y1 m1 n1 root13
+  made ngone in n {nearly=null ngone=null nlate=null} | x1 y1 m1 n1 root13
+  added ngone {nearly=null ngone=null nlate=null} | x1 y1 m1 n1 root13
+added ngone | x1 y1 m1 n1 root13
+  addedToStage ngone {nearly=null ngone=null nlate=null} | x1 y1 m1 n1 root13
+removed xgone | x1 y1 m1 n1 root13
+removed ygone | x2 y1 m1 n1 root13
+removed mgone | x2 y2 m1 n1 root13
+removed ngone | x2 y2 m2 n1 root13
+frame 3: 4 [d,,c] {a=null b=null c=c d=d}
+frame 4: 5 [d,e,c] {a=null b=null c=c d=d e=e}
+removed c on 1
+frame 5: 1 [d,e] {a=null b=null c=null d=d e=e}
+removed d on 1
+frame 6: 2 [,e,] {a=null b=null c=null d=null e=e}
+removed e on 2
+sent to 4, on 4
+frame 7: 4 [d,e,c] {a=null b=null c=c d=d e=null}
+frame 8: 5 [d,e,c] {a=null b=null c=c d=d e=null}
+removed c on 1
+frame 9: 1 [d,e] {a=null b=null c=null d=d e=null}
+removed d on 1
+frame 10: 2 [,e,] {a=null b=null c=null d=null e=null}
+removed e on 2
+removed c on 1
+sent to 1, on 1
+removed d on 1
+removed b on 2
+frame 11: 3 [,] {a=null b=null c=null d=null e=null}
+frame 12: 4 [d,,c] {a=null b=null c=c d=d e=null}
+frame 13: 5 [d,e,c] {a=null b=null c=c d=d e=e}
+removed c on 1
+frame 14: 1 [d,e] {a=null b=null c=null d=d e=e}
+removed d on 1
+frame 15: 2 [,e,] {a=null b=null c=null d=null e=e}
+removed e on 2
+sent to 2, on 2
+frame 16: 3 [d,c] {a=null b=null c=c d=d e=null}
+frame 17: 4 [d,,c] {a=null b=null c=c d=d e=null}
+frame 18: 5 [d,e,c] {a=null b=null c=root1 e=e}
+removed c on 1
+frame 19: 1 [d,e] {a=null b=null c=null e=e}
+removed d on 1
+frame 20: 2 [,e,] {a=null b=null c=null e=e}
+removed e on 2

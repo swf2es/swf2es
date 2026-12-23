@@ -2234,6 +2234,57 @@ look("asked");`;
 }
 
 /**
+ * The enterFrame events of clips that `unloadMovie` emptied, counted: a
+ * placed one's own, and a handler that a script gives `made` once it is
+ * empty, its first one gone.
+ */
+function avm1EmptiedFrames(version: number): Uint8Array {
+  const count = (name: string) =>
+    `_root.${name}Count = (_root.${name}Count == undefined ? 0 : _root.${name}Count) + 1;`;
+  const state = `trace(placed._currentframe + "/" + placed._totalframes + " placed " + placedCount + ", made " + madeCount + ", later " + laterCount);`;
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 7,
+    tags: [
+      w.fileAttributes(false),
+      w.sprite(1, 2, [w.showFrame(), w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "placed",
+        clipActions: w.clipActions(version, [
+          {
+            events: 1 << 1,
+            actions: [...script(count("placed"), version)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+      as1(
+        `createEmptyMovieClip("made", 1).onEnterFrame = function() { ${count("made")} };`,
+        version,
+      ),
+      w.showFrame(),
+      w.showFrame(),
+      as1(`${state} placed.unloadMovie(); made.unloadMovie();`, version),
+      w.showFrame(),
+      as1(`${state} made.onEnterFrame = function() { ${count("later")} };`, version),
+      w.showFrame(),
+      as1(state, version),
+      w.showFrame(),
+      as1(state, version),
+      w.showFrame(),
+      as1(`${state} stop();`, version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * Clips scrolled by scrollRect, which a script sets and the next render
  * applies: `level` follows its ball as a game's view does; `half` is drawn
  * at half its size from a rectangle of fractions; `moved` is moved by the
@@ -5534,6 +5585,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1UnloadPaths(version),
       traced: true,
       frames: 4,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-emptied-frames-swf${version}`,
+      swf: avm1EmptiedFrames(version),
+      traced: true,
+      frames: 7,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,

@@ -217,32 +217,49 @@ that fails leaves unused, as Flash Player 32's projector and adl number
 them (`tests/unit/player/scripting/name-order.ts`). A timeline child the
 SWF names takes none, nor does the main SWF's root, `root1`, and the
 stage has no name (`instance-names`).
-Only a name from the SWF gives its parent a property of it.
+Only a name from the SWF gives its parent a property of it, set once the
+child's `ADDED` and `ADDED_TO_STAGE` are told, so their listeners do not
+find it yet, and to null as the timeline takes the child off, whatever a
+script gave it since, but one it deleted. An AS3 child keeps the name it was
+made with: a tag that moves it, or a loop's place that keeps it, names it
+anew to no effect (`playhead-events`).
 
 ## The frame
 
-A frame runs in the order Flash runs one, which the Flash oracle fixed
-case by case: the timelines advanced, which places children and
-constructs their classes as it goes; `ENTER_FRAME`; `FRAME_CONSTRUCTED`;
-the frame scripts `addFrameScript` registered, once for each frame a clip
-enters and again for what a script's goto changes; `EXIT_FRAME`; `RENDER`
-when a script invalidated the stage; then the frame is drawn. The first
-frame, after the document class is constructed, has no `ENTER_FRAME`
-(`events`). The frame events are broadcasts: each display object that
-listens hears its own, on the display list or not, in the order the
-objects first listened, with no capture or bubble phase. And `SymbolClass`
-binds its classes after an eager `DoABC` has run its initializer, so an
-instance that initializer makes of a bound class has no timeline children,
-and one the constructor makes has (`init`). A goto a frame script asks for
-waits until the script returns: `currentFrame` and the children read as
-before it through the rest of the script, then the jump happens and the
-frame it lands on has its script run in the same phase (`gotos`), before
-the script of any child the jump placed, which is constructed with its
-parent already on the landing frame (`gotoChild`); a goto from anywhere
-else happens at once. All the timelines advance before any frame script
-runs, parents' scripts before their children's (`nested`); the clips
-whose scripts are to run are fixed as the phase begins, so one a script
-removes still runs its own (`loads`, `orphans`).
+A frame runs in the order Flash runs one, which the Flash oracle fixed case
+by case: the timelines advanced, which places children and constructs their
+classes as it goes; `ENTER_FRAME`; `FRAME_CONSTRUCTED`; the frame scripts
+`addFrameScript` registered, once for each frame a clip enters and again for
+what a script's goto changes; `EXIT_FRAME`; `RENDER` when a script
+invalidated the stage; then the frame is drawn. The first frame, after the
+document class is constructed, has no `ENTER_FRAME` (`events`). Flash keeps
+one list of all its clips, whatever the display list holds them in, and
+advances them the last made first: a timeline's as its tags place them, a
+placed clip's first frame's children before the next tag, one that is a
+state of two buttons once, one off the list among them (`advance-order`). A
+clip's `currentFrame` moves once its frame's tags have run: a `REMOVED`
+listener reads the frame before, on the clip and those it is in, and a goto
+it asks for starts from there. A goto forward runs each frame's tags so, and
+a rewind reads the frame it goes to already. What the frames placed is then
+constructed down the display list, in its children's order, whatever order
+it was placed in (`playhead-events`). A clip of no symbol has no timeline at
+all, and `currentFrame` 0, and `isPlaying` is what the last call that plays
+or stops the clip left, false before any (`clips-playing`). The frame events
+are broadcasts: each display object that listens hears its own, on the
+display list or not, in the order the objects first listened, with no
+capture or bubble phase. And `SymbolClass` binds its classes after an eager
+`DoABC` has run its initializer, so an instance that initializer makes of a
+bound class has no timeline children, and one the constructor makes has
+(`init`). A goto a frame script asks for waits until the script returns:
+`currentFrame` and the children read as before it through the rest of the
+script, then the jump happens and the frame it lands on has its script run
+in the same phase (`gotos`), before the script of any child the jump placed,
+which is constructed with its parent already on the landing frame
+(`gotoChild`); a goto from anywhere else happens at once. All the timelines
+advance before any frame script runs, parents' scripts before their
+children's (`nested`); the clips whose scripts are to run are fixed as the
+phase begins, so one a script removes still runs its own (`loads`,
+`orphans`).
 
 So are the scripts the walk runs. A script `addFrameScript` registers for
 the frame its clip is on while frame scripts run is not the walk's: the
@@ -309,35 +326,37 @@ frame whose scripts only stop their clips or set properties takes one. The
 checked build's tests (`pnpm test:checked`) run each round left out
 anyway and fail if it finds anything to do.
 
-A round walks only where a script may be due. A clip is due when its
-frame is not the one whose script last ran (`scriptedFrame`); one that
-becomes due marks itself and everything a round walks to reach it
-(`markScriptsDue`): its parents, the buttons it is a state of (a state a
-button does not show has no parent), and its orphan entry, up to a clip
-or button marked already. A child put under a container carries its mark
-up, and so does a state given to a button, or a button made to run its
-states' first scripts. A round passes by an orphan, a root or a clip not
-marked with all it holds, and leaves the mark on what it walks only where
-a clip due is at or under it, as one whose script is yet to run must be
-found by a round inside its own. Its queue is the whole walk's but for
-the clips not due as it walks, which would run nothing there unless a
-script made them due before their turn: a goto does, but from version 10
-its cycle runs their script at once. A clip of a SWF before version 10,
-whose gotos run no cycle, is listed by every round, due or not, as the
-whole walk lists it (`listedAlways`): it is marked as it is made alive,
-and its mark stays, so a game that loads older asset SWFs walks those
-clips and what leads to them, not everything: with `walk-bench.ts --old
-50` (650 such clips) a menu of `--orphans 300 --menu 50` went from 58 to
-3.5 ms, and with `--old 200` (2,600) from 65 to 11 ms. After an overflow and
-without a stage, rounds walk everything; a button being made has all
-under it walked, as its round may be the only one to reach it. Once its orphans
-held no script due, a menu of buttons a script makes, each running the
-frame scripts due, no longer walks them all for each: in
-`walk-bench.ts --orphans 300 --menu 50` a menu went from 56 to 1.5 ms,
-and a tick from 550 to 350 µs; with `--orphans 1000 --menu 200`, from
-about 560 to 5.2 ms. The checked build walks every round both
-ways, and fails unless the walk of what is marked lists the clips due in
-the whole walk's order and each of the others runs nothing in its turn.
+A round walks only where a script may be due. A clip is due from when it
+moves until its frame's script ran (`scriptedFrame`), though it is back
+on the frame it left before its scripts ran, as Flash has it
+(`script-again`); one that becomes due marks itself and everything a
+round walks to reach it (`markScriptsDue`): its parents, the buttons it
+is a state of (a state a button does not show has no parent), and its
+orphan entry, up to a clip or button marked already. A child put under a
+container carries its mark up, and so does a state given to a button, or
+a button made to run its states' first scripts. A round passes by an
+orphan, a root or a clip not marked with all it holds, and leaves the
+mark on what it walks only where a clip due is at or under it, as one
+whose script is yet to run must be found by a round inside its own. Its
+queue is the whole walk's but for the clips not due as it walks, which
+would run nothing there unless a script made them due before their turn:
+a goto does, but from version 10 its cycle runs their script at once. A
+clip of a SWF before version 10, whose gotos run no cycle, is listed by
+every round, due or not, as the whole walk lists it (`listedAlways`): it
+is marked as it is made alive, and its mark stays, so a game that loads
+older asset SWFs walks those clips and what leads to them, not
+everything: with `walk-bench.ts --old 50` (650 such clips) a menu of
+`--orphans 300 --menu 50` went from 58 to 3.5 ms, and with `--old 200`
+(2,600) from 65 to 11 ms. After an overflow and without a stage, rounds
+walk everything; a button being made has all under it walked, as its
+round may be the only one to reach it. Once its orphans held no script
+due, a menu of buttons a script makes, each running the frame scripts
+due, no longer walks them all for each: in `walk-bench.ts --orphans 300
+--menu 50` a menu went from 56 to 1.5 ms, and a tick from 550 to 350 µs;
+with `--orphans 1000 --menu 200`, from about 560 to 5.2 ms. The checked
+build walks every round both ways, and fails unless the walk of what is
+marked lists the clips due in the whole walk's order and each of the
+others runs nothing in its turn.
 
 The walk that finds the clips to advance goes by marks too
 (`advanceDue`, display/advance.ts), as most clips' advance does nothing:

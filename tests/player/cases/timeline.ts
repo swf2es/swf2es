@@ -53,6 +53,292 @@ function rewinds(as3: boolean): Uint8Array {
   });
 }
 
+// Clips in clips, x and y in m, and n, whose frame 2 takes a child off and
+// places two, the deeper first; and one of 5 frames, whose children change
+// names and depths. For scripts/PlayheadEvents.as.
+function playheadEvents(abc: Uint8Array): Uint8Array {
+  const show = w.showFrame();
+  const place = (depth: number, character: number, name: string) =>
+    w.place({ depth, character, name });
+  const level = (prefix: string, inner: Uint8Array[] = []) => [
+    place(5, 1, `${prefix}gone`),
+    ...inner,
+    show,
+    w.remove(5),
+    place(9, 2, `${prefix}late`),
+    place(1, 2, `${prefix}early`),
+    show,
+  ];
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 24,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [show, w.end()]),
+      w.sprite(2, 1, [place(4, 1, "in4"), place(2, 1, "in2"), show, w.end()]),
+      w.sprite(3, 2, [...level("x"), w.end()]),
+      w.sprite(4, 2, [...level("y"), w.end()]),
+      w.sprite(5, 2, [...level("m", [place(7, 4, "y"), place(6, 3, "x")]), w.end()]),
+      w.sprite(6, 2, [...level("n"), w.end()]),
+      w.sprite(7, 5, [
+        place(1, 1, "a"),
+        place(2, 1, "b"),
+        show,
+        w.place({ depth: 2, move: true, name: "moved", matrix: { tx: 20, ty: 0 } }),
+        w.remove(1),
+        place(3, 1, "c"),
+        place(1, 1, "d"),
+        show,
+        w.remove(2),
+        show,
+        place(2, 1, "e"),
+        show,
+        show,
+        w.end(),
+      ]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Kid"],
+        [2, "Holder"],
+        [7, "Named"],
+      ]),
+      ...level("r", [place(7, 6, "n"), place(6, 5, "m"), place(8, 7, "named")]),
+      ...Array.from({ length: 22 }, () => show),
+      w.end(),
+    ],
+  });
+}
+
+// A symbol of two frames, the second with another child, for scripts/AdvanceOrder.as.
+function advanceOrder(abc: Uint8Array): Uint8Array {
+  const show = w.showFrame();
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [show, w.end()]),
+      w.sprite(2, 1, [show, w.end()]),
+      w.sprite(3, 2, [
+        w.place({ depth: 1, character: 1, name: "kid" }),
+        show,
+        w.remove(1),
+        w.place({ depth: 2, character: 2 }),
+        show,
+        w.end(),
+      ]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [2, "Late"],
+        [3, "Two"],
+      ]),
+      show,
+      w.end(),
+    ],
+  });
+}
+
+// A root of 5 frames, and symbols of three frames and of one, for scripts/ClipsPlaying.as.
+function clipsPlaying(abc: Uint8Array): Uint8Array {
+  const show = w.showFrame();
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 3, [show, show, show, w.end()]),
+      w.sprite(2, 1, [show, w.end()]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Three"],
+        [2, "One"],
+      ]),
+      ...Array.from({ length: 5 }, () => show),
+      w.end(),
+    ],
+  });
+}
+
+/** A SWF of the clips `symbols` name, whose frames are lists of tags, and a root of `frames`. */
+function clipsOf(
+  abc: Uint8Array,
+  clips: [id: number, className: string | null, frames: Uint8Array[][]][],
+  frames: Uint8Array[][],
+  version = 30,
+): Uint8Array {
+  const shown = (list: Uint8Array[][]) => list.flatMap((tags) => [...tags, w.showFrame()]);
+  return w.swf({
+    version,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(true),
+      ...clips.map(([id, , list]) => w.sprite(id, list.length, [...shown(list), w.end()])),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        ...clips.flatMap(([id, name]): [number, string][] => (name ? [[id, name]] : [])),
+      ]),
+      ...shown(frames),
+      w.end(),
+    ],
+  });
+}
+
+const named = (depth: number, character: number, name: string) =>
+  w.place({ depth, character, name });
+
+// Three holders of a child each that goes elsewhere as it is told it is on the stage, one on
+// their first frame, the last of its children, and one on their third.
+function firstFrameMoved(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Mover", [[]]],
+      [3, "Holder", [[named(1, 1, "low"), named(2, 2, "mover")], [], [named(3, 2, "later")], []]],
+    ],
+    [[named(1, 3, "toStage"), named(2, 3, "toLayer"), named(3, 3, "off")]],
+  );
+}
+
+// Children named as a method of MovieClip's, an accessor of Sprite's without a setter and one of
+// the root's own whose setter throws at null, each a frame long, with others after them.
+function nameClash(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, null, Array.from({ length: 12 }, () => [])],
+    ],
+    [
+      [named(9, 2, "ticker")],
+      [named(1, 1, "play"), named(2, 1, "afterPlay")],
+      [w.remove(1), w.remove(2), named(3, 1, "graphics"), named(4, 1, "afterGraphics")],
+      [w.remove(3), w.remove(4), named(5, 1, "picky"), named(6, 1, "afterPicky")],
+      [w.remove(5), w.remove(6)],
+    ],
+  );
+}
+
+/**
+ * Clips that throw as they are made, and refuse a child's name, on the
+ * root, on clips' first and later frames, in a button's states and made
+ * by a script (ChildErrors.as).
+ */
+function childErrors(abc: Uint8Array): Uint8Array {
+  const holder = [
+    [named(1, 2, "a"), named(2, 2, "x1"), named(3, 2, "b")],
+    [named(4, 2, "x2"), named(5, 2, "c")],
+  ];
+  const refused = [[named(1, 2, "d"), named(2, 2, "taken"), named(3, 2, "e")], [named(4, 2, "f")]];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Child", [[]]],
+      [3, "Holder", holder],
+      [4, "Before", [[named(1, 2, "g")], [named(2, 2, "h")]]],
+      [5, "Refuses", refused],
+      [6, "State", [[]]],
+      [7, "NotShown", [[]]],
+      [8, "Refuses", [[], refused[0]]],
+    ],
+    [
+      [
+        named(1, 2, "x0"),
+        named(2, 3, "holder"),
+        named(3, 4, "before"),
+        named(4, 5, "refuses"),
+        w.button2(10, 6),
+        named(5, 10, "button"),
+        named(6, 7, "notShown"),
+        named(7, 8, "sent"),
+        named(8, 2, "last"),
+      ],
+    ],
+  );
+}
+
+// A level that loops and one a script sends about: its door on the first frame and the last, a
+// spark from the second to the third, which its fourth takes off.
+function gotoListeners(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Spark", [[], []]],
+      [
+        3,
+        "Level",
+        [
+          [named(1, 1, "door1")],
+          [w.remove(1), named(2, 2, "spark")],
+          [],
+          [w.remove(2)],
+          [named(3, 1, "door5"), named(4, 2, "spark5")],
+        ],
+      ],
+    ],
+    [[named(1, 3, "loops"), named(2, 3, "sent")]],
+  );
+}
+
+// In version 9: two clips of four frames, each holding another, about one that takes a child off
+// on its second frame of four.
+function gotoSitsOut(abc: Uint8Array): Uint8Array {
+  const holds = [[w.place({ depth: 1, character: 1 })], [], [], []];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[], [], [], []]],
+      [2, "Taken", [[]]],
+      [3, null, holds],
+      [4, null, [[w.place({ depth: 1, character: 2 })], [w.remove(1)], [], []]],
+    ],
+    [
+      [
+        w.place({ depth: 1, character: 3 }),
+        w.place({ depth: 2, character: 4 }),
+        w.place({ depth: 3, character: 3 }),
+      ],
+    ],
+    9,
+  );
+}
+
+// A root of 5 empty frames, for scripts/ScriptAgain.as.
+function scriptAgain(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(abc),
+      w.symbolClass([[0, "Main"]]),
+      ...Array.from({ length: 5 }, () => w.showFrame()),
+      w.end(),
+    ],
+  });
+}
+
 // A linked clip has a button whose up state is a clip. Constructing that
 // button runs its state scripts before the linked clip finishes constructing.
 function buttonFirstFrame(abc: Uint8Array): Uint8Array {
@@ -2099,6 +2385,99 @@ export const timelineCases: PlayerCase[] = [
     capture: [1, 2, 3, 4],
     tolerance: 0,
     maxOutliers: 0,
+  },
+  {
+    name: "playhead-events",
+    swf: playheadEvents,
+    script: "PlayheadEvents",
+    frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "advance-order",
+    swf: advanceOrder,
+    script: "AdvanceOrder",
+    frames: 24,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // Its gotos each run a frame's events, which adl counts as frames.
+    name: "clips-playing",
+    swf: clipsPlaying,
+    script: "ClipsPlaying",
+    frames: 160,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // As clips-playing's, its gotos count as frames in adl.
+    name: "script-again",
+    swf: scriptAgain,
+    script: "ScriptAgain",
+    frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "first-frame-moved",
+    swf: firstFrameMoved,
+    script: "FirstFrameMoved",
+    frames: 10,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "name-clash",
+    swf: nameClash,
+    script: "NameClash",
+    frames: 16,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // Its gotos each run a frame's events, which adl counts as frames.
+    name: "goto-listeners",
+    swf: gotoListeners,
+    script: "GotoListeners",
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "goto-sits-out",
+    swf: gotoSitsOut,
+    script: "GotoSitsOut",
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "child-errors",
+    swf: childErrors,
+    script: "ChildErrors",
+    frames: 10,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
   },
   {
     name: "fresh-clips",

@@ -1028,7 +1028,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       this.queue.run();
-      this.loads.unloadsAsked();
+      this.loads.actionsRan();
       this.framePictured();
       this.timers.afterFrame(this.rate);
       // The first frame's remoting calls go now, as a later frame's do at its end:
@@ -1242,15 +1242,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           continue;
         }
 
-        // A clip a load has just filled enters its first frame, its load event its first;
-        // one of no frames, unloaded or in error, stays before it.
-        if (clip.currentFrame === 0) {
-          if (clip.totalFrames > 0) {
-            clip.enterFirstFrame();
-          }
-        } else {
+        // A clip a load has just filled enters its first frame, its load event its first; one
+        // of no frames, unloaded or in error, stays before it, but has its event (Flash Player 32).
+        if (clip.currentFrame !== 0) {
           this.dispatch(clip, ClipEvent.enterFrame);
           clip.advance();
+        } else if (clip.totalFrames > 0) {
+          clip.enterFirstFrame();
+        } else {
+          this.dispatch(clip, ClipEvent.enterFrame);
         }
 
         if (this.halted) {
@@ -1270,7 +1270,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         this.queue.run();
       }
 
-      this.loads.unloadsAsked();
+      this.loads.actionsRan();
       this.framePictured();
       this.timers.afterFrame(this.rate);
       // The frame's remoting calls go, a packet for each connection.
@@ -2025,13 +2025,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /**
    * loadVariables and loadVariablesNum: the variables at `url` set on
-   * `into` between frames, then a clip's onData and its data event, as
-   * Ruffle's load_form_into_object has them. A main SWF up to 5 reads the
-   * text as Windows-1252, a later one as XML's and LoadVars' loads do.
+   * `clip`, or on what is at its path by then, between frames, then a
+   * clip's onData and its data event, as Ruffle's load_form_into_object
+   * has them. A main SWF up to 5 reads the text as Windows-1252, a later
+   * one as XML's and LoadVars' loads do.
    */
-  loadVariables(into: DisplayObject, url: string, form: avm1.UrlForm | null): void {
+  loadVariables(clip: DisplayObject, url: string, form: avm1.UrlForm | null): void {
     // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
-    if (this.hosted && into === this.root) {
+    if (this.hosted && clip === this.root) {
       return;
     }
 
@@ -2039,9 +2040,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       form === null
         ? { url, method: "GET" as const, headers: [], body: null }
         : formRequest(url, form.method, form.vars);
+    const to = this.loads.destination(clip);
     this.net.fetch(request, (result) => {
-      const face = into.avm1;
-      if (result.bytes === null || face === null || this.removed(into)) {
+      const into = this.loads.find(to);
+      const face = into?.avm1 ?? null;
+      if (result.bytes === null || into === null || face === null) {
         return;
       }
 
@@ -2083,9 +2086,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.loads.unloadMovie(d);
   }
 
-  /** What scripts have asked to unload by now unloaded (loads.ts). */
-  unloadsAsked(): void {
-    this.loads.unloadsAsked();
+  /** A frame's actions have run, or a button event's: what they asked of loads and unloads goes (loads.ts). */
+  actionsRan(): void {
+    this.loads.actionsRan();
   }
 
   /** Level `n`'s clip, null where there is none. */

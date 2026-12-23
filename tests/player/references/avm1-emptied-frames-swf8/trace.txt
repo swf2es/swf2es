@@ -1,0 +1,5 @@
+1/2 placed 2, made 2, later undefined
+0/0 placed 3, made 2, later undefined
+0/0 placed 4, made 2, later 1
+0/0 placed 5, made 2, later 2
+0/0 placed 6, made 2, later 3

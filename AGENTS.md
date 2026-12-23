@@ -447,6 +447,11 @@ node tests/bench/players.ts --only swf2es,flash vector   # indexed reads, writes
                               # Vectors of int, Number, String, Object and a class, and on Arrays
 node tests/bench/random.ts [runs] [calls]   # Flash's generator against JavaScript's Math.random
                               # in node, directly and through AS3's native (players.ts random: in Chrome)
+node tests/bench/players.ts [--software] stage3d   # Stage3D's frames uncapped, in ms: many draws,
+                              # sprites, a heavy shader, in Chrome on the GPU and in AIR, whose window
+                              # needs SWF2ES_ADL (the container's adl, on the CPU, only checks the
+                              # pictures; docs/benchmarks.md, "Stage3D against AIR"); stage3d-read
+                              # reads every frame back, to show that none is skipped
 node tests/bench/players.ts avm1   # AVM1: loops, members, calls, scopes, clips made and removed,
                               # onEnterFrame on 2,000 clips (docs/benchmarks.md, "AVM1 against Flash")
 node tests/bench/players.ts avm2   # AS3: the avmshell benchmarks above, display objects, ENTER_FRAME

@@ -249,6 +249,7 @@ export class Player {
         s.lifecycle.rootConstructed(this.root);
       }
     } catch (error) {
+      this.root.constructorThrew();
       s.reportUncaught(error, this.library);
     }
 
@@ -260,7 +261,6 @@ export class Player {
 
     info.$content = this.root.object ?? null;
     s.loads.mainLoaded(info, constructed);
-    this.root.enterFirstFrame();
     s.frame(this.stage, false);
     this.frameRate = s.frameRate;
   }
@@ -732,10 +732,10 @@ export class Player {
   }
 
   /**
-   * The next frame: every clip advances, those on the display list, parents
-   * before children, loaded SWFs' too, and the orphans a script took off it,
-   * which play on; all of them, found first, so that one a parent's frame
-   * takes off still has its frame, as in Flash; those whose advance does
+   * The next frame: every clip advances, the newest first, those on the
+   * display list, loaded SWFs' too, and the orphans a script took off it,
+   * which play on; all of them, found first, so that one a frame or a
+   * script takes off still has its frame, as in Flash; those whose advance does
    * something, which the others would not change (display/advance.ts).
    * Then the frame's scripts. A batch defers rendering until its last
    * frame has played.

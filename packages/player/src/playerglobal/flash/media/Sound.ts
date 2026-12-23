@@ -33,6 +33,7 @@ import {
 import { dispatchEvent, hears } from "../../../scripting/events.js";
 import type { BytesProgress } from "../../../scripting/loads.js";
 import type { Scripting } from "../../../scripting.js";
+import { requestGiven } from "../net/URLRequest.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
@@ -428,6 +429,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
         return;
       }
 
+      const source = requestGiven(s.rt, request);
       if (sound.used) {
         throw s.rt.error("Error", 2037);
       }
@@ -476,7 +478,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
         },
       };
       s.loads.requestBytes(
-        request as AsObject,
+        source,
         abort.signal,
         ({ bytes, local }, url) => {
           if (sound.generation !== generation) {

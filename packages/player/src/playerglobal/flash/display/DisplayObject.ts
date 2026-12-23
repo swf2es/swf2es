@@ -52,8 +52,16 @@ function point(s: Scripting, x: number, y: number): Value {
   return s.rt.construct(s.rt.classNamed("flash.geom::Point"), x, y);
 }
 
+/** Refuse a null argument, as Flash names it: TypeError #2007. */
+function given(s: Scripting, v: Value, name: string): void {
+  if (v === null || v === undefined) {
+    throw s.rt.error("TypeError", 2007, name);
+  }
+}
+
 /** A point of the stage's in `d`'s plane: through a 3D object's in perspective, NaN where the matrices flatten it. */
 function stageToLocal(s: Scripting, d: DisplayObject, p: Value): [number, number] {
+  given(s, p, "point");
   const x = Number(s.rt.prop(p as As3<"flash.geom::Point">, "x"));
   const y = Number(s.rt.prop(p as As3<"flash.geom::Point">, "y"));
   const up = toStage(d, s.stage);
@@ -601,7 +609,8 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
         return hitsPoint(this.$display, px, py, !!shape, s.root, s.quality);
       }
 
-      const o = (other as AsObject | null)?.$display;
+      given(s, other, "hitTestObject");
+      const o = (other as AsObject).$display;
       return o ? hitsObject(this.$display, o, s.stage) : false;
     }
 
@@ -697,7 +706,10 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     set mask(v: Value) {
       const mask = (v as AsObject | null)?.$display ?? null;
-      this.$display.setMask(mask);
+      // Its own mask it cannot be, and keeps the one it has.
+      if (mask !== this.$display) {
+        this.$display.setMask(mask);
+      }
     }
 
     get metaData(): Value {
@@ -786,6 +798,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     /** A point of this object's space in the stage's: through the matrices up to the stage. */
     /** Through a plane, to a whole pixel, as adl gives it (the `three-d-bounds` case). */
     localToGlobal(p: Value): Value {
+      given(s, p, "point");
       const m = toStage(this.$display, s.stage);
       const x = Number(s.rt.prop(p as As3<"flash.geom::Point">, "x"));
       const y = Number(s.rt.prop(p as As3<"flash.geom::Point">, "y"));
@@ -812,6 +825,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
      * drawn. Flash reports it to a quarter pixel.
      */
     local3DToGlobal(v: Value): Value {
+      given(s, v, "position");
       const get = (key: "x" | "y" | "z") =>
         Number(s.rt.prop(v as As3<"flash.geom::Vector3D">, key));
       const [x, y] = stagePoint3D(this.$display, get("x"), get("y"), get("z"), s.stage);
@@ -838,19 +852,18 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     /** Takes the given Transform's matrix, 2D or 3D, and color transform, not the object. */
     set transform(v: Value) {
-      if (v) {
-        const t = v as AsObject;
-        const from: DisplayObject = t.$display;
-        if (from.space) {
-          this.$display.setMatrix3D(from.space.shown);
-        } else {
-          this.$display.setMatrix(matrixOf(s, s.rt.getProperty(t, MATRIX_NAME) as AsObject));
-        }
-
-        this.$display.colorTransform = colorOf(s, s.rt.getProperty(t, COLOR_NAME) as AsObject);
-        this.$display.touch();
-        this.$display.invalidate(TRANSFORM);
+      given(s, v, "transform");
+      const t = v as AsObject;
+      const from: DisplayObject = t.$display;
+      if (from.space) {
+        this.$display.setMatrix3D(from.space.shown);
+      } else {
+        this.$display.setMatrix(matrixOf(s, s.rt.getProperty(t, MATRIX_NAME) as AsObject));
       }
+
+      this.$display.colorTransform = colorOf(s, s.rt.getProperty(t, COLOR_NAME) as AsObject);
+      this.$display.touch();
+      this.$display.invalidate(TRANSFORM);
     }
   }
 

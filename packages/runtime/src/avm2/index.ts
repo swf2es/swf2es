@@ -10,7 +10,14 @@ export type { MethodName, PropertyName, Ref, WritableName } from "./as3-types.js
 export { builtinLibrary } from "./builtin-library.js";
 export type { BuiltinClasses, BuiltinStatics } from "./builtin-types.generated.js";
 export type { Abc, AsObject, CompileUnit, FoundDefinition, Method, Value } from "./descriptors.js";
-export { type Domain, frameScripts, frameSites, siteScript, stackFrames } from "./domain.js";
+export {
+  captureStack,
+  type Domain,
+  frameScripts,
+  frameSites,
+  siteScript,
+  stackFrames,
+} from "./domain.js";
 export { stackNames, UnsupportedError } from "./errors.js";
 export { FloatValue, hasFloatLibrary } from "./float.js";
 export { floatLibrary } from "./float-library.js";
