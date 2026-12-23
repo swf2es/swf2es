@@ -564,8 +564,9 @@ and `-swf8` cases hold:
   object was drawn.
 - Another quality has Flash let go of the whole picture. The quality set
   to what it is, another `align` or `scaleMode` and a `BitmapData.draw` of
-  a display object have it let go of what changed since it drew, and the
-  last of the object it draws too.
+  a display object have it let go of what changed since it drew, a
+  picture made by a test included, and the last of the object it draws
+  too.
 - Tests by bounds, `hitTestObject` and the pointer's own pick go by where
   things are.
 
@@ -583,8 +584,15 @@ and by where things are here; 3D objects, tested where they are; the
 picture a first test makes of what lies under the object it hits; an
 object moved into a parent made in the same frame, which Flash's picture
 still has; that a mask had left the whole of an object out of the picture;
-and a stage a host shows more of than its frame, by which things
-beside the frame were drawn.
+a stage a host shows more of than its frame, by which things beside the
+frame were drawn; an alpha set to 0, or from it, since the stage was
+drawn, by which an object counts as hidden then or not as it is by now;
+the same place set again on a hidden object, which counts as a move
+here; what a few objects moved after a `BitmapData.draw` of another are
+hit by; and in AVM1 the `updateAfterEvent` of a mouse or key handler,
+after which the stage always counts as drawn here, where Flash passes
+over a `Mouse` or `Key` listener object's, and a clip's `onMouseMove`'s
+until the next event.
 
 ## Scale and rotation
 

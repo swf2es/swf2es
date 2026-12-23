@@ -200,7 +200,12 @@ export function stands(first: FirstTest, d: DisplayObject, shape: ShapeCharacter
 
   if (first.at <= drawnAt) {
     // Had it moved, one of the draws since would have let it go.
-    return first.lasting && first.shape === shape && samePlace(first.toStage, drawnToStage(d, null));
+    return (
+      first.lasting &&
+      first.shape === shape &&
+      !flushed(d) &&
+      samePlace(first.toStage, drawnToStage(d, null))
+    );
   }
 
   if (first.at < flushedAt) {
@@ -215,6 +220,26 @@ export function stands(first: FirstTest, d: DisplayObject, shape: ShapeCharacter
   }
 
   return true;
+}
+
+/** Whether `d` or anything above it had moved, or been hidden or shown, when a script last had changed pictures let go. */
+function flushed(d: DisplayObject): boolean {
+  const { drawnAt, flushedAt } = pictures;
+  if (flushedAt <= drawnAt) {
+    return false;
+  }
+
+  for (let p: DisplayObject | null = d; p; p = p.parent) {
+    const turnedAt = Math.abs(p.turnedAt);
+    if (
+      (p.movedAt > drawnAt && p.movedAt < flushedAt) ||
+      (turnedAt > drawnAt && turnedAt < flushedAt)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function samePlace(m: Matrix, n: Matrix): boolean {

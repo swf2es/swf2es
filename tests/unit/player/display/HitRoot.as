@@ -36,6 +36,13 @@ package
 				case 5:
 					trace("then by the root first " + hidden.hitTestPoint(210, 10, true) + " stage " + under(hidden, 231) + " " + under(hidden, 250));
 					break;
+				case 6:
+					hidden.x += 5;
+					var moved:String = hits(hidden);
+					// To what it is: Flash lets go of its picture of what has changed.
+					stage.quality = stage.quality;
+					trace("moved " + moved + ", and the quality set since " + hits(hidden));
+					break;
 			}
 		}
 		private function square(at:Number):Sprite

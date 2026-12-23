@@ -263,11 +263,11 @@ test("a timer that asks for no draw is not drawn by what an input or a timer bef
   player.destroy();
 });
 
-test("the picture a first test makes stands for the next, asked from the stage or the root, wherever the root is", {
+test("the picture a first test makes stands for the next, whichever root it asks by, until it is let go of", {
   skip,
 }, async () => {
   const { player, lines } = await started("HitRoot", 20, null);
-  for (let frame = 0; frame < 5; frame++) {
+  for (let frame = 0; frame < 6; frame++) {
     player.tick();
   }
 
@@ -278,6 +278,7 @@ test("the picture a first test makes stands for the next, asked from the stage o
     "root moved on, by it 100-110",
     "hidden, stage first true root 201-220",
     "then by the root first true stage true true",
+    "moved 205-220, and the quality set since 206-225",
   ]);
   player.destroy();
 });
