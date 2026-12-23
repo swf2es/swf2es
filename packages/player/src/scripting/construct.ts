@@ -121,12 +121,17 @@ export function constructChild(
     display.placeFirstFrame();
   }
 
+  // A clip whose super() makes its first frame's children has the property of each, wherever a
+  // constructor or a listener moved the child meanwhile; one a later frame or a goto placed gives
+  // it to the parent it has by then (`first-frame-moved`).
+  const holder = display.parent;
+  const maker = holder instanceof MovieClip && holder.makingChildren ? holder : null;
   const name = library.classes.get(character.id) ?? DEFAULT_CLASS[character.type];
   const domain = library.domain ?? null;
   // Flash gives the parent a property of the child's instance name, which
   // a sealed class without it refuses: ReferenceError #1056, as Flash.
   const named = (object: avm2.AsObject) => {
-    const parent = display.parent?.object;
+    const parent = (maker ?? display.parent)?.object;
     if (parent && display.timelineNamed) {
       s.rt.setProperty(parent, avm2.qname(avm2.publicNs, display.name), object);
     }

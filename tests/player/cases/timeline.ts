@@ -171,6 +171,51 @@ function clipsPlaying(abc: Uint8Array): Uint8Array {
   });
 }
 
+/** A SWF of the clips `symbols` name, whose frames are lists of tags, and a root of `frames`. */
+function clipsOf(
+  abc: Uint8Array,
+  clips: [id: number, className: string | null, frames: Uint8Array[][]][],
+  frames: Uint8Array[][],
+  version = 30,
+): Uint8Array {
+  const shown = (list: Uint8Array[][]) => list.flatMap((tags) => [...tags, w.showFrame()]);
+  return w.swf({
+    version,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(true),
+      ...clips.map(([id, , list]) => w.sprite(id, list.length, [...shown(list), w.end()])),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        ...clips.flatMap(([id, name]): [number, string][] => (name ? [[id, name]] : [])),
+      ]),
+      ...shown(frames),
+      w.end(),
+    ],
+  });
+}
+
+const named = (depth: number, character: number, name: string) =>
+  w.place({ depth, character, name });
+
+// Three holders of a child each that goes elsewhere as it is told it is on the stage, one on
+// their first frame, the last of its children, and one on their third.
+function firstFrameMoved(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Mover", [[]]],
+      [3, "Holder", [[named(1, 1, "low"), named(2, 2, "mover")], [], [named(3, 2, "later")], []]],
+    ],
+    [[named(1, 3, "toStage"), named(2, 3, "toLayer"), named(3, 3, "off")]],
+  );
+}
+
 // A root of 5 empty frames, for scripts/ScriptAgain.as.
 function scriptAgain(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -2273,6 +2318,16 @@ export const timelineCases: PlayerCase[] = [
     swf: scriptAgain,
     script: "ScriptAgain",
     frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "first-frame-moved",
+    swf: firstFrameMoved,
+    script: "FirstFrameMoved",
+    frames: 10,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
