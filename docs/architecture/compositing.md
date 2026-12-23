@@ -637,4 +637,5 @@ shift out, as Flash's does, while its children's take it in. A hit
 test misses outside it; one by bounds, with a point or another object,
 takes the rectangle where it is shown, not its size at (0, 0), and
 `pixelBounds` is all the object holds, as if it had no rectangle, but
-for those above and in it (the `scroll-hits` case).
+for those above and in it (the `scroll-hits` case). AVM1's differs in
+what it takes ([avm1.md](../avm1.md)).

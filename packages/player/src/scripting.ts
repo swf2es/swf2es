@@ -25,7 +25,7 @@ import {
   type Container,
   type DisplayObject,
   type MovieClip,
-  TRANSFORM,
+  takeScrolls,
 } from "./display/display.js";
 import {
   type ButtonCharacter,
@@ -1167,11 +1167,6 @@ export class Scripting {
       this.broadcast("render");
     }
 
-    for (const d of this.scrolled) {
-      d.scroll = d.scrollRect;
-      d.invalidate(TRANSFORM);
-    }
-
-    this.scrolled.clear();
+    takeScrolls(this.scrolled);
   }
 }

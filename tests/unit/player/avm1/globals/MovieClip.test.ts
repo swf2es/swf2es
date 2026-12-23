@@ -201,6 +201,98 @@ trace(line.join(" "));`,
   assert.deepEqual(await traces("trace(a.cacheAsBitmap);", 7), ["undefined"]);
 });
 
+test("scrollRect reads the rectangle set, cut to whole pixels, from SWF 8", async () => {
+  // Every line as Flash Player 32's projector traces it.
+  assert.deepEqual(
+    await traces(
+      `var R = flash.geom.Rectangle;
+trace(a.scrollRect + " " + a.hasOwnProperty("scrollRect") + " " + MovieClip.prototype.hasOwnProperty("scrollRect"));
+trace(Button.prototype.hasOwnProperty("scrollRect") + " " + TextField.prototype.hasOwnProperty("scrollRect"));
+a.scrollRect = 5; trace(a.scrollRect);
+var given = new R(1, 2, 30, 40);
+a.scrollRect = given; given.x = 9; a.scrollRect.y = 9;
+trace(a.scrollRect + " " + (a.scrollRect instanceof R) + " " + (a.scrollRect == a.scrollRect));
+a.scrollRect = {x: 2.9, y: -1.9, width: "7.6", height: true}; trace(a.scrollRect);
+a.scrollRect = {x: 107374183, y: 2147483648, width: Infinity, height: "x"}; trace(a.scrollRect);
+a.scrollRect = new R(11, 12, 13, 14);
+a.scrollRect = undefined; trace(a.scrollRect);
+a.scrollRect = {x: 1, y: 2, width: 3}; trace(a.scrollRect);
+a.scrollRect = null; trace(a.scrollRect);
+var half = {x: 1, y: 2, width: 3}; half.__proto__ = {height: 4};
+a.scrollRect = half; trace(a.scrollRect);
+var asked = 0;
+var o = {y: 2, width: 3, height: 4};
+o.addProperty("x", function () { asked++; return 1; }, null);
+a.scrollRect = o; trace(a.scrollRect + " " + asked);
+flash.geom.Rectangle = undefined; trace(a.scrollRect);`,
+      8,
+    ),
+    [
+      "undefined false true",
+      "false false",
+      "(x=0, y=0, w=0, h=0)",
+      "(x=1, y=2, w=30, h=40) true false",
+      "(x=2, y=-1, w=7, h=1)",
+      "(x=-107374181, y=0, w=0, h=0)",
+      "undefined",
+      "(x=11, y=12, w=13, h=14)",
+      "undefined",
+      "(x=11, y=12, w=13, h=14)",
+      "(x=0, y=2, w=3, h=4) 0",
+      "undefined",
+    ],
+  );
+  assert.deepEqual(await traces("trace(a.scrollRect); a.scrollRect = 1; trace(a.scrollRect);", 7), [
+    "undefined",
+    "1",
+  ]);
+});
+
+test("a scrollRect set or cleared takes effect once the frame has run", async () => {
+  // As Flash Player 32's projector has them, up to the batch.
+  const played = await play(
+    `var c = createEmptyMovieClip("c", 1);
+c.beginFill(0xff0000); c.lineTo(50, 0); c.lineTo(50, 40); c.lineTo(0, 40); c.endFill();
+c._x = 100;
+var show = function (n) {
+  var p = {x: 0, y: 0};
+  c.localToGlobal(p);
+  trace(n + " " + c._width + "x" + c._height + " at " + c._x + " from " + p.x + "," + p.y
+    + " hit " + c.hitTest(110, 5, true) + " " + c.hitTest(130, 5, true) + " " + c.hitTest(130, 5, false));
+};
+c.scrollRect = {x: 20, y: 10, width: 15, height: 12};
+show("set");
+var frames = 0;
+this.onEnterFrame = function () {
+  frames++;
+  show(frames);
+  if (frames == 2) { c.scrollRect = null; show("cleared"); }
+  if (frames == 5) { c.scrollRect = {x: 0, y: 0, width: 5, height: 5}; }
+};`,
+  );
+  const whole = "50x40 at 100 from 100,0 hit true true true";
+  const scrolled = "15x12 at 100 from 80,-10 hit true false false";
+
+  played.player.tick();
+  played.player.tick();
+  assert.deepEqual(take(played), [
+    `set ${whole}`,
+    `1 ${scrolled}`,
+    `2 ${scrolled}`,
+    `cleared ${scrolled}`,
+  ]);
+
+  // Two frames played for one of the display's, once its interval is known, render once after both.
+  played.player.frameRate = 125;
+  const counts = [16, 16, 16].map((dt) => played.player.advance(dt));
+  assert.deepEqual(counts, [1, 1, 2]);
+  played.player.tick();
+  assert.deepEqual(
+    take(played).map((line) => line.split(" at ")[0]),
+    ["3 50x40", "4 50x40", "5 50x40", "6 50x40", "7 5x5"],
+  );
+});
+
 test("the timeline's methods move a clip, play and stop it", async () => {
   assert.deepEqual(
     await traces(

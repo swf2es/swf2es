@@ -1974,6 +1974,93 @@ stop();`,
   });
 }
 
+/**
+ * Clips scrolled by scrollRect, which a script sets and the next render
+ * applies: `level` follows its ball as a game's view does; `half` is drawn
+ * at half its size from a rectangle of fractions; `moved` is moved by the
+ * timeline meanwhile; `empty` is set to a number before any rectangle;
+ * `late` is scrolled on frame 2 and whole again after frame 4. Each frame
+ * traces what the clips read and where they are hit, but for `moved`, whose
+ * shape Flash hits by a region half moved in the frame that moves it.
+ */
+function avm1ScrollRect(): Uint8Array {
+  const at = (x: number, y: number) => ({ tx: x * 20, ty: y * 20 });
+  const clip = (depth: number, name: string, x: number, y: number) =>
+    w.place({ depth, character: 6, name, matrix: at(x, y) });
+  const frames = [
+    `
+_global.R = flash.geom.Rectangle;
+_global.box = function(b) { return [b.xMin, b.yMin, b.xMax, b.yMax].join(","); };
+_global.show = function(n, c) {
+  var hits = "";
+  for (var x = 5; c != moved && x < 160; x += 10) {
+    hits += (c.hitTest(x, c._y + 5, false) ? 1 : 0) + (c.hitTest(x, c._y + 5, true) ? 1 : 0);
+  }
+  trace(n + " " + c._name + " " + c.scrollRect + " " + c._width + "x" + c._height + " at " + c._x
+    + " own " + box(c.getBounds(c)) + " root " + box(c.getBounds(_root)) + " hits " + hits);
+};
+_global.window = new R(0, 0, 60, 30);
+_global.follow = function() {
+  var ball = _root.level.ball;
+  ball._x += 20;
+  if (ball._x > 30) {
+    window.x = ball._x - 30;
+    _root.level.scrollRect = window;
+  }
+};
+half.scrollRect = {x: 10.9, y: 20.9, width: 40.9, height: 20.9};
+moved.scrollRect = new R(20, 10, 40, 20);
+empty.scrollRect = 5;
+follow(); show(1, level); show(1, half); show(1, moved); show(1, empty);`,
+    `follow(); late.scrollRect = new R(-10, 10, 70, 20);
+show(2, level); show(2, half); show(2, moved); show(2, empty); show(2, late);`,
+    "follow(); show(3, level); show(3, moved); show(3, late);",
+    "follow(); late.scrollRect = null; show(4, level); show(4, moved); show(4, late);",
+    "show(5, level); show(5, moved); show(5, late); trace(level.hitTest(half) + half.hitTest(late)); stop();",
+  ];
+
+  return w.swf({
+    version: 8,
+    width: 160,
+    height: 130,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      square(1, 0xff0000, 800),
+      square(2, 0x00aa00, 800),
+      square(3, 0x0033cc, 800),
+      square(4, 0x000000, 200),
+      avm1Sprite(5, [[w.place({ depth: 1, character: 4 })]]),
+      avm1Sprite(6, [
+        [
+          w.place({ depth: 1, character: 1 }),
+          w.place({ depth: 2, character: 2, matrix: at(40, 0) }),
+          w.place({ depth: 3, character: 3, matrix: at(80, 0) }),
+          w.place({ depth: 4, character: 5, name: "ball", matrix: at(0, 15) }),
+        ],
+      ]),
+      clip(1, "level", 10, 5),
+      w.place({
+        depth: 2,
+        character: 6,
+        name: "half",
+        matrix: { a: 0.5, d: 0.5, ...at(90, 5) },
+      }),
+      clip(3, "moved", 10, 45),
+      clip(4, "empty", 20, 5),
+      clip(5, "late", 10, 85),
+      ...frames.flatMap((source, i) => [
+        ...(i > 0 ? [w.place({ depth: 3, move: true, matrix: at(10 + i * 15, 45) })] : []),
+        as1(source, 8),
+        w.showFrame(),
+      ]),
+      w.end(),
+    ],
+  });
+}
+
 /** An AVM1 SWF of `version`, its root's frames' tags after the definitions. */
 function avm1Swf(version: number, defs: Uint8Array[], frames: Uint8Array[][]): Uint8Array {
   return w.swf({
@@ -4764,6 +4851,15 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     frames: 102,
     // Flash may capture frame 1 before the AVM1 root's actions have run.
     capture: [2, 51, 101],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-scroll-rect",
+    swf: avm1ScrollRect(),
+    traced: true,
+    frames: 6,
+    capture: [2, 3, 4, 6],
     tolerance: 0,
     maxOutliers: 0,
   },

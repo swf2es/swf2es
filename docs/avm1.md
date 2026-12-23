@@ -1553,6 +1553,21 @@ it, and takes what the script asks for, as Ruffle has it; with
 `setMask`, both cached make an alpha mask
 ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)).
 
+A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
+a new `flash.geom.Rectangle` each time, undefined where it has none.
+Undefined and null take it off. Any other value gives the clip one, but
+only an object with an `x`, `y`, `width` and `height` of its own says
+which: anything else brings back the last, from before one was taken off
+too, or an empty one, which shows nothing. The four are cut to whole
+pixels (AS3's are rounded) and kept in 32 bits of twips, and one with a
+getter is 0, the getter not called. As AS3's it takes effect as the frame
+is rendered ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)),
+so a script reads the clip's old size and points until the next frame;
+unlike AS3's it leaves the timeline moving the clip. All this is Flash
+Player 32's projector's; the `avm1-scroll-rect` case has what adl draws.
+In the one frame that moves a scrolled clip, Flash hits its shape by a
+region it has moved only in part, which swf2es does not copy.
+
 ### getURL and fscommand
 
 `GetURL` and `GetURL2` (`urls.ts`), which `getURL`, `fscommand`,

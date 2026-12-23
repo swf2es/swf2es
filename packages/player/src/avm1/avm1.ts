@@ -39,6 +39,7 @@ import {
   parentage,
   scrollMoved,
   TextObject,
+  takeScrolls,
   VideoObject,
 } from "../display/display.js";
 import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
@@ -252,6 +253,8 @@ export interface Avm1Options {
   quality?: { quality: string };
   /** A loaded movie draws and prints with the AS3 player's current renderer. */
   drawing?: { drawer: Drawer | null };
+  /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
+  scrolled?: Set<DisplayObject>;
   /**
    * fscommand's commands, as a plug-in passed them to its page. Without
    * one, "quit" stops the SWF after its frame, as a projector quits and
@@ -483,6 +486,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private ownQuality = "HIGH";
   private readonly sharedQuality: { quality: string } | null;
   private readonly drawing: { drawer: Drawer | null };
+  /** The clips whose scrollRect was set since the stage last rendered, which it takes effect at. */
+  readonly scrollsSet: Set<DisplayObject>;
   focusRect = true;
   soundBufferTime = 5;
   newInvalidBounds = false;
@@ -580,6 +585,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.sharedQuality = options.quality ?? null;
     // A Loader may attach a movie before its host has a renderer.
     this.drawing = options.drawing ?? { drawer: null };
+    this.scrollsSet = options.scrolled ?? new Set();
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
     this.moduleCache = options.moduleCache ?? null;
@@ -1225,6 +1231,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } finally {
       this.timers.end();
     }
+  }
+
+  /** The stage renders once a frame has run: the scroll rectangles set since take effect, as Flash's do. */
+  render(): void {
+    takeScrolls(this.scrollsSet);
   }
 
   /** The fields whose scroll a script, new text or a caret may have moved since the frame began. */

@@ -198,6 +198,7 @@ export class Player {
       // Its first frame's actions, once its code is loaded.
       if (this.avm1) {
         await this.avm1.load(this.swf);
+        this.avm1.render();
       }
 
       return;
@@ -639,7 +640,7 @@ export class Player {
       }
     } catch (error) {
       if (ran && deferRender) {
-        this.scripting?.renderFrame([error]);
+        this.renderFrame([error]);
       }
 
       throw error;
@@ -652,7 +653,7 @@ export class Player {
     }
 
     if (ran && deferRender) {
-      this.scripting?.renderFrame();
+      this.renderFrame();
     }
 
     // Flash fires timers shorter than a frame between frames too: a call
@@ -671,6 +672,15 @@ export class Player {
     }
 
     return n;
+  }
+
+  /** The rendering opportunity after a batch of frames that skipped drawing. */
+  private renderFrame(errors?: unknown[]): void {
+    if (this.scripting) {
+      this.scripting.renderFrame(errors);
+    } else {
+      this.avm1?.render();
+    }
   }
 
   /** Milliseconds into the next frame after advance(), for scheduling presentation only. */
@@ -734,6 +744,10 @@ export class Player {
       this.avm1.tick();
       this.avm1Pointer?.frameEnded();
       this.avm1.external.afterFrame?.();
+      if (render) {
+        this.avm1.render();
+      }
+
       return;
     }
 
