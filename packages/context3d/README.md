@@ -241,7 +241,9 @@ the first anisotropic draw; warmed sampler changes allocate no new GPU objects.
 Texture targets support hardware-dependent antialiasing requests up to 4×,
 falling back to single-sample rendering when no compatible count is available.
 The backend caches target attachments, retains color/depth across rebindings,
-and resolves changed color before generating mipmaps. Warm target switches
+and resolves changed color before generating mipmaps. A 2D target's are generated
+once a draw filters between them or an upload may replace one, and from that draw on
+whenever the target is left: most targets are read at full size alone. Warm target switches
 allocate no GPU handles. Cube resolves use a cached 2D surface and a GPU copy,
 which avoids corrupted direct multisample-to-cube blits in SwiftShader.
 

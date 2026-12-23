@@ -950,6 +950,8 @@ export class WebGLContext3D implements Context3D {
       framebuffer: null,
       depthBuffer: null,
       dirty: false,
+      halvingDue: false,
+      mipsRead: false,
       face: 0,
       mipFramebuffer: null,
       depthAttached: false,
@@ -971,6 +973,7 @@ export class WebGLContext3D implements Context3D {
       upload: (pixels, level = 0, face = 0, sourceWidth, sourceHeight) => {
         this.alive();
         this.textureState(texture);
+        this.halveDrawn(state, 0);
         try {
           uploadTexture(
             gl,
@@ -991,6 +994,7 @@ export class WebGLContext3D implements Context3D {
       uploadBytes: (data, offset, level = 0, face = 0) => {
         this.alive();
         this.textureState(texture);
+        this.halveDrawn(state, 0);
         try {
           uploadTextureBytes(gl, texture, state, data, offset, level, face, this.dxtEncoder);
         } finally {
@@ -1424,7 +1428,7 @@ export class WebGLContext3D implements Context3D {
     }
   }
 
-  /** A texture drawn into made whole again: resolved, and its mips regenerated. */
+  /** A texture drawn into made whole again: resolved, and its smaller levels made or due. */
   private finishTexture(texture: Texture3D, renderFace: number): void {
     const state = this.textureState(texture);
     if (state.dirty) {
@@ -1499,12 +1503,37 @@ export class WebGLContext3D implements Context3D {
           );
         }
       } else if (!texture.rectangle) {
-        gl.bindTexture(gl.TEXTURE_2D, state.handle);
-        gl.generateMipmap(gl.TEXTURE_2D);
+        state.halvingDue = true;
+        if (state.mipsRead) {
+          this.halveDrawn(state, 0);
+        }
       }
       state.uploaded[renderFace] = (1 << texture.levels) - 1;
       state.dirty = false;
     }
+  }
+
+  /**
+   * The smaller levels of a texture drawn into, which AIR makes as the drawing ends. They are
+   * put off until a draw reads them or an upload may replace one, as most such textures are
+   * read at their full size alone; it leaves the texture bound to `unit`.
+   */
+  private halveDrawn(state: TextureState, unit: number): void {
+    if (!state.halvingDue) {
+      return;
+    }
+
+    const gl = this.gl;
+    state.halvingDue = false;
+    this.texturesApplied[unit] = 0;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, state.handle);
+    // GL halves from the base level down, and what was drawn is level 0.
+    if (state.base !== 0) {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+      state.base = 0;
+    }
+    gl.generateMipmap(gl.TEXTURE_2D);
   }
 
   /** Half floats are drawn into where the GPU's WebGL renders float colour, as every desktop one does. */
@@ -1993,6 +2022,10 @@ export class WebGLContext3D implements Context3D {
         throw new TextureBindingError("format", slot);
       }
 
+      if (!resource.mipsRead && this.samplerStates[slot] >>> 5 !== 0) {
+        resource.mipsRead = true;
+        this.halveDrawn(resource, slot);
+      }
       if (!this.texturesApplied[slot]) {
         gl.activeTexture(gl.TEXTURE0 + slot);
         gl.bindTexture(texture.cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, resource.handle);

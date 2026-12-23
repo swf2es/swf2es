@@ -629,7 +629,9 @@ Targets reuse a framebuffer and an optional depth/stencil attachment per
 texture. Target changes do not copy through the CPU. Vertex output flips Y for
 texture targets, with matching winding and scissor state, so sampled results
 share the uploaded texture orientation. Color writes mark mipmaps dirty;
-leaving a changed target generates its mip chain on the GPU. Warm switches
+leaving a changed target generates its mip chain on the GPU, or leaves that to
+the first draw that filters between levels or the next upload: `targetLevels`
+in `checks/targets.ts` counts the generations and reads every level. Warm switches
 allocate no GPU handles and do not query framebuffer completeness. Browser
 checks cover repeated passes, an antialiased back buffer, foreign/disposed
 textures, framebuffer/depth allocation failures, incomplete attachments,
