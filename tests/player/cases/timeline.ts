@@ -235,6 +235,30 @@ function nameClash(abc: Uint8Array): Uint8Array {
   );
 }
 
+// A level that loops and one a script sends about: its door on the first frame and the last, a
+// spark from the second to the third, which its fourth takes off.
+function gotoListeners(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Spark", [[], []]],
+      [
+        3,
+        "Level",
+        [
+          [named(1, 1, "door1")],
+          [w.remove(1), named(2, 2, "spark")],
+          [],
+          [w.remove(2)],
+          [named(3, 1, "door5"), named(4, 2, "spark5")],
+        ],
+      ],
+    ],
+    [[named(1, 3, "loops"), named(2, 3, "sent")]],
+  );
+}
+
 // A root of 5 empty frames, for scripts/ScriptAgain.as.
 function scriptAgain(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -2357,6 +2381,17 @@ export const timelineCases: PlayerCase[] = [
     swf: nameClash,
     script: "NameClash",
     frames: 16,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // Its gotos each run a frame's events, which adl counts as frames.
+    name: "goto-listeners",
+    swf: gotoListeners,
+    script: "GotoListeners",
+    frames: 40,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

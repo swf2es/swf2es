@@ -157,6 +157,8 @@ export class MovieClip extends Container {
    * again (scriptAgain). A round's skipping (scriptWork) relies on it.
    */
   scriptedFrame = 0;
+  /** Whether its frame is one a goto set as it takes children off, its script held back (passFrame). */
+  private passing = false;
   /**
    * Whether its frame's script, registered while frame scripts ran and
    * not there as they began, waits for the scripts registered so, which
@@ -306,6 +308,7 @@ export class MovieClip extends Container {
       this.frame = frame;
       this.scriptLost = 0;
       this.scriptedFrame = 0;
+      this.passing = false;
       scriptWork.changes++;
       if (!this.scriptsDue) {
         markScriptsDue(this);
@@ -565,6 +568,18 @@ export class MovieClip extends Container {
   }
 
   /**
+   * On `frame` as a goto takes children off there, its script not due yet:
+   * a listener of one of them that sends another clip somewhere runs a
+   * cycle of frame scripts, which finds no script of a frame passed by, and
+   * not the landing frame's before its children are placed (`goto-listeners`).
+   */
+  private passFrame(frame: number): void {
+    this.currentFrame = frame;
+    this.scriptedFrame = frame;
+    this.passing = true;
+  }
+
+  /**
    * Jump to frame `frame`, as Flash does rather than by running the frames
    * between: the frames up to it (from the first, for a rewind) are
    * replayed into one jump per depth. On a rewind the children the timeline
@@ -624,7 +639,7 @@ export class MovieClip extends Container {
           // the one it is in, as if played there (`playhead-events`).
           if (!rewind) {
             if (!avm1) {
-              this.currentFrame = f - 1;
+              this.passFrame(f - 1);
             }
 
             this.removeAtDepth(store.args[c]);
@@ -705,7 +720,7 @@ export class MovieClip extends Container {
       // It is on the frame already as what goes is told REMOVED, where going forward it still is
       // on the one before.
       if (!avm1) {
-        this.currentFrame = target;
+        this.passFrame(target);
       }
 
       for (const child of [...this.children]) {
@@ -753,6 +768,11 @@ export class MovieClip extends Container {
 
     // On the frame before its children are made: one constructed now sees it there, as in Flash.
     this.currentFrame = target;
+    if (this.passing) {
+      this.passing = false;
+      this.scriptAgain();
+    }
+
     // Every child the jump places is placed before any is made alive, as
     // Flash places a goto's: a constructor finds the others placed, and a
     // button's early frame makes those after it alive before its
