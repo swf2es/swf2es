@@ -259,6 +259,29 @@ function gotoListeners(abc: Uint8Array): Uint8Array {
   );
 }
 
+// In version 9: two clips of four frames, each holding another, about one that takes a child off
+// on its second frame of four.
+function gotoSitsOut(abc: Uint8Array): Uint8Array {
+  const holds = [[w.place({ depth: 1, character: 1 })], [], [], []];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[], [], [], []]],
+      [2, "Taken", [[]]],
+      [3, null, holds],
+      [4, null, [[w.place({ depth: 1, character: 2 })], [w.remove(1)], [], []]],
+    ],
+    [
+      [
+        w.place({ depth: 1, character: 3 }),
+        w.place({ depth: 2, character: 4 }),
+        w.place({ depth: 3, character: 3 }),
+      ],
+    ],
+    9,
+  );
+}
+
 // A root of 5 empty frames, for scripts/ScriptAgain.as.
 function scriptAgain(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -2391,6 +2414,16 @@ export const timelineCases: PlayerCase[] = [
     name: "goto-listeners",
     swf: gotoListeners,
     script: "GotoListeners",
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "goto-sits-out",
+    swf: gotoSitsOut,
+    script: "GotoSitsOut",
     frames: 40,
     capture: [],
     tolerance: 0,

@@ -4,6 +4,7 @@
 // next phase there.
 import { avm2 } from "@swf2es/runtime";
 import type { MovieClip } from "../../../display/display.js";
+import { advancing } from "../../../display/displayobject.js";
 import type { FrameName, Timeline } from "../../../display/timeline.js";
 import type { Scripting } from "../../../scripting.js";
 
@@ -136,7 +137,12 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
    */
   const goto = (clip: MovieClip, frame: number, play: boolean) => {
     if ((clip.library.version ?? 10) <= 9) {
-      clip.skipsAfter = s.frames;
+      if (advancing.watch) {
+        advancing.watch.sitOut(clip);
+      } else {
+        clip.skipsAfter = s.frames;
+      }
+
       s.lateGoto(clip, frame);
     }
 

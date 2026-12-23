@@ -388,11 +388,11 @@ test("a button's state a listener among the advances plays advances in that fram
   assert.equal(clip("state").currentFrame, 2);
 });
 
-test("a clip of version 9 a listener among the advances sends to a frame advances from it", {
+test("a clip of version 9 a listener among the advances sends to a frame sits out the advance it was to have", {
   skip,
 }, async () => {
-  // Its goto stamps it to sit a frame out (skipsAfter) after the walk: the
-  // walk of all found it, so it advances from the frame it was sent to.
+  // Flash Player 32's trace: the goto has it sit out its next advance,
+  // this frame's, as its turn comes after p's (`goto-sits-out`).
   const { player, at } = await play(
     "Adv",
     listened("a.gotoAndPlay(2);"),
@@ -400,6 +400,8 @@ test("a clip of version 9 a listener among the advances sends to a frame advance
     ABP,
     { version: 9 },
   );
+  player.tick();
+  assert.equal(at(1).currentFrame, 2);
   player.tick();
   assert.equal(at(1).currentFrame, 3);
 });

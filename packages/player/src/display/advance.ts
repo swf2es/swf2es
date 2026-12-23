@@ -202,7 +202,7 @@ export class AdvanceWalk {
     try {
       for (let i = 0; i < count; i++) {
         const clip = clips[i] as MovieClip;
-        clip.advance();
+        phase.advance(clip);
         if (!phase.late || phase.refound) {
           continue;
         }
@@ -211,7 +211,7 @@ export class AdvanceWalk {
         const rest = phase.after(clip);
         if (rest !== null) {
           for (let k = 0; k < rest.length; k++) {
-            rest[k].advance();
+            phase.advance(rest[k]);
           }
 
           break;
@@ -254,7 +254,7 @@ export class AdvanceWalk {
       for (let i = 0; i < total; i++) {
         const clip = all[i];
         if (acts[i] || phase.refound) {
-          clip.advance();
+          phase.advance(clip);
         } else {
           // Left out: nothing to do, as no clip left out was told of as coming to advance.
           const before = advanceState(clip);
@@ -262,7 +262,7 @@ export class AdvanceWalk {
             throw new Error("a clip the advance walk left out advances");
           }
 
-          clip.advance();
+          phase.advance(clip);
           if (!phase.late && advanceState(clip) !== before) {
             throw new Error("a clip the advance walk left out changed as it advanced");
           }
@@ -465,6 +465,9 @@ class AdvancePhase implements AdvanceWatch {
   private root: DisplayObject | null = null;
   private orphans: Orphans | null = null;
   private frames = -1;
+  /** The clip whose turn it is, and whether a goto since had clips sit out (sitOut). */
+  private turn: MovieClip | null = null;
+  private sent = false;
   // The log, an entry at an index of each.
   private readonly kinds: number[] = [];
   private readonly subjects: DisplayObject[] = [];
@@ -481,8 +484,31 @@ class AdvancePhase implements AdvanceWatch {
     this.root = root;
     this.orphans = orphans;
     this.frames = frames;
+    this.sent = false;
     this.previous = advancing.watch;
     advancing.watch = this;
+  }
+
+  /** `clip`'s turn: advanced, unless a goto among the advances before it has it sit out. */
+  advance(clip: MovieClip): void {
+    this.turn = clip;
+    if (!this.sent || clip.skipsAfter !== this.frames) {
+      clip.advance();
+    }
+  }
+
+  sitOut(o: DisplayObject): void {
+    this.sent = true;
+    if (o.kind === CLIP) {
+      const clip = o as MovieClip;
+      const passed = this.turn !== null && clip.madeAt >= this.turn.madeAt;
+      clip.skipsAfter = passed ? this.frames + 1 : this.frames;
+    }
+
+    const children = o.kind === BUTTON ? (o as ButtonObject).playingStates() : o.frameChildren;
+    for (let i = 0; i < children.length; i++) {
+      this.sitOut(children[i]);
+    }
   }
 
   /** No longer watching: the watch around it back. */
@@ -495,6 +521,7 @@ class AdvancePhase implements AdvanceWatch {
   disarm(): void {
     this.unwatch();
     this.previous = null;
+    this.turn = null;
     this.root = null;
     this.orphans = null;
     this.kinds.length = 0;
