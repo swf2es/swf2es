@@ -60,7 +60,7 @@ import {
   type SocketHost,
   screenCapabilities,
 } from "../hosts.js";
-import { readImported, take } from "../imports.js";
+import { readImported, type Taken, take } from "../imports.js";
 import type { MenuItem } from "../input/context-menu.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
@@ -120,7 +120,7 @@ import { videoPrototype } from "./globals/Video.js";
 import { xmlClass } from "./globals/XML.js";
 import { type XmlNodes, xmlNodeClass, serialize as xmlString } from "./globals/XMLNode.js";
 import { xmlSocketClass } from "./globals/XMLSocket.js";
-import { Avm1Imports, type Gathered } from "./imports.js";
+import { type Avm1Imported, Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
@@ -140,7 +140,7 @@ import {
   Queued,
 } from "./queue.js";
 import { Avm1Sounds } from "./sound.js";
-import { Avm1Swf, handlersOf, NO_HANDLERS, readRootFrames, stopOf } from "./swf.js";
+import { Avm1Swf, handlersOf, NO_HANDLERS, type RootFrame, readRootFrames, stopOf } from "./swf.js";
 import { defaultClock, Timers } from "./timers.js";
 
 const textEncoder = new TextEncoder();
@@ -1039,58 +1039,93 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
-   * What `library`'s SWF imports, gathered: each SWF it comes from adopted
-   * once, with its blocks, and what that one imports, but no root of it
-   * made; then the importer given its fonts and the characters it names,
-   * whose clips play their own SWF's actions. `root` is the importer's
-   * root clip, which the imported SWFs' #initclip runs on.
-   *
-   * As Flash reads an imported SWF whole where the importer's tags reach
-   * its ImportAssets, before it goes on (the corpus's
-   * do_init_action_child): the importer's first-frame #initclip before
-   * each such tag runs first, then the imported SWF's, every frame's, on
-   * the importer's root, and the importer's own after its last import as
-   * its frame comes. Its exports are its own code's to attach, and none
-   * of its frames plays.
+   * What `library`'s SWF imports, gathered, given to it before its first
+   * frame (linkImports), and the #initclip of the SWFs it takes from
+   * queued (initImports). `root` is its root clip, which that runs on.
    */
   installImports(library: Library, gathered: Gathered[], root: MovieClip): void {
     const importer = this.swfs.get(library);
+    if (importer) {
+      this.linkImports(importer, gathered);
+      this.initImports(importer, gathered, root);
+    }
+  }
 
+  /**
+   * `importer` given the characters its imports name: each SWF they come
+   * from adopted once, with its blocks, as part of the importer's movie,
+   * and what that one imports, but no root of it made. What a name finds
+   * there attachMovie would (Avm1Swf.find): a character exported under it
+   * in any case, or one it imports in turn. A SWF with none of an import's
+   * names is no source of the importer's: Flash uses nothing of it, not its
+   * #initclip either.
+   */
+  private linkImports(importer: Avm1Swf, gathered: Gathered[]): void {
     for (const { from, assets, at } of gathered) {
-      if (importer) {
-        this.initsBefore(root, importer, at);
-      }
-
-      if (!this.swfs.has(from.library)) {
-        const imported = from.swf;
-        const list = from.library.actions ?? null;
-        const swf = new Avm1Swf(
-          from.library,
-          list,
-          imported.header.version,
-          from.url,
-          imported.header.fileLength,
-          imported.bytes.length,
-        );
-
-        if (list !== null && list.blocks.length > 0) {
-          swf.blocks = this.lazyBlocks(imported.bytes, list);
-          this.external.ownCode(swf);
-        }
-
-        this.adopt(swf);
-        if (importer) {
-          this.capture.imported(swf, importer);
-        }
-
-        readRootFrames(imported, swf);
-        this.installImports(from.library, from.imports, root);
-        for (const frame of [...swf.frames.keys()].sort((a, b) => a - b)) {
-          this.frameDefinitions(root, swf, frame);
+      const source = this.swfs.get(from.library) ?? this.importedSwf(from, importer);
+      const taken: Taken[] = [];
+      for (const { id, name } of assets) {
+        const found = source.find(asciiLower(name));
+        if (found !== null) {
+          taken.push({ id, character: found.character, library: found.library });
         }
       }
 
-      take(library, from, assets);
+      if (taken.length > 0 && importer.library !== null) {
+        take(importer.library, from.library, taken);
+        importer.sources.set(at, source);
+      }
+    }
+  }
+
+  /** The record of a SWF `importer` imports, given its own imports and every frame's names, none of which plays. */
+  private importedSwf(from: Avm1Imported, importer: Avm1Swf): Avm1Swf {
+    const { swf: file, library, url } = from;
+    const list = library.actions ?? null;
+    const { version, fileLength } = file.header;
+    const swf = new Avm1Swf(library, list, version, url, fileLength, file.bytes.length);
+    swf.movie = importer.movie;
+
+    if (list !== null && list.blocks.length > 0) {
+      swf.blocks = this.lazyBlocks(file.bytes, list);
+      this.external.ownCode(swf);
+    }
+
+    this.adopt(swf);
+    this.capture.imported(swf, importer);
+    readRootFrames(file, swf);
+    this.linkImports(swf, from.imports);
+    for (const frame of swf.framesInOrder()) {
+      swf.name(frame);
+    }
+
+    return swf;
+  }
+
+  /**
+   * The #initclip of the SWFs `importer` takes from, queued on `root` as
+   * Flash reads an imported SWF whole where the importer's tags reach its
+   * ImportAssets, before it goes on (the corpus's do_init_action_child):
+   * the importer's first-frame #initclip before each such tag runs first,
+   * then the imported SWF's, every frame's, and the importer's own after
+   * its last import as its frame comes.
+   */
+  private initImports(
+    importer: Avm1Swf,
+    gathered: Gathered[],
+    root: MovieClip,
+    done = new Set<Avm1Swf>(),
+  ): void {
+    for (const { from, at } of gathered) {
+      this.initsBefore(root, importer, at);
+      const source = importer.sources.get(at);
+      if (source && !done.has(source)) {
+        done.add(source);
+        this.initImports(source, from.imports, root, done);
+        for (const frame of source.framesInOrder()) {
+          this.queueInits(root, source, frame);
+        }
+      }
     }
   }
 
@@ -2154,12 +2189,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The one focus of the AS3 host that loaded the movie, which its focus moves (input/avm1.ts). */
   focusHost: FocusHost | null = null;
 
-  /** The library's bitmap exported as `name`, as a new transparent store, as loadBitmap makes one. */
+  /**
+   * The bitmap `name` finds from the running code (Avm1Swf.lookup), as a new
+   * transparent store, as loadBitmap makes one. An import's name is no
+   * bitmap's to Flash, which finds an imported SWF's bitmap only by a name
+   * the importer does not import, or by one it exports it again under
+   * (Flash Player 32's projector and adl).
+   */
   libraryBitmap(name: string): BitmapStore | null {
-    const swf = this.currentSwf();
-    const id = swf.exports.get(asciiLower(name));
-    const character = id === undefined ? undefined : swf.library?.characters.get(id);
-    if (character?.type !== "bitmap") {
+    const found = this.currentSwf().lookup(name);
+    const character = found?.character;
+    if (found === null || found.imported || character?.type !== "bitmap") {
       return null;
     }
 
@@ -2389,16 +2429,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** A skipped root frame still registers its exports and queues its #initclip (adl). */
   private frameDefinitions(clip: MovieClip, swf: Avm1Swf, frame: number): void {
     const actions = swf.frames.get(frame);
-    if (actions === undefined) {
-      return;
+    if (actions !== undefined) {
+      swf.name(actions);
+      this.queueInits(clip, swf, actions);
     }
+  }
 
-    for (const { id, name } of actions.exports) {
-      swf.exports.set(asciiLower(name), id);
-      swf.exportNames.set(id, name);
-    }
-
-    for (const { sprite, block } of actions.inits) {
+  /** A root frame's #initclip queued on `clip`, each sprite's once. */
+  private queueInits(clip: MovieClip, swf: Avm1Swf, { inits }: RootFrame): void {
+    for (const { sprite, block } of inits) {
       if (!swf.initialized.has(sprite)) {
         swf.initialized.add(sprite);
         this.queue.enqueue(INIT, new Queued(BLOCK, clip, swf, block));
