@@ -1832,7 +1832,10 @@ way, which is neither read nor told of. As it arrives, as Ruffle has it:
 
 - what the clip showed unloads, its unload events queued, its own
   variables go (a level 0's too), and a MovieClipLoader's listeners hear
-  onLoadStart;
+  onLoadStart; its `scrollRect`, `blendMode`, `cacheAsBitmap` and
+  `filters` go before they do, whether a script or its place set them,
+  and so they do at an unload (Flash Player 32), its transform and alpha
+  staying;
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the

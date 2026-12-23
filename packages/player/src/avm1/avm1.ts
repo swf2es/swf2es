@@ -98,6 +98,7 @@ import {
   DEPTH_BIAS,
   type Movie,
   movieClipClass,
+  NO_SCROLL,
   nativeOf,
   targetOf,
 } from "./globals/MovieClip.js";
@@ -2084,6 +2085,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.realm.removals++;
     target.replaceTimeline(swf.library?.root ?? frames, swf.library ?? target.library);
+
+    // Its place and colour stay; the rest it was drawn with goes, whether a script or its place
+    // gave it, before onLoadStart (Flash Player 32).
+    target.scrollRect = null;
+    target.scroll = null;
+    target.filters = [];
+    target.setBlendMode("normal");
+    target.setCachedAsBitmap(false);
+
     // Level 0's SWF is the main one, whose version and size the movie gives; the frame rate
     // stays the first's.
     if (target === this.root) {
@@ -2102,6 +2112,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       native.loaded = false;
       native.unloaded = false;
       native.pending = false;
+      native.scrollRect = NO_SCROLL;
     }
   }
 

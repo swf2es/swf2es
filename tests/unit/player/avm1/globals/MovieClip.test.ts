@@ -293,6 +293,50 @@ this.onEnterFrame = function () {
   );
 });
 
+test("a clip loaded into or unloaded keeps its place and alpha, and loses its scrollRect and effects", async () => {
+  // As Flash Player 32's projector traces them: gone by onLoadStart, a rectangle set before with them.
+  const played = await play(
+    `var effects = function (c) {
+  c.scrollRect = {x: 1, y: 2, width: 3, height: 4}; c.blendMode = "multiply"; c.cacheAsBitmap = true;
+  c.filters = [new flash.filters.BlurFilter()]; c._alpha = 50; c._x = 7;
+};
+var show = function (n, c) {
+  trace([n, c.scrollRect, c.blendMode, c.cacheAsBitmap, c.filters.length, c._alpha, c._x].join(" "));
+};
+var a = createEmptyMovieClip("a", 1);
+var b = createEmptyMovieClip("b", 2);
+effects(a); effects(b);
+show("before", a);
+var loader = new MovieClipLoader();
+var on = {};
+on.onLoadStart = function (c) { show("start", c); };
+on.onLoadInit = function (c) { show("init", c); c.scrollRect = 5; show("last", c); };
+loader.addListener(on);
+loader.loadClip("one.swf", a);
+b.unloadMovie();
+var frames = 0;
+this.onEnterFrame = function () {
+  frames++;
+  if (frames == 2) { show("unloaded", b); }
+};`,
+    { fetch: files({ "one.swf": movie("trace(this.scrollRect);") }) },
+  );
+
+  for (let i = 0; i < 3; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played).sort(), [
+    "before (x=1, y=2, w=3, h=4) multiply true 1 50 7",
+    "init undefined normal false 0 50 7",
+    "last (x=0, y=0, w=0, h=0) normal false 0 50 7",
+    "start undefined normal false 0 50 7",
+    "undefined",
+    "unloaded undefined normal false 0 50 7",
+  ]);
+});
+
 test("the timeline's methods move a clip, play and stop it", async () => {
   assert.deepEqual(
     await traces(
