@@ -812,11 +812,13 @@ the milliseconds a frame by the Date. How that is a fair time:
   without the textures' smaller sizes, within 3 and 7.
 - **What drew it is printed**: Chrome's name for the GPU, and AIR's
   `Context3D.driverInfo`, which names a version of Direct3D and no GPU,
-  with whether `nvidia-smi` lists adl. The times of a software renderer
-  are left out unless `--software` asks for them (which also has Chrome
-  draw with SwiftShader), but its pictures are still compared. So adl in
-  swf2es's container, which draws on the CPU, checks the pictures and
-  times nothing.
+  even where Direct3D draws on the CPU. So a desktop's adl counts as
+  drawing on a GPU only if `nvidia-smi` lists it. The times of any other,
+  and of a software renderer in Chrome, are left out, but their pictures
+  are still compared: adl in swf2es's container, which draws on the CPU,
+  checks the pictures and times nothing. `--software` gives the times all
+  the same, and has Chrome draw with SwiftShader; with `--only flash` it
+  is how to time AIR on a GPU that is not NVIDIA's.
 
 To time AIR on a GPU, name a desktop's adl. It opens a window of 1,024
 by 768 for each run, to be left in view; it closes by itself:
@@ -825,11 +827,18 @@ by 768 for each run, to be left in view; it closes by itself:
       --runs 5 --spread --ruffle DIR stage3d
 
 On Linux that is AIR's Windows runtime under Wine, which translates its
-Direct3D 9 to OpenGL. That takes time which AIR on Windows does not
+Direct3D to OpenGL. That takes time which AIR on Windows does not
 spend, so a table taken so must say it. On a laptop of two GPUs the
 adl named is a script that picks one (`__NV_PRIME_RENDER_OFFLOAD=1` and
 `__GLX_VENDOR_LIBRARY_NAME=nvidia` for NVIDIA's, `VK_DRIVER_FILES` for
 Chrome's) and sets `vblank_mode=0` and `__GL_SYNC_TO_VBLANK=0`.
+
+On a processor of fast and slow cores, hold every player to the fast ones
+(`taskset -c 0-11 node …` on a Core i9-13900H, which adl inherits), and
+leave the machine alone meanwhile. There, on 2026-12-23, swf2es took 4.8
+to 5.1 ms a frame in draws in eleven of twelve runs held so and 6.0 in
+the other, 8.1 to 8.6 in six left to the scheduler, and about 10 on the
+slow cores alone.
 
 On Windows, with an AIR SDK of 33.1 or later:
 

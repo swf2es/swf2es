@@ -36,25 +36,24 @@ export interface AirRun {
   lines: string[];
   /** The adl, and whether nvidia-smi saw it on an NVIDIA GPU, if it is the host's. */
   adl: string;
-  /** Whether Direct3D drew on the CPU, as in a container without a GPU. */
-  software: boolean;
+  /** Whether it drew on a GPU for certain: AIR's Direct3D does not say, on the CPU either. */
+  onGpu: boolean;
 }
 
-/** What nvidia-smi says of where adl draws, as AIR names no GPU, only a version of Direct3D. */
-function whichGpu(): string {
+/** Whether nvidia-smi lists adl among the programs that draw on the NVIDIA GPU. */
+function onNvidia(): boolean {
   const { stdout } = spawnSync("nvidia-smi", { encoding: "utf8", timeout: 5000 });
-  return /adl(64)?\.exe/.test(stdout ?? "")
-    ? ", on the NVIDIA GPU, as nvidia-smi lists it"
-    : ", on what GPU is not known, as nvidia-smi does not list it";
+  return /adl(64)?\.exe/.test(stdout ?? "");
 }
 
-/** Play `swf` until it traces `done`, in a window of its own that closes then, or for `timeout` ms. */
-export async function runAir(
-  swf: Uint8Array,
-  dir: string,
-  done: string,
-  timeout: number,
-): Promise<AirRun> {
+/**
+ * How long AIR may trace nothing, in ms: over twice what the slowest scene takes on the CPU. An
+ * adl that dies under Wine leaves its launcher running, so its end does not tell.
+ */
+const SILENCE = 180_000;
+
+/** Play `swf` until it traces `done`, in a window of its own that closes then. */
+export async function runAir(swf: Uint8Array, dir: string, done: string): Promise<AirRun> {
   const adl = readyAirTool("adl");
   // AIR runs one instance of an application id at a time.
   const id = `swf2es-stage3d-${process.pid}-${Date.now()}`;
@@ -69,19 +68,20 @@ export async function runAir(
     stdio: ["ignore", "ignore", "pipe"],
   });
   let output = "";
-  let gpu = "";
+  let nvidia: boolean | null = null;
   try {
     await new Promise<void>((ended) => {
-      const timer = setTimeout(ended, timeout);
+      const timer = setTimeout(ended, SILENCE);
       const finish = () => {
         clearTimeout(timer);
         ended();
       };
       child.stderr.setEncoding("utf8").on("data", (text: string) => {
         output += text;
+        timer.refresh();
         // Once its first scene is drawn, whose time is the first it gives.
-        if (!adl.image && !gpu && output.includes("time: ")) {
-          gpu = whichGpu();
+        if (!adl.image && nvidia === null && output.includes("time: ")) {
+          nvidia = onNvidia();
         }
         if (output.includes(done)) {
           // A moment to close its window by itself.
@@ -104,7 +104,7 @@ export async function runAir(
 
   return {
     lines: output.split("\n").map((line) => line.replace(/\r+$/, "")),
-    adl: `${describeAdl(adl)}${gpu}`,
-    software: adl.image !== null && !process.env.SWF2ES_FLASH_GPU,
+    adl: `${describeAdl(adl)}${nvidia ? ", on the NVIDIA GPU" : ""}`,
+    onGpu: adl.image ? Boolean(process.env.SWF2ES_FLASH_GPU) : nvidia === true,
   };
 }

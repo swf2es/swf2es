@@ -28,8 +28,8 @@
 //
 // stage3d, in neither group, times whole Stage3D frames in ms, on the
 // machine's GPU in Chrome and in AIR, whose window needs a desktop's adl
-// (SWF2ES_ADL): docs/benchmarks.md, "Stage3D against AIR". Times drawn on
-// the CPU are left out unless --software asks for them.
+// (SWF2ES_ADL): docs/benchmarks.md, "Stage3D against AIR". Times not drawn
+// on a GPU for certain are left out unless --software asks for them.
 //
 //   node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
 //     [--drawer gpu|cpu|auto] [--spread] [--software] [--write-swf OUT] [bench...]
@@ -479,7 +479,7 @@ function drawerOf(name: string): "cpu" | "auto" | undefined {
   }
 }
 
-/** What a player gave: its traces, and for Stage3D what drew it and whether that was the CPU. */
+/** What a player gave: its traces, and for Stage3D what drew it and whether that may be the CPU. */
 interface Played {
   lines: string[];
   driver?: string;
@@ -582,9 +582,9 @@ async function playRuffle(swf: Uint8Array, bench: string): Promise<Played> {
 // A program's output may wait in its C library's buffer for the whole of its run.
 async function playFlash(swf: Uint8Array, bench: string): Promise<Played> {
   if (BENCHES[bench].stage3D) {
-    const { lines, adl, software } = await runAir(swf, `${out}/air`, DONE, SCRIPT_SECONDS * 1000);
+    const { lines, adl, onGpu } = await runAir(swf, `${out}/air`, DONE);
     const direct3D = lines.find((l) => l.startsWith("driver: "))?.slice("driver: ".length);
-    return { lines, driver: `${direct3D}; ${adl}`, software };
+    return { lines, driver: `${direct3D}; ${adl}`, software: !onGpu };
   }
 
   const [result] = await runFlash(
@@ -681,7 +681,7 @@ for (const bench of benches) {
       traced.set(player, checked(lines));
       const left = software && !values.software;
       if (driver) {
-        drivers.set(player, left ? `${driver}: on the CPU, its times left out` : driver);
+        drivers.set(player, left ? `${driver}: not on a GPU for certain, times left out` : driver);
       }
 
       const sections = times.get(player) as Map<string, number[]>;
