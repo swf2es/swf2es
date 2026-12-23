@@ -1705,6 +1705,8 @@ export interface As3_flash_display3D_Context3DProfile$ {
   readonly BASELINE_CONSTRAINED: string | null;
   readonly BASELINE_EXTENDED: string | null;
   readonly STANDARD: string | null;
+  readonly STANDARD_CONSTRAINED: string | null;
+  readonly STANDARD_EXTENDED: string | null;
 }
 
 export interface As3_flash_display3D_Context3DProgramType extends As3_Object {}

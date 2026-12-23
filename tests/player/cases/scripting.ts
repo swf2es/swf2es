@@ -769,6 +769,19 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
     root: true,
   },
+  // Stage3D's constants a root of each version sees, and the Stage's four slots, before any context.
+  ...[26, 27, 28].map(
+    (version): PlayerCase => ({
+      name: `stage3d-constants-${version}`,
+      swf: (abc) => bare(abc, 2, "Stage3DConstants", 100, 50, version),
+      script: "Stage3DConstants",
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
   {
     // The root's Stage has a LoaderInfo of its own, which the harness's SWFs would share with it.
     name: "stage-loader-info",

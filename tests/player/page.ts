@@ -71,6 +71,7 @@ import {
   walkCensus,
 } from "./census.ts";
 import { CheckingDrawer, type CpuCounts, type DrawChecks } from "./check-drawer.ts";
+import { corpusFiles, corpusNavigate } from "./corpus-host.ts";
 import { type GlObjects, watchGlObjects } from "./gl-objects.ts";
 import {
   avm1Options,
@@ -82,7 +83,8 @@ import {
   scriptingOptions,
   unheardEvent,
 } from "./play.ts";
-import { type RecordedEvent, Replay } from "./replay.ts";
+import { type RecordedEvent, Replay, type Viewport } from "./replay.ts";
+import { installStage3D } from "./stage3d.ts";
 
 /**
  * The native tessellator the renderer draws fills with, as an element's does by default, made as it
@@ -349,6 +351,8 @@ async function scriptingFor(
     storage,
     debugLog = false,
     socket = null,
+    corpusHost = false,
+    install,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -374,6 +378,10 @@ async function scriptingFor(
     debugLog?: boolean;
     /** What the server of each socket it opens does (scriptedSockets), as avm1For's. */
     socket?: SocketStep[] | null;
+    /** Its dialogs and pages Ruffle's test runner's (corpus-host.ts), as avm1For's. */
+    corpusHost?: boolean;
+    /** Given the scripting before its libraries, whose classes bind their natives as they load. */
+    install?: (scripting: Scripting) => void;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -437,9 +445,16 @@ async function scriptingFor(
     // Only for a test that scripts its server: one without fails to connect, as it did before.
     socket: socket === null ? undefined : scriptedSockets(socket, trace, logFetch, uncaught),
     storage,
+    ...(corpusHost
+      ? {
+          fileHost: corpusFiles(),
+          navigate: logFetch ? corpusNavigate(trace) : null,
+        }
+      : {}),
     // Background workers on Web Workers, which load the packages as serve.ts resolves them for one.
     workerHost: webWorkerHost({ codegen: wasm, url: "/worker/player-hosts/web-worker.js" }),
   });
+  install?.(scripting);
   const libraries: Uint8Array[] = await Promise.all(
     LIBRARIES.map(async (n) => {
       // A missing library would reach codegen as an empty ABC, rejected as #1107 as if the SWF's.
@@ -667,6 +682,7 @@ async function avm1For(
   socket: SocketStep[] | null,
   storage?: SharedObjectStorage,
   debugLog = false,
+  corpusHost = false,
 ): Promise<Avm1 | null> {
   if (!playsAvm1(readSwf(bytes))) {
     return null;
@@ -686,6 +702,7 @@ async function avm1For(
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
     storage,
     warnings: debugLog,
+    ...(corpusHost ? { fileHost: corpusFiles() } : {}),
     // A page is never opened: a test that logs fetches traces it as Ruffle's navigator logs it.
     navigate: logFetch
       ? (url, window, form) => {
@@ -732,6 +749,13 @@ function logRequest(request: FetchRequest, swfUrl: string | undefined, trace: st
 
 const GRID = [1, 2, 4, 4];
 
+/**
+ * How many loads one after another a corpus test's last frame may ask for:
+ * Ruffle's runner ends a tick once all it asked of its loads, and all they
+ * asked in turn, has come.
+ */
+const LOAD_ROUNDS = 32;
+
 /** Average each n×n block of `from`'s pixels into one of `to`'s. */
 function downsample(from: HTMLCanvasElement, to: HTMLCanvasElement, n: number): void {
   const source = from.getContext("2d")?.getImageData(0, 0, from.width, from.height).data;
@@ -773,7 +797,7 @@ interface RunSwfOptions {
   antialias?: boolean;
   shown?: boolean;
   input?: RecordedEvent[] | null;
-  viewport?: { width: number; height: number } | null;
+  viewport?: Viewport | null;
   logFetch?: boolean;
   socket?: SocketStep[] | null;
   /** Played as AIR plays it (Scripting's `air`). */
@@ -788,6 +812,10 @@ interface RunSwfOptions {
   storage?: Record<string, string>;
   /** Played as Flash Player's debug projector logs (chrome.ts's PlayerJob). */
   debugLog?: boolean;
+  /** Its Stage3D contexts made on WebGL 2 (chrome.ts's PlayerJob). */
+  stage3D?: boolean;
+  /** Played as Ruffle's test runner plays a test (chrome.ts's PlayerJob). */
+  corpusHost?: boolean;
 }
 
 async function runSwf(
@@ -811,6 +839,8 @@ async function runSwf(
     measure = false,
     storage: files,
     debugLog = false,
+    stage3D = false,
+    corpusHost = false,
   }: RunSwfOptions,
 ): Promise<Run> {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -823,6 +853,7 @@ async function runSwf(
   let scripting: Scripting | null = null;
   let cpu: CpuCounts | null = null;
   let checking: CheckingDrawer | null = null;
+  const closing: (() => void)[] = [];
   const uncaught: unknown[] = [];
   // A run ends at the first error nothing caught, after the frame it came in.
   const stopOnUncaught = () => {
@@ -846,11 +877,27 @@ async function runSwf(
       storage: kept?.storage,
       debugLog,
       socket,
+      corpusHost,
+      install: (s) => {
+        if (stage3D) {
+          closing.push(installStage3D(s));
+        }
+      },
     });
     const player = new Player(
       bytes,
       scripting,
-      await avm1For(bytes, trace, uncaught, url, logFetch, socket, kept?.storage, debugLog),
+      await avm1For(
+        bytes,
+        trace,
+        uncaught,
+        url,
+        logFetch,
+        socket,
+        kept?.storage,
+        debugLog,
+        corpusHost,
+      ),
     );
     // A host draws a pixel a stage pixel, not the grid of samples a capture averages.
     const n = draw ? 1 : (GRID[quality] ?? 4);
@@ -876,6 +923,10 @@ async function runSwf(
       player.avm1.drawer = checking;
     }
 
+    if (viewport?.scaleFactor) {
+      scripting?.setContentsScaleFactor(viewport.scaleFactor);
+    }
+
     await player.start();
     stopOnUncaught();
     let previous = 0;
@@ -885,7 +936,8 @@ async function runSwf(
     }
     const replay = input ? new Replay(player, input, viewport) : null;
     let drawn = -1;
-    await playFrames(player, scripting, frames, stopOnUncaught, collections, (frame) => {
+    const rounds = corpusHost ? LOAD_ROUNDS : 1;
+    await playFrames(player, scripting, frames, stopOnUncaught, collections, rounds, (frame) => {
       // Ruffle plays a frame's input after the frame, before it draws.
       if (replay) {
         replay.frame();
@@ -957,6 +1009,9 @@ async function runSwf(
     };
   } finally {
     cpu?.destroy();
+    for (const close of closing) {
+      close();
+    }
   }
 }
 
