@@ -1,13 +1,14 @@
 ---
 // swf2es against Flash Player, from docs/benchmarks.md (benchmarks.ts), with Ruffle's web build
 // beside them: two figures and how the runs were made, then each set's rows, fastest first, a
-// bar and a time to each player, with a switch between AS3's benchmarks and AVM1's sections. A
+// bar and a time to each player, with a switch between AS3's benchmarks, AVM1's sections and, once
+// the docs time them, Stage3D's scenes, against AIR on a GPU. A
 // row says how many times as fast swf2es is as each. Its bars are on a scale of its own, on
 // which Ruffle's is cut where it runs past the track.
 import type { Race } from "../../../benchmarks.ts";
 import { benchmarks, number, REPOSITORY } from "../../site.ts";
 
-const { avm2, avm1, behind, run, untold } = benchmarks;
+const { avm2, avm1, stage3d, behind, run, untold } = benchmarks;
 const ahead = avm2.filter((race) => race.ratio > 1).length;
 const ratios = avm1.map((race) => race.ratio);
 // What the totals show and no more: they are against adl, and the projectors are ahead on some.
@@ -24,15 +25,28 @@ const sets = [
   {
     id: "avm2",
     label: "ActionScript 3",
+    flash: "Flash",
     races: fastest(avm2),
     run: run.avm2,
   },
   {
     id: "avm1",
     label: "ActionScript 1 and 2",
+    flash: "Flash",
     races: fastest(avm1),
     run: run.avm1,
   },
+  ...(stage3d && run.stage3d
+    ? [
+        {
+          id: "stage3d",
+          label: "Stage3D",
+          flash: "AIR",
+          races: fastest(stage3d),
+          run: run.stage3d,
+        },
+      ]
+    : []),
 ];
 /** How much of the track the longer of swf2es' and Flash's bars takes, the rest left for Ruffle's. */
 const SHARE = 70;
@@ -91,22 +105,21 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
         }
       </div>
 
-      <div class="key">
-        <span>Shorter is faster. × is how many times as fast swf2es is.</span>
-        <span class="swf2es">swf2es</span>
-        <span class="flash">Flash</span>
-        <span class="ruffle">Ruffle</span>
-      </div>
-
       {
         sets.map((set, i) => (
           <div id={`race-${set.id}`} role="tabpanel" aria-labelledby={`tab-${set.id}`} hidden={i !== 0}>
+            <div class="key">
+              <span>Shorter is faster. × is how many times as fast swf2es is.</span>
+              <span class="swf2es">swf2es</span>
+              <span class="flash">{set.flash}</span>
+              <span class="ruffle">Ruffle</span>
+            </div>
             <ol>
               {set.races.map((race) => (
                 <li>
                   <h3>{race.name}</h3>
                   <p class="against">
-                    <span class="sr-only">swf2es is </span><b class="ratio">{times(race.ratio)}</b><span class="sr-only"> as fast as</span> Flash{race.ruffle !== null && (
+                    <span class="sr-only">swf2es is </span><b class="ratio">{times(race.ratio)}</b><span class="sr-only"> as fast as</span> {set.flash}{race.ruffle !== null && (
                       race.bracketed ? (
                         <span> · Ruffle<span aria-hidden="true">*</span><span class="sr-only"> not comparable</span></span>
                       ) : (
@@ -129,7 +142,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                       <span>swf2es</span> <span>{number(race.swf2es)} ms</span>
                     </span>
                     <span class="time">
-                      <span>Flash</span> <span>{number(race.flash)} ms<span class="sr-only">, swf2es {against(race.swf2es, race.flash)} Flash</span></span>
+                      <span>{set.flash}</span> <span>{number(race.flash)} ms<span class="sr-only">, swf2es {against(race.swf2es, race.flash)} {set.flash}</span></span>
                     </span>
                     <span class="time">
                       <span>Ruffle</span>{" "}
@@ -156,7 +169,8 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
             <p class="footnote">
               {set.run.made}.{set.run.ruffle && ` ${set.run.ruffle}.`}
               {set.id === "avm2" && behind > 0 && ` Within these totals, ${behind} sections are still behind Flash.`}{" "}
-              The figures are Flash's time and Ruffle's over swf2es': below 1×, swf2es is slower.
+              {set.id === "stage3d" && "The times are of a frame, on the GPU."}{" "}
+              The figures are {set.flash}'s time and Ruffle's over swf2es': below 1×, swf2es is slower.
               Each row has its own scale.
               These are speeds alone, not how each draws or what it can play.
               {set.races.some(cut) && " A broken bar with an arrow runs past the scale."}
