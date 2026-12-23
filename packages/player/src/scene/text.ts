@@ -144,6 +144,7 @@ export function glyphShape(glyph: Glyph): Parameters<typeof shapeLayers>[0] {
     fills: [{ type: "solid", color: 0xffffffff }],
     lines: [],
     records: glyph.records,
+    nonZero: false,
     truncated: false,
   };
 }

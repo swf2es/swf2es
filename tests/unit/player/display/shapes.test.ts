@@ -37,6 +37,7 @@ function joined(edges: [number, number, number, number, number?, number?][]): nu
     fills: [{ type: "solid", color: 0xff336699 }],
     lines: [],
     records,
+    nonZero: false,
     truncated: false,
   };
 

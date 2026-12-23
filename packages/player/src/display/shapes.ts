@@ -620,6 +620,7 @@ export function shapeLayers(
   bitmap: (id: number) => BitmapCharacter | null = () => null,
 ): ShapeLayer[] {
   const layers: ShapeLayer[] = [];
+  const winding: Winding = shape.nonZero ? "nonZero" : "evenOdd";
   // A bitmap fill's bitmap, its matrix from twips to pixels; one the SWF lacks stays the SWF's fill.
   const paint = (fill: Fill): Paint => {
     if (fill.type === "linear" || fill.type === "radial" || fill.type === "focal") {
@@ -675,7 +676,7 @@ export function shapeLayers(
     const layer: ShapeLayer = { fills: [], strokes: [] };
     for (const [i, fill] of fills.entries()) {
       if (fillEdges[i].length) {
-        layer.fills.push({ fill, contours: contours(fillEdges[i]), winding: "evenOdd" });
+        layer.fills.push({ fill, contours: contours(fillEdges[i]), winding });
       }
     }
 
@@ -702,7 +703,9 @@ export function shapeLayers(
     }
 
     if (fill0 !== fill1 && fill0 > 0 && fill0 <= fills.length) {
-      fillEdges[fill0 - 1].push(reversed(e));
+      // Even-odd asks only that a contour's edges join. Non-zero counts each the way it is drawn
+      // in Flash, whichever side its fill is on (the avm1-shape-winding cases).
+      fillEdges[fill0 - 1].push(shape.nonZero ? e : reversed(e));
     }
 
     if (line > 0 && line <= lines.length) {
