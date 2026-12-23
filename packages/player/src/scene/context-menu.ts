@@ -1,11 +1,23 @@
 import type { MenuItem } from "../input/context-menu.js";
 import type { Player } from "../player.js";
+import { VERSION } from "../version.js";
 
 const openMenus = new WeakMap<Document, () => void>();
 
-/** The last item's caption, naming the host's build where it gives one. */
+/**
+ * The last item's caption: swf2es's version, and the host's build where it
+ * gives one. A build that starts with the version, as "0.1.66 (e33d2e3c5007)"
+ * does, is the whole label, and the version is not said twice.
+ */
 export function aboutCaption(build: string | null): string {
-  return build ? `About swf2es (${build})` : "About swf2es";
+  const label =
+    !build || build === VERSION
+      ? VERSION
+      : build.startsWith(`${VERSION} `)
+        ? build
+        : `${VERSION} (${build})`;
+
+  return `About swf2es ${label}`;
 }
 
 /**

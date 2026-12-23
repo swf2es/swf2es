@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { builtinLibrary } from "@swf2es/runtime/avm2";
 import { shellToplevelLibrary } from "../../packages/cli/dist/shell-toplevel-library.js";
+import { VERSION } from "../../packages/player/dist/version.js";
 import { abcOf, embedded, LIBRARIES } from "../../tools/avmplus-libraries.ts";
 import {
   APP_DEPENDENCIES,
@@ -18,6 +19,7 @@ import {
   type Origin,
   origins,
   PUBLIC_PACKAGES,
+  PUBLISHED,
   spdx,
   THREAD_PACKAGES,
 } from "../../tools/notices.ts";
@@ -35,6 +37,17 @@ test("every package is published, and tools/notices.ts knows them all", () => {
   for (const name of PUBLIC_PACKAGES) {
     assert.ok(!packageJson(name).private, name);
   }
+});
+
+test("the packages are at one version, which is the one the player says it is", () => {
+  const versions = PUBLISHED.map(
+    (dir) => JSON.parse(readFileSync(`${root}${dir}/package.json`, "utf8")).version,
+  );
+  assert.deepEqual(
+    [...new Set(versions)],
+    [VERSION],
+    "set it with node tools/version.ts <version>, then pnpm build",
+  );
 });
 
 test("each package's LICENSE and LICENSE.third-party are tools/notices.ts's", { skip }, () => {

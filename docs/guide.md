@@ -842,6 +842,10 @@ Host options such as `sockets`, `fetch`, `fileHost`, `capture` and `air`
 are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
+The last item of the player's context menu names the swf2es version it
+runs, `About swf2es 0.1.66`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.66 (e33d2e3c5007)`.
+
 ## WebAssembly and CSP
 
 Fills, lines and BitmapData's filters and pixel operations are computed by

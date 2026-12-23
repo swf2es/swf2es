@@ -113,6 +113,10 @@ resolve them against each SWF's own URL. Like `base`, the attribute is
 read when a movie loads; `replaceFlash` carries `base` from a Flash tag
 but not `relativeurls`, which only `configure` sets for those players.
 
+The last item of the player's context menu, "About swf2es", names the
+version the page runs: say it when you
+[report a problem](https://github.com/swf2es/swf2es/issues/new/choose).
+
 The [guide](https://swf2es.dev/docs/) covers the element's
 attributes and options, workers, sockets, files, ExternalInterface and
 precompiled modules.

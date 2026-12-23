@@ -14,7 +14,8 @@ Before 1.0 a minor release (0.1 → 0.2) may break a page, and a patch release
 1. Work through `dev` as usual. Then set the version there:
 
    ```sh
-   node tools/version.ts 0.1.1        # every package.json; 0.2.0-beta.1 for a prerelease
+   node tools/version.ts 0.1.1        # every package.json and the player's version.ts;
+                                      # 0.2.0-beta.1 for a prerelease
    ```
 
    Commit the change and merge it, then sync `main` through a `release/*` branch.
