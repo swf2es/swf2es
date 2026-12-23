@@ -31,24 +31,50 @@ const COERCED = new Set<TypeRef>(["String", "Number", "int", "uint", "Boolean", 
 /** Factories nativeFactory made, whose methods coercedNative coerces. */
 const natives = new WeakSet<Factory>();
 
-// Flash includes native instance methods in Error.getStackTrace(). Give each
-// the same encoding as a compiled method, prefixed with $N (errors.ts). A native function
+/** A native a class declares, by its key: the class, "#" for an instance's or "." for a static one. */
+const MEMBER =
+  /^((?:[\w.]+::)?\w+)([#.])(?:([\w.]+(?::\w+)?)::)?(?:(set|get):)?(?:([\w.]+(?::\w+)?)::)?(\w+)$/;
+
+/**
+ * The frame Flash's stack traces have for the native of key `name`, its
+ * part before the name and whether it is an accessor: "pkg::Class/m" for an
+ * instance's, "pkg::Class$/m" for a static one and "global/pkg::f" for a
+ * package's function. The declaring class's private namespace is absent
+ * from it. Null for a member of any other namespace.
+ */
+function nativeFrame(
+  name: string,
+): { owner: string; accessor: string | undefined; name: string } | null {
+  const match = MEMBER.exec(name);
+  if (match) {
+    const [, owner, side, before, accessor, after] = match;
+    const space = before ?? after;
+    if (space === undefined || space === owner.replace("::", ":")) {
+      return { owner: side === "." ? `${owner}$` : owner, accessor, name: match[6] };
+    }
+  }
+
+  return /^(?:[\w.]+::)?\w+$/.test(name) ? { owner: "global", accessor: undefined, name } : null;
+}
+
+// Flash includes natives in Error.getStackTrace(). Give each the same
+// encoding as a compiled method, prefixed with $N (errors.ts). A native function
 // can serve more than one binding, so the name belongs to the entry here.
 function debugNative(name: string, method: Method): Method {
-  // The declaring class's private namespace is absent from Flash's frame.
-  const match = /^([\w.]+(?:::\w+)?)#(?:([\w.]+:\w+)::)?(?:(set|get):)?(\w+)$/.exec(name);
-  if (!match || (match[2] && match[2] !== match[1].replace("::", ":"))) {
+  const frame = nativeFrame(name);
+  if (frame === null) {
     return method;
   }
 
-  const owner = match[1].replaceAll(".", "$d").replaceAll(":", "$c");
-  const kind = match[3] ? `${match[3]}$w` : "";
-  const id = `$N${owner}$s${kind}${match[4]}`;
+  const spelled = (part: string) =>
+    part.replaceAll("$", "$$$$").replaceAll(".", "$$d").replaceAll(":", "$$c");
+  const kind = frame.accessor ? `${frame.accessor}$w` : "";
+  const id = `$N${spelled(frame.owner)}$s${kind}${spelled(frame.name)}`;
 
   // Check for undefined after calls that return a value. Otherwise the
   // browser build folds the return into a tail call and WebKit loses the frame.
   let wrapper: CountedMethod & { displayName?: string };
-  switch (match[3]) {
+  switch (frame.accessor) {
     case "set":
       wrapper = {
         [id](this: Value, value: Value) {
@@ -97,7 +123,7 @@ export function nativeFactory(rt: Runtime, name: string, required: number, max: 
   const factory: Factory = () => {
     if (!f) {
       f = make(rt);
-      if (rt.debugger && name.includes("#")) {
+      if (rt.debugger) {
         f = debugNative(name, f);
       }
 

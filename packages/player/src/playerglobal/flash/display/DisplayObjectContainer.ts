@@ -54,10 +54,18 @@ export function containerNatives(s: Scripting): avm2.Natives {
    * `v` as a child to add: an AVM1Movie stays in its Loader under a root of
    * SWF 10 or later, refused before the index is looked at, as Flash Player
    * 32 refuses it (the corpus's mixed_avm/avm2_loads_avm1_v10; one of SWF 9
-   * takes it, avm2_loads_avm1_v9).
+   * takes it, avm2_loads_avm1_v9). So are the stage and `c` itself.
    */
-  const addable = (v: Value): DisplayObject => {
+  const addable = (c: Container, v: Value): DisplayObject => {
     const d = childOf(v);
+    if (d === s.stage) {
+      throw s.rt.error("ArgumentError", 3783);
+    }
+
+    if (d === c) {
+      throw s.rt.error("ArgumentError", 2024);
+    }
+
     if (d instanceof MovieClip && d.avm1Root && (s.root?.library.version ?? 10) > 9) {
       throw s.rt.error("ArgumentError", 2180);
     }
@@ -66,8 +74,8 @@ export function containerNatives(s: Scripting): avm2.Natives {
   };
   /** `d` put at `index` of `c`; `moved` if it is in `c`'s list already. */
   const add = (c: Container, v: Value, d: DisplayObject, index: number, moved: boolean): Value => {
-    // Adding an ancestor, or itself, would make a cycle.
-    for (let o: DisplayObject | null = c; o; o = o.parent) {
+    // Adding an ancestor would make a cycle.
+    for (let o = c.parent; o; o = o.parent) {
       if (o === d) {
         throw s.rt.error("ArgumentError", 2150);
       }
@@ -116,7 +124,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
 
     addChild(child: Value): Value {
       const c = this.$display;
-      const d = addable(child);
+      const d = addable(c, child);
       // Already a child: moved to the top.
       const moved = indexOf(c, d) >= 0;
       return add(c, child, d, c.children.length - (moved ? 1 : 0), moved);
@@ -124,7 +132,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
 
     addChildAt(child: Value, index: Value): Value {
       const c = this.$display;
-      const d = addable(child);
+      const d = addable(c, child);
       const moved = indexOf(c, d) >= 0;
       return add(c, child, d, indexIn(c, index, c.children.length - (moved ? 1 : 0)), moved);
     }
@@ -232,8 +240,10 @@ export function containerNatives(s: Scripting): avm2.Natives {
     setChildIndex(child: Value, index: Value): void {
       const c = this.$display;
       const d = childOf(child);
+      // The index is looked at first, as Flash does.
+      const at = indexIn(c, index);
       ownIndex(c, d);
-      c.addChildAt(d, indexIn(c, index));
+      c.addChildAt(d, at);
     }
 
     getChildByName(name: Value): Value {
@@ -246,7 +256,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
 
     contains(child: Value): boolean {
       const c = this.$display;
-      for (let o: DisplayObject | null = child?.$display ?? null; o; o = o.parent) {
+      for (let o: DisplayObject | null = childOf(child); o; o = o.parent) {
         if (o === c) {
           return true;
         }

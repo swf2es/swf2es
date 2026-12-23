@@ -16,6 +16,7 @@ import type { As3, As3Classes } from "../../../as3/types.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
 import type { BytesProgress } from "../../../scripting/loads.js";
 import type { Scripting } from "../../../scripting.js";
+import { requestGiven } from "./URLRequest.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
@@ -53,10 +54,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
     declare $connected: boolean | undefined;
 
     load(request: Value): void {
-      if (request === null || request === undefined) {
-        throw s.rt.error("TypeError", 2007, "request");
-      }
-
+      const source = requestGiven(s.rt, request);
       this.$abort?.abort();
       const generation = (this.$generation ?? 0) + 1;
       this.$generation = generation;
@@ -64,7 +62,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
       this.$buffer = undefined;
       const abort = new AbortController();
       this.$abort = abort;
-      const source = request as AsObject;
       // AIR's: whether an HTTP error will complete, decided as the load is asked for.
       const errorsComplete = s.air && heard(this, "httpResponseStatus");
       // Whether its response was told as it came: OPEN at its head, then its bytes readable as

@@ -39,6 +39,13 @@ function eventType(s: Scripting, type: Value): string {
   return type as string;
 }
 
+/** A listener, declared Function: refused as null, after its type. */
+function checkListener(s: Scripting, fn: Value): void {
+  if (fn === null || fn === undefined) {
+    throw s.rt.error("TypeError", 2007, "listener");
+  }
+}
+
 /** `list` without its weak listeners whose function was collected, so that a long-lived dispatcher's stays bounded. */
 function dropCollected(list: Listener[]): Listener[] {
   return list.some((l) => handlerOf(l) === undefined)
@@ -61,6 +68,7 @@ export function addListener(
   useWeakReference: Value = false,
 ): boolean {
   const key = eventType(s, type);
+  checkListener(s, fn);
   if (typeof fn !== "object" && typeof fn !== "function") {
     return false;
   }
@@ -118,6 +126,7 @@ export function removeListener(
   useCapture: Value,
 ): void {
   const key = eventType(s, type);
+  checkListener(s, fn);
   const list = o.$listeners?.get(key);
   const at =
     list?.findIndex((l: Listener) => handlerOf(l) === fn && l.capture === !!useCapture) ?? -1;
