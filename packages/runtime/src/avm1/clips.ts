@@ -32,7 +32,7 @@ const timelineOf = (cx: Activation, target: Target | null): Timeline | null =>
   target === null ? null : (cx.host.timeline?.(target) ?? null);
 
 /** `scope` with its timeline's scope, a clip's, now `object`'s, as tellTarget makes it. */
-function retarget(scope: Scope, object: Avm1Object): Scope {
+export function retarget(scope: Scope, object: Avm1Object): Scope {
   if (scope.kind === SCOPE_Target) {
     return new Scope(scope.parent, SCOPE_Target, object, scope.depth);
   }

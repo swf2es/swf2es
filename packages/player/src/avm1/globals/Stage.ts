@@ -4,6 +4,7 @@
 // enumerable, deletable getters and setters; assigning to the dimensions
 // never changes the stage's size.
 import { avm1 } from "@swf2es/runtime";
+import { picturesFlushed } from "../../display/picture.js";
 import { stageAlignment } from "../../stage.js";
 
 export interface StageSize {
@@ -53,7 +54,11 @@ export function stageObject(realm: avm1.Realm, host: StageHost): avm1.Avm1Object
     () => host.scaleMode,
     (value, version) => {
       const name = avm1.stringOf(value, version).toLowerCase();
+      const was = host.scaleMode;
       host.scaleMode = SCALE_MODES.find((mode) => mode.toLowerCase() === name) ?? "showAll";
+      if (host.scaleMode !== was) {
+        picturesFlushed();
+      }
     },
   );
   // Read as L, T, R and B in that order, AS3's T, B, L and R.
@@ -61,7 +66,11 @@ export function stageObject(realm: avm1.Realm, host: StageHost): avm1.Avm1Object
     "align",
     () => ["L", "T", "R", "B"].filter((side) => host.align.includes(side)).join(""),
     (value, version) => {
+      const was = host.align;
       host.align = stageAlignment(avm1.stringOf(value, version));
+      if (host.align !== was) {
+        picturesFlushed();
+      }
     },
   );
   property(

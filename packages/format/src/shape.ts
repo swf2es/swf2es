@@ -107,6 +107,8 @@ export interface Shape {
   fills: Fill[];
   lines: Line[];
   records: ShapeRecord[];
+  /** DefineShape4's flag, from SWF 10: its fills take the non-zero winding rule, not even-odd. */
+  nonZero: boolean;
   /** Whether the records ran past the tag's end. */
   truncated: boolean;
 }
@@ -117,6 +119,8 @@ export interface ShapeSummary {
   bounds: Rect;
   /** DefineShape4's bounds without the lines' widths. */
   edgeBounds: Rect | null;
+  /** DefineShape4's winding flag as the tag has it, which `readShape` heeds from SWF 10. */
+  windingFlag: boolean;
   /** Distinct bitmap character ids referenced by fills or filled lines, in order of first use. */
   bitmaps: readonly number[];
 }
@@ -490,6 +494,11 @@ function scanRecords(r: SwfReader, version: number, onBitmap: (id: number) => vo
   }
 }
 
+/** DefineShape4's UsesFillWindingRule, among its flags. */
+const WINDING_FLAG = 4;
+/** The first SWF version in which Flash heeds DefineShape4's winding flag (`avm1-shape-winding-swf9`). */
+const WINDING_VERSION = 10;
+
 /**
  * Light scan of a DefineShape tag: its id, bounds and referenced bitmap ids,
  * skipping edges without allocating style or record objects. It must agree
@@ -517,9 +526,10 @@ export function scanShape(
   const bounds = r.rect();
 
   let edgeBounds: Rect | null = null;
+  let windingFlag = false;
   if (version === 4) {
     edgeBounds = r.rect();
-    r.u8();
+    windingFlag = (r.u8() & WINDING_FLAG) !== 0;
   }
 
   let bitmaps: number[] | null = null;
@@ -555,7 +565,7 @@ export function scanShape(
   scanLines(r, version, onBitmap);
   scanRecords(r, version, onBitmap);
 
-  return { id, bounds, edgeBounds, bitmaps: bitmaps ?? NO_BITMAPS };
+  return { id, bounds, edgeBounds, windingFlag, bitmaps: bitmaps ?? NO_BITMAPS };
 }
 
 /**
@@ -583,7 +593,8 @@ function unsmoothStyles(fills: Fill[], lines: Line[]): void {
 
 /**
  * A DefineShape tag's body, of the version its code gives, from a SWF of
- * `swfVersion`, which decides whether its bitmap fills may be smoothed.
+ * `swfVersion`, which decides whether its bitmap fills may be smoothed and
+ * whether it may ask for the non-zero winding rule.
  */
 export function readShape(
   bytes: Uint8Array,
@@ -608,9 +619,10 @@ export function readShape(
   const bounds = r.rect();
 
   let edgeBounds: Rect | null = null;
+  let nonZero = false;
   if (version === 4) {
     edgeBounds = r.rect();
-    r.u8();
+    nonZero = (r.u8() & WINDING_FLAG) !== 0 && swfVersion >= WINDING_VERSION;
   }
 
   const fills = readFills(r, version);
@@ -626,7 +638,7 @@ export function readShape(
     }
   }
 
-  return { id, bounds, edgeBounds, fills, lines, records, truncated };
+  return { id, bounds, edgeBounds, fills, lines, records, nonZero, truncated };
 }
 
 /**

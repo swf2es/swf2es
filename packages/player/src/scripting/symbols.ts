@@ -98,6 +98,8 @@ export class Symbols {
    */
   private readonly symbols = new WeakMap<avm2.Abc, Map<string, Symbol>>();
   private readonly unbound = new Map<string, Symbol>();
+  /** The library of the SWF each loaded SWF's document class is of, by module and name as `symbols`. */
+  private readonly documents = new WeakMap<avm2.Abc, Map<string, Library>>();
   /**
    * The font sets of the libraries whose embedded fonts have been made
    * visible to this player, for the fonts registered later. Weakly, so
@@ -161,6 +163,32 @@ export class Symbols {
           }
         }
       }
+    }
+
+    if (library !== this.s.library && !this.s.air) {
+      this.bindDocument(library, domain);
+    }
+  }
+
+  /**
+   * A loaded SWF's document class, which a script's `new` gives that SWF's
+   * main timeline in Flash Player (displayFor); in AIR, a clip of no frames.
+   */
+  private bindDocument(library: Library, domain: avm2.Domain): void {
+    const name = library.classes.get(0);
+    const abc = name === undefined ? null : this.s.rt.definingAbc(name, domain);
+    if (name === undefined || !abc) {
+      return;
+    }
+
+    let byName = this.documents.get(abc);
+    if (!byName) {
+      byName = new Map();
+      this.documents.set(abc, byName);
+    }
+
+    if (!byName.has(name)) {
+      byName.set(name, library);
     }
   }
 
@@ -456,6 +484,12 @@ export class Symbols {
         }
 
         return display;
+      }
+
+      const abc = t.abc as avm2.Abc | null | undefined;
+      const document = abc ? this.documents.get(abc)?.get(t.name) : undefined;
+      if (document) {
+        return new MovieClip(document.root, document, "script");
       }
 
       switch (t.name) {

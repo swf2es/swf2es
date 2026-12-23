@@ -44,12 +44,13 @@ const TAKES_OFF = w.sprite(4, 2, [
   w.showFrame(),
   w.end(),
 ]);
-/** A class for character 2, of its own ABC. */
+/** Classes for characters 2 and 4, of an ABC of their own. */
 const STATE = `package {
   import flash.display.MovieClip;
   public class AdvState extends MovieClip {}
+  public class AdvTakes extends MovieClip {}
 }`;
-/** a, p and b on the root. */
+/** a, p and b on the root, made in this order: Flash advances b, then p, then a. */
 const ABP = [
   w.place({ depth: 1, character: 2 }),
   w.place({ depth: 2, character: 4 }),
@@ -139,11 +140,11 @@ const listened = (then: string) => `package {
 test("a clip a listener among the advances plays after the one advancing advances in that frame", {
   skip,
 }, async () => {
-  // The walk of every clip found b before any advanced: so the frame that
-  // plays p's second advances b too. The walk listed p alone.
+  // The walk of every clip found a before any advanced: so the frame that
+  // plays p's second advances a too. The walk listed p alone.
   const { player, lines, at } = await play(
     "Adv",
-    listened("b.play();"),
+    listened("a.play();"),
     [THREE, ONE, TAKES_OFF],
     ABP,
   );
@@ -151,11 +152,11 @@ test("a clip a listener among the advances plays after the one advancing advance
   player.tick();
   assert.deepEqual(lines, ["removed 1 1"]);
   assert.equal(at(2).currentFrame, 2);
-  assert.equal(at(3).currentFrame, 2);
+  assert.equal(at(1).currentFrame, 2);
   assert.equal(walkChecks.refound, refound + 1);
 
   player.tick();
-  assert.equal(at(3).currentFrame, 3);
+  assert.equal(at(1).currentFrame, 3);
 });
 
 test("a clip a listener among the advances plays before the one advancing waits for the next frame", {
@@ -163,16 +164,16 @@ test("a clip a listener among the advances plays before the one advancing waits 
 }, async () => {
   const { player, lines, at } = await play(
     "Adv",
-    listened("a.play();"),
+    listened("b.play();"),
     [THREE, ONE, TAKES_OFF],
     ABP,
   );
   player.tick();
   assert.deepEqual(lines, ["removed 1 1"]);
-  assert.equal(at(1).currentFrame, 1);
+  assert.equal(at(3).currentFrame, 1);
 
   player.tick();
-  assert.equal(at(1).currentFrame, 2);
+  assert.equal(at(3).currentFrame, 2);
 });
 
 test("a listener among the advances that makes no clip left out advance has none found again", {
@@ -200,15 +201,15 @@ test("a named child's property on its parent, set to null among the advances, ma
   skip,
 }, async () => {
   // p's class has a setter of its child c's name, which the timeline's
-  // removal sets to null: it plays b.
+  // removal sets to null: it plays a.
   const source = `package {
     import flash.display.MovieClip;
     public dynamic class AdvNamed extends MovieClip {
-      public static var b:MovieClip;
+      public static var a:MovieClip;
       public function AdvNamed() {
-        b = MovieClip(getChildAt(2));
-        b.stop();
-        MovieClip(getChildAt(0)).stop();
+        a = MovieClip(getChildAt(0));
+        a.stop();
+        MovieClip(getChildAt(2)).stop();
       }
     }
   }`;
@@ -222,7 +223,7 @@ test("a named child's property on its parent, set to null among the advances, ma
         _c = v;
         if (v == null) {
           trace("unset");
-          Object(getDefinitionByName("AdvNamed")).b.play();
+          Object(getDefinitionByName("AdvNamed")).a.play();
         }
       }
     }
@@ -240,7 +241,7 @@ test("a named child's property on its parent, set to null among the advances, ma
   });
   player.tick();
   assert.deepEqual(lines, ["unset"]);
-  assert.equal(at(3).currentFrame, 2);
+  assert.equal(at(1).currentFrame, 2);
 });
 
 test("a class's first script, run as the timeline places its symbol among the advances, may play a clip", {
@@ -250,11 +251,11 @@ test("a class's first script, run as the timeline places its symbol among the ad
   const source = `package {
     import flash.display.MovieClip;
     public dynamic class AdvMain extends MovieClip {
-      public static var b:MovieClip;
+      public static var a:MovieClip;
       public function AdvMain() {
-        b = MovieClip(getChildAt(2));
-        b.stop();
-        MovieClip(getChildAt(0)).stop();
+        a = MovieClip(getChildAt(0));
+        a.stop();
+        MovieClip(getChildAt(2)).stop();
       }
     }
   }`;
@@ -262,10 +263,10 @@ test("a class's first script, run as the timeline places its symbol among the ad
     import flash.display.MovieClip;
     import flash.utils.getDefinitionByName;
     public class AdvLate extends MovieClip {
-      public static var played:Boolean = playB();
-      private static function playB():Boolean {
+      public static var played:Boolean = playA();
+      private static function playA():Boolean {
         trace("late");
-        Object(getDefinitionByName("AdvMain")).b.play();
+        Object(getDefinitionByName("AdvMain")).a.play();
         return true;
       }
     }
@@ -288,26 +289,26 @@ test("a class's first script, run as the timeline places its symbol among the ad
   );
   player.tick();
   assert.deepEqual(lines, ["late"]);
-  assert.equal(at(3).currentFrame, 2);
+  assert.equal(at(1).currentFrame, 2);
 });
 
 test("clips found again are those of the display list as the walk found it, whatever a script moved", {
   skip,
 }, async () => {
-  // Under the root: a, p, b, then m and n, which play. The listener takes m
-  // off, an orphan now, swaps a and n, moves b under n, and plays b: each
-  // of a (stopped), b, m and n advances once, in the walk's order, and m
-  // not again as an orphan.
+  // Under the root: a and b, stopped, then m and n, which play, and p, made
+  // last, which advances first. The listener takes m off, an orphan now,
+  // swaps a and n, moves b under n, and plays b: each of a (stopped), b, m
+  // and n advances once, and m not again as an orphan.
   const source = `package {
     import flash.display.MovieClip;
     import flash.events.Event;
     public dynamic class AdvMoves extends MovieClip {
       public function AdvMoves() {
         const a:MovieClip = MovieClip(getChildAt(0));
-        const p:MovieClip = MovieClip(getChildAt(1));
-        const b:MovieClip = MovieClip(getChildAt(2));
-        const m:MovieClip = MovieClip(getChildAt(3));
-        const n:MovieClip = MovieClip(getChildAt(4));
+        const b:MovieClip = MovieClip(getChildAt(1));
+        const m:MovieClip = MovieClip(getChildAt(2));
+        const n:MovieClip = MovieClip(getChildAt(3));
+        const p:MovieClip = MovieClip(getChildAt(4));
         a.stop();
         b.stop();
         p.getChildAt(1).addEventListener(Event.REMOVED_FROM_STAGE, function(e:Event):void {
@@ -324,9 +325,12 @@ test("clips found again are those of the display list as the walk found it, what
     "AdvMoves",
     source,
     [THREE, ONE, TAKES_OFF],
-    [...ABP, w.place({ depth: 4, character: 2 }), w.place({ depth: 5, character: 2 })],
+    [
+      ...[1, 2, 3, 4].map((depth) => w.place({ depth, character: 2 })),
+      w.place({ depth: 5, character: 4 }),
+    ],
   );
-  const clips = [at(1), at(3), at(4), at(5)];
+  const clips = [at(1), at(2), at(3), at(4)];
   const refound = walkChecks.refound;
   player.tick();
   assert.deepEqual(lines, ["moved"]);
@@ -345,23 +349,23 @@ test("clips found again are those of the display list as the walk found it, what
 test("a button's state a listener among the advances plays advances in that frame", {
   skip,
 }, async () => {
-  // The state, made with new, sits the first frame out; p plays from then.
+  // The state and p, made with new in this order, sit the first frame out; p plays from then.
   const source = `package {
     import flash.display.MovieClip;
     import flash.display.SimpleButton;
     import flash.events.Event;
     public dynamic class AdvButton extends MovieClip {
       public var state:MovieClip;
+      public var p:MovieClip;
       public function AdvButton() {
-        MovieClip(getChildAt(0)).stop();
-        MovieClip(getChildAt(1)).stop();
-        MovieClip(getChildAt(2)).stop();
         state = new AdvState();
         state.stop();
         addChild(new SimpleButton(state));
+        p = new AdvTakes();
+        p.stop();
+        addChild(p);
       }
       public function go():void {
-        const p:MovieClip = MovieClip(getChildAt(1));
         p.getChildAt(1).addEventListener(Event.REMOVED_FROM_STAGE, function(e:Event):void {
           state.play();
         });
@@ -369,40 +373,46 @@ test("a button's state a listener among the advances plays advances in that fram
       }
     }
     public class AdvState extends MovieClip {}
+    public class AdvTakes extends MovieClip {}
   }`;
-  const { player, at, clip, call } = await play("AdvButton", source, [THREE, ONE, TAKES_OFF], ABP, {
-    symbols: [[2, "AdvState"]],
+  const { player, clip, call } = await play("AdvButton", source, [THREE, ONE, TAKES_OFF], [], {
+    symbols: [
+      [2, "AdvState"],
+      [4, "AdvTakes"],
+    ],
   });
   player.tick();
   call("go");
   player.tick();
-  assert.equal(at(2).currentFrame, 2);
+  assert.equal(clip("p").currentFrame, 2);
   assert.equal(clip("state").currentFrame, 2);
 });
 
-test("a clip of version 9 a listener among the advances sends to a frame advances from it", {
+test("a clip of version 9 a listener among the advances sends to a frame sits out the advance it was to have", {
   skip,
 }, async () => {
-  // Its goto stamps it to sit a frame out (skipsAfter) after the walk: the
-  // walk of all found it, so it advances from the frame it was sent to.
+  // Flash Player 32's trace: the goto has it sit out its next advance,
+  // this frame's, as its turn comes after p's (`goto-sits-out`).
   const { player, at } = await play(
     "Adv",
-    listened("b.gotoAndPlay(2);"),
+    listened("a.gotoAndPlay(2);"),
     [THREE, ONE, TAKES_OFF],
     ABP,
     { version: 9 },
   );
   player.tick();
-  assert.equal(at(3).currentFrame, 3);
+  assert.equal(at(1).currentFrame, 2);
+  player.tick();
+  assert.equal(at(1).currentFrame, 3);
 });
 
-test("a clip walked twice, a state of two buttons, has the clips after its second found again", {
+test("a state of two buttons advances once a frame, and the clips after it are found again", {
   skip,
 }, async () => {
   // s, of 5 frames, places c on its second, which its loop takes off; c's
-  // REMOVED listener plays b. s is the state of two buttons, so it advances
-  // twice a frame: the loop comes in its second advance of a frame, after
-  // which only b is left.
+  // REMOVED listener plays b, made before s. s is the state of two buttons,
+  // which the walk finds from each, and Flash advances once a frame
+  // (`advance-order`).
   const source = `package {
     import flash.display.MovieClip;
     import flash.display.SimpleButton;
@@ -415,7 +425,6 @@ test("a clip walked twice, a state of two buttons, has the clips after its secon
         addChild(new SimpleButton(s));
         b = MovieClip(getChildAt(0));
         b.stop();
-        setChildIndex(b, numChildren - 1);
       }
     }
   }`;
@@ -461,16 +470,15 @@ test("a clip walked twice, a state of two buttons, has the clips after its secon
     },
   );
   const s = clip("s");
-  const b = player.root.children.at(-1) as MovieClip;
+  const b = player.root.children[0] as MovieClip;
   assert.equal(b.currentFrame, 1);
+  // Made with new, it sits the first frame out.
+  player.tick();
   for (let i = 0; i < 8 && lines.length === 0; i++) {
     const from = s.currentFrame;
     player.tick();
-    if (lines.length > 0) {
-      // Twice on round its 5 frames, and b once.
-      assert.equal(s.currentFrame, ((from + 1) % 5) + 1);
-      assert.equal(b.currentFrame, 2);
-    }
+    assert.equal(s.currentFrame, (from % 5) + 1);
+    assert.equal(b.currentFrame, lines.length > 0 ? 2 : 1);
   }
 
   assert.deepEqual(lines, ["removed"]);
@@ -563,8 +571,9 @@ test("a timeline button's states play, the one it shows and those it does not", 
 });
 
 /**
- * The root of a, p and b, all stopped, and `made`, a clip of 3 frames a
- * script makes; go() plays p, whose second frame's removal runs `then`.
+ * The root of a, stopped, and what a script makes after it: `made`, a clip
+ * of 3 frames, and p, stopped, which go() plays; the removal in p's second
+ * frame runs `then`, before made and a advance, and plays a.
  */
 const later = (made: string, then: string) => `package {
   import flash.display.MovieClip;
@@ -573,19 +582,21 @@ const later = (made: string, then: string) => `package {
   public dynamic class AdvLater extends MovieClip {
     public var made:MovieClip;
     public var button:SimpleButton;
+    private var a:MovieClip;
+    private var p:MovieClip;
     public function AdvLater() {
-      MovieClip(getChildAt(0)).stop();
-      MovieClip(getChildAt(1)).stop();
-      MovieClip(getChildAt(2)).stop();
+      a = MovieClip(getChildAt(0));
+      a.stop();
       made = new AdvState();
       ${made}
+      p = new AdvTakes();
+      p.stop();
+      addChild(p);
     }
     public function go():void {
-      const p:MovieClip = MovieClip(getChildAt(1));
-      const b:MovieClip = MovieClip(getChildAt(2));
       p.getChildAt(1).addEventListener(Event.REMOVED_FROM_STAGE, function(e:Event):void {
         ${then}
-        b.play();
+        a.play();
       });
       p.play();
     }
@@ -593,6 +604,13 @@ const later = (made: string, then: string) => `package {
 }
 import flash.display.MovieClip;
 class AdvUnused extends MovieClip {}`;
+const LATER = {
+  symbols: [
+    [2, "AdvState"],
+    [4, "AdvTakes"],
+  ] as [number, string][],
+  more: [w.doAbc(compiler(out)("AdvState", STATE))],
+};
 
 test("clips found again are a button's states as the walk found them, though a script replaced one", {
   skip,
@@ -603,8 +621,8 @@ test("clips found again are a button's states as the walk found them, though a s
     "AdvLater",
     later("button = new SimpleButton(made); addChild(button);", "button.upState = new AdvState();"),
     [THREE, ONE, TAKES_OFF],
-    ABP,
-    { symbols: [[2, "AdvState"]], more: [w.doAbc(compiler(out)("AdvState", STATE))] },
+    [w.place({ depth: 1, character: 2 })],
+    LATER,
   );
   const made = clip("made");
   player.tick();
@@ -612,7 +630,7 @@ test("clips found again are a button's states as the walk found them, though a s
   const from = made.currentFrame;
   const refound = walkChecks.refound;
   player.tick();
-  assert.equal(at(3).currentFrame, 2);
+  assert.equal(at(1).currentFrame, 2);
   assert.equal(made.currentFrame, (from % 3) + 1);
   assert.equal(walkChecks.refound, refound + 1);
 });
@@ -626,8 +644,8 @@ test("clips found again are the orphans as the walk found them, though a script 
     "AdvLater",
     later("", "addChild(made);"),
     [THREE, ONE, TAKES_OFF],
-    ABP,
-    { symbols: [[2, "AdvState"]], more: [w.doAbc(compiler(out)("AdvState", STATE))] },
+    [w.place({ depth: 1, character: 2 })],
+    LATER,
   );
   const made = clip("made");
   player.tick();
@@ -637,7 +655,7 @@ test("clips found again are the orphans as the walk found them, though a script 
   const refound = walkChecks.refound;
   player.tick();
   assert.equal(made.parent, player.root);
-  assert.equal(at(3).currentFrame, 2);
+  assert.equal(at(1).currentFrame, 2);
   assert.equal(made.currentFrame, (from % 3) + 1);
   assert.equal(walkChecks.refound, refound + 1);
 });
@@ -645,10 +663,9 @@ test("clips found again are the orphans as the walk found them, though a script 
 test("clips found again are a button's states as the walk found them, though a script moved it into one", {
   skip,
 }, async () => {
-  // made, the button's over state, has no parent: it advances as the
-  // button's state and as an orphan. A listener among the advances moves the
-  // button into it; as the walk found them, made did not hold the button, so
-  // it still advances twice that frame.
+  // made, the button's over state, has no parent: the walk finds it as the
+  // button's state and as an orphan, and it advances once. A listener among
+  // the advances moves the button into it.
   const { player, at, clip, call } = await play(
     "AdvLater",
     later(
@@ -656,8 +673,8 @@ test("clips found again are a button's states as the walk found them, though a s
       "made.addChild(button);",
     ),
     [THREE, ONE, TAKES_OFF],
-    ABP,
-    { symbols: [[2, "AdvState"]], more: [w.doAbc(compiler(out)("AdvState", STATE))] },
+    [w.place({ depth: 1, character: 2 })],
+    LATER,
   );
   const made = clip("made");
   player.tick();
@@ -666,27 +683,27 @@ test("clips found again are a button's states as the walk found them, though a s
   const refound = walkChecks.refound;
   player.tick();
   assert.equal(made.children.length, 1);
-  assert.equal(at(3).currentFrame, 2);
-  assert.equal(made.currentFrame, ((from + 1) % 3) + 1);
+  assert.equal(at(1).currentFrame, 2);
+  assert.equal(made.currentFrame, (from % 3) + 1);
   assert.equal(walkChecks.refound, refound + 1);
 });
 
 test("a button made with a playing clip for a state it does not show plays that state", {
   skip,
 }, async () => {
-  // made, the over state, has no parent: it advances as the button's state
-  // and as an orphan. The button shows no up state, so only its states'
-  // link carries made's mark up to it.
+  // made, the over state, has no parent: the walk finds it as the button's
+  // state and as an orphan, and it advances once. The button shows no up
+  // state, so only its states' link carries made's mark up to it.
   const { player, clip } = await play(
     "AdvLater",
     later("button = new SimpleButton(null, made); addChild(button);", ""),
     [THREE, ONE, TAKES_OFF],
-    ABP,
-    { symbols: [[2, "AdvState"]], more: [w.doAbc(compiler(out)("AdvState", STATE))] },
+    [w.place({ depth: 1, character: 2 })],
+    LATER,
   );
   const made = clip("made");
   player.tick();
   const from = made.currentFrame;
   player.tick();
-  assert.equal(made.currentFrame, ((from + 1) % 3) + 1);
+  assert.equal(made.currentFrame, (from % 3) + 1);
 });

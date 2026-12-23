@@ -1,0 +1,43 @@
+  mover moved to the stage
+  toStage has 1: low true, mover true
+  mover moved to instance1
+  toLayer has 1: low true, mover true
+  mover moved to the stage
+  off has 1: low true, mover true
+main has 3
+frame 1
+  toStage: 2, 1 children, mover true, later false
+  toLayer: 2, 1 children, mover true, later false
+  off: 2, 1 children, mover true, later false
+  layer: mover false, later false
+frame 2
+  toStage: 3, 2 children, mover true, later false
+  toLayer: 3, 2 children, mover true, later false
+  off: 3, 2 children, mover true, later false
+  layer: mover false, later false
+  later moved to the stage
+  uncaught ReferenceError 1056
+  later moved to layer
+  later moved to the stage
+frame 3
+  toStage: 4, 1 children, mover true, later false
+  toLayer: 4, 1 children, mover true, later false
+  off: 4, 1 children, mover true, later false
+  layer: mover false, later true
+frame 4
+  toStage: 1, 2 children, mover true, later false
+  toLayer: 1, 2 children, mover true, later false
+  off: 1, 2 children, mover true, later false
+  layer: mover false, later true
+  mover moved to the stage
+  uncaught ReferenceError 1056
+  mover moved to layer
+  mover moved to the stage
+  later moved to the stage
+  uncaught ReferenceError 1056
+  later moved to layer
+  later moved to the stage
+  mover moved to the stage
+  uncaught ReferenceError 1056
+  mover moved to layer
+  mover moved to the stage

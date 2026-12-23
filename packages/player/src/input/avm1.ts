@@ -8,6 +8,7 @@
 import type { avm1 } from "@swf2es/runtime";
 import type { Avm1 } from "../avm1/avm1.js";
 import type { FocusHost, Tabbed } from "../avm1/focus.js";
+import { give } from "../avm1/globals/MovieClip.js";
 import { Avm1Keyboard } from "../avm1/keyboard.js";
 import { pathOf } from "../avm1/paths.js";
 import { Avm1Pointer } from "../avm1/pointer.js";
@@ -128,8 +129,8 @@ export class LoadedAvm1Input implements FocusHost {
       return;
     }
 
-    const oldFace = old?.avm1 ?? null;
-    const newFace = d?.avm1 ?? null;
+    const oldFace = old && give(old);
+    const newFace = d && give(d);
     if (holder !== null && old !== null) {
       const outer = this.killing;
       this.killing = old;

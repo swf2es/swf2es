@@ -19,8 +19,7 @@ import {
 } from "../display/display.js";
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, DEPTH_BIAS, nativeOf } from "./globals/MovieClip.js";
-import { asciiLower } from "./paths.js";
+import { ClipNative, DEPTH_BIAS, give, nativeOf } from "./globals/MovieClip.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
 import { NO_HANDLERS } from "./swf.js";
 
@@ -64,9 +63,10 @@ export class ScriptClips {
   constructor(private readonly movie: Avm1) {}
 
   /**
-   * attachMovie: the character exported as `name` placed in `parent` at
-   * AVM1 depth `depth` as `instance`, made as a script makes one; null
-   * where there is no such character or the depth is out of range.
+   * attachMovie: the character `name` finds from `parent`'s SWF
+   * (Avm1Swf.lookup) placed in `parent` at AVM1 depth `depth` as
+   * `instance`, made as a script makes one; null where there is no such
+   * character or the depth is out of range.
    */
   attachMovie(
     parent: MovieClip,
@@ -80,11 +80,17 @@ export class ScriptClips {
       return null;
     }
 
-    const swf = this.movie.swfOf(parent);
-    const id = swf.exports.get(asciiLower(name));
-    const character = id === undefined ? undefined : swf.library?.characters.get(id);
-    if (!isDisplayCharacter(character)) {
+    const found = this.movie.swfOf(parent).lookup(name);
+    const character = found?.character;
+    if (found === null || !isDisplayCharacter(character)) {
       return null;
+    }
+
+    // Another SWF's that the parent's does not import by name: it, and a duplicate of it, is made
+    // with its own library all the same.
+    if (found.library !== parent.library) {
+      parent.library.origins ??= new Map();
+      parent.library.origins.set(character, found.library);
     }
 
     const child = displayFor(character, parent.library, false, "script");
@@ -298,8 +304,9 @@ export class ScriptClips {
       face.define("constructor", constr, avm1.DONT_ENUM);
     }
 
+    give(clip);
     this.movie.rt.call(cx, () => {
-      constr.callConstructor(face, NO_ARGS, version, 1);
+      constr.callConstructor(face, NO_ARGS, version, 1, face);
     });
   }
 }

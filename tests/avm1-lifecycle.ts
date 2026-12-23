@@ -146,3 +146,17 @@ if (x.data.v == undefined) {
 }
 stop();`);
 }
+
+/** A movie that scrolls a clip in its first frame, and logs the clip's width before the next render and after it. */
+export function scrollMovie(): Uint8Array {
+  return movie(`${prelude}
+var c = createEmptyMovieClip("c", 1);
+c.beginFill(0xff0000); c.lineTo(50, 0); c.lineTo(50, 40); c.lineTo(0, 40); c.endFill();
+c.scrollRect = { x: 20, y: 10, width: 15, height: 12 };
+log("scroll set " + c._width);
+onEnterFrame = function () {
+  ef++;
+  if (ef == 2) { log("scroll " + c._width + " " + c.scrollRect); }
+};
+stop();`);
+}

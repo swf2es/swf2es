@@ -12,6 +12,7 @@ import { drawKernelFrame, drawKernelLetGo, drawKernelUsed } from "./bitmap/kerne
 import { AdvanceWalk, walkChecks } from "./display/advance.js";
 import { Container, type DisplayObject, MovieClip, unloads } from "./display/display.js";
 import { setStageSize } from "./display/perspective.js";
+import { pictureDrawn, stageMade } from "./display/picture.js";
 import { framePassed } from "./display/shapeobject.js";
 import { settleFits } from "./display/textobjects.js";
 import { type Library, readLibrary } from "./display/timeline.js";
@@ -96,7 +97,10 @@ export class Player {
     }
   }
 
-  /** The host's build, a short commit or a version, which the context menu's About item names. */
+  /**
+   * The host's build, a short commit or a version, which the context menu's
+   * About item names after swf2es's version.
+   */
   build: string | null = null;
   /**
    * The host's own context menu items, asked for each time the menu opens:
@@ -171,6 +175,9 @@ export class Player {
     }
     this.root = new MovieClip(this.library.root, this.library);
     this.stage.addChildAt(this.root, 0);
+    const { originX: xMin, originY: yMin } = this;
+    const frame = { xMin, yMin, xMax: xMin + this.width, yMax: yMin + this.height };
+    stageMade(this.stage, frame, avm1 !== null && scripting === null);
     // An AVM1 SWF's clips play through its AVM1, from the first frame on.
     avm1?.attach(this.swf, this.library, this.root, bytes.length);
     // One that imports enters it once its imports are in (start), as its first frame may place them.
@@ -198,6 +205,7 @@ export class Player {
       // Its first frame's actions, once its code is loaded.
       if (this.avm1) {
         await this.avm1.load(this.swf);
+        this.avm1.render();
       }
 
       return;
@@ -242,6 +250,7 @@ export class Player {
         s.lifecycle.rootConstructed(this.root);
       }
     } catch (error) {
+      this.root.constructorThrew();
       s.reportUncaught(error, this.library);
     }
 
@@ -253,7 +262,6 @@ export class Player {
 
     info.$content = this.root.object ?? null;
     s.loads.mainLoaded(info, constructed);
-    this.root.enterFirstFrame();
     s.frame(this.stage, false);
     this.frameRate = s.frameRate;
   }
@@ -639,7 +647,7 @@ export class Player {
       }
     } catch (error) {
       if (ran && deferRender) {
-        this.scripting?.renderFrame([error]);
+        this.renderFrame([error]);
       }
 
       throw error;
@@ -652,7 +660,7 @@ export class Player {
     }
 
     if (ran && deferRender) {
-      this.scripting?.renderFrame();
+      this.renderFrame();
     }
 
     // Flash fires timers shorter than a frame between frames too: a call
@@ -671,6 +679,19 @@ export class Player {
     }
 
     return n;
+  }
+
+  /** Whether the last frame played left its drawing to the end of its batch. */
+  private drawOwed = false;
+
+  /** The rendering opportunity after a batch of frames that skipped drawing. */
+  private renderFrame(errors?: unknown[]): void {
+    this.drawOwed = false;
+    if (this.scripting) {
+      this.scripting.renderFrame(errors);
+    } else {
+      this.avm1?.render();
+    }
   }
 
   /** Milliseconds into the next frame after advance(), for scheduling presentation only. */
@@ -712,10 +733,10 @@ export class Player {
   }
 
   /**
-   * The next frame: every clip advances, those on the display list, parents
-   * before children, loaded SWFs' too, and the orphans a script took off it,
-   * which play on; all of them, found first, so that one a parent's frame
-   * takes off still has its frame, as in Flash; those whose advance does
+   * The next frame: every clip advances, the newest first, those on the
+   * display list, loaded SWFs' too, and the orphans a script took off it,
+   * which play on; all of them, found first, so that one a frame or a
+   * script takes off still has its frame, as in Flash; those whose advance does
    * something, which the others would not change (display/advance.ts).
    * Then the frame's scripts. A batch defers rendering until its last
    * frame has played.
@@ -727,6 +748,13 @@ export class Player {
       return;
     }
 
+    // The frame before it in a batch that defers its drawing was drawn all the same, as a
+    // script's shape tests find it (display/picture.ts), though its RENDER did not come.
+    if (this.drawOwed) {
+      pictureDrawn();
+    }
+
+    this.drawOwed = !render;
     this.played++;
     this.drawersFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
@@ -734,6 +762,10 @@ export class Player {
       this.avm1.tick();
       this.avm1Pointer?.frameEnded();
       this.avm1.external.afterFrame?.();
+      if (render) {
+        this.avm1.render();
+      }
+
       return;
     }
 

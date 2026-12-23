@@ -18,6 +18,12 @@ import { skippedExports } from "../../avm1-exports.ts";
 import { importedClips, importedData } from "../../avm1-imported-clips.ts";
 import { maskSwf } from "../../avm1-masks.ts";
 import { flashAssembler, script } from "../../avm1-script.ts";
+import {
+  sharedBitmaps,
+  sharedLate,
+  sharedLoaded,
+  sharedNames,
+} from "../../avm1-shared-libraries.ts";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
 import {
@@ -1974,6 +1980,397 @@ stop();`,
   });
 }
 
+/**
+ * References to `label`, a clip each sprite places on frame 1 and removes on
+ * frame 3, saved before or after a rename: once it is gone, each finds what
+ * is now at the path it had as a script first got it. `renamed` is saved
+ * after its rename, `saved` before, `child` through a parent renamed since,
+ * `taken` loses its name to another clip, `typed` finds a text field, and
+ * `unseen` is named to scripts by a path alone, renamed, and got after that;
+ * so are `focused`, but it had the focus before its rename, and `handled`,
+ * but its prototype's handler ran on it.
+ */
+function avm1SavedReferences(version: number): Uint8Array {
+  const see = `
+_global.depth = 100;
+_global.make = function(parent, name, id) {
+  _global.depth++;
+  var made = parent.createEmptyMovieClip(name, _global.depth);
+  made.id = id;
+  return made;
+};
+_global.see = function(text, clip) {
+  trace(text + ": " + typeof clip + " " + clip._name + " in " + clip._parent._name + ", " + clip.id);
+};`;
+  const sprites: Record<string, [first: string, third: string]> = {
+    renamed: [
+      `label._name = "other"; saved = other; see("renamed", saved);`,
+      `make(this, "other", "at the new name"); see("renamed gone", saved);
+make(this, "label", "at the old name"); see("renamed again", saved);`,
+    ],
+    saved: [
+      `saved = label; saved._name = "other"; late = other; late._name = "third"; see("saved", saved);`,
+      `make(this, "third", "at the last name"); make(this, "other", "at the new name");
+see("saved gone", saved); make(this, "label", "at the old name");
+see("saved again", saved); see("late", late); trace(saved == late);`,
+    ],
+    child: [
+      `saved = label; inside = label.inner; this._name = "once"; this._name = "twice";
+see("child", saved); see("inner", inside);`,
+      `see("child gone", saved); make(this, "label", "in the renamed parent"); see("child here", saved);
+make(make(_root, "child", "a new parent"), "label", "in the new parent");
+make(_root.child.label, "inner", "the new inner"); see("child again", saved); see("inner", inside);`,
+    ],
+    taken: [
+      `saved = label; label._name = "other"; make(this, "label", "the taker"); see("taken", saved);`,
+      `see("taken gone", saved);`,
+    ],
+    typed: [
+      "saved = label; trace(typeof saved);",
+      `trace(typeof saved); createTextField("label", 500, 0, 0, 100, 20);
+trace(typeof saved + " " + (saved == label)); label.removeTextField(); trace(typeof saved);`,
+    ],
+    unseen: [
+      `setProperty("label", 13, "other"); saved = other; other._name = "third";`,
+      `make(this, "label", "at the first name"); make(this, "third", "at the last name");
+make(this, "other", "as it was got"); see("unseen", saved);`,
+    ],
+    focused: [
+      `MovieClip.prototype.focusEnabled = true;
+Selection.setFocus(targetPath(this) + ".label"); Selection.setFocus(null);
+delete MovieClip.prototype.focusEnabled;
+setProperty("label", 13, "other"); saved = other;`,
+      `make(this, "label", "where it had the focus"); make(this, "other", "as it was got");
+see("focused", saved);`,
+    ],
+    handled: [
+      `MovieClip.prototype.onEnterFrame = function() {
+  if (this._name == "label" && targetPath(this).indexOf("handled.") >= 0) {
+    delete MovieClip.prototype.onEnterFrame;
+    setProperty(targetPath(this), 13, "other");
+    _root.handled.saved = _root.handled.other;
+  }
+};`,
+      `make(this, "label", "where its handler ran"); make(this, "other", "as it was got");
+see("handled", saved);`,
+    ],
+  };
+  const names = Object.keys(sprites);
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(false),
+      square(1, 0xff0000, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 2, name: "inner" })]]),
+      ...names.map((name, i) =>
+        avm1Sprite(4 + i, [
+          [w.place({ depth: 1, character: 3, name: "label" }), as1(sprites[name][0], version)],
+          [],
+          [w.remove(1), as1(`${sprites[name][1]} stop();`, version)],
+        ]),
+      ),
+      as1(see, version),
+      ...names.map((name, i) => w.place({ depth: 1 + i, character: 4 + i, name })),
+      ...Array.from({ length: 4 }, () => w.showFrame()),
+      as1("stop();", version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
+ * What is left of clips a script unloads and of their functions, saved in
+ * `fns`: `emptied` and `made`, one of a registered class, keep all until the
+ * frame's actions have run, then lose it whatever its attributes, and keep
+ * their place. `gone` is removed on frame 5: its functions run on the clip
+ * they are called or made as a method of, and called any other way on the
+ * target of the code that does; and on frame 6 on the clip now at its path.
+ * Where a native calls one it runs on level 0, the harness's root in adl: a
+ * unit test has those as the projector does.
+ */
+function avm1SavedFunctions(version: number): Uint8Array {
+  const own = `
+marker = this._name;
+var outer = function(kept) { return function() { return kept + " " + marker; }; };
+fns[marker] = {
+  read: function() { return marker + (marker == "root" ? "" : " on " + _name); },
+  closure: outer("a local and"),
+  nested: function() { return function() { return marker; }; },
+  write: function() { fresh = "fresh"; return this.fresh + " " + _root.fresh; },
+  Made: function() { this.saw = marker; }
+};
+if (marker != "gone") {
+  this.onUnload = function() { trace("unload " + marker + " " + _totalframes); };
+}`;
+  const show = `
+marker = "root";
+_global.fns = {};
+_global.Kind = function() {};
+Kind.prototype = new MovieClip();
+Kind.prototype.method = function() { return "a method"; };
+Object.registerClass("kind", Kind);
+createEmptyMovieClip("other", 50).marker = "other";
+other.createEmptyMovieClip("inner", 1).marker = "inner";
+attachMovie("kind", "made", 60);
+_global.state = function(text, clip) {
+  var f = fns[clip._name];
+  trace(text + " " + clip._name + ": " + clip.marker + " " + clip.late + " " + typeof clip.onUnload + " "
+    + clip.method() + ", " + clip._totalframes + " " + clip._x + " " + clip._alpha + ", " + f.read() + ", " + f.closure());
+};
+_global.run = function(text) {
+  var f = fns.gone;
+  var plain = {read: f.read};
+  _root.other.read = f.read;
+  _root.other.inner.write = f.write;
+  trace(text + " called: " + f.read() + ", " + _root.other.read() + ", " + plain.read() + ", " + f.closure());
+  trace(text + " written: " + _root.other.inner.write() + ", made: " + new f.Made().saw + ", " + f.nested()());
+  _root.other.Made = f.Made;
+  trace(text + " on a clip, made: " + new _root.other.Made().saw + ", by a path: " + __op("CallFunction", 0, "_root.other.read"));
+  with (_root.other) { trace(text + " in a with: " + read() + ", made: " + new Made().saw); }
+  var Under = function() {};
+  Under.prototype = {__proto__: {read: f.read}, read: function() { return super.read() + " / " + marker; }};
+  _root.other.inner.__proto__ = Under.prototype;
+  trace(text + " by super: " + _root.other.inner.read());
+  tellTarget ("/other/inner") { trace(text + " told: " + f.read()); }
+};`;
+  const frames: Uint8Array[][] = [
+    [],
+    [],
+    [
+      as1(
+        `made._x = 7; made._alpha = 50; ASSetPropFlags(emptied, null, 7);
+emptied.unloadMovie(); unloadMovie("made"); emptied.late = "late"; made.late = "late";
+state("asked", emptied); state("asked", made);`,
+        version,
+      ),
+    ],
+    [as1(`state("emptied", emptied); state("emptied", made); run("there");`, version)],
+    [w.remove(2), as1(`run("gone");`, version)],
+    [as1(`createEmptyMovieClip("gone", 70).marker = "another"; run("again"); stop();`, version)],
+  ];
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(false),
+      square(1, 0xff0000, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 }), as1(own, version)]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 1 }), as1(own, version)]]),
+      w.exportAssets([[3, "kind"]]),
+      as1(show, version),
+      w.place({ depth: 1, character: 2, name: "emptied", matrix: { tx: 200, ty: 0 } }),
+      w.place({ depth: 2, character: 2, name: "gone" }),
+      ...frames.flatMap((tags) => [...tags, w.showFrame()]),
+      w.end(),
+    ],
+  });
+}
+
+/**
+ * What an unload asked of a clip empties once the frame's actions have run:
+ * what is at the path the clip had as it was asked, by then another clip or
+ * none, as the names tell. `later` names a clip whose saved reference finds
+ * nothing once it is emptied, its path from before its rename.
+ */
+function avm1UnloadPaths(version: number): Uint8Array {
+  const ask = `
+_global.depth = 10;
+_global.clips = [];
+_global.make = function(name, id, later) {
+  _global.depth++;
+  var made = _root.createEmptyMovieClip(name, _global.depth);
+  made.id = id;
+  made.createEmptyMovieClip("inner", 1).id = "inner";
+  clips.push({id: id, clip: made, later: later});
+  return made;
+};
+_global.look = function(text) {
+  for (var i = 0; i < clips.length; i++) {
+    var clip = clips[i].later == undefined ? clips[i].clip : _root[clips[i].later];
+    trace(text + " " + clips[i].id + ": " + clip._name + " " + clip._totalframes + " " + clip.id + " " + clip.inner.id);
+  }
+};
+var c = make("after", "renamed after"); c.unloadMovie(); c._name = "after2";
+c = make("before", "renamed before", "before2"); c._name = "before2"; c.unloadMovie();
+c = make("back", "renamed and back"); c.unloadMovie(); c._name = "back2"; c._name = "back";
+c = make("taken", "its name taken"); c.unloadMovie(); c._name = "taken2"; make("taken", "the taker");
+c = make("parent", "its parent renamed"); c.inner.unloadMovie(); c._name = "parent2";
+c = make("dotted", "a dot in its name", "do.tted"); c._name = "do.tted"; c.unloadMovie();
+c = make("lost", "its name emptied after"); c.unloadMovie(); c._name = "";
+c = make("holder", "what holds one of no name"); var inner = c.inner; inner._name = ""; inner.unloadMovie();
+make("same", "the lower of a name"); make("same", "the upper of a name").unloadMovie();
+c = make("handled", "removed with a handler"); c.onUnload = function() { trace("unload " + this.id); };
+c.inner.removeMovieClip(); c.unloadMovie(); c.removeMovieClip(); make("handled", "made again");
+look("asked");`;
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 4,
+    tags: [
+      w.fileAttributes(false),
+      w.showFrame(),
+      as1(ask, version),
+      w.showFrame(),
+      as1(`look("next"); stop();`, version),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
+ * The enterFrame events of clips that `unloadMovie` emptied, counted: a
+ * placed one's own, and a handler that a script gives `made` once it is
+ * empty, its first one gone.
+ */
+function avm1EmptiedFrames(version: number): Uint8Array {
+  const count = (name: string) =>
+    `_root.${name}Count = (_root.${name}Count == undefined ? 0 : _root.${name}Count) + 1;`;
+  const state = `trace(placed._currentframe + "/" + placed._totalframes + " placed " + placedCount + ", made " + madeCount + ", later " + laterCount);`;
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 7,
+    tags: [
+      w.fileAttributes(false),
+      w.sprite(1, 2, [w.showFrame(), w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "placed",
+        clipActions: w.clipActions(version, [
+          {
+            events: 1 << 1,
+            actions: [...script(count("placed"), version)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+      as1(
+        `createEmptyMovieClip("made", 1).onEnterFrame = function() { ${count("made")} };`,
+        version,
+      ),
+      w.showFrame(),
+      w.showFrame(),
+      as1(`${state} placed.unloadMovie(); made.unloadMovie();`, version),
+      w.showFrame(),
+      as1(`${state} made.onEnterFrame = function() { ${count("later")} };`, version),
+      w.showFrame(),
+      as1(state, version),
+      w.showFrame(),
+      as1(state, version),
+      w.showFrame(),
+      as1(`${state} stop();`, version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
+ * Clips scrolled by scrollRect, which a script sets and the next render
+ * applies: `level` follows its ball as a game's view does; `half` is drawn
+ * at half its size from a rectangle of fractions; `moved` is moved by the
+ * timeline meanwhile; `empty` is set to a number before any rectangle;
+ * `late` is scrolled on frame 2 and whole again after frame 4. Each frame
+ * traces what the clips read and where they are hit, but for `moved`, whose
+ * shape Flash hits by a region half moved in the frame that moves it.
+ */
+function avm1ScrollRect(): Uint8Array {
+  const at = (x: number, y: number) => ({ tx: x * 20, ty: y * 20 });
+  const clip = (depth: number, name: string, x: number, y: number) =>
+    w.place({ depth, character: 6, name, matrix: at(x, y) });
+  const frames = [
+    `
+_global.R = flash.geom.Rectangle;
+_global.box = function(b) { return [b.xMin, b.yMin, b.xMax, b.yMax].join(","); };
+_global.show = function(n, c) {
+  var hits = "";
+  for (var x = 5; c != moved && x < 160; x += 10) {
+    hits += (c.hitTest(x, c._y + 5, false) ? 1 : 0) + (c.hitTest(x, c._y + 5, true) ? 1 : 0);
+  }
+  trace(n + " " + c._name + " " + c.scrollRect + " " + c._width + "x" + c._height + " at " + c._x
+    + " own " + box(c.getBounds(c)) + " root " + box(c.getBounds(_root)) + " hits " + hits);
+};
+_global.window = new R(0, 0, 60, 30);
+_global.follow = function() {
+  var ball = _root.level.ball;
+  ball._x += 20;
+  if (ball._x > 30) {
+    window.x = ball._x - 30;
+    _root.level.scrollRect = window;
+  }
+};
+half.scrollRect = {x: 10.9, y: 20.9, width: 40.9, height: 20.9};
+moved.scrollRect = new R(20, 10, 40, 20);
+empty.scrollRect = 5;
+follow(); show(1, level); show(1, half); show(1, moved); show(1, empty);`,
+    `follow(); late.scrollRect = new R(-10, 10, 70, 20);
+show(2, level); show(2, half); show(2, moved); show(2, empty); show(2, late);`,
+    "follow(); show(3, level); show(3, moved); show(3, late);",
+    "follow(); late.scrollRect = null; show(4, level); show(4, moved); show(4, late);",
+    "show(5, level); show(5, moved); show(5, late); trace(level.hitTest(half) + half.hitTest(late)); stop();",
+  ];
+
+  return w.swf({
+    version: 8,
+    width: 160,
+    height: 130,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      square(1, 0xff0000, 800),
+      square(2, 0x00aa00, 800),
+      square(3, 0x0033cc, 800),
+      square(4, 0x000000, 200),
+      avm1Sprite(5, [[w.place({ depth: 1, character: 4 })]]),
+      avm1Sprite(6, [
+        [
+          w.place({ depth: 1, character: 1 }),
+          w.place({ depth: 2, character: 2, matrix: at(40, 0) }),
+          w.place({ depth: 3, character: 3, matrix: at(80, 0) }),
+          w.place({ depth: 4, character: 5, name: "ball", matrix: at(0, 15) }),
+        ],
+      ]),
+      clip(1, "level", 10, 5),
+      w.place({
+        depth: 2,
+        character: 6,
+        name: "half",
+        matrix: { a: 0.5, d: 0.5, ...at(90, 5) },
+      }),
+      clip(3, "moved", 10, 45),
+      clip(4, "empty", 20, 5),
+      clip(5, "late", 10, 85),
+      ...frames.flatMap((source, i) => [
+        ...(i > 0 ? [w.place({ depth: 3, move: true, matrix: at(10 + i * 15, 45) })] : []),
+        as1(source, 8),
+        w.showFrame(),
+      ]),
+      w.end(),
+    ],
+  });
+}
+
 /** An AVM1 SWF of `version`, its root's frames' tags after the definitions. */
 function avm1Swf(version: number, defs: Uint8Array[], frames: Uint8Array[][]): Uint8Array {
   return w.swf({
@@ -2714,6 +3111,390 @@ function avm1Depths(version: number): Uint8Array {
       [as1(`trace("root 2 " + typeof _root.y + " " + typeof _root.c1); stop();`, version)],
     ],
   );
+}
+
+// Where hitTest finds the sides of a square at 100 to 120, a hundredth of a
+// pixel at a time: 1 for a hit. The point is cut to whole twips, then, for
+// the shape, taken to a pixel, a half to the even one. A main movie before
+// SWF 8 has it go to the next one, which this harness, a newer main movie,
+// does not show: MovieClip.test.ts has what Flash Player 32 gives there.
+function avm1HitHalves(version: number): Uint8Array {
+  return avm1Swf(
+    version,
+    [],
+    [
+      [
+        as1(
+          `var square = _root.createEmptyMovieClip("square", 1);
+square.beginFill(0xff0000);
+square.moveTo(100, 100);
+square.lineTo(120, 100);
+square.lineTo(120, 120);
+square.lineTo(100, 120);
+square.lineTo(100, 100);
+square.endFill();
+function side(from, across, shape) {
+  var hits = "";
+  for (var i = 0; i < 30; i++) {
+    var at = (from + i) / 100;
+    hits += (across ? square.hitTest(at, 110, shape) : square.hitTest(110, at, shape)) ? "1" : "0";
+  }
+  return hits;
+}`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `var froms = [9940, 9990, 10040, 11940, 11990, 12040];
+for (var i = 0; i < froms.length; i++) {
+  var from = froms[i];
+  trace(from + " " + side(from, true, true) + " " + side(from, false, true) + " " + side(from, true, false) + " " + side(from, false, false));
+}`,
+          version,
+        ),
+      ],
+    ],
+  );
+}
+
+/**
+ * What hitTest with the shape finds of a clip moved since the last frame
+ * was drawn: of the row 50, the points hit from 0 to 99, in the frame that
+ * moves it and in the next. A clip is a square 20 pixels wide at 40 where
+ * nothing else is said, and nothing tests it before. Then what has Flash
+ * let go of its picture, on frames of their own.
+ */
+function avm1HitDrawn(version: number): Uint8Array {
+  const place = (x: number, more = {}) =>
+    w.place({ depth: 1, character: 1, matrix: { tx: x * 20, ty: 800 }, ...more });
+  const to = (x: number, more = {}) =>
+    w.place({ depth: 1, move: true, matrix: { tx: x * 20, ty: 800 }, ...more });
+  const stop = as1("stop();", version);
+
+  return avm1Swf(
+    version,
+    [
+      square(1, 0xff0000, 400),
+      square(2, 0x00ff00, 600),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 1 })]]),
+      avm1Sprite(4, [[place(40), stop], [to(45)], [to(50)]]),
+      avm1Sprite(5, [
+        [place(40), stop],
+        [w.remove(1), place(45)],
+      ]),
+      avm1Sprite(6, [[place(40), stop], [to(45, { character: 2 })]]),
+      avm1Sprite(7, [
+        [
+          place(40, { clipDepth: 3 }),
+          w.place({ depth: 2, character: 2, matrix: { tx: 800, ty: 800 } }),
+          stop,
+        ],
+        [to(50)],
+      ]),
+      w.exportAssets([
+        [3, "square"],
+        [4, "tween"],
+        [5, "again"],
+        [6, "other"],
+        [7, "layer"],
+      ]),
+    ],
+    [
+      [
+        as1(
+          `var cases = [];
+var depth = 10;
+function hits(clip) {
+  var out = "";
+  var from = -1;
+  for (var i = 0; i <= 100; i++) {
+    var hit = i < 100 && clip.hitTest(i, 50, true);
+    if (hit && from < 0) { from = i; }
+    if (!hit && from >= 0) { out += (out == "" ? "" : ",") + from + "-" + (i - 1); from = -1; }
+  }
+  return out == "" ? "none" : out;
+}
+function attach(name, parent, x) {
+  depth++;
+  var clip = parent.attachMovie(name, "clip" + depth, depth);
+  if (x != undefined) { clip._x = x; clip._y = 40; }
+  return clip;
+}
+function empty() { depth++; return _root.createEmptyMovieClip("clip" + depth, depth); }
+function test(name, clip, change, other) { cases.push({name: name, clip: clip, change: change, other: other}); }
+function draw(clip) {
+  clip.beginFill(0xff0000);
+  clip.moveTo(0, 0); clip.lineTo(20, 0); clip.lineTo(20, 20); clip.lineTo(0, 20); clip.lineTo(0, 0);
+  clip.endFill();
+}
+function right(clip) { clip._x += 5; }
+var c;
+test("_x + 5", attach("square", _root, 40), right);
+test("_x - 5", attach("square", _root, 40), function (clip) { clip._x -= 5; });
+test("_x + 21", attach("square", _root, 40), function (clip) { clip._x += 21; });
+test("_xscale 200", attach("square", _root, 40), function (clip) { clip._xscale = 200; });
+test("_rotation 90", attach("square", _root, 40), function (clip) { clip._rotation = 90; });
+c = empty(); attach("square", c, 40);
+test("its parent moved", c, right);
+c = empty();
+test("in a parent moved", attach("square", c, 40), function (clip) { right(clip._parent); });
+c = empty();
+test("moved in a parent moved back", attach("square", c, 40), function (clip) { clip._x -= 30; clip._parent._x += 30; });
+c = attach("square", _root, 40); c._visible = false;
+test("invisible", c, right);
+c = attach("square", _root, 40); c._alpha = 0;
+test("of _alpha 0", c, right);
+test("from off the stage", attach("square", _root, -400), function (clip) { clip._x = 40; });
+test("swapDepths", attach("square", _root, 40), function (clip) { depth++; clip.swapDepths(depth); right(clip); });
+c = empty(); draw(c); c._x = 40; c._y = 40;
+test("drawn", c, right);
+c = empty(); draw(c); c._x = 40; c._y = 40;
+test("drawn again", c, function (clip) { clip.clear(); draw(clip); right(clip); });
+c = attach("square", _root, 40); c.setMask(attach("square", _root, 50));
+test("under a mask", c, right);
+test("gotoAndStop, moved", attach("tween", _root), function (clip) { clip.gotoAndStop(2); });
+test("gotoAndStop, moved twice", attach("tween", _root), function (clip) { clip.gotoAndStop(3); });
+test("gotoAndStop, placed again", attach("again", _root), function (clip) { clip.gotoAndStop(2); });
+test("gotoAndStop, another shape", attach("other", _root), function (clip) { clip.gotoAndStop(2); });
+test("gotoAndStop, a mask layer moved", attach("layer", _root), function (clip) { clip.gotoAndStop(2); });
+var still = attach("square", _root, 40);
+var later = [];
+for (var i = 0; i < 6; i++) { later.push(attach("square", _root, 40)); }`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `for (var i = 0; i < cases.length; i++) { cases[i].change(cases[i].clip); cases[i].hits = hits(cases[i].clip); }
+var made = attach("square", _root, 40); right(made); var untested = hits(made);
+made = attach("square", _root, 40); made.hitTest(50, 50, true); right(made);
+trace("attached and moved: " + untested + ", tested between: " + hits(made));
+trace("in its box at 43, 47, 62: " + cases[0].clip.hitTest(43, 50) + " " + cases[0].clip.hitTest(47, 50) + " " + cases[0].clip.hitTest(62, 50));`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `for (var i = 0; i < cases.length; i++) { trace(cases[i].name + ": " + cases[i].hits + ", then " + hits(cases[i].clip)); }`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `right(later[0]); _quality = "HIGH"; right(later[1]);
+trace("_quality set to what it is, moved before: " + hits(later[0]) + ", after: " + hits(later[1]));`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `_quality = "LOW"; right(later[2]);
+trace("another _quality: " + hits(later[2]));
+_quality = "HIGH";`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `right(later[3]); still.hitTest(later[3]); _root.hitTest(1, 1); later[3].getBounds(_root); later[3]._alpha = 50;
+trace("bounds, boxes and _alpha: " + hits(later[3]));`,
+          version,
+        ),
+      ],
+    ],
+  );
+}
+
+/**
+ * Which whole points of a row and a column hit a rectangle's edges and a
+ * line's by the shape, their edges at places within a pixel, at each
+ * _quality, and points between pixels; then a line past its ends by its caps.
+ */
+function avm1HitEdges(version: number): Uint8Array {
+  return avm1Swf(
+    version,
+    [],
+    [
+      [
+        as1(
+          `var shape = _root.createEmptyMovieClip("shape", 1);
+function run(across, other, step, from) {
+  var first = "none";
+  var last = "";
+  for (var i = 0; i * step < 40; i++) {
+    var at = 10 + from + i * step;
+    if (across ? shape.hitTest(at, other, true) : shape.hitTest(other, at, true)) {
+      if (first == "none") { first = at; }
+      last = at;
+    }
+  }
+  return first + ".." + last;
+}
+function line(width, x1, y1, x2, y2) {
+  shape.clear();
+  shape.lineStyle(width, 0, 100);
+  shape.moveTo(x1, y1);
+  shape.lineTo(x2, y2);
+}
+var places = [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.7, 0.8, 0.95];
+var qualities = ["HIGH", "MEDIUM", "LOW", "BEST"];
+for (var q = 0; q < 4; q++) {
+  _quality = qualities[q];
+  for (var i = 0; i < places.length; i++) {
+    var at = 20 + places[i];
+    shape.clear();
+    shape.beginFill(0, 100);
+    shape.moveTo(at, at);
+    shape.lineTo(at + 10, at);
+    shape.lineTo(at + 10, at + 10);
+    shape.lineTo(at, at + 10);
+    shape.lineTo(at, at);
+    shape.endFill();
+    trace(_quality + " box " + at + " x " + run(true, 25, 1, 0) + " y " + run(false, 25, 1, 0) +
+      " between " + run(true, 25, 0.25, 0.1) + " " + run(false, 25, 0.25, 0.1));
+    line(4, at, 0, at, 50);
+    var x = run(true, 25, 1, 0);
+    line(4, 0, at, 50, at);
+    trace(_quality + " line " + at + " x " + x + " y " + run(false, 25, 1, 0));
+  }
+}
+_quality = "HIGH";
+var caps = ["round", "none", "square"];
+for (i = 0; i < 3; i++) {
+  shape.clear();
+  shape.lineStyle(10, 0, 100, false, "normal", caps[i], "round", 3);
+  shape.moveTo(18, 25);
+  shape.lineTo(32, 25);
+  trace(caps[i] + " " + run(true, 25, 1, 0) + " " + run(true, 23, 1, 0) + " " + run(true, 28, 1, 0));
+}`,
+          version,
+        ),
+      ],
+      [],
+    ],
+  );
+}
+
+// Shapes whose contours lie over each other, drawn by DefineShape4s without (above) and with
+// (below) the flag that asks for the non-zero winding rule: squares nested the same way round
+// and the other, a star by its right side's fill and by its left's, a square nested by its left
+// side's fill, a square of another fill on it, two circles that overlap, and three squares, the
+// innermost the other way round. The script hit-tests each.
+function avm1ShapeWinding(version: number): Uint8Array {
+  const ring = (inset: number, back = false): w.PathCommand[] => {
+    const [a, b] = [inset * 20, (60 - inset) * 20];
+    const corners: [number, number][] = [
+      [a, a],
+      [b, a],
+      [b, b],
+      [a, b],
+      [a, a],
+    ];
+    const [first, ...rest] = back ? corners.reverse() : corners;
+    return [{ move: first }, ...rest.map((line): w.PathCommand => ({ line }))];
+  };
+  const star = Array.from({ length: 6 }, (_, i): [number, number] => {
+    const turn = ((i * 2) / 5) * 2 * Math.PI;
+    return [Math.round(600 + 580 * Math.sin(turn)), Math.round(600 - 580 * Math.cos(turn))];
+  });
+  const starred: w.PathCommand[] = [
+    { move: star[0] },
+    ...star.slice(1).map((line): w.PathCommand => ({ line })),
+  ];
+  const circle = (x: number): w.PathCommand[] => {
+    const at = (r: number, i: number): [number, number] => [
+      Math.round(x + r * Math.cos((i * Math.PI) / 8)),
+      Math.round(600 + r * Math.sin((i * Math.PI) / 8)),
+    ];
+    const r = 380;
+    return [
+      { move: at(r, 0) },
+      ...Array.from({ length: 8 }, (_, i): w.PathCommand => {
+        const [cx, cy] = at(r / Math.cos(Math.PI / 8), 2 * i + 1);
+        return { curve: [cx, cy, ...at(r, (2 * i + 2) % 16)] };
+      }),
+    ];
+  };
+  const cells: w.ShapeSpec["paths"][] = [
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(15, true) },
+    ],
+    [{ fill1: 1, commands: starred }],
+    [{ fill1: 0, fill0: 1, commands: starred }],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 0, fill0: 1, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 2, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: circle(400) },
+      { fill1: 1, commands: circle(800) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(10) },
+      { fill1: 1, commands: ring(20, true) },
+    ],
+  ];
+  const rows = [false, true];
+  return w.swf({
+    version,
+    width: 525,
+    height: 135,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      ...rows.flatMap((nonZero, row) =>
+        cells.map((paths, i) =>
+          w.shape({
+            id: 1 + row * cells.length + i,
+            bounds: [0, 1200, 0, 1200],
+            fills: [0xff2860c0, 0xffe09020],
+            paths,
+            version: 4,
+            nonZero,
+          }),
+        ),
+      ),
+      ...rows.flatMap((_, row) =>
+        cells.map((_, i) =>
+          w.place({
+            depth: 1 + row * cells.length + i,
+            character: 1 + row * cells.length + i,
+            matrix: { tx: (5 + i * 65) * 20, ty: (5 + row * 65) * 20 },
+          }),
+        ),
+      ),
+      as1(
+        `for (var row = 0; row < 2; row++) {
+  for (var i = 0; i < ${cells.length}; i++) {
+    var line = "";
+    for (var at = 6; at < 60; at += 12) {
+      line += _root.hitTest(5 + i * 65 + at, 5 + row * 65 + 30, true) ? "#" : ".";
+    }
+    trace((row ? "non-zero " : "even-odd ") + i + " " + line);
+  }
+}
+stop();`,
+        version,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
 }
 
 // A shape test inside a clip whose timeline masks part of it: what the mask
@@ -4767,6 +5548,59 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  {
+    name: "avm1-scroll-rect",
+    swf: avm1ScrollRect(),
+    traced: true,
+    frames: 6,
+    capture: [2, 3, 4, 6],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-saved-references-swf${version}`,
+      swf: avm1SavedReferences(version),
+      traced: true,
+      frames: 5,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-saved-functions-swf${version}`,
+      swf: avm1SavedFunctions(version),
+      traced: true,
+      frames: 6,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-unload-paths-swf${version}`,
+      swf: avm1UnloadPaths(version),
+      traced: true,
+      frames: 4,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-emptied-frames-swf${version}`,
+      swf: avm1EmptiedFrames(version),
+      traced: true,
+      frames: 7,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-events-swf${version}`,
@@ -4787,6 +5621,46 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       capture: [],
       tolerance: 0,
       maxOutliers: 0,
+    }),
+  ),
+  {
+    name: "avm1-hit-edges",
+    swf: avm1HitEdges(8),
+    traced: true,
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-hit-halves",
+    swf: avm1HitHalves(8),
+    traced: true,
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-hit-drawn-swf${version}`,
+      swf: avm1HitDrawn(version),
+      traced: true,
+      frames: 9,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[9, 10].map(
+    (version): PlayerCase => ({
+      name: `avm1-shape-winding-swf${version}`,
+      swf: avm1ShapeWinding(version),
+      traced: true,
+      frames: 1,
+      capture: [1],
+      tolerance: 32,
+      maxOutliers: 200,
     }),
   ),
   {
@@ -4895,6 +5769,46 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[5, 6, 7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-shared-names-swf${version}`,
+      ...sharedNames(version, `avm1-shared-names-swf${version}`),
+      traced: true,
+      frames: 3,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...["avm1-shared-late", "avm1-shared-skipped"].map(
+    (name): PlayerCase => ({
+      name,
+      ...sharedLate(name === "avm1-shared-skipped", name),
+      traced: true,
+      frames: 6,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  {
+    name: "avm1-shared-loaded",
+    ...sharedLoaded(8, "avm1-shared-loaded"),
+    traced: true,
+    frames: 12,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-shared-bitmaps",
+    ...sharedBitmaps("avm1-shared-bitmaps"),
+    traced: true,
+    frames: 3,
+    capture: [3],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   {
     name: "avm1-initclip",
     swf: avm1Initclip(),

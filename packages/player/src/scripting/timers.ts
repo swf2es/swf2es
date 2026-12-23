@@ -8,6 +8,7 @@
 // held until the real clock is there (clock.ts).
 import type { avm2 } from "@swf2es/runtime";
 import { SpinClock } from "../clock.js";
+import { pictureDrawn } from "../display/picture.js";
 import type { Scripting } from "../scripting.js";
 
 type AsObject = avm2.AsObject;
@@ -205,6 +206,7 @@ export class Timers {
    * pass.
    */
   private fireByClock(): void {
+    this.renderAsked = false;
     try {
       for (;;) {
         // A timer and a frame can reach the same instant by different
@@ -231,6 +233,8 @@ export class Timers {
             this.timers.push(next);
           }
         }
+
+        this.pictured();
       }
     } finally {
       this.now = this.clock;
@@ -352,9 +356,23 @@ export class Timers {
         if (between && this.renderAsked) {
           this.s.render();
         }
+
+        this.pictured();
       }
     } finally {
       this.renderAsked = false;
+    }
+  }
+
+  /**
+   * After a timer's closure: one that asked updateAfterEvent has the stage
+   * drawn there and then, as a script's shape tests find it (picture.ts),
+   * in a frame too, whose end renders it.
+   */
+  private pictured(): void {
+    if (this.renderAsked) {
+      this.renderAsked = false;
+      pictureDrawn();
     }
   }
 

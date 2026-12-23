@@ -929,10 +929,20 @@ parent's. A clip, a button or a text field without a name is named
 
 AVM1 references to clips are by path in Flash: a variable holding a clip
 finds the clip that has its path now, if the one it was taken from was
-removed and another placed by the same name. The AS2 object of a clip
-keeps the path it had as it was removed, and an action taking it as a
-value reaches the object placed at that path since, or nothing, as
-Ruffle's `MovieClipReference` does; its `typeof` stays `movieclip`.
+removed and another placed by the same name. That path is the one the clip
+had as a script first got it as a value, or as its own code first ran, and
+no later rename of the clip or of one around it changes it (Flash Player
+32, SWF 6 and 8, the `avm1-saved-references-swf*` cases): a name in
+`for..in`, a path given to `setProperty` or `tellTarget` and a
+`duplicateMovieClip` action get no clip as a value, while a handler its
+prototype has gets one as `this`, and a load into it, the focus's events
+and `onMouseWheel` one as an argument, whether or not a script hears them. So a clip's AS2 object
+is marked as it is given to a script (`DisplayNative.given`), a rename
+writes down the paths of those given by then (`ClipNative.kept`), and a
+removal those of the rest; an action taking the object of a removed clip
+as a value reaches what is at that path now, or nothing, as Ruffle's
+`MovieClipReference` does. Its `typeof` is of what it reaches, and
+`movieclip` where that is nothing.
 
 A text field with a variable name (DefineEditText's `VariableName`, or
 `variable` set) shows a variable on the clip its path names, resolved
@@ -1134,21 +1144,39 @@ the corpus, where it is not what Ruffle does:
   labels in any ASCII case; a frame past the last goes there, its
   actions not run, 0 and below nothing.
 - Code whose clip a call, a `new` or a CallFrame takes off the display
-  list returns right after it, as Ruffle's `continue_if_base_clip_exists`
-  has it: a block ends, a function returns undefined, and its caller goes
-  on unless its own clip went too. A function's clip is the one it was
-  defined in, from SWF 6, and in a SWF 5 the clip of its `this` or of
-  the caller's target. A goto, in a tellTarget too, is no such call, nor
-  a method of undefined or null: the code after them runs (the corpus's
+  list returns right after it, as Ruffle's
+  `continue_if_base_clip_exists` has it: a block ends, a function
+  returns undefined, and its caller goes on unless its own clip went
+  too. A function's clip is the one it was defined in, from SWF 6, and
+  in a SWF 5 the clip of its `this` or of the caller's target. A goto,
+  in a tellTarget too, is no such call, nor a method of undefined or
+  null: the code after them runs (the corpus's
   `removed_clip_halts_script`).
+- Once its own clip is gone, a function from SWF 6 finds its variables,
+  `_parent` and `_name` on another (Flash Player 32, the
+  `avm1-saved-functions-swf*` cases). That is the clip now at the path a
+  reference to its own would find. Where none is there, it is the clip
+  or text field code calls or `new`s it as a method of, and the clip
+  whose event it handles; for any other call code makes, the caller's
+  target, whatever `this` is: by its name, by a path
+  (`_root.clip.f` as CallFunction's name), as a member a `with` finds,
+  by `super`, as a method of any other object. And it is level 0 where
+  a native calls it (`Function.call`, a getter's read, `sort`, a
+  broadcast, a timer) or the focus's `onSetFocus` and `onKillFocus`. The
+  locals and `with` objects it closes over stay, and a function it
+  defines is of the clip that is gone too. In a movie an AS3 Loader
+  holds, whose level 0 is the AS3 movie's, the AVM1 root is taken for
+  it.
 - `hitTest(x, y)` is in the root's space against the clip's bounds on the
-  stage, `localToGlobal` and `globalToLocal` work in twips, rounding as
+  stage, `hitTest(x, y, true)` against a sample of what it draws, as AS3's
+  `hitTestPoint`, by the picture last drawn
+  ([rendering](architecture/rendering.md#the-picture-a-script-tests)),
+  `localToGlobal` and `globalToLocal` work in twips, rounding as
   Flash's matrices do; `getBounds` of nothing is 6710886.35 each way, and
   in another clip's space 6710886.4 for good once code of SWF 8, or any
   code under a root of SWF 8, has called `getBounds` or `getRect`.
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
-  off by a few twips, and a function's clip, once removed and placed
-  again, is not found again by its path.
+  off by a few twips.
 
 adl's harness loads a SWF as an `AVM1Movie`, whose root traces as
 `_root`, with a name and a parent of the harness's, where a main
@@ -1167,7 +1195,8 @@ clip as target and `this`, and from SWF 6 the methods of the same names
 `__resolve`, run after it; `initialize`, `construct`, `keyPress` and
 `data` have none. A clip gets its `load` as it enters its first frame,
 before its tags run, and its `enterFrame` each frame after, before it
-plays, whether it plays or not.
+plays, whether it plays or not, and while it is empty of frames too,
+unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
 
 What adl traces of them at SWF 5 to 8 (the `avm1-events-swf*`,
 `avm1-construct-swf*`, `avm1-depths-swf*` and `avm1-initclip` cases), and
@@ -1400,15 +1429,15 @@ a `_lockroot` clip finds the root by `_root` in a clip's path or a
 string's (adl); any other from the code's target, as in a movie of its
 own, whose `_root` in a string honours `_lockroot` (Flash Player 32's
 projector). `attachSound` and `stop(name)`
-look the name up in the library of the clip's movie, whichever movie's
-code asks (adl). The global Sound finds nothing in a movie an AS3 Loader
-holds (adl), and in a movie of its own looks in the code's movie's
-library: unmeasured without a projector, and more permissive than
-Ruffle's, which looks in its `_root`'s (the level, or the `_lockroot`
-clip). In a movie an AS3 Loader holds, Flash names a root a load filled
-by its AS3 path (`_level0.instance1.instance2.holder`): a Sound made of
-it there finds its clip from the code of any loaded movie, which can
-follow `_level0`, and not from the main movie's, which has none (adl).
+look the name up from the clip's SWF, whichever movie's code asks (adl).
+The global Sound finds nothing in a movie an AS3 Loader holds (adl), and
+in a movie of its own looks in level 0's SWF, whether the code that asks
+is that one's, a loaded movie's (`_lockroot` or not), another level's or
+an imported SWF's (Flash Player 32's projector). In a movie an AS3 Loader
+holds, Flash names a root a load filled by its AS3 path
+(`_level0.instance1.instance2.holder`): a Sound made of it there finds
+its clip from the code of any loaded movie, which can follow `_level0`,
+and not from the main movie's, which has none (adl).
 A Sound's transform is its clip's, which every sound under the clip
 plays by, or with no target the global one; the sounds it starts are the
 timeline's kind, held to the same 32 and stopped with them, StopSounds
@@ -1486,9 +1515,10 @@ clip or button, drawn by the host's renderer at the stage's quality
 number, anything else normal (adl); `clone` keeps the prototype;
 `floodFill` gives 0 for a point off the bitmap or its own colour,
 `scroll` 0, `colorTransform` -1 even done, as Flash; `loadBitmap` gives
-the library's bitmap exported by a name, transparent. The rest run AS3's
-operations with AVM1's conversions, ints where AS3 takes uints, and
-AVM1's answers (the corpus's `bitmap_data_thorough`):
+the bitmap a name finds from the running code's SWF, transparent, but
+none by the name an import gave it ("Loading movies" below). The rest
+run AS3's operations with AVM1's conversions, ints where AS3 takes
+uints, and AVM1's answers (the corpus's `bitmap_data_thorough`):
 `copyChannel`, `merge` (its multipliers clamped to 0 to 256, the alpha
 one optional), `paletteMap` (its tables' entries summed as they are; no
 red table, -1) and `threshold` (an unknown operation is "<") take a rect
@@ -1552,6 +1582,21 @@ from a bitmap it keeps, which a filtered one always is, as AS3's reads
 it, and takes what the script asks for, as Ruffle has it; with
 `setMask`, both cached make an alpha mask
 ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)).
+
+A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
+a new `flash.geom.Rectangle` each time, undefined where it has none.
+Undefined and null take it off. Any other value gives the clip one, but
+only an object with an `x`, `y`, `width` and `height` of its own says
+which: anything else brings back the last, from before one was taken off
+too, or an empty one, which shows nothing. The four are cut to whole
+pixels (AS3's are rounded) and kept in 32 bits of twips, and one with a
+getter is 0, the getter not called. As AS3's it takes effect as the frame
+is rendered ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)),
+so a script reads the clip's old size and points until the next frame;
+unlike AS3's it leaves the timeline moving the clip. All this is Flash
+Player 32's projector's; the `avm1-scroll-rect` case has what adl draws.
+In the one frame that moves a scrolled clip, Flash hits its shape by a
+region it has moved only in part, which swf2es does not copy.
 
 ### getURL and fscommand
 
@@ -1815,9 +1860,13 @@ asked, as Ruffle's test runner has them, one slow to answer holding the
 next two seconds at most; a second load into a clip replaces one under
 way, which is neither read nor told of. As it arrives, as Ruffle has it:
 
-- what the clip showed unloads, its unload events queued, its own
-  variables go (a level 0's too), and a MovieClipLoader's listeners hear
-  onLoadStart;
+- what the clip showed unloads, its unload events run, and all scripts
+  gave the clip goes, whatever its attributes (a level 0's too), its
+  registered class with it, and a MovieClipLoader's listeners hear
+  onLoadStart; its `scrollRect`, `blendMode`, `cacheAsBitmap` and
+  `filters` go before they do, whether a script or its place set them,
+  and so they do at an unload (Flash Player 32), its transform and alpha
+  staying;
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the
@@ -1836,10 +1885,21 @@ actions, the latest load's first: the frame's queue runs out first, so
 the frames its gotos entered have run their actions too (adl: a first
 frame that sends a clip to a frame that stops it, then an onLoadInit
 that sends it back to play, leaves it playing; Ruffle queues onLoadInit
-before those frames, which stop it again). A clip removed before its load arrives
-takes nothing; one unloaded meanwhile tells onLoadStart as it arrives,
-and no more (adl's `load_cancel_*`, which Ruffle fails); one whose
-listener removes or unloads it is told no more after that listener.
+before those frames, which stop it again).
+
+A load goes by its clip's path, as an unload does (Flash Player 32's
+projector, over HTTP): into what is there as its answer begins, the clip
+it was asked into or one a script has made there since, and nowhere, its
+listeners told nothing, where that clip was removed or renamed and none
+was made. So a preloader can remove its holder, make it again and load
+into it in one go, though the holder's name still finds the old clip for
+that frame where that has an `onUnload`. Nothing there as the actions
+that asked end, a frame's or a button event's, and the load is lost,
+whatever is made there later. `loadVariables` into a clip goes the same
+way. Once its answer has begun, a load keeps to its clip. One unloaded
+before its load arrives tells onLoadStart as it arrives, and no more
+(adl's `load_cancel_*`, which Ruffle fails); one whose listener removes
+or unloads it is told no more after that listener.
 
 A clip's clip actions are the blocks of the SWF whose timeline placed it,
 and run by its version: an imported clip's are the importer's, or the
@@ -1854,14 +1914,33 @@ the main one, whose version and length the movie gives from then on.
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code
 asked. Its `_parent` is none, `_root` in its SWF's code is itself, its
-`getDepth()` its number less 16384. Unloading a level, or the root of a
-loaded SWF, waits for the next delivery between frames, as Ruffle's
-`avm1_unload_movie` does; another clip unloads at once, to an empty movie
-of its parent's SWF. `_url`, `getSWFVersion`, `getBytesLoaded` and
-`getBytesTotal` are those of the SWF whose timeline a clip is in;
-MovieClipLoader's `getProgress` gives the size as it came, compressed.
-`_lockroot`, any value as a boolean, makes a clip `_root` for the code in
-it, a SWF loaded into it among it, and stays across a load.
+`getDepth()` its number less 16384. `_url`, `getSWFVersion`,
+`getBytesLoaded` and `getBytesTotal` are those of the SWF whose
+timeline a clip is in; MovieClipLoader's `getProgress` gives the size
+as it came, compressed. `_lockroot`, any value as a boolean, makes a
+clip `_root` for the code in it, a SWF loaded into it among it, and
+stays across a load.
+
+`unloadMovie` and `unloadClip` do nothing at the call: once the frame's
+actions have run, the clip's unload events run, its variables still
+there, and then it is an empty movie of its parent's SWF without a
+variable, its handlers and its registered class gone, so that a function
+saved from it finds nothing on it (Flash Player 32, whether the timeline
+placed the clip, a script made it or a load filled it). A load that
+arrives in it before then empties it first. One asked between frames
+goes as the next frame's actions end, or before that with the pointer's
+next event to a button or a clip in button mode, once its actions have
+run, whether they asked it or a `Mouse` listener did before them: so
+what `onPress` or `on (release)` unloads is gone before the next frame.
+A key's event is none such, on (keyPress) and Enter's or Space's press
+of what has the focus among them, nor is a press on a text field.
+
+What goes then is what is at the path the clip had as it was asked
+(the `avm1-unload-paths-swf*` cases): the clip a script has made there
+since, in place of one it removed or renamed, and nothing where a rename
+of the clip or of one around it left nothing there. Of two clips of a
+name it is the lower, whichever was asked, and for a clip named "" what
+holds it.
 
 An ActionScript 3 SWF loaded by AS2 plays as AVM1, as Ruffle forces it:
 its timeline plays, and none of its code runs.
@@ -1869,11 +1948,11 @@ its timeline plays, and none of its code runs.
 ImportAssets and ImportAssets2 (`avm1/imports.ts`) are fetched with what
 they import before the importing movie's first frame, the main one's or
 a loaded one's as it arrives. Each SWF a movie imports is kept apart as
-its own `Avm1Swf`, but none of its frames plays: its exports are its own
-code's to attach, a clip of it plays its own SWF's actions, and its
-#initclip, every frame's, runs on the importer's root where the
-importer's first frame reaches its ImportAssets tag, after the
-importer's own before that tag (the corpus's `do_init_action_child`).
+its own `Avm1Swf`, but none of its frames plays: a clip of it plays its
+own SWF's actions, and its #initclip, every frame's, runs on the
+importer's root where the importer's first frame reaches its ImportAssets
+tag, after the importer's own before that tag (the corpus's
+`do_init_action_child`).
 An import's URL resolves against the movie's base as a load's does,
 whichever SWF asks: the main one, one loaded into a clip or a level, or
 a library that imports in turn from another directory. So Flash Player
@@ -1884,6 +1963,37 @@ Each movie's import makes its own copy from bytes read once, as Ruffle
 makes a movie of each import, so the copy goes with the movie that
 imported it, and another movie's import of the same SWF runs its
 #initclip again.
+
+What a name finds is one rule (`Avm1Swf.lookup`), which Flash Player 32's
+projector and adl share, in SWF 5 to 8 without regard to case:
+
+- A SWF names characters by its ExportAssets and ImportAssets, as the
+  root reaches their frame, the last to give a name having it.
+- A name it does not give is looked for in the SWFs it imports from, of
+  which it need not import that name, every frame of theirs read, and in
+  those they import from. The first that has the name decides, whatever
+  it names. Flash asks several in no order of theirs (it varies with how
+  they come); here it is that of the tags, each before the next with all
+  it imports, which is what Flash gives most often over HTTP.
+- `attachMovie` asks the clip's SWF, then, for a clip of an imported one,
+  the movie that imports it. A movie loaded into a clip is one of its own:
+  neither it nor the one that loads it finds the other's.
+- `loadBitmap` asks the same way from the code's SWF, but the name an
+  import gave a bitmap finds nothing, and hides one of that name further
+  on. The bitmap is found if the importer does not name it, or exports it
+  again, under that name or another.
+- `attachSound` finds the name the same way from its clip's SWF, then
+  takes the character with that id in that SWF itself: right for a sound
+  it exports or imports by name, and for one it does not name nothing, or
+  a sound of its own that happens to have the id.
+- An import's name is looked for in the imported SWF by the same rule, so
+  one that it imports in turn is found too; one not found names nothing.
+  A SWF with none of the names an import asks for is not used: nothing
+  else in it is found, and its #initclip does not run.
+- A SWF 5 has its exports alone: what it imports is placed, but not found
+  by name.
+- A SWF up to 7 imports by ImportAssets and one from 8 by ImportAssets2;
+  the other tag does nothing.
 
 ### AVM1 and AVM2
 
@@ -2085,17 +2195,32 @@ AVM1, so nothing is expected from it.
   inline caches for names; each is to be measured on the corpus's
   heaviest SWFs and kept only for a gain that repeats.
 - **Loading.** Flash's loading state between the call and the arrival
-  (`_currentframe` 0: the corpus's `movieclip_state_values`); a load into
-  level 0 keeps the first SWF's stage size and frame rate, where Flash
-  and Ruffle take the new main movie's; the per-version prototypes and
-  `_global`s a SWF of one version sees of another (`global_swf6_7_8`);
-  a clip that `unloadMovie` emptied keeps the library it showed, and what
-  that imported, until another movie fills it; `onLoadProgress` while a
-  SWF streams in, and
+  (`_currentframe` 0: the corpus's `movieclip_state_values`), as over
+  HTTP it empties the clip once the actions that asked end, be the clip
+  renamed after that, where here it shows what it did until the load
+  arrives; a load into a text field's path, which Flash makes a clip;
+  two loads into one clip, or a load and then an unload before its
+  answer begins, where over HTTP Flash has every load arrive, the last
+  answer staying; a load into level 0 keeps the first SWF's stage size
+  and frame rate, where Flash and Ruffle take the new main movie's; the
+  per-version prototypes and `_global`s a SWF of one version sees of
+  another (`global_swf6_7_8`); a clip that `unloadMovie` emptied keeps
+  the library it showed, and what that imported, until another movie
+  fills it; an unloaded level, which Flash Player 32 takes away with no
+  `onUnload`, stays, empty; where what a load replaces has an `onUnload`
+  or an onClipEvent (unload), Flash runs it after onLoadComplete for a
+  file on disk, the old variables there until then, and tells no
+  onLoadInit, where here it runs before onLoadStart; in an unload Flash
+  has taken the children without a handler of their own by then; a
+  reference from before a clip was emptied or filled finds nothing in
+  Flash once that clip is renamed, be it before or after, and the clip
+  here; `onLoadProgress` while a SWF streams in, and
   "LoadNeverCompleted", which a fetch of all or nothing never gives;
-  `System.useCodepage`'s guess of a file's encoding; and attachMovie of
-  an imported symbol from a SWF 5, which attaches it here and nothing in
-  Flash (adl and the projector).
+  `System.useCodepage`'s guess of a file's encoding; and a frame that
+  imports, past the first: Flash halts there until the SWF has come (the
+  projector), which here comes before the first frame. attachMovie of a
+  name that is no sprite's (a shape's, a bitmap's) gives the clip it is
+  called on in Flash (the projector), and undefined here.
 - **Events.** `initialize` clip events and DoInitAction blocks of one frame
   of a SWF without imports run in the order of their tags in Flash (adl),
   and here all the `initialize` events first; a key's go to the clips the newest first in

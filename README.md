@@ -80,7 +80,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.66"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.67"></script>
 ```
 
 Or turn an existing page's Flash tags into players:
@@ -110,6 +110,15 @@ swf2es run program.abc
 [docs/guide.md](docs/guide.md) covers the rest: the element's options,
 workers, ExternalInterface, precompiled modules, a SWF headless in node, the
 desktop app, sockets and files.
+
+## Report a problem
+
+Open [an issue](https://github.com/swf2es/swf2es/issues/new/choose), or use
+"Report a problem" on [the play page](https://swf2es.dev/play/) or the
+desktop app's Help › Report a Problem, which fill in the version and your
+system. The last item of the player's context menu, "About swf2es", names
+the version anywhere else. The SWF helps most: attach it in a `.zip` or link
+to it, if you may share it.
 
 ## Packages
 

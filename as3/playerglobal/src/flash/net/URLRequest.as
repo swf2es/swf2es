@@ -22,25 +22,7 @@ package flash.net
 
 		public function set method(value:String):void
 		{
-			if (value == null)
-			{
-				Error.throwError(TypeError, 2007, "method");
-			}
-
-			// AIR's methods, as the reference playerglobal takes them.
-			switch (value.toUpperCase())
-			{
-				case "GET":
-				case "POST":
-				case "PUT":
-				case "DELETE":
-				case "HEAD":
-				case "OPTIONS":
-					setMethod(value);
-					return;
-			}
-
-			Error.throwError(ArgumentError, 2008, "method");
+			setMethod(value);
 		}
 
 		public native function get contentType():String;

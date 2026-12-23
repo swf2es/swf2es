@@ -290,7 +290,8 @@ the screen ("shown"), the player's ms in a frame (median and worst over
 the last second), draw calls, the readbacks since it showed (how many
 `readPixels` calls into an array and `getBufferSubData` calls, their total
 wait and the longest; each waits for the GPU to finish what was queued
-before it, and small bitmaps read back together are one), the JS heap where the browser
+before it, and small bitmaps read back together are one), the resolution the stage
+is drawn at (its canvas's size in pixels), the JS heap where the browser
 reports it, and the WebAssembly memories. The two frame figures part where the
 display or the drawing cannot keep up: a SWF faster than the display, or
 one whose drawing slows the display's frames, plays more than one frame

@@ -7,6 +7,7 @@ import { avm1 } from "@swf2es/runtime";
 import { CONTENT, type MovieClip } from "../../display/display.js";
 import { Drawing } from "../../display/drawing.js";
 import type { Rect } from "../../display/geometry.js";
+import { redrawing } from "../../display/picture.js";
 import { CURVE, extent, MOVE } from "../../display/shapes.js";
 import { storeOf } from "./BitmapData.js";
 import { alphaByte, bitmapMatrix, gradientOf, integer, isNowhere } from "./fills.js";
@@ -147,15 +148,18 @@ class ClipDrawing extends Drawing {
 
 /** MovieClip's drawing API, visible from SWF 6, bitmap fills and gradient lines from SWF 8. */
 export function drawingMethods(method: Method, swfVersion: (clip: MovieClip) => number): void {
+  const changing = (clip: MovieClip, drawing: Drawing): Drawing => {
+    clip.invalidate(CONTENT);
+    redrawing(clip, drawing);
+    return drawing;
+  };
   const drawing = (clip: MovieClip): Drawing => {
     clip.drawing ??= new ClipDrawing(swfVersion(clip));
-    clip.invalidate(CONTENT);
-    return clip.drawing;
+    return changing(clip, clip.drawing);
   };
   const endFill = (clip: MovieClip): undefined => {
     if (clip.drawing) {
-      clip.drawing.endFill();
-      clip.invalidate(CONTENT);
+      changing(clip, clip.drawing).endFill();
     }
 
     return undefined;
@@ -163,8 +167,7 @@ export function drawingMethods(method: Method, swfVersion: (clip: MovieClip) => 
 
   method("clear", avm1.VERSION_6, (clip) => {
     if (clip.drawing) {
-      clip.drawing.clear();
-      clip.invalidate(CONTENT);
+      changing(clip, clip.drawing).clear();
     }
 
     return undefined;
@@ -172,8 +175,7 @@ export function drawingMethods(method: Method, swfVersion: (clip: MovieClip) => 
   method("lineStyle", avm1.VERSION_6, (clip, args, version) => {
     if (args.length === 0) {
       if (clip.drawing) {
-        clip.drawing.lineStyle(null);
-        clip.invalidate(CONTENT);
+        changing(clip, clip.drawing).lineStyle(null);
       }
 
       return undefined;

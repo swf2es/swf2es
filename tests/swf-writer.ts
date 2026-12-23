@@ -179,6 +179,8 @@ export interface ShapeSpec {
    * 3 DefineShape3 (RGBA), 4 DefineShape4 (RGBA, LINESTYLE2).
    */
   version?: 1 | 2 | 3 | 4;
+  /** Whether a DefineShape4's fills take the non-zero winding rule, the flag SWF 10 brought. */
+  nonZero?: boolean;
   /**
    * The styles brought by a style change at the records' start, the
    * shape's own lists empty, as some tools write even a DefineShape though
@@ -226,7 +228,7 @@ export function shape(spec: ShapeSpec): Uint8Array {
   if (version === 4) {
     // Its edges' bounds the shape's, and scaling strokes where there are lines.
     rect(w, ...spec.bounds);
-    w.u8(lines.length ? 1 : 0);
+    w.u8((lines.length ? 1 : 0) | (spec.nonZero ? 4 : 0));
   }
 
   const color = (c: number) => {

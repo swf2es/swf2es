@@ -105,6 +105,8 @@ export class Drawing {
    * the count as it last changed. Only the last layer ever changes.
    */
   version = 0;
+  /** When a script last had to do with it, on the clock of pictures (picture.ts): from then on it is in none. */
+  changedAt = 0;
   /** The versions the last layer was begun at and the drawing last drawn at (shown). */
   private begunAt = 0;
   private shownAt = 0;

@@ -4,6 +4,7 @@
 // again, which do as a container's do.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
+import { qualitySet } from "../../../display/picture.js";
 import { setFocus } from "../../../input/keyboard.js";
 import type { Scripting } from "../../../scripting.js";
 import { stageAlignment } from "../../../stage.js";
@@ -12,6 +13,20 @@ import { containerNatives } from "./DisplayObjectContainer.js";
 import { nativeWindowOf } from "./NativeWindow.js";
 
 type Value = avm2.Value;
+
+/** What quality may be set to, and what it is then. */
+const QUALITIES = new Map([
+  ["LOW", "LOW"],
+  ["MEDIUM", "MEDIUM"],
+  ["HIGH", "HIGH"],
+  ["BEST", "BEST"],
+  ["8X8", "8X8"],
+  ["8X8LINEAR", "8X8"],
+  ["16X16", "16X16"],
+  ["16X16LINEAR", "16X16"],
+  ["AUTOLOW", "LOW"],
+  ["AUTOHIGH", "HIGH"],
+]);
 
 export function stageNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
@@ -95,8 +110,18 @@ export function stageNatives(s: Scripting): avm2.Natives {
       return s.quality;
     }
 
+    /** In any case; what is none of them leaves it as it was, without an error. */
     set quality(v: Value) {
-      s.quality = String(v).toUpperCase();
+      if (v == null) {
+        throw s.rt.error("TypeError", 2007, "quality");
+      }
+
+      const quality = QUALITIES.get(s.rt.toString(v).toUpperCase());
+      if (quality !== undefined) {
+        const changed = quality !== s.quality;
+        s.quality = quality;
+        qualitySet(changed);
+      }
     }
 
     get displayState(): string {
@@ -291,24 +316,27 @@ export function stageNatives(s: Scripting): avm2.Natives {
       return vectorOf("flash.media::StageVideo", []);
     }
 
-    /** Flash's four, each of which fails to get a Context3D, as Flash without a GPU (Stage3D.ts). */
+    /**
+     * Flash's four, each of which fails to get a Context3D, as Flash without
+     * a GPU (Stage3D.ts); one Vector, which what a script pushes stays in.
+     */
     get stage3Ds(): Value {
-      stage3Ds ??= [0, 1, 2, 3].map(() =>
-        s.rt.constructNative(s.rt.classNamed("flash.display::Stage3D")),
+      stage3Ds ??= vectorOf(
+        "flash.display::Stage3D",
+        [0, 1, 2, 3].map(() => s.rt.constructNative(s.rt.classNamed("flash.display::Stage3D"))),
       );
-      return vectorOf("flash.display::Stage3D", stage3Ds, true);
+      return stage3Ds;
     }
   }
 
   let colorCorrection = "default";
-  let stage3Ds: Value[] | null = null;
+  let stage3Ds: Value = null;
 
   /** A Vector of the named class holding `values`. */
-  const vectorOf = (name: string, values: Value[], fixed = false): Value => {
+  const vectorOf = (name: string, values: Value[]): Value => {
     const cls = s.rt.applyType(s.rt.classNamed("__AS3__.vec::Vector"), [s.rt.classNamed(name)]);
     const o = cls.$it.instance();
     o.$a = [...values];
-    o.$fixed = fixed;
     return o;
   };
 

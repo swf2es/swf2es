@@ -1,0 +1,10 @@
+frame 1: advanced ; made 
+frame 2: advanced q o n m l k j i h g f e d c b a; made 
+frame 3: advanced ; made a b h e g f l o n m d c
+frame 4: advanced q o n m l k j i h g f e d c b a; made 
+frame 5: advanced ; made n o e g f b h l a m d c
+frame 6: advanced p q o n m l k j i h g f e d c b a; made 
+frame 7: advanced ; made n p o e g f l a m d c
+frame 8: advanced p q o n m l k j i h g f e d c a; made 
+frame 9: advanced ; made n p o e g f l a m d c h
+frame 10: advanced p q o n m l k j i h g f e d c b a; made 

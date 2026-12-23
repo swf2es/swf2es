@@ -1,0 +1,19 @@
+name: Suggest a feature
+description: Something swf2es could do, or do better
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: What would you use it for?
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: How Flash Player or another player does it, for example, or a link.

@@ -417,9 +417,14 @@ export class Code {
       await capture;
     }
 
+    // One that throws is traced alone, no event's, and the SWF loads on, as in Flash.
     return () => {
       for (const run of runs) {
-        run();
+        try {
+          run();
+        } catch (error) {
+          this.s.uncaughtErrors.hostAlone(error);
+        }
       }
     };
   }
@@ -1113,7 +1118,7 @@ export class Code {
    * native and the method that called it, take most of those.
    */
   runningLibrary(): Library | null {
-    return this.codeOrigin(captureStack(48))?.library ?? null;
+    return this.codeOrigin(avm2.captureStack(48))?.library ?? null;
   }
 
   /**
@@ -1142,7 +1147,7 @@ export class Code {
 
   /** The URL of the SWF whose code is running, as runningLibrary finds it; null when only the player's is. */
   runningUrl(): string | null {
-    return this.codeOrigin(captureStack(48))?.url ?? null;
+    return this.codeOrigin(avm2.captureStack(48))?.url ?? null;
   }
 
   /**
@@ -1319,34 +1324,6 @@ interface Ready {
 /** The SHA-256 of `text`'s UTF-8, a cache key of fixed length however many ABCs it names. */
 function sha256Text(text: string): Promise<string> {
   return sha256(textEncoder.encode(text));
-}
-
-/**
- * Capture a stack trace with up to `maxFrames` frames; falls back to the
- * engine's default depth when Error is frozen (e.g. SES lockdown).
- */
-function captureStack(maxFrames: number): string | undefined {
-  const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
-  const limit = engine.stackTraceLimit;
-  let raised = false;
-  try {
-    engine.stackTraceLimit = maxFrames;
-    raised = true;
-  } catch {
-    // Frozen Error: keep the engine's default frame limit.
-  }
-
-  try {
-    return new Error().stack;
-  } finally {
-    if (raised) {
-      try {
-        engine.stackTraceLimit = limit;
-      } catch {
-        // Ignore if Error was frozen concurrently.
-      }
-    }
-  }
 }
 
 /**

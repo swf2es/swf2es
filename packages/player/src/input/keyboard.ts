@@ -18,7 +18,7 @@ import {
 import { apply } from "../display/geometry.js";
 import type { ClipboardText } from "../hosts.js";
 import { TEXT } from "../scripting/clipboard.js";
-import { dispatchEvent, heard } from "../scripting/events.js";
+import { dispatchEvent, dispatchInput, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import { caretAt, pasteable, selectionAt, TextEditor } from "./text-editor.js";
 import { isTextInput } from "./text-input.js";
@@ -418,7 +418,7 @@ export class KeyboardInput implements Keyboard {
         !!k.altKey,
         !!k.shiftKey,
       );
-      dispatchEvent(s, target.object, event);
+      dispatchInput(s, target.object, event);
     }
 
     // The AVM1 movies the host's Loaders hold hear every key, after its listeners, as Flash

@@ -5,6 +5,7 @@ import { IDENTITY_COLOR } from "./color.js";
 import { CONTENT, DisplayObject, pickWork, TRANSFORM } from "./displayobject.js";
 import type { Filter } from "./filters.js";
 import { morphAt } from "./morph.js";
+import { pictures } from "./picture.js";
 import type { Places } from "./places.js";
 import { pathsFramePassed } from "./tag-shapes.js";
 import type { MorphCharacter, ShapeCharacter } from "./timeline.js";
@@ -64,14 +65,21 @@ export class ShapeObject extends DisplayObject {
   private settledRatio = 0;
   private settledMorph: MorphCharacter | null = null;
 
+  /** What it was as the stage was last drawn, where it has been given another shape, morph or ratio since (picture.ts). */
+  private drawnAs: {
+    at: number;
+    shape: ShapeCharacter | null;
+    morph: MorphCharacter | null;
+    ratio: number;
+  } | null = null;
+
   /**
    * A MorphShape made by a place is blended at its ratio there and then;
    * one placed at another ratio is blending until a frame is drawn, or
-   * played undrawn (framePassed): a script's test of a point against its
-   * shape finds nothing of it meanwhile, as in adl, unless it is back at
-   * the ratio the last frame had (the `morph-bounds` cases), and the
-   * pointer meets the blend it last made, as Flash's does under a resting
-   * or moving mouse. What scripts are told of its bounds is its start's
+   * played undrawn (framePassed): the pointer meets the blend it last made
+   * meanwhile, as Flash's does under a resting or moving mouse. A script's
+   * test of a point against its shape goes by the picture last drawn
+   * (tested). What scripts are told of its bounds is its start's
    * (ownBounds).
    */
   override applyPlace(places: Places, i: number): void {
@@ -98,8 +106,41 @@ export class ShapeObject extends DisplayObject {
     this.morph = morph;
   }
 
+  /** Another shape placed in its stead. */
+  takeShape(shape: ShapeCharacter): void {
+    this.reshaping(this.ratio, this.morph);
+    this.morph = null;
+    this.shape = shape;
+  }
+
+  /** A place changes its shape, ratio or morph from these: the first since a picture was drawn keeps what that has. */
+  private reshaping(ratio: number, morph: MorphCharacter | null): void {
+    if (this.drawnAs === null || this.drawnAs.at <= pictures.drawnAt) {
+      this.drawnAs = { at: pictures.clock, shape: this.shape, morph, ratio };
+    }
+  }
+
+  /** When it was first given another shape, ratio or morph since the stage was drawn, on the clock of pictures. */
+  get reshapedAt(): number {
+    return this.drawnAs === null ? 0 : this.drawnAs.at;
+  }
+
+  /**
+   * The shape a script's test asks: as last drawn where `drawn`, else as it
+   * is. A blend still to be drawn is not kept, as the pointer would meet it.
+   */
+  tested(drawn: boolean): ShapeCharacter | null {
+    const was = this.drawnAs;
+    if (drawn && was !== null && was.at > pictures.drawnAt) {
+      return was.morph ? morphAt(was.morph, was.ratio) : was.shape;
+    }
+
+    return this.morph && this.blending ? morphAt(this.morph, this.ratio) : this.drawn();
+  }
+
   /** A place changes its ratio or morph from these: the first in a frame keeps them as settled. */
   private placing(ratio: number, morph: MorphCharacter | null): void {
+    this.reshaping(ratio, morph);
     if (this.placedIn !== blendWork.frames) {
       this.placedIn = blendWork.frames;
       this.settledRatio = ratio;
@@ -109,7 +150,8 @@ export class ShapeObject extends DisplayObject {
 
   /**
    * Whether it is a MorphShape placed, since the last frame passed, at
-   * another ratio or morph than that frame left it with. Only places and
+   * another ratio or morph than that frame left it with, so that the
+   * pointer meets the blend it last made. Only places and
    * frames passing change it: a blend a script's draw or readGraphicsData
    * makes meanwhile does not.
    */

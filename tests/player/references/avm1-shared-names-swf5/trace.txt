@@ -1,0 +1,5 @@
+placed 11   21
+the importer: Box=- BOX=- Extra=- extra=- Nope=- Deep=- Deeper=- Wrap=- Taken=9 Own=7 Alias=11 BoxTone=- ExtraTone=- DeepTone=- DeeperTone=- OwnTone=5 AliasTone=-
+a sprite of its own: Box=- BOX=- Extra=- extra=- Nope=- Deep=- Deeper=- Wrap=- Taken=9 Own=7 Alias=11 BoxTone=- ExtraTone=- DeepTone=- DeeperTone=- OwnTone=5 AliasTone=-
+a clip of the library: Box=11 BOX=11 Extra=12 extra=12 Nope=- Deep=- Deeper=- Wrap=21 Taken=15 Own=- Alias=- BoxTone=1 ExtraTone=2 DeepTone=- DeeperTone=- OwnTone=- AliasTone=-
+a clip of the library's library: Box=- BOX=- Extra=- extra=- Nope=- Deep=21 Deeper=22 Wrap=- Taken=- Own=- Alias=- BoxTone=- ExtraTone=- DeepTone=3 DeeperTone=4 OwnTone=- AliasTone=-

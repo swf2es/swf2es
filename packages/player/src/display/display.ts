@@ -22,6 +22,8 @@ export {
   rootOf,
   scriptWork,
   TRANSFORM,
+  takeScrolls,
+  takeSerial,
   unloads,
 } from "./displayobject.js";
 export { construct, displayFor, instantiate } from "./instantiate.js";

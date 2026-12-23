@@ -211,6 +211,15 @@ export function getVariable(cx: Variables, name: string, version: number): Value
   return variable(cx, name, version, false);
 }
 
+/** `object` as a variable's path found it: a clip's reference (DisplayNative.given). */
+function given(object: Avm1Object | null): Avm1Object | null {
+  if (object !== null && object.display !== null) {
+    object.display.given = true;
+  }
+
+  return object;
+}
+
 /**
  * getVariable, with `found` setting foundOn to the object a path's variable
  * was found on, for resolveCallable's CallFunction alone: no other caller
@@ -226,7 +235,7 @@ function variable(cx: Variables, name: string, version: number, found: boolean):
     const path = name.slice(0, separator);
     const property = name.slice(separator + 1);
     for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
-      const object = targetPath(cx, s.object, path, true, true, version);
+      const object = given(targetPath(cx, s.object, path, true, true, version));
       if (object !== null && has(object, property, version)) {
         // After the getter, which may call functions of its own.
         const value = get(object, property, version);
@@ -243,7 +252,7 @@ function variable(cx: Variables, name: string, version: number, found: boolean):
 
   if (version >= 5 && name.includes("/")) {
     for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
-      const object = targetPath(cx, s.object, name, false, false, version);
+      const object = given(targetPath(cx, s.object, name, false, false, version));
       if (object !== null) {
         return object;
       }
@@ -467,7 +476,7 @@ export function targetPath(
 
         value = object;
       } else if (swf5 && handleThis && sameName(name, "this", version)) {
-        value = cx.self;
+        value = live(cx.self);
       } else if (swf5 && firstElement && sameName(name, "_root", version)) {
         value = cx.host.root?.(cx.base);
       } else if (version >= 6 && firstElement && sameName(name, "_global", version)) {
@@ -478,7 +487,7 @@ export function targetPath(
         const o = object as Avm1Object;
         value = cx.host.child?.(o, name, version > 6);
         if (value === undefined) {
-          value = get(o, name, version);
+          value = live(get(o, name, version));
         }
       }
     }
@@ -493,6 +502,15 @@ export function targetPath(
   }
 
   return object as Avm1Object;
+}
+
+/** A value as a reference reaches it now: a clip's AVM1 object the one at its path, undefined for none. */
+export function live(value: Value): Value {
+  if (value instanceof ObjectClass && value.display !== null) {
+    return value.display.live() ?? undefined;
+  }
+
+  return value;
 }
 
 /**

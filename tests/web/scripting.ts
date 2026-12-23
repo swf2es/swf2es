@@ -35,7 +35,8 @@ const movie = w.swf({
       w.end(),
     ]),
     w.place({ depth: 1, character: 2, name: "hero", matrix: { tx: 0 } }),
-    ...["x", "play", "then"].map((name, i) =>
+    // play last: the root refuses it as a property, after which Flash makes none of its other children.
+    ...["x", "then", "play"].map((name, i) =>
       w.place({ depth: 2 + i, character: 2, name, matrix: { tx: 6000 } }),
     ),
     w.showFrame(),

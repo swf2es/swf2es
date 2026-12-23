@@ -11,6 +11,7 @@ import { type Filter, filterOfSwf } from "./filters.js";
 import { type Rect, sameLinear, shifted } from "./geometry.js";
 import { compose3D, decompose3D, identity3D } from "./matrix3d.js";
 import { placedInPerspective } from "./perspective.js";
+import { type FirstTest, pictures } from "./picture.js";
 import { type Places, SHARED_MATRIX } from "./places.js";
 import type { Character } from "./timeline.js";
 
@@ -57,10 +58,11 @@ export const pickWork = { changes: 0, picks: 0 };
 
 /**
  * A count that moves whenever a display object's parent is set, the hit
- * areas' passing ones too, and whenever an AVM1 level is made: whether an
- * object is on a level follows from its parents alone, so what a walk up
- * them found holds while this stands still (avm1/avm1.ts's removed). One
- * for every player.
+ * areas' passing ones too, and whenever an AVM1 level is made or a script
+ * renames a clip: whether an object is on a level follows from its parents
+ * alone, and that nothing is at a path from them and their names, so what
+ * a walk up or down them found holds while this stands still (avm1/avm1.ts's
+ * removed, ClipNative.live). One for every player.
  */
 export const parentage = { changes: 0 };
 
@@ -170,6 +172,12 @@ export interface AdvanceWatch {
   parent(o: DisplayObject, old: DisplayObject | null): void;
   /** A clip's skipsAfter set; `old` was it. */
   skips(clip: DisplayObject, old: number): void;
+  /**
+   * A goto sent `clip`, of a SWF of version 9 or earlier: it and every clip
+   * in it sit out the advance each comes to next, this frame's or, where its
+   * turn has been, the next one's (`goto-sits-out`).
+   */
+  sitOut(clip: DisplayObject): void;
   /** `display` became an orphan, or stopped being one. */
   orphaned(display: DisplayObject): void;
   unorphaned(display: DisplayObject): void;
@@ -177,6 +185,11 @@ export interface AdvanceWatch {
 
 /** The AdvanceWatch of the advances that run, or null. */
 export const advancing: { watch: AdvanceWatch | null } = { watch: null };
+
+/** A serial no display object has, later than all so far: one's time that is not when it was made (MovieClip.madeAt). */
+export function takeSerial(): number {
+  return made++;
+}
 
 /** How many display objects have been made: one made from now on has this serial or a later one. */
 export function serials(): number {
@@ -245,16 +258,42 @@ function scaled(to: number, from: number, x: number, y: number): [number, number
   return Number.isFinite(f) ? [x * f, y * f] : null;
 }
 
-/** The sine and cosine of `degrees`, exact at the quarter turns, where Flash's matrix has 0s and 1s and not the doubles' rounding (`replaces`). */
-function sinCos(degrees: number): [number, number] {
-  const quarters = degrees / 90;
-  if (Number.isInteger(quarters)) {
-    const k = ((quarters % 4) + 4) % 4;
-    return [[0, 1, 0, -1][k], [1, 0, -1, 0][k]];
+/** Flash's angles are whole 65536ths of a degree: a quarter turn, and a step of its sine table. */
+const QUARTER_TURN = 90 * 65536;
+const SINE_STEP = 65536 / 4;
+
+/** The sines of each quarter of a degree up to 90, and one past it, in 65536ths. */
+const SINES = Float64Array.from({ length: 362 }, (_, i) => Math.sin(i / 4 / DEGREES) * 65536);
+
+/**
+ * The sine of an angle in 65536ths of a degree, as Flash makes a rotation's:
+ * from a table of quarter degrees, between whose entries it goes only a
+ * quarter of the way to the next, as it takes the rest in degrees for the
+ * rest in steps. So 33.1 degrees has the sine 35717/65536, not 35789, and
+ * a whole or quarter degree the nearest 65536th to its own.
+ */
+function tableSine(angle: number): number {
+  const turn = 4 * QUARTER_TURN;
+  let a = ((angle % turn) + turn) % turn;
+  const negative = a >= 2 * QUARTER_TURN;
+  if (negative) {
+    a -= 2 * QUARTER_TURN;
   }
 
-  const r = degrees / DEGREES;
-  return [Math.sin(r), Math.cos(r)];
+  if (a > QUARTER_TURN) {
+    a = 2 * QUARTER_TURN - a;
+  }
+
+  const i = Math.floor(a / SINE_STEP);
+  const rest = (a - i * SINE_STEP) / 65536;
+  const sine = Math.round(SINES[i] + (SINES[i + 1] - SINES[i]) * rest) / 65536;
+  return negative ? 0 - sine : sine;
+}
+
+/** The sine and cosine Flash turns a matrix by `degrees` with (tableSine). */
+function sinCos(degrees: number): [number, number] {
+  const angle = Math.trunc(degrees * 65536);
+  return [tableSine(angle), tableSine(angle + QUARTER_TURN)];
 }
 
 /** Degrees into Flash's range, -180 to 180 with both ends kept as given; a NaN stays NaN. */
@@ -417,6 +456,18 @@ export class DisplayObject {
       this.#sharedMatrix = true;
     }
   }
+
+  /**
+   * Its matrix as the stage was last drawn, for one that has moved since,
+   * noted as it first did, on the clock of pictures (picture.ts); null for
+   * one put on the list since, which is in no picture.
+   */
+  drawnMatrix: Readonly<Matrix> | null = null;
+  movedAt = 0;
+  /** When it was first shown since the stage was last drawn, on that clock, or hidden, less than 0. */
+  turnedAt = 0;
+  /** Where a script's shape test met it, in no picture. */
+  firstTest: FirstTest | null = null;
 
   private _scaleX = 1;
   private _scaleY = 1;
@@ -615,6 +666,10 @@ export class DisplayObject {
   }
 
   setVisible(visible: boolean): void {
+    if (visible !== this.visible && Math.abs(this.turnedAt) <= pictures.drawnAt) {
+      this.turnedAt = visible ? pictures.clock : -pictures.clock;
+    }
+
     this.visible = visible;
     this.invalidate(TRANSFORM | VISIBILITY);
   }
@@ -811,6 +866,25 @@ export class DisplayObject {
   }
 
   /**
+   * Its matrix is about to be another, which whoever sets it tells: where
+   * it was last drawn is noted, for a script's shape tests (picture.ts). By
+   * reference, as a matrix is replaced and never written into. `from` is
+   * that matrix, where it is at hand.
+   */
+  moving(from: Readonly<Matrix> | null = null): void {
+    if (this.movedAt <= pictures.drawnAt) {
+      this.drawnMatrix = from ?? this[LOCAL_MATRIX];
+      this.movedAt = pictures.clock;
+    }
+  }
+
+  /** Put on a display list, or made anew there, it is in no picture until it is drawn, nor is anything in it. */
+  unpictured(): void {
+    this.drawnMatrix = null;
+    this.movedAt = pictures.clock;
+  }
+
+  /**
    * The matrix set whole, and taken apart on demand: the scales are its
    * columns' lengths, the rotation the first column's angle, the skew the
    * second's beyond that. A negative scale set as such is not recovered: a
@@ -822,9 +896,15 @@ export class DisplayObject {
 
   /** Keep a matrix by reference. Timeline placements can share it until a setter replaces it. */
   private adoptMatrix(m: Readonly<Matrix>, shared: boolean): void {
+    const from = this[LOCAL_MATRIX];
     // Out of 3D, or scaled, turned or skewed, it may draw otherwise than moved.
     const flat = this.space === null;
-    const move = flat && sameLinear(this[LOCAL_MATRIX], m);
+    const move = flat && sameLinear(from, m);
+    // The same place given again is no move.
+    if (!move || from.tx !== m.tx || from.ty !== m.ty) {
+      this.moving(from);
+    }
+
     this.space = null;
     this.unmade = false;
     this.#sharedMatrix = false;
@@ -872,6 +952,7 @@ export class DisplayObject {
     const column = scaled(v, this._scaleX, this[LOCAL_MATRIX].a, this[LOCAL_MATRIX].b);
     this._scaleX = v;
     if (column) {
+      this.moving();
       this.matrix = { ...this[LOCAL_MATRIX], a: column[0], b: column[1] };
       this.invalidate(TRANSFORM | MATRIX);
     } else {
@@ -898,6 +979,7 @@ export class DisplayObject {
     const column = scaled(v, this._scaleY, this[LOCAL_MATRIX].c, this[LOCAL_MATRIX].d);
     this._scaleY = v;
     if (column) {
+      this.moving();
       this.matrix = { ...this[LOCAL_MATRIX], c: column[0], d: column[1] };
       this.invalidate(TRANSFORM | MATRIX);
     } else {
@@ -922,6 +1004,7 @@ export class DisplayObject {
   }
 
   private remake(): void {
+    this.moving();
     this.unmade = false;
     const [sinR, cosR] = sinCos(this._rotation || 0);
     const [sinQ, cosQ] = sinCos((this._rotation || 0) + this._skew);
@@ -1080,6 +1163,7 @@ export class DisplayObject {
   private flatten(): void {
     const space = this.space as Space;
     const m = space.shown;
+    this.moving();
     this.matrix = { a: m[0], b: m[1], c: m[4], d: m[5], tx: m[12], ty: m[13] };
     this._scaleX = space.scaleX;
     this._scaleY = space.scaleY;
@@ -1089,10 +1173,15 @@ export class DisplayObject {
     this.invalidate(TRANSFORM);
   }
 
-  /** Apply record `i` of `places`: its transform, colour, name and visibility; to one a script transformed, its name and clip depth only. */
+  /**
+   * Apply record `i` of `places`: its transform, colour, name and
+   * visibility; to one a script transformed, its name and clip depth only.
+   * An AS3 child keeps the name it was made with, whatever name a move or
+   * a loop's place gives it (`playhead-events`).
+   */
   applyPlace(places: Places, i: number): void {
     const name = places.name(i);
-    if (name !== null) {
+    if (name !== null && this.object === null) {
       this.name = name;
       this.timelineNamed = true;
     }
@@ -1212,6 +1301,16 @@ export function countBlends(o: DisplayObject, by: number): void {
  */
 export function blendsBelow(mode: string): boolean {
   return mode !== "normal" && mode !== "layer";
+}
+
+/** The stage renders: the scrollRects set since it last did, of the objects in `set`, take effect. */
+export function takeScrolls(set: Set<DisplayObject>): void {
+  for (const d of set) {
+    d.scroll = d.scrollRect;
+    d.invalidate(TRANSFORM);
+  }
+
+  set.clear();
 }
 
 /** The root `d` is under, or is: the nearest display object up from it that carries a LoaderInfo; null under none, as for one a script made and did not add. */

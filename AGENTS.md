@@ -167,7 +167,8 @@ node tools/avmplus-libraries.ts [--update]   # avmplus' builtin.abc and shell_to
 node tools/as3-types.ts [--update]   # the TypeScript declarations of builtin's, playerglobal's and
                               # AIR's classes, for natives' Runtime.prop (docs/architecture/runtime.md);
                               # pnpm as3:playerglobal, as3:air and avmplus-libraries --update run it
-node tools/version.ts <version>   # every published package at that version (docs/releasing.md)
+node tools/version.ts <version>   # every published package at that version, and the player's own
+                              # copy of it, which its context menu shows (docs/releasing.md)
 node tools/publish.ts [--dry-run] # pack and publish the packages to npm in dependency order, passing
                               # by versions npm has; release.yml runs it on a tag v<version> on main
 node tests/player/module-cache.ts   # the IndexedDB module cache in Chrome (part of pnpm test)
@@ -314,6 +315,9 @@ node tests/player/bench.ts --deck N [--paint solid|gradient|bitmap] [--ratio-cha
                               # one even-odd fill of N densely crossing contours, which libtess2 is
                               # slow at; --ratio-change tessellates it anew each frame (tess: its time);
                               # --deck-turn 1e-4 brings them within hundredths of a pixel of each other
+node --expose-gc tests/player/hit-bench.ts [--before DIR] [--runs N] [scene...]
+                              # squares moved every frame and scripts' shape tests of them, in
+                              # node: time and allocation a frame, another built checkout in turn
 node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] [--unique] [--gpu]
                               # animated morphs: frame time and cache work; --loop 0 visits fresh
                               # ratios, --allocs samples allocation, --counts counts native calls
@@ -443,6 +447,11 @@ node tests/bench/players.ts --only swf2es,flash vector   # indexed reads, writes
                               # Vectors of int, Number, String, Object and a class, and on Arrays
 node tests/bench/random.ts [runs] [calls]   # Flash's generator against JavaScript's Math.random
                               # in node, directly and through AS3's native (players.ts random: in Chrome)
+node tests/bench/players.ts [--software] stage3d   # Stage3D's frames uncapped, in ms: many draws,
+                              # sprites, a heavy shader, in Chrome on the GPU and in AIR, whose window
+                              # needs SWF2ES_ADL (the container's adl, on the CPU, only checks the
+                              # pictures; docs/benchmarks.md, "Stage3D against AIR"); stage3d-read
+                              # reads every frame back, to show that none is skipped
 node tests/bench/players.ts avm1   # AVM1: loops, members, calls, scopes, clips made and removed,
                               # onEnterFrame on 2,000 clips (docs/benchmarks.md, "AVM1 against Flash")
 node tests/bench/players.ts avm2   # AS3: the avmshell benchmarks above, display objects, ENTER_FRAME

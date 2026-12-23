@@ -1,0 +1,50 @@
+  loops script 1, door true
+  sent script 1, door true
+frame 1: sent at 1
+  sent at 1
+frame 2: sent at 1
+  sent script 2, door false
+  sent at 2
+frame 3: sent at 2
+  sent at 2
+frame 4: sent at 2
+  spark of sent resets
+  sent script 5, door true
+  sent at 5
+frame 5: sent at 5
+  sent at 5
+frame 6: sent at 5
+  spark of sent resets
+  sent script 3, door false
+  sent at 3
+frame 7: sent at 3
+  spark of sent resets
+  sent script 1, door true
+  sent at 1
+frame 8: sent at 1
+  sent at 1
+frame 9: sent at 1
+  sent script 2, door false
+  sent at 2
+frame 10: sent at 2
+  sent at 2
+frame 11: sent at 2
+  spark of sent resets
+  sent script 1, door true
+  sent at 1
+frame 12: sent at 1
+  sent at 1
+  loops script 2, door false
+  loops script 3, door false
+  spark of loops resets
+  loops script 4, door false
+  loops script 5, door true
+  spark of loops resets
+  loops script 1, door true
+  loops script 2, door false
+  loops script 3, door false
+  spark of loops resets
+  loops script 4, door false
+  loops script 5, door true
+  spark of loops resets
+  loops script 1, door true

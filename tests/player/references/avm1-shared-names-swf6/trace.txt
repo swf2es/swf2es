@@ -1,0 +1,6 @@
+library init
+placed 11 21 22 21
+the importer: Box=11 BOX=11 Extra=12 extra=12 Nope=- Deep=21 Deeper=22 Wrap=21 Taken=9 Own=7 Alias=11 BoxTone=1 ExtraTone=9 DeepTone=- DeeperTone=4 OwnTone=5 AliasTone=-
+a sprite of its own: Box=11 BOX=11 Extra=12 extra=12 Nope=- Deep=21 Deeper=22 Wrap=21 Taken=9 Own=7 Alias=11 BoxTone=1 ExtraTone=9 DeepTone=- DeeperTone=4 OwnTone=5 AliasTone=-
+a clip of the library: Box=11 BOX=11 Extra=12 extra=12 Nope=- Deep=21 Deeper=22 Wrap=21 Taken=15 Own=7 Alias=11 BoxTone=1 ExtraTone=2 DeepTone=3 DeeperTone=2 OwnTone=- AliasTone=1
+a clip of the library's library: Box=11 BOX=11 Extra=12 extra=12 Nope=- Deep=21 Deeper=22 Wrap=21 Taken=9 Own=7 Alias=11 BoxTone=- ExtraTone=4 DeepTone=3 DeeperTone=4 OwnTone=- AliasTone=3

@@ -148,6 +148,12 @@ fetch-electron` does so ahead, for the tests.
   ExternalInterface stays off, and a SWF's full screen is always the
   window's. An AIR application gets none, having no page, and the app says
   so; an HTML page wrapping a SWF does not open.
+- **Help.** Help › About swf2es names the app's version, with the commit in
+  a checkout; on macOS the application menu's About does. Copy Version
+  Details copies it with Electron's and Chromium's versions, the system and
+  its architecture, and Report a Problem opens a form for a report on
+  GitHub, in the system's browser, with those filled in. Neither names the
+  movie, a path or a URL, and nothing is sent until you send the form.
 - **Trace.** `--trace` prints what the page logs, a SWF's `trace()` among
   it, to the terminal: trace lines to stdout, warnings and errors to stderr.
 - **Without a GPU.** The player draws with WebGL 2. Where Chromium takes

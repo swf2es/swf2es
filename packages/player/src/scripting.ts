@@ -25,8 +25,9 @@ import {
   type Container,
   type DisplayObject,
   type MovieClip,
-  TRANSFORM,
+  takeScrolls,
 } from "./display/display.js";
+import { pictureDrawn, picturesFlushed } from "./display/picture.js";
 import {
   type ButtonCharacter,
   type DisplayCharacter,
@@ -818,8 +819,8 @@ export class Scripting {
    * Shape, constructed with `display` as its other face. A clip's first
    * frame is entered by Sprite's constructChildren on the way.
    */
-  construct(display: DisplayObject, character: DisplayCharacter, timeline: Library): void {
-    constructChild(this, display, character, timeline);
+  construct(display: DisplayObject, character: DisplayCharacter, timeline: Library): boolean {
+    return constructChild(this, display, character, timeline);
   }
 
   /** Construct `cls` for `display`: the allocation hook takes it as the instance's other face. */
@@ -982,6 +983,7 @@ export class Scripting {
     this.stageScaleModeSet = true;
     if (mode !== this.stageScaleMode) {
       this.stageScaleMode = mode;
+      picturesFlushed();
       this.onStageLayout?.();
     }
   }
@@ -991,6 +993,7 @@ export class Scripting {
     this.stageAlignSet = true;
     if (align !== this.stageAlign) {
       this.stageAlign = align;
+      picturesFlushed();
       this.onStageLayout?.();
     }
   }
@@ -1167,11 +1170,7 @@ export class Scripting {
       this.broadcast("render");
     }
 
-    for (const d of this.scrolled) {
-      d.scroll = d.scrollRect;
-      d.invalidate(TRANSFORM);
-    }
-
-    this.scrolled.clear();
+    takeScrolls(this.scrolled);
+    pictureDrawn(this.stage);
   }
 }

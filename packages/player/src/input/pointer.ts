@@ -11,7 +11,8 @@ import {
   TextObject,
 } from "../display/display.js";
 import { apply, invert, type Rect } from "../display/geometry.js";
-import { dispatchEvent, heard } from "../scripting/events.js";
+import { pictureDrawn } from "../display/picture.js";
+import { dispatchEvent, dispatchInput, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import { maxScrollV } from "../text/layout.js";
 import { type Drag, dragTo, dropTargets, objectUnder } from "./drag.js";
@@ -134,6 +135,7 @@ export class PointerInput implements Pointer {
       s.avm1Input?.hit,
       this.viewX,
       this.viewY,
+      s.quality,
     );
   }
 
@@ -242,7 +244,7 @@ export class PointerInput implements Pointer {
       this.redraws++;
     }
 
-    let under = objectUnder(this.stage, x, y, d);
+    let under = objectUnder(this.stage, x, y, d, this.scripting.quality);
     while (under && !under.object) {
       under = under.parent;
     }
@@ -288,7 +290,7 @@ export class PointerInput implements Pointer {
       s.rt.setProp(mouse, "movementX", p.movementX ?? 0);
       s.rt.setProp(mouse, "movementY", p.movementY ?? 0);
     }
-    dispatchEvent(s, target.object, event);
+    dispatchInput(s, target.object, event);
   }
 
   /**
@@ -444,6 +446,10 @@ export class PointerInput implements Pointer {
     // The empty stage takes the mouse's events, but no one is over it.
     const over = target === this.stage ? null : target;
     const down = (p.buttons ?? 0) & 1 ? true : type === "down" && (p.button ?? 0) === 0;
+    // Flash draws the stage as what is under the pointer changes, before the handlers hear of it.
+    if (over !== this.hover) {
+      pictureDrawn();
+    }
 
     // What may show at once, rather than at the next frame: a hover that
     // moves on or off a button or a sprite in buttonMode, as Ruffle redraws
@@ -537,6 +543,7 @@ export class PointerInput implements Pointer {
         undefined,
         s.stageViewportX,
         s.stageViewportY,
+        s.quality,
       );
       target = found ?? (this.held && this.stage.object ? this.stage : null);
     }

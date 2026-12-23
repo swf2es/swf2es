@@ -311,7 +311,7 @@ async function play(job: CaseJob, trace: string[], playing: Playing): Promise<st
     player.quality = (job.quality ?? "high").toUpperCase();
     await player.start();
     stop();
-    await playFrames(player, scripting, job.frames, stop, collections, (frame) => {
+    await playFrames(player, scripting, job.frames, stop, collections, 1, (frame) => {
       capture(job, player, d, frame);
     });
     return null;

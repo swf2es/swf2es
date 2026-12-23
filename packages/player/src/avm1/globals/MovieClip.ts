@@ -11,24 +11,33 @@
 import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import { hitsObject, hitsPoint, reportedBounds, toStage } from "../../display/bounds.js";
+import {
+  cutToTwips,
+  hitsObject,
+  hitsPoint,
+  reportedBounds,
+  shownBounds,
+  toStage,
+} from "../../display/bounds.js";
 import {
   ButtonObject,
   type DisplayObject,
   EMPTY_TIMELINE,
   fieldOffset,
   MovieClip,
+  parentage,
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
 import { apply, contains, invert, type Rect, transformRect } from "../../display/geometry.js";
+import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
 import { asciiLower, childByName, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
 import { drawingMethods } from "./drawing.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
-import { assignTransform, type GeomHost, transformOf } from "./geom.js";
+import { assignTransform, type GeomHost, makeGeom, transformOf } from "./geom.js";
 import { formVars } from "./LoadVars.js";
 
 type Value = avm1.Value;
@@ -74,6 +83,8 @@ export interface Movie extends GeomHost {
   newInvalidBounds: boolean;
   /** The filter objects `filters` reads, once flash.filters is made. */
   readonly filterFaces: FilterFaces | null;
+  /** The objects whose scrollRect was set since the stage last rendered. */
+  readonly scrollsSet: Set<DisplayObject>;
   /** The pointer's position on the stage. */
   readonly mouseX: number;
   readonly mouseY: number;
@@ -89,6 +100,8 @@ export interface Movie extends GeomHost {
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void;
   stopDrag(): void;
   faceOf(d: DisplayObject): avm1.Avm1Object | null;
+  /** `d` about to take another name: what scripts got of it, and in it, keeps its path. */
+  renaming(d: DisplayObject): void;
   /** An object or path from the current action's target; null for no display object. */
   resolve(value: Value, version: number): DisplayObject | null;
   /** Whether `d` was removed from the display list, its AVM1 object a reference by path from then on. */
@@ -168,7 +181,14 @@ function size(d: DisplayObject): [number, number] {
 /** Move a display object, by a copy of its matrix, and have it drawn again. */
 function moveTo(d: DisplayObject, x: number | null, y: number | null): void {
   d.touch();
-  d.matrix = { ...d.matrix, tx: x ?? d.matrix.tx, ty: y ?? d.matrix.ty };
+  const before = d.matrix;
+  const m = { ...before, tx: x ?? before.tx, ty: y ?? before.ty };
+  // The same place set again is no move.
+  if (m.tx !== before.tx || m.ty !== before.ty) {
+    d.moving(before);
+  }
+
+  d.matrix = m;
   d.invalidate(TRANSFORM, d.space === null);
 }
 
@@ -359,10 +379,14 @@ const PROPERTIES: [string, DisplayProperty][] = [
     {
       get: (f) => f.target.name,
       set(f, value, version) {
-        f.target.name = avm1.stringOf(
+        const name = avm1.stringOf(
           version >= 7 && typeof value === "number" && Number.isNaN(value) ? 0 : value,
           version,
         );
+        if (name !== f.target.name) {
+          f.movie.renaming(f.target);
+          f.target.name = name;
+        }
       },
     },
   ],
@@ -394,7 +418,11 @@ const PROPERTIES: [string, DisplayProperty][] = [
 
         const n = avm1.toNumber(value, version);
         if (!Number.isNaN(n)) {
-          f.movie.quality = n > 1.5 ? "BEST" : n === 0 ? "LOW" : "HIGH";
+          const quality = n > 1.5 ? "BEST" : n === 0 ? "LOW" : "HIGH";
+          if (quality !== f.movie.quality) {
+            f.movie.quality = quality;
+            qualitySet(true);
+          }
         }
       },
     },
@@ -449,7 +477,9 @@ const PROPERTIES: [string, DisplayProperty][] = [
       set(f, value, version) {
         const quality = avm1.stringOf(value, version).toUpperCase();
         if (QUALITIES.includes(quality)) {
+          const changed = quality !== f.movie.quality;
           f.movie.quality = quality;
+          qualitySet(changed);
         }
       },
     },
@@ -701,7 +731,7 @@ function pathProperty(face: ClipNative, name: string, version: number): Value | 
       return movie.faceOf(movie.rootOf(face.target)) ?? undefined;
     case "_parent": {
       const parent = movie.levelOf(face.target) !== null ? null : face.target.parent;
-      return parent === null ? undefined : (movie.faceOf(parent) ?? undefined);
+      return parent === null ? undefined : (give(parent) ?? undefined);
     }
     case "_global":
       return version >= 6 ? movie.realm.global : avm1.ABSENT;
@@ -737,6 +767,16 @@ export function nativeOf(d: DisplayObject): ClipNative | null {
   return native instanceof ClipNative ? native : null;
 }
 
+/** `d`'s AVM1 object for a script to keep: a reference to it keeps the path `d` has now (ClipNative.given). */
+export function give(d: DisplayObject): avm1.Avm1Object | null {
+  const face = d.avm1;
+  if (face !== null && face.display !== null) {
+    face.display.given = true;
+  }
+
+  return face;
+}
+
 /** A display object's side of its AVM1 object (runtime's DisplayNative). */
 export class ClipNative implements avm1.DisplayNative {
   [Symbol.for("nodejs.util.inspect.custom")](): string {
@@ -749,14 +789,25 @@ export class ClipNative implements avm1.DisplayNative {
   yscale: number | null = null;
   /** A clip's own `_focusrect` from SWF 6, null for the stage's. */
   focusRect: boolean | null = null;
-  /** Where it was as it was removed, the path its references find a clip at from then on. */
-  removedAt: string | null = null;
+  given = false;
+  /**
+   * The path its references find a clip at once it is gone: where it was as
+   * a script first got it, written as a rename or its removal would lose it.
+   */
+  kept: string | null = null;
   /**
    * parentage's count as the movie last walked from it to its level, -1
    * before; `gone` what it found.
    */
   walked = -1;
   gone = false;
+  /**
+   * parentage's count as nothing was last found at `kept`, -1 before: a
+   * function of a removed loader's asks at each call (ScriptFunction).
+   */
+  private missed = -1;
+  /** The last rectangle its `scrollRect` was set to, which one cleared comes back to. */
+  scrollRect: Rect = NO_SCROLL;
   /** A clip's clip actions, from its place or the clip it duplicates; null for none. */
   handlers: Handler[] | null = null;
   /** The events of clip actions Flash could not read, which stop the SWF as one comes. */
@@ -792,7 +843,7 @@ export class ClipNative implements avm1.DisplayNative {
     const child = childByName(this.target, name, version > 6);
     if (child !== null) {
       // An object without an AVM1 object of its own, a shape's, is its parent's.
-      return this.movie.faceOf(child) ?? this.movie.faceOf(this.target) ?? undefined;
+      return give(child) ?? give(this.target) ?? undefined;
     }
 
     if (magic) {
@@ -844,9 +895,18 @@ export class ClipNative implements avm1.DisplayNative {
       return this.movie.faceOf(this.target);
     }
 
-    const path = this.removedAt;
+    if (this.missed === parentage.changes) {
+      return null;
+    }
+
+    const path = this.kept;
     const d = path === null ? null : this.movie.atPath(path);
-    return d === null || d === this.target ? null : this.movie.faceOf(d);
+    if (d === null || d === this.target) {
+      this.missed = parentage.changes;
+      return null;
+    }
+
+    return this.movie.faceOf(d);
   }
 
   property(index: number, version: number): Value {
@@ -970,6 +1030,70 @@ export function cacheAsBitmapProperty(
   });
 }
 
+/** The rectangle of a `scrollRect` never set to one. */
+export const NO_SCROLL: Rect = Object.freeze({ xMin: 0, yMin: 0, xMax: 0, yMax: 0 });
+
+/** A Rectangle's properties, in the order `scrollRect` reads them. */
+const RECT_NAMES = ["x", "y", "width", "height"];
+
+/**
+ * A clip's `scrollRect` on MovieClip's prototype, as Flash Player 32 keeps
+ * it: whether it has one, which any value but undefined and null gives it,
+ * and the rectangle, which only an object with x, y, width and height of
+ * its own sets; so a value that is no rectangle brings back the last one,
+ * all 0 before any. Each is cut to a whole pixel and kept in twips, 32 bits
+ * of them, and a property with a getter is 0, unasked. Set, it takes effect
+ * as the stage next renders, and leaves the timeline moving the clip.
+ */
+function scrollRectProperty(movie: Movie, proto: avm1.Avm1Object): void {
+  const p = proto.add("scrollRect", undefined, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
+  p.get = movie.realm.method((self, _, version) => {
+    const r = clipOf(self)?.scrollRect;
+    if (!r) {
+      return undefined;
+    }
+
+    const values = [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin].map((n) => n | 0);
+    const made = makeGeom(movie.realm, "Rectangle", values, version);
+    return made instanceof avm1.Avm1Object ? made : undefined;
+  });
+  p.set = movie.realm.method((self, args, version) => {
+    const clip = clipOf(self);
+    const native = clip && nativeOf(clip);
+    if (!native) {
+      return undefined;
+    }
+
+    const value = args[0];
+    if (value === undefined || value === null) {
+      clip.scrollRect = null;
+    } else {
+      native.scrollRect = rectOf(value, version) ?? native.scrollRect;
+      clip.scrollRect = native.scrollRect;
+    }
+
+    movie.scrollsSet.add(clip);
+    return undefined;
+  });
+}
+
+/** An object's own x, y, width and height as `scrollRect` keeps them; null for anything without the four. */
+function rectOf(value: Value, version: number): Rect | null {
+  if (!(value instanceof avm1.Avm1Object)) {
+    return null;
+  }
+
+  const own = RECT_NAMES.map((name) => value.exact(name));
+  if (own.includes(undefined)) {
+    return null;
+  }
+
+  const [x, y, width, height] = own.map(
+    (p) => ((castInt(avm1.toNumber(p?.value, version)) * 20) | 0) / 20,
+  );
+  return { xMin: x, yMin: y, xMax: x + width, yMax: y + height };
+}
+
 /** The display object a method's argument names from `start`: a clip's AVM1 object, or a path. */
 export function targetOf(
   movie: Movie,
@@ -1060,7 +1184,7 @@ export function movieClipClass(movie: Movie): {
     const init = args.length > 3 && args[3] instanceof avm1.Avm1Object ? args[3] : null;
     const child = movie.attachMovie(clip, name, instance, depth, init);
     // A SWF 5 gets nothing back, as from duplicateMovieClip (adl).
-    return version < 6 || child === null ? undefined : (movie.faceOf(child) ?? undefined);
+    return version < 6 || child === null ? undefined : (give(child) ?? undefined);
   });
   method("swapDepths", 0, (clip, args, version) => {
     swapDepths(movie, clip, args[0], version);
@@ -1097,12 +1221,17 @@ export function movieClipClass(movie: Movie): {
         // In the root's space, which may have moved; without the shape, in the
         // box around the clip on the stage (Ruffle's hit_test_bounds).
         const stage = movie.root.parent;
-        const [sx, sy] = apply(toStage(movie.root, stage), x, y);
+        const [sx, sy] = apply(toStage(movie.root, stage), cutToTwips(x), cutToTwips(y));
         if (shape) {
-          return hitsPoint(clip, sx, sy, true, stage);
+          // Under a main movie before SWF 8 a half goes to the pixel after it, whatever the clip's
+          // own SWF; from SWF 8 on to the even one, which hitsPoint does (Flash Player 32).
+          const old = movie.version < 8;
+          const px = old ? Math.round(sx) : sx;
+          const py = old ? Math.round(sy) : sy;
+          return hitsPoint(clip, px, py, true, stage, movie.quality);
         }
 
-        const r = reportedBounds(clip, true);
+        const r = shownBounds(clip);
         return r !== null && contains(transformRect(r, toStage(clip, stage)), sx, sy);
       }
 
@@ -1253,6 +1382,7 @@ export function movieClipClass(movie: Movie): {
   );
   blendModeProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
   cacheAsBitmapProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
+  scrollRectProperty(movie, proto);
   // A BitmapData, disposed or not, at a depth; anything else does nothing. pixelSnapping is
   // not read (Ruffle).
   method("attachBitmap", avm1.VERSION_8, (clip, args, version) => {
@@ -1315,7 +1445,7 @@ export function movieClipClass(movie: Movie): {
     const init = args.length > 2 ? realm.box(args[2], version) : null;
     const child = movie.duplicate(clip, name, (depth + DEPTH_BIAS) | 0, init);
     // A SWF 5 gets nothing back.
-    return version < 6 || child === null ? undefined : (movie.faceOf(child) ?? undefined);
+    return version < 6 || child === null ? undefined : (give(child) ?? undefined);
   });
   proto.define(
     "removeMovieClip",
@@ -1344,9 +1474,7 @@ export function movieClipClass(movie: Movie): {
     }
 
     const child = clip.depths.get((avm1.toNumber(args[0], version) | 0) + DEPTH_BIAS);
-    return child === undefined
-      ? undefined
-      : (movie.faceOf(child) ?? movie.faceOf(clip) ?? undefined);
+    return child === undefined ? undefined : (give(child) ?? give(clip) ?? undefined);
   });
   method("getSWFVersion", 0, (clip) => {
     const version = movie.swfOf(clip).version;
@@ -1363,7 +1491,7 @@ export function movieClipClass(movie: Movie): {
 
     const instance = avm1.stringOf(args[0], version);
     const depth = avm1.toNumber(args[1], version) | 0;
-    return movie.faceOf(movie.createEmptyMovieClip(clip, instance, depth)) ?? undefined;
+    return give(movie.createEmptyMovieClip(clip, instance, depth)) ?? undefined;
   });
   // Its place in whole pixels; a SWF 8 gets the field back, an earlier one nothing. The
   // depth is cast as Rust casts it, saturating (Ruffle).
@@ -1373,7 +1501,7 @@ export function movieClipClass(movie: Movie): {
     const depth = Number.isNaN(d) ? 0 : Math.trunc(Math.max(-0x80000000, Math.min(0x7fffffff, d)));
     const [x, y, width, height] = args.slice(2, 6).map((a) => avm1.toNumber(a, version) | 0);
     const field = movie.createTextField(clip, instance, depth, [x, y, width, height]);
-    return version < 8 ? undefined : (movie.faceOf(field) ?? undefined);
+    return version < 8 ? undefined : (give(field) ?? undefined);
   });
   return { constr, proto };
 }
@@ -1409,8 +1537,12 @@ function swapDepths(movie: Movie, clip: MovieClip, arg: Value, version: number):
     // moves it, nor makes it anew on a rewind (`avm1-rewind-swapped-other`).
     other.touch();
   } else {
+    // It never leaves the picture last drawn (display/picture.ts).
+    const { drawnMatrix, movedAt } = clip;
     parent.removeChild(clip);
     parent.placeAtDepth(clip, depth);
+    clip.drawnMatrix = drawnMatrix;
+    clip.movedAt = movedAt;
   }
 
   parent.depths.set(depth, clip);

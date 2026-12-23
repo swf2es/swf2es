@@ -6,7 +6,8 @@
 // (its scripts and its drawing, as the frame listener tells them), the
 // draws of a frame the player drew and the WebGL calls that made them, the
 // readbacks since it showed (each waits for the GPU's queue, a stall on
-// some systems; bitmaps read back together are one), the JS heap where the browser tells it
+// some systems; bitmaps read back together are one), the canvas's size in pixels, the JS heap
+// where the browser tells it
 // (Chromium's performance.memory), and the WebAssembly memories behind the
 // player. Off, it costs nothing: it is
 // not even made until first shown, and once hidden it hears no frames,
@@ -64,6 +65,7 @@ const FIGURES = [
   ["sub-draws", "sub-draws"],
   ["gl-calls", "GL calls"],
   ["readbacks", "readbacks"],
+  ["resolution", "resolution"],
   ["heap", "JS heap"],
   ["codegen", "codegen"],
   ["native", "native"],
@@ -172,6 +174,11 @@ class DrawCounter {
   private gl: GL | null = null;
   private shown = false;
   private readonly restores: (() => void)[] = [];
+
+  /** The canvas drawn into, whose size is the resolution the stage is drawn at; null for none. */
+  get canvas(): HTMLCanvasElement | OffscreenCanvas | null {
+    return this.gl?.canvas ?? null;
+  }
 
   /** Count `gl`'s draws, while shown; null for none. */
   attach(gl: GL | null): void {
@@ -522,6 +529,9 @@ export class PerformanceMeter {
         ? "none"
         : `${counter.reads}, ${counter.readMs.toFixed(0)} ms, max ${counter.readWorst.toFixed(1)}`,
     );
+
+    const canvas = this.playing ? counter.canvas : null;
+    this.text("resolution", canvas ? `${canvas.width} × ${canvas.height}` : "–");
 
     const heap = (performance as { memory?: MemoryInfo }).memory;
     const heapRow = this.cells.get("heap")?.parentElement;

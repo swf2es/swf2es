@@ -127,6 +127,34 @@ export function stackFrames(stack: string | undefined): (string | null)[] {
   return frameSites(stack).map((site) => (site === null ? null : siteScript(site)));
 }
 
+/**
+ * Capture a stack trace with up to `maxFrames` frames; falls back to the
+ * engine's default depth when Error is frozen (e.g. SES lockdown).
+ */
+export function captureStack(maxFrames: number): string | undefined {
+  const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
+  const limit = engine.stackTraceLimit;
+  let raised = false;
+  try {
+    engine.stackTraceLimit = maxFrames;
+    raised = true;
+  } catch {
+    // Frozen Error: keep the engine's default frame limit.
+  }
+
+  try {
+    return new Error().stack;
+  } finally {
+    if (raised) {
+      try {
+        engine.stackTraceLimit = limit;
+      } catch {
+        // Ignore if Error was frozen concurrently.
+      }
+    }
+  }
+}
+
 /** The scripts a stack's frames name, innermost first, those that name none left out. */
 export function frameScripts(stack: string | undefined): string[] {
   return stackFrames(stack).filter((at) => at !== null);

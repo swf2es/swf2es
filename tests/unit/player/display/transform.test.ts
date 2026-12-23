@@ -148,10 +148,12 @@ test("matrix3D null changes nothing in 2D, and from 3D gives back the 2D scales 
   f.setMatrix3D(null);
   assert.equal(f.rotation, 20);
   f.setScaleX(4);
-  near(f.matrix.a, 4 * Math.cos(Math.PI / 9));
-  near(f.matrix.b, 4 * Math.sin(Math.PI / 9));
-  near(f.matrix.c, -3 * Math.sin(Math.PI / 9));
-  near(f.matrix.d, 3 * Math.cos(Math.PI / 9));
+  // The sine and cosine of 20 degrees to the nearest 65536th, as Flash has them.
+  const [sin, cos] = [22415 / 65536, 61584 / 65536];
+  near(f.matrix.a, 4 * cos);
+  near(f.matrix.b, 4 * sin);
+  near(f.matrix.c, -3 * sin);
+  near(f.matrix.d, 3 * cos);
 });
 
 test("lazy decomposition stays exact across setMatrix, NaN rotation, 3D round-trips and negative scales", () => {
@@ -180,4 +182,30 @@ test("lazy decomposition stays exact across setMatrix, NaN rotation, 3D round-tr
   c.setMatrix({ ...c.matrix, tx: 5 });
   near(c.scaleX, 2);
   near(Math.abs(c.rotation), 180);
+});
+
+test("a rotation's sines are Flash's, from a table of quarter degrees", () => {
+  // Degrees, then a and b of the matrix in 65536ths, as Flash Player 32 has them.
+  const flash = [
+    [0.1, 65535, 29],
+    [10.1, 64498, 11408],
+    [33, 54963, 35693],
+    [33.1, 54830, 35717],
+    [33.25, 54807, 35933],
+    [33.3, 54681, 35945],
+    [45, 46341, 46341],
+    [89.9, 29, 65535],
+    [90, 0, 65536],
+    [120.1, -32793, 56634],
+    [179.95, -65536, 14],
+    [180, -65536, 0],
+    [-33.1, 54830, -35717],
+  ];
+  for (const [degrees, a, b] of flash) {
+    const d = new DisplayObject();
+    d.setRotation(degrees);
+    const m = d.matrix;
+    const terms = [m.a, m.b, m.c, m.d].map((v) => v * 65536 + 0);
+    assert.deepEqual(terms, [a, b, 0 - b, a], `${degrees} degrees`);
+  }
 });

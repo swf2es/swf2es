@@ -1,0 +1,19 @@
+1 level undefined 120x40 at 10 own 0,0,120,40 root 10,5,130,45 hits 0222222222222000
+1 half (x=10, y=20, w=40, h=20) 60x20 at 90 own 0,0,120,40 root 90,5,150,25 hits 0000000002222220
+1 moved (x=20, y=10, w=40, h=20) 120x40 at 10 own 0,0,120,40 root 10,45,130,85 hits 
+1 empty (x=0, y=0, w=0, h=0) 120x40 at 20 own 0,0,120,40 root 20,5,140,45 hits 0022222222222200
+2 level (x=10, y=0, w=60, h=30) 120x40 at 10 own 0,0,120,40 root 10,5,130,45 hits 0222222222222000
+2 half (x=10, y=20, w=40, h=20) 20x10 at 90 own 0,0,40,20 root 85,-5,105,5 hits 0000000002200000
+2 moved (x=20, y=10, w=40, h=20) 40x20 at 25 own 0,0,40,20 root 5,35,45,55 hits 
+2 empty (x=0, y=0, w=0, h=0) 0x0 at 20 own 0,0,0,0 root 20,5,20,5 hits 0000000000000000
+2 late (x=-10, y=10, w=70, h=20) 120x40 at 10 own 0,0,120,40 root 10,85,130,125 hits 0222222222222000
+3 level (x=30, y=0, w=60, h=30) 60x30 at 10 own 0,0,60,30 root 0,5,60,35 hits 0222222000000000
+3 moved (x=20, y=10, w=40, h=20) 40x20 at 40 own 0,0,40,20 root 20,35,60,55 hits 
+3 late (x=-10, y=10, w=70, h=20) 70x20 at 10 own 0,0,70,20 root 20,75,90,95 hits 0122222200000000
+4 level (x=50, y=0, w=60, h=30) 60x30 at 10 own 0,0,60,30 root -20,5,40,35 hits 0222222000000000
+4 moved (x=20, y=10, w=40, h=20) 40x20 at 55 own 0,0,40,20 root 35,35,75,55 hits 
+4 late undefined 70x20 at 10 own 0,0,70,20 root 20,75,90,95 hits 0122222200000000
+5 level (x=50, y=0, w=60, h=30) 60x30 at 10 own 0,0,60,30 root -40,5,20,35 hits 0222222000000000
+5 moved (x=20, y=10, w=40, h=20) 40x20 at 70 own 0,0,40,20 root 50,35,90,55 hits 
+5 late undefined 120x40 at 10 own 0,0,120,40 root 10,85,130,125 hits 0222222222222000
+0

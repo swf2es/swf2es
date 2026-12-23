@@ -31,7 +31,7 @@ which may move the display benchmarks);
 `SWF2ES_ADL=/path/to/sdk/bin/adl` times a desktop's.
 
     node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
-      [--write-swf OUT] [bench...]
+      [--spread] [--software] [--write-swf OUT] [bench...]
 
 - `enumeration`: for-in and for each over Arrays, Vectors, Objects and
   Dictionaries (`tests/bench/enumeration/Enumeration.as`);
@@ -53,18 +53,21 @@ which may move the display benchmarks);
 - `primitives`, `typed`, `untyped`, `native-collections`, `display`,
   `display-readd`, `display-frames`, `as3pb` and `lz4`: see "AVM2 against
   Flash" below;
-- `avm1-*`: see "AVM1 against Flash".
+- `avm1-*`: see "AVM1 against Flash";
+- `stage3d` and `stage3d-read`: see "Stage3D against AIR", in neither
+  group, as they need a GPU and AIR a window.
 
-`avm1` and `avm2` name the groups. `--ruffle DIR` (or `SWF2ES_RUFFLE`) names
-Ruffle's unpacked self-hosted build; without it Ruffle is left out.
-`--write-swf OUT` writes each benchmark's SWF into OUT and plays none,
-to profile one in node or open it elsewhere. The draft comparison branch
-(#835) adds `drawing`, scenes of vectors, bitmaps, filters, text,
-redrawn graphics and a Pixel Bender fill at three loads each, and
-`stage3d`, played at 60 frames a second on the GPU through the browser
-build's element, with frame times and memory; startup; and Flash
-Player's projectors under Wine. The 0.1.25 numbers below were taken with
-it.
+`avm1` and `avm2` name the groups, both played by default. `--spread`
+adds each section's least and most over the runs. `--ruffle DIR` (or
+`SWF2ES_RUFFLE`) names Ruffle's unpacked self-hosted build; without it
+Ruffle is left out. `--write-swf OUT` writes each benchmark's SWF into
+OUT and plays none, to profile one in node or open it elsewhere. The
+draft comparison branch (#835) adds `drawing`, scenes of vectors,
+bitmaps, filters, text, redrawn graphics and a Pixel Bender fill at three
+loads each, and a `stage3d` of its own, other scenes played at 60 frames
+a second through the browser build's element, with frame times and
+memory; startup; and Flash Player's projectors under Wine. The 0.1.25
+numbers below were taken with it.
 
 ### The player in Chrome
 
@@ -165,6 +168,20 @@ nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
   frame, listening for ADDED and REMOVED;
 - `--list N`: a still pointer over a scrolled list of N rows of text
   fields and buttons, what an idle UI list asks each frame end.
+
+### Scripts' shape tests in node
+
+`tests/player/hit-bench.ts` moves 2,000 squares on every frame, tests
+1,000 of them by their shape, or both, and scrolls a level of them tested
+whole, with nothing drawn: the median time and allocation of a frame. A
+script's test goes by the picture last drawn
+([rendering](architecture/rendering.md#the-picture-a-script-tests)), for
+which each move leaves a note; `moving`, which tests nothing, is the
+scene to hold level. `--before` plays another built checkout in turn with
+this one, each in processes of its own, and prints the ratios.
+
+    node --expose-gc --min-semi-space-size=256 --max-semi-space-size=256 tests/player/hit-bench.ts
+      [--before DIR] [--squares N] [--frames N] [--runs N] [scene...]
 
 ### Morphs
 
@@ -749,6 +766,122 @@ adl changed before the 0.1.54 run too: it runs in swf2es's container
 Flash's AS3 times moved little with it; its largest moves are typed's
 newSmall (216 → 230 ms), callInterface (46 → 55) and callFinal (29 →
 24), and enterframe-display (1,530 → 1,449).
+
+## Stage3D against AIR
+
+`node tests/bench/players.ts stage3d` times whole Stage3D frames, not
+held to the display's rate, in swf2es and Ruffle's web build in headless
+Chrome on the machine's GPU, and in AIR, as an application whose window
+Direct3D draws on (`renderMode` direct). The SWF, ours alone
+(`tests/bench/stage3d/Stage3DFrames.as`), draws four scenes at 1,024 by
+768 in the baseline profile:
+
+- **draws**: 4,000 small meshes of 48 to 224 triangles, each drawn by a
+  `drawTriangles` of its own after its two matrices, worked out by
+  Matrix3D, and its colour are set; four programs, eight textures and
+  four meshes, sorted as an engine sorts them, so that a program changes
+  4 times a frame, a texture 32 and a mesh 128;
+- **sprites**: 20,000 textured quads, moved, turned and coloured by the
+  script, written to a ByteArray (a place, a colour in four bytes and
+  texture coordinates a corner), uploaded and drawn blended in four
+  batches, as today's 2D frameworks draw;
+- **sprites-vector**: the same quads as eight Numbers a corner in a
+  Vector, as older frameworks wrote them;
+- **shader**: a bumpy surface lit by 256 lights, eight a pass in a
+  program of 171 instructions, 32 full-size passes added into a texture
+  of 1,024 by 1,024, whose glow two passes of nine reads each blur, and a
+  last pass that puts both on the back buffer.
+
+A scene draws a quarter of its frames to warm up, then all of them (200
+of draws, 500 of the sprites', 300 of shader) in one script, and gives
+the milliseconds a frame by the Date. How that is a fair time:
+
+- **The whole frame counts.** The script's work, the clear, the draws
+  and `present`; and the GPU's work, as the last frame ends with a
+  `drawToBitmapData` of 16 by 16 pixels, of which one is read, before the
+  clock stops. A player cannot answer it before the GPU has drawn. (The
+  pixel is read because Ruffle leaves the bitmap on the GPU until then.)
+- **`present` does not wait for the display** in swf2es, which copies
+  the back buffer to its canvas, nor in Ruffle, which swaps two textures:
+  the page shows a frame once the script has ended. AIR's may, by the
+  driver's settings. The SWF turns `stage.vsyncEnabled` off, and times
+  empty frames first: the line `present:` says what one took in the
+  fastest of three batches, and where it is over 2.5 ms, `present` is
+  left out of the scenes, and the line says so.
+- **No draw is skipped.** A frame's draws are hidden by the next frame's
+  clear, so a lazy player or driver might leave them out, and more
+  drawing would then cost next to nothing until a frame is read.
+  `stage3d-read` is the same SWF reading back every frame rather than the
+  last. On 2026-12-23, 32 passes more in shader took swf2es 3.1 ms a
+  frame more, and 3.6 with every frame read (medians of three); Ruffle
+  took as long a frame as swf2es at 64 passes, 6.5 ms and 6.4. AIR, on
+  the CPU, took as long with every frame read as without. A frame read
+  back also waits for the GPU each time, by an amount that varies, so
+  its times are for this check alone.
+- **The picture must be Flash's.** After its time, each scene traces the
+  mean red, green and blue of twelve parts of one more frame, in
+  thousandths. `players.ts` prints a player's that are more than 4 from
+  AIR's, or 8 in shader, whose passes each round to eight bits: against
+  AIR on the CPU, swf2es' are within 1 and 5, and Ruffle's, which draws
+  without the textures' smaller sizes, within 3 and 7.
+- **What drew it is printed**: Chrome's name for the GPU, and AIR's
+  `Context3D.driverInfo`, which names a version of Direct3D and no GPU,
+  even where Direct3D draws on the CPU. So a desktop's adl counts as
+  drawing on a GPU only if `nvidia-smi` lists it. The times of any other,
+  and of a software renderer in Chrome, are left out, but their pictures
+  are still compared: adl in swf2es's container, which draws on the CPU,
+  checks the pictures and times nothing. `--software` gives the times all
+  the same, and has Chrome draw with SwiftShader; with `--only flash` it
+  is how to time AIR on a GPU that is not NVIDIA's.
+
+Medians of 5 runs on an i9-13900H with an RTX 4060 Laptop GPU, with
+swf2es and Ruffle's nightly of 2026-12-22 in Chrome for Testing
+159.0.8154.6 and AIR 51.5.1 under Wine, which translates its Direct3D to
+OpenGL, on 2026-12-23, in ms a frame. AIR on Windows does not spend the
+time that takes, likely most of it in draws. The three players took
+turns, held to the fast cores. The swf2es build is 0.1.67-dev at
+`df3cc866c`. Ratios are rounded down.
+
+| Section | swf2es | AIR | Ruffle | AIR / swf2es |
+|---|---|---|---|---|
+| draws | 4.84 | 30.05 | 97.25 | 6.2× |
+| sprites | 2.01 | 6.15 | 35.67 | 3.0× |
+| sprites-vector | 2.11 | 1.97 | 27.89 | 0.93× |
+| shader | 3.22 | 3.12 | 3.25 | 0.96× |
+
+AIR's draws took 29.5 to 44.5 ms from run to run and Ruffle's 96.6 to
+133.1; every other figure stayed within a tenth. In shader the GPU's
+work is nearly all of the time, so the three are level.
+
+To time AIR on a GPU, name a desktop's adl. It opens a window of 1,024
+by 768 for each run, to be left in view; it closes by itself:
+
+    SWF2ES_ADL=/path/to/sdk/bin/adl node tests/bench/players.ts \
+      --runs 5 --spread --ruffle DIR stage3d
+
+On Linux that is AIR's Windows runtime under Wine, which translates its
+Direct3D to OpenGL. That takes time which AIR on Windows does not
+spend, so a table taken so must say it. On a laptop of two GPUs the
+adl named is a script that picks one (`__NV_PRIME_RENDER_OFFLOAD=1` and
+`__GLX_VENDOR_LIBRARY_NAME=nvidia` for NVIDIA's, `VK_DRIVER_FILES` for
+Chrome's) and sets `vblank_mode=0` and `__GL_SYNC_TO_VBLANK=0`.
+
+On a processor of fast and slow cores, hold every player to the fast ones
+(`taskset -c 0-11 node …` on a Core i9-13900H, which adl inherits), and
+leave the machine alone meanwhile. There, on 2026-12-23, swf2es held so
+took 4.8 to 5.1 ms a frame in draws in twelve of fourteen runs, and 7.7
+and 8.3 in the other two; left to the scheduler it took anything from 4.8
+to 8.6, and about 10 on the slow cores alone.
+
+On Windows, with an AIR SDK of 33.1 or later:
+
+    node tests/bench/players.ts --write-swf OUT stage3d
+    adl -nodebug OUT\stage3d-app.xml
+
+The first may run on any machine: the folder holds the SWF and its
+descriptor. The times stay on the window until it is closed, and may be
+selected and copied. `present:` must not say that it was left out; if
+it does, turn vertical sync off in the graphics driver's settings.
 
 ## AVM2 startup
 

@@ -1518,6 +1518,7 @@ export class Loads {
         captureSession: s.captureSession,
         quality: s,
         drawing: s,
+        scrolled: s.scrolled,
         storage: s.storage,
         fileHost: s.fileHost,
         decodeImage: s.decodeImage,

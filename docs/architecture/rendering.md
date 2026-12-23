@@ -318,6 +318,11 @@ even-odd, and one fill drawn with both rules in turn keeps each path's,
 as Flash does (the `draws` case). Crossing contours and self-intersections
 use the same rules through the renderer's disjoint spans, so even-odd
 leaves an overlap empty while non-zero can fill it (`crossing-fills`).
+A SWF's shapes fill even-odd, but for a DefineShape4 whose flag asks for
+non-zero, which Flash heeds from SWF 10. It counts each edge the way it is
+drawn, whichever side its fill is on (the `avm1-shape-winding` cases). A
+flagged contour whose edges run both ways, or an edge with a fill on each
+side, spills across the stage in Flash, which is not reproduced.
 `clear` takes everything and the styles away; `copyFrom` clears first
 and then copies, so a drawing copied from itself ends empty, as Flash's
 does (the `draws` case). The drawn order is the calls' order but for
@@ -394,10 +399,9 @@ where it began, and the player from where it began through the pen; and
 a filter's output or a cached bitmap over textured triangles adl keeps
 though the texture changes, which the player draws again; adl keeps them
 over a path's bitmap fill too, so this is any bitmap fill's limit, not
-the triangles'. adl hits a culled drawing's triangles where it last drew
-them on the screen, so a hit test asked after a flip, before the next
-frame is drawn, finds them where they were; the player's, where they
-now are.
+the triangles'. A hit test asked after a flip, before the next frame is
+drawn, finds a culled drawing's triangles as they were last drawn, in adl
+and in the player ([The picture a script tests](#the-picture-a-script-tests)).
 
 `readGraphicsData` reads a drawing back as Flash does, from the shape in
 twips rather than the commands (`display/graphicsdata.ts`): each fill as
@@ -449,23 +453,42 @@ against the bounds, or, asked for the shape, against what is drawn, a
 fill where the point is inside by the fill's winding rule, the parity
 of its contours around the point or the sum of their orientations, as
 the renderer fills it (the `draws` case hits the inner square of the
-non-zero pair and not the even-odd one's), and a line where it is within
-half the width of a path, children included. Flash finds nothing on an
-object not yet drawn and off the stage, as the oracle's harness has a
-document class in its constructor; the player does not model that.
-The shape test samples half a pixel to the left of the point, on its
-row, which is how Flash's answers on a shape's edges come out: a point
-on its right edge hits, one on its left, top or bottom edge does not
-(`displayobject_hittestpoint_boundary`, both ways round). The shape test
-asks for a SWF's root above the object, the bounds test does not; the
-stage counts as one, with the main SWF's `LoaderInfo`, so that what a
-script puts on the stage itself has the stage for its `root` and takes
-the pointer's hits, as a window over the whole movie does in Flash (the
-`stage-hits` case). The stage's own shape test still hits nothing, as
-adl's does, though its bounds test hits its children. `hitTestObject`
-asks whether two objects' bounds in the stage's space overlap. The
-corpus's `displayobject_getrect`, `_hittestpoint`, `_hittestpoint_root`
-and `_hittestobject` are the reference, with the `draws` case.
+non-zero pair and not the even-odd one's), and a line where it is
+within half the width of a path, children included. Flash finds nothing
+on an object not yet drawn and off the stage, as the oracle's harness
+has a document class in its constructor; the player does not model
+that. The shape test asks one sample of one pixel, as Flash's
+rasterizer lays them out: 4 a side at high quality and best, 2 at
+medium, 1 at low. The point is cut to whole twips, the bounds test's
+too, and taken to a whole pixel, a half to the even one, by
+`hitTestPoint` and AVM1's `hitTest` (the `hit-halves` and
+`avm1-hit-halves` cases; under a main movie before SWF 8 to the next one,
+whatever the SWF of the clip or the script), and down to one by
+`getObjectsUnderPoint`; the sample is the one nearest it in the pixel
+to its left, on its own row, so at high quality an eighth of a pixel
+left of the point and an eighth below it (`probeAt`; the `hit-edges`
+and `avm1-hit-edges` cases, and Flash Player 32's pointer moved over
+edges at every twentieth of a pixel). Of a rectangle or a line at whole
+pixels, then, the top row and the right column hit and the bottom row
+and the left column do not. An edge that slopes is found up to half a
+pixel from there in Flash: a row's crossings are taken about its
+middle, which no one sample gives, and the player tests the same sample
+for it. Also not reproduced: lines under 4 pixels wide, of which Flash
+misses a sample or two along a side, not the same ones for a line
+across as for one down, nor in AVM1 as in AS3, where one down of 1, 2
+or 3 pixels is hit half a pixel further right; and a stage shown
+larger, whose points Flash takes to the pixels of the screen. A line
+ends by its caps, round, none or square, and its joints count as round.
+The shape test asks for a SWF's root above the object, the bounds test
+does not; the stage counts as one, with the main SWF's `LoaderInfo`, so
+that what a script puts on the stage itself has the stage for its
+`root` and takes the pointer's hits, as a window over the whole movie
+does in Flash (the `stage-hits` case). The stage's own shape test still
+hits nothing, as adl's does, though its bounds test hits its children.
+`hitTestObject` asks whether two objects' bounds in the stage's space
+overlap. The corpus's `displayobject_getrect`, `_hittestpoint`,
+`_hittestpoint_root` and `_hittestobject` are the reference, with the
+`draws` case.
 
 A MorphShape (a shape tween) is drawn at its ratio, but what scripts are
 told of its bounds is its start's, the rectangles DefineMorphShape
@@ -481,10 +504,10 @@ however far it has grown. Only a point tested against the shape, by
 `getObjectsUnderPoint`, meets the morph's blend at its ratio. A morph
 that a place makes is blended at its ratio there and then. One placed
 again at another ratio, by the timeline playing or a goto, is blending
-until a frame is drawn: a script's shape test meets nothing of it
-meanwhile, as in adl, unless a later place has put it back at the ratio
-the frame began with (the player's `morph-bounds` and
-`avm1-morph-bounds-swf6` and `-swf8` cases). The pointer meets the blend
+until a frame is drawn: a script's shape test meets the blend last drawn
+meanwhile, as far as it lies in the new one's box (the player's
+`morph-bounds` and `avm1-morph-bounds-swf6` and `-swf8` cases, and [The
+picture a script tests](#the-picture-a-script-tests)). The pointer meets the blend
 it last made, so that a tween pulsing under a resting or moving mouse
 keeps its rollOver and its hand cursor, as in Flash Player's projector
 (the web tests' pulsing tween, and the corpus's `hittest_morph_input`). A
@@ -496,6 +519,80 @@ a place of another ratio does, blends it at once. In AS3 a Shape or
 MorphShape from the SWF has an empty `transform.pixelBounds` at its
 origin, as adl gives it, though the clip holding it has its bounds; a
 Shape a script draws in has its drawing's.
+
+### The picture a script tests
+
+Flash asks a script's shape test, AVM1's `hitTest(x, y, true)` and AS3's
+`hitTestPoint(x, y, true)` and `getObjectsUnderPoint`, of the picture it
+last drew, and finds of each object only what lies in the box around
+where it is by now. So a square at 100 to 120 moved by 5 is hit from 105
+to 120 until the next frame is drawn, one moved by its width or more
+nowhere, and one grown to twice its size only where it was. Randomno's
+black-box study of Flash's hit tests found the rule; Flash Player 32 was
+measured for the rest, which the `hit-drawn` and `avm1-hit-drawn-swf6`
+and `-swf8` cases hold:
+
+- The box is that of each Shape, drawing, static text or morph under the
+  one tested, its lines included, on the stage's axes, its edges taken to
+  the nearest sample and counting as in. Whatever moves it counts: itself,
+  a parent, the root, a scale or a turn, the timeline's places as a
+  script's, a `move` that places another character. Moves that cancel out
+  change nothing, and the same place set again is no move.
+- A frame is drawn after its scripts and RENDER, slow or not, so
+  ENTER_FRAME, frame scripts, EXIT_FRAME and RENDER all test the frame
+  before. A timer or an input tests the last one, or what an
+  `updateAfterEvent` has drawn since: a timer's, or a mouse, key, touch or
+  gesture event's, draws once the event's handlers have run, before the
+  same input's next event (a `mouseUp`'s before its `click`) and before
+  a frame due then, whose ENTER_FRAME finds what a MOUSE_MOVE has just put
+  under the mouse. What a later handler moves without asking is not
+  drawn. The pointer moving on to another target has Flash draw too:
+  before AS3's handlers, after AVM1's.
+- An object put on the list since is in no picture, nor is one that was
+  invisible, of alpha 0 (in itself or above), off the stage or scrolled
+  out when it was drawn, nor a drawing drawn into since. It is tested
+  where it is; but the first test whose pixel is in its box makes a
+  picture of it there on the stage, whichever root it asked by, which the
+  tests after that go by until a frame is drawn, or of one hidden or out
+  of sight that stays as it is, until it has moved and a frame is drawn.
+  In AS3 that holds from the document class's constructor on. AVM1's
+  scripts in the very first frame, before anything has been drawn, test
+  everything where it is, however often. Handed straight to another
+  parent, or to another depth, an object stays in the picture.
+- Bitmaps, text fields and text lines are tested where they are. A mask
+  counts where it was drawn, and a scroll as it is set by now, where its
+  object was drawn.
+- Another quality has Flash let go of the whole picture. The quality set
+  to what it is, another `align` or `scaleMode` and a `BitmapData.draw` of
+  a display object have it let go of what changed since it drew, a
+  picture made by a test included, and the last of the object it draws
+  too.
+- Tests by bounds, `hitTestObject` and the pointer's own pick go by where
+  things are.
+
+No picture is kept for this (`display/picture.ts`). A clock counts the
+frames drawn, and an object that moves notes the matrix it was drawn with
+the first time after one, by reference, as a matrix is replaced and never
+written into; a Shape given another shape or ratio notes what it had. The
+test walks down with the point in both places, where a thing was drawn
+and where it is, and takes the box of a hit alone. So nothing is paid for
+the picture but that note, and it is the same with no renderer attached,
+and for each of the frames a host catches up at once.
+
+Not reproduced: AVM1's `_droptarget`, which goes by the picture in Flash
+and by where things are here; 3D objects, tested where they are; the
+picture a first test makes of what lies under the object it hits; an
+object moved into a parent made in the same frame, which Flash's picture
+still has; that a mask had left the whole of an object out of the picture;
+a stage a host shows more of than its frame, by which things beside the
+frame were drawn; an alpha set to 0, or from it, since the stage was
+drawn, by which an object counts as hidden then or not as it is by now;
+the same scale or rotation set again on a hidden object, which counts as
+a move here; what a few objects moved after a `BitmapData.draw` of
+another are hit by; and in AVM1 the `updateAfterEvent` of a mouse or key
+handler, after which the stage always counts as drawn here, where Flash
+passes over a `Mouse` or `Key` listener object's, and over a clip's
+`onMouseMove`'s until the next event.
 
 ## Scale and rotation
 
@@ -516,7 +613,14 @@ column of the matrix in proportion, so the other column stays exactly as
 it was, and a scale set to NaN reads back NaN and zeroes its column; a
 NaN rotation reads back NaN and leaves the matrix; a NaN position is 0
 (`displayobject_invalid_floats`). Rotation is reported in Flash's
-range, -180 to 180, both ends as given. The ramps
+range, -180 to 180, both ends as given. The sine and cosine a rotation
+makes its matrix with are Flash's, whole 65536ths from a table of quarter
+degrees (`tableSine`): between two entries Flash goes only a quarter of
+the way it should, so 33 and 33.25 degrees are right, and at 33.1 a strip
+of 1000 pixels is a pixel too narrow (the `rotation-terms` case, and
+2,400 angles in Flash Player 32). A matrix the timeline places or a
+script sets whole is kept as it is, until a script turns the object. The
+ramps
 add to what the getters return, so each step's value rests on the one
 before, and they part from the player where Flash's arithmetic does from
 IEEE's: Flash Player's `-0.9981818181818182 + 1/550` is not the nearest
@@ -803,8 +907,9 @@ coloured bars measured to the pixel:
   the panel's fill to 230 and it is hit to 200; a bar of its own at 88
   drawn at 218 is not hit; a Shape child's fill from 10, drawn from 10,
   is hit from 20; a line to 110 hits the fill to 220. Between a change
-  and the next draw, adl's hit tests still find the slice last drawn, or
-  an owner's redrawn shape unsliced; the player's find the new slice.
+  and the next draw, a script's hit tests still find the slice last drawn,
+  in adl and in the player; an owner's shape redrawn since adl's find
+  unsliced, and the player's in its new slice.
 - `scale9Grid` reads x, y, width and height each cut toward 0, a tag's
   grid of 20.5 to 80 as (20, 59 wide). The setter keeps them so cut, and
   then, for a grid not strictly inside the bounds it divides as given, or
@@ -838,5 +943,5 @@ grid divides, from the start and as they change, and a panel inside a
 mask, and draws one whose MorphShape child changes ratio. Flash snaps
 straight runs of lines to whole pixels, which the player does not, so a
 grid's lines at half pixels part from it there as unsliced ones do.
-Flash's hit tests on a curve land about half a pixel lower than the
-player's, sliced or not.
+Flash's hit tests on a curve land up to half a pixel lower than the
+player's, sliced or not (see [Bounds and hit tests](#bounds-and-hit-tests)).

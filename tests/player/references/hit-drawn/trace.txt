@@ -1,0 +1,49 @@
+under 103, 107, 122: false true false
+in its box at 103, 107, 122: false true true
+moved 5: 105-120, then 106-125
+moved -5: 101-115, then 96-115
+moved 0.5: 101-120, then 101-120
+moved 20: 120-120, then 121-140
+moved 21: none, then 122-141
+moved 40: none, then 141-160
+down 10: 101-120, then 101-120
+down 11: none, then none
+twice as wide: 101-120, then 101-140
+half as wide: 101-110, then 101-110
+turned a quarter: none, then 81-100
+another matrix: 103-120, then 104-123
+moved and back: 101-120, then 101-120
+its parent moved: 105-120, then 106-125
+its parent moved, itself tested: 105-120, then 106-125
+moved in a parent moved back: 101-120, then 101-120
+moved in two parents moved: 109-120, then 110-129
+one of two moved: 105-120,201-220, then 106-125,201-220
+invisible: 106-125, then 106-125
+invisible until moved: 106-125, then 106-125
+invisible once moved: 105-120, then 106-125
+in one invisible: 106-125, then 106-125
+of alpha 0: 106-125, then 106-125
+from off the stage: 101-120, then 101-120
+from below the stage: 101-120, then 101-120
+its mask moved: 111-120, then 116-120
+moved under its mask: 111-120, then 111-125
+scrolled, moved: 105-120, then 106-125
+moved into a scroll: 106-120, then 106-120
+taken off, put on and moved: 106-125, then 106-125
+raised and moved: 105-120, then 106-125
+into another parent: 105-120, then 106-125
+new, moved: 106-125, then 106-125
+new, tested, moved: 105-120, then 106-125
+a Shape: 105-120, then 106-125
+a SimpleButton: 105-120, then 106-125
+a Bitmap: 106-125, then 106-125
+cached: 105-120, then 106-125
+filtered: 105-120, then 106-125
+drawn in, moved: 106-125,146-165, then 106-125,146-165
+its parent drawn in, moved: 105-120,206-225, then 106-125,206-225
+stage.quality set to what it is, moved before: 106-125, after: 105-120
+a BitmapData draws another, moved before: 106-125, after: 105-120
+a BitmapData draws a BitmapData, moved before: 105-120, after: 105-120
+bounds, boxes, colours, moved before: 105-120, after: 105-120
+another quality, moved before: 106-125, after: 106-125
+the first quality, moved before: 106-125, after: 106-125

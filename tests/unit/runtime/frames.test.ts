@@ -135,6 +135,33 @@ test("stack trace names are read back from compiled functions' identifiers, one 
   assert.deepEqual(avm2.stackNames("$_Test@swf2es-1.js:1:2\nhelper@runtime.js:3:4"), ["Test"]);
 });
 
+test("natives are framed as the debugger player names them", () => {
+  const rt = avm2.createRuntime({ debugger: true });
+  // As Flash Player 32's debug projector traces an error of each.
+  const frames: [string, string | undefined][] = [
+    ["flash.display::MovieClip#addFrameScript", "flash.display::MovieClip/addFrameScript"],
+    ["flash.system::System.exit", "flash.system::System$/exit"],
+    ["flash.ui::Mouse.set:cursor", "flash.ui::Mouse$/set cursor"],
+    ["JSON.JSON::parseCore", "JSON$/parseCore"],
+    ["flash.net::SharedObject.get:flash.net:SharedObject::a", "flash.net::SharedObject$/get a"],
+    ["flash.utils::getDefinitionByName", "global/flash.utils::getDefinitionByName"],
+    ["decodeURIComponent", "global/decodeURIComponent"],
+    // Of a namespace not its class's own, whose name Flash spells: left out.
+    ["Array#http://adobe.com/AS3/2006/builtin::push", undefined],
+  ];
+  for (const [key, frame] of frames) {
+    rt.natives[key] = () => () => {
+      throw new Error("refused");
+    };
+    try {
+      rt.native(key)(null as never, null).call(null);
+      assert.fail(`${key} threw nothing`);
+    } catch (error) {
+      assert.equal(avm2.stackNames((error as Error).stack)[0], frame, key);
+    }
+  }
+});
+
 test("a method that refused its arguments is named in #1063 and left out of the stack", () => {
   const rt = avm2.createRuntime({ debugger: true });
   // As a compiled method checks its count on entry, through its module's helper.

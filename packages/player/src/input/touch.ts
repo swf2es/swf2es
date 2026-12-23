@@ -9,7 +9,7 @@
 import { toStage } from "../display/bounds.js";
 import type { Container, DisplayObject } from "../display/display.js";
 import { apply, invert } from "../display/geometry.js";
-import { dispatchEvent } from "../scripting/events.js";
+import { dispatchInput } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import { Gesture } from "./gestures.js";
 import { pointerTarget } from "./hit-test.js";
@@ -126,6 +126,7 @@ export class TouchInput {
       undefined,
       s.stageViewportX,
       s.stageViewportY,
+      s.quality,
     );
   }
 
@@ -414,6 +415,6 @@ export class TouchInput {
       null,
       canceled,
     );
-    dispatchEvent(s, target.object, event);
+    dispatchInput(s, target.object, event);
   }
 }

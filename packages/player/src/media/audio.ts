@@ -335,7 +335,7 @@ export function browserAudioHost(): AudioHost | null {
           setMix(mix);
           sourceNode.loop = loops > 1;
           sourceNode.loopStart = origin + offset;
-          sourceNode.loopEnd = origin + end;
+          sourceNode.loopEnd = loopEndWithin(buffer, origin + end);
           const asked = performance.now();
           // `late` seconds after it was asked for, as a stream waits for the device to run.
           const begin = (late: number) => {
@@ -411,6 +411,22 @@ export function browserAudioHost(): AudioHost | null {
     },
   };
   return host;
+}
+
+/**
+ * A loop's end, `seconds` into `buffer`, or the nearest time before it that
+ * is not past the buffer's last frame. About one length in seven, divided
+ * by the sample rate and multiplied by it again, comes out a hair above
+ * itself, and Chromium 152 (Electron 44's) never wraps such a loop, nor
+ * one whose end is left unset: it repeats the buffer's last 128 frames.
+ */
+function loopEndWithin(buffer: AudioBuffer, seconds: number): number {
+  let end = seconds;
+  while (end * buffer.sampleRate > buffer.length) {
+    end *= 1 - Number.EPSILON;
+  }
+
+  return end;
 }
 
 /**

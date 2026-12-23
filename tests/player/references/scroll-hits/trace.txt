@@ -1,0 +1,15 @@
+before point 000000022222222222222222222000
+before object true true false
+before bounds (x=70, y=80, w=200, h=160) (x=15, y=25, w=100, h=80)
+before pixel (x=70, y=80, w=200, h=160) (x=110, y=120, w=40, h=40)
+before nested (x=315, y=45, w=100, h=80) (x=315, y=45, w=100, h=80)
+set point 000000022222222222222222222000
+set object true true false
+set bounds (x=70, y=80, w=200, h=160) (x=15, y=25, w=100, h=80)
+set pixel (x=70, y=80, w=200, h=160) (x=110, y=120, w=40, h=40)
+set nested (x=315, y=45, w=100, h=80) (x=315, y=45, w=100, h=80)
+after point 000002222222200000000000000000
+after object true true false
+after bounds (x=10, y=20, w=80, h=60) (x=-15, y=-25, w=40, h=50)
+after pixel (x=70, y=80, w=200, h=160) (x=70, y=100, w=40, h=40)
+after nested (x=305, y=25, w=40, h=50) (x=315, y=45, w=100, h=80)
