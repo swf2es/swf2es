@@ -45,6 +45,7 @@ import {
   type WebContents,
 } from "electron";
 import type { NetworkResponse, StartState } from "../shared/api.js";
+import { build } from "./about.ts";
 import { airCommand } from "./air.ts";
 import { listenForAir } from "./air-bridge.ts";
 import { allowedSocketsArgument } from "./allowed-sockets.ts";
@@ -125,10 +126,8 @@ if (userData) {
   app.setPath("userData", userData);
 }
 
-// launch.ts's commit; a test or another launcher gives none.
-const build = /^[\w.+-]{1,40}$/.test(process.env.SWF2ES_DESKTOP_BUILD ?? "")
-  ? (process.env.SWF2ES_DESKTOP_BUILD as string)
-  : null;
+// macOS shows it from the application menu's About.
+app.setAboutPanelOptions({ applicationName: TITLE, applicationVersion: build, version: "" });
 
 registerScheme();
 app.enableSandbox();

@@ -1,5 +1,13 @@
 // The application menu, built again as what plays and the settings change.
-import { app, Menu, type MenuItemConstructorOptions, nativeTheme } from "electron";
+import {
+  app,
+  clipboard,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeTheme,
+  shell,
+} from "electron";
+import { build, helpMenu } from "./about.ts";
 import { capturing, stopCapture } from "./capture.ts";
 import { chooseLibrary, refuse, resetLibrary, showOpenDialog, showUrlDialog } from "./dialogs.ts";
 import { closeMovie, current, openEntry, reloadMovie } from "./open.ts";
@@ -19,6 +27,13 @@ function chooseTheme(theme: Theme): void {
   if (!settings.setTheme(theme)) {
     refuse("The settings could not be saved.", "The theme holds until you quit.");
   }
+}
+
+/** A page the Help menu names, in the user's browser. */
+function openPage(url: string): void {
+  shell.openExternal(url).catch(() => {
+    refuse("No browser opened.", `The page is ${url.split("?")[0]}.`);
+  });
 }
 
 export function buildMenu(): void {
@@ -178,6 +193,7 @@ export function buildMenu(): void {
         { role: "toggleDevTools" },
       ],
     },
+    helpMenu(build, process, (text) => clipboard.writeText(text), openPage),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }

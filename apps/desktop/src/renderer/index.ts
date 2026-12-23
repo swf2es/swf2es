@@ -226,7 +226,7 @@ desktop.onClose(() => {
 });
 const state = await desktop.start();
 configure({
-  build: state.build ?? undefined,
+  build: state.build,
   apiVersion: state.apiVersion,
   interpolate: state.interpolate,
   bitmapResolution: state.bitmapResolution,
