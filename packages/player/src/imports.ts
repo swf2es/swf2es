@@ -1,7 +1,7 @@
 // What AS3's and AVM1's imports share (ImportAssets and ImportAssets2): the
 // imports a SWF asks for, and the importer given the characters it takes,
 // each made with its own SWF's library.
-import { readImports, readSwf, type Swf, tags } from "@swf2es/format";
+import { isAs3, readImports, readSwf, type Swf, tags } from "@swf2es/format";
 import type { Character, Library } from "./display/timeline.js";
 import { resolve } from "./scripting/loads.js";
 
@@ -27,11 +27,24 @@ export interface ImportTag {
   at: number;
 }
 
-/** The imports of `swf`, at `base`, in tag order; one of no URL fetches nothing (the corpus's empty_url). */
+/**
+ * The imports of `swf`, at `base`, in tag order; one of no URL fetches
+ * nothing (the corpus's empty_url). An AVM1 SWF up to 7 imports by
+ * ImportAssets and one from 8 by ImportAssets2, and neither by the other's
+ * tag (Flash Player 32's projector and adl).
+ */
 function importsOf(swf: Swf, base: string): ImportTag[] {
   const wanted: ImportTag[] = [];
+  const skipped = isAs3(swf)
+    ? null
+    : swf.header.version < 8
+      ? tags.ImportAssets2
+      : tags.ImportAssets;
   for (const tag of swf.tags) {
-    if (tag.code === tags.ImportAssets || tag.code === tags.ImportAssets2) {
+    if (
+      tag.code !== skipped &&
+      (tag.code === tags.ImportAssets || tag.code === tags.ImportAssets2)
+    ) {
       const { url, assets } = readImports(swf.bytes, tag);
       if (url !== "") {
         wanted.push({ url: resolve(base, url), assets, at: tag.offset });

@@ -21,6 +21,7 @@ import {
   importedClips,
   importedData,
   importedInput,
+  imports,
 } from "../../../avm1-imported-clips.ts";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
@@ -329,6 +330,43 @@ test("a library with none of the names an import asks for is not used at all", a
     await player.start();
 
     assert.deepEqual(lines, ["undefined"]);
+  }
+});
+
+test("a SWF imports by the tag of its version alone", async () => {
+  const library = movie([w.sprite(2, 1, [w.showFrame(), w.end()]), w.exportAssets([[2, "box"]])]);
+  for (const [version, tag, found] of [
+    [6, 57, "movieclip"],
+    [7, 57, "movieclip"],
+    [7, 71, "undefined"],
+    [8, 57, "undefined"],
+    [8, 71, "movieclip"],
+    [9, 57, "undefined"],
+  ] as const) {
+    const root = w.swf({
+      version,
+      width: 10,
+      height: 10,
+      frameCount: 1,
+      tags: [
+        // ImportAssets2 is what this writes for a SWF 8.
+        imports(tag === 57 ? 7 : 8, "lib.swf", [[9, "box"]]),
+        w.doAction([
+          ...script(
+            `trace(typeof attachMovie("box", "b", 1));`,
+            version,
+          )(flashAssembler())
+            .end()
+            .bytes(),
+        ]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+    const { player, lines } = importing(root, { "lib.swf": library });
+    await player.start();
+
+    assert.deepEqual(lines, [found], `tag ${tag} in a SWF ${version}`);
   }
 });
 

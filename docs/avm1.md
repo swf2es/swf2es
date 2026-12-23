@@ -1914,6 +1914,8 @@ projector and adl share, in SWF 5 to 8 without regard to case:
   else in it is found, and its #initclip does not run.
 - A SWF 5 has its exports alone: what it imports is placed, but not found
   by name.
+- A SWF up to 7 imports by ImportAssets and one from 8 by ImportAssets2;
+  the other tag does nothing.
 
 ### AVM1 and AVM2
 
