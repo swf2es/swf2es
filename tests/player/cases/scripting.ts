@@ -769,6 +769,15 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
     root: true,
   },
+  {
+    name: "rotation-terms",
+    swf: (abc) => bare(abc, 2, "RotationTerms"),
+    script: "RotationTerms",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   // Stage3D's constants a root of each version sees, and the Stage's four slots, before any context.
   ...[26, 27, 28].map(
     (version): PlayerCase => ({

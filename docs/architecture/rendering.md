@@ -537,7 +537,14 @@ column of the matrix in proportion, so the other column stays exactly as
 it was, and a scale set to NaN reads back NaN and zeroes its column; a
 NaN rotation reads back NaN and leaves the matrix; a NaN position is 0
 (`displayobject_invalid_floats`). Rotation is reported in Flash's
-range, -180 to 180, both ends as given. The ramps
+range, -180 to 180, both ends as given. The sine and cosine a rotation
+makes its matrix with are Flash's, whole 65536ths from a table of quarter
+degrees (`tableSine`): between two entries Flash goes only a quarter of
+the way it should, so 33 and 33.25 degrees are right, and at 33.1 a strip
+of 1000 pixels is a pixel too narrow (the `rotation-terms` case, and
+2,400 angles in Flash Player 32). A matrix the timeline places or a
+script sets whole is kept as it is, until a script turns the object. The
+ramps
 add to what the getters return, so each step's value rests on the one
 before, and they part from the player where Flash's arithmetic does from
 IEEE's: Flash Player's `-0.9981818181818182 + 1/550` is not the nearest
