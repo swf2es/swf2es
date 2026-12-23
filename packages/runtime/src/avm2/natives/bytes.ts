@@ -379,6 +379,22 @@ export class Bytes {
     }
   }
 
+  /**
+   * All its shared bytes replaced by `next`. The length is set last, so that
+   * a worker that waits for it finds the new bytes: avmplus swaps the
+   * Buffer's array and length while the other workers are stopped.
+   */
+  replaceShared(next: Uint8Array): void {
+    const previous = this.length;
+    this.reserve(next.length, false);
+    this.buffer.set(next);
+    if (previous > next.length) {
+      this.buffer.fill(0, next.length, previous);
+    }
+
+    this.length = next.length;
+  }
+
   /** Tell the domain memory, if this is it, where the bytes are now: a new view only if they moved or their length changed. */
   notify(): void {
     const rt = this.rt;
