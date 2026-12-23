@@ -31,7 +31,7 @@ try {
 }
 
 const sources = Object.fromEntries(
-  ["HitFrames", "HitInput"].map((name) => [
+  ["HitFrames", "HitInput", "HitRoot"].map((name) => [
     name,
     readFileSync(new URL(`./${name}.as`, import.meta.url), "utf8"),
   ]),
@@ -248,5 +248,24 @@ test("a timer that asks for no draw is not drawn by what an input or a timer bef
   player.keyboard?.handle("down", { keyCode: 65, charCode: 97, ctrlKey: true });
   assert.deepEqual(advance(20), ["timer 140: 140-155"]);
   assert.deepEqual(advance(30), ["enterFrame 140: 140-155"]);
+  player.destroy();
+});
+
+test("the picture a first test makes stands for the next, asked from the stage or the root, wherever the root is", {
+  skip,
+}, async () => {
+  const { player, lines } = await started("HitRoot", 20, null);
+  for (let frame = 0; frame < 5; frame++) {
+    player.tick();
+  }
+
+  // Flash Player 32's.
+  assert.deepEqual(lines, [
+    "stage first true root 101-120",
+    "root first true stage true true false",
+    "root moved on, by it 100-110",
+    "hidden, stage first true root 201-220",
+    "then by the root first true stage true true",
+  ]);
   player.destroy();
 });

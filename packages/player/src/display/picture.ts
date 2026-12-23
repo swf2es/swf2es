@@ -91,8 +91,8 @@ function topOf(d: DisplayObject): DisplayObject {
  */
 export interface FirstTest {
   at: number;
-  /** From the object's space to that of the test's point. */
-  toRoot: Matrix;
+  /** From the object's space to its stage's, whatever root the test's point was given in. */
+  toStage: Matrix;
   /** What a Shape or MorphShape drew then. */
   shape: ShapeCharacter | null;
   /** Whether it had not changed since the stage was drawn: it stands until the stage is drawn with it changed. */
@@ -182,14 +182,9 @@ export function childSincePicture(child: DisplayObject, parent: number): number 
 
 /**
  * Whether the picture a test made of `d`, in none of the stage's, still
- * stands. `shape` is what a Shape was last drawn as; `root` is the test's.
+ * stands. `shape` is what a Shape was last drawn as.
  */
-export function stands(
-  first: FirstTest,
-  d: DisplayObject,
-  shape: ShapeCharacter | null,
-  root: DisplayObject | null,
-): boolean {
+export function stands(first: FirstTest, d: DisplayObject, shape: ShapeCharacter | null): boolean {
   const { drawnAt, flushedAt, lostAt } = pictures;
   if (first.at < lostAt) {
     return false;
@@ -197,7 +192,7 @@ export function stands(
 
   if (first.at <= drawnAt) {
     // Had it moved, one of the draws since would have let it go.
-    return first.lasting && first.shape === shape && samePlace(first.toRoot, drawnToStage(d, root));
+    return first.lasting && first.shape === shape && samePlace(first.toStage, drawnToStage(d, null));
   }
 
   if (first.at < flushedAt) {

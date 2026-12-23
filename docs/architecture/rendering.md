@@ -552,8 +552,8 @@ and `-swf8` cases hold:
   invisible, of alpha 0 (in itself or above), off the stage or scrolled
   out when it was drawn, nor a drawing drawn into since. It is tested
   where it is; but the first test whose pixel is in its box makes a
-  picture of it there, which the tests after that go by until a frame is
-  drawn, or of one hidden or out of sight that stays as it is, until it
+  picture of it there on the stage, whichever root it asked by, which the
+  tests after that go by until a frame is drawn, or of one hidden or out of sight that stays as it is, until it
   has moved and a frame is drawn. The scripts of the very first frame,
   before anything has been drawn, test everything where it is, however
   often. Handed straight to another parent, or to another depth, an

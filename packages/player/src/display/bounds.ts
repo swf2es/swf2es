@@ -1050,13 +1050,15 @@ function ownAskedAt(
     }
   }
 
-  if (first !== null && stands(first, d, shape ? shape.tested(true) : null, now.root)) {
-    const toLocal = invert(first.toRoot);
-    return (
-      toLocal !== null &&
-      ownAt(d, ...apply(toLocal, now.x, now.y), now, false, first.shape) &&
-      inBox(d)
-    );
+  if (first !== null && stands(first, d, shape ? shape.tested(true) : null)) {
+    const back = invert(first.toStage);
+    if (back === null) {
+      return false;
+    }
+
+    const { x: px, y: py, root } = now;
+    const [sx, sy] = root === null ? [px, py] : apply(toStage(root, null), px, py);
+    return ownAt(d, ...apply(back, sx, sy), now, false, first.shape) && inBox(d);
   }
 
   if (!boxed) {
@@ -1067,7 +1069,7 @@ function ownAskedAt(
     const made = shape ? shape.tested(false) : null;
     d.firstTest = {
       at: pictures.clock++,
-      toRoot: toStage(d, asked.now.root),
+      toStage: toStage(d, null),
       shape: made,
       lasting: false,
     };
@@ -1091,7 +1093,7 @@ function pictureUnshown(d: DisplayObject, since: number): void {
     const shape = d.drawing === null && d instanceof ShapeObject ? d.tested(false) : null;
     d.firstTest = {
       at: pictures.clock++,
-      toRoot: toStage(d, asked.now.root),
+      toStage: toStage(d, null),
       shape,
       lasting: true,
     };
