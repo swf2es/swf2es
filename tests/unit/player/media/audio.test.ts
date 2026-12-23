@@ -287,6 +287,67 @@ test("a closed browser audio host closes its context and decodes nothing more", 
   }
 });
 
+test("a loop's end is never past its buffer's last frame, however its length rounds", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+  const node = { connect() {}, disconnect() {} };
+  let length = 0;
+  let loopEnd = Number.NaN;
+  class FakeAudioContext {
+    currentTime = 0;
+    destination = {};
+    async decodeAudioData() {
+      return { duration: length / 48000, length, sampleRate: 48000, numberOfChannels: 2 };
+    }
+    createBufferSource() {
+      return {
+        ...node,
+        start() {},
+        stop() {},
+        set loopEnd(value: number) {
+          loopEnd = value;
+        },
+      };
+    }
+    createChannelSplitter() {
+      return node;
+    }
+    createChannelMerger() {
+      return node;
+    }
+    createGain() {
+      return { ...node, gain: { value: 0 } };
+    }
+    async resume() {}
+  }
+
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: FakeAudioContext,
+  });
+  try {
+    const host = browserAudioHost();
+    assert.ok(host);
+    const mix = { volume: 1, leftToLeft: 1, leftToRight: 0, rightToLeft: 0, rightToRight: 1 };
+    let rounded = 0;
+    // Around a real track's, whose own length is one of those that round up.
+    for (length = 1846900; length <= 1847000; length++) {
+      rounded += (length / 48000) * 48000 > length ? 1 : 0;
+      const clip = await host.decode(new Uint8Array(1));
+      assert.ok(clip.play(0, 9999, mix));
+      assert.ok(loopEnd * 48000 <= length, `${length} frames end at ${loopEnd * 48000}`);
+      assert.ok(loopEnd * 48000 > length - 1e-6, `${length} frames end at ${loopEnd * 48000}`);
+    }
+
+    assert.equal(rounded, 15);
+  } finally {
+    if (previous) {
+      Object.defineProperty(globalThis, "AudioContext", previous);
+    } else {
+      Reflect.deleteProperty(globalThis, "AudioContext");
+    }
+  }
+});
+
 test("embedded MP3 loops and cursors use the SWF origin at the source sample rate", async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
   const starts: number[][] = [];
