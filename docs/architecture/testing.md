@@ -171,6 +171,15 @@
   stage pixel, which `_xmouse` is measured in.
   Flash's harness plays no input, so `check-references.ts` leaves these
   tests out.
+  What a test needs of a page the run gives it: Stage3D on WebGL 2
+  (`tests/player/stage3d.ts`, `@swf2es/context3d`'s backend with the web
+  element's options, on SwiftShader in CI), and what Ruffle's runner
+  stands in for as Flash recorded the test (`tests/player/corpus-host.ts`):
+  file dialogs that pick or cancel by themselves, `navigateToURL`'s pages
+  traced and not opened where the test logs fetches, and the last frame's
+  loads answered with those they ask for in turn. Nothing there answers a
+  line for the player: what it traces of them is its own. Full screen is
+  not given, as Flash recorded some tests with it and some without.
   A test that does not finish in its time is a timeout, a standing of its
   own. The corpus is fetched, not committed: CI's `corpus` job, beside
   the test jobs on every pull request and every push to main or dev,

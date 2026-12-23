@@ -2,13 +2,21 @@
 // player, as Ruffle's test runner plays it: after each frame, the events
 // up to the next Wait. Its keys come apart from its text, so a KeyDown
 // sends the key's events and moves focus with Tab, and a field is edited
-// by TextInput and TextControl alone. FocusGained, FocusLost and the IME's
-// events are not played: the player has no window focus or composition to
-// give them to.
+// by TextInput and TextControl alone. FocusGained and FocusLost are the
+// window's, which AVM2 hears as activate and deactivate, and an ImeCommit
+// is typed as a field takes a composition's text. ImePreedit is not played:
+// the browser draws a composition, and the player has none to give it to.
 import type { KeyState, Player, PointerState } from "@swf2es/player";
 
 /** An event of Ruffle's input format (ruffle_input_format's AutomatedEvent). */
 export type RecordedEvent = Record<string, unknown> & { type: string };
+
+/** The window a test is played in: its size in the screen's pixels, and those to one of its own. */
+export interface Viewport {
+  width: number;
+  height: number;
+  scaleFactor?: number;
+}
 
 const BUTTONS: Record<string, number> = { Left: 0, Middle: 1, Right: 2 };
 // A button's bit in PointerEvent.buttons.
@@ -161,11 +169,7 @@ export class Replay {
    * its own pixels the stage is shown in whole, centred, as Ruffle's runner
    * shows it, its positions are the window's, the stage's once scaled back.
    */
-  constructor(
-    player: Player,
-    events: readonly RecordedEvent[],
-    viewport: { width: number; height: number } | null = null,
-  ) {
+  constructor(player: Player, events: readonly RecordedEvent[], viewport: Viewport | null = null) {
     this.player = player;
     this.events = events;
     if (viewport && player.width > 0 && player.height > 0) {
@@ -286,6 +290,15 @@ export class Replay {
 
       case "SetClipboardText":
         this.clipboard = e.text as string;
+        break;
+
+      case "ImeCommit":
+        keyboard?.insert(e.text as string);
+        break;
+
+      case "FocusGained":
+      case "FocusLost":
+        this.player.setActive(e.type === "FocusGained");
         break;
     }
   }

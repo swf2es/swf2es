@@ -134,7 +134,8 @@ export function avm1Options(
  * step, before anything the frame queued runs. `stop` throws the first
  * error nothing caught: a run ends after the frame it came in. A frame
  * whose System.gc asked for a collection (`collections`) has it before
- * the next.
+ * the next. The last frame's loads are answered `loadRounds` times over,
+ * what the ones before them asked for among them.
  */
 export async function playFrames(
   player: Player,
@@ -142,6 +143,7 @@ export async function playFrames(
   frames: number,
   stop: () => void,
   collections: Collections,
+  loadRounds: number,
   frameDone: (frame: number) => void,
 ): Promise<void> {
   for (let frame = 1; frame <= frames; frame++) {
@@ -169,7 +171,7 @@ export async function playFrames(
 
   // What the last frame asked to load comes after it, as Ruffle's test runner runs a tick's
   // loads before the tick ends; the frames before had theirs as the next began.
-  if (scripting) {
+  for (let round = 0; scripting && round < loadRounds; round++) {
     await scripting.settled();
     for (const end of scripting.loads.completeLoads()) {
       end();

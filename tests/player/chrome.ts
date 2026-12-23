@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GeometryTally } from "./census.ts";
 import type { DrawChecks } from "./check-drawer.ts";
+import type { Viewport } from "./replay.ts";
 import { serve } from "./serve.ts";
 
 export interface PlayerJob {
@@ -36,7 +37,7 @@ export interface PlayerJob {
   /** Ruffle's recorded input, played after each frame (replay.ts). */
   input?: unknown[];
   /** The window the input was recorded in, in its pixels, the stage shown whole (replay.ts). */
-  viewport?: { width: number; height: number };
+  viewport?: Viewport;
   /**
    * Its AVM1 getURL's pages, loads and connections traced as Ruffle's test
    * navigator logs them, for a test with log_fetch.
@@ -76,6 +77,19 @@ export interface PlayerJob {
    * into them, the run playing on, as the corpus's references were recorded.
    */
   debugLog?: boolean;
+  /**
+   * Its Stage3D contexts made on WebGL 2, as a page's `stage3D: true` has
+   * them; without it a request answers that none is available (Error #3702).
+   * No capture has their pictures, the stage's canvas alone.
+   */
+  stage3D?: boolean;
+  /**
+   * Played as Ruffle's test runner plays a test: its file dialogs, the
+   * pages opened traced where `logFetch` asks (corpus-host.ts), and the
+   * last frame's loads, and those they ask for in turn, all answered
+   * (playFrames).
+   */
+  corpusHost?: boolean;
 }
 
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
@@ -553,6 +567,8 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               realTime: job.realTime,
               storage: storage ? base64s(storage) : undefined,
               debugLog: job.debugLog,
+              stage3D: job.stage3D,
+              corpusHost: job.corpusHost,
             })})`,
           );
           // The timeout stops a script that runs on, not one awaiting what never comes.

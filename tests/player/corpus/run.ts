@@ -84,6 +84,9 @@ for (const t of tests) {
     timezone: t.sharedObjects.length ? "UTC" : undefined,
     // Recorded from Flash Player's debug projector's log.
     debugLog: true,
+    // As Flash Player has it, whether or not Ruffle's test asks its runner for a renderer.
+    stage3D: true,
+    corpusHost: true,
   };
   jobs.push(job);
   if (t.output2 !== null) {
