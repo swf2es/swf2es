@@ -73,7 +73,8 @@ const traceLogging = byId<HTMLInputElement>("trace-logging");
 const clearLog = byId<HTMLButtonElement>("clear-log");
 const copyLog = byId<HTMLButtonElement>("copy-log");
 const report = byId<HTMLAnchorElement>("report");
-const build = document.querySelector<HTMLElement>("[data-build]")?.dataset.build ?? "unknown";
+/** The site's version and commit, as the page shows them and the player's About item. */
+const build = document.querySelector<HTMLElement>("[data-build]")?.dataset.build ?? "";
 /**
  * The site's root, which this script is served under (app/main.js): what
  * the page names by a relative URL, a demo or ?swf=, is there, wherever
@@ -82,7 +83,7 @@ const build = document.querySelector<HTMLElement>("[data-build]")?.dataset.build
 const SITE = new URL("../", import.meta.url).href;
 
 configure({
-  build: build === "unknown" ? undefined : build,
+  build,
   // A SWF from elsewhere, not this page's: its relative URLs against its own.
   relativeUrls: "movie",
   interpolate: switches.choices().interpolate,

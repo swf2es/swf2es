@@ -140,8 +140,8 @@ export interface StartState {
   rasterThreads: number;
   libraries: LibraryState;
   movie: OpenedMovie | null;
-  /** The app's build, a short commit, for the context menu's About item; null where unknown. */
-  build: string | null;
+  /** The app's version, with its commit in a checkout, for the context menu's About item. */
+  build: string;
 }
 
 export type LibraryName = keyof LibraryState;

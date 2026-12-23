@@ -503,11 +503,11 @@ async function check(): Promise<void> {
               const report = document.getElementById('report');
               function state() {
                 report.dispatchEvent(new Event('focus'));
-                const body = new URL(report.href).searchParams.get('body');
+                const environment = new URL(report.href).searchParams.get('environment');
                 return {
                   enabled: configuration().interpolate,
                   sameMovie: !!movie && player.player === movie,
-                  reported: body.match(/Smooth Animation: ([a-z]+)/)?.[1],
+                  reported: environment.match(/Smooth Animation: ([a-z]+)/)?.[1],
                 };
               }
               const states = [state()];
@@ -797,7 +797,8 @@ async function check(): Promise<void> {
             assert.equal(await value<string>(corner), "bottom-left");
             assert.equal(await value<string | null>(storedCorner), "bottom-left");
 
-            // The context menu's About item names the build the page was made from.
+            // The context menu's About item names the version and the commit the page was made
+            // from, as the page does beside its report link, for a report to say.
             for (const type of ["mousePressed", "mouseReleased"]) {
               await send("Input.dispatchMouseEvent", {
                 type,
@@ -813,10 +814,18 @@ async function check(): Promise<void> {
             const about = await value<string>(
               `[...${menu}.shadowRoot.querySelectorAll('button')].at(-1).textContent`,
             );
-            const build = await value<string>(
-              "document.querySelector('[data-build]').dataset.build",
+            const build = await value<string>("document.getElementById('version').innerText");
+            const { version } = JSON.parse(
+              readFileSync(`${root}packages/swf2es/package.json`, "utf8"),
             );
-            assert.equal(about, build === "unknown" ? "About swf2es" : `About swf2es (${build})`);
+            assert.match(build.replace(version, "VERSION"), /^VERSION( \([0-9a-f]{12}\))?$/);
+            assert.equal(about, `About swf2es ${build}`);
+            assert.equal(
+              await value<string>(
+                "getComputedStyle(document.getElementById('version')).userSelect",
+              ),
+              "auto",
+            );
             // The element's meter offered just above it, hidden as the shortcut last left it.
             assert.equal(
               await value<string>(
@@ -991,14 +1000,19 @@ async function check(): Promise<void> {
               `${url.origin}${url.pathname}`,
               "https://github.com/swf2es/swf2es/issues/new",
             );
-            const body = url.searchParams.get("body") ?? "";
-            assert.match(url.searchParams.get("title") ?? "", /AVM2/);
-            assert.match(body, /SWF version: 10/);
-            assert.match(body, /ActionScript: 3 \(AVM2\)/);
-            assert.match(body, /File size: \d+ bytes/);
-            assert.match(body, /From: the demo bounce\.swf/);
-            assert.match(body, /Browser: .*Chrome/);
-            assert.match(body, /thrown on purpose/);
+            const field = (id: string) => url.searchParams.get(id) ?? "";
+            assert.equal(field("template"), "bug.yml");
+            assert.match(field("title"), /AVM2/);
+            assert.equal(
+              field("version"),
+              await value<string>("document.getElementById('version').innerText"),
+            );
+            assert.match(field("swf"), /SWF version: 10/);
+            assert.match(field("swf"), /ActionScript: 3 \(AVM2\)/);
+            assert.match(field("swf"), /File size: \d+ bytes/);
+            assert.match(field("swf"), /From: the demo bounce\.swf/);
+            assert.match(field("environment"), /Browser: .*Chrome/);
+            assert.match(field("errors"), /thrown on purpose/);
           },
         ],
         [
@@ -1016,14 +1030,14 @@ async function check(): Promise<void> {
             const facts = await value<string>("document.getElementById('facts').innerText");
             assert.match(facts, /1\/2 \(AVM1\)/);
             assert.equal(await value<string>("location.search"), "");
-            const body = new URL(
+            const opened = new URL(
               await value<string>(
                 "(() => { const a = document.getElementById('report'); a.dispatchEvent(new Event('focus')); return a.href; })()",
               ),
-            ).searchParams.get("body");
+            );
             // A local file's name stays with its owner.
-            assert.match(body ?? "", /From: a local file/);
-            assert.doesNotMatch(body ?? "", /orbit/);
+            assert.match(opened.searchParams.get("swf") ?? "", /From: a local file/);
+            assert.doesNotMatch(opened.href, /orbit/);
 
             // Nor does one that fails to play name it among the errors.
             const broken = `${out}private-name.swf`;
@@ -1048,9 +1062,9 @@ async function check(): Promise<void> {
               await value<string>(
                 "(() => { const a = document.getElementById('report'); a.dispatchEvent(new Event('focus')); return a.href; })()",
               ),
-            ).searchParams.get("body");
-            assert.match(failed ?? "", /did not play/);
-            assert.doesNotMatch(failed ?? "", /private-name/);
+            );
+            assert.match(failed.searchParams.get("errors") ?? "", /did not play/);
+            assert.doesNotMatch(failed.href, /private-name/);
           },
         ],
         [

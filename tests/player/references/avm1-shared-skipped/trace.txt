@@ -1,0 +1,4 @@
+frame 1: Box=- Extra=- BoxTone=-
+frame 1: ExtraArt=-
+frame 4: Box=11 Extra=12 BoxTone=1
+frame 4: ExtraArt=14/708f40

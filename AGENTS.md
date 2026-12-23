@@ -167,7 +167,8 @@ node tools/avmplus-libraries.ts [--update]   # avmplus' builtin.abc and shell_to
 node tools/as3-types.ts [--update]   # the TypeScript declarations of builtin's, playerglobal's and
                               # AIR's classes, for natives' Runtime.prop (docs/architecture/runtime.md);
                               # pnpm as3:playerglobal, as3:air and avmplus-libraries --update run it
-node tools/version.ts <version>   # every published package at that version (docs/releasing.md)
+node tools/version.ts <version>   # every published package at that version, and the player's own
+                              # copy of it, which its context menu shows (docs/releasing.md)
 node tools/publish.ts [--dry-run] # pack and publish the packages to npm in dependency order, passing
                               # by versions npm has; release.yml runs it on a tag v<version> on main
 node tests/player/module-cache.ts   # the IndexedDB module cache in Chrome (part of pnpm test)

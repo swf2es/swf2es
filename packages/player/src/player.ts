@@ -96,7 +96,10 @@ export class Player {
     }
   }
 
-  /** The host's build, a short commit or a version, which the context menu's About item names. */
+  /**
+   * The host's build, a short commit or a version, which the context menu's
+   * About item names after swf2es's version.
+   */
   build: string | null = null;
   /**
    * The host's own context menu items, asked for each time the menu opens:

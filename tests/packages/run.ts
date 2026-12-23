@@ -271,6 +271,21 @@ drawer.destroy();`,
   assert.equal(r.stdout.trim(), "true 0 0 false");
 });
 
+test("the installed player and the browser build say the version they were packed at", () => {
+  const { version } = (packed.find((p) => p.name === "player") as Packed).pkg;
+  const whole = new RegExp(`(?<![\\w.])${version.replaceAll(".", "\\.")}(?![\\w.])`);
+  assert.match(readFileSync(join(installed("player"), "dist/version.js"), "utf8"), whole);
+
+  // The one of the bundle's modules that has the player's context menu.
+  const dist = join(installed("swf2es"), "dist");
+  const menus = readdirSync(dist, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => readFileSync(join(dist, file), "utf8"))
+    .filter((text) => text.includes("About swf2es"));
+  assert.equal(menus.length, 1);
+  assert.match(menus[0], whole);
+});
+
 test("every source map of the installed packages finds its sources", () => {
   const missing: string[] = [];
   let maps = 0;
