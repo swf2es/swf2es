@@ -79,7 +79,7 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
   assert.throws(() => key("close").call(stream), /2029/);
   // The private stop native may be called for cleanup without an open request.
   assert.doesNotThrow(() => key("stop").call(stream));
-  key("load").call(stream, { url: "data.bin" });
+  key("load").call(stream, { $url: "data.bin", url: "data.bin" });
   assert.equal(requests[0].url, "data.bin");
   assert.equal(key("get:bytesAvailable").call(stream), 0);
   requests[0].deliver({ bytes: new Uint8Array([1, 2, 3]), status: 200, headers: [] });
@@ -90,7 +90,7 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
     [1, 2, 3],
   );
 
-  key("load").call(stream, { url: "cancel.bin" });
+  key("load").call(stream, { $url: "cancel.bin", url: "cancel.bin" });
   key("close").call(stream);
   assert.throws(() => key("close").call(stream), /2029/);
   assert.equal(requests[1].signal.aborted, true);
@@ -98,7 +98,7 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
   assert.deepEqual(events, ["open", "progress", "httpStatus", "complete"]);
   assert.equal(key("get:bytesAvailable").call(stream), 0);
 
-  key("load").call(stream, { url: "missing.bin?new=2" });
+  key("load").call(stream, { $url: "missing.bin?new=2", url: "missing.bin?new=2" });
   requests[2].deliver({ bytes: null, status: 404, headers: [] });
   assert.deepEqual(events, ["open", "progress", "httpStatus", "complete", "httpStatus", "ioError"]);
   assert.deepEqual(errors, [
@@ -108,7 +108,7 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
   ]);
   assert.equal(key("get:connected").call(stream), false);
 
-  key("load").call(stream, { url: "local.bin" });
+  key("load").call(stream, { $url: "local.bin", url: "local.bin" });
   requests[3].deliver({ bytes: null, status: 0, headers: [], local: true });
   assert.deepEqual(events.slice(-2), ["httpStatus", "ioError"]);
   assert.deepEqual(errors.slice(-2), ["status=0", "Error #2032: Stream Error"]);

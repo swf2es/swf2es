@@ -6,6 +6,22 @@ import { defaultUserAgent, idleTimeout, requestDefaults } from "./URLRequestDefa
 
 type Value = avm2.Value;
 
+/** A request to load: refused as null, and then without a URL, as Flash refuses it (TypeError #2007). */
+export function requestGiven(rt: avm2.Runtime, request: Value): avm2.AsObject {
+  if (request === null || request === undefined) {
+    throw rt.error("TypeError", 2007, "request");
+  }
+
+  if (request.$url === null || request.$url === undefined) {
+    throw rt.error("TypeError", 2007, "url");
+  }
+
+  return request;
+}
+
+/** What a method may be made of: HTTP's token but for ' and ~, as Flash Player 32 and adl take each character. */
+const METHOD = /^[\w!#$%&*+.^`-]+$/;
+
 export function urlRequestNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
@@ -44,8 +60,22 @@ export function urlRequestNatives(s: Scripting): avm2.Natives {
       return this.$method ?? "GET";
     }
 
+    /** Flash Player takes GET and POST alone, each all upper or all lower case; AIR any method. */
     "flash.net:URLRequest::setMethod"(v: Value): void {
-      this.$method = String(v);
+      if (v === null || v === undefined) {
+        throw s.rt.error("TypeError", 2007, "method");
+      }
+
+      const method = s.rt.toString(v);
+      if (!METHOD.test(method)) {
+        throw s.rt.error("ArgumentError", 2004);
+      }
+
+      if (!s.air && !/^(?:GET|get|POST|post)$/.test(method)) {
+        throw s.rt.error("ArgumentError", 2008, "method");
+      }
+
+      this.$method = method;
     }
 
     get contentType(): Value {

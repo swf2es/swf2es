@@ -1350,6 +1350,15 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "refused-arguments",
+    swf: (abc) => bare(abc, 1, "RefusedArguments"),
+    script: "RefusedArguments",
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "system-natives",
     swf: (abc) => bare(abc, 2, "SystemNatives"),
     script: "SystemNatives",

@@ -64,8 +64,15 @@ export function toplevelNatives(s: Scripting): avm2.Natives {
         rt.print(args.map((v) => rt.toString(v)).join(" "));
       },
     // Looked up in the domain of the code that asks, as Flash's.
-    "flash.utils::getDefinitionByName": (rt) => (name: Value) =>
-      definitionNamed(rt, rt.toString(name), (q) => definitionIn(rt, q, s.code.codeDomain())),
+    "flash.utils::getDefinitionByName": (rt) => (name: Value) => {
+      if (name === null || name === undefined) {
+        throw rt.error("ArgumentError", 1507, "name");
+      }
+
+      return definitionNamed(rt, rt.toString(name), (q) =>
+        definitionIn(rt, q, s.code.codeDomain()),
+      );
+    },
     // The alias registerClassAlias gave the value's class, which describeType writes; null for none.
     "flash.utils::getAliasName": (rt) => (v: Value) => {
       if (v === null || v === undefined) {

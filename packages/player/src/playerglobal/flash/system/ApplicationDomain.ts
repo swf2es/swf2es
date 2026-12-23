@@ -81,6 +81,10 @@ export function applicationDomainNatives(s: Scripting): avm2.Natives {
 
     // As Flash's: an initializer's error comes through (Runtime.definitionNamed).
     getDefinition(name: Value): Value {
+      if (name === null || name === undefined) {
+        throw s.rt.error("TypeError", 2007, "definitionName");
+      }
+
       return definitionOf(this, name);
     }
 

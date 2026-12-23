@@ -21,13 +21,9 @@ package flash.events
 
 		public function dispatchEvent(event:Event):Boolean
 		{
-			if (event == null)
-			{
-				Error.throwError(TypeError, 2007, "event");
-			}
-
-			// An event dispatched again goes out as a clone, as Flash's does,
-			// which must be an event too.
+			// Null is a TypeError #1009 here, as in Flash. An event dispatched
+			// again goes out as a clone, as Flash's does, which must be an
+			// event too.
 			if (event.target != null)
 			{
 				event = event.clone();

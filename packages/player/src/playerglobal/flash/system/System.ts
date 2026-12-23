@@ -78,9 +78,21 @@ export function systemNatives(s: Scripting): avm2.Natives {
       // Nothing to resume.
     }
 
-    /** A page's plug-in ignored it; a host that can end the player is told (Scripting's exit). */
+    /**
+     * For a host that can end the player (Scripting's exit). A page's plug-in
+     * refuses it as the projector does a SWF it does not trust, and AIR, which
+     * has NativeApplication.exit.
+     */
     static exit(code: Value): void {
-      s.exit?.(s.rt.toUint(code));
+      if (s.air) {
+        throw s.rt.error("SecurityError", 2018);
+      }
+
+      if (s.exit === null) {
+        throw s.rt.error("SecurityError", 2017);
+      }
+
+      s.exit(s.rt.toUint(code));
     }
 
     static gc(): void {
