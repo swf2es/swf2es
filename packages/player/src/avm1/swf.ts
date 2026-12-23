@@ -88,6 +88,8 @@ export interface Named {
    * import gave it, which has the importer's.
    */
   id: number;
+  /** Whether an import gave it the name, not an ExportAssets. */
+  imported: boolean;
 }
 
 /**
@@ -161,7 +163,8 @@ export class Avm1Swf {
         continue;
       }
 
-      if (tag !== null) {
+      const imported = tag !== null;
+      if (imported) {
         const from = this.sources.get(tag);
         if (!from || this.version < 6 || !library.origins?.has(character)) {
           continue;
@@ -175,7 +178,8 @@ export class Avm1Swf {
       this.names.set(asciiLower(name), {
         character,
         library: libraryOf(character, library),
-        id: tag === null && "id" in character ? character.id : id,
+        id: !imported && "id" in character ? character.id : id,
+        imported,
       });
     }
   }

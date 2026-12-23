@@ -357,3 +357,101 @@ onEnterFrame = function () {
     },
   };
 }
+
+/**
+ * Five libraries, each of a sprite and two bitmaps, of which the importer
+ * names the sprite, it and one bitmap, it and the other, all three, and
+ * the first bitmap alone: which of the bitmaps loadBitmap finds, shown one
+ * under the other, and a sprite of each library the importer does not
+ * name, whose bitmap, nested sprite and actions are its library's, beside
+ * its duplicate.
+ */
+export function sharedBitmaps(prefix: string): Movie {
+  const version = 8;
+  const files: Record<string, Uint8Array> = {};
+  const tags: Uint8Array[] = [];
+  const rows: string[] = [];
+  for (const [i, taken] of [
+    ["Box"],
+    ["Box", "One"],
+    ["Box", "Two"],
+    ["Box", "One", "Two"],
+    ["One"],
+  ].entries()) {
+    const at = 10 * i;
+    const named: Named[] = [
+      [`Box${i}`, "sprite", 6],
+      [`One${i}`, "bitmap", 10 + i],
+      [`Two${i}`, "bitmap", 20 + i],
+    ];
+    files[`${prefix}-${i}.swf`] = movie(version, [
+      [
+        ...define(named, version),
+        w.shape({
+          id: 10,
+          bounds: [0, 400, 0, 80],
+          fills: [{ type: 0x43, bitmap: 3, matrix: { a: 20, d: 20 } }],
+          paths: [
+            {
+              fill1: 1,
+              commands: [
+                { move: [0, 0] },
+                { line: [400, 0] },
+                { line: [400, 80] },
+                { line: [0, 80] },
+                { line: [0, 0] },
+              ],
+            },
+          ],
+        }),
+        w.sprite(11, 1, [
+          w.place({ depth: 1, character: 10 }),
+          w.place({ depth: 2, character: 1, name: "inner", matrix: { tx: 40 * i, ty: 100 } }),
+          act(`inner._yscale = 40; trace("scene ${i} " + this._name + " " + inner._x);`, version),
+          w.showFrame(),
+          w.end(),
+        ]),
+        exported(named),
+        w.exportAssets([[11, `Scene${i}`]]),
+      ],
+    ]);
+    tags.push(
+      imports(
+        version,
+        `${prefix}-${i}.swf`,
+        taken.map((name, k) => [101 + at + k, name + i]),
+      ),
+    );
+    rows.push(`row(${i});`);
+  }
+
+  const swf = movie(version, [
+    [
+      ...tags,
+      act(
+        `${ART}
+function show(name, depth, x, y) {
+  var b = flash.display.BitmapData.loadBitmap(name);
+  if (b != undefined) {
+    var c = createEmptyMovieClip("b" + depth, depth);
+    c._x = x;
+    c._y = y;
+    c.attachBitmap(b, 1);
+  }
+}
+function row(i) {
+  art("library " + i, ["One" + i, "Two" + i]);
+  show("One" + i, 10 + i, 0, i * 15);
+  show("Two" + i, 20 + i, 20, i * 15);
+  var c = attachMovie("Scene" + i, "s" + i, 30 + i, {_x: 50, _y: i * 15});
+  c.duplicateMovieClip("d" + i, 40 + i, {_x: 85});
+}
+${rows.join("\n")}
+stop();`,
+        version,
+      ),
+    ],
+  ]);
+
+  return { swf, files };
+}

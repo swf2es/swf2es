@@ -2158,10 +2158,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The one focus of the AS3 host that loaded the movie, which its focus moves (input/avm1.ts). */
   focusHost: FocusHost | null = null;
 
-  /** The bitmap `name` finds from the running code (Avm1Swf.lookup), as a new transparent store, as loadBitmap makes one. */
+  /**
+   * The bitmap `name` finds from the running code (Avm1Swf.lookup), as a new
+   * transparent store, as loadBitmap makes one. An import's name is no
+   * bitmap's to Flash, which finds an imported SWF's bitmap only by a name
+   * the importer does not import, or by one it exports it again under
+   * (Flash Player 32's projector and adl).
+   */
   libraryBitmap(name: string): BitmapStore | null {
-    const character = this.currentSwf().lookup(name)?.character;
-    if (character?.type !== "bitmap") {
+    const found = this.currentSwf().lookup(name);
+    const character = found?.character;
+    if (found === null || found.imported || character?.type !== "bitmap") {
       return null;
     }
 

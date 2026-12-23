@@ -1486,8 +1486,8 @@ clip or button, drawn by the host's renderer at the stage's quality
 number, anything else normal (adl); `clone` keeps the prototype;
 `floodFill` gives 0 for a point off the bitmap or its own colour,
 `scroll` 0, `colorTransform` -1 even done, as Flash; `loadBitmap` gives
-the bitmap a name finds from the running code's SWF, transparent
-("Loading movies" below). The rest run AS3's
+the bitmap a name finds from the running code's SWF, transparent, but
+none by the name an import gave it ("Loading movies" below). The rest run AS3's
 operations with AVM1's conversions, ints where AS3 takes uints, and
 AVM1's answers (the corpus's `bitmap_data_thorough`):
 `copyChannel`, `merge` (its multipliers clamped to 0 to 256, the alpha
@@ -1900,7 +1900,10 @@ projector and adl share, in SWF 5 to 8 without regard to case:
 - `attachMovie` asks the clip's SWF, then, for a clip of an imported one,
   the movie that imports it. A movie loaded into a clip is one of its own:
   neither it nor the one that loads it finds the other's.
-- `loadBitmap` asks the same way from the code's SWF.
+- `loadBitmap` asks the same way from the code's SWF, but the name an
+  import gave a bitmap finds nothing, and hides one of that name further
+  on. The bitmap is found if the importer does not name it, or exports it
+  again, under that name or another.
 - `attachSound` finds the name the same way from its clip's SWF, then
   takes the character with that id in that SWF itself: right for a sound
   it exports or imports by name, and for one it does not name nothing, or
