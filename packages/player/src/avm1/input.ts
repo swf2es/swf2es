@@ -7,7 +7,13 @@
 // avm1/pointer.ts turn the host's events into these.
 import { ButtonCondition, ClipEvent } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { ButtonObject, Container, type DisplayObject, MovieClip } from "../display/display.js";
+import {
+  ButtonObject,
+  Container,
+  type DisplayObject,
+  MovieClip,
+  TextObject,
+} from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
 import type { InputState } from "./globals/Key.js";
 import { ClipNative, nativeOf } from "./globals/MovieClip.js";
@@ -504,6 +510,12 @@ export class Avm1Input implements InputState {
       }
 
       this.movie.queue.run();
+      // What scripts have unloaded by now goes, whoever asked and whatever ran (Flash Player 32),
+      // but not for a field's; a keyPress's, and Enter's or Space's press of what has the focus,
+      // wait for the frame's end.
+      if (events.some(([d]) => !(d instanceof TextObject))) {
+        this.movie.unloadsAsked();
+      }
     } finally {
       this.movie.timers.end();
     }

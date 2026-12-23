@@ -2177,6 +2177,62 @@ _global.show = function(n, c) {
   var hits = "";
   for (var x = 5; c != moved && x < 160; x += 10) {
     hits += (c.hitTest(x, c._y + 5, false) ? 1 : 0) + (c.hitTest(x, c._y + 5, true) ? 1 : 0);
+/**
+ * What an unload asked of a clip empties once the frame's actions have run:
+ * what is at the path the clip had as it was asked, by then another clip or
+ * none, as the names tell. `later` names a clip whose saved reference finds
+ * nothing once it is emptied, its path from before its rename.
+ */
+function avm1UnloadPaths(version: number): Uint8Array {
+  const ask = `
+_global.depth = 10;
+_global.clips = [];
+_global.make = function(name, id, later) {
+  _global.depth++;
+  var made = _root.createEmptyMovieClip(name, _global.depth);
+  made.id = id;
+  made.createEmptyMovieClip("inner", 1).id = "inner";
+  clips.push({id: id, clip: made, later: later});
+  return made;
+};
+_global.look = function(text) {
+  for (var i = 0; i < clips.length; i++) {
+    var clip = clips[i].later == undefined ? clips[i].clip : _root[clips[i].later];
+    trace(text + " " + clips[i].id + ": " + clip._name + " " + clip._totalframes + " " + clip.id + " " + clip.inner.id);
+  }
+};
+var c = make("after", "renamed after"); c.unloadMovie(); c._name = "after2";
+c = make("before", "renamed before", "before2"); c._name = "before2"; c.unloadMovie();
+c = make("back", "renamed and back"); c.unloadMovie(); c._name = "back2"; c._name = "back";
+c = make("taken", "its name taken"); c.unloadMovie(); c._name = "taken2"; make("taken", "the taker");
+c = make("parent", "its parent renamed"); c.inner.unloadMovie(); c._name = "parent2";
+c = make("dotted", "a dot in its name", "do.tted"); c._name = "do.tted"; c.unloadMovie();
+c = make("lost", "its name emptied after"); c.unloadMovie(); c._name = "";
+c = make("holder", "what holds one of no name"); var inner = c.inner; inner._name = ""; inner.unloadMovie();
+make("same", "the lower of a name"); make("same", "the upper of a name").unloadMovie();
+c = make("handled", "removed with a handler"); c.onUnload = function() { trace("unload " + this.id); };
+c.inner.removeMovieClip(); c.unloadMovie(); c.removeMovieClip(); make("handled", "made again");
+look("asked");`;
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 4,
+    tags: [
+      w.fileAttributes(false),
+      w.showFrame(),
+      as1(ask, version),
+      w.showFrame(),
+      as1(`look("next"); stop();`, version),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
   }
   trace(n + " " + c._name + " " + c.scrollRect + " " + c._width + "x" + c._height + " at " + c._x
     + " own " + box(c.getBounds(c)) + " root " + box(c.getBounds(_root)) + " hits " + hits);
@@ -5276,6 +5332,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       tolerance: 0,
       maxOutliers: 0,
     }),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-unload-paths-swf${version}`,
+      swf: avm1UnloadPaths(version),
+      traced: true,
+      frames: 4,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ),
   {
     name: "avm1-hit-edges",

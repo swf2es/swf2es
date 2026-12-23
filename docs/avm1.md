@@ -1907,13 +1907,25 @@ clip `_root` for the code in it, a SWF loaded into it among it, and
 stays across a load.
 
 `unloadMovie` and `unloadClip` do nothing at the call: once the frame's
-actions have run, or the next frame's for one asked between frames, as
-a timer asks, the clip's unload events run, its variables still there,
-and then it is an empty movie of its parent's SWF without a variable,
-its handlers and its registered class gone, so that a function saved
-from it finds nothing on it (Flash Player 32, whether the timeline
+actions have run, the clip's unload events run, its variables still
+there, and then it is an empty movie of its parent's SWF without a
+variable, its handlers and its registered class gone, so that a function
+saved from it finds nothing on it (Flash Player 32, whether the timeline
 placed the clip, a script made it or a load filled it). A load that
-arrives in it before then empties it first.
+arrives in it before then empties it first. One asked between frames
+goes as the next frame's actions end, or before that with the pointer's
+next event to a button or a clip in button mode, once its actions have
+run, whether they asked it or a `Mouse` listener did before them: so
+what `onPress` or `on (release)` unloads is gone before the next frame.
+A key's event is none such, on (keyPress) and Enter's or Space's press
+of what has the focus among them, nor is a press on a text field.
+
+What goes then is what is at the path the clip had as it was asked
+(the `avm1-unload-paths-swf*` cases): the clip a script has made there
+since, in place of one it removed or renamed, and nothing where a rename
+of the clip or of one around it left nothing there. Of two clips of a
+name it is the lower, whichever was asked, and for a clip named "" what
+holds it.
 
 An ActionScript 3 SWF loaded by AS2 plays as AVM1, as Ruffle forces it:
 its timeline plays, and none of its code runs.
@@ -2176,9 +2188,13 @@ AVM1, so nothing is expected from it.
   library it showed, and what that imported, until another movie fills
   it; an unloaded level, which Flash Player 32 takes away with no
   `onUnload`, stays, empty; where what a load replaces has an
-  `onUnload`, Flash runs it after onLoadComplete, the old variables
-  there until then, and tells no onLoadInit, and in an unload it has
-  taken the children without a handler of their own by then;
+  `onUnload` or an onClipEvent (unload), Flash runs it after
+  onLoadComplete, the old variables there until then, and tells no
+  onLoadInit, where here it runs before onLoadStart; in an unload Flash
+  has taken the children without a handler of their own by then; a
+  reference from before a clip was emptied or filled finds nothing in
+  Flash once that clip is renamed, be it before or after, and the clip
+  here;
   `onLoadProgress` while a SWF streams in, and "LoadNeverCompleted",
   which a fetch of all or nothing never gives; `System.useCodepage`'s
   guess of a file's encoding; and a frame that imports, past the first:

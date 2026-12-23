@@ -30,8 +30,10 @@ import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { Avm1 } from "./avm1.js";
 import { formRequest } from "./globals/LoadVars.js";
+import { nativeOf } from "./globals/MovieClip.js";
 import type { Gathered } from "./imports.js";
 import { textFor } from "./net.js";
+import { atNamePath, type NamePath, namePathOf } from "./paths.js";
 import { CALL, NO_BLOCKS, NORMAL, Queued } from "./queue.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 
@@ -143,6 +145,11 @@ function within(previous: Promise<unknown>, ms: number): Promise<unknown> {
   return Promise.race([previous, passed]).finally(() => clearTimeout(timer));
 }
 
+const samePath = (a: NamePath, b: NamePath) =>
+  a.level === b.level &&
+  a.names.length === b.names.length &&
+  a.names.every((name, i) => name === b.names[i]);
+
 /** What a clip unloaded or in error shows: no frames, which it never enters. */
 const NO_FRAMES: Timeline = { ...EMPTY_TIMELINE, frameCount: 0 };
 
@@ -162,8 +169,8 @@ export class MovieLoads {
    * order asked.
    */
   private readonly arrivals = new WeakMap<object, Promise<void>>();
-  /** The clips a script unloaded since a frame's actions last ended, in order (unloadsAsked). */
-  private unloads: MovieClip[] = [];
+  /** Where the clips scripts asked to unload since unloadsAsked last ran were, in order. */
+  private unloads: NamePath[] = [];
 
   constructor(
     private readonly movie: Avm1,
@@ -373,8 +380,9 @@ export class MovieLoads {
   private begin(load: MovieLoad): boolean {
     const target = load.target;
     const face = target.avm1 ?? undefined;
-    if (this.unloads.includes(target)) {
-      this.unloads = this.unloads.filter((d) => d !== target);
+    const others = this.unloads.filter((path) => this.unloadAt(path) !== target);
+    if (others.length < this.unloads.length) {
+      this.unloads = others;
       this.unloaded(target);
     }
 
@@ -557,10 +565,11 @@ export class MovieLoads {
 
   /**
    * unloadMovie: what `d` shows unloaded as the frame's actions end, or for
-   * one a timer or an event asks for between frames, the next frame's
-   * (Flash Player 32): the code after it still finds all there. A load into
-   * it under way is cancelled: it tells of its start as it arrives, and no
-   * more.
+   * one a timer, a key or a listener asks for between frames, as the next
+   * frame's do or the pointer's next button event's, if that is first
+   * (Flash Player 32): the code after it still finds all there. What goes
+   * then is what is at `d`'s path of now, `d` or another. A load into `d`
+   * under way is cancelled: it tells of its start as it arrives, and no more.
    */
   unloadMovie(d: DisplayObject): void {
     if (!(d instanceof MovieClip)) {
@@ -576,12 +585,27 @@ export class MovieLoads {
       }
     }
 
-    if (!this.unloads.includes(d)) {
-      this.unloads.push(d);
+    const path = namePathOf(d, (o) => this.movie.levelOf(o));
+    if (!this.unloads.some((p) => samePath(p, path))) {
+      this.unloads.push(path);
     }
   }
 
-  /** A frame's actions have run: the clips a script unloaded since the last one's are emptied, in order. */
+  /** The clip an unload asked at `path` empties now: one removed, but kept its frame for unload handlers, is none. */
+  private unloadAt(path: NamePath): MovieClip | null {
+    const d = atNamePath(
+      path,
+      (n) => this.movie.level(n),
+      this.movie.version > 6,
+      (child) => !nativeOf(child)?.pending,
+    );
+    return d instanceof MovieClip ? d : null;
+  }
+
+  /**
+   * A frame's actions have run, or a button event's: the clips now where
+   * scripts asked to unload one since the last did are emptied, in order.
+   */
   unloadsAsked(): void {
     if (this.unloads.length === 0) {
       return;
@@ -590,8 +614,11 @@ export class MovieLoads {
     // One that their unload events ask for waits for the next frame.
     const asked = this.unloads;
     this.unloads = [];
-    for (const d of asked) {
-      this.unloaded(d);
+    for (const path of asked) {
+      const d = this.unloadAt(path);
+      if (d !== null) {
+        this.unloaded(d);
+      }
     }
   }
 
@@ -601,7 +628,8 @@ export class MovieLoads {
    * parent's SWF.
    */
   private unloaded(d: MovieClip): void {
-    if (this.movie.removed(d)) {
+    // A movie an AS3 Loader holds keeps its root, as Flash Player 32 keeps it.
+    if (this.movie.removed(d) || (this.movie.hosted && d === this.movie.root)) {
       return;
     }
 

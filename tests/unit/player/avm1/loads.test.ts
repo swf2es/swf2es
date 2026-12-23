@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type FetchRequest, platformCapabilities } from "../../../../packages/player/dist/hosts.js";
 import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
+import { flashAssembler, script } from "../../../avm1-script.ts";
+import * as w from "../../../swf-writer.ts";
 import { files, movie, play, take } from "./network.ts";
 
 test("the main SWF's URL query and flashvars are its root's variables before its first frame, the flashvars' names winning", async () => {
@@ -558,4 +560,85 @@ this.onEnterFrame = function () {
   }
 
   assert.deepEqual(lines, ["0 10", "10 10", "20 0", "30 0", "data 30 30", "30 30"]);
+});
+
+test("what scripts unloaded goes with the pointer's next button event; a key's, a field's and a listener's alone wait for the frame's end", async () => {
+  // As Flash Player 32's projector traces it, at a frame a second and the input between two.
+  const played = await play(
+    `var n = 0;
+ask = function (name) {
+  n++;
+  var clip = createEmptyMovieClip(name + n, 100 + n);
+  clip.onUnload = function () { trace("unload " + name); };
+  clip.unloadMovie();
+};
+var square = function (name, x) {
+  var clip = createEmptyMovieClip(name, 1 + x);
+  clip.beginFill(0);
+  clip.lineTo(9, 0);
+  clip.lineTo(9, 9);
+  clip.lineTo(0, 9);
+  clip._x = x;
+  return clip;
+};
+var asks = square("asks", 0);
+asks.onPress = function () { ask("press"); };
+asks.onRelease = function () { ask("release"); };
+square("idle", 10).onRollOver = function () { trace("over"); };
+createTextField("field", 60, 20, 0, 9, 9);
+field.type = "input";
+field.onSetFocus = function () { ask("focus"); };
+Mouse.addListener({onMouseDown: function () { ask("listener"); }});
+keyed.tabEnabled = false;
+stop();`,
+    {},
+    8,
+    [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "keyed",
+        clipActions: w.clipActions(8, [
+          {
+            events: 1 << 17,
+            key: 97,
+            actions: [...script(`_root.ask("key");`, 8)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+    ],
+  );
+  const { player } = played;
+  const pointer = player.pointer;
+  const keyboard = player.keyboard;
+  assert.ok(pointer && keyboard);
+  player.tick();
+  const press = (x: number) => {
+    pointer.handle("move", { x, y: 5 });
+    take(played);
+    pointer.handle("down", { x, y: 5, button: 0 });
+    const down = take(played);
+    pointer.handle("up", { x, y: 5, button: 0 });
+    const up = take(played);
+    player.tick();
+    return [down, up, take(played)];
+  };
+
+  assert.deepEqual(press(5), [["unload listener", "unload press"], ["unload release"], []]);
+  assert.deepEqual(press(15), [["unload listener"], [], []], "a clip of no onPress");
+  assert.deepEqual(press(25), [[], [], ["unload listener", "unload focus"]], "a field");
+  assert.deepEqual(press(35), [[], [], ["unload listener"]], "nothing");
+
+  keyboard.handle("down", { keyCode: 65, charCode: 97 });
+  assert.deepEqual(take(played), []);
+  player.tick();
+  assert.deepEqual(take(played), ["unload key"]);
+
+  // Tab's focus on the first in the order, and Enter's press of it.
+  keyboard.handle("down", { keyCode: 9, charCode: 9 });
+  keyboard.handle("down", { keyCode: 13, charCode: 13 });
+  assert.deepEqual(take(played), []);
+  player.tick();
+  assert.deepEqual(take(played), ["unload press", "unload release"]);
 });

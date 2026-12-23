@@ -2056,10 +2056,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** unloadMovie: what `d` shows unloaded and it left empty (loads.ts). */
   unloadMovie(d: DisplayObject): void {
-    // A movie an AS3 Loader holds keeps its root, as Flash Player 32 keeps it.
-    if (!(this.hosted && d === this.root)) {
-      this.loads.unloadMovie(d);
-    }
+    this.loads.unloadMovie(d);
+  }
+
+  /** What scripts have asked to unload by now unloaded (loads.ts). */
+  unloadsAsked(): void {
+    this.loads.unloadsAsked();
   }
 
   /** Level `n`'s clip, null where there is none. */

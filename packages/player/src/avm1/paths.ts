@@ -47,6 +47,26 @@ export function pathOf(d: DisplayObject, levelOf: LevelOf, hosted = false): stri
   return (hosted && level === 0 ? "_root" : `_level${level}`) + names;
 }
 
+/** A display object's names from its level, or from level 0 for one off the display list. */
+export interface NamePath {
+  level: number;
+  names: string[];
+}
+
+export function namePathOf(d: DisplayObject, levelOf: LevelOf): NamePath {
+  const names: string[] = [];
+  for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
+    const level = levelOf(o);
+    if (level !== null) {
+      return { level, names: names.reverse() };
+    }
+
+    names.push(o.name);
+  }
+
+  return { level: 0, names: names.reverse() };
+}
+
 /**
  * The slash path of `d`, `_target`'s: "/" for a level, `/a/b` below level
  * 0 and `_level1/a/b` below another, as Ruffle's slash_path has it.
@@ -56,30 +76,20 @@ export function slashPathOf(d: DisplayObject, levelOf: LevelOf): string {
     return "/";
   }
 
-  const names: string[] = [];
-  let level = 0;
-  for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
-    const n = levelOf(o);
-    if (n !== null) {
-      level = n;
-      break;
-    }
-
-    names.push(o.name);
-  }
-
-  return `${level === 0 ? "" : `_level${level}`}/${names.reverse().join("/")}`;
+  const { level, names } = namePathOf(d, levelOf);
+  return `${level === 0 ? "" : `_level${level}`}/${names.join("/")}`;
 }
 
 /**
  * The child of `d` named `name`, the lowest in depth of those that are, in
  * its case or, up to SWF 6, folded as Flash folds names (the corpus's
- * `swf6_case_insensitive`).
+ * `swf6_case_insensitive`); one `accept` refuses is passed by.
  */
 export function childByName(
   d: DisplayObject,
   name: string,
   caseSensitive: boolean,
+  accept?: (d: DisplayObject) => boolean,
 ): DisplayObject | null {
   if (!(d instanceof Container)) {
     return null;
@@ -91,7 +101,12 @@ export function childByName(
   const key = caseSensitive ? name : avm1.fold(name);
   for (const child of d.children) {
     const n = child.name;
-    if (n.length === key.length && n !== "" && (caseSensitive ? n : avm1.fold(n)) === key) {
+    if (
+      n.length === key.length &&
+      n !== "" &&
+      (caseSensitive ? n : avm1.fold(n)) === key &&
+      (accept === undefined || accept(child))
+    ) {
       return child;
     }
   }
@@ -119,6 +134,26 @@ export function atPath(
   let d: DisplayObject | null = level(hosted ? 0 : Number(match[1]));
   for (let i = 1; i < parts.length && d !== null; i++) {
     d = childByName(d, parts[i], caseSensitive);
+  }
+
+  return d;
+}
+
+/**
+ * What Flash Player 32 finds at a clip's names later: at each, the lowest
+ * child of that name `accept` takes. A last name of "", which only a
+ * script gives, finds what holds it, and one before the last nothing.
+ */
+export function atNamePath(
+  { level, names }: NamePath,
+  levelAt: (n: number) => DisplayObject | null,
+  caseSensitive: boolean,
+  accept: (d: DisplayObject) => boolean,
+): DisplayObject | null {
+  let d = levelAt(level);
+  const end = names[names.length - 1] === "" ? names.length - 1 : names.length;
+  for (let i = 0; i < end && d !== null; i++) {
+    d = childByName(d, names[i], caseSensitive, accept);
   }
 
   return d;
