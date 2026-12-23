@@ -1,0 +1,9 @@
+clear 1 2 4 7
+BASELINE true baseline
+BASELINE_CONSTRAINED true baselineConstrained
+BASELINE_EXTENDED true baselineExtended
+STANDARD true standard
+STANDARD_CONSTRAINED false undefined
+STANDARD_EXTENDED false undefined
+slots 4 false true
+after a push 5
