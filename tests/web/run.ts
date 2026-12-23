@@ -3472,6 +3472,18 @@ check(
       await until("/^\\d+\\.\\d \\/ \\d+(\\.\\d+)? fps$/.test(meterFigure('fps').textContent)");
       await until("/^\\d+\\.\\d fps$/.test(meterFigure('shown').textContent)");
       await until("/ ms, max /.test(meterFigure('frame').textContent)");
+      // The canvas's pixels, followed as the element changes size.
+      const resolution =
+        "(({ width, height }) => meterFigure('resolution').textContent === `${width} × ${height}`)(meterPlayer.gl.canvas)";
+      await until(resolution);
+      const wide = await call(evaluate, "meterPlayer.gl.canvas.width");
+      await call(
+        evaluate,
+        "meterPlayer.style.width = '100px', meterPlayer.style.height = '60px', true",
+      );
+      await until(`meterPlayer.gl.canvas.width !== ${wide} && ${resolution}`);
+      await call(evaluate, "meterPlayer.style.width = meterPlayer.style.height = '', true");
+      await until(`meterPlayer.gl.canvas.width === ${wide} && ${resolution}`);
 
       // Hidden again by its item, it hears, ticks and wraps nothing more.
       await open();
