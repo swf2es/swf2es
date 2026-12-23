@@ -12,6 +12,7 @@ import {
   Container,
   type DisplayObject,
   MovieClip,
+  takeSerial,
 } from "../display/display.js";
 import { type DisplayCharacter, type Library, libraryOf } from "../display/timeline.js";
 import type { Scripting } from "../scripting.js";
@@ -75,6 +76,7 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
 
     if (display instanceof MovieClip) {
       display.timelineChild = true;
+      display.madeAt = takeSerial();
       display.placeFirstFrame();
     }
   };
@@ -184,7 +186,7 @@ export function constructChild(
           throw refused.error;
         }
 
-        s.lifecycle.added(display);
+        s.lifecycle.added(display, true);
         return;
       }
     }
@@ -198,8 +200,9 @@ export function constructChild(
     object.$metaData = metaData;
   }
 
+  s.lifecycle.added(display, true);
+  // After its events, whose listeners do not find the property yet (`playhead-events`).
   named(object);
-  s.lifecycle.added(display);
 }
 
 function readMetaData(s: Scripting, raw: Uint8Array): avm2.Value {
@@ -249,6 +252,99 @@ export function constructScriptPlaced(s: Scripting, from: number): void {
   }
 }
 
+type Pending = Scripting["toConstruct"][number];
+
+/** One of a container's children that is pending or, without a character, holds one that is. */
+interface Listed {
+  display: DisplayObject;
+  character?: DisplayCharacter;
+}
+
+/** Whether `pending` are all one container's, in its children's order, as a clip's tags mostly have them. */
+function inOrder(pending: readonly Pending[]): boolean {
+  const parent = pending[0].display.parent;
+  if (parent === null) {
+    return false;
+  }
+
+  let last = parent.placeOf(pending[0].display);
+  for (let i = 1; i < pending.length; i++) {
+    const { display } = pending[i];
+    if (display.parent !== parent) {
+      return false;
+    }
+
+    const place = parent.placeOf(display);
+    if (place < last) {
+      return false;
+    }
+
+    last = place;
+  }
+
+  return true;
+}
+
+/**
+ * `pending` in the display list's order, which Flash walks to make alive
+ * what a tick's frames placed, however the clips advanced and their tags
+ * came (`advance-order`, `playhead-events`); what is off the list after
+ * it, the newest first. The walk goes only where one is.
+ */
+function inListOrder(s: Scripting, pending: Pending[]): void {
+  if (inOrder(pending)) {
+    return;
+  }
+
+  const under = new Map<DisplayObject, Listed[]>();
+  const roots: Listed[] = [];
+  /** The list `o` goes in, its parent's, itself put in its own parent's as it is made. */
+  const siblingsOf = (o: DisplayObject): Listed[] => {
+    const parent = o.parent;
+    if (parent === null) {
+      return roots;
+    }
+
+    let siblings = under.get(parent);
+    if (siblings === undefined) {
+      siblings = [];
+      under.set(parent, siblings);
+      siblingsOf(parent).push({ display: parent });
+    }
+
+    return siblings;
+  };
+
+  // A clip's own come in a row.
+  let siblings = siblingsOf(pending[0].display);
+  for (let i = 0; i < pending.length; i++) {
+    const { display } = pending[i];
+    if (i > 0 && display.parent !== pending[i - 1].display.parent) {
+      siblings = siblingsOf(display);
+    }
+
+    siblings.push(pending[i]);
+  }
+
+  let count = 0;
+  const visit = (listed: Listed[]) => {
+    for (const one of listed) {
+      if (one.character !== undefined) {
+        pending[count++] = one as Pending;
+        continue;
+      }
+
+      const children = under.get(one.display) as Listed[];
+      (one.display as Container).sortByPlace(children);
+      visit(children);
+    }
+  };
+  roots.sort(({ display: a }, { display: b }) =>
+    a === s.stage ? -1 : b === s.stage ? 1 : b.serial - a.serial,
+  );
+  visit(roots);
+}
+
 /**
  * The construct phase: what the frames placed is made alive after
  * ENTER_FRAME, before frameConstructed, or as a goto's cycle begins;
@@ -258,6 +354,10 @@ export function constructScriptPlaced(s: Scripting, from: number): void {
  * are still made.
  */
 export function constructPending(s: Scripting): void {
+  if (s.toConstruct.length > 1) {
+    inListOrder(s, s.toConstruct);
+  }
+
   for (let next = s.toConstruct.shift(); next; next = s.toConstruct.shift()) {
     if (!next.display.object && next.display.parent) {
       try {

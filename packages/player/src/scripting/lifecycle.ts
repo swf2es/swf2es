@@ -126,9 +126,10 @@ export class Lifecycle {
   /**
    * `display` has a parent now: ADDED to it, bubbling, and, if it is on
    * the display list, ADDED_TO_STAGE to it and each descendant, in tree
-   * order, as Flash dispatches them.
+   * order, as Flash dispatches them; to it alone where a timeline `placed`
+   * it, as what is in it was told as its constructor made or added it.
    */
-  added(display: DisplayObject): void {
+  added(display: DisplayObject, placed = false): void {
     const entry = display.orphanEntry as Orphan | null;
     if (entry !== null) {
       this.dropOrphan(entry, display);
@@ -151,7 +152,11 @@ export class Lifecycle {
 
     this.dispatch(display.object, "added", true);
     if (checkedAt === parentage.changes ? attached : this.onStage(display)) {
-      this.dispatchUnder(display, "addedToStage");
+      if (placed) {
+        this.dispatch(display.object, "addedToStage", false);
+      } else {
+        this.dispatchUnder(display, "addedToStage");
+      }
     }
   }
 
@@ -188,10 +193,29 @@ export class Lifecycle {
     }
 
     if (byTimeline && parent && display.timelineNamed) {
-      const name = avm2.qname(avm2.publicNs, display.name);
-      if (this.s.rt.getProperty(parent, name) === display.object) {
-        this.s.rt.setProperty(parent, name, null);
-      }
+      this.clearProperty(parent, display.name);
+    }
+  }
+
+  /**
+   * `parent`'s property of a child the timeline took off, set to null as
+   * Flash does: read first, and let be where it has none, as one a script
+   * deleted, or where reading it throws, which nobody hears of; whatever a
+   * script gave it since goes too (`playhead-events`, the corpus's
+   * `remove_child_clear_field`).
+   */
+  private clearProperty(parent: AsObject, name: string): void {
+    const rt = this.s.rt;
+    const property = avm2.qname(avm2.publicNs, name);
+    let value: avm2.Value;
+    try {
+      value = rt.getProperty(parent, property);
+    } catch {
+      return;
+    }
+
+    if (value !== null && value !== undefined) {
+      rt.setProperty(parent, property, null);
     }
   }
 

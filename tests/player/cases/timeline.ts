@@ -53,6 +53,99 @@ function rewinds(as3: boolean): Uint8Array {
   });
 }
 
+// Clips in clips, x and y in m, and n, whose frame 2 takes a child off and
+// places two, the deeper first; and one of 5 frames, whose children change
+// names and depths. For scripts/PlayheadEvents.as.
+function playheadEvents(abc: Uint8Array): Uint8Array {
+  const show = w.showFrame();
+  const place = (depth: number, character: number, name: string) =>
+    w.place({ depth, character, name });
+  const level = (prefix: string, inner: Uint8Array[] = []) => [
+    place(5, 1, `${prefix}gone`),
+    ...inner,
+    show,
+    w.remove(5),
+    place(9, 2, `${prefix}late`),
+    place(1, 2, `${prefix}early`),
+    show,
+  ];
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 24,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [show, w.end()]),
+      w.sprite(2, 1, [place(4, 1, "in4"), place(2, 1, "in2"), show, w.end()]),
+      w.sprite(3, 2, [...level("x"), w.end()]),
+      w.sprite(4, 2, [...level("y"), w.end()]),
+      w.sprite(5, 2, [...level("m", [place(7, 4, "y"), place(6, 3, "x")]), w.end()]),
+      w.sprite(6, 2, [...level("n"), w.end()]),
+      w.sprite(7, 5, [
+        place(1, 1, "a"),
+        place(2, 1, "b"),
+        show,
+        w.place({ depth: 2, move: true, name: "moved", matrix: { tx: 20, ty: 0 } }),
+        w.remove(1),
+        place(3, 1, "c"),
+        place(1, 1, "d"),
+        show,
+        w.remove(2),
+        show,
+        place(2, 1, "e"),
+        show,
+        show,
+        w.end(),
+      ]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Kid"],
+        [2, "Holder"],
+        [7, "Named"],
+      ]),
+      ...level("r", [place(7, 6, "n"), place(6, 5, "m"), place(8, 7, "named")]),
+      ...Array.from({ length: 22 }, () => show),
+      w.end(),
+    ],
+  });
+}
+
+// A symbol of two frames, the second with another child, for scripts/AdvanceOrder.as.
+function advanceOrder(abc: Uint8Array): Uint8Array {
+  const show = w.showFrame();
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [show, w.end()]),
+      w.sprite(2, 1, [show, w.end()]),
+      w.sprite(3, 2, [
+        w.place({ depth: 1, character: 1, name: "kid" }),
+        show,
+        w.remove(1),
+        w.place({ depth: 2, character: 2 }),
+        show,
+        w.end(),
+      ]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [2, "Late"],
+        [3, "Two"],
+      ]),
+      show,
+      w.end(),
+    ],
+  });
+}
+
 // A linked clip has a button whose up state is a clip. Constructing that
 // button runs its state scripts before the linked clip finishes constructing.
 function buttonFirstFrame(abc: Uint8Array): Uint8Array {
@@ -2099,6 +2192,26 @@ export const timelineCases: PlayerCase[] = [
     capture: [1, 2, 3, 4],
     tolerance: 0,
     maxOutliers: 0,
+  },
+  {
+    name: "playhead-events",
+    swf: playheadEvents,
+    script: "PlayheadEvents",
+    frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "advance-order",
+    swf: advanceOrder,
+    script: "AdvanceOrder",
+    frames: 24,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
   },
   {
     name: "fresh-clips",

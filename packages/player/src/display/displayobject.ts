@@ -178,6 +178,11 @@ export interface AdvanceWatch {
 /** The AdvanceWatch of the advances that run, or null. */
 export const advancing: { watch: AdvanceWatch | null } = { watch: null };
 
+/** A serial no display object has, later than all so far: one's time that is not when it was made (MovieClip.madeAt). */
+export function takeSerial(): number {
+  return made++;
+}
+
 /** How many display objects have been made: one made from now on has this serial or a later one. */
 export function serials(): number {
   return made;
@@ -1089,10 +1094,15 @@ export class DisplayObject {
     this.invalidate(TRANSFORM);
   }
 
-  /** Apply record `i` of `places`: its transform, colour, name and visibility; to one a script transformed, its name and clip depth only. */
+  /**
+   * Apply record `i` of `places`: its transform, colour, name and
+   * visibility; to one a script transformed, its name and clip depth only.
+   * An AS3 child keeps the name it was made with, whatever name a move or
+   * a loop's place gives it (`playhead-events`).
+   */
   applyPlace(places: Places, i: number): void {
     const name = places.name(i);
-    if (name !== null) {
+    if (name !== null && this.object === null) {
       this.name = name;
       this.timelineNamed = true;
     }

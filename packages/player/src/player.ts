@@ -725,10 +725,10 @@ export class Player {
   }
 
   /**
-   * The next frame: every clip advances, those on the display list, parents
-   * before children, loaded SWFs' too, and the orphans a script took off it,
-   * which play on; all of them, found first, so that one a parent's frame
-   * takes off still has its frame, as in Flash; those whose advance does
+   * The next frame: every clip advances, the newest first, those on the
+   * display list, loaded SWFs' too, and the orphans a script took off it,
+   * which play on; all of them, found first, so that one a frame or a
+   * script takes off still has its frame, as in Flash; those whose advance does
    * something, which the others would not change (display/advance.ts).
    * Then the frame's scripts. A batch defers rendering until its last
    * frame has played.

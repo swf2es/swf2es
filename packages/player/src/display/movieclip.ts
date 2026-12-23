@@ -181,6 +181,13 @@ export class MovieClip extends Container {
   queuedGoto: number | null = null;
   /** Whether that goto plays or stops the clip, as it happens, not as it is asked for. */
   queuedPlay = false;
+  /**
+   * When Flash made it, a serial, which has the last made advance first
+   * (display/advance.ts): its own, but for one a timeline placed, which
+   * Flash makes with its first frame's children before it goes on to the
+   * next tag, and the player after the frame's (Library.placed).
+   */
+  madeAt = this.serial;
   private skipStamp = -1;
   /** The pass of the frame's advance walk that listed it last (display/advance.ts). */
   listedFor = -1;
@@ -548,6 +555,7 @@ export class MovieClip extends Container {
     const target = Math.max(1, Math.min(frame, this.totalFrames));
     const from = this.currentFrame;
     const rewind = target < from;
+    const avm1 = this.library.avm1;
 
     // A goto past the last frame reads its definitions without queueing its frame actions (adl).
     if (target !== from) {
@@ -578,8 +586,13 @@ export class MovieClip extends Container {
 
         if (kind === REMOVE) {
           jumps.delete(store.args[c]);
-          // Going forward, a removal between the frames takes effect.
+          // Going forward, a removal between the frames takes effect, told of on the frame before
+          // the one it is in, as if played there (`playhead-events`).
           if (!rewind) {
+            if (!avm1) {
+              this.currentFrame = f - 1;
+            }
+
             this.removeAtDepth(store.args[c]);
           }
 
@@ -655,7 +668,12 @@ export class MovieClip extends Container {
     // Ruffle removes.
     const kept = new Set<number>();
     if (rewind) {
-      const avm1 = this.library.avm1;
+      // It is on the frame already as what goes is told REMOVED, where going forward it still is
+      // on the one before.
+      if (!avm1) {
+        this.currentFrame = target;
+      }
+
       for (const child of [...this.children]) {
         const depth = child.depth;
         if (depth === null) {
@@ -789,13 +807,12 @@ export class MovieClip extends Container {
     // timeline's own characters alone, no symbol by class name, so the library is its own.
     this.named(anew, places, made);
     if (this.library.constructPlaced) {
-      this.library.constructPlaced(placed);
-    } else if (this.library.avm1 && target !== from) {
+      this.library.constructPlaced(byDepth(placed));
+    } else if (avm1 && target !== from) {
       // As playing would order them: the children placed before the frame
       // run their first frames, then the frame's places and actions in tag
       // order, a place's child its first frame, the actions queued (adl); a
       // frame past the last queues none (Ruffle's run_goto).
-      const avm1 = this.library.avm1;
       const pending = new Map<DisplayObject, DisplayCharacter>();
       for (const { display, character } of placed) {
         if (display.placeFrame < target) {
@@ -849,6 +866,7 @@ export class MovieClip extends Container {
     // One at a time: a constructor that throws stops here, as its error stops the frame.
     const outer = this.makingChildren;
     this.makingChildren = true;
+    byDepth(this.held);
     try {
       for (let next = this.held.shift(); next; next = this.held.shift()) {
         if (!next.display.object && next.display.parent === this) {
@@ -963,9 +981,43 @@ export class MovieClip extends Container {
       return;
     }
 
-    this.currentFrame++;
-    this.runFrame(this.currentFrame, "frame");
+    const from = this.currentFrame;
+    const frame = from + 1;
+    if (avm1) {
+      this.currentFrame = frame;
+      this.runFrame(frame, "frame");
+      return;
+    }
+
+    // Flash is still on the frame before as the frame's tags run: a listener of a child they take
+    // off finds it there, and its goto starts from there. One that sent the clip on has it stay;
+    // one that sent it back has it play on to this frame all the same (`playhead-events`).
+    try {
+      this.runFrame(frame, "frame");
+    } finally {
+      if (this.currentFrame === from) {
+        this.currentFrame = frame;
+      }
+    }
+
+    if (this.currentFrame < from) {
+      this.gotoFrame(frame, true);
+    }
   }
+}
+
+/**
+ * What a frame placed in its children's order, sorted in place: Flash makes
+ * them alive by depth, whatever the order of their tags (`playhead-events`).
+ */
+function byDepth<T extends { display: DisplayObject }>(placed: T[]): T[] {
+  for (let i = 1; i < placed.length; i++) {
+    if ((placed[i - 1].display.depth ?? 0) > (placed[i].display.depth ?? 0)) {
+      return placed.sort((a, b) => (a.display.depth ?? 0) - (b.display.depth ?? 0));
+    }
+  }
+
+  return placed;
 }
 
 /**

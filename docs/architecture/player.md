@@ -217,32 +217,46 @@ that fails leaves unused, as Flash Player 32's projector and adl number
 them (`tests/unit/player/scripting/name-order.ts`). A timeline child the
 SWF names takes none, nor does the main SWF's root, `root1`, and the
 stage has no name (`instance-names`).
-Only a name from the SWF gives its parent a property of it.
+Only a name from the SWF gives its parent a property of it, set once the
+child's `ADDED` and `ADDED_TO_STAGE` are told, so their listeners do not
+find it yet, and to null as the timeline takes the child off, whatever a
+script gave it since, but one it deleted. An AS3 child keeps the name it was
+made with: a tag that moves it, or a loop's place that keeps it, names it
+anew to no effect (`playhead-events`).
 
 ## The frame
 
-A frame runs in the order Flash runs one, which the Flash oracle fixed
-case by case: the timelines advanced, which places children and
-constructs their classes as it goes; `ENTER_FRAME`; `FRAME_CONSTRUCTED`;
-the frame scripts `addFrameScript` registered, once for each frame a clip
-enters and again for what a script's goto changes; `EXIT_FRAME`; `RENDER`
-when a script invalidated the stage; then the frame is drawn. The first
-frame, after the document class is constructed, has no `ENTER_FRAME`
-(`events`). The frame events are broadcasts: each display object that
-listens hears its own, on the display list or not, in the order the
-objects first listened, with no capture or bubble phase. And `SymbolClass`
-binds its classes after an eager `DoABC` has run its initializer, so an
-instance that initializer makes of a bound class has no timeline children,
-and one the constructor makes has (`init`). A goto a frame script asks for
-waits until the script returns: `currentFrame` and the children read as
-before it through the rest of the script, then the jump happens and the
-frame it lands on has its script run in the same phase (`gotos`), before
-the script of any child the jump placed, which is constructed with its
-parent already on the landing frame (`gotoChild`); a goto from anywhere
-else happens at once. All the timelines advance before any frame script
-runs, parents' scripts before their children's (`nested`); the clips
-whose scripts are to run are fixed as the phase begins, so one a script
-removes still runs its own (`loads`, `orphans`).
+A frame runs in the order Flash runs one, which the Flash oracle fixed case
+by case: the timelines advanced, which places children and constructs their
+classes as it goes; `ENTER_FRAME`; `FRAME_CONSTRUCTED`; the frame scripts
+`addFrameScript` registered, once for each frame a clip enters and again for
+what a script's goto changes; `EXIT_FRAME`; `RENDER` when a script
+invalidated the stage; then the frame is drawn. The first frame, after the
+document class is constructed, has no `ENTER_FRAME` (`events`). Flash keeps
+one list of all its clips, whatever the display list holds them in, and
+advances them the last made first: a timeline's as its tags place them, a
+placed clip's first frame's children before the next tag, one that is a
+state of two buttons once, one off the list among them (`advance-order`). A
+clip's `currentFrame` moves once its frame's tags have run: a `REMOVED`
+listener reads the frame before, on the clip and those it is in, and a goto
+it asks for starts from there. A goto forward runs each frame's tags so, and
+a rewind reads the frame it goes to already. What the frames placed is then
+constructed down the display list, in its children's order, whatever order
+it was placed in (`playhead-events`). The frame events are broadcasts: each
+display object that listens hears its own, on the display list or not, in
+the order the objects first listened, with no capture or bubble phase. And
+`SymbolClass` binds its classes after an eager `DoABC` has run its
+initializer, so an instance that initializer makes of a bound class has no
+timeline children, and one the constructor makes has (`init`). A goto a
+frame script asks for waits until the script returns: `currentFrame` and the
+children read as before it through the rest of the script, then the jump
+happens and the frame it lands on has its script run in the same phase
+(`gotos`), before the script of any child the jump placed, which is
+constructed with its parent already on the landing frame (`gotoChild`); a
+goto from anywhere else happens at once. All the timelines advance before
+any frame script runs, parents' scripts before their children's (`nested`);
+the clips whose scripts are to run are fixed as the phase begins, so one a
+script removes still runs its own (`loads`, `orphans`).
 
 So are the scripts the walk runs. A script `addFrameScript` registers for
 the frame its clip is on while frame scripts run is not the walk's: the

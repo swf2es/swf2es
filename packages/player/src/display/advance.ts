@@ -1,9 +1,11 @@
 // The frame's advance walk (Player.tick): the clips on the display list and
 // among the orphans whose advance does something, found before any of them
-// advances, in tree order, the stage's first, then the orphans' newest
-// first. Most clips do nothing as they advance, stopped or of one frame, so
-// the walk goes only where a mark (DisplayObject.advanceDue) says such a
-// clip may be, as the rounds of frame scripts go by theirs (scriptsDue).
+// advances, each to advance once, the one made last first: Flash keeps one
+// list of all its clips, whatever the display list has them in
+// (`advance-order`). Most clips do nothing as they advance, stopped or of
+// one frame, so the walk goes only where a mark (DisplayObject.advanceDue)
+// says such a clip may be, as the rounds of frame scripts go by theirs
+// (scriptsDue).
 // Its list is the walk of every clip less those whose advance would do
 // nothing as it walks. One of those matters only if it comes to do
 // something before its turn, which a script among the advances may make
@@ -55,6 +57,9 @@ export class AdvanceWalk {
   private idle: AdvancePhase | null = new AdvancePhase();
   private clips: (MovieClip | null)[] = [];
   private count = 0;
+  /** The time the clip listed last was made at, and whether each so far was made after the one before it. */
+  private lastMade = -1;
+  private oldestFirst = true;
   private pass = 0;
   /** Scripting.frames, which a clip that sits out a frame was stamped with (MovieClip.skipsAfter). */
   private frames = -1;
@@ -107,7 +112,7 @@ export class AdvanceWalk {
         }
 
         // The rest as the walk of all would have them; the list's own, failing that.
-        const rest = phase.after(clip, occurrence(clips, i));
+        const rest = phase.after(clip);
         if (rest !== null) {
           for (let k = 0; k < rest.length; k++) {
             rest[k].advance();
@@ -192,15 +197,20 @@ export class AdvanceWalk {
   ): number {
     this.clips = clips;
     this.count = 0;
+    this.lastMade = -1;
+    this.oldestFirst = true;
     this.visit(root);
     orphans?.eachOrphanRoot(this.visitOrphan, false, true);
-    return this.count;
+    return newestFirst(clips, this.count, this.oldestFirst);
   }
 
   /** `clip` on the list, marked as on this walk's (MovieClip.listedFor). */
   private list(clip: MovieClip): void {
     clip.listedFor = this.pass;
     this.clips[this.count++] = clip;
+    const made = clip.madeAt;
+    this.oldestFirst &&= made > this.lastMade;
+    this.lastMade = made;
   }
 
   private readonly visitOrphan = (o: DisplayObject): void => {
@@ -325,7 +335,7 @@ export class AdvanceWalk {
     };
     collect(root);
     orphans?.eachOrphanRoot(collect);
-    return count;
+    return newestFirst(clips, count);
   }
 }
 
@@ -339,16 +349,38 @@ function settle(o: DisplayObject, due: boolean): void {
   }
 }
 
-/** Which time `clips[i]` is there from the first: a button's state shared with another is walked from each. */
-function occurrence(clips: readonly (MovieClip | null)[], i: number): number {
-  let n = 0;
-  for (let k = 0; k <= i; k++) {
-    if (clips[k] === clips[i]) {
-      n++;
+/**
+ * The first `count` of `clips` newest first in place, each once, as a
+ * button's state shared with another is found from each: how many are left.
+ * Found in tree order they are most often `oldestFirst`, those in a clip
+ * after it, and need only be turned round.
+ */
+function newestFirst(
+  clips: (MovieClip | null)[],
+  count: number,
+  oldestFirst: boolean = false,
+): number {
+  if (oldestFirst) {
+    for (let i = 0, k = count - 1; i < k; i++, k--) {
+      const clip = clips[i];
+      clips[i] = clips[k];
+      clips[k] = clip;
+    }
+
+    return count;
+  }
+
+  const sorted = clips.slice(0, count) as MovieClip[];
+  sorted.sort((a, b) => b.madeAt - a.madeAt);
+  let kept = 0;
+  for (let i = 0; i < count; i++) {
+    if (i === 0 || sorted[i] !== sorted[i - 1]) {
+      clips[kept++] = sorted[i];
     }
   }
 
-  return n;
+  clips.fill(null, kept, count);
+  return kept;
 }
 
 // The log's entries (AdvancePhase).
@@ -486,19 +518,14 @@ class AdvancePhase implements AdvanceWatch {
   }
 
   /**
-   * The clips the walk of all found after the `n`th time it found `clip`,
-   * found again, which the tick advances in place of the rest of its list;
-   * null where it is not there, which cannot be, and the list goes on.
+   * The clips the walk of all found after `clip`, found again, which the
+   * tick advances in place of the rest of its list; null where it is not
+   * there, which cannot be, and the list goes on.
    */
-  after(clip: MovieClip, n: number): MovieClip[] | null {
+  after(clip: MovieClip): MovieClip[] | null {
     const found = this.foundAgain();
-    for (let k = 0; k < found.length; k++) {
-      if (found[k] === clip && --n === 0) {
-        return found.slice(k + 1);
-      }
-    }
-
-    return null;
+    const at = found.indexOf(clip);
+    return at < 0 ? null : found.slice(at + 1);
   }
 
   /**
@@ -631,11 +658,11 @@ class AdvancePhase implements AdvanceWatch {
       }
     }
 
-    roots.sort((a, b) => b.serial - a.serial);
     for (let i = 0; i < roots.length; i++) {
       visit(roots[i]);
     }
 
+    found.length = newestFirst(found, found.length);
     return found;
   }
 }

@@ -153,6 +153,27 @@ export class Container extends DisplayObject {
     return index < 0 ? length : index;
   }
 
+  /** What tells whether `child`, one of its own, is before another: its depth where all have one, else its index. */
+  placeOf(child: DisplayObject): number {
+    return this.inDepthOrder ? (child.depth as number) : this.children.indexOf(child);
+  }
+
+  /** `some` of its children, sorted as it has them. */
+  sortByPlace(some: { display: DisplayObject }[]): void {
+    if (some.length < 2) {
+      return;
+    }
+
+    if (this.inDepthOrder) {
+      some.sort((a, b) => (a.display.depth as number) - (b.display.depth as number));
+      return;
+    }
+
+    // Each found once: a search among many children, and a sort asks of one again and again.
+    const places = new Map(some.map(({ display }) => [display, this.children.indexOf(display)]));
+    some.sort((a, b) => (places.get(a.display) as number) - (places.get(b.display) as number));
+  }
+
   removeAtDepth(depth: number): DisplayObject | null {
     const child = this.depths.get(depth);
     if (!child) {
