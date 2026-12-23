@@ -373,7 +373,7 @@
   "avm1/loadvariables_method": {"matched":7,"lines":7,"traced":7,"error":null},
   "avm1/loadvariablesnum": {"matched":2,"lines":2,"traced":2,"error":null},
   "avm1/loadvars_tostring": {"matched":5,"lines":5,"traced":5,"error":null},
-  "avm1/local_to_global": {"matched":19,"lines":50,"traced":50,"error":null},
+  "avm1/local_to_global": {"matched":50,"lines":50,"traced":50,"error":null},
   "avm1/localconnection": {"matched":580,"lines":580,"traced":580,"error":null},
   "avm1/localconnection_properties": {"matched":8,"lines":8,"traced":8,"error":null},
   "avm1/localconnection_top_level": {"matched":7,"lines":7,"traced":7,"error":null},

@@ -19,6 +19,7 @@ import {
   TextObject,
 } from "../display/display.js";
 import { apply, invert } from "../display/geometry.js";
+import { pictureDrawn } from "../display/picture.js";
 import { type Drag, dragTo } from "../input/drag.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";
@@ -258,8 +259,10 @@ export class Avm1Pointer implements Pointer {
     if (type === "leave") {
       this.beforePress = null;
       if (!this.held) {
+        const hover = this.hover;
         this.last = null;
         this.send(this.hoverTo(null, []));
+        this.hovered(hover);
       }
 
       return;
@@ -286,6 +289,7 @@ export class Avm1Pointer implements Pointer {
     this.dragged();
     // A canceled touch lets go without activating a button or a menu item.
     const target = p.canceled ? null : this.pick(p.x, p.y);
+    const hovered = this.hover;
     const before = this.beforePress;
     this.beforePress = null;
     const events: ButtonEvent[] = [];
@@ -377,6 +381,8 @@ export class Avm1Pointer implements Pointer {
       this.send(events);
     }
 
+    this.hovered(hovered);
+
     // After the input and what it ran, as Ruffle resets the focus's highlight; a rectangle
     // hidden so draws again, a move included.
     const tracker = this.avm1.focusTracker;
@@ -409,6 +415,14 @@ export class Avm1Pointer implements Pointer {
     }
 
     this.send(this.hoverTo(this.pick(p.x, p.y), []));
+    this.hovered(hover);
+  }
+
+  /** Flash draws the stage as what is under the pointer changes from `was`, once the handlers have run. */
+  private hovered(was: DisplayObject | null): void {
+    if (this.hover !== was) {
+      pictureDrawn();
+    }
   }
 
   /**
@@ -613,7 +627,7 @@ export class Avm1Pointer implements Pointer {
 
     if ((mode === "wheel" || mode === "scroll") && d instanceof TextObject) {
       return (mode === "wheel" || d.selectable) &&
-        hitsOwnPoint(d, x, y, this.stage, this.avm1.quality, true)
+        hitsOwnPoint(d, x, y, this.stage, this.avm1.quality)
         ? d
         : null;
     }
@@ -673,7 +687,7 @@ export class Avm1Pointer implements Pointer {
       child ??
       ((mode === "drop" || mode === "wheel") &&
       d.drawing !== null &&
-      hitsOwnPoint(d, x, y, this.stage, this.avm1.quality, true)
+      hitsOwnPoint(d, x, y, this.stage, this.avm1.quality)
         ? d
         : null)
     );
@@ -700,7 +714,7 @@ export class Avm1Pointer implements Pointer {
           if (found) {
             return found;
           }
-        } else if (hitsOwnPoint(child, x, y, this.stage, this.avm1.quality, true)) {
+        } else if (hitsOwnPoint(child, x, y, this.stage, this.avm1.quality)) {
           for (let owner: DisplayObject | null = d; owner; owner = owner.parent) {
             if (owner instanceof MovieClip) {
               return owner;

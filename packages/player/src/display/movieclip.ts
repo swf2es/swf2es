@@ -9,10 +9,12 @@ import {
   CLIP,
   CONTENT,
   type DisplayObject,
+  LOCAL_MATRIX,
   markAdvanceDue,
   markScriptsDue,
   scriptWork,
 } from "./displayobject.js";
+import { sameLinear } from "./geometry.js";
 import { construct, displayFor } from "./instantiate.js";
 import {
   ACTIONS,
@@ -98,14 +100,47 @@ function swap(existing: DisplayObject, character: Character): void {
   if (character.type === "morph") {
     existing.takeMorph(character);
   } else if (character.type === "shape") {
-    existing.morph = null;
-    existing.shape = character;
+    existing.takeShape(character);
   } else {
     return;
   }
 
   existing.character = character;
   existing.invalidate(CONTENT);
+}
+
+/**
+ * A rewind's place, `i` of `places`, for a child the rewind keeps. A Shape,
+ * a MorphShape or a StaticText it changes is made anew in Flash as far as
+ * a script's shape test can tell: it is in no picture until it is drawn.
+ */
+function replaceOnRewind(
+  existing: DisplayObject,
+  character: Character | undefined,
+  places: Places,
+  i: number,
+): void {
+  const { character: was, ratio } = existing;
+  const before = existing[LOCAL_MATRIX];
+  if (character) {
+    swap(existing, character);
+  }
+
+  existing.applyPlace(places, i);
+  if (!(existing instanceof ShapeObject || existing instanceof StaticTextObject)) {
+    return;
+  }
+
+  const after = existing[LOCAL_MATRIX];
+  if (
+    existing.character !== was ||
+    existing.ratio !== ratio ||
+    !sameLinear(before, after) ||
+    before.tx !== after.tx ||
+    before.ty !== after.ty
+  ) {
+    existing.unpictured();
+  }
 }
 
 function sameBounds(a: ShapeCharacter, b: ShapeCharacter): boolean {
@@ -792,11 +827,7 @@ export class MovieClip extends Container {
       const id = place >= 0 ? scratch.character(place) : -1;
       if (existing && kept.has(depth) && place >= 0) {
         const character = id < 0 ? undefined : this.library.characters.get(id);
-        if (character) {
-          swap(existing, character);
-        }
-
-        existing.applyPlace(scratch, place);
+        replaceOnRewind(existing, character, scratch, place);
         continue;
       }
 
@@ -841,7 +872,12 @@ export class MovieClip extends Container {
       }
 
       const same = existing?.character === character;
-      if (existing && (rewind ? same : scratch.move(place))) {
+      if (existing && rewind && same) {
+        replaceOnRewind(existing, character, scratch, place);
+        continue;
+      }
+
+      if (existing && !rewind && scratch.move(place)) {
         swap(existing, character);
         existing.applyPlace(scratch, place);
         continue;

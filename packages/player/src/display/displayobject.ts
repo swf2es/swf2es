@@ -11,6 +11,7 @@ import { type Filter, filterOfSwf } from "./filters.js";
 import { type Rect, sameLinear, shifted } from "./geometry.js";
 import { compose3D, decompose3D, identity3D } from "./matrix3d.js";
 import { placedInPerspective } from "./perspective.js";
+import { type FirstTest, pictures } from "./picture.js";
 import { type Places, SHARED_MATRIX } from "./places.js";
 import type { Character } from "./timeline.js";
 
@@ -456,6 +457,18 @@ export class DisplayObject {
     }
   }
 
+  /**
+   * Its matrix as the stage was last drawn, for one that has moved since,
+   * noted as it first did, on the clock of pictures (picture.ts); null for
+   * one put on the list since, which is in no picture.
+   */
+  drawnMatrix: Readonly<Matrix> | null = null;
+  movedAt = 0;
+  /** When it was first shown since the stage was last drawn, on that clock, or hidden, less than 0. */
+  turnedAt = 0;
+  /** Where a script's shape test met it, in no picture. */
+  firstTest: FirstTest | null = null;
+
   private _scaleX = 1;
   private _scaleY = 1;
   private _rotation = 0;
@@ -653,6 +666,10 @@ export class DisplayObject {
   }
 
   setVisible(visible: boolean): void {
+    if (visible !== this.visible && Math.abs(this.turnedAt) <= pictures.drawnAt) {
+      this.turnedAt = visible ? pictures.clock : -pictures.clock;
+    }
+
     this.visible = visible;
     this.invalidate(TRANSFORM | VISIBILITY);
   }
@@ -849,6 +866,25 @@ export class DisplayObject {
   }
 
   /**
+   * Its matrix is about to be another, which whoever sets it tells: where
+   * it was last drawn is noted, for a script's shape tests (picture.ts). By
+   * reference, as a matrix is replaced and never written into. `from` is
+   * that matrix, where it is at hand.
+   */
+  moving(from: Readonly<Matrix> | null = null): void {
+    if (this.movedAt <= pictures.drawnAt) {
+      this.drawnMatrix = from ?? this[LOCAL_MATRIX];
+      this.movedAt = pictures.clock;
+    }
+  }
+
+  /** Put on a display list, or made anew there, it is in no picture until it is drawn, nor is anything in it. */
+  unpictured(): void {
+    this.drawnMatrix = null;
+    this.movedAt = pictures.clock;
+  }
+
+  /**
    * The matrix set whole, and taken apart on demand: the scales are its
    * columns' lengths, the rotation the first column's angle, the skew the
    * second's beyond that. A negative scale set as such is not recovered: a
@@ -860,9 +896,15 @@ export class DisplayObject {
 
   /** Keep a matrix by reference. Timeline placements can share it until a setter replaces it. */
   private adoptMatrix(m: Readonly<Matrix>, shared: boolean): void {
+    const from = this[LOCAL_MATRIX];
     // Out of 3D, or scaled, turned or skewed, it may draw otherwise than moved.
     const flat = this.space === null;
-    const move = flat && sameLinear(this[LOCAL_MATRIX], m);
+    const move = flat && sameLinear(from, m);
+    // The same place given again is no move.
+    if (!move || from.tx !== m.tx || from.ty !== m.ty) {
+      this.moving(from);
+    }
+
     this.space = null;
     this.unmade = false;
     this.#sharedMatrix = false;
@@ -910,6 +952,7 @@ export class DisplayObject {
     const column = scaled(v, this._scaleX, this[LOCAL_MATRIX].a, this[LOCAL_MATRIX].b);
     this._scaleX = v;
     if (column) {
+      this.moving();
       this.matrix = { ...this[LOCAL_MATRIX], a: column[0], b: column[1] };
       this.invalidate(TRANSFORM | MATRIX);
     } else {
@@ -936,6 +979,7 @@ export class DisplayObject {
     const column = scaled(v, this._scaleY, this[LOCAL_MATRIX].c, this[LOCAL_MATRIX].d);
     this._scaleY = v;
     if (column) {
+      this.moving();
       this.matrix = { ...this[LOCAL_MATRIX], c: column[0], d: column[1] };
       this.invalidate(TRANSFORM | MATRIX);
     } else {
@@ -960,6 +1004,7 @@ export class DisplayObject {
   }
 
   private remake(): void {
+    this.moving();
     this.unmade = false;
     const [sinR, cosR] = sinCos(this._rotation || 0);
     const [sinQ, cosQ] = sinCos((this._rotation || 0) + this._skew);
@@ -1118,6 +1163,7 @@ export class DisplayObject {
   private flatten(): void {
     const space = this.space as Space;
     const m = space.shown;
+    this.moving();
     this.matrix = { a: m[0], b: m[1], c: m[4], d: m[5], tx: m[12], ty: m[13] };
     this._scaleX = space.scaleX;
     this._scaleY = space.scaleY;

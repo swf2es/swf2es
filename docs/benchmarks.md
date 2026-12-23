@@ -169,6 +169,20 @@ nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
 - `--list N`: a still pointer over a scrolled list of N rows of text
   fields and buttons, what an idle UI list asks each frame end.
 
+### Scripts' shape tests in node
+
+`tests/player/hit-bench.ts` moves 2,000 squares on every frame, tests
+1,000 of them by their shape, or both, and scrolls a level of them tested
+whole, with nothing drawn: the median time and allocation of a frame. A
+script's test goes by the picture last drawn
+([rendering](architecture/rendering.md#the-picture-a-script-tests)), for
+which each move leaves a note; `moving`, which tests nothing, is the
+scene to hold level. `--before` plays another built checkout in turn with
+this one, each in processes of its own, and prints the ratios.
+
+    node --expose-gc --min-semi-space-size=256 --max-semi-space-size=256 tests/player/hit-bench.ts
+      [--before DIR] [--squares N] [--frames N] [--runs N] [scene...]
+
 ### Morphs
 
 `tests/player/morph-bench.ts` animates curved, outlined morphs, shared or

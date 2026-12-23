@@ -11,6 +11,7 @@ import {
 } from "./display.js";
 import type { Rect } from "./geometry.js";
 import { TextLineObject } from "./textline.js";
+import type { ShapeCharacter } from "./timeline.js";
 
 const TWIPS = 20;
 
@@ -79,15 +80,20 @@ export function ownBounds(d: DisplayObject, lines: boolean, reported = false): R
     };
   }
 
-  if (d instanceof ShapeObject && d.shape) {
-    const r = (lines ? null : d.shape.shape.edgeBounds) ?? d.shape.shape.bounds;
-    return {
-      xMin: r.xMin / TWIPS,
-      yMin: r.yMin / TWIPS,
-      xMax: r.xMax / TWIPS,
-      yMax: r.yMax / TWIPS,
-    };
+  return d instanceof ShapeObject ? shapeBounds(d.shape, lines) : null;
+}
+
+/** A shape's recorded bounds, or without `lines` its edges' where it has them. */
+export function shapeBounds(shape: ShapeCharacter | null, lines: boolean): Rect | null {
+  if (shape === null) {
+    return null;
   }
 
-  return null;
+  const r = (lines ? null : shape.shape.edgeBounds) ?? shape.shape.bounds;
+  return {
+    xMin: r.xMin / TWIPS,
+    yMin: r.yMin / TWIPS,
+    xMax: r.xMax / TWIPS,
+    yMax: r.yMax / TWIPS,
+  };
 }

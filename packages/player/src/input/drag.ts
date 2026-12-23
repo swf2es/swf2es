@@ -84,7 +84,7 @@ export function objectUnder(
       }
     }
 
-    return d !== stage && hitsOwnPoint(d, x, y, stage, quality, true) ? d : null;
+    return d !== stage && hitsOwnPoint(d, x, y, stage, quality) ? d : null;
   };
 
   return visit(stage);

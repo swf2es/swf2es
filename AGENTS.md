@@ -315,6 +315,9 @@ node tests/player/bench.ts --deck N [--paint solid|gradient|bitmap] [--ratio-cha
                               # one even-odd fill of N densely crossing contours, which libtess2 is
                               # slow at; --ratio-change tessellates it anew each frame (tess: its time);
                               # --deck-turn 1e-4 brings them within hundredths of a pixel of each other
+node --expose-gc tests/player/hit-bench.ts [--before DIR] [--runs N] [scene...]
+                              # squares moved every frame and scripts' shape tests of them, in
+                              # node: time and allocation a frame, another built checkout in turn
 node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] [--unique] [--gpu]
                               # animated morphs: frame time and cache work; --loop 0 visits fresh
                               # ratios, --allocs samples allocation, --counts counts native calls

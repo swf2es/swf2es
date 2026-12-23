@@ -30,6 +30,7 @@ import {
   TRANSFORM,
 } from "../../display/display.js";
 import { apply, contains, invert, type Rect, transformRect } from "../../display/geometry.js";
+import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
 import { asciiLower, childByName, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
@@ -180,7 +181,14 @@ function size(d: DisplayObject): [number, number] {
 /** Move a display object, by a copy of its matrix, and have it drawn again. */
 function moveTo(d: DisplayObject, x: number | null, y: number | null): void {
   d.touch();
-  d.matrix = { ...d.matrix, tx: x ?? d.matrix.tx, ty: y ?? d.matrix.ty };
+  const before = d.matrix;
+  const m = { ...before, tx: x ?? before.tx, ty: y ?? before.ty };
+  // The same place set again is no move.
+  if (m.tx !== before.tx || m.ty !== before.ty) {
+    d.moving(before);
+  }
+
+  d.matrix = m;
   d.invalidate(TRANSFORM, d.space === null);
 }
 
@@ -410,7 +418,11 @@ const PROPERTIES: [string, DisplayProperty][] = [
 
         const n = avm1.toNumber(value, version);
         if (!Number.isNaN(n)) {
-          f.movie.quality = n > 1.5 ? "BEST" : n === 0 ? "LOW" : "HIGH";
+          const quality = n > 1.5 ? "BEST" : n === 0 ? "LOW" : "HIGH";
+          if (quality !== f.movie.quality) {
+            f.movie.quality = quality;
+            qualitySet(true);
+          }
         }
       },
     },
@@ -465,7 +477,9 @@ const PROPERTIES: [string, DisplayProperty][] = [
       set(f, value, version) {
         const quality = avm1.stringOf(value, version).toUpperCase();
         if (QUALITIES.includes(quality)) {
+          const changed = quality !== f.movie.quality;
           f.movie.quality = quality;
+          qualitySet(changed);
         }
       },
     },
@@ -1523,8 +1537,12 @@ function swapDepths(movie: Movie, clip: MovieClip, arg: Value, version: number):
     // moves it, nor makes it anew on a rewind (`avm1-rewind-swapped-other`).
     other.touch();
   } else {
+    // It never leaves the picture last drawn (display/picture.ts).
+    const { drawnMatrix, movedAt } = clip;
     parent.removeChild(clip);
     parent.placeAtDepth(clip, depth);
+    clip.drawnMatrix = drawnMatrix;
+    clip.movedAt = movedAt;
   }
 
   parent.depths.set(depth, clip);

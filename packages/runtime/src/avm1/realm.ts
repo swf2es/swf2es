@@ -93,6 +93,8 @@ export class Realm implements Boxer {
   readonly units = new WeakMap<Region[], Units>();
   /** The activation running, null between the player's calls into AVM1 code. */
   current: Activation | null = null;
+  /** updateAfterEvent was called: the player takes it back once the event's handlers have run. */
+  redrawAsked = false;
   /** How many function calls are running, one in another. */
   calls = 0;
   /**

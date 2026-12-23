@@ -1,0 +1,25 @@
+attached and moved: 46-65, tested between: 45-60
+in its box at 43, 47, 62: false true true
+_x + 5: 45-60, then 46-65
+_x - 5: 41-55, then 36-55
+_x + 21: none, then 62-81
+_xscale 200: 41-60, then 41-80
+_rotation 90: none, then 21-40
+its parent moved: 45-60, then 46-65
+in a parent moved: 45-60, then 46-65
+moved in a parent moved back: 41-60, then 41-60
+invisible: 46-65, then 46-65
+of _alpha 0: 46-65, then 46-65
+from off the stage: 41-60, then 41-60
+swapDepths: 45-60, then 46-65
+drawn: 45-60, then 46-65
+drawn again: 46-65, then 46-65
+under a mask: 51-60, then 51-65
+gotoAndStop, moved: 45-60, then 46-65
+gotoAndStop, moved twice: 50-60, then 51-70
+gotoAndStop, placed again: 46-65, then 46-65
+gotoAndStop, another shape: 45-60, then 46-75
+gotoAndStop, a mask layer moved: 41-60, then 51-70
+_quality set to what it is, moved before: 46-65, after: 45-60
+another _quality: 46-65
+bounds, boxes and _alpha: 45-60

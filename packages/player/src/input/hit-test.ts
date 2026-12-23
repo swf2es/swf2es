@@ -138,7 +138,7 @@ export function pointerTarget(
   // The masks over an object are asked of the probe in the stage's space,
   // the object's own drawing of it in its own, which the pick carries down
   // the list from parent to child, making no matrix per object.
-  const probe = probeAt(x, y, stage, quality, true);
+  const probe = probeAt(x, y, stage, quality);
   const picks = pickWork.picks++;
   // Off for the checked build's pick again in full.
   let pruned = true;
@@ -167,7 +167,7 @@ export function pointerTarget(
       }
     }
 
-    return hitsOwnLocal(d, lx, ly, probe, true);
+    return hitsOwnLocal(d, lx, ly, probe);
   };
 
   // What `d` picks for the point (px, py) in its parent's space; the stage's is its own.
@@ -217,7 +217,7 @@ export function pointerTarget(
     }
 
     if (!(d instanceof Container)) {
-      if (missesShape(d, lx, ly) || !hitsOwnLocal(d, lx, ly, probe, true)) {
+      if (missesShape(d, lx, ly) || !hitsOwnLocal(d, lx, ly, probe)) {
         return null;
       }
 
@@ -285,7 +285,7 @@ export function pointerTarget(
       }
     }
 
-    return hitsOwnLocal(d, lx, ly, probe, true) ? own(d) : null;
+    return hitsOwnLocal(d, lx, ly, probe) ? own(d) : null;
   };
 
   const found = pick(stage, probe.x, probe.y);

@@ -117,6 +117,7 @@ export class Timers {
     }
 
     this.movie.rt.end();
+    this.movie.eventPictured();
   }
 
   /** The timers due by now, each running what it queues after it. */
@@ -131,7 +132,10 @@ export class Timers {
       this.now(),
       movie.version,
       () => movie.activationOf(root),
-      () => movie.queue.run(),
+      () => {
+        movie.queue.run();
+        movie.eventPictured();
+      },
       (object) => {
         const target = object.display?.target;
         return target instanceof MovieClip && movie.removed(target);

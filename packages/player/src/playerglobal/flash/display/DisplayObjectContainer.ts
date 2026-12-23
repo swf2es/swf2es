@@ -2,7 +2,7 @@
 // them, over the player's render-ordered list.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import { hitsOwnPoint } from "../../../display/bounds.js";
+import { drawsAt } from "../../../display/bounds.js";
 import { Container, type DisplayObject, MovieClip, pickWork } from "../../../display/display.js";
 import type { Scripting } from "../../../scripting.js";
 import { textSnapshotOf } from "../text/TextSnapshot.js";
@@ -205,7 +205,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
             continue;
           }
 
-          if (d.object && hitsOwnPoint(d, x, y, stage, s.quality)) {
+          if (d.object && drawsAt(d, x, y, stage, s.quality)) {
             found.push(d.object);
           }
 

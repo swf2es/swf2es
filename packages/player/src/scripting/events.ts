@@ -502,6 +502,23 @@ export function dispatchEvent(s: Scripting, target: AsObject, event: AsObject): 
 }
 
 /**
+ * dispatchEvent of an input's event: where a listener asks updateAfterEvent,
+ * the stage renders once it is dispatched, RENDER and all, before the
+ * input's next event, a mouseUp's before its click, and before any timer or
+ * frame (Flash Player 32). A script's shape tests go by that picture
+ * (display/picture.ts); the host shows it as it comes to draw.
+ */
+export function dispatchInput(s: Scripting, target: AsObject, event: AsObject): boolean {
+  const { updates } = s;
+  const kept = dispatchEvent(s, target, event);
+  if (s.updates !== updates) {
+    s.renderPending();
+  }
+
+  return kept;
+}
+
+/**
  * Each of `o`'s listeners that `drop` picks taken through AS3's removeEventListener, so that its
  * bookkeeping (activation targets, a microphone's resync) runs as for a script's own removal.
  */

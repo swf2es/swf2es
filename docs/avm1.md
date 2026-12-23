@@ -1169,7 +1169,8 @@ the corpus, where it is not what Ruffle does:
   it.
 - `hitTest(x, y)` is in the root's space against the clip's bounds on the
   stage, `hitTest(x, y, true)` against a sample of what it draws, as AS3's
-  `hitTestPoint` ([rendering](architecture/rendering.md#bounds-and-hit-tests)),
+  `hitTestPoint`, by the picture last drawn
+  ([rendering](architecture/rendering.md#the-picture-a-script-tests)),
   `localToGlobal` and `globalToLocal` work in twips, rounding as
   Flash's matrices do; `getBounds` of nothing is 6710886.35 each way, and
   in another clip's space 6710886.4 for good once code of SWF 8, or any
