@@ -216,6 +216,25 @@ function firstFrameMoved(abc: Uint8Array): Uint8Array {
   );
 }
 
+// Children named as a method of MovieClip's, an accessor of Sprite's without a setter and one of
+// the root's own whose setter throws at null, each a frame long, with others after them.
+function nameClash(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, null, Array.from({ length: 12 }, () => [])],
+    ],
+    [
+      [named(9, 2, "ticker")],
+      [named(1, 1, "play"), named(2, 1, "afterPlay")],
+      [w.remove(1), w.remove(2), named(3, 1, "graphics"), named(4, 1, "afterGraphics")],
+      [w.remove(3), w.remove(4), named(5, 1, "picky"), named(6, 1, "afterPicky")],
+      [w.remove(5), w.remove(6)],
+    ],
+  );
+}
+
 // A root of 5 empty frames, for scripts/ScriptAgain.as.
 function scriptAgain(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -2328,6 +2347,16 @@ export const timelineCases: PlayerCase[] = [
     swf: firstFrameMoved,
     script: "FirstFrameMoved",
     frames: 10,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "name-clash",
+    swf: nameClash,
+    script: "NameClash",
+    frames: 16,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

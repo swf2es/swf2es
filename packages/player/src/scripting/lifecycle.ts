@@ -200,22 +200,21 @@ export class Lifecycle {
   /**
    * `parent`'s property of a child the timeline took off, set to null as
    * Flash does: read first, and let be where it has none, as one a script
-   * deleted, or where reading it throws, which nobody hears of; whatever a
-   * script gave it since goes too (`playhead-events`, the corpus's
-   * `remove_child_clear_field`).
+   * deleted; whatever a script gave it since goes too (`playhead-events`,
+   * the corpus's `remove_child_clear_field`). Nobody hears of an error of
+   * its own, as where the name is a method's or a getter's alone, or a
+   * setter throws, and the frame goes on (`name-clash`).
    */
   private clearProperty(parent: AsObject, name: string): void {
     const rt = this.s.rt;
     const property = avm2.qname(avm2.publicNs, name);
-    let value: avm2.Value;
     try {
-      value = rt.getProperty(parent, property);
+      const value = rt.getProperty(parent, property);
+      if (value !== null && value !== undefined) {
+        rt.setProperty(parent, property, null);
+      }
     } catch {
-      return;
-    }
-
-    if (value !== null && value !== undefined) {
-      rt.setProperty(parent, property, null);
+      // As Flash's, which does not even trace it.
     }
   }
 
