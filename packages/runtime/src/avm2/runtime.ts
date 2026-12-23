@@ -34,7 +34,14 @@ import {
   type Value,
 } from "./descriptors.js";
 import { type DictionaryKeys, NAMED } from "./dictionary-keys.js";
-import { compileUnit, Domain, definitionNames, findDefinition, type Script } from "./domain.js";
+import {
+  captureStack,
+  compileUnit,
+  Domain,
+  definitionNames,
+  findDefinition,
+  type Script,
+} from "./domain.js";
 import { isViewRangeError, SharedMemoryView } from "./domain-memory.js";
 import { ArgumentsProperties, type DynamicProperties } from "./dynamic-properties.js";
 import {
@@ -212,6 +219,9 @@ function isScriptObject(v: Value): boolean {
 
 /** The name avmplus' getUintProperty looks a number up by: public, at every version. */
 const ELEMENT_NAME = new Multiname(CONSTANT_MultinameL, [publicNs], [255], null, false);
+
+/** The frames codeDomain looks at in debugger mode, where a native's call takes three of them. */
+const DEBUGGER_FRAMES = 48;
 
 // Both mark a method closure. Only a directly bound method needs the
 // forwarding frame in callValue.
@@ -456,14 +466,16 @@ export class Runtime {
    * The domain of the innermost code on the stack that a module defines,
    * as avmplus' AvmCore::codeContext; the root without one (see
    * Modules.domainOf). The stack is taken here, so that it has as many of
-   * the caller's frames as the engine keeps.
+   * the caller's frames as the engine keeps, or more in debugger mode,
+   * whose natives have frames of their own above it (nativeFactory).
    */
   codeDomain(): Domain {
     if (!this.children) {
       return this.root;
     }
 
-    return this.modules.domainOf(new Error().stack) ?? this.root;
+    const stack = this.debugger ? captureStack(DEBUGGER_FRAMES) : new Error().stack;
+    return this.modules.domainOf(stack) ?? this.root;
   }
 
   /**

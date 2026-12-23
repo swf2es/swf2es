@@ -25,6 +25,10 @@ const BLEND_MODES = new Set([
 
 /** The same blend-mode names on display objects and BitmapData draws. */
 export function blendModeOf(s: Scripting, v: Value): string {
+  if (v === null || v === undefined) {
+    throw s.rt.error("TypeError", 2007, "blendMode");
+  }
+
   const mode = s.rt.toString(v);
   if (!BLEND_MODES.has(mode)) {
     throw s.rt.error("ArgumentError", 2008, "blendMode");

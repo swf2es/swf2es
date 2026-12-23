@@ -48,9 +48,11 @@ export function securityNatives(s: Scripting): avm2.Natives {
     }
 
     static loadPolicyFile(url: Value): void {
-      if (url !== null && url !== undefined) {
-        s.loads.policyFile(s.rt.toString(url));
+      if (url === null || url === undefined) {
+        throw s.rt.error("TypeError", 2007, "url");
       }
+
+      s.loads.policyFile(s.rt.toString(url));
     }
 
     static showSettings(_panel: Value): void {

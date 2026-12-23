@@ -199,11 +199,13 @@ export function transformNatives(s: Scripting): avm2.Natives {
     }
 
     set colorTransform(v: Value) {
-      if (v) {
-        this.$display.colorTransform = keptColor(colorOf(s, v as AsObject));
-        this.$display.touch();
-        this.$display.invalidate(TRANSFORM);
+      if (v === null || v === undefined) {
+        throw s.rt.error("TypeError", 2007, "colorTransform");
       }
+
+      this.$display.colorTransform = keptColor(colorOf(s, v as AsObject));
+      this.$display.touch();
+      this.$display.invalidate(TRANSFORM);
     }
 
     /**

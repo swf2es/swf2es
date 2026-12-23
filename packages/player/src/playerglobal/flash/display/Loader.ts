@@ -3,6 +3,7 @@
 // but an AVM1 SWF's from bytes, at the end of the frame (Loads.requestLoad).
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
+import { requestGiven } from "../net/URLRequest.js";
 import { uncaughtErrorEvents } from "./LoaderInfo.js";
 
 type AsObject = avm2.AsObject;
@@ -91,13 +92,9 @@ export function loaderNatives(s: Scripting): avm2.Natives {
       _requestedContentParent: Value,
       parameters: Value,
     ): void {
+      const source = requestGiven(s.rt, request);
       const given = contextParameters(s, parameters);
-      s.loads.requestLoadUrl(
-        this,
-        request as AsObject,
-        s.loads.loadDomain(applicationDomain),
-        given,
-      );
+      s.loads.requestLoadUrl(this, source, s.loads.loadDomain(applicationDomain), given);
     }
 
     "flash.display:Loader::_unload"(stopAllMovieClips: Value, _gc: Value): void {

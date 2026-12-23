@@ -166,10 +166,15 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     declare $enabled: boolean | undefined;
 
     addFrameScript(...args: Value[]): void {
+      const count = args.length;
+      if (count === 0 || count % 2 !== 0) {
+        throw s.rt.error("ArgumentError", 2001, count, count + 1);
+      }
+
       const clip = this.$display;
       const had = clip.frameScripts.has(clip.currentFrame);
       let current = false;
-      for (let i = 0; i + 1 < args.length; i += 2) {
+      for (let i = 0; i < count; i += 2) {
         // What is no function, as a string, clears the frame's script, as null does in Flash.
         const script = args[i + 1];
         const callable = s.rt.isInstanceOf(script, s.rt.functionTraits);

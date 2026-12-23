@@ -279,6 +279,8 @@ for (const method of ["POST", "PUT"]) {
   test(`unencoded ${method} uploads preserve the request method, headers and file bytes`, async () => {
     const asked: FetchRequest[] = [];
     const { player, rt, call, frame } = await setup({
+      // Whose URLRequest takes a PUT.
+      air: true,
       fetch: async (request) => {
         asked.push(request);
         return { bytes: new Uint8Array(), status: 200, headers: [] };

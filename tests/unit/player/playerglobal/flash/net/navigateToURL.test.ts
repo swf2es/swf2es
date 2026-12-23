@@ -38,8 +38,9 @@ test("navigateToURL hands the host the resolved request and window, sendToURL th
   const sent: FetchRequest[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
-    // Whose messages adl traces.
+    // Whose messages adl traces, and whose URLRequest takes a PUT.
     debugger: true,
+    air: true,
     url: "http://example.test/games/main.swf",
     navigate: (request, window) =>
       opened.push({
@@ -102,6 +103,7 @@ test("sendToURL sends nothing where the host says not to, as allowNetworking int
   const sent: FetchRequest[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: () => {},
+    air: true,
     url: "http://example.test/games/main.swf",
     navigate: null,
     sendToUrl: false,
