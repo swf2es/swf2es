@@ -1,0 +1,48 @@
+  script of 1
+  exit 1
+enter 2
+  script of 2
+  exit 2
+enter 3
+  from 3 to 2
+  script of 2
+  exit 2
+  went to 2
+  exit 2
+enter 2
+  from 2 to 2
+  exit 2
+  went to 2
+  exit 2
+enter 2
+  from 2 to 3
+  script of 3
+  exit 3
+  went to 3
+  from 3 to 2
+  script of 2
+  exit 2
+  went to 2
+  exit 2
+enter 2
+  script of 3
+  exit 3
+  exit 3
+enter 4
+  from 4 to 3
+  script of 3
+  exit 3
+  went to 3
+  exit 3
+enter 4
+  exit 4
+enter 5
+  script of 5
+  exit 5
+enter 1
+  from 1 to 5
+  script of 5
+  exit 5
+  went to 5
+  exit 5
+enter 5

@@ -171,6 +171,24 @@ function clipsPlaying(abc: Uint8Array): Uint8Array {
   });
 }
 
+// A root of 5 empty frames, for scripts/ScriptAgain.as.
+function scriptAgain(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(abc),
+      w.symbolClass([[0, "Main"]]),
+      ...Array.from({ length: 5 }, () => w.showFrame()),
+      w.end(),
+    ],
+  });
+}
+
 // A linked clip has a button whose up state is a clip. Constructing that
 // button runs its state scripts before the linked clip finishes constructing.
 function buttonFirstFrame(abc: Uint8Array): Uint8Array {
@@ -2244,6 +2262,17 @@ export const timelineCases: PlayerCase[] = [
     swf: clipsPlaying,
     script: "ClipsPlaying",
     frames: 160,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // As clips-playing's, its gotos count as frames in adl.
+    name: "script-again",
+    swf: scriptAgain,
+    script: "ScriptAgain",
+    frames: 30,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

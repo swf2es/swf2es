@@ -151,9 +151,10 @@ export class MovieClip extends Container {
   private playingStream: object | null = null;
   private sitsOutNext = false;
   /**
-   * The frame whose script last ran, so that entering a frame runs its
-   * script once: set to currentFrame alone, as a round's skipping
-   * (scriptWork) has it, or to 0 to run it again (scriptAgain).
+   * currentFrame once its script ran, so that entering a frame runs its
+   * script once; 0 until then, as when the clip moves, though it is back
+   * on the frame before its scripts run (`script-again`), and to run it
+   * again (scriptAgain). A round's skipping (scriptWork) relies on it.
    */
   scriptedFrame = 0;
   /**
@@ -304,8 +305,9 @@ export class MovieClip extends Container {
     if (frame !== this.frame) {
       this.frame = frame;
       this.scriptLost = 0;
+      this.scriptedFrame = 0;
       scriptWork.changes++;
-      if (frame !== this.scriptedFrame && !this.scriptsDue) {
+      if (!this.scriptsDue) {
         markScriptsDue(this);
       }
 
