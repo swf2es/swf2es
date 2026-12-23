@@ -1,0 +1,21 @@
+renamed: movieclip other in renamed, undefined
+saved: movieclip third in saved, undefined
+child: movieclip label in twice, undefined
+inner: movieclip inner in label, undefined
+taken: movieclip other in taken, undefined
+movieclip
+unseen: movieclip other in unseen, as it was got
+movieclip
+object true
+movieclip
+taken gone: movieclip label in taken, the taker
+child gone: movieclip undefined in undefined, undefined
+child here: movieclip undefined in undefined, undefined
+child again: movieclip label in child, in the new parent
+inner: movieclip inner in label, the new inner
+saved gone: movieclip undefined in undefined, undefined
+saved again: movieclip label in saved, at the old name
+late: movieclip label in saved, at the old name
+true
+renamed gone: movieclip undefined in undefined, undefined
+renamed again: movieclip label in renamed, at the old name

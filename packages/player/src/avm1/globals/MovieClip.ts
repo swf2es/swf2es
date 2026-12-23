@@ -97,6 +97,8 @@ export interface Movie extends GeomHost {
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void;
   stopDrag(): void;
   faceOf(d: DisplayObject): avm1.Avm1Object | null;
+  /** `d` about to take another name: what scripts got of it, and in it, keeps its path. */
+  renaming(d: DisplayObject): void;
   /** An object or path from the current action's target; null for no display object. */
   resolve(value: Value, version: number): DisplayObject | null;
   /** Whether `d` was removed from the display list, its AVM1 object a reference by path from then on. */
@@ -367,10 +369,14 @@ const PROPERTIES: [string, DisplayProperty][] = [
     {
       get: (f) => f.target.name,
       set(f, value, version) {
-        f.target.name = avm1.stringOf(
+        const name = avm1.stringOf(
           version >= 7 && typeof value === "number" && Number.isNaN(value) ? 0 : value,
           version,
         );
+        if (name !== f.target.name) {
+          f.movie.renaming(f.target);
+          f.target.name = name;
+        }
       },
     },
   ],
@@ -709,7 +715,7 @@ function pathProperty(face: ClipNative, name: string, version: number): Value | 
       return movie.faceOf(movie.rootOf(face.target)) ?? undefined;
     case "_parent": {
       const parent = movie.levelOf(face.target) !== null ? null : face.target.parent;
-      return parent === null ? undefined : (movie.faceOf(parent) ?? undefined);
+      return parent === null ? undefined : (give(parent) ?? undefined);
     }
     case "_global":
       return version >= 6 ? movie.realm.global : avm1.ABSENT;
@@ -745,6 +751,16 @@ export function nativeOf(d: DisplayObject): ClipNative | null {
   return native instanceof ClipNative ? native : null;
 }
 
+/** `d`'s AVM1 object for a script to keep: a reference to it keeps the path `d` has now (ClipNative.given). */
+export function give(d: DisplayObject): avm1.Avm1Object | null {
+  const face = d.avm1;
+  if (face !== null && face.display !== null) {
+    face.display.given = true;
+  }
+
+  return face;
+}
+
 /** A display object's side of its AVM1 object (runtime's DisplayNative). */
 export class ClipNative implements avm1.DisplayNative {
   [Symbol.for("nodejs.util.inspect.custom")](): string {
@@ -757,8 +773,12 @@ export class ClipNative implements avm1.DisplayNative {
   yscale: number | null = null;
   /** A clip's own `_focusrect` from SWF 6, null for the stage's. */
   focusRect: boolean | null = null;
-  /** Where it was as it was removed, the path its references find a clip at from then on. */
-  removedAt: string | null = null;
+  given = false;
+  /**
+   * The path its references find a clip at once it is gone: where it was as
+   * a script first got it, written as a rename or its removal would lose it.
+   */
+  kept: string | null = null;
   /**
    * parentage's count as the movie last walked from it to its level, -1
    * before; `gone` what it found.
@@ -802,7 +822,7 @@ export class ClipNative implements avm1.DisplayNative {
     const child = childByName(this.target, name, version > 6);
     if (child !== null) {
       // An object without an AVM1 object of its own, a shape's, is its parent's.
-      return this.movie.faceOf(child) ?? this.movie.faceOf(this.target) ?? undefined;
+      return give(child) ?? give(this.target) ?? undefined;
     }
 
     if (magic) {
@@ -854,7 +874,7 @@ export class ClipNative implements avm1.DisplayNative {
       return this.movie.faceOf(this.target);
     }
 
-    const path = this.removedAt;
+    const path = this.kept;
     const d = path === null ? null : this.movie.atPath(path);
     return d === null || d === this.target ? null : this.movie.faceOf(d);
   }
@@ -1134,7 +1154,7 @@ export function movieClipClass(movie: Movie): {
     const init = args.length > 3 && args[3] instanceof avm1.Avm1Object ? args[3] : null;
     const child = movie.attachMovie(clip, name, instance, depth, init);
     // A SWF 5 gets nothing back, as from duplicateMovieClip (adl).
-    return version < 6 || child === null ? undefined : (movie.faceOf(child) ?? undefined);
+    return version < 6 || child === null ? undefined : (give(child) ?? undefined);
   });
   method("swapDepths", 0, (clip, args, version) => {
     swapDepths(movie, clip, args[0], version);
@@ -1390,7 +1410,7 @@ export function movieClipClass(movie: Movie): {
     const init = args.length > 2 ? realm.box(args[2], version) : null;
     const child = movie.duplicate(clip, name, (depth + DEPTH_BIAS) | 0, init);
     // A SWF 5 gets nothing back.
-    return version < 6 || child === null ? undefined : (movie.faceOf(child) ?? undefined);
+    return version < 6 || child === null ? undefined : (give(child) ?? undefined);
   });
   proto.define(
     "removeMovieClip",
@@ -1419,9 +1439,7 @@ export function movieClipClass(movie: Movie): {
     }
 
     const child = clip.depths.get((avm1.toNumber(args[0], version) | 0) + DEPTH_BIAS);
-    return child === undefined
-      ? undefined
-      : (movie.faceOf(child) ?? movie.faceOf(clip) ?? undefined);
+    return child === undefined ? undefined : (give(child) ?? give(clip) ?? undefined);
   });
   method("getSWFVersion", 0, (clip) => {
     const version = movie.swfOf(clip).version;
@@ -1438,7 +1456,7 @@ export function movieClipClass(movie: Movie): {
 
     const instance = avm1.stringOf(args[0], version);
     const depth = avm1.toNumber(args[1], version) | 0;
-    return movie.faceOf(movie.createEmptyMovieClip(clip, instance, depth)) ?? undefined;
+    return give(movie.createEmptyMovieClip(clip, instance, depth)) ?? undefined;
   });
   // Its place in whole pixels; a SWF 8 gets the field back, an earlier one nothing. The
   // depth is cast as Rust casts it, saturating (Ruffle).
@@ -1448,7 +1466,7 @@ export function movieClipClass(movie: Movie): {
     const depth = Number.isNaN(d) ? 0 : Math.trunc(Math.max(-0x80000000, Math.min(0x7fffffff, d)));
     const [x, y, width, height] = args.slice(2, 6).map((a) => avm1.toNumber(a, version) | 0);
     const field = movie.createTextField(clip, instance, depth, [x, y, width, height]);
-    return version < 8 ? undefined : (movie.faceOf(field) ?? undefined);
+    return version < 8 ? undefined : (give(field) ?? undefined);
   });
   return { constr, proto };
 }

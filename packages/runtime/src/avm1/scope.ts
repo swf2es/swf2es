@@ -211,6 +211,15 @@ export function getVariable(cx: Variables, name: string, version: number): Value
   return variable(cx, name, version, false);
 }
 
+/** `object` as a variable's path found it: a clip's reference (DisplayNative.given). */
+function given(object: Avm1Object | null): Avm1Object | null {
+  if (object !== null && object.display !== null) {
+    object.display.given = true;
+  }
+
+  return object;
+}
+
 /**
  * getVariable, with `found` setting foundOn to the object a path's variable
  * was found on, for resolveCallable's CallFunction alone: no other caller
@@ -226,7 +235,7 @@ function variable(cx: Variables, name: string, version: number, found: boolean):
     const path = name.slice(0, separator);
     const property = name.slice(separator + 1);
     for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
-      const object = targetPath(cx, s.object, path, true, true, version);
+      const object = given(targetPath(cx, s.object, path, true, true, version));
       if (object !== null && has(object, property, version)) {
         // After the getter, which may call functions of its own.
         const value = get(object, property, version);
@@ -243,7 +252,7 @@ function variable(cx: Variables, name: string, version: number, found: boolean):
 
   if (version >= 5 && name.includes("/")) {
     for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
-      const object = targetPath(cx, s.object, name, false, false, version);
+      const object = given(targetPath(cx, s.object, name, false, false, version));
       if (object !== null) {
         return object;
       }

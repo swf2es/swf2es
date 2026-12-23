@@ -19,7 +19,7 @@ import {
 } from "../display/display.js";
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, DEPTH_BIAS, nativeOf } from "./globals/MovieClip.js";
+import { ClipNative, DEPTH_BIAS, give, nativeOf } from "./globals/MovieClip.js";
 import { asciiLower } from "./paths.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
 import { NO_HANDLERS } from "./swf.js";
@@ -298,6 +298,7 @@ export class ScriptClips {
       face.define("constructor", constr, avm1.DONT_ENUM);
     }
 
+    give(clip);
     this.movie.rt.call(cx, () => {
       constr.callConstructor(face, NO_ARGS, version, 1);
     });

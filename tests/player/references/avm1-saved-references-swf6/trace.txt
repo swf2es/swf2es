@@ -1,0 +1,21 @@
+renamed: movieclip other in renamed, 
+saved: movieclip third in saved, 
+child: movieclip label in twice, 
+inner: movieclip inner in label, 
+taken: movieclip other in taken, 
+movieclip
+unseen: movieclip other in unseen, as it was got
+movieclip
+object true
+movieclip
+taken gone: movieclip label in taken, the taker
+child gone: movieclip  in , 
+child here: movieclip  in , 
+child again: movieclip label in child, in the new parent
+inner: movieclip inner in label, the new inner
+saved gone: movieclip  in , 
+saved again: movieclip label in saved, at the old name
+late: movieclip label in saved, at the old name
+true
+renamed gone: movieclip  in , 
+renamed again: movieclip label in renamed, at the old name

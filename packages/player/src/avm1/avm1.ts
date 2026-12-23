@@ -96,6 +96,7 @@ import { localConnectionClass } from "./globals/LocalConnection.js";
 import {
   ClipNative,
   DEPTH_BIAS,
+  give,
   type Movie,
   movieClipClass,
   NO_SCROLL,
@@ -650,7 +651,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       level: (level) => face(this.namedLevel(level) ?? undefined),
       parent: (object) => {
         const d = display(object);
-        return d === undefined || this.levelNumbers.has(d) ? undefined : face(d.parent);
+        if (d === undefined || d.parent === null || this.levelNumbers.has(d)) {
+          return undefined;
+        }
+
+        return give(d.parent) ?? undefined;
       },
       child: (object, name, caseSensitive) => {
         const d = display(object);
@@ -2234,18 +2239,42 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return targetOf(this, target ?? this.root, value, version);
   }
 
-  /** Where `d` and what is in it are, the paths their references keep. */
+  /** `d` leaving the display list: the paths references to it and to what is in it keep. */
   private markPaths(d: DisplayObject): void {
     this.capture.removed(d);
-    const native = d.avm1?.display;
-    if (native instanceof ClipNative && native.removedAt === null) {
-      native.removedAt = this.pathOf(d);
-    }
-
+    this.keepPath(d);
     if (d instanceof MovieClip || d instanceof ButtonObject) {
       for (let i = 0; i < d.children.length; i++) {
         this.markPaths(d.children[i]);
       }
+    }
+  }
+
+  /** What scripts got of `d` and of what is in it by now keeps its path, which a new name of `d`'s changes. */
+  renaming(d: DisplayObject): void {
+    // A level's name is in no path.
+    if (!this.levelNumbers.has(d)) {
+      this.keepGiven(d);
+    }
+  }
+
+  private keepGiven(d: DisplayObject): void {
+    if (nativeOf(d)?.given) {
+      this.keepPath(d);
+    }
+
+    if (d instanceof MovieClip || d instanceof ButtonObject) {
+      for (const child of d.children) {
+        this.keepGiven(child);
+      }
+    }
+  }
+
+  /** The path references to `d` find a clip at once it is gone, where they have none yet. */
+  private keepPath(d: DisplayObject): void {
+    const native = nativeOf(d);
+    if (native !== null && native.kept === null) {
+      native.kept = this.pathOf(d);
     }
   }
 

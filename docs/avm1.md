@@ -929,10 +929,18 @@ parent's. A clip, a button or a text field without a name is named
 
 AVM1 references to clips are by path in Flash: a variable holding a clip
 finds the clip that has its path now, if the one it was taken from was
-removed and another placed by the same name. The AS2 object of a clip
-keeps the path it had as it was removed, and an action taking it as a
-value reaches the object placed at that path since, or nothing, as
-Ruffle's `MovieClipReference` does; its `typeof` stays `movieclip`.
+removed and another placed by the same name. That path is the one the clip
+had as a script first got it as a value, or as its own code first ran, and
+no later rename of the clip or of one around it changes it (Flash Player
+32, SWF 6 and 8, the `avm1-saved-references-swf*` cases): a name in
+`for..in`, a path given to `setProperty` or `tellTarget` and a
+`duplicateMovieClip` action get no clip as a value. So a clip's AS2 object
+is marked as it is given to a script (`DisplayNative.given`), a rename
+writes down the paths of those given by then (`ClipNative.kept`), and a
+removal those of the rest; an action taking the object of a removed clip
+as a value reaches what is at that path now, or nothing, as Ruffle's
+`MovieClipReference` does. Its `typeof` is of what it reaches, and
+`movieclip` where that is nothing.
 
 A text field with a variable name (DefineEditText's `VariableName`, or
 `variable` set) shows a variable on the clip its path names, resolved

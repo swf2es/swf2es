@@ -1975,6 +1975,90 @@ stop();`,
 }
 
 /**
+ * References to `label`, a clip each sprite places on frame 1 and removes on
+ * frame 3, saved before or after a rename: once it is gone, each finds what
+ * is now at the path it had as a script first got it. `renamed` is saved
+ * after its rename, `saved` before, `child` through a parent renamed since,
+ * `taken` loses its name to another clip, `typed` finds a text field, and
+ * `unseen` is named to scripts by a path alone, renamed, and got after that.
+ */
+function avm1SavedReferences(version: number): Uint8Array {
+  const see = `
+_global.depth = 100;
+_global.make = function(parent, name, id) {
+  _global.depth++;
+  var made = parent.createEmptyMovieClip(name, _global.depth);
+  made.id = id;
+  return made;
+};
+_global.see = function(text, clip) {
+  trace(text + ": " + typeof clip + " " + clip._name + " in " + clip._parent._name + ", " + clip.id);
+};`;
+  const sprites: Record<string, [first: string, third: string]> = {
+    renamed: [
+      `label._name = "other"; saved = other; see("renamed", saved);`,
+      `make(this, "other", "at the new name"); see("renamed gone", saved);
+make(this, "label", "at the old name"); see("renamed again", saved);`,
+    ],
+    saved: [
+      `saved = label; saved._name = "other"; late = other; late._name = "third"; see("saved", saved);`,
+      `make(this, "third", "at the last name"); make(this, "other", "at the new name");
+see("saved gone", saved); make(this, "label", "at the old name");
+see("saved again", saved); see("late", late); trace(saved == late);`,
+    ],
+    child: [
+      `saved = label; inside = label.inner; this._name = "once"; this._name = "twice";
+see("child", saved); see("inner", inside);`,
+      `see("child gone", saved); make(this, "label", "in the renamed parent"); see("child here", saved);
+make(make(_root, "child", "a new parent"), "label", "in the new parent");
+make(_root.child.label, "inner", "the new inner"); see("child again", saved); see("inner", inside);`,
+    ],
+    taken: [
+      `saved = label; label._name = "other"; make(this, "label", "the taker"); see("taken", saved);`,
+      `see("taken gone", saved);`,
+    ],
+    typed: [
+      "saved = label; trace(typeof saved);",
+      `trace(typeof saved); createTextField("label", 500, 0, 0, 100, 20);
+trace(typeof saved + " " + (saved == label)); label.removeTextField(); trace(typeof saved);`,
+    ],
+    unseen: [
+      `setProperty("label", 13, "other"); saved = other; other._name = "third";`,
+      `make(this, "label", "at the first name"); make(this, "third", "at the last name");
+make(this, "other", "as it was got"); see("unseen", saved);`,
+    ],
+  };
+  const names = Object.keys(sprites);
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(false),
+      square(1, 0xff0000, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 2, name: "inner" })]]),
+      ...names.map((name, i) =>
+        avm1Sprite(4 + i, [
+          [w.place({ depth: 1, character: 3, name: "label" }), as1(sprites[name][0], version)],
+          [],
+          [w.remove(1), as1(`${sprites[name][1]} stop();`, version)],
+        ]),
+      ),
+      as1(see, version),
+      ...names.map((name, i) => w.place({ depth: 1 + i, character: 4 + i, name })),
+      ...Array.from({ length: 4 }, () => w.showFrame()),
+      as1("stop();", version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * Clips scrolled by scrollRect, which a script sets and the next render
  * applies: `level` follows its ball as a game's view does; `half` is drawn
  * at half its size from a rectangle of fractions; `moved` is moved by the
@@ -4863,6 +4947,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-saved-references-swf${version}`,
+      swf: avm1SavedReferences(version),
+      traced: true,
+      frames: 5,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-events-swf${version}`,

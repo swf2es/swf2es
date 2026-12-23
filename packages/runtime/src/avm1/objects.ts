@@ -507,7 +507,9 @@ export class Avm1Object {
 
   /** What `typeof` says of it. */
   typeOf(): string {
-    return this.display === null ? "object" : this.display.type;
+    // A clip's reference is of what it reaches now, "movieclip" where that is nothing (Flash
+    // Player 32, a removed text field's too).
+    return this.display === null ? "object" : (this.display.live()?.display?.type ?? "movieclip");
   }
 
   private index(): Map<string, Property> {
