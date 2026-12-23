@@ -68,6 +68,7 @@ export function objectUnder(
   x: number,
   y: number,
   dragged: DisplayObject,
+  quality: string,
 ): DisplayObject | null {
   const visit = (d: DisplayObject): DisplayObject | null => {
     if (d === dragged || !d.visible || d.clipDepth > 0 || d.maskOf) {
@@ -83,7 +84,7 @@ export function objectUnder(
       }
     }
 
-    return d !== stage && hitsOwnPoint(d, x, y, stage, true) ? d : null;
+    return d !== stage && hitsOwnPoint(d, x, y, stage, quality, true) ? d : null;
   };
 
   return visit(stage);

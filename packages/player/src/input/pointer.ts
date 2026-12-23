@@ -134,6 +134,7 @@ export class PointerInput implements Pointer {
       s.avm1Input?.hit,
       this.viewX,
       this.viewY,
+      s.quality,
     );
   }
 
@@ -242,7 +243,7 @@ export class PointerInput implements Pointer {
       this.redraws++;
     }
 
-    let under = objectUnder(this.stage, x, y, d);
+    let under = objectUnder(this.stage, x, y, d, this.scripting.quality);
     while (under && !under.object) {
       under = under.parent;
     }
@@ -537,6 +538,7 @@ export class PointerInput implements Pointer {
         undefined,
         s.stageViewportX,
         s.stageViewportY,
+        s.quality,
       );
       target = found ?? (this.held && this.stage.object ? this.stage : null);
     }

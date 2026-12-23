@@ -2809,6 +2809,67 @@ function avm1Depths(version: number): Uint8Array {
   );
 }
 
+/**
+ * Which whole points of a row and a column hit a rectangle's edges and a
+ * line's by the shape, their edges at places within a pixel, at each
+ * _quality, and points between pixels.
+ */
+function avm1HitEdges(version: number): Uint8Array {
+  return avm1Swf(
+    version,
+    [],
+    [
+      [
+        as1(
+          `var shape = _root.createEmptyMovieClip("shape", 1);
+function run(across, other, step, from) {
+  var first = "none";
+  var last = "";
+  for (var i = 0; i * step < 40; i++) {
+    var at = 10 + from + i * step;
+    if (across ? shape.hitTest(at, other, true) : shape.hitTest(other, at, true)) {
+      if (first == "none") { first = at; }
+      last = at;
+    }
+  }
+  return first + ".." + last;
+}
+function line(width, x1, y1, x2, y2) {
+  shape.clear();
+  shape.lineStyle(width, 0, 100);
+  shape.moveTo(x1, y1);
+  shape.lineTo(x2, y2);
+}
+var places = [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.7, 0.8, 0.95];
+var qualities = ["HIGH", "MEDIUM", "LOW", "BEST"];
+for (var q = 0; q < 4; q++) {
+  _quality = qualities[q];
+  for (var i = 0; i < places.length; i++) {
+    var at = 20 + places[i];
+    shape.clear();
+    shape.beginFill(0, 100);
+    shape.moveTo(at, at);
+    shape.lineTo(at + 10, at);
+    shape.lineTo(at + 10, at + 10);
+    shape.lineTo(at, at + 10);
+    shape.lineTo(at, at);
+    shape.endFill();
+    trace(_quality + " box " + at + " x " + run(true, 25, 1, 0) + " y " + run(false, 25, 1, 0) +
+      " between " + run(true, 25, 0.25, 0.1) + " " + run(false, 25, 0.25, 0.1));
+    line(4, at, 0, at, 50);
+    var x = run(true, 25, 1, 0);
+    line(4, 0, at, 50, at);
+    trace(_quality + " line " + at + " x " + x + " y " + run(false, 25, 1, 0));
+  }
+}`,
+          version,
+        ),
+      ],
+      [],
+    ],
+  );
+}
+
 // A shape test inside a clip whose timeline masks part of it: what the mask
 // covers is hit, what it leaves out is not, nothing where its frame is
 // empty, as a clip hides a part by playing its mask to nothing.
@@ -4891,6 +4952,15 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  {
+    name: "avm1-hit-edges",
+    swf: avm1HitEdges(8),
+    traced: true,
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   {
     name: "avm1-hit-test-under-mask",
     swf: avm1HitTestUnderMask(10),

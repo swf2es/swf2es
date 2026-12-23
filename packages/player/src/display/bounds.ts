@@ -561,7 +561,8 @@ function boundsInThrough(
  * has it (the corpus's `displayobject_hittestpoint_root`): moving the root
  * moves nothing under the point, moving a loaded SWF's root does. The
  * shape test asks for a root above `d`, the bounds test does not.
- * `pointer`, for the pointer's own pick (Probe).
+ * `quality` is the stage's. `pointer`, for the pointer's own pick (Probe),
+ * whose place is a pixel's already, or finer on a stage shown larger.
  */
 export function hitsPoint(
   d: DisplayObject,
@@ -569,6 +570,7 @@ export function hitsPoint(
   y: number,
   shape: boolean,
   root: DisplayObject | null,
+  quality = "HIGH",
   pointer = false,
 ): boolean {
   const up = toStage(d, root);
@@ -600,11 +602,10 @@ export function hitsPoint(
     return false;
   }
 
-  // Flash samples half a pixel to the left of the point and on its row: a
-  // point on a shape's right edge hits, one on its left, top or bottom edge
-  // does not (the corpus's displayobject_hittestpoint_boundary).
-  const [lx, ly] = apply(toLocal, x - 0.5, y);
-  const probe = { x: x - 0.5, y, root, pointer };
+  const probe = pointer
+    ? probeAt(x, y, root, quality, true)
+    : probeAt(wholePixel(x), wholePixel(y), root, quality, false);
+  const [lx, ly] = apply(toLocal, probe.x, probe.y);
   return drawnAt(d, lx, ly, probe, false) && !clippedAbove(d, probe);
 }
 
@@ -619,6 +620,7 @@ export function hitsOwnPoint(
   x: number,
   y: number,
   root: DisplayObject,
+  quality: string,
   clips = false,
 ): boolean {
   if (!underRoot(d) || d.maskOf) {
@@ -630,7 +632,7 @@ export function hitsOwnPoint(
     return false;
   }
 
-  const probe = { x: x - 0.5, y, root, pointer: clips };
+  const probe = probeAt(x, y, root, quality, clips);
   const [lx, ly] = apply(toLocal, probe.x, probe.y);
   return hitsOwnLocal(d, lx, ly, probe, clips);
 }
@@ -745,6 +747,38 @@ export interface Probe {
    * last blend, as Flash's pointer does; a script's test meets nothing of it.
    */
   pointer?: boolean;
+}
+
+/**
+ * How far left of its sample a probe is put, in pixels: a diagonal at 45
+ * degrees between whole points passes through the sample itself, and Flash
+ * finds the sample left of it (displayobject_hittestpoint_boundary).
+ */
+const NUDGE = 1 / 1024;
+
+/**
+ * The probe of a shape test at (x, y). Flash tests one of the samples it
+ * draws a pixel's edges with, 4 a side at high quality and best, 2 at medium
+ * and 1 at low: of the pixel left of the point and below it, the sample
+ * nearest the point. So a point on a shape's top or right edge hits, one on
+ * its left or bottom edge does not (the hit-edges cases, and Flash Player
+ * 32's pointer).
+ */
+export function probeAt(
+  x: number,
+  y: number,
+  root: DisplayObject | null,
+  quality: string,
+  pointer: boolean,
+): Probe {
+  const inset = quality === "LOW" ? 0.5 : quality === "MEDIUM" ? 0.25 : 0.125;
+  return { x: x - inset - NUDGE, y: y + inset, root, pointer };
+}
+
+/** `v` as Flash rounds a script's point to a pixel: to the nearest, a half to the even one. */
+function wholePixel(v: number): number {
+  const r = Math.round(v);
+  return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
 
 /**

@@ -449,23 +449,38 @@ against the bounds, or, asked for the shape, against what is drawn, a
 fill where the point is inside by the fill's winding rule, the parity
 of its contours around the point or the sum of their orientations, as
 the renderer fills it (the `draws` case hits the inner square of the
-non-zero pair and not the even-odd one's), and a line where it is within
-half the width of a path, children included. Flash finds nothing on an
-object not yet drawn and off the stage, as the oracle's harness has a
-document class in its constructor; the player does not model that.
-The shape test samples half a pixel to the left of the point, on its
-row, which is how Flash's answers on a shape's edges come out: a point
-on its right edge hits, one on its left, top or bottom edge does not
-(`displayobject_hittestpoint_boundary`, both ways round). The shape test
-asks for a SWF's root above the object, the bounds test does not; the
-stage counts as one, with the main SWF's `LoaderInfo`, so that what a
-script puts on the stage itself has the stage for its `root` and takes
-the pointer's hits, as a window over the whole movie does in Flash (the
-`stage-hits` case). The stage's own shape test still hits nothing, as
-adl's does, though its bounds test hits its children. `hitTestObject`
-asks whether two objects' bounds in the stage's space overlap. The
-corpus's `displayobject_getrect`, `_hittestpoint`, `_hittestpoint_root`
-and `_hittestobject` are the reference, with the `draws` case.
+non-zero pair and not the even-odd one's), and a line where it is
+within half the width of a path, children included. Flash finds nothing
+on an object not yet drawn and off the stage, as the oracle's harness
+has a document class in its constructor; the player does not model
+that. The shape test asks one sample of one pixel, as Flash's
+rasterizer lays them out: 4 a side at high quality and best, 2 at
+medium, 1 at low. The point is taken to a whole pixel, a half to the
+even one, by `hitTestPoint` and AVM1's `hitTest`, and down to one by
+`getObjectsUnderPoint`; the sample is the one nearest it in the pixel
+to its left, on its own row, so at high quality an eighth of a pixel
+left of the point and an eighth below it (`probeAt`; the `hit-edges`
+and `avm1-hit-edges` cases, and Flash Player 32's pointer moved over
+edges at every twentieth of a pixel). Of a rectangle or a line at whole
+pixels, then, the top row and the right column hit and the bottom row
+and the left column do not. An edge that slopes is found up to half a
+pixel from there in Flash: a row's crossings are taken about its
+middle, which no one sample gives, and the player tests the same sample
+for it. Also not reproduced: lines under 4 pixels wide, of which Flash
+misses a sample or two along a side, not the same ones for a line
+across as for one down, nor in AVM1 as in AS3, where one down of 1, 2
+or 3 pixels is hit half a pixel further right; and a stage shown
+larger, whose points Flash takes to the pixels of the screen. The shape
+test asks for a SWF's root above the object, the bounds test does not;
+the stage counts as one, with the main SWF's `LoaderInfo`, so that what
+a script puts on the stage itself has the stage for its `root` and
+takes the pointer's hits, as a window over the whole movie does in
+Flash (the `stage-hits` case). The stage's own shape test still hits
+nothing, as adl's does, though its bounds test hits its children.
+`hitTestObject` asks whether two objects' bounds in the stage's space
+overlap. The corpus's `displayobject_getrect`, `_hittestpoint`,
+`_hittestpoint_root` and `_hittestobject` are the reference, with the
+`draws` case.
 
 A MorphShape (a shape tween) is drawn at its ratio, but what scripts are
 told of its bounds is its start's, the rectangles DefineMorphShape
@@ -838,5 +853,5 @@ grid divides, from the start and as they change, and a panel inside a
 mask, and draws one whose MorphShape child changes ratio. Flash snaps
 straight runs of lines to whole pixels, which the player does not, so a
 grid's lines at half pixels part from it there as unsliced ones do.
-Flash's hit tests on a curve land about half a pixel lower than the
-player's, sliced or not.
+Flash's hit tests on a curve land up to half a pixel lower than the
+player's, sliced or not (see [Bounds and hit tests](#bounds-and-hit-tests)).
