@@ -2809,6 +2809,51 @@ function avm1Depths(version: number): Uint8Array {
   );
 }
 
+// Where hitTest finds the sides of a square at 100 to 120, a hundredth of a
+// pixel at a time: 1 for a hit. The point is cut to whole twips, then, for
+// the shape, taken to a pixel, a half to the even one. A main movie before
+// SWF 8 has it go to the next one, which this harness, a newer main movie,
+// does not show: MovieClip.test.ts has what Flash Player 32 gives there.
+function avm1HitHalves(version: number): Uint8Array {
+  return avm1Swf(
+    version,
+    [],
+    [
+      [
+        as1(
+          `var square = _root.createEmptyMovieClip("square", 1);
+square.beginFill(0xff0000);
+square.moveTo(100, 100);
+square.lineTo(120, 100);
+square.lineTo(120, 120);
+square.lineTo(100, 120);
+square.lineTo(100, 100);
+square.endFill();
+function side(from, across, shape) {
+  var hits = "";
+  for (var i = 0; i < 30; i++) {
+    var at = (from + i) / 100;
+    hits += (across ? square.hitTest(at, 110, shape) : square.hitTest(110, at, shape)) ? "1" : "0";
+  }
+  return hits;
+}`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `var froms = [9940, 9990, 10040, 11940, 11990, 12040];
+for (var i = 0; i < froms.length; i++) {
+  var from = froms[i];
+  trace(from + " " + side(from, true, true) + " " + side(from, false, true) + " " + side(from, true, false) + " " + side(from, false, false));
+}`,
+          version,
+        ),
+      ],
+    ],
+  );
+}
+
 /**
  * Which whole points of a row and a column hit a rectangle's edges and a
  * line's by the shape, their edges at places within a pixel, at each
@@ -5084,6 +5129,15 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     swf: avm1HitEdges(8),
     traced: true,
     frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-hit-halves",
+    swf: avm1HitHalves(8),
+    traced: true,
+    frames: 3,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

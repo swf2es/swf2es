@@ -770,6 +770,15 @@ export const scriptingCases: PlayerCase[] = [
     root: true,
   },
   {
+    name: "hit-halves",
+    swf: (abc) => bare(abc, 3, "HitHalves", 200, 200),
+    script: "HitHalves",
+    frames: 3,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "rotation-terms",
     swf: (abc) => bare(abc, 2, "RotationTerms"),
     script: "RotationTerms",

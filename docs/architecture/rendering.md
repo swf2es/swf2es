@@ -460,8 +460,11 @@ on an object not yet drawn and off the stage, as the oracle's harness
 has a document class in its constructor; the player does not model
 that. The shape test asks one sample of one pixel, as Flash's
 rasterizer lays them out: 4 a side at high quality and best, 2 at
-medium, 1 at low. The point is taken to a whole pixel, a half to the
-even one, by `hitTestPoint` and AVM1's `hitTest`, and down to one by
+medium, 1 at low. The point is cut to whole twips, the bounds test's
+too, and taken to a whole pixel, a half to the even one, by
+`hitTestPoint` and AVM1's `hitTest` (the `hit-halves` and
+`avm1-hit-halves` cases; under a main movie before SWF 8 to the next one,
+whatever the SWF of the clip or the script), and down to one by
 `getObjectsUnderPoint`; the sample is the one nearest it in the pixel
 to its left, on its own row, so at high quality an eighth of a pixel
 left of the point and an eighth below it (`probeAt`; the `hit-edges`
