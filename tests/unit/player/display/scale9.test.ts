@@ -167,10 +167,11 @@ test("a curve across a grid line is hit where the slice draws it, its control po
 
   // The curve's end at 40 is drawn at 106.7 and its control point stays at
   // 0: 2.5 down, it starts at 56, where adl's first hit is 55.5. The curve
-  // flattened and then moved would start at 21.
+  // flattened and then moved would start at 21. Asked as the pointer asks, which
+  // rounds no point, and samples an eighth of a pixel down.
   let first = -1;
   for (let x = 0; x < 150 && first < 0; x += 0.5) {
-    if (hitsPoint(s, x, 2.5, true, root)) {
+    if (hitsPoint(s, x, 2.375, true, root, "HIGH", true)) {
       first = x;
     }
   }

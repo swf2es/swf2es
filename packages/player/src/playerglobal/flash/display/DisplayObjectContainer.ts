@@ -182,8 +182,9 @@ export function containerNatives(s: Scripting): avm2.Natives {
       }
 
       const p = point as As3<"flash.geom::Point">;
-      const x = s.rt.toNumber(s.rt.prop(p, "x"));
-      const y = s.rt.toNumber(s.rt.prop(p, "y"));
+      // Down to whole pixels, where hitTestPoint rounds (the hit-edges case).
+      const x = Math.floor(s.rt.toNumber(s.rt.prop(p, "x")));
+      const y = Math.floor(s.rt.toNumber(s.rt.prop(p, "y")));
       const found: Value[] = [];
       const stage = s.stage;
       if (!stage) {
@@ -196,7 +197,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
             continue;
           }
 
-          if (d.object && hitsOwnPoint(d, x, y, stage)) {
+          if (d.object && hitsOwnPoint(d, x, y, stage, s.quality)) {
             found.push(d.object);
           }
 
