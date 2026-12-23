@@ -337,6 +337,51 @@ this.onEnterFrame = function () {
   ]);
 });
 
+test("what a load's listener gives a clip outlives the load, unlike what it was given before", async () => {
+  // As Flash Player 32's projector traces them, from each of the three events.
+  const played = await play(
+    `_global.effects = function (c) {
+  c.scrollRect = {x: 1, y: 2, width: 3, height: 4}; c.blendMode = "multiply"; c.cacheAsBitmap = true;
+  c.filters = [new flash.filters.BlurFilter()];
+};
+_global.show = function (n, c) {
+  trace([c._name, n, c.scrollRect, c.blendMode, c.cacheAsBitmap, c.filters.length].join(" "));
+};
+var load = function (name, depth, event) {
+  var c = createEmptyMovieClip(name, depth);
+  var loader = new MovieClipLoader();
+  _root["loader" + depth] = loader;
+  var on = {};
+  on[event] = function (c) { effects(c); };
+  on.onLoadInit = function (c) { show("init", c); };
+  loader.addListener(on);
+  loader.loadClip("one.swf", c);
+  return c;
+};
+load("start", 1, "onLoadStart"); load("progress", 2, "onLoadProgress"); load("complete", 3, "onLoadComplete");
+effects(load("call", 4, "none"));`,
+    { fetch: files({ "one.swf": movie(`show("frame", this);`) }) },
+  );
+
+  for (let i = 0; i < 3; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  const kept = "(x=1, y=2, w=3, h=4) multiply true 1";
+  const gone = "undefined normal false 0";
+  assert.deepEqual(take(played).sort(), [
+    `call frame ${gone}`,
+    `call init ${gone}`,
+    `complete frame ${kept}`,
+    `complete init ${kept}`,
+    `progress frame ${kept}`,
+    `progress init ${kept}`,
+    `start frame ${kept}`,
+    `start init ${kept}`,
+  ]);
+});
+
 test("the timeline's methods move a clip, play and stop it", async () => {
   assert.deepEqual(
     await traces(

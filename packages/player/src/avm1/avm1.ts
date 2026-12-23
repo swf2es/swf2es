@@ -2086,14 +2086,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.realm.removals++;
     target.replaceTimeline(swf.library?.root ?? frames, swf.library ?? target.library);
 
-    // Its place and colour stay; the rest it was drawn with goes, whether a script or its place
-    // gave it, before onLoadStart (Flash Player 32).
-    target.scrollRect = null;
-    target.scroll = null;
-    target.filters = [];
-    target.setBlendMode("normal");
-    target.setCachedAsBitmap(false);
-
     // Level 0's SWF is the main one, whose version and size the movie gives; the frame rate
     // stays the first's.
     if (target === this.root) {
@@ -2112,6 +2104,23 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       native.loaded = false;
       native.unloaded = false;
       native.pending = false;
+    }
+  }
+
+  /**
+   * What `target` was drawn with taken off, whether a script or its place
+   * gave it, as Flash Player 32 empties a clip for a load, before its
+   * onLoadStart, or for an unload; its place and colour stay. What a
+   * script gives it from then on outlives the load.
+   */
+  clearEffects(target: MovieClip): void {
+    target.scrollRect = null;
+    target.scroll = null;
+    target.filters = [];
+    target.setBlendMode("normal");
+    target.setCachedAsBitmap(false);
+    const native = nativeOf(target);
+    if (native !== null) {
       native.scrollRect = NO_SCROLL;
     }
   }
