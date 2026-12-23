@@ -2812,7 +2812,7 @@ function avm1Depths(version: number): Uint8Array {
 /**
  * Which whole points of a row and a column hit a rectangle's edges and a
  * line's by the shape, their edges at places within a pixel, at each
- * _quality, and points between pixels.
+ * _quality, and points between pixels; then a line past its ends by its caps.
  */
 function avm1HitEdges(version: number): Uint8Array {
   return avm1Swf(
@@ -2861,6 +2861,15 @@ for (var q = 0; q < 4; q++) {
     line(4, 0, at, 50, at);
     trace(_quality + " line " + at + " x " + x + " y " + run(false, 25, 1, 0));
   }
+}
+_quality = "HIGH";
+var caps = ["round", "none", "square"];
+for (i = 0; i < 3; i++) {
+  shape.clear();
+  shape.lineStyle(10, 0, 100, false, "normal", caps[i], "round", 3);
+  shape.moveTo(18, 25);
+  shape.lineTo(32, 25);
+  trace(caps[i] + " " + run(true, 25, 1, 0) + " " + run(true, 23, 1, 0) + " " + run(true, 28, 1, 0));
 }`,
           version,
         ),

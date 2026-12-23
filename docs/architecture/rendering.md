@@ -470,13 +470,14 @@ for it. Also not reproduced: lines under 4 pixels wide, of which Flash
 misses a sample or two along a side, not the same ones for a line
 across as for one down, nor in AVM1 as in AS3, where one down of 1, 2
 or 3 pixels is hit half a pixel further right; and a stage shown
-larger, whose points Flash takes to the pixels of the screen. The shape
-test asks for a SWF's root above the object, the bounds test does not;
-the stage counts as one, with the main SWF's `LoaderInfo`, so that what
-a script puts on the stage itself has the stage for its `root` and
-takes the pointer's hits, as a window over the whole movie does in
-Flash (the `stage-hits` case). The stage's own shape test still hits
-nothing, as adl's does, though its bounds test hits its children.
+larger, whose points Flash takes to the pixels of the screen. A line
+ends by its caps, round, none or square, and its joints count as round.
+The shape test asks for a SWF's root above the object, the bounds test
+does not; the stage counts as one, with the main SWF's `LoaderInfo`, so
+that what a script puts on the stage itself has the stage for its
+`root` and takes the pointer's hits, as a window over the whole movie
+does in Flash (the `stage-hits` case). The stage's own shape test still
+hits nothing, as adl's does, though its bounds test hits its children.
 `hitTestObject` asks whether two objects' bounds in the stage's space
 overlap. The corpus's `displayobject_getrect`, `_hittestpoint`,
 `_hittestpoint_root` and `_hittestobject` are the reference, with the

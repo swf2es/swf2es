@@ -1,9 +1,12 @@
 // Which points along a row or a column hit a rectangle's edges and a line's,
 // at places within a pixel, by the shape: hitTestPoint and
 // getObjectsUnderPoint at each quality, at points on whole pixels and
-// between them.
+// between them, and a line past its ends by each of its caps, on rows where a
+// round one is not within half a pixel of a point: Flash finds edges that slope
+// that far off (docs/architecture/rendering.md, "Bounds and hit tests").
 package
 {
+	import flash.display.CapsStyle;
 	import flash.display.Graphics;
 	import flash.display.Sprite;
 	import flash.events.Event;
@@ -56,6 +59,14 @@ package
 			}
 
 			stage.quality = "high";
+			for each (var caps:String in [CapsStyle.ROUND, CapsStyle.NONE, CapsStyle.SQUARE])
+			{
+				_drawn.graphics.clear();
+				_drawn.graphics.lineStyle(10, 0, 1, false, "normal", caps);
+				_drawn.graphics.moveTo(18, 25);
+				_drawn.graphics.lineTo(32, 25);
+				trace("caps", caps, across(25, 1, 0), across(23, 1, 0), across(28, 1, 0));
+			}
 		}
 
 		// The first and the last point that hit, of those `step` apart on the row y: by

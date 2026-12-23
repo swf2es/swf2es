@@ -1,7 +1,7 @@
 // A display object's bounds and hit tests (docs/architecture/rendering.md, "Bounds
 // and hit tests"): a SWF shape's recorded rectangles, a drawing's true
 // extent, a container's children's through their matrices.
-import type { Matrix } from "@swf2es/format";
+import type { Line, Matrix } from "@swf2es/format";
 import { hitsGlyph } from "../text/static.js";
 import {
   BitmapObject,
@@ -920,7 +920,7 @@ function drawnAt(
       const half = Math.max(line.width / TWIPS, 1) / 2;
       for (const path of paths) {
         const box = boxOf(path);
-        if (near(box, x, y, half) && nearPolyline(flatOf(path, box).points, x, y, half)) {
+        if (near(box, x, y, half) && nearPolyline(flatOf(path, box).points, x, y, half, line)) {
           return true;
         }
       }
@@ -1116,18 +1116,38 @@ function flattened(path: Path): Flat {
   return flat;
 }
 
-/** Whether (px, py) is within `half` of any segment of the open polyline. */
-function nearPolyline(points: number[], px: number, py: number, half: number): boolean {
-  for (let i = 2; i < points.length; i += 2) {
+/**
+ * Whether (px, py) is within `half` of any segment of the polyline, as `line`
+ * strokes it: its joints taken as round, and, where the polyline does not
+ * close, a cap of its own past an end, none or square, in place of a round one.
+ */
+function nearPolyline(points: number[], px: number, py: number, half: number, line: Line): boolean {
+  const last = points.length - 2;
+  // Where a cap is other than round, the only one the plain distance gives.
+  const capped =
+    (line.startCap !== 0 || line.endCap !== 0) &&
+    (points[0] !== points[last] || points[1] !== points[last + 1]);
+  for (let i = 2; i <= last; i += 2) {
     const ax = points[i - 2];
     const ay = points[i - 1];
-    const bx = points[i];
-    const by = points[i + 1];
-    const dx = bx - ax;
-    const dy = by - ay;
+    const dx = points[i] - ax;
+    const dy = points[i + 1] - ay;
     const length2 = dx * dx + dy * dy;
-    const t =
-      length2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length2));
+    const along = length2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / length2;
+    let t = Math.max(0, Math.min(1, along));
+    if (capped && t !== along) {
+      const cap = along < 0 ? (i === 2 ? line.startCap : 0) : i === last ? line.endCap : 0;
+      if (cap === 1) {
+        continue;
+      }
+
+      // Square: the segment itself, on by half the width.
+      if (cap === 2) {
+        const past = half / Math.sqrt(length2);
+        t = Math.max(-past, Math.min(1 + past, along));
+      }
+    }
+
     if (Math.hypot(px - (ax + t * dx), py - (ay + t * dy)) <= half) {
       return true;
     }
