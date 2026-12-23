@@ -608,8 +608,8 @@ The meter starts hidden. Menu choices persist for the origin; code changes
 affect that player without updating storage.
 
 The meter shows played fps, displayed fps, frame time, draw calls,
-readbacks and memory. Displayed fps can fall below played fps when
-rendering falls behind or exceed it with
+readbacks, the resolution drawn at in pixels, and memory. Displayed fps
+can fall below played fps when rendering falls behind or exceed it with
 [smooth animation](#smooth-animation-experimental). The readbacks figure
 counts the times the player read pixels back from the GPU since the meter
 appeared, their total wait and the longest one. Small bitmaps read back
