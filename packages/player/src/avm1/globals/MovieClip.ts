@@ -12,6 +12,7 @@ import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
 import {
+  cutToTwips,
   hitsObject,
   hitsPoint,
   reportedBounds,
@@ -1206,9 +1207,14 @@ export function movieClipClass(movie: Movie): {
         // In the root's space, which may have moved; without the shape, in the
         // box around the clip on the stage (Ruffle's hit_test_bounds).
         const stage = movie.root.parent;
-        const [sx, sy] = apply(toStage(movie.root, stage), x, y);
+        const [sx, sy] = apply(toStage(movie.root, stage), cutToTwips(x), cutToTwips(y));
         if (shape) {
-          return hitsPoint(clip, sx, sy, true, stage, movie.quality);
+          // Under a main movie before SWF 8 a half goes to the pixel after it, whatever the clip's
+          // own SWF; from SWF 8 on to the even one, which hitsPoint does (Flash Player 32).
+          const old = movie.version < 8;
+          const px = old ? Math.round(sx) : sx;
+          const py = old ? Math.round(sy) : sy;
+          return hitsPoint(clip, px, py, true, stage, movie.quality);
         }
 
         const r = shownBounds(clip);

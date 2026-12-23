@@ -746,3 +746,27 @@ this.onEnterFrame = function () {
 
   assert.deepEqual(take(played), ["1 1", "0 0"]);
 });
+
+test("a shape test takes a half pixel to the next under a main movie before SWF 8, and to the even one from it on", async () => {
+  // The first and last hits along a square at 100 to 120, a hundredth of a pixel at a time; the
+  // point is cut to whole twips before. Flash Player 32's projector, each SWF its first: adl's
+  // harness, a newer main movie, has the older ones as SWF 8.
+  const source = `var c = createEmptyMovieClip("c", 1); c.beginFill(0); c.moveTo(100, 100); c.lineTo(120, 100);
+c.lineTo(120, 120); c.lineTo(100, 120); c.lineTo(100, 100); c.endFill();
+function run(across, shape) {
+  var first = 0; var last = 0;
+  for (var i = 9900; i < 12200; i++) {
+    if (across ? c.hitTest(i / 100, 110, shape) : c.hitTest(110, i / 100, shape)) { if (!first) { first = i; } last = i; }
+  }
+  return first + " to " + last;
+}
+trace(run(true, true)); trace(run(false, true)); trace(run(true, false)); trace(run(false, false));`;
+  const box = "10000 to 12004";
+  const even = ["10055 to 12054", "9950 to 11949", box, box];
+  const next = ["10050 to 12049", "9950 to 11949", box, box];
+  for (const version of [6, 7]) {
+    assert.deepEqual(await traces(source, version), next, `SWF ${version}`);
+  }
+
+  assert.deepEqual(await traces(source, 8), even, "SWF 8");
+});

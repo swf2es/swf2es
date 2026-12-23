@@ -775,6 +775,15 @@ export function probeAt(
   return { x: x - inset - NUDGE, y: y + inset, root, pointer };
 }
 
+/**
+ * `v`, of a point a script tests, cut to whole twips toward 0 as Flash cuts
+ * it before anything else: 100.54 is 100.5, and so a pixel's half (the
+ * `hit-halves` cases).
+ */
+export function cutToTwips(v: number): number {
+  return Math.trunc(v * 20) / 20;
+}
+
 /** `v` as Flash rounds a script's point to a pixel: to the nearest, a half to the even one. */
 function wholePixel(v: number): number {
   const r = Math.round(v);

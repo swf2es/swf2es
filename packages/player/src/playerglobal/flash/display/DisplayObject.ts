@@ -5,6 +5,7 @@ import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import {
   boundsIn,
+  cutToTwips,
   hitsObject,
   hitsPoint,
   placedRect,
@@ -594,7 +595,9 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       other: Value,
     ): boolean {
       if (point) {
-        return hitsPoint(this.$display, Number(x), Number(y), !!shape, s.root, s.quality);
+        const px = cutToTwips(Number(x));
+        const py = cutToTwips(Number(y));
+        return hitsPoint(this.$display, px, py, !!shape, s.root, s.quality);
       }
 
       const o = (other as AsObject | null)?.$display;
