@@ -31,7 +31,7 @@ try {
 }
 
 const sources = Object.fromEntries(
-  ["HitFrames", "HitInput", "HitRoot"].map((name) => [
+  ["HitFirst", "HitFrames", "HitInput", "HitRoot"].map((name) => [
     name,
     readFileSync(new URL(`./${name}.as`, import.meta.url), "utf8"),
   ]),
@@ -157,12 +157,24 @@ test("the root moved with a clip in the picture is asked where it was, its point
   assert.deepEqual(lines, ["moved 40-55", "and twice as wide none", "and back 41-60"]);
 });
 
-test("the first frame's scripts, nothing drawn yet, test everything where it is", async () => {
+test("AVM1's first frame, nothing drawn yet, tests everything where it is", async () => {
   const { lines } = await played(`trace(hits(clip));
 clip._x += 5; trace(hits(clip));
 _root._x = 5; trace(hits(clip));`);
   // Flash Player 32's.
   assert.deepEqual(lines, ["41-60", "46-65", "46-65"]);
+});
+
+test("AS3's first test makes its picture before the first frame is drawn, in the document's constructor too", {
+  skip,
+}, async () => {
+  const { player, lines } = await started("HitFirst", 20, null);
+  // Flash Player 32's.
+  assert.deepEqual(lines, [
+    "constructor: made 41-60, moved 45-60, put back 51-70, kept 101-120, moved 105-120",
+    "first frame: made 41-60, moved 45-60, put back 51-70, kept 105-120, moved 110-120",
+  ]);
+  player.destroy();
 });
 
 test("a test without the shape, and the pointer's own, go by where a clip is", async () => {

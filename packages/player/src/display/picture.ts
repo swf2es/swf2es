@@ -54,16 +54,24 @@ export function qualitySet(changed: boolean): void {
   }
 }
 
-/** The `movedAt` of a stage never drawn, past any clock: nothing on it is in a picture. */
+/**
+ * The `movedAt` of an AVM1 movie's stage never drawn, past any clock:
+ * nothing on it is in a picture, nor is one made of what its first frame's
+ * scripts test. AS3's, from the document's constructor on, make theirs.
+ */
 const UNDRAWN = 0x3fffffff;
 
 /** The part of each player's stage that is drawn: its SWF's frame. */
 const stageFrames = new WeakMap<DisplayObject, Rect>();
 
-/** `stage` is a player's new one, which shows `frame`. */
-export function stageMade(stage: DisplayObject, frame: Rect): void {
+/** `stage` is a player's new one, which shows `frame`, for AVM1 alone where `avm1`. */
+export function stageMade(stage: DisplayObject, frame: Rect, avm1: boolean): void {
   stageFrames.set(stage, frame);
-  stage.movedAt = UNDRAWN;
+  if (avm1) {
+    stage.movedAt = UNDRAWN;
+  } else {
+    stage.unpictured();
+  }
 }
 
 /** The frame of the stage `d` is on; undefined off the list, and on a stage no player made. */
@@ -71,7 +79,7 @@ export function frameAround(d: DisplayObject): Rect | undefined {
   return stageFrames.get(topOf(d));
 }
 
-/** Whether the stage `d` is on has yet to be drawn. What the first frame's scripts test makes no picture. */
+/** Whether `d` is on an AVM1 movie's stage that has yet to be drawn, where no test makes a picture. */
 export function undrawn(d: DisplayObject): boolean {
   return topOf(d).movedAt === UNDRAWN;
 }

@@ -176,7 +176,8 @@ export class Player {
     this.root = new MovieClip(this.library.root, this.library);
     this.stage.addChildAt(this.root, 0);
     const { originX: xMin, originY: yMin } = this;
-    stageMade(this.stage, { xMin, yMin, xMax: xMin + this.width, yMax: yMin + this.height });
+    const frame = { xMin, yMin, xMax: xMin + this.width, yMax: yMin + this.height };
+    stageMade(this.stage, frame, avm1 !== null && scripting === null);
     // An AVM1 SWF's clips play through its AVM1, from the first frame on.
     avm1?.attach(this.swf, this.library, this.root, bytes.length);
     // One that imports enters it once its imports are in (start), as its first frame may place them.

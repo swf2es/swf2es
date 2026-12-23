@@ -553,11 +553,12 @@ and `-swf8` cases hold:
   out when it was drawn, nor a drawing drawn into since. It is tested
   where it is; but the first test whose pixel is in its box makes a
   picture of it there on the stage, whichever root it asked by, which the
-  tests after that go by until a frame is drawn, or of one hidden or out of sight that stays as it is, until it
-  has moved and a frame is drawn. The scripts of the very first frame,
-  before anything has been drawn, test everything where it is, however
-  often. Handed straight to another parent, or to another depth, an
-  object stays in the picture.
+  tests after that go by until a frame is drawn, or of one hidden or out
+  of sight that stays as it is, until it has moved and a frame is drawn.
+  In AS3 that holds from the document class's constructor on. AVM1's
+  scripts in the very first frame, before anything has been drawn, test
+  everything where it is, however often. Handed straight to another
+  parent, or to another depth, an object stays in the picture.
 - Bitmaps, text fields and text lines are tested where they are. A mask
   counts where it was drawn, and a scroll as it is set by now, where its
   object was drawn.
