@@ -21,13 +21,15 @@ benchmark at a time, on a machine doing nothing else heavy.
 `tests/bench/players.ts` compiles a self-timing benchmark into a SWF and
 plays it in swf2es and in Ruffle's web build, each in headless Chrome,
 and in Flash, as AIR's `adl -nodebug` runs it (the debugger slows its JIT
-by about 1.7× on object creation). The players take turns in an order
-that changes each run, every section traces its time by the SWF's own
-clock, and every other line must be as Flash traces it. adl is the one
-`oracle/flash.ts` takes: by default the one in swf2es's container
-(`oracle/containers.ts`), on Xvfb, where the dated figures below were
-taken since 2026-12-11 (before, a desktop's adl under Wine on Xwayland,
-which may move the display benchmarks);
+by about 1.7× on object creation). swf2es too is played as the release
+player, as the web element plays it; until 2026-12-24 it was played as
+the debugger one, whose natives called from AS3 cost more. The players
+take turns in an order that changes each run, every section traces its
+time by the SWF's own clock, and every other line must be as Flash
+traces it. adl is the one `oracle/flash.ts` takes: by default the one in
+swf2es's container (`oracle/containers.ts`), on Xvfb, where the dated
+figures below were taken since 2026-12-11 (before, a desktop's adl under
+Wine on Xwayland, which may move the display benchmarks);
 `SWF2ES_ADL=/path/to/sdk/bin/adl` times a desktop's.
 
     node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
