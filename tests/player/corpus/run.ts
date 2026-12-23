@@ -45,6 +45,12 @@ const distanceReport = args.includes("--distance");
 const prefixes = args.filter((a) => !a.startsWith("--"));
 /** A test's scripts may run this long; frames beyond it are a timeout. */
 const TIMEOUT = 20_000;
+/**
+ * And one that its test.toml gives longer, as Ruffle has it, no longer than
+ * this. stage3d_raytrace's 78 draws take 29 s on four cores of SwiftShader,
+ * all of it in the shader, where a GPU has the test done within a second.
+ */
+const LONGEST = 240_000;
 /** A test asking for more frames than this runs this many: a tick a frame, nothing waits for time. */
 const MAX_FRAMES = 300;
 
@@ -74,6 +80,7 @@ for (const t of tests) {
     url: `/corpus/${t.path}/test.swf`,
     input: t.input ? JSON.parse(readFileSync(t.input, "utf8")) : undefined,
     viewport: t.viewport ?? undefined,
+    timeout: Math.max(TIMEOUT, Math.min(t.maxDuration ?? 0, LONGEST)),
     logFetch: t.logFetch,
     socket: t.socket ? JSON.parse(readFileSync(t.socket, "utf8")) : undefined,
     air: t.air,

@@ -90,6 +90,8 @@ export interface PlayerJob {
    * (playFrames).
    */
   corpusHost?: boolean;
+  /** How long its scripts may take, in ms, in place of the run's timeout. */
+  timeout?: number;
 }
 
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
@@ -305,7 +307,8 @@ interface Evaluated<T> {
 export async function withPage<T>(
   ready: string,
   run: (
-    evaluate: <R>(expression: string) => Promise<Evaluated<R>>,
+    /** `limit`, in ms, in place of the options' timeout. */
+    evaluate: <R>(expression: string, limit?: number) => Promise<Evaluated<R>>,
     send: <R>(method: string, params?: object) => Promise<R>,
     fresh: () => Promise<void>,
     listen: (method: string, listener: (params: Record<string, unknown>) => void) => void,
@@ -439,11 +442,16 @@ export async function withPage<T>(
 
     try {
       return await run(
-        async <R>(expression: string) => {
+        async <R>(expression: string, limit = timeout) => {
           const { result, exceptionDetails } = await devtools.send<{
             result: { value?: R };
             exceptionDetails?: { text: string; exception?: { description?: string } };
-          }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, timeout });
+          }>("Runtime.evaluate", {
+            expression,
+            awaitPromise: true,
+            returnByValue: true,
+            timeout: limit,
+          });
           // The text alone is only ever "Uncaught"; the error itself is in the exception.
           const exception = exceptionDetails
             ? (exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -533,6 +541,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           zone = timezone;
         }
 
+        const timeout = job.timeout ?? options.timeout;
         const storage =
           job.storage === "previous" ? (results[index - 1]?.storage ?? {}) : job.storage;
         let value:
@@ -570,10 +579,11 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               stage3D: job.stage3D,
               corpusHost: job.corpusHost,
             })})`,
+            timeout,
           );
           // The timeout stops a script that runs on, not one awaiting what never comes.
-          ({ value, exception } = await (options.timeout
-            ? within(answer, options.timeout + GRACE, UNANSWERED)
+          ({ value, exception } = await (timeout
+            ? within(answer, timeout + GRACE, UNANSWERED)
             : answer));
         } catch (e) {
           // A job stopped at the timeout makes the protocol answer with an
@@ -592,7 +602,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
             await send("Runtime.terminateExecution");
             exception = "timed out";
             stale = true;
-          } else if (!options.timeout || performance.now() - begun < options.timeout) {
+          } else if (!timeout || performance.now() - begun < timeout) {
             throw e;
           } else {
             exception = "timed out";

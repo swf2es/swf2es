@@ -180,8 +180,9 @@
   loads answered with those they ask for in turn. Nothing there answers a
   line for the player: what it traces of them is its own. Full screen is
   not given, as Flash recorded some tests with it and some without.
-  A test that does not finish in its time is a timeout, a standing of its
-  own. The corpus is fetched, not committed: CI's `corpus` job, beside
+  A test that does not finish in its time, 20 s, or longer where its
+  test.toml gives it longer, is a timeout, a standing of its own. The
+  corpus is fetched, not committed: CI's `corpus` job, beside
   the test jobs on every pull request and every push to main or dev,
   plays it checked (`SWF2ES_CHECKED=1`, below), fetches it at
   `RUFFLE_COMMIT`, caches it by that commit, and fails on a lowered
