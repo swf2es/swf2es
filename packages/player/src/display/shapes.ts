@@ -92,6 +92,25 @@ export function inside(points: number[], px: number, py: number): boolean {
   return hit;
 }
 
+/**
+ * How often the polygon runs around (px, py), a turn one way against one the
+ * other: not 0 is inside by the non-zero winding rule, odd by even-odd.
+ */
+export function windingAt(points: number[], px: number, py: number): number {
+  let turns = 0;
+  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+    const xi = points[i];
+    const yi = points[i + 1];
+    const xj = points[j];
+    const yj = points[j + 1];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      turns += yi > yj ? 1 : -1;
+    }
+  }
+
+  return turns;
+}
+
 // The running box of extent: one for every call, as bounds are asked of every drawn shape.
 const box = new Float64Array(4);
 
@@ -450,16 +469,6 @@ export interface Close {
   at: number;
   x: number;
   y: number;
-}
-
-/** The polygon's orientation: 1 clockwise on a y-down screen, -1 the other way, 0 for no area. */
-export function orientation(points: number[]): number {
-  let area = 0;
-  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
-    area += points[j] * points[i + 1] - points[i] * points[j + 1];
-  }
-
-  return Math.sign(area);
 }
 
 interface Edge {

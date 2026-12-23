@@ -8,7 +8,7 @@ import {
   type Shape,
   type ShapeRecord,
 } from "../../../../packages/format/dist/index.js";
-import { shapeLayers } from "../../../../packages/player/dist/display/shapes.js";
+import { shapeLayers, windingAt } from "../../../../packages/player/dist/display/shapes.js";
 import type { BitmapCharacter } from "../../../../packages/player/dist/display/timeline.js";
 import * as w from "../../../swf-writer.ts";
 
@@ -69,6 +69,19 @@ test("ordered edges that return to the start twice remain two contours", () => {
       [1, 0, 0, 2, 0, 1, 2, 0, 0],
     ],
   );
+});
+
+test("windingAt counts a self-crossing contour's turns around a point, and their direction", () => {
+  // A star of five points in one stroke, which goes around its middle twice.
+  const star = Array.from({ length: 5 }, (_, i) => {
+    const turn = ((i * 2) / 5) * 2 * Math.PI;
+    return [Math.sin(turn), -Math.cos(turn)];
+  });
+  const [there, back] = [star.flat(), [...star].reverse().flat()];
+
+  assert.deepEqual([windingAt(there, 0, 0), windingAt(back, 0, 0)], [2, -2]);
+  assert.deepEqual([windingAt(there, 0, -0.8), windingAt(back, 0, -0.8)], [1, -1]);
+  assert.equal(windingAt(there, 0, 0.8), 0);
 });
 
 test("an open endpoint never joins an edge that starts at a different coordinate", () => {
