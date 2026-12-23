@@ -26,8 +26,13 @@
 // library clip "ball" to attach. They report the same way; avm1-frames
 // times onEnterFrame on many clips over frames rather than in one script.
 //
+// stage3d, in neither group, times whole Stage3D frames in ms, on the
+// machine's GPU in Chrome and in AIR, whose window needs a desktop's adl
+// (SWF2ES_ADL): docs/benchmarks.md, "Stage3D against AIR". Times drawn on
+// the CPU are left out unless --software asks for them.
+//
 //   node tests/bench/players.ts [--runs N] [--ruffle DIR] [--only swf2es,ruffle,flash]
-//     [--drawer gpu|cpu|auto] [--write-swf OUT] [bench...]
+//     [--drawer gpu|cpu|auto] [--spread] [--software] [--write-swf OUT] [bench...]
 //
 // DIR is Ruffle's self-hosted web build, unpacked (its ruffle.js inside),
 // or SWF2ES_RUFFLE names it; without one Ruffle is left out. Flash needs adl as
@@ -37,6 +42,7 @@
 // what draws BitmapData's draws of display objects in swf2es: WebGL (gpu,
 // the default), the CPU or the view's own choice (auto). --write-swf
 // writes each benchmark's SWF into OUT, as <bench>.swf, and plays none.
+// --spread adds each section's least and most over the runs.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -51,6 +57,7 @@ import { runPlayer, withPage } from "../player/chrome.ts";
 import { libraryAbcs } from "../player/libraries.ts";
 import { compileScripts } from "../player/scripts.ts";
 import * as w from "../swf-writer.ts";
+import { airDescriptor, runAir } from "./stage3d/air.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -74,7 +81,22 @@ interface Bench {
   sections?: (lines: string[]) => (readonly [string, number])[];
   /** getTimer by the wall clock in swf2es, whose test page keeps it by the frames. */
   realTime?: boolean;
+  /** Text of its source to play it with something else in place of. */
+  replace?: [string, string];
+  /**
+   * Drawn by Stage3D, on the GPU: in Chrome on the machine's, and in AIR as an application of its
+   * own, in a window, as the oracle's harness has no Stage3D.
+   */
+  stage3D?: boolean;
 }
+
+/** Its scenes in three frames each, and as many again for the context to come in. */
+const STAGE3D: Bench = {
+  source: "stage3d/Stage3DFrames.as",
+  main: true,
+  frames: [60, 60],
+  stage3D: true,
+};
 
 const BENCHES: Record<string, Bench> = {
   enumeration: { source: "enumeration/Enumeration.as" },
@@ -95,6 +117,13 @@ const BENCHES: Record<string, Bench> = {
   as3pb: { build: as3pbSwf, sections: as3pbSections },
   // Its program starts on the second frame, after Crossbridge's preloader.
   lz4: { build: lz4Swf, played: 4, sections: lz4Sections, realTime: true },
+  stage3d: STAGE3D,
+  // Every frame read back, not a section's last alone, to show that no player leaves out draws
+  // which the next frame hides (docs/benchmarks.md, "Stage3D against AIR").
+  "stage3d-read": {
+    ...STAGE3D,
+    replace: ["READ_EACH:Boolean = false", "READ_EACH:Boolean = true"],
+  },
   "avm1-loop": { source: "avm1/Loop.as", avm1: true },
   "avm1-members": { source: "avm1/Members.as", avm1: true },
   "avm1-calls": { source: "avm1/Calls.as", avm1: true },
@@ -105,7 +134,7 @@ const BENCHES: Record<string, Bench> = {
 };
 const GROUPS: Record<string, string[]> = {
   avm1: Object.keys(BENCHES).filter((b) => BENCHES[b].avm1),
-  avm2: Object.keys(BENCHES).filter((b) => !BENCHES[b].avm1),
+  avm2: Object.keys(BENCHES).filter((b) => !BENCHES[b].avm1 && !BENCHES[b].stage3D),
 };
 const PLAYERS = ["swf2es", "ruffle", "flash"] as const;
 type PlayerName = (typeof PLAYERS)[number];
@@ -121,6 +150,8 @@ const { values, positionals } = parseArgs({
     ruffle: { type: "string", default: process.env.SWF2ES_RUFFLE },
     only: { type: "string", default: PLAYERS.join(",") },
     drawer: { type: "string", default: "gpu" },
+    software: { type: "boolean", default: false },
+    spread: { type: "boolean", default: false },
     "write-swf": { type: "string" },
   },
 });
@@ -136,7 +167,7 @@ if (values.only.includes("ruffle") && ruffle === undefined) {
   console.log("Ruffle left out: --ruffle or SWF2ES_RUFFLE names its self-hosted web build");
 }
 
-const benches = (positionals.length ? positionals : Object.keys(BENCHES)).flatMap(
+const benches = (positionals.length ? positionals : ["avm2", "avm1"]).flatMap(
   (b) => GROUPS[b] ?? [b],
 );
 for (const bench of benches) {
@@ -163,7 +194,7 @@ const MAIN =
 
 /** The benchmark as a SWF: its script, with an empty document class beside it, and room to run. */
 function benchSwf(bench: string): Uint8Array {
-  const { source, avm1, main, ball, frames, build } = BENCHES[bench];
+  const { source, avm1, main, ball, frames, build, replace, stage3D } = BENCHES[bench];
   if (avm1) {
     return avm1Swf(bench);
   }
@@ -172,13 +203,20 @@ function benchSwf(bench: string): Uint8Array {
     return build();
   }
 
-  const text = readFileSync(`${here}${source}`, "utf8");
+  let text = readFileSync(`${here}${source}`, "utf8");
+  if (replace) {
+    if (!text.includes(replace[0])) {
+      throw new Error(`${source} has no "${replace[0]}" to replace`);
+    }
+    text = text.replace(...replace);
+  }
+
   const name = `Players${bench[0].toUpperCase()}${bench.slice(1).replace(/-(\w)/g, (_, c) => c.toUpperCase())}`;
   const abc = compileScripts(
     [{ name, source: main ? text : `${MAIN}${text}\ntrace("${DONE}");\n` }],
     out,
   ).get(name) as Uint8Array;
-  return as3Swf(abc, frames, ball);
+  return stage3D ? stage3DSwf(abc) : as3Swf(abc, frames, ball);
 }
 
 /**
@@ -216,6 +254,28 @@ function as3Swf(abc: Uint8Array, frames?: [number, number], ball = false): Uint8
       ),
       w.showFrame(),
       ...(frames ? [] : [w.showFrame()]),
+      w.end(),
+    ],
+  });
+}
+
+/**
+ * A Stage3D benchmark's ABC as a SWF of its back buffer's size and of version 40, AIR 29's, the
+ * first whose content may turn vsync off, which AIR on Windows holds present to.
+ */
+function stage3DSwf(abc: Uint8Array): Uint8Array {
+  return w.swf({
+    version: 40,
+    width: 1024,
+    height: 768,
+    frameRate: 60,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.tag(tags.ScriptLimits, limits()),
+      w.doAbc(abc, "Main"),
+      w.symbolClass([[0, "Main"]]),
+      w.showFrame(),
       w.end(),
     ],
   });
@@ -419,9 +479,24 @@ function drawerOf(name: string): "cpu" | "auto" | undefined {
   }
 }
 
+/** What a player gave: its traces, and for Stage3D what drew it and whether that was the CPU. */
+interface Played {
+  lines: string[];
+  driver?: string;
+  software?: boolean;
+}
+
+/** Chrome's renderer, by WebGL's name for it, for a Stage3D benchmark. */
+const inChrome = (bench: string, renderer: string) =>
+  BENCHES[bench].stage3D
+    ? { driver: renderer, software: /SwiftShader|llvmpipe|Basic Render/.test(renderer) }
+    : {};
+
 // A benchmark of frames has them drawn, multisampled, as a host draws them: Flash draws its too.
-async function playSwf2es(swf: Uint8Array, bench: string): Promise<string[]> {
-  const drawn = BENCHES[bench].frames !== undefined;
+// Stage3D draws its own.
+async function playSwf2es(swf: Uint8Array, bench: string): Promise<Played> {
+  const { frames, stage3D, realTime } = BENCHES[bench];
+  const drawn = frames !== undefined && !stage3D;
   const [result] = await runPlayer(
     [
       {
@@ -430,23 +505,31 @@ async function playSwf2es(swf: Uint8Array, bench: string): Promise<string[]> {
         capture: [],
         draw: drawn,
         antialias: drawn,
-        realTime: BENCHES[bench].realTime,
+        realTime,
+        stage3D,
       },
     ],
-    { timeout: SCRIPT_SECONDS * 1000, drawer },
+    { timeout: SCRIPT_SECONDS * 1000, drawer, gpu: stage3D && !values.software },
   );
   if (result.error) {
     throw new Error(`swf2es: ${result.error}`);
   }
 
-  return result.trace;
+  return { lines: result.trace, ...inChrome(bench, result.gl) };
 }
 
-async function playRuffle(swf: Uint8Array): Promise<string[]> {
+async function playRuffle(swf: Uint8Array, bench: string): Promise<Played> {
   return withPage(
     "runSwf",
     async (evaluate) => {
-      const answer = await evaluate<string[]>(`(async () => {
+      const answer = await evaluate<{ lines: string[]; renderer: string }>(`(async () => {
+        // It says on the console which of its renderers it took.
+        let renderer = "a renderer it does not name";
+        const log = console.log;
+        console.log = (...args) => {
+          renderer = /Used renderer: ([\\w-]+)/.exec(args.join(" "))?.[1] ?? renderer;
+          log(...args);
+        };
         await new Promise((loaded, failed) => {
           const script = document.createElement("script");
           script.src = "/ruffle/ruffle.js";
@@ -480,21 +563,30 @@ async function playRuffle(swf: Uint8Array): Promise<string[]> {
         player.ruffle().traceObserver = observe;
         await finished;
         player.remove();
-        return lines;
+        const gl = document.createElement("canvas").getContext("webgl2");
+        const info = gl.getExtension("WEBGL_debug_renderer_info");
+        return { lines, renderer: renderer + ", " + gl.getParameter(info.UNMASKED_RENDERER_WEBGL) };
       })()`);
-      if (answer.exception) {
+      if (answer.exception || !answer.value) {
         throw new Error(`Ruffle: ${answer.exception}`);
       }
 
-      return answer.value as string[];
+      const { lines, renderer } = answer.value;
+      return { lines, ...inChrome(bench, renderer) };
     },
-    false,
+    BENCHES[bench].stage3D && !values.software,
     { timeout: SCRIPT_SECONDS * 1000, mounts: [["/ruffle/", `${ruffle}/`]] },
   );
 }
 
 // A program's output may wait in its C library's buffer for the whole of its run.
-async function playFlash(swf: Uint8Array, bench: string): Promise<string[]> {
+async function playFlash(swf: Uint8Array, bench: string): Promise<Played> {
+  if (BENCHES[bench].stage3D) {
+    const { lines, adl, software } = await runAir(swf, `${out}/air`, DONE, SCRIPT_SECONDS * 1000);
+    const direct3D = lines.find((l) => l.startsWith("driver: "))?.slice("driver: ".length);
+    return { lines, driver: `${direct3D}; ${adl}`, software };
+  }
+
   const [result] = await runFlash(
     [{ swf, frames: framesOf(bench), capture: [], alone: true }],
     SCRIPT_SECONDS * 1000,
@@ -504,10 +596,10 @@ async function playFlash(swf: Uint8Array, bench: string): Promise<string[]> {
     throw new Error(`Flash: ${result.incomplete ? "incomplete" : result.errors.join("\n")}`);
   }
 
-  return result.output;
+  return { lines: result.output };
 }
 
-const play: Record<PlayerName, (swf: Uint8Array, bench: string) => Promise<string[]>> = {
+const play: Record<PlayerName, (swf: Uint8Array, bench: string) => Promise<Played>> = {
   swf2es: playSwf2es,
   ruffle: playRuffle,
   flash: playFlash,
@@ -516,11 +608,37 @@ const play: Record<PlayerName, (swf: Uint8Array, bench: string) => Promise<strin
 const timed = (bench: string, lines: string[]) =>
   BENCHES[bench].sections?.(lines) ??
   lines.flatMap((l) => {
-    const m = /^time: ([\w-]+) (\d+)$/.exec(l);
+    const m = /^time: ([\w-]+) (\d+(?:\.\d+)?)$/.exec(l);
     return m ? [[m[1], Number(m[2])] as const] : [];
   });
 const checked = (lines: string[]) =>
-  lines.filter((l) => l && !l.startsWith("time: ") && l !== DONE);
+  lines.filter((l) => l && !/^(time|driver|present): /.test(l) && l !== DONE);
+
+/**
+ * How far a picture's means may be from Flash's, in thousandths, as GPUs round and filter apart;
+ * shader's more, whose 32 passes each round what they add to eight bits.
+ */
+const near = (scene: string) => (scene === "shader" ? 8 : 4);
+
+/** Whether a line is as Flash traces it: a picture's means near its own, any other the same. */
+function agrees(line: string, reference: string | undefined): boolean {
+  if (!line.startsWith("picture: ") || reference === undefined) {
+    return line === reference;
+  }
+
+  const [mine, flash] = [line.split(" "), reference.split(" ")];
+  const most = near(mine[1]);
+
+  return (
+    mine.length === flash.length &&
+    mine.every((word, i) => word === flash[i] || Math.abs(Number(word) - Number(flash[i])) <= most)
+  );
+}
+
+// Stage3D's times are of a frame, with their decimals. A player timed on the CPU has none.
+const figure = (ms: number) =>
+  Number.isNaN(ms) ? "–" : Number.isInteger(ms) ? String(ms) : ms.toFixed(2);
+const ratio = (n: number) => (Number.isNaN(n) ? "–" : `${n.toFixed(2)}×`);
 const median = (v: number[]) => {
   const s = [...v].sort((x, y) => x - y);
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
@@ -532,6 +650,12 @@ if (swfs) {
   mkdirSync(swfs, { recursive: true });
   for (const bench of benches) {
     writeFileSync(`${swfs}/${bench}.swf`, benchSwf(bench));
+    if (BENCHES[bench].stage3D) {
+      writeFileSync(
+        `${swfs}/${bench}-app.xml`,
+        airDescriptor(`${bench}.swf`, `swf2es-bench-${bench}`),
+      );
+    }
   }
 
   process.exit(0);
@@ -544,19 +668,25 @@ for (const bench of benches) {
   const swf = benchSwf(bench);
   const times = new Map<PlayerName, Map<string, number[]>>(players.map((p) => [p, new Map()]));
   const traced = new Map<PlayerName, string[]>();
+  const drivers = new Map<PlayerName, string>();
   for (let run = 0; run < runs; run++) {
     // Each run starts at another player.
     const order = players.map((_, i) => players[(i + run) % players.length]);
     for (const player of order) {
-      const lines = await play[player](swf, bench);
+      const { lines, driver, software } = await play[player](swf, bench);
       if (!lines.includes(DONE)) {
         throw new Error(`${player} did not finish ${bench}:\n${lines.join("\n")}`);
       }
 
       traced.set(player, checked(lines));
+      const left = software && !values.software;
+      if (driver) {
+        drivers.set(player, left ? `${driver}: on the CPU, its times left out` : driver);
+      }
+
       const sections = times.get(player) as Map<string, number[]>;
       for (const [section, ms] of timed(bench, lines)) {
-        sections.set(section, [...(sections.get(section) ?? []), ms]);
+        sections.set(section, left ? [] : [...(sections.get(section) ?? []), ms]);
       }
     }
   }
@@ -565,7 +695,7 @@ for (const bench of benches) {
   const referenceName = traced.has("flash") ? "flash" : players[0];
   const reference = traced.get(referenceName) as string[];
   for (const [player, lines] of traced) {
-    const wrong = lines.flatMap((l, i) => (l !== reference[i] ? [i] : []));
+    const wrong = lines.flatMap((l, i) => (agrees(l, reference[i]) ? [] : [i]));
     if (wrong.length || lines.length !== reference.length) {
       console.log(`${bench}: ${player} traces otherwise than ${referenceName}:`);
       for (const i of wrong.slice(0, 10)) {
@@ -580,21 +710,27 @@ for (const bench of benches) {
   const width = Math.max(...sections.map((s) => s.length)) + 2;
   const row = (name: string, ms: Map<PlayerName, number>) => {
     const mine = ms.get("swf2es") as number;
-    const cells = players.map((p) => String(ms.get(p)).padStart(10));
-    const ratios = others.map((p) => `${((ms.get(p) as number) / mine).toFixed(2)}×`.padStart(16));
+    const cells = players.map((p) => figure(ms.get(p) as number).padStart(10));
+    const ratios = others.map((p) => ratio((ms.get(p) as number) / mine).padStart(16));
     console.log(`${name.padEnd(width)}${cells.join("")}${ratios.join("")}`);
   };
-  console.log(`\n${bench}, median of ${runs} runs, ms`);
+  console.log(`\n${bench}, median of ${runs} runs, ms${BENCHES[bench].stage3D ? " a frame" : ""}`);
+  for (const [player, driver] of drivers) {
+    console.log(`${player}: ${driver}`);
+  }
+
   console.log(
     `${"".padEnd(width)}${players.map((p) => p.padStart(10)).join("")}${others
       .map((p) => `${p}/swf2es`.padStart(16))
       .join("")}`,
   );
+  const of = (p: PlayerName, section: string) => {
+    const all = times.get(p)?.get(section) ?? [];
+    return all.length ? all : [Number.NaN];
+  };
   const totals = new Map<PlayerName, number>(players.map((p) => [p, 0]));
   for (const section of sections) {
-    const medians = new Map(
-      players.map((p) => [p, median(times.get(p)?.get(section) ?? [Number.NaN])] as const),
-    );
+    const medians = new Map(players.map((p) => [p, median(of(p, section))] as const));
     for (const [p, ms] of medians) {
       totals.set(p, (totals.get(p) as number) + ms);
     }
@@ -603,4 +739,13 @@ for (const bench of benches) {
   }
 
   row("total", totals);
+  if (values.spread) {
+    for (const section of sections) {
+      const ranges = players.map((p) => {
+        const all = of(p, section);
+        return `${p} ${figure(Math.min(...all))} to ${figure(Math.max(...all))}`;
+      });
+      console.log(`${section}: ${ranges.join(", ")}`);
+    }
+  }
 }
