@@ -229,8 +229,8 @@ test("a script's shape test misses a blending MorphShape, the pointer's meets it
   shape.applyPlace(ratioPlace(0), 0);
   framePassed();
   shape.applyPlace(ratioPlace(65535), 0);
-  // (57.5, 57.5), sampled half a pixel left of the point: in the start, outside the end.
-  const hits = (pointer: boolean) => hitsPoint(shape, 58, 57.5, true, root, pointer);
+  // Sampled an eighth of a pixel from the point: in the start, outside the end.
+  const hits = (pointer: boolean) => hitsPoint(shape, 57.5, 57.5, true, root, "HIGH", pointer);
 
   assert.equal(hits(false), false);
   assert.equal(hits(true), true);
