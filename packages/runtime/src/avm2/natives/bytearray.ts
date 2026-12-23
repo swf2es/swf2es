@@ -91,15 +91,7 @@ function algorithmOf(rt: Runtime, algorithm: Value): "zlib" | "deflate" | "lzma"
  */
 export function replaceBytes(b: Bytes, bytes: Uint8Array<ArrayBuffer>, position: number): void {
   if (b.shared !== null) {
-    // In place, for every worker, as avmplus swaps the shared Buffer's array.
-    const previous = b.length;
-    b.position = 0;
-    b.write(bytes);
-    if (previous > bytes.length) {
-      b.buffer.fill(0, bytes.length, previous);
-    }
-
-    b.length = bytes.length;
+    b.replaceShared(bytes);
     b.position = position >>> 0;
     b.notify();
     return;
