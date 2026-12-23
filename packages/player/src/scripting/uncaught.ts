@@ -68,6 +68,20 @@ export class UncaughtErrors {
     }
   }
 
+  /** Tell the host alone of `error`, one Flash traces and dispatches no event for. */
+  hostAlone(error: unknown): void {
+    let value = error;
+    if (!(error instanceof avm2.UnsupportedError)) {
+      try {
+        value = this.s.rt.caught(error);
+      } catch {
+        // One of the player's own, told as it is.
+      }
+    }
+
+    this.s.tellHost(value);
+  }
+
   /** Whether `event` is an ErrorEvent, which must be heard. */
   mustBeHeard(event: AsObject): boolean {
     try {

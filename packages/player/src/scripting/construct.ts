@@ -41,10 +41,7 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
     // Its class is ready as the frame plays, its script run, as the frame's
     // tags have it in Flash; only the instance waits (`delayed_symbolclass`).
     const own = libraryOf(character, library);
-    const name = own.classes.get(character.id);
-    if (name) {
-      s.rt.classNamed(name, own.domain ?? null);
-    }
+    boundClass(s, own, character.id, own.domain ?? null);
 
     s.toConstruct.push({ display, character, library: own });
   };
@@ -54,6 +51,17 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
     // once that script returns, as adl has it (`late-scripts-9`).
     if (s.inFrameScript !== null && (library.version ?? 10) <= 9) {
       s.scriptPlaced.push(goto);
+      return;
+    }
+
+    // With what other clips' frames placed and is not made yet: Flash walks the display list
+    // once for all of it, not the goto's own first (`child-errors`).
+    if (placed.length > 0 && s.toConstruct.length > 0) {
+      for (const { display, character } of placed.splice(0)) {
+        s.toConstruct.push({ display, character, library });
+      }
+
+      constructPending(s);
       return;
     }
 
@@ -91,17 +99,60 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
 }
 
 /**
+ * The class SymbolClass binds `id` to, or null for none. For one that is
+ * not defined, or whose script's initializer throws, Flash traces the
+ * error, dispatches no event, and has the symbol of no class from then on.
+ */
+function boundClass(
+  s: Scripting,
+  library: Library,
+  id: number,
+  domain: avm2.Domain | null,
+): AsObject | null {
+  const name = library.classes.get(id);
+  if (name === undefined) {
+    return null;
+  }
+
+  try {
+    const cls = s.rt.classNamed(name, domain) as AsObject | null | undefined;
+    // None: its script threw before, and runs again, as for getDefinition; still none while
+    // that script runs, where this is asked from within it.
+    return cls ?? (s.rt.definitionNamed(name, domain ?? s.rt.root, null) as AsObject | null);
+  } catch (error) {
+    library.classes.delete(id);
+    s.uncaughtErrors.hostAlone(error);
+    return null;
+  }
+}
+
+/** The class a timeline's `character` is made as: its own, else its type's. */
+function classOf(s: Scripting, library: Library, character: DisplayCharacter): AsObject {
+  const domain = library.domain ?? null;
+  return (
+    boundClass(s, library, character.id, domain) ??
+    s.rt.classNamed(DEFAULT_CLASS[character.type], domain)
+  );
+}
+
+/**
  * The AS3 object of a timeline child the player just made: an instance
  * of the class SymbolClass binds its character to, else of MovieClip or
  * Shape, constructed with `display` as its other face. A clip's first
  * frame is entered by Sprite's constructChildren on the way.
+ *
+ * A constructor that throws is told here, and false returned: the child
+ * stays as far as it got, without its events or its property, and what
+ * made it goes on, a parent's constructor or a frame. Only a property its
+ * parent refuses is thrown, which does end that parent's constructor, in
+ * Flash too (`child-errors`).
  */
 export function constructChild(
   s: Scripting,
   display: DisplayObject,
   character: DisplayCharacter,
   timeline: Library,
-): void {
+): boolean {
   // An imported character is its own SWF's: its class is bound by its id
   // there, and its states are of that SWF's characters.
   const library = libraryOf(character, timeline);
@@ -126,8 +177,6 @@ export function constructChild(
   // it to the parent it has by then (`first-frame-moved`).
   const holder = display.parent;
   const maker = holder instanceof MovieClip && holder.makingChildren ? holder : null;
-  const name = library.classes.get(character.id) ?? DEFAULT_CLASS[character.type];
-  const domain = library.domain ?? null;
   // Flash gives the parent a property of the child's instance name, which
   // a sealed class without it refuses: ReferenceError #1056, as Flash.
   const named = (object: avm2.AsObject) => {
@@ -150,7 +199,7 @@ export function constructChild(
 
     s.makeButtonStates(display, character, library);
     if ((library.version ?? 10) > 9 && hasClip(display.upState)) {
-      const cls = s.rt.classNamed(name, domain);
+      const cls = classOf(s, library, character);
       s.pending = display;
       let object: avm2.AsObject | null;
       try {
@@ -182,7 +231,13 @@ export function constructChild(
       s.runFrameScripts(s.stage ?? display, display);
       s.broadcast("exitFrame");
       if (object) {
-        s.rt.constructSuper(cls, object);
+        try {
+          s.rt.constructSuper(cls, object);
+        } catch (error) {
+          s.reportUncaught(error, timeline);
+          return false;
+        }
+
         if (bytes !== null) {
           object.$metaData = metaData;
         }
@@ -192,15 +247,30 @@ export function constructChild(
         }
 
         s.lifecycle.added(display, true);
-        return;
+        return true;
       }
     }
   }
 
-  const object =
-    character.type === "bitmap" && display instanceof BitmapObject
-      ? constructBitmap(s, display, name, domain)
-      : s.constructAs(display, s.rt.classNamed(name, domain));
+  const cls = classOf(s, library, character);
+  let object: AsObject;
+  try {
+    object =
+      character.type === "bitmap" && display instanceof BitmapObject
+        ? constructBitmap(s, display, cls)
+        : s.constructAs(display, cls);
+    if (!display.object) {
+      throw notDisplayed(s, cls);
+    }
+  } catch (error) {
+    if (display instanceof MovieClip) {
+      display.constructorThrew();
+    }
+
+    s.reportUncaught(error, timeline);
+    return false;
+  }
+
   if (bytes !== null) {
     object.$metaData = metaData;
   }
@@ -208,6 +278,17 @@ export function constructChild(
   s.lifecycle.added(display, true);
   // After its events, whose listeners do not find the property yet (`playhead-events`).
   named(object);
+  return true;
+}
+
+/** Flash's refusal of a symbol's class that is no DisplayObject, once an instance of it was made. */
+function notDisplayed(s: Scripting, cls: AsObject): unknown {
+  return s.rt.error("TypeError", 2022, `${localName(cls)}$`);
+}
+
+/** A class's name without its package, as an error's text has it. */
+function localName(cls: AsObject): string {
+  return (cls.$it as { name: string }).name.replace(/^.*::/, "");
 }
 
 function readMetaData(s: Scripting, raw: Uint8Array): avm2.Value {
@@ -224,20 +305,14 @@ function readMetaData(s: Scripting, raw: Uint8Array): avm2.Value {
  * (1, 1) where PlaceObject3 has HasImage; without it Flash constructs
  * the class as a display object's and refuses it, TypeError 2022.
  */
-function constructBitmap(
-  s: Scripting,
-  display: BitmapObject,
-  name: string,
-  domain: avm2.Domain | null,
-): AsObject {
-  const cls = s.rt.classNamed(name, domain);
+function constructBitmap(s: Scripting, display: BitmapObject, cls: AsObject): AsObject {
   if (!extendsClass(cls, "flash.display::BitmapData")) {
     return s.constructAs(display, cls);
   }
 
   if (!display.hasImage) {
     s.rt.construct(cls);
-    throw s.rt.error("TypeError", 2022, `${name.replace(/^.*::/, "")}$`);
+    throw notDisplayed(s, cls);
   }
 
   const data = s.rt.construct(cls, 1, 1);
@@ -351,12 +426,22 @@ function inListOrder(s: Scripting, pending: Pending[]): void {
 }
 
 /**
+ * Whether what a frame placed is made alive: still in a parent, and that
+ * no clip whose own constructor never made its first frame's children,
+ * for which Flash makes none later either (`child-errors`).
+ */
+function awaited(display: DisplayObject): boolean {
+  const parent = display.parent;
+  return !display.object && parent !== null && !(parent instanceof MovieClip && parent.childless);
+}
+
+/**
  * The construct phase: what the frames placed is made alive after
  * ENTER_FRAME, before frameConstructed, or as a goto's cycle begins;
  * until then a script finds it in numChildren but getChildAt gives null
  * (`instantiation_on_enter_frame`). One taken off since is never made,
- * and one at a time: a constructor that throws is reported, and the rest
- * are still made.
+ * and one at a time: one whose constructor throws, or whose name its
+ * parent refuses, is reported, and the rest are still made.
  */
 export function constructPending(s: Scripting): void {
   if (s.toConstruct.length > 1) {
@@ -364,7 +449,7 @@ export function constructPending(s: Scripting): void {
   }
 
   for (let next = s.toConstruct.shift(); next; next = s.toConstruct.shift()) {
-    if (!next.display.object && next.display.parent) {
+    if (awaited(next.display)) {
       try {
         s.construct(next.display, next.character, next.library);
       } catch (error) {
@@ -377,12 +462,12 @@ export function constructPending(s: Scripting): void {
 /**
  * The children a goto placed made alive, in order, each once: taken off
  * the list as it is made, so that a button's early frame among them that
- * makes the rest first leaves none to make again. A constructor that
- * throws is reported, and the rest are still made, as in Flash.
+ * makes the rest first leaves none to make again. One that fails is
+ * reported, and the rest are still made, as in the construct phase.
  */
 function constructGoto(s: Scripting, goto: (typeof s.placing)[number]): void {
   for (let next = goto.placed.shift(); next; next = goto.placed.shift()) {
-    if (next.display.object || !next.display.parent) {
+    if (!awaited(next.display)) {
       continue;
     }
 
@@ -401,17 +486,22 @@ function constructGoto(s: Scripting, goto: (typeof s.placing)[number]): void {
  * and then trace TypeError #2023 with the class's local name, call no
  * constructor, dispatch no UncaughtErrorEvent, and stop, a SWF a Loader
  * loads as the main one (measured). So the error is the host's alone, the
- * movie halts, and null is returned.
+ * movie halts, and null is returned. One that is not there, or whose
+ * initializer throws, leaves the root a MovieClip that plays, as any
+ * symbol's does (boundClass).
  */
 export function rootClass(s: Scripting, library: Library, domain: avm2.Domain): AsObject | null {
-  const name = library.classes.get(0);
-  const cls = s.rt.classNamed(name ?? "flash.display::MovieClip", domain);
-  if (name === undefined || extendsClass(cls, "flash.display::Sprite")) {
+  const cls = boundClass(s, library, 0, domain);
+  if (cls === null) {
+    return s.rt.classNamed("flash.display::MovieClip", domain);
+  }
+
+  if (extendsClass(cls, "flash.display::Sprite")) {
     return cls;
   }
 
   s.halt();
-  s.tellHost(s.rt.error("TypeError", 2023, `${name.replace(/^.*::/, "")}$`));
+  s.tellHost(s.rt.error("TypeError", 2023, `${localName(cls)}$`));
   return null;
 }
 

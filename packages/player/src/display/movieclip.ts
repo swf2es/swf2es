@@ -146,6 +146,12 @@ export class MovieClip extends Container {
   /** The scripts addFrameScript registered, by frame: a map of its own once there is one (setFrameScript). */
   private scripts = NO_SCRIPTS;
   private making = false;
+  private firstMade = false;
+  /**
+   * No child its frames place is ever made alive, as its constructor threw
+   * before its super() had made its first frame's (`child-errors`).
+   */
+  childless = false;
   private placedByTimeline = false;
   private running = true;
   private playingStream: object | null = null;
@@ -917,7 +923,7 @@ export class MovieClip extends Container {
   /** The first frame, as a clip runs it when it is made, its children placed and made alive; once. */
   enterFirstFrame(): void {
     this.placeFirstFrame();
-    // One at a time: a constructor that throws stops here, as its error stops the frame.
+    // One at a time: a name this clip refuses throws, and ends its constructor here.
     const outer = this.makingChildren;
     this.makingChildren = true;
     byDepth(this.held);
@@ -927,9 +933,17 @@ export class MovieClip extends Container {
           construct(next.display, next.character, next.library);
         }
       }
+
+      this.firstMade = true;
     } finally {
       this.makingChildren = outer;
+      this.childless = !this.firstMade;
     }
+  }
+
+  /** Its AS3 constructor threw: before its super() made its children, it never has any made. */
+  constructorThrew(): void {
+    this.childless = !this.firstMade;
   }
 
   /** The first frame's children placed, to be made alive by enterFirstFrame; once. */

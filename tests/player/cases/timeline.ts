@@ -235,6 +235,45 @@ function nameClash(abc: Uint8Array): Uint8Array {
   );
 }
 
+/**
+ * Clips that throw as they are made, and refuse a child's name, on the
+ * root, on clips' first and later frames, in a button's states and made
+ * by a script (ChildErrors.as).
+ */
+function childErrors(abc: Uint8Array): Uint8Array {
+  const holder = [
+    [named(1, 2, "a"), named(2, 2, "x1"), named(3, 2, "b")],
+    [named(4, 2, "x2"), named(5, 2, "c")],
+  ];
+  const refused = [[named(1, 2, "d"), named(2, 2, "taken"), named(3, 2, "e")], [named(4, 2, "f")]];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Child", [[]]],
+      [3, "Holder", holder],
+      [4, "Before", [[named(1, 2, "g")], [named(2, 2, "h")]]],
+      [5, "Refuses", refused],
+      [6, "State", [[]]],
+      [7, "NotShown", [[]]],
+      [8, "Refuses", [[], refused[0]]],
+    ],
+    [
+      [
+        named(1, 2, "x0"),
+        named(2, 3, "holder"),
+        named(3, 4, "before"),
+        named(4, 5, "refuses"),
+        w.button2(10, 6),
+        named(5, 10, "button"),
+        named(6, 7, "notShown"),
+        named(7, 8, "sent"),
+        named(8, 2, "last"),
+      ],
+    ],
+  );
+}
+
 // A level that loops and one a script sends about: its door on the first frame and the last, a
 // spark from the second to the third, which its fourth takes off.
 function gotoListeners(abc: Uint8Array): Uint8Array {
@@ -2425,6 +2464,16 @@ export const timelineCases: PlayerCase[] = [
     swf: gotoSitsOut,
     script: "GotoSitsOut",
     frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "child-errors",
+    swf: childErrors,
+    script: "ChildErrors",
+    frames: 10,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

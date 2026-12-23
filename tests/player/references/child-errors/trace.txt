@@ -1,0 +1,128 @@
+  new x0
+  uncaught Error in x0
+  new a
+  added a
+  new x1
+  uncaught Error in x1
+  new b
+  added b
+  holder made [a:Child x1:Child b:Child] a Child, x1 void, b Child
+  uncaught Error before super of before
+  new d
+  added d
+  new taken
+  added taken
+  uncaught ReferenceError 1074
+  new state
+  uncaught Error in a state
+  new NotShown
+  uncaught TypeError 2022
+  sent made
+  new last
+  added last
+made [x0:Child holder:Holder before:Before refuses:Refuses button:flash.display::SimpleButton null sent:Refuses last:Child]
+  x0 void, before void, refuses void, last Child
+  states flash.display::Sprite flash.display::Sprite flash.display::Sprite
+  new a
+  added a
+  new x1
+  uncaught Error in x1
+  new b
+  added b
+  a script's made [a:Child x1:Child b:Child] a Child, x1 void, b Child
+made Holder [a:Child x1:Child b:Child]
+  new d
+  added d
+  new taken
+  added taken
+caught 1074
+  script of x0
+  script 1 of holder
+  script of a
+  script of x1
+  script of b
+  script of d
+  script of taken
+  script of last
+  script 1 of a script's
+  script of a
+  script of x1
+  script of b
+  script of d
+  script of taken
+frame 1
+  holder at 2 [a:Child x1:Child b:Child null null]
+  before at 2 [null null]
+  refuses at 2 [d:Child taken:Child null null]
+  sent at 2 [null null null]
+  new x2
+  uncaught Error in x2
+  new c
+  added c
+  new d
+  added d
+  new taken
+  added taken
+  uncaught ReferenceError 1074
+  new e
+  added e
+  script 2 of holder
+  script of x2
+  script of c
+  script of d
+  script of taken
+  script of e
+frame 2
+  holder at 1 [a:Child x1:Child b:Child]
+  before at 1 [null]
+  refuses at 1 [d:Child taken:Child null]
+  sent at 1 []
+  script 1 of holder
+frame 3
+  holder at 2 [a:Child x1:Child b:Child null null]
+  before at 2 [null null]
+  refuses at 2 [d:Child taken:Child null null]
+  sent at 2 [null null null]
+  new x2
+  uncaught Error in x2
+  new c
+  added c
+  new d
+  added d
+  new taken
+  added taken
+  uncaught ReferenceError 1074
+  new e
+  added e
+  script 2 of holder
+  script of x2
+  script of c
+  script of d
+  script of taken
+  script of e
+  sent to 2 [d:Child taken:Child e:Child]
+frame 4
+  holder at 1 [a:Child x1:Child b:Child]
+  before at 1 [null]
+  refuses at 1 [d:Child taken:Child null]
+  sent at 2 [d:Child taken:Child e:Child]
+  script 1 of holder
+frame 5
+  holder at 2 [a:Child x1:Child b:Child null null]
+  before at 2 [null null]
+  refuses at 2 [d:Child taken:Child null null]
+  sent at 2 [d:Child taken:Child e:Child]
+  new x2
+  uncaught Error in x2
+  new c
+  added c
+  script 2 of holder
+  script of x2
+  script of c
+  sent to 1 []
+frame 6
+  holder at 1 [a:Child x1:Child b:Child]
+  before at 1 [null]
+  refuses at 1 [d:Child taken:Child null]
+  sent at 1 []
+  script 1 of holder

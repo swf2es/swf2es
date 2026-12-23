@@ -404,13 +404,17 @@ export function buttonStates(
   button: ButtonObject,
   character: ButtonCharacter,
   library: Library,
-  made: (display: DisplayObject, character: DisplayCharacter) => void,
+  made: (display: DisplayObject, character: DisplayCharacter) => boolean | void,
   holderMade: (holder: Container) => void,
 ): void {
   const holders: Container[] = [];
+  // Records whose character's constructor threw in a state: Flash leaves it out of that one, and
+  // the rest have none made (`child-errors`).
+  const failed = new Set<ButtonRecord>();
   const state = (flag: number): DisplayObject => {
     const parts: { display: DisplayObject; character: DisplayCharacter; record: ButtonRecord }[] =
       [];
+    let count = 0;
     const places = placesOf(character);
     for (let i = 0; i < character.records.length; i++) {
       const record = character.records[i];
@@ -422,6 +426,11 @@ export function buttonStates(
         c.type !== "fontCff" &&
         c.type !== "sound"
       ) {
+        count++;
+        if (failed.has(record)) {
+          continue;
+        }
+
         const display = displayFor(c, library);
         display.applyPlace(places, flag === BUTTON_HIT_TEST ? 2 * i + 1 : 2 * i);
         parts.push({ display, character: c, record });
@@ -430,11 +439,18 @@ export function buttonStates(
 
     // Made as the button's, under it, though in no container's list: a
     // script sees the stage from them, and no parent above them.
-    if (parts.length === 1) {
-      parts[0].display.parent = button;
+    if (count === 1 && parts.length === 1) {
+      const { display, character: c, record } = parts[0];
+      display.parent = button;
       parentage.changes++;
-      made(parts[0].display, parts[0].character);
-      return parts[0].display;
+      if (made(display, c) !== false) {
+        return display;
+      }
+
+      display.parent = null;
+      parentage.changes++;
+      failed.add(record);
+      parts.length = 0;
     }
 
     const holder = new Container();
@@ -442,7 +458,10 @@ export function buttonStates(
     parentage.changes++;
     for (const part of parts) {
       holder.placeAtDepth(part.display, part.record.depth);
-      made(part.display, part.character);
+      if (made(part.display, part.character) === false) {
+        failed.add(part.record);
+        holder.removeAtDepth(part.record.depth);
+      }
     }
 
     holders.push(holder);

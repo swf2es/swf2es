@@ -1476,7 +1476,7 @@
   "avm2/movieclip_displayevents_swap": {"matched":96,"lines":96,"traced":96,"error":null},
   "avm2/movieclip_displayevents_timeline": {"matched":128,"lines":128,"traced":128,"error":null},
   "avm2/movieclip_drawrect": {"matched":54,"lines":54,"traced":54,"error":null},
-  "avm2/movieclip_frameconstruct_skipped": {"matched":1,"lines":9,"traced":9,"error":null},
+  "avm2/movieclip_frameconstruct_skipped": {"matched":9,"lines":9,"traced":9,"error":null},
   "avm2/movieclip_goto_during_frame_script": {"matched":16,"lines":16,"traced":16,"error":null},
   "avm2/movieclip_goto_overwrite": {"matched":14,"lines":14,"traced":14,"error":null},
   "avm2/movieclip_goto_scene_last_frame_int": {"matched":1,"lines":1,"traced":1,"error":null},

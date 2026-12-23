@@ -818,8 +818,8 @@ export class Scripting {
    * Shape, constructed with `display` as its other face. A clip's first
    * frame is entered by Sprite's constructChildren on the way.
    */
-  construct(display: DisplayObject, character: DisplayCharacter, timeline: Library): void {
-    constructChild(this, display, character, timeline);
+  construct(display: DisplayObject, character: DisplayCharacter, timeline: Library): boolean {
+    return constructChild(this, display, character, timeline);
   }
 
   /** Construct `cls` for `display`: the allocation hook takes it as the instance's other face. */
