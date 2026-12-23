@@ -370,6 +370,54 @@ test("a SWF imports by the tag of its version alone", async () => {
   }
 });
 
+test("the global Sound finds the main movie's sounds, whichever SWF's code asks", async () => {
+  const sound = (id: number, tenths: number) => {
+    const samples = Math.round(551.25 * tenths);
+
+    return w.defineSound(id, { rate: 0, samples }, new Uint8Array(samples));
+  };
+  const ask = (who: string) => `_global.${who} = function () {
+  var told = "${who}:", names = ["main", "child", "library"];
+  for (var i = 0; i < 3; i++) {
+    var s = new Sound();
+    s.attachSound(names[i]);
+    told += " " + (s.duration == undefined ? "-" : Math.round(s.duration / 100));
+  }
+  trace(told);
+};`;
+  const child = movie([sound(2, 2), w.exportAssets([[2, "child"]]), as1(ask("child"))]);
+  const library = movie([
+    sound(3, 3),
+    w.sprite(4, 1, [as1(ask("library")), w.showFrame(), w.end()]),
+    w.exportAssets([
+      [3, "library"],
+      [4, "asker"],
+    ]),
+  ]);
+  const root = movie([
+    w.importAssets("lib.swf", [[9, "asker"]]),
+    sound(1, 1),
+    w.exportAssets([[1, "main"]]),
+    w.place({ depth: 1, character: 9 }),
+    as1(`${ask("main")}
+createEmptyMovieClip("h", 1).loadMovie("child.swf");
+onEnterFrame = function () {
+  if (_global.child != undefined) {
+    _global.main(); _global.child(); _global.library();
+    delete onEnterFrame;
+  }
+};`),
+  ]);
+  const { player, lines } = importing(root, { "child.swf": child, "lib.swf": library });
+  await player.start();
+  for (let i = 0; i < 40 && lines.length < 3; i++) {
+    player.tick();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+
+  assert.deepEqual(lines, ["main: 1 - -", "child: 1 - -", "library: 1 - -"]);
+});
+
 /** The libraries of `display` and the containers under it. */
 function librariesUnder(display: Container, into = new Set<object>()): Set<object> {
   if (display.library) {

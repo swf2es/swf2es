@@ -1402,13 +1402,13 @@ own, whose `_root` in a string honours `_lockroot` (Flash Player 32's
 projector). `attachSound` and `stop(name)`
 look the name up from the clip's SWF, whichever movie's code asks (adl).
 The global Sound finds nothing in a movie an AS3 Loader holds (adl), and
-in a movie of its own looks from the code's SWF: unmeasured without a
-projector, and more permissive than Ruffle's, which looks in its
-`_root`'s (the level, or the `_lockroot` clip). In a movie an AS3 Loader
-holds, Flash names a root a load filled
-by its AS3 path (`_level0.instance1.instance2.holder`): a Sound made of
-it there finds its clip from the code of any loaded movie, which can
-follow `_level0`, and not from the main movie's, which has none (adl).
+in a movie of its own looks in level 0's SWF, whether the code that asks
+is that one's, a loaded movie's (`_lockroot` or not), another level's or
+an imported SWF's (Flash Player 32's projector). In a movie an AS3 Loader
+holds, Flash names a root a load filled by its AS3 path
+(`_level0.instance1.instance2.holder`): a Sound made of it there finds
+its clip from the code of any loaded movie, which can follow `_level0`,
+and not from the main movie's, which has none (adl).
 A Sound's transform is its clip's, which every sound under the clip
 plays by, or with no target the global one; the sounds it starts are the
 timeline's kind, held to the same 32 and stopped with them, StopSounds
@@ -1487,9 +1487,9 @@ number, anything else normal (adl); `clone` keeps the prototype;
 `floodFill` gives 0 for a point off the bitmap or its own colour,
 `scroll` 0, `colorTransform` -1 even done, as Flash; `loadBitmap` gives
 the bitmap a name finds from the running code's SWF, transparent, but
-none by the name an import gave it ("Loading movies" below). The rest run AS3's
-operations with AVM1's conversions, ints where AS3 takes uints, and
-AVM1's answers (the corpus's `bitmap_data_thorough`):
+none by the name an import gave it ("Loading movies" below). The rest
+run AS3's operations with AVM1's conversions, ints where AS3 takes
+uints, and AVM1's answers (the corpus's `bitmap_data_thorough`):
 `copyChannel`, `merge` (its multipliers clamped to 0 to 256, the alpha
 one optional), `paletteMap` (its tables' entries summed as they are; no
 red table, -1) and `threshold` (an unknown operation is "<") take a rect

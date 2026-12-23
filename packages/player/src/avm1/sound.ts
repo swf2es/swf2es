@@ -122,8 +122,9 @@ export class Avm1Sounds implements SoundClassHost {
 
   /**
    * The sound `name` finds, any case, as attachSound does: from the owner's SWF, a clip emptied
-   * by unloadMovie its parent's (adl); for the global Sound, from the code's, or none in a movie
-   * an AS3 Loader holds (adl), which has no level for it. Flash finds the name as attachMovie does, but takes the id it finds to the
+   * by unloadMovie its parent's (adl); for the global Sound, from level 0's, whichever SWF's code
+   * asks (Flash Player 32's projector), or none in a movie an AS3 Loader holds (adl), which has
+   * no level for it. Flash finds the name as attachMovie does, but takes the id it finds to the
    * owner's own SWF: a sound that SWF exports or imports by name, none it imports nameless, or
    * whatever sound of its own has that id there (Flash Player 32's projector and adl).
    */
@@ -138,7 +139,7 @@ export class Avm1Sounds implements SoundClassHost {
       d = d.parent;
     }
 
-    const swf = d === null ? movie.currentSwf() : movie.swfOf(d);
+    const swf = movie.swfOf(d);
     const found = swf.lookup(name);
     const character = found === null ? undefined : swf.library?.characters.get(found.id);
     return character?.type === "sound" ? character : null;
