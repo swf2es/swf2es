@@ -4,6 +4,7 @@
 // what the other did, and a swap that did not happen is not reported.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { replaceBytes } from "../../../packages/runtime/dist/avm2/natives/bytearray.js";
 import { Bytes } from "../../../packages/runtime/dist/avm2/natives/bytes.js";
 import type { Runtime } from "../../../packages/runtime/dist/avm2/runtime.js";
 
@@ -146,4 +147,26 @@ test("a worker that grows a cleared ByteArray keeps what it writes", () => {
   assert.equal(b.buffer[20], 0xab);
   assert.equal(b.buffer[10], 0);
   assert.equal(b.length, 32);
+});
+
+test("a replaced ByteArray's length reaches another worker after its bytes", () => {
+  for (const [before, after] of [
+    [100, 1000],
+    [1000, 100],
+  ]) {
+    const [a, b] = shared(1000);
+    a.setLength(before);
+    let seen = -1;
+    // What the other worker finds as the bytes are copied.
+    a.buffer.set = (source: ArrayLike<number>, at?: number) => {
+      seen = b.length;
+      Uint8Array.prototype.set.call(a.buffer, source, at);
+    };
+
+    replaceBytes(a, new Uint8Array(after).fill(7), 0);
+    assert.equal(seen, before);
+    assert.equal(b.length, after);
+    assert.ok(b.buffer.subarray(0, after).every((byte) => byte === 7));
+    assert.ok(b.buffer.subarray(after, before).every((byte) => byte === 0));
+  }
 });
