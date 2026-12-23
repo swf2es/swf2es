@@ -318,6 +318,11 @@ even-odd, and one fill drawn with both rules in turn keeps each path's,
 as Flash does (the `draws` case). Crossing contours and self-intersections
 use the same rules through the renderer's disjoint spans, so even-odd
 leaves an overlap empty while non-zero can fill it (`crossing-fills`).
+A SWF's shapes fill even-odd, but for a DefineShape4 whose flag asks for
+non-zero, which Flash heeds from SWF 10. It counts each edge the way it is
+drawn, whichever side its fill is on (the `avm1-shape-winding` cases). A
+flagged contour whose edges run both ways, or an edge with a fill on each
+side, spills across the stage in Flash, which is not reproduced.
 `clear` takes everything and the styles away; `copyFrom` clears first
 and then copies, so a drawing copied from itself ends empty, as Flash's
 does (the `draws` case). The drawn order is the calls' order but for

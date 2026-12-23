@@ -128,6 +128,31 @@ test("a SWF read again shares its shapes with the first, and only the shapes ali
   assert.notEqual(shapeIn(movie(0x00ff00)), first);
 });
 
+test("a shape that asks for the non-zero rule is not shared with a SWF too old to get it", () => {
+  const winding = (version: number) => {
+    const tag = w.shape({
+      id: 1,
+      bounds: [0, 400, 0, 400],
+      fills: [0xffff0000],
+      paths: [
+        {
+          fill1: 1,
+          commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [400, 400] }, { line: [0, 0] }],
+        },
+      ],
+      version: 4,
+      nonZero: true,
+    });
+    const shape = shapeIn(
+      w.swf({ version, width: 20, height: 20, frameCount: 1, tags: [tag, w.end()] }),
+    );
+    assert.ok(shape?.type === "shape");
+    return shape.layers[0].fills[0].winding;
+  };
+
+  assert.deepEqual([9, 10, 9].map(winding), ["evenOdd", "nonZero", "evenOdd"]);
+});
+
 test("a shared shape can build its layers after its first SWF is collected", async () => {
   setFlagsFromString("--expose-gc");
   const gc: () => void = runInNewContext("gc");

@@ -32,10 +32,10 @@ import {
   facing,
   flatten,
   inside,
-  orientation,
   type Path,
   pointsOf,
   type ShapeLayer,
+  windingAt,
 } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
 import { TextLineObject } from "./textline.js";
@@ -886,24 +886,19 @@ function drawnAt(
 
   for (const layer of layers) {
     for (const { contours, winding } of layer.fills) {
-      // Inside by the fill's rule: an odd number of its contours around the
-      // point for even-odd, a non-zero sum of their orientations for non-zero.
-      let crossings = 0;
-      let sum = 0;
+      // Inside by the fill's rule: its contours' turns around the point sum to
+      // an odd number for even-odd, to other than 0 for non-zero.
+      let turns = 0;
       for (const contour of contours) {
         const box = boxOf(contour);
         if (!near(box, x, y, 0)) {
           continue;
         }
 
-        const flat = flatOf(contour, box);
-        if (inside(flat.points, x, y)) {
-          crossings++;
-          sum += flat.orientation;
-        }
+        turns += windingAt(flatOf(contour, box).points, x, y);
       }
 
-      if (winding === "nonZero" ? sum !== 0 : crossings % 2) {
+      if (winding === "nonZero" ? turns !== 0 : turns % 2 !== 0) {
         return true;
       }
     }
@@ -1016,10 +1011,9 @@ interface Box {
   yMax: number;
 }
 
-/** A path as hit tests read it: its polygon, the polygon's orientation, and the box around it. */
+/** A path as hit tests read it: its polygon, and the box around it. */
 interface Flat extends Box {
   points: number[];
-  orientation: number;
 }
 
 /**
@@ -1106,7 +1100,6 @@ function flattened(path: Path): Flat {
   const flat = {
     length: path.length,
     points,
-    orientation: orientation(points),
     xMin,
     yMin,
     xMax,

@@ -2879,6 +2879,124 @@ for (i = 0; i < 3; i++) {
   );
 }
 
+// Shapes whose contours lie over each other, drawn by DefineShape4s without (above) and with
+// (below) the flag that asks for the non-zero winding rule: squares nested the same way round
+// and the other, a star by its right side's fill and by its left's, a square nested by its left
+// side's fill, a square of another fill on it, two circles that overlap, and three squares, the
+// innermost the other way round. The script hit-tests each.
+function avm1ShapeWinding(version: number): Uint8Array {
+  const ring = (inset: number, back = false): w.PathCommand[] => {
+    const [a, b] = [inset * 20, (60 - inset) * 20];
+    const corners: [number, number][] = [
+      [a, a],
+      [b, a],
+      [b, b],
+      [a, b],
+      [a, a],
+    ];
+    const [first, ...rest] = back ? corners.reverse() : corners;
+    return [{ move: first }, ...rest.map((line): w.PathCommand => ({ line }))];
+  };
+  const star = Array.from({ length: 6 }, (_, i): [number, number] => {
+    const turn = ((i * 2) / 5) * 2 * Math.PI;
+    return [Math.round(600 + 580 * Math.sin(turn)), Math.round(600 - 580 * Math.cos(turn))];
+  });
+  const starred: w.PathCommand[] = [
+    { move: star[0] },
+    ...star.slice(1).map((line): w.PathCommand => ({ line })),
+  ];
+  const circle = (x: number): w.PathCommand[] => {
+    const at = (r: number, i: number): [number, number] => [
+      Math.round(x + r * Math.cos((i * Math.PI) / 8)),
+      Math.round(600 + r * Math.sin((i * Math.PI) / 8)),
+    ];
+    const r = 380;
+    return [
+      { move: at(r, 0) },
+      ...Array.from({ length: 8 }, (_, i): w.PathCommand => {
+        const [cx, cy] = at(r / Math.cos(Math.PI / 8), 2 * i + 1);
+        return { curve: [cx, cy, ...at(r, (2 * i + 2) % 16)] };
+      }),
+    ];
+  };
+  const cells: w.ShapeSpec["paths"][] = [
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(15, true) },
+    ],
+    [{ fill1: 1, commands: starred }],
+    [{ fill1: 0, fill0: 1, commands: starred }],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 0, fill0: 1, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 2, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: circle(400) },
+      { fill1: 1, commands: circle(800) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(10) },
+      { fill1: 1, commands: ring(20, true) },
+    ],
+  ];
+  const rows = [false, true];
+  return w.swf({
+    version,
+    width: 525,
+    height: 135,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      ...rows.flatMap((nonZero, row) =>
+        cells.map((paths, i) =>
+          w.shape({
+            id: 1 + row * cells.length + i,
+            bounds: [0, 1200, 0, 1200],
+            fills: [0xff2860c0, 0xffe09020],
+            paths,
+            version: 4,
+            nonZero,
+          }),
+        ),
+      ),
+      ...rows.flatMap((_, row) =>
+        cells.map((_, i) =>
+          w.place({
+            depth: 1 + row * cells.length + i,
+            character: 1 + row * cells.length + i,
+            matrix: { tx: (5 + i * 65) * 20, ty: (5 + row * 65) * 20 },
+          }),
+        ),
+      ),
+      as1(
+        `for (var row = 0; row < 2; row++) {
+  for (var i = 0; i < ${cells.length}; i++) {
+    var line = "";
+    for (var at = 6; at < 60; at += 12) {
+      line += _root.hitTest(5 + i * 65 + at, 5 + row * 65 + 30, true) ? "#" : ".";
+    }
+    trace((row ? "non-zero " : "even-odd ") + i + " " + line);
+  }
+}
+stop();`,
+        version,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // A shape test inside a clip whose timeline masks part of it: what the mask
 // covers is hit, what it leaves out is not, nothing where its frame is
 // empty, as a clip hides a part by playing its mask to nothing.
@@ -4970,6 +5088,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[9, 10].map(
+    (version): PlayerCase => ({
+      name: `avm1-shape-winding-swf${version}`,
+      swf: avm1ShapeWinding(version),
+      traced: true,
+      frames: 1,
+      capture: [1],
+      tolerance: 32,
+      maxOutliers: 200,
+    }),
+  ),
   {
     name: "avm1-hit-test-under-mask",
     swf: avm1HitTestUnderMask(10),

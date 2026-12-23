@@ -1,0 +1,16 @@
+even-odd 0 #...#
+even-odd 1 #...#
+even-odd 2 .#.#.
+even-odd 3 .#.#.
+even-odd 4 #...#
+even-odd 5 #####
+even-odd 6 ##.##
+even-odd 7 #.#.#
+non-zero 0 #####
+non-zero 1 #...#
+non-zero 2 .###.
+non-zero 3 .###.
+non-zero 4 #####
+non-zero 5 #####
+non-zero 6 #####
+non-zero 7 #####
