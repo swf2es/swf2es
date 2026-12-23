@@ -1,7 +1,8 @@
-// One AVM1 SWF the player runs, the main one or one loadMovie loaded, and
-// what is read of its action list once: its root's frames' exports,
-// DoInitAction blocks, ScriptLimits and the places Flash cannot read, a
-// place's clip actions and a button's condition blocks.
+// One AVM1 SWF the player runs, the main one, one loadMovie loaded or one
+// imported: what its names find, and what is read of its action list once:
+// its root's frames' exports and imports, DoInitAction blocks, ScriptLimits
+// and the places Flash cannot read, a place's clip actions and a button's
+// condition blocks.
 // The per-movie library and button conditions follow Ruffle's
 // (https://github.com/ruffle-rs/ruffle): MIT OR Apache-2.0, Copyright (c)
 // 2018-2022 Ruffle LLC and Ruffle contributors.
@@ -15,7 +16,8 @@ import {
 } from "@swf2es/format";
 import type { avm1 } from "@swf2es/runtime";
 import type { MovieClip } from "../display/display.js";
-import type { Library } from "../display/timeline.js";
+import { type Character, type Library, libraryOf } from "../display/timeline.js";
+import { asciiLower } from "./paths.js";
 
 /**
  * Where in a frame Flash stops the SWF at a place whose clip actions it
@@ -43,9 +45,13 @@ export function stopOf(events: number): Stop | null {
 const STOPS: Stop[] = ["place", "construct", "enterFrame"];
 
 /** What happens as the root enters a frame, before its places and DoAction blocks. */
-interface RootFrame {
-  /** Its ExportAssets' names, which attachMovie and registerClass find characters by. */
-  exports: { id: number; name: string }[];
+export interface RootFrame {
+  /**
+   * The names it gives characters, which attachMovie and registerClass find
+   * them by: each with the character's id, and where the ImportAssets tag
+   * of an imported one is, null for an ExportAssets'.
+   */
+  names: { id: number; name: string; tag: number | null }[];
   /** Its DoInitAction blocks, by index, with the sprite each is of. */
   inits: { sprite: number; block: number }[];
   /** Where a place in the frame whose clip actions Flash cannot read stops the SWF. */
@@ -72,6 +78,18 @@ export interface ButtonHandler {
 
 const NO_BUTTON_HANDLERS: readonly ButtonHandler[] = [];
 
+/** What a name finds. */
+export interface Named {
+  character: Character;
+  /** The library it is made with: its own SWF's. */
+  library: Library;
+  /**
+   * The id Flash knows it by there: its own SWF's, but for the name an
+   * import gave it, which has the importer's.
+   */
+  id: number;
+}
+
 /**
  * One AVM1 SWF the player runs, the main one or one loadMovie loaded: its
  * blocks, its library and what its root's frames export and initialize,
@@ -87,9 +105,16 @@ export class Avm1Swf {
   readonly frames = new Map<number, RootFrame>();
   /** The sprites whose DoInitAction has run. */
   readonly initialized = new Set<number>();
-  /** Exported characters by name in lower case, as attachMovie finds them, and each one's name. */
-  readonly exports = new Map<string, number>();
+  /** The characters its frames have named so far, by name in lower case, the last to have a name (`find`). */
+  readonly names = new Map<string, Named>();
+  /** The name each character was last exported by, by its id. */
   readonly exportNames = new Map<number, string>();
+  /** The SWF each ImportAssets tag takes characters from, by where the tag is; none for a tag that took none. */
+  readonly sources = new Map<number, Avm1Swf>();
+  /** Those of the frames so far, in the order of their tags. */
+  private readonly imports = new Set<Avm1Swf>();
+  /** The movie it is part of: for one imported, the SWF that imported it, or what imported that; else itself. */
+  movie: Avm1Swf = this;
   /** Each button character's condition blocks, by its id, gathered from the action list once. */
   buttonHandlers: Map<number, ButtonHandler[]> | null = null;
   /** The clip that plays it as its root: level 0's, a level's or the clip it was loaded into. */
@@ -113,9 +138,85 @@ export class Avm1Swf {
    * getBytesTotal and getProgress give then.
    */
   loading: { loaded: number; total: number } | null = null;
+
+  /** What it has read of its root's frames, the first first. */
+  framesInOrder(): RootFrame[] {
+    return [...this.frames].sort(([a], [b]) => a - b).map(([, frame]) => frame);
+  }
+
+  /**
+   * The names of a root's frame, given as it comes. An import's are given
+   * where it took the character, and its SWF joins those `find` asks; a
+   * SWF 5 has neither (Flash Player 32's projector and adl).
+   */
+  name({ names }: RootFrame): void {
+    const library = this.library;
+    if (library === null) {
+      return;
+    }
+
+    for (const { id, name, tag } of names) {
+      const character = library.characters.get(id);
+      if (!character) {
+        continue;
+      }
+
+      if (tag !== null) {
+        const from = this.sources.get(tag);
+        if (!from || this.version < 6 || !library.origins?.has(character)) {
+          continue;
+        }
+
+        this.imports.add(from);
+      } else {
+        this.exportNames.set(id, name);
+      }
+
+      this.names.set(asciiLower(name), {
+        character,
+        library: libraryOf(character, library),
+        id: tag === null && "id" in character ? character.id : id,
+      });
+    }
+  }
+
+  /**
+   * What `name`, in lower case, finds in it: what it names so itself, else
+   * what the SWFs it imports from find, imported by name or not. Of two
+   * that have the name the first is taken, which Flash, asking them in no
+   * order of theirs, most often takes too.
+   */
+  find(name: string, asked?: Set<Avm1Swf>): Named | null {
+    const own = this.names.get(name);
+    if (own !== undefined || this.imports.size === 0) {
+      return own ?? null;
+    }
+
+    const seen = asked ?? new Set();
+    seen.add(this);
+    for (const from of this.imports) {
+      const found = seen.has(from) ? null : from.find(name, seen);
+      if (found !== null) {
+        return found;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * What its clips and its code find by `name`, any case: what it finds
+   * itself, else, for one imported, from SWF 6, what its movie does.
+   */
+  lookup(name: string): Named | null {
+    const key = asciiLower(name);
+    const found = this.find(key);
+
+    return found === null && this.movie !== this && this.version > 5 ? this.movie.find(key) : found;
+  }
 }
 
-/** Each root frame's exports, DoInitAction blocks, the tags Flash cannot read and its ScriptLimits. */
+/** Each root frame's exports and imports, DoInitAction blocks, the tags Flash cannot read and its ScriptLimits. */
 export function readRootFrames(swf: Swf, into: Avm1Swf): void {
   into.frameSize = swf.frameSize;
   const list = into.list;
@@ -129,7 +230,7 @@ export function readRootFrames(swf: Swf, into: Avm1Swf): void {
     const at = Math.min(frame, last);
     let actions = into.frames.get(at);
     if (!actions) {
-      actions = { exports: [], inits: [], stop: null, limits: null };
+      actions = { names: [], inits: [], stop: null, limits: null };
       into.frames.set(at, actions);
     }
 
@@ -155,10 +256,13 @@ export function readRootFrames(swf: Swf, into: Avm1Swf): void {
       const b = swf.bytes;
       frameOf(frame).limits = [b[at] | (b[at + 1] << 8), b[at + 2] | (b[at + 3] << 8)];
     } else if (tag.code === tags.ExportAssets) {
-      frameOf(frame).exports.push(...readExports(swf.bytes, tag));
+      for (const { id, name } of readExports(swf.bytes, tag)) {
+        frameOf(frame).names.push({ id, name, tag: null });
+      }
     } else if (tag.code === tags.ImportAssets || tag.code === tags.ImportAssets2) {
-      // An imported character is attached by the name it was imported by, as one exported is.
-      frameOf(frame).exports.push(...readImports(swf.bytes, tag).assets);
+      for (const { id, name } of readImports(swf.bytes, tag).assets) {
+        frameOf(frame).names.push({ id, name, tag: tag.offset });
+      }
     } else if (events !== undefined) {
       const actions = frameOf(frame);
       const stop = stopOf(events);

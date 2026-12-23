@@ -1,6 +1,8 @@
 // AVM1's ImportAssets in node: a clip another SWF exports, imported under an
 // id of the importer's and attached by its name, plays its own SWF's
-// actions, and nothing of the other SWF's root runs.
+// actions, and nothing of the other SWF's root runs. What the names of a
+// library's characters find is in the player's avm1-shared-* cases, traced
+// in Flash, but for what adl cannot tell.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -279,6 +281,55 @@ test("each import's #initclip runs after the importer's before its tag, and befo
   await player.start();
 
   assert.deepEqual(lines, ["a init", "x init", "b init", "y init", "c init", "root frame"]);
+});
+
+test("a name two libraries have, which the importer imports of neither, is the first import's", async () => {
+  // Flash asks them in no order of theirs: the first in nearly every run over HTTP, where the
+  // projector asks for the library's own imports before the importer's next one, others from files.
+  const library = (name: string, tags: Uint8Array[] = []) =>
+    movie([
+      ...tags,
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.sprite(2, 1, [as1(`trace(_name + " of ${name}");`), w.showFrame(), w.end()]),
+      w.exportAssets([
+        [1, name],
+        [2, "both"],
+        ...(name === "one" ? [] : [[2, "later"] as [number, string]]),
+      ]),
+    ]);
+  const files = {
+    "one.swf": library("one", [w.importAssets("deep.swf", [[20, "deep"]])]),
+    "deep.swf": library("deep"),
+    "two.swf": library("two"),
+  };
+  const root = movie([
+    w.importAssets("one.swf", [[9, "one"]]),
+    w.importAssets("two.swf", [[10, "two"]]),
+    as1(`attachMovie("both", "a", 1); attachMovie("later", "b", 2);`),
+  ]);
+  const { player, lines } = importing(root, files);
+  await player.start();
+  player.tick();
+
+  assert.deepEqual(lines.sort(), ["a of one", "b of deep"]);
+});
+
+test("a library with none of the names an import asks for is not used at all", async () => {
+  const library = movie([
+    w.sprite(2, 1, [w.showFrame(), w.end()]),
+    w.exportAssets([[2, "box"]]),
+    init(2, `trace("library init");`),
+  ]);
+  for (const assets of [[], [[9, "nope"]]] as [number, string][][]) {
+    const root = movie([
+      w.importAssets("lib.swf", assets),
+      as1(`trace(typeof attachMovie("box", "b", 1));`),
+    ]);
+    const { player, lines } = importing(root, { "lib.swf": library });
+    await player.start();
+
+    assert.deepEqual(lines, ["undefined"]);
+  }
 });
 
 /** The libraries of `display` and the containers under it. */

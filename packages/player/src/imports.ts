@@ -1,16 +1,22 @@
 // What AS3's and AVM1's imports share (ImportAssets and ImportAssets2): the
-// imports a SWF asks for, the characters an imported SWF exports, and the
-// importer given them, each character made with its own SWF's library.
-import { readExports, readImports, readSwf, type Swf, tags } from "@swf2es/format";
+// imports a SWF asks for, and the importer given the characters it takes,
+// each made with its own SWF's library.
+import { readImports, readSwf, type Swf, tags } from "@swf2es/format";
 import type { Character, Library } from "./display/timeline.js";
 import { resolve } from "./scripting/loads.js";
 
-/** An imported SWF as its importer takes from it: its library, and its characters by export name. */
+/** An imported SWF, with its library. */
 export interface Imported {
   url: string;
   swf: Swf;
   library: Library;
-  exports: ReadonlyMap<string, Character>;
+}
+
+/** A character an importer takes: the id it gives it, and the library it is made with. */
+export interface Taken {
+  id: number;
+  character: Character;
+  library: Library;
 }
 
 /** One ImportAssets tag: the SWF's URL, resolved, and the characters taken, each the exporter's name under an id of the importer's. */
@@ -144,47 +150,27 @@ export function readImported(bytes: Uint8Array): Swf | null {
   }
 }
 
-/** The characters `swf` exports, by name, from its library; the first of a name. */
-export function exportsOf(swf: Swf, library: Library): Map<string, Character> {
-  const exports = new Map<string, Character>();
-  for (const tag of swf.tags) {
-    if (tag.code !== tags.ExportAssets) {
-      continue;
-    }
-
-    for (const { id, name } of readExports(swf.bytes, tag)) {
-      const character = library.characters.get(id);
-      if (character && !exports.has(name)) {
-        exports.set(name, character);
-      }
-    }
-  }
-
-  return exports;
-}
-
 /**
  * The importer given what it takes from one SWF: every font, which its
  * fields find by name, and each character it names under its own id, made
  * with the library it came from, a field of it that names an imported font
  * by id shown in that font. An id the importer defines itself stays its own.
  */
-export function take(library: Library, from: Imported, assets: ImportTag["assets"]): void {
-  for (const character of from.library.characters.values()) {
+export function take(library: Library, from: Library, taken: Taken[]): void {
+  for (const character of from.characters.values()) {
     if (character.type === "font") {
       library.fonts.add(character.font);
     }
   }
 
-  for (const { id, name } of assets) {
-    const character = from.exports.get(name);
-    if (!character || library.characters.has(id)) {
+  for (const { id, character, library: own } of taken) {
+    if (library.characters.has(id)) {
       continue;
     }
 
     library.characters.set(id, character);
     library.origins ??= new Map();
-    library.origins.set(character, from.library.origins?.get(character) ?? from.library);
+    library.origins.set(character, own);
   }
 
   for (const character of library.characters.values()) {

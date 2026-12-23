@@ -1400,12 +1400,12 @@ a `_lockroot` clip finds the root by `_root` in a clip's path or a
 string's (adl); any other from the code's target, as in a movie of its
 own, whose `_root` in a string honours `_lockroot` (Flash Player 32's
 projector). `attachSound` and `stop(name)`
-look the name up in the library of the clip's movie, whichever movie's
-code asks (adl). The global Sound finds nothing in a movie an AS3 Loader
-holds (adl), and in a movie of its own looks in the code's movie's
-library: unmeasured without a projector, and more permissive than
-Ruffle's, which looks in its `_root`'s (the level, or the `_lockroot`
-clip). In a movie an AS3 Loader holds, Flash names a root a load filled
+look the name up from the clip's SWF, whichever movie's code asks (adl).
+The global Sound finds nothing in a movie an AS3 Loader holds (adl), and
+in a movie of its own looks from the code's SWF: unmeasured without a
+projector, and more permissive than Ruffle's, which looks in its
+`_root`'s (the level, or the `_lockroot` clip). In a movie an AS3 Loader
+holds, Flash names a root a load filled
 by its AS3 path (`_level0.instance1.instance2.holder`): a Sound made of
 it there finds its clip from the code of any loaded movie, which can
 follow `_level0`, and not from the main movie's, which has none (adl).
@@ -1486,7 +1486,8 @@ clip or button, drawn by the host's renderer at the stage's quality
 number, anything else normal (adl); `clone` keeps the prototype;
 `floodFill` gives 0 for a point off the bitmap or its own colour,
 `scroll` 0, `colorTransform` -1 even done, as Flash; `loadBitmap` gives
-the library's bitmap exported by a name, transparent. The rest run AS3's
+the bitmap a name finds from the running code's SWF, transparent
+("Loading movies" below). The rest run AS3's
 operations with AVM1's conversions, ints where AS3 takes uints, and
 AVM1's answers (the corpus's `bitmap_data_thorough`):
 `copyChannel`, `merge` (its multipliers clamped to 0 to 256, the alpha
@@ -1869,11 +1870,11 @@ its timeline plays, and none of its code runs.
 ImportAssets and ImportAssets2 (`avm1/imports.ts`) are fetched with what
 they import before the importing movie's first frame, the main one's or
 a loaded one's as it arrives. Each SWF a movie imports is kept apart as
-its own `Avm1Swf`, but none of its frames plays: its exports are its own
-code's to attach, a clip of it plays its own SWF's actions, and its
-#initclip, every frame's, runs on the importer's root where the
-importer's first frame reaches its ImportAssets tag, after the
-importer's own before that tag (the corpus's `do_init_action_child`).
+its own `Avm1Swf`, but none of its frames plays: a clip of it plays its
+own SWF's actions, and its #initclip, every frame's, runs on the
+importer's root where the importer's first frame reaches its ImportAssets
+tag, after the importer's own before that tag (the corpus's
+`do_init_action_child`).
 An import's URL resolves against the movie's base as a load's does,
 whichever SWF asks: the main one, one loaded into a clip or a level, or
 a library that imports in turn from another directory. So Flash Player
@@ -1884,6 +1885,32 @@ Each movie's import makes its own copy from bytes read once, as Ruffle
 makes a movie of each import, so the copy goes with the movie that
 imported it, and another movie's import of the same SWF runs its
 #initclip again.
+
+What a name finds is one rule (`Avm1Swf.lookup`), which Flash Player 32's
+projector and adl share, in SWF 5 to 8 without regard to case:
+
+- A SWF names characters by its ExportAssets and ImportAssets, as the
+  root reaches their frame, the last to give a name having it.
+- A name it does not give is looked for in the SWFs it imports from, of
+  which it need not import that name, every frame of theirs read, and in
+  those they import from. The first that has the name decides, whatever
+  it names. Flash asks several in no order of theirs (it varies with how
+  they come); here it is that of the tags, each before the next with all
+  it imports, which is what Flash gives most often over HTTP.
+- `attachMovie` asks the clip's SWF, then, for a clip of an imported one,
+  the movie that imports it. A movie loaded into a clip is one of its own:
+  neither it nor the one that loads it finds the other's.
+- `loadBitmap` asks the same way from the code's SWF.
+- `attachSound` finds the name the same way from its clip's SWF, then
+  takes the character with that id in that SWF itself: right for a sound
+  it exports or imports by name, and for one it does not name nothing, or
+  a sound of its own that happens to have the id.
+- An import's name is looked for in the imported SWF by the same rule, so
+  one that it imports in turn is found too; one not found names nothing.
+  A SWF with none of the names an import asks for is not used: nothing
+  else in it is found, and its #initclip does not run.
+- A SWF 5 has its exports alone: what it imports is placed, but not found
+  by name.
 
 ### AVM1 and AVM2
 
@@ -2093,9 +2120,11 @@ AVM1, so nothing is expected from it.
   that imported, until another movie fills it; `onLoadProgress` while a
   SWF streams in, and
   "LoadNeverCompleted", which a fetch of all or nothing never gives;
-  `System.useCodepage`'s guess of a file's encoding; and attachMovie of
-  an imported symbol from a SWF 5, which attaches it here and nothing in
-  Flash (adl and the projector).
+  `System.useCodepage`'s guess of a file's encoding; and a frame that
+  imports, past the first: Flash halts there until the SWF has come (the
+  projector), which here comes before the first frame. attachMovie of a
+  name that is no sprite's (a shape's, a bitmap's) gives the clip it is
+  called on in Flash (the projector), and undefined here.
 - **Events.** `initialize` clip events and DoInitAction blocks of one frame
   of a SWF without imports run in the order of their tags in Flash (adl),
   and here all the `initialize` events first; a key's go to the clips the newest first in

@@ -18,6 +18,7 @@ import { skippedExports } from "../../avm1-exports.ts";
 import { importedClips, importedData } from "../../avm1-imported-clips.ts";
 import { maskSwf } from "../../avm1-masks.ts";
 import { flashAssembler, script } from "../../avm1-script.ts";
+import { sharedLate, sharedLoaded, sharedNames } from "../../avm1-shared-libraries.ts";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
 import {
@@ -4895,6 +4896,37 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[5, 6, 7].map(
+    (version): PlayerCase => ({
+      name: `avm1-shared-names-swf${version}`,
+      ...sharedNames(version, `avm1-shared-names-swf${version}`),
+      traced: true,
+      frames: 3,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...["avm1-shared-late", "avm1-shared-skipped"].map(
+    (name): PlayerCase => ({
+      name,
+      ...sharedLate(name === "avm1-shared-skipped", name),
+      traced: true,
+      frames: 6,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  {
+    name: "avm1-shared-loaded",
+    ...sharedLoaded(8, "avm1-shared-loaded"),
+    traced: true,
+    frames: 12,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
   {
     name: "avm1-initclip",
     swf: avm1Initclip(),
