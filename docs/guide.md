@@ -2210,6 +2210,14 @@ For files or servers a SWF cannot access, start with
 [networking and permissions](#desktop-networking-and-permissions).
 For an older cached SWF, see [clearing the HTTP cache](#http-cache).
 
+### Report a problem
+
+The Help menu names the version you run; on macOS, the application menu's
+About does. Help › Report a Problem opens a form on GitHub in your browser,
+with the version, Electron's and Chromium's, and your system filled in. It
+says nothing of the SWF: attach it or link to it there, if you may share it.
+Help › Copy Version Details copies the same lines for a report elsewhere.
+
 ### Software rendering and headless systems
 
 The player draws with WebGL 2. Where Chromium takes no GPU, because there
