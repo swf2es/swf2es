@@ -1158,7 +1158,17 @@ test("a bitmap a timeline places is a Bitmap, its bound class its data's with Ha
   );
   const root = compile(
     "PlacedRoot",
-    "package { import flash.display.*; import flash.utils.*; public class PlacedRoot extends Sprite { public function PlacedRoot() { var b:Bitmap = getChildAt(0) as Bitmap; trace(getQualifiedClassName(b.bitmapData), b.bitmapData.width, b.bitmapData.getPixel32(1, 0).toString(16)); } } }",
+    `package {
+      import flash.display.*;
+      import flash.utils.*;
+      public class PlacedRoot extends Sprite {
+        public function PlacedRoot() {
+          var b:Bitmap = getChildAt(0) as Bitmap;
+          if (!b) { trace("none of", numChildren); return; }
+          trace(getQualifiedClassName(b.bitmapData), b.bitmapData.width, b.bitmapData.getPixel32(1, 0).toString(16));
+        }
+      }
+    }`,
   );
   // The same, its first frame empty: a jump to frame 2 places the bitmap.
   const seeking = compile(
@@ -1209,9 +1219,10 @@ test("a bitmap a timeline places is a Bitmap, its bound class its data's with Ha
   });
   // A jump to the frame that places it constructs it alike.
   assert.deepEqual(await run(true, true), { lines: ["data 1 1 2", "PlacedData 2"], error: null });
-  // Without HasImage Flash takes the class for a display object's: constructed bare, then refused.
+  // Without HasImage Flash takes the class for a display object's: constructed bare, then refused,
+  // and the clip it is in goes on without it.
   const bare = await run(false);
-  assert.deepEqual(bare.lines, ["data -1 -1 0"]);
+  assert.deepEqual(bare.lines, ["data -1 -1 0", "none of 1"]);
   assert.equal(
     bare.error,
     "TypeError: Error #2022: Class PlacedData$ must inherit from DisplayObject to link to a symbol.",

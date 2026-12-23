@@ -246,6 +246,7 @@ export class Player {
         s.lifecycle.rootConstructed(this.root);
       }
     } catch (error) {
+      this.root.constructorThrew();
       s.reportUncaught(error, this.library);
     }
 
@@ -257,7 +258,6 @@ export class Player {
 
     info.$content = this.root.object ?? null;
     s.loads.mainLoaded(info, constructed);
-    this.root.enterFirstFrame();
     s.frame(this.stage, false);
     this.frameRate = s.frameRate;
   }
