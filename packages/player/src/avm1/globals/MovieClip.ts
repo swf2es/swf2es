@@ -181,8 +181,14 @@ function size(d: DisplayObject): [number, number] {
 /** Move a display object, by a copy of its matrix, and have it drawn again. */
 function moveTo(d: DisplayObject, x: number | null, y: number | null): void {
   d.touch();
-  d.moving();
-  d.matrix = { ...d.matrix, tx: x ?? d.matrix.tx, ty: y ?? d.matrix.ty };
+  const before = d.matrix;
+  const m = { ...before, tx: x ?? before.tx, ty: y ?? before.ty };
+  // The same place set again is no move.
+  if (m.tx !== before.tx || m.ty !== before.ty) {
+    d.moving(before);
+  }
+
+  d.matrix = m;
   d.invalidate(TRANSFORM, d.space === null);
 }
 

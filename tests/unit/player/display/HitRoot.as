@@ -29,11 +29,14 @@ package
 				case 3:
 					x = 30;
 					break;
+				// Set again to where it is, as a game's level that stands still, the root has not moved.
 				case 4:
+					x = 30;
 					// Hidden where the root was drawn, for what stands of its picture as the next is.
 					trace("hidden, stage first " + under(hidden, 240) + " root " + hits(hidden));
 					break;
 				case 5:
+					x = 30;
 					trace("then by the root first " + hidden.hitTestPoint(210, 10, true) + " stage " + under(hidden, 231) + " " + under(hidden, 250));
 					break;
 				case 6:

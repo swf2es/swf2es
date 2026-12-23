@@ -537,7 +537,7 @@ and `-swf8` cases hold:
   the nearest sample and counting as in. Whatever moves it counts: itself,
   a parent, the root, a scale or a turn, the timeline's places as a
   script's, a `move` that places another character. Moves that cancel out
-  change nothing.
+  change nothing, and the same place set again is no move.
 - A frame is drawn after its scripts and RENDER, slow or not, so
   ENTER_FRAME, frame scripts, EXIT_FRAME and RENDER all test the frame
   before. A timer or an input tests the last one, or what an
@@ -587,12 +587,12 @@ still has; that a mask had left the whole of an object out of the picture;
 a stage a host shows more of than its frame, by which things beside the
 frame were drawn; an alpha set to 0, or from it, since the stage was
 drawn, by which an object counts as hidden then or not as it is by now;
-the same place set again on a hidden object, which counts as a move
-here; what a few objects moved after a `BitmapData.draw` of another are
-hit by; and in AVM1 the `updateAfterEvent` of a mouse or key handler,
-after which the stage always counts as drawn here, where Flash passes
-over a `Mouse` or `Key` listener object's, and a clip's `onMouseMove`'s
-until the next event.
+the same scale or rotation set again on a hidden object, which counts as
+a move here; what a few objects moved after a `BitmapData.draw` of
+another are hit by; and in AVM1 the `updateAfterEvent` of a mouse or key
+handler, after which the stage always counts as drawn here, where Flash
+passes over a `Mouse` or `Key` listener object's, and over a clip's
+`onMouseMove`'s until the next event.
 
 ## Scale and rotation
 

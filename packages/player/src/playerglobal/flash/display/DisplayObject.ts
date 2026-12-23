@@ -255,10 +255,15 @@ function transform(d: DisplayObject, change: (m: Matrix) => void): void {
   const before = d.matrix;
   const m = { ...before };
   change(m);
-  d.moving();
+  const linear = sameLinear(before, m);
+  // The same place set again is no move.
+  if (!linear || m.tx !== before.tx || m.ty !== before.ty) {
+    d.moving(before);
+  }
+
   d.matrix = m;
   d.touch();
-  d.invalidate(TRANSFORM, sameLinear(before, m));
+  d.invalidate(TRANSFORM, linear);
 }
 
 const IDENTITY_COLOR = { rMul: 1, gMul: 1, bMul: 1, aMul: 1, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };

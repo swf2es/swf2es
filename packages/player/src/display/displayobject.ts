@@ -897,10 +897,14 @@ export class DisplayObject {
   /** Keep a matrix by reference. Timeline placements can share it until a setter replaces it. */
   private adoptMatrix(m: Readonly<Matrix>, shared: boolean): void {
     const from = this[LOCAL_MATRIX];
-    this.moving(from);
     // Out of 3D, or scaled, turned or skewed, it may draw otherwise than moved.
     const flat = this.space === null;
     const move = flat && sameLinear(from, m);
+    // The same place given again is no move.
+    if (!move || from.tx !== m.tx || from.ty !== m.ty) {
+      this.moving(from);
+    }
+
     this.space = null;
     this.unmade = false;
     this.#sharedMatrix = false;
