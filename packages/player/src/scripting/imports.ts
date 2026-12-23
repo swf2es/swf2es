@@ -4,13 +4,12 @@
 // Many SWFs of a game import the same library, so each URL is fetched and
 // read once while a domain that linked it lives, and linked once into a
 // domain and the domains under it.
-import { definesImports, isAs3, type Swf } from "@swf2es/format";
+import { definesImports, isAs3, readExports, type Swf, tags } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import { decodeImages } from "../bitmap/images.js";
-import { type Library, readLibrary } from "../display/timeline.js";
+import { type Character, type Library, libraryOf, readLibrary } from "../display/timeline.js";
 import type { FetchRequest } from "../hosts.js";
 import {
-  exportsOf,
   type ImportEdge,
   type Imported,
   readImported,
@@ -20,7 +19,31 @@ import {
 } from "../imports.js";
 import type { Scripting } from "../scripting.js";
 
-type Linking = Promise<Imported | null>;
+/** A linked SWF, with the characters it exports by name. */
+interface Linked extends Imported {
+  exports: ReadonlyMap<string, Character>;
+}
+
+type Linking = Promise<Linked | null>;
+
+/** The characters `swf` exports, by name, from its library; the first of a name. */
+function exportsOf(swf: Swf, library: Library): Map<string, Character> {
+  const exports = new Map<string, Character>();
+  for (const tag of swf.tags) {
+    if (tag.code !== tags.ExportAssets) {
+      continue;
+    }
+
+    for (const { id, name } of readExports(swf.bytes, tag)) {
+      const character = library.characters.get(id);
+      if (character && !exports.has(name)) {
+        exports.set(name, character);
+      }
+    }
+  }
+
+  return exports;
+}
 
 export class Imports {
   /** The reads under way, by URL, which a second import of the URL shares. */
@@ -143,9 +166,16 @@ export class Imports {
 
     for (let i = 0; i < edges.length; i++) {
       const from = imported[i];
-      if (from) {
-        take(library, from, edges[i].assets);
+      if (!from) {
+        continue;
       }
+
+      const taken = edges[i].assets.flatMap(({ id, name }) => {
+        const character = from.exports.get(name);
+
+        return character ? [{ id, character, library: libraryOf(character, from.library) }] : [];
+      });
+      take(library, from.library, taken);
     }
   }
 

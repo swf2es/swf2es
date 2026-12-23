@@ -1,0 +1,4 @@
+the importer: Box10=10 Extra10=11 Own10=13 Box20=- Extra20=- Own20=- Same=12 Tone10=1 Tone20=-
+a clip of its library: Box10=10 Extra10=11 Own10=13 Box20=- Extra20=- Own20=- Same=12 Tone10=1 Tone20=-
+the loaded one: Box10=- Extra10=- Own10=- Box20=20 Extra20=21 Own20=23 Same=22 Tone10=- Tone20=2
+a clip of that one's library: Box10=- Extra10=- Own10=- Box20=20 Extra20=21 Own20=23 Same=22 Tone10=- Tone20=2

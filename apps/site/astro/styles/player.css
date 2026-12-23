@@ -390,6 +390,21 @@ body.dragging .player-app .stage {
   font-size: 0.85rem;
 }
 
+/* What a report asks for, under the link that opens one, or beside it where the head wraps. */
+.player-app .version {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: end;
+}
+
+@media (max-width: 45rem) {
+  .player-app .version {
+    flex-basis: auto;
+  }
+}
+
 .player-app .log {
   height: 16rem;
   overflow: auto;

@@ -23,7 +23,6 @@ import {
   type SoundClassHost,
   transformOfMix,
 } from "./globals/Sound.js";
-import { asciiLower } from "./paths.js";
 import { NO_ARGS } from "./queue.js";
 
 /** The movie's sounds, as Sound and the timeline's sounds see them. */
@@ -122,9 +121,12 @@ export class Avm1Sounds implements SoundClassHost {
   }
 
   /**
-   * The DefineSound ExportAssets named `name`, any case, as attachSound finds it: in the library
-   * of the owner's movie, a clip emptied by unloadMovie its parent's (adl); for the global Sound,
-   * the code's, or none in a movie an AS3 Loader holds (adl), which has no level for it.
+   * The sound `name` finds, any case, as attachSound does: from the owner's SWF, a clip emptied
+   * by unloadMovie its parent's (adl); for the global Sound, from level 0's, whichever SWF's code
+   * asks (Flash Player 32's projector), or none in a movie an AS3 Loader holds (adl), which has
+   * no level for it. Flash finds the name as attachMovie does, but takes the id it finds to the
+   * owner's own SWF: a sound that SWF exports or imports by name, none it imports nameless, or
+   * whatever sound of its own has that id there (Flash Player 32's projector and adl).
    */
   exportedSound(name: string, owner: DisplayObject | null): SoundCharacter | null {
     const movie = this.movie;
@@ -137,9 +139,9 @@ export class Avm1Sounds implements SoundClassHost {
       d = d.parent;
     }
 
-    const swf = d === null ? movie.currentSwf() : movie.swfOf(d);
-    const id = swf.exports.get(asciiLower(name));
-    const character = id === undefined ? undefined : swf.library?.characters.get(id);
+    const swf = movie.swfOf(d);
+    const found = swf.lookup(name);
+    const character = found === null ? undefined : swf.library?.characters.get(found.id);
     return character?.type === "sound" ? character : null;
   }
 

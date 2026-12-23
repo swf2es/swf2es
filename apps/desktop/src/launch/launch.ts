@@ -11,7 +11,7 @@
 // A relative path is the caller's: from the directory the command was run
 // in, which pnpm and npm name in INIT_CWD where they change it.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { electronArguments } from "./arguments.ts";
 import { appRoot, electronBinary, electronPackage, missing } from "./electron.ts";
@@ -41,24 +41,22 @@ if (why) {
 
 const cwd = process.env.INIT_CWD ?? process.cwd();
 const args = electronArguments(process.argv.slice(2), cwd);
-// What the context menu's About item names: a checkout's commit, else the package's version.
-let build = "";
-try {
-  build = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
-    cwd: appRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
-} catch {
-  // Not a checkout, or no git.
+// A checkout's commit, which the app names after its version (main/about.ts). An installed
+// package may sit inside some other project's checkout, whose commit is not the app's.
+let commit = "";
+if (!appRoot.includes(join("node_modules", "@swf2es"))) {
+  try {
+    commit = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    // Not a checkout, or no git.
+  }
 }
 
-// An installed package may sit inside some other project's checkout: its commit is not the app's.
-if (!build || appRoot.includes(`${join("node_modules", "@swf2es")}`)) {
-  build = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")).version;
-}
-
-const env: NodeJS.ProcessEnv = { ...process.env, SWF2ES_DESKTOP_BUILD: build };
+const env: NodeJS.ProcessEnv = { ...process.env, SWF2ES_DESKTOP_BUILD: commit };
 // Set by tools that are Electron apps themselves, an editor's terminals and tasks among them,
 // for the node they run: here it would make Electron run the app's main module as plain node.
 delete env.ELECTRON_RUN_AS_NODE;

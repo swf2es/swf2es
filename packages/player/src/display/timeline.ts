@@ -382,9 +382,10 @@ export interface Library {
   /** The SWF's embedded fonts, by name, which its fields lay their text out in. */
   fonts: FontSet;
   /**
-   * The library each character another SWF's ImportAssets gave it comes
-   * from (imports.ts), which what is made of it is made with: its children,
-   * its actions and its fonts are that SWF's.
+   * The library each character of another SWF comes from, which ImportAssets
+   * gave it (imports.ts) or AVM1's attachMovie found in what it imports
+   * (avm1/clips.ts), and which what is made of it is made with: its
+   * children, its actions and its fonts are that SWF's.
    */
   origins?: Map<Character, Library>;
   /** The application domain its code was loaded into, where its class names resolve; the root's if none. */

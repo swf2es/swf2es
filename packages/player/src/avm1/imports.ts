@@ -18,13 +18,7 @@
 import type { ActionList, Swf } from "@swf2es/format";
 import { decodeImages, type ImageDecode } from "../bitmap/images.js";
 import { type Library, readLibrary } from "../display/timeline.js";
-import {
-  exportsOf,
-  type ImportEdge,
-  type Imported,
-  readImportGraph,
-  walkImports,
-} from "../imports.js";
+import { type ImportEdge, type Imported, readImportGraph, walkImports } from "../imports.js";
 import type { CaptureSession } from "../media/capture-session.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 
@@ -82,11 +76,7 @@ export class Avm1Imports {
       url,
       graph,
       () => undefined,
-      (at, read, imports) => {
-        const { swf: file, library } = read;
-
-        return { url: at, swf: file, library, exports: exportsOf(file, library), imports };
-      },
+      (at, read, imports) => ({ url: at, ...read, imports }),
       this.base,
     );
   }

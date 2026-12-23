@@ -228,7 +228,11 @@ export interface Configuration {
    * went.
    */
   logger?: Logger | null;
-  /** The page's build, a short commit or a version, which the context menu's About item names. */
+  /**
+   * The page's build, a short commit or a version, which the context menu's
+   * About item names in brackets after swf2es's version. One that starts
+   * with that version and a space stands alone.
+   */
   build?: string;
   /**
    * A full screen of the embedder's own for Stage.displayState, in place

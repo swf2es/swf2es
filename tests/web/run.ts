@@ -45,6 +45,10 @@ import { detection } from "./detection.ts";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const out = `${here}out/`;
 const site = `${out}site/`;
+/** The packages' version, @swf2es/web's among them. */
+const { version } = JSON.parse(
+  readFileSync(new URL("../../packages/web/package.json", import.meta.url), "utf8"),
+);
 /** What 20 elements made and destroyed may leave on the heap, each: a tenth of a player's. */
 const BOUND = 256 * 1024;
 const CHURN = 20;
@@ -3459,7 +3463,8 @@ check(
         ),
         [
           ["Show stats", "HR"],
-          ["About swf2es", "BUTTON"],
+          // The package's version: this page sets no build of its own.
+          [`About swf2es ${version}`, "BUTTON"],
         ],
       );
       await call(evaluate, "meterButtons().at(-2).click(), true");
@@ -3491,7 +3496,7 @@ check(
       assert.deepEqual(await call(evaluate, "meterButtons().slice(-3).map((b) => b.textContent)"), [
         "Hide stats",
         "Move stats",
-        "About swf2es",
+        `About swf2es ${version}`,
       ]);
       await call(evaluate, "meterButtons().at(-3).click(), true");
       assert.equal(
@@ -3518,7 +3523,10 @@ check(
       // attribute leaves be.
       await call(evaluate, 'meterPlayer.setAttribute("performancemeter", "false"), true');
       await open();
-      assert.equal(await call(evaluate, "meterButtons().at(-1).textContent"), "About swf2es");
+      assert.equal(
+        await call(evaluate, "meterButtons().at(-1).textContent"),
+        `About swf2es ${version}`,
+      );
       assert.equal(await call(evaluate, "meterButtons().at(-2)?.textContent"), "<b>Literal</b>");
       await dismiss();
       await call(evaluate, "meterPlayer.performanceMeter = true, true");
@@ -3830,7 +3838,7 @@ check(
           ["Action 1", false],
           ["Disabled", true],
           ["<b>Literal</b>", false],
-          ["About swf2es", false],
+          [`About swf2es ${version}`, false],
         ],
       );
       assert.equal(await call(evaluate, 'menuHost().shadowRoot.querySelectorAll("b").length'), 0);
@@ -3889,7 +3897,7 @@ check(
       await key("ArrowUp", 38);
       assert.equal(
         await call(evaluate, "menuHost().shadowRoot.activeElement.textContent"),
-        "About swf2es",
+        `About swf2es ${version}`,
         "ArrowUp with no item focused goes to the last",
       );
       await call(evaluate, "window.cancelledMenuButton = menuButtons()[0]; true");
@@ -3961,7 +3969,7 @@ check(
       await open(160, 90);
       assert.deepEqual(await call(evaluate, "menuButtons().map(b => b.textContent)"), [
         "Root action",
-        "About swf2es",
+        `About swf2es ${version}`,
       ]);
       await send("Input.dispatchMouseEvent", {
         type: "mousePressed",
@@ -4046,14 +4054,14 @@ check(
       await call(evaluate, 'menuPlayer.setAttribute("menu", "false"); true');
       await open();
       assert.deepEqual(await call(evaluate, "menuButtons().map(b => b.textContent)"), [
-        "About swf2es",
+        `About swf2es ${version}`,
       ]);
       await key("Escape", 27);
       await call(evaluate, 'menuPlayer.removeAttribute("menu"); true');
       await call(evaluate, 'menuPlayer.menuMode("noDefaults"); true');
       await open();
       assert.deepEqual(await call(evaluate, "menuButtons().map(b => b.textContent)"), [
-        "About swf2es",
+        `About swf2es ${version}`,
       ]);
       await key("Escape", 27);
       await call(
