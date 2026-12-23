@@ -237,9 +237,10 @@ export class Realm implements Boxer {
    * `new constr(...args)`: an object whose `__proto__` is the constructor's
    * `prototype`, which knows its constructor, given to the constructor;
    * a native constructor's result is the result. Anything but a function
-   * constructs undefined.
+   * constructs undefined. `on` is the object an action `new`s it as a method
+   * of (ScriptFunction.call).
    */
-  construct(constr: Value, args: Value[], version: number): Value {
+  construct(constr: Value, args: Value[], version: number, on?: Avm1Object | null): Value {
     if (!(constr instanceof Avm1Function)) {
       return undefined;
     }
@@ -256,7 +257,7 @@ export class Realm implements Boxer {
       return constr.construct(self, args, version);
     }
 
-    constr.initialize(self, args, version);
+    constr.initialize(self, args, version, on);
     return self;
   }
 
@@ -272,6 +273,10 @@ export class Realm implements Boxer {
     flags: number,
     version: number,
   ): ScriptFunction {
+    // Defined by a function whose own clip is gone, it is of that clip too, not of the one
+    // standing in for it (Flash Player 32).
+    const definer = cx.callee;
+    const gone = definer instanceof ScriptFunction && definer.version >= 6 && definer.gone;
     const fn = new ScriptFunction(
       this.functionProto,
       this,
@@ -282,8 +287,8 @@ export class Realm implements Boxer {
       version,
       cx.scope,
       cx.pool,
-      cx.base,
-      cx.host.objectOf?.(cx.base) ?? cx.clip,
+      gone ? definer.target : cx.base,
+      gone ? definer.clip : (cx.host.objectOf?.(cx.base) ?? cx.clip),
       version < 6 ? undefined : cx.self,
     );
     const prototype = new Avm1Object(this.objectProto);
