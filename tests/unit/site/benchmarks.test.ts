@@ -32,6 +32,7 @@ function docs({
   made = `${MADE} ${LATER}`,
   brackets2 = "",
   brackets1 = "",
+  stage3d = "",
 }: {
   totals?: Record<string, string>;
   sections?: string[];
@@ -39,6 +40,7 @@ function docs({
   made?: string;
   brackets2?: string;
   brackets1?: string;
+  stage3d?: string;
 }): string {
   const rows = TOTALS.map((name) => `| ${name} total | 10 | 20 | ${totals[name] ?? "30"} | 2.0× |`);
   return `# Benchmarks
@@ -63,6 +65,12 @@ reason. And b, for another.
 
 ${HEAD}
 ${[...sections, ...rows].join("\n")}
+
+## Stage3D against AIR
+
+What it draws.
+
+${stage3d}
 
 ## After
 `;
@@ -136,6 +144,49 @@ test("a bracket without its reason, and a reason without its bracket, fail the b
     () => readBenchmarks(docs({ brackets2: `${why} in lz4 it stops.` })),
     /differ on LZ4 by Crossbridge/,
   );
+});
+
+const AIR_HEAD = HEAD.replaceAll("Flash", "AIR");
+const SCENES = [
+  "| draws | 5.3 | 10.65 | 108.5 | 2.0× |",
+  "| sprites | 2.2 | 1.1 | – | 0.5× |",
+  "| sprites-vector | 1.4 | 4.2 | (14.7) | 3.0× |",
+  "| shader | 1.3 | 1.3 | 14.2 | 1.0× |",
+];
+
+test("Stage3D's scenes are read against AIR, in ms a frame, once their section has a table", () => {
+  const without = readBenchmarks(docs({}));
+  assert.equal(without.stage3d, null);
+  assert.equal(without.run.stage3d, null);
+
+  const said = `${MADE.replace("in ms.", "in ms a frame.")} ${LATER}`;
+  const of = (rows: string[], head = AIR_HEAD) =>
+    readBenchmarks(
+      docs({
+        stage3d: `${said}\n\n${why} in sprites-vector its picture differs.\n\n${head}\n${rows.join("\n")}`,
+      }),
+    );
+  const { stage3d, run } = of(SCENES);
+  assert.deepEqual(
+    stage3d?.map(({ swf2es, flash, ruffle, ratio }) => [swf2es, flash, ruffle, ratio]),
+    [
+      [5.3, 10.65, 108.5, 2],
+      [2.2, 1.1, null, 0.5],
+      [1.4, 4.2, 14.7, 3],
+      [1.3, 1.3, 14.2, 1],
+    ],
+  );
+  assert.deepEqual(run.stage3d, {
+    made: "Medians of 5 runs on a machine in a browser on 2026-12-22",
+    ruffle: "Ruffle 0.8.0 ran in another browser on 2026-12-11. One of it was rerun",
+    brackets: "in Sprites by Vector, its picture differs",
+  });
+
+  // A scene left out, given twice or unknown, or a table against Flash, is no table of theirs.
+  assert.throws(() => of(SCENES.slice(1)), /no figures of the Stage3D scene draws/);
+  assert.throws(() => of([...SCENES, SCENES[0]]), /"draws" is there twice/);
+  assert.throws(() => of([...SCENES, "| clouds | 1 | 2 | – | 2.0× |"]), /does not name it/);
+  assert.throws(() => of(SCENES, HEAD), /a table's header is/);
 });
 
 test("the benchmarks without a row are named, and no ratio is rounded up", () => {

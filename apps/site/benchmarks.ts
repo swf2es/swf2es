@@ -1,8 +1,9 @@
 // The home page's figures against Flash Player, and Ruffle's beside them, read from
 // docs/benchmarks.md as the site builds, so they are the ones the repository last published:
-// AS3's benchmarks by their totals, AVM1's sections, each as swf2es' median against Flash's,
-// the AS3 sections still behind, and the lines that say how and when they were run and which
-// of Ruffle's figures do not compare. Anything that does not read as expected fails the build
+// AS3's benchmarks by their totals, AVM1's sections and Stage3D's scenes, each as swf2es' median
+// against Flash's, the AS3 sections still behind, and the lines that say how and when they were
+// run and which of Ruffle's figures do not compare. Stage3D has no figures until its section has
+// a table. Anything that does not read as expected fails the build
 // rather than putting wrong figures on the page.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,17 +33,22 @@ export interface Run {
 export interface Benchmarks {
   avm2: Race[];
   avm1: Race[];
+  /** Stage3D's scenes, in ms a frame, Flash's from AIR on a GPU; null until the docs time them. */
+  stage3d: Race[] | null;
   /** How many of AS3's sections, within those totals, are still behind Flash. */
   behind: number;
   /** The AS3 benchmarks timed but not among its rows, and why, without its last full stop. */
   untold: string;
-  run: { avm2: Run; avm1: Run };
+  run: { avm2: Run; avm1: Run; stage3d: Run | null };
 }
 
 const AVM2 = "## AVM2 against Flash";
 const AVM1 = "## AVM1 against Flash";
+const STAGE3D = "## Stage3D against AIR";
 /** The tables of a run against Flash, which are read by these names. */
 const HEADER = "| Section | swf2es | Flash | Ruffle | Flash / swf2es |";
+/** Stage3D's, whose Flash is AIR. Its columns are read by HEADER's names. */
+const AIR_HEADER = HEADER.replaceAll("Flash", "AIR");
 
 /** What each AS3 benchmark times, for its row, in the order the page shows them. */
 const AVM2_NAMES: Record<string, string> = {
@@ -59,6 +65,14 @@ const AVM2_NAMES: Record<string, string> = {
   as3pb: "Protobuf, AMF3 and JSON",
   lz4: "LZ4 by Crossbridge",
   "draw-path": "Path drawing",
+};
+
+/** What each Stage3D scene draws, for its row. */
+const STAGE3D_NAMES: Record<string, string> = {
+  draws: "Many small draws",
+  sprites: "Sprites by ByteArray",
+  "sprites-vector": "Sprites by Vector",
+  shader: "Lighting by shaders",
 };
 
 /**
@@ -101,7 +115,7 @@ const cellsOf = (line: string) =>
  * the table that follows that paragraph, and those after it that a paragraph says are "In the
  * same run". A table of another run, or of anything else, ends them.
  */
-function runRows(lines: string[]): Record<string, string>[] {
+function runRows(lines: string[], header = HEADER): Record<string, string>[] {
   const start = lines.findIndex((line) => line.startsWith("Medians of"));
   if (start < 0) {
     fail("a run against Flash has no paragraph that starts with Medians of");
@@ -124,12 +138,12 @@ function runRows(lines: string[]): Record<string, string>[] {
     if (tables > 0 && !paragraph.startsWith("In the same run")) {
       break;
     }
-    if (line !== HEADER) {
-      fail(`a table's header is "${line}", not "${HEADER}"`);
+    if (line !== header) {
+      fail(`a table's header is "${line}", not "${header}"`);
     }
 
     tables++;
-    const names = cellsOf(line);
+    const names = cellsOf(HEADER);
     // Past the header and its rule, to the table's end.
     for (i += 2; i < lines.length && lines[i].startsWith("|"); i++) {
       const cells = cellsOf(lines[i]);
@@ -174,7 +188,9 @@ function race(name: string, row: Record<string, string>): Race {
 
   const places = row["Flash / swf2es"].replace("×", "").split(".")[1]?.length ?? 0;
   const scale = 10 ** places;
-  if (Math.floor((result.flash * scale) / result.swf2es) !== Math.round(result.ratio * scale)) {
+  // In whole thousandths, so that a frame's 4.2 ms over 1.4 is 3, not a last bit less.
+  const [flash, swf2es] = [result.flash, result.swf2es].map((ms) => Math.round(ms * 1000));
+  if (Math.floor((flash * scale) / swf2es) !== Math.round(result.ratio * scale)) {
     fail(`"${row.Section}" says ${row["Flash / swf2es"]}, not Flash over swf2es, rounded down`);
   }
 
@@ -244,6 +260,28 @@ function avm1(rows: Record<string, string>[]): Race[] {
   return races;
 }
 
+/** Stage3D's scenes, all of them, once its section has a table; null until then. */
+function stage3d(lines: string[]): Race[] | null {
+  if (!lines.some((line) => line.startsWith("|"))) {
+    return null;
+  }
+
+  const races = new Map<string, Race>();
+  for (const row of runRows(lines, AIR_HEADER)) {
+    if (TOTAL.test(row.Section)) {
+      continue;
+    }
+    if (!(row.Section in STAGE3D_NAMES) || races.has(row.Section)) {
+      fail(`its Stage3D scene "${row.Section}" is there twice, or the home page does not name it`);
+    }
+    races.set(row.Section, race(STAGE3D_NAMES[row.Section], row));
+  }
+
+  return Object.keys(STAGE3D_NAMES).map(
+    (name) => races.get(name) ?? fail(`it has no figures of the Stage3D scene ${name}`),
+  );
+}
+
 /** The text of the paragraph that starts at `start`, on one line, without its last mark. */
 function paragraph(lines: string[], start: number): string {
   const end = lines.findIndex((line, i) => i > start && line.trim() === "");
@@ -303,7 +341,7 @@ function run(lines: string[], races: Race[], names: Record<string, string> = {})
     lines,
     lines.findIndex((line) => line.startsWith("Medians of")),
   ).split(/\. /);
-  const made = first.replace(/, in ms$/, "");
+  const made = first.replace(/, in ms(?: a frame)?$/, "");
   // A nightly's date is not the run's.
   if (!/\d{4}-\d{2}-\d{2}/.test(made.replace(RUFFLE, ""))) {
     fail(`its run "${made}" has no date`);
@@ -337,13 +375,20 @@ export function readBenchmarks(text: string): Benchmarks {
   const avm1Lines = section(text, AVM1);
   const { races, behind } = avm2(runRows(avm2Lines));
   const sections = avm1(runRows(avm1Lines));
+  const stage3dLines = section(text, STAGE3D);
+  const scenes = stage3d(stage3dLines);
 
   return {
     avm2: races,
     avm1: sections,
+    stage3d: scenes,
     behind,
     untold: untold(avm2Lines),
-    run: { avm2: run(avm2Lines, races, AVM2_NAMES), avm1: run(avm1Lines, sections) },
+    run: {
+      avm2: run(avm2Lines, races, AVM2_NAMES),
+      avm1: run(avm1Lines, sections),
+      stage3d: scenes && run(stage3dLines, scenes, STAGE3D_NAMES),
+    },
   };
 }
 

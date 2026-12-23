@@ -1414,7 +1414,7 @@ async function check(): Promise<void> {
                   performanceLink: [...compatibility.querySelectorAll(".site-links a")]
                     .find((a) => a.textContent.trim() === "Performance")?.getAttribute("href"),
                   oldBookmark: !!document.querySelector("#performance #speed"),
-                  races: ["avm2", "avm1"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
+                  races: ["avm2", "avm1", "stage3d"].map((id) => document.querySelectorAll("#race-" + id + " li").length),
                   ratios: texts(document, "#performance .ratio"),
                   flash: texts(document, "#performance .time:nth-child(-n + 2)").map((t) => t.replace(/\\s+/g, " ")),
                   footnotes: texts(document, "#performance .footnote").map((t) => t.replace(/\\s+/g, " ")),
@@ -1456,28 +1456,35 @@ async function check(): Promise<void> {
             assert.deepEqual(page.figures, page.compatibility);
             assert.equal(page.performanceLink, `${BASE}#performance`);
             assert.ok(page.oldBookmark, "the old #speed bookmark still reaches the benchmarks");
-            // Every AS3 benchmark's total and AVM1's sections, each a ratio, from docs/benchmarks.md,
-            // each set fastest first.
+            // Every AS3 benchmark's total, AVM1's sections and Stage3D's scenes, if the docs time
+            // them, each a ratio, from docs/benchmarks.md, each set fastest first.
             const published = benchmarks(root);
-            assert.deepEqual(page.races, [published.avm2.length, published.avm1.length]);
+            const scenes = published.stage3d ?? [];
+            const sets = [published.avm2, published.avm1, scenes];
+            assert.deepEqual(
+              page.races,
+              sets.map((races) => races.length),
+            );
             assert.ok(page.races[1] > 0, "no AVM1 sections");
             const fastest = (races: { ratio: number }[]) =>
               [...races].sort((a, b) => b.ratio - a.ratio).map((race) => `${race.ratio}×`);
-            assert.deepEqual(page.ratios, [...fastest(published.avm2), ...fastest(published.avm1)]);
+            assert.deepEqual(page.ratios, sets.flatMap(fastest));
             for (const ratio of page.ratios) {
               assert.match(ratio, /^\d+(\.\d+)?×$/);
             }
             // Each row's figures, and in their accessible name which is faster, either way round.
-            const sorted = [published.avm2, published.avm1].flatMap((races) =>
-              [...races].sort((a, b) => b.ratio - a.ratio),
+            const sorted = sets.flatMap((races) =>
+              [...races]
+                .sort((a, b) => b.ratio - a.ratio)
+                .map((race) => ({ ...race, name: races === scenes ? "AIR" : "Flash" })),
             );
             assert.deepEqual(
               page.flash,
-              sorted.flatMap(({ swf2es, flash }) => {
+              sorted.flatMap(({ swf2es, flash, name }) => {
                 const against =
                   swf2es === flash ? "level with" : `${swf2es > flash ? "slower" : "faster"} than`;
                 const [mine, its] = [swf2es, flash].map((ms) => ms.toLocaleString("en-US"));
-                return [`swf2es ${mine} ms`, `Flash ${its} ms, swf2es ${against} Flash`];
+                return [`swf2es ${mine} ms`, `${name} ${its} ms, swf2es ${against} ${name}`];
               }),
             );
             assert.ok(
@@ -1485,7 +1492,8 @@ async function check(): Promise<void> {
             );
             assert.deepEqual(
               page.footnotes.filter((t) => t.startsWith("*")).map((t) => t.trim()),
-              [published.run.avm2.brackets, published.run.avm1.brackets]
+              [published.run.avm2, published.run.avm1, published.run.stage3d]
+                .map((run) => run?.brackets ?? "")
                 .filter((why) => why !== "")
                 .map((why) => `* Ruffle's time is not comparable: ${why}.`),
             );
@@ -1517,13 +1525,13 @@ async function check(): Promise<void> {
               assert.ok(Math.abs(bar - ruffles[i].bar) < 0.01, `${ruffles[i].text}: ${bar}%`);
             }
             for (const { shown } of page.ruffle) {
-              assert.match(shown, /^Ruffle (–|[\d,]+ ms\*?)$/);
+              assert.match(shown, /^Ruffle (–|[\d,.]+ ms\*?)$/);
             }
             // Beside each row's name: how many times as fast, never rounded up.
             assert.equal(page.against.length, sorted.length);
-            for (const [i, { swf2es, ruffle, bracketed, ratio }] of sorted.entries()) {
+            for (const [i, { swf2es, ruffle, bracketed, ratio, name }] of sorted.entries()) {
               const text = page.against[i];
-              const start = `swf2es is ${ratio}× as fast as Flash`;
+              const start = `swf2es is ${ratio}× as fast as ${name}`;
               assert.ok(text.startsWith(start), text);
               const rest = text.slice(start.length);
               if (ruffle === null) {
@@ -1559,7 +1567,10 @@ async function check(): Promise<void> {
             for (const navs of keys.navs) {
               assert.equal(new Set(navs).size, navs.length, `${navs} repeat`);
             }
-            assert.deepEqual([keys.end, keys.home], ["tab-avm1", "tab-avm2"]);
+            assert.deepEqual(
+              [keys.end, keys.home],
+              [published.stage3d ? "tab-stage3d" : "tab-avm1", "tab-avm2"],
+            );
 
             // Its window's label opens the demo in the player.
             const demo = new URL(page.demo);
