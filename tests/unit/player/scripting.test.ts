@@ -514,7 +514,8 @@ for (const [name, body, version, runs] of [
   ],
   ["Again", "addFrameScript(0, again);", 9, 64],
   ["Again10", "addFrameScript(0, again);", 10, 64],
-  // Each link's first frame makes the next, which registers its own.
+  // Each link's first frame makes the next, which registers its own; of a symbol, as Flash runs
+  // no frame script of a clip without one.
   ["Chain", "new Link();", 9, 4096],
 ] as const) {
   test(`scripts after the walk that never stop end the frame: ${name}, version ${version}`, {
@@ -546,10 +547,12 @@ for (const [name, body, version, runs] of [
       tags: [
         w.fileAttributes(true),
         w.sprite(2, 2, [w.showFrame(), w.showFrame(), w.end()]),
+        w.sprite(3, 1, [w.showFrame(), w.end()]),
         w.doAbc(compiler(out)(name, source)),
         w.symbolClass([
           [0, `${name}Main`],
           [2, name],
+          [3, "Link"],
         ]),
         w.place({ depth: 1, character: 2, name: "kid" }),
         w.showFrame(),

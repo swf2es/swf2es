@@ -2728,3 +2728,135 @@ test("an AVM1 child's capture ends at unload, before its final frame, independen
   assert.equal(closed, 2);
   assert.equal(scripting.captureLifetime.signal.aborted, false);
 });
+
+test("a loaded SWF's document class made again is its main timeline in Flash Player, a bare clip in AIR", {
+  skip,
+}, async () => {
+  const compile = compiler(out);
+  const inner = w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.doAbc(
+        compile(
+          "LoadedDocument",
+          `package {
+            import flash.display.MovieClip;
+            public dynamic class LoadedDocument extends MovieClip {
+              public function LoadedDocument() {
+                super();
+                trace("made at", currentFrame, "of", totalFrames, numChildren, this["first"] != null);
+                addFrameScript(0, ran, 1, ran);
+              }
+              private function ran():void { trace("script of", currentFrame, numChildren); }
+            }
+          }
+          package {
+            public dynamic class LoadedMore extends LoadedDocument {
+              public function LoadedMore() { super(); trace("and more"); }
+            }
+          }`,
+        ),
+      ),
+      w.symbolClass([[0, "LoadedDocument"]]),
+      w.place({ depth: 1, character: 1, name: "first" }),
+      w.showFrame(),
+      w.place({ depth: 2, character: 1, name: "second" }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const host = compile(
+    "LoadedDocumentHost",
+    `package {
+      import flash.display.Loader;
+      import flash.display.MovieClip;
+      import flash.events.Event;
+      import flash.system.ApplicationDomain;
+      import flash.system.LoaderContext;
+      import flash.utils.ByteArray;
+      public class LoadedDocumentHost extends MovieClip {
+        private var loader:Loader = new Loader();
+        private var made:MovieClip;
+        private var n:int = 0;
+        public function LoadedDocumentHost() {
+          var bytes:ByteArray = new ByteArray();
+          var hex:String = "${Buffer.from(inner).toString("hex")}";
+          for (var i:int = 0; i < hex.length; i += 2) { bytes.writeByte(parseInt(hex.substr(i, 2), 16)); }
+          var context:LoaderContext = new LoaderContext(false, new ApplicationDomain(ApplicationDomain.currentDomain));
+          context.allowCodeImport = true;
+          loader.contentLoaderInfo.addEventListener(Event.COMPLETE, function (e:Event):void {
+            MovieClip(loader.content).stop();
+            addEventListener(Event.ENTER_FRAME, entered);
+          });
+          loader.loadBytes(bytes, context);
+        }
+        private function entered(e:Event):void {
+          if (n % 3 == 0) {
+            if (made) { made.stop(); removeChild(made); }
+            var name:String = n == 0 ? "LoadedDocument" : "LoadedMore";
+            trace("new", name);
+            made = new (Class(loader.contentLoaderInfo.applicationDomain.getDefinition(name)))();
+            addChild(made);
+          }
+          trace(++n + ":", made.currentFrame, "of", made.totalFrames, made.numChildren);
+        }
+      }
+    }`,
+  );
+  const traced = async (air: boolean) => {
+    const lines: string[] = [];
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print: (line) => lines.push(line),
+      air,
+    });
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(bare(host, 1, "LoadedDocumentHost"), scripting);
+    await player.start();
+    for (let i = 0; i < 20 && !lines.some((line) => line.startsWith("6:")); i++) {
+      await scripting.settled();
+      player.tick();
+    }
+
+    player.destroy();
+    return lines;
+  };
+
+  // As Flash Player 32's debug projector traces it, and adl.
+  const first = ["made at 1 of 2 1 true", "script of 1 1"];
+  assert.deepEqual(await traced(false), [
+    ...first,
+    "new LoadedDocument",
+    "made at 1 of 2 1 true",
+    "1: 1 of 2 1",
+    "script of 1 1",
+    "2: 1 of 2 1",
+    "3: 2 of 2 2",
+    "script of 2 2",
+    "new LoadedMore",
+    "made at 1 of 2 1 true",
+    "and more",
+    "4: 1 of 2 1",
+    // The first one's too, taken off as it came round.
+    "script of 1 1",
+    "script of 1 1",
+    "5: 1 of 2 1",
+    "6: 2 of 2 2",
+    "script of 2 2",
+  ]);
+  assert.deepEqual(await traced(true), [
+    ...first,
+    "new LoadedDocument",
+    "made at 0 of 1 0 false",
+    ...[1, 2, 3].map((n) => `${n}: 0 of 1 0`),
+    "new LoadedMore",
+    "made at 0 of 1 0 false",
+    "and more",
+    ...[4, 5, 6].map((n) => `${n}: 0 of 1 0`),
+  ]);
+});

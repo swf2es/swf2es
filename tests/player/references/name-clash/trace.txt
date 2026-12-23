@@ -1,0 +1,39 @@
+  script of 1
+frame 1: 2   ticker, the ticker at 2, true
+  uncaught ReferenceError 1037
+  script of 2
+frame 2: 3   ticker, the ticker at 3, true
+  uncaught ReferenceError 1074
+  script of 3
+frame 3: 4   ticker, the ticker at 4, true
+  picky set picky
+  script of 4
+  picky set null
+frame 4: 5 ticker, the ticker at 5, true
+  script of 5
+frame 5: 1 ticker, the ticker at 6, true
+  script of 1
+frame 6: 2   ticker, the ticker at 7, true
+  uncaught ReferenceError 1037
+  script of 2
+frame 7: 3   ticker, the ticker at 8, true
+  uncaught ReferenceError 1074
+  script of 3
+frame 8: 4   ticker, the ticker at 9, true
+  picky set picky
+  script of 4
+  picky set null
+frame 9: 5 ticker, the ticker at 10, true
+  script of 5
+frame 10: 1 ticker, the ticker at 11, true
+  script of 1
+frame 11: 2   ticker, the ticker at 12, true
+  uncaught ReferenceError 1037
+  script of 2
+  uncaught ReferenceError 1074
+  script of 3
+  picky set picky
+  script of 4
+  picky set null
+  script of 5
+  script of 1

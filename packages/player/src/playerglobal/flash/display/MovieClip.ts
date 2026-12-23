@@ -4,6 +4,7 @@
 // next phase there.
 import { avm2 } from "@swf2es/runtime";
 import type { MovieClip } from "../../../display/display.js";
+import { advancing } from "../../../display/displayobject.js";
 import type { FrameName, Timeline } from "../../../display/timeline.js";
 import type { Scripting } from "../../../scripting.js";
 
@@ -136,7 +137,12 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
    */
   const goto = (clip: MovieClip, frame: number, play: boolean) => {
     if ((clip.library.version ?? 10) <= 9) {
-      clip.skipsAfter = s.frames;
+      if (advancing.watch) {
+        advancing.watch.sitOut(clip);
+      } else {
+        clip.skipsAfter = s.frames;
+      }
+
       s.lateGoto(clip, frame);
     }
 
@@ -144,7 +150,12 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
       clip.queuedGoto = frame;
       clip.queuedPlay = play;
     } else {
-      clip.playing = play;
+      if (play) {
+        clip.play();
+      } else {
+        clip.playing = false;
+      }
+
       clip.gotoFrame(frame);
       s.gotoCycle(clip);
     }
@@ -178,9 +189,13 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
       }
     }
 
-    /** The frame in its scene, 1 the scene's first. */
+    /** The frame in its scene, 1 the scene's first; 0 for a clip of no symbol. */
     get currentFrame(): number {
       const clip = this.$display;
+      if (clip.plain) {
+        return 0;
+      }
+
       return Math.max(1, clip.currentFrame) - sceneFrames(clip, sceneIndex(clip))[0] + 1;
     }
 
@@ -236,15 +251,15 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     }
 
     get isPlaying(): boolean {
-      return this.$display.playing;
+      return this.$display.saysPlaying;
     }
 
     play(): void {
-      this.$display.playing = true;
+      this.$display.play();
     }
 
     stop(): void {
-      this.$display.playing = false;
+      this.$display.stop();
     }
 
     nextFrame(): void {

@@ -110,7 +110,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
     stopAllMovieClips(): void {
       const stop = (d: DisplayObject) => {
         if (d instanceof MovieClip) {
-          d.playing = false;
+          d.stop();
         }
 
         if (d instanceof Container) {
