@@ -934,7 +934,9 @@ had as a script first got it as a value, or as its own code first ran, and
 no later rename of the clip or of one around it changes it (Flash Player
 32, SWF 6 and 8, the `avm1-saved-references-swf*` cases): a name in
 `for..in`, a path given to `setProperty` or `tellTarget` and a
-`duplicateMovieClip` action get no clip as a value. So a clip's AS2 object
+`duplicateMovieClip` action get no clip as a value, while a handler its
+prototype has gets one as `this`, and a load into it, the focus's events
+and `onMouseWheel` one as an argument, whether or not a script hears them. So a clip's AS2 object
 is marked as it is given to a script (`DisplayNative.given`), a rename
 writes down the paths of those given by then (`ClipNative.kept`), and a
 removal those of the rest; an action taking the object of a removed clip

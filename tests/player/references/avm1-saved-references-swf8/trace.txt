@@ -4,6 +4,8 @@ child: movieclip label in twice, undefined
 inner: movieclip inner in label, undefined
 taken: movieclip other in taken, undefined
 movieclip
+handled: movieclip label in handled, where its handler ran
+focused: movieclip label in focused, where it had the focus
 unseen: movieclip other in unseen, as it was got
 movieclip
 object true

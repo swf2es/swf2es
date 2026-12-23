@@ -1251,6 +1251,11 @@ export class Runtime {
       const method = get(object, name, version, object, false);
       const depth = Math.max(foundDepth, 1);
       if ((!accept || accept(method)) && method instanceof Avm1Function) {
+        // Its `this` is a reference a script gets, whatever object the method was found on.
+        if (object.display !== null) {
+          object.display.given = true;
+        }
+
         method.call(object, args, version, depth, event ? object : undefined);
       }
     });

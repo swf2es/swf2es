@@ -1986,7 +1986,9 @@ stop();`,
  * is now at the path it had as a script first got it. `renamed` is saved
  * after its rename, `saved` before, `child` through a parent renamed since,
  * `taken` loses its name to another clip, `typed` finds a text field, and
- * `unseen` is named to scripts by a path alone, renamed, and got after that.
+ * `unseen` is named to scripts by a path alone, renamed, and got after that;
+ * so are `focused`, but it had the focus before its rename, and `handled`,
+ * but its prototype's handler ran on it.
  */
 function avm1SavedReferences(version: number): Uint8Array {
   const see = `
@@ -2032,6 +2034,25 @@ trace(typeof saved + " " + (saved == label)); label.removeTextField(); trace(typ
       `setProperty("label", 13, "other"); saved = other; other._name = "third";`,
       `make(this, "label", "at the first name"); make(this, "third", "at the last name");
 make(this, "other", "as it was got"); see("unseen", saved);`,
+    ],
+    focused: [
+      `MovieClip.prototype.focusEnabled = true;
+Selection.setFocus(targetPath(this) + ".label"); Selection.setFocus(null);
+delete MovieClip.prototype.focusEnabled;
+setProperty("label", 13, "other"); saved = other;`,
+      `make(this, "label", "where it had the focus"); make(this, "other", "as it was got");
+see("focused", saved);`,
+    ],
+    handled: [
+      `MovieClip.prototype.onEnterFrame = function() {
+  if (this._name == "label" && targetPath(this).indexOf("handled.") >= 0) {
+    delete MovieClip.prototype.onEnterFrame;
+    setProperty(targetPath(this), 13, "other");
+    _root.handled.saved = _root.handled.other;
+  }
+};`,
+      `make(this, "label", "where its handler ran"); make(this, "other", "as it was got");
+see("handled", saved);`,
     ],
   };
   const names = Object.keys(sprites);
@@ -2110,6 +2131,13 @@ _global.run = function(text) {
   _root.other.inner.write = f.write;
   trace(text + " called: " + f.read() + ", " + _root.other.read() + ", " + plain.read() + ", " + f.closure());
   trace(text + " written: " + _root.other.inner.write() + ", made: " + new f.Made().saw + ", " + f.nested()());
+  _root.other.Made = f.Made;
+  trace(text + " on a clip, made: " + new _root.other.Made().saw + ", by a path: " + __op("CallFunction", 0, "_root.other.read"));
+  with (_root.other) { trace(text + " in a with: " + read() + ", made: " + new Made().saw); }
+  var Under = function() {};
+  Under.prototype = {__proto__: {read: f.read}, read: function() { return super.read() + " / " + marker; }};
+  _root.other.inner.__proto__ = Under.prototype;
+  trace(text + " by super: " + _root.other.inner.read());
   tellTarget ("/other/inner") { trace(text + " told: " + f.read()); }
 };`;
   const frames: Uint8Array[][] = [
@@ -2131,13 +2159,6 @@ state("asked", emptied); state("asked", made);`,
   return w.swf({
     version,
     width: 100,
-  _root.other.Made = f.Made;
-  trace(text + " on a clip, made: " + new _root.other.Made().saw + ", by a path: " + __op("CallFunction", 0, "_root.other.read"));
-  with (_root.other) { trace(text + " in a with: " + read() + ", made: " + new Made().saw); }
-  var Under = function() {};
-  Under.prototype = {__proto__: {read: f.read}, read: function() { return super.read() + " / " + marker; }};
-  _root.other.inner.__proto__ = Under.prototype;
-  trace(text + " by super: " + _root.other.inner.read());
     height: 100,
     frameRate: 24,
     frameCount: frames.length,
@@ -2156,27 +2177,6 @@ state("asked", emptied); state("asked", made);`,
   });
 }
 
-/**
- * Clips scrolled by scrollRect, which a script sets and the next render
- * applies: `level` follows its ball as a game's view does; `half` is drawn
- * at half its size from a rectangle of fractions; `moved` is moved by the
- * timeline meanwhile; `empty` is set to a number before any rectangle;
- * `late` is scrolled on frame 2 and whole again after frame 4. Each frame
- * traces what the clips read and where they are hit, but for `moved`, whose
- * shape Flash hits by a region half moved in the frame that moves it.
- */
-function avm1ScrollRect(): Uint8Array {
-  const at = (x: number, y: number) => ({ tx: x * 20, ty: y * 20 });
-  const clip = (depth: number, name: string, x: number, y: number) =>
-    w.place({ depth, character: 6, name, matrix: at(x, y) });
-  const frames = [
-    `
-_global.R = flash.geom.Rectangle;
-_global.box = function(b) { return [b.xMin, b.yMin, b.xMax, b.yMax].join(","); };
-_global.show = function(n, c) {
-  var hits = "";
-  for (var x = 5; c != moved && x < 160; x += 10) {
-    hits += (c.hitTest(x, c._y + 5, false) ? 1 : 0) + (c.hitTest(x, c._y + 5, true) ? 1 : 0);
 /**
  * What an unload asked of a clip empties once the frame's actions have run:
  * what is at the path the clip had as it was asked, by then another clip or
@@ -2233,6 +2233,27 @@ look("asked");`;
   });
 }
 
+/**
+ * Clips scrolled by scrollRect, which a script sets and the next render
+ * applies: `level` follows its ball as a game's view does; `half` is drawn
+ * at half its size from a rectangle of fractions; `moved` is moved by the
+ * timeline meanwhile; `empty` is set to a number before any rectangle;
+ * `late` is scrolled on frame 2 and whole again after frame 4. Each frame
+ * traces what the clips read and where they are hit, but for `moved`, whose
+ * shape Flash hits by a region half moved in the frame that moves it.
+ */
+function avm1ScrollRect(): Uint8Array {
+  const at = (x: number, y: number) => ({ tx: x * 20, ty: y * 20 });
+  const clip = (depth: number, name: string, x: number, y: number) =>
+    w.place({ depth, character: 6, name, matrix: at(x, y) });
+  const frames = [
+    `
+_global.R = flash.geom.Rectangle;
+_global.box = function(b) { return [b.xMin, b.yMin, b.xMax, b.yMax].join(","); };
+_global.show = function(n, c) {
+  var hits = "";
+  for (var x = 5; c != moved && x < 160; x += 10) {
+    hits += (c.hitTest(x, c._y + 5, false) ? 1 : 0) + (c.hitTest(x, c._y + 5, true) ? 1 : 0);
   }
   trace(n + " " + c._name + " " + c.scrollRect + " " + c._width + "x" + c._height + " at " + c._x
     + " own " + box(c.getBounds(c)) + " root " + box(c.getBounds(_root)) + " hits " + hits);
@@ -5311,6 +5332,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-unload-paths-swf${version}`,
+      swf: avm1UnloadPaths(version),
+      traced: true,
+      frames: 4,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-events-swf${version}`,
@@ -5332,17 +5364,6 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       tolerance: 0,
       maxOutliers: 0,
     }),
-  ...[6, 8].map(
-    (version): PlayerCase => ({
-      name: `avm1-unload-paths-swf${version}`,
-      swf: avm1UnloadPaths(version),
-      traced: true,
-      frames: 4,
-      capture: [],
-      tolerance: 0,
-      maxOutliers: 0,
-    }),
-  ),
   ),
   {
     name: "avm1-hit-edges",

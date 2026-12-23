@@ -16,7 +16,7 @@ import {
 } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
 import type { InputState } from "./globals/Key.js";
-import { ClipNative, nativeOf } from "./globals/MovieClip.js";
+import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
 import { BLOCK, NO_ARGS, NO_BLOCKS, NORMAL, NOTIFY, Queued } from "./queue.js";
 import { handlersOfButton, NO_HANDLERS } from "./swf.js";
 
@@ -360,7 +360,7 @@ export class Avm1Input implements InputState {
 
     this.movie.timers.begin();
     try {
-      this.notify(this.mouseFace, "onMouseWheel", [delta, target?.avm1 ?? undefined]);
+      this.notify(this.mouseFace, "onMouseWheel", [delta, (target && give(target)) ?? undefined]);
       this.movie.queue.run();
     } finally {
       this.movie.timers.end();

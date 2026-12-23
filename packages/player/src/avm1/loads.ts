@@ -30,7 +30,7 @@ import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { Avm1 } from "./avm1.js";
 import { formRequest } from "./globals/LoadVars.js";
-import { nativeOf } from "./globals/MovieClip.js";
+import { give, nativeOf } from "./globals/MovieClip.js";
 import type { Gathered } from "./imports.js";
 import { textFor } from "./net.js";
 import { atNamePath, type NamePath, namePathOf } from "./paths.js";
@@ -379,7 +379,8 @@ export class MovieLoads {
    */
   private begin(load: MovieLoad): boolean {
     const target = load.target;
-    const face = target.avm1 ?? undefined;
+    // A load gives its clip to scripts, listeners or none: references keep the path it has now.
+    const face = give(target) ?? undefined;
     const others = this.unloads.filter((path) => this.unloadAt(path) !== target);
     if (others.length < this.unloads.length) {
       this.unloads = others;
@@ -416,7 +417,7 @@ export class MovieLoads {
    */
   private arrived(load: MovieLoad, arrived: Arrived): void {
     const target = load.target;
-    const face = target.avm1 ?? undefined;
+    const face = give(target) ?? undefined;
     const over = () => load.status !== "pending" || this.movie.removed(target);
     // Told, and whether the load goes on.
     const told = (name: string, args: Value[]) => {

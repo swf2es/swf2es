@@ -22,7 +22,7 @@ import {
 } from "../display/display.js";
 import { focusBounds } from "../input/focus-highlight.js";
 import type { Avm1 } from "./avm1.js";
-import { nativeOf } from "./globals/MovieClip.js";
+import { give, nativeOf } from "./globals/MovieClip.js";
 import { stateOf } from "./globals/TextField.js";
 
 /** What the tab order reads of the movie's objects, their AS2 properties as code reads them. */
@@ -163,8 +163,8 @@ export class FocusTracker implements TabHost {
       return;
     }
 
-    const oldFace = old?.avm1 ?? null;
-    const newFace = d?.avm1 ?? null;
+    const oldFace = old && give(old);
+    const newFace = d && give(d);
     if (old !== null) {
       this.killed(old, newFace);
     }
