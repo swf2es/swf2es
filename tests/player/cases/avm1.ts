@@ -3108,6 +3108,157 @@ for (var i = 0; i < froms.length; i++) {
 }
 
 /**
+ * What hitTest with the shape finds of a clip moved since the last frame
+ * was drawn: of the row 50, the points hit from 0 to 99, in the frame that
+ * moves it and in the next. A clip is a square 20 pixels wide at 40 where
+ * nothing else is said, and nothing tests it before. Then what has Flash
+ * let go of its picture, on frames of their own.
+ */
+function avm1HitDrawn(version: number): Uint8Array {
+  const place = (x: number, more = {}) =>
+    w.place({ depth: 1, character: 1, matrix: { tx: x * 20, ty: 800 }, ...more });
+  const to = (x: number, more = {}) =>
+    w.place({ depth: 1, move: true, matrix: { tx: x * 20, ty: 800 }, ...more });
+  const stop = as1("stop();", version);
+
+  return avm1Swf(
+    version,
+    [
+      square(1, 0xff0000, 400),
+      square(2, 0x00ff00, 600),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 1 })]]),
+      avm1Sprite(4, [[place(40), stop], [to(45)], [to(50)]]),
+      avm1Sprite(5, [
+        [place(40), stop],
+        [w.remove(1), place(45)],
+      ]),
+      avm1Sprite(6, [[place(40), stop], [to(45, { character: 2 })]]),
+      avm1Sprite(7, [
+        [
+          place(40, { clipDepth: 3 }),
+          w.place({ depth: 2, character: 2, matrix: { tx: 800, ty: 800 } }),
+          stop,
+        ],
+        [to(50)],
+      ]),
+      w.exportAssets([
+        [3, "square"],
+        [4, "tween"],
+        [5, "again"],
+        [6, "other"],
+        [7, "layer"],
+      ]),
+    ],
+    [
+      [
+        as1(
+          `var cases = [];
+var depth = 10;
+function hits(clip) {
+  var out = "";
+  var from = -1;
+  for (var i = 0; i <= 100; i++) {
+    var hit = i < 100 && clip.hitTest(i, 50, true);
+    if (hit && from < 0) { from = i; }
+    if (!hit && from >= 0) { out += (out == "" ? "" : ",") + from + "-" + (i - 1); from = -1; }
+  }
+  return out == "" ? "none" : out;
+}
+function attach(name, parent, x) {
+  depth++;
+  var clip = parent.attachMovie(name, "clip" + depth, depth);
+  if (x != undefined) { clip._x = x; clip._y = 40; }
+  return clip;
+}
+function empty() { depth++; return _root.createEmptyMovieClip("clip" + depth, depth); }
+function test(name, clip, change, other) { cases.push({name: name, clip: clip, change: change, other: other}); }
+function draw(clip) {
+  clip.beginFill(0xff0000);
+  clip.moveTo(0, 0); clip.lineTo(20, 0); clip.lineTo(20, 20); clip.lineTo(0, 20); clip.lineTo(0, 0);
+  clip.endFill();
+}
+function right(clip) { clip._x += 5; }
+var c;
+test("_x + 5", attach("square", _root, 40), right);
+test("_x - 5", attach("square", _root, 40), function (clip) { clip._x -= 5; });
+test("_x + 21", attach("square", _root, 40), function (clip) { clip._x += 21; });
+test("_xscale 200", attach("square", _root, 40), function (clip) { clip._xscale = 200; });
+test("_rotation 90", attach("square", _root, 40), function (clip) { clip._rotation = 90; });
+c = empty(); attach("square", c, 40);
+test("its parent moved", c, right);
+c = empty();
+test("in a parent moved", attach("square", c, 40), function (clip) { right(clip._parent); });
+c = empty();
+test("moved in a parent moved back", attach("square", c, 40), function (clip) { clip._x -= 30; clip._parent._x += 30; });
+c = attach("square", _root, 40); c._visible = false;
+test("invisible", c, right);
+c = attach("square", _root, 40); c._alpha = 0;
+test("of _alpha 0", c, right);
+test("from off the stage", attach("square", _root, -400), function (clip) { clip._x = 40; });
+test("swapDepths", attach("square", _root, 40), function (clip) { depth++; clip.swapDepths(depth); right(clip); });
+c = empty(); draw(c); c._x = 40; c._y = 40;
+test("drawn", c, right);
+c = empty(); draw(c); c._x = 40; c._y = 40;
+test("drawn again", c, function (clip) { clip.clear(); draw(clip); right(clip); });
+c = attach("square", _root, 40); c.setMask(attach("square", _root, 50));
+test("under a mask", c, right);
+test("gotoAndStop, moved", attach("tween", _root), function (clip) { clip.gotoAndStop(2); });
+test("gotoAndStop, moved twice", attach("tween", _root), function (clip) { clip.gotoAndStop(3); });
+test("gotoAndStop, placed again", attach("again", _root), function (clip) { clip.gotoAndStop(2); });
+test("gotoAndStop, another shape", attach("other", _root), function (clip) { clip.gotoAndStop(2); });
+test("gotoAndStop, a mask layer moved", attach("layer", _root), function (clip) { clip.gotoAndStop(2); });
+var still = attach("square", _root, 40);
+var later = [];
+for (var i = 0; i < 6; i++) { later.push(attach("square", _root, 40)); }`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `for (var i = 0; i < cases.length; i++) { cases[i].change(cases[i].clip); cases[i].hits = hits(cases[i].clip); }
+var made = attach("square", _root, 40); right(made); var untested = hits(made);
+made = attach("square", _root, 40); made.hitTest(50, 50, true); right(made);
+trace("attached and moved: " + untested + ", tested between: " + hits(made));
+trace("in its box at 43, 47, 62: " + cases[0].clip.hitTest(43, 50) + " " + cases[0].clip.hitTest(47, 50) + " " + cases[0].clip.hitTest(62, 50));`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `for (var i = 0; i < cases.length; i++) { trace(cases[i].name + ": " + cases[i].hits + ", then " + hits(cases[i].clip)); }`,
+          version,
+        ),
+      ],
+      [
+        as1(
+          `right(later[0]); _quality = "HIGH"; right(later[1]);
+trace("_quality set to what it is, moved before: " + hits(later[0]) + ", after: " + hits(later[1]));`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `_quality = "LOW"; right(later[2]);
+trace("another _quality: " + hits(later[2]));
+_quality = "HIGH";`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `right(later[3]); still.hitTest(later[3]); _root.hitTest(1, 1); later[3].getBounds(_root); later[3]._alpha = 50;
+trace("bounds, boxes and _alpha: " + hits(later[3]));`,
+          version,
+        ),
+      ],
+    ],
+  );
+}
+
+/**
  * Which whole points of a row and a column hit a rectangle's edges and a
  * line's by the shape, their edges at places within a pixel, at each
  * _quality, and points between pixels; then a line past its ends by its caps.
@@ -5428,6 +5579,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-hit-drawn-swf${version}`,
+      swf: avm1HitDrawn(version),
+      traced: true,
+      frames: 9,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[9, 10].map(
     (version): PlayerCase => ({
       name: `avm1-shape-winding-swf${version}`,

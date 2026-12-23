@@ -42,6 +42,7 @@ import {
   takeScrolls,
   VideoObject,
 } from "../display/display.js";
+import { pictureDrawn, qualitySet } from "../display/picture.js";
 import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
@@ -669,6 +670,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       timeline: (target) => (target instanceof MovieClip ? this.timeline(target) : null),
       toggleQuality: () => {
         this.quality = this.quality === "HIGH" || this.quality === "BEST" ? "LOW" : "HIGH";
+        qualitySet(true);
       },
       time: () => this.timers.getTime(),
       duplicate: (target, name, depth) => {
@@ -1027,6 +1029,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
       this.queue.run();
       this.loads.unloadsAsked();
+      this.framePictured();
       this.timers.afterFrame(this.rate);
       // The first frame's remoting calls go now, as a later frame's do at its end:
       // before anything the network delivers on the next.
@@ -1268,11 +1271,32 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       this.loads.unloadsAsked();
+      this.framePictured();
       this.timers.afterFrame(this.rate);
       // The frame's remoting calls go, a packet for each connection.
       this.remoting.flush();
     } finally {
       this.timers.end();
+    }
+  }
+
+  /**
+   * The stage is drawn once a frame's actions have run and before the
+   * timers after it fire, as a script's shape tests find it
+   * (display/picture.ts); in a movie an AS3 Loader holds, as the AS3 frame is.
+   */
+  private framePictured(): void {
+    this.realm.redrawAsked = false;
+    if (this.standalone) {
+      pictureDrawn(this.root.parent);
+    }
+  }
+
+  /** After a timer or an event: a handler that asked updateAfterEvent has the stage drawn, likewise. */
+  eventPictured(): void {
+    if (this.realm.redrawAsked) {
+      this.realm.redrawAsked = false;
+      pictureDrawn();
     }
   }
 

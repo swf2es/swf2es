@@ -38,6 +38,7 @@ import {
 import { pixelRect, spanRect } from "../../bitmap/pixel-rect.js";
 import type { DisplayObject } from "../../display/display.js";
 import { BLEND_MODES } from "../../display/displayobject.js";
+import { pictureTaken } from "../../display/picture.js";
 import type { Drawer } from "../../hosts.js";
 import { filterRecordOf } from "./filters.js";
 import { colorValues, type GeomHost, makeGeom } from "./geom.js";
@@ -343,6 +344,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       return -2;
     }
 
+    pictureTaken(d);
     // Without a renderer nothing is drawn: there is no other way to draw a display object.
     if (host.drawer !== null) {
       drawDisplayObject(host.drawer, store, d, m, c, blend, clip, stageSamples(host.quality));

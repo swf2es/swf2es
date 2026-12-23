@@ -39,6 +39,7 @@ import { type PixelRect, pixelRect, spanRect } from "../../../bitmap/pixel-rect.
 import { encodePng } from "../../../bitmap/png.js";
 import type { BitmapObject } from "../../../display/bitmapobject.js";
 import type { Filter } from "../../../display/filters.js";
+import { pictureTaken } from "../../../display/picture.js";
 import type { BitmapCharacter } from "../../../display/timeline.js";
 import { VideoObject } from "../../../display/videoobject.js";
 import { geomSlots } from "../../../scripting/geom-slots.js";
@@ -179,6 +180,10 @@ function drawInto(
   const blend = name === "shader" ? "normal" : name;
   if (o.$display?.store !== undefined && (!data || data.$store?.disposed)) {
     return;
+  }
+
+  if (o.$display !== undefined) {
+    pictureTaken(o.$display);
   }
 
   const m =

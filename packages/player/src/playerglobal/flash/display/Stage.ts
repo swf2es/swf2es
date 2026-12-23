@@ -4,6 +4,7 @@
 // again, which do as a container's do.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
+import { qualitySet } from "../../../display/picture.js";
 import { setFocus } from "../../../input/keyboard.js";
 import type { Scripting } from "../../../scripting.js";
 import { stageAlignment } from "../../../stage.js";
@@ -96,7 +97,10 @@ export function stageNatives(s: Scripting): avm2.Natives {
     }
 
     set quality(v: Value) {
-      s.quality = String(v).toUpperCase();
+      const quality = String(v).toUpperCase();
+      const changed = quality !== s.quality;
+      s.quality = quality;
+      qualitySet(changed);
     }
 
     get displayState(): string {

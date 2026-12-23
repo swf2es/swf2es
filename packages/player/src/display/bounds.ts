@@ -19,6 +19,7 @@ import {
   boxThrough,
   concat,
   contains,
+  halfEven,
   invert,
   isProjective,
   overlaps,
@@ -26,8 +27,23 @@ import {
   transformRect,
   union,
 } from "./geometry.js";
-import { ownBounds } from "./own-bounds.js";
-import { sliceFor, sliceLayers, withinMask } from "./scale9.js";
+import { ownBounds, shapeBounds } from "./own-bounds.js";
+import {
+  childSincePicture,
+  drawnMatrix,
+  drawnPlace,
+  drawnToStage,
+  frameAround,
+  HIDDEN,
+  MOVED,
+  NEW,
+  pictures,
+  sincePicture,
+  stands,
+  stoodStill,
+  undrawn,
+} from "./picture.js";
+import { sliceFor, sliceLayers } from "./scale9.js";
 import {
   facing,
   flatten,
@@ -39,6 +55,7 @@ import {
 } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
 import { TextLineObject } from "./textline.js";
+import type { ShapeCharacter } from "./timeline.js";
 
 const TWIPS = 20;
 const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
@@ -560,9 +577,11 @@ function boundsInThrough(
  * it or its children draw. The point is in the main root's space, as Flash
  * has it (the corpus's `displayobject_hittestpoint_root`): moving the root
  * moves nothing under the point, moving a loaded SWF's root does. The
- * shape test asks for a root above `d`, the bounds test does not.
- * `quality` is the stage's. `pointer`, for the pointer's own pick (Probe),
- * whose place is a pixel's already, or finer on a stage shown larger.
+ * shape test asks for a root above `d`, the bounds test does not, and
+ * goes by the picture last drawn (Asked). `quality` is the stage's.
+ * `pointer`, for the pointer's own pick (Probe), whose place is a pixel's
+ * already, or finer on a stage shown larger, and which finds things where
+ * they are.
  */
 export function hitsPoint(
   d: DisplayObject,
@@ -598,22 +617,53 @@ export function hitsPoint(
   // A mask is not drawn, and adl hits nothing of it, a script's or a timeline's, nor of what
   // is in it. Nor the stage's shape test, though the stage is a root for what a script puts
   // on it: the one root with no parent.
-  if (!underRoot(d) || withinMask(d) || (d.parent === null && d.loaderInfo !== null)) {
+  const stands = standing(d, root);
+  if (stands === NOWHERE || (d.parent === null && d.loaderInfo !== null)) {
     return false;
   }
 
-  const probe = pointer
-    ? probeAt(x, y, root, quality, true)
-    : probeAt(wholePixel(x), wholePixel(y), root, quality, false);
-  const [lx, ly] = apply(toLocal, probe.x, probe.y);
-  return drawnAt(d, lx, ly, probe, false) && !clippedAbove(d, probe);
+  if (pointer) {
+    const probe = probeAt(x, y, root, quality);
+    const [lx, ly] = apply(toLocal, probe.x, probe.y);
+    return drawnAt(d, lx, ly, probe, false) && !clippedAbove(d, probe);
+  }
+
+  ask(halfEven(x), halfEven(y), root, quality);
+  const [nx, ny] = apply(toLocal, asked.now.x, asked.now.y);
+  return answer(d, nx, ny, stands === STILL, true);
 }
 
 /**
- * What this object itself draws under a pointer, without asking its
- * children. For the pointer's own pick (`clips`), the timeline's masks
- * above it clip it too, as Flash picks (the corpus's `mouse_pick_masking`):
- * a list scrolled under a mask layer takes no click where it is hidden.
+ * Whether `d` itself draws at the pixel (x, y) of the stage, without asking
+ * its children, for getObjectsUnderPoint: by the picture last drawn, as a
+ * script's shape test goes (Asked).
+ */
+export function drawsAt(
+  d: DisplayObject,
+  x: number,
+  y: number,
+  stage: DisplayObject,
+  quality: string,
+): boolean {
+  if (!underRoot(d) || d.maskOf) {
+    return false;
+  }
+
+  const toLocal = invert(toStage(d, stage));
+  if (toLocal === null) {
+    return false;
+  }
+
+  ask(x, y, stage, quality);
+  const [nx, ny] = apply(toLocal, asked.now.x, asked.now.y);
+  return answer(d, nx, ny, stoodStill(d, stage), false);
+}
+
+/**
+ * What this object itself draws under the pointer, without asking its
+ * children. The timeline's masks above it clip it too, as Flash picks (the
+ * corpus's `mouse_pick_masking`): a list scrolled under a mask layer takes
+ * no click where it is hidden.
  */
 export function hitsOwnPoint(
   d: DisplayObject,
@@ -621,7 +671,6 @@ export function hitsOwnPoint(
   y: number,
   root: DisplayObject,
   quality: string,
-  clips = false,
 ): boolean {
   if (!underRoot(d) || d.maskOf) {
     return false;
@@ -632,42 +681,35 @@ export function hitsOwnPoint(
     return false;
   }
 
-  const probe = probeAt(x, y, root, quality, clips);
+  const probe = probeAt(x, y, root, quality);
   const [lx, ly] = apply(toLocal, probe.x, probe.y);
-  return hitsOwnLocal(d, lx, ly, probe, clips);
+  return hitsOwnLocal(d, lx, ly, probe);
 }
 
 /**
  * hitsOwnPoint with the probe already in `d`'s own space, at (`lx`, `ly`):
  * the pointer's pick carries it down the list, making no matrix per object.
  */
-export function hitsOwnLocal(
-  d: DisplayObject,
-  lx: number,
-  ly: number,
-  probe: Probe,
-  clips = false,
-): boolean {
+export function hitsOwnLocal(d: DisplayObject, lx: number, ly: number, probe: Probe): boolean {
   if (!underRoot(d) || d.maskOf) {
     return false;
   }
 
-  let hit: boolean;
-  if (d instanceof TextObject) {
-    const r = ownBounds(d, true);
-    const scroll = d.scroll;
-    hit =
-      !!r &&
-      contains(r, lx, ly) &&
-      (!scroll || contains(scroll, lx, ly)) &&
-      (!d.mask || inMask(d.mask, probe));
-  } else {
-    hit = drawnAt(d, lx, ly, probe, false, false);
-  }
+  const hit =
+    d instanceof TextObject
+      ? inField(d, lx, ly) && (!d.mask || inMask(d.mask, probe))
+      : drawnAt(d, lx, ly, probe, false, false);
 
   // What clips it is asked only of a hit: a pick tests every object under its
   // containers, and finding the mask layers over one walks its siblings.
-  return hit && !clippedAbove(d, probe) && !(clips && clippedByLayers(d, probe));
+  return hit && !clippedAbove(d, probe) && !clippedByLayers(d, probe);
+}
+
+/** Whether (x, y), in the field's space, is in its box and its scroll. */
+function inField(d: TextObject, x: number, y: number): boolean {
+  const r = ownBounds(d, true);
+  const scroll = d.scroll;
+  return r !== null && contains(r, x, y) && (!scroll || contains(scroll, x, y));
 }
 
 /**
@@ -693,9 +735,9 @@ function clippedFrom(first: DisplayObject | null, probe: Probe): boolean {
     }
 
     const scroll = p.scroll;
-    const toLocal = scroll && invert(toStage(p, probe.root));
-    if (scroll && toLocal) {
-      const [x, y] = apply(toLocal, probe.x, probe.y);
+    const at = scroll && locally(p, probe);
+    if (scroll && at) {
+      const [x, y] = at;
       if (!(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
         return true;
       }
@@ -743,10 +785,385 @@ export interface Probe {
   y: number;
   root: DisplayObject | null;
   /**
-   * Whether the pointer's own pick asks, which meets a blending MorphShape's
-   * last blend, as Flash's pointer does; a script's test meets nothing of it.
+   * The script's test it is of; null for the pointer's own pick, which
+   * finds things where they are, and of a blending MorphShape the last
+   * blend, as Flash's pointer does.
    */
-  pointer?: boolean;
+  asked: Asked | null;
+}
+
+/**
+ * A script's shape test. Flash asks it of the picture it last drew, not of
+ * where things have been put since, and finds of each object only what is
+ * in the box around where it is by now, on the stage's axes: one moved by
+ * 5 is hit where it was but for its first 5, one moved by its width
+ * nowhere, until the next frame is drawn (the `hit-drawn` and
+ * `avm1-hit-drawn` cases). What is in no picture is tested where it is.
+ */
+interface Asked {
+  /** The probe into the picture, in the root's space as it was drawn. */
+  drawn: Probe;
+  /** The same into what is there now, for what is in no picture. */
+  now: Probe;
+  /** The point's pixel, for the boxes, and how many samples a side it is drawn with. */
+  x: number;
+  y: number;
+  samples: number;
+}
+
+/** The one test asked at a time: scripts ask thousands a frame, and none runs within one. */
+const asked: Asked = {
+  drawn: { x: 0, y: 0, root: null, asked: null },
+  now: { x: 0, y: 0, root: null, asked: null },
+  x: 0,
+  y: 0,
+  samples: 4,
+};
+asked.drawn.asked = asked;
+asked.now.asked = asked;
+
+/** A script is to test by its shape what is at the pixel (x, y) of `root`'s space, which answer does. */
+function ask(x: number, y: number, root: DisplayObject | null, quality: string): void {
+  const { now, drawn } = asked;
+  const inset = insetOf(quality);
+  now.x = x - inset - NUDGE;
+  now.y = y + inset;
+  now.root = root;
+  drawn.x = now.x;
+  drawn.y = now.y;
+  drawn.root = root;
+  asked.x = x;
+  asked.y = y;
+  asked.samples = quality === "LOW" ? 1 : quality === "MEDIUM" ? 2 : 4;
+}
+
+/**
+ * The test asked of `d`, and with `children` of what is in it, the probe at
+ * (nx, ny) in its space where it is by now. `still` is stoodStill's.
+ */
+function answer(
+  d: DisplayObject,
+  nx: number,
+  ny: number,
+  still: boolean,
+  children: boolean,
+): boolean {
+  const { now } = asked;
+  const alone = !children || !(d instanceof Container) || d.children.length === 0;
+  let hit: boolean;
+  if (still && alone && d.mask === null && d.scroll === null && ownUnchanged(d)) {
+    // The most asked of all, one thing where it was drawn, comes to the one question.
+    hit = ownAt(d, nx, ny, now, false);
+    if (hit) {
+      pictureUnshown(d, sincePicture(d));
+      hit = !clippedAbove(d, now);
+    }
+  } else {
+    // A drawing moved is hit in its box alone, which is asked before where it was.
+    hit = (still || !alone || d.drawing === null || inBox(d)) && meets(d, nx, ny, still, children);
+  }
+
+  // Nothing of a player is held on to once it is answered.
+  asked.now.root = null;
+  asked.drawn.root = null;
+  return hit;
+}
+
+function meets(
+  d: DisplayObject,
+  nx: number,
+  ny: number,
+  still: boolean,
+  children: boolean,
+): boolean {
+  const { now, drawn } = asked;
+  const { root } = now;
+  // The point is the root's where it is by now, and meets there what was there.
+  if (!still && root !== null && sincePicture(root) === MOVED) {
+    const back = invert(drawnToStage(root, null));
+    if (back !== null) {
+      [drawn.x, drawn.y] = apply(concat(toStage(root, null), back), now.x, now.y);
+    }
+  }
+
+  let since = sincePicture(d);
+  let x = nx;
+  let y = ny;
+  if (since === MOVED) {
+    const place = locally(d, drawn);
+    if (place === null) {
+      // Drawn as nothing, at a scale of 0.
+      since = NEW;
+    } else {
+      [x, y] = place;
+    }
+  }
+
+  return askedAt(d, x, y, nx, ny, since, children) && !clippedAbove(d, since === NEW ? now : drawn);
+}
+
+/** The probe a script asks `d` with, where it asks of `d`'s place alone: into the picture, or into what is there now. */
+function probeFor(d: DisplayObject, probe: Probe): Probe {
+  return probe.asked === null ? probe : sincePicture(d) === NEW ? asked.now : asked.drawn;
+}
+
+/** Whether `probe` is a script's into the picture last drawn. */
+function intoPicture(probe: Probe): boolean {
+  return probe === asked.drawn;
+}
+
+/** `probe` in `d`'s own space, as `d` was drawn for one into the picture; null where there is no way there. */
+function locally(d: DisplayObject, probe: Probe): [number, number] | null {
+  const { root } = probe;
+  const toLocal = invert(intoPicture(probe) ? drawnToStage(d, root) : toStage(d, root));
+  return toLocal && apply(toLocal, probe.x, probe.y);
+}
+
+/**
+ * Whether a script's test meets `d` or, with `children`, what is in it,
+ * within the scrolls and the masks that clip them. The probe is at (x, y)
+ * in `d`'s space as it was drawn, at (nx, ny) as it is by now, and `since`
+ * is what became of `d` in between (picture.ts), (x, y) being (nx, ny) but
+ * for one MOVED.
+ */
+function askedAt(
+  d: DisplayObject,
+  x: number,
+  y: number,
+  nx: number,
+  ny: number,
+  since: number,
+  children: boolean,
+): boolean {
+  const probe = since === NEW ? asked.now : asked.drawn;
+  if (d instanceof TextObject) {
+    return !children && inField(d, nx, ny) && (!d.mask || inMask(d.mask, probe));
+  }
+
+  const scroll = d.scroll;
+  if (scroll && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
+    return false;
+  }
+
+  if (d.mask && !d.maskOf && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
+    return false;
+  }
+
+  if (ownAskedAt(d, x, y, nx, ny, since)) {
+    return true;
+  }
+
+  if (!children || !(d instanceof Container)) {
+    return false;
+  }
+
+  // Masks and clip layers as drawnAt has them.
+  let clips: Clips | null = null;
+  for (const child of d.children) {
+    if (child.clipDepth > 0) {
+      clips ??= new Clips();
+    }
+
+    const n = clips ? clips.enter(child) : 0;
+    if (child.clipDepth !== 0 || child.maskOf !== null) {
+      continue;
+    }
+
+    const toChild = invert(child.placed);
+    if (!toChild || (child.space && hidden3D(child))) {
+      continue;
+    }
+
+    let from = childSincePicture(child, since);
+    const now = apply(toChild, nx, ny);
+    let drawn = now;
+    if (from === MOVED) {
+      const back = child.movedAt > pictures.drawnAt ? invert(drawnPlace(child)) : toChild;
+      if (back === null) {
+        from = NEW;
+      } else {
+        drawn = apply(back, x, y);
+      }
+    }
+
+    if (
+      !(clips && outsideLayers(clips, n, probe)) &&
+      askedAt(child, drawn[0], drawn[1], now[0], now[1], from, true)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** askedAt of what `d` itself draws. */
+function ownAskedAt(
+  d: DisplayObject,
+  x: number,
+  y: number,
+  nx: number,
+  ny: number,
+  since: number,
+): boolean {
+  const { drawing } = d;
+  const { drawn, now } = asked;
+  // Flash finds a Bitmap and a TextLine where they are.
+  if (d instanceof BitmapObject || (drawing === null && d instanceof TextLineObject)) {
+    return ownAt(d, nx, ny, now, false);
+  }
+
+  const shape = drawing === null && d instanceof ShapeObject ? d : null;
+  if (drawing === null && shape === null && !(d instanceof StaticTextObject)) {
+    return false;
+  }
+
+  // A drawing changed since is in no picture; a shape given another, or another ratio, is, as it was.
+  const { drawnAt, flushedAt } = pictures;
+  let state = since;
+  if (drawing !== null && drawing.changedAt > drawnAt) {
+    state = NEW;
+  } else if (shape !== null && shape.reshapedAt > drawnAt) {
+    state = since === HIDDEN || shape.reshapedAt < flushedAt ? NEW : Math.max(since, MOVED);
+  }
+
+  if (state !== MOVED && state !== NEW) {
+    const hit = ownAt(d, x, y, drawn, false);
+    if (hit) {
+      pictureUnshown(d, state);
+    }
+
+    return hit;
+  }
+
+  const r = drawnBounds(d, false);
+  const boxed = r !== null && contains(r, nx, ny);
+  const first = d.firstTest;
+  if (state === MOVED) {
+    if (ownAt(d, x, y, drawn, false)) {
+      return inBox(d);
+    }
+
+    // Drawn off the stage, or scrolled out, it was in no picture: asked last, of few.
+    if (!(boxed || first !== null) || wasShown(d)) {
+      return false;
+    }
+  }
+
+  if (first !== null && stands(first, d, shape ? shape.tested(true) : null, now.root)) {
+    const toLocal = invert(first.toRoot);
+    return (
+      toLocal !== null &&
+      ownAt(d, ...apply(toLocal, now.x, now.y), now, false, first.shape) &&
+      inBox(d)
+    );
+  }
+
+  if (!boxed) {
+    return false;
+  }
+
+  if (!undrawn(d) && inBox(d)) {
+    const made = shape ? shape.tested(false) : null;
+    d.firstTest = {
+      at: pictures.clock++,
+      toRoot: toStage(d, asked.now.root),
+      shape: made,
+      lasting: false,
+    };
+  }
+
+  return ownAt(d, nx, ny, now, false);
+}
+
+/** Whether what `d` itself draws is what was last drawn; never of a text field, which is met by its box. */
+function ownUnchanged(d: DisplayObject): boolean {
+  if (d.drawing !== null) {
+    return d.drawing.changedAt <= pictures.drawnAt;
+  }
+
+  return d instanceof ShapeObject ? d.reshapedAt <= pictures.drawnAt : !(d instanceof TextObject);
+}
+
+/** `d` is hit where it was last drawn, but in no picture there, hidden or out of sight: Flash makes one of it. */
+function pictureUnshown(d: DisplayObject, since: number): void {
+  if (since === HIDDEN || (offStage(d) && !wasShown(d))) {
+    const shape = d.drawing === null && d instanceof ShapeObject ? d.tested(false) : null;
+    d.firstTest = {
+      at: pictures.clock++,
+      toRoot: toStage(d, asked.now.root),
+      shape,
+      lasting: true,
+    };
+  }
+}
+
+/** The bounds of what `d` itself draws, its lines included: as last drawn where `drawn`, else as it is by now. */
+function drawnBounds(d: DisplayObject, drawn: boolean): Rect | null {
+  return d.drawing === null && d instanceof ShapeObject
+    ? shapeBounds(d.tested(drawn), true)
+    : ownBounds(d, true);
+}
+
+/** Whether the pixel asked of is in the box around what `d` itself draws, where it is by now, to the sample. */
+function inBox(d: DisplayObject): boolean {
+  const r = drawnBounds(d, false);
+  if (r === null) {
+    return false;
+  }
+
+  const box = transformRect(r, toStage(d, asked.now.root));
+  const { samples } = asked;
+  const x = asked.x * samples;
+  const y = asked.y * samples;
+  return (
+    x >= halfEven(box.xMin * samples) &&
+    x <= halfEven(box.xMax * samples) &&
+    y >= halfEven(box.yMin * samples) &&
+    y <= halfEven(box.yMax * samples)
+  );
+}
+
+/** Whether the pixel asked of is outside the frame of `d`'s stage. */
+function offStage(d: DisplayObject): boolean {
+  const frame = frameAround(d);
+  return frame !== undefined && !contains(frame, asked.x, asked.y);
+}
+
+/**
+ * Whether any of what `d` itself draws was shown as the stage was last
+ * drawn: its box, to the sample, within the scrolls above it and the
+ * stage's frame, their edges included. A mask counts for nothing here, and
+ * a stage a host shows more of than its frame is not told.
+ */
+function wasShown(d: DisplayObject): boolean {
+  const { samples } = asked;
+  let r = drawnBounds(d, true);
+  if (r === null) {
+    return false;
+  }
+
+  let p = d;
+  for (let m = IDENTITY; ; p = p.parent) {
+    if (p.scroll && !overlaps(transformRect(r, m), p.scroll)) {
+      return false;
+    }
+
+    m = concat(m, drawnPlace(p));
+    if (p.parent === null) {
+      r = transformRect(r, m);
+      break;
+    }
+  }
+
+  const frame = frameAround(p);
+  return (
+    frame === undefined ||
+    (halfEven(r.xMax * samples) >= frame.xMin * samples &&
+      halfEven(r.xMin * samples) <= frame.xMax * samples &&
+      halfEven(r.yMax * samples) >= frame.yMin * samples &&
+      halfEven(r.yMin * samples) <= frame.yMax * samples)
+  );
 }
 
 /**
@@ -764,15 +1181,14 @@ const NUDGE = 1 / 1024;
  * its left or bottom edge does not (the hit-edges cases, and Flash Player
  * 32's pointer).
  */
-export function probeAt(
-  x: number,
-  y: number,
-  root: DisplayObject | null,
-  quality: string,
-  pointer: boolean,
-): Probe {
-  const inset = quality === "LOW" ? 0.5 : quality === "MEDIUM" ? 0.25 : 0.125;
-  return { x: x - inset - NUDGE, y: y + inset, root, pointer };
+export function probeAt(x: number, y: number, root: DisplayObject | null, quality: string): Probe {
+  const inset = insetOf(quality);
+  return { x: x - inset - NUDGE, y: y + inset, root, asked: null };
+}
+
+/** Half a sample's side at `quality`. */
+function insetOf(quality: string): number {
+  return quality === "LOW" ? 0.5 : quality === "MEDIUM" ? 0.25 : 0.125;
 }
 
 /**
@@ -784,24 +1200,22 @@ export function cutToTwips(v: number): number {
   return Math.trunc(v * 20) / 20;
 }
 
-/** `v` as Flash rounds a script's point to a pixel: to the nearest, a half to the even one. */
-function wholePixel(v: number): number {
-  const r = Math.round(v);
-  return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
-}
-
 /**
- * What a shape test meets of `d`: a MorphShape placed at another ratio since
- * the last frame passed is hit nowhere by a script's test, as in adl, and by
- * the pointer's where it was last blended; otherwise its ratio's blend,
- * made now where no frame drawn made it.
+ * The shape a test meets of `d`: for a script's, the picture's or, of what
+ * is in none, its own; for the pointer's, where a MorphShape was placed at
+ * another ratio since the last frame passed, its last blend, and otherwise
+ * its ratio's, made now where no frame drawn made it.
  */
-function morphLayers(d: ShapeObject, probe: Probe): ShapeLayer[] | undefined {
-  if (!d.blending) {
-    return d.drawn()?.layers;
+function testedShape(d: DisplayObject, probe: Probe): ShapeCharacter | null {
+  if (d.drawing !== null || !(d instanceof ShapeObject)) {
+    return null;
   }
 
-  return probe.pointer ? d.shape?.layers : undefined;
+  if (probe.asked !== null) {
+    return d.tested(intoPicture(probe));
+  }
+
+  return d.blending ? d.shape : d.drawn();
 }
 
 /** Whether the probe is on `mask`'s fills, where it is: its lines clip nothing; a 3D mask's, all of it. */
@@ -811,13 +1225,43 @@ function inMask(mask: DisplayObject, probe: Probe): boolean {
     return true;
   }
 
-  const toLocal = invert(toStage(mask, probe.root));
-  if (!toLocal) {
-    return false;
+  // A script's, the mask as it was drawn too, whatever is in its box by now.
+  const from = probeFor(mask, probe);
+  const at = locally(mask, from);
+  return at !== null && drawnAt(mask, ...at, from, true);
+}
+
+/** Under no SWF's root, or a mask or in one: no shape test meets it. */
+const NOWHERE = 0;
+/** As stoodStill has it. */
+const STILL = 1;
+const STIRRED = 2;
+
+/** underRoot, withinMask and stoodStill of `d` in one walk, for the scripts that test thousands a frame. */
+function standing(d: DisplayObject, root: DisplayObject | null): number {
+  const { drawnAt, lostAt } = pictures;
+  let still = lostAt <= drawnAt;
+  let within = root === null;
+  let under = false;
+  for (let p: DisplayObject | null = d; p; p = p.parent) {
+    if (p.maskOf !== null || p.clipDepth > 0) {
+      return NOWHERE;
+    }
+
+    if (p.movedAt > drawnAt) {
+      still = false;
+    }
+
+    if (!under && (p.loaderInfo || p.avm1Root)) {
+      under = true;
+    }
+
+    if (p === root) {
+      within = true;
+    }
   }
 
-  const [x, y] = apply(toLocal, probe.x, probe.y);
-  return drawnAt(mask, x, y, probe, true);
+  return under ? (still && within ? STILL : STIRRED) : NOWHERE;
 }
 
 /** Whether a SWF's root, the main one's or a loaded one's, is `d` or above it. */
@@ -854,6 +1298,53 @@ function drawnAt(
     return false;
   }
 
+  if (ownAt(d, x, y, probe, mask)) {
+    return true;
+  }
+
+  if (children && d instanceof Container) {
+    // Masks are not drawn; a timeline's clip no hit test, as Flash's do not. What a clip
+    // layer clips is hit only where the layer covers the probe: a clip that plays its mask
+    // to an empty frame hides a part from a shape test too (adl, avm1-hit-test-under-mask).
+    let clips: Clips | null = null;
+    const pictured = intoPicture(probe);
+    for (const child of d.children) {
+      if (child.clipDepth > 0) {
+        clips ??= new Clips();
+      }
+
+      const n = clips ? clips.enter(child) : 0;
+      if (child.clipDepth !== 0 || child.maskOf !== null) {
+        continue;
+      }
+
+      const toChild = invert(pictured ? drawnPlace(child) : child.placed);
+      if (
+        toChild &&
+        !(child.space && hidden3D(child)) &&
+        !(clips && !mask && outsideLayers(clips, n, probe)) &&
+        drawnAt(child, ...apply(toChild, x, y), probe, mask)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Whether (x, y), in `d`'s space, is on what `d` itself draws, as drawnAt
+ * asks it.
+ */
+function ownAt(
+  d: DisplayObject,
+  x: number,
+  y: number,
+  probe: Probe,
+  mask: boolean,
+  shape = testedShape(d, probe),
+): boolean {
   // A Bitmap is hit, and masks, over its whole rectangle, transparent pixels and all.
   if (d instanceof BitmapObject) {
     const store = d.store;
@@ -869,17 +1360,19 @@ function drawnAt(
     return true;
   }
 
+  // By how the picture has it, for a script's test of what is in it.
+  const pictured = intoPicture(probe);
   const drawing = d.drawing;
   let layers: ShapeLayer[] = drawing
-    ? facing(drawing.layers, drawing.culled && turnedOver(d), drawing.version)
-    : d instanceof ShapeObject
-      ? (morphLayers(d, probe) ?? [])
-      : [];
+    ? facing(drawing.layers, drawing.culled && turnedOver(d, pictured), drawing.version)
+    : (shape?.layers ?? []);
   // A 9-slice is hit where it is drawn, its layers as the renderer moves them, and only within
   // its own bounds as drawn unsliced: adl misses an owner's fill that a wider child stretched
   // past them. A mask is not sliced.
   const own =
-    layers.length > 0 && !mask && (d.scale9Grid || d.parent?.scale9Grid) ? sliceFor(d) : null;
+    layers.length > 0 && !mask && (d.scale9Grid || d.parent?.scale9Grid)
+      ? sliceFor(d, pictured)
+      : null;
   if (own) {
     const r = ownBounds(d, true);
     layers =
@@ -888,8 +1381,7 @@ function drawnAt(
 
   // A library shape's paths, which it may have let go of (tag-shapes.ts), read only for a point
   // near them: a script's or AVM1's shape test of a container asks every shape in it.
-  const tag = d instanceof ShapeObject ? d.shape : null;
-  if (!own && tag instanceof TagShape && layers === tag.layers && tag.outside(x, y)) {
+  if (!own && shape instanceof TagShape && shape.outside(x, y)) {
     layers = [];
   }
 
@@ -931,45 +1423,18 @@ function drawnAt(
     }
   }
 
-  if (children && d instanceof Container) {
-    // Masks are not drawn; a timeline's clip no hit test, as Flash's do not. What a clip
-    // layer clips is hit only where the layer covers the probe: a clip that plays its mask
-    // to an empty frame hides a part from a shape test too (adl, avm1-hit-test-under-mask).
-    let clips: Clips | null = null;
-    for (const child of d.children) {
-      if (child.clipDepth > 0) {
-        clips ??= new Clips();
-      }
-
-      const n = clips ? clips.enter(child) : 0;
-      if (child.clipDepth !== 0 || child.maskOf !== null) {
-        continue;
-      }
-
-      const toChild = invert(child.placed);
-      if (
-        toChild &&
-        !(child.space && hidden3D(child)) &&
-        !(clips && !mask && outsideLayers(clips, n, probe)) &&
-        drawnAt(child, ...apply(toChild, x, y), probe, mask)
-      ) {
-        return true;
-      }
-    }
-  }
-
   return false;
 }
 
 /**
  * Whether `d` is turned over on the stage, which decides the triangles a
  * culled drawTriangles keeps there: as the renderer draws it, within a 3D
- * object's own space.
+ * object's own space, or with `drawn` as it last did.
  */
-function turnedOver(d: DisplayObject): boolean {
+function turnedOver(d: DisplayObject, drawn: boolean): boolean {
   let turned = false;
   for (let o: DisplayObject | null = d; o && !o.space; o = o.parent) {
-    const m = o.matrix;
+    const m = drawn ? drawnMatrix(o) : o.matrix;
     if (m.a * m.d - m.b * m.c < 0) {
       turned = !turned;
     }

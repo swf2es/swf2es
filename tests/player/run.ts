@@ -173,6 +173,7 @@ const CHECK_CASES = [
   "focal-point-ratios",
   "hidden-render-groups",
   "hidden-strokes",
+  "hit-drawn",
   "line-close",
   "line-close-probes",
   "line-order",

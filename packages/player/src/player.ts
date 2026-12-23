@@ -12,6 +12,7 @@ import { drawKernelFrame, drawKernelLetGo, drawKernelUsed } from "./bitmap/kerne
 import { AdvanceWalk, walkChecks } from "./display/advance.js";
 import { Container, type DisplayObject, MovieClip, unloads } from "./display/display.js";
 import { setStageSize } from "./display/perspective.js";
+import { pictureDrawn, stageMade } from "./display/picture.js";
 import { framePassed } from "./display/shapeobject.js";
 import { settleFits } from "./display/textobjects.js";
 import { type Library, readLibrary } from "./display/timeline.js";
@@ -174,6 +175,8 @@ export class Player {
     }
     this.root = new MovieClip(this.library.root, this.library);
     this.stage.addChildAt(this.root, 0);
+    const { originX: xMin, originY: yMin } = this;
+    stageMade(this.stage, { xMin, yMin, xMax: xMin + this.width, yMax: yMin + this.height });
     // An AVM1 SWF's clips play through its AVM1, from the first frame on.
     avm1?.attach(this.swf, this.library, this.root, bytes.length);
     // One that imports enters it once its imports are in (start), as its first frame may place them.
@@ -677,8 +680,12 @@ export class Player {
     return n;
   }
 
+  /** Whether the last frame played left its drawing to the end of its batch. */
+  private drawOwed = false;
+
   /** The rendering opportunity after a batch of frames that skipped drawing. */
   private renderFrame(errors?: unknown[]): void {
+    this.drawOwed = false;
     if (this.scripting) {
       this.scripting.renderFrame(errors);
     } else {
@@ -740,6 +747,13 @@ export class Player {
       return;
     }
 
+    // The frame before it in a batch that defers its drawing was drawn all the same, as a
+    // script's shape tests find it (display/picture.ts), though its RENDER did not come.
+    if (this.drawOwed) {
+      pictureDrawn();
+    }
+
+    this.drawOwed = !render;
     this.played++;
     this.drawersFrame();
     // An AVM1 SWF's clips play in its order, the newest first.

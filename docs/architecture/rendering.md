@@ -399,10 +399,9 @@ where it began, and the player from where it began through the pen; and
 a filter's output or a cached bitmap over textured triangles adl keeps
 though the texture changes, which the player draws again; adl keeps them
 over a path's bitmap fill too, so this is any bitmap fill's limit, not
-the triangles'. adl hits a culled drawing's triangles where it last drew
-them on the screen, so a hit test asked after a flip, before the next
-frame is drawn, finds them where they were; the player's, where they
-now are.
+the triangles'. A hit test asked after a flip, before the next frame is
+drawn, finds a culled drawing's triangles as they were last drawn, in adl
+and in the player ([The picture a script tests](#the-picture-a-script-tests)).
 
 `readGraphicsData` reads a drawing back as Flash does, from the shape in
 twips rather than the commands (`display/graphicsdata.ts`): each fill as
@@ -505,10 +504,10 @@ however far it has grown. Only a point tested against the shape, by
 `getObjectsUnderPoint`, meets the morph's blend at its ratio. A morph
 that a place makes is blended at its ratio there and then. One placed
 again at another ratio, by the timeline playing or a goto, is blending
-until a frame is drawn: a script's shape test meets nothing of it
-meanwhile, as in adl, unless a later place has put it back at the ratio
-the frame began with (the player's `morph-bounds` and
-`avm1-morph-bounds-swf6` and `-swf8` cases). The pointer meets the blend
+until a frame is drawn: a script's shape test meets the blend last drawn
+meanwhile, as far as it lies in the new one's box (the player's
+`morph-bounds` and `avm1-morph-bounds-swf6` and `-swf8` cases, and [The
+picture a script tests](#the-picture-a-script-tests)). The pointer meets the blend
 it last made, so that a tween pulsing under a resting or moving mouse
 keeps its rollOver and its hand cursor, as in Flash Player's projector
 (the web tests' pulsing tween, and the corpus's `hittest_morph_input`). A
@@ -520,6 +519,66 @@ a place of another ratio does, blends it at once. In AS3 a Shape or
 MorphShape from the SWF has an empty `transform.pixelBounds` at its
 origin, as adl gives it, though the clip holding it has its bounds; a
 Shape a script draws in has its drawing's.
+
+### The picture a script tests
+
+Flash asks a script's shape test, AVM1's `hitTest(x, y, true)` and AS3's
+`hitTestPoint(x, y, true)` and `getObjectsUnderPoint`, of the picture it
+last drew, and finds of each object only what lies in the box around
+where it is by now. So a square at 100 to 120 moved by 5 is hit from 105
+to 120 until the next frame is drawn, one moved by its width or more
+nowhere, and one grown to twice its size only where it was. Randomno's
+black-box study of Flash's hit tests found the rule; Flash Player 32 was
+measured for the rest, which the `hit-drawn` and `avm1-hit-drawn-swf6`
+and `-swf8` cases hold:
+
+- The box is that of each Shape, drawing, static text or morph under the
+  one tested, its lines included, on the stage's axes, its edges taken to
+  the nearest sample and counting as in. Whatever moves it counts: itself,
+  a parent, the root, a scale or a turn, the timeline's places as a
+  script's, a `move` that places another character. Moves that cancel out
+  change nothing.
+- A frame is drawn after its scripts and RENDER, slow or not, so
+  ENTER_FRAME, frame scripts, EXIT_FRAME and RENDER all test the frame
+  before. A timer tests the last one, or what an `updateAfterEvent`
+  before it drew. The pointer moving on to another target has Flash draw
+  too: before AS3's handlers, after AVM1's.
+- An object put on the list since is in no picture, nor is one that was
+  invisible, of alpha 0 (in itself or above), off the stage or scrolled
+  out when it was drawn, nor a drawing drawn into since. It is tested
+  where it is; but the first test whose pixel is in its box makes a
+  picture of it there, which the tests after that go by until a frame is
+  drawn, or of one hidden or out of sight that stays as it is, until it
+  has moved and a frame is drawn. The scripts of the very first frame,
+  before anything has been drawn, test everything where it is, however
+  often. Handed straight to another parent, or to another depth, an
+  object stays in the picture.
+- Bitmaps, text fields and text lines are tested where they are. A mask
+  counts where it was drawn, and a scroll as it is set by now, where its
+  object was drawn.
+- Another quality has Flash let go of the whole picture. The quality set
+  to what it is, another `align` or `scaleMode` and a `BitmapData.draw` of
+  a display object have it let go of what changed since it drew, and the
+  last of the object it draws too.
+- Tests by bounds, `hitTestObject` and the pointer's own pick go by where
+  things are.
+
+No picture is kept for this (`display/picture.ts`). A clock counts the
+frames drawn, and an object that moves notes the matrix it was drawn with
+the first time after one, by reference, as a matrix is replaced and never
+written into; a Shape given another shape or ratio notes what it had. The
+test walks down with the point in both places, where a thing was drawn
+and where it is, and takes the box of a hit alone. So nothing is paid for
+the picture but that note, and it is the same with no renderer attached,
+and for each of the frames a host catches up at once.
+
+Not reproduced: AVM1's `_droptarget`, which goes by the picture in Flash
+and by where things are here; 3D objects, tested where they are; the
+picture a first test makes of what lies under the object it hits; an
+object moved into a parent made in the same frame, which Flash's picture
+still has; that a mask had left the whole of an object out of the picture;
+and a stage a host shows more of than its frame, by which things
+beside the frame were drawn.
 
 ## Scale and rotation
 
@@ -834,8 +893,9 @@ coloured bars measured to the pixel:
   the panel's fill to 230 and it is hit to 200; a bar of its own at 88
   drawn at 218 is not hit; a Shape child's fill from 10, drawn from 10,
   is hit from 20; a line to 110 hits the fill to 220. Between a change
-  and the next draw, adl's hit tests still find the slice last drawn, or
-  an owner's redrawn shape unsliced; the player's find the new slice.
+  and the next draw, a script's hit tests still find the slice last drawn,
+  in adl and in the player; an owner's shape redrawn since adl's find
+  unsliced, and the player's in its new slice.
 - `scale9Grid` reads x, y, width and height each cut toward 0, a tag's
   grid of 20.5 to 80 as (20, 59 wide). The setter keeps them so cut, and
   then, for a grid not strictly inside the bounds it divides as given, or

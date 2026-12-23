@@ -14,6 +14,7 @@ import {
   parentage,
   scriptWork,
 } from "./displayobject.js";
+import { reparenting } from "./picture.js";
 import type { Library } from "./timeline.js";
 import type { WalkList } from "./walk.js";
 
@@ -79,6 +80,7 @@ export class Container extends DisplayObject {
     this.removeAtDepth(depth);
     const index = this.indexForDepth(depth);
     child.depth = depth;
+    child.unpictured();
     advancing.watch?.parent(child, child.parent);
     child.parent = this;
     parentage.changes++;
@@ -234,6 +236,12 @@ export class Container extends DisplayObject {
    */
   addChildAt(child: DisplayObject, index: number): void {
     const same = child.parent === this;
+    if (child.parent === null) {
+      child.unpictured();
+    } else if (!same) {
+      reparenting(child, this);
+    }
+
     child.parent?.removeChild(child);
     advancing.watch?.parent(child, child.parent);
     child.parent = this;

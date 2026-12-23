@@ -247,6 +247,7 @@ function transform(d: DisplayObject, change: (m: Matrix) => void): void {
   const before = d.matrix;
   const m = { ...before };
   change(m);
+  d.moving();
   d.matrix = m;
   d.touch();
   d.invalidate(TRANSFORM, sameLinear(before, m));

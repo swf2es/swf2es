@@ -10,6 +10,7 @@ import { CONTENT, Container, ShapeObject } from "../../../display/display.js";
 import { Drawing } from "../../../display/drawing.js";
 import { concat, halfEven } from "../../../display/geometry.js";
 import { type GraphicsDatum, graphicsData } from "../../../display/graphicsdata.js";
+import { redrawing } from "../../../display/picture.js";
 import type { GradientFill, ImageFill, Paint } from "../../../display/shapes.js";
 import type { Scripting } from "../../../scripting.js";
 import { CHECK, COPY, kernelOfShader, shaderUse } from "./shaders.js";
@@ -60,9 +61,11 @@ function focalOf(ratio: number): number {
 export function graphicsNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
   const drawing = (o: { $display: DisplayObject }): Drawing => {
-    o.$display.drawing ??= new Drawing();
-    o.$display.invalidate(CONTENT);
-    return o.$display.drawing;
+    const d = o.$display;
+    d.drawing ??= new Drawing();
+    d.invalidate(CONTENT);
+    redrawing(d, d.drawing);
+    return d.drawing;
   };
   const num = (v: Value, fallback = 0) => {
     const n = Number(v);

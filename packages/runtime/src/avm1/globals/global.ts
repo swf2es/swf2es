@@ -404,7 +404,10 @@ export function globalFunctions(realm: Realm, define: (name: string, native: Nat
   define("parseInt", parseIntFn);
   define("parseFloat", parseFloatFn);
   define("trace", traceFn);
-  define("updateAfterEvent", () => undefined);
+  define("updateAfterEvent", () => {
+    realm.redrawAsked = true;
+    return undefined;
+  });
   define("isNaN", (_, args, version) =>
     args.length > 0 ? Number.isNaN(toNumber(args[0], version)) : true,
   );

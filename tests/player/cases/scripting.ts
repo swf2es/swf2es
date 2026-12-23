@@ -779,6 +779,17 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // As the application: quality is the stage's, which the harness's SWFs would share.
+    name: "hit-drawn",
+    swf: (abc) => bare(abc, 18, "HitDrawn", 400, 400),
+    script: "HitDrawn",
+    frames: 18,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "rotation-terms",
     swf: (abc) => bare(abc, 2, "RotationTerms"),
     script: "RotationTerms",

@@ -27,6 +27,7 @@ import {
   type MovieClip,
   takeScrolls,
 } from "./display/display.js";
+import { pictureDrawn, picturesFlushed } from "./display/picture.js";
 import {
   type ButtonCharacter,
   type DisplayCharacter,
@@ -982,6 +983,7 @@ export class Scripting {
     this.stageScaleModeSet = true;
     if (mode !== this.stageScaleMode) {
       this.stageScaleMode = mode;
+      picturesFlushed();
       this.onStageLayout?.();
     }
   }
@@ -991,6 +993,7 @@ export class Scripting {
     this.stageAlignSet = true;
     if (align !== this.stageAlign) {
       this.stageAlign = align;
+      picturesFlushed();
       this.onStageLayout?.();
     }
   }
@@ -1168,5 +1171,6 @@ export class Scripting {
     }
 
     takeScrolls(this.scrolled);
+    pictureDrawn(this.stage);
   }
 }

@@ -14,6 +14,7 @@ import {
 } from "./display.js";
 import { apply, concat, invert, type Rect, union } from "./geometry.js";
 import { ownBounds } from "./own-bounds.js";
+import { drawnMatrix, drawnPlace } from "./picture.js";
 import {
   type LinePaint,
   MOVE,
@@ -183,14 +184,18 @@ export function onAxis(axis: Axis, v: number): number {
  * space to the owner's, null for the owner itself: its own grid's, or,
  * for a shape, its parent's, unless it is filtered, which adl draws as a
  * bitmap of it, stretched whole (the `slice-filtered` case). Null for none.
+ * With `drawn`, by the matrices they were last drawn with (picture.ts).
  */
-export function sliceFor(d: DisplayObject): { slice: Slice; m: Matrix | null } | null {
+export function sliceFor(
+  d: DisplayObject,
+  drawn = false,
+): { slice: Slice; m: Matrix | null } | null {
   if (withinMask(d)) {
     return null;
   }
 
   if (d.scale9Grid) {
-    const slice = sliceOf(d);
+    const slice = drawn ? sliceOf(d, drawnMatrix(d)) : sliceOf(d);
     if (slice) {
       return { slice, m: null };
     }
@@ -198,9 +203,9 @@ export function sliceFor(d: DisplayObject): { slice: Slice; m: Matrix | null } |
 
   const parent = d.parent;
   if (d instanceof ShapeObject && parent?.scale9Grid && d.filters.length === 0) {
-    const slice = sliceOf(parent);
+    const slice = drawn ? sliceOf(parent, drawnMatrix(parent)) : sliceOf(parent);
     if (slice) {
-      return { slice, m: d.placed };
+      return { slice, m: drawn ? drawnPlace(d) : d.placed };
     }
   }
 
@@ -211,7 +216,7 @@ export function sliceFor(d: DisplayObject): { slice: Slice; m: Matrix | null } |
  * Whether `d` is a mask, a script's or a timeline's, or is in one: adl
  * draws it unsliced, and its shape test hits nothing of it.
  */
-export function withinMask(d: DisplayObject): boolean {
+function withinMask(d: DisplayObject): boolean {
   for (let o: DisplayObject | null = d; o; o = o.parent) {
     if (o.maskOf !== null || o.clipDepth > 0) {
       return true;
