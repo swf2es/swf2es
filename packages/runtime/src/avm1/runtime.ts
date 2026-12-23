@@ -57,6 +57,7 @@ import {
   foundLocal,
   foundOn,
   getVariable,
+  live,
   releaseFound,
   resolve,
   resolveCallable,
@@ -581,7 +582,7 @@ function operations(version: number): Operations {
       st.push(
         fn instanceof Avm1Super
           ? superCall(fn, "", args, version)
-          : invoke(fn, self, args, version),
+          : invoke(fn, self, args, version, 0, true),
       );
       if (fn instanceof ScriptFunction) {
         cx.host.returned?.();
@@ -773,15 +774,16 @@ function callMethod(cx: Activation, version: number): boolean {
   if (object instanceof Avm1Super) {
     st.push(superCall(object, key, args, version));
   } else if (key === "") {
-    st.push(invoke(object, undefined, args, version));
+    st.push(invoke(object, undefined, args, version, 0, true));
   } else if (!(object instanceof Avm1Object)) {
     const method = cx.realm.primitiveMember(object as Primitive, key, version);
-    st.push(invoke(method, object, args, version, 1));
+    st.push(invoke(method, object, args, version, 1, true));
   } else {
     // A method found on the object itself is called as if found on its
     // prototype; up to SWF 6 wherever it was found (adl).
     const method = get(object, key, version);
-    st.push(invoke(method, object, args, version, version < 7 ? 1 : Math.max(foundDepth, 1)));
+    const depth = version < 7 ? 1 : Math.max(foundDepth, 1);
+    st.push(invoke(method, object, args, version, depth, true));
     if (method instanceof ScriptFunction) {
       cx.host.returned?.();
     }
@@ -821,15 +823,6 @@ function returnIfRemoved(cx: Activation): void {
       throw BASE_REMOVED;
     }
   }
-}
-
-/** A value as a reference reaches it now: a clip's AVM1 object the one at its path, undefined for none. */
-function live(value: Value): Value {
-  if (value instanceof Avm1Object && value.display !== null) {
-    return value.display.live() ?? undefined;
-  }
-
-  return value;
 }
 
 /**
@@ -971,7 +964,7 @@ function superCall(zuper: Avm1Super, key: string, args: Value[], version: number
   const method = get(proto, key, version, zuper.self);
   // Up to SWF 6 the method's `super` is one above this one's, wherever it was found (adl).
   const depth = zuper.depth + (version < 7 ? 0 : foundDepth) + 1;
-  return invoke(method, zuper.self, args, version, depth);
+  return invoke(method, zuper.self, args, version, depth, true);
 }
 
 /** Enumerate's and Enumerate2's pushes: a terminator, then the names, the first to visit on top. */
@@ -1241,7 +1234,8 @@ export class Runtime {
   /**
    * `object`'s method `name` called with `args`, as Flash calls an event's
    * (`onEnterFrame`...) and a timer's: found without `__resolve`, nothing
-   * where it is no function.
+   * where it is no function. A clip's `event` runs on the clip where the
+   * method's own is gone, as if code called it (ScriptFunction.call).
    */
   callMethod(
     cx: Activation,
@@ -1250,11 +1244,12 @@ export class Runtime {
     args: Value[],
     version: number,
     accept?: (method: Value) => boolean,
+    event = object.display !== null,
   ): void {
     this.call(cx, () => {
       const method = get(object, name, version, object, false);
       if (!accept || accept(method)) {
-        invoke(method, object, args, version, Math.max(foundDepth, 1));
+        invoke(method, object, args, version, Math.max(foundDepth, 1), event);
       }
     });
   }
@@ -1294,7 +1289,8 @@ export class Runtime {
             invoke(timer.callback, undefined, timer.args, version);
           });
         } else {
-          this.callMethod(activation, timer.callback, timer.method, timer.args, version);
+          const { callback, method, args } = timer;
+          this.callMethod(activation, callback, method, args, version, undefined, false);
         }
       }
 

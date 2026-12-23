@@ -14,7 +14,7 @@
 // order asked, unloads what its clip showed and fills it, telling the
 // loader's listeners as it goes.
 import { readSwf, type Swf } from "@swf2es/format";
-import { avm1 } from "@swf2es/runtime";
+import type { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, type ImageDecode, imageFormat } from "../bitmap/images.js";
 import { BitmapObject, type DisplayObject, EMPTY_TIMELINE, MovieClip } from "../display/display.js";
@@ -162,6 +162,8 @@ export class MovieLoads {
    * order asked.
    */
   private readonly arrivals = new WeakMap<object, Promise<void>>();
+  /** The clips a script unloaded since a frame's actions last ended, in order (unloadsAsked). */
+  private unloads: MovieClip[] = [];
 
   constructor(
     private readonly movie: Avm1,
@@ -371,24 +373,21 @@ export class MovieLoads {
   private begin(load: MovieLoad): boolean {
     const target = load.target;
     const face = target.avm1 ?? undefined;
+    if (this.unloads.includes(target)) {
+      this.unloads = this.unloads.filter((d) => d !== target);
+      this.unloaded(target);
+    }
+
     if (load.status !== "pending" || this.movie.removed(target)) {
       return false;
     }
 
     load.started = true;
     const version = this.movie.swfOf(target).version;
-    this.movie.unload(target);
-    if (face !== undefined) {
-      for (const p of [...face.ownProperties()]) {
-        if ((p.flags & avm1.DONT_DELETE) === 0) {
-          face.remove(p);
-        }
-      }
-
-      face.watchers?.changed?.(null);
+    if (!this.movie.empty(target)) {
+      return false;
     }
 
-    this.movie.clearEffects(target);
     this.movie.fill(target, new Avm1Swf(null, null, version, load.url, 0));
     this.tell(load, "onLoadStart", [face]);
     if (load.status !== "pending" || this.movie.removed(target)) {
@@ -557,11 +556,11 @@ export class MovieLoads {
   }
 
   /**
-   * unloadMovie: what `d` shows unloaded, its unload events, and it left
-   * empty, as an empty movie of its parent's SWF; a level's or a loaded
-   * movie's root's between frames, a frame later, as Ruffle's
-   * avm1_unload_movie has them. A load into it under way is cancelled: it
-   * tells of its start as it arrives, and no more.
+   * unloadMovie: what `d` shows unloaded as the frame's actions end, or for
+   * one a timer or an event asks for between frames, the next frame's
+   * (Flash Player 32): the code after it still finds all there. A load into
+   * it under way is cancelled: it tells of its start as it arrives, and no
+   * more.
    */
   unloadMovie(d: DisplayObject): void {
     if (!(d instanceof MovieClip)) {
@@ -577,14 +576,30 @@ export class MovieLoads {
       }
     }
 
-    if (this.movie.levelOf(d) !== null || this.movie.contents.has(d)) {
-      this.movie.net.after(Promise.resolve(), () => this.unloaded(d));
-    } else {
+    if (!this.unloads.includes(d)) {
+      this.unloads.push(d);
+    }
+  }
+
+  /** A frame's actions have run: the clips a script unloaded since the last one's are emptied, in order. */
+  unloadsAsked(): void {
+    if (this.unloads.length === 0) {
+      return;
+    }
+
+    // One that their unload events ask for waits for the next frame.
+    const asked = this.unloads;
+    this.unloads = [];
+    for (const d of asked) {
       this.unloaded(d);
     }
   }
 
-  /** `d` unloaded and left empty. */
+  /**
+   * `d` unloaded: its children's unload events, then its own, which still
+   * find all there, and then it left empty, as an empty movie of its
+   * parent's SWF.
+   */
   private unloaded(d: MovieClip): void {
     if (this.movie.removed(d)) {
       return;
@@ -592,15 +607,17 @@ export class MovieLoads {
 
     const parent = this.movie.levelOf(d) !== null ? null : d.parent;
     const swf = parent === null ? this.movie.swfOf(d) : this.movie.swfOf(parent);
+    const unloading = this.movie.swfOf(d);
+    if (!this.movie.empty(d)) {
+      return;
+    }
+
     // The movie it played goes with it, and what codegen keeps of it: compiling its units again
     // copies it in again.
-    const unloading = this.movie.swfOf(d);
     if (unloading.root === d) {
       this.movie.releaseCode(unloading);
     }
 
-    this.movie.unload(d);
-    this.movie.clearEffects(d);
     this.movie.fill(
       d,
       new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0),

@@ -562,9 +562,10 @@ export class Avm1Function extends Avm1Object {
 
   /**
    * Call it with `self` as `this`; `depth`, how far up `this`'s prototypes
-   * it was found, is what `super` starts from in a ScriptFunction.
+   * it was found, is what `super` starts from in a ScriptFunction, and
+   * `byCode` whether an action calls it (ScriptFunction.call).
    */
-  call(self: Value, args: Value[], version: number, _depth = 0): Value {
+  call(self: Value, args: Value[], version: number, _depth = 0, _byCode = false): Value {
     return this.raw
       ? (this.native as RawNative)(self, args, version)
       : this.native(this.realm.box(self, version), args, version);
@@ -581,9 +582,19 @@ export class Avm1Function extends Avm1Object {
   }
 }
 
-/** Call `fn` if it is a function; anything else gives undefined, as Flash does. */
-export function invoke(fn: Value, self: Value, args: Value[], version: number, depth = 0): Value {
-  return fn instanceof Avm1Function ? fn.call(self, args, version, depth) : undefined;
+/**
+ * Call `fn` if it is a function; anything else gives undefined, as Flash
+ * does. `byCode` is whether an action calls it (ScriptFunction.call).
+ */
+export function invoke(
+  fn: Value,
+  self: Value,
+  args: Value[],
+  version: number,
+  depth = 0,
+  byCode = false,
+): Value {
+  return fn instanceof Avm1Function ? fn.call(self, args, version, depth, byCode) : undefined;
 }
 
 /** How far up its object's prototypes `get` found what it gave last, a getter's value too: 0 its own. */

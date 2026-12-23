@@ -92,7 +92,73 @@ this.onEnterFrame = function () {
   assert.deepEqual(take(played), ["14 7"]);
 });
 
-test("a load into a level makes it, its _root and _target its own, and unloading it unloads what it shows a frame on", async () => {
+test("a loaded SWF's saved functions find its variables until the frame it is unloaded in ends, then none, and once its clip is gone those of what runs them", async () => {
+  // As Flash Player 32's projector traces it: a clip that calls one runs it on itself, and a
+  // native, a getter's read or a timer on level 0.
+  const played = await play(
+    `marker = "root";
+var holder = createEmptyMovieClip("holder", 1);
+holder.loadMovie("child.swf");
+var other = createEmptyMovieClip("other", 2);
+other.marker = "other";
+var frames = 0;
+this.onEnterFrame = function () {
+  if (_global.read == undefined) {
+    return;
+  }
+  frames++;
+  if (frames == 2) {
+    holder.unloadMovie();
+    holder.late = "late";
+    trace("asked " + read() + " " + holder.late + " " + holder._totalframes);
+  }
+  if (frames == 3) {
+    trace("unloaded " + read() + " " + holder.late + " " + holder._totalframes);
+    holder.loadMovie("child.swf");
+    holder.unloadMovie();
+    holder.loadMovie("second.swf");
+  }
+  if (frames == 8) {
+    trace("loaded again " + read() + " " + holder.second);
+    holder.removeMovieClip();
+    other.read = read;
+    other.addProperty("got", read, null);
+    trace("removed " + read() + " " + other.read() + " " + read.call(other) + " " + other.got);
+    var plain = {read: read, toString: read};
+    trace(plain.read() + " " + plain);
+    other.told = told;
+    _global.timer = setInterval(other, "told", 1);
+    delete this.onEnterFrame;
+  }
+};`,
+    {
+      fetch: files({
+        "child.swf": movie(`marker = "child";
+_global.read = function () { return marker; };
+_global.told = function () { trace("timer " + marker + " " + this); clearInterval(timer); };
+this.onUnload = function () { trace("unload " + marker + " " + read()); };`),
+        "second.swf": movie(`marker = "second"; second = true;`),
+      }),
+    },
+  );
+
+  for (let i = 0; i < 14; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), [
+    "asked child late 1",
+    "unload child child",
+    "unloaded undefined undefined 0",
+    "loaded again second true",
+    "removed root other root root",
+    "root root",
+    "timer root _level0.other",
+  ]);
+});
+
+test("a load into a level makes it, its _root and _target its own, and unloading it empties it as the frame ends", async () => {
   const played = await play(
     `trace(typeof _level1);
 var mcl = new MovieClipLoader();
@@ -119,9 +185,9 @@ this.onUnload = function () { trace("unload " + this); };`),
   assert.deepEqual(take(played), [
     "_level1 _level1 / undefined -16384 -16383",
     "unloading _level1",
+    "unload _level1",
   ]);
   await played.deliver();
-  assert.deepEqual(take(played), ["unload _level1"]);
   played.player.tick();
   played.player.tick();
   assert.deepEqual(take(played), ["_level1 0 "]);

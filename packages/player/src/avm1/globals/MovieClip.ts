@@ -24,6 +24,7 @@ import {
   EMPTY_TIMELINE,
   fieldOffset,
   MovieClip,
+  parentage,
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
@@ -785,6 +786,11 @@ export class ClipNative implements avm1.DisplayNative {
    */
   walked = -1;
   gone = false;
+  /**
+   * parentage's count as nothing was last found at `kept`, -1 before: a
+   * function of a removed loader's asks at each call (ScriptFunction).
+   */
+  private missed = -1;
   /** The last rectangle its `scrollRect` was set to, which one cleared comes back to. */
   scrollRect: Rect = NO_SCROLL;
   /** A clip's clip actions, from its place or the clip it duplicates; null for none. */
@@ -874,9 +880,18 @@ export class ClipNative implements avm1.DisplayNative {
       return this.movie.faceOf(this.target);
     }
 
+    if (this.missed === parentage.changes) {
+      return null;
+    }
+
     const path = this.kept;
     const d = path === null ? null : this.movie.atPath(path);
-    return d === null || d === this.target ? null : this.movie.faceOf(d);
+    if (d === null || d === this.target) {
+      this.missed = parentage.changes;
+      return null;
+    }
+
+    return this.movie.faceOf(d);
   }
 
   property(index: number, version: number): Value {

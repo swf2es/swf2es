@@ -258,13 +258,13 @@ _root.inChild.start();`),
     ],
   });
   const empty = w.swf({ version: 8, width: 20, height: 20, frameCount: 1, tags: [w.end()] });
-  // How each takes it away, and the frame its sound stops: an unload empties the clip a frame
-  // later, and a load into it when the new movie arrives.
+  // How each takes it away, and the frame its sound stops: an unload empties the clip as the
+  // frame ends, and a load into it when the new movie arrives.
   const takeAway: Record<string, [string, number]> = {
     removeMovieClip: ["holder.removeMovieClip();", 4],
     createEmptyMovieClip: ['createEmptyMovieClip("holder", 1);', 4],
-    unloadMovie: ["holder.unloadMovie();", 5],
-    unloadClip: ["new MovieClipLoader().unloadClip(holder);", 5],
+    unloadMovie: ["holder.unloadMovie();", 4],
+    unloadClip: ["new MovieClipLoader().unloadClip(holder);", 4],
     loadMovie: ['holder.loadMovie("empty.swf");', 5],
   };
   for (const [name, [source, stopped]] of Object.entries(takeAway)) {
@@ -438,7 +438,7 @@ onEnterFrame = function () { n++; if (n == 4) { holder.unloadMovie(); } };`),
     log.filter((entry) => entry[1] !== "mix"),
     [
       [2, "play", 0, "tone", 0, 1, 1, 1],
-      [6, "stop", 0],
+      [5, "stop", 0],
     ],
   );
 });

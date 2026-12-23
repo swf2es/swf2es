@@ -57,10 +57,11 @@ export const pickWork = { changes: 0, picks: 0 };
 
 /**
  * A count that moves whenever a display object's parent is set, the hit
- * areas' passing ones too, and whenever an AVM1 level is made: whether an
- * object is on a level follows from its parents alone, so what a walk up
- * them found holds while this stands still (avm1/avm1.ts's removed). One
- * for every player.
+ * areas' passing ones too, and whenever an AVM1 level is made or a script
+ * renames a clip: whether an object is on a level follows from its parents
+ * alone, and that nothing is at a path from them and their names, so what
+ * a walk up or down them found holds while this stands still (avm1/avm1.ts's
+ * removed, ClipNative.live). One for every player.
  */
 export const parentage = { changes: 0 };
 

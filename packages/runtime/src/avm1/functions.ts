@@ -12,7 +12,7 @@
 // local variables, its parameters without a register among them, and
 // `arguments` and `super`, made only if the code asks for them.
 import { Activation, PENDING_Arguments, PENDING_Super, type Region } from "./activation.js";
-import { targetOrRoot } from "./clips.js";
+import { retarget, targetOrRoot } from "./clips.js";
 import { BASE_REMOVED, Disabled } from "./errors.js";
 import type { Target } from "./host.js";
 import { Avm1Function, Avm1Object, DONT_ENUM, fold, type Property } from "./objects.js";
@@ -63,15 +63,18 @@ export class ScriptFunction extends Avm1Function {
   /** The realm's count of removals as it last asked whether `target` was removed, -1 before. */
   private looked = -1;
   /** Whether `target` was removed as it last asked. */
-  private gone = false;
+  gone = false;
 
   /**
    * Run its body with `self` as `this`, `depth` how far up `this`'s
    * prototypes it was found (which `super` starts from), in an activation
    * of its own above the scope it closes over, or from SWF 5 above the
    * clip of `this` or of the caller's target, as Flash 5 ran functions.
+   * `byCode` is whether an action calls it, or the player a clip's event,
+   * and not a native, a getter's read or a timer, which matters once its
+   * clip is gone (standIn).
    */
-  override call(self: Value, args: Value[], version: number, depth = 0): Value {
+  override call(self: Value, args: Value[], version: number, depth = 0, byCode = false): Value {
     const realm = this.world;
     const caller = realm.current;
     if (caller === null) {
@@ -95,20 +98,17 @@ export class ScriptFunction extends Avm1Function {
     let target = this.target;
     let clip = this.clip;
     if (this.version >= 6 && caller.host.removed !== undefined) {
-      // A clip whose code defined it may since be gone, a loaded SWF's
-      // classes after it was unloaded among them: it runs on `this` where
-      // that is a clip, else on the caller's target, rather than returning
-      // at its first call, as code returns whose clip a call removes
-      // (Ruffle's resolve_reference of its base clip, then this_do).
+      // A clip whose code defined it may since be gone, a removed loader's
+      // classes' among them.
       if (this.looked !== realm.removals) {
         this.looked = realm.removals;
         this.gone = caller.host.removed(target);
       }
 
       if (this.gone) {
-        const own = self instanceof Avm1Object ? caller.host.clipOf?.(self) : undefined;
-        target = own ?? targetOrRoot(caller);
-        clip = own !== undefined ? (self as Avm1Object) : caller.clip;
+        clip = this.standIn(self, caller, byCode);
+        target = caller.host.clipOf?.(clip) ?? targetOrRoot(caller);
+        scope = retarget(scope, clip);
       }
     } else if (this.version < 6) {
       const own = self instanceof Avm1Object ? caller.host.clipOf?.(self) : undefined;
@@ -188,13 +188,34 @@ export class ScriptFunction extends Avm1Function {
     }
   }
 
+  /**
+   * The clip it runs on once its own is gone, whose variables it then finds
+   * where it found its own's (Flash Player 32): the one now at its own's
+   * path; else, called by code, `this` where that is a clip, or the
+   * caller's target; else level 0, whatever `this` is.
+   */
+  private standIn(self: Value, caller: Activation, byCode: boolean): Avm1Object {
+    const replacement = this.clip.display?.live();
+    if (replacement) {
+      return replacement;
+    }
+
+    const host = caller.host;
+    if (byCode) {
+      return self instanceof Avm1Object && host.clipOf?.(self) !== undefined ? self : caller.clip;
+    }
+
+    const root = host.level?.(0) ?? host.root?.(caller.base);
+    return root instanceof Avm1Object ? root : caller.clip;
+  }
+
   /** As a constructor: its result is the object `new` made, whatever the body returns. */
   override initialize(self: Avm1Object, args: Value[], version: number): void {
-    this.call(self, args, version, 1);
+    this.call(self, args, version, 1, true);
   }
 
   override callConstructor(self: Avm1Object, args: Value[], version: number, depth: number): Value {
-    return this.call(self, args, version, depth);
+    return this.call(self, args, version, depth, true);
   }
 }
 

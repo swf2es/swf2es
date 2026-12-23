@@ -476,7 +476,7 @@ export function targetPath(
 
         value = object;
       } else if (swf5 && handleThis && sameName(name, "this", version)) {
-        value = cx.self;
+        value = live(cx.self);
       } else if (swf5 && firstElement && sameName(name, "_root", version)) {
         value = cx.host.root?.(cx.base);
       } else if (version >= 6 && firstElement && sameName(name, "_global", version)) {
@@ -487,7 +487,7 @@ export function targetPath(
         const o = object as Avm1Object;
         value = cx.host.child?.(o, name, version > 6);
         if (value === undefined) {
-          value = get(o, name, version);
+          value = live(get(o, name, version));
         }
       }
     }
@@ -502,6 +502,15 @@ export function targetPath(
   }
 
   return object as Avm1Object;
+}
+
+/** A value as a reference reaches it now: a clip's AVM1 object the one at its path, undefined for none. */
+export function live(value: Value): Value {
+  if (value instanceof ObjectClass && value.display !== null) {
+    return value.display.live() ?? undefined;
+  }
+
+  return value;
 }
 
 /**

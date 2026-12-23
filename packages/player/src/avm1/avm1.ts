@@ -1026,6 +1026,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       this.queue.run();
+      this.loads.unloadsAsked();
       this.timers.afterFrame(this.rate);
       // The first frame's remoting calls go now, as a later frame's do at its end:
       // before anything the network delivers on the next.
@@ -1231,6 +1232,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         this.queue.run();
       }
 
+      this.loads.unloadsAsked();
       this.timers.afterFrame(this.rate);
       // The frame's remoting calls go, a packet for each connection.
       this.remoting.flush();
@@ -2113,12 +2115,44 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
+   * `target` unloaded, before it shows another movie or none: its
+   * children's unload events and its own run, and then all scripts gave it
+   * goes, whatever its attributes, its registered class too, as Flash
+   * Player 32 empties a clip: a function saved from what it showed finds
+   * nothing on it. False where an unload event removed it.
+   */
+  empty(target: MovieClip): boolean {
+    this.unload(target);
+    this.queue.run();
+    if (this.removed(target)) {
+      return false;
+    }
+
+    const face = target.avm1;
+    if (face !== null) {
+      for (const p of face.ownProperties()) {
+        face.remove(p);
+      }
+
+      face.define("__proto__", this.clipProto, avm1.DONT_ENUM | avm1.DONT_DELETE);
+      const watchers = face.watchers;
+      if (watchers !== null) {
+        watchers.length = 0;
+        watchers.changed?.(null);
+      }
+    }
+
+    this.clearEffects(target);
+    return true;
+  }
+
+  /**
    * What `target` was drawn with taken off, whether a script or its place
    * gave it, as Flash Player 32 empties a clip for a load, before its
    * onLoadStart, or for an unload; its place and colour stay. What a
    * script gives it from then on outlives the load.
    */
-  clearEffects(target: MovieClip): void {
+  private clearEffects(target: MovieClip): void {
     target.scrollRect = null;
     target.scroll = null;
     target.filters = [];
@@ -2255,6 +2289,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // A level's name is in no path.
     if (!this.levelNumbers.has(d)) {
       this.keepGiven(d);
+      // What is at a path is another object from now on (ClipNative.live).
+      parentage.changes++;
     }
   }
 

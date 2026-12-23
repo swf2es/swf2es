@@ -46,8 +46,8 @@ export class PageListeners {
   constructor(private readonly movie: Avm1) {
     const { rt, realm } = movie;
     const callMethod = rt.callMethod;
-    rt.callMethod = (cx, object, name, args, version, accept) => {
-      callMethod.call(rt, cx, object, name, args, version, accept);
+    rt.callMethod = (cx, object, name, args, version, accept, event) => {
+      callMethod.call(rt, cx, object, name, args, version, accept, event);
       this.tell(object, name, args);
     };
     realm.called = (object, name, args) => this.tell(object, name, args);

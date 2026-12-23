@@ -2059,6 +2059,90 @@ make(this, "other", "as it was got"); see("unseen", saved);`,
 }
 
 /**
+ * What is left of clips a script unloads and of their functions, saved in
+ * `fns`: `emptied` and `made`, one of a registered class, keep all until the
+ * frame's actions have run, then lose it whatever its attributes, and keep
+ * their place. `gone` is removed on frame 5: its functions run on the clip
+ * that calls them or that code has as its target; and on frame 6 on the clip
+ * now at its path. Where a native calls one it runs on level 0, the
+ * harness's root in adl: a unit test has those as the projector does.
+ */
+function avm1SavedFunctions(version: number): Uint8Array {
+  const own = `
+marker = this._name;
+var outer = function(kept) { return function() { return kept + " " + marker; }; };
+fns[marker] = {
+  read: function() { return marker + (marker == "root" ? "" : " on " + _name); },
+  closure: outer("a local and"),
+  nested: function() { return function() { return marker; }; },
+  write: function() { fresh = "fresh"; return this.fresh + " " + _root.fresh; },
+  Made: function() { this.saw = marker; }
+};
+if (marker != "gone") {
+  this.onUnload = function() { trace("unload " + marker + " " + _totalframes); };
+}`;
+  const show = `
+marker = "root";
+_global.fns = {};
+_global.Kind = function() {};
+Kind.prototype = new MovieClip();
+Kind.prototype.method = function() { return "a method"; };
+Object.registerClass("kind", Kind);
+createEmptyMovieClip("other", 50).marker = "other";
+other.createEmptyMovieClip("inner", 1).marker = "inner";
+attachMovie("kind", "made", 60);
+_global.state = function(text, clip) {
+  var f = fns[clip._name];
+  trace(text + " " + clip._name + ": " + clip.marker + " " + clip.late + " " + typeof clip.onUnload + " "
+    + clip.method() + ", " + clip._totalframes + " " + clip._x + " " + clip._alpha + ", " + f.read() + ", " + f.closure());
+};
+_global.run = function(text) {
+  var f = fns.gone;
+  var plain = {read: f.read};
+  _root.other.read = f.read;
+  _root.other.inner.write = f.write;
+  trace(text + " called: " + f.read() + ", " + _root.other.read() + ", " + plain.read() + ", " + f.closure());
+  trace(text + " written: " + _root.other.inner.write() + ", made: " + new f.Made().saw + ", " + f.nested()());
+  tellTarget ("/other/inner") { trace(text + " told: " + f.read()); }
+};`;
+  const frames: Uint8Array[][] = [
+    [],
+    [],
+    [
+      as1(
+        `made._x = 7; made._alpha = 50; ASSetPropFlags(emptied, null, 7);
+emptied.unloadMovie(); unloadMovie("made"); emptied.late = "late"; made.late = "late";
+state("asked", emptied); state("asked", made);`,
+        version,
+      ),
+    ],
+    [as1(`state("emptied", emptied); state("emptied", made); run("there");`, version)],
+    [w.remove(2), as1(`run("gone");`, version)],
+    [as1(`createEmptyMovieClip("gone", 70).marker = "another"; run("again"); stop();`, version)],
+  ];
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(false),
+      square(1, 0xff0000, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 }), as1(own, version)]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 1 }), as1(own, version)]]),
+      w.exportAssets([[3, "kind"]]),
+      as1(show, version),
+      w.place({ depth: 1, character: 2, name: "emptied", matrix: { tx: 200, ty: 0 } }),
+      w.place({ depth: 2, character: 2, name: "gone" }),
+      ...frames.flatMap((tags) => [...tags, w.showFrame()]),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * Clips scrolled by scrollRect, which a script sets and the next render
  * applies: `level` follows its ball as a game's view does; `half` is drawn
  * at half its size from a rectangle of fractions; `moved` is moved by the
@@ -4953,6 +5037,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1SavedReferences(version),
       traced: true,
       frames: 5,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-saved-functions-swf${version}`,
+      swf: avm1SavedFunctions(version),
+      traced: true,
+      frames: 6,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,
