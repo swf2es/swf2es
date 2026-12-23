@@ -135,6 +135,29 @@ test("a bitmap fill is smoothed as its type says from SWF 8, and never before it
   assert.deepEqual(smooth(7), [false, false, false, false]);
 });
 
+test("a DefineShape4 asks for the non-zero winding rule from SWF 10, and never before it", () => {
+  const nonZero = (flag: boolean, version?: number) => {
+    const tag = w.shape({
+      id: 1,
+      bounds: [0, 400, 0, 400],
+      fills: [0xffff0000],
+      lines: [{ width: 20, color: 0xff000000 }],
+      paths: [{ fill1: 1, commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }] }],
+      version: 4,
+      nonZero: flag,
+    });
+    const swf = readSwf(w.swf({ width: 20, height: 20, frameCount: 0, tags: [tag, w.end()] }));
+    const t = swf.tags[0];
+    return readShape(swf.bytes, t.code, t.offset, t.length, version).nonZero;
+  };
+
+  assert.deepEqual(
+    [9, 10, 32].map((version) => nonZero(true, version)),
+    [false, true, true],
+  );
+  assert.equal(nonZero(false, 10), false);
+});
+
 test("a DefineShape's styles may come in its records, as Flash reads them", () => {
   const tag = w.shape({
     id: 1,
@@ -792,6 +815,7 @@ test("scanShape matches readShape on styles, filled lines, style changes and tru
       assert.equal(scanned.id, full.id);
       assert.deepEqual(scanned.bounds, full.bounds);
       assert.deepEqual(scanned.edgeBounds, full.edgeBounds);
+      assert.equal(scanned.windingFlag, full.nonZero);
       assert.deepEqual(scanned.bitmaps, expectedBitmaps(full));
     }
   }
@@ -833,6 +857,7 @@ test("scanShape matches readShape on mutated and truncated shape bodies", () => 
     assert.equal(scanned.id, full.id, message);
     assert.deepEqual(scanned.bounds, full.bounds, message);
     assert.deepEqual(scanned.edgeBounds, full.edgeBounds, message);
+    assert.equal(scanned.windingFlag, full.nonZero, message);
     assert.deepEqual(scanned.bitmaps, expectedBitmaps(full), message);
   }
 });

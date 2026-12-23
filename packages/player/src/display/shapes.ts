@@ -92,6 +92,25 @@ export function inside(points: number[], px: number, py: number): boolean {
   return hit;
 }
 
+/**
+ * How often the polygon runs around (px, py), a turn one way against one the
+ * other: not 0 is inside by the non-zero winding rule, odd by even-odd.
+ */
+export function windingAt(points: number[], px: number, py: number): number {
+  let turns = 0;
+  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+    const xi = points[i];
+    const yi = points[i + 1];
+    const xj = points[j];
+    const yj = points[j + 1];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      turns += yi > yj ? 1 : -1;
+    }
+  }
+
+  return turns;
+}
+
 // The running box of extent: one for every call, as bounds are asked of every drawn shape.
 const box = new Float64Array(4);
 
@@ -452,16 +471,6 @@ export interface Close {
   y: number;
 }
 
-/** The polygon's orientation: 1 clockwise on a y-down screen, -1 the other way, 0 for no area. */
-export function orientation(points: number[]): number {
-  let area = 0;
-  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
-    area += points[j] * points[i + 1] - points[i] * points[j + 1];
-  }
-
-  return Math.sign(area);
-}
-
 interface Edge {
   x0: number;
   y0: number;
@@ -611,6 +620,7 @@ export function shapeLayers(
   bitmap: (id: number) => BitmapCharacter | null = () => null,
 ): ShapeLayer[] {
   const layers: ShapeLayer[] = [];
+  const winding: Winding = shape.nonZero ? "nonZero" : "evenOdd";
   // A bitmap fill's bitmap, its matrix from twips to pixels; one the SWF lacks stays the SWF's fill.
   const paint = (fill: Fill): Paint => {
     if (fill.type === "linear" || fill.type === "radial" || fill.type === "focal") {
@@ -666,7 +676,7 @@ export function shapeLayers(
     const layer: ShapeLayer = { fills: [], strokes: [] };
     for (const [i, fill] of fills.entries()) {
       if (fillEdges[i].length) {
-        layer.fills.push({ fill, contours: contours(fillEdges[i]), winding: "evenOdd" });
+        layer.fills.push({ fill, contours: contours(fillEdges[i]), winding });
       }
     }
 
@@ -693,7 +703,9 @@ export function shapeLayers(
     }
 
     if (fill0 !== fill1 && fill0 > 0 && fill0 <= fills.length) {
-      fillEdges[fill0 - 1].push(reversed(e));
+      // Even-odd asks only that a contour's edges join. Non-zero counts each the way it is drawn
+      // in Flash, whichever side its fill is on (the avm1-shape-winding cases).
+      fillEdges[fill0 - 1].push(shape.nonZero ? e : reversed(e));
     }
 
     if (line > 0 && line <= lines.length) {
