@@ -54,6 +54,17 @@ export function bindLibrary(s: Scripting, swf: Swf, library: Library): void {
       return;
     }
 
+    // With what other clips' frames placed and is not made yet: Flash walks the display list
+    // once for all of it, not the goto's own first (`child-errors`).
+    if (placed.length > 0 && s.toConstruct.length > 0) {
+      for (const { display, character } of placed.splice(0)) {
+        s.toConstruct.push({ display, character, library });
+      }
+
+      constructPending(s);
+      return;
+    }
+
     s.placing.push(goto);
     try {
       constructGoto(s, goto);
