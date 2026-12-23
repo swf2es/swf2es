@@ -1884,10 +1884,21 @@ actions, the latest load's first: the frame's queue runs out first, so
 the frames its gotos entered have run their actions too (adl: a first
 frame that sends a clip to a frame that stops it, then an onLoadInit
 that sends it back to play, leaves it playing; Ruffle queues onLoadInit
-before those frames, which stop it again). A clip removed before its load arrives
-takes nothing; one unloaded meanwhile tells onLoadStart as it arrives,
-and no more (adl's `load_cancel_*`, which Ruffle fails); one whose
-listener removes or unloads it is told no more after that listener.
+before those frames, which stop it again).
+
+A load goes by its clip's path, as an unload does (Flash Player 32's
+projector, over HTTP): into what is there as its answer begins, the clip
+it was asked into or one a script has made there since, and nowhere, its
+listeners told nothing, where that clip was removed or renamed and none
+was made. So a preloader can remove its holder, make it again and load
+into it in one go, though the holder's name still finds the old clip for
+that frame where that has an `onUnload`. Nothing there as the actions
+that asked end, a frame's or a button event's, and the load is lost,
+whatever is made there later. `loadVariables` into a clip goes the same
+way. Once its answer has begun, a load keeps to its clip. One unloaded
+before its load arrives tells onLoadStart as it arrives, and no more
+(adl's `load_cancel_*`, which Ruffle fails); one whose listener removes
+or unloads it is told no more after that listener.
 
 A clip's clip actions are the blocks of the SWF whose timeline placed it,
 and run by its version: an imported clip's are the importer's, or the
@@ -2183,28 +2194,32 @@ AVM1, so nothing is expected from it.
   inline caches for names; each is to be measured on the corpus's
   heaviest SWFs and kept only for a gain that repeats.
 - **Loading.** Flash's loading state between the call and the arrival
-  (`_currentframe` 0: the corpus's `movieclip_state_values`); a load
-  into level 0 keeps the first SWF's stage size and frame rate, where
-  Flash and Ruffle take the new main movie's; the per-version
-  prototypes and `_global`s a SWF of one version sees of another
-  (`global_swf6_7_8`); a clip that `unloadMovie` emptied keeps the
-  library it showed, and what that imported, until another movie fills
-  it; an unloaded level, which Flash Player 32 takes away with no
-  `onUnload`, stays, empty; where what a load replaces has an
-  `onUnload` or an onClipEvent (unload), Flash runs it after
-  onLoadComplete, the old variables there until then, and tells no
+  (`_currentframe` 0: the corpus's `movieclip_state_values`), as over
+  HTTP it empties the clip once the actions that asked end, be the clip
+  renamed after that, where here it shows what it did until the load
+  arrives; a load into a text field's path, which Flash makes a clip;
+  two loads into one clip, or a load and then an unload before its
+  answer begins, where over HTTP Flash has every load arrive, the last
+  answer staying; a load into level 0 keeps the first SWF's stage size
+  and frame rate, where Flash and Ruffle take the new main movie's; the
+  per-version prototypes and `_global`s a SWF of one version sees of
+  another (`global_swf6_7_8`); a clip that `unloadMovie` emptied keeps
+  the library it showed, and what that imported, until another movie
+  fills it; an unloaded level, which Flash Player 32 takes away with no
+  `onUnload`, stays, empty; where what a load replaces has an `onUnload`
+  or an onClipEvent (unload), Flash runs it after onLoadComplete for a
+  file on disk, the old variables there until then, and tells no
   onLoadInit, where here it runs before onLoadStart; in an unload Flash
   has taken the children without a handler of their own by then; a
   reference from before a clip was emptied or filled finds nothing in
   Flash once that clip is renamed, be it before or after, and the clip
-  here;
-  `onLoadProgress` while a SWF streams in, and "LoadNeverCompleted",
-  which a fetch of all or nothing never gives; `System.useCodepage`'s
-  guess of a file's encoding; and a frame that imports, past the first:
-  Flash halts there until the SWF has come (the projector), which here
-  comes before the first frame. attachMovie of a name that is no
-  sprite's (a shape's, a bitmap's) gives the clip it is called on in
-  Flash (the projector), and undefined here.
+  here; `onLoadProgress` while a SWF streams in, and
+  "LoadNeverCompleted", which a fetch of all or nothing never gives;
+  `System.useCodepage`'s guess of a file's encoding; and a frame that
+  imports, past the first: Flash halts there until the SWF has come (the
+  projector), which here comes before the first frame. attachMovie of a
+  name that is no sprite's (a shape's, a bitmap's) gives the clip it is
+  called on in Flash (the projector), and undefined here.
 - **Events.** `initialize` clip events and DoInitAction blocks of one frame
   of a SWF without imports run in the order of their tags in Flash (adl),
   and here all the `initialize` events first; a key's go to the clips the newest first in

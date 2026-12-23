@@ -717,3 +717,93 @@ this.onEnterFrame = function () {
     "_level0.unseen2",
   ]);
 });
+
+test("a load goes into what is at its clip's path as its answer comes, a clip made there since too, and nowhere if none was there as its actions ended", async () => {
+  // As Flash Player 32's projector traces it, the answers 300 ms late.
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const served = files({
+    "child.swf": movie(`marker = "child"; stop();`),
+    "vars.txt": new TextEncoder().encode("marker=vars"),
+  });
+  const played = await play(
+    `var heard = 0;
+var loader = new MovieClipLoader();
+loader.addListener({onLoadStart: function () { heard++; }});
+var make = function (name, depth) {
+  createEmptyMovieClip(name, depth).onUnload = function () { };
+};
+var names = ["again", "later", "taken", "renamed", "lost", "told", "untold"];
+for (var i = 0; i < names.length; i++) {
+  make(names[i], i + 1);
+}
+var frames = 0;
+this.onEnterFrame = function () {
+  frames++;
+  if (frames == 2) {
+    again.removeMovieClip();
+    make("again", 11);
+    loader.loadClip("child.swf?ms=300", again);
+    later.loadMovie("child.swf?ms=300");
+    taken.loadMovie("child.swf?ms=300");
+    loader.loadClip("child.swf?ms=300", renamed);
+    lost.loadMovie("child.swf?ms=300");
+    lost.removeMovieClip();
+    told.loadVariables("vars.txt?ms=300");
+    untold.loadVariables("vars.txt?ms=300");
+    untold.removeMovieClip();
+  }
+  if (frames == 3) {
+    later.removeMovieClip();
+    make("later", 12);
+    taken._name = "taken2";
+    make("taken", 13);
+    renamed._name = "renamed2";
+    told.removeMovieClip();
+    make("told", 14);
+  }
+  if (frames == 4) {
+    make("lost", 15);
+    make("untold", 16);
+  }
+  if (frames == 20) {
+    names.push("taken2", "renamed2");
+    for (var i = 0; i < names.length; i++) {
+      var clip = _root[names[i]];
+      trace(names[i] + " " + clip.getDepth() + " " + clip.marker);
+    }
+    trace(heard);
+  }
+};`,
+    {
+      fetch: async (request) => {
+        await answered;
+        return served(request);
+      },
+    },
+  );
+  for (let i = 0; i < 5; i++) {
+    played.player.tick();
+  }
+
+  answer();
+  await played.deliver();
+  for (let i = 5; i < 20; i++) {
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), [
+    "again 11 child",
+    "later 12 child",
+    "taken 13 child",
+    "renamed undefined undefined",
+    "lost 15 undefined",
+    "told 14 vars",
+    "untold 16 undefined",
+    "taken2 3 undefined",
+    "renamed2 4 undefined",
+    "1",
+  ]);
+});
