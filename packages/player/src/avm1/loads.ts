@@ -101,9 +101,21 @@ export function queryVariables(url: string): [name: string, value: string][] {
   return [...new URLSearchParams(path.slice(at + 1))];
 }
 
+/**
+ * Where a load goes, a movie's or loadVariables': what is at its clip's
+ * path as its answer comes, the clip it was asked into or one made there
+ * since (Flash Player 32).
+ */
+export interface Destination {
+  readonly path: NamePath;
+  /** Whether nothing was there once the actions that asked had run: it goes nowhere then. */
+  lost: boolean;
+}
+
 /** A load of loadMovie's or MovieClipLoader's, from when it is asked until it is done with. */
 interface MovieLoad {
-  /** The clip it fills: the target's, or a level's. */
+  readonly to: Destination;
+  /** The clip it fills, once `started`; before that the one it was asked into. */
   target: MovieClip;
   /** The MovieClipLoader whose listeners hear of it; null for loadMovie's. */
   loader: avm1.Avm1Object | null;
@@ -169,8 +181,10 @@ export class MovieLoads {
    * order asked.
    */
   private readonly arrivals = new WeakMap<object, Promise<void>>();
-  /** Where the clips scripts asked to unload since unloadsAsked last ran were, in order. */
+  /** Where the clips scripts asked to unload since actionsRan last ran were, in order. */
   private unloads: NamePath[] = [];
+  /** Where the loads asked since then go. */
+  private asked: Destination[] = [];
 
   constructor(
     private readonly movie: Avm1,
@@ -230,9 +244,10 @@ export class MovieLoads {
     form: avm1.UrlForm | null,
     loader: avm1.Avm1Object | null,
   ): void {
+    const to = this.destination(target);
     // A load into a clip that another is under way into replaces it, which tells nothing.
     for (const earlier of this.movieLoads) {
-      if (earlier.target === target && earlier.status === "pending") {
+      if (earlier.status === "pending" && this.into(earlier, target, to.path)) {
         earlier.status = "done";
       }
     }
@@ -242,6 +257,7 @@ export class MovieLoads {
         ? { url, method: "GET" as const, headers: [], body: null }
         : formRequest(url, form.method, form.vars);
     const load: MovieLoad = {
+      to,
       target,
       loader,
       url: this.movie.net.resolve(url),
@@ -318,7 +334,7 @@ export class MovieLoads {
     let length = 0;
     return {
       open: () => {
-        if (this.first(load)) {
+        if (this.first(load) && this.aim(load)) {
           this.begin(load);
         }
       },
@@ -339,6 +355,49 @@ export class MovieLoads {
         this.progressed(load, loaded, last ? loaded : length || total);
       },
     };
+  }
+
+  /** Where a load asked into `d` now goes. */
+  destination(d: DisplayObject): Destination {
+    const to = { path: this.pathOf(d), lost: false };
+    this.asked.push(to);
+    return to;
+  }
+
+  /** What a load for `to` whose answer comes now goes into, null for nothing. */
+  find(to: Destination): DisplayObject | null {
+    return to.lost ? null : this.at(to.path);
+  }
+
+  private pathOf(d: DisplayObject): NamePath {
+    return namePathOf(d, (o) => this.movie.levelOf(o));
+  }
+
+  /** What is at `path` now: a clip removed, but kept its frame for unload handlers, is passed by. */
+  private at(path: NamePath): DisplayObject | null {
+    return atNamePath(
+      path,
+      (n) => this.movie.level(n),
+      this.movie.version > 6,
+      (child) => !nativeOf(child)?.pending,
+    );
+  }
+
+  /** Whether `load` goes into `d`, whose path is `path`: that is by its path until its answer begins. */
+  private into(load: MovieLoad, d: MovieClip, path: NamePath): boolean {
+    return load.started ? load.target === d : samePath(load.to.path, path);
+  }
+
+  /** `load`'s answer begins: its target is found, or it is done with, no listener told. */
+  private aim(load: MovieLoad): boolean {
+    const d = this.find(load.to);
+    if (!(d instanceof MovieClip)) {
+      load.status = "done";
+      return false;
+    }
+
+    load.target = d;
+    return true;
   }
 
   /** Whether no load asked before `load` into its clip, or by its loader, is still under way. */
@@ -381,7 +440,7 @@ export class MovieLoads {
     const target = load.target;
     // A load gives its clip to scripts, listeners or none: references keep the path it has now.
     const face = give(target) ?? undefined;
-    const others = this.unloads.filter((path) => this.unloadAt(path) !== target);
+    const others = this.unloads.filter((path) => this.at(path) !== target);
     if (others.length < this.unloads.length) {
       this.unloads = others;
       this.unloaded(target);
@@ -416,6 +475,10 @@ export class MovieLoads {
    * told; one a listener removes or unloads is told no more.
    */
   private arrived(load: MovieLoad, arrived: Arrived): void {
+    if (!load.started && !this.aim(load)) {
+      return;
+    }
+
     const target = load.target;
     const face = give(target) ?? undefined;
     const over = () => load.status !== "pending" || this.movie.removed(target);
@@ -577,37 +640,32 @@ export class MovieLoads {
       return;
     }
 
+    const path = this.pathOf(d);
     // One under way tells of its start as it arrives; one arrived has no onLoadInit.
     for (const load of this.movieLoads) {
-      if (load.target === d && load.status === "pending") {
+      if (load.status === "pending" && this.into(load, d, path)) {
         load.status = "cancelled";
       } else if (load.target === d && load.status === "loaded") {
         load.status = "done";
       }
     }
 
-    const path = namePathOf(d, (o) => this.movie.levelOf(o));
     if (!this.unloads.some((p) => samePath(p, path))) {
       this.unloads.push(path);
     }
   }
 
-  /** The clip an unload asked at `path` empties now: one removed, but kept its frame for unload handlers, is none. */
-  private unloadAt(path: NamePath): MovieClip | null {
-    const d = atNamePath(
-      path,
-      (n) => this.movie.level(n),
-      this.movie.version > 6,
-      (child) => !nativeOf(child)?.pending,
-    );
-    return d instanceof MovieClip ? d : null;
-  }
-
   /**
-   * A frame's actions have run, or a button event's: the clips now where
-   * scripts asked to unload one since the last did are emptied, in order.
+   * A frame's actions have run, or a button event's: a load they asked is
+   * lost where nothing is at its clip's path by now, and the clips now
+   * where they asked to unload one are emptied, in order.
    */
-  unloadsAsked(): void {
+  actionsRan(): void {
+    for (const to of this.asked) {
+      to.lost = this.at(to.path) === null;
+    }
+
+    this.asked.length = 0;
     if (this.unloads.length === 0) {
       return;
     }
@@ -616,8 +674,8 @@ export class MovieLoads {
     const asked = this.unloads;
     this.unloads = [];
     for (const path of asked) {
-      const d = this.unloadAt(path);
-      if (d !== null) {
+      const d = this.at(path);
+      if (d instanceof MovieClip) {
         this.unloaded(d);
       }
     }

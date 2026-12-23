@@ -514,7 +514,7 @@ export class Avm1Input implements InputState {
       // but not for a field's; a keyPress's, and Enter's or Space's press of what has the focus,
       // wait for the frame's end.
       if (events.some(([d]) => !(d instanceof TextObject))) {
-        this.movie.unloadsAsked();
+        this.movie.actionsRan();
       }
     } finally {
       this.movie.timers.end();
