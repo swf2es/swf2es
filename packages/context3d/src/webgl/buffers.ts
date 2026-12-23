@@ -54,6 +54,38 @@ const EMPTY_INDICES = new Uint16Array(0);
 const MAX_SCRATCH_FLOATS = 1 << 20;
 const MAX_SCRATCH_INDICES = 1 << 21;
 
+/**
+ * `length` Numbers in order into `data`, sixteen at a time: a batch renderer's vertices are
+ * hundreds of thousands a frame, and one by one the loop itself takes a fifth of the time.
+ */
+function copyFloats(data: Float32Array, values: ArrayLike<number>, length: number): void {
+  const whole = length - (length % 16);
+  let i = 0;
+  while (i < whole) {
+    data[i] = values[i];
+    data[i + 1] = values[i + 1];
+    data[i + 2] = values[i + 2];
+    data[i + 3] = values[i + 3];
+    data[i + 4] = values[i + 4];
+    data[i + 5] = values[i + 5];
+    data[i + 6] = values[i + 6];
+    data[i + 7] = values[i + 7];
+    data[i + 8] = values[i + 8];
+    data[i + 9] = values[i + 9];
+    data[i + 10] = values[i + 10];
+    data[i + 11] = values[i + 11];
+    data[i + 12] = values[i + 12];
+    data[i + 13] = values[i + 13];
+    data[i + 14] = values[i + 14];
+    data[i + 15] = values[i + 15];
+    i += 16;
+  }
+  while (i < length) {
+    data[i] = values[i];
+    i++;
+  }
+}
+
 function uploadBuffer(
   ctx: WebGLContext3D,
   buffer: Buffer3D,
@@ -114,9 +146,7 @@ function uploadBuffer(
       data = new Float32Array(Math.max(length, data.length * 2));
     }
 
-    for (let i = 0; i < length; i++) {
-      data[i] = values[i];
-    }
+    copyFloats(data, values, length);
 
     uploaded(state, start, amount);
     if (state.wide) {
