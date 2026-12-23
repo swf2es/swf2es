@@ -1194,7 +1194,8 @@ clip as target and `this`, and from SWF 6 the methods of the same names
 `__resolve`, run after it; `initialize`, `construct`, `keyPress` and
 `data` have none. A clip gets its `load` as it enters its first frame,
 before its tags run, and its `enterFrame` each frame after, before it
-plays, whether it plays or not.
+plays, whether it plays or not, and while it is empty of frames too,
+unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
 
 What adl traces of them at SWF 5 to 8 (the `avm1-events-swf*`,
 `avm1-construct-swf*`, `avm1-depths-swf*` and `avm1-initclip` cases), and

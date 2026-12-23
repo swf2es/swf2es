@@ -1239,15 +1239,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
           continue;
         }
 
-        // A clip a load has just filled enters its first frame, its load event its first;
-        // one of no frames, unloaded or in error, stays before it.
-        if (clip.currentFrame === 0) {
-          if (clip.totalFrames > 0) {
-            clip.enterFirstFrame();
-          }
-        } else {
+        // A clip a load has just filled enters its first frame, its load event its first; one
+        // of no frames, unloaded or in error, stays before it, but has its event (Flash Player 32).
+        if (clip.currentFrame !== 0) {
           this.dispatch(clip, ClipEvent.enterFrame);
           clip.advance();
+        } else if (clip.totalFrames > 0) {
+          clip.enterFirstFrame();
+        } else {
+          this.dispatch(clip, ClipEvent.enterFrame);
         }
 
         if (this.halted) {
