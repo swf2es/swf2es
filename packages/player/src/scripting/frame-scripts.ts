@@ -202,7 +202,12 @@ function runClipScript(s: Scripting, o: MovieClip): boolean {
 
   const frame = o.queuedGoto;
   o.queuedGoto = null;
-  o.playing = o.queuedPlay;
+  if (o.queuedPlay) {
+    o.play();
+  } else {
+    o.playing = false;
+  }
+
   o.gotoFrame(frame);
   // A goto of its own happens once its script returned: what it places
   // is made at once, though another clip's script is running around it.

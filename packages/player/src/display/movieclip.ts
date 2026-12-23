@@ -182,6 +182,13 @@ export class MovieClip extends Container {
   /** Whether that goto plays or stops the clip, as it happens, not as it is asked for. */
   queuedPlay = false;
   /**
+   * What isPlaying says, which Flash keeps apart from whether the playhead
+   * moves: false till a script's play(), or its goto that plays, on a clip
+   * of more than one frame, and again from stop() on; a goto that stops
+   * the clip leaves it as it is (`clips-playing`).
+   */
+  saysPlaying = false;
+  /**
    * When Flash made it, a serial, which has the last made advance first
    * (display/advance.ts): its own, but for one a timeline placed, which
    * Flash makes with its first frame's children before it goes on to the
@@ -376,8 +383,29 @@ export class MovieClip extends Container {
     }
   }
 
+  /** A script's play(), or its goto that plays. */
+  play(): void {
+    this.playing = true;
+    this.saysPlaying = this.totalFrames > 1;
+  }
+
+  /** A script's stop(), not its goto that stops. */
+  stop(): void {
+    this.playing = false;
+    this.saysPlaying = false;
+  }
+
   get totalFrames(): number {
     return this.timeline.frameCount;
+  }
+
+  /**
+   * Whether it is an AS3 script's own, of no symbol: it has no frames to be
+   * on, its currentFrame 0 whatever its gotos, and runs no frame script
+   * (`clips-playing`).
+   */
+  get plain(): boolean {
+    return this.timeline === EMPTY_TIMELINE && !this.library.avm1;
   }
 
   /** The frame's sounds, where it has any and something plays them. */
@@ -552,6 +580,10 @@ export class MovieClip extends Container {
    * a script's goto, at once.
    */
   gotoFrame(frame: number, looping = false): void {
+    if (this.plain) {
+      return;
+    }
+
     const target = Math.max(1, Math.min(frame, this.totalFrames));
     const from = this.currentFrame;
     const rewind = target < from;
@@ -880,7 +912,7 @@ export class MovieClip extends Container {
 
   /** The first frame's children placed, to be made alive by enterFirstFrame; once. */
   placeFirstFrame(): void {
-    if (this.currentFrame !== 0) {
+    if (this.currentFrame !== 0 || this.plain) {
       return;
     }
 

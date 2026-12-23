@@ -146,6 +146,31 @@ function advanceOrder(abc: Uint8Array): Uint8Array {
   });
 }
 
+// A root of 5 frames, and symbols of three frames and of one, for scripts/ClipsPlaying.as.
+function clipsPlaying(abc: Uint8Array): Uint8Array {
+  const show = w.showFrame();
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 5,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 3, [show, show, show, w.end()]),
+      w.sprite(2, 1, [show, w.end()]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "Main"],
+        [1, "Three"],
+        [2, "One"],
+      ]),
+      ...Array.from({ length: 5 }, () => show),
+      w.end(),
+    ],
+  });
+}
+
 // A linked clip has a button whose up state is a clip. Constructing that
 // button runs its state scripts before the linked clip finishes constructing.
 function buttonFirstFrame(abc: Uint8Array): Uint8Array {
@@ -2208,6 +2233,17 @@ export const timelineCases: PlayerCase[] = [
     swf: advanceOrder,
     script: "AdvanceOrder",
     frames: 24,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // Its gotos each run a frame's events, which adl counts as frames.
+    name: "clips-playing",
+    swf: clipsPlaying,
+    script: "ClipsPlaying",
+    frames: 160,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

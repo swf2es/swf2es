@@ -1,0 +1,17 @@
+none: none false 1, play true 1, stop false 1, gotoAndPlay true 2, gotoAndStop false 2, nextFrame false 2, prevFrame false 1, nextScene true 1, prevScene true 1
+play: none true 1, play true 1, stop false 1, gotoAndPlay true 2, gotoAndStop true 2, nextFrame true 2, prevFrame true 1, nextScene true 1, prevScene true 1
+stop: none false 1, play true 1, stop false 1, gotoAndPlay true 2, gotoAndStop false 2, nextFrame false 2, prevFrame false 1, nextScene true 1, prevScene true 1
+gotoAndPlay: none true 2, play true 2, stop false 2, gotoAndPlay true 2, gotoAndStop true 2, nextFrame true 3, prevFrame true 1, nextScene true 1, prevScene true 1
+gotoAndStop: none false 2, play true 2, stop false 2, gotoAndPlay true 2, gotoAndStop false 2, nextFrame false 3, prevFrame false 1, nextScene true 1, prevScene true 1
+nextFrame: none false 2, play true 2, stop false 2, gotoAndPlay true 2, gotoAndStop false 2, nextFrame false 3, prevFrame false 1, nextScene true 1, prevScene true 1
+prevFrame: none false 1, play true 1, stop false 1, gotoAndPlay true 2, gotoAndStop false 2, nextFrame false 2, prevFrame false 1, nextScene true 1, prevScene true 1
+nextScene: none true 1, play true 1, stop false 1, gotoAndPlay true 2, gotoAndStop true 2, nextFrame true 2, prevFrame true 1, nextScene true 1, prevScene true 1
+prevScene: none true 1, play true 1, stop false 1, gotoAndPlay true 2, gotoAndStop true 2, nextFrame true 2, prevFrame true 1, nextScene true 1, prevScene true 1
+plain: none false 0, play false 0, stop false 0, gotoAndPlay false 0, gotoAndStop false 0, nextFrame false 0, prevFrame false 0, nextScene false 0, prevScene false 0 1 1 null
+script of of one frame
+of one frame: none false 1, play false 1, stop false 1, gotoAndPlay false 1, gotoAndStop false 1, nextFrame false 1, prevFrame false 1, nextScene false 1, prevScene false 1 1 1 null
+queued to play 2 false
+played 4 true
+queued to stop 4 false
+stopped 5 false true
+all stopped false

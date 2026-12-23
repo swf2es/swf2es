@@ -242,21 +242,24 @@ listener reads the frame before, on the clip and those it is in, and a goto
 it asks for starts from there. A goto forward runs each frame's tags so, and
 a rewind reads the frame it goes to already. What the frames placed is then
 constructed down the display list, in its children's order, whatever order
-it was placed in (`playhead-events`). The frame events are broadcasts: each
-display object that listens hears its own, on the display list or not, in
-the order the objects first listened, with no capture or bubble phase. And
-`SymbolClass` binds its classes after an eager `DoABC` has run its
-initializer, so an instance that initializer makes of a bound class has no
-timeline children, and one the constructor makes has (`init`). A goto a
-frame script asks for waits until the script returns: `currentFrame` and the
-children read as before it through the rest of the script, then the jump
-happens and the frame it lands on has its script run in the same phase
-(`gotos`), before the script of any child the jump placed, which is
-constructed with its parent already on the landing frame (`gotoChild`); a
-goto from anywhere else happens at once. All the timelines advance before
-any frame script runs, parents' scripts before their children's (`nested`);
-the clips whose scripts are to run are fixed as the phase begins, so one a
-script removes still runs its own (`loads`, `orphans`).
+it was placed in (`playhead-events`). A clip of no symbol has no timeline at
+all, and `currentFrame` 0, and `isPlaying` is what the last call that plays
+or stops the clip left, false before any (`clips-playing`). The frame events
+are broadcasts: each display object that listens hears its own, on the
+display list or not, in the order the objects first listened, with no
+capture or bubble phase. And `SymbolClass` binds its classes after an eager
+`DoABC` has run its initializer, so an instance that initializer makes of a
+bound class has no timeline children, and one the constructor makes has
+(`init`). A goto a frame script asks for waits until the script returns:
+`currentFrame` and the children read as before it through the rest of the
+script, then the jump happens and the frame it lands on has its script run
+in the same phase (`gotos`), before the script of any child the jump placed,
+which is constructed with its parent already on the landing frame
+(`gotoChild`); a goto from anywhere else happens at once. All the timelines
+advance before any frame script runs, parents' scripts before their
+children's (`nested`); the clips whose scripts are to run are fixed as the
+phase begins, so one a script removes still runs its own (`loads`,
+`orphans`).
 
 So are the scripts the walk runs. A script `addFrameScript` registers for
 the frame its clip is on while frame scripts run is not the walk's: the
