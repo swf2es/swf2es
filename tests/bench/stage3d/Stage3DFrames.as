@@ -39,10 +39,12 @@ package
 	{
 		// players.ts sets it for stage3d-read, which reads each frame back rather than the last.
 		private static const READ_EACH:Boolean = false;
-		// Empty frames to time present by, and what one takes at most, in ms, where present does
-		// not wait: the fastest displays show 360 frames a second.
-		private static const EMPTY_FRAMES:int = 60;
-		private static const EMPTY_MOST:Number = 2;
+		// Empty frames to time present by, the fastest of a few batches, as a display holds each
+		// batch back and a busy machine only some; and what a frame takes at most, in ms, where
+		// present does not wait: a display of 360 frames a second gives it 2.8.
+		private static const EMPTY_BATCHES:int = 3;
+		private static const EMPTY_FRAMES:int = 20;
+		private static const EMPTY_MOST:Number = 2.5;
 
 		private var _context:Context3D;
 		private var _scenes:Vector.<Scene>;
@@ -154,18 +156,22 @@ package
 
 		private function tryPresent():void
 		{
-			var started:Number = new Date().time;
-			for (var i:int = 0; i < EMPTY_FRAMES; i++)
+			var ms:Number = Infinity;
+			for (var batch:int = 0; batch < EMPTY_BATCHES; batch++)
 			{
-				_context.clear();
-				if (i === EMPTY_FRAMES - 1)
+				var started:Number = new Date().time;
+				for (var i:int = 0; i < EMPTY_FRAMES; i++)
 				{
-					readBack();
+					_context.clear();
+					if (i === EMPTY_FRAMES - 1)
+					{
+						readBack();
+					}
+					_context.present();
 				}
-				_context.present();
+				ms = Math.min(ms, (new Date().time - started) / EMPTY_FRAMES);
 			}
 
-			var ms:Number = (new Date().time - started) / EMPTY_FRAMES;
 			_presents = ms <= EMPTY_MOST;
 			say("present: " + ms.toFixed(2) + " ms an empty frame" + (_presents ? "" : ", held to the display, so left out"));
 		}

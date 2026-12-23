@@ -790,10 +790,10 @@ the milliseconds a frame by the Date. How that is a fair time:
 - **`present` does not wait for the display** in swf2es, which copies
   the back buffer to its canvas, nor in Ruffle, which swaps two textures:
   the page shows a frame once the script has ended. AIR's may, by the
-  driver's settings. The SWF turns `stage.vsyncEnabled` off, and times 60
-  empty frames first: the line `present:` says what one took, and where
-  it is over 2 ms, `present` is left out of the scenes, and the line says
-  so.
+  driver's settings. The SWF turns `stage.vsyncEnabled` off, and times
+  empty frames first: the line `present:` says what one took in the
+  fastest of three batches, and where it is over 2.5 ms, `present` is
+  left out of the scenes, and the line says so.
 - **No draw is skipped.** A frame's draws are hidden by the next frame's
   clear, so a lazy player or driver might leave them out, and more
   drawing would then cost next to nothing until a frame is read.
