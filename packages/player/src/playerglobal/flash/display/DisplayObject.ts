@@ -594,7 +594,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       other: Value,
     ): boolean {
       if (point) {
-        return hitsPoint(this.$display, Number(x), Number(y), !!shape, s.root);
+        return hitsPoint(this.$display, Number(x), Number(y), !!shape, s.root, s.quality);
       }
 
       const o = (other as AsObject | null)?.$display;

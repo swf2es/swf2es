@@ -1162,7 +1162,9 @@ the corpus, where it is not what Ruffle does:
   holds, whose level 0 is the AS3 movie's, the AVM1 root is taken for
   it.
 - `hitTest(x, y)` is in the root's space against the clip's bounds on the
-  stage, `localToGlobal` and `globalToLocal` work in twips, rounding as
+  stage, `hitTest(x, y, true)` against a sample of what it draws, as AS3's
+  `hitTestPoint` ([rendering](architecture/rendering.md#bounds-and-hit-tests)),
+  `localToGlobal` and `globalToLocal` work in twips, rounding as
   Flash's matrices do; `getBounds` of nothing is 6710886.35 each way, and
   in another clip's space 6710886.4 for good once code of SWF 8, or any
   code under a root of SWF 8, has called `getBounds` or `getRect`.

@@ -153,6 +153,7 @@ export function chordsOf(glyph: Glyph, tolerance: number): number[] {
     fills: [{ type: "solid" as const, color: 0xffffffff }],
     lines: [],
     records: glyph.records,
+    nonZero: false,
     truncated: false,
   };
   const layers = shapeLayers(shape);

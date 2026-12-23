@@ -695,6 +695,16 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Which points hit a rectangle's edges and a line's, at each quality (scripts/HitEdges.as).
+    name: "hit-edges",
+    swf: (abc) => bare(abc, 2, "HitEdges", 60, 60),
+    script: "HitEdges",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     // Drawn bitmaps unshown for longer than an idle texture is kept, then read and shown
     // (scripts/DrawIdle.as).
     name: "draw-idle",

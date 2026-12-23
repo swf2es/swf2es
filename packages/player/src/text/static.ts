@@ -97,6 +97,7 @@ function outlineOf(glyph: Glyph): Path[] {
       fills: [{ type: "solid" as const, color: 0xffffffff }],
       lines: [],
       records: glyph.records,
+      nonZero: false,
       truncated: false,
     };
     contours = shapeLayers(shape).flatMap((layer) => layer.fills.flatMap((f) => f.contours));

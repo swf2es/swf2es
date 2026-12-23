@@ -659,7 +659,8 @@ function shapeOf(
     version,
     bitmaps,
   );
-  if (!bitmaps) {
+  // Nor one that asks for a winding rule, which its SWF's version decides whether it gets.
+  if (!bitmaps && !shape.windingFlag) {
     share(sharedShapes, hash, { tag: source, shape: character.weak });
     sharedGone.register(character, { hash, tag: source });
   }

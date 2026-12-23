@@ -1208,7 +1208,7 @@ export function movieClipClass(movie: Movie): {
         const stage = movie.root.parent;
         const [sx, sy] = apply(toStage(movie.root, stage), x, y);
         if (shape) {
-          return hitsPoint(clip, sx, sy, true, stage);
+          return hitsPoint(clip, sx, sy, true, stage, movie.quality);
         }
 
         const r = shownBounds(clip);

@@ -1,0 +1,75 @@
+HIGH box 20 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+HIGH line 20 x 19..22 y 18..21
+HIGH box 20.1 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+HIGH line 20.1 x 19..22 y 18..21
+HIGH box 20.2 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+HIGH line 20.2 x 19..22 y 19..22
+HIGH box 20.3 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+HIGH line 20.3 x 19..22 y 19..22
+HIGH box 20.45 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+HIGH line 20.45 x 19..22 y 19..22
+HIGH box 20.6 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+HIGH line 20.6 x 19..22 y 19..22
+HIGH box 20.7 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+HIGH line 20.7 x 19..22 y 19..22
+HIGH box 20.8 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+HIGH line 20.8 x 19..22 y 19..22
+HIGH box 20.95 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+HIGH line 20.95 x 20..23 y 19..22
+MEDIUM box 20 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+MEDIUM line 20 x 19..22 y 18..21
+MEDIUM box 20.1 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+MEDIUM line 20.1 x 19..22 y 18..21
+MEDIUM box 20.2 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+MEDIUM line 20.2 x 19..22 y 18..21
+MEDIUM box 20.3 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+MEDIUM line 20.3 x 19..22 y 19..22
+MEDIUM box 20.45 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+MEDIUM line 20.45 x 19..22 y 19..22
+MEDIUM box 20.6 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+MEDIUM line 20.6 x 19..22 y 19..22
+MEDIUM box 20.7 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+MEDIUM line 20.7 x 19..22 y 19..22
+MEDIUM box 20.8 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+MEDIUM line 20.8 x 20..23 y 19..22
+MEDIUM box 20.95 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+MEDIUM line 20.95 x 20..23 y 19..22
+LOW box 20 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+LOW line 20 x 19..22 y 18..21
+LOW box 20.1 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+LOW line 20.1 x 19..22 y 18..21
+LOW box 20.2 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+LOW line 20.2 x 19..22 y 18..21
+LOW box 20.3 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+LOW line 20.3 x 19..22 y 18..21
+LOW box 20.45 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+LOW line 20.45 x 19..22 y 18..21
+LOW box 20.6 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+LOW line 20.6 x 20..23 y 19..22
+LOW box 20.7 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+LOW line 20.7 x 20..23 y 19..22
+LOW box 20.8 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+LOW line 20.8 x 20..23 y 19..22
+LOW box 20.95 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+LOW line 20.95 x 20..23 y 19..22
+BEST box 20 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+BEST line 20 x 19..22 y 18..21
+BEST box 20.1 x 21..30 y 20..29 between 20.6..30.35 19.6..29.35
+BEST line 20.1 x 19..22 y 18..21
+BEST box 20.2 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+BEST line 20.2 x 19..22 y 19..22
+BEST box 20.3 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+BEST line 20.3 x 19..22 y 19..22
+BEST box 20.45 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+BEST line 20.45 x 19..22 y 19..22
+BEST box 20.6 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+BEST line 20.6 x 19..22 y 19..22
+BEST box 20.7 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+BEST line 20.7 x 19..22 y 19..22
+BEST box 20.8 x 21..30 y 21..30 between 20.6..30.35 20.6..30.35
+BEST line 20.8 x 19..22 y 19..22
+BEST box 20.95 x 22..31 y 21..30 between 21.6..31.35 20.6..30.35
+BEST line 20.95 x 20..23 y 19..22
+round 14..37 14..36 15..36
+none 19..32 19..32 19..32
+square 14..37 14..37 14..37

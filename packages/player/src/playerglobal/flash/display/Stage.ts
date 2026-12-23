@@ -291,24 +291,27 @@ export function stageNatives(s: Scripting): avm2.Natives {
       return vectorOf("flash.media::StageVideo", []);
     }
 
-    /** Flash's four, each of which fails to get a Context3D, as Flash without a GPU (Stage3D.ts). */
+    /**
+     * Flash's four, each of which fails to get a Context3D, as Flash without
+     * a GPU (Stage3D.ts); one Vector, which what a script pushes stays in.
+     */
     get stage3Ds(): Value {
-      stage3Ds ??= [0, 1, 2, 3].map(() =>
-        s.rt.constructNative(s.rt.classNamed("flash.display::Stage3D")),
+      stage3Ds ??= vectorOf(
+        "flash.display::Stage3D",
+        [0, 1, 2, 3].map(() => s.rt.constructNative(s.rt.classNamed("flash.display::Stage3D"))),
       );
-      return vectorOf("flash.display::Stage3D", stage3Ds, true);
+      return stage3Ds;
     }
   }
 
   let colorCorrection = "default";
-  let stage3Ds: Value[] | null = null;
+  let stage3Ds: Value = null;
 
   /** A Vector of the named class holding `values`. */
-  const vectorOf = (name: string, values: Value[], fixed = false): Value => {
+  const vectorOf = (name: string, values: Value[]): Value => {
     const cls = s.rt.applyType(s.rt.classNamed("__AS3__.vec::Vector"), [s.rt.classNamed(name)]);
     const o = cls.$it.instance();
     o.$a = [...values];
-    o.$fixed = fixed;
     return o;
   };
 

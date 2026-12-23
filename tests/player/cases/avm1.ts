@@ -2977,6 +2977,194 @@ function avm1Depths(version: number): Uint8Array {
   );
 }
 
+/**
+ * Which whole points of a row and a column hit a rectangle's edges and a
+ * line's by the shape, their edges at places within a pixel, at each
+ * _quality, and points between pixels; then a line past its ends by its caps.
+ */
+function avm1HitEdges(version: number): Uint8Array {
+  return avm1Swf(
+    version,
+    [],
+    [
+      [
+        as1(
+          `var shape = _root.createEmptyMovieClip("shape", 1);
+function run(across, other, step, from) {
+  var first = "none";
+  var last = "";
+  for (var i = 0; i * step < 40; i++) {
+    var at = 10 + from + i * step;
+    if (across ? shape.hitTest(at, other, true) : shape.hitTest(other, at, true)) {
+      if (first == "none") { first = at; }
+      last = at;
+    }
+  }
+  return first + ".." + last;
+}
+function line(width, x1, y1, x2, y2) {
+  shape.clear();
+  shape.lineStyle(width, 0, 100);
+  shape.moveTo(x1, y1);
+  shape.lineTo(x2, y2);
+}
+var places = [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.7, 0.8, 0.95];
+var qualities = ["HIGH", "MEDIUM", "LOW", "BEST"];
+for (var q = 0; q < 4; q++) {
+  _quality = qualities[q];
+  for (var i = 0; i < places.length; i++) {
+    var at = 20 + places[i];
+    shape.clear();
+    shape.beginFill(0, 100);
+    shape.moveTo(at, at);
+    shape.lineTo(at + 10, at);
+    shape.lineTo(at + 10, at + 10);
+    shape.lineTo(at, at + 10);
+    shape.lineTo(at, at);
+    shape.endFill();
+    trace(_quality + " box " + at + " x " + run(true, 25, 1, 0) + " y " + run(false, 25, 1, 0) +
+      " between " + run(true, 25, 0.25, 0.1) + " " + run(false, 25, 0.25, 0.1));
+    line(4, at, 0, at, 50);
+    var x = run(true, 25, 1, 0);
+    line(4, 0, at, 50, at);
+    trace(_quality + " line " + at + " x " + x + " y " + run(false, 25, 1, 0));
+  }
+}
+_quality = "HIGH";
+var caps = ["round", "none", "square"];
+for (i = 0; i < 3; i++) {
+  shape.clear();
+  shape.lineStyle(10, 0, 100, false, "normal", caps[i], "round", 3);
+  shape.moveTo(18, 25);
+  shape.lineTo(32, 25);
+  trace(caps[i] + " " + run(true, 25, 1, 0) + " " + run(true, 23, 1, 0) + " " + run(true, 28, 1, 0));
+}`,
+          version,
+        ),
+      ],
+      [],
+    ],
+  );
+}
+
+// Shapes whose contours lie over each other, drawn by DefineShape4s without (above) and with
+// (below) the flag that asks for the non-zero winding rule: squares nested the same way round
+// and the other, a star by its right side's fill and by its left's, a square nested by its left
+// side's fill, a square of another fill on it, two circles that overlap, and three squares, the
+// innermost the other way round. The script hit-tests each.
+function avm1ShapeWinding(version: number): Uint8Array {
+  const ring = (inset: number, back = false): w.PathCommand[] => {
+    const [a, b] = [inset * 20, (60 - inset) * 20];
+    const corners: [number, number][] = [
+      [a, a],
+      [b, a],
+      [b, b],
+      [a, b],
+      [a, a],
+    ];
+    const [first, ...rest] = back ? corners.reverse() : corners;
+    return [{ move: first }, ...rest.map((line): w.PathCommand => ({ line }))];
+  };
+  const star = Array.from({ length: 6 }, (_, i): [number, number] => {
+    const turn = ((i * 2) / 5) * 2 * Math.PI;
+    return [Math.round(600 + 580 * Math.sin(turn)), Math.round(600 - 580 * Math.cos(turn))];
+  });
+  const starred: w.PathCommand[] = [
+    { move: star[0] },
+    ...star.slice(1).map((line): w.PathCommand => ({ line })),
+  ];
+  const circle = (x: number): w.PathCommand[] => {
+    const at = (r: number, i: number): [number, number] => [
+      Math.round(x + r * Math.cos((i * Math.PI) / 8)),
+      Math.round(600 + r * Math.sin((i * Math.PI) / 8)),
+    ];
+    const r = 380;
+    return [
+      { move: at(r, 0) },
+      ...Array.from({ length: 8 }, (_, i): w.PathCommand => {
+        const [cx, cy] = at(r / Math.cos(Math.PI / 8), 2 * i + 1);
+        return { curve: [cx, cy, ...at(r, (2 * i + 2) % 16)] };
+      }),
+    ];
+  };
+  const cells: w.ShapeSpec["paths"][] = [
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(15, true) },
+    ],
+    [{ fill1: 1, commands: starred }],
+    [{ fill1: 0, fill0: 1, commands: starred }],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 0, fill0: 1, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 2, commands: ring(15) },
+    ],
+    [
+      { fill1: 1, commands: circle(400) },
+      { fill1: 1, commands: circle(800) },
+    ],
+    [
+      { fill1: 1, commands: ring(0) },
+      { fill1: 1, commands: ring(10) },
+      { fill1: 1, commands: ring(20, true) },
+    ],
+  ];
+  const rows = [false, true];
+  return w.swf({
+    version,
+    width: 525,
+    height: 135,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      ...rows.flatMap((nonZero, row) =>
+        cells.map((paths, i) =>
+          w.shape({
+            id: 1 + row * cells.length + i,
+            bounds: [0, 1200, 0, 1200],
+            fills: [0xff2860c0, 0xffe09020],
+            paths,
+            version: 4,
+            nonZero,
+          }),
+        ),
+      ),
+      ...rows.flatMap((_, row) =>
+        cells.map((_, i) =>
+          w.place({
+            depth: 1 + row * cells.length + i,
+            character: 1 + row * cells.length + i,
+            matrix: { tx: (5 + i * 65) * 20, ty: (5 + row * 65) * 20 },
+          }),
+        ),
+      ),
+      as1(
+        `for (var row = 0; row < 2; row++) {
+  for (var i = 0; i < ${cells.length}; i++) {
+    var line = "";
+    for (var at = 6; at < 60; at += 12) {
+      line += _root.hitTest(5 + i * 65 + at, 5 + row * 65 + 30, true) ? "#" : ".";
+    }
+    trace((row ? "non-zero " : "even-odd ") + i + " " + line);
+  }
+}
+stop();`,
+        version,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // A shape test inside a clip whose timeline masks part of it: what the mask
 // covers is hit, what it leaves out is not, nothing where its frame is
 // empty, as a clip hides a part by playing its mask to nothing.
@@ -5079,6 +5267,26 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       capture: [],
       tolerance: 0,
       maxOutliers: 0,
+    }),
+  ),
+  {
+    name: "avm1-hit-edges",
+    swf: avm1HitEdges(8),
+    traced: true,
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  ...[9, 10].map(
+    (version): PlayerCase => ({
+      name: `avm1-shape-winding-swf${version}`,
+      swf: avm1ShapeWinding(version),
+      traced: true,
+      frames: 1,
+      capture: [1],
+      tolerance: 32,
+      maxOutliers: 200,
     }),
   ),
   {

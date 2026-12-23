@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GeometryTally } from "./census.ts";
 import type { DrawChecks } from "./check-drawer.ts";
+import type { Viewport } from "./replay.ts";
 import { serve } from "./serve.ts";
 
 export interface PlayerJob {
@@ -36,7 +37,7 @@ export interface PlayerJob {
   /** Ruffle's recorded input, played after each frame (replay.ts). */
   input?: unknown[];
   /** The window the input was recorded in, in its pixels, the stage shown whole (replay.ts). */
-  viewport?: { width: number; height: number };
+  viewport?: Viewport;
   /**
    * Its AVM1 getURL's pages, loads and connections traced as Ruffle's test
    * navigator logs them, for a test with log_fetch.
@@ -76,6 +77,21 @@ export interface PlayerJob {
    * into them, the run playing on, as the corpus's references were recorded.
    */
   debugLog?: boolean;
+  /**
+   * Its Stage3D contexts made on WebGL 2, as a page's `stage3D: true` has
+   * them; without it a request answers that none is available (Error #3702).
+   * No capture has their pictures, the stage's canvas alone.
+   */
+  stage3D?: boolean;
+  /**
+   * Played as Ruffle's test runner plays a test: its file dialogs, the
+   * pages opened traced where `logFetch` asks (corpus-host.ts), and the
+   * last frame's loads, and those they ask for in turn, all answered
+   * (playFrames).
+   */
+  corpusHost?: boolean;
+  /** How long its scripts may take, in ms, in place of the run's timeout. */
+  timeout?: number;
 }
 
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
@@ -291,7 +307,8 @@ interface Evaluated<T> {
 export async function withPage<T>(
   ready: string,
   run: (
-    evaluate: <R>(expression: string) => Promise<Evaluated<R>>,
+    /** `limit`, in ms, in place of the options' timeout. */
+    evaluate: <R>(expression: string, limit?: number) => Promise<Evaluated<R>>,
     send: <R>(method: string, params?: object) => Promise<R>,
     fresh: () => Promise<void>,
     listen: (method: string, listener: (params: Record<string, unknown>) => void) => void,
@@ -425,11 +442,16 @@ export async function withPage<T>(
 
     try {
       return await run(
-        async <R>(expression: string) => {
+        async <R>(expression: string, limit = timeout) => {
           const { result, exceptionDetails } = await devtools.send<{
             result: { value?: R };
             exceptionDetails?: { text: string; exception?: { description?: string } };
-          }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, timeout });
+          }>("Runtime.evaluate", {
+            expression,
+            awaitPromise: true,
+            returnByValue: true,
+            timeout: limit,
+          });
           // The text alone is only ever "Uncaught"; the error itself is in the exception.
           const exception = exceptionDetails
             ? (exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -519,6 +541,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           zone = timezone;
         }
 
+        const timeout = job.timeout ?? options.timeout;
         const storage =
           job.storage === "previous" ? (results[index - 1]?.storage ?? {}) : job.storage;
         let value:
@@ -553,11 +576,14 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               realTime: job.realTime,
               storage: storage ? base64s(storage) : undefined,
               debugLog: job.debugLog,
+              stage3D: job.stage3D,
+              corpusHost: job.corpusHost,
             })})`,
+            timeout,
           );
           // The timeout stops a script that runs on, not one awaiting what never comes.
-          ({ value, exception } = await (options.timeout
-            ? within(answer, options.timeout + GRACE, UNANSWERED)
+          ({ value, exception } = await (timeout
+            ? within(answer, timeout + GRACE, UNANSWERED)
             : answer));
         } catch (e) {
           // A job stopped at the timeout makes the protocol answer with an
@@ -576,7 +602,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
             await send("Runtime.terminateExecution");
             exception = "timed out";
             stale = true;
-          } else if (!options.timeout || performance.now() - begun < options.timeout) {
+          } else if (!timeout || performance.now() - begun < timeout) {
             throw e;
           } else {
             exception = "timed out";

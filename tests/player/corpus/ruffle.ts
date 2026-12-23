@@ -52,10 +52,13 @@ export interface RuffleTest {
   /** Its input.json, the input Ruffle plays into it (replay.ts), if it has one. */
   input: string | null;
   /**
-   * The window Ruffle plays it in, in its pixels, where the test gives
-   * one: the stage shown in it whole.
+   * The window Ruffle plays it in, in the screen's pixels, `scaleFactor`
+   * of them to one of the window's, where the test gives one: the stage
+   * shown in it whole.
    */
-  viewport: { width: number; height: number } | null;
+  viewport: { width: number; height: number; scaleFactor: number } | null;
+  /** How long Ruffle gives it, in ms, where the test says so (`max_execution_duration`). */
+  maxDuration: number | null;
   /** Whether Ruffle traces its navigator's requests into the output. */
   logFetch: boolean;
   /** Its socket.json, what the server of each connection it makes does, if it has one. */
@@ -213,6 +216,10 @@ function test(path: string): RuffleTest | null {
   const viewport = values.get("player_options.viewport_dimensions") ?? "";
   const width = /width\s*=\s*([\d.]+)/.exec(viewport);
   const height = /height\s*=\s*([\d.]+)/.exec(viewport);
+  const scale = /scale_factor\s*=\s*([\d.]+)/.exec(viewport);
+  const seconds = /secs\s*=\s*(\d+)/.exec(
+    values.get("player_options.max_execution_duration") ?? "",
+  );
   return {
     path,
     swf: join(dir, "test.swf"),
@@ -223,7 +230,15 @@ function test(path: string): RuffleTest | null {
     quality: quality?.[1] ?? "high",
     ignore: values.get("ignore") === "true" || needs,
     input: existsSync(input) ? input : null,
-    viewport: width && height ? { width: Number(width[1]), height: Number(height[1]) } : null,
+    viewport:
+      width && height
+        ? {
+            width: Number(width[1]),
+            height: Number(height[1]),
+            scaleFactor: Number(scale?.[1] ?? 1),
+          }
+        : null,
+    maxDuration: seconds ? Number(seconds[1]) * 1000 : null,
     logFetch: values.get("log_fetch") === "true",
     socket: existsSync(socket) ? socket : null,
     air: values.get("player_options.runtime") === '"AIR"',
@@ -248,6 +263,7 @@ function twoRuns(path: string): RuffleTest {
     ignore: false,
     input: null,
     viewport: null,
+    maxDuration: null,
     logFetch: false,
     socket: null,
     air: false,

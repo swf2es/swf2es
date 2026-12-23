@@ -1,7 +1,7 @@
 // A display object's bounds and hit tests (docs/architecture/rendering.md, "Bounds
 // and hit tests"): a SWF shape's recorded rectangles, a drawing's true
 // extent, a container's children's through their matrices.
-import type { Matrix } from "@swf2es/format";
+import type { Line, Matrix } from "@swf2es/format";
 import { hitsGlyph } from "../text/static.js";
 import {
   BitmapObject,
@@ -32,10 +32,10 @@ import {
   facing,
   flatten,
   inside,
-  orientation,
   type Path,
   pointsOf,
   type ShapeLayer,
+  windingAt,
 } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
 import { TextLineObject } from "./textline.js";
@@ -561,7 +561,8 @@ function boundsInThrough(
  * has it (the corpus's `displayobject_hittestpoint_root`): moving the root
  * moves nothing under the point, moving a loaded SWF's root does. The
  * shape test asks for a root above `d`, the bounds test does not.
- * `pointer`, for the pointer's own pick (Probe).
+ * `quality` is the stage's. `pointer`, for the pointer's own pick (Probe),
+ * whose place is a pixel's already, or finer on a stage shown larger.
  */
 export function hitsPoint(
   d: DisplayObject,
@@ -569,6 +570,7 @@ export function hitsPoint(
   y: number,
   shape: boolean,
   root: DisplayObject | null,
+  quality = "HIGH",
   pointer = false,
 ): boolean {
   const up = toStage(d, root);
@@ -600,11 +602,10 @@ export function hitsPoint(
     return false;
   }
 
-  // Flash samples half a pixel to the left of the point and on its row: a
-  // point on a shape's right edge hits, one on its left, top or bottom edge
-  // does not (the corpus's displayobject_hittestpoint_boundary).
-  const [lx, ly] = apply(toLocal, x - 0.5, y);
-  const probe = { x: x - 0.5, y, root, pointer };
+  const probe = pointer
+    ? probeAt(x, y, root, quality, true)
+    : probeAt(wholePixel(x), wholePixel(y), root, quality, false);
+  const [lx, ly] = apply(toLocal, probe.x, probe.y);
   return drawnAt(d, lx, ly, probe, false) && !clippedAbove(d, probe);
 }
 
@@ -619,6 +620,7 @@ export function hitsOwnPoint(
   x: number,
   y: number,
   root: DisplayObject,
+  quality: string,
   clips = false,
 ): boolean {
   if (!underRoot(d) || d.maskOf) {
@@ -630,7 +632,7 @@ export function hitsOwnPoint(
     return false;
   }
 
-  const probe = { x: x - 0.5, y, root, pointer: clips };
+  const probe = probeAt(x, y, root, quality, clips);
   const [lx, ly] = apply(toLocal, probe.x, probe.y);
   return hitsOwnLocal(d, lx, ly, probe, clips);
 }
@@ -748,6 +750,38 @@ export interface Probe {
 }
 
 /**
+ * How far left of its sample a probe is put, in pixels: a diagonal at 45
+ * degrees between whole points passes through the sample itself, and Flash
+ * finds the sample left of it (displayobject_hittestpoint_boundary).
+ */
+const NUDGE = 1 / 1024;
+
+/**
+ * The probe of a shape test at (x, y). Flash tests one of the samples it
+ * draws a pixel's edges with, 4 a side at high quality and best, 2 at medium
+ * and 1 at low: of the pixel left of the point and below it, the sample
+ * nearest the point. So a point on a shape's top or right edge hits, one on
+ * its left or bottom edge does not (the hit-edges cases, and Flash Player
+ * 32's pointer).
+ */
+export function probeAt(
+  x: number,
+  y: number,
+  root: DisplayObject | null,
+  quality: string,
+  pointer: boolean,
+): Probe {
+  const inset = quality === "LOW" ? 0.5 : quality === "MEDIUM" ? 0.25 : 0.125;
+  return { x: x - inset - NUDGE, y: y + inset, root, pointer };
+}
+
+/** `v` as Flash rounds a script's point to a pixel: to the nearest, a half to the even one. */
+function wholePixel(v: number): number {
+  const r = Math.round(v);
+  return r - v === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+/**
  * What a shape test meets of `d`: a MorphShape placed at another ratio since
  * the last frame passed is hit nowhere by a script's test, as in adl, and by
  * the pointer's where it was last blended; otherwise its ratio's blend,
@@ -852,24 +886,19 @@ function drawnAt(
 
   for (const layer of layers) {
     for (const { contours, winding } of layer.fills) {
-      // Inside by the fill's rule: an odd number of its contours around the
-      // point for even-odd, a non-zero sum of their orientations for non-zero.
-      let crossings = 0;
-      let sum = 0;
+      // Inside by the fill's rule: its contours' turns around the point sum to
+      // an odd number for even-odd, to other than 0 for non-zero.
+      let turns = 0;
       for (const contour of contours) {
         const box = boxOf(contour);
         if (!near(box, x, y, 0)) {
           continue;
         }
 
-        const flat = flatOf(contour, box);
-        if (inside(flat.points, x, y)) {
-          crossings++;
-          sum += flat.orientation;
-        }
+        turns += windingAt(flatOf(contour, box).points, x, y);
       }
 
-      if (winding === "nonZero" ? sum !== 0 : crossings % 2) {
+      if (winding === "nonZero" ? turns !== 0 : turns % 2 !== 0) {
         return true;
       }
     }
@@ -886,7 +915,7 @@ function drawnAt(
       const half = Math.max(line.width / TWIPS, 1) / 2;
       for (const path of paths) {
         const box = boxOf(path);
-        if (near(box, x, y, half) && nearPolyline(flatOf(path, box).points, x, y, half)) {
+        if (near(box, x, y, half) && nearPolyline(flatOf(path, box).points, x, y, half, line)) {
           return true;
         }
       }
@@ -982,10 +1011,9 @@ interface Box {
   yMax: number;
 }
 
-/** A path as hit tests read it: its polygon, the polygon's orientation, and the box around it. */
+/** A path as hit tests read it: its polygon, and the box around it. */
 interface Flat extends Box {
   points: number[];
-  orientation: number;
 }
 
 /**
@@ -1072,7 +1100,6 @@ function flattened(path: Path): Flat {
   const flat = {
     length: path.length,
     points,
-    orientation: orientation(points),
     xMin,
     yMin,
     xMax,
@@ -1082,18 +1109,38 @@ function flattened(path: Path): Flat {
   return flat;
 }
 
-/** Whether (px, py) is within `half` of any segment of the open polyline. */
-function nearPolyline(points: number[], px: number, py: number, half: number): boolean {
-  for (let i = 2; i < points.length; i += 2) {
+/**
+ * Whether (px, py) is within `half` of any segment of the polyline, as `line`
+ * strokes it: its joints taken as round, and, where the polyline does not
+ * close, a cap of its own past an end, none or square, in place of a round one.
+ */
+function nearPolyline(points: number[], px: number, py: number, half: number, line: Line): boolean {
+  const last = points.length - 2;
+  // Where a cap is other than round, the only one the plain distance gives.
+  const capped =
+    (line.startCap !== 0 || line.endCap !== 0) &&
+    (points[0] !== points[last] || points[1] !== points[last + 1]);
+  for (let i = 2; i <= last; i += 2) {
     const ax = points[i - 2];
     const ay = points[i - 1];
-    const bx = points[i];
-    const by = points[i + 1];
-    const dx = bx - ax;
-    const dy = by - ay;
+    const dx = points[i] - ax;
+    const dy = points[i + 1] - ay;
     const length2 = dx * dx + dy * dy;
-    const t =
-      length2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length2));
+    const along = length2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / length2;
+    let t = Math.max(0, Math.min(1, along));
+    if (capped && t !== along) {
+      const cap = along < 0 ? (i === 2 ? line.startCap : 0) : i === last ? line.endCap : 0;
+      if (cap === 1) {
+        continue;
+      }
+
+      // Square: the segment itself, on by half the width.
+      if (cap === 2) {
+        const past = half / Math.sqrt(length2);
+        t = Math.max(-past, Math.min(1 + past, along));
+      }
+    }
+
     if (Math.hypot(px - (ax + t * dx), py - (ay + t * dy)) <= half) {
       return true;
     }
