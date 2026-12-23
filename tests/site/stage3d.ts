@@ -208,7 +208,7 @@ export function stage3DChecks(page: Page): [string, () => Promise<void>][] {
             return link.href;
           })()`),
         );
-        assert.match(report.searchParams.get("body") ?? "", /Stage3D: enabled\b/);
+        assert.match(report.searchParams.get("environment") ?? "", /Stage3D: enabled\b/);
         await clear();
         await click("reload");
         await ready();

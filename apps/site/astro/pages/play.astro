@@ -9,7 +9,7 @@ import RenderSwitches from "../components/RenderSwitches.astro";
 import { base, facts } from "../site.ts";
 import "../styles/player.css";
 
-const { build } = facts;
+const { label } = facts;
 
 /**
  * Until the page's script says it is running, a failure to fetch or run it,
@@ -62,7 +62,7 @@ const failure = `(() => {
     ],
   }}
 >
-<div class="not-content player-app" data-build={build}>
+<div class="not-content player-app" data-build={label}>
     <section class="open" aria-label="Open a SWF">
       <input id="file" type="file" accept=".swf,.air,.zip,application/x-shockwave-flash" class="visually-hidden">
       <label class="button primary" for="file">Open a SWF…</label>
@@ -140,7 +140,8 @@ const failure = `(() => {
           <label class="trace-toggle" title="Shows the SWF's trace() output in the console"><input id="trace-logging" type="checkbox" checked> Trace logging</label>
           <button id="copy-log" type="button" title="Copies the console's text to the clipboard">Copy</button>
           <button id="clear-log" type="button" title="Empties the console">Clear</button>
-          <a id="report" class="button" href="https://github.com/swf2es/swf2es/issues/new" target="_blank" rel="noopener" title="Opens a GitHub issue filled in with the build, browser, settings, SWF details and errors; local file names are left out">Report a problem</a>
+          <a id="report" class="button" href="https://github.com/swf2es/swf2es/issues/new?template=bug.yml" target="_blank" rel="noopener" title="Opens a form on GitHub filled in with the version, browser, settings, SWF details and errors; local file names are left out">Report a problem</a>
+          <p class="version">swf2es <span id="version">{label}</span></p>
         </div>
         <div id="log" class="log" role="log" aria-live="off"></div>
       </section>
@@ -168,7 +169,7 @@ const failure = `(() => {
         <li><strong>Streamed video</strong> is not yet supported.</li>
       </ul>
       <p><a href={`${base}playground/`}>Try the scripting playground →</a></p>
-      <p class="build">Build <code>{build}</code> · <a href={`${base}notices/`}>Licences</a></p>
+      <p class="build">swf2es <code>{label}</code> · <a href={`${base}notices/`}>Licences</a></p>
     </section>
 </div>
 </StarlightPage>
