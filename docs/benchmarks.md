@@ -834,6 +834,25 @@ the milliseconds a frame by the Date. How that is a fair time:
   the same, and has Chrome draw with SwiftShader; with `--only flash` it
   is how to time AIR on a GPU that is not NVIDIA's.
 
+Medians of 5 runs on an i9-13900H with an RTX 4060 Laptop GPU, with
+swf2es and Ruffle's nightly of 2026-12-22 in Chrome for Testing
+159.0.8154.6 and AIR 51.5.1 under Wine, which translates its Direct3D to
+OpenGL, on 2026-12-23, in ms a frame. AIR on Windows does not spend the
+time that takes, likely most of it in draws. The three players took
+turns, held to the fast cores. The swf2es build is 0.1.67-dev at
+`df3cc866c`. Ratios are rounded down.
+
+| Section | swf2es | AIR | Ruffle | AIR / swf2es |
+|---|---|---|---|---|
+| draws | 4.84 | 30.05 | 97.25 | 6.2× |
+| sprites | 2.01 | 6.15 | 35.67 | 3.0× |
+| sprites-vector | 2.11 | 1.97 | 27.89 | 0.93× |
+| shader | 3.22 | 3.12 | 3.25 | 0.96× |
+
+AIR's draws took 29.5 to 44.5 ms from run to run and Ruffle's 96.6 to
+133.1; every other figure stayed within a tenth. In shader the GPU's
+work is nearly all of the time, so the three are level.
+
 To time AIR on a GPU, name a desktop's adl. It opens a window of 1,024
 by 768 for each run, to be left in view; it closes by itself:
 
