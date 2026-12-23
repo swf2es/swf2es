@@ -1493,21 +1493,18 @@ interface Flat extends Box {
 }
 
 /**
- * The boxes of paths not flattened: their points' and control points',
- * which hold their curves, made with nothing flattened. A drawing redrawn on
- * every frame has new paths each time, most of them far from the pointer,
- * which were flattened for their box alone.
+ * Each path's box, kept as every hit test asks it of every shape under the
+ * point's ancestors: its points' and control points', which hold its curves,
+ * until a point is near it, then its flattening. A drawing redrawn on every
+ * frame has new paths each time, most of them far from the pointer, which
+ * were flattened for their box alone. One map for both: the look-up is a good
+ * part of what a test of one thing standing still costs.
  */
-const hulls = new WeakMap<Path, Box>();
+const boxes = new WeakMap<Path, Box>();
 
 /** The path's box: its flattening's where that was made, else its points' and control points'. */
 function boxOf(path: Path): Box {
-  const flat = flats.get(path);
-  if (flat && flat.length === path.length) {
-    return flat;
-  }
-
-  const kept = hulls.get(path);
+  const kept = boxes.get(path);
   if (kept && kept.length === path.length) {
     return kept;
   }
@@ -1529,7 +1526,7 @@ function boxOf(path: Path): Box {
   }
 
   const box = { length: path.length, xMin, yMin, xMax, yMax };
-  hulls.set(path, box);
+  boxes.set(path, box);
 
   return box;
 }
@@ -1551,19 +1548,8 @@ function near(box: Box, x: number, y: number, half: number): boolean {
   );
 }
 
-/**
- * Paths flattened once, not on every hit test: the pointer asks on every
- * move, of every shape under the point's ancestors, and a curve's chords
- * cost more than a box test that rules most of them out.
- */
-const flats = new WeakMap<Path, Flat>();
-
+/** The path flattened, which its box is from then on. */
 function flattened(path: Path): Flat {
-  const cached = flats.get(path);
-  if (cached && cached.length === path.length) {
-    return cached;
-  }
-
   const points = flatten(path);
   let [xMin, yMin, xMax, yMax] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i < points.length; i += 2) {
@@ -1581,7 +1567,7 @@ function flattened(path: Path): Flat {
     xMax,
     yMax,
   };
-  flats.set(path, flat);
+  boxes.set(path, flat);
   return flat;
 }
 
