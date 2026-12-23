@@ -93,8 +93,8 @@ this.onEnterFrame = function () {
 });
 
 test("a loaded SWF's saved functions find its variables until the frame it is unloaded in ends, then none, and once its clip is gone those of what runs them", async () => {
-  // As Flash Player 32's projector traces it: a clip that calls one runs it on itself, and a
-  // native, a getter's read or a timer on level 0.
+  // As Flash Player 32's projector traces it: a clip whose method it is runs it on itself, and a
+  // native, a getter's read, the focus's events or a timer on level 0.
   const played = await play(
     `marker = "root";
 var holder = createEmptyMovieClip("holder", 1);
@@ -128,6 +128,14 @@ this.onEnterFrame = function () {
     trace(plain.read() + " " + plain);
     other.told = told;
     _global.timer = setInterval(other, "told", 1);
+    createTextField("field", 3, 0, 0, 10, 10);
+    other.focusEnabled = true;
+    other.onSetFocus = focused;
+    other.onKillFocus = focused;
+    field.onSetFocus = focused;
+    Selection.setFocus(other);
+    Selection.setFocus(field);
+    Selection.setFocus(null);
     delete this.onEnterFrame;
   }
 };`,
@@ -138,6 +146,7 @@ _global.read = function () { return marker; };
 _global.told = function () { trace("timer " + marker + " " + this); clearInterval(timer); };
 this.onUnload = function () { trace("unload " + marker + " " + read()); };`),
         "second.swf": movie(`marker = "second"; second = true;`),
+_global.focused = function () { trace("focus " + marker + " " + this); };
       }),
     },
   );
@@ -156,6 +165,9 @@ this.onUnload = function () { trace("unload " + marker + " " + read()); };`),
     "root root",
     "timer root _level0.other",
   ]);
+    "focus root _level0.other",
+    "focus root _level0.other",
+    "focus root _level0.field",
 });
 
 test("a load into a level makes it, its _root and _target its own, and unloading it empties it as the frame ends", async () => {

@@ -563,28 +563,35 @@ export class Avm1Function extends Avm1Object {
   /**
    * Call it with `self` as `this`; `depth`, how far up `this`'s prototypes
    * it was found, is what `super` starts from in a ScriptFunction, and
-   * `byCode` whether an action calls it (ScriptFunction.call).
+   * `on` the object an action calls it as a method of (ScriptFunction.call).
    */
-  call(self: Value, args: Value[], version: number, _depth = 0, _byCode = false): Value {
+  call(self: Value, args: Value[], version: number, _depth = 0, _on?: Avm1Object | null): Value {
     return this.raw
       ? (this.native as RawNative)(self, args, version)
       : this.native(this.realm.box(self, version), args, version);
   }
 
   /** Run it on `self`, the object `new` made, where it has no `construct`. */
-  initialize(self: Avm1Object, args: Value[], version: number): void {
+  initialize(self: Avm1Object, args: Value[], version: number, _on?: Avm1Object | null): void {
     this.native(self, args, version);
   }
 
   /** Run it as a constructor of `self`, made already, as `super()` runs its class's. */
-  callConstructor(self: Avm1Object, args: Value[], version: number, _depth: number): Value {
+  callConstructor(
+    self: Avm1Object,
+    args: Value[],
+    version: number,
+    _depth: number,
+    _on?: Avm1Object | null,
+  ): Value {
     return (this.construct ?? this.native)(self, args, version);
   }
 }
 
 /**
  * Call `fn` if it is a function; anything else gives undefined, as Flash
- * does. `byCode` is whether an action calls it (ScriptFunction.call).
+ * does. `on` is the object an action calls it as a method of
+ * (ScriptFunction.call).
  */
 export function invoke(
   fn: Value,
@@ -592,9 +599,9 @@ export function invoke(
   args: Value[],
   version: number,
   depth = 0,
-  byCode = false,
+  on?: Avm1Object | null,
 ): Value {
-  return fn instanceof Avm1Function ? fn.call(self, args, version, depth, byCode) : undefined;
+  return fn instanceof Avm1Function ? fn.call(self, args, version, depth, on) : undefined;
 }
 
 /** How far up its object's prototypes `get` found what it gave last, a getter's value too: 0 its own. */

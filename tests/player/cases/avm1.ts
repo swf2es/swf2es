@@ -2069,9 +2069,10 @@ make(this, "other", "as it was got"); see("unseen", saved);`,
  * `fns`: `emptied` and `made`, one of a registered class, keep all until the
  * frame's actions have run, then lose it whatever its attributes, and keep
  * their place. `gone` is removed on frame 5: its functions run on the clip
- * that calls them or that code has as its target; and on frame 6 on the clip
- * now at its path. Where a native calls one it runs on level 0, the
- * harness's root in adl: a unit test has those as the projector does.
+ * they are called or made as a method of, and called any other way on the
+ * target of the code that does; and on frame 6 on the clip now at its path.
+ * Where a native calls one it runs on level 0, the harness's root in adl: a
+ * unit test has those as the projector does.
  */
 function avm1SavedFunctions(version: number): Uint8Array {
   const own = `
@@ -2130,6 +2131,13 @@ state("asked", emptied); state("asked", made);`,
   return w.swf({
     version,
     width: 100,
+  _root.other.Made = f.Made;
+  trace(text + " on a clip, made: " + new _root.other.Made().saw + ", by a path: " + __op("CallFunction", 0, "_root.other.read"));
+  with (_root.other) { trace(text + " in a with: " + read() + ", made: " + new Made().saw); }
+  var Under = function() {};
+  Under.prototype = {__proto__: {read: f.read}, read: function() { return super.read() + " / " + marker; }};
+  _root.other.inner.__proto__ = Under.prototype;
+  trace(text + " by super: " + _root.other.inner.read());
     height: 100,
     frameRate: 24,
     frameCount: frames.length,

@@ -306,7 +306,7 @@ export class ScriptClips {
 
     give(clip);
     this.movie.rt.call(cx, () => {
-      constr.callConstructor(face, NO_ARGS, version, 1);
+      constr.callConstructor(face, NO_ARGS, version, 1, face);
     });
   }
 }

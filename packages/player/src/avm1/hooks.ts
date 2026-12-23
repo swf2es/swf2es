@@ -59,7 +59,7 @@ interface Call {
   readonly self: Value;
   readonly version: number;
   readonly depth: number;
-  readonly byCode: boolean;
+  readonly on: avm1.Avm1Object | null | undefined;
 }
 
 /** The deepest a prototype chain is walked, as the runtime walks one. */
@@ -68,8 +68,8 @@ const DEPTH = 255;
 const script = avm1.ScriptFunction.prototype;
 
 /** Run the function itself. */
-const run = ({ fn, self, version, depth, byCode }: Call, args: Value[]): Value =>
-  script.call.call(fn, self, args, version, depth, byCode);
+const run = ({ fn, self, version, depth, on }: Call, args: Value[]): Value =>
+  script.call.call(fn, self, args, version, depth, on);
 
 export class PageHooks {
   /** By root, weakly: a hook goes with a clip nothing else holds. */
@@ -290,8 +290,8 @@ export class PageHooks {
    * them, and a class's method would hold a removed clip.
    */
   private intercept(fn: avm1.ScriptFunction): void {
-    fn.call = (self, args, version, depth = 0, byCode = false) =>
-      this.enter(fn, self, args, version, depth, byCode);
+    fn.call = (self, args, version, depth = 0, on = undefined) =>
+      this.enter(fn, self, args, version, depth, on);
   }
 
   /** A call of a function that has hooks, or had. */
@@ -301,7 +301,7 @@ export class PageHooks {
     args: Value[],
     version: number,
     depth: number,
-    byCode: boolean,
+    namedOn: avm1.Avm1Object | null | undefined,
   ): Value {
     const on = this.attached.get(fn) ?? [];
     const hooks: Hook[] = [];
@@ -321,7 +321,7 @@ export class PageHooks {
 
     // Following a name can put an older hook on a function after a newer one.
     hooks.sort((a, b) => a.order - b.order);
-    return this.next({ fn, hooks, self, version, depth, byCode }, 0, args);
+    return this.next({ fn, hooks, self, version, depth, on: namedOn }, 0, args);
   }
 
   /**

@@ -6,10 +6,19 @@ emptied emptied: undefined undefined undefined undefined, 0 10 100, undefined on
 emptied made: undefined undefined undefined undefined, 0 7 50, undefined on made, a local and undefined
 there called: gone on gone, gone on gone, gone on gone, a local and gone
 there written: undefined undefined, made: gone, gone
+there on a clip, made: gone, by a path: gone on gone
+there in a with: gone on gone, made: gone
+there by super: gone on gone / root
 there told: gone on gone
 gone called: root, other on other, root, a local and root
 gone written: fresh undefined, made: root, root
+gone on a clip, made: other, by a path: root
+gone in a with: root, made: root
+gone by super: root / root
 gone told: inner on inner
 again called: another on gone, another on gone, another on gone, a local and another
 again written: fresh undefined, made: another, another
+again on a clip, made: another, by a path: another on gone
+again in a with: another on gone, made: another
+again by super: another on gone / root
 again told: another on gone

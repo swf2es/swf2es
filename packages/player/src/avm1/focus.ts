@@ -211,14 +211,14 @@ export class FocusTracker implements TabHost {
   /** `old`'s onKillFocus(new), `next` the AS2 face of what took the focus, this movie's or another's. */
   killed(old: DisplayObject, next: avm1.Avm1Object | null): void {
     this.tell(old, (cx, face, version) => {
-      this.movie.rt.callMethod(cx, face, "onKillFocus", [next], version);
+      this.movie.rt.callMethod(cx, face, "onKillFocus", [next], version, undefined, false);
     });
   }
 
   /** `d`'s onSetFocus(old), `old` the AS2 face of what had the focus, this movie's or another's. */
   given(d: DisplayObject, old: avm1.Avm1Object | null): void {
     this.tell(d, (cx, face, version) => {
-      this.movie.rt.callMethod(cx, face, "onSetFocus", [old], version);
+      this.movie.rt.callMethod(cx, face, "onSetFocus", [old], version, undefined, false);
     });
   }
 

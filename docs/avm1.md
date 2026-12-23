@@ -1152,11 +1152,15 @@ the corpus, where it is not what Ruffle does:
   `removed_clip_halts_script`).
 - Once its own clip is gone, a function from SWF 6 finds its variables,
   `_parent` and `_name` on another (Flash Player 32, the
-  `avm1-saved-functions-swf*` cases): on the clip now at the path a
-  reference to its own would find; where none is there, on its `this`
-  where that is a clip, else on the caller's target, as code calls it
-  or a clip's event does; and on level 0 as a native does
-  (`Function.call`, a getter's read, `sort`, a broadcast, a timer). The
+  `avm1-saved-functions-swf*` cases). That is the clip now at the path a
+  reference to its own would find. Where none is there, it is the clip
+  or text field code calls or `new`s it as a method of, and the clip
+  whose event it handles; for any other call code makes, the caller's
+  target, whatever `this` is: by its name, by a path
+  (`_root.clip.f` as CallFunction's name), as a member a `with` finds,
+  by `super`, as a method of any other object. And it is level 0 where
+  a native calls it (`Function.call`, a getter's read, `sort`, a
+  broadcast, a timer) or the focus's `onSetFocus` and `onKillFocus`. The
   locals and `with` objects it closes over stay, and a function it
   defines is of the clip that is gone too. In a movie an AS3 Loader
   holds, whose level 0 is the AS3 movie's, the AVM1 root is taken for

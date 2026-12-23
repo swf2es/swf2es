@@ -582,7 +582,7 @@ function operations(version: number): Operations {
       st.push(
         fn instanceof Avm1Super
           ? superCall(fn, "", args, version)
-          : invoke(fn, self, args, version, 0, true),
+          : invoke(fn, self, args, version, 0, null),
       );
       if (fn instanceof ScriptFunction) {
         cx.host.returned?.();
@@ -774,16 +774,16 @@ function callMethod(cx: Activation, version: number): boolean {
   if (object instanceof Avm1Super) {
     st.push(superCall(object, key, args, version));
   } else if (key === "") {
-    st.push(invoke(object, undefined, args, version, 0, true));
+    st.push(invoke(object, undefined, args, version, 0, null));
   } else if (!(object instanceof Avm1Object)) {
     const method = cx.realm.primitiveMember(object as Primitive, key, version);
-    st.push(invoke(method, object, args, version, 1, true));
+    st.push(invoke(method, object, args, version, 1, null));
   } else {
     // A method found on the object itself is called as if found on its
     // prototype; up to SWF 6 wherever it was found (adl).
     const method = get(object, key, version);
     const depth = version < 7 ? 1 : Math.max(foundDepth, 1);
-    st.push(invoke(method, object, args, version, depth, true));
+    st.push(invoke(method, object, args, version, depth, object));
     if (method instanceof ScriptFunction) {
       cx.host.returned?.();
     }
@@ -796,7 +796,7 @@ function callMethod(cx: Activation, version: number): boolean {
 function newMethod(cx: Activation, version: number): boolean {
   const st = cx.st;
   const name = st.pop();
-  const object = st.pop();
+  const object = live(st.pop());
   const args = popArgs(st, version);
   if (object === undefined || object === null) {
     st.push(undefined);
@@ -806,7 +806,7 @@ function newMethod(cx: Activation, version: number): boolean {
   const key = name === undefined ? "" : nameOf(name, version);
   const boxed = cx.realm.box(object, version);
   const constr = key === "" ? boxed : get(boxed, key, version);
-  st.push(cx.realm.construct(constr, args, version));
+  st.push(cx.realm.construct(constr, args, version, boxed));
   return true;
 }
 
@@ -964,7 +964,7 @@ function superCall(zuper: Avm1Super, key: string, args: Value[], version: number
   const method = get(proto, key, version, zuper.self);
   // Up to SWF 6 the method's `super` is one above this one's, wherever it was found (adl).
   const depth = zuper.depth + (version < 7 ? 0 : foundDepth) + 1;
-  return invoke(method, zuper.self, args, version, depth, true);
+  return invoke(method, zuper.self, args, version, depth, null);
 }
 
 /** Enumerate's and Enumerate2's pushes: a terminator, then the names, the first to visit on top. */
@@ -1235,7 +1235,8 @@ export class Runtime {
    * `object`'s method `name` called with `args`, as Flash calls an event's
    * (`onEnterFrame`...) and a timer's: found without `__resolve`, nothing
    * where it is no function. A clip's `event` runs on the clip where the
-   * method's own is gone, as if code called it (ScriptFunction.call).
+   * method's own is gone, as if code called it on the clip
+   * (ScriptFunction.call); its focus's do not.
    */
   callMethod(
     cx: Activation,
@@ -1248,8 +1249,9 @@ export class Runtime {
   ): void {
     this.call(cx, () => {
       const method = get(object, name, version, object, false);
-      if (!accept || accept(method)) {
-        invoke(method, object, args, version, Math.max(foundDepth, 1), event);
+      const depth = Math.max(foundDepth, 1);
+      if ((!accept || accept(method)) && method instanceof Avm1Function) {
+        method.call(object, args, version, depth, event ? object : undefined);
       }
     });
   }
