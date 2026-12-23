@@ -835,10 +835,10 @@ Chrome's) and sets `vblank_mode=0` and `__GL_SYNC_TO_VBLANK=0`.
 
 On a processor of fast and slow cores, hold every player to the fast ones
 (`taskset -c 0-11 node …` on a Core i9-13900H, which adl inherits), and
-leave the machine alone meanwhile. There, on 2026-12-23, swf2es took 4.8
-to 5.1 ms a frame in draws in eleven of twelve runs held so and 6.0 in
-the other, 8.1 to 8.6 in six left to the scheduler, and about 10 on the
-slow cores alone.
+leave the machine alone meanwhile. There, on 2026-12-23, swf2es held so
+took 4.8 to 5.1 ms a frame in draws in twelve of fourteen runs, and 7.7
+and 8.3 in the other two; left to the scheduler it took anything from 4.8
+to 8.6, and about 10 on the slow cores alone.
 
 On Windows, with an AIR SDK of 33.1 or later:
 
