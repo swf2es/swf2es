@@ -634,4 +634,7 @@ and top and clipped to it, and its bounds in its own space are the
 rectangle's size at (0, 0). Its points go through the shift, in its own
 `localToGlobal` and below, but its `concatenatedMatrix` leaves its own
 shift out, as Flash's does, while its children's take it in. A hit
-test misses outside it.
+test misses outside it; one by bounds, with a point or another object,
+takes the rectangle where it is shown, not its size at (0, 0), and
+`pixelBounds` is all the object holds, as if it had no rectangle, but
+for those above and in it (the `scroll-hits` case).

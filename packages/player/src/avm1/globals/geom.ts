@@ -10,7 +10,7 @@
 // has then, a script's own among them, in doubles where Ruffle works in
 // floats and twips.
 import { avm1 } from "@swf2es/runtime";
-import { reportedBounds, toStage } from "../../display/bounds.js";
+import { unscrolledOnStage, unscrolledToStage } from "../../display/bounds.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
 
 type Value = avm1.Value;
@@ -774,7 +774,7 @@ function transformClass(host: GeomHost): Obj {
     "concatenatedMatrix",
     (self, _, v) => {
       const d = clip(self);
-      return d ? matrixObject(host, toStage(d, host.stageOf(d)), v) : undefined;
+      return d ? matrixObject(host, unscrolledToStage(d, host.stageOf(d)), v) : undefined;
     },
     null,
   );
@@ -819,26 +819,9 @@ function transformClass(host: GeomHost): Obj {
         return undefined;
       }
 
-      const r = reportedBounds(d, true);
-      const m = toStage(d, host.stageOf(d));
-      if (r === null) {
-        return makeGeom(realm, "Rectangle", [0, 0, 0, 0], v);
-      }
-
-      const xs = [r.xMin, r.xMax].flatMap((x) =>
-        [r.yMin, r.yMax].map((y) => m.a * x + m.c * y + m.tx),
-      );
-      const ys = [r.xMin, r.xMax].flatMap((x) =>
-        [r.yMin, r.yMax].map((y) => m.b * x + m.d * y + m.ty),
-      );
-      const left = Math.min(...xs);
-      const top = Math.min(...ys);
-      return makeGeom(
-        realm,
-        "Rectangle",
-        [left, top, Math.max(...xs) - left, Math.max(...ys) - top],
-        v,
-      );
+      const r = unscrolledOnStage(d, host.stageOf(d));
+      const values = r === null ? [0, 0, 0, 0] : [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin];
+      return makeGeom(realm, "Rectangle", values, v);
     },
     null,
   );

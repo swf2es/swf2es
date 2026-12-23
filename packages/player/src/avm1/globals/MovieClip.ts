@@ -11,7 +11,7 @@
 import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import { hitsObject, hitsPoint, reportedBounds, toStage } from "../../display/bounds.js";
+import { hitsObject, hitsPoint, reportedBounds, shownBounds, toStage } from "../../display/bounds.js";
 import {
   ButtonObject,
   type DisplayObject,
@@ -1102,7 +1102,7 @@ export function movieClipClass(movie: Movie): {
           return hitsPoint(clip, sx, sy, true, stage);
         }
 
-        const r = reportedBounds(clip, true);
+        const r = shownBounds(clip);
         return r !== null && contains(transformRect(r, toStage(clip, stage)), sx, sy);
       }
 
