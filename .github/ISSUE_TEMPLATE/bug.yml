@@ -1,0 +1,69 @@
+# The site's "Report a problem" (apps/site/src/report.ts) and the desktop app's
+# (apps/desktop/src/main/about.ts) fill its fields in by their ids, so an id
+# stays as it is. GitHub fills text fields so, but no dropdown: where a SWF
+# played is a line of text.
+name: Report a problem
+description: A SWF that doesn't play as it did in Flash, or something wrong with the player, the site or the desktop app
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us! Only three fields have to be filled in; leave out what you don't know.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: A screenshot or a short video helps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: What Flash Player shows, for example, if you know.
+  - type: textarea
+    id: swf
+    attributes:
+      label: The SWF
+      description: Link to it, or attach it in a .zip, as GitHub takes no .swf. Only if you may share it, as everybody can read this. If you can't, say what you know about it.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      placeholder: |
+        1. Open the SWF
+        2. Click Play
+        3. ...
+  - type: input
+    id: where
+    attributes:
+      label: Where did you play it?
+      description: On swf2es.dev, in the desktop app, embedded in a page (which one?), or in node.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: swf2es version
+      description: Right-click the SWF and look at the last item, "About swf2es". The play page on swf2es.dev shows it beside "Report a problem", and the desktop app in its Help menu. In node, run `npm ls @swf2es/player`.
+      placeholder: 0.1.66 (e33d2e3c5007)
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Browser and operating system
+      placeholder: Firefox 146 on Windows 11
+  - type: input
+    id: elsewhere
+    attributes:
+      label: Does it happen in another browser, or in the desktop app?
+      description: Some problems are one browser's alone, so this tells us a lot.
+      placeholder: Not in Chrome, but in Firefox and the desktop app
+  - type: textarea
+    id: errors
+    attributes:
+      label: Errors or console output
+      description: From the play page's console, the browser's (F12), or the desktop app run with --trace.
+      render: text

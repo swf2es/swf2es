@@ -50,6 +50,9 @@ export const version: string = JSON.parse(
   readFileSync(join(root, "packages/swf2es/package.json"), "utf8"),
 ).version;
 
+/** The build as the pages and the player's About item name it: "0.1.66 (e33d2e3c5007)". */
+export const label = build === "unknown" ? version : `${version} (${build})`;
+
 // The avmplus commit builtin.abc and the translated files come from: the
 // MPL asks that recipients be told where its source form is.
 export const avmplus = head(join(root, "oracle/avmplus"));

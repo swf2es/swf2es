@@ -15,7 +15,8 @@
 // and an HTTP proxy of the test's own (--proxy), which see every
 // connection, and a proxy that refuses stops the movie, saying why.
 // View › Theme and --theme turn every window light or dark, the SWF's stage
-// left as it is.
+// left as it is. Help names the version, copies its details and opens a
+// report with them filled in, and nothing of the SWF.
 // Skipped, saying why, where Electron was not downloaded
 // (pnpm --filter @swf2es/desktop fetch-electron).
 //
@@ -49,6 +50,7 @@ import { webSocketServer } from "./websocket-server.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const desktopPackage = fileURLToPath(new URL("../../apps/desktop/package.json", import.meta.url));
+const { version } = JSON.parse(readFileSync(desktopPackage, "utf8")) as { version: string };
 const out = `${here}out/`;
 
 const why = missing();
@@ -1100,6 +1102,77 @@ async function proxyRefused(through: TestProxy): Promise<void> {
   );
 }
 
+/**
+ * The Help menu: the version, its details copied, and a report opened in the user's browser as a
+ * form filled in with them, and with nothing of what plays, neither its name nor its path.
+ */
+async function help(): Promise<void> {
+  await withApp(
+    { recent: [] },
+    ["--inspect=0", local],
+    async ({ stdout, until, main, evaluate }) => {
+      await until("the local SWF", () => stdout.includes("smoke: started"));
+      // Kept here, not on the system's clipboard nor in its browser.
+      const got = await main<{
+        items: string[];
+        copied: string[];
+        opened: string[];
+        electron: string;
+        chrome: string;
+        arch: string;
+      }>(`(() => {
+        const electron = process.getBuiltinModule("module").createRequire(${JSON.stringify(desktopPackage)})("electron");
+        const { clipboard, shell, Menu } = electron;
+        const copied = [];
+        const opened = [];
+        const { writeText } = clipboard;
+        const { openExternal } = shell;
+        clipboard.writeText = (text) => copied.push(text);
+        shell.openExternal = async (url) => { opened.push(url); };
+        try {
+          const menu = Menu.getApplicationMenu();
+          menu.getMenuItemById("copy-version").click();
+          menu.getMenuItemById("report-problem").click();
+          const items = menu.items.at(-1).submenu.items.map((i) => i.label);
+          const { electron: version, chrome } = process.versions;
+          return { items, copied, opened, electron: version, chrome, arch: process.arch };
+        } finally {
+          clipboard.writeText = writeText;
+          shell.openExternal = openExternal;
+        }
+      })()`);
+      assert.deepEqual(got.items.filter(Boolean), [
+        "&Report a Problem",
+        "&Copy Version Details",
+        ...(process.platform === "darwin" ? [] : [`&About swf2es ${version}`]),
+      ]);
+      const [details] = got.copied;
+      const [first, engine, system] = details.split("\n");
+      assert.equal(first, `swf2es ${version}`);
+      assert.equal(engine, `Electron ${got.electron}, Chromium ${got.chrome}`);
+      assert.match(system, new RegExp(`^(Linux|macOS|Windows) \\S+, ${got.arch}$`));
+
+      assert.equal(got.opened.length, 1);
+      const url = new URL(got.opened[0]);
+      assert.equal(`${url.origin}${url.pathname}`, "https://github.com/swf2es/swf2es/issues/new");
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        template: "bug.yml",
+        title: "Desktop: ",
+        where: "desktop app",
+        version,
+        environment: `${engine}\n${system}`,
+        body: details,
+      });
+      assert.doesNotMatch(decodeURIComponent(url.href), /local|\.swf\b|file:/);
+      // The version is the one the player itself names (above) and the page was given.
+      assert.equal(
+        await evaluate<string>("document.getElementById('player').player.build"),
+        version,
+      );
+    },
+  );
+}
+
 /** The settings file of the app's user data, as written now. */
 const savedSettings = (userData: string) =>
   JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")) as { theme?: string };
@@ -1317,7 +1390,8 @@ try {
       await new Promise((done) => setTimeout(done, 50));
     }
     assert.deepEqual(offered.slice(0, 1), ["Show stats"]);
-    assert.match(offered[1] ?? "", /^About swf2es/);
+    // Started without launch.ts, which gives a checkout's commit: the version alone.
+    assert.equal(offered[1], `About swf2es ${version}`);
     assert.equal(
       await evaluate<boolean>(`(() => {
         ${menuButtons}.at(-2).click();
@@ -1514,6 +1588,7 @@ try {
   );
 
   await theme();
+  await help();
 
   // A SWF's workers run on Web Workers whose script the app's protocol serves, sharing a Mutex
   // and memory on its isolated page.

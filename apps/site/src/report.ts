@@ -1,10 +1,17 @@
-// "Report a problem": a link to a new GitHub issue, filled in with what
-// helps to reproduce one, the browser, the build, the SWF's header and the
-// last errors, and never the SWF itself, nor a local file's name.
+// "Report a problem": a link to the repository's form for one
+// (.github/ISSUE_TEMPLATE/bug.yml), with what helps to reproduce it filled in,
+// each field by its id: the build, the browser, the SWF's header and the last
+// errors, and never the SWF itself, nor a local file's name.
 
 const NEW_ISSUE = "https://github.com/swf2es/swf2es/issues/new";
-/** GitHub turns away longer URLs; the errors give way first. */
-const MAX_URL = 7000;
+const FORM = "bug.yml";
+/**
+ * The longest link, escaped once more, as GitHub's sign-in carries it for a
+ * visitor who is not signed in. Past about 7,000 characters it answers with an
+ * error or, once they have signed in, has forgotten the report (measured
+ * 2026-12-23). The errors give way first.
+ */
+const MAX_URL = 6800;
 
 /** What the page knows of the SWF that played last. */
 export interface SwfFacts {
@@ -21,6 +28,7 @@ export interface SwfFacts {
 }
 
 export interface ReportFacts {
+  /** swf2es's version, and its commit where the site knows one. */
   build: string;
   userAgent: string;
   renderer: string;
@@ -47,53 +55,41 @@ function shortOrigin(origin: string): string {
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
 
-function body(facts: ReportFacts, errors: string[]): string {
+/** An error as the report gives it: its URLs without queries, and not too long. */
+function shortError(error: string): string {
+  const text = error.replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/g, "$1");
+  const short = text.length > 500 ? `${text.slice(0, 500)}…` : text;
+  // The form shows the errors as a code block: a line of backticks, which would end it, is
+  // indented to stay in it.
+  return short.replace(/^ {0,3}(?=`{3,}[ \t]*$)/gm, "    ");
+}
+
+/** The fields the page can fill in, by their ids in the form. */
+function fields(facts: ReportFacts): Record<string, string> {
   const swf = facts.swf;
-  const lines = [
-    "### What happened",
-    "",
-    "<!-- What did you expect, and what did you see instead? -->",
-    "",
-    "### The SWF",
-    "",
-  ];
+  const known: Record<string, string> = {
+    where: "swf2es.dev",
+    version: facts.build,
+    environment: [
+      `- Browser: ${facts.userAgent}`,
+      `- Renderer: ${facts.renderer}`,
+      `- Quality: ${facts.quality}, scale: ${facts.scale}`,
+      `- Sharp Bitmaps: ${facts.sharpBitmaps ? "enabled" : "disabled"}`,
+      `- Smooth Animation: ${facts.interpolate ? "enabled" : "disabled"}`,
+      `- Stage3D: ${facts.stage3D ? "enabled" : "disabled"}`,
+    ].join("\n"),
+  };
   if (swf) {
-    lines.push(
+    known.swf = [
       `- From: ${shortOrigin(swf.origin)}`,
       `- ActionScript: ${swf.avm === "AVM2" ? "3 (AVM2)" : "1 or 2 (AVM1)"}`,
       `- SWF version: ${swf.version}, compression: ${swf.compression}`,
       `- File size: ${swf.bytes} bytes`,
       `- Stage: ${swf.width} x ${swf.height}, ${swf.frameRate} fps, ${swf.frameCount} frames`,
-      "",
-      "<!-- If you may share it, attach the SWF or link to it: the page never sends it. -->",
-    );
-  } else {
-    lines.push("No SWF played.");
+    ].join("\n");
   }
 
-  lines.push(
-    "",
-    "### Environment",
-    "",
-    `- swf2es: ${facts.build}`,
-    `- Browser: ${facts.userAgent}`,
-    `- Renderer: ${facts.renderer}`,
-    `- Quality: ${facts.quality}, scale: ${facts.scale}`,
-    `- Sharp Bitmaps: ${facts.sharpBitmaps ? "enabled" : "disabled"}`,
-    `- Smooth Animation: ${facts.interpolate ? "enabled" : "disabled"}`,
-    `- Stage3D: ${facts.stage3D ? "enabled" : "disabled"}`,
-  );
-  if (errors.length > 0) {
-    // A fence longer than any run of backticks in them, which would end a shorter one.
-    const longest = Math.max(
-      2,
-      ...errors.flatMap((e) => (e.match(/`+/g) ?? []).map((r) => r.length)),
-    );
-    const fence = "`".repeat(longest + 1);
-    lines.push("", "### Last errors", "", fence, ...errors, fence);
-  }
-
-  return lines.join("\n");
+  return known;
 }
 
 /** The new issue's URL: the errors cut, the oldest first, until it fits. */
@@ -101,10 +97,23 @@ export function reportUrl(facts: ReportFacts): string {
   const title = facts.swf
     ? `Site: an ${facts.swf.avm} SWF (version ${facts.swf.version}) `
     : "Site: ";
-  let errors = facts.errors.map((e) => (e.length > 500 ? `${e.slice(0, 500)}…` : e));
+  const known = fields(facts);
+  // Where GitHub finds no such form, before the form is on the default branch or once it has
+  // another name, it opens a blank issue and takes the title and the body alone. With the form
+  // it ignores the body.
+  const body = [`swf2es ${known.version} on ${known.where}`, known.environment, known.swf ?? ""]
+    .join("\n\n")
+    .trim();
+  let errors = facts.errors.map(shortError);
   for (;;) {
-    const url = `${NEW_ISSUE}?${new URLSearchParams({ title, body: body(facts, errors) })}`;
-    if (url.length <= MAX_URL || errors.length === 0) {
+    const url = `${NEW_ISSUE}?${new URLSearchParams({
+      template: FORM,
+      title,
+      ...known,
+      ...(errors.length > 0 ? { errors: errors.join("\n") } : {}),
+      body,
+    })}`;
+    if (encodeURIComponent(url).length <= MAX_URL || errors.length === 0) {
       return url;
     }
 

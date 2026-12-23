@@ -99,7 +99,7 @@ The base path is `SITE_BASE`, by default `/`, as Pages serves it on the
 site's own domain. Its origin is `SITE_ORIGIN`, by default `https://swf2es.dev`;
 with the base it makes the site's address, which `llms.txt` and the canonical links give whole.
 `facts.ts` reads them once, with what the pages show of the build (its
-commit, the avmplus commit, the files under each licence),
+version and commit, the avmplus commit, the files under each licence),
 and the pages take them, and the compatibility page's figures, through
 virtual modules (`astro/site.ts`), as Astro bundles them away from
 `facts.ts`'s own URL.
@@ -140,9 +140,14 @@ the pages, with Pagefind's index for the search, into
   the page wraps. **The stats** count the frames the player's `advance`
   plays, wrapped on the instance, the main thread's time per animation
   frame, and Chromium's JS heap.
-- **Report a problem** opens a new issue filled in with the build, the
-  browser, the renderer, the SWF's header and the last errors: never the
-  SWF, nor a local file's name.
+- **Report a problem** opens the repository's form for one
+  (`.github/ISSUE_TEMPLATE/bug.yml`), its fields filled in by their ids
+  with the version, the browser, the renderer, the SWF's header and the
+  last errors: never the SWF, a local file's name or a URL's query. GitHub
+  fills text fields so, but no dropdown, and opens a blank issue with the
+  link's `title` and `body` alone where the default branch has no such
+  form, so the link has the same facts in a `body` too. The version beside
+  it is the one the player's About item names, with the site's commit.
 - **No sockets**: a static site has no WebSocket relay. Compiled modules
   are kept in IndexedDB (`cache`, on by default).
 - **The demos** are built from the repository's sources as the site is:

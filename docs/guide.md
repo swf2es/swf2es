@@ -842,6 +842,10 @@ Host options such as `sockets`, `fetch`, `fileHost`, `capture` and `air`
 are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
+The last item of the player's context menu names the swf2es version it
+runs, `About swf2es 0.1.66`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.66 (e33d2e3c5007)`.
+
 ## WebAssembly and CSP
 
 Fills, lines and BitmapData's filters and pixel operations are computed by
@@ -2205,6 +2209,14 @@ the sandboxes in full, sockets, files and AIR applications.
 For files or servers a SWF cannot access, start with
 [networking and permissions](#desktop-networking-and-permissions).
 For an older cached SWF, see [clearing the HTTP cache](#http-cache).
+
+### Report a problem
+
+The Help menu names the version you run; on macOS, the application menu's
+About does. Help › Report a Problem opens a form on GitHub in your browser,
+with the version, Electron's and Chromium's, and your system filled in. It
+says nothing of the SWF: attach it or link to it there, if you may share it.
+Help › Copy Version Details copies the same lines for a report elsewhere.
 
 ### Software rendering and headless systems
 
