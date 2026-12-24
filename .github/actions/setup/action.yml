@@ -55,7 +55,8 @@ runs:
       shell: bash
       run: |
         pnpm exec playwright-core install --with-deps firefox
-        sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
+        sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 \
+          libgbm1 libegl-mesa0 libgl1-mesa-dri
         dpkg-query -W libegl-mesa0 libgl1-mesa-dri
     # The pinned Zig, which ziglang.org asks CI to cache rather than fetch each run, and the
     # caches of the compiler in Zig's build (packages/codegen/zig/build.ts), whose build
