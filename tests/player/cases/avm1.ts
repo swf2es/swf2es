@@ -2494,6 +2494,49 @@ s.setVolume(100); s.setPan(0);`;
   return avm1Swf(version, [], [[as1(source, version)]]);
 }
 
+// The files avm1/loaded-sounds.as loads: a quarter second's tone, the same
+// after a LAME header frame, cut short inside its fourth frame, and between
+// an ID3v2.3 tag and an ID3v1.1 one; and a text.
+function avm1LoadedSounds(): Record<string, Uint8Array> {
+  const tone = readFileSync(new URL("../sounds/tone.mp3", import.meta.url));
+  const latin1 = (text: string) => Buffer.from(text, "latin1");
+  const frame = (id: string, body: string) =>
+    Buffer.concat([latin1(id), Buffer.from([0, 0, 0, body.length, 0, 0]), latin1(body)]);
+  const frames = Buffer.concat([
+    frame("TIT2", "\0title"),
+    frame("TPE1", "\x01\xff\xfea\0r\0t\0"),
+    frame("TXXX", "\0about\0value"),
+    frame("COMM", "\0eng\0one"),
+    frame("COMM", "\0engname\0two"),
+    frame("PRIV", "not told of"),
+  ]);
+  const last = Buffer.alloc(128);
+  last.write("TAGold title", 0);
+  last.write("old artist", 33);
+  last.write("old album  ", 63);
+  last.write("1999", 93);
+  last[126] = 7;
+  last[127] = 12;
+  const text = (name: string) => latin1(`${name} is no sound, whatever loads it`);
+  return {
+    "loaded-sound.mp3": new Uint8Array(tone),
+    "loaded-sound-header.mp3": new Uint8Array(
+      readFileSync(new URL("../sounds/tone-tagged.mp3", import.meta.url)),
+    ),
+    "loaded-sound-cut.mp3": new Uint8Array(tone.subarray(0, 1100)),
+    "loaded-sound-tags.mp3": new Uint8Array(
+      Buffer.concat([
+        latin1("ID3\x03\0\0\0\0\0"),
+        Buffer.from([frames.length]),
+        frames,
+        tone,
+        last,
+      ]),
+    ),
+    "loaded-sound-text.txt": new Uint8Array(text("This")),
+  };
+}
+
 // Sounds of clips in movies that an AVM1 movie in an AS3 Loader loads, whose
 // code runs under a `_lockroot` clip, set by the loader's onLoadInit for the
 // first and by the movie itself for the second (scripts/Avm1SoundLockroot.as):
@@ -5764,6 +5807,18 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1SoundVolumes(version),
       traced: true,
       frames: 1,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-loaded-sounds-swf${version}`,
+      swf: avm1Script("loaded-sounds", version),
+      files: avm1LoadedSounds(),
+      traced: true,
+      frames: 40,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,

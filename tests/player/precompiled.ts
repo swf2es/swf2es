@@ -8,7 +8,7 @@
 // tests/unit/player/avm1/precompiled.test.ts).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { flashAssembler, script } from "../avm1-script.ts";
 import * as w from "../swf-writer.ts";
@@ -182,8 +182,9 @@ const refused = await playPrecompiled(swf, dir, false, 3, csp);
 assert.match(refused.error ?? "", /EvalError/);
 
 // An AVM1 SWF: a function its first frame defines, called there and in a
-// later frame's script, and a child SWF it loads into a clip, which defines
-// and calls its own; each compiled by the command into a folder of its own.
+// later frame's script, a child SWF it loads into a clip, which defines
+// and calls its own, and an MP3 it loads, whose handlers run; each SWF
+// compiled by the command into a folder of its own.
 const as1 = (source: string) => w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]);
 const avm1Swf = (frames: string[]) =>
   w.swf({
@@ -204,7 +205,10 @@ for (const [name, bytes] of [
 trace("main " + twice(3));
 var holder = createEmptyMovieClip("holder", 1);
 holder.loadMovie("child.swf");`,
-      `trace("frame 2 " + twice(5));`,
+      `trace("frame 2 " + twice(5));
+var tone = new Sound();
+tone.onLoad = function (success) { trace("sound " + success + " " + tone.duration); };
+tone.loadSound("tone.mp3", true);`,
       `trace("frame 3 " + holder.inc(1)); stop();`,
     ]),
   ],
@@ -221,7 +225,8 @@ holder.loadMovie("child.swf");`,
   assert.equal(r.status, 0, r.stderr);
 }
 
-const avm1Expected = ["main 6", "child 42", "frame 2 10", "frame 3 2"];
+copyFileSync(new URL("sounds/tone.mp3", import.meta.url), `${avm1Dir}tone.mp3`);
+const avm1Expected = ["main 6", "child 42", "frame 2 10", "sound true 287", "frame 3 2"];
 const avm1Jit = await playAvm1Precompiled(avm1Dir, "main.swf", [], false, 3);
 assert.equal(avm1Jit.error, null);
 assert.ok(avm1Jit.compiled > 0);

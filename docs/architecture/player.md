@@ -53,9 +53,10 @@ and the player's paths in this document are relative to it:
 - `bitmap/`: the pixel store and its operations on the CPU, bitmap
   filters, decoded images and PNG and JPEG encoding.
 - `media/`: sound: decoding and the host's device (`audio.ts`), MP3
-  frames' headers (`mp3.ts`), what `Sound.extract` reads (`extract.ts`),
-  and the sounds the player plays, the timeline's and scripts' channels
-  (`sounds.ts`).
+  frames' headers (`mp3.ts`) and tags (`id3.ts`), what `Sound.extract`
+  reads (`extract.ts`), a sound played as it comes from the network
+  (`arriving-sound.ts`), and the sounds the player plays, the timeline's
+  and scripts' channels (`sounds.ts`).
 - `input/` handles the pointer (`pointer.ts`), its hit test (`hit-test.ts`)
   and drags (`drag.ts`), the keyboard and game controllers (`gamepad.ts`).
   Once a SWF uses `GameInput`, the player polls `navigator.getGamepads()`

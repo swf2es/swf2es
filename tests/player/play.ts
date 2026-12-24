@@ -184,6 +184,13 @@ export async function playFrames(
 
     stop();
   }
+
+  // An AVM1 movie's last frame had its first answers above.
+  for (let round = 1; player.avm1 && round < loadRounds; round++) {
+    await player.avm1.settled();
+    player.avm1.network();
+    stop();
+  }
 }
 
 /** An error's text: a JavaScript one's name and message, an AS3 one's as its runtime prints it. */

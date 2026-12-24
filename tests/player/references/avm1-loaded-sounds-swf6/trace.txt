@@ -1,0 +1,50 @@
+no url: 
+loaded-sound.mp3: /  
+returned , volume 100
+after: position duration id3
+loaded-sound.mp3: /  
+returned , volume 100
+loaded-sound.mp3 streaming: /  
+returned , volume 100
+loaded-sound-header.mp3: /  
+returned , volume 100
+loaded-sound-cut.mp3: /  
+returned , volume 100
+loaded-sound-cut.mp3 streaming: /  
+returned , volume 100
+loaded-sound-tags.mp3: /  
+returned , volume 100
+loaded-sound-tags.mp3 streaming: /  
+returned , volume 100
+loaded-sound-text.txt: /  
+returned , volume 100
+loaded-sound-text.txt streaming: /  
+returned , volume 100
+loaded-sound-missing.mp3: /  
+returned , volume 100
+loaded-sound.mp3: onLoad(true) boolean of 1; at 0 of 287
+loaded-sound.mp3: onLoad(true) boolean of 1; at 0 of 287
+loaded-sound.mp3 streaming: onLoad(true) boolean of 1, onSoundComplete at 287 of 0; at 287 of 287
+loaded-sound-header.mp3: onLoad(true) boolean of 1; at 0 of 313
+loaded-sound-cut.mp3: onLoad(true) boolean of 1; at 0 of 104
+loaded-sound-cut.mp3 streaming: onLoad(true) boolean of 1, onSoundComplete at 78 of 0; at 78 of 78
+loaded-sound-tags.mp3: onID3(true), onLoad(true) boolean of 1; at 0 of 287
+loaded-sound-tags.mp3 streaming: onID3(true), onID3(true), onLoad(true) boolean of 1, onSoundComplete at 261 of 0; at 261 of 261
+loaded-sound-text.txt: onLoad(true) boolean of 1; at 0 of 0
+loaded-sound-text.txt streaming: onLoad(true) boolean of 1; at 0 of 0
+loaded-sound-missing.mp3: onLoad(false) boolean of 1; at 0 of 0
+volume 100 30
+volume 40 30
+-- started
+loaded-sound.mp3: onLoad(true) boolean of 1, onSoundComplete at 287 of 0; no id3
+loaded-sound.mp3: onLoad(true) boolean of 1, onSoundComplete at 287 of 0, onSoundComplete at 287 of 0; no id3
+loaded-sound.mp3 streaming: onLoad(true) boolean of 1, onSoundComplete at 287 of 0; no id3
+loaded-sound-header.mp3: onLoad(true) boolean of 1; no id3
+loaded-sound-cut.mp3: onLoad(true) boolean of 1; no id3
+loaded-sound-cut.mp3 streaming: onLoad(true) boolean of 1, onSoundComplete at 78 of 0; no id3
+loaded-sound-tags.mp3: onID3(true), onLoad(true) boolean of 1; id3  false COMM=one,two|TXXX=value|TPE1=art|TIT2=title|genre=12|track=7|comment=two|year=1999|album=old album|artist=art|songname=title
+loaded-sound-tags.mp3 streaming: onID3(true), onID3(true), onLoad(true) boolean of 1, onSoundComplete at 261 of 0; id3  false COMM=one,two|TXXX=value|TPE1=art|TIT2=title|genre=12|track=7|comment=two|year=1999|album=old album|artist=art|songname=title
+loaded-sound-text.txt: onLoad(true) boolean of 1; no id3
+loaded-sound-text.txt streaming: onLoad(true) boolean of 1; no id3
+loaded-sound-missing.mp3: onLoad(false) boolean of 1; no id3
+bytes 3448/3448

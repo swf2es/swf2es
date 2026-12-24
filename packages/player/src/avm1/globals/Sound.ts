@@ -4,11 +4,14 @@
 // as given and finds the clip again each time it is used: its transform is
 // the clip's, which every sound under the clip plays by; with no target it
 // is the global one, over every sound. The sounds it starts are the
-// timeline's kind, held to the same 32 and stopped with them.
+// timeline's kind, held to the same 32 and stopped with them. One that
+// loadSound has loaded for (loaded-sound.ts) is that sound's from then on:
+// it starts and stops it alone, under a transform of its own, whatever
+// becomes of its clip.
 import { avm1 } from "@swf2es/runtime";
 import type { DisplayObject } from "../../display/display.js";
 import type { SoundCharacter } from "../../display/timeline.js";
-import type { SoundMix } from "../../media/audio.js";
+import type { Id3 } from "../../media/id3.js";
 import {
   type SoundHost,
   soundsOf,
@@ -16,29 +19,15 @@ import {
   stopSoundsOf,
   stopTimelineSound,
   type TimelineSound,
+  updateMixes,
 } from "../../media/sounds.js";
+import { LoadedSound, type SoundLoadHost } from "../loaded-sound.js";
+import type { Avm1SoundTransform } from "../sound-transform.js";
 
 type Obj = avm1.Avm1Object;
 
-/** A transform as AVM1 keeps it: whole percentages, as getVolume and getTransform give them back. */
-export interface Avm1SoundTransform {
-  volume: number;
-  leftToLeft: number;
-  leftToRight: number;
-  rightToLeft: number;
-  rightToRight: number;
-}
-
-export const FULL: Readonly<Avm1SoundTransform> = {
-  volume: 100,
-  leftToLeft: 100,
-  leftToRight: 0,
-  rightToLeft: 0,
-  rightToRight: 100,
-};
-
 /** What Sound reads of the movie. */
-export interface SoundClassHost {
+export interface SoundClassHost extends SoundLoadHost {
   readonly realm: avm1.Realm;
   readonly sounds: SoundHost;
   /**
@@ -69,6 +58,8 @@ export interface SoundClassHost {
   stopAll(): void;
   /** `o.onSoundComplete()`, as the frame's actions run. */
   complete(o: Obj): void;
+  /** `o[name](...args)`, as a callback between frames runs it. */
+  callback(o: Obj, name: string, args: avm1.Value[]): void;
 }
 
 interface State {
@@ -76,11 +67,15 @@ interface State {
   target: string | null | undefined;
   /** Whether the target was a loaded root named by its AS3 path, as namedByAs3Path tells. */
   as3Path: boolean;
+  checkPolicyFile: boolean;
   character: SoundCharacter | null;
   /** The ms attachSound found, rounded. */
   duration: number | undefined;
+  /** What it last loaded, from then on what it plays and tells of, even one that failed. */
+  loaded: LoadedSound | null;
+  /** The sound it last started. */
   playing: TimelineSound | null;
-  /** Where start began, in ms, for the position while it plays. */
+  /** Where start began, in ms, for the position while it plays; for a stream, what goes before its own place. */
   offset: number;
   /** The position once it stopped or ended. */
   position: number;
@@ -130,8 +125,10 @@ export function soundClass(host: SoundClassHost): Obj {
       states.set(self, {
         target,
         as3Path: host.namedByAs3Path(given),
+        checkPolicyFile: false,
         character: null,
         duration: undefined,
+        loaded: null,
         playing: null,
         offset: 0,
         position: 0,
@@ -151,8 +148,13 @@ export function soundClass(host: SoundClassHost): Obj {
     return host.atPath(state.target as string, v);
   };
   const valid = (state: State, v: number) => global(state) || owner(state, v) !== null;
-  // The transform it reads and sets: its clip's, or the global one; undefined for no clip.
+  // The transform it reads and sets: its clip's, or the global one; undefined for no clip. That
+  // of what it loaded is the object's own.
   const transformOf = (state: State, v: number): Avm1SoundTransform | undefined => {
+    if (state.loaded !== null) {
+      return state.loaded.transform;
+    }
+
     if (global(state)) {
       return host.soundTransform(null);
     }
@@ -161,6 +163,13 @@ export function soundClass(host: SoundClassHost): Obj {
     return d === null ? undefined : host.soundTransform(d);
   };
   const setTransform = (state: State, v: number, f: (t: Avm1SoundTransform) => void) => {
+    if (state.loaded !== null) {
+      state.loaded.transform = { ...state.loaded.transform };
+      f(state.loaded.transform);
+      updateMixes(h);
+      return;
+    }
+
     const g = global(state);
     const d = g ? null : owner(state, v);
     if (g || d !== null) {
@@ -177,7 +186,14 @@ export function soundClass(host: SoundClassHost): Obj {
       return state.position;
     }
 
-    const length = state.duration ?? 0;
+    if (playing.arriving !== null) {
+      const total = state.loaded?.duration ?? 0;
+      const at = state.offset + playing.arriving.at;
+      return Math.round(total > 0 ? Math.min(total, at) : at);
+    }
+
+    // What it attached plays on past a load, by its own length.
+    const length = (playing.own === null ? state.duration : state.loaded?.duration) ?? 0;
     const elapsed = Math.max(0, (playing.stoppedAt ?? h.now) - playing.started);
     const loop = length - state.offset;
     return Math.round(state.offset + (loop > 0 && elapsed >= loop ? elapsed % loop : elapsed));
@@ -195,10 +211,52 @@ export function soundClass(host: SoundClassHost): Obj {
       }),
       FIXED | flags,
     );
-  const duration = (state: State, _: avm1.Value[], v: number) =>
-    valid(state, v) ? state.duration : undefined;
+  const duration = (state: State, _: avm1.Value[], v: number) => {
+    if (state.loaded !== null) {
+      return Math.round(state.loaded.duration);
+    }
+
+    return valid(state, v) ? state.duration : undefined;
+  };
   const position = (state: State, _: avm1.Value[], v: number) =>
-    state.character !== null && valid(state, v) ? positionOf(state) : undefined;
+    state.loaded !== null || (state.character !== null && valid(state, v))
+      ? positionOf(state)
+      : undefined;
+
+  /** A new object each time, with no prototype, so that it traces as undefined, as Flash's does. */
+  const id3 = (state: State, _: avm1.Value[], v: number) => {
+    const tag: Id3 | null | undefined = state.loaded?.id3;
+    if (!tag) {
+      return undefined;
+    }
+
+    const o = new avm1.Avm1Object();
+    for (const [name, value] of tag) {
+      o.define(name, typeof value === "string" ? value : realm.newArray(value, v), 0);
+    }
+
+    return o;
+  };
+  // Sound.prototype has these from the movie's first sound attached or loaded, seen by for..in,
+  // and once alone: one a script deletes does not come back (Flash Player 32).
+  let propertiesAdded = false;
+  const addProperties = () => {
+    if (propertiesAdded) {
+      return;
+    }
+
+    propertiesAdded = true;
+    for (const [name, get] of [
+      ["id3", id3],
+      ["duration", duration],
+      ["position", position],
+    ] as const) {
+      proto.define(name, undefined, 0).get = realm.method((self, args, v) => {
+        const state = states.get(self);
+        return state === undefined ? undefined : get(state, args, v);
+      });
+    }
+  };
 
   method("getPan", (state, _, v) => {
     const t = transformOf(state, v);
@@ -253,8 +311,8 @@ export function soundClass(host: SoundClassHost): Obj {
     });
     return undefined;
   });
-  // A name stops every sound of that export, whoever started it; none, the
-  // sounds under its clip, or, for the global Sound, all of them.
+  // A name stops every sound of that export, whoever started it; none, what it loaded, or else
+  // the sounds under its clip, or, for the global Sound, all of them.
   method("stop", (state, args, v) => {
     if (args.length > 0) {
       const name = avm1.stringOf(args[0], v);
@@ -267,7 +325,9 @@ export function soundClass(host: SoundClassHost): Obj {
       return undefined;
     }
 
-    if (global(state)) {
+    if (state.loaded !== null) {
+      state.loaded.stop();
+    } else if (global(state)) {
       host.stopAll();
     } else {
       const d = owner(state, v);
@@ -281,7 +341,7 @@ export function soundClass(host: SoundClassHost): Obj {
     return undefined;
   });
   // In the library of its clip's movie, whichever movie's code asks (adl).
-  method("attachSound", (state, args, v, self) => {
+  method("attachSound", (state, args, v) => {
     const d = owner(state, v);
     if (!global(state) && d === null) {
       return undefined;
@@ -293,44 +353,54 @@ export function soundClass(host: SoundClassHost): Obj {
     }
 
     const definition = character.definition;
+    addProperties();
     state.character = character;
     state.duration = Math.round((definition.sampleCount * 1000) / definition.sampleRate);
-    state.position = 0;
-    // position and duration are the object's own from its first sound, as getters.
-    for (const [name, get] of [
-      ["position", position],
-      ["duration", duration],
-    ] as const) {
-      if (!avm1.has(self, name, v)) {
-        const p = self.add(name, undefined, avm1.DONT_ENUM | avm1.DONT_DELETE);
-        p.get = realm.method((o, a, version) => {
-          const s = states.get(o);
-          return s === undefined ? undefined : get(s, a, version);
-        });
-      }
+    // What it loaded is still what it plays (adl; Flash Player 32 has an event sound play nothing).
+    if (state.loaded === null) {
+      state.position = 0;
     }
 
     return undefined;
   });
-  // From `offset` seconds in, `loops` times.
-  method("start", (state, args, v, self) => {
-    if (!valid(state, v) || state.character === null) {
-      return undefined;
-    }
-
-    const offset = avm1.toNumber(args.length > 0 ? args[0] : 0, v) * 1000;
-    const loops = loopsOf(avm1.toNumber(args.length > 1 ? args[1] : 1, v));
-    const start = Number.isNaN(offset) ? 0 : Math.max(0, offset);
-    const sound = startScriptSound(h, owner(state, v), state.character, start, loops, () => {
+  // `state`'s sound `play` starts, its end told to what it is given: that sound's `offset` kept.
+  const begin = (
+    state: State,
+    self: Obj,
+    offset: number,
+    play: (onEnd: () => void) => TimelineSound | null,
+  ) => {
+    const sound = play(() => {
       if (state.playing === sound) {
-        state.position = state.duration ?? 0;
+        const length = sound?.own === null ? state.duration : state.loaded?.duration;
+        state.position = Math.round(length ?? 0);
       }
 
       host.complete(self);
     });
     if (sound !== null) {
       state.playing = sound;
-      state.offset = start;
+      state.offset = offset;
+    }
+  };
+  // From `offset` seconds in, `loops` times.
+  method("start", (state, args, v, self) => {
+    const { loaded, character } = state;
+    if (loaded === null && (character === null || !valid(state, v))) {
+      return undefined;
+    }
+
+    const offset = avm1.toNumber(args.length > 0 ? args[0] : 0, v) * 1000;
+    const loops = loopsOf(avm1.toNumber(args.length > 1 ? args[1] : 1, v));
+    const start = Number.isNaN(offset) ? 0 : Math.max(0, offset);
+    if (loaded !== null) {
+      begin(state, self, loaded.streaming ? 0 : start, (onEnd) =>
+        loaded.start(start, loops, onEnd),
+      );
+    } else if (character !== null) {
+      begin(state, self, start, (onEnd) =>
+        startScriptSound(h, owner(state, v), character, start, loops, onEnd),
+      );
     }
 
     return undefined;
@@ -339,31 +409,60 @@ export function soundClass(host: SoundClassHost): Obj {
   method("setDuration", () => undefined, avm1.VERSION_6);
   method("getPosition", position, avm1.VERSION_6);
   method("setPosition", () => undefined, avm1.VERSION_6);
-  // Loading a sound by URL is not here yet: nothing starts, and onLoad never comes.
-  method("loadSound", () => undefined, avm1.VERSION_6);
-  method("getBytesLoaded", () => 1, avm1.VERSION_6);
-  method("getBytesTotal", () => 1, avm1.VERSION_6);
+  // The MP3 at a URL, in place of what it loaded before; one that streams plays as it comes.
+  method(
+    "loadSound",
+    (state, args, v, self) => {
+      if (args.length === 0 || !valid(state, v)) {
+        return undefined;
+      }
+
+      const url = avm1.stringOf(args[0], v);
+      const streaming = args.length > 1 && avm1.toBoolean(args[1], v);
+      addProperties();
+      // The position stays where the sound before was, and a stream's goes on from there until a
+      // start, though it plays from its beginning (Flash Player 32 and adl).
+      state.position = positionOf(state);
+      const before = state.loaded;
+      if (before !== null) {
+        const cut = before.loading;
+        before.drop();
+        if (state.playing !== null && state.playing.own !== null) {
+          state.playing = null;
+        }
+
+        // At once, inside loadSound. A load it asks for gives way to this one, unheard.
+        if (cut) {
+          realm.callHandler(self, "onLoad", [false], v);
+          state.loaded?.drop();
+        }
+      }
+
+      const loaded = new LoadedSound(host, url, streaming, {
+        id3: () => host.callback(self, "onID3", [true]),
+        loaded: (success) => host.callback(self, "onLoad", [success]),
+      });
+      state.loaded = loaded;
+      if (streaming) {
+        begin(state, self, state.position, (onEnd) => loaded.stream(0, false, onEnd));
+      }
+
+      return undefined;
+    },
+    avm1.VERSION_6,
+  );
+  method("getBytesLoaded", (state) => state.loaded?.bytesLoaded, avm1.VERSION_6);
+  method("getBytesTotal", (state) => state.loaded?.bytesTotal, avm1.VERSION_6);
+  // Kept as a script sets it: the browser's own rules say what may be loaded and read.
+  const policy = proto.define("checkPolicyFile", undefined, avm1.DONT_ENUM | avm1.DONT_DELETE);
+  policy.get = realm.method((self) => states.get(self)?.checkPolicyFile);
+  policy.set = realm.method((self, args, v) => {
+    const state = states.get(self);
+    if (state !== undefined) {
+      state.checkPolicyFile = avm1.toBoolean(args[0], v);
+    }
+
+    return undefined;
+  });
   return constr;
-}
-
-/** An AVM1 transform as the device mixes it, from percentages to fractions. */
-/** A mix in SoundMixer's hundredths as Sound reads it: whole percents. */
-export function transformOfMix(mix: SoundMix): Avm1SoundTransform {
-  return {
-    volume: Math.round(mix.volume * 100),
-    leftToLeft: Math.round(mix.leftToLeft * 100),
-    leftToRight: Math.round(mix.leftToRight * 100),
-    rightToLeft: Math.round(mix.rightToLeft * 100),
-    rightToRight: Math.round(mix.rightToRight * 100),
-  };
-}
-
-export function mixOfTransform(t: Avm1SoundTransform): SoundMix {
-  return {
-    volume: t.volume / 100,
-    leftToLeft: t.leftToLeft / 100,
-    leftToRight: t.leftToRight / 100,
-    rightToLeft: t.rightToLeft / 100,
-    rightToRight: t.rightToRight / 100,
-  };
 }

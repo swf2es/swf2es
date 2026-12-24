@@ -92,6 +92,8 @@ export interface AudioHost {
 
 export interface StreamingSound extends PlayingSound {
   readonly positionMs: number;
+  /** Whether the device is not running yet, as one that opens or that the browser holds; a host that cannot tell leaves it out. */
+  readonly waiting?: boolean;
   append(channels: Float32Array[]): void;
   finish(): void;
 }

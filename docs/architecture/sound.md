@@ -111,6 +111,20 @@ and its device resources, even if stopping a failed device also throws.
 A host without streaming keeps script-visible
 state and sample requests on the player clock, without emitting this audio.
 
+A sound that plays while the network still brings it, as AVM1's streaming
+`Sound.loadSound` does (docs/avm1.md), goes through the same
+`AudioHost.stream` (`media/arriving-sound.ts`). `ArrivingMp3` (`mp3.ts`)
+finds the whole frames in the bytes as they come, and
+`@swf2es/native/mp3` decodes them a quarter second or more at a time, up
+to two seconds ahead of where the sound is. Where it is goes by the
+player's clock, as every other sound's end does, so its position and its
+end come the same with or without a device: it holds where the frames run
+out, while the decoder compiles and while the device opens, and goes on
+unheard under a device the browser holds until a click
+(`AudioHost.blocked`), which joins in where the sound is by then. A host
+without `stream`, or an engine that cannot compile the decoder, plays the
+host's decode of the whole file once it has all come.
+
 `SoundMixer.soundTransform` is one transform per player, stored in
 hundredths as a channel's is, and its getter returns a copy. What a channel
 sends to the device is its own transform and the mixer's, combined as
@@ -136,8 +150,8 @@ stream's blocks decode one after another, each one's overlap carried
 into the next. `extract` reads it at the rate its flags give, as adl
 does, formats 4 and 5 too; adl's own Nellymoser extract is erratic past
 4096 samples a call and near the sound's end, and can fail reading on past
-it, which the player does not copy. Speex, ByteArray
-sound loading and ID3 are later slices. MP3 seek samples are parsed but not yet applied to decoded
+it, which the player does not copy. Speex and AS3's
+`Sound.id3` are later slices. MP3 seek samples are parsed but not yet applied to decoded
 browser audio.
 
 ## Timeline sounds

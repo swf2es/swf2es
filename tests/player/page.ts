@@ -20,7 +20,9 @@
 // blends' backdrops and the stage alike, before the page averages them.
 import { createCodegen } from "@swf2es/codegen";
 import { readSwf } from "@swf2es/format";
+import { prepareMp3 } from "@swf2es/native/mp3";
 import {
+  type AudioHost,
   Avm1,
   airLibrary,
   Container,
@@ -703,12 +705,14 @@ async function avm1For(
   // One codegen for every AVM1 SWF the page plays: its actions need no
   // domain, and an instance each would hold a wasm memory each until collected.
   avm1Codegen ??= WebAssembly.compileStreaming(fetch("/codegen/codegen.wasm")).then(createCodegen);
+  // Ready before the movie asks for a sound, whose frames would pass as it compiles.
+  await prepareMp3();
   // Its files are served, but Flash played it from disk: its URL is a file's, its host
   // localhost, at the disk's root as the corpus's outputs show it (`file:///test.swf`), its
   // relative URLs against it and what it loads, the fetch serving them from beside it.
   const swfUrl = url ? new URL(url, location.href).href : undefined;
   const fileName = swfUrl ? new URL(swfUrl).pathname.split("/").pop() : undefined;
-  return new Avm1(await avm1Codegen, {
+  const avm1 = new Avm1(await avm1Codegen, {
     ...avm1Options(bytes, trace, uncaught, fileName),
     fetch: testFetch(swfUrl, trace, logFetch),
     socket: scriptedSockets(socket, trace, logFetch, uncaught),
@@ -728,6 +732,25 @@ async function avm1For(
         }
       : null,
   });
+  streamByFrames(avm1.audio);
+  return avm1;
+}
+
+/**
+ * A sound that plays as it comes waits for a device that opens, by real
+ * time, where frames are the time here: such a one is given a silent device.
+ */
+function streamByFrames(audio: AudioHost | null): void {
+  if (audio) {
+    audio.stream = () => ({
+      positionMs: 0,
+      ended: true,
+      append() {},
+      finish() {},
+      stop() {},
+      setMix() {},
+    });
+  }
 }
 
 /**
