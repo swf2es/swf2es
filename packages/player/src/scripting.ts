@@ -28,6 +28,7 @@ import {
   takeScrolls,
 } from "./display/display.js";
 import { pictureDrawn, picturesFlushed } from "./display/picture.js";
+import { testChecks } from "./display/test-bounds.js";
 import {
   type ButtonCharacter,
   type DisplayCharacter,
@@ -196,9 +197,10 @@ export class Scripting {
   /**
    * Whether each pick of what is under the pointer is made again in full,
    * without the bounds it passes over what is far from it by, and one left
-   * out as nothing changed is made anyway: each must find the same. The
-   * checked build's tests set it (SWF2ES_CHECKED), to prove those shortcuts
-   * exact (input/hit-test.ts, input/pointer.ts).
+   * out as nothing changed is made anyway: each must find the same. So for
+   * what a script's shape test passes over. The checked build's tests set it
+   * (SWF2ES_CHECKED), to prove those shortcuts exact (input/hit-test.ts,
+   * input/pointer.ts, display/test-bounds.ts).
    */
   static get checkPicks(): boolean {
     return pickChecks.on;
@@ -206,6 +208,7 @@ export class Scripting {
 
   static set checkPicks(on: boolean) {
     pickChecks.on = on;
+    testChecks.on = on;
   }
   /** @internal Whether they nested too deep this frame, which stops them all till the next. */
   overflowed = false;

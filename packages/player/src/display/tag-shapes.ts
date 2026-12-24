@@ -193,6 +193,12 @@ export class TagShape implements ShapeCharacter {
     return e !== null && (x < e[0] - e[4] || y < e[1] - e[4] || x > e[2] + e[4] || y > e[3] + e[4]);
   }
 
+  /** `outside`'s extent, its layers made for it. */
+  reach(): Float64Array {
+    const { layers } = this;
+    return this.extent ?? extentOf(layers);
+  }
+
   /** A weak reference to it, one for every holder that wants one. */
   get weak(): WeakRef<TagShape> {
     this.ref ??= new WeakRef(this);
@@ -245,7 +251,7 @@ export class TagShape implements ShapeCharacter {
 }
 
 /** The box of the layers' points and control points, and the widest half line a hit test takes. */
-function extentOf(layers: ShapeLayer[]): Float64Array {
+export function extentOf(layers: readonly ShapeLayer[]): Float64Array {
   const e = Float64Array.of(Infinity, Infinity, -Infinity, -Infinity, 0);
   const take = (path: Path): void => {
     for (let i = 0; i < path.length; ) {

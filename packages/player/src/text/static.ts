@@ -3,7 +3,8 @@
 // when the text is shown, as Flash finds it: a SWF may define it after the
 // text that uses it (the corpus's statictext_text).
 import type { Font, Glyph } from "@swf2es/format";
-import { flatten, inside, type Path, shapeLayers } from "../display/shapes.js";
+import type { Rect } from "../display/geometry.js";
+import { flatten, inside, type Path, pointsOf, shapeLayers } from "../display/shapes.js";
 import type { Character, StaticTextCharacter } from "../display/timeline.js";
 
 /** A glyph of static text: its font and glyph, its baseline origin and height in twips, its colour 0xAARRGGBB. */
@@ -105,6 +106,34 @@ function outlineOf(glyph: Glyph): Path[] {
   }
 
   return contours;
+}
+
+/** The box around its glyphs' outlines, points and control points, in the text's own pixels: null for none. */
+export function textExtent(character: StaticTextCharacter, glyphs: PlacedGlyph[]): Rect | null {
+  const m = character.definition.matrix;
+  let [xMin, yMin, xMax, yMax] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const g of glyphs) {
+    const scale = (g.height / g.font.em) * 20;
+    for (const contour of outlineOf(g.glyph)) {
+      for (let i = 0; i < contour.length; ) {
+        const end = i + 1 + pointsOf(contour[i]) * 2;
+        for (let k = i + 1; k < end; k += 2) {
+          const tx = contour[k] * scale + g.x;
+          const ty = contour[k + 1] * scale + g.y;
+          const x = (m.a * tx + m.c * ty + m.tx) / 20;
+          const y = (m.b * tx + m.d * ty + m.ty) / 20;
+          xMin = Math.min(xMin, x);
+          yMin = Math.min(yMin, y);
+          xMax = Math.max(xMax, x);
+          yMax = Math.max(yMax, y);
+        }
+
+        i = end;
+      }
+    }
+  }
+
+  return xMin > xMax ? null : { xMin, yMin, xMax, yMax };
 }
 
 /**

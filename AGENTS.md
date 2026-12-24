@@ -132,6 +132,9 @@ node tests/fuzz/stepped.ts [seeds, 3] [first seed, 1] [steps, 200]   # stepped r
                               # a compiler that never compacts, and no move refused
 node tests/fuzz/saved.ts [cases, 2000] [seed, 1]   # malformed saved domains: refused, or rebuilt
                               # and then used, never a panic
+SWF2ES_FUZZ_STEPS=1000000 SWF2ES_FUZZ_SEED=12 node --test tests/unit/player/display/test-bounds.test.ts
+                              # what scripts' shape tests pass over, on random lists: each asked in
+                              # full too (pnpm test: 60000 steps from seed 1)
 node tests/player/spans-fuzz.ts [seeds, 60] [first seed, 1] [frames, 40]   # random changes to a
                               # tree of containers and shapes in Chrome: the renderer's spans,
                               # checked on odd seeds, draw each frame as a view that takes none

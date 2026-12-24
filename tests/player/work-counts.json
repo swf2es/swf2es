@@ -282,7 +282,7 @@
     "subDraws": 45,
     "clears": 20,
     "bitmapSamples": 0,
-    "jsCalls": 785468
+    "jsCalls": 368408
   },
   "pointed": {
     "cpuDraws": 0,
