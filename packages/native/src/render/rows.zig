@@ -22,6 +22,10 @@ const Edge = bands.Edge;
 /// 48 MiB (raster-kernel.ts), has room for three such fills of a colour, or two of a paint.
 const most_through = 1 << 19;
 
+/// The most rows, 16 MiB of their first edges: contours far apart leave most rows between them
+/// empty, which most_through does not bound.
+const most_rows = 1 << 22;
+
 /// An edge through a row: where it is at the row's middle, its top and its bottom.
 const Through = struct {
     middle: f64,
@@ -82,7 +86,8 @@ fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, n
         return error.NotFinite;
     }
 
-    const count: usize = @intFromFloat(@max(1, @floor(most_through * ((bottom - top) / fall))));
+    const wanted = @floor(most_through * ((bottom - top) / fall));
+    const count: usize = @intFromFloat(@min(@max(1, wanted), @as(f64, most_rows)));
     const rows: Rows = .{ .top = top, .height = (bottom - top) / @as(f64, @floatFromInt(count)), .count = count };
 
     // The edges by the first row they go through, by counting.
@@ -96,6 +101,11 @@ fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, n
             firsts[first + 2] += 1;
             crossed += end - first;
         }
+    }
+
+    // The rows lie too far apart to meet any of it: refused, which is told apart from nothing to fill.
+    if (crossed == 0) {
+        return error.TooFar;
     }
 
     for (2..count + 2) |row| {
@@ -291,6 +301,16 @@ test "as many triangles at most for ten thousand chords as for a hundred" {
     }
 }
 
+test "contours however far apart" {
+    for ([_]f64{ 1e4, 1e9, 1e30 }) |far| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const coords = try std.mem.concat(arena.allocator(), f64, &.{ try chords(arena.allocator(), 300), &.{ 0, far, 1, far, 0, far * 2 } });
+        const out = fill(arena.allocator(), coords, &.{ 300, 303 }, true).?;
+        try testing.expect(out.indices.len > 0 and out.indices.len <= (most_through + 303) * 3);
+    }
+}
+
 test "nothing to fill, and what it refuses" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -298,6 +318,7 @@ test "nothing to fill, and what it refuses" {
     try testing.expect(fill(arena.allocator(), &.{ 0, 0, std.math.nan(f64), 0, 0, 10 }, &.{3}, true) == null);
     try testing.expect(fill(arena.allocator(), &.{ 0, -1e308, 10, 1e308, 0, 1e308 }, &.{3}, true) == null);
     try testing.expect(fill(arena.allocator(), &.{ 0, 0, 1e200, 0, 0, 1e200 }, &.{3}, true) == null);
+    try testing.expect(fill(arena.allocator(), &.{ 0, 0, 1, 0, 0, 1, 0, 1e12, 1, 1e12, 0, 1e12 + 1 }, &.{ 3, 6 }, true) == null);
     var none = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
     try testing.expect(fill(none.allocator(), &.{ 0, 0, 10, 0, 0, 10 }, &.{3}, true) == null);
 }
