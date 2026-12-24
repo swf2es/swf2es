@@ -38,6 +38,7 @@
     "tests/player/gl-objects.ts",
     "tests/player/page.ts",
     "tests/player/stage3d.ts",
+    "tests/player/work.ts",
     "tests/player/render-bench/page.ts",
     "tests/web/page.ts",
     "tests/context3d/page.ts",

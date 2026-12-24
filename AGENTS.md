@@ -332,6 +332,11 @@ node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [-
 node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
                               # tessellated, lines stroked and bytes sent to GL, held to small
                               # numbers (part of pnpm test)
+node tests/player/work-counts.ts [--update] [--runs N] [scene...]   # the work of small scenes of
+                              # what games do (captures in tiles, small bitmaps read, text retyped,
+                              # a still stage, hit tests): draws by CPU and GPU, waits for the GPU,
+                              # pixels read, bytes sent, glyphs and contours made, functions called,
+                              # vs work-counts.json, which may only go down (part of pnpm test)
 node tools/abc-surface/main.ts file.abc [--classes | --json]   # an ABC's classes, traits and
                               # signatures; how many methods are native and how many AS3
 node tools/abc-surface/as3.ts lib.abc out-dir [package...] [--names dir]   # AS3 skeletons of

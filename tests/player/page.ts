@@ -24,6 +24,7 @@ import {
   Avm1,
   airLibrary,
   Container,
+  type DeviceFontProvider,
   type DisplayObject,
   type Drawer,
   type FetchHost,
@@ -53,6 +54,7 @@ import {
   STENCIL_POP,
   STENCIL_PUSH,
 } from "@swf2es/render";
+import type { Swf2esPlayerElement } from "@swf2es/web";
 import {
   analyseFrame,
   type BlendMemory,
@@ -85,6 +87,8 @@ import {
 } from "./play.ts";
 import { type RecordedEvent, Replay, type Viewport } from "./replay.ts";
 import { installStage3D } from "./stage3d.ts";
+import { blockFont, chargeDraws, nameGpu, WorkClock } from "./work.ts";
+import type { WorkOptions } from "./work-options.ts";
 
 /**
  * The native tessellator the renderer draws fills with, as an element's does by default, made as it
@@ -354,6 +358,7 @@ async function scriptingFor(
     socket = null,
     corpusHost = false,
     install,
+    deviceFonts,
   }: {
     moduleCache?: ModuleCache | null;
     onCompile?: () => void;
@@ -385,6 +390,8 @@ async function scriptingFor(
     corpusHost?: boolean;
     /** Given the scripting before its libraries, whose classes bind their natives as they load. */
     install?: (scripting: Scripting) => void;
+    /** What measures and draws its device fonts: the browser by default. */
+    deviceFonts?: DeviceFontProvider;
   } = {},
 ): Promise<Scripting | null> {
   const swf = readSwf(bytes);
@@ -449,6 +456,7 @@ async function scriptingFor(
     // Only for a test that scripts its server: one without fails to connect, as it did before.
     socket: socket === null ? undefined : scriptedSockets(socket, trace, logFetch, uncaught),
     storage,
+    deviceFonts,
     ...(corpusHost
       ? {
           fileHost: corpusFiles(),
@@ -1184,6 +1192,21 @@ function morphMetrics(player: Player) {
   };
 }
 
+/** The bytes of a texel sent as `format` and `type`, of those the renderer sends. */
+function texelBytes(gl: WebGL2RenderingContext, format: unknown, type: unknown): number {
+  const each = type === gl.UNSIGNED_BYTE ? 1 : 4;
+  switch (format) {
+    case gl.RED:
+    case gl.RED_INTEGER:
+      return each;
+    case gl.RG:
+    case gl.RG_INTEGER:
+      return each * 2;
+    default:
+      return each * 4;
+  }
+}
+
 /**
  * What GL is asked in a frame, counted by wrapping its calls: draw calls
  * (a multi-draw one call, its draws apart), program, vertex array and
@@ -1236,12 +1259,32 @@ function meter(gl: WebGL2RenderingContext, drawer: Drawer): { read(): Record<str
       add("stencilClears");
     }
   });
-  wrap(gl, "texSubImage2D", () => add("texUploads"));
-  // A texture made with its pixels uploads them too, as a gradient's made each frame does; one
-  // made empty, to be drawn or cleared into, uploads nothing.
-  wrap(gl, "texImage2D", (args) => {
-    if ((args.length >= 9 ? args[8] : args[5]) != null) {
+  const uploaded = (source: unknown, texels: number, format: unknown, type: unknown) => {
+    // A texture made empty, to be drawn or cleared into, uploads nothing.
+    if (source != null) {
       add("texUploads");
+      add("texUploadBytes", texels * texelBytes(gl, format, type));
+    }
+  };
+  // Each takes its pixels as an array, its size told, or as an image that has one.
+  const area = (width: unknown, height: unknown) => (width as number) * (height as number);
+  const imageArea = (image: unknown) => {
+    const { width, height } = (image ?? {}) as { width?: number; height?: number };
+    return area(width ?? 0, height ?? 0);
+  };
+  wrap(gl, "texSubImage2D", (args) => {
+    if (args.length >= 9) {
+      uploaded(args[8], area(args[4], args[5]), args[6], args[7]);
+    } else {
+      uploaded(args[6], imageArea(args[6]), args[4], args[5]);
+    }
+  });
+  // A texture made with its pixels uploads them too, as a gradient's made each frame does.
+  wrap(gl, "texImage2D", (args) => {
+    if (args.length >= 9) {
+      uploaded(args[8], area(args[3], args[4]), args[6], args[7]);
+    } else {
+      uploaded(args[5], imageArea(args[5]), args[3], args[4]);
     }
   });
   wrap(
@@ -2055,6 +2098,106 @@ async function benchSwf(
   } finally {
     performance.now = now;
   }
+}
+
+/** The scene playing, and what it has counted since last asked. */
+let work: { frame(): void; read(): Record<string, number> } | null = null;
+
+/** Begin a scene of work-counts.ts: the error it stopped at, or null. Its page plays no other. */
+async function startWork(base64: string, options: WorkOptions): Promise<string | null> {
+  // What the checked build does over again beside each shortcut is no work of the player's.
+  Scripting.checkRounds = false;
+  Scripting.checkPicks = false;
+  RenderView.checkSpans = false;
+  nameGpu();
+  const clock = new WorkClock();
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const uncaught: unknown[] = [];
+  let view: RenderView;
+  let frame: () => void;
+  try {
+    if (options.element) {
+      await import("@swf2es/web");
+      const movie = document.createElement("swf2es-player") as Swf2esPlayerElement;
+      movie.style.cssText = "position: absolute; left: 0; top: 0; width: 320px; height: 240px";
+      document.body.replaceChildren(movie);
+      await movie.load(bytes);
+      clock.hold();
+      movie.performanceMeter = options.meter ?? false;
+      const player = movie.player as Player;
+      view = player.scripting?.drawer as RenderView;
+      player.pointer?.handle("move", { x: 100, y: 100 });
+      frame = () => clock.pass(1000 / 60);
+    } else {
+      const scripting = await scriptingFor(bytes, [], null, uncaught, { deviceFonts: blockFont() });
+      const player = new Player(bytes, scripting);
+      view = await surfaceFor(player, 1, 1, 1, false, false);
+      (scripting as Scripting).drawer = view;
+      await player.start();
+      clock.hold();
+      let step = 0;
+      frame = () => {
+        clock.pass(1000 / player.frameRate);
+        if (options.pointer) {
+          step++;
+          player.pointer?.handle("move", { x: (step * 37) % 300, y: (step * 23) % 220 });
+        }
+
+        player.tick();
+        if (uncaught.length > 0) {
+          throw uncaught[0];
+        }
+
+        view.render(player.stage);
+      };
+    }
+
+    chargeDraws(view, clock, options.costs);
+  } catch (e) {
+    return describe(e, null);
+  }
+
+  // What the view counts itself, against what it had at the last read.
+  const { readsAhead } = (
+    view as unknown as { paints: { readsAhead: { fetched: number; taken: number } } }
+  ).paints;
+  const own = () => ({
+    cpuDraws: view.drawerCounts?.cpu ?? 0,
+    gpuDraws: view.drawerCounts?.gpu ?? 0,
+    readTogether: readsAhead.fetched,
+    readForNothing: readsAhead.fetched - readsAhead.taken,
+    glyphs: view.textRasterized,
+  });
+  let before = own();
+  const counter = meter(view.gl, view);
+  work = {
+    frame,
+    read: () => {
+      const now = own();
+      const counts = counter.read();
+      for (const key of Object.keys(now) as (keyof typeof now)[]) {
+        counts[key] = now[key] - before[key];
+      }
+
+      before = now;
+      return counts;
+    },
+  };
+  return null;
+}
+
+/** `frames` more of the scene startWork began, and what they came to. */
+function playWork(frames: number): Record<string, number> {
+  if (!work) {
+    throw new Error("no scene begun");
+  }
+
+  work.read();
+  for (let i = 0; i < frames; i++) {
+    work.frame();
+  }
+
+  return work.read();
 }
 
 /** A step of playSwf: an animation frame's call to the player and its draw. */
@@ -3767,6 +3910,8 @@ const page = globalThis as unknown as {
   moduleCacheSwf: typeof moduleCacheSwf;
   runSwf: typeof runSwf;
   benchSwf: typeof benchSwf;
+  startWork: typeof startWork;
+  playWork: typeof playWork;
   playSwf: typeof playSwf;
   openSwf: typeof openSwf;
   stepSwf: typeof stepSwf;
@@ -3787,6 +3932,8 @@ page.precompiledSwf = precompiledSwf;
 page.precompiledAvm1Swf = precompiledAvm1Swf;
 page.moduleCacheSwf = moduleCacheSwf;
 page.benchSwf = benchSwf;
+page.startWork = startWork;
+page.playWork = playWork;
 page.playSwf = playSwf;
 page.openSwf = openSwf;
 page.stepSwf = stepSwf;
