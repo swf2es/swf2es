@@ -119,7 +119,9 @@ jobs:
           oracle: "true"
           firefox: "true"
           store: release-cases ${{ matrix.shard }}/3
-      - run: node tests/player/run.ts --browser firefox --shard ${{ matrix.shard }}/3
+      # Firefox finds what GL there is through an X display, headless too, and blocks WebGL
+      # where there is none.
+      - run: xvfb-run -a node tests/player/run.ts --browser firefox --shard ${{ matrix.shard }}/3
   # Ruffle's corpus against tests/player/corpus/baseline.json, beside the tests, so a
   # change that lowers a test's standing fails its PR.
   # Checked, as pnpm test:checked's pages are: the player's shortcuts and the renderer's spans
