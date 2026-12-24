@@ -25,6 +25,9 @@ import { unsupported } from "./shapes.js";
 import { fieldItems, staticItems, type TextOmissions } from "./text.js";
 import { placedRow, placedRowAt } from "./text-items.js";
 
+/** The masks within one another a backend's stencil counts: it leaves out one more, what it masks drawn whole. */
+const STENCIL_MOST = 255;
+
 export class Masks {
   /** The masks pushed and not yet popped, as each one's first draw and count. */
   private readonly stack: number[] = [];
@@ -35,6 +38,11 @@ export class Masks {
     private readonly geometries: Geometries,
     private readonly parts: Parts,
   ) {}
+
+  /** Whether the stencil has no room for one more mask. */
+  get full(): boolean {
+    return this.stack.length >= 2 * STENCIL_MOST;
+  }
 
   /** A mask begun: its draws follow, till it is used (maskUse); its first entry's index. */
   maskBegin(scene: SceneList): number {

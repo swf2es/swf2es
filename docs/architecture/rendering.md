@@ -125,8 +125,22 @@ anew. A layer once drawn takes 32 fills or lines and no more
 tessellates 16 and sends 37 KB on average, not half a megabyte. And the
 contours of one fill that goes on growing are kept in layers of 32
 (`scene/grown-fills.ts`, `Grown`), on the stage those whose boxes touch in
-one layer, as they may cancel. What is drawn on by `lineTo` alone, one
-long line or one outline, is still made whole each time.
+one layer, as they may cancel. A mask of them is one part whatever they
+are filled with, a gradient or a bitmap too, as only what it covers
+counts.
+
+A line drawn on by `lineTo` or `drawPath` is kept in stretches of some
+hundred segments once it is longer and grows (`scene/grown-lines.ts`),
+only the last stroked again: each begins with the segment before it, for
+the join between them, and the last has the line's caps, or the join where
+it closes, which change as it goes on. At whole alpha the stretches are
+drawn one after another. A half clear, faded or painted line must not
+darken where it crosses itself, and its union takes libtess2 a third of a
+second at 2,000 crossing segments: there the stretches, triangles that may
+overlap, are a mask in the stencil, and one rectangle in the line's paint
+is drawn through it. One outline that a fill gains points in is still
+tessellated whole each time, which takes 1.6 ms at 2,000 points where it
+seldom crosses itself, and ten times that for a scribble.
 `tests/player/growing-counts.ts` holds the work of one piece more to those
 small numbers, and `growing-bench.ts` times it.
 

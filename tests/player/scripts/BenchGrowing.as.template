@@ -2,6 +2,7 @@ package
 {
 	import flash.display.Bitmap;
 	import flash.display.BitmapData;
+	import flash.display.GradientType;
 	import flash.display.Graphics;
 	import flash.display.Shape;
 	import flash.display.Sprite;
@@ -47,6 +48,9 @@ package
 				case "brush":
 				case "outline":
 					g.beginFill(0x3060a0);
+					break;
+				case "shaded":
+					g.beginGradientFill(GradientType.LINEAR, [0x3060a0, 0xa06030], [1, 1], [0, 255]);
 					break;
 				case "trail":
 				case "path":
@@ -117,6 +121,7 @@ package
 					g.drawPath(new <int>[2], new <Number>[x0, y0]);
 					break;
 				case "one":
+				case "shaded":
 					g.drawCircle(at % 60 * 13 + 7, (at / 60 | 0) % 45 * 13 + 7, 5);
 					break;
 				case "brush":

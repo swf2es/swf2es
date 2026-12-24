@@ -820,7 +820,9 @@ own, imported, since engines differ in their last bit, and `atan2` and
 `acos` are Zig's, which are fdlibm's, as V8's are. A line drawn opaque is
 triangles along its path; any other is outlined and its outline filled
 non-zero by the module's own libtess2, or its bands, as the `Tessellator`
-fills it, with no call back to JS.
+fills it, with no call back to JS. A path's two ends have a cap each, so
+that a stretch of a longer line can be built alone, with none where it was
+cut.
 
 Where it cannot build a layer, `build()` returns `undefined`: an outline it
 could not fill in its memory, a position that is NaN, or an instance that

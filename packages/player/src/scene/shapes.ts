@@ -442,14 +442,17 @@ function fillParts(
   const out = new Gathered();
   for (let i = 0; i < layer.fills.length; i++) {
     const { fill } = layer.fills[i];
-    const textured =
-      fill.type === "image" || fill.type === "gradient" || fill.type === "shader" ? fill : null;
     // A shader whose matrix collapses the plane is left out; a gradient or a bitmap is drawn
     // (COLLAPSED, LAST_TEXEL, ON_STAGE).
-    if (textured?.type === "shader" && collapses(textured.matrix)) {
+    if (fill.type === "shader" && collapses(fill.matrix)) {
       continue;
     }
 
+    // A mask covers what its fills do whatever they are of: one part of them all, with no texels.
+    const textured =
+      !masking && (fill.type === "image" || fill.type === "gradient" || fill.type === "shader")
+        ? fill
+        : null;
     const how = textured ? sampling.set(textured) : null;
     out.open(textured);
     const color = textured ? WHITE : vertexColor(fill.type === "solid" ? fill.color : 0xffff0000);
