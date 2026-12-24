@@ -346,46 +346,40 @@ export class GpuTextures {
       }
 
       // Pixels of the same size go into the texture there is; another size makes it again.
-      if (this.sizes[id * 2] === data.width && this.sizes[id * 2 + 1] === data.height) {
-        const from = data.rowsFrom;
-        const to = data.rowsTo;
-        if (
-          data.pixels instanceof Uint8Array &&
-          from !== undefined &&
-          to !== undefined &&
-          from >= 0 &&
-          to > from &&
-          to <= data.height
-        ) {
-          const stride = data.width * 4;
-          gl.texSubImage2D(
-            gl.TEXTURE_2D,
-            0,
-            0,
-            from,
-            data.width,
-            to - from,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            data.pixels.subarray(from * stride, to * stride),
-          );
-        } else {
-          gl.texSubImage2D(
-            gl.TEXTURE_2D,
-            0,
-            0,
-            0,
-            data.width,
-            data.height,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            data.pixels,
-          );
+      if (
+        data.pixels &&
+        this.sizes[id * 2] === data.width &&
+        this.sizes[id * 2 + 1] === data.height
+      ) {
+        const part = data.part;
+        const x = part ? part.x : 0;
+        const y = part ? part.y : 0;
+        const width = part ? part.width : data.width;
+        const height = part ? part.height : data.height;
+        // A part's rows lie a whole row of the texture's apart in the pixels.
+        const apart = width < data.width;
+        if (apart) {
+          gl.pixelStorei(gl.UNPACK_ROW_LENGTH, data.width);
+        }
+
+        gl.texSubImage2D(
+          gl.TEXTURE_2D,
+          0,
+          x,
+          y,
+          width,
+          height,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data.pixels,
+          (y * data.width + x) * 4,
+        );
+        if (apart) {
+          gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
         }
 
         data.pixels = null;
-        data.rowsFrom = undefined;
-        data.rowsTo = undefined;
+        data.part = null;
         continue;
       }
 
@@ -403,8 +397,7 @@ export class GpuTextures {
         data.pixels,
       );
       data.pixels = null;
-      data.rowsFrom = undefined;
-      data.rowsTo = undefined;
+      data.part = null;
     }
 
     textures.pending.length = 0;
