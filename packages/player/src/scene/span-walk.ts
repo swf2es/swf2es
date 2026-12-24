@@ -61,7 +61,7 @@ export function spanBegun(
 
   if (o.dirty === CLEAN && !(isContainer && (o as Container).descendantsDirty)) {
     const s = view.spans.kept(o, context, view.geometries, view.textures);
-    // Where the stencil has no room for one more mask, a line drawn through one is left out.
+    // Where the stencil has no room for one more mask, a line is not drawn through one.
     if (s && !view.masks.full) {
       view.copySpan(o, s, tint);
       return TAKEN;

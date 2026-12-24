@@ -5,12 +5,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Tessellator } from "@swf2es/native/render";
+import { Container, ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import type { ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
 import type { FillTessellator } from "../../../../packages/player/dist/scene/fills.js";
 import { type DrawnLines, LineCache } from "../../../../packages/player/dist/scene/lines.js";
-import { strokePart } from "../../../../packages/player/dist/scene/shapes.js";
+import { strokePart, unsupported } from "../../../../packages/player/dist/scene/shapes.js";
 import { layerStrokes } from "../../../../packages/player/dist/scene/strokes.js";
+import { RenderView } from "../../../../packages/player/dist/scene/view.js";
+import { CpuBackend } from "../../../../packages/render/dist/cpu/index.js";
 import { Geometries, type GeometryHandle } from "../../../../packages/render/dist/index.js";
 import { copied, numbers } from "../display/random-drawing.ts";
 
@@ -584,4 +587,63 @@ test("a thousand half clear chords of a small square, and curves by the thousand
       assert.ok(shown(geometries, taken, ...ends[k])[3] > 0.49, `${k} of ${count}`);
     }
   }
+});
+
+test("a dear line within as many masks as a stencil counts is drawn, and told of", () => {
+  // Bars across and down: 100 crossings, each drawn twice where no union is made.
+  const bars = new Drawing();
+  bars.lineStyle(lineOf(0x800000ff, 2));
+  bars.moveTo(2, -2);
+  for (let i = 0; i < 10; i++) {
+    const down = i % 2 === 0;
+    bars.lineTo(i * 4 + 2, down ? 44 : -2);
+    bars.lineTo(i * 4 + 6, down ? 44 : -2);
+  }
+
+  bars.lineTo(44, 2);
+  for (let i = 0; i < 10; i++) {
+    const back = i % 2 === 0;
+    bars.lineTo(back ? -2 : 44, i * 4 + 2);
+    bars.lineTo(back ? -2 : 44, i * 4 + 6);
+  }
+
+  const shape = (drawing: Drawing) => Object.assign(new ShapeObject(null), { drawing });
+  const window = new Drawing();
+  window.beginFill({ type: "solid", color: 0xff000000 });
+  window.drawRect(0, 0, 40, 40);
+  window.endFill();
+  const seen = (depth: number) => {
+    const backend = new CpuBackend();
+    const view = new RenderView({ width: 40, height: 40, backend, checked: true });
+    const stage = new Container();
+    let within = stage;
+    for (let i = 0; i < depth; i++) {
+      const next = new Container();
+      const mask = shape(window);
+      within.addChildAt(mask, 0);
+      within.addChildAt(next, 1);
+      next.setMask(mask);
+      within = next;
+    }
+
+    within.addChildAt(shape(bars), 0);
+    const before = unsupported.masks;
+    // A second time from its span, where it has one.
+    view.render(stage);
+    view.render(stage);
+    const pixels = backend.takeFrame();
+    assert.ok(pixels);
+    view.destroy();
+    // Along a bar, and where two cross.
+    return [pixels[4 * 40 + 6], pixels[6 * 40 + 6], unsupported.masks - before];
+  };
+
+  const [along, crossing, counted] = seen(254);
+  assert.equal(along, 0xff7f7fff);
+  assert.equal(crossing, along);
+  assert.equal(counted, 0);
+  const [alongFull, crossingFull, countedFull] = seen(255);
+  assert.equal(alongFull, along);
+  assert.notEqual(crossingFull, along);
+  assert.equal(countedFull, 2);
 });

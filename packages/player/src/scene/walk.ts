@@ -571,9 +571,20 @@ export function walkObject(
 
         const stopColor = stopColorOf(part, color);
         const texture = part.paint ? view.paints.paintTexture(part, stopColor) : null;
-        // A line through a mask is left out where one more masks nothing, not its rectangle drawn.
-        if ((part.paint && !texture) || (through && view.masks.full)) {
+        if (part.paint && !texture) {
           view.unkept++;
+          continue;
+        }
+
+        // With no room for one more mask, which would leave the rectangle whole, a line of a colour is
+        // drawn as its stretches are, darker where they overlap.
+        if (through && view.masks.full) {
+          unsupported.masks++;
+          view.unkept++;
+          for (let k = 0; !part.paint && k < through.length; k++) {
+            view.scene.draw(through[k].id, placed, NORMAL);
+          }
+
           continue;
         }
 
