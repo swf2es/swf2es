@@ -108,7 +108,8 @@ order, an entry a drawable or a boundary:
   ramp kept as a line texture is read on and, for a radial gradient, its
   focal point and least entry (float 7, `Rows.radial`), the colour
   transform's multipliers and offsets), four texels of a float texture
-  uploaded once a frame.
+  uploaded once a frame or a draw into a bitmap: the rows written alone
+  where they take one of its lines, else whole lines.
 - **Boundaries:** push and pop of a filter layer, a blend layer, a mask
   (its drawing between push and use), a scroll rectangle's clip, and a
   kept layer (`cacheAsBitmap`, or a filter's output kept while its object
@@ -338,7 +339,13 @@ whose entries go once unused for their idle frames:
   geometries merge, holds what it did.
 - **Textures** (`textures.ts`): bitmaps, device text, gradients, their
   pixels uploaded and then let go of on the CPU
-  (`webgl/gpu-textures.ts`).
+  (`webgl/gpu-textures.ts`). One changed in part is uploaded in part
+  (`Textures.setPart`): a glyph new to a page of the device font's, and
+  what a script wrote of a BitmapData since its last upload, which its
+  store keeps as the box around it (`BitmapStore.changedSince`), up to
+  two thirds of the store, past which converting it whole is as fast. A
+  write that names no box and a draw on the GPU have the whole of it
+  uploaded, as a lost context does.
 - **Kept outputs** (`keeps.ts`): the layers kept from one frame to the
   next, as Flash keeps a filtered object's bitmap while nothing in it
   changed.

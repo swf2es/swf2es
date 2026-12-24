@@ -193,9 +193,8 @@ export class DeviceGlyphs {
     const cell: GlyphCell = { x: place.x, y: place.y, width, height, left, up };
     cells.set(char, cell);
     if (this.handle && this.textures.alive(this.handle)) {
-      // The cell's rows only, its spare texel row on each side with them; add, grow and
-      // clear upload whole.
-      this.textures.setRows(this.handle.id, this.page, place.y, place.y + height);
+      // The cell only, its spare texels round the ink with it; add, grow and clear upload whole.
+      this.textures.setPart(this.handle.id, this.page, { ...place, width, height });
     }
 
     return cell;

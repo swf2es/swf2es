@@ -8,8 +8,10 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
+import type { BitmapStore } from "../../../../../../packages/player/dist/bitmap/bitmap.js";
 import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
 import { libraryAbcs } from "../../../../../player/libraries.ts";
+import { alike, bytesOf, HeldTextures } from "../../../bitmap/held-textures.ts";
 
 const out = fileURLToPath(new URL("../../../../out/player-fuzz/", import.meta.url));
 const wasm = await WebAssembly.compile(
@@ -480,9 +482,13 @@ const ops: Op[] = [
   ],
 ];
 
-test("no BitmapData native or filter throws a JS error or makes a buffer the input sized", () => {
+test("no BitmapData native or filter throws a JS error, makes a buffer the input sized or leaves a texture behind", () => {
   const errors = new Map<string, string>();
   const grown: string[] = [];
+  // Each bitmap shown, its texture uploaded in part where a native told of one.
+  const view = new HeldTextures();
+  const stale: string[] = [];
+  const shown = new WeakMap<BitmapStore, number>();
   for (let i = 0; i < steps; i++) {
     const [name, fn] = pick(ops);
     // Each step's state is what the steps before it left: the run to it reproduces it.
@@ -507,6 +513,25 @@ test("no BitmapData native or filter throws a JS error or makes a buffer the inp
       grown.push(`${name}, ${again}: ${Math.round(growth / 1e6)} MB`);
     }
 
+    for (const bitmap of bitmaps) {
+      const store = (bitmap as { $store: BitmapStore }).$store;
+      if (
+        store.disposed ||
+        store.width * store.height > 1e4 ||
+        shown.get(store) === store.version
+      ) {
+        continue;
+      }
+
+      if (!alike(view.shown(store), bytesOf(store))) {
+        stale.push(`${name}, ${again}`);
+      }
+
+      shown.set(store, store.version);
+    }
+
+    view.frames(1);
+
     if (bitmaps.length > 40) {
       bitmaps.splice(KEPT, bitmaps.length - 20);
     }
@@ -517,6 +542,7 @@ test("no BitmapData native or filter throws a JS error or makes a buffer the inp
     [],
   );
   assert.deepEqual(grown, []);
+  assert.deepEqual(stale, []);
 });
 
 test("pixelDissolve takes its seed as the int it is declared, NaN as 0", () => {

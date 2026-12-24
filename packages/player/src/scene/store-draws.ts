@@ -383,7 +383,7 @@ function reuseKept(
   }
 
   // A plain draw into a store whose texture is current goes to the GPU's
-  // choice: composited here, the whole store would be uploaded again.
+  // choice: composited here, what it changed would be uploaded again.
   if (!ct && !view.paints.needsPixelUpload(store)) {
     return false;
   }

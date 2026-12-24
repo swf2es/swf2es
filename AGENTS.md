@@ -139,6 +139,9 @@ SWF2ES_FUZZ_STEPS=50000 SWF2ES_FUZZ_SEED=14 node --test tests/unit/player/player
                               # BitmapData's natives and filters fed odd numbers longer, or from
                               # another seed, than pnpm test's 2000 steps from 1; a failure names
                               # the two to reproduce it, SWF2ES_FUZZ_LOG=1 prints each step
+SWF2ES_FUZZ_STEPS=60000 SWF2ES_FUZZ_SEED=2 node --test tests/unit/player/bitmap/store-textures.test.ts
+                              # stores changed in every way there is, by scripts and by the GPU:
+                              # textures uploaded in part hold their pixels
 node tests/player/leak.ts [--loads N] [--snapshots DIR] [--gpu] [mode...]   # load SWFs over and over in
                               # Chrome, unloaded or, as a game's gear, dropped (dropped, shared,
                               # churn), or bitmaps shown at the display's resolution dropped

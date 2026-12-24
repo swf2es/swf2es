@@ -6,8 +6,8 @@
     "readbackPixels": 679600,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 189,
-    "texUploadBytes": 3275016,
+    "texUploads": 137,
+    "texUploadBytes": 3168520,
     "sentBytes": 1341248,
     "glyphs": 0,
     "fillContours": 240,
@@ -16,7 +16,7 @@
     "subDraws": 27792,
     "clears": 391,
     "bitmapSamples": 11381760,
-    "jsCalls": 1413536
+    "jsCalls": 1414719
   },
   "icons-later": {
     "cpuDraws": 1,
@@ -25,8 +25,8 @@
     "readbackPixels": 50455,
     "readTogether": 77,
     "readForNothing": 0,
-    "texUploads": 237,
-    "texUploadBytes": 1553408,
+    "texUploads": 159,
+    "texUploadBytes": 188296,
     "sentBytes": 343168,
     "glyphs": 0,
     "fillContours": 80,
@@ -35,7 +35,7 @@
     "subDraws": 407,
     "clears": 317,
     "bitmapSamples": 693120,
-    "jsCalls": 151636
+    "jsCalls": 152357
   },
   "icons-at-once": {
     "cpuDraws": 139,
@@ -44,8 +44,8 @@
     "readbackPixels": 12203,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 99,
-    "texUploadBytes": 749568,
+    "texUploads": 79,
+    "texUploadBytes": 386696,
     "sentBytes": 686336,
     "glyphs": 0,
     "fillContours": 160,
@@ -54,7 +54,7 @@
     "subDraws": 117,
     "clears": 103,
     "bitmapSamples": 1386240,
-    "jsCalls": 287366
+    "jsCalls": 288549
   },
   "icons-again": {
     "cpuDraws": 0,
@@ -63,8 +63,8 @@
     "readbackPixels": 460800,
     "readTogether": 780,
     "readForNothing": 0,
-    "texUploads": 1601,
-    "texUploadBytes": 13959168,
+    "texUploads": 802,
+    "texUploadBytes": 135176,
     "sentBytes": 3176,
     "glyphs": 0,
     "fillContours": 1,
@@ -73,7 +73,7 @@
     "subDraws": 4012,
     "clears": 2420,
     "bitmapSamples": 2867200,
-    "jsCalls": 410407
+    "jsCalls": 411348
   },
   "canvas-shown": {
     "cpuDraws": 0,
@@ -82,8 +82,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 160,
-    "texUploadBytes": 1392640,
+    "texUploads": 80,
+    "texUploadBytes": 7680,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -101,8 +101,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 120,
-    "texUploadBytes": 8560640,
+    "texUploads": 80,
+    "texUploadBytes": 38400,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -111,7 +111,7 @@
     "subDraws": 43,
     "clears": 40,
     "bitmapSamples": 143360,
-    "jsCalls": 29864
+    "jsCalls": 30104
   },
   "canvas-scratched": {
     "cpuDraws": 0,
@@ -120,8 +120,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 160,
-    "texUploadBytes": 1392640,
+    "texUploads": 80,
+    "texUploadBytes": 7680,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -139,8 +139,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 80,
-    "texUploadBytes": 696320,
+    "texUploads": 40,
+    "texUploadBytes": 2560,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -149,7 +149,7 @@
     "subDraws": 40,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 20311
+    "jsCalls": 20268
   },
   "text-retyped-embedded": {
     "cpuDraws": 0,
@@ -158,8 +158,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 80,
-    "texUploadBytes": 696320,
+    "texUploads": 40,
+    "texUploadBytes": 26880,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -168,7 +168,7 @@
     "subDraws": 420,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 24577
+    "jsCalls": 24528
   },
   "text-appended-device": {
     "cpuDraws": 0,
@@ -177,8 +177,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 80,
-    "texUploadBytes": 696320,
+    "texUploads": 41,
+    "texUploadBytes": 6668,
     "sentBytes": 91312,
     "glyphs": 0,
     "fillContours": 0,
@@ -187,7 +187,7 @@
     "subDraws": 104,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 71023
+    "jsCalls": 70985
   },
   "text-appended-embedded": {
     "cpuDraws": 0,
@@ -196,8 +196,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 111,
-    "texUploadBytes": 835584,
+    "texUploads": 102,
+    "texUploadBytes": 287232,
     "sentBytes": 440076,
     "glyphs": 0,
     "fillContours": 0,
@@ -206,7 +206,7 @@
     "subDraws": 40,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 114676
+    "jsCalls": 114698
   },
   "still": {
     "cpuDraws": 0,
@@ -253,8 +253,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 40,
-    "texUploadBytes": 696320,
+    "texUploads": 20,
+    "texUploadBytes": 655360,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -263,7 +263,7 @@
     "subDraws": 45,
     "clears": 20,
     "bitmapSamples": 0,
-    "jsCalls": 109608
+    "jsCalls": 109588
   },
   "tested": {
     "cpuDraws": 0,
@@ -272,8 +272,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 40,
-    "texUploadBytes": 696320,
+    "texUploads": 20,
+    "texUploadBytes": 655360,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -282,7 +282,7 @@
     "subDraws": 45,
     "clears": 20,
     "bitmapSamples": 0,
-    "jsCalls": 785468
+    "jsCalls": 785451
   },
   "pointed": {
     "cpuDraws": 0,
@@ -291,8 +291,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 40,
-    "texUploadBytes": 696320,
+    "texUploads": 20,
+    "texUploadBytes": 655360,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -301,7 +301,7 @@
     "subDraws": 45,
     "clears": 20,
     "bitmapSamples": 0,
-    "jsCalls": 64647
+    "jsCalls": 64622
   },
   "text-new-glyphs": {
     "cpuDraws": 0,
@@ -310,8 +310,8 @@
     "readbackPixels": 0,
     "readTogether": 0,
     "readForNothing": 0,
-    "texUploads": 120,
-    "texUploadBytes": 2498560,
+    "texUploads": 81,
+    "texUploadBytes": 18360,
     "sentBytes": 104936,
     "glyphs": 40,
     "fillContours": 0,
@@ -320,6 +320,25 @@
     "subDraws": 53,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 36091
+    "jsCalls": 36093
+  },
+  "bitmap-edited": {
+    "cpuDraws": 0,
+    "gpuDraws": 0,
+    "readbacks": 0,
+    "readbackPixels": 0,
+    "readTogether": 0,
+    "readForNothing": 0,
+    "texUploads": 80,
+    "texUploadBytes": 204160,
+    "sentBytes": 0,
+    "glyphs": 0,
+    "fillContours": 0,
+    "lineNumbers": 0,
+    "calls": 45,
+    "subDraws": 45,
+    "clears": 40,
+    "bitmapSamples": 0,
+    "jsCalls": 46688
   }
 }

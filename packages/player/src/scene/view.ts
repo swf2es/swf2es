@@ -469,6 +469,7 @@ export class RenderView implements Drawer {
     try {
       this.samples = options.samples ?? 1;
       this.checked = options.checked ?? RenderView.checkSpans;
+      this.paints.checked = this.checked;
 
       this.lineCache = new LineCache(this.geometries, this.tessellator);
       this.counts = this.lineCache.counts;

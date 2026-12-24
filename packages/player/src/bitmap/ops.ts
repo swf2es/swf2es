@@ -120,13 +120,13 @@ export function colorTransform(
 
   const muls = [ct.rMul, ct.gMul, ct.bMul, ct.aMul].map((m) => coefficient(m * 256));
   const adds = [ct.rAdd, ct.gAdd, ct.bAdd, ct.aAdd].map(coefficient);
-  bitmapKernel()?.transform(store.pixels, store.width, c, muls, adds, !store.transparent);
+  bitmapKernel()?.transform(store.pixelsIn(c), store.width, c, muls, adds, !store.transparent);
   // A transform can lower stored alpha even on an opaque bitmap.
   if (!store.transparent && (muls[3] < 256 || adds[3] < 0)) {
     store.holdsAlpha = true;
   }
 
-  store.changed();
+  store.changed(c);
 }
 
 // adl narrows through a signed int. Values outside its range (including
@@ -179,12 +179,12 @@ function copied(
   }
 
   // The store written first: if it is the source, both are then its own array.
-  const into = store.pixels;
+  const into = store.pixelsIn(d);
   const from = source.readable;
   const sx = s.x + (d.x - dx);
   const sy = s.y + (d.y - dy);
   bitmapKernel()?.copy(into, store.width, from, source.width, d, sx, sy, store.transparent, op);
-  store.changed();
+  store.changed(d);
 }
 
 /**
@@ -302,8 +302,9 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
     return;
   }
 
-  const pixels = store.movedPixels;
   if (moved) {
+    const area = { x: moved.x + x, y: moved.y + y, width: moved.width, height: moved.height };
+    const pixels = store.movedPixelsIn(area);
     // Each row a memmove, taken in the order that reads every row before it is written over:
     // from the bottom up for a move down. Rows as wide as the store follow one another, one move.
     const at = moved.y * width + moved.x;
@@ -317,9 +318,11 @@ export function scroll(store: BitmapStore, x: number, y: number): void {
         pixels.copyWithin(to + row * width, from, from + moved.width);
       }
     }
-  }
 
-  store.changed();
+    store.changed(area);
+  } else {
+    store.changed();
+  }
 }
 
 /** The operations threshold takes, by name, as the codes its loop tests by. */
@@ -372,7 +375,7 @@ export function threshold(
   const sx = s.x + (d.x - dx);
   const sy = s.y + (d.y - dy);
   // In place, each pixel read as the ones before it left it (copied).
-  const into = store.pixels;
+  const into = store.pixelsIn(d);
   const pixels = source.readable;
   const fill = rawFill ? color >>> 0 : premultiply(color >>> 0);
 
@@ -431,7 +434,7 @@ export function threshold(
     store.holdsAlpha ||= (count > 0 && fill >>> 24 !== 255) || canCopyAlpha;
   }
 
-  store.changed();
+  store.changed(d);
   return count;
 }
 
@@ -920,8 +923,6 @@ export function pixelDissolve(
 
   const rx = sc.x + (dc.x - ox);
   const ry = sc.y + (dc.y - oy);
-  dx = dc.x;
-  dy = dc.y;
   const { width: w, height: h } = dc;
   if (w <= 1 || h <= 1) {
     return seed;
@@ -935,7 +936,9 @@ export function pixelDissolve(
   // it as given at every SWF version. A copy to an opaque destination
   // writes whole words, while one to a transparent destination sees an
   // opaque source at alpha 255.
-  const into = store.pixels;
+  // In place, Flash fills the source rect, wherever the point is.
+  const area = source === store ? { x: rx, y: ry, width: w, height: h } : dc;
+  const into = store.pixelsIn(area);
   const from = source === store ? null : source.readable;
   const color = (rawFill ? fill : premultiply(fill)) | (store.transparent ? 0 : 0xff000000);
   const opaque = store.transparent && !source.transparent ? 0xff000000 : 0;
@@ -944,9 +947,8 @@ export function pixelDissolve(
   }
 
   // The two clips above put every state inside the rect in both stores.
-  // In place, Flash fills the source rect, wherever the point is.
   const src = ry * source.width + rx;
-  const dst = from ? dy * store.width + dx : src;
+  const dst = area.y * store.width + area.x;
   const write = (x: number, y: number) => {
     into[dst + y * store.width + x] = from ? from[src + y * source.width + x] | opaque : color;
   };
@@ -959,7 +961,7 @@ export function pixelDissolve(
   }
 
   if (count === 0) {
-    store.changed();
+    store.changed(area);
     return seed;
   }
 
@@ -985,6 +987,6 @@ export function pixelDissolve(
     s = s & 1 ? (s >>> 1) ^ tap : s >>> 1;
   }
 
-  store.changed();
+  store.changed(area);
   return s;
 }
