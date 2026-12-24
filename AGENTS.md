@@ -112,7 +112,7 @@ node tests/fuzz/atf.ts [cases, 2000] [seed, 1]   # malformed ATF textures: their
                               # each level decoded is its size
 SWF2ES_FUZZ_STEPS=60000 SWF2ES_FUZZ_SEED=3 node --test tests/unit/player/text/layout.test.ts
                               # texts edited at random, on the lines of the layout before, laid out
-                              # and drawn as anew (pnpm test: 3000 steps from seed 1)
+                              # and drawn as anew (pnpm test: 10000 steps from seed 1)
 node tests/fuzz/image.ts [cases, 2000] [seed, 1]   # malformed PNGs, JPEGs and GIFs: Wuffs'
                               # decoders never trap nor throw, refuse with null, decode the same
                               # bytes alike, and a valid image decodes right after

@@ -51,8 +51,9 @@ export interface Line {
   /** Where its paragraph starts. */
   paragraph: number;
   /**
-   * How much of the text it was found by, [0, seen), its end being one past the last character:
-   * the word that did not fit on it too. It stands while that is the same (standing).
+   * How much of the text it and the lines before were found by, [0, seen), its end being one past
+   * the last character: the word that did not fit on it too. It stands while that is the same
+   * (standing).
    */
   seen: number;
 }
@@ -447,17 +448,21 @@ function layoutParagraph(
   const newline = end < text.length;
   let a = from;
   let b: number;
+  // Never less than the line before's, which a tab after a negative spacing can make look further.
+  let seen = lines.length > 0 ? lines[lines.length - 1].seen : 0;
   do {
     const first = a === start;
     const origin = first ? firstLeft : left;
     const lineRoom = first ? firstRoom : room;
     b = end;
-    let seen = end + 1;
+    let looked = end + 1;
     if (field.wordWrap) {
       const { to, read } = wrap(text, from, measures, a - from, lineRoom, origin, stops, legacy);
       b = from + to;
-      seen = from + read;
+      looked = from + read;
     }
+
+    seen = Math.max(seen, looked);
 
     const chars: LaidChar[] = [];
     let x = 0;

@@ -243,8 +243,13 @@ function fuzzFont(name: string, wide: number): Font {
   });
 }
 
-/** A change that a script or typing makes to a text, its formats or its field, `random`ly chosen: to each of `fields` alike. */
-function changed(fields: TextObject[], random: () => number): void {
+const LETTERS = [..."abl  WW--\t一〔〗ぁ.\u00a0\u2011", "\u{20000}"];
+
+/**
+ * A change that a script or typing makes to a text of `letters`, its formats or its field,
+ * `random`ly chosen: to each of `fields` alike.
+ */
+function changed(fields: TextObject[], random: () => number, letters: readonly string[]): void {
   const below = (n: number) => Math.floor(random() * n);
   const some = <T>(of: readonly T[]): T => of[below(of.length)];
   const both = (change: (o: TextObject) => void) => {
@@ -257,7 +262,7 @@ function changed(fields: TextObject[], random: () => number): void {
   const words = () => {
     let text = "";
     for (let k = 1 + below(random() < 0.1 ? 60 : 6); k > 0; k--) {
-      text += random() < 0.04 ? "\n" : some([..."abl  WW--\t一〔〗ぁ.\u00a0\u2011", "\u{20000}"]);
+      text += random() < 0.04 ? "\n" : some(letters);
     }
 
     return text;
@@ -397,26 +402,58 @@ function drawn(o: TextObject): unknown {
   return [fieldItems(o, omitted), omitted];
 }
 
+test("a line that looked further than the one after it is laid out anew with what it saw", () => {
+  // A tab goes to a stop: past a letter that a spacing takes left it fits further on, or no more.
+  for (const [text, tabStops] of [
+    ["-l\t\ta", [30, 70]],
+    ["  \t\t\t", []],
+    ["Wa-b\t\t", [30, 70]],
+    ["al \tb\t\tab", [30, 70]],
+  ] as const) {
+    for (const width of [20, 26, 45]) {
+      for (let at = 0; at < text.length; at++) {
+        const [o, twin] = [TextObject, Anew].map((Field) => {
+          const field = new Field(null);
+          field.fonts = new FontSet();
+          field.multiline = field.wordWrap = true;
+          field.width = width;
+          const format = { font: "_sans", size: 12, letterSpacing: -14, tabStops: [...tabStops] };
+          field.model.defaultFormat = { ...field.model.defaultFormat, ...format };
+          field.model.setText(text);
+          assert.ok(field.layout.lines.length > 0);
+          field.model.replace(at, at + 1, "b");
+          return field;
+        });
+        assert.deepEqual(o.layout.lines, twin.layout.lines, `${JSON.stringify(text)} at ${at}`);
+      }
+    }
+  }
+});
+
 test("a text changed anywhere is laid out and drawn as one laid out anew, on lines that it keeps", () => {
-  const steps = Number(process.env.SWF2ES_FUZZ_STEPS ?? 3000);
+  const steps = Number(process.env.SWF2ES_FUZZ_STEPS ?? 10000);
   const seed = Number(process.env.SWF2ES_FUZZ_SEED ?? 1);
   const random = numbers(seed);
   let fields: TextObject[] = [];
+  let letters = LETTERS;
   let kept = 0;
   let made = 0;
   for (let step = 0; step < steps; step++) {
     if (step % 250 === 0) {
       const version = random() < 0.3 ? 7 : 8;
+      // Letters that go back over the last, between tabs that go on to a stop.
+      const tight = random() < 0.3 ? { letterSpacing: -9, tabStops: [30, 70] } : null;
+      letters = tight ? [..."ab W-\t\t\t"] : LETTERS;
       const fonts = new FontSet();
       fonts.add(fuzzFont("Stem", 400));
       fields = [TextObject, Anew].map((Field) => {
         const o = new Field(null, true, null, version);
         o.fonts = fonts;
         o.multiline = o.wordWrap = true;
-        o.width = 140;
+        o.width = tight ? 26 : 140;
         o.height = 60;
         o.embedFonts = version === 8;
-        o.model.defaultFormat = { ...o.model.defaultFormat, font: "Stem" };
+        o.model.defaultFormat = { ...o.model.defaultFormat, font: "Stem", ...tight };
         return o;
       });
     } else if (step % 250 === 125) {
@@ -435,7 +472,7 @@ test("a text changed anywhere is laid out and drawn as one laid out anew, on lin
 
     const [o, twin] = fields;
     const before = new Set(o.layout.lines);
-    changed(fields, random);
+    changed(fields, random, letters);
 
     const a = o.layout;
     const b = twin.layout;
