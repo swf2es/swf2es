@@ -141,6 +141,23 @@ const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 const MIGRATED_KEY = "#migrated";
 const MIGRATED = new Uint8Array(0);
 
+/** An object getLocal made. */
+interface Entry {
+  o: Obj;
+  name: string;
+  /** What it was last read or written as. */
+  saved: Uint8Array;
+  /** Whether it is a loaded child's default save. */
+  childDefault: boolean;
+  /** Whether it may fall back to its loader's save now. */
+  migrates: boolean;
+  /**
+   * Finds its save, throwing where storage does; null once storage has told
+   * what the save is, or that there is none.
+   */
+  unread: (() => Uint8Array | null) | null;
+}
+
 /** `_global.SharedObject`, and what writes its objects changed since read or written, as a player goes. */
 export function sharedObjectClass(host: SharedObjectHost): {
   constr: Obj;
@@ -153,14 +170,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
     (self) => self,
     () => undefined,
   );
-  /**
-   * The objects getLocal made, by key, and what each was last read or written as; whether it
-   * is a loaded child's default save, and whether it may fall back to its loader's now.
-   */
-  const open = new Map<
-    string,
-    { o: Obj; name: string; saved: Uint8Array; childDefault: boolean; migrates: boolean }
-  >();
+  const open = new Map<string, Entry>();
   const entryOf = (self: Obj) => {
     for (const entry of open.values()) {
       if (entry.o === self) {
@@ -170,6 +180,59 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
     return undefined;
   };
+  /** Whether a script changed an object's data since it was last read or written. */
+  const changed = (entry: Entry, v: number): boolean => {
+    try {
+      return !sameBytes(serialize(host, entry.name, avm1.get(entry.o, "data", v), v), entry.saved);
+    } catch {
+      return true;
+    }
+  };
+
+  /**
+   * Reads an object's save into its data, unless it was read already. False where storage
+   * throws, or where it no longer does but the script has changed the data without having
+   * seen the save: the save is then not to be written over or removed. Flash Player 32
+   * starts such an object empty too, and leaves the file it cannot read.
+   */
+  const readSave = (entry: Entry, v: number): boolean => {
+    if (entry.unread === null) {
+      return true;
+    }
+
+    let stored: Uint8Array | null;
+    try {
+      stored = entry.unread();
+    } catch {
+      return false;
+    }
+
+    // Bytes that are no save, Flash writes over.
+    const read = stored && deserialize(host, stored, v);
+    if (read && changed(entry, v)) {
+      return false;
+    }
+
+    entry.unread = null;
+    if (read) {
+      const data = avm1.get(entry.o, "data", v) as Obj;
+      for (const p of read.data.ownProperties()) {
+        // Not the constructor and prototype any object is made with.
+        if ((p.flags & avm1.DONT_ENUM) === 0) {
+          put(data, p.name, p.value, v);
+        }
+      }
+
+      // Before the typed objects' constructors run, so that one that stops the script leaves
+      // the object holding all that was read, for a flush to write again.
+      entry.saved = serialize(host, entry.name, data, v);
+      read.reader.construct();
+      entry.saved = serialize(host, entry.name, data, v);
+    }
+
+    return true;
+  };
+
   const method = (name: string, f: avm1.Native) => proto.define(name, realm.method(f), FIXED);
   const stub = () => undefined;
 
@@ -217,6 +280,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
       const known = open.get(key);
       if (known) {
+        readSave(known, v);
         return known.o;
       }
 
@@ -237,90 +301,86 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
       }
 
-      let stored = readStorage(host.storage, key);
-      // Desktop localWithNetwork SWFs previously wrote under their host (e.g.
-      // file/<token>/x.swf/name); move only default own-path saves, never "/"
-      // or directory keys, so clear() sticks.
-      if (stored === null && !explicitPath && localNet) {
-        const legacyKey = `${url.host}${own.startsWith("/") ? "" : "/"}${own}/${name}${secure ? "#secure" : ""}`;
-        if (legacyKey !== key && !legacyKey.split("/").some((part) => part.startsWith("."))) {
-          stored = readStorage(host.storage, legacyKey);
-          if (stored !== null) {
-            try {
-              host.storage.set(key, stored);
-              host.storage.remove(legacyKey);
-              dropAmf3(host.storage, legacyKey);
-            } catch {
-              // Keep the read bytes without deleting the old key if storage refuses writes.
-            }
-          }
-        }
-      }
-
-      // Same-origin child SWFs loaded via loadMovie previously wrote default saves under
-      // the main SWF's path; read that own-path save as a fallback until the child writes
-      // or clears its own key, never "/" or directories.
-      if (
-        stored === null &&
-        mainUrl !== null &&
-        readStorage(host.storage, key + MIGRATED_KEY) === null
-      ) {
-        const mainOwn = mainUrl.pathname.endsWith("/")
-          ? `${mainUrl.pathname}[swf]`
-          : mainUrl.pathname;
-        const mainSuffix = `${mainOwn.startsWith("/") ? "" : "/"}${mainOwn}/${name}${secure ? "#secure" : ""}`;
-        const candidates = localNet
-          ? [`${domain}${mainSuffix}`, `${mainUrl.host}${mainSuffix}`]
-          : [`${mainUrl.host}${mainSuffix}`];
-        for (const legacyKey of candidates) {
-          if (legacyKey !== key && !legacyKey.split("/").some((part) => part.startsWith("."))) {
-            stored = readStorage(host.storage, legacyKey);
-            if (stored !== null) {
-              break;
-            }
-          }
-        }
-      }
-
-      // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
-      // the path as named: move what it kept there.
       const named = explicitPath ? (args[1] as string) : own;
-      if (stored === null && named !== path && named.startsWith("/")) {
-        const legacyKey = `${domain}${named}/${name}${secure ? "#secure" : ""}`;
-        if (!legacyKey.split("/").some((part) => part.startsWith("."))) {
-          stored = readStorage(host.storage, legacyKey);
-          if (stored !== null) {
-            try {
-              host.storage.set(key, stored);
-              host.storage.remove(legacyKey);
-              dropAmf3(host.storage, legacyKey);
-            } catch {
-              // Keep the read bytes without deleting the old key if storage refuses writes.
+      // Any read that throws leaves the save unknown: a move or a fall back to an older one then
+      // could put it in the place of the newer.
+      const find = (): Uint8Array | null => {
+        let stored = host.storage.get(key);
+        // Desktop localWithNetwork SWFs previously wrote under their host (e.g.
+        // file/<token>/x.swf/name); move only default own-path saves, never "/"
+        // or directory keys, so clear() sticks.
+        if (stored === null && !explicitPath && localNet) {
+          const legacyKey = `${url.host}${own.startsWith("/") ? "" : "/"}${own}/${name}${secure ? "#secure" : ""}`;
+          if (legacyKey !== key && !legacyKey.split("/").some((part) => part.startsWith("."))) {
+            stored = host.storage.get(legacyKey);
+            if (stored !== null) {
+              try {
+                host.storage.set(key, stored);
+                host.storage.remove(legacyKey);
+                dropAmf3(host.storage, legacyKey);
+              } catch {
+                // Keep the read bytes without deleting the old key if storage refuses writes.
+              }
             }
           }
         }
-      }
 
-      const read = stored && deserialize(host, stored, v);
-      const data = read ? read.data : realm.newObject(v);
+        // Same-origin child SWFs loaded via loadMovie previously wrote default saves under
+        // the main SWF's path; read that own-path save as a fallback until the child writes
+        // or clears its own key, never "/" or directories.
+        if (stored === null && mainUrl !== null && host.storage.get(key + MIGRATED_KEY) === null) {
+          const mainOwn = mainUrl.pathname.endsWith("/")
+            ? `${mainUrl.pathname}[swf]`
+            : mainUrl.pathname;
+          const mainSuffix = `${mainOwn.startsWith("/") ? "" : "/"}${mainOwn}/${name}${secure ? "#secure" : ""}`;
+          const candidates = localNet
+            ? [`${domain}${mainSuffix}`, `${mainUrl.host}${mainSuffix}`]
+            : [`${mainUrl.host}${mainSuffix}`];
+          for (const legacyKey of candidates) {
+            if (legacyKey !== key && !legacyKey.split("/").some((part) => part.startsWith("."))) {
+              stored = host.storage.get(legacyKey);
+              if (stored !== null) {
+                break;
+              }
+            }
+          }
+        }
+
+        // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
+        // the path as named: move what it kept there.
+        if (stored === null && named !== path && named.startsWith("/")) {
+          const legacyKey = `${domain}${named}/${name}${secure ? "#secure" : ""}`;
+          if (!legacyKey.split("/").some((part) => part.startsWith("."))) {
+            stored = host.storage.get(legacyKey);
+            if (stored !== null) {
+              try {
+                host.storage.set(key, stored);
+                host.storage.remove(legacyKey);
+                dropAmf3(host.storage, legacyKey);
+              } catch {
+                // Keep the read bytes without deleting the old key if storage refuses writes.
+              }
+            }
+          }
+        }
+
+        return stored;
+      };
+
+      const data = realm.newObject(v);
       // Read-only, as Flash's: a script that sets it leaves the data as it was.
       o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
-      const entry = {
+      const entry: Entry = {
         o,
         name,
         saved: serialize(host, name, data, v),
         childDefault,
         migrates: mainUrl !== null,
+        unread: find,
       };
-      // Open before the typed objects' constructors run, so that one asking for this
-      // SharedObject gets this object, and one that stops the script leaves it holding all
-      // that was read, for a flush to write again rather than an empty save.
+      // Open before its save is read, whose typed objects' constructors may ask for it.
       open.set(key, entry);
-      if (read) {
-        read.reader.construct();
-        entry.saved = serialize(host, name, data, v);
-      }
-
+      readSave(entry, v);
       return o;
     }),
     0,
@@ -329,14 +389,15 @@ export function sharedObjectClass(host: SharedObjectHost): {
   constr.define("deleteAll", realm.method(stub), avm1.DONT_ENUM);
   constr.define("getDiskUsage", realm.method(stub), avm1.DONT_ENUM);
 
-  // Written now: true, or false where storage refuses it, a full quota say. Flash writes no
-  // empty one, and says it did.
+  // Written now: true, or false where storage refuses it, a full quota say, or where the save
+  // there could not be read. Flash writes no empty one, and says it did.
   method("flush", (self, _, v) => {
     const entry = entryOf(self);
     if (!entry) {
       return undefined;
     }
 
+    const known = readSave(entry, v);
     // Data nested too deep to write fails as a refused write does.
     let file: Uint8Array;
     try {
@@ -347,6 +408,11 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
     if (file.length === 0) {
       return true;
+    }
+
+    // Flash says true here, having written a file beside the one it cannot replace.
+    if (!known) {
+      return false;
     }
 
     for (const [key, e] of open) {
@@ -380,7 +446,8 @@ export function sharedObjectClass(host: SharedObjectHost): {
       return 0;
     }
   });
-  // Every property of the data deleted, and the file with them.
+  // Every property of the data deleted, and the file with them, but for one never read: a
+  // script that found no save may clear what it takes to be an old one.
   method("clear", (self, _, v) => {
     const entry = entryOf(self);
     const data = avm1.get(self, "data", v);
@@ -392,6 +459,11 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
     for (const [key, e] of open) {
       if (e === entry) {
+        e.saved = new Uint8Array(0);
+        if (e.unread !== null) {
+          continue;
+        }
+
         try {
           host.storage.remove(key);
         } catch {
@@ -402,8 +474,6 @@ export function sharedObjectClass(host: SharedObjectHost): {
         if (e.childDefault) {
           markMigrated(host.storage, key);
         }
-
-        e.saved = new Uint8Array(0);
       }
     }
 
@@ -421,7 +491,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
       for (const [key, entry] of open) {
         try {
           const file = serialize(host, entry.name, avm1.get(entry.o, "data", version), version);
-          if (file.length && !sameBytes(file, entry.saved)) {
+          if (file.length && !sameBytes(file, entry.saved) && readSave(entry, version)) {
             host.storage.set(key, file);
             dropAmf3(host.storage, key);
             if (entry.migrates) {
@@ -450,15 +520,6 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   }
 
   return true;
-}
-
-/** Read from storage without throwing if the host refuses access. */
-function readStorage(storage: SharedObjectStorage, key: string): Uint8Array | null {
-  try {
-    return storage.get(key);
-  } catch {
-    return null;
-  }
 }
 
 /** Whether two SWF URLs share an origin (for same-origin loader migration). */

@@ -516,6 +516,64 @@ test("a flush the storage refuses is Error #2130", { skip }, async () => {
   );
 });
 
+test("a getLocal whose read storage fails writes, moves and removes nothing", {
+  skip,
+}, async () => {
+  const abcs = compileScripts(
+    [
+      script(
+        "SharedUnread",
+        `var so:SharedObject = SharedObject.getLocal("p", "/games/");
+      so.data.n = 1;
+      so.flush();`,
+      ),
+    ],
+    out,
+  );
+  const abc = abcs.get("SharedUnread") as Uint8Array;
+  const { stored, storage } = mapStorage();
+  // As now, and as swf2es 0.1.63 kept getLocal("p", "/games/"), in either encoding's key.
+  const keys = ["example.test/games/p", "example.test/games//p"];
+  const all = [...keys, ...keys.map((key) => `${key}#amf3`)];
+  for (const unread of all) {
+    stored.clear();
+    for (const key of all) {
+      // The read reaches the older ones only where there is no newer.
+      if (!unread.includes("//") || key.includes("//")) {
+        stored.set(key, Uint8Array.of(1, 2, 3));
+      }
+    }
+
+    if (!unread.endsWith("#amf3")) {
+      stored.delete(`${unread}#amf3`);
+    }
+
+    const before = [...stored];
+    const uncaught: unknown[] = [];
+    const scripting = new Scripting(await createCodegen(wasm), {
+      print: () => {},
+      onUncaught: (e) => uncaught.push(e),
+      storage: {
+        ...storage,
+        get: (key) => {
+          if (key === unread) {
+            throw new Error("the read failed");
+          }
+
+          return storage.get(key);
+        },
+      },
+      url: "http://example.test/games/main.swf",
+    });
+    await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+    const player = new Player(bare(abc, 1), scripting);
+    await player.start();
+    player.destroy();
+    assert.equal(uncaught.length, 1, unread);
+    assert.deepEqual([...stored], before, unread);
+  }
+});
+
 test("a host whose localStorage throws when read keeps SharedObjects in memory", {
   skip,
 }, async () => {
