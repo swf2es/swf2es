@@ -526,6 +526,157 @@ test("a save under a directory named with a slash at its end is kept when the sa
   assert.deepEqual(stored.get("example.test/games//p"), legacy);
 });
 
+/** `memory()`, whose reads of the keys in `failing` throw, each as many times as it says. */
+function unreliable() {
+  const { stored, storage } = memory();
+  const failing = new Map<string, number>();
+  return {
+    stored,
+    failing,
+    storage: {
+      ...storage,
+      get: (key: string) => {
+        const times = failing.get(key) ?? 0;
+        if (times > 0) {
+          failing.set(key, times - 1);
+          throw new Error("the read failed");
+        }
+
+        return storage.get(key);
+      },
+    },
+  };
+}
+
+const GAME = "http://example.test/games/game.swf";
+const SAVE = "example.test/games/game.swf/save";
+
+/** Storage holding one save, its `level` 7. */
+async function saved() {
+  const at = unreliable();
+  await play(
+    `var so = SharedObject.getLocal("save"); so.data.level = 7; so.flush();`,
+    at.storage,
+    GAME,
+  );
+  return { ...at, file: at.stored.get(SAVE) as Uint8Array };
+}
+
+test("a save storage failed to read starts empty and is neither written over nor removed", async () => {
+  const open = `var so = SharedObject.getLocal("save"); trace(so.data.level + " " + so.getSize());`;
+  const change = `${open} so.data.coins = 42;`;
+  const cases: [source: string, traced: string[]][] = [
+    [`${change} trace(so.flush());`, ["false"]],
+    [`${change} trace(so.flush()); trace(so.flush());`, ["false", "false"]],
+    [change, []],
+    [`${open} so.clear();`, []],
+    [`${open} so.clear(); so.data.coins = 42; trace(so.flush());`, ["false"]],
+  ];
+  // Once, the read working again as the script writes, and for good.
+  for (const times of [1, Infinity]) {
+    for (const [source, traced] of cases) {
+      const { stored, failing, storage, file } = await saved();
+      failing.set(SAVE, times);
+      const { lines, player } = await play(source, storage, GAME);
+      assert.deepEqual(lines, ["undefined 0", ...traced], source);
+
+      player.saveSharedObjects();
+      player.destroy();
+      assert.deepEqual([...stored], [[SAVE, file]], source);
+    }
+  }
+});
+
+test("a save storage failed to read is read by the next getLocal, unless the script changed the data", async () => {
+  const { stored, failing, storage, file } = await saved();
+  failing.set(SAVE, 1);
+  const again = `var so = SharedObject.getLocal("save"); var data = so.data; var first = data.level;
+    var next = SharedObject.getLocal("save");
+    trace(first + " " + (next == so) + " " + (next.data == data) + " " + data.level);`;
+  const { lines, player } = await play(again, storage, GAME);
+  assert.deepEqual(lines, ["undefined true true 7"]);
+  player.destroy();
+  assert.deepEqual([...stored], [[SAVE, file]]);
+
+  failing.set(SAVE, 1);
+  const { lines: written } = await play(
+    `${again} data.coins = 42; trace(so.flush());`,
+    storage,
+    GAME,
+  );
+  assert.deepEqual(written, ["undefined true true 7", "true"]);
+  const { lines: reopened } = await play(
+    `var d = SharedObject.getLocal("save").data; trace(d.level + " " + d.coins);`,
+    storage,
+    GAME,
+  );
+  assert.deepEqual(reopened, ["7 42"]);
+
+  const both = stored.get(SAVE);
+  failing.set(SAVE, 1);
+  const { lines: changed } = await play(
+    `var so = SharedObject.getLocal("save"); so.data.level = 1;
+    trace(SharedObject.getLocal("save").data.level + " " + so.flush());`,
+    storage,
+    GAME,
+  );
+  assert.deepEqual(changed, ["1 false"]);
+  assert.equal(stored.get(SAVE), both);
+});
+
+test("a read that failed where there is no save, or bytes that are none, stops no later write", async () => {
+  for (const garbage of [null, Uint8Array.of(1, 2, 3, 4)]) {
+    const { stored, failing, storage } = unreliable();
+    if (garbage) {
+      stored.set(SAVE, garbage);
+    }
+
+    failing.set(SAVE, 1);
+    const { lines } = await play(
+      `var so = SharedObject.getLocal("save"); so.data.level = 3; trace(so.flush());`,
+      storage,
+      GAME,
+    );
+    assert.deepEqual(lines, ["true"]);
+    assert.ok((stored.get(SAVE)?.length ?? 0) > 18);
+  }
+});
+
+test("a failed read moves no older save over the one it could not read", async () => {
+  const { stored, failing, storage, file } = await saved();
+  const legacy = stored.get(SAVE) as Uint8Array;
+  await play(
+    `var so = SharedObject.getLocal("save", "/games"); so.data.level = 99; so.flush();`,
+    storage,
+    GAME,
+  );
+  const current = stored.get("example.test/games/save") as Uint8Array;
+  stored.clear();
+  // As swf2es 0.1.63 kept getLocal("save", "/games/").
+  stored.set("example.test/games//save", legacy);
+  stored.set("example.test/games/save", current);
+  const source = `trace(SharedObject.getLocal("save", "/games/").data.level);`;
+  const both = [...stored];
+
+  failing.set("example.test/games/save", 1);
+  const { lines } = await play(source, storage, GAME);
+  assert.deepEqual(lines, ["undefined"]);
+  assert.deepEqual([...stored], both);
+
+  // The older one alone, unread: a save written in its place would hide it for good.
+  stored.delete("example.test/games/save");
+  failing.set("example.test/games//save", 1);
+  const { lines: hidden } = await play(
+    `var so = SharedObject.getLocal("save", "/games/"); so.data.level = 1; trace(so.flush());`,
+    storage,
+    GAME,
+  );
+  assert.deepEqual(hidden, ["false"]);
+  const { lines: moved } = await play(source, storage, GAME);
+  assert.deepEqual(moved, ["7"]);
+  assert.deepEqual([...stored], [["example.test/games/save", file]]);
+});
+
 test("loaded AVM1 child SWF keys SharedObject by its own URL and only migrates same-origin default saves", async () => {
   const { stored, storage } = memory();
   // Seed a save written previously under the main SWF's own path.

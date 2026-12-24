@@ -678,6 +678,20 @@ and leaves the other as it is, as either may be the one played last. The marker 
 one's own (`SharedObjectStorage`) must keep an empty value as present,
 `get` giving back an empty array rather than null.
 
+A storage host's `get` gives null for no save, and throws where it cannot
+tell whether there is one. AVM1's `getLocal` then gives an empty object, as
+Flash Player 32 does for a file it cannot read, and moves no older save.
+What was not read is neither written over nor removed: `flush` is false,
+`clear` empties the object alone, and nothing is written as the page goes.
+Flash leaves such a file as well, though its `flush` is true, the data
+written to a `.sxx` file beside it. Each `flush`, and each `getLocal` of the
+same name, reads again. Where there is no save after all, the write goes
+on. Where there is one, it fills an object no script has changed; one that
+was changed is never written, while Flash, its file readable again, writes
+over it. AS3's `getLocal` makes no object of such a read: the host's error
+ends the script. A file that is read but is no save starts empty and is
+written over, as Flash's.
+
 The legacy `flash.xml.XMLDocument` is playerglobal's own code over the
 runtime's XML tokenizer, avmplus' that E4X reads with too, exported for
 it: `XMLParser.getNext` fills an `XMLTag` with each tag, an element's

@@ -97,7 +97,9 @@ export function browserNavigate(): Navigate | null {
  * own where Flash shares one writer's: it is read so, and moved on its next
  * write. Some values are empty, as the `#migrated` marker an AVM1 child's
  * save is given (docs/architecture/services.md): `get` gives one back as an
- * empty array, never null.
+ * empty array, never null. Null says there is no save: a `get` that cannot
+ * tell throws, and what it could not read is neither written over nor
+ * removed until a later `get` can.
  */
 export interface SharedObjectStorage {
   get(key: string): Uint8Array | null;
