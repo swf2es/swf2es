@@ -51,11 +51,20 @@ const GUARD_TEXTURES = `{
   };
 }`;
 
-/** The WebGL renderer the page draws with, by its unmasked name; "none" without WebGL 2. */
+/** The WebGL renderer the page draws with, by its unmasked name; "none" without WebGL 2, and why. */
 const RENDERER = `(() => {
-  const gl = document.createElement("canvas").getContext("webgl2");
-  const info = gl?.getExtension("WEBGL_debug_renderer_info");
-  return String(gl?.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "none");
+  const canvas = document.createElement("canvas");
+  let why = "";
+  canvas.addEventListener("webglcontextcreationerror", (e) => {
+    why = e.statusMessage;
+  });
+  const gl = canvas.getContext("webgl2");
+  if (!gl) {
+    return "none (" + why + ")";
+  }
+
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
 })()`;
 
 /** Whether this process has printed which browser and renderer its runs have. */
@@ -97,7 +106,7 @@ export async function withFirefox<T>(
       await context.addInitScript(GUARD_TEXTURES);
       let page = await context.newPage();
       const renderer = await page.evaluate<string>(RENDERER);
-      if (!/llvmpipe/.test(renderer)) {
+      if (!/^llvmpipe/.test(renderer)) {
         throw new Error(`Firefox's WebGL is ${renderer}, not Mesa's llvmpipe: nothing is played`);
       }
 
