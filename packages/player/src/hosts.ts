@@ -182,7 +182,16 @@ function localStorageOf(local: Storage): SharedObjectStorage {
   return {
     get: (key) => {
       const text = local.getItem(PREFIX + key);
-      return text === null ? null : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+      if (text === null) {
+        return null;
+      }
+
+      try {
+        return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+      } catch {
+        // No base64, so nothing kept here: no .sol file, which Flash starts empty and writes over.
+        return new Uint8Array(0);
+      }
     },
     set: (key, bytes) => {
       // In chunks: one String.fromCharCode of every byte overflows the stack.

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { MAX_VALUES } from "../../../../../packages/player/dist/avm1/amf.js";
 import { Avm1 } from "../../../../../packages/player/dist/avm1/avm1.js";
+import { defaultStorage } from "../../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../../packages/player/dist/player.js";
 import { flashAssembler, script } from "../../../../avm1-script.ts";
 import * as w from "../../../../swf-writer.ts";
@@ -639,6 +640,32 @@ test("a read that failed where there is no save, or bytes that are none, stops n
     );
     assert.deepEqual(lines, ["true"]);
     assert.ok((stored.get(SAVE)?.length ?? 0) > 18);
+  }
+});
+
+test("text in localStorage that is no base64 is a save that cannot be read, not a read that failed", async () => {
+  const items = new Map([[`swf2es:so:${SAVE}`, "no base64!"]]);
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, text: string) => items.set(key, text),
+      removeItem: (key: string) => items.delete(key),
+    },
+  });
+  try {
+    const storage = defaultStorage();
+    const source = `var so = SharedObject.getLocal("save"); var was = so.data.level; so.data.level = 3;
+      trace(was + " " + so.flush());`;
+    assert.deepEqual((await play(source, storage, GAME)).lines, ["undefined true"]);
+    assert.deepEqual((await play(source, storage, GAME)).lines, ["3 true"]);
+  } finally {
+    if (had) {
+      Object.defineProperty(globalThis, "localStorage", had);
+    } else {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
   }
 });
 
