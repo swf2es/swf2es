@@ -49,12 +49,6 @@ export const FIREFOX_GAPS: Record<string, FirefoxGap> = {
     why: LLVMPIPE,
     problems: ["frame 4: 607 outliers (allowed 500), max difference 136"],
   },
-  "filter-far": {
-    why:
-      "a shadow cast past what a texture holds takes a layer as large as the GL makes, " +
-      "whatever the browser: 16384 a side on llvmpipe, 8192 on SwiftShader",
-    problems: ["Error: a texture of 16384×16384, past 8192 a side", "frame 2: not drawn"],
-  },
 };
 
 /**
