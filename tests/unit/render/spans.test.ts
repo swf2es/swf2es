@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DRAW,
+  MASK_BEGIN,
+  MASK_POP,
+  MASK_USE,
   MULTIPLY,
   NORMAL,
   ROW_FLOATS,
@@ -119,12 +122,68 @@ test("a short span and a long one are copied alike, as they are copied different
   }
 });
 
-test("a span of boundaries is not copied", () => {
+test("a mask in a span names its draws where they are copied to, in a short span and a long one", () => {
+  for (const [draws, on] of [
+    [1, 0],
+    [3, 9],
+    [100, 0],
+    [100, 9],
+  ]) {
+    const write = (scene: SceneList, rows: Rows, before: number): Span => {
+      for (let k = 0; k < before; k++) {
+        scene.draw(50 + k, rows.add(1, 0, 0, 1, 0, 0, null), NORMAL);
+      }
+
+      const first = scene.length;
+      const rowsFirst = rows.count;
+      const row = rows.add(1, 0, 0, 1, 3, 4, RED);
+      scene.draw(6, row, NORMAL);
+      for (let mask = 0; mask < 2; mask++) {
+        scene.marker(MASK_BEGIN);
+        const from = scene.length;
+        for (let k = 0; k < draws; k++) {
+          scene.draw(10 + k, row, NORMAL);
+        }
+
+        scene.marker(MASK_USE, from, draws);
+        scene.draw(7, row, MULTIPLY, 2, 1);
+        scene.marker(MASK_POP, from, draws);
+      }
+
+      return { first, end: scene.length, rowsFirst, rowsEnd: rows.count };
+    };
+    const [before, now, walked] = [new SceneList(), new SceneList(), new SceneList()];
+    const [beforeRows, nowRows, walkedRows] = [new Rows(), new Rows(), new Rows()];
+    const kept = write(before, beforeRows, 4);
+    for (let k = 0; k < on; k++) {
+      now.draw(50 + k, nowRows.add(1, 0, 0, 1, 0, 0, null), NORMAL);
+    }
+
+    const copied = copy(before, beforeRows, kept, now, nowRows);
+    // As a walk there writes them.
+    write(walked, walkedRows, on);
+    for (const column of ["kind", "geometry", "row", "blend", "texture", "sampler"] as const) {
+      assert.deepEqual(
+        Array.from(now[column].subarray(on, now.length)),
+        Array.from(walked[column].subarray(on, walked.length)),
+        `${column}, ${draws} draws ${on} on`,
+      );
+    }
+
+    const compare = () =>
+      spanDifference("the kept span", now, nowRows, copied, "the walk", before, beforeRows, kept);
+    assert.equal(compare(), null);
+    now.geometry[copied.first + 2 + draws]++;
+    assert.match(compare() ?? "", /mask use of/);
+  }
+});
+
+test("a span of layers is not copied", () => {
   const before = new SceneList();
   before.layerBegin();
   before.draw(1, 0, NORMAL);
   before.layerEnd(NORMAL, -1);
-  assert.throws(() => new SceneList().appendDraws(before, 0, 3, 0), /no draw/);
+  assert.throws(() => new SceneList().appendDraws(before, 0, 3, 0), /layer's boundary/);
 });
 
 test("draws and rows written only to be compared are taken off", () => {

@@ -5,10 +5,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Tessellator } from "@swf2es/native/render";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
-import { layerStrokes, strokeWidth } from "../../../../packages/player/dist/scene/strokes.js";
+import {
+  layerStrokes as strokeLayer,
+  strokeWidth,
+} from "../../../../packages/player/dist/scene/strokes.js";
 import { curved, layerOf, random, randomLayer } from "./line-layers.ts";
 
 const builder = new Tessellator().tessellate.lines;
+
+/** A layer's lines as strokeLayer builds them, which refuses none of these. */
+const layerStrokes = (...of: Parameters<typeof strokeLayer>) => {
+  const lines = strokeLayer(...of);
+  assert.ok(lines !== "refused");
+  return lines;
+};
 
 const line = (width: number, noHScale = false, noVScale = false) =>
   ({ width, noHScale, noVScale }) as Parameters<typeof strokeWidth>[0];
@@ -413,7 +423,7 @@ test("random layers build, through any transform, their positions finite and ind
 test("a NaN position draws no lines", () => {
   const layer = randomLayer(random(3));
   layer.strokes[0].paths[0][1] = Number.NaN;
-  assert.equal(layerStrokes(layer, 1, 0, 0, 1, 1, builder, null, true), null);
+  assert.equal(strokeLayer(layer, 1, 0, 0, 1, 1, builder, null, true), "refused");
 });
 
 test("the line builder keeps to its tessellator's memory limit and what it retains", () => {
@@ -421,9 +431,9 @@ test("the line builder keeps to its tessellator's memory limit and what it retai
     curved(r, 16, true, 200),
   );
   const build = (tessellator: Tessellator) =>
-    layerStrokes(layer, 1, 0, 0, 1, 1, tessellator.tessellate.lines, null, false);
-  // Short of memory, the layer has no lines, as a fill short of memory is left out.
-  assert.equal(build(new Tessellator({ memoryLimit: 1 << 20 })), null);
+    strokeLayer(layer, 1, 0, 0, 1, 1, tessellator.tessellate.lines, null, false);
+  // Short of memory, it says so: the line cache then draws the layer without their unions.
+  assert.equal(build(new Tessellator({ memoryLimit: 1 << 20 })), "refused");
   const roomy = new Tessellator();
   assert.ok(build(roomy));
   assert.ok(roomy.capacity > 0, "the line builder's memory counts in the tessellator's");

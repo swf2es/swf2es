@@ -42,8 +42,10 @@ of each kind of object is in modules of its own under
 - `fills.ts` and `strokes.ts`: fills tessellated, and lines built, by
   `@swf2es/native/render`, a layer in one call; `lines.ts` keeps a
   layer's lines by the stretch they were built for, and
-  `grown-fills.ts` and `grown-lines.ts` take apart those of a drawing
+  `grown-fills.ts` and `line-pieces.ts` take apart those of a drawing
   that grows on every frame, so that only its end is built anew;
+  `line-pieces.ts` too draws a line that crosses itself often through a
+  mask of its own rather than have a union made of it;
 - `shapes.ts`: a shape layer's fills and meshes as geometries, its
   bitmap fills merged where they sample alike;
 - `stale-shapes.ts`: a Shape's stale bitmap cache, which Flash shows for
@@ -150,6 +152,10 @@ have changed:
   the mask is used, which may come before its own place on the list, so
   an object made a mask there is unflagged at its place (the checked
   mode's first find, on `mask-ancestors` and `avm1-script-masks`).
+
+A mask whole among an object's own draws, as a line that crosses itself
+often is drawn through (`line-pieces.ts`), is copied with them, its markers
+naming its draws where they land.
 
 A context lost and given back drops every span. A 3D object's pass and
 `BitmapData.draw`'s walk from roots of their own into lists of their own
@@ -1020,8 +1026,8 @@ GPU took its framebuffer binds a frame from 1,300 to 255 (#646) and then
 
 - **WebGPU,** behind the same command buffer: a span that stands still
   onto a render bundle.
-- **Spans across layers, masks and text** ([Spans](#spans)), one kind at
-  a time; plans reused only where profiles show the planner hot.
+- **Spans across layers, objects' masks and text** ([Spans](#spans)), one
+  kind at a time; plans reused only where profiles show the planner hot.
 - **Geometry buffers owned by wasm,** so that the module writes the
   atlas's vertices where the backend reads them, only if profiles ask.
 - **Known differences from adl,** parked: a filtered object with a mask

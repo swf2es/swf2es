@@ -11,6 +11,7 @@
 //   turns    rectangles wound one way and the other in turn, which cancel in a mask
 //   strokes  a line style and a line of two segments each
 //   trail    a segment on from the last by lineTo, faint the same half clear
+//   again    all of a faint one cleared and drawn anew a frame, chords all in a small square
 //   path     the same by drawPath, whose lines a mask counts
 //   one      circles in one fill, apart; shaded the same in a gradient; brush over each other,
 //            as a brush's marks

@@ -372,9 +372,15 @@ export class Spans {
     const from = s.first + context.entries;
     const ids = this.scene.geometry;
     const texture = this.scene.texture;
+    const kinds = this.scene.kind;
     const g = this.geometryGenerations;
     const t = this.textureGenerations;
     for (let e = from; e < from + s.end - s.first; e++) {
+      if (g[e] < 0 && kinds[e] !== DRAW) {
+        // The marker of a line's mask, which names no geometry.
+        continue;
+      }
+
       const id = ids[e];
       if (g[e] < 0 || !geometries.holds(id) || geometries.generation(id) !== g[e]) {
         return null;

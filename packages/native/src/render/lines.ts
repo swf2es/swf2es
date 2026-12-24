@@ -33,7 +33,7 @@ export interface LineBuilderOptions {
  * with its length. Its instance is its own, apart from any Tessellator's,
  * and held to the same limits as a Tessellator's (TessellatorOptions),
  * which pass them on: where a fill would have run out of memory, so do the
- * lines, and none are drawn.
+ * lines, and the caller may ask for them again in parts.
  */
 export class LineBuilder {
   private instance: NativeExports | null = null;

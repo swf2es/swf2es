@@ -827,8 +827,9 @@ cut.
 Where it cannot build a layer, `build()` returns `undefined`: an outline it
 could not fill in its memory, a position that is NaN, or an instance that
 unwound, after which the next fills the layer's outlines by the bands
-alone; the player asks once more and otherwise draws the layer without
-lines. The builder has an instance of its own, which no `Tessellator` call
+alone; the player asks once more, and for a layer refused then, in short
+stretches of lines that may overlap, which need no outline filled
+(`scene/line-pieces.ts`). The builder has an instance of its own, which no `Tessellator` call
 shares, held to its `Tessellator`'s `memoryLimit` and `retainMemory`, and
 counted in its `capacity`; an instance grown past what is retained is let
 go after its call. `tests/unit/player/scene/strokes.test.ts` checks the

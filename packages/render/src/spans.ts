@@ -62,12 +62,16 @@ function entry(scene: SceneList, e: number, rowsFirst: number): string {
   const kind = scene.kind[e];
   const row = scene.row[e];
   const blend = scene.blend[e];
+  if (kind === MASK_USE || kind === MASK_POP) {
+    return `${KIND_NAMES[kind]} of ${row} entries from ${e - scene.geometry[e]} before it`;
+  }
+
   return `${KIND_NAMES[kind] ?? `kind ${kind}`} of geometry ${scene.geometry[e]}, row ${
     kind === DRAW ? `${row - rowsFirst} of the span` : row
   }, blend ${BLEND_NAMES[blend] ?? blend}, texture ${scene.texture[e]}, sampler ${scene.sampler[e]}`;
 }
 
-/** Whether entry `i` of span `a` and of span `b` differ, their rows counted from each span's first. */
+/** Whether entry `i` of span `a` and `j` of `b` differ, their rows and masks counted from each span's first. */
 function entriesDiffer(
   aScene: SceneList,
   i: number,
@@ -77,9 +81,11 @@ function entriesDiffer(
   b: Span,
 ): boolean {
   const kind = aScene.kind[i];
+  // What a mask's marker names is an entry of its span, not a geometry.
+  const marker = kind === MASK_USE || kind === MASK_POP;
   return (
     kind !== bScene.kind[j] ||
-    aScene.geometry[i] !== bScene.geometry[j] ||
+    aScene.geometry[i] - (marker ? a.first : 0) !== bScene.geometry[j] - (marker ? b.first : 0) ||
     (kind === DRAW
       ? aScene.row[i] - a.rowsFirst !== bScene.row[j] - b.rowsFirst
       : aScene.row[i] !== bScene.row[j]) ||

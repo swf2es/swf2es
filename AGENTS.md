@@ -327,11 +327,12 @@ node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] 
                               # ratios, --allocs samples allocation, --counts counts native calls
 node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [--as stage,mask]
                               [--at 0,500,2000] [--frames N] [--runs N] [--gpu]   # a drawing that a
-                              # script adds a piece to on every frame, on the stage or as a mask:
-                              # frame times from the first piece and once it holds thousands
-node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
-                              # tessellated, lines stroked, bytes sent to GL and draws, held to
-                              # small numbers (part of pnpm test)
+                              # script adds a piece to on every frame, or clears and draws anew, on
+                              # the stage or as a mask: frame times from the first piece and once it
+                              # holds thousands
+node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000, or 2,000
+                              # lines drawn anew: contours tessellated, lines stroked, bytes sent to
+                              # GL and draws, held to small numbers (part of pnpm test)
 node tests/player/work-counts.ts [--update] [--runs N] [scene...]   # the work of small scenes of
                               # what games do (captures in tiles, small bitmaps read, text retyped,
                               # a still stage, hit tests): draws by CPU and GPU, waits for the GPU,
