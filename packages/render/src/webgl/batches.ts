@@ -349,19 +349,22 @@ export class FillBatches {
 
     const from = Math.floor(this.changedFrom / MERGED_LINE);
     const to = Math.ceil(this.changedTo / MERGED_LINE);
+    // Within one line, what changed of it alone.
+    const single = to - from === 1;
+    const first = single ? this.changedFrom : from * MERGED_LINE;
     this.state.bindTexture(MERGED_UNIT, this.rowsTexture);
     this.state.activeTexture(MERGED_UNIT);
     gl.texSubImage2D(
       gl.TEXTURE_2D,
       0,
-      0,
+      first - from * MERGED_LINE,
       from,
-      MERGED_LINE,
+      single ? this.changedTo - first : MERGED_LINE,
       to - from,
       gl.RED_INTEGER,
       gl.INT,
       this.rows,
-      from * MERGED_LINE,
+      first,
     );
   }
 

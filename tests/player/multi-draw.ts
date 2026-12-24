@@ -64,12 +64,12 @@ const { value, exception } = await withPage(
     };
     const upload = multi.gl.texSubImage2D;
     multi.gl.texSubImage2D = function (...args) {
-      // The merged fills' rows are uploaded 1024 texels a line; the run table, 256 at most.
+      // Of the run table, or of the merged fills' rows.
       if (args[6] === this.RED_INTEGER) {
-        if (args[4] === 1024) {
-          rowUploads++;
-        } else {
+        if (this.getParameter(this.TEXTURE_BINDING_2D) === multi.backend.draws.runTable) {
           uploads++;
+        } else {
+          rowUploads++;
         }
       }
       return upload.apply(this, args);
@@ -141,8 +141,11 @@ const { value, exception } = await withPage(
           if (frame === 3 && withoutMultiUploads !== 0) {
             throw new Error("Moving unchanged geometry copied runs again without multi-draw");
           }
+          // The table once a frame at most, and not where it holds the rows since the frame before,
+          // unless runs told one by one wrote over it.
           const fallback = frame === 1 && count > 256;
-          if (multi.backend.draws.prepared === fallback || uploads !== (fallback ? Math.ceil(count / 256) : 1)) {
+          const told = fallback ? Math.ceil(count / 256) : frame === 2 && count > 256 ? 1 : frame === 3 ? 0 : -1;
+          if (multi.backend.draws.prepared === fallback || (told < 0 ? uploads > 1 : uploads !== told)) {
             throw new Error(count + " draws, frame " + frame + ": unexpected table uploads");
           }
           if (frame === 2 && count >= 32 && multi.backend.draws.batches.indexTop === 0) {
@@ -234,6 +237,93 @@ const { value, exception } = await withPage(
             }
           }
           frames++;
+        }
+      }
+      // Runs of other rows on every frame, told in the table as far as they differ from the last:
+      // held layers drawn again or not, between shapes shown or not.
+      {
+        multi.backend.draws.runTableMost = multi.gl.getParameter(multi.gl.MAX_TEXTURE_SIZE);
+        let seed = 7;
+        const below = (n) => {
+          seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+          return (seed >>> 16) % n;
+        };
+        const root = new Container();
+        const held = [];
+        const loose = [];
+        const images = Array.from({ length: 3 }, (_, i) => new BitmapStore(2, 2, false, 0xff204060 * (i + 1)));
+        for (let i = 0; i < 48; i++) {
+          const shape = new Container();
+          const drawing = new Drawing();
+          drawing.beginFill({ type: "solid", color: (0xff000000 | ((i + 3) * 91193)) >>> 0 });
+          drawing.drawRect(0, 0, 9, 9);
+          drawing.endFill();
+          // A fill for each image more, all of them on the shape's one row.
+          for (let k = 0; k < i % 4; k++) {
+            drawing.beginFill({
+              type: "image", image: images[k], matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              repeat: true, smooth: false,
+            });
+            drawing.drawRect(2 + k * 3, 4, 3, 9);
+            drawing.endFill();
+          }
+          shape.drawing = drawing;
+          shape.matrix.tx = (i % 16) * 15;
+          shape.matrix.ty = Math.floor(i / 16) * 40;
+          if (i % 12 < 7) {
+            if (i % 12 === 0) {
+              const layer = new Container();
+              layer.setCachedAsBitmap(true);
+              root.addChildAt(layer, root.children.length);
+              held.push(layer);
+            }
+            held[held.length - 1].addChildAt(shape, i % 12);
+          } else {
+            root.addChildAt(shape, root.children.length);
+            loose.push(shape);
+          }
+        }
+        let told = 0;
+        for (let frame = 0; frame < 80; frame++) {
+          for (const layer of held) {
+            if (below(2)) {
+              const shape = layer.children[below(layer.children.length)];
+              shape.matrix.ty = (shape.matrix.ty + 1) % 120;
+              shape.invalidate(TRANSFORM);
+            }
+          }
+          for (const shape of loose) {
+            if (below(4) === 0) {
+              shape.setVisible(!shape.visible);
+            }
+          }
+          const expected = capture(single, root);
+          uploads = 0;
+          same("Rows of frame " + frame, expected, capture(multi, root));
+          told += uploads;
+          frames++;
+        }
+        // So few that the rows of a frame often come back a frame or two later.
+        for (const o of root.children) {
+          o.setVisible(false);
+        }
+        const few = [loose[1], loose[2], loose[6]];
+        few[1].drawing.clear();
+        few[1].drawing.beginFill({
+          type: "image", image: images[0], matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+          repeat: true, smooth: false,
+        });
+        few[1].drawing.drawRect(0, 0, 9, 9);
+        few[1].drawing.endFill();
+        for (let frame = 0; frame < 60; frame++) {
+          for (const shape of few) {
+            shape.setVisible(below(2) === 0);
+          }
+          same("Few rows, frame " + frame, capture(single, root), capture(multi, root));
+          frames++;
+        }
+        if (told < 40) {
+          throw new Error("The frames' runs were on the same rows but for " + told);
         }
       }
       // A merged stream that grows past its buffers keeps its unchanged start on the GPU alone, and
@@ -340,5 +430,5 @@ const { value, exception } = await withPage(
   process.argv.includes("--gpu"),
 );
 assert.equal(exception, null);
-assert.deepEqual(value, { frames: 48 + 3 + 3 + 490 + 1, largest: 256 });
+assert.deepEqual(value, { frames: 48 + 80 + 60 + 3 + 3 + 490 + 1, largest: 256 });
 console.log("multi-draw: ok");

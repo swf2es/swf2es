@@ -1,6 +1,6 @@
 import type { GlState } from "@swf2es/context3d/device";
 import { RAMP_BYTES, rampOf } from "../ramps.js";
-import { ROW_FLOATS, ROWS_A_LINE, type Rows } from "../rows.js";
+import { ROWS_A_LINE, type Rows } from "../rows.js";
 import { MIRROR, REPEAT, SMOOTH } from "../scene.js";
 import { LINE_TEXELS, type Textures } from "../textures.js";
 import { OUTLINE_ROW, OUTLINE_UNIT, ROW_TEXELS, TEXTURE_UNIT } from "./programs.js";
@@ -516,7 +516,11 @@ export class GpuTextures {
     return sampler;
   }
 
-  /** The rows a frame wrote, uploaded in one call, the texture made taller first if they need it. */
+  /**
+   * The rows a frame wrote, uploaded in one call, the texture made taller
+   * first if they need it: those alone where they take one line, as a draw
+   * into a bitmap's few do, else whole lines.
+   */
   uploadRows(rows: Rows): void {
     const gl = this.gl;
     const lines = Math.max(1, Math.ceil(rows.count / ROWS_A_LINE));
@@ -529,17 +533,18 @@ export class GpuTextures {
     }
 
     if (rows.count > 0) {
-      // Whole lines: the data holds ROW_FLOATS a row for as many rows as its lines hold.
+      // The data holds ROW_FLOATS a row for as many rows as its lines hold.
       gl.texSubImage2D(
         gl.TEXTURE_2D,
         0,
         0,
         0,
-        width,
+        lines > 1 ? width : rows.count * ROW_TEXELS,
         lines,
         gl.RGBA,
         gl.FLOAT,
-        rows.data.subarray(0, lines * ROWS_A_LINE * ROW_FLOATS),
+        rows.data,
+        0,
       );
     }
   }
