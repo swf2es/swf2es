@@ -2285,6 +2285,58 @@ function avm1EmptiedFrames(version: number): Uint8Array {
 }
 
 /**
+ * What the enterFrame handler of a clip placed with it finds, told once a
+ * few events after `n` is gone or 0: before a load into the clip, after it
+ * failed, once the clip is unloaded, and after a load of what is no SWF;
+ * and what a function made there does. A SWF 5's handler runs on a failed
+ * clip as SWF 4 code.
+ */
+function avm1FailedLoad(version: number): Uint8Array {
+  const handler = `
+made = function() { return typeof this + " " + (1 == 1); };
+n = (n == undefined ? 0 : n) + 1;
+if (n == 3) {
+  trace(typeof this + " " + typeof _root + " " + (1 == 1) + " " + this._currentframe + " [" + _root.mark + "] " + eval("/:mark") + ", " + made());
+}`;
+  const frames = Array.from({ length: 36 }, () => "");
+  frames[0] = `mark = "mark";`;
+  frames[5] = `loadMovie("missing.swf", "placed");`;
+  frames[11] = `placed.n = 0;`;
+  frames[16] = `trace(placed._currentframe + "/" + placed._totalframes); unloadMovie("placed");`;
+  frames[23] = `trace(placed._currentframe + "/" + placed._totalframes); loadMovie("text.txt", "placed");`;
+  frames[29] = `placed.n = 0;`;
+  frames[35] = `trace(placed._currentframe + "/" + placed._totalframes); stop();`;
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(false),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "placed",
+        clipActions: w.clipActions(version, [
+          {
+            events: 1 << 1,
+            actions: [...script(handler, version)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+      ...frames.flatMap((source) => [
+        ...(source === "" ? [] : [as1(source, version)]),
+        w.showFrame(),
+      ]),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * Clips scrolled by scrollRect, which a script sets and the next render
  * applies: `level` follows its ball as a game's view does; `half` is drawn
  * at half its size from a rectangle of fractions; `moved` is moved by the
@@ -5596,6 +5648,18 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1EmptiedFrames(version),
       traced: true,
       frames: 7,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[5, 6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-failed-load-swf${version}`,
+      swf: avm1FailedLoad(version),
+      files: { "text.txt": new TextEncoder().encode("no movie") },
+      traced: true,
+      frames: 36,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,
