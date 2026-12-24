@@ -604,9 +604,8 @@ export function walkObject(
           view.textures.use(texture.id);
         }
 
-        // A dear line's union, as a mask (line-pieces.ts), which no span copies.
+        // A dear line's union, as a mask (line-pieces.ts).
         if (through) {
-          view.unkept++;
           const first = view.masks.maskBegin(view.scene);
           for (let k = 0; k < through.length; k++) {
             view.scene.draw(through[k].id, placed, NORMAL);
