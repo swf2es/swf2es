@@ -142,7 +142,8 @@ let maskDraws = 0;
  * so a layer covers its draws however they came to be where they are. A
  * filtered layer is measured as PixiJS's filter system measures it, which
  * the filters' exactness rules were found with: cut to the target, out to
- * whole pixels, then padded, not cut again; where nothing is drawn in it,
+ * whole pixels, then padded, not cut again, but for one that covers a
+ * rectangle of its own (SceneList.covers); where nothing is drawn in it,
  * it draws nothing.
  */
 export function measureLayers(
@@ -151,10 +152,39 @@ export function measureLayers(
   geometries: Geometries,
   target: MeasureTarget,
 ): void {
-  if (scene.layerCount === 0) {
-    return;
+  if (scene.layerCount > 0) {
+    measureFrom(scene, rows, geometries, target, 0);
   }
+}
 
+/**
+ * What a layer begun before entry `from`, not yet ended, holds so far, as
+ * measureLayers will have it, the layers in it ended: into `out`, its least
+ * x and y, then its greatest, in target pixels; nothing drawn leaves the
+ * least past the greatest.
+ */
+export function contentArea(
+  scene: SceneList,
+  rows: Rows,
+  geometries: Geometries,
+  target: MeasureTarget,
+  from: number,
+  out: number[],
+): void {
+  measureFrom(scene, rows, geometries, target, from);
+  for (let k = 0; k < 4; k++) {
+    out[k] = areas.data[k];
+  }
+}
+
+/** measureLayers from entry `from` on, which is in none of the layers there: its area left in `areas`. */
+function measureFrom(
+  scene: SceneList,
+  rows: Rows,
+  geometries: Geometries,
+  target: MeasureTarget,
+  from: number,
+): void {
   areas.top = 0;
   clips.top = 0;
   cuts.top = 0;
@@ -166,7 +196,7 @@ export function measureLayers(
   const box = geometries.box;
   const m = rows.data;
 
-  for (let i = 0; i < scene.length; i++) {
+  for (let i = from; i < scene.length; i++) {
     switch (scene.kind[i]) {
       case DRAW:
         if (maskDraws === 0 && openTop > 0 && scene.fresh[open[openTop - 1]] === 1) {
@@ -299,17 +329,25 @@ export function measureLayers(
           kept[layer * 4 + k] = a[n - 4 + k];
         }
 
-        filteredRect(
-          scene.areas,
-          layer * 4,
-          pad,
-          target,
-          scene.layers,
-          layer * 4,
-          scene.wholes[layer],
-          scene.objects,
-          scene.solids[layer] === 1,
-        );
+        const cover = scene.covers.size > 0 ? scene.covers.get(layer) : undefined;
+        if (cover) {
+          // Nothing drawn in it, it draws nothing, as below.
+          const drew = a[n - 2] > a[n - 4] && a[n - 1] > a[n - 3];
+          scene.layerRect(layer, cover[0], cover[1], drew ? cover[2] : 0, drew ? cover[3] : 0);
+        } else {
+          filteredRect(
+            scene.areas,
+            layer * 4,
+            pad,
+            target,
+            scene.layers,
+            layer * 4,
+            scene.wholes[layer],
+            scene.objects,
+            scene.solids[layer] === 1,
+          );
+        }
+
         areas.top = n - 4;
         const r = scene.layers;
         const at = layer * 4;

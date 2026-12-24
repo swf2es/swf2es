@@ -1009,7 +1009,7 @@ test("a distant shadow cannot allocate a layer larger than the raster arena", ()
   const scene = new Container();
   const child = square();
   scene.addChildAt(child, 0);
-  child.filters = [{ ...filterDefaults("dropShadow"), distance: 50000 }];
+  const shadow = { ...filterDefaults("dropShadow"), distance: 50000 };
   const original = globalThis.Uint32Array;
   try {
     // Intercept the request before a regression could try to touch almost 4 GiB.
@@ -1022,12 +1022,19 @@ test("a distant shadow cannot allocate a layer larger than the raster arena", ()
         return Reflect.construct(target, args);
       },
     });
+    // Padded on every side with a filter castCover knows nothing of after it, and refused.
+    child.filters = [shadow, { ...filterDefaults("convolution"), matrixX: 1, matrixY: 1 }];
     assert.ok(drawer.snapshot(scene, identity, 20, 20, 1).every((p) => p === 0));
     assert.equal(drawer.refused, 1);
     assert.equal(drawer.unsupported, 0);
     assert.equal(drawer.held, false);
     child.filters = [];
-    assert.equal(drawer.snapshot(scene, identity, 20, 20, 1)[4 * 20 + 4], RED);
+    const plain = drawer.snapshot(scene, identity, 20, 20, 1);
+    assert.equal(plain[4 * 20 + 4], RED);
+    // Alone, its layer covers what shows of it: the square, the shadow being off the target.
+    child.filters = [shadow];
+    assert.deepEqual(drawer.snapshot(scene, identity, 20, 20, 1), plain);
+    assert.equal(drawer.refused, 1);
   } finally {
     globalThis.Uint32Array = original;
     drawer.destroy();

@@ -916,7 +916,7 @@ export function walkObject(
       view.drawRoot !== null,
       view.backend.textureLimit,
     );
-    view.scene.padLayer(layer, fitted.padding, fitted.solid);
+    view.scene.padLayer(layer, fitted.padding, fitted.solid, fitted.cover);
     view.scene.layerEnd(mode, layerRow, view.filterLayers.chainOf(fitted, view.filters));
     if (output) {
       output.undrawnTexts = view.undrawnTexts - undrawnBefore;
@@ -931,6 +931,7 @@ export function walkObject(
 
       output.pad = fitted.padding;
       output.solid = fitted.solid;
+      output.covered = fitted.cover !== null;
       view.filterLayers.ranLayer(output, layer);
     }
   }

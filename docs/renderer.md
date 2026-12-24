@@ -55,8 +55,9 @@ of each kind of object is in modules of its own under
   window dragged or a tween finds most rasterized already; scaled after
   rasterizing at a whole resolution, it blurred at 0.9 or 1.95;
 - `masks.ts`: masks and scroll rectangles;
-- `filters.ts`, `filter-layers.ts`: each filter's values, padding and
-  insets, and kept outputs;
+- `filters.ts`, `filter-layers.ts`, `cast-cover.ts`: each filter's
+  values, padding and insets, kept outputs, and what a layer covers where
+  a filter is cast far;
 - `planes.ts`: 3D objects' passes and quads;
 - `pointer.ts`, `context-menu.ts`: the canvas's input.
 

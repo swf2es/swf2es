@@ -266,7 +266,7 @@ at llvmpipe's 16384 took more memory than a test may.
 `tests/player/firefox-gaps.ts` lists the cases Firefox does not play as
 Flash drew them, each with why and with what it reports, word for word. A
 listed case that passes, or fails otherwise, fails the run, so that a
-mended one leaves the list. Six of the seven are llvmpipe's rounding: Chrome
+mended one leaves the list. The six are llvmpipe's rounding: Chrome
 draws the same pixels on Mesa's lavapipe.
 
 CI plays them in thirds, in a job that does not fail the run while it is

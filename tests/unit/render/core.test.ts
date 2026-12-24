@@ -11,6 +11,7 @@ import {
   COLOR_MATRIX,
   COMPOSITE,
   Commands,
+  contentArea,
   DIFFERENCE,
   ERASE,
   FILTER,
@@ -923,6 +924,44 @@ test("a filtered layer is measured as PixiJS's filter system measures it, padded
   // At twice the pixels a unit, the padding is twice as many of them.
   measureLayers(scene, rows, geometries, { width: 400, height: 400, scale: 2, resolution: 2 });
   assert.deepEqual(Array.from(scene.layers.subarray(0, 4)), [15, 34, 51, 54]);
+});
+
+test("a filtered layer given a rectangle covers that, where anything is drawn in it", () => {
+  const geometries = new Geometries();
+  const rows = new Rows();
+  const scene = new SceneList();
+  const row = rows.add(1, 0, 0, 1, 0, 0, null);
+  const off = spanning(geometries, -900, 0, -890, 10);
+  const target = { width: 200, height: 200, scale: 1, resolution: 1 };
+  scene.layerBegin();
+  const covering = scene.layerBegin(3);
+  // What is in it is known before it ends, off the target too, and not what is before it.
+  scene.draw(spanning(geometries, 50, 50, 60, 60), row, 0);
+  const from = scene.length;
+  scene.draw(off, row, 0);
+  const area = [0, 0, 0, 0];
+  contentArea(scene, rows, geometries, target, from, area);
+  assert.deepEqual(area, [-900, 0, -890, 10]);
+  scene.padLayer(covering, 700, false, Int32Array.of(-902, -2, 1000, 14));
+  scene.layerEnd(NORMAL, -1, -1);
+  scene.layerEnd(MULTIPLY, -1);
+  // Nothing drawn in it: no rectangle.
+  scene.padLayer(scene.layerBegin(3), 700, false, Int32Array.of(-902, -2, 1000, 14));
+  scene.layerEnd(NORMAL, -1, -1);
+  measureLayers(scene, rows, geometries, target);
+  assert.deepEqual(
+    Array.from(scene.layers.subarray(0, 12)),
+    [0, 0, 99, 13, -902, -2, 1000, 14, -902, -2, 0, 0],
+  );
+  // The next frame's layers have none of them.
+  scene.reset();
+  scene.layerBegin();
+  scene.layerBegin(3);
+  scene.draw(spanning(geometries, 50, 50, 60, 60), row, 0);
+  scene.layerEnd(NORMAL, -1, -1);
+  scene.layerEnd(MULTIPLY, -1);
+  measureLayers(scene, rows, geometries, target);
+  assert.deepEqual(Array.from(scene.layers.subarray(4, 8)), [47, 47, 16, 16]);
 });
 
 test("a layer keeps its output as its kept output, which a later frame composites again", () => {
