@@ -9,6 +9,11 @@ inputs:
       Install the Chrome for Testing build playwright-core pins, which the tests in Chrome
       launch (tests/player/chrome.ts).
     default: "false"
+  firefox:
+    description: >-
+      Install the Firefox playwright-core pins, its libraries, and Mesa's software GL, which
+      the cases in it draw on (tests/player/firefox.ts).
+    default: "false"
   store:
     description: >-
       The name this job keeps the oracle's store (oracle/store.ts) under, so parallel jobs
@@ -26,7 +31,7 @@ runs:
       run: pnpm install --frozen-lockfile
     # The Chrome for Testing build playwright-core's version pins, in ~/.cache/ms-playwright,
     # kept by that version; the runner has its system libraries.
-    - if: inputs.chromium == 'true'
+    - if: inputs.chromium == 'true' || inputs.firefox == 'true'
       id: playwright
       shell: bash
       run: echo "version=$(jq -r '.devDependencies["playwright-core"]' package.json)" >> "$GITHUB_OUTPUT"
@@ -38,6 +43,20 @@ runs:
     - if: inputs.chromium == 'true'
       shell: bash
       run: pnpm exec playwright-core install --no-shell chromium
+    # Firefox apart from Chrome, whose cache the jobs without Firefox save. Mesa is not among
+    # what playwright-core installs for it, and the listed gaps' counts are its (firefox-gaps.ts):
+    # the log has its version.
+    - if: inputs.firefox == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ms-playwright/firefox-*
+        key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+    - if: inputs.firefox == 'true'
+      shell: bash
+      run: |
+        pnpm exec playwright-core install --with-deps firefox
+        sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
+        dpkg-query -W libegl-mesa0 libgl1-mesa-dri
     # The pinned Zig, which ziglang.org asks CI to cache rather than fetch each run, and the
     # caches of the compiler in Zig's build (packages/codegen/zig/build.ts), whose build
     # runner pnpm build would otherwise compile for a minute.
