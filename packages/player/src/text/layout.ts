@@ -48,9 +48,20 @@ export interface Line {
   descent: number;
   leading: number;
   chars: LaidChar[];
+  /** Where its paragraph starts. */
+  paragraph: number;
+  /**
+   * How much of the text it was found by, [0, seen), its end being one past the last character:
+   * the word that did not fit on it too. It stands while that is the same (standing).
+   */
+  seen: number;
 }
 
 export interface TextLayout {
+  /** What it was made of. */
+  of: LayoutField;
+  /** How many fonts `of.fonts` had then (FontSet.added). */
+  fontsAdded: number;
   lines: Line[];
   /** textWidth and textHeight, in twips. */
   width: number;
@@ -231,220 +242,99 @@ function nextTab(x: number, step: number, stops: number[] | null): number {
   return stops[lo] ?? x;
 }
 
-/**
- * The field's text in lines: broken at each newline, and with word wrap
- * before a word that does not fit without its trailing spaces (one that
- * ends at the room's edge fits), or between the characters of a
- * word longer than the line.
- */
-export function layoutText(field: LayoutField): TextLayout {
+/** How many of the first `most` characters of `field`'s text `before` laid out too, in the same format. */
+function unchanged(field: LayoutField, before: TextLayout, most: number): number {
   const { text, formats } = field;
-  const lines: Line[] = [];
-  let y = GUTTER;
-  let start = 0;
-  do {
-    let end = text.indexOf("\r", start);
-    const newline = end >= 0;
-    end = newline ? end : text.length;
-    const format = formats[start] ?? field.defaultFormat;
-    const measures: Measure[] = [];
-    let stops: number[] | null = null;
-    for (let i = start; i < end; i++) {
-      const glyphs = measures[i - start - 1];
-      const previous = i > start && glyphs?.shown ? text.charCodeAt(i - 1) : -1;
-      const code = text.charCodeAt(i);
-      const m = measure(field, code, formats[i], previous);
-      if (code === 9) {
-        m.glyph = null;
-        if (format.tabStops.length > 0) {
-          stops ??= tabStops(format);
-        } else if (field.embedFonts) {
-          // Four half-heights, each truncated to twips before multiplying.
-          m.pen = 4 * Math.trunc((m.ascent + m.descent) / 2);
-        } else {
-          const f = formats[i];
-          const metrics = deviceMetrics(
-            f.font,
-            sizeOf(f),
-            f.bold,
-            f.italic,
-            field.fonts?.deviceFonts,
-          );
-          m.pen = 4 * Math.round(metrics.averageWidth) * TWIPS;
-        }
-      }
-
-      m.run = i > start && newRun(formats[i - 1], formats[i]);
-      measures.push(m);
+  const was = before.of.text;
+  for (const { chars, start } of before.lines) {
+    if (start >= most) {
+      break;
     }
 
-    // The paragraph's lines: [from, to) of its characters each.
-    // A bullet's paragraph is set in 36 pixels, as adl sets it.
-    const bullet = format.bullet ? BULLET : 0;
-    // Taken in int's arithmetic, as Flash's: a field as wide as int's least, which a width past
-    // int's range sets, has room for any line (adl).
-    const room =
-      (Math.trunc(field.width * TWIPS) -
-        2 * GUTTER -
-        bullet -
-        Math.trunc((format.leftMargin + format.rightMargin + format.blockIndent) * TWIPS)) |
-      0;
-    // A negative indent, a hanging one, moves the first line left, as far
-    // as the gutter, and gives it no more room, as adl lays it out.
-    const indent = Math.trunc(format.indent * TWIPS);
-    const firstRoom = room - Math.max(0, indent);
-    const margin = Math.trunc((format.leftMargin + format.blockIndent) * TWIPS);
-    const breaks: [number, number][] = [];
-    const left = GUTTER + bullet + margin;
-    const firstLeft = GUTTER + bullet + Math.max(0, margin + indent);
-    const trimSpaces =
-      (field.swfVersion ?? 8) >= 8 &&
-      (format.align === "center" || format.align === "right" || format.align === "justify");
-    let from = 0;
-    while (from < measures.length || breaks.length === 0) {
-      let to = measures.length;
-      if (field.wordWrap) {
-        const first = breaks.length === 0;
-        to = wrap(
-          text,
-          start,
-          measures,
-          from,
-          first ? firstRoom : room,
-          first ? firstLeft : left,
-          stops,
-          (field.swfVersion ?? 8) < 8,
-        );
+    for (let k = 0; k < chars.length; k++) {
+      const c = chars[k];
+      const i = c.index;
+      if (text.charCodeAt(i) !== was.charCodeAt(i) || formats[i] !== c.format) {
+        return i;
       }
+    }
+  }
 
-      breaks.push([from, to]);
-      from = to;
-      if (from >= measures.length) {
+  return most;
+}
+
+/**
+ * The lines of `before`, the field's last layout, that its text is laid out in again: from the
+ * first on, while nothing that they were found by has changed.
+ */
+function standing(field: LayoutField, before: TextLayout): Line[] {
+  const { of, lines } = before;
+  if (
+    field.wordWrap !== of.wordWrap ||
+    field.embedFonts !== of.embedFonts ||
+    field.antiAliasType !== of.antiAliasType ||
+    field.swfVersion !== of.swfVersion ||
+    field.fonts !== of.fonts ||
+    (field.fonts?.added ?? 0) !== before.fontsAdded
+  ) {
+    return [];
+  }
+
+  // Unwrapped, only text aligned to the right or the centre goes by the field's width.
+  const resized = !Object.is(field.width, of.width);
+  const { length } = field.text;
+  // The text's end is the same where both are as long, and its last line may be of the default format.
+  const ends = length === of.text.length && field.defaultFormat === of.defaultFormat;
+  const most = ends ? length + 1 : Math.min(length, of.text.length);
+  let n = 0;
+  while (n < lines.length && lines[n].seen <= most) {
+    if (resized) {
+      const { align } = lines[n].chars[0]?.format ?? field.defaultFormat;
+      if (field.wordWrap || align === "center" || align === "right") {
         break;
       }
     }
 
-    for (const [k, [a, b]] of breaks.entries()) {
-      const origin = k === 0 ? firstLeft : left;
-      const chars: LaidChar[] = [];
-      let x = 0;
-      let pen = 0;
-      let ascent = 0;
-      let descent = 0;
-      for (let i = a; i < b; i++) {
-        const m = measures[i];
-        // A run of another size starts where the last one's text landed, as
-        // adl lays advanced text out: 10, 13 and 17 pixels in one line.
-        const at = m.run ? x : pen;
-        const tab = text.charCodeAt(start + i) === 9;
-        pen = tab ? nextTab(origin + x, m.pen, stops) - origin : at + m.pen;
-        // A pen a negative spacing took left of 0 lands at 0, not -0.
-        const next = Math.trunc(pen) || 0;
-        chars.push({
-          index: start + i,
-          x,
-          at,
-          advance: next - x,
-          kern: m.kern,
-          font: m.font,
-          glyph: m.glyph,
-          shown: tab ? next > x : m.shown,
-          format: formats[start + i],
-        });
-        x = next;
-        ascent = Math.max(ascent, m.ascent);
-        descent = Math.max(descent, m.descent);
-      }
+    n++;
+  }
 
-      if (a === b) {
-        ({ ascent, descent } = heightOf(field, formats[start + a] ?? format));
-      }
-
-      const last = k === breaks.length - 1;
-      const lineEnd = last && newline ? end + 1 : start + b;
-      if (last && newline) {
-        // A hard break carries a format of its own. Flash includes its font
-        // in this line's height even though the break advances no glyph.
-        const endFormat = formats[end];
-        if (b > a && endFormat !== formats[end - 1]) {
-          const metrics = heightOf(field, endFormat);
-          ascent = Math.max(ascent, metrics.ascent);
-          descent = Math.max(descent, metrics.descent);
-        }
-
-        chars.push({
-          index: end,
-          x,
-          at: x,
-          advance: 0,
-          kern: 0,
-          font: null,
-          glyph: null,
-          shown: false,
-          format: formats[end],
-        });
-      }
-
-      const lineRoom = k === 0 ? firstRoom : room;
-      // From SWF 8 the measured width leaves out trailing spaces and
-      // uses the original advances, even where justification widens them.
-      if (trimSpaces) {
-        let i = b;
-        while (i > a) {
-          const code = text.charCodeAt(start + i - 1);
-          if (code !== 32 && code !== 160) {
-            break;
-          }
-
-          i--;
-        }
-
-        if (i < b) {
-          x = chars[i - a].x;
-        }
-      }
-
-      if (format.align === "justify" && !last) {
-        justify(text, chars, lineRoom);
-      }
-
-      const space = lineRoom - x;
-      // Centred in the room left; right-aligned, one twip further left, as adl places it.
-      const align =
-        format.align === "center"
-          ? Math.trunc(space / 2)
-          : format.align === "right"
-            ? space - 1
-            : 0;
-      const lineX = origin + Math.max(0, align);
-      for (const c of chars) {
-        c.x += lineX;
-        c.at += lineX;
-      }
-
-      const leading = Math.trunc(format.leading * TWIPS);
-      lines.push({
-        start: start + a,
-        end: lineEnd,
-        x: lineX,
-        y,
-        width: x,
-        ascent,
-        descent,
-        leading,
-        chars,
-      });
-      y += ascent + descent + leading;
+  if (n > 0) {
+    const same = unchanged(field, before, lines[n - 1].seen);
+    while (n > 0 && lines[n - 1].seen > same) {
+      n--;
     }
+  }
 
-    start = end + 1;
-    if (!newline) {
-      break;
-    }
+  return lines.slice(0, n);
+}
 
+/**
+ * The field's text in lines: broken at each newline, and with word wrap
+ * before a word that does not fit without its trailing spaces (one that
+ * ends at the room's edge fits), or between the characters of a
+ * word longer than the line. Given the field's last layout, it goes on
+ * from the last of its lines that stands, whose lines both then share.
+ */
+export function layoutText(field: LayoutField, before: TextLayout | null = null): TextLayout {
+  const { text, formats } = field;
+  const lines = before === null ? [] : standing(field, before);
+  let y = GUTTER;
+  // Where the paragraph starts, and what of it is on no line yet.
+  let start = 0;
+  let from = 0;
+  let done = false;
+  if (lines.length > 0) {
+    const last = lines[lines.length - 1];
+    y = last.y + last.ascent + last.descent + last.leading;
+    from = last.end;
+    start = text.charCodeAt(from - 1) === 13 ? from : last.paragraph;
+    done = last.seen > text.length;
+  }
+
+  while (!done) {
     // A newline at the end leaves an empty line after it.
-    if (start === text.length) {
-      const f = formats[end] ?? field.defaultFormat;
+    if (start > 0 && start === text.length) {
+      const f = formats[start - 1] ?? field.defaultFormat;
       const { ascent, descent } = heightOf(field, f);
       lines.push({
         start,
@@ -461,12 +351,224 @@ export function layoutText(field: LayoutField): TextLayout {
         descent,
         leading: Math.trunc(f.leading * TWIPS),
         chars: [],
+        paragraph: start,
+        seen: start + 1,
       });
       break;
     }
-  } while (start <= text.length);
 
-  return { lines, width: textWidth(lines), height: textHeight(text, lines, field.input) };
+    let end = text.indexOf("\r", from);
+    done = end < 0;
+    end = done ? text.length : end;
+    y = layoutParagraph(field, start, from, end, y, lines);
+    start = end + 1;
+    from = start;
+  }
+
+  return {
+    of: field,
+    fontsAdded: field.fonts?.added ?? 0,
+    lines,
+    width: textWidth(lines),
+    height: textHeight(text, lines, field.input),
+  };
+}
+
+/**
+ * The lines of the paragraph [start, end) of the field's text from its character `from` on, those
+ * before it being on lines already, the next at `y`: added to `lines`. Gives where the line after
+ * them goes.
+ */
+function layoutParagraph(
+  field: LayoutField,
+  start: number,
+  from: number,
+  end: number,
+  y: number,
+  lines: Line[],
+): number {
+  const { text, formats } = field;
+  const format = formats[start] ?? field.defaultFormat;
+  const measures: Measure[] = [];
+  let stops: number[] | null = null;
+  let shown =
+    from > start && measure(field, text.charCodeAt(from - 1), formats[from - 1], -1).shown;
+  for (let i = from; i < end; i++) {
+    const code = text.charCodeAt(i);
+    const m = measure(field, code, formats[i], shown ? text.charCodeAt(i - 1) : -1);
+    shown = m.shown;
+    if (code === 9) {
+      m.glyph = null;
+      if (format.tabStops.length > 0) {
+        stops ??= tabStops(format);
+      } else if (field.embedFonts) {
+        // Four half-heights, each truncated to twips before multiplying.
+        m.pen = 4 * Math.trunc((m.ascent + m.descent) / 2);
+      } else {
+        const f = formats[i];
+        const metrics = deviceMetrics(
+          f.font,
+          sizeOf(f),
+          f.bold,
+          f.italic,
+          field.fonts?.deviceFonts,
+        );
+        m.pen = 4 * Math.round(metrics.averageWidth) * TWIPS;
+      }
+    }
+
+    m.run = i > start && newRun(formats[i - 1], formats[i]);
+    measures.push(m);
+  }
+
+  // The paragraph's lines: [from, to) of its characters each.
+  // A bullet's paragraph is set in 36 pixels, as adl sets it.
+  const bullet = format.bullet ? BULLET : 0;
+  // Taken in int's arithmetic, as Flash's: a field as wide as int's least, which a width past
+  // int's range sets, has room for any line (adl).
+  const room =
+    (Math.trunc(field.width * TWIPS) -
+      2 * GUTTER -
+      bullet -
+      Math.trunc((format.leftMargin + format.rightMargin + format.blockIndent) * TWIPS)) |
+    0;
+  // A negative indent, a hanging one, moves the first line left, as far
+  // as the gutter, and gives it no more room, as adl lays it out.
+  const indent = Math.trunc(format.indent * TWIPS);
+  const firstRoom = room - Math.max(0, indent);
+  const margin = Math.trunc((format.leftMargin + format.blockIndent) * TWIPS);
+  const left = GUTTER + bullet + margin;
+  const firstLeft = GUTTER + bullet + Math.max(0, margin + indent);
+  const trimSpaces =
+    (field.swfVersion ?? 8) >= 8 &&
+    (format.align === "center" || format.align === "right" || format.align === "justify");
+  const legacy = (field.swfVersion ?? 8) < 8;
+  // Whether a newline ends it, and not the text.
+  const newline = end < text.length;
+  let a = from;
+  let b: number;
+  do {
+    const first = a === start;
+    const origin = first ? firstLeft : left;
+    const lineRoom = first ? firstRoom : room;
+    b = end;
+    let seen = end + 1;
+    if (field.wordWrap) {
+      const { to, read } = wrap(text, from, measures, a - from, lineRoom, origin, stops, legacy);
+      b = from + to;
+      seen = from + read;
+    }
+
+    const chars: LaidChar[] = [];
+    let x = 0;
+    let pen = 0;
+    let ascent = 0;
+    let descent = 0;
+    for (let i = a; i < b; i++) {
+      const m = measures[i - from];
+      // A run of another size starts where the last one's text landed, as
+      // adl lays advanced text out: 10, 13 and 17 pixels in one line.
+      const at = m.run ? x : pen;
+      const tab = text.charCodeAt(i) === 9;
+      pen = tab ? nextTab(origin + x, m.pen, stops) - origin : at + m.pen;
+      // A pen a negative spacing took left of 0 lands at 0, not -0.
+      const next = Math.trunc(pen) || 0;
+      chars.push({
+        index: i,
+        x,
+        at,
+        advance: next - x,
+        kern: m.kern,
+        font: m.font,
+        glyph: m.glyph,
+        shown: tab ? next > x : m.shown,
+        format: formats[i],
+      });
+      x = next;
+      ascent = Math.max(ascent, m.ascent);
+      descent = Math.max(descent, m.descent);
+    }
+
+    if (a === b) {
+      ({ ascent, descent } = heightOf(field, formats[a] ?? format));
+    }
+
+    const last = b === end;
+    const lineEnd = last && newline ? end + 1 : b;
+    if (last && newline) {
+      // A hard break carries a format of its own. Flash includes its font
+      // in this line's height even though the break advances no glyph.
+      const endFormat = formats[end];
+      if (b > a && endFormat !== formats[end - 1]) {
+        const metrics = heightOf(field, endFormat);
+        ascent = Math.max(ascent, metrics.ascent);
+        descent = Math.max(descent, metrics.descent);
+      }
+
+      chars.push({
+        index: end,
+        x,
+        at: x,
+        advance: 0,
+        kern: 0,
+        font: null,
+        glyph: null,
+        shown: false,
+        format: formats[end],
+      });
+    }
+
+    // From SWF 8 the measured width leaves out trailing spaces and
+    // uses the original advances, even where justification widens them.
+    if (trimSpaces) {
+      let i = b;
+      while (i > a) {
+        const code = text.charCodeAt(i - 1);
+        if (code !== 32 && code !== 160) {
+          break;
+        }
+
+        i--;
+      }
+
+      if (i < b) {
+        x = chars[i - a].x;
+      }
+    }
+
+    if (format.align === "justify" && !last) {
+      justify(text, chars, lineRoom);
+    }
+
+    const space = lineRoom - x;
+    // Centred in the room left; right-aligned, one twip further left, as adl places it.
+    const align =
+      format.align === "center" ? Math.trunc(space / 2) : format.align === "right" ? space - 1 : 0;
+    const lineX = origin + Math.max(0, align);
+    for (const c of chars) {
+      c.x += lineX;
+      c.at += lineX;
+    }
+
+    const leading = Math.trunc(format.leading * TWIPS);
+    lines.push({
+      start: a,
+      end: lineEnd,
+      x: lineX,
+      y,
+      width: x,
+      ascent,
+      descent,
+      leading,
+      chars,
+      paragraph: start,
+      seen,
+    });
+    y += ascent + descent + leading;
+    a = b;
+  } while (b < end);
+
+  return y;
 }
 
 /** Place a justified line, widening inner spaces without changing its measured width. */
@@ -515,7 +617,10 @@ function looseBreak(code: number): boolean {
   return code >= 0x2300 || (code >= 0x600 && code < 0x1e00) || (code >= 0x500 && code < 0x530);
 }
 
-/** The end, exclusive, of a wrapped line from `from` with `room` twips. */
+/**
+ * The end, exclusive, of a wrapped line from `from` with `room` twips, and how many characters
+ * it was found by, the end of `measures` being one more: all counted from the text's `start`.
+ */
 function wrap(
   text: string,
   start: number,
@@ -525,7 +630,7 @@ function wrap(
   origin: number,
   stops: number[] | null,
   legacy: boolean,
-): number {
+): { to: number; read: number } {
   let width = 0;
   let i = from;
   while (i < measures.length) {
@@ -583,7 +688,7 @@ function wrap(
           end++;
         }
 
-        return end;
+        return { to: end, read: Math.max(end, wordEnd) + 1 };
       }
 
       wordEnd++;
@@ -598,7 +703,7 @@ function wrap(
     }
   }
 
-  return measures.length;
+  return { to: measures.length, read: measures.length + 1 };
 }
 
 /** Whether `b` lays out in another run from `a`: another font, size, style or spacing. */

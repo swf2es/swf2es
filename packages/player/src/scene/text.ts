@@ -411,7 +411,7 @@ function caret(o: TextObject, items: TextItem[]): void {
 
 /**
  * A field's device runs as last made, of its layout then, by line, then by
- * the index of the run's first character on it: an unchanged field's runs
+ * the index of the run's first character on it: an unchanged line's runs
  * are those of the frame before, their text and pens made once, not joined
  * again each frame. Kept by field, not by layout, so that a field that
  * takes new text each frame adds no entry each frame.
@@ -421,7 +421,7 @@ const deviceRuns = new WeakMap<
   { layout: TextLayout; lines: (DeviceItem | undefined)[][] }
 >();
 
-/** The runs kept of `o`'s lines, forgotten where they were of another layout. */
+/** The runs kept of `o`'s lines, from the first that another layout does not share forgotten (layoutText). */
 function runsOf(o: TextObject, layout: TextLayout): (DeviceItem | undefined)[][] {
   const kept = deviceRuns.get(o);
   if (!kept) {
@@ -431,8 +431,15 @@ function runsOf(o: TextObject, layout: TextLayout): (DeviceItem | undefined)[][]
   }
 
   if (kept.layout !== layout) {
+    const before = kept.layout.lines;
+    const most = Math.min(kept.lines.length, layout.lines.length);
+    let shared = 0;
+    while (shared < most && layout.lines[shared] === before[shared]) {
+      shared++;
+    }
+
+    kept.lines.length = shared;
     kept.layout = layout;
-    kept.lines.length = 0;
   }
 
   return kept.lines;
