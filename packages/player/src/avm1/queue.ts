@@ -329,7 +329,7 @@ export class ActionQueue {
     pool: avm1.Value[],
     clip: DisplayObject,
   ): avm1.Value[] {
-    const regions = swf?.blocks[index];
+    const regions = swf === null ? undefined : this.movie.blocksOn(clip, swf)[index];
     const cx = regions ? this.movie.activationOf(clip, pool) : null;
     if (!regions || cx === null) {
       return pool;

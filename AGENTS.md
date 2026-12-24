@@ -25,7 +25,7 @@ pnpm exec playwright-core install --no-shell chromium   # the tests' browser: th
                  # build on Linux arm64), into Playwright's browser cache (~/.cache/ms-playwright,
                  # ~/Library/Caches/ms-playwright on macOS, %LOCALAPPDATA%\ms-playwright on
                  # Windows); pnpm install does not fetch it, a bump of playwright-core moves it;
-                 # firefox and webkit install the same way, for a later runner across engines
+                 # firefox installs the same way, for tests/player/run.ts --browser firefox
 pnpm build       # the pinned Zig → codegen.wasm (Zig downloaded once), then tsc -b for all
                  # packages, then the browser build
 pnpm check       # Biome format + lint; `pnpm format` applies fixes
@@ -70,6 +70,10 @@ node oracle/flash.ts --root file.swf [frames, 2 at least]   # what it traces run
                               # application's content, at its own version: traces only, AS3 only
 node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrome vs Flash's
                               # frames (--shard: every n-th from the i-th, as CI splits them)
+node tests/player/run.ts --browser firefox [--shard i/n] [case...]   # the same in playwright-core's
+                              # Firefox, on Mesa's software GL (it refuses another): the cases it draws
+                              # apart are in firefox-gaps.ts, and must differ just as listed (with no
+                              # X display, under xvfb-run -a, as in CI)
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
                               # (SWF2ES_FLASH_FRESH=1: not from oracle/out/flash's cache)
 node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
@@ -106,6 +110,9 @@ node tests/fuzz/pbj.ts [cases, 2000] [seed, 1]   # malformed Pixel Bender byteco
 node tests/fuzz/atf.ts [cases, 2000] [seed, 1]   # malformed ATF textures: their reading and
                               # JPEG XR and LZMA decoding never trap nor throw but AtfError, and
                               # each level decoded is its size
+SWF2ES_FUZZ_STEPS=60000 SWF2ES_FUZZ_SEED=3 node --test tests/unit/player/text/layout.test.ts
+                              # texts edited at random, on the lines of the layout before, laid out
+                              # and drawn as anew (pnpm test: 10000 steps from seed 1)
 node tests/fuzz/image.ts [cases, 2000] [seed, 1]   # malformed PNGs, JPEGs and GIFs: Wuffs'
                               # decoders never trap nor throw, refuse with null, decode the same
                               # bytes alike, and a valid image decodes right after
@@ -128,6 +135,9 @@ node tests/fuzz/stepped.ts [seeds, 3] [first seed, 1] [steps, 200]   # stepped r
                               # a compiler that never compacts, and no move refused
 node tests/fuzz/saved.ts [cases, 2000] [seed, 1]   # malformed saved domains: refused, or rebuilt
                               # and then used, never a panic
+SWF2ES_FUZZ_STEPS=1000000 SWF2ES_FUZZ_SEED=12 node --test tests/unit/player/display/test-bounds.test.ts
+                              # what scripts' shape tests pass over, on random lists: each asked in
+                              # full too (pnpm test: 60000 steps from seed 1)
 node tests/player/spans-fuzz.ts [seeds, 60] [first seed, 1] [frames, 40]   # random changes to a
                               # tree of containers and shapes in Chrome: the renderer's spans,
                               # checked on odd seeds, draw each frame as a view that takes none
@@ -135,6 +145,9 @@ SWF2ES_FUZZ_STEPS=50000 SWF2ES_FUZZ_SEED=14 node --test tests/unit/player/player
                               # BitmapData's natives and filters fed odd numbers longer, or from
                               # another seed, than pnpm test's 2000 steps from 1; a failure names
                               # the two to reproduce it, SWF2ES_FUZZ_LOG=1 prints each step
+SWF2ES_FUZZ_STEPS=60000 SWF2ES_FUZZ_SEED=2 node --test tests/unit/player/bitmap/store-textures.test.ts
+                              # stores changed in every way there is, by scripts and by the GPU:
+                              # textures uploaded in part hold their pixels
 node tests/player/leak.ts [--loads N] [--snapshots DIR] [--gpu] [mode...]   # load SWFs over and over in
                               # Chrome, unloaded or, as a game's gear, dropped (dropped, shared,
                               # churn), or bitmaps shown at the display's resolution dropped
@@ -323,11 +336,17 @@ node tests/player/morph-bench.ts [--morphs N] [--edges N] [--loop N] [--phases] 
                               # ratios, --allocs samples allocation, --counts counts native calls
 node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [--as stage,mask]
                               [--at 0,500,2000] [--frames N] [--runs N] [--gpu]   # a drawing that a
-                              # script adds a piece to on every frame, on the stage or as a mask:
-                              # frame times from the first piece and once it holds thousands
-node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
-                              # tessellated, lines stroked and bytes sent to GL, held to small
-                              # numbers (part of pnpm test)
+                              # script adds a piece to on every frame, or clears and draws anew, on
+                              # the stage or as a mask: frame times from the first piece and once it
+                              # holds thousands
+node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000, or 2,000
+                              # lines drawn anew: contours tessellated, lines stroked, bytes sent to
+                              # GL and draws, held to small numbers (part of pnpm test)
+node tests/player/work-counts.ts [--update] [--runs N] [scene...]   # the work of small scenes of
+                              # what games do (captures in tiles, small bitmaps read, text retyped,
+                              # a still stage, hit tests): draws by CPU and GPU, waits for the GPU,
+                              # pixels read, bytes sent, glyphs and contours made, functions called,
+                              # vs work-counts.json, which may only go down (part of pnpm test)
 node tools/abc-surface/main.ts file.abc [--classes | --json]   # an ABC's classes, traits and
                               # signatures; how many methods are native and how many AS3
 node tools/abc-surface/as3.ts lib.abc out-dir [package...] [--names dir]   # AS3 skeletons of

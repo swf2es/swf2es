@@ -5,6 +5,7 @@
 import type { Matrix } from "@swf2es/format";
 import {
   BLEND,
+  contentArea,
   drawnArea,
   type Filters,
   filteredRect,
@@ -28,7 +29,8 @@ import {
   paddingCap,
   sameFilterRecords,
 } from "../display/filters.js";
-import { type FilterPlan, needsBitmapEdges, planFilters } from "./filters.js";
+import { type Box, castCover, readsPlace } from "./cast-cover.js";
+import { type FilterPlan, filtersPadding, needsBitmapEdges, planFilters } from "./filters.js";
 import { GRADIENT_IDLE_FRAMES, type Paints } from "./paints.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
 
@@ -38,6 +40,14 @@ import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
  * frame to frame where both moved, by far less than a twip, a 20th of a pixel, which moves it.
  */
 const SAME_OFFSET = 1e-6;
+
+/**
+ * The most pixels a layer covers for a filter cast far (castCover), on any
+ * target but one of half as many itself: those of a texture of 4096 a
+ * side, 64 MB, and as many times that as it has samples. Flash's own most,
+ * for a bitmap up to SWF 12.
+ */
+const COVER_MOST = 4096 * 4096;
 
 /**
  * A filtered object's output as last made: whether it was kept, as which
@@ -71,6 +81,10 @@ export interface KeptOutput {
   pad: number;
   /** Whether its layer was the bitmap of its filters (SceneList.solids). */
   solid: boolean;
+  /** Whether its layer covered what of it showed alone (SceneList.covers), on a target of this size. */
+  covered: boolean;
+  width: number;
+  height: number;
   area: Float64Array;
   rect: Int32Array;
   mask: DisplayObject | null;
@@ -186,6 +200,9 @@ export class FilterLayers {
         y: 0,
         pad: 0,
         solid: false,
+        covered: false,
+        width: 0,
+        height: 0,
         area: new Float64Array(4),
         rect: new Int32Array(4),
         mask: null,
@@ -233,7 +250,19 @@ export class FilterLayers {
     k.sliceKey = sliceKey;
     k.scrolled = o.scroll !== null;
     let same = false;
-    if (!changed && k.measured) {
+    if (k.covered) {
+      // Standing elsewhere, something else of it may show.
+      same =
+        !changed &&
+        k.measured &&
+        x === k.x &&
+        y === k.y &&
+        target.width === k.width &&
+        target.height === k.height;
+      if (same) {
+        this.keptRect.set(k.rect);
+      }
+    } else if (!changed && k.measured) {
       // Its area as measured, moved as it moved, measured into a rectangle again.
       const moved = this.movedArea;
       moved[0] = k.area[0] + x - k.x;
@@ -267,6 +296,8 @@ export class FilterLayers {
     l[3] = d;
     k.x = x;
     k.y = y;
+    k.width = target.width;
+    k.height = target.height;
     k.mask = mask;
     k.byAlpha = byAlpha;
     if (maskPlace) {
@@ -399,12 +430,95 @@ export class FilterLayers {
       return this.cappedPlan(o, plan, 0);
     }
 
-    if (plan.padding > limit) {
+    // One cast far has its layer cover what can show, in fitFilters.
+    if (plan.padding > limit && !plan.far) {
       const side = Math.max(target.width, target.height) / (target.filterPixel ?? 1);
       return this.cappedPlan(o, plan, paddingCap(plan.wanted, side));
     }
 
     return plan;
+  }
+
+  /**
+   * `plan`, `o`'s, of a filter cast far, for a layer that covers what of
+   * it the target can show, not its padding on every side. Null, to be
+   * padded and cut, where even that is more than a texture holds, or than
+   * COVER_MOST.
+   */
+  private coverCast(
+    o: DisplayObject,
+    plan: FilterPlan,
+    from: number,
+    scene: SceneList,
+    rows: Rows,
+    target: MeasureTarget,
+    scale: number,
+    filterUnits: number | null,
+    drawing: boolean,
+    textureLimit: number,
+  ): FilterPlan | null {
+    const f = target.filterPixel ?? 1;
+    const res = target.resolution;
+    const units = unitsOf(filterUnits, scale);
+    const drawn = this.drawn;
+    // Past its own layer's begin.
+    contentArea(scene, rows, this.geometries, target, from + 1, drawn);
+    // In the pixels its filters run at, as filteredRect has them.
+    const area: Box = [drawn[0] / f, drawn[1] / f, drawn[2] / f, drawn[3] / f];
+    const width = target.width / f;
+    const height = target.height / f;
+    // What filters around it read of it past the target.
+    let around = 0;
+    for (let parent = o.parent; parent; parent = parent.parent) {
+      if (parent.filters.length > 0) {
+        around += filtersPadding(parent.filters, units) * res;
+      }
+    }
+
+    const shown: Box = [-around, -around, width + around, height + around];
+    // adl's whole pixels, and the one its bitmap of a Shape has past the object (bitmapEdges).
+    const slack = 2 * Math.ceil(units * res);
+    const cover = castCover(plan.passes, area, shown, res, slack);
+    const rect = new Int32Array(4);
+    if (!cover) {
+      return { ...plan, passes: [], cover: rect };
+    }
+
+    const across = (cover[2] - cover[0]) * f;
+    const down = (cover[3] - cover[1]) * f;
+    const most = Math.max(COVER_MOST, 2 * target.width * target.height);
+    if (across > textureLimit || down > textureLimit || across * down > most) {
+      // Nothing of it but a cast from too far off.
+      const off =
+        area[0] >= shown[2] || area[1] >= shown[3] || area[2] <= shown[0] || area[3] <= shown[1];
+      return off ? { ...plan, passes: [], cover: rect } : null;
+    }
+
+    rect.set([cover[0] * f, cover[1] * f, across, down]);
+    if (!readsPlace(plan.passes)) {
+      return { ...plan, cover: rect };
+    }
+
+    // From the object as it is, not cut to the target, as what is off it is cast onto it.
+    const sides: Box = [
+      (Math.floor(area[0]) - cover[0]) / res,
+      (Math.floor(area[1]) - cover[1]) / res,
+      (cover[2] - Math.ceil(area[2])) / res,
+      (cover[3] - Math.ceil(area[3])) / res,
+    ];
+    const kept = drawing ? undefined : this.filterPlans.get(o);
+    const planned = planFilters(o.filters, units, Number.POSITIVE_INFINITY, kept?.capped ?? plan, {
+      drawing,
+      edges: plan.edges,
+      sides,
+    });
+    if (kept) {
+      // For its gradients' textures; no cap of cappedPlan's is that of this one.
+      kept.capped = planned;
+      kept.cap = Number.NaN;
+    }
+
+    return { ...(planned ?? plan), cover: rect };
   }
 
   /**
@@ -430,6 +544,31 @@ export class FilterLayers {
     drawing: boolean,
     textureLimit: number,
   ): FilterPlan {
+    if (plan.far) {
+      // A blend shader's runs over its layer's whole rectangle, clear or not (kernelChain).
+      const covering =
+        o.blendMode === "shader"
+          ? null
+          : this.coverCast(
+              o,
+              plan,
+              from,
+              scene,
+              rows,
+              target,
+              scale,
+              filterUnits,
+              drawing,
+              textureLimit,
+            );
+      if (covering) {
+        return covering;
+      }
+
+      // Its casts are cut whatever the texture: no larger a one than casts it could draw.
+      textureLimit = Math.min(textureLimit, Math.sqrt(COVER_MOST));
+    }
+
     const res = resolution * (target.filterPixel ?? 1);
     const width = target.width / res;
     const height = target.height / res;

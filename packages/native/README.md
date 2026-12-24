@@ -620,9 +620,9 @@ const view = new RenderView({ width, height, fillTessellator: tessellator.tessel
 A `Tessellator` compiles the module as it is made, and throws where the
 host refuses it. The player keeps its paint and draw order, and passes
 every contour of a fill together, using even-odd or non-zero winding, with
-non-zero for masks; a fill the tessellator refuses is left out, resolved
-once with the rest of the layer (`scene/fills.ts`, `resolveFills`), so
-nothing retries it. Dynamic drawings and morph ratios construct new
+non-zero for masks; a fill the tessellator refuses is left out and counted
+(`scene/shapes.ts`, `unsupported.fills`), which one that covers nothing is
+not, and tried again only once the layer's geometries expire. Dynamic drawings and morph ratios construct new
 results when their contents change. A fill alone, `tessellate(contours,
 nonZero)`, takes flattened polygons, for other hosts.
 
@@ -667,8 +667,10 @@ through context loss.
 The absolute memory ceiling is 128 MiB, including static data, the C stack
 and the arena. Instances above 8 MiB are discarded after the call. Options
 can lower the limit or retained capacity. Coordinates that are not
-finite, malformed contours, more than one million input vertices and
-running out of memory return `null`.
+finite, malformed contours and more than one million input vertices return
+`null`; a fill that covers nothing returns a geometry of no area.
+Running out of memory does so only where the fill's rows, below, do not fit
+either, past some 750,000 points under the default limit.
 
 Contours of a fill whose boxes do not touch, straight or through others',
 have nothing to do with each other under either rule, and
@@ -778,8 +780,25 @@ fills by bands (`src/render/bands.zig`): the fill cut at every vertex's
 height and every height two edges cross at, each span the rule fills a
 trapezoid between two edges, the bands meeting along horizontal lines,
 which the rasterizer splits without a crack. A fill that would make it
-test more than 2^26 pairs of edges for a crossing is left out, as too slow
-for a frame. A throwing failure import replaces libtess2's longjmp; that
+test more than 2^26 pairs of edges for a crossing goes on to the rows, as
+too slow for a frame.
+
+Where memory runs out for a fill alone, by libtess2 or by the bands, the
+host fills it once more in evenly spaced rows (`src/render/rows.zig`,
+`fillWith(2)`). Both of the others make a vertex or more of each crossing,
+and a contour that crosses itself some 200,000 times and more, 2,000 random
+chords of a square, has no room for them. The rows are as many as make 2^19
+of edges through them, so that no fill makes more than half as many
+trapezoids, in 0.05 to 0.3 s: exact but where edges cross or end within a
+row, and off by less than its height there. Of 3,000 such chords, pixels are
+20 levels off Flash's on average by even-odd and 4 by non-zero, where those
+of 1,000, by libtess2, are 13 and 4. The CPU rasterizer has room for three
+such fills of a colour in one draw, or two of a gradient or a bitmap; one of
+more is refused whole. The lines' outlines are not
+filled so: a layer refused is drawn in stretches instead (## lines).
+`new Tessellator({ rows: true })` fills by the rows alone, for tests.
+
+A throwing failure import replaces libtess2's longjmp; that
 instance is always discarded before another call, and the call is tried
 again in a new one: a layer a fill at a time, and a fill that unwinds alone
 by the bands, which never unwind. `new Tessellator({ bands: true })` fills
@@ -791,13 +810,14 @@ The player references and context-loss checks draw with the native
 tessellator, as everything does.
 `node tests/fuzz/tessellate.ts [cases] [seed]`
 checks both fill rules against independent ray crossings, by libtess2 and
-again by the bands alone; the default test suite includes 2,000 fills and
-24,000 coverage samples each way. It then flattens
+again by the bands alone, and some of them by the rows; the default test
+suite includes 2,000 fills and 24,000 coverage samples each way by the first
+two. It then flattens
 curved layers, quadratics, cubics, curves of no length and NaN coordinates,
 and checks each fill against a JS flattening tessellated alone: drawn or
 refused alike, the same geometry bit for bit as JS with plain square roots
 gives, and within the flatness of what `Math.hypot` gives. `zig build
-test` in this folder runs `flatten.zig`'s, `bands.zig`'s and
+test` in this folder runs `flatten.zig`'s, `bands.zig`'s, `rows.zig`'s,
 `crossings.zig`'s and `validate.zig`'s own tests. The fuzz ends with decks
 of random densely crossing contours, half of them converging to within
 thousandths of a pixel, unrounded and up to 3,000 px from the origin:
@@ -820,13 +840,16 @@ own, imported, since engines differ in their last bit, and `atan2` and
 `acos` are Zig's, which are fdlibm's, as V8's are. A line drawn opaque is
 triangles along its path; any other is outlined and its outline filled
 non-zero by the module's own libtess2, or its bands, as the `Tessellator`
-fills it, with no call back to JS.
+fills it, with no call back to JS. A path's two ends have a cap each, so
+that a stretch of a longer line can be built alone, with none where it was
+cut.
 
 Where it cannot build a layer, `build()` returns `undefined`: an outline it
 could not fill in its memory, a position that is NaN, or an instance that
 unwound, after which the next fills the layer's outlines by the bands
-alone; the player asks once more and otherwise draws the layer without
-lines. The builder has an instance of its own, which no `Tessellator` call
+alone; the player asks once more, and for a layer refused then, in short
+stretches of lines that may overlap, which need no outline filled
+(`scene/line-pieces.ts`). The builder has an instance of its own, which no `Tessellator` call
 shares, held to its `Tessellator`'s `memoryLimit` and `retainMemory`, and
 counted in its `capacity`; an instance grown past what is retained is let
 go after its call. `tests/unit/player/scene/strokes.test.ts` checks the

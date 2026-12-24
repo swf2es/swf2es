@@ -16,12 +16,14 @@
 //! NaN; and a NaN arc's chords taken back from none.
 //!
 //! The input is a run of f64s: a, b, c, d (the linear transform), the
-//! flatness and the number of lines; each line its half width, caps, join,
+//! flatness and the number of lines; each line its half width, its caps (the
+//! one at its paths' starts and three times the one at their ends), join,
 //! miter limit, vertex colour, flags (OVERLAPS, drawn as triangles that may
-//! overlap; TOGETHER, its paths' outlines filled as one) and number of
-//! paths; each path whether it is closed home, its length, and its commands
-//! (MOVE x y, LINE x y, CURVE cx cy x y, CUBIC c1x c1y c2x c2y x y), a
-//! fill's closing line already added.
+//! overlap; TOGETHER, its paths' outlines filled as one; STRETCH, its path a
+//! stretch of a longer one, open even where it comes back to its first
+//! point) and number of paths; each path whether it is closed home, its
+//! length, and its commands (MOVE x y, LINE x y, CURVE cx cy x y, CUBIC c1x
+//! c1y c2x c2y x y), a fill's closing line already added.
 //!
 //! Its memory is the module's arena (arena.zig): lineInput resets it, and
 //! each lineBuild lets go of all but the input.
@@ -41,6 +43,10 @@ const CUBIC: f64 = 4;
 
 const OVERLAPS: usize = 1;
 const TOGETHER: usize = 2;
+const STRETCH: usize = 4;
+
+/// A path's caps, at its start and at its end: round (0), none (1) or square (2).
+const Caps = struct { start: usize, end: usize };
 
 const Error = error{ OutOfMemory, Malformed, Refused };
 
@@ -161,12 +167,13 @@ fn layer(in: []const f64) Error!void {
         }
 
         const h = in[i];
-        const caps = try count(in[i + 1], 2);
+        const both = try count(in[i + 1], 8);
+        const caps: Caps = .{ .start = both % 3, .end = both / 3 };
         const join = try count(in[i + 2], 2);
         const limit = in[i + 3];
         color = @intCast(try count(in[i + 4], 0xffffffff));
         try colorFrom(@intCast(positions.items.len / 2));
-        const flags = try count(in[i + 5], 3);
+        const flags = try count(in[i + 5], 7);
         const paths = try count(in[i + 6], in.len);
         i += 7;
         for (0..paths) |_| {
@@ -185,7 +192,8 @@ fn layer(in: []const f64) Error!void {
 
             try polyline(path, a, b, c, d, flatness);
             const p = points.items;
-            const closed = home or (p.len > 4 and p[0] == p[p.len - 2] and p[1] == p[p.len - 1]);
+            const back = p.len > 4 and p[0] == p[p.len - 2] and p[1] == p[p.len - 1];
+            const closed = home or (back and flags & STRETCH == 0);
             if (flags & OVERLAPS != 0) {
                 try lineTriangles(p, closed, h, caps, join, limit, flatness);
                 continue;
@@ -569,8 +577,8 @@ fn contourAt(k: usize) []f64 {
 /// The outline of a polyline as contours to fill non-zero, after the outlines': an open one is one
 /// contour, out along its left side, around its end cap, back along its right side and around its
 /// start cap; a closed one is two, its left side forward and its right side back. A single point
-/// with round caps is a dot; with others, nothing.
-fn outline(p: []const f64, closed: bool, h: f64, caps: usize, join: usize, limit: f64, flatness: f64) Error!void {
+/// with a round cap to start with is a dot; with another, nothing.
+fn outline(p: []const f64, closed: bool, h: f64, caps: Caps, join: usize, limit: f64, flatness: f64) Error!void {
     var n = p.len / 2;
     if (closed and n > 1 and p[0] == p[(n - 1) * 2] and p[1] == p[(n - 1) * 2 + 1]) {
         n -= 1;
@@ -581,7 +589,7 @@ fn outline(p: []const f64, closed: bool, h: f64, caps: usize, join: usize, limit
     }
 
     if (n == 1) {
-        if (caps != 0) {
+        if (caps.start != 0) {
             return;
         }
 
@@ -624,11 +632,11 @@ fn outline(p: []const f64, closed: bool, h: f64, caps: usize, join: usize, limit
     const out = contour();
     try side(out, p, n, false, h, 1, join, limit, step);
     const e = direction(p, n - 2, n - 1);
-    try cap(out, p, n - 1, e[0], e[1], h, caps, step);
+    try cap(out, p, n - 1, e[0], e[1], h, caps.end, step);
     try out.drop();
     try side(out, back, n, false, h, 1, join, limit, step);
     const s = direction(back, n - 2, n - 1);
-    try cap(out, back, n - 1, s[0], s[1], h, caps, step);
+    try cap(out, back, n - 1, s[0], s[1], h, caps.start, step);
     try out.drop();
     return close();
 }
@@ -655,7 +663,7 @@ fn contourArea(p: []const f64) f64 {
 /// through its corners, which a drawTriangles mesh's neighbours share and libtess2's sweep was seen
 /// to drop part of a ring at: false, adding none, for any path
 /// but a closed triangle, for outline() to outline.
-fn triangleRing(p: []const f64, h: f64, caps: usize, join: usize, limit: f64, flatness: f64) Error!bool {
+fn triangleRing(p: []const f64, h: f64, caps: Caps, join: usize, limit: f64, flatness: f64) Error!bool {
     const closes = p.len == 8 and p[0] == p[6] and p[1] == p[7];
     if (p.len != 6 and !closes) {
         return false;
@@ -849,7 +857,7 @@ const END_M: usize = 5;
 /// (outerJoin) and the caps, which cover what outline's contours do, with no tessellator. Segments
 /// share their corners at a gentle turn (gentleBack); at a sharper one they overlap, each with a
 /// corner at the turn's own point too, which its wedge fans from. No vertex lies on another's edge.
-fn lineTriangles(p: []const f64, closed: bool, h: f64, caps: usize, join: usize, limit: f64, flatness: f64) Error!void {
+fn lineTriangles(p: []const f64, closed: bool, h: f64, caps: Caps, join: usize, limit: f64, flatness: f64) Error!void {
     var n = p.len / 2;
     if (closed and n > 1 and p[0] == p[(n - 1) * 2] and p[1] == p[(n - 1) * 2 + 1]) {
         n -= 1;
@@ -862,7 +870,7 @@ fn lineTriangles(p: []const f64, closed: bool, h: f64, caps: usize, join: usize,
     between.clearRetainingCapacity();
     const turn: Points = .{ .list = &between, .start = 0 };
     if (n == 1) {
-        if (caps == 0) {
+        if (caps.start == 0) {
             const first = try vertex(p[0] + h, p[1]);
             try arc(turn, p[0], p[1], h, 0, 2 * std.math.pi, arcStep(h, flatness));
             try turn.drop();
@@ -960,7 +968,7 @@ fn lineTriangles(p: []const f64, closed: bool, h: f64, caps: usize, join: usize,
         }
     }
 
-    if (closed or caps == 1) {
+    if (closed) {
         return;
     }
 
@@ -969,10 +977,10 @@ fn lineTriangles(p: []const f64, closed: bool, h: f64, caps: usize, join: usize,
     // JS's division gives it.
     const last = (n - 2) * CORNERS;
     inline for (.{
-        .{ n - 1, w[n - 2].x, w[n - 2].y, c[last + END_L], c[last + END_R] },
-        .{ 0, -w[0].x, -w[0].y, c[START_R], c[START_L] },
+        .{ n - 1, w[n - 2].x, w[n - 2].y, c[last + END_L], c[last + END_R], caps.end },
+        .{ 0, -w[0].x, -w[0].y, c[START_R], c[START_L], caps.start },
     }) |e| {
-        try cap(turn, p, e[0], e[1], e[2], h, caps, step);
+        try cap(turn, p, e[0], e[1], e[2], h, e[5], step);
         try turn.drop();
         if (between.items.len > 0) {
             const first = try vertex(between.items[0], between.items[1]);

@@ -47,6 +47,7 @@ export {
 } from "./geometry.js";
 export { KEEP_IDLE_FRAMES, type KeepHandle, Keeps } from "./keeps.js";
 export {
+  contentArea,
   drawnArea,
   filteredRect,
   type MeasureTarget,

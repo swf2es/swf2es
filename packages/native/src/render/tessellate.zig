@@ -1,8 +1,9 @@
 // libtess2 for wasm32-freestanding, with the curves of a layer's fills
 // flattened first (flatten.zig), contours apart from each other filled one by
 // one (apart.zig), lyon (lyon.zig) for the fills of densely crossing contours
-// libtess2 is slow at (crossings.zig), and the band filler (bands.zig) for
-// what either refuses or fails at. The host resets the module's bounded bump
+// libtess2 is slow at (crossings.zig), the band filler (bands.zig) for
+// what either refuses or fails at, and rows (rows.zig), which the host asks for
+// where all of them run out of memory. The host resets the module's bounded bump
 // arena (arena.zig) before each call, a fill (run) or a layer's fills (layer), and copies the
 // resulting geometry into owned buffers.
 // The vendored C uses its allocator callbacks; libc allocation and longjmp
@@ -17,6 +18,7 @@ const earclip = @import("earclip.zig");
 const monotone = @import("monotone.zig");
 const crossings = @import("crossings.zig");
 const lyon = @import("lyon.zig");
+const rows = @import("rows.zig");
 const validate = @import("validate.zig");
 
 extern "env" fn failure(code: c_int) noreturn;
@@ -31,16 +33,15 @@ pub const Output = struct {
 var out: ?Output = null;
 /// The arena's generation `out` was made in: another's reset leaves it none.
 var made_in: u32 = 0;
-/// Off once libtess2 has unwound an instance through `failure`, or lyon has
-/// trapped: the host then fills the call again in a new instance by the
-/// bands alone.
-var libtess = true;
+/// Which fillers may take a fill (fillWith).
+const By = enum(i32) { all, bands, rows };
+var by: By = .all;
 
 /// What filled the last fill, for tests (filledBy): none, a fan, the
 /// monotone cut, ear clipping, libtess2, lyon sweeping along y, the bands,
-/// lyon sweeping along x once its sweep along y failed the check, or each
-/// group of its contours apart from the others on its own (apart.zig).
-const Filler = enum(u32) { none, fan, monotone, earclip, libtess2, lyon, bands, lyon_x, apart };
+/// lyon sweeping along x once its sweep along y failed the check, each
+/// group of its contours apart from the others on its own (apart.zig), or rows.
+const Filler = enum(u32) { none, fan, monotone, earclip, libtess2, lyon, bands, lyon_x, apart, rows };
 var filler: Filler = .none;
 
 export fn filledBy() u32 {
@@ -126,8 +127,15 @@ export fn reset() void {
     out = null;
 }
 
-export fn bandsOnly(on: i32) void {
-    libtess = on == 0;
+/// The fills from now on by any filler but rows (0); by the bands alone (1), as the host fills a
+/// call again in a new instance once libtess2 has unwound one through `failure`, or lyon has
+/// trapped; or by rows alone (2), as it fills again a fill alone that memory ran out for.
+export fn fillWith(which: i32) void {
+    by = switch (which) {
+        1 => .bands,
+        2 => .rows,
+        else => .all,
+    };
 }
 
 /// The last fill's output, if no reset has let its memory go since.
@@ -187,9 +195,17 @@ fn valid(coords: []const f64, ends: []const u32, nonzero: i32) bool {
 }
 
 /// Tessellates a valid fill into `out`: 0, or -1 where neither libtess2 nor
-/// the bands could fill it in the memory left.
+/// the bands, or not even rows, could fill it in the memory left.
 fn tessellate(coords: []const f64, ends: []const u32, nonzero: bool) i32 {
-    if (libtess and ends.len > 1) {
+    if (by == .rows) {
+        const result = rows.fill(arena.allocator, coords, ends, nonzero) orelse return -1;
+        out = .{ .positions = result.positions, .indices = result.indices };
+        made_in = arena.generation;
+        filler = .rows;
+        return 0;
+    }
+
+    if (by == .all and ends.len > 1) {
         const mark = arena.top;
         if (eachApart(coords, ends, nonzero)) |result| {
             out = result;
@@ -300,7 +316,7 @@ fn together(coords: []const f64, ends: []const u32, nonzero: bool, cut: Cut) i32
     // One convex contour, a triangle above all, as a drawing redrawn every frame draws thousands:
     // a fan, which either rule fills alike, and no sweep. Within libtess2's range alone, where its
     // turns' cross products are finite: past it they may overflow and pass a concave contour.
-    if (libtess and ends.len == 1 and in_range) {
+    if (by == .all and ends.len == 1 and in_range) {
         if (convex(coords, cut)) |result| {
             out = result;
             filler = .fan;
@@ -333,7 +349,7 @@ fn together(coords: []const f64, ends: []const u32, nonzero: bool, cut: Cut) i32
     // (they give up on such decks after a tenth of a second or more). A trap in lyon is the
     // host's, as one in libtess2 is.
     var dense = false;
-    if (libtess and in_range) {
+    if (by == .all and in_range) {
         dense = crossings.dense(arena.allocator, coords, ends);
         arena.top = mark;
     }
@@ -352,7 +368,7 @@ fn together(coords: []const f64, ends: []const u32, nonzero: bool, cut: Cut) i32
         }
     }
 
-    if (!dense and libtess and in_range) {
+    if (!dense and by == .all and in_range) {
         if (libtess2(coords, ends, nonzero)) |result| {
             out = result;
             filler = .libtess2;

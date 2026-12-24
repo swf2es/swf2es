@@ -97,7 +97,9 @@ export function browserNavigate(): Navigate | null {
  * own where Flash shares one writer's: it is read so, and moved on its next
  * write. Some values are empty, as the `#migrated` marker an AVM1 child's
  * save is given (docs/architecture/services.md): `get` gives one back as an
- * empty array, never null.
+ * empty array, never null. Null says there is no save: a `get` that cannot
+ * tell throws, and what it could not read is neither written over nor
+ * removed until a later `get` can.
  */
 export interface SharedObjectStorage {
   get(key: string): Uint8Array | null;
@@ -180,7 +182,16 @@ function localStorageOf(local: Storage): SharedObjectStorage {
   return {
     get: (key) => {
       const text = local.getItem(PREFIX + key);
-      return text === null ? null : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+      if (text === null) {
+        return null;
+      }
+
+      try {
+        return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+      } catch {
+        // No base64, so nothing kept here: no .sol file, which Flash starts empty and writes over.
+        return new Uint8Array(0);
+      }
     },
     set: (key, bytes) => {
       // In chunks: one String.fromCharCode of every byte overflows the stack.

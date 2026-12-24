@@ -1,0 +1,9 @@
+movieclip movieclip true 1 [mark] mark, movieclip true
+movieclip movieclip true 0 [mark] mark, movieclip true
+movieclip movieclip true 0 [mark] mark, movieclip true
+0/0
+movieclip movieclip true 0 [mark] mark, movieclip true
+0/0
+movieclip movieclip true 0 [mark] mark, movieclip true
+movieclip movieclip true 0 [mark] mark, movieclip true
+0/0

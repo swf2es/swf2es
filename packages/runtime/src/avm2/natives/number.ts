@@ -16,6 +16,7 @@ import {
 import type { Runtime } from "../runtime.js";
 import { BIND_Method, boundKey, methodKey, type Traits } from "../traits.js";
 import { AS3, conversion, type Natives, plain } from "./define.js";
+import { sineNatives } from "./sine.js";
 
 const SAFE_RADIX_LIMIT = 9007199254740992;
 
@@ -252,6 +253,7 @@ for (const name of [
   numberNatives[`Math.${name}`] = native;
   numberNatives[`Number.${name}`] = native;
 }
+Object.assign(numberNatives, sineNatives(Math));
 
 for (const prefix of ["Math", "Number"]) {
   // As MathUtils::round, floor(x + 0.5): never -0, as JavaScript's is for -0.5 to -0.

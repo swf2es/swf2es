@@ -283,7 +283,7 @@ export class TextObject extends DisplayObject {
       this.laidAntiAlias !== this.antiAliasType
     ) {
       const text = this.model.text;
-      this.laid = layoutText({
+      const field = {
         // A password's characters are laid out, and drawn, as asterisks; its lines stay.
         text: this.displayAsPassword ? text.replace(/[^\r]/g, "*") : text,
         swfVersion: this.swfVersion,
@@ -295,7 +295,8 @@ export class TextObject extends DisplayObject {
         fonts: this.fonts,
         input: this.type === "input",
         antiAliasType: this.antiAliasType,
-      });
+      };
+      this.laid = layoutText(field, this.laid);
       // Marked current only once laid out: a layout that throws is tried again when next asked for.
       this.laidRevision = this.model.revision;
       this.laidWidth = this.width;

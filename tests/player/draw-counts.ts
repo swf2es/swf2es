@@ -27,12 +27,12 @@
 // plays each case N times and fails if any count differs between them;
 // --write-swfs DIR writes the cases' SWFs there and stops, for another player.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildDemos } from "../../apps/site/demos.ts";
 import { zlibCompress } from "../../packages/format/dist/index.js";
 import * as w from "../swf-writer.ts";
+import { Baseline, type Counts } from "./baseline.ts";
 import { benchPlayer } from "./chrome.ts";
 import { libraryAbcs } from "./libraries.ts";
 
@@ -49,8 +49,6 @@ const COUNTED = 60;
 const KEYS = ["calls", "subDraws", "useProgram", "bindVertexArray", "bindFramebuffer", "uniforms"];
 /** Printed beside them, not held to a baseline: the atlas' allocations and copies. */
 const BUFFERS = ["bufferData", "bufferDataBytes", "copyBufferSubData", "copyBufferSubDataBytes"];
-
-type Counts = Record<string, number>;
 
 /** What follows a case's name for its counts without WEBGL_multi_draw. */
 const NO_MULTI_DRAW = " without multi-draw";
@@ -680,13 +678,7 @@ if (writeAt >= 0) {
 
 // The libraries bounce plays on, served to the page.
 libraryAbcs();
-// None yet before --update has counted: every case is then missing from it.
-const baseline = (
-  existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {}
-) as Record<string, Counts>;
-const failures: string[] = [];
-const lower: string[] = [];
-const measured: Record<string, Counts> = { ...baseline };
+const baseline = new Baseline("draw-counts", baselinePath, update);
 const plays = [...cases()].flatMap(([name, swf]) => [
   { name, swf, multiDraw: true },
   { name: `${name}${NO_MULTI_DRAW}`, swf, multiDraw: false },
@@ -707,7 +699,7 @@ for (const { name, swf, multiDraw } of plays) {
     if (first) {
       for (const key of KEYS) {
         if (counts[key] !== first[key]) {
-          failures.push(`${name}: ${key} ${counts[key]} in run ${run + 1}, ${first[key]} in run 1`);
+          baseline.fail(`${name}: ${key} ${counts[key]} in run ${run + 1}, ${first[key]} in run 1`);
         }
       }
     } else {
@@ -716,36 +708,7 @@ for (const { name, swf, multiDraw } of plays) {
   }
 
   const counts = first as Counts;
-  measured[name] = Object.fromEntries(KEYS.map((k) => [k, counts[k]]));
-  const was = baseline[name];
-  if (update) {
-    continue;
-  }
-
-  if (!was) {
-    failures.push(`${name}: not in ${basename(baselinePath)}; run with --update to add it`);
-    continue;
-  }
-
-  for (const key of KEYS) {
-    if (counts[key] > (was[key] ?? 0)) {
-      failures.push(`${name}: ${key} ${counts[key]} a frame, above the baseline's ${was[key]}`);
-    } else if (counts[key] < (was[key] ?? 0)) {
-      lower.push(`${name}: ${key} ${counts[key]}, ${was[key]} in the baseline`);
-    }
-  }
+  baseline.hold(name, Object.fromEntries(KEYS.map((k) => [k, counts[k]])), "a frame");
 }
 
-if (update) {
-  writeFileSync(baselinePath, `${JSON.stringify(measured, null, 2)}\n`);
-  console.log(`draw-counts: wrote ${baselinePath}`);
-}
-
-if (lower.length > 0) {
-  console.log(
-    `draw-counts: below the baseline, which --update lowers to them:\n  ${lower.join("\n  ")}`,
-  );
-}
-
-assert.deepEqual(failures, [], "draw counts above their baseline, or unstable between runs");
-console.log("draw-counts: ok");
+baseline.finish("draw counts above their baseline, or unstable between runs");

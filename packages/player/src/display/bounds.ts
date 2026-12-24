@@ -37,6 +37,7 @@ import {
   HIDDEN,
   MOVED,
   NEW,
+  pictureMade,
   pictures,
   sincePicture,
   stands,
@@ -54,6 +55,7 @@ import {
   windingAt,
 } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
+import { misses, testChecks } from "./test-bounds.js";
 import { TextLineObject } from "./textline.js";
 import type { ShapeCharacter } from "./timeline.js";
 
@@ -924,7 +926,8 @@ function locally(d: DisplayObject, probe: Probe): [number, number] | null {
  * within the scrolls and the masks that clip them. The probe is at (x, y)
  * in `d`'s space as it was drawn, at (nx, ny) as it is by now, and `since`
  * is what became of `d` in between (picture.ts), (x, y) being (nx, ny) but
- * for one MOVED.
+ * for one MOVED. What its test bounds have the point miss is passed over
+ * (test-bounds.ts).
  */
 function askedAt(
   d: DisplayObject,
@@ -942,6 +945,14 @@ function askedAt(
 
   const scroll = d.scroll;
   if (scroll && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
+    return false;
+  }
+
+  if (children && d instanceof Container && !inFull && misses(d, since, x, y, nx, ny)) {
+    if (testChecks.on) {
+      checkMissed(d, x, y, nx, ny, since);
+    }
+
     return false;
   }
 
@@ -995,6 +1006,29 @@ function askedAt(
   }
 
   return false;
+}
+
+/** Whether askedAt goes through all, passing over nothing. */
+let inFull = false;
+
+/** Throws where a test in full finds something in `d`, passed over, or makes a picture of it (testChecks). */
+function checkMissed(
+  d: DisplayObject,
+  x: number,
+  y: number,
+  nx: number,
+  ny: number,
+  since: number,
+): void {
+  const { clock } = pictures;
+  inFull = true;
+  try {
+    if (askedAt(d, x, y, nx, ny, since, true) || pictures.clock !== clock) {
+      throw new Error(`a shape test at (${x}, ${y}) passed over what is there in ${d.name}`);
+    }
+  } finally {
+    inFull = false;
+  }
 }
 
 /** askedAt of what `d` itself draws. */
@@ -1068,7 +1102,7 @@ function ownAskedAt(
   if (!undrawn(d) && inBox(d)) {
     const made = shape ? shape.tested(false) : null;
     d.firstTest = {
-      at: pictures.clock++,
+      at: pictureMade(),
       toStage: toStage(d, null),
       shape: made,
       lasting: false,
@@ -1092,7 +1126,7 @@ function pictureUnshown(d: DisplayObject, since: number): void {
   if (since === HIDDEN || (offStage(d) && !wasShown(d))) {
     const shape = d.drawing === null && d instanceof ShapeObject ? d.tested(false) : null;
     d.firstTest = {
-      at: pictures.clock++,
+      at: pictureMade(),
       toStage: toStage(d, null),
       shape,
       lasting: true,
@@ -1493,21 +1527,18 @@ interface Flat extends Box {
 }
 
 /**
- * The boxes of paths not flattened: their points' and control points',
- * which hold their curves, made with nothing flattened. A drawing redrawn on
- * every frame has new paths each time, most of them far from the pointer,
- * which were flattened for their box alone.
+ * Each path's box, kept as every hit test asks it of every shape under the
+ * point's ancestors: its points' and control points', which hold its curves,
+ * until a point is near it, then its flattening. A drawing redrawn on every
+ * frame has new paths each time, most of them far from the pointer, which
+ * were flattened for their box alone. One map for both: the look-up is a good
+ * part of what a test of one thing standing still costs.
  */
-const hulls = new WeakMap<Path, Box>();
+const boxes = new WeakMap<Path, Box>();
 
 /** The path's box: its flattening's where that was made, else its points' and control points'. */
 function boxOf(path: Path): Box {
-  const flat = flats.get(path);
-  if (flat && flat.length === path.length) {
-    return flat;
-  }
-
-  const kept = hulls.get(path);
+  const kept = boxes.get(path);
   if (kept && kept.length === path.length) {
     return kept;
   }
@@ -1529,7 +1560,7 @@ function boxOf(path: Path): Box {
   }
 
   const box = { length: path.length, xMin, yMin, xMax, yMax };
-  hulls.set(path, box);
+  boxes.set(path, box);
 
   return box;
 }
@@ -1551,19 +1582,8 @@ function near(box: Box, x: number, y: number, half: number): boolean {
   );
 }
 
-/**
- * Paths flattened once, not on every hit test: the pointer asks on every
- * move, of every shape under the point's ancestors, and a curve's chords
- * cost more than a box test that rules most of them out.
- */
-const flats = new WeakMap<Path, Flat>();
-
+/** The path flattened, which its box is from then on. */
 function flattened(path: Path): Flat {
-  const cached = flats.get(path);
-  if (cached && cached.length === path.length) {
-    return cached;
-  }
-
   const points = flatten(path);
   let [xMin, yMin, xMax, yMax] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i < points.length; i += 2) {
@@ -1581,7 +1601,7 @@ function flattened(path: Path): Flat {
     xMax,
     yMax,
   };
-  flats.set(path, flat);
+  boxes.set(path, flat);
   return flat;
 }
 

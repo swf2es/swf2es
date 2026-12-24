@@ -1463,6 +1463,54 @@ unsupported, outside them; a typed object read back as the class
 Object.registerClass gave its name, its properties set, then its
 constructor called with no arguments once the save is read and open.
 
+### Sounds loaded by URL
+
+`Sound.loadSound` (from SWF 6) asks for an MP3 as `loadMovie` asks for a
+movie, by the host's fetch as content, and `avm1/loaded-sound.ts` keeps
+what comes. All of this is measured in Flash Player 32's debug projector
+over HTTP, and in adl, which agree but where it says otherwise (the
+`avm1-loaded-sounds` cases):
+
+- An event sound tells its exact bytes as they come and has no duration
+  until it has loaded; `start` does nothing before that, and is not
+  remembered. After, each `start` plays beside the others and has an
+  `onSoundComplete` of its own.
+- A streaming one plays from its first frames, whatever `_soundbuftime`
+  says. Where it runs out, and on a `start` while it still loads, it waits
+  until that many seconds are ahead, or all has come. A `start` moves the
+  one stream, whatever its loops; `stop` leaves the load going.
+- `onLoad(true)` comes for whatever a server answers without an error, an
+  HTML page and an empty file too, which are silent, and for a connection
+  that broke after the headers, with what had come. `onLoad(false)` is a
+  404's or no answer's.
+- Another `loadSound` stops what the object loaded before. One still
+  loading is let go, with `onLoad(false)` at once, inside the call.
+  `position` stays where it was, and a stream's goes on from there until a
+  `start`, though it plays from its beginning.
+- What an object loaded plays under a transform of the object's own, full
+  after each load, and the global Sound's, not its clip's; it goes on when
+  the clip is removed. `stop` then stops that sound alone; the global
+  Sound's `stop`, on an object that has loaded nothing, and
+  `stopAllSounds` stop it too.
+- The first `attachSound` or `loadSound` gives `Sound.prototype` the
+  properties `id3`, `duration` and `position`, once: one deleted does not
+  come back.
+- `onID3(true)` comes for a stream as its ID3v2 tag is in, and again at
+  the end for an ID3v1 one; for an event sound once, before `onLoad`.
+  `id3` is a new object at each read (`media/id3.ts` has the fields).
+- A stream's last frame counts and plays only where nothing or another
+  frame follows it: a file with an ID3v1 tag is 26 ms shorter as one.
+
+What differs from Flash: `onLoad` never comes inside `loadSound`, as it
+does in Flash for a file on disk; a stream tells the bytes it has, where
+Flash Player 32 tells fewer; one without a Content-Length plays, where
+Flash Player 32 plays nothing; a stream plays on when no variable holds
+its Sound any more; and a load asked for inside `onLoad(false)` gives way
+to the one that caused it. An event sound loaded before an `attachSound`
+stays what `start` plays, as in adl, where Flash Player 32 plays nothing.
+`checkPolicyFile` is kept as set: the browser's rules decide what may be
+loaded. `areSoundsInaccessible`, undefined in Flash, is left out.
+
 ### flash.geom
 
 `_global.flash` (from SWF 8, DONT_ENUM) holds `geom`'s classes, as
@@ -1906,10 +1954,21 @@ and run by its version: an imported clip's are the importer's, or the
 library's that places what it imports itself, while its frames, the clips
 in it and an imported button's actions are its own SWF's (the
 `avm1-imported-clips-swf*` cases, and Flash Player 32's plug-in for the
-pointer's and the keys' events). Its AS2 event methods run by the version
-of the SWF it shows, or where that has none (an image, the error state,
-nothing) of the SWF that placed or made it. Filling level 0 makes the SWF
-the main one, whose version and length the movie gives from then on.
+pointer's and the keys' events). On a clip whose load failed, a SWF 5's
+run on at every event, but as SWF 4 code (Flash Player 32 and the
+`avm1-failed-load-swf*` cases): `this` and `_root` are nothing there, so
+that a handler that counts in `_root` seems to have stopped, while a
+slash path still finds its variable. The player compiles those blocks
+again as SWF 4's as the first of them runs (`blocksOn`), and from a
+module compiled ahead of time takes them with SWF 4's operations. Flash
+goes further: a clip action runs by the version of the SWF its clip
+shows, whichever placed it, and one of SWF 6 or later on a failed clip as
+SWF 6 code, where here both run by their own SWF's; and SWF 4 code finds
+no `Math`, `Key` or other global, nor `_x` by its name alone, where here
+it does. A clip's AS2 event methods run by the version of the SWF it
+shows, or where that has none (an image, the error state, nothing) of the
+SWF that placed or made it. Filling level 0 makes the SWF the main one,
+whose version and length the movie gives from then on.
 
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code

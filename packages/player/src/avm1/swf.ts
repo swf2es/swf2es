@@ -134,6 +134,11 @@ export class Avm1Swf {
     readonly size = length,
   ) {}
 
+  /** Whether it stands for a load that failed: Flash's error state, of -1 bytes. */
+  get failed(): boolean {
+    return this.length < 0;
+  }
+
   /**
    * What has come of the movie loading in its place, while this, empty,
    * stands for it: the bytes so far and in all, which getBytesLoaded,

@@ -7,7 +7,7 @@
 import type { Sound } from "@swf2es/format";
 import { decodeAdpcm, NellymoserDecoder } from "@swf2es/native/audio";
 import { Mp3Decoder, mp3Available } from "@swf2es/native/mp3";
-import { type Mp3Frames, mp3Frames } from "./mp3.js";
+import { type Mp3Frames, type Mp3Source, mp3Frames } from "./mp3.js";
 
 export const EXTRACT_RATE = 44100;
 
@@ -52,15 +52,12 @@ export interface FrameStream {
  * decoded frames in memory. Seeks outside the ring prime a fresh decoder from
  * just enough preceding frames to fill the bit reservoir plus MDCT/QMF overlap
  * so output stays byte-identical to a full decode without re-decoding from 0.
+ * Its source may still be growing: a frame is there to read once it is whole.
  */
-class Mp3Stream implements FrameStream {
+export class Mp3Stream implements FrameStream {
   readonly rate: number;
   readonly channels: number;
   readonly samplesPerFrame: number;
-  readonly frameCount: number;
-  readonly samples: number;
-  private readonly bytes: Uint8Array;
-  private readonly whole: number[];
   private decoder: Mp3Decoder | null = null;
   /** Index of the last frame fed through `decoder`, or -1 before any frame is decoded. */
   private decodedFrame = -1;
@@ -68,14 +65,18 @@ class Mp3Stream implements FrameStream {
   private ringStart = 0;
   private readonly ring: (Float32Array | null)[] = new Array(RING_FRAMES).fill(null);
 
-  constructor(bytes: Uint8Array, mp3: Mp3Frames) {
-    this.bytes = bytes;
-    this.whole = mp3.whole;
-    this.rate = mp3.rate;
-    this.channels = mp3.channels;
-    this.samplesPerFrame = mp3.samplesPerFrame;
-    this.frameCount = mp3.whole.length / 2;
-    this.samples = this.frameCount * mp3.samplesPerFrame;
+  constructor(private readonly source: Mp3Source) {
+    this.rate = source.rate;
+    this.channels = source.channels;
+    this.samplesPerFrame = source.samplesPerFrame;
+  }
+
+  get frameCount(): number {
+    return this.source.whole.length / 2;
+  }
+
+  get samples(): number {
+    return this.frameCount * this.samplesPerFrame;
   }
 
   /** Interleaved PCM for frame `index`, decoding on demand with reservoir priming on seeks. */
@@ -112,9 +113,10 @@ class Mp3Stream implements FrameStream {
     }
 
     const decoder = this.decoder as Mp3Decoder;
+    const { bytes, whole } = this.source;
     for (let f = this.decodedFrame + 1; f <= index; f++) {
       const k = f * 2;
-      const count = decoder.read(this.bytes.subarray(this.whole[k], this.whole[k + 1]));
+      const count = decoder.read(bytes.subarray(whole[k], whole[k + 1]));
       if (f >= keepFrom) {
         const slot = this.slotOf(f);
         if (decoder.channels === this.channels && decoder.rate === this.rate) {
@@ -151,11 +153,12 @@ class Mp3Stream implements FrameStream {
       return 0;
     }
 
+    const { bytes, whole } = this.source;
     let reservoir = 0;
     while (p > 0 && reservoir < MAX_BIT_RESERVOIR) {
       p--;
       const k = p * 2;
-      reservoir += frameMainDataBytes(this.bytes, this.whole[k], this.whole[k + 1]);
+      reservoir += frameMainDataBytes(bytes, whole[k], whole[k + 1]);
     }
 
     return p;
@@ -220,7 +223,7 @@ export function mp3StreamSource(
   return {
     rate: mp3.rate,
     channels: [],
-    stream: new Mp3Stream(bytes, mp3),
+    stream: new Mp3Stream({ ...mp3, bytes }),
     skip: 0,
     whole: false,
   };
@@ -378,12 +381,13 @@ export function extractSamples(
   const samples = new Float32Array(written * 2);
   if (stream) {
     const spf = stream.samplesPerFrame;
+    const held = stream.samples;
     const stereo = stream.channels === 2;
     let loadedFrame = -1;
     let frameData!: Float32Array;
     for (let i = 0; i < written; i++) {
       const at = source.skip + position + Math.floor(i / ratio);
-      if (at < 0 || at >= stream.samples) {
+      if (at < 0 || at >= held) {
         samples[i * 2] = Number.NaN;
         samples[i * 2 + 1] = Number.NaN;
         continue;

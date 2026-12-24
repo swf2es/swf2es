@@ -246,6 +246,36 @@ export async function bufferBytes() {
     } finally {
       gl.bufferSubData = upload;
     }
+
+    // Every count about the copy's stride, from any first vertex, each Number as the nearest
+    // float: what a float cannot hold is infinite, too small to hold 0, and NaN is NaN.
+    const odd = [0.1, -0, 1e39, -1e39, 1e-46, NaN, Infinity, -Infinity, 16777217, 3.4028235e38];
+    const kept = c.createBuffer(3, 1);
+    kept.upload([1.5, 2.5, 3.5], 0, 3);
+    for (let count = 1; count <= 50; count++) {
+      const numbers = Array.from({ length: count }, (_, i) => odd[(i + count) % odd.length]);
+      const column = c.createBuffer(count + 2, 1);
+      column.upload(new Array(count + 2).fill(7), 0, count + 2);
+      column.upload(numbers, 1, count);
+      const uploaded = new Float32Array(count + 2);
+      gl.getBufferSubData(gl.ARRAY_BUFFER, 0, uploaded);
+      const expected = [7, ...numbers.map(Math.fround), 7];
+      check(
+        expected.every((n, i) => Object.is(uploaded[i], n)),
+        `a vector upload of ${count} changed its values`,
+      );
+      rejects(() => column.upload(numbers, 0, count + 1));
+      rejects(() => column.upload(numbers, 3, count));
+      column.dispose();
+    }
+
+    // The scratch the uploads share is the GPU's own copy by then: an earlier upload stays.
+    kept.upload([], 0, 0);
+    kept.upload([9.5], 1, 1);
+    const first = new Float32Array(3);
+    gl.getBufferSubData(gl.ARRAY_BUFFER, 0, first);
+    check(first.join() === "1.5,9.5,3.5", "a later upload changed an earlier one");
+    kept.dispose();
     c.setVertex(0, vecVertices, 0, "float4");
     c.clear(0, 0, 1, 1);
     c.draw(vecIndices, 3, 1);

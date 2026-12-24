@@ -72,7 +72,7 @@ interface NativeExports {
   triangleCount(): number;
   highWater(): number;
   setLimit(n: number): void;
-  bandsOnly(on: number): void;
+  fillWith(which: number): void;
 }
 
 export interface TessellatorOptions {
@@ -86,13 +86,26 @@ export interface TessellatorOptions {
    * the bands.
    */
   bands?: boolean;
+  /**
+   * Fill by the module's rows alone (rows.zig), as it does a fill that
+   * memory ran out for: for tests of the rows. The lines never are.
+   */
+  rows?: boolean;
 }
+
+/** Which of the module's fillers take a fill (tessellate.zig, fillWith): any but rows, or one alone. */
+const ALL = 0;
+const BANDS = 1;
+const ROWS = 2;
+type Fillers = typeof ALL | typeof BANDS | typeof ROWS;
 
 /** What root.zig takes of one fill; it rejects more too. */
 const MOST_CONTOURS = 100000;
 const MOST_POINTS = 1000000;
 /** A rule root.zig rejects, for a fill whose arrays already show it would reject them. */
 const REJECTED = 2;
+/** The status of a fill that ran out of memory, its layer's or its own. */
+const NO_MEMORY = -1;
 /** The Int32s of root.zig's Layer, and of each fill's Range after it. */
 const LAYER = 5;
 const RANGE = 5;
@@ -100,7 +113,10 @@ const RANGE = 5;
 /**
  * Synchronous double-precision tessellator. It compiles the render module
  * as it is made, and throws where the host refuses it. A fill it refuses
- * (not finite, malformed, too large, or out of memory) is null.
+ * (not finite, malformed or too large) is null, one that covers nothing a
+ * geometry of no area. One that crosses itself so often that the memory
+ * runs out for it is filled in rows (rows.zig), and refused only where
+ * even they do not fit.
  */
 export class Tessellator {
   private instance: NativeExports | null = null;
@@ -117,13 +133,13 @@ export class Tessellator {
   private viewed: NativeExports | null = null;
   private readonly limit: number;
   private readonly keep: number;
-  private readonly bands: boolean;
+  private readonly fillers: Fillers;
   private readonly lines: LineBuilder;
 
   constructor(options: TessellatorOptions = {}) {
     this.limit = options.memoryLimit ?? 128 << 20;
     this.keep = options.retainMemory ?? 8 << 20;
-    this.bands = options.bands ?? false;
+    this.fillers = options.rows ? ROWS : options.bands ? BANDS : ALL;
     if (
       !Number.isInteger(this.limit) ||
       this.limit < 0 ||
@@ -139,7 +155,7 @@ export class Tessellator {
     this.lines = new LineBuilder({
       memoryLimit: this.limit,
       retainMemory: this.keep,
-      bands: this.bands,
+      bands: options.bands,
     });
     this.tessellate = Object.assign(this.fill, { layer: this.layer, lines: this.lines });
   }
@@ -157,15 +173,15 @@ export class Tessellator {
     this.lines.dispose();
   }
 
-  /** The instance, made on first use, its arena reset; filling by the bands alone where `bands`. */
-  private arena(bands: boolean): NativeExports {
+  /** The instance, made on first use, its arena reset, filling by `fillers`. */
+  private arena(fillers: Fillers): NativeExports {
     this.instance ??= renderInstance(() => {
       throw new Error("tessellation allocation failed");
     }) as unknown as NativeExports;
     const x = this.instance;
     x.reset();
     x.setLimit(this.limit);
-    x.bandsOnly(Number(bands));
+    x.fillWith(fillers);
     return x;
   }
 
@@ -213,13 +229,13 @@ export class Tessellator {
   private readonly fill = (
     contours: readonly (readonly number[])[],
     nonZero: boolean,
-  ): FillGeometry | null => this.fillBy(contours, nonZero, this.bands);
+  ): FillGeometry | null => this.fillBy(contours, nonZero, this.fillers);
 
-  /** One fill, by the bands alone where `bands`; again so in a new instance where libtess2 trapped. */
+  /** One fill by `fillers`, and by the next where they fail (after). */
   private fillBy(
     contours: readonly (readonly number[])[],
     nonZero: boolean,
-    bands: boolean,
+    fillers: Fillers,
   ): FillGeometry | null {
     if (contours.length > MOST_CONTOURS) {
       return null;
@@ -242,8 +258,9 @@ export class Tessellator {
       return { vertices: new Float64Array(), indices: new Uint16Array() };
     }
 
+    let next: Fillers | null;
     try {
-      const x = this.arena(bands);
+      const x = this.arena(fillers);
       // One allocation: coordinates, then contours' ends.
       const coordAt = x.alloc(count * 16 + contours.length * 4);
       if (!coordAt) {
@@ -261,22 +278,42 @@ export class Tessellator {
         ends[i] = at / 2;
       }
 
-      if (x.run(coordAt, count, endsAt, contours.length, Number(nonZero)) !== 0) {
-        return null;
+      const status = x.run(coordAt, count, endsAt, contours.length, Number(nonZero));
+      if (status === 0) {
+        // Growth can detach the input views. Cached geometry owns fresh copies of the final views.
+        const vertices = new Float64Array(
+          x.memory.buffer,
+          x.vertices(),
+          x.vertexCount() * 2,
+        ).slice();
+        const source = new Uint32Array(x.memory.buffer, x.indices(), x.triangleCount() * 3);
+        const indices = vertices.length / 2 <= 0x10000 ? new Uint16Array(source) : source.slice();
+
+        return { vertices, indices };
       }
 
-      // Growth can detach the input views. Cached geometry owns fresh copies of the final views.
-      const vertices = new Float64Array(x.memory.buffer, x.vertices(), x.vertexCount() * 2).slice();
-      const source = new Uint32Array(x.memory.buffer, x.indices(), x.triangleCount() * 3);
-      const indices = vertices.length / 2 <= 0x10000 ? new Uint16Array(source) : source.slice();
-
-      return { vertices, indices };
+      next = status === NO_MEMORY ? this.after(fillers, false) : null;
     } catch {
       this.failed();
-      return bands ? null : this.fillBy(contours, nonZero, true);
+      next = this.after(fillers, true);
     } finally {
       this.trim();
     }
+
+    return next === null ? null : this.fillBy(contours, nonZero, next);
+  }
+
+  /**
+   * What fills again a fill alone that `fillers` had no memory for, or
+   * `trapped` over: the bands after a trap, which may be libtess2's own
+   * failure, and then rows. None after rows, or where one is asked for alone.
+   */
+  private after(fillers: Fillers, trapped: boolean): Fillers | null {
+    if (fillers === ROWS || this.fillers !== ALL) {
+      return null;
+    }
+
+    return trapped && fillers === ALL ? BANDS : ROWS;
   }
 
   /** Each fill flattened and tessellated, as `fill` would make its polygons, in one call and one copy out. */
@@ -284,13 +321,13 @@ export class Tessellator {
     fills: readonly (readonly (readonly number[])[])[],
     nonZero: readonly boolean[],
     borrowed = false,
-  ): (FillGeometry | null)[] | null => this.layerBy(fills, nonZero, this.bands, borrowed);
+  ): (FillGeometry | null)[] | null => this.layerBy(fills, nonZero, this.fillers, borrowed);
 
-  /** The layer, by the bands alone where `bands`; again so in a new instance where libtess2 trapped. */
+  /** The layer by `fillers`: a fill they fail at alone, and by the next where they fail again (after). */
   private layerBy(
     fills: readonly (readonly (readonly number[])[])[],
     nonZero: readonly boolean[],
-    bands: boolean,
+    fillers: Fillers,
     borrowed = false,
   ): (FillGeometry | null)[] | null {
     let length = 0;
@@ -311,7 +348,7 @@ export class Tessellator {
     let indices: Uint16Array | Uint32Array;
     try {
       // One allocation: commands, contours' ends, each fill's last contour, then rules.
-      const x = this.arena(bands);
+      const x = this.arena(fillers);
       const commandAt = x.alloc(length * 8 + contours * 4 + fills.length * 5);
       if (!commandAt) {
         throw new Error("tessellation input allocation failed");
@@ -349,8 +386,8 @@ export class Tessellator {
       if (head === 0) {
         // The layer's own output did not fit: a call a fill.
         return fills.length === 1
-          ? [null]
-          : fills.map((fill, i) => this.alone(fill, nonZero[i], bands));
+          ? this.again(fills, nonZero, this.after(fillers, false), borrowed)
+          : fills.map((fill, i) => this.alone(fill, nonZero[i], fillers));
       }
 
       // The one copy out, its ranges read before a retry resets the arena.
@@ -360,7 +397,7 @@ export class Tessellator {
       // A fill that ran out is tried alone, which resets the arena under what is borrowed.
       let lent = borrowed;
       for (let i = 0; lent && i < fills.length; i++) {
-        lent = ranges[LAYER + i * RANGE] !== -1;
+        lent = ranges[LAYER + i * RANGE] !== NO_MEMORY;
       }
 
       const vertexAt = ranges[0] >> 3;
@@ -381,17 +418,21 @@ export class Tessellator {
       }
     } catch {
       this.failed();
-      if (bands) {
+      if (fills.length !== 1 && fillers !== ALL) {
         return null;
       }
 
       // libtess2 trapped: each fill in a fresh instance, and one that traps alone again by the
       // bands, which never trap.
       return fills.length === 1
-        ? this.layerBy(fills, nonZero, true, borrowed)
-        : fills.map((fill, i) => this.alone(fill, nonZero[i], false));
+        ? this.again(fills, nonZero, this.after(fillers, true), borrowed)
+        : fills.map((fill, i) => this.alone(fill, nonZero[i], ALL));
     } finally {
       this.trim();
+    }
+
+    if (fills.length === 1 && ranges[LAYER] === NO_MEMORY) {
+      return this.again(fills, nonZero, this.after(fillers, false), borrowed);
     }
 
     const out: (FillGeometry | null)[] = new Array(fills.length);
@@ -408,20 +449,30 @@ export class Tessellator {
         };
       } else {
         // Running out may be the layer's memory, where the fill alone fits.
-        out[i] = status === -1 && fills.length > 1 ? this.alone(fills[i], nonZero[i], bands) : null;
+        out[i] = status === NO_MEMORY ? this.alone(fills[i], nonZero[i], fillers) : null;
       }
     }
 
     return out;
   }
 
+  /** A layer of one fill by the `next` fillers, or refused where there are none. */
+  private again(
+    fills: readonly (readonly (readonly number[])[])[],
+    nonZero: readonly boolean[],
+    next: Fillers | null,
+    borrowed: boolean,
+  ): (FillGeometry | null)[] | null {
+    return next === null ? [null] : this.layerBy(fills, nonZero, next, borrowed);
+  }
+
   /** One fill's commands as a layer of its own, in a fresh arena. */
   private alone(
     contours: readonly (readonly number[])[],
     nonZero: boolean,
-    bands: boolean,
+    fillers: Fillers,
   ): FillGeometry | null {
-    const geometry = this.layerBy([contours], [nonZero], bands)?.[0] ?? null;
+    const geometry = this.layerBy([contours], [nonZero], fillers)?.[0] ?? null;
     return geometry && { vertices: geometry.vertices, indices: geometry.indices };
   }
 

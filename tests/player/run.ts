@@ -18,6 +18,10 @@
 // fails a case that draws and is not in CHECK_CASES, or is in it and draws
 // nothing, so that the list stays whole.
 //
+// With --browser firefox they play in Firefox, on Mesa's software GL
+// (firefox.ts), held to the same references and tolerances. The cases it is
+// known to draw apart are in firefox-gaps.ts, and must differ just as listed.
+//
 // With --drawer, those draws are drawn on the CPU (docs/cpu-raster.md,
 // section 5), the stage still by WebGL: under cpu by the CPU's drawer
 // alone, so that the references hold its draws, the cases in CPU_CASES,
@@ -31,6 +35,7 @@
 // in out/<case>/draw-<n>.*.
 //
 //   node tests/player/run.ts [--shard i/n] [case...]   check (the i-th of n parts)
+//   node tests/player/run.ts --browser firefox [--shard i/n] [case...]   the same in Firefox
 //   node tests/player/run.ts --drawer cpu|check|auto [--threads N] [--all] [--update-floors] [case...]
 //   node tests/player/run.ts --update [case...]   draw the references again in Flash
 import { createHash } from "node:crypto";
@@ -40,7 +45,8 @@ import { plainFileName, runFlash } from "../../oracle/flash.ts";
 import { isAs3, readSwf } from "../../packages/format/dist/index.js";
 import { cases } from "./cases.ts";
 import { FILTERED_FURTHEST, FILTERED_TOLERANCE, KEPT_PIXELS, TOLERANCE } from "./check-drawer.ts";
-import { type DrawerResult, runPlayer } from "./chrome.ts";
+import { type Browser, type DrawerResult, runPlayer } from "./chrome.ts";
+import { FIREFOX_GAPS, firefoxProblems } from "./firefox-gaps.ts";
 import { differenceImage, encodePng, type Image } from "./image.ts";
 import {
   buildJobs,
@@ -62,6 +68,16 @@ if (!(Number.isInteger(shard) && Number.isInteger(shards) && shard >= 1 && shard
   throw new Error(`--shard takes i/n, whole numbers with 1 <= i <= n, not ${args[shardAt + 1]}`);
 }
 
+const browserAt = args.indexOf("--browser");
+const browser = (browserAt < 0 ? "chrome" : args[browserAt + 1]) as Browser;
+if (browser !== "chrome" && browser !== "firefox") {
+  throw new Error(`--browser takes chrome or firefox, not ${browser}`);
+}
+
+if (browserAt >= 0 && update) {
+  throw new Error("--update draws the references in Flash, in no browser");
+}
+
 const drawerAt = args.indexOf("--drawer");
 const drawerArg = drawerAt < 0 ? undefined : args[drawerAt + 1];
 if (drawerAt >= 0 && drawerArg !== "cpu" && drawerArg !== "check" && drawerArg !== "auto") {
@@ -74,6 +90,10 @@ const threadsAt = args.indexOf("--threads");
 const threads = threadsAt < 0 ? 0 : Number(args[threadsAt + 1]);
 if (threadsAt >= 0 && !(drawer && Number.isInteger(threads) && threads > 0)) {
   throw new Error("--threads takes a count of threads, with --drawer");
+}
+
+if (drawer && browser !== "chrome") {
+  throw new Error("--drawer's limits and floors are measured on Chrome's SwiftShader alone");
 }
 
 const updateFloors = args.includes("--update-floors");
@@ -193,7 +213,9 @@ const CHECK_CASES = [
 ];
 const listed = drawer === "cpu" ? CPU_CASES : drawer ? CHECK_CASES : [];
 
-const valueAt = new Set([shardAt, drawerAt, threadsAt].filter((at) => at >= 0).map((at) => at + 1));
+const valueAt = new Set(
+  [shardAt, browserAt, drawerAt, threadsAt].filter((at) => at >= 0).map((at) => at + 1),
+);
 const names = args.filter((a, i) => !a.startsWith("--") && !valueAt.has(i));
 const all = args.includes("--all");
 if (all && (!drawer || names.length)) {
@@ -208,9 +230,11 @@ const chosen = cases
   )
   .filter((_, i) => i % shards === shard - 1);
 const gaps = update || names.length || shard > 1 || drawer ? [] : cases.filter((c) => c.gap);
-for (const name of [...CPU_CASES, ...CHECK_CASES]) {
+for (const name of [...CPU_CASES, ...CHECK_CASES, ...Object.keys(FIREFOX_GAPS)]) {
   if (!cases.some((c) => c.name === name && !c.gap)) {
-    throw new Error(`CPU_CASES or CHECK_CASES: no case ${name}, or one marked as a gap`);
+    throw new Error(
+      `CPU_CASES, CHECK_CASES or FIREFOX_GAPS: no case ${name}, or one marked as a gap`,
+    );
   }
 }
 
@@ -288,8 +312,9 @@ if (update) {
     }
   }
 
-  const results = await runPlayer(jobs, { mounts: [["/files/", files]], drawer, threads });
+  const results = await runPlayer(jobs, { browser, mounts: [["/files/", files]], drawer, threads });
   let failed = 0;
+  let asListed = 0;
   const automatic = { cpu: 0, gpu: 0, readbacks: 0, uploads: 0, checked: 0, fallbacks: 0 };
   const drawn = { compared: 0, unsupported: 0, refused: 0, mismatches: 0, threadBands: 0 };
   // Each case's digest of the CPU's pixels, for runs at other counts of threads to be the same.
@@ -378,9 +403,13 @@ if (update) {
       filtered.maxDifference = Math.max(filtered.maxDifference, f.maxDifference);
     }
 
-    if (problems.length) {
+    const known = browser === "firefox" && c.name in FIREFOX_GAPS;
+    const failures = known ? firefoxProblems(c.name, problems) : problems;
+    if (failures.length) {
       failed++;
-      console.log(`FAIL ${c.name}\n  ${problems.join("\n  ")}`);
+      console.log(`FAIL ${c.name}\n  ${failures.join("\n  ")}`);
+    } else if (known) {
+      asListed++;
     } else if (c.gap) {
       console.log(`${c.name} draws as Flash does: its gap (${c.gap}) is closed, take the mark off`);
     }
@@ -432,7 +461,10 @@ if (update) {
     console.log(`${drawn.threadBands} bands drawn on the ${threads} threads besides the page's`);
   }
 
-  console.log(`${chosen.length - failed} of ${chosen.length} cases as Flash drew them`);
+  console.log(
+    `${chosen.length - failed - asListed} of ${chosen.length} cases as Flash drew them` +
+      (asListed ? `, ${asListed} apart as firefox-gaps.ts lists them` : ""),
+  );
   if (failed) {
     process.exitCode = 1;
   }

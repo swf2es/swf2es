@@ -27,8 +27,9 @@ export type ImageDecode = (
 /**
  * The browser's decoder. A PNG's or GIF's frame comes from WebCodecs'
  * ImageDecoder as it is, straight alpha (asking `copyTo` for RGBA goes
- * through premultiplied values and loses low alphas' colours); a JPEG,
- * opaque, and anything ImageDecoder will not take, through
+ * through premultiplied values and loses low alphas' colours), or from an
+ * ImageBitmap where ImageDecoder's is not (straightFrames); a JPEG,
+ * opaque, and anything WebCodecs will not take, through
  * createImageBitmap and a canvas.
  */
 export async function decodeInBrowser(
@@ -39,7 +40,8 @@ export async function decodeInBrowser(
   try {
     if (format !== "jpeg" && typeof ImageDecoder !== "undefined") {
       // What WebCodecs refuses, the canvas below may still read.
-      const decoded = await decodeFrame(data, type).catch(() => null);
+      const first = await straightFrames();
+      const decoded = first && (await decodeFrame(first, data, type).catch(() => null));
       if (decoded) {
         return decoded;
       }
@@ -128,40 +130,90 @@ async function decodeNatively(
   return module ? module.decodeImage(data, format) : null;
 }
 
-/** The first frame's pixels as ImageDecoder gives them, in a format of four bytes a pixel; null for another. */
-async function decodeFrame(data: Uint8Array, type: string): Promise<DecodedImage | null> {
+/** An image's first frame, for the caller to close. */
+type FirstFrame = (data: Uint8Array, type: string) => Promise<VideoFrame>;
+
+async function decoderFrame(data: Uint8Array, type: string): Promise<VideoFrame> {
   const decoder = new ImageDecoder({ data, type, colorSpaceConversion: "none" });
   try {
-    const { image } = await decoder.decode();
-    try {
-      const order = image.format?.startsWith("BGR") ? 2 : 0;
-      const opaque = image.format?.endsWith("X");
-      if (!image.format || !/^(RGB|BGR)[AX]$/.test(image.format)) {
-        return null;
-      }
-
-      const raw = new Uint8Array(image.allocationSize());
-      const [plane] = await image.copyTo(raw);
-      const width = image.displayWidth;
-      const height = image.displayHeight;
-      const rgba = new Uint8Array(width * height * 4);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const from = plane.offset + y * plane.stride + x * 4;
-          const to = (y * width + x) * 4;
-          rgba[to] = raw[from + order];
-          rgba[to + 1] = raw[from + 1];
-          rgba[to + 2] = raw[from + 2 - order];
-          rgba[to + 3] = opaque ? 255 : raw[from + 3];
-        }
-      }
-
-      return { width, height, rgba };
-    } finally {
-      image.close();
-    }
+    return (await decoder.decode()).image;
   } finally {
     decoder.close();
+  }
+}
+
+async function bitmapFrame(data: Uint8Array, type: string): Promise<VideoFrame> {
+  const bitmap = await createImageBitmap(new Blob([data as Uint8Array<ArrayBuffer>], { type }), {
+    premultiplyAlpha: "none",
+    colorSpaceConversion: "none",
+  });
+  try {
+    return new VideoFrame(bitmap, { timestamp: 0 });
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** A PNG of one pixel, red at an alpha of 128. */
+const TRANSLUCENT =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==";
+
+let straight: Promise<FirstFrame | null> | null = null;
+
+/**
+ * How to a frame of straight alpha: ImageDecoder's, unless it gives the
+ * colours multiplied by their alpha in a format that says they are not, as
+ * Firefox's does (159), which would darken what is translucent twice; an
+ * ImageBitmap's then. Null where neither is straight. Asked once.
+ */
+function straightFrames(): Promise<FirstFrame | null> {
+  straight ??= (async () => {
+    const png = Uint8Array.from(atob(TRANSLUCENT), (c) => c.charCodeAt(0));
+    for (const first of [decoderFrame, bitmapFrame]) {
+      const pixel = await decodeFrame(first, png, "image/png").catch(() => null);
+      if (pixel?.rgba[0] === 255) {
+        return first;
+      }
+    }
+
+    return null;
+  })();
+  return straight;
+}
+
+/** The first frame's pixels as WebCodecs gives them, in a format of four bytes a pixel; null for another. */
+async function decodeFrame(
+  first: FirstFrame,
+  data: Uint8Array,
+  type: string,
+): Promise<DecodedImage | null> {
+  const image = await first(data, type);
+  try {
+    const order = image.format?.startsWith("BGR") ? 2 : 0;
+    const opaque = image.format?.endsWith("X");
+    if (!image.format || !/^(RGB|BGR)[AX]$/.test(image.format)) {
+      return null;
+    }
+
+    const raw = new Uint8Array(image.allocationSize());
+    const [plane] = await image.copyTo(raw);
+    const width = image.displayWidth;
+    const height = image.displayHeight;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const from = plane.offset + y * plane.stride + x * 4;
+        const to = (y * width + x) * 4;
+        rgba[to] = raw[from + order];
+        rgba[to + 1] = raw[from + 1];
+        rgba[to + 2] = raw[from + 2 - order];
+        rgba[to + 3] = opaque ? 255 : raw[from + 3];
+      }
+    }
+
+    return { width, height, rgba };
+  } finally {
+    image.close();
   }
 }
 

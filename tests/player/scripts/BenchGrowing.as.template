@@ -2,6 +2,7 @@ package
 {
 	import flash.display.Bitmap;
 	import flash.display.BitmapData;
+	import flash.display.GradientType;
 	import flash.display.Graphics;
 	import flash.display.Shape;
 	import flash.display.Sprite;
@@ -41,22 +42,7 @@ package
 			}
 
 			addChild(art);
-			switch (DRAWN)
-			{
-				case "one":
-				case "brush":
-				case "outline":
-					g.beginFill(0x3060a0);
-					break;
-				case "trail":
-				case "path":
-					g.lineStyle(4, 0x203040);
-					break;
-				case "faint":
-					g.lineStyle(4, 0x203040, 0.5);
-					break;
-			}
-
+			style();
 			g.moveTo(x0, y0);
 			for (var i:int = 0; i < START; i++)
 			{
@@ -64,6 +50,30 @@ package
 			}
 
 			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		private function style():void
+		{
+			switch (DRAWN)
+			{
+				case "one":
+				case "brush":
+				case "outline":
+					g.beginFill(0x3060a0);
+					break;
+				case "shaded":
+					g.beginGradientFill(GradientType.LINEAR, [0x3060a0, 0xa06030], [1, 1], [0, 255]);
+					break;
+				case "trail":
+				case "path":
+					g.lineStyle(4, 0x203040);
+					break;
+				case "faint":
+				case "again":
+				case "chords":
+					g.lineStyle(4, 0x203040, 0.5);
+					break;
+			}
 		}
 
 		private function random():Number
@@ -74,7 +84,20 @@ package
 
 		private function step(e:Event):void
 		{
-			draw();
+			if (DRAWN != "again" && DRAWN != "chords")
+			{
+				draw();
+				return;
+			}
+
+			// All of it anew, as a graph or lightning is drawn.
+			g.clear();
+			style();
+			g.moveTo(x0, y0);
+			for (var i:int = 0; i < START; i++)
+			{
+				draw();
+			}
 		}
 
 		private function draw():void
@@ -117,10 +140,14 @@ package
 					g.drawPath(new <int>[2], new <Number>[x0, y0]);
 					break;
 				case "one":
+				case "shaded":
 					g.drawCircle(at % 60 * 13 + 7, (at / 60 | 0) % 45 * 13 + 7, 5);
 					break;
 				case "brush":
 					g.drawCircle(x0, y0, 20);
+					break;
+				case "chords":
+					g.lineTo(300 + random() * 200, 200 + random() * 200);
 					break;
 				default:
 					g.lineTo(x0, y0);

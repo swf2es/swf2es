@@ -241,6 +241,12 @@ if (!process.argv.includes("--build-only")) {
       assert.equal(targets.exception, null, JSON.stringify(targets));
       assert.equal(targets.value?.passed, true);
       console.log("context3d: render target reuse, feedback, allocation failures and cleanup ok");
+      const levels = await evaluate<{ passed: boolean }>(
+        'import("/repo/tests/context3d/page.ts").then(m => m.targetLevels())',
+      );
+      assert.equal(levels.exception, null, JSON.stringify(levels));
+      assert.equal(levels.value?.passed, true);
+      console.log("context3d: a render target's smaller levels, made once something needs them");
       const cubes = await evaluate<{ passed: boolean }>(
         'import("/repo/tests/context3d/page.ts").then(m => m.cubeTargets())',
       );

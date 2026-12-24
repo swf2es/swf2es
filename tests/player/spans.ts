@@ -2,7 +2,8 @@
 // as a fresh view draws a twin of it, and passes the checked mode, through
 // BitmapData.draw's passes between frames, a context lost and given back, a
 // mask given mid-run, a container moved between parents that stand alike, a
-// hidden video playing and two views of one display list; a span made stale
+// hidden video playing and two views of one display list, with a line among
+// them that is drawn through a mask of its own; a span made stale
 // on purpose, by a change no flag tells of, is caught, the error naming the
 // object and the difference.
 import assert from "node:assert/strict";
@@ -29,6 +30,14 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     d.curveTo(x + 4, 24, x + 8, 16);
     return d;
   };
+  // One with a half clear line too that crosses itself so often that it is drawn through a mask.
+  const scribbled = (color, x) => {
+    const d = drawing(color, x);
+    d.lineStyle({ width: 20, color: 0x80ff0000, startCap: 0, endCap: 0, join: 0, miterLimit: 3,
+      noHScale: false, noVScale: false, pixelHinting: false, noClose: false, fill: null });
+    for (let i = 0; i < 40; i++) d.lineTo(x + ((i * 37) % 10), i % 2 ? 2 : 14);
+    return d;
+  };
   // Four clips of four shapes in a group, under a root, after a lead clip whose length moves where
   // the group's draws lie in the list.
   const scene = () => {
@@ -46,7 +55,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       for (let k = 0; k < 4; k++) {
         const shape = new ShapeObject(null);
         shape.name = 'shape' + k;
-        shape.drawing = drawing(0xff0000ff + k * 0x3000, k * 10);
+        shape.drawing = (k === 3 ? scribbled : drawing)(0xff0000ff + k * 0x3000, k * 10);
         shape.invalidate(CONTENT);
         clip.addChildAt(shape, k);
       }
@@ -153,6 +162,10 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         // The first frame writes no span, the second the first ones; from the third, each frame
         // takes those of what it did not change, those under one taken whole the frame before too.
         if (k >= 2 && copied === 0) failures.push(checked + ', ' + name + ': took no span');
+        // Nothing changed and nothing masked: the root's alone, whole.
+        if (k >= 2 && /(^|, )still/.test(name) && name !== 'masked, still' && copied !== 1) {
+          failures.push(checked + ', ' + name + ': took ' + copied + ' spans');
+        }
       }
 
       // BitmapData.draw between frames, of another list and of a part of this one: its passes must

@@ -10,7 +10,7 @@ import {
   partArea,
   resolveFills,
 } from "../../../../packages/player/dist/scene/fills.js";
-import { layerParts } from "../../../../packages/player/dist/scene/shapes.js";
+import { layerParts, unsupported } from "../../../../packages/player/dist/scene/shapes.js";
 
 const layer: ShapeLayer = {
   fills: [
@@ -103,6 +103,24 @@ test("a layer call takes the fills' path commands, and a fill it refuses is left
 test("a layer the tessellator refuses whole has none of its fills", () => {
   const resolved = resolveFills(layer, false, { layer: () => null, lines: tess.tessellate.lines });
   assert.deepEqual(resolved, [null]);
+});
+
+test("a fill refused is counted, and one that covers nothing is not", () => {
+  const nothing: ShapeLayer = {
+    fills: [
+      layer.fills[0],
+      { ...layer.fills[0], contours: [[1, 0, 0, 2, 9, 0, 2, 4, 0]] },
+      { ...layer.fills[0], contours: [[1, 0, 0, 2, Number.NaN, 0, 2, 4, 9]] },
+    ],
+    strokes: [],
+  };
+  const outcome = { refused: false };
+  const before = unsupported.fills;
+  layerParts({ ...nothing, fills: nothing.fills.slice(0, 2) }, tess.tessellate, false, outcome);
+  assert.deepEqual([outcome.refused, unsupported.fills - before], [false, 0]);
+  const parts = layerParts(nothing, tess.tessellate, false, outcome);
+  assert.deepEqual([outcome.refused, unsupported.fills - before], [true, 1]);
+  assert.equal(parts.length, 1);
 });
 
 /** A solid fill of `contours`, flat path commands, filled by parity unless `winding` says. */

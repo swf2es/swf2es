@@ -90,8 +90,8 @@
   stands in for a missing build, `SWF2ES_CHROME` is best left unset, and a
   browser it names is warned about unless it is Google Chrome of the
   pinned version. CI caches the build by playwright-core's version.
-  Firefox and WebKit install the same way (`pnpm exec playwright-core
-  install firefox webkit`), for a later runner across engines. The
+  Firefox installs the same way (`pnpm exec playwright-core install
+  firefox`), for the cases in it ([below](#the-cases-in-firefox)). The
   oracles take adl and amxmlc from `SWF2ES_ADL` and `SWF2ES_AMXMLC`, else, on Linux
   with podman or docker, from swf2es's own container
   (`oracle/containers.ts`, its image built from `oracle/containers/`),
@@ -240,6 +240,40 @@ draws. Every run, including the default GPU shards, checks that
 membership of `CHECK_CASES` agrees with whether a case drew into a
 bitmap.
 
+### The cases in Firefox
+
+`node tests/player/run.ts --browser firefox` plays the same cases in the
+Firefox that playwright-core pins, against the same references and
+tolerances (`tests/player/firefox.ts`). `chrome.ts`'s `withPage` opens the
+page there where its options say so, by Playwright's API, as Firefox has
+no DevTools protocol: what needs that (heap counts, CPU profiles, stopping
+a script) fails and says so. `--drawer` is Chrome's alone, its limits
+measured on SwiftShader.
+
+Mesa's llvmpipe draws its WebGL, on the CPU, and the run stops before the
+first case where another renderer answers. That takes more than
+`LIBGL_ALWAYS_SOFTWARE`, which only Mesa heeds: where NVIDIA's driver is
+installed too, Mesa's EGL has to be named. Firefox finds what GL there is
+through an X display, headless too: where there is none, as in CI, it
+blocks WebGL, and the run goes under `xvfb-run -a`. llvmpipe runs on one
+thread. On
+several, `blitFramebuffer` copied its source as it was before the draws
+just made into it, and the nested blends came out wrong and not twice the
+same; the same cases are right in Chrome on the same rasterizer. A texture
+of more than 8192 texels a side, SwiftShader's limit, throws, as several
+at llvmpipe's 16384 took more memory than a test may.
+
+`tests/player/firefox-gaps.ts` lists the cases Firefox does not play as
+Flash drew them, each with why and with what it reports, word for word. A
+listed case that passes, or fails otherwise, fails the run, so that a
+mended one leaves the list. The six are llvmpipe's rounding: Chrome
+draws the same pixels on Mesa's lavapipe.
+
+CI plays them in thirds, in a job that does not fail the run while it is
+new: a failing one shows as failed among a PR's checks, and in its log.
+The pixels the list counts are the same on Mesa 26.1.1 and 26.2.4; the
+job's log names the runner's, which moves with its packages.
+
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig
 modules built again and held to their digests, and the generated code held
@@ -270,10 +304,16 @@ work beside it and throws where the two differ, on in the checked build
   advances before a late mark;
 - `Scripting.checkPicks` makes a full pick, without kept bounds, beside
   each pick that used them, and picks at a frame end that would have
-  skipped it;
+  skipped it; and it asks in full of each container a script's shape test
+  passed over by its bounds, where nothing may be found, nor a picture
+  made (`tests/unit/player/display/test-bounds.test.ts` feeds it seeded
+  random lists, changes and tests);
 - `RenderView.checkSpans` walks each object whose span of the scene list
   the frame took from the frame before, and compares the two entry for
-  entry and row for row ([renderer.md](../renderer.md#spans)).
+  entry and row for row ([renderer.md](../renderer.md#spans));
+- the same flag has each bitmap uploaded in part compare the bytes its
+  texture then holds with its pixels (`Paints.checked`), so that a native
+  that names too small a box for what it wrote throws.
   `tests/player/spans-fuzz.ts` feeds it seeded random changes (moves,
   shapes drawn anew, added and removed, objects moved to other parents and
   places, visibility, colour, masks, bitmap caches, blends, BitmapData
@@ -304,6 +344,44 @@ Two habits keep long runs from taking the machine down:
   --scope -p MemoryMax=8G -p MemorySwapMax=0 ...`), not `ulimit -v`: a
   virtual memory limit breaks WebAssembly, which reserves far more
   address space than it uses.
+
+## Counting the player's work
+
+A change can have the player do a hundred times the work and draw the
+same pixels: a drawing tessellated whole for each piece added to it, or
+small bitmaps read back from the GPU a wait each. Three tests of
+`pnpm test` count work in Chrome, never time, so that a slow or busy
+machine gives the answer a fast one does:
+
+- `tests/player/draw-counts.ts`: what steady scenes ask of GL a frame;
+- `tests/player/growing-counts.ts`: one more piece in a drawing of 2,000;
+- `tests/player/work-counts.ts`: small scenes of what games do, a capture
+  in tiles, small bitmaps drawn and read, a bitmap painted on, text that
+  changes, a timeline that stands still in the web element with and
+  without its performance meter, and a crowd of 400 clips moved, tested
+  and pointed at. It holds the draws into bitmaps each side made, the
+  waits for the GPU and the pixels they read, what was sent to it, the
+  glyphs, contours and lines made, and the functions called.
+
+The first and the last keep their counts in a JSON file beside them,
+which may only go down: one that rises fails with the scene, the count,
+the old and the new figure. `--update` writes the file, for a change that
+lowers a count, or raises one on purpose and says why; `--runs N` shows
+that a count is the same each time.
+
+What would make a count vary is taken from the page (`work.ts`,
+`startWork` in `page.ts`). Its clock and timers move only by the frames,
+and by what a scene says a draw on the CPU and a wait for the GPU take,
+from which the automatic drawer then learns as it does from measured
+times. The device font is a made-up one, the renderer calls itself a GPU,
+each scene has a document of its own, and the checked build's second
+walks are off. The functions called come from V8's coverage, exact but
+moved by any refactoring and by collections, so they alone may be up to
+half as many again as in the file. What they do not see is a loop that
+calls nothing.
+
+A new scene comes with a trial, as a shortcut's check does: break the
+player as the change it guards against would, and see it fail.
 
 ## Fuzzing the compiler
 

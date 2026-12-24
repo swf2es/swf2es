@@ -546,6 +546,11 @@ function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
 }
 
+/** `r` moved by (dx, dy). */
+function moved(r: PixelRect, dx: number, dy: number): PixelRect {
+  return { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height };
+}
+
 /** The matrix's offset as a byte. A tie goes to the even integer. */
 function biasByte(x: number): number {
   const v = Math.fround(x);
@@ -578,13 +583,14 @@ function colorMatrix(
   // fill. adl adds the green offset to red here, leaving green zero.
   const red = (biasByte(m[4]) + biasByte(m[9])) & 255;
   const empty = dest.premultiplied((biasByte(m[19]) << 24) | (red << 16) | biasByte(m[14]));
-  const into = dest.pixels;
+  const to = moved(shown, mx, my);
+  const into = dest.pixelsIn(to);
   bitmapKernel()?.copy(
     into,
     dest.width,
     source.readable,
     source.width,
-    { x: shown.x + mx, y: shown.y + my, width: shown.width, height: shown.height },
+    to,
     shown.x,
     shown.y,
     dest.transparent,
@@ -600,7 +606,7 @@ function colorMatrix(
     dest.holdsAlpha = true;
   }
 
-  dest.changed();
+  dest.changed(to);
 }
 
 /**
@@ -621,8 +627,9 @@ function copyEmpty(
   mx: number,
   my: number,
 ): void {
-  const target = dest.pixels;
-  const pixels = source === dest ? source.pixels.slice() : source.pixels;
+  const to = moved(shown, mx, my);
+  const target = dest.pixelsIn(to);
+  const pixels = source === dest ? target.slice() : source.readable;
   for (let y = shown.y; y < shown.y + shown.height; y++) {
     const sy = rect.y + y - out.y;
     if (sy < 0 || sy >= source.height) {
@@ -639,7 +646,7 @@ function copyEmpty(
     }
   }
 
-  dest.changed();
+  dest.changed(to);
 }
 
 /**
@@ -709,8 +716,9 @@ function write(
   my: number,
   keepAlpha = false,
 ): void {
-  const target = dest.pixels;
-  const start = (shown.y + my) * dest.width + shown.x + mx;
+  const to = moved(shown, mx, my);
+  const target = dest.pixelsIn(to);
+  const start = to.y * dest.width + to.x;
   if (dest.transparent || keepAlpha) {
     transferRows(target, start, dest.width, pixels, 0, shown.width, shown.width, shown.height);
     if (!dest.transparent) {
@@ -727,7 +735,7 @@ function write(
     }
   }
 
-  dest.changed();
+  dest.changed(to);
 }
 
 /**

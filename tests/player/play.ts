@@ -35,13 +35,16 @@ const task = () => new Promise((done) => setTimeout(done, 0));
  * three). In adl, too, a weak listener collected at System.gc is heard no
  * more from the next frame on. Nothing is collected where the engine
  * gives no `gc` (Chrome without --js-flags=--expose-gc, node without
- * --expose-gc).
+ * --expose-gc). Firefox's is Playwright's, which answers when it is done.
  */
 async function collect(): Promise<void> {
-  const gc = (globalThis as { gc?: () => void }).gc;
+  const gc = (globalThis as { gc?: () => void | Promise<void> }).gc;
   for (let i = 0; i < 3; i++) {
     await task();
-    gc?.();
+    const done = gc?.();
+    if (done) {
+      await done;
+    }
   }
 }
 
@@ -74,7 +77,8 @@ function localSandbox(bytes: Uint8Array): string {
  * `trace`, the errors nothing caught into `uncaught`, and, played from
  * `fileUrl` (`file:///name.swf`, as Flash played it from disk), that URL
  * and its sandbox. `scripting` is the Scripting made with them, and its
- * System.gc calls go into `collections`, for playFrames.
+ * System.gc calls go into `collections`, for playFrames. `release` plays
+ * it as the release player, for a benchmark timed against Flash's.
  */
 export function scriptingOptions(
   bytes: Uint8Array,
@@ -84,12 +88,13 @@ export function scriptingOptions(
   fileUrl: string | undefined,
   air: boolean,
   collections: Collections,
+  release = false,
 ): ScriptingOptions {
   return {
     // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
     print: (line) => trace.push(...line.split(/\r|\n/)),
     // The debugger player, as adl is and as Ruffle's traces were recorded: errors carry their text.
-    debugger: true,
+    debugger: !release,
     url: fileUrl,
     sandboxType: fileUrl && !air ? localSandbox(bytes) : undefined,
     // A navigateToURL to "_self" would take the page itself away.
@@ -177,6 +182,13 @@ export async function playFrames(
       end();
     }
 
+    stop();
+  }
+
+  // An AVM1 movie's last frame had its first answers above.
+  for (let round = 1; player.avm1 && round < loadRounds; round++) {
+    await player.avm1.settled();
+    player.avm1.network();
     stop();
   }
 }

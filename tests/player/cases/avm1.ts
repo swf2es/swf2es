@@ -2285,6 +2285,58 @@ function avm1EmptiedFrames(version: number): Uint8Array {
 }
 
 /**
+ * What the enterFrame handler of a clip placed with it finds, told once a
+ * few events after `n` is gone or 0: before a load into the clip, after it
+ * failed, once the clip is unloaded, and after a load of what is no SWF;
+ * and what a function made there does. A SWF 5's handler runs on a failed
+ * clip as SWF 4 code.
+ */
+function avm1FailedLoad(version: number): Uint8Array {
+  const handler = `
+made = function() { return typeof this + " " + (1 == 1); };
+n = (n == undefined ? 0 : n) + 1;
+if (n == 3) {
+  trace(typeof this + " " + typeof _root + " " + (1 == 1) + " " + this._currentframe + " [" + _root.mark + "] " + eval("/:mark") + ", " + made());
+}`;
+  const frames = Array.from({ length: 36 }, () => "");
+  frames[0] = `mark = "mark";`;
+  frames[5] = `loadMovie("missing.swf", "placed");`;
+  frames[11] = `placed.n = 0;`;
+  frames[16] = `trace(placed._currentframe + "/" + placed._totalframes); unloadMovie("placed");`;
+  frames[23] = `trace(placed._currentframe + "/" + placed._totalframes); loadMovie("text.txt", "placed");`;
+  frames[29] = `placed.n = 0;`;
+  frames[35] = `trace(placed._currentframe + "/" + placed._totalframes); stop();`;
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: frames.length,
+    tags: [
+      w.fileAttributes(false),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "placed",
+        clipActions: w.clipActions(version, [
+          {
+            events: 1 << 1,
+            actions: [...script(handler, version)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+      ...frames.flatMap((source) => [
+        ...(source === "" ? [] : [as1(source, version)]),
+        w.showFrame(),
+      ]),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * Clips scrolled by scrollRect, which a script sets and the next render
  * applies: `level` follows its ball as a game's view does; `half` is drawn
  * at half its size from a rectangle of fractions; `moved` is moved by the
@@ -2440,6 +2492,49 @@ var t = new Sound(this);
 t.setVolume(60); t.setVolume(undefined); trace("clip undefined " + t.getVolume());
 s.setVolume(100); s.setPan(0);`;
   return avm1Swf(version, [], [[as1(source, version)]]);
+}
+
+// The files avm1/loaded-sounds.as loads: a quarter second's tone, the same
+// after a LAME header frame, cut short inside its fourth frame, and between
+// an ID3v2.3 tag and an ID3v1.1 one; and a text.
+function avm1LoadedSounds(): Record<string, Uint8Array> {
+  const tone = readFileSync(new URL("../sounds/tone.mp3", import.meta.url));
+  const latin1 = (text: string) => Buffer.from(text, "latin1");
+  const frame = (id: string, body: string) =>
+    Buffer.concat([latin1(id), Buffer.from([0, 0, 0, body.length, 0, 0]), latin1(body)]);
+  const frames = Buffer.concat([
+    frame("TIT2", "\0title"),
+    frame("TPE1", "\x01\xff\xfea\0r\0t\0"),
+    frame("TXXX", "\0about\0value"),
+    frame("COMM", "\0eng\0one"),
+    frame("COMM", "\0engname\0two"),
+    frame("PRIV", "not told of"),
+  ]);
+  const last = Buffer.alloc(128);
+  last.write("TAGold title", 0);
+  last.write("old artist", 33);
+  last.write("old album  ", 63);
+  last.write("1999", 93);
+  last[126] = 7;
+  last[127] = 12;
+  const text = (name: string) => latin1(`${name} is no sound, whatever loads it`);
+  return {
+    "loaded-sound.mp3": new Uint8Array(tone),
+    "loaded-sound-header.mp3": new Uint8Array(
+      readFileSync(new URL("../sounds/tone-tagged.mp3", import.meta.url)),
+    ),
+    "loaded-sound-cut.mp3": new Uint8Array(tone.subarray(0, 1100)),
+    "loaded-sound-tags.mp3": new Uint8Array(
+      Buffer.concat([
+        latin1("ID3\x03\0\0\0\0\0"),
+        Buffer.from([frames.length]),
+        frames,
+        tone,
+        last,
+      ]),
+    ),
+    "loaded-sound-text.txt": new Uint8Array(text("This")),
+  };
 }
 
 // Sounds of clips in movies that an AVM1 movie in an AS3 Loader loads, whose
@@ -5601,6 +5696,18 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[5, 6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-failed-load-swf${version}`,
+      swf: avm1FailedLoad(version),
+      files: { "text.txt": new TextEncoder().encode("no movie") },
+      traced: true,
+      frames: 36,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-events-swf${version}`,
@@ -5700,6 +5807,18 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1SoundVolumes(version),
       traced: true,
       frames: 1,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-loaded-sounds-swf${version}`,
+      swf: avm1Script("loaded-sounds", version),
+      files: avm1LoadedSounds(),
+      traced: true,
+      frames: 40,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,

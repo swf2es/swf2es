@@ -261,11 +261,21 @@ export class SceneList {
    * padded: least x and y, greatest x and y, in target pixels.
    */
   areas = new Float64Array(64);
+  /**
+   * The filtered layers that cover a rectangle of their own rather than
+   * what is drawn in them, padded: x, y, width and height, in target
+   * pixels. Those with a filter cast far, few in any frame.
+   */
+  readonly covers = new Map<number, Int32Array>();
   layerCount = 0;
 
   reset(): void {
     this.length = 0;
     this.layerCount = 0;
+    if (this.covers.size > 0) {
+      this.covers.clear();
+    }
+
     this.open.length = 0;
   }
 
@@ -274,10 +284,11 @@ export class SceneList {
   }
 
   /**
-   * Entries `first` to `end` of `from`, draws alone, written after these as
-   * they were, each naming its row `rowShift` on: a span a frame before
-   * wrote, its rows put elsewhere (docs/renderer.md, "Spans"). A boundary
-   * names layers and draws by number, which a span does not move yet.
+   * Entries `first` to `end` of `from` written after these as they were,
+   * each draw naming its row `rowShift` on, and each mask, whole among them,
+   * its draws where they are now: a span a frame before wrote, its rows put
+   * elsewhere (docs/renderer.md, "Spans"). A layer's boundary names it by
+   * number, which a span does not move yet.
    */
   appendDraws(from: SceneList, first: number, end: number, rowShift: number): void {
     const at = this.length;
@@ -297,16 +308,17 @@ export class SceneList {
     const row = this.row;
     if (end - first >= SPAN_VIEW_DRAWS) {
       // A long span's other columns through views, which copy them much faster than by index.
+      this.geometry.set(from.geometry.subarray(first, end), at);
       for (let e = first, to = at; e < end; e++, to++) {
         if (kinds[e] !== DRAW) {
-          throw new Error(`entry ${e} of a span is no draw, which a span cannot move`);
+          this.moveMarker(from, e, to);
+          continue;
         }
 
         kind[to] = DRAW;
         row[to] = rows[e] + rowShift;
       }
 
-      this.geometry.set(from.geometry.subarray(first, end), at);
       this.blend.set(from.blend.subarray(first, end), at);
       this.texture.set(from.texture.subarray(first, end), at);
       this.sampler.set(from.sampler.subarray(first, end), at);
@@ -325,25 +337,38 @@ export class SceneList {
     const texture = this.texture;
     const sampler = this.sampler;
     for (let e = first, to = at; e < end; e++, to++) {
+      blend[to] = blends[e];
+      texture[to] = textures[e];
+      sampler[to] = samplers[e];
       if (kinds[e] !== DRAW) {
-        throw new Error(`entry ${e} of a span is no draw, which a span cannot move`);
+        this.moveMarker(from, e, to);
+        continue;
       }
 
       kind[to] = DRAW;
       row[to] = rows[e] + rowShift;
       geometry[to] = geometries[e];
-      blend[to] = blends[e];
-      texture[to] = textures[e];
-      sampler[to] = samplers[e];
     }
 
     this.length = length;
   }
 
+  /** A mask's marker, entry `e` of `from`, written as entry `to`: its draws, before it, as far on as it is. */
+  private moveMarker(from: SceneList, e: number, to: number): void {
+    const kind = from.kind[e];
+    if (kind !== MASK_BEGIN && kind !== MASK_USE && kind !== MASK_POP) {
+      throw new Error(`entry ${e} of a span is a layer's boundary, which a span cannot move`);
+    }
+
+    this.kind[to] = kind;
+    this.geometry[to] = kind === MASK_BEGIN ? 0 : from.geometry[e] + to - e;
+    this.row[to] = from.row[e];
+  }
+
   /**
    * The entries from `length` on taken off, as draws written only to be
-   * compared are: draws alone, as a layer begun among them would stay
-   * counted.
+   * compared are: draws and masks alone, as a layer begun among them would
+   * stay counted.
    */
   truncate(length: number): void {
     this.length = length;
@@ -421,11 +446,14 @@ export class SceneList {
   /**
    * Filtered layer `layer` padded by `padding` after all, as its filters
    * were fitted once it was drawn, the bitmap of its filters where `solid`
-   * (solids).
+   * (solids); or covering `cover` in place of that (covers).
    */
-  padLayer(layer: number, padding: number, solid = false): void {
+  padLayer(layer: number, padding: number, solid = false, cover: Int32Array | null = null): void {
     this.pads[layer] = padding;
     this.solids[layer] = solid ? 1 : 0;
+    if (cover) {
+      this.covers.set(layer, cover);
+    }
   }
 
   /** The layer begun last ended: filtered by `chain` (or -1), composited in `mode`, coloured by `row`. */

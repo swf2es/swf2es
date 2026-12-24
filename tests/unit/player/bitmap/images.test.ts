@@ -123,6 +123,83 @@ test("what WebCodecs refuses goes to the canvas", async () => {
   }
 });
 
+/**
+ * Red at an alpha of 128 decoded by a browser whose ImageDecoder and
+ * ImageBitmap give the red as told, 128 where they multiply it by its
+ * alpha, and whose canvas gives 254, in a module that asks it anew.
+ */
+async function redOf(decoder: number, bitmap: number): Promise<number | undefined> {
+  const g = globalThis as Record<string, unknown>;
+  const names = ["ImageDecoder", "VideoFrame", "createImageBitmap", "OffscreenCanvas"];
+  const saved = names.map((k) => [k, g[k]] as const);
+  let open = 0;
+  class Frame {
+    format = "BGRA";
+    displayWidth = 1;
+    displayHeight = 1;
+    red: number;
+
+    constructor(source: { red: number }) {
+      this.red = source.red;
+      open++;
+    }
+
+    allocationSize(): number {
+      return 4;
+    }
+
+    async copyTo(to: Uint8Array) {
+      to.set([0, 0, this.red, 128]);
+      return [{ offset: 0, stride: 4 }];
+    }
+
+    close(): void {
+      open--;
+    }
+  }
+  g.VideoFrame = Frame;
+  g.ImageDecoder = class {
+    async decode() {
+      return { image: new Frame({ red: decoder }) };
+    }
+
+    close(): void {}
+  };
+  g.createImageBitmap = async () => ({ width: 1, height: 1, red: bitmap, close() {} });
+  g.OffscreenCanvas = class {
+    width = 1;
+    height = 1;
+
+    getContext() {
+      return {
+        drawImage() {},
+        getImageData: () => ({ data: Uint8ClampedArray.of(254, 0, 0, 128) }),
+      };
+    }
+  };
+  try {
+    const url = new URL("../../../../packages/player/dist/bitmap/images.js", import.meta.url);
+    url.search = `${decoder},${bitmap}`;
+    const images = (await import(url.href)) as { decodeInBrowser: typeof decodeInBrowser };
+    const image = await images.decodeInBrowser(Uint8Array.of(0), "png");
+    assert.equal(open, 0, "every frame closed");
+    return image?.rgba[0];
+  } finally {
+    for (const [k, v] of saved) {
+      g[k] = v;
+    }
+  }
+}
+
+test("a PNG's colours come from where they are straight", async () => {
+  // Chrome's ImageDecoder, asked before anything else.
+  assert.equal(await redOf(255, 1), 255);
+  // Firefox's gives them multiplied by their alpha, its ImageBitmap as they are.
+  assert.equal(await redOf(128, 255), 255);
+  // Neither: the canvas.
+  assert.equal(await redOf(128, 128), 254);
+});
+
 test("without a browser's canvas, the default decoder is Wuffs' (@swf2es/native/image)", async () => {
   assert.equal((globalThis as Record<string, unknown>).OffscreenCanvas, undefined);
   const c = pngCases().find((c) => c.colorType === 6 && c.depth === 16 && c.interlaced);

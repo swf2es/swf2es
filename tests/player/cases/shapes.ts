@@ -1932,6 +1932,39 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Lines drawn on by every frame, hundreds of segments that cross, each drawn once: kept in
+    // stretches as they grow, and drawn through them as a mask (scripts/GrowingLines.as).
+    name: "growing-lines",
+    swf: (abc) => bare(abc, 1, "GrowingLines", 256, 128),
+    script: "GrowingLines",
+    frames: 80,
+    capture: [2, 30, 80],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    // Lines too dear to make one shape of, cleared and drawn anew on every frame or standing, each
+    // crossing drawn once, and a thousand chords once left out (scripts/DearLines.as).
+    name: "dear-lines",
+    swf: (abc) => bare(abc, 1, "DearLines", 256, 128),
+    script: "DearLines",
+    frames: 6,
+    capture: [1, 2, 6],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    // Fills that cross themselves too often for a mesh of their crossings, a hole in each by
+    // even-odd that chords gone over twice leave as it is (scripts/DearFills.as).
+    name: "dear-fills",
+    swf: (abc) => bare(abc, 1, "DearFills", 192, 64),
+    script: "DearFills",
+    frames: 2,
+    capture: [1, 2],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "line-scale-modes",
     swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
     script: "LineScaleModes",

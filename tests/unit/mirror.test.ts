@@ -29,6 +29,8 @@ const crossCutting: Record<string, string> = {
     "AVM1 movies an AS3 Loader holds: loads.ts with sounds.ts, AVM1's Sound and Stage, and unloads",
   "bitmap/library-bitmaps.test.ts":
     "a SWF's lossless bitmaps inflated when wanted and let go of once uploaded: timeline.ts, bitmap.ts, paints.ts",
+  "bitmap/store-textures.test.ts":
+    "bitmaps uploaded in part, whatever writes them: bitmap.ts, ops.ts, paints.ts and the renderer's textures",
   "class-constructors.test.ts":
     "one hidden class for a class's objects from compiled new, rt.construct, allocate, Event.clone and AMF",
   "playerglobal/flash/utils/describeType.test.ts":

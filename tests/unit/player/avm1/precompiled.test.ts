@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Codegen, createCodegen } from "@swf2es/codegen";
-import { readActions, readSwf } from "@swf2es/format";
+import { ClipEvent, readActions, readSwf } from "@swf2es/format";
 import { chainCaches, precompiledModules } from "@swf2es/player-hosts/precompiled";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
@@ -237,6 +237,44 @@ for (const version of [6, 8]) {
     }
   });
 }
+
+test("a SWF 5's clip actions run as SWF 4 code on a failed clip from the SWF's module too", async () => {
+  const handler = `trace(typeof this + " " + typeof _root + " " + (1 == 1) + " " + eval("/:mark"));`;
+  const main = w.swf({
+    version: 5,
+    width: 10,
+    height: 10,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({
+        depth: 1,
+        character: 1,
+        name: "placed",
+        clipActions: w.clipActions(5, [
+          {
+            events: ClipEvent.enterFrame,
+            actions: [...script(handler, 5)(flashAssembler()).end().bytes()],
+          },
+        ]),
+      }),
+      as1(`mark = "mark"; loadMovie("missing.swf", "placed");`, 5),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const jit = await play(main, null);
+  assert.deepEqual(jit.lines, Array(2).fill("undefined undefined 1 mark"));
+  assert.ok(jit.compiled > 0);
+
+  const { manifest } = ahead("failed-swf5", main);
+  for (const importModules of [false, true]) {
+    const aot = await play(main, precompiledModules(manifest, { read: readText, importModules }));
+    assert.equal(aot.compiled, 0, `importModules: ${importModules}`);
+    assert.deepEqual(aot.lines, jit.lines, `importModules: ${importModules}`);
+  }
+});
 
 test("the player asks for an AVM1 SWF's module by the key the command writes, nothing put", async () => {
   const main = mainSwf(8);

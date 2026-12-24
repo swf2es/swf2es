@@ -143,6 +143,9 @@ export function browserStream(
     get positionMs() {
       return ended ? stoppedAt : position();
     },
+    get waiting() {
+      return context.state === "suspended";
+    },
     get ended() {
       return ended;
     },

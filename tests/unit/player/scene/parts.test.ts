@@ -1071,10 +1071,9 @@ test("what is kept of a drawing as it changes is what is made of it anew, whiche
       layers.map((layer) => {
         const ids = parts.partsOf(layer, masking).map((part) => part.handle.id);
         if (!masking && layer.strokes.length > 0) {
-          const taken = lines.of(layer).painted
-            ? lines.pieces(layer, key, null, true)?.map((piece) => piece.handle)
-            : [lines.take(layer, key, null, true)];
-          ids.push(...(taken ?? []).flatMap((handle) => (handle ? [handle.id] : [])));
+          const taken = lines.take(layer, key, null, true);
+          ids.push(...(taken?.pieces ?? []).map((piece) => piece.handle.id));
+          ids.push(...(taken?.handle ? [taken.handle.id] : []));
         }
 
         return ids.map(read);

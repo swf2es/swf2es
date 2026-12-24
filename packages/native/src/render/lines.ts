@@ -13,7 +13,7 @@ interface NativeExports {
   lineHeader(): number;
   lineBuild(length: number): number;
   setLimit(n: number): void;
-  bandsOnly(on: number): void;
+  fillWith(which: number): void;
 }
 
 export interface LineBuilderOptions {
@@ -33,7 +33,7 @@ export interface LineBuilderOptions {
  * with its length. Its instance is its own, apart from any Tessellator's,
  * and held to the same limits as a Tessellator's (TessellatorOptions),
  * which pass them on: where a fill would have run out of memory, so do the
- * lines, and none are drawn.
+ * lines, and the caller may ask for them again in parts.
  */
 export class LineBuilder {
   private instance: NativeExports | null = null;
@@ -75,7 +75,7 @@ export class LineBuilder {
       }
 
       this.instance.setLimit(this.limit);
-      this.instance.bandsOnly(Number(this.bands || this.trapped));
+      this.instance.fillWith(Number(this.bands || this.trapped));
     }
 
     const x = this.instance;
@@ -113,7 +113,7 @@ export class LineBuilder {
       // Built without unwinding: libtess2 again for the next.
       if (this.trapped) {
         this.trapped = false;
-        x.bandsOnly(Number(this.bands));
+        x.fillWith(Number(this.bands));
       }
 
       if (status !== 0) {

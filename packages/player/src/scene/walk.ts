@@ -522,14 +522,11 @@ export function walkObject(
       key[2] = by ? by[2] : c;
       key[3] = by ? by[3] : d;
       key[4] = least;
-      // A layer with a painted line in pieces, each textured by its paint as a fill's part is.
-      const painted = layerLines.painted;
-      const lines = painted
-        ? null
-        : view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
-      const pieces = !painted
-        ? null
-        : view.lineCache.pieces(layers[i], key, by ? null : lineBy, opaque, layerLines);
+      // A layer with a painted line in pieces, each textured by its paint as a fill's part is, and
+      // one that grows or whose lines are dear to make one shape of (line-pieces.ts).
+      const drawn = view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
+      const lines = drawn ? drawn.handle : null;
+      const pieces = drawn ? drawn.pieces : null;
       // Stroked to nothing, or not built, which a later frame tries again.
       if (!lines && !pieces?.length) {
         view.unkept++;
@@ -565,13 +562,29 @@ export function walkObject(
       // No lines, so pieces, as the check above found.
       const drawnPieces = pieces as readonly LinePiece[];
       for (let j = 0; j < drawnPieces.length; j++) {
-        const { part, handle } = drawnPieces[j];
+        const { part, handle, through } = drawnPieces[j];
         // Kept while drawn, even with no texture yet, as a fill's part is.
         view.geometries.use(handle.id);
+        for (let k = 0; through && k < through.length; k++) {
+          view.geometries.use(through[k].id);
+        }
+
         const stopColor = stopColorOf(part, color);
         const texture = part.paint ? view.paints.paintTexture(part, stopColor) : null;
         if (part.paint && !texture) {
           view.unkept++;
+          continue;
+        }
+
+        // With no room for one more mask, which would leave the rectangle whole, a line of a colour is
+        // drawn as its stretches are, darker where they overlap.
+        if (through && view.masks.full) {
+          unsupported.masks++;
+          view.unkept++;
+          for (let k = 0; !part.paint && k < through.length; k++) {
+            view.scene.draw(through[k].id, placed, NORMAL);
+          }
+
           continue;
         }
 
@@ -602,6 +615,16 @@ export function walkObject(
           view.textures.use(texture.id);
         }
 
+        // A dear line's union, as a mask (line-pieces.ts).
+        if (through) {
+          const first = view.masks.maskBegin(view.scene);
+          for (let k = 0; k < through.length; k++) {
+            view.scene.draw(through[k].id, placed, NORMAL);
+          }
+
+          view.masks.maskUse(view.scene, first);
+        }
+
         view.scene.draw(
           handle.id,
           drawRow,
@@ -609,6 +632,9 @@ export function walkObject(
           texture?.id ?? -1,
           texture ? paintSampler(part, smoothing) | (radial ? RADIAL_FILL : 0) : 0,
         );
+        if (through) {
+          view.masks.popMask(view.scene);
+        }
       }
     }
   }
@@ -916,7 +942,7 @@ export function walkObject(
       view.drawRoot !== null,
       view.backend.textureLimit,
     );
-    view.scene.padLayer(layer, fitted.padding, fitted.solid);
+    view.scene.padLayer(layer, fitted.padding, fitted.solid, fitted.cover);
     view.scene.layerEnd(mode, layerRow, view.filterLayers.chainOf(fitted, view.filters));
     if (output) {
       output.undrawnTexts = view.undrawnTexts - undrawnBefore;
@@ -931,6 +957,7 @@ export function walkObject(
 
       output.pad = fitted.padding;
       output.solid = fitted.solid;
+      output.covered = fitted.cover !== null;
       view.filterLayers.ranLayer(output, layer);
     }
   }

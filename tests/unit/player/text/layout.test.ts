@@ -3,12 +3,20 @@
 // the player case text-advanced draws (tests/player/cases.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFont, tags } from "../../../../packages/format/dist/index.js";
+import { isDeepStrictEqual } from "node:util";
+import { type Font, readFont, tags } from "../../../../packages/format/dist/index.js";
 import { TextObject } from "../../../../packages/player/dist/display/display.js";
+import { fieldItems, type TextOmissions } from "../../../../packages/player/dist/scene/text.js";
 import { FontSet } from "../../../../packages/player/dist/text/fonts.js";
-import { emptyFormat } from "../../../../packages/player/dist/text/text.js";
+import { maxScrollV, type TextLayout } from "../../../../packages/player/dist/text/layout.js";
+import {
+  applied,
+  emptyFormat,
+  type PartialFormat,
+} from "../../../../packages/player/dist/text/text.js";
 import { stemFont } from "../../../player/cases.ts";
 import { font3 } from "../../../swf-writer.ts";
+import { numbers } from "../display/random-drawing.ts";
 
 function field(antiAliasType: string, gridFitType: string, size: number, text: string): TextObject {
   const bytes = stemFont(1);
@@ -199,4 +207,288 @@ test("a hard break contributes its own font height to the preceding line", () =>
   o.model.setFormat({ ...emptyFormat(), size: 0 }, 1, 2);
   assert.ok(Number.isFinite(o.layout.height));
   assert.ok(o.layout.lines[0].ascent > 0);
+});
+
+/** A field whose text is laid out anew each time it is asked for. */
+class Anew extends TextObject {
+  override get layout(): TextLayout {
+    Reflect.set(this, "laid", null);
+    return super.layout;
+  }
+}
+
+/** A font of a few characters, some pairs of them kerned, `wide` units each and more. */
+function fuzzFont(name: string, wide: number): Font {
+  const bytes = font3({
+    id: 1,
+    name,
+    ascent: 800,
+    descent: 200,
+    glyphs: Array.from(" abl-W一〔〗.\u00a0", (char, i) => ({
+      char,
+      advance: wide + i * 37,
+      boxes: [],
+    })),
+    kerning: [
+      ["a", "l", -77],
+      ["b", "a", 45],
+      ["W", "W", -200],
+    ],
+  });
+  return readFont(bytes, {
+    code: tags.DefineFont3,
+    offset: 6,
+    length: bytes.length - 6,
+    long: true,
+  });
+}
+
+const LETTERS = [..."abl  WW--\t一〔〗ぁ.\u00a0\u2011", "\u{20000}"];
+
+/**
+ * A change that a script or typing makes to a text of `letters`, its formats or its field,
+ * `random`ly chosen: to each of `fields` alike.
+ */
+function changed(fields: TextObject[], random: () => number, letters: readonly string[]): void {
+  const below = (n: number) => Math.floor(random() * n);
+  const some = <T>(of: readonly T[]): T => of[below(of.length)];
+  const both = (change: (o: TextObject) => void) => {
+    for (const o of fields) {
+      change(o);
+    }
+  };
+  const [o] = fields;
+  const { length } = o.model.text;
+  const words = () => {
+    let text = "";
+    for (let k = 1 + below(random() < 0.1 ? 60 : 6); k > 0; k--) {
+      text += random() < 0.04 ? "\n" : some(letters);
+    }
+
+    return text;
+  };
+  const range = (): [number, number] => {
+    const at = below(length + 1);
+    return [at, Math.min(length, at + below(random() < 0.2 ? 80 : 5))];
+  };
+  const format = (): PartialFormat => {
+    const maybe = <T>(value: T): T | null => (random() < 0.25 ? value : null);
+    return {
+      ...emptyFormat(),
+      size: maybe(some([8, 11, 12, 20, -3])),
+      font: maybe(some(["Stem", "Late", "_sans"])),
+      bold: maybe(random() < 0.5),
+      color: maybe(below(0xffffff)),
+      align: maybe(some(["left", "center", "right", "justify"])),
+      leftMargin: maybe(below(30)),
+      rightMargin: maybe(below(30)),
+      indent: maybe(below(60) - 30),
+      blockIndent: maybe(below(20)),
+      leading: maybe(below(9) - 3),
+      letterSpacing: maybe(below(8) / 2 - 1.5),
+      kerning: maybe(random() < 0.5),
+      bullet: maybe(random() < 0.5),
+      tabStops: maybe(some([[], [20, 60, 90], [70, 10]])),
+    };
+  };
+
+  switch (below(24)) {
+    case 0: {
+      const text = o.model.text.slice(0, below(length + 1)) + words();
+      both((f) => f.model.setText(text));
+      break;
+    }
+    case 1: {
+      const html = `<p align="center">${words()}<b>${words()}</b></p><li>${words()}</li>`;
+      both((f) => f.model.setHtml(html, true));
+      break;
+    }
+    case 2:
+    case 3: {
+      const [begin, end] = range();
+      both((f) => f.model.replace(begin, end, ""));
+      break;
+    }
+    case 4:
+    case 5: {
+      const [[begin, end], text] = [range(), words()];
+      both((f) => f.model.replace(begin, end, text));
+      break;
+    }
+    case 6:
+    case 7: {
+      const [[begin, end], change] = [range(), format()];
+      both((f) => f.model.setFormat(change, begin, end));
+      break;
+    }
+    case 8: {
+      const base =
+        random() < 0.3 ? o.model.defaultFormat : applied(o.model.defaultFormat, format());
+      both((f) => {
+        f.model.defaultFormat = base;
+      });
+      break;
+    }
+    case 9: {
+      const width = some([60, 100, 140.35, 200, 20, Number.NaN]);
+      both((f) => {
+        f.width = width;
+        f.deferFit();
+      });
+      break;
+    }
+    case 10: {
+      const autoSize = some(["none", "left", "center", "right"]);
+      both((f) => {
+        f.autoSize = autoSize;
+        f.deferFit();
+      });
+      break;
+    }
+    case 11: {
+      const at = below(8);
+      both((f) => {
+        switch (at) {
+          case 0:
+          case 1:
+            f.wordWrap = !f.wordWrap;
+            break;
+          case 2:
+            f.embedFonts = !f.embedFonts;
+            break;
+          case 3:
+            f.antiAliasType = f.antiAliasType === "normal" ? "advanced" : "normal";
+            break;
+          case 4:
+            f.displayAsPassword = !f.displayAsPassword;
+            break;
+          case 5:
+            f.type = f.type === "input" ? "dynamic" : "input";
+            break;
+          default:
+            f.height = 30 + at * 10;
+        }
+      });
+      break;
+    }
+    case 12: {
+      const [v, h] = [1 + below(maxScrollV(o)), below(50)];
+      both((f) => {
+        f.scrollV = v;
+        f.scrollH = h;
+      });
+      break;
+    }
+    case 13: {
+      const caret = below(length + 1);
+      both((f) => {
+        f.focused = true;
+        f.select(caret, caret);
+      });
+      break;
+    }
+    default: {
+      const text = words();
+      both((f) => f.model.replace(f.model.text.length, f.model.text.length, text));
+    }
+  }
+
+  both((f) => f.settle());
+}
+
+/** What is drawn of `o`, runs of the device font kept with their lines. */
+function drawn(o: TextObject): unknown {
+  const omitted: TextOmissions = { advanced: false, clip: null, clipFrom: 0, clipTo: 0 };
+  return [fieldItems(o, omitted), omitted];
+}
+
+test("a line that looked further than the one after it is laid out anew with what it saw", () => {
+  // A tab goes to a stop: past a letter that a spacing takes left it fits further on, or no more.
+  for (const [text, tabStops] of [
+    ["-l\t\ta", [30, 70]],
+    ["  \t\t\t", []],
+    ["Wa-b\t\t", [30, 70]],
+    ["al \tb\t\tab", [30, 70]],
+  ] as const) {
+    for (const width of [20, 26, 45]) {
+      for (let at = 0; at < text.length; at++) {
+        const [o, twin] = [TextObject, Anew].map((Field) => {
+          const field = new Field(null);
+          field.fonts = new FontSet();
+          field.multiline = field.wordWrap = true;
+          field.width = width;
+          const format = { font: "_sans", size: 12, letterSpacing: -14, tabStops: [...tabStops] };
+          field.model.defaultFormat = { ...field.model.defaultFormat, ...format };
+          field.model.setText(text);
+          assert.ok(field.layout.lines.length > 0);
+          field.model.replace(at, at + 1, "b");
+          return field;
+        });
+        assert.deepEqual(o.layout.lines, twin.layout.lines, `${JSON.stringify(text)} at ${at}`);
+      }
+    }
+  }
+});
+
+test("a text changed anywhere is laid out and drawn as one laid out anew, on lines that it keeps", () => {
+  const steps = Number(process.env.SWF2ES_FUZZ_STEPS ?? 10000);
+  const seed = Number(process.env.SWF2ES_FUZZ_SEED ?? 1);
+  const random = numbers(seed);
+  let fields: TextObject[] = [];
+  let letters = LETTERS;
+  let kept = 0;
+  let made = 0;
+  for (let step = 0; step < steps; step++) {
+    if (step % 250 === 0) {
+      const version = random() < 0.3 ? 7 : 8;
+      // Letters that go back over the last, between tabs that go on to a stop.
+      const tight = random() < 0.3 ? { letterSpacing: -9, tabStops: [30, 70] } : null;
+      letters = tight ? [..."ab W-\t\t\t"] : LETTERS;
+      const fonts = new FontSet();
+      fonts.add(fuzzFont("Stem", 400));
+      fields = [TextObject, Anew].map((Field) => {
+        const o = new Field(null, true, null, version);
+        o.fonts = fonts;
+        o.multiline = o.wordWrap = true;
+        o.width = tight ? 26 : 140;
+        o.height = 60;
+        o.embedFonts = version === 8;
+        o.model.defaultFormat = { ...o.model.defaultFormat, font: "Stem", ...tight };
+        return o;
+      });
+    } else if (step % 250 === 125) {
+      // A font that the text names may come late, and shows as the text is next changed.
+      const late = { ...emptyFormat(), font: "Late" };
+      for (const o of fields) {
+        o.model.setFormat(late, 0, o.model.text.length >> 1);
+        assert.ok(o.layout);
+      }
+
+      fields[0].fonts?.add(fuzzFont("Late", 700));
+      for (const o of fields) {
+        o.model.replace(0, 0, "");
+      }
+    }
+
+    const [o, twin] = fields;
+    const before = new Set(o.layout.lines);
+    changed(fields, random, letters);
+
+    const a = o.layout;
+    const b = twin.layout;
+    const same =
+      isDeepStrictEqual([a.lines, a.width, a.height], [b.lines, b.width, b.height]) &&
+      isDeepStrictEqual([o.left, o.width, o.height], [twin.left, twin.width, twin.height]) &&
+      isDeepStrictEqual(o.scrollState(), twin.scrollState()) &&
+      // As another object, which nothing is kept for.
+      isDeepStrictEqual(drawn(o), drawn(Object.create(twin)));
+    assert.ok(same, `step ${step} of seed ${seed}: ${JSON.stringify(o.model.text)}`);
+
+    made += a.lines.length;
+    for (const line of a.lines) {
+      kept += before.has(line) ? 1 : 0;
+    }
+  }
+
+  assert.ok(kept > made / 3, `${kept} of ${made} lines kept`);
 });

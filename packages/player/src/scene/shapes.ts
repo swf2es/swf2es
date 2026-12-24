@@ -25,14 +25,20 @@ export const unsupported = {
   /** Texts with advanced anti-aliasing, drawn as normal. */
   advancedTexts: 0,
   /**
-   * Masks that mask nothing, a 3D one or one inside what it masks; and what
+   * Masks that mask nothing, a 3D one or one inside what it masks; what
    * would clip a mask's own coverage (its mask, scrollRect, clip layer or
-   * gutter), which it is drawn without.
+   * gutter), which it is drawn without; and lines drawn through no mask, as
+   * the stencil has no room for theirs, darker where they cross themselves.
    */
   masks: 0,
   /** Blend modes no blend is drawn for, a Pixel Bender shader's, drawn as normal. */
   blendModes: 0,
   filters: 0,
+  /**
+   * Fills the tessellator refused, left out: a coordinate not finite, more points than it takes,
+   * or no memory even for its rows (@swf2es/native). One that covers nothing is not counted.
+   */
+  fills: 0,
 };
 
 /**
@@ -436,27 +442,31 @@ function fillParts(
   // A drawing used as a mask fills non-zero, whatever its winding (fills.ts, resolveFills).
   // Read below before the tessellator is called again, so borrowed from it.
   const geometries = resolveFills(layer, masking, tessellator, true);
-  if (outcome) {
-    outcome.refused = geometries.includes(null);
-  }
   const out = new Gathered();
   for (let i = 0; i < layer.fills.length; i++) {
     const { fill } = layer.fills[i];
-    const textured =
-      fill.type === "image" || fill.type === "gradient" || fill.type === "shader" ? fill : null;
     // A shader whose matrix collapses the plane is left out; a gradient or a bitmap is drawn
     // (COLLAPSED, LAST_TEXEL, ON_STAGE).
-    if (textured?.type === "shader" && collapses(textured.matrix)) {
+    if (fill.type === "shader" && collapses(fill.matrix)) {
       continue;
     }
 
+    // A mask covers what its fills do whatever they are of: one part of them all, with no texels.
+    const textured =
+      !masking && (fill.type === "image" || fill.type === "gradient" || fill.type === "shader")
+        ? fill
+        : null;
     const how = textured ? sampling.set(textured) : null;
     out.open(textured);
     const color = textured ? WHITE : vertexColor(fill.type === "solid" ? fill.color : 0xffff0000);
 
-    // A fill refused, or of nothing, adds no vertex.
     const geometry = geometries[i];
-    if (geometry && geometry.vertices.length > 0) {
+    if (!geometry) {
+      unsupported.fills++;
+      if (outcome) {
+        outcome.refused = true;
+      }
+    } else if (geometry.vertices.length > 0) {
       const { vertices, indices, indexOffset = 0 } = geometry;
       out.reserve(vertices.length / 2, indices.length);
       out.add(vertices, indices, indexOffset, color, how, i);
