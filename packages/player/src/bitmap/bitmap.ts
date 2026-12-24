@@ -59,8 +59,8 @@ function copyOf(pixels: Uint32Array): Uint32Array {
  * the engine's RangeError rather than ArgumentError 2015: 64 MB at most.
  */
 const LAZY_PIXELS = 1 << 24;
-/** Past every pixel, where a store with nothing changed begins. */
-const NOWHERE = 1 << 30;
+/** Past every pixel, where a store with nothing changed begins: the most V8 keeps in a field as a small integer. */
+const NOWHERE = (1 << 30) - 1;
 /** No gaps, shared by every copy that leaves none. */
 const NO_GAPS: readonly PixelRect[] = [];
 /** The fewest pixels copyPixels blends in the native module rather than here. */
@@ -442,6 +442,14 @@ export class BitmapStore {
   private changedX1 = 0;
   private changedY1 = 0;
   /**
+   * Whether where they change is counted at all: not before a texture takes
+   * the pixels, nor once so much has changed that they go whole. A script
+   * that sets every pixel, one by one, then pays nothing for the count.
+   */
+  private counting = false;
+  /** Whether a texture ever took the pixels. */
+  private textured = false;
+  /**
    * Version last read on the CPU by a script, or by an operation only the CPU
    * does, apart from texture uploads (DrawChoice): one that would bring back
    * what the GPU holds.
@@ -578,45 +586,63 @@ export class BitmapStore {
     this.changedY0 = NOWHERE;
     this.changedX1 = 0;
     this.changedY1 = 0;
+    this.counting = this.textured;
   }
 
   /** A rect within the store counted as changed. */
   private mark(x: number, y: number, width: number, height: number): void {
+    if (!this.counting) {
+      return;
+    }
+
+    let grown = false;
     if (x < this.changedX0) {
       this.changedX0 = x;
+      grown = true;
     }
 
     if (y < this.changedY0) {
       this.changedY0 = y;
+      grown = true;
     }
 
     if (x + width > this.changedX1) {
       this.changedX1 = x + width;
+      grown = true;
     }
 
     if (y + height > this.changedY1) {
       this.changedY1 = y + height;
+      grown = true;
     }
+
+    if (grown && this.mostChanged()) {
+      this.counting = false;
+    }
+  }
+
+  /** Whether the changed box is more than two thirds of the store, which converts as fast whole. */
+  private mostChanged(): boolean {
+    const area = (this.changedX1 - this.changedX0) * (this.changedY1 - this.changedY0);
+    return area * 3 > this.width * this.height * 2;
   }
 
   /**
    * What holds every pixel changed since `version`: null where that is not
-   * known, and for the whole store or more than two thirds of it, which
-   * converts as fast whole.
+   * known, nor worth it (`mostChanged`).
    */
   changedSince(version: number): PixelRect | null {
     const { changedX0: x, changedY0: y, changedX1, changedY1 } = this;
-    if (version < this.changedFrom || changedX1 <= x || changedY1 <= y) {
+    if (!this.counting || version < this.changedFrom || changedX1 <= x || changedY1 <= y) {
       return null;
     }
 
-    const width = changedX1 - x;
-    const height = changedY1 - y;
-    return width * height * 3 > this.width * this.height * 2 ? null : { x, y, width, height };
+    return { x, y, width: changedX1 - x, height: changedY1 - y };
   }
 
   /** A texture took the pixels as they are now: where they change is counted anew. */
   changesTaken(): void {
+    this.textured = true;
     this.countFrom(this.version);
   }
 
@@ -933,7 +959,10 @@ export class BitmapStore {
 
     const i = y * this.width + x;
     this.writable[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
-    this.mark(x, y, 1, 1);
+    if (this.counting) {
+      this.mark(x, y, 1, 1);
+    }
+
     this.counted();
   }
 
@@ -948,7 +977,10 @@ export class BitmapStore {
     const pixels = this.writable;
     const i = y * this.width + x;
     pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
-    this.mark(x, y, 1, 1);
+    if (this.counting) {
+      this.mark(x, y, 1, 1);
+    }
+
     this.counted();
   }
 
