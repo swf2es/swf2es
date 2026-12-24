@@ -18,7 +18,7 @@ pub const Output = struct {
     indices: []const i32,
 };
 
-const Edge = struct {
+pub const Edge = struct {
     x0: f64,
     y0: f64,
     x1: f64,
@@ -26,7 +26,7 @@ const Edge = struct {
     /// +1 where the contour runs down the edge, -1 where up.
     winding: i32,
 
-    fn x(self: Edge, y: f64) f64 {
+    pub fn x(self: Edge, y: f64) f64 {
         if (y <= self.y0) {
             return self.x0;
         }
@@ -65,15 +65,15 @@ pub fn fill(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32
     return build(allocator, coords, ends, nonzero) catch null;
 }
 
-fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, nonzero: bool) !Output {
+/// The edges of the contours of `coords`, each ending at its point in `ends`, but for level ones.
+pub fn edgesOf(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32) ![]Edge {
     for (coords) |value| {
         if (!std.math.isFinite(value)) {
             return error.NotFinite;
         }
     }
 
-    var edges: std.ArrayList(Edge) = .empty;
-    var heights: std.ArrayList(f64) = .empty;
+    var edges = try std.ArrayList(Edge).initCapacity(allocator, coords.len / 2);
     var start: usize = 0;
     for (ends) |end| {
         if (end < start or end > coords.len / 2) {
@@ -91,20 +91,30 @@ fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, n
                 continue;
             }
 
-            try edges.append(allocator, if (ay < by)
+            edges.appendAssumeCapacity(if (ay < by)
                 .{ .x0 = ax, .y0 = ay, .x1 = bx, .y1 = by, .winding = 1 }
             else
                 .{ .x0 = bx, .y0 = by, .x1 = ax, .y1 = ay, .winding = -1 });
-            try heights.appendSlice(allocator, &.{ ay, by });
         }
 
         start = end;
     }
 
+    return edges.items;
+}
+
+fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, nonzero: bool) !Output {
+    const edges = try edgesOf(allocator, coords, ends);
+    const heights = try allocator.alloc(f64, edges.len * 2);
+    for (edges, 0..) |edge, i| {
+        heights[i * 2] = edge.y0;
+        heights[i * 2 + 1] = edge.y1;
+    }
+
     // Heap sorts: the least code (pdq's and the stable sort's cost the module tens of kilobytes),
     // and a fallback's speed matters less.
-    std.sort.heap(Edge, edges.items, {}, byTop);
-    std.sort.heap(f64, heights.items, {}, ascending);
+    std.sort.heap(Edge, edges, {}, byTop);
+    std.sort.heap(f64, heights, {}, ascending);
 
     var positions: std.ArrayList(f64) = .empty;
     var indices: std.ArrayList(i32) = .empty;
@@ -113,9 +123,9 @@ fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, n
     var pairs: u64 = 0;
     var next: usize = 0;
     var k: usize = 0;
-    while (k + 1 < heights.items.len) : (k += 1) {
-        const top = heights.items[k];
-        const bottom = heights.items[k + 1];
+    while (k + 1 < heights.len) : (k += 1) {
+        const top = heights[k];
+        const bottom = heights[k + 1];
         if (bottom == top) {
             continue;
         }
@@ -130,9 +140,9 @@ fn build(allocator: std.mem.Allocator, coords: []const f64, ends: []const u32, n
         }
 
         active.shrinkRetainingCapacity(kept);
-        while (next < edges.items.len and edges.items[next].y0 <= top) : (next += 1) {
-            if (edges.items[next].y1 > top) {
-                try active.append(allocator, edges.items[next]);
+        while (next < edges.len and edges[next].y0 <= top) : (next += 1) {
+            if (edges[next].y1 > top) {
+                try active.append(allocator, edges[next]);
             }
         }
 

@@ -794,7 +794,9 @@ source to WebGL before composition. Use SwiftShader for this check.
   along scanlines before they are drawn (`validate.zig`), libtess2 filling what fails.
   Whatever libtess2 or lyon refuses or fails at goes to bands (`bands.zig`):
   each horizontal band between vertices and crossings filled as disjoint
-  trapezoids under its winding rule. Its `LineBuilder` builds a layer's
+  trapezoids under its winding rule; and a fill that crosses itself so often
+  that memory runs out for its crossings goes to evenly spaced rows
+  (`rows.zig`). Its `LineBuilder` builds a layer's
   lines in one call (`strokes.zig`): triangles along the path for a line
   at whole alpha, an outline filled non-zero for any other. Its
   `BitmapKernel` is BitmapData's convolution, blur family and pixel

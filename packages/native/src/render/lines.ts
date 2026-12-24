@@ -13,7 +13,7 @@ interface NativeExports {
   lineHeader(): number;
   lineBuild(length: number): number;
   setLimit(n: number): void;
-  bandsOnly(on: number): void;
+  fillWith(which: number): void;
 }
 
 export interface LineBuilderOptions {
@@ -75,7 +75,7 @@ export class LineBuilder {
       }
 
       this.instance.setLimit(this.limit);
-      this.instance.bandsOnly(Number(this.bands || this.trapped));
+      this.instance.fillWith(Number(this.bands || this.trapped));
     }
 
     const x = this.instance;
@@ -113,7 +113,7 @@ export class LineBuilder {
       // Built without unwinding: libtess2 again for the next.
       if (this.trapped) {
         this.trapped = false;
-        x.bandsOnly(Number(this.bands));
+        x.fillWith(Number(this.bands));
       }
 
       if (status !== 0) {

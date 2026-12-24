@@ -5,7 +5,7 @@
 // (jxrlib's JPEG XR decoder) and image (Wuffs' PNG, JPEG and GIF
 // decoders). build.ts runs
 // this with the pinned Zig and checks the results in as base64; `zig build
-// test` runs the bitmap kernel's, the fill flattener's, the band filler's,
+// test` runs the bitmap kernel's, the fill flattener's, the band and row fillers',
 // the blurs', the displacement map's and the sound decoders' tests on the host.
 const std = @import("std");
 
@@ -38,10 +38,10 @@ fn wasm(b: *std.Build, features: []const std.Target.wasm.Feature) std.Build.Reso
     });
 }
 
-/// The kernels', the fill flattener's, the band filler's, the blurs', the displacement map's and the sound decoders' tests, on the host.
+/// The kernels', the fill flattener's, the band filler's, the row filler's, the blurs', the displacement map's and the sound decoders' tests, on the host.
 fn tests(b: *std.Build) void {
-    const test_step = b.step("test", "Run the bitmap kernel's, the fill flattener's, the band filler's, the blurs', the displacement map's and the sound decoders' tests on the host");
-    inline for (.{ .{ "bitmap", "src/render/convolve.zig" }, .{ "flatten", "src/render/flatten.zig" }, .{ "apart", "src/render/apart.zig" }, .{ "bands", "src/render/bands.zig" }, .{ "earclip", "src/render/earclip.zig" }, .{ "crossings", "src/render/crossings.zig" }, .{ "validate", "src/render/validate.zig" }, .{ "monotone", "src/render/monotone.zig" }, .{ "blur", "src/render/blur.zig" }, .{ "displace", "src/render/displace.zig" }, .{ "pixels", "src/render/pixels.zig" }, .{ "draw", "src/render/draw.zig" }, .{ "raster", "src/render/raster.zig" }, .{ "dxt", "src/render/dxt.zig" }, .{ "adpcm", "src/audio/adpcm.zig" }, .{ "nellymoser", "src/audio/nellymoser.zig" }, .{ "png", "src/compress/png.zig" }, .{ "jpeg", "src/compress/jpeg.zig" } }) |unit| {
+    const test_step = b.step("test", "Run the bitmap kernel's, the fill flattener's, the band filler's, the row filler's, the blurs', the displacement map's and the sound decoders' tests on the host");
+    inline for (.{ .{ "bitmap", "src/render/convolve.zig" }, .{ "flatten", "src/render/flatten.zig" }, .{ "apart", "src/render/apart.zig" }, .{ "bands", "src/render/bands.zig" }, .{ "rows", "src/render/rows.zig" }, .{ "earclip", "src/render/earclip.zig" }, .{ "crossings", "src/render/crossings.zig" }, .{ "validate", "src/render/validate.zig" }, .{ "monotone", "src/render/monotone.zig" }, .{ "blur", "src/render/blur.zig" }, .{ "displace", "src/render/displace.zig" }, .{ "pixels", "src/render/pixels.zig" }, .{ "draw", "src/render/draw.zig" }, .{ "raster", "src/render/raster.zig" }, .{ "dxt", "src/render/dxt.zig" }, .{ "adpcm", "src/audio/adpcm.zig" }, .{ "nellymoser", "src/audio/nellymoser.zig" }, .{ "png", "src/compress/png.zig" }, .{ "jpeg", "src/compress/jpeg.zig" } }) |unit| {
         const module = b.createModule(.{ .root_source_file = b.path(unit[1]), .target = b.graph.host });
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = unit[0], .root_module = module })).step);
     }
@@ -234,7 +234,7 @@ fn render(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const exports = [_][]const u8{
         "reset",          "alloc",           "run",             "vertices",     "indices",           "vertexCount", "triangleCount",
         "highWater",      "allocated",       "setLimit",        "layer",        "lineInput",         "lineHeader",  "lineBuild",
-        "resetArena",     "convolve",        "capacity",        "bandsOnly",    "blurFilter",        "layerFilter", "channelPixels",
+        "resetArena",     "convolve",        "capacity",        "fillWith",     "blurFilter",        "layerFilter", "channelPixels",
         "mergePixels",    "overPixels",      "palettePixels",   "matrixPixels", "transformPixels",   "noisePixels", "perlinPixels",
         "wordsPixels",    "drawPixels",      "compositePixels", "encodeDxt",    "filledBy",          "lyonFault",   "checkFill",
         "rasterDraw",     "rasterBand",      "rasterBands",     "rasterBandAt", "rasterDestination", "rasterOver",  "rasterKeep",

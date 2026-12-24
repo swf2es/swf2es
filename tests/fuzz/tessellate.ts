@@ -3,7 +3,9 @@
 // concave stars, crescents and combs, contours that almost cross or touch themselves, and many
 // small ones scattered, which the module fills a group that touches at a time (apart.zig); and
 // every eight fills tessellated as a layer must give each what it gave alone: by libtess2, and
-// by the bands the module fills by where libtess2 fails (bands.zig). Then curved fills:
+// by the bands the module fills by where libtess2 fails (bands.zig); and one in 61 of them by the
+// rows it fills by where memory runs out for both (rows.zig), right a tenth of a pixel from an
+// edge. Then curved fills:
 // the layer call's flattening must match a JS one, as the player's was, the same points where
 // the two take a curve in as many chords, and within the flatness where a bend at a whole
 // number of chords rounds the other way; the same fills drawn and the same refused. Last, decks of
@@ -55,7 +57,9 @@ function winding(contours: number[][], x: number, y: number): number {
   return n;
 }
 
-function boundary(contours: number[][], x: number, y: number): boolean {
+/** Whether a point is on an edge, or `within` pixels of one. */
+function boundary(contours: number[][], x: number, y: number, within: number): boolean {
+  const slack = within + 1e-6;
   for (const points of contours) {
     for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
       const ax = points[j];
@@ -63,11 +67,12 @@ function boundary(contours: number[][], x: number, y: number): boolean {
       const bx = points[i];
       const by = points[i + 1];
       if (
-        x >= Math.min(ax, bx) - 1e-6 &&
-        x <= Math.max(ax, bx) + 1e-6 &&
-        y >= Math.min(ay, by) - 1e-6 &&
-        y <= Math.max(ay, by) + 1e-6 &&
-        Math.abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) < 1e-5
+        x >= Math.min(ax, bx) - slack &&
+        x <= Math.max(ax, bx) + slack &&
+        y >= Math.min(ay, by) - slack &&
+        y <= Math.max(ay, by) + slack &&
+        Math.abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) <
+          1e-5 + within * Math.hypot(bx - ax, by - ay)
       ) {
         return true;
       }
@@ -79,7 +84,9 @@ function boundary(contours: number[][], x: number, y: number): boolean {
 
 const tessellator = new Tessellator();
 const banded = new Tessellator({ bands: true });
+const rowed = new Tessellator({ rows: true });
 let checked = 0;
+let inRows = 0;
 let layered = 0;
 const pending: { contours: number[][]; nonZero: boolean; alone: FillGeometry }[] = [];
 
@@ -205,7 +212,7 @@ function concave(kind: number): number[] {
   return points;
 }
 
-for (const by of [tessellator, banded]) {
+for (const by of [tessellator, banded, rowed]) {
   state = seed;
   for (let i = 0; i < cases; i++) {
     const contours: number[][] = [];
@@ -258,6 +265,14 @@ for (const by of [tessellator, banded]) {
       contours.push(points);
     }
 
+    if (by === rowed) {
+      if (i % 61 !== 0) {
+        continue;
+      }
+
+      inRows++;
+    }
+
     const nonZero = i % 2 === 1;
     // Every other convex one far larger: within libtess2's range, and past it, where the bands fill.
     const scale = convex && i % 8 === 7 ? ((i >> 3) % 2 ? 1e7 : 1e3) : 1;
@@ -277,7 +292,7 @@ for (const by of [tessellator, banded]) {
     for (let sample = 0; sample < 12; sample++) {
       const x = random() * 100;
       const y = random() * 100;
-      if (boundary(contours, x, y)) {
+      if (boundary(contours, x, y, by === rowed ? 0.1 : 0)) {
         continue;
       }
 
@@ -314,6 +329,10 @@ for (const by of [tessellator, banded]) {
       checked++;
     }
 
+    if (by === rowed) {
+      continue;
+    }
+
     pending.push({ contours: given, nonZero, alone: result });
     if (pending.length === 8) {
       checkLayer(by);
@@ -324,7 +343,7 @@ for (const by of [tessellator, banded]) {
 }
 
 console.log(
-  `fuzz tessellate: ${cases} native fills and as many by the bands, ${checked} winding samples, ${layered} in layers from seed ${seed}, all well`,
+  `fuzz tessellate: ${cases} native fills, as many by the bands and ${inRows} by rows, ${checked} winding samples, ${layered} in layers from seed ${seed}, all well`,
 );
 
 /** A contour flattened as the player's JS did, with its length function. */
