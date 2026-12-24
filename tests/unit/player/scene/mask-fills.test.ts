@@ -111,6 +111,22 @@ function winding(contours: Path[], x: number, y: number): number {
   return sum;
 }
 
+/** How far the point is from the nearest edge of `contours`, polygons all. */
+function nearest(contours: Path[], x: number, y: number): number {
+  let least = Number.POSITIVE_INFINITY;
+  for (const path of contours) {
+    for (let i = 3; i < path.length; i += 3) {
+      const [px, py] = [path[i - 2], path[i - 1]];
+      const [dx, dy] = [path[i + 1] - px, path[i + 2] - py];
+      const along = ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1);
+      const at = Math.max(0, Math.min(1, along));
+      least = Math.min(least, Math.hypot(px + at * dx - x, py + at * dy - y));
+    }
+  }
+
+  return least;
+}
+
 /** Whether the triangles a mask draws of `layers` cover the point. */
 function covers(layers: ShapeLayer[], x: number, y: number): boolean {
   return layers.some((layer) =>
@@ -340,6 +356,77 @@ test("a mask covers what the winding of all its fills does, of whatever they are
       assert.equal(covered, winding(all, x, y) !== 0, `run ${run} at ${x}, ${y}`);
     }
   }
+});
+
+test("a mask covers what the winding of all its fills does along slivers that loop and dent", () => {
+  const random = numbers();
+  let looked = 0;
+  for (let run = 0; run < 400; run++) {
+    const d = new Drawing();
+    filled(d, 0, 0, 1000, random() < 0.5);
+    const slivers: number[][] = [];
+    for (let i = 0; i < 2; i++) {
+      const points: number[] = [];
+      if (random() < 0.5) {
+        // Loops at its corners, about a middle it winds the other way: round ones, or of two points.
+        const corners = random() < 0.5 ? 24 : 6;
+        const loops = 0.55 + random() / 2;
+        for (let k = 0; k < corners; k++) {
+          const angle = ((k + 0.5) * 2 * Math.PI) / corners;
+          points.push(Math.cos(angle) + loops * Math.cos(2 * angle));
+          points.push(loops * Math.sin(2 * angle) - Math.sin(angle));
+        }
+      } else {
+        // Out with a bend and straight back, over it where it bends.
+        points.push(-1, 0, random() - 0.5, 4 * random(), 1, 0, 1, 1, -1, 1);
+      }
+
+      // As thin as a 10,000th of its length, and mostly along an axis or nearly.
+      const thin = 10 ** (-4 * random());
+      const turn = Math.floor(random() * 4) * (Math.PI / 2) + (random() < 0.5 ? 0 : random() * 0.1);
+      const [cos, sin] = [Math.cos(turn) * 200, Math.sin(turn) * 200];
+      const placed: number[] = [];
+      for (let k = 0; k < points.length; k += 2) {
+        const [x, y] = [points[k], points[k + 1] * thin];
+        placed.push(500 + x * cos - y * sin, 500 + x * sin + y * cos);
+      }
+
+      d.beginFill(red);
+      d.moveTo(placed[0], placed[1]);
+      for (let k = 2; k < placed.length; k += 2) {
+        d.lineTo(placed[k], placed[k + 1]);
+      }
+
+      d.lineTo(placed[0], placed[1]);
+      d.endFill();
+      slivers.push(placed);
+    }
+
+    const all = d.layers.flatMap((layer) => layer.fills.flatMap((fill) => fill.contours));
+    const fills = masked(d).flatMap((layer) => layer.fills);
+    for (const points of slivers) {
+      for (let k = 0; k < points.length; k += 2) {
+        // Beside an edge, on both sides, as near as a mask may be wrong and somewhat farther.
+        const to = (k + 2) % points.length;
+        const [dx, dy] = [points[to] - points[k], points[to + 1] - points[k + 1]];
+        const length = Math.hypot(dx, dy);
+        for (const off of [-1, -0.1, -0.02, 0.02, 0.1, 1]) {
+          const t = random();
+          const x = points[k] + t * dx - (dy / length) * off;
+          const y = points[k + 1] + t * dy + (dx / length) * off;
+          if (nearest(all, x, y) < 0.01) {
+            continue;
+          }
+
+          looked++;
+          const covered = fills.some((fill) => winding(fill.contours, x, y) !== 0);
+          assert.equal(covered, winding(all, x, y) !== 0, `run ${run} at ${x}, ${y}`);
+        }
+      }
+    }
+  }
+
+  assert.ok(looked > 20_000, `${looked} points`);
 });
 
 test("a mask grown by a fill tessellates that one's layer again, not the thousands before", () => {

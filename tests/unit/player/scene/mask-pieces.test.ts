@@ -78,8 +78,13 @@ test("a contour that turns both ways, crosses itself or goes back is not known t
   assert.equal(sense([MOVE, 3, 3], polygon(0, 0, 10, 0, 10, 10)), CLOCKWISE);
   assert.equal(sense(polygon(0, 0, 10, Number.NaN, 10, 10)), null);
   assert.equal(sense(polygon(0, 0, 10, 0, 10, Infinity)), null);
-  // A long sliver does cover something.
-  assert.equal(sense(polygon(0, 0, 1000, 1, 2000, 0)), UNSURE);
+  // A long sliver does cover something. One that dents by less than a pixel crosses itself, and
+  // winds the other way between; so does one of loops about its middle, however thin or upright.
+  assert.equal(sense(polygon(0, 0, 1000, 1, 2000, 0)), COUNTER);
+  assert.equal(sense(polygon(0, 0, 400, 1.9, 800, 0, 800, 1, 0, 1)), UNSURE);
+  assert.equal(sense(polygon(0, 10, 0, 30, 0.1, 26, -0.1, 12, -0.09, 22, 0.1, 6)), UNSURE);
+  // And one whose loops are as wide as it is but for one, which goes back up all but the way it came.
+  assert.equal(sense(polygon(0, -14, 0, 10, -4e-5, 5, 24, -7, 24, -2, -4, -9)), UNSURE);
   // Several contours, one way or both.
   const one = polygon(0, 0, 10, 0, 10, 10);
   assert.equal(sense(one, polygon(5, 0, 25, 0, 25, 10)), CLOCKWISE);
