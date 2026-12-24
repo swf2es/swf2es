@@ -443,6 +443,18 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Casts too far for their layers to be padded alike on every side (scripts/FilterFarCast.as):
+    // each layer covers what of the object and of its cast can show (scene/cast-cover.ts).
+    name: "filter-far-cast",
+    swf: (abc) => bare(abc, 2, "Main", 240, 120),
+    script: "FilterFarCast",
+    frames: 2,
+    capture: [1, 2],
+    // Filtered at the page's pixels, as the filters case says: within 2 a channel.
+    tolerance: 8,
+    maxOutliers: 0,
+  },
+  {
     // An inner drop shadow that hides its object draws as a knocked-out one, on screen and
     // through applyFilter (scripts/FilterInnerHide.as): its object was drawn under it.
     name: "filter-inner-hide",

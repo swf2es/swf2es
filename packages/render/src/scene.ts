@@ -261,11 +261,21 @@ export class SceneList {
    * padded: least x and y, greatest x and y, in target pixels.
    */
   areas = new Float64Array(64);
+  /**
+   * The filtered layers that cover a rectangle of their own rather than
+   * what is drawn in them, padded: x, y, width and height, in target
+   * pixels. Those with a filter cast far, few in any frame.
+   */
+  readonly covers = new Map<number, Int32Array>();
   layerCount = 0;
 
   reset(): void {
     this.length = 0;
     this.layerCount = 0;
+    if (this.covers.size > 0) {
+      this.covers.clear();
+    }
+
     this.open.length = 0;
   }
 
@@ -421,11 +431,14 @@ export class SceneList {
   /**
    * Filtered layer `layer` padded by `padding` after all, as its filters
    * were fitted once it was drawn, the bitmap of its filters where `solid`
-   * (solids).
+   * (solids); or covering `cover` in place of that (covers).
    */
-  padLayer(layer: number, padding: number, solid = false): void {
+  padLayer(layer: number, padding: number, solid = false, cover: Int32Array | null = null): void {
     this.pads[layer] = padding;
     this.solids[layer] = solid ? 1 : 0;
+    if (cover) {
+      this.covers.set(layer, cover);
+    }
   }
 
   /** The layer begun last ended: filtered by `chain` (or -1), composited in `mode`, coloured by `row`. */

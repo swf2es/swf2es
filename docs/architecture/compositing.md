@@ -499,7 +499,27 @@ unless the object's bounds change with it. A filtered layer is measured
 by what is drawn in it, cut to the target, out to whole pixels, then
 padded (`@swf2es/render`'s `measure.ts`), the rules the filters'
 exactness was found with; where nothing is drawn in it, it draws
-nothing. Filtered layers that hold only draws, masks and other such
+nothing.
+
+A shadow, bevel or gradient filter cast further than 512 stage pixels has
+its layer cover something else (`scene/cast-cover.ts`): padded alike on
+every side, a shadow cast 2,000 from a square of 10 took a layer of 4,000
+a side, and one cast past what a texture holds the largest the GL makes, a
+gigabyte at 16384, with its shadow lost. The layer covers what of the
+object and of each pass's picture is both drawn and read for what the
+target shows, back through the passes: the square, its shadow and what
+lies between them. Its edges are clear where a pass reads past them, as
+the reads are clamped to them. Its output is kept too, but drawn again
+only where it was filtered, as a move changes what the target shows of
+it. Where even that passes what a texture holds, or 4096 × 4096 pixels
+(or twice the target, if more), a cast from an object off the target is
+left out, and an object on it is padded and cut as before. Flash drew a
+hard shadow cast 45,000 and none cast 50,000, in Flash Player 32 from
+SWF 13. Before that it left all of an object's filters off where object
+and cast together pass the version's largest bitmap (2,880 to SWF 9,
+8,191 to SWF 12), which swf2es does not do.
+
+Filtered layers that hold only draws, masks and other such
 layers, not kept, are drawn ahead of the stage, a level at a time, and
 their passes in waves ([renderer.md](../renderer.md#the-backend), held
 layers).

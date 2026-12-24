@@ -366,7 +366,8 @@ export function filterRoom(
  * (`wanted`) together pass `room`: cut alike from the furthest reaching
  * down to what fits, as a shadow cast 1e9 away, or Infinity, asks;
  * Infinity where they fit. What is cut lies past the screen, but for an
- * object off it whose shadow is not.
+ * object off it whose shadow is not, which a display object's layer covers
+ * otherwise (scene/cast-cover.ts).
  */
 export function paddingCap(wanted: readonly number[], room: number): number {
   let total = 0;

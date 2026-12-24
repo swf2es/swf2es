@@ -29,6 +29,7 @@ import {
 import type { ShaderImage } from "../bitmap/pixel-bender.js";
 import { type BitmapEdges, NO_EDGES } from "../display/bounds.js";
 import { emptyKernel, type Filter as FilterRecord, filterOffset } from "../display/filters.js";
+import { type Box, castsFar } from "./cast-cover.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";
 
 /**
@@ -79,6 +80,10 @@ export interface FilterPlan {
   differsInDraws: boolean;
   /** How far adl's bitmap reaches past the layer's rectangles, which they were planned for (PlanFor). */
   edges: BitmapEdges;
+  /** Whether one is cast so far that their layer covers what can show alone (castCover). */
+  far: boolean;
+  /** That layer's rectangle, in target pixels: x, y, width and height; null for a padded one. */
+  cover: Int32Array | null;
 }
 
 /**
@@ -90,6 +95,12 @@ export interface FilterPlan {
 export interface PlanFor {
   drawing?: boolean;
   edges?: BitmapEdges;
+  /**
+   * How far in from the layer's left, top, right and bottom edges the
+   * object lies, in units, where it is not their padding: a layer that
+   * covers what can show alone (castCover), which may cut the object.
+   */
+  sides?: Box;
 }
 
 /**
@@ -196,7 +207,7 @@ export function planFilters(
   const other = [0, 0, right, bottom];
   let differsInDraws = false;
   for (const p of planned) {
-    p.box = grown.map((g) => inset - g);
+    p.box = grown.map((g, side) => (planFor.sides ? planFor.sides[side] : inset) - g);
     differsInDraws ||= readsBox(p.kind) && grown.some((g, side) => g !== other[side]);
     const growth = growthOf(p, units, drawing);
     const otherGrowth = growthOf(p, units, !drawing);
@@ -220,6 +231,8 @@ export function planFilters(
     drawing,
     differsInDraws,
     edges,
+    far: castsFar(passes),
+    cover: null,
   };
 }
 

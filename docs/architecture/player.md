@@ -94,8 +94,9 @@ and the player's paths in this document are relative to it:
   (`paints.ts`), a stale bitmap cache's shapes (`stale-shapes.ts`),
   lines stroked (`strokes.ts`) and kept by the transform they are seen
   through (`lines.ts`), masks (`masks.ts`), filters worked out into
-  passes (`filters.ts`) and a filtered object's layer and kept output
-  (`filter-layers.ts`), 3D objects' bitmaps and quads (`planes.ts`),
+  passes (`filters.ts`), a filtered object's layer and kept output
+  (`filter-layers.ts`) and what that layer covers where a filter is cast
+  far (`cast-cover.ts`), 3D objects' bitmaps and quads (`planes.ts`),
   text as items (`text.ts`) drawn with device text's runs
   (`text-items.ts`) and advanced text's glyph quads (`advanced.ts`), the
   pointer on the canvas (`pointer.ts`) and the context menu
