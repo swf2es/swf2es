@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  ArrivingMp3,
   type Mp3Frames,
   mp3Frames,
   mp3HeaderFrame,
@@ -86,4 +87,57 @@ test("bytes of another format, a header-like run in them or not, have no frames"
     new Uint8Array(4000).map((_, i) => (i * 37) & 0x7f),
   );
   assert.equal(mp3Frames(wav), null);
+});
+
+test("an MP3 read as it arrives, in pieces of any size, is the one read whole", () => {
+  const junk = new Uint8Array(600).fill(0xff);
+  const inputs = {
+    tone,
+    tagged: sound("tone-tagged.mp3"),
+    "after a tag": concat(id3(new Uint8Array(100)), long),
+    "after junk": concat(junk, tone),
+    "junk inside": concat(tone, junk, tone),
+    cut: long.subarray(0, 1000),
+    "an ID3v1 behind": concat(tone, new Uint8Array(128).fill(0x54)),
+    text: new TextEncoder().encode("not an mp3, however long it goes on and on"),
+  };
+  for (const [name, bytes] of Object.entries(inputs)) {
+    const all = mp3Frames(bytes);
+    for (const size of [1, 7, 100, 1000, bytes.length]) {
+      const arriving = new ArrivingMp3();
+      let before = 0;
+      for (let at = 0; at < bytes.length; at += size) {
+        arriving.append(bytes.subarray(at, at + size));
+        // What was there to play stays there.
+        assert.ok(arriving.whole.length >= before, name);
+        before = arriving.whole.length;
+      }
+
+      arriving.finish();
+      const what = `${name} by ${size}`;
+      assert.deepEqual(arriving.bytes, bytes, what);
+      assert.deepEqual(arriving.whole, all?.whole ?? [], what);
+      assert.deepEqual(
+        [arriving.rate, arriving.samplesPerFrame, arriving.frames],
+        all ? [all.rate, all.samplesPerFrame, all.frames] : [0, 0, 0],
+        what,
+      );
+    }
+  }
+});
+
+test("a stream's last frame is left out where something that is no sound follows it", () => {
+  const frames = (bytes: Uint8Array) => {
+    const arriving = new ArrivingMp3();
+    arriving.append(bytes);
+    arriving.finish();
+    arriving.leaveOutFollowed();
+    return [arriving.whole.length / 2, Math.round(arriving.durationMs)];
+  };
+  assert.deepEqual(frames(tone), [11, 287]);
+  assert.deepEqual(frames(concat(tone, new Uint8Array(1))), [10, 261]);
+  assert.deepEqual(frames(concat(tone, new Uint8Array(128).fill(0x54))), [10, 261]);
+  assert.deepEqual(frames(concat(tone, tone.subarray(0, 4))), [11, 287]);
+  assert.deepEqual(frames(concat(tone, tone.subarray(0, 200))), [11, 287]);
+  assert.deepEqual(frames(new Uint8Array(9)), [0, 0]);
 });
