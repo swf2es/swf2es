@@ -101,13 +101,13 @@ export class ExternalCalls implements ExternalHost {
     return code && this.codeSwfs.get(this.movie.realm.units.get(code)?.blocks[0] ?? code);
   }
 
-  /** `swf`'s code compiled: its blocks known as its own, and its URL among those that ran code. */
-  ownCode(swf: Avm1Swf): void {
-    for (const block of swf.blocks) {
+  /** `swf`'s code compiled: `blocks` known as its own, and its URL among those that ran code. */
+  ownCode(swf: Avm1Swf, blocks = swf.blocks): void {
+    for (const block of blocks) {
       this.codeSwfs.set(block, swf);
     }
 
-    if (swf.blocks.length > 0) {
+    if (blocks.length > 0) {
       this.codeUrls.add(swf.url);
     }
   }

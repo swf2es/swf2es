@@ -426,12 +426,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private main = new Avm1Swf(null, null, 0, "", 0);
   /**
-   * The bytes of each SWF whose blocks it compiled, by its blocks, which
-   * codegen may keep a copy of to compile their units, to let go as the
-   * SWF goes; and those still here.
+   * The bytes of each SWF, by its blocks, which codegen may keep a copy of
+   * to compile their units, to let go as the SWF goes; and those of the
+   * blocks it compiled still here.
    */
   private readonly codeBytes = new WeakMap<avm1.Blocks, Uint8Array>();
   private readonly codeLive = new Set<Uint8Array>();
+  /** By a SWF 5's blocks, the same as SWF 4 code (blocksOn). */
+  private readonly asSwf4 = new WeakMap<avm1.Blocks, avm1.Blocks>();
   /** Where the modules of its SWFs compiled ahead of time are looked up. */
   private readonly moduleCache: ModuleCache | null;
   private readonly swfs = new WeakMap<Library, Avm1Swf>();
@@ -1182,13 +1184,44 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** A SWF's blocks: from its module compiled ahead of time, if one was found, else compiled as they run. */
   private lazyBlocks(bytes: Uint8Array, list: ActionList): avm1.Blocks {
     const precompiled = precompiledBlocks(this.codegen, bytes, list, this.rt);
-    if (precompiled !== null) {
-      return precompiled;
+    const blocks = precompiled ?? lazyBlocks(this.codegen, bytes, list, this.rt);
+    this.codeBytes.set(blocks, bytes);
+    if (precompiled === null) {
+      this.codeLive.add(bytes);
     }
 
-    const blocks = lazyBlocks(this.codegen, bytes, list, this.rt);
-    this.codeBytes.set(blocks, bytes);
-    this.codeLive.add(bytes);
+    return blocks;
+  }
+
+  /**
+   * The blocks of `swf` as they run on `clip`: a SWF 5's clip actions run as SWF 4 code on a clip
+   * whose load failed, still at every event, but `this` and `_root` are nothing there (Flash
+   * Player 32). Those of later SWFs still find them.
+   */
+  blocksOn(clip: DisplayObject, swf: Avm1Swf): avm1.Blocks {
+    return swf.version === 5 && this.swfOf(clip).failed ? this.swf4Blocks(swf) : swf.blocks;
+  }
+
+  /** The blocks of `swf`, a SWF 5's, as SWF 4 code, made as first wanted. */
+  private swf4Blocks(swf: Avm1Swf): avm1.Blocks {
+    const known = this.asSwf4.get(swf.blocks);
+    const bytes = this.codeBytes.get(swf.blocks);
+    if (known !== undefined || bytes === undefined || swf.list === null) {
+      return known ?? swf.blocks;
+    }
+
+    // A page that may not evaluate has its module alone, whose code differs in the operations it
+    // asks for, and in that functions a handler defines, a SWF 5's still, are SWF 4's too.
+    const four = this.rt.version(4);
+    const rt: avm1.Runtime = Object.create(this.rt, { version: { value: () => four } });
+    let blocks = precompiledBlocks(this.codegen, bytes, swf.list, rt);
+    if (blocks === null) {
+      blocks = lazyBlocks(this.codegen, bytes, { ...swf.list, version: 4 }, this.rt);
+      this.codeLive.add(bytes);
+    }
+
+    this.external.ownCode(swf, blocks);
+    this.asSwf4.set(swf.blocks, blocks);
     return blocks;
   }
 

@@ -4,7 +4,12 @@
 // an ActionScript 3 SWF plays with none of its code.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type FetchRequest, platformCapabilities } from "../../../../packages/player/dist/hosts.js";
+import { ClipEvent } from "@swf2es/format";
+import {
+  type FetchRequest,
+  type FetchResult,
+  platformCapabilities,
+} from "../../../../packages/player/dist/hosts.js";
 import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
@@ -231,6 +236,65 @@ this.onEnterFrame = function () {
   await played.deliver();
   played.player.tick();
   assert.deepEqual(take(played), ["a -1 0 0 -1 -1 0x0", "b -1 0 0 -1 -1 0x0", "c 1 1 8 8 -1 2x3"]);
+});
+
+test("a SWF 5's clip actions run on as SWF 4 code on a clip whose load failed, once its answer has come", async () => {
+  // As Flash Player 32's projector runs them, a 404 coming 600 ms late: `this` and `_root` are
+  // nothing to SWF 4 code, and true is 1. A later SWF's find them.
+  for (const [version, failed] of [
+    [5, "undefined undefined 1"],
+    [6, "movieclip movieclip true"],
+    [8, "movieclip movieclip true"],
+  ] as const) {
+    const finds = `typeof this + " " + typeof _root + " " + (1 == 1)`;
+    const handler = (source: string) => [
+      ...script(source, version)(flashAssembler()).end().bytes(),
+    ];
+    let answer = (_: FetchResult) => {};
+    const played = await play(
+      `loadMovie("late.swf", "placed");`,
+      {
+        fetch: (request) =>
+          request.url.endsWith("late.swf")
+            ? new Promise((done) => {
+                answer = done;
+              })
+            : files({ "vars.txt": new TextEncoder().encode("told=1") })(request),
+      },
+      version,
+      [
+        w.sprite(1, 1, [w.showFrame(), w.end()]),
+        w.place({
+          depth: 1,
+          character: 1,
+          name: "placed",
+          clipActions: w.clipActions(version, [
+            {
+              events: ClipEvent.enterFrame,
+              actions: handler(
+                `trace(${finds}); if (_currentframe == 0) { loadVariables("vars.txt", "/placed"); }`,
+              ),
+            },
+            { events: ClipEvent.data, actions: handler(`trace("data " + ${finds});`) },
+          ]),
+        }),
+      ],
+    );
+    try {
+      const frame = async () => {
+        await played.deliver();
+        played.player.tick();
+        return take(played);
+      };
+      played.player.tick();
+      assert.deepEqual(take(played), ["movieclip movieclip true"], `SWF ${version}, waiting`);
+      answer({ bytes: null, status: 404, headers: [] });
+      assert.deepEqual(await frame(), [failed], `SWF ${version}, failed`);
+      assert.deepEqual(await frame(), [`data ${failed}`, failed], `SWF ${version}, after`);
+    } finally {
+      played.player.destroy();
+    }
+  }
 });
 
 test("a clip's _lockroot makes it the _root of the SWF loaded into it, and an ActionScript 3 SWF plays none of its code", async () => {

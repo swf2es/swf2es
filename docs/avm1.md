@@ -1906,10 +1906,21 @@ and run by its version: an imported clip's are the importer's, or the
 library's that places what it imports itself, while its frames, the clips
 in it and an imported button's actions are its own SWF's (the
 `avm1-imported-clips-swf*` cases, and Flash Player 32's plug-in for the
-pointer's and the keys' events). Its AS2 event methods run by the version
-of the SWF it shows, or where that has none (an image, the error state,
-nothing) of the SWF that placed or made it. Filling level 0 makes the SWF
-the main one, whose version and length the movie gives from then on.
+pointer's and the keys' events). On a clip whose load failed, a SWF 5's
+run on at every event, but as SWF 4 code (Flash Player 32 and the
+`avm1-failed-load-swf*` cases): `this` and `_root` are nothing there, so
+that a handler that counts in `_root` seems to have stopped, while a
+slash path still finds its variable. The player compiles those blocks
+again as SWF 4's as the first of them runs (`blocksOn`), and from a
+module compiled ahead of time takes them with SWF 4's operations. Flash
+goes further: a clip action runs by the version of the SWF its clip
+shows, whichever placed it, and one of SWF 6 or later on a failed clip as
+SWF 6 code, where here both run by their own SWF's; and SWF 4 code finds
+no `Math`, `Key` or other global, nor `_x` by its name alone, where here
+it does. A clip's AS2 event methods run by the version of the SWF it
+shows, or where that has none (an image, the error state, nothing) of the
+SWF that placed or made it. Filling level 0 makes the SWF the main one,
+whose version and length the movie gives from then on.
 
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code

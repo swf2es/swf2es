@@ -161,22 +161,36 @@ export function bindCanvasPointer(
   // False for a mouse or pen press ignored while a finger owns AVM1's
   // mouse. Ignore its release too, even if the finger lifts first.
   const pressed = new Map<number, boolean>();
-  // The mouse's or a pen's, at the point `place` last found.
-  const send = (type: "move" | "down" | "up" | "leave", e: PointerEvent) => {
+  // The mouse's or a pen's, at the point in `at`; a release of `missed`, a button let go unheard.
+  let lastX = 0;
+  let lastY = 0;
+  const send = (type: "move" | "down" | "up" | "leave", e: PointerEvent, missed?: number) => {
     if (!player.touch && (touches.size || pressed.get(e.pointerId) === false)) {
       return;
+    }
+
+    // Not a leave's: as a native drag starts, it is at the page's corner.
+    if (type !== "leave") {
+      lastX = at[0];
+      lastY = at[1];
     }
 
     const p: PointerState = {
       x: at[0],
       y: at[1],
-      button: e.button,
+      button: missed ?? e.button,
       buttons: e.buttons,
       altKey: e.altKey,
       ctrlKey: e.ctrlKey,
       shiftKey: e.shiftKey,
       time: e.timeStamp,
     };
+    // Not over the canvas, or the end of the browser's own drag, it is no click. A locked mouse is
+    // nowhere else.
+    if (missed !== undefined && !fullScreen?.mouseLock) {
+      p.canceled = true;
+    }
+
     if (type === "move" && player.pointer) {
       if (fullScreen?.mouseLock && e.pointerType === "mouse") {
         p.movementX = e.movementX;
@@ -195,8 +209,55 @@ export function bindCanvasPointer(
   // a press that held the mouse leaves it at the next move outside, as Flash's mouseLeave comes.
   // A lifted finger leaves the canvas too, as a touch: the mouse it moved stays, as Flash's does.
   let leaveNext = false;
+  // The buttons a mouse or a pen holds after presses the player was sent, by pointer, as its
+  // events' `buttons` has them. A press whose own bit is missing, as in a page's synthetic
+  // events, is not among them: such a mask says nothing of its release.
+  const holding = new Map<number, number>();
+  const hold = (e: PointerEvent) => {
+    const bit = BUTTON_BITS[e.button] ?? 0;
+    const others = (holding.get(e.pointerId) ?? 0) & ~bit;
+    holding.set(e.pointerId, others | (e.buttons & bit));
+  };
+  // The pointers whose last button was let go by `settle`: a release that comes late is the same.
+  const settled = new Set<number>();
+  // The page is never told of a release over an iframe or at the end of a native drag, but the
+  // pointer's next event lacks the button's bit: `down`, those down before that event. Flash
+  // hears a release anywhere, and outside its window it is no click. So it is let go where the
+  // pointer last was.
+  const settle = (e: PointerEvent, down = e.buttons ^ (BUTTON_BITS[e.button] ?? 0)) => {
+    const id = e.pointerId;
+    const held = holding.get(id) ?? 0;
+    const lost = held & ~down;
+    if (lost === 0) {
+      return;
+    }
+
+    const captured = !!player.pointer?.captured;
+    at[0] = lastX;
+    at[1] = lastY;
+    for (let button = 0; button < BUTTON_BITS.length; button++) {
+      if (lost & BUTTON_BITS[button]) {
+        send("up", e, button);
+      }
+    }
+
+    leaveNext ||= captured && !player.pointer?.captured;
+    holding.set(id, held & down);
+    if ((held & down) === 0) {
+      pressed.delete(id);
+      settled.add(id);
+    }
+  };
+
   const move = (e: PointerEvent) => {
     const touch = e.pointerType === "touch";
+    if (!touch) {
+      settle(e);
+      if (e.buttons) {
+        settled.delete(e.pointerId);
+      }
+    }
+
     const inside = place(e, e.width, e.height)[4];
     if (touch) {
       if (inside || pressed.has(e.pointerId)) {
@@ -209,6 +270,7 @@ export function bindCanvasPointer(
     // A button pressed or let go while another is held comes as a move that names it, as
     // pointer events chord buttons: a press or a release to the player.
     if (e.button >= 0 && (inside || pressed.has(e.pointerId))) {
+      hold(e);
       leaveNext = false;
       send(e.buttons & BUTTON_BITS[e.button] ? "down" : "up", e);
       return;
@@ -224,6 +286,7 @@ export function bindCanvasPointer(
   };
   // A press over the stage the canvas shows: in a letterbox's bars it is on no stage.
   const down = (e: PointerEvent) => {
+    settled.delete(e.pointerId);
     if (!place(e, e.width, e.height)[4]) {
       return;
     }
@@ -239,15 +302,19 @@ export function bindCanvasPointer(
     if (touch) {
       touched("down", e);
     } else {
+      hold(e);
       send("down", e);
     }
   };
   // A release over the canvas, or outside it after a press on it.
   const up = (e: PointerEvent) => {
+    settle(e);
+    holding.delete(e.pointerId);
+    const late = settled.delete(e.pointerId);
     const inside = place(e, e.width, e.height)[4];
     const ours = pressed.get(e.pointerId);
     pressed.delete(e.pointerId);
-    if (ours === false || (!inside && !ours)) {
+    if (ours === false || (!ours && (!inside || late))) {
       return;
     }
 
@@ -267,10 +334,15 @@ export function bindCanvasPointer(
     }
   };
   // The browser takes a touch back so, as for a system gesture, and the touch ends where it last
-  // was, without its tap or click. A mouse's cancel, as a native drag starts, leaves its press:
-  // its release outside still comes to the player.
+  // was, without its tap or click. A pen's press ends so too, as the pen may come back as another
+  // pointer. A mouse's cancel, as a native drag starts, leaves its press: its release outside
+  // still comes to the player, or else its next move tells of it.
   const cancel = (e: PointerEvent) => {
     if (e.pointerType !== "touch") {
+      if (e.pointerType === "pen") {
+        settle(e, 0);
+      }
+
       return;
     }
 

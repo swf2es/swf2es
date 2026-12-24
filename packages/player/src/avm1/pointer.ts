@@ -287,8 +287,8 @@ export class Avm1Pointer implements Pointer {
     // is the one made again.
     this.replaced();
     this.dragged();
-    // A canceled touch lets go without activating a button or a menu item.
-    const target = p.canceled ? null : this.pick(p.x, p.y);
+    // A canceled press lets go without activating a button or a menu item.
+    const target = p.canceled && left ? null : this.pick(p.x, p.y);
     const hovered = this.hover;
     const before = this.beforePress;
     this.beforePress = null;

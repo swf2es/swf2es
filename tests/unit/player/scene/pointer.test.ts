@@ -160,6 +160,136 @@ test("a button pressed or let go while another is held, a move as pointer events
   unbind();
 });
 
+/** A binding whose pointer keeps the left button as a player's does, and what it was told. */
+function bound(options: object = {}) {
+  const { canvas, fire } = page(100, 100);
+  const calls: string[] = [];
+  const pointer = {
+    captured: false,
+    post: (p: { x: number }) => calls.push(`post ${p.x}`),
+    flush: () => {},
+    handle: (type: string, p: { x: number; button: number; canceled?: boolean }) => {
+      calls.push(
+        `${type}${p.button > 0 ? ` ${p.button}` : ""} ${p.x}${p.canceled ? " canceled" : ""}`,
+      );
+      if (p.button === 0) {
+        pointer.captured = type === "down" || (pointer.captured && type !== "up");
+      }
+    },
+    cursor: () => "default",
+  };
+  const player = { pointer, ...options } as unknown as Player;
+  bindCanvasPointer(canvas, player, stage(0, 0, 100, 100));
+  return { fire, calls, pointer, take: () => calls.splice(0) };
+}
+
+test("a release the page never heard is let go at the pointer's next event, where it last was, as no click", () => {
+  const { fire, pointer, take } = bound();
+  const off = {};
+  // Let go over an iframe, which alone hears it, the mouse comes back over the canvas.
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 150, 0, { buttons: 1 }, off);
+  fire("pointermove", 20, 0);
+  fire("pointermove", 21, 0);
+  assert.deepEqual(take(), ["down 10", "post 150", "up 150 canceled", "post 20", "post 21"]);
+  assert.equal(pointer.captured, false);
+
+  // Or over the page around it: then it has left, as after any release outside.
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 150, 0, { buttons: 1 }, off);
+  fire("pointermove", 160, 0, {}, off);
+  fire("pointermove", 170, 0, {}, off);
+  assert.deepEqual(take(), ["down 10", "post 150", "up 150 canceled", "leave 160"]);
+
+  // A native drag cancels the mouse, which leaves for the page's corner, and ends unheard.
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 14, 0, { buttons: 1 });
+  fire("pointercancel", 0, 0);
+  fire("pointerleave", 0, 0);
+  assert.equal(pointer.captured, true);
+  fire("pointermove", 30, 0);
+  assert.deepEqual(take(), ["down 10", "post 14", "leave 0", "up 14 canceled", "post 30"]);
+
+  // The release that comes after all is not another; one of a press made outside since is one.
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 12, 0);
+  fire("pointerup", 12, 0);
+  assert.deepEqual(take(), ["down 10", "up 10 canceled", "post 12"]);
+  fire("pointermove", 13, 0, { buttons: 1 });
+  fire("pointerup", 13, 0);
+  assert.deepEqual(take(), ["post 13", "up 13"]);
+
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointerup", 10, 0);
+  assert.deepEqual(take(), ["down 10", "up 10"]);
+});
+
+test("of several buttons only the one no longer down is let go, and a release tells of the others", () => {
+  const { fire, pointer, take } = bound();
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 10, 0, { button: 2, buttons: 3 });
+  // Both held still: nothing went.
+  fire("pointermove", 11, 0, { buttons: 3 });
+  assert.deepEqual(take(), ["down 10", "down 2 10", "post 11"]);
+  fire("pointermove", 12, 0, { buttons: 2 });
+  assert.deepEqual(take(), ["up 11 canceled", "post 12"]);
+  assert.equal(pointer.captured, false);
+  fire("pointerup", 13, 0, { button: 2 });
+  assert.deepEqual(take(), ["up 2 13"]);
+
+  // The left button went unheard, and the right one, let go here, was the last.
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 10, 0, { button: 2, buttons: 3 });
+  fire("pointerup", 14, 0, { button: 2 });
+  assert.deepEqual(take(), ["down 10", "down 2 10", "up 10 canceled", "up 2 14"]);
+  assert.equal(pointer.captured, false);
+});
+
+test("events without the press's button in their mask tell of no release", () => {
+  const { fire, pointer, take } = bound();
+  fire("pointerdown", 10, 0);
+  fire("pointermove", 12, 0);
+  assert.equal(pointer.captured, true);
+  fire("pointerup", 12, 0);
+  assert.deepEqual(take(), ["down 10", "post 12", "up 12"]);
+});
+
+test("a pen's press ends as the browser cancels it, and another pointer's moves end no mouse's", () => {
+  const { fire, pointer, take } = bound();
+  const pen = { pointerType: "pen", pointerId: 5 };
+  fire("pointerdown", 10, 0, { ...pen, buttons: 1 });
+  fire("pointercancel", 0, 0, pen);
+  assert.deepEqual(take(), ["down 10", "up 10 canceled"]);
+
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 12, 0, pen);
+  assert.equal(pointer.captured, true);
+  fire("pointermove", 14, 0);
+  assert.equal(pointer.captured, false);
+});
+
+test("a finger takes AVM1's mouse once a release the page never heard is let go", () => {
+  const { fire, take } = bound();
+  const finger = { pointerType: "touch", pointerId: 9 };
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointerdown", 40, 0, finger);
+  assert.deepEqual(take(), ["down 10"]);
+  fire("pointermove", 12, 0);
+  fire("pointerdown", 40, 0, finger);
+  fire("pointerup", 40, 0, finger);
+  assert.deepEqual(take(), ["up 10 canceled", "post 12", "move 40", "down 40", "up 40"]);
+});
+
+test("a locked mouse's release the page never heard is on the stage, as any of its releases", () => {
+  const fullScreen = { mouseLock: false, onMouseLock: null, setMouseLocked: () => {} };
+  const { fire, take } = bound({ scripting: { fullScreen } });
+  // Locked once bound: these stand-ins grant no lock of their own.
+  fullScreen.mouseLock = true;
+  fire("pointerdown", 10, 0, { buttons: 1 });
+  fire("pointermove", 10, 0, { movementX: 3, movementY: 0 });
+  assert.deepEqual(take(), ["down 10", "up 10", "post 10"]);
+});
+
 test("a middle press the SWF took keeps the browser's scroll from it, over the stage alone", () => {
   const { canvas, fire } = page(100, 100);
   let taken = false;
@@ -335,7 +465,7 @@ test("pointer positions are taken within the box CSS object-fit shows the canvas
   style.objectFit = "fill";
   assert.deepEqual(press(15 + 39, 25 + 9), [10, 5]);
   const moved = calls.length;
-  fire("pointermove", 15 + 39, 25 + 9);
+  fire("pointermove", 15 + 39, 25 + 9, { buttons: 1 });
   assert.equal(calls.length, moved + 1);
   assert.deepEqual(calls.at(-1), [10, 5]);
 

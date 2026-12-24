@@ -1294,6 +1294,15 @@ test("the middle and right buttons send their own events, and a right press hear
   ]);
   equal(pointer.taken(2), true);
 
+  // Let go where the page never heard of it, it is no click.
+  lines.length = 0;
+  pointer.handle("down", { x: 10, y: 10, button: 2, buttons: 2 });
+  pointer.handle("up", { x: 10, y: 10, button: 2, buttons: 0, canceled: true });
+  assert.deepEqual(cmd("set", "a", "name", "a"), [
+    "rightMouseDown a null true 10,10 @10,10",
+    "rightMouseUp a null false 10,10 @10,10",
+  ]);
+
   // The middle button's are its own, and hearing them leaves the right's as they were.
   cmd("listen", "b", "middleClick");
   assert.deepEqual(press(1, 110, 10), [
