@@ -59,6 +59,8 @@ function copyOf(pixels: Uint32Array): Uint32Array {
  * the engine's RangeError rather than ArgumentError 2015: 64 MB at most.
  */
 const LAZY_PIXELS = 1 << 24;
+/** Past every pixel, where a store with nothing changed begins. */
+const NOWHERE = 1 << 30;
 /** No gaps, shared by every copy that leaves none. */
 const NO_GAPS: readonly PixelRect[] = [];
 /** The fewest pixels copyPixels blends in the native module rather than here. */
@@ -430,6 +432,16 @@ export class BitmapStore {
   /** Counts each change, so a texture of the store knows to upload again. */
   version = 0;
   /**
+   * Where the pixels changed since version `changedFrom`, [changedX0,
+   * changedX1) by [changedY0, changedY1): all that a texture as of that
+   * version or a later one has to upload (changedSince).
+   */
+  private changedFrom = 0;
+  private changedX0 = NOWHERE;
+  private changedY0 = NOWHERE;
+  private changedX1 = 0;
+  private changedY1 = 0;
+  /**
    * Version last read on the CPU by a script, or by an operation only the CPU
    * does, apart from texture uploads (DrawChoice): one that would bring back
    * what the GPU holds.
@@ -534,17 +546,78 @@ export class BitmapStore {
   get pixels(): Uint32Array {
     const pixels = this.writable;
     this.exposed = true;
+    // Whatever is written, a texture as of now takes the pixels whole.
+    this.countFrom(this.version + 1);
+    return pixels;
+  }
+
+  /** `pixels` to write within `area` alone, which lies within the store, and then call `changed` with. */
+  pixelsIn(area: PixelRect): Uint32Array {
+    const pixels = this.writable;
+    this.exposed = true;
+    // Marked before it is written, as a write that throws may leave some of it.
+    this.mark(area.x, area.y, area.width, area.height);
     return pixels;
   }
 
   /**
-   * `pixels` for a fill, a move or a copy of whole pixels, which the GPU does
-   * where it holds the newest (onGpu): no sign that a script reads them.
+   * `pixelsIn` for a fill, a move or a copy of whole pixels, which the GPU
+   * does where it holds the newest (onGpu): no sign that a script reads them.
    */
-  get movedPixels(): Uint32Array {
+  movedPixelsIn(area: PixelRect): Uint32Array {
     const pixels = this.fillable;
     this.exposed = true;
+    this.mark(area.x, area.y, area.width, area.height);
     return pixels;
+  }
+
+  /** Where the pixels change counted from `version` on: a texture older than that takes them whole. */
+  private countFrom(version: number): void {
+    this.changedFrom = version;
+    this.changedX0 = NOWHERE;
+    this.changedY0 = NOWHERE;
+    this.changedX1 = 0;
+    this.changedY1 = 0;
+  }
+
+  /** A rect within the store counted as changed. */
+  private mark(x: number, y: number, width: number, height: number): void {
+    if (x < this.changedX0) {
+      this.changedX0 = x;
+    }
+
+    if (y < this.changedY0) {
+      this.changedY0 = y;
+    }
+
+    if (x + width > this.changedX1) {
+      this.changedX1 = x + width;
+    }
+
+    if (y + height > this.changedY1) {
+      this.changedY1 = y + height;
+    }
+  }
+
+  /**
+   * What holds every pixel changed since `version`: null where that is not
+   * known, and for the whole store or more than two thirds of it, which
+   * converts as fast whole.
+   */
+  changedSince(version: number): PixelRect | null {
+    const { changedX0: x, changedY0: y, changedX1, changedY1 } = this;
+    if (version < this.changedFrom || changedX1 <= x || changedY1 <= y) {
+      return null;
+    }
+
+    const width = changedX1 - x;
+    const height = changedY1 - y;
+    return width * height * 3 > this.width * this.height * 2 ? null : { x, y, width, height };
+  }
+
+  /** A texture took the pixels as they are now: where they change is counted anew. */
+  changesTaken(): void {
+    this.countFrom(this.version);
   }
 
   private get writable(): Uint32Array {
@@ -578,6 +651,7 @@ export class BitmapStore {
     this.gpuFill = null;
     this.own();
     this.gpuNewer = false;
+    this.countFrom(this.version + 1);
   }
 
   /**
@@ -614,15 +688,11 @@ export class BitmapStore {
   }
 
   /**
-   * For a native kernel that only reads its input through `pixels`.
-   * Give it the store itself unless that getter would detach shared
-   * library pixels. Read them once for the duration of the call.
+   * For a native kernel that only reads its input through `pixels`, a
+   * getter that here detaches shared library pixels and takes the store
+   * for written. Read once, for the duration of the call.
    */
   get kernelSource(): BitmapSource {
-    if (!this.shared) {
-      return this;
-    }
-
     return {
       width: this.width,
       height: this.height,
@@ -731,6 +801,8 @@ export class BitmapStore {
 
       this.gpu = null;
       this.gpuNewer = false;
+      // The pixels are what they were some versions ago.
+      this.countFrom(this.version + 1);
     }
 
     return this.texels;
@@ -861,7 +933,8 @@ export class BitmapStore {
 
     const i = y * this.width + x;
     this.writable[i] = this.transparent ? premultipliedBits(argb, argb >>> 24) : argb | 0xff000000;
-    this.changed();
+    this.mark(x, y, 1, 1);
+    this.counted();
   }
 
   /** The colour set, the alpha kept as it was. */
@@ -875,7 +948,8 @@ export class BitmapStore {
     const pixels = this.writable;
     const i = y * this.width + x;
     pixels[i] = this.transparent ? premultipliedBits(rgb, pixels[i] >>> 24) : rgb | 0xff000000;
-    this.changed();
+    this.mark(x, y, 1, 1);
+    this.counted();
   }
 
   fillRect(r: PixelRect, argb: number): void {
@@ -918,7 +992,7 @@ export class BitmapStore {
         }
       }
 
-      this.changed();
+      this.changed(c);
     }
 
     BitmapStore.fillWatch?.(this, c, pixel, before);
@@ -973,23 +1047,24 @@ export class BitmapStore {
       dx + rect.width <= this.width &&
       dy + rect.height <= this.height
     ) {
-      const into = this.pixels;
+      const to = { x: dx, y: dy, width: rect.width, height: rect.height };
+      const into = this.pixelsIn(to);
       const pixels = source.readable;
       let i = 0;
       for (let y = 0; y < rect.height; y++) {
-        let to = (dy + y) * this.width + dx;
-        for (let x = 0; x < rect.width; x++, i++, to++) {
+        let at = (dy + y) * this.width + dx;
+        for (let x = 0; x < rect.width; x++, i++, at++) {
           const pixel = pixels[i];
           const a = pixel >>> 24;
           if (a === 255) {
-            into[to] = pixel;
+            into[at] = pixel;
           } else if (a !== 0) {
-            into[to] = over(scale(pixel, a), into[to]);
+            into[at] = over(scale(pixel, a), into[at]);
           }
         }
       }
 
-      this.changed();
+      this.changed(to);
       return;
     }
 
@@ -1006,7 +1081,7 @@ export class BitmapStore {
     if (!s || !d) {
       if (gaps.length) {
         this.fillGaps(gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
-        this.changed();
+        this.counted();
       }
 
       return;
@@ -1049,7 +1124,8 @@ export class BitmapStore {
     // writable pixels after copy-on-write. A plain copy between
     // opaque stores moves whole words. A mask or a transparent destination
     // reads an opaque source at alpha 255, as a draw does.
-    const into = replaces && !source.holdsAlpha && !smears ? this.movedPixels : this.pixels;
+    const into =
+      replaces && !source.holdsAlpha && !smears ? this.movedPixelsIn(d) : this.pixelsIn(d);
     const raw = replaces && !this.transparent && source.holdsAlpha;
     this.holdsAlpha ||= raw;
     const pixels =
@@ -1075,7 +1151,7 @@ export class BitmapStore {
       }
 
       this.fillGaps(gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
-      this.changed();
+      this.changed(d);
       return;
     }
 
@@ -1112,7 +1188,7 @@ export class BitmapStore {
           op,
         ).row;
         if (copied === d.height) {
-          this.changed();
+          this.changed(d);
           return;
         }
       }
@@ -1133,7 +1209,7 @@ export class BitmapStore {
         }
       }
 
-      this.changed();
+      this.changed(d);
       return;
     }
 
@@ -1214,7 +1290,7 @@ export class BitmapStore {
     }
 
     this.fillGaps(gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
-    this.changed();
+    this.changed(d);
   }
 
   /**
@@ -1266,6 +1342,7 @@ export class BitmapStore {
   ): void {
     const empty = source.transparent ? 0 : 0xff000000;
     for (const gap of gaps) {
+      const into = this.pixelsIn(gap);
       for (let y = gap.y; y < gap.y + gap.height; y++) {
         for (let x = gap.x; x < gap.x + gap.width; x++) {
           let p = empty;
@@ -1280,7 +1357,7 @@ export class BitmapStore {
           }
 
           const i = y * this.width + x;
-          this.pixels[i] = this.composite(p, this.pixels[i], mergeAlpha);
+          into[i] = this.composite(p, into[i], mergeAlpha);
         }
       }
     }
@@ -1383,10 +1460,13 @@ export class BitmapStore {
 
     // As many as there are values, row by row; the rest stay.
     this.writers++;
+    this.mark(c.x, c.y, c.width, c.height);
     try {
       return this.setValues(this.writable, c, values);
     } finally {
       this.writers--;
+      // Again, as a texture may have been made of them partway through (writers).
+      this.mark(c.x, c.y, c.width, c.height);
     }
   }
 
@@ -1420,7 +1500,7 @@ export class BitmapStore {
       setRunOf(pixels, row + done, values, k + done, n - done, this.transparent);
     }
 
-    this.changed();
+    this.changed(c);
     return count;
   }
 
@@ -1442,6 +1522,7 @@ export class BitmapStore {
     }
 
     this.writers++;
+    this.mark(c.x, c.y, c.width, c.height);
     try {
       this.setBytes(this.writable, c, bytes, at, count, littleEndian);
     } finally {
@@ -1505,7 +1586,7 @@ export class BitmapStore {
       }
     }
 
-    this.changed();
+    this.changed(c);
   }
 
   clone(): BitmapStore {
@@ -1635,8 +1716,22 @@ export class BitmapStore {
     return new BitmapStore(width, height, this.transparent, 0, pixels);
   }
 
-  /** A change: counted, and told to each Bitmap showing the store, but once a round (`noticeRound`). */
-  changed(): void {
+  /**
+   * A change, counted and told: anywhere in the store, or within `area`
+   * alone, which lies in it, so that a texture uploads no more (changedSince).
+   */
+  changed(area: PixelRect | null = null): void {
+    if (area) {
+      this.mark(area.x, area.y, area.width, area.height);
+    } else {
+      this.countFrom(this.version + 1);
+    }
+
+    this.counted();
+  }
+
+  /** A change marked: counted, and told to each Bitmap showing the store, but once a round (`noticeRound`). */
+  private counted(): void {
     this.smaller = null;
     this.mipWindow = null;
     this.version++;
@@ -1749,33 +1844,50 @@ export function rgbaOf(pixels: Uint32Array): Uint8Array {
 /**
  * rgbaOf into `out`, `pixels.length * 4` bytes or more, as a texture
  * uploaded again and again takes it; `opaque`, every alpha 255, as an
- * opaque store holding alpha draws (BitmapStore's drawable). Little-endian,
- * a pixel is a word whose red and blue swap, written whole rather than a
- * byte at a time.
+ * opaque store holding alpha draws (BitmapStore's drawable); with `part`,
+ * that part alone of a store `width` across, the rest of `out` left as it
+ * is. Little-endian, a pixel is a word whose red and blue swap, written
+ * whole rather than a byte at a time.
  */
-export function rgbaInto(pixels: Uint32Array, out: Uint8Array, opaque = false): void {
+export function rgbaInto(
+  pixels: Uint32Array,
+  out: Uint8Array,
+  opaque = false,
+  width = pixels.length,
+  part: PixelRect | null = null,
+): void {
   if (out.length < pixels.length * 4) {
     throw new RangeError(`${out.length} bytes hold no ${pixels.length} pixels`);
   }
 
   const alpha = opaque ? 0xff000000 : 0;
+  // All of them follow one another: one row.
+  const rows = part ? part.height : 1;
+  const across = part ? part.width : pixels.length;
+  const first = part ? part.y * width + part.x : 0;
   if (LITTLE_ENDIAN && out.byteOffset % 4 === 0) {
     const words = new Uint32Array(out.buffer, out.byteOffset, pixels.length);
-    for (let i = 0; i < pixels.length; i++) {
-      const p = pixels[i] | alpha;
-      words[i] = (p & 0xff00ff00) | ((p >>> 16) & 0xff) | ((p & 0xff) << 16);
+    for (let row = 0; row < rows; row++) {
+      const start = first + row * width;
+      for (let x = 0; x < across; x++) {
+        const p = pixels[start + x] | alpha;
+        words[start + x] = (p & 0xff00ff00) | ((p >>> 16) & 0xff) | ((p & 0xff) << 16);
+      }
     }
 
     return;
   }
 
-  for (let i = 0; i < pixels.length; i++) {
-    const p = pixels[i] | alpha;
-    const j = i * 4;
-    out[j] = (p >>> 16) & 0xff;
-    out[j + 1] = (p >>> 8) & 0xff;
-    out[j + 2] = p & 0xff;
-    out[j + 3] = p >>> 24;
+  for (let row = 0; row < rows; row++) {
+    const start = first + row * width;
+    for (let i = start; i < start + across; i++) {
+      const p = pixels[i] | alpha;
+      const j = i * 4;
+      out[j] = (p >>> 16) & 0xff;
+      out[j + 1] = (p >>> 8) & 0xff;
+      out[j + 2] = p & 0xff;
+      out[j + 3] = p >>> 24;
+    }
   }
 }
 

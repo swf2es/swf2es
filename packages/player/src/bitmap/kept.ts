@@ -32,7 +32,8 @@ export function drawKept(
   }
 
   const opaque = store.transparent ? 0 : 0xff000000;
-  const into = store.pixels;
+  const area = { x, y, width, height };
+  const into = store.pixelsIn(area);
   const at = y * store.width + x;
   switch (mode) {
     case "add":
@@ -59,7 +60,7 @@ export function drawKept(
     }
   }
 
-  store.changed();
+  store.changed(area);
 }
 
 /** Two channels at a time, each sum's ninth bit filling it to 255. */

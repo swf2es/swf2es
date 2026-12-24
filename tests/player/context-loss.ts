@@ -234,6 +234,12 @@ for (const plan of ["tttltttrtt", "ttltrtltrtt", "ttlstrtstt", "tltttrsttltrt"])
   assert.equal(await playLosingContextPlan(swf, plan), null, plan);
 }
 
+// A bitmap written in part, uploaded so by the renderer that kept its context, and whole by the
+// other after a loss: written before it, while lost, and in the frames after.
+for (const plan of ["tetetltetrtetet", "teetleterettetltrett"]) {
+  assert.equal(await playLosingContextPlan(swf, plan), null, `edited ${plan}`);
+}
+
 // Lost inside the renderer's own work, where a program that would not link threw: at the first
 // frame's links as the SWF starts, flagged lost at once (k), or as a GPU process that dies, its
 // statuses false and its logs empty a task before the context is flagged lost (c); at the

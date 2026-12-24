@@ -331,7 +331,13 @@ whose entries go once unused for their idle frames:
   geometries merge, holds what it did.
 - **Textures** (`textures.ts`): bitmaps, device text, gradients, their
   pixels uploaded and then let go of on the CPU
-  (`webgl/gpu-textures.ts`).
+  (`webgl/gpu-textures.ts`). One changed in part is uploaded in part
+  (`Textures.setPart`): a glyph new to a page of the device font's, and
+  what a script wrote of a BitmapData since its last upload, which its
+  store keeps as the box around it (`BitmapStore.changedSince`), up to
+  two thirds of the store, past which converting it whole is as fast. A
+  write that names no box and a draw on the GPU have the whole of it
+  uploaded, as a lost context does.
 - **Kept outputs** (`keeps.ts`): the layers kept from one frame to the
   next, as Flash keeps a filtered object's bitmap while nothing in it
   changed.

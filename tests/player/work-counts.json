@@ -16,7 +16,7 @@
     "subDraws": 27792,
     "clears": 391,
     "bitmapSamples": 11381760,
-    "jsCalls": 1414091
+    "jsCalls": 1414719
   },
   "icons-later": {
     "cpuDraws": 1,
@@ -35,7 +35,7 @@
     "subDraws": 407,
     "clears": 317,
     "bitmapSamples": 693120,
-    "jsCalls": 151798
+    "jsCalls": 152357
   },
   "icons-at-once": {
     "cpuDraws": 139,
@@ -54,7 +54,7 @@
     "subDraws": 117,
     "clears": 103,
     "bitmapSamples": 1386240,
-    "jsCalls": 287568
+    "jsCalls": 288549
   },
   "icons-again": {
     "cpuDraws": 0,
@@ -73,7 +73,7 @@
     "subDraws": 4012,
     "clears": 2420,
     "bitmapSamples": 2867200,
-    "jsCalls": 409668
+    "jsCalls": 411348
   },
   "canvas-shown": {
     "cpuDraws": 0,
@@ -92,7 +92,7 @@
     "subDraws": 243,
     "clears": 160,
     "bitmapSamples": 143360,
-    "jsCalls": 29707
+    "jsCalls": 29787
   },
   "canvas-read": {
     "cpuDraws": 40,
@@ -102,7 +102,7 @@
     "readTogether": 0,
     "readForNothing": 0,
     "texUploads": 80,
-    "texUploadBytes": 7866880,
+    "texUploadBytes": 38400,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -111,7 +111,7 @@
     "subDraws": 43,
     "clears": 40,
     "bitmapSamples": 143360,
-    "jsCalls": 29864
+    "jsCalls": 30104
   },
   "canvas-scratched": {
     "cpuDraws": 0,
@@ -130,7 +130,7 @@
     "subDraws": 165,
     "clears": 80,
     "bitmapSamples": 8960,
-    "jsCalls": 27051
+    "jsCalls": 27128
   },
   "text-retyped-device": {
     "cpuDraws": 0,
@@ -263,7 +263,7 @@
     "subDraws": 45,
     "clears": 20,
     "bitmapSamples": 0,
-    "jsCalls": 109591
+    "jsCalls": 109588
   },
   "tested": {
     "cpuDraws": 0,
@@ -282,7 +282,7 @@
     "subDraws": 45,
     "clears": 20,
     "bitmapSamples": 0,
-    "jsCalls": 785448
+    "jsCalls": 785451
   },
   "pointed": {
     "cpuDraws": 0,
@@ -330,7 +330,7 @@
     "readTogether": 0,
     "readForNothing": 0,
     "texUploads": 80,
-    "texUploadBytes": 49154560,
+    "texUploadBytes": 204160,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
@@ -339,6 +339,6 @@
     "subDraws": 45,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 46328
+    "jsCalls": 46688
   }
 }
