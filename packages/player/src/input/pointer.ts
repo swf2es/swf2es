@@ -32,7 +32,10 @@ export interface PointerState {
   shiftKey?: boolean;
   /** When, in milliseconds, which tells a double click from two clicks. */
   time?: number;
-  /** A release the browser took back, as a touch it turned into a scroll: no click. */
+  /**
+   * A release the browser took back, as a touch it turned into a scroll, or
+   * never told of, as a mouse's over an iframe: no click.
+   */
   canceled?: boolean;
 }
 
@@ -837,7 +840,7 @@ export class PointerInput implements Pointer {
 
     if (target) {
       this.send(`${name}MouseUp`, target, p, false);
-      if (target === this.pressedOther[button]) {
+      if (target === this.pressedOther[button] && !p.canceled) {
         this.send(`${name}Click`, target, p, false);
       }
     }

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import { Player } from "../../../../packages/player/dist/player.js";
+import { mouseMovie } from "../../../avm1-input.ts";
 import { DRAG_STEPS, DRAGS_ALONE, dragsMovie } from "../../../avm1-picks.ts";
 
 import { rectPath } from "../../../player/cases/common.ts";
@@ -54,6 +55,39 @@ test("a press reaches other buttons only where it and they track as a menu's, as
     }
 
     assert.deepEqual(lines, DRAGS_ALONE);
+  } finally {
+    player.destroy();
+  }
+});
+
+test("a press let go unheard is released outside, and only the left button's leaves what it is on", async () => {
+  const wasm = await WebAssembly.compile(
+    await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const lines: string[] = [];
+  const avm1 = new Avm1(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    realTime: null,
+    audio: null,
+  });
+  const player = new Player(mouseMovie("b"), null, avm1);
+  try {
+    await player.start();
+    const at = { x: 10, y: 10 };
+    player.pointer?.handle("move", at);
+    player.pointer?.handle("down", { ...at, button: 0 });
+    player.pointer?.handle("down", { ...at, button: 2 });
+    lines.length = 0;
+    assert.deepEqual([avm1.input.keyIsDown(1), avm1.input.keyIsDown(2)], [true, true]);
+
+    player.pointer?.handle("up", { ...at, button: 2, canceled: true });
+    assert.deepEqual([avm1.input.keyIsDown(1), avm1.input.keyIsDown(2)], [true, false]);
+    assert.deepEqual(lines.splice(0), []);
+
+    player.pointer?.handle("up", { ...at, button: 0, canceled: true });
+    assert.equal(avm1.input.keyIsDown(1), false);
+    player.pointer?.handle("move", { x: 12, y: 10 });
+    assert.deepEqual(lines, ["b:up", "b:out", "b:outside", "b:move:12,10", "b:over"]);
   } finally {
     player.destroy();
   }

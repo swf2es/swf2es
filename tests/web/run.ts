@@ -3335,6 +3335,131 @@ check("the primary touch drives AVM1 mouse listeners and buttons", async (evalua
   }
 });
 
+check(
+  "a release over an iframe, or at a native drag's end, lets go of the button as the mouse comes back, with no click",
+  async (evaluate, send) => {
+    const steps: Record<
+      string,
+      [press: string[], out: string[], back: string[], dropped: string[]]
+    > = {
+      "touch-avm1.swf": [
+        ["tap:down", "tap:press"],
+        ["tap:move:230,30", "tap:dragOut"],
+        ["tap:up", "tap:outside", "tap:move:12,10", "tap:over"],
+        ["tap:up", "tap:out", "tap:outside", "tap:move:22,10", "tap:over"],
+      ],
+      // As Flash Player 32 sends them for a release outside its window.
+      "touch.swf": [
+        ["mouseDown a 10,10 true null"],
+        [
+          "mouseMove stage 230,30 true null",
+          "mouseOut a 230,30 true null",
+          "rollOut a 230,30 true null",
+        ],
+        [
+          "mouseUp stage 230,30 false null",
+          "mouseMove a 12,10 false null",
+          "rollOver a 12,10 false null",
+          "mouseOver a 12,10 false null",
+        ],
+        ["mouseUp a 20,10 false null", "mouseMove a 22,10 false null"],
+      ],
+    };
+    for (const [src, [press, out, back, dropped]] of Object.entries(steps)) {
+      const [left, top] = await call<[number, number]>(
+        evaluate,
+        `window.taps = [], window.record = s => taps.push(s), touchPlayer("/web-test/${src}")`,
+      );
+      // Beside the player, a page of its own, which hears what the mouse does over it.
+      await call(
+        evaluate,
+        `new Promise((done) => {
+          const frame = document.createElement("iframe");
+          frame.id = "beside";
+          frame.style.cssText = "position:fixed;border:0;width:100px;height:60px;left:${left + 200}px;top:${top}px";
+          frame.srcdoc = "<body>";
+          frame.onload = () => {
+            window.hearing = new AbortController();
+            const heard = { capture: true, signal: hearing.signal };
+            window.releases = [];
+            for (const [name, page] of [["page", window], ["frame", frame.contentWindow]]) {
+              page.addEventListener("pointerup", () => releases.push(name), heard);
+            }
+            window.drags = [];
+            for (const type of ["pointercancel", "dragend"]) {
+              addEventListener(type, () => drags.push(type), heard);
+            }
+            done(true);
+          };
+          document.body.append(frame);
+        })`,
+      );
+      const log = () =>
+        call<string[]>(evaluate, src === "touch.swf" ? "touchLog()" : "taps.splice(0)");
+      const mouse = async (type: string, x: number, y: number, buttons = 0) => {
+        await send("Input.dispatchMouseEvent", {
+          type,
+          x: left + x,
+          y: top + y,
+          button: type === "mouseMoved" && buttons === 0 ? "none" : "left",
+          buttons,
+          clickCount: type === "mouseMoved" ? 0 : 1,
+        });
+        return log();
+      };
+      const held = () =>
+        call<boolean[]>(
+          evaluate,
+          `(({ pointer, avm1 }) => [pointer.captured, !!avm1?.input.keyIsDown(1)])(document.getElementById("touch").player)`,
+        );
+      try {
+        await mouse("mouseMoved", 10, 10);
+        assert.deepEqual(await mouse("mousePressed", 10, 10, 1), press, src);
+        assert.deepEqual(await mouse("mouseMoved", 230, 30, 1), out, src);
+        assert.deepEqual(await mouse("mouseReleased", 230, 30), [], src);
+        assert.deepEqual(await call<string[]>(evaluate, "releases.splice(0)"), ["frame"]);
+        assert.equal((await held())[0], true);
+        assert.deepEqual(await mouse("mouseMoved", 12, 10), back, src);
+        assert.deepEqual(await held(), [false, false]);
+        await mouse("mousePressed", 12, 10, 1);
+        assert.equal((await mouse("mouseReleased", 12, 10)).length, 2, `${src}: a click after it`);
+
+        // The canvas dragged as an image, dropped beside the player.
+        await call(
+          evaluate,
+          `document.getElementById("touch").shadowRoot.querySelector("canvas").draggable = true`,
+        );
+        await send("Input.setInterceptDrags", { enabled: true });
+        await mouse("mousePressed", 12, 10, 1);
+        await mouse("mouseMoved", 14, 10, 1);
+        await mouse("mouseMoved", 20, 10, 1);
+        for (const type of ["dragEnter", "dragOver", "drop"]) {
+          await send("Input.dispatchDragEvent", {
+            type,
+            x: left + 230,
+            y: top + 100,
+            data: { items: [], dragOperationsMask: 1 },
+          });
+        }
+
+        assert.deepEqual(await log(), [], src);
+        assert.deepEqual(await call<string[]>(evaluate, "drags"), ["pointercancel", "dragend"]);
+        assert.equal((await held())[0], true);
+        assert.deepEqual(await mouse("mouseMoved", 22, 10), dropped, src);
+        assert.deepEqual(await held(), [false, false]);
+      } finally {
+        await send("Input.setInterceptDrags", { enabled: false });
+        await call(
+          evaluate,
+          `hearing.abort(), document.getElementById("beside").remove(), delete window.record,
+          delete window.taps, delete window.hearing, delete window.releases, delete window.drags,
+          touchDestroy(), true`,
+        );
+      }
+    }
+  },
+);
+
 check("destroyed players release their compilers", async (evaluate, send) => {
   await send("HeapProfiler.collectGarbage");
   await send("HeapProfiler.collectGarbage");
