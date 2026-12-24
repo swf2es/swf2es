@@ -244,16 +244,19 @@ bitmap.
 
 `node tests/player/run.ts --browser firefox` plays the same cases in the
 Firefox that playwright-core pins, against the same references and
-tolerances (`tests/player/firefox.ts`). It is not in CI yet. `chrome.ts`'s
-`withPage` opens the page there where its options say so, by Playwright's
-API, as Firefox has no DevTools protocol: what needs that (heap counts,
-CPU profiles, stopping a script) fails and says so. `--drawer` is Chrome's
-alone, its limits measured on SwiftShader.
+tolerances (`tests/player/firefox.ts`). `chrome.ts`'s `withPage` opens the
+page there where its options say so, by Playwright's API, as Firefox has
+no DevTools protocol: what needs that (heap counts, CPU profiles, stopping
+a script) fails and says so. `--drawer` is Chrome's alone, its limits
+measured on SwiftShader.
 
 Mesa's llvmpipe draws its WebGL, on the CPU, and the run stops before the
 first case where another renderer answers. That takes more than
 `LIBGL_ALWAYS_SOFTWARE`, which only Mesa heeds: where NVIDIA's driver is
-installed too, Mesa's EGL has to be named. llvmpipe runs on one thread. On
+installed too, Mesa's EGL has to be named. Firefox finds what GL there is
+through an X display, headless too: where there is none, as in CI, it
+blocks WebGL, and the run goes under `xvfb-run -a`. llvmpipe runs on one
+thread. On
 several, `blitFramebuffer` copied its source as it was before the draws
 just made into it, and the nested blends came out wrong and not twice the
 same; the same cases are right in Chrome on the same rasterizer. A texture
@@ -265,6 +268,11 @@ Flash drew them, each with why and with what it reports, word for word. A
 listed case that passes, or fails otherwise, fails the run, so that a
 mended one leaves the list. Six of the seven are llvmpipe's rounding: Chrome
 draws the same pixels on Mesa's lavapipe.
+
+CI plays them in thirds, in a job that does not fail the run while it is
+new: a failing one shows as failed among a PR's checks, and in its log.
+The pixels the list counts are the same on Mesa 26.1.1 and 26.2.4; the
+job's log names the runner's, which moves with its packages.
 
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig

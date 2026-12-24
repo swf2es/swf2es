@@ -72,7 +72,8 @@ node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrom
                               # frames (--shard: every n-th from the i-th, as CI splits them)
 node tests/player/run.ts --browser firefox [--shard i/n] [case...]   # the same in playwright-core's
                               # Firefox, on Mesa's software GL (it refuses another): the cases it draws
-                              # apart are in firefox-gaps.ts, and must differ just as listed (not in CI)
+                              # apart are in firefox-gaps.ts, and must differ just as listed (with no
+                              # X display, under xvfb-run -a, as in CI)
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
                               # (SWF2ES_FLASH_FRESH=1: not from oracle/out/flash's cache)
 node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]
