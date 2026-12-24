@@ -4,7 +4,7 @@
 // so that no change has a drawing made anew whole for each thing drawn into
 // it, nor drawn a thing at a time. Work, not time, so that a slow CI runner
 // counts the same. What does go through all of itself is not held here: one
-// long line, or one outline, drawn on by lineTo.
+// outline of a fill, drawn on by lineTo.
 //
 //   node tests/player/growing-counts.ts [shape...]
 import assert from "node:assert/strict";
@@ -29,7 +29,12 @@ const MOST: Record<string, Record<string, GrowingWork>> = {
     mask: { contours: 18, lineNumbers: 0, sentBytes: 2_000, draws: 22 },
   },
   strokes: { stage: { contours: 0, lineNumbers: 420, sentBytes: 11_000, draws: 4 } },
-  path: { mask: { contours: 18, lineNumbers: 0, sentBytes: 15_000, draws: 140 } },
+  trail: { stage: { contours: 0, lineNumbers: 280, sentBytes: 15_000, draws: 21 } },
+  faint: { stage: { contours: 0, lineNumbers: 290, sentBytes: 15_500, draws: 44 } },
+  path: {
+    stage: { contours: 0, lineNumbers: 205, sentBytes: 8_500, draws: 42 },
+    mask: { contours: 18, lineNumbers: 0, sentBytes: 15_000, draws: 140 },
+  },
   one: {
     stage: { contours: 18, lineNumbers: 0, sentBytes: 23_000, draws: 70 },
     mask: { contours: 18, lineNumbers: 0, sentBytes: 23_000, draws: 140 },

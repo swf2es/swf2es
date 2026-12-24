@@ -1932,6 +1932,17 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Lines drawn on by every frame, hundreds of segments that cross, each drawn once: kept in
+    // stretches as they grow, and drawn through them as a mask (scripts/GrowingLines.as).
+    name: "growing-lines",
+    swf: (abc) => bare(abc, 1, "GrowingLines", 256, 128),
+    script: "GrowingLines",
+    frames: 80,
+    capture: [2, 30, 80],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "line-scale-modes",
     swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
     script: "LineScaleModes",

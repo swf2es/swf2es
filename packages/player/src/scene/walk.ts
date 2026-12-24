@@ -522,14 +522,11 @@ export function walkObject(
       key[2] = by ? by[2] : c;
       key[3] = by ? by[3] : d;
       key[4] = least;
-      // A layer with a painted line in pieces, each textured by its paint as a fill's part is.
-      const painted = layerLines.painted;
-      const lines = painted
-        ? null
-        : view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
-      const pieces = !painted
-        ? null
-        : view.lineCache.pieces(layers[i], key, by ? null : lineBy, opaque, layerLines);
+      // A layer with a painted line in pieces, each textured by its paint as a fill's part is, and
+      // one that grows.
+      const drawn = view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
+      const lines = drawn ? drawn.handle : null;
+      const pieces = drawn ? drawn.pieces : null;
       // Stroked to nothing, or not built, which a later frame tries again.
       if (!lines && !pieces?.length) {
         view.unkept++;
@@ -565,12 +562,17 @@ export function walkObject(
       // No lines, so pieces, as the check above found.
       const drawnPieces = pieces as readonly LinePiece[];
       for (let j = 0; j < drawnPieces.length; j++) {
-        const { part, handle } = drawnPieces[j];
+        const { part, handle, through } = drawnPieces[j];
         // Kept while drawn, even with no texture yet, as a fill's part is.
         view.geometries.use(handle.id);
+        for (let k = 0; through && k < through.length; k++) {
+          view.geometries.use(through[k].id);
+        }
+
         const stopColor = stopColorOf(part, color);
         const texture = part.paint ? view.paints.paintTexture(part, stopColor) : null;
-        if (part.paint && !texture) {
+        // A line through a mask is left out where one more masks nothing, not its rectangle drawn.
+        if ((part.paint && !texture) || (through && view.masks.full)) {
           view.unkept++;
           continue;
         }
@@ -602,6 +604,17 @@ export function walkObject(
           view.textures.use(texture.id);
         }
 
+        // Its long lines' union, as a mask (grown-lines.ts), which no span copies.
+        if (through) {
+          view.unkept++;
+          const first = view.masks.maskBegin(view.scene);
+          for (let k = 0; k < through.length; k++) {
+            view.scene.draw(through[k].id, placed, NORMAL);
+          }
+
+          view.masks.maskUse(view.scene, first);
+        }
+
         view.scene.draw(
           handle.id,
           drawRow,
@@ -609,6 +622,9 @@ export function walkObject(
           texture?.id ?? -1,
           texture ? paintSampler(part, smoothing) | (radial ? RADIAL_FILL : 0) : 0,
         );
+        if (through) {
+          view.masks.popMask(view.scene);
+        }
       }
     }
   }

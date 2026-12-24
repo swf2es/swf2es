@@ -41,7 +41,9 @@ of each kind of object is in modules of its own under
   serves the current frame.
 - `fills.ts` and `strokes.ts`: fills tessellated, and lines built, by
   `@swf2es/native/render`, a layer in one call; `lines.ts` keeps a
-  layer's lines by the stretch they were built for;
+  layer's lines by the stretch they were built for, and
+  `grown-fills.ts` and `grown-lines.ts` take apart those of a drawing
+  that grows on every frame, so that only its end is built anew;
 - `shapes.ts`: a shape layer's fills and meshes as geometries, its
   bitmap fills merged where they sample alike;
 - `stale-shapes.ts`: a Shape's stale bitmap cache, which Flash shows for

@@ -3,14 +3,16 @@
 // is seen through, found again
 // by a hash of the transform's numbers, and kept while the geometries keep
 // them, within a budget of vertices for those not drawn lately. A layer
-// with a line filled with a paint is kept in pieces (LinePiece).
+// with a line filled with a paint is kept in pieces (LinePiece), and so is
+// one of long lines that a script goes on drawing (grown-lines.ts).
 import { type Geometries, type GeometryHandle, IDLE_FRAMES } from "@swf2es/render";
 import type { ShapeLayer } from "../display/shapes.js";
 import { evenWidth, scalesEvenly } from "../display/stretch.js";
 import { same } from "../display/value-lists.js";
 import type { FillTessellator } from "./fills.js";
+import { GrownLines, longLines } from "./grown-lines.js";
 import { type Part, type PartPaint, strokePart } from "./shapes.js";
-import { layerStrokes } from "./strokes.js";
+import { type LineKey, layerStrokes } from "./strokes.js";
 
 /**
  * The vertices kept lines may hold before those drawn neither this frame
@@ -46,7 +48,8 @@ function mixHash(h: number, x: number): number {
  * A layer's lines as of its `version`: whether they all scale
  * both ways (scalesEvenly), what the layer brings to its object's settled
  * stretch (evenWidth), whether any of a colour is of whole alpha, whether
- * any is filled with a paint, and their entries by their key's hash.
+ * any is filled with a paint, whether they are long and changed since they
+ * were first drawn, and their entries by their key's hash.
  */
 export interface LayerLines {
   version: number;
@@ -54,36 +57,35 @@ export interface LayerLines {
   width: number;
   whole: boolean;
   painted: boolean;
+  growing: boolean;
   byHash: Map<number, LineEntry[]>;
 }
 
 /**
- * A part of a painted layer's lines, drawn in order: each run of lines of
- * a colour, and each line of a paint, textured (strokePart). Its paint, not
- * its geometry, whose arrays the registry lets go of once on the GPU.
+ * A part of a painted or growing layer's lines, drawn in order: each run of
+ * lines of a colour, each line of a paint, textured (strokePart), and each
+ * stretch of a line. Its paint, not its geometry, whose arrays the registry
+ * lets go of once on the GPU.
  */
 export interface LinePiece {
   part: PartPaint;
   handle: GeometryHandle;
+  /** What the geometry, a rectangle around them, is drawn through as a mask: a long line's stretches. */
+  through: readonly GeometryHandle[] | null;
 }
 
-/**
- * A layer's lines as stroked through the linear transform (a b c d), at
- * least `least` wide, as wide as `by` makes them (a 9-slice's line space)
- * or null; their geometry, and the layer's version they were made for.
- */
-interface LineEntry {
-  a: number;
-  b: number;
-  c: number;
-  d: number;
-  least: number;
-  by: number[] | null;
-  /** Drawn at whole alpha, where lines of whole alpha may overlap themselves (layerStrokes). */
-  opaque: boolean;
-  /** The lines' geometry, or for a painted layer null and its pieces. */
+/** A layer's lines as drawn: their geometry, or null and their pieces, or none of either. */
+export interface DrawnLines {
+  readonly handle: GeometryHandle | null;
+  readonly pieces: readonly LinePiece[] | null;
+}
+
+/** A layer's lines as stroked through its key, and the layer's version they were made for. */
+interface LineEntry extends LineKey, DrawnLines {
   handle: GeometryHandle | null;
   pieces: LinePiece[] | null;
+  /** What keeps the pieces of a layer that grows, for what it gains. */
+  grown: GrownLines | null;
   version: number;
   /**
    * Its layer's lines and its key's hash there, which hold no layer; its
@@ -133,12 +135,14 @@ export class LineCache {
         width: 0,
         whole: false,
         painted: false,
+        growing: false,
         byHash: new Map(),
       };
       this.byLayer.set(layer, lines);
     }
 
     if (lines.version !== version) {
+      lines.growing = lines.version >= 0 && longLines(layer);
       lines.version = version;
       lines.even = scalesEvenly(layer);
       lines.width = evenWidth(layer);
@@ -161,9 +165,11 @@ export class LineCache {
    * `layer`'s lines through the linear transform `key[0]` to `key[3]` (a b
    * c d), at least `key[4]` (least) wide, drawn opaque or not: stroked
    * again for another transform, screen or version of the layer, the old
-   * ones kept while drawn as the geometries keep them. A layer of no painted
-   * line (LayerLines' painted); `layerLines`, where given, is what `of` gave
-   * for the layer.
+   * ones kept while drawn as the geometries keep them; null where they were
+   * not built, which a later frame may try again. `layerLines`, where given,
+   * is what `of` gave for the layer. The key's numbers come in a typed
+   * array: passed one by one, each would be boxed on every frame of every
+   * line.
    */
   take(
     layer: ShapeLayer,
@@ -171,33 +177,7 @@ export class LineCache {
     by: readonly number[] | null,
     drawnOpaque: boolean,
     layerLines?: LayerLines,
-  ): GeometryHandle | null {
-    return this.entry(layer, key, by, drawnOpaque, layerLines)?.handle ?? null;
-  }
-
-  /** As take, a painted layer's lines in their pieces, in order; null for none. */
-  pieces(
-    layer: ShapeLayer,
-    key: Float64Array,
-    by: readonly number[] | null,
-    drawnOpaque: boolean,
-    layerLines?: LayerLines,
-  ): readonly LinePiece[] | null {
-    return this.entry(layer, key, by, drawnOpaque, layerLines)?.pieces ?? null;
-  }
-
-  /**
-   * The entry take and pieces read, stroked if it was not, or its geometries
-   * were let go of. Its key's numbers come in a typed array: passed one by
-   * one, each would be boxed on every frame of every line.
-   */
-  private entry(
-    layer: ShapeLayer,
-    key: Float64Array,
-    by: readonly number[] | null,
-    drawnOpaque: boolean,
-    layerLines?: LayerLines,
-  ): LineEntry | null {
+  ): DrawnLines | null {
     const a = key[0];
     const b = key[1];
     const c = key[2];
@@ -250,7 +230,9 @@ export class LineCache {
       return known;
     }
 
-    if (known) {
+    // What is kept of a layer that grows stays, its last stretch apart.
+    const grown = lines.growing ? (known?.grown ?? this.growing(key, by, opaque)) : null;
+    if (known && (!grown || known.grown !== grown)) {
       this.release(known);
     }
 
@@ -258,7 +240,15 @@ export class LineCache {
     let handle: GeometryHandle | null = null;
     let pieces: LinePiece[] | null = null;
     let vertices = 0;
-    if (lines.painted) {
+    if (grown) {
+      if (!grown.update(layer)) {
+        grown.release();
+        return null;
+      }
+
+      pieces = grown.pieces;
+      vertices = grown.vertices;
+    } else if (lines.painted) {
       const built = this.paintedPieces(layer, a, b, c, d, least, by, opaque);
       // Not built, as where no instance could be made: none kept, so that a later frame asks again.
       if (!built) {
@@ -282,6 +272,7 @@ export class LineCache {
       this.vertices += vertices - known.vertices;
       known.handle = handle;
       known.pieces = pieces;
+      known.grown = grown;
       known.version = version;
       known.vertices = vertices;
       known.usedAt = frame;
@@ -301,6 +292,7 @@ export class LineCache {
         opaque,
         handle,
         pieces,
+        grown,
         version,
         within: lines,
         hash,
@@ -318,6 +310,21 @@ export class LineCache {
     }
 
     return known;
+  }
+
+  /** What keeps the stretches of a layer that grows, through a key as take has it. */
+  private growing(key: Float64Array, by: readonly number[] | null, opaque: boolean): GrownLines {
+    const [a, b, c, d, least] = key;
+    const own = by ? by.slice(0, 4) : null;
+    return new GrownLines(this.geometries, this.tessellator.lines, {
+      a,
+      b,
+      c,
+      d,
+      least,
+      by: own,
+      opaque,
+    });
   }
 
   /**
@@ -366,6 +373,7 @@ export class LineCache {
         pieces.push({
           part: { paint: painted, mesh },
           handle: this.geometries.add(part.geometry),
+          through: null,
         });
         vertices += part.geometry.positions.length / 2;
       }
@@ -388,8 +396,15 @@ export class LineCache {
     }
 
     for (let i = 0; e.pieces && i < e.pieces.length; i++) {
-      if (!this.geometries.alive(e.pieces[i].handle)) {
+      const { handle, through } = e.pieces[i];
+      if (!this.geometries.alive(handle)) {
         return false;
+      }
+
+      for (let j = 0; through && j < through.length; j++) {
+        if (!this.geometries.alive(through[j])) {
+          return false;
+        }
       }
     }
 
@@ -412,6 +427,7 @@ export class LineCache {
 
   /** The geometries `e` holds let go of, those still kept. */
   private release(e: LineEntry): void {
+    e.grown?.release();
     if (e.handle && this.geometries.alive(e.handle)) {
       this.geometries.remove(e.handle.id);
     }
