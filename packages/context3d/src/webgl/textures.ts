@@ -14,6 +14,10 @@ export interface TextureState {
   framebuffer: WebGLFramebuffer | null;
   depthBuffer: WebGLRenderbuffer | null;
   dirty: boolean;
+  /** Whether what was drawn into it is yet to be halved into its smaller levels (halveDrawn). */
+  halvingDue: boolean;
+  /** Whether a draw has read its smaller levels, which are then made as soon as it is drawn into. */
+  mipsRead: boolean;
   face: number;
   mipFramebuffer: WebGLFramebuffer | null;
   depthAttached: boolean;

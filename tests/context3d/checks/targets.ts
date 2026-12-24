@@ -1,3 +1,5 @@
+import type { Program3D, Texture3D } from "@swf2es/context3d";
+
 import { check, color, create, rejects, shader } from "./context.ts";
 
 export async function renderTargets() {
@@ -372,6 +374,138 @@ export async function cubeTargets() {
     c.dispose();
     other.backend.dispose();
     check(live.size === 0 && other.live.size === 0, "cube target teardown leaked GPU resources");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+}
+
+/**
+ * A texture drawn into has all its levels, as AIR makes them as the drawing ends, though they
+ * are made only once a draw reads them or an upload replaces one, and from then on each time.
+ */
+export async function targetLevels() {
+  const owned = create();
+  const { backend: c, gl, live } = owned;
+  const inspect = gl.createFramebuffer();
+  const generate = gl.generateMipmap;
+  let halved = 0;
+  gl.generateMipmap = (target: number) => {
+    halved++;
+    generate.call(gl, target);
+  };
+  const made = (times: number, message: string) => check(halved === times, message);
+  try {
+    c.configure(32, 32);
+    const vertices = c.createBuffer(3, 4);
+    vertices.upload([-1, -1, 0.5, 1, 3, -1, 0.5, 1, -1, 3, 0.5, 1], 0, 3);
+    const indices = c.createBuffer(3, 0);
+    indices.upload([0, 1, 2], 0, 3);
+    c.setVertex(0, vertices, 0, "float4");
+    // The texture read at a place, at its full size alone or between its levels.
+    const reader = (mip: number) => {
+      const fragment = shader(true);
+      const code = new DataView(fragment.buffer);
+      code.setUint32(7, 0x28, true);
+      code.setUint32(27, (mip << 24) | 5, true);
+      const program = c.createProgram();
+      program.upload(shader(false), fragment);
+      return program;
+    };
+    const plain = reader(0);
+    const mipped = reader(1);
+    c.setConstants("fragment", 0, [0.5, 0.5, 0, 1], 1);
+    const show = (texture: Texture3D, program: Program3D) => {
+      c.setRenderTarget(null);
+      c.clear(0, 0, 0, 1);
+      c.setProgram(program);
+      c.setTexture(0, texture);
+      c.draw(indices, 0, 1);
+      const handle = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture;
+      const shown = color(c.read(), 16, 16, 32);
+      c.setTexture(0, null);
+      return { handle, shown };
+    };
+    const pixel = new Uint8Array(4);
+    const levels = (texture: Texture3D, handle: WebGLTexture) => {
+      const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, inspect);
+      const colors: string[] = [];
+      for (let level = 0; level < texture.levels; level++) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, handle, level);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        colors.push(color(pixel, 0, 0, 1));
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+      return colors.join(" ");
+    };
+    const paint = (texture: Texture3D, red: number, green: number, blue: number) => {
+      c.setRenderTarget(texture);
+      c.clear(red, green, blue, 1);
+      c.setRenderTarget(null);
+    };
+
+    const texture = c.createTexture(8, 8);
+    for (let i = 0; i < 4; i++) {
+      paint(texture, 1, 0, 0);
+      check(show(texture, plain).shown === "ffff0000", "a target read at full size changed");
+    }
+    made(0, "levels no draw reads were made");
+
+    // An upload of one level leaves the others as drawn: those below it, and those above.
+    texture.upload(new Uint32Array(4 * 4).fill(0xff0000ff), 1);
+    made(1, "an upload did not make the drawn levels first");
+    let { handle, shown } = show(texture, plain);
+    check(shown === "ffff0000", "an upload of a smaller level changed the drawing");
+    check(
+      levels(texture, handle) === "ffff0000 ff0000ff ffff0000 ffff0000",
+      "an upload changed other levels than its own",
+    );
+    paint(texture, 0, 1, 0);
+    texture.uploadBytes(new Uint8Array(8 * 8 * 4).fill(255), 0);
+    ({ handle } = show(texture, plain));
+    check(
+      levels(texture, handle) === "ffffffff ff00ff00 ff00ff00 ff00ff00",
+      "an upload over the drawing changed its smaller levels",
+    );
+
+    // The first draw that filters between levels makes them, and later drawings at once.
+    paint(texture, 0, 0, 1);
+    halved = 0;
+    ({ handle, shown } = show(texture, mipped));
+    check(shown === "ff0000ff", "a mipped read of a drawing");
+    made(1, "a mipped read did not make the levels");
+    check(
+      levels(texture, handle) === "ff0000ff ff0000ff ff0000ff ff0000ff",
+      "a mipped read made wrong levels",
+    );
+    check(show(texture, mipped).shown === "ff0000ff", "a second mipped read");
+    made(1, "levels were made twice");
+    for (let i = 0; i < 3; i++) {
+      paint(texture, 1, 1, 0);
+      made(i + 2, "levels a draw reads were not made as the drawing ended");
+      check(show(texture, mipped).shown === "ffffff00", "a mipped read of a later drawing");
+      made(i + 2, "a read made levels already made");
+    }
+
+    // A streaming texture drawn from its third level is drawn from the first once drawn into.
+    const streaming = c.createTexture(8, 8, false, "bgra", 2);
+    streaming.upload(new Uint32Array(2 * 2).fill(0xff0000ff), 2);
+    streaming.upload(new Uint32Array(1).fill(0xff0000ff), 3);
+    check(show(streaming, mipped).shown === "ff0000ff", "a streaming texture's smaller levels");
+    paint(streaming, 0, 1, 0);
+    ({ handle, shown } = show(streaming, mipped));
+    check(shown === "ff00ff00", "a streaming texture drawn into");
+    check(
+      levels(streaming, handle) === "ff00ff00 ff00ff00 ff00ff00 ff00ff00",
+      "a streaming texture drawn into kept smaller levels",
+    );
+
+    check(gl.getError() === gl.NO_ERROR, "target levels polluted GL state");
+    return { passed: true };
+  } finally {
+    gl.generateMipmap = generate;
+    gl.deleteFramebuffer(inspect);
+    c.dispose();
+    check(live.size === 0, "target levels leaked GPU resources");
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }
