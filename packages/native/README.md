@@ -620,9 +620,9 @@ const view = new RenderView({ width, height, fillTessellator: tessellator.tessel
 A `Tessellator` compiles the module as it is made, and throws where the
 host refuses it. The player keeps its paint and draw order, and passes
 every contour of a fill together, using even-odd or non-zero winding, with
-non-zero for masks; a fill the tessellator refuses is left out, resolved
-once with the rest of the layer (`scene/fills.ts`, `resolveFills`), so
-nothing retries it. Dynamic drawings and morph ratios construct new
+non-zero for masks; a fill the tessellator refuses is left out and counted
+(`scene/shapes.ts`, `unsupported.fills`), which one that covers nothing is
+not, and tried again only once the layer's geometries expire. Dynamic drawings and morph ratios construct new
 results when their contents change. A fill alone, `tessellate(contours,
 nonZero)`, takes flattened polygons, for other hosts.
 

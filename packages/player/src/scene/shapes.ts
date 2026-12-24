@@ -34,6 +34,11 @@ export const unsupported = {
   /** Blend modes no blend is drawn for, a Pixel Bender shader's, drawn as normal. */
   blendModes: 0,
   filters: 0,
+  /**
+   * Fills the tessellator refused, left out: a coordinate not finite, more points than it takes,
+   * or no memory even for its rows (@swf2es/native). One that covers nothing is not counted.
+   */
+  fills: 0,
 };
 
 /**
@@ -437,9 +442,6 @@ function fillParts(
   // A drawing used as a mask fills non-zero, whatever its winding (fills.ts, resolveFills).
   // Read below before the tessellator is called again, so borrowed from it.
   const geometries = resolveFills(layer, masking, tessellator, true);
-  if (outcome) {
-    outcome.refused = geometries.includes(null);
-  }
   const out = new Gathered();
   for (let i = 0; i < layer.fills.length; i++) {
     const { fill } = layer.fills[i];
@@ -458,9 +460,13 @@ function fillParts(
     out.open(textured);
     const color = textured ? WHITE : vertexColor(fill.type === "solid" ? fill.color : 0xffff0000);
 
-    // A fill refused, or of nothing, adds no vertex.
     const geometry = geometries[i];
-    if (geometry && geometry.vertices.length > 0) {
+    if (!geometry) {
+      unsupported.fills++;
+      if (outcome) {
+        outcome.refused = true;
+      }
+    } else if (geometry.vertices.length > 0) {
       const { vertices, indices, indexOffset = 0 } = geometry;
       out.reserve(vertices.length / 2, indices.length);
       out.add(vertices, indices, indexOffset, color, how, i);

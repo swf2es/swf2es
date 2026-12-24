@@ -82,7 +82,9 @@ at, the module fills itself by bands: each horizontal band between vertices and
 crossings filled as disjoint trapezoids under its winding rule
 (`bands.zig`). A fill that crosses itself some 200,000 times or more, for
 which memory runs out either way, is filled in evenly spaced rows, whose
-number has a bound, not its crossings (`rows.zig`, `dear-fills`). The module is required: there is no JS path for fills,
+number has a bound, not its crossings (`rows.zig`, `dear-fills`). A fill
+refused even so, as of coordinates not finite, is left out and counted
+(`scene/shapes.ts`, `unsupported.fills`). The module is required: there is no JS path for fills,
 lines or BitmapData's convolution. No overlapping paint is needed, including for translucent fills,
 gradients, bitmaps and masks (`crossing-fills`, `crossing-cones`). A
 Graphics drawing used as a stencil mask fills non-zero regardless of
