@@ -331,6 +331,44 @@ Two habits keep long runs from taking the machine down:
   virtual memory limit breaks WebAssembly, which reserves far more
   address space than it uses.
 
+## Counting the player's work
+
+A change can have the player do a hundred times the work and draw the
+same pixels: a drawing tessellated whole for each piece added to it, or
+small bitmaps read back from the GPU a wait each. Three tests of
+`pnpm test` count work in Chrome, never time, so that a slow or busy
+machine gives the answer a fast one does:
+
+- `tests/player/draw-counts.ts`: what steady scenes ask of GL a frame;
+- `tests/player/growing-counts.ts`: one more piece in a drawing of 2,000;
+- `tests/player/work-counts.ts`: small scenes of what games do, a capture
+  in tiles, small bitmaps drawn and read, a bitmap painted on, text that
+  changes, a timeline that stands still in the web element with and
+  without its performance meter, and a crowd of 400 clips moved, tested
+  and pointed at. It holds the draws into bitmaps each side made, the
+  waits for the GPU and the pixels they read, what was sent to it, the
+  glyphs, contours and lines made, and the functions called.
+
+The first and the last keep their counts in a JSON file beside them,
+which may only go down: one that rises fails with the scene, the count,
+the old and the new figure. `--update` writes the file, for a change that
+lowers a count, or raises one on purpose and says why; `--runs N` shows
+that a count is the same each time.
+
+What would make a count vary is taken from the page (`work.ts`,
+`startWork` in `page.ts`). Its clock and timers move only by the frames,
+and by what a scene says a draw on the CPU and a wait for the GPU take,
+from which the automatic drawer then learns as it does from measured
+times. The device font is a made-up one, the renderer calls itself a GPU,
+each scene has a document of its own, and the checked build's second
+walks are off. The functions called come from V8's coverage, exact but
+moved by any refactoring and by collections, so they alone may be up to
+half as many again as in the file. What they do not see is a loop that
+calls nothing.
+
+A new scene comes with a trial, as a shortcut's check does: break the
+player as the change it guards against would, and see it fail.
+
 ## Fuzzing the compiler
 
 The JIT compiles whatever bytes a SWF holds, so codegen must reject any
