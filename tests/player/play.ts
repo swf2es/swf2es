@@ -74,7 +74,8 @@ function localSandbox(bytes: Uint8Array): string {
  * `trace`, the errors nothing caught into `uncaught`, and, played from
  * `fileUrl` (`file:///name.swf`, as Flash played it from disk), that URL
  * and its sandbox. `scripting` is the Scripting made with them, and its
- * System.gc calls go into `collections`, for playFrames.
+ * System.gc calls go into `collections`, for playFrames. `release` plays
+ * it as the release player, for a benchmark timed against Flash's.
  */
 export function scriptingOptions(
   bytes: Uint8Array,
@@ -84,12 +85,13 @@ export function scriptingOptions(
   fileUrl: string | undefined,
   air: boolean,
   collections: Collections,
+  release = false,
 ): ScriptingOptions {
   return {
     // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
     print: (line) => trace.push(...line.split(/\r|\n/)),
     // The debugger player, as adl is and as Ruffle's traces were recorded: errors carry their text.
-    debugger: true,
+    debugger: !release,
     url: fileUrl,
     sandboxType: fileUrl && !air ? localSandbox(bytes) : undefined,
     // A navigateToURL to "_self" would take the page itself away.

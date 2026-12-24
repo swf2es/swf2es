@@ -63,6 +63,11 @@ export interface PlayerJob {
   /** getTimer and timers by the wall clock, as a benchmark times itself, not by the frames. */
   realTime?: boolean;
   /**
+   * Played as the release player, which its web page has, as a benchmark is timed: the debugger
+   * one's natives each have a frame of their own for its stack traces, which its calls pay for.
+   */
+  release?: boolean;
+  /**
    * Its SharedObjects kept in memory from these files, by key, rather than
    * in the page's localStorage, and what they come to given back in the
    * result's `storage`; "previous" for those the job before it ended with,
@@ -574,6 +579,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               apiVersion: job.apiVersion,
               draw: job.draw,
               realTime: job.realTime,
+              release: job.release,
               storage: storage ? base64s(storage) : undefined,
               debugLog: job.debugLog,
               stage3D: job.stage3D,

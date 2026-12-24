@@ -347,6 +347,7 @@ async function scriptingFor(
     apiVersion = "latest",
     logFetch = false,
     realTime = false,
+    release = false,
     collections = { asked: false },
     storage,
     debugLog = false,
@@ -364,6 +365,8 @@ async function scriptingFor(
     logFetch?: boolean;
     /** getTimer and timers by the wall clock, as a benchmark needs, not by the frames. */
     realTime?: boolean;
+    /** Played as the release player rather than the debugger one (scriptingOptions). */
+    release?: boolean;
     /** Where its System.gc calls go, for playFrames. */
     collections?: Collections;
     /** Where its SharedObjects are kept: the page's localStorage by default. */
@@ -418,6 +421,7 @@ async function scriptingFor(
     fileUrl,
     air,
     collections,
+    release,
   );
   const scripting: Scripting = new Scripting(codegen, {
     ...options,
@@ -808,6 +812,8 @@ interface RunSwfOptions {
   draw?: boolean;
   /** getTimer and timers by the wall clock rather than the frames (scriptingFor). */
   realTime?: boolean;
+  /** Played as the release player (chrome.ts's PlayerJob). */
+  release?: boolean;
   /** Its SharedObjects' files to start from, base64 by key, kept in memory and given back. */
   storage?: Record<string, string>;
   /** Played as Flash Player's debug projector logs (chrome.ts's PlayerJob). */
@@ -836,6 +842,7 @@ async function runSwf(
     apiVersion = "latest",
     draw = false,
     realTime = false,
+    release = false,
     measure = false,
     storage: files,
     debugLog = false,
@@ -873,6 +880,7 @@ async function runSwf(
       apiVersion,
       logFetch,
       realTime,
+      release,
       collections,
       storage: kept?.storage,
       debugLog,

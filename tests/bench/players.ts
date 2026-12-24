@@ -506,6 +506,8 @@ async function playSwf2es(swf: Uint8Array, bench: string): Promise<Played> {
         draw: drawn,
         antialias: drawn,
         realTime,
+        // As the web element plays it, and as adl plays it with -nodebug.
+        release: true,
         stage3D,
       },
     ],
