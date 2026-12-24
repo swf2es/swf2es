@@ -16,7 +16,7 @@ import {
 import type { Runtime } from "../runtime.js";
 import { BIND_Method, boundKey, methodKey, type Traits } from "../traits.js";
 import { AS3, conversion, type Natives, plain } from "./define.js";
-import { cos, sin } from "./sine.js";
+import { sineNatives } from "./sine.js";
 
 const SAFE_RADIX_LIMIT = 9007199254740992;
 
@@ -234,16 +234,28 @@ export function numberToExponential(n: number, digits: number): string {
 }
 
 // Math, and Number's copies of it.
-for (const name of ["abs", "acos", "asin", "atan", "ceil", "exp", "floor", "log", "sqrt", "tan"]) {
+for (const name of [
+  "abs",
+  "acos",
+  "asin",
+  "atan",
+  "ceil",
+  "cos",
+  "exp",
+  "floor",
+  "log",
+  "sin",
+  "sqrt",
+  "tan",
+]) {
   const f = (Math as unknown as Record<string, (x: number) => number>)[name];
   const native = (rt: Runtime) => (x: Value) => f(rt.toNumber(x));
   numberNatives[`Math.${name}`] = native;
   numberNatives[`Number.${name}`] = native;
 }
+Object.assign(numberNatives, sineNatives(Math));
 
 for (const prefix of ["Math", "Number"]) {
-  numberNatives[`${prefix}.sin`] = (rt) => (x: Value) => sin(rt.toNumber(x));
-  numberNatives[`${prefix}.cos`] = (rt) => (x: Value) => cos(rt.toNumber(x));
   // As MathUtils::round, floor(x + 0.5): never -0, as JavaScript's is for -0.5 to -0.
   numberNatives[`${prefix}.round`] = (rt) => (x: Value) => {
     const r = Math.round(rt.toNumber(x));

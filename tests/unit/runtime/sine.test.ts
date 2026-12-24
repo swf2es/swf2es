@@ -1,9 +1,9 @@
 // AS3's Math.sin and Math.cos (natives/sine.ts) against the exact values,
-// worked out in whole numbers of 2^-400.
+// worked out in whole numbers of 2^-400, and which engines are given them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { numberNatives } from "../../../packages/runtime/dist/avm2/natives/number.js";
-import { cos, sin } from "../../../packages/runtime/dist/avm2/natives/sine.js";
+import { sineNatives } from "../../../packages/runtime/dist/avm2/natives/sine.js";
 
 const BITS = 400n;
 const ONE = 1n << BITS;
@@ -57,6 +57,18 @@ function off(got: number, exact: bigint): number {
   const place = 2 ** (Math.floor(Math.log2(Math.abs(got))) - 52);
   return Math.abs(Number(((exactly(got) - exact) << 64n) / exactly(place))) / 2 ** 64;
 }
+
+const nearest = (exact: bigint) => Number(exact) / 2 ** Number(BITS);
+
+/** An engine of the slow kind, whatever node's own is: every result the nearest double. */
+const slow = {
+  sin: (x: number) => nearest(exactSine(exactly(x))),
+  cos: (x: number) => nearest(exactSine(exactly(x) + PI / 2n)),
+};
+const rt = { toNumber: Number } as never;
+const own = sineNatives(slow);
+const sin = own["Math.sin"](rt) as (x: unknown) => number;
+const cos = own["Math.cos"](rt) as (x: unknown) => number;
 
 let seed = 1;
 const random = () => {
@@ -129,10 +141,36 @@ test("angles without a sine of their own, and those left to the engine", () => {
   }
 });
 
-test("Math and Number have them, of anything as a number", () => {
-  const rt = { toNumber: Number } as never;
+test("an engine that always gives the nearest double has them in Math and Number", () => {
+  assert.deepEqual(Object.keys(own).sort(), ["Math.cos", "Math.sin", "Number.cos", "Number.sin"]);
+  assert.equal(own["Number.sin"](rt)("2"), sin(2));
+  assert.equal(own["Number.cos"](rt)("2"), cos(2));
+});
+
+test("an engine a last digit off at any one of the angles asked keeps its own", () => {
+  const asked: ["cos" | "sin", number][] = [];
+  const noted = (name: "cos" | "sin") => (x: number) => {
+    asked.push([name, x]);
+    return slow[name](x);
+  };
+  sineNatives({ sin: noted("sin"), cos: noted("cos") });
+  assert.equal(asked.length, 16);
+  for (const [name, angle] of asked) {
+    const off = (x: number) => slow[name](x) * (x === angle ? 1 + 2 ** -52 : 1);
+    assert.deepEqual(sineNatives({ ...slow, [name]: off }), {});
+  }
+});
+
+test("node's own are taken unless they always give the nearest double", () => {
+  const angles = Array.from({ length: 3000 }, () => (random() - 0.5) * 200);
+  const always = angles.every((x) => Math.sin(x) === slow.sin(x) && Math.cos(x) === slow.cos(x));
+  assert.deepEqual(Object.keys(sineNatives(Math)), always ? Object.keys(own) : []);
+
+  const taken = always ? { sin, cos } : Math;
   for (const owner of ["Math", "Number"]) {
-    assert.equal(numberNatives[`${owner}.sin`](rt)("2"), sin(2));
-    assert.equal(numberNatives[`${owner}.cos`](rt)("2"), cos(2));
+    for (const x of [...angles, "2", 1e9, NaN]) {
+      assert.ok(Object.is(numberNatives[`${owner}.sin`](rt)(x), taken.sin(Number(x))));
+      assert.ok(Object.is(numberNatives[`${owner}.cos`](rt)(x), taken.cos(Number(x))));
+    }
   }
 });

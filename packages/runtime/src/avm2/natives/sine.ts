@@ -1,14 +1,46 @@
-// Math.sin and Math.cos, worked out here rather than by the engine: Chrome's
-// (159) take 18 ns a call whatever the angle, over half the frame of a script
-// that turns 20,000 sprites, and these 7 to 12. A result is within 0.52 of a
-// unit in its last place, so it is the nearest double but for one in 500 or
-// so, whose last digit is one off, as one in 30 is of AIR's, of Firefox's and
-// of older Chromes'.
+// AS3's Math.sin and Math.cos for the engines whose own always give the
+// nearest double and are slow at it: Chrome 159's take 27 to 30 ns a call
+// whatever the angle, against 13 to 14 here, and were over half the frame of a
+// script that turns 20,000 sprites. A result here is within 0.52 of a unit in
+// its last place: the nearest double but for one in 500 or so. AIR's miss it
+// once in 30, as do those of Firefox and node 24, which are kept: they are
+// quicker than these, or about as quick, at the angles of a turn or two.
 //
 // An angle is k steps of pi / 64 and what is left, r, at most half a step.
 // The step's sine and cosine are in a table, r's are short polynomials, and
 // sin(a + r) = sin a cos r + cos a sin r gives the angle's, without a branch
 // for a processor to guess wrong.
+
+import type { Value } from "../descriptors.js";
+import type { Natives } from "./define.js";
+
+/**
+ * Angles and their nearest sines, all but half way between two doubles, to
+ * 1 / 40,000 of a unit in the last place. The quick engines give the other
+ * double for each, and one that rounds only nearly right would for half.
+ */
+const SINES = [
+  [40.6061, 0.23245833464837692],
+  [60.7367, -0.8656461703459793],
+  [13.8614, 0.9622166540788136],
+  [93.6421, -0.5693209236234839],
+  [13.0576, 0.4717102595953599],
+  [37.0194, -0.6285689349542015],
+  [10.8774, -0.9930255411707344],
+  [98.7669, -0.9813816885848553],
+];
+
+/** The same for cosines. */
+const COSINES = [
+  [91.6783, -0.8407588291972538],
+  [81.2291, 0.8994403703826642],
+  [71.1425, -0.4409575726620332],
+  [71.6911, -0.8443041581173448],
+  [8.9781, -0.9018871036255692],
+  [36.3683, 0.23768755484397955],
+  [55.7285, 0.6820985372880725],
+  [20.9434, -0.49952272339414133],
+];
 
 /** sin(k pi / 64) for k from 0 to 32, each as its nearest double and what that leaves. */
 // biome-ignore format: a row for each step
@@ -104,11 +136,27 @@ function sine(x: number, ahead: number): number {
   );
 }
 
-export function sin(x: number): number {
+function sin(x: number): number {
   // -0's sine is -0, which the sums would lose.
   return x > -50000 && x < 50000 && x !== 0 ? sine(x, 0) : Math.sin(x);
 }
 
-export function cos(x: number): number {
+function cos(x: number): number {
   return x > -50000 && x < 50000 ? sine(x, 32) : Math.cos(x);
+}
+
+/** Math's and Number's sin and cos from here where `engine`'s own are the slow kind, else none. */
+export function sineNatives(engine: Pick<Math, "cos" | "sin">): Natives {
+  const natives: Natives = {};
+  if (
+    SINES.every(([x, nearest]) => engine.sin(x) === nearest) &&
+    COSINES.every(([x, nearest]) => engine.cos(x) === nearest)
+  ) {
+    for (const prefix of ["Math", "Number"]) {
+      natives[`${prefix}.sin`] = (rt) => (x: Value) => sin(rt.toNumber(x));
+      natives[`${prefix}.cos`] = (rt) => (x: Value) => cos(rt.toNumber(x));
+    }
+  }
+
+  return natives;
 }
