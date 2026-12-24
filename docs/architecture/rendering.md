@@ -605,6 +605,20 @@ and where it is, and takes the box of a hit alone. So nothing is paid for
 the picture but that note, and it is the same with no renderer attached,
 and for each of the frames a host catches up at once.
 
+A script that tests a full container asks of what is near the point: each
+container under it keeps the bounds of all that a test could find in it,
+in its own space (`display/test-bounds.ts`), and one far from the point in
+both places is passed over, with all in it. They are bounds of their own,
+as what a test meets is what is drawn, not what a SWF recorded of a
+shape's or a text's size. They are worked out once two pictures in a row
+had the container as it is, as what changes on most frames costs less gone
+through than measured, and stand until something in it changes, by the
+marks the pointer's pick goes by ([input](input.md)). Nothing is passed
+over that is in no picture, nor of what moved once a test has made a
+picture of something, which it may be found by. A 3D object, whose plane
+moves with what is above it, leaves its container no bounds, and one
+clipped by a mask keeps those of all it holds.
+
 Not reproduced: AVM1's `_droptarget`, which goes by the picture in Flash
 and by where things are here; 3D objects, tested where they are; the
 picture a first test makes of what lies under the object it hits; an

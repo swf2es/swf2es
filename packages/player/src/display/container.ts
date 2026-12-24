@@ -14,6 +14,7 @@ import {
   parentage,
   scriptWork,
 } from "./displayobject.js";
+import type { Rect } from "./geometry.js";
 import { reparenting } from "./picture.js";
 import type { Library } from "./timeline.js";
 import type { WalkList } from "./walk.js";
@@ -45,6 +46,13 @@ export class Container extends DisplayObject {
    * has never been long enough to keep.
    */
   walk: WalkList | null = null;
+  /**
+   * Where a script's shape test may find anything in it, in its own space,
+   * and when that was worked out, on the clock of pictures: it stands until
+   * something in it changes (test-bounds.ts, pickChangedAt).
+   */
+  testBounds: Rect | null = null;
+  testBoundsAt = 0;
   /** Counts the children put on the list, for removeAtDepth to see whether a listener put one back. */
   protected puts = 0;
 

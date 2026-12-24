@@ -30,6 +30,7 @@ import {
   type Rect,
 } from "../display/geometry.js";
 import { ownBounds } from "../display/own-bounds.js";
+import { pictures } from "../display/picture.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the
@@ -83,6 +84,10 @@ const own = (d: DisplayObject): Pick => (mouseEnabled(d) && !isMainRoot(d) ? d :
  * must find the same: the checked build's tests set it (Scripting.checkPicks).
  */
 export const pickChecks = { on: false };
+
+/** The clock of pictures as the last pick moved it, and the one before. */
+let pickedAt = 0;
+let pickedBefore = 0;
 
 /** Each sprite's hitArea. */
 const hitAreas = new WeakMap<DisplayObject, DisplayObject>();
@@ -139,7 +144,9 @@ export function pointerTarget(
   // the object's own drawing of it in its own, which the pick carries down
   // the list from parent to child, making no matrix per object.
   const probe = probeAt(x, y, stage, quality);
-  const picks = pickWork.picks++;
+  const twoAgo = pickedBefore;
+  pickedBefore = pickedAt;
+  pickedAt = ++pictures.clock;
   // Off for the checked build's pick again in full.
   let pruned = true;
 
@@ -238,11 +245,7 @@ export function pointerTarget(
     // Nothing under it reaches the point: most of a crowded list is passed
     // over so. Bounds are worked out only for what stood still over the
     // last two picks: what changes on most frames costs less gone through.
-    if (
-      pruned &&
-      (!d.pickStale || d.pickChangedAt < picks - 1) &&
-      !nearRect(pickBounds(d), lx, ly)
-    ) {
+    if (pruned && (!d.pickStale || d.pickChangedAt < twoAgo) && !nearRect(pickBounds(d), lx, ly)) {
       return null;
     }
 

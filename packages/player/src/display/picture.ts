@@ -14,9 +14,18 @@ import type { ShapeCharacter } from "./timeline.js";
  * picture any more, and nothing at all is from `lostAt` on, until the
  * stage is drawn again. One for every player on the page, as pickWork is:
  * another's frame, drawn between a timer of this one's and its next frame,
- * has what the timer moved count as drawn there.
+ * has what the timer moved count as drawn there. `drawnBefore` is the
+ * `drawnAt` of the picture before the last, and `testedAt` when a script's
+ * test last noted a picture made for it (FirstTest).
  */
-export const pictures = { clock: 1, drawnAt: 0, flushedAt: 0, lostAt: 0 };
+export const pictures = {
+  clock: 1,
+  drawnAt: 0,
+  drawnBefore: 0,
+  flushedAt: 0,
+  lostAt: 0,
+  testedAt: 0,
+};
 
 /**
  * The stage is drawn: at the end of a frame, `stage`'s, whether a host
@@ -24,6 +33,7 @@ export const pictures = { clock: 1, drawnAt: 0, flushedAt: 0, lostAt: 0 };
  * Flash draws between frames.
  */
 export function pictureDrawn(stage: DisplayObject | null = null): void {
+  pictures.drawnBefore = pictures.drawnAt;
   pictures.drawnAt = pictures.clock++;
   if (stage?.movedAt === UNDRAWN) {
     stage.movedAt = 0;
@@ -39,10 +49,14 @@ export function picturesFlushed(): void {
   pictures.flushedAt = ++pictures.clock;
 }
 
-/** BitmapData.draw of `d`, which goes from the picture itself with all in it. */
+/**
+ * BitmapData.draw of `d`, which goes from the picture itself with all in
+ * it: a change that test bounds do not stand for (test-bounds.ts).
+ */
 export function pictureTaken(d: DisplayObject): void {
   picturesFlushed();
   d.unpictured();
+  d.pickChanged(false);
 }
 
 /** A script set the quality, `changed` or to what it was: for another, Flash lets go of every picture. */
@@ -113,8 +127,14 @@ export function redrawing(d: DisplayObject, drawing: Drawing): void {
   d.firstTest = null;
 }
 
+/** The clock as a test notes the picture made for it, which moves past it. */
+export function pictureMade(): number {
+  pictures.testedAt = pictures.clock++;
+  return pictures.testedAt;
+}
+
 /** In the picture where it is. */
-const SAME = 0;
+export const SAME = 0;
 /** Where it was when the stage was last drawn, but not drawn then, hidden or of alpha 0: in no picture. */
 export const HIDDEN = 1;
 /** In the picture, but not where it is by now. */
