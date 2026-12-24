@@ -6,10 +6,13 @@ import { canvasFonts, type DeviceFontProvider } from "./device-fonts.js";
 /** A SWF's embedded fonts: DefineFont through 3, by name. */
 export class FontSet {
   private readonly byName = new Map<string, Font[]>();
+  /** Counts its fonts, for a text laid out before one came. */
+  added = 0;
 
   constructor(readonly deviceFonts?: DeviceFontProvider) {}
 
   add(font: Font): void {
+    this.added++;
     const fonts = this.byName.get(font.name);
     if (fonts) {
       fonts.push(font);

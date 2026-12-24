@@ -137,6 +137,15 @@ its trailing space (one ending at the room's edge fits), or between
 characters for a word longer than the line. When wrapping words containing
 tabs, Flash can choose different line breaks.
 
+Changed text is laid out from the last line that still stands (`layoutText`,
+`text/layout.ts`), so that a character written to the end of a long log
+costs its last lines, not all of them. Each line keeps how much of the text
+it was found by, the word that did not fit on it included, and stands while
+those characters and their formats are the same, the field's width too where
+it wraps or aligns by it. Both layouts share the lines before, and the
+device font's runs made of them for drawing (`scene/text.ts`) are kept with
+them.
+
 A tab advances to the first explicit stop past the pen, relative to the
 paragraph's left margin. After the last stop it takes no room. Default
 stops form a grid from the field's edge, four average character widths

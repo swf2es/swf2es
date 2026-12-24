@@ -69,6 +69,12 @@ package
 					field = TextField(getChildAt(0));
 					act = append;
 					break;
+				case "text-long-device":
+				case "text-long-embedded":
+					field = TextField(getChildAt(0));
+					fill();
+					act = append;
+					break;
 				case "text-new-glyphs":
 					field = TextField(getChildAt(0));
 					act = appendNew;
@@ -206,6 +212,22 @@ package
 		private function retype():void
 		{
 			field.text = "abc " + "abacbcca".substr(step % 8) + " bca";
+		}
+
+		/** Lines and paragraphs of a log, 600 characters, that more is written to the end of. */
+		private function fill():void
+		{
+			var text:String = "";
+			while (text.length < 600)
+			{
+				text += text.length % 7 ? "cab " : "abca bac";
+				if (text.length % 11 == 0)
+				{
+					text += "\n";
+				}
+			}
+
+			field.text = text.substr(0, 600);
 		}
 
 		/** A story typed out, over lines that wrap. */
