@@ -14,10 +14,16 @@ export const UNSURE = 0;
 
 /**
  * How far a contour that turns one way may turn the other in all, in
- * radians: the joints of its curves do by their last bits, and an
- * outline's by the rounding of its points.
+ * radians, and how far from upright an edge that goes neither way across
+ * may lean: the joints of curves and the sides between them do by their
+ * last bits. What such a contour winds the other way about is no wider than
+ * that share of its length, a hundredth of a pixel in 1,000; a needle that
+ * dents and crosses itself may do so.
  */
-const TURN_BACK = 0.02;
+const LAST_BITS = 1e-5;
+
+/** Turned back by less than this is straight back: no two edges upright but for LAST_BITS lie farther apart. */
+const STRAIGHT_BACK = 4 * LAST_BITS;
 
 /** The least a contour goes on by before it is said to turn, in pixels: less is a sum's last bits. */
 const STEP = 1e-6;
@@ -167,7 +173,7 @@ function look(path: Path): Wound {
     return NOTHING;
   }
 
-  const known = !back && !twisted && swings <= 2 && Math.min(clockwise, counter) <= TURN_BACK;
+  const known = !back && !twisted && swings <= 2 && Math.min(clockwise, counter) <= LAST_BITS;
   const sense = known ? (clockwise > counter ? CLOCKWISE : COUNTER) : UNSURE;
   return { sense, length: path.length, x0, y0, x1, y1 };
 }
@@ -195,7 +201,7 @@ function step(px: number, py: number): void {
 /** The turn from the way the pen came to (`ex`, `ey`). */
 function turn(ex: number, ey: number): void {
   // Straight up or down but for a sum's last bits is neither way across.
-  const way = Math.abs(ex) > TURN_BACK * Math.abs(ey) ? Math.sign(ex) : 0;
+  const way = Math.abs(ex) > LAST_BITS * Math.abs(ey) ? Math.sign(ex) : 0;
   if (way !== 0 && way !== across) {
     swings += across === 0 ? 0 : 1;
     across = way;
@@ -209,7 +215,7 @@ function turn(ex: number, ey: number): void {
   const ahead = dx * ex + dy * ey;
   // Its sine, which past a right angle would tell less than the angle is.
   const sine = Math.abs(cross) / Math.sqrt((dx * dx + dy * dy) * (ex * ex + ey * ey));
-  const angle = ahead < 0 && sine > TURN_BACK ? 1 : sine;
+  const angle = ahead < 0 && sine > STRAIGHT_BACK ? 1 : sine;
   back ||= ahead < 0 && angle < 1;
   if (cross > 0) {
     clockwise += angle;
