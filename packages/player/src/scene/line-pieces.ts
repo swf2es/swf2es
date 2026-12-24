@@ -1,14 +1,18 @@
-// A layer's lines taken apart, so that a line a script draws on from frame
-// to frame is not stroked anew from its beginning for each segment: kept in
-// stretches of so many numbers, of which only the last changes. Stretches
-// of whole alpha are drawn one after another, their overlaps unseen. A
-// translucent or painted line is one union however often it crosses itself,
-// and libtess2 takes a third of a second over that of 2,000 crossing
-// segments: there the stretches, triangles that may overlap, are a mask,
-// and one rectangle around them is drawn through it in the line's paint.
+// A layer's lines taken apart, where one geometry of them all will not do:
+// a painted line has a texture of its own, and one that a script draws on
+// from frame to frame is not stroked anew from its beginning for each
+// segment, but kept in stretches of so many numbers, of which only the last
+// changes. Lines of whole alpha are drawn one after another, their overlaps
+// unseen. A translucent or painted line is one union however often it
+// crosses itself, and libtess2 takes a third of a second over that of 2,000
+// crossing segments, and ten seconds over 1,000 chords of a small square, to
+// run out of memory: such a line (dear), whether it grows or not, is
+// triangles that may overlap, as a mask, and one rectangle around them is
+// drawn through it in the line's paint.
 import type { Geometries, GeometryData, GeometryHandle } from "@swf2es/render";
 import type { Path, ShapeLayer, Stroke } from "../display/shapes.js";
 import type { LineBuilder } from "./fills.js";
+import { crossOften } from "./line-crossings.js";
 import type { LinePiece } from "./lines.js";
 import { strokePart, vertexColor } from "./shapes.js";
 import {
@@ -22,12 +26,20 @@ import {
 } from "./strokes.js";
 
 /**
- * How many numbers of its paths a stretch takes, three a segment. libtess2
- * takes a millisecond over the union of a line that long that crosses
- * itself, and a line of 2,000 segments is 19 of them. More than 32 paths of
- * two segments have, which end a layer (DRAWN_PIECES).
+ * How many numbers of its paths a stretch of a line that grows takes, three
+ * a segment, and the most a line has whose union is made: libtess2 takes a
+ * millisecond over that of one that long that crosses itself now and then,
+ * and a line of 2,000 segments is 19 of them. More than 32 paths of two
+ * segments have, which end a layer (DRAWN_PIECES).
  */
 export const STRETCH = 320;
+
+/**
+ * How many numbers go into one geometry of lines that do not grow: 5,000
+ * segments or 3,000 curves. The builder has no room for 200,000 segments at
+ * once, nor for 10,000 long curves.
+ */
+const WHOLE = 1 << 14;
 
 /** Some of a layer's lines as one geometry: null for what draws nothing, undefined till it is built. */
 interface Stretch {
@@ -53,19 +65,48 @@ function together(stroke: Stroke): boolean {
   return Boolean(stroke.triangles || stroke.path);
 }
 
-/** Whether the paths of `stroke` are of more numbers than a stretch takes. */
-function long({ paths }: Stroke): boolean {
+/** The numbers `paths` are of, or some past `most`. */
+function numbersOf(paths: readonly Path[], most: number): number {
   let numbers = 0;
-  for (let i = 0; i < paths.length && numbers <= STRETCH; i++) {
+  for (let i = 0; i < paths.length && numbers <= most; i++) {
     numbers += paths[i].length;
   }
 
-  return numbers > STRETCH;
+  return numbers;
 }
 
 /** Whether `layer` has a stroke long enough to be kept in stretches as it grows. */
 export function longLines(layer: ShapeLayer): boolean {
-  return layer.strokes.some(long);
+  return layer.strokes.some(({ paths }) => numbersOf(paths, STRETCH) > STRETCH);
+}
+
+/** Whether `layer`'s lines are too many for one geometry. */
+export function manyLines(layer: ShapeLayer): boolean {
+  let left = WHOLE;
+  for (let i = 0; i < layer.strokes.length && left >= 0; i++) {
+    left -= numbersOf(layer.strokes[i].paths, left);
+  }
+
+  return left < 0;
+}
+
+/**
+ * Whether the union of `stroke`'s path `path`, or of all its paths where
+ * they are filled as one, is dear to make: long, or crossing itself often.
+ * By its numbers alone, so that a line is drawn one way however it is seen.
+ */
+function dear(stroke: Stroke, path: number): boolean {
+  const { paths } = stroke;
+  return together(stroke)
+    ? numbersOf(paths, STRETCH) > STRETCH || crossOften(paths, 0, paths.length)
+    : paths[path].length > STRETCH || crossOften(paths, path, path + 1);
+}
+
+/** Whether `layer` has a line whose union is dear to make. */
+export function dearLines(layer: ShapeLayer): boolean {
+  return layer.strokes.some((stroke) =>
+    together(stroke) ? dear(stroke, 0) : stroke.paths.some((_, path) => dear(stroke, path)),
+  );
 }
 
 /**
@@ -83,29 +124,36 @@ function rectangle([x0, y0, x1, y1]: Run["box"], { line, paint }: Stroke): Geome
 }
 
 /** A layer's lines through one transform in stretches, those before the last kept as it grows. */
-export class GrownLines {
+export class LinePieces {
   private readonly runs: Run[] = [];
   /** The layer's version the stretches reach the end of. */
   private version = -1;
+  /** The most numbers a stretch takes. */
+  private most = WHOLE;
   /** What is drawn, in order. */
   pieces: LinePiece[] = [];
   /** The vertices its geometries hold. */
   vertices = 0;
 
+  /** `refused` where the builder refused the lines whole (update). */
   constructor(
     private readonly geometries: Geometries,
     private readonly builder: LineBuilder,
     private readonly key: LineKey,
+    private refused = false,
   ) {}
 
   /**
-   * The pieces of `layer` as it is now, what it gained since the last call
-   * alone stroked, and what the geometries let go of. False where a stretch
-   * was not built, which a later frame may try again.
+   * The pieces of `layer` as it is now, `growing` or not, what it gained
+   * since the last call alone stroked, and what the geometries let go of.
+   * Where the builder refuses a stretch, all again as it needs the least
+   * room: in short ones, no union made. False where one was not built,
+   * which a later frame may try again.
    */
-  update(layer: ShapeLayer): boolean {
+  update(layer: ShapeLayer, growing: boolean): boolean {
     const version = layer.version ?? 0;
     if (this.version !== version) {
+      this.most = growing || this.refused ? STRETCH : WHOLE;
       this.extend(layer);
       this.version = version;
     }
@@ -114,8 +162,17 @@ export class GrownLines {
     this.vertices = 0;
     for (const run of this.runs) {
       for (const stretch of run.stretches) {
-        if (!this.build(layer, run, stretch)) {
+        const built = this.build(layer, run, stretch);
+        if (built === undefined) {
           return false;
+        }
+
+        if (built === "refused" && !this.refused) {
+          this.release();
+          this.runs.length = 0;
+          this.refused = true;
+          this.version = -1;
+          return this.update(layer, growing);
         }
 
         this.vertices += stretch.vertices;
@@ -156,16 +213,19 @@ export class GrownLines {
   /**
    * The stretches brought to the end of `layer`, whose last alone may have
    * changed: a layer's strokes and paths are only ever added to, and a
-   * path's closing line and its caps are in its last stretch.
+   * path's closing line and its caps are in its last stretch. But a stroke
+   * nothing was drawn with yet is put aside for the next, which may go with
+   * those before it: their last stretch is then made again too.
    */
   private extend(layer: ShapeLayer): void {
     const { strokes } = layer;
     let from: LinePlace = { stroke: 0, path: 0, at: 0, lead: 0 };
-    const last = this.runs[this.runs.length - 1];
-    const open = last?.stretches.pop();
-    if (last && open) {
+    for (let aside = true; aside && this.runs.length > 0; ) {
+      const last = this.runs[this.runs.length - 1];
+      const open = last.stretches.pop() as Stretch;
       this.remove(open.handle);
       from = open.from;
+      aside = strokes[from.stroke] !== last.stroke;
       if (last.stretches.length === 0) {
         this.releaseRun(last);
         this.runs.pop();
@@ -183,8 +243,16 @@ export class GrownLines {
     }
   }
 
-  /** Whether `stretch` is built, now if it was not or the geometries let go of it. */
-  private build(layer: ShapeLayer, { stroke, masked }: Run, stretch: Stretch): boolean {
+  /**
+   * `stretch` built, if it was not or the geometries let go of it: true, or
+   * "refused", which leaves it with no lines, or undefined as the builder
+   * says (stretchStrokes).
+   */
+  private build(
+    layer: ShapeLayer,
+    { stroke, masked }: Run,
+    stretch: Stretch,
+  ): true | "refused" | undefined {
     const { from, to, handle } = stretch;
     if (handle === null || (handle && this.geometries.alive(handle))) {
       return true;
@@ -192,13 +260,14 @@ export class GrownLines {
 
     const data = stretchStrokes(layer, this.key, this.builder, from, to, masked);
     if (data === undefined) {
-      return false;
+      return undefined;
     }
 
-    const geometry = data && !masked ? this.painted(data, stroke) : data;
+    const lines = data === "refused" ? null : data;
+    const geometry = lines && !masked ? this.painted(lines, stroke) : lines;
     stretch.handle = geometry ? this.geometries.add(geometry) : null;
     stretch.vertices = geometry ? geometry.positions.length / 2 : 0;
-    return true;
+    return data === "refused" ? data : true;
   }
 
   /** `data` textured by the paint of `stroke`, if it has one. */
@@ -251,18 +320,19 @@ export class GrownLines {
     }
   }
 
+  /** Whether path `path` of `stroke`, or all of them as one, is drawn through a mask. */
+  private masked(stroke: Stroke, path: number): boolean {
+    return !overlaps(stroke, this.key.opaque) && (this.refused || dear(stroke, path));
+  }
+
   /** The next stretch, from `from`, in the run it goes on or one of its own: where it ends. */
   private stretch(strokes: readonly Stroke[], from: LinePlace): LinePlace {
     const stroke = strokes[from.stroke];
-    const one = together(stroke);
-    const over = overlaps(stroke, this.key.opaque);
-    // Past its start only where its line is drawn through a mask: any other's paths are whole.
-    const on = !over && (from.at > 0 || (one && from.path > 0));
-    const masked = on || (!over && (one ? long(stroke) : stroke.paths[from.path].length > STRETCH));
-    const to =
-      over || masked
-        ? this.reach(strokes, from, over ? null : one ? "stroke" : "path")
-        : this.outlines(strokes, from);
+    // Past the start of what is a union only where it is drawn through a mask: any other is whole.
+    const on =
+      !overlaps(stroke, this.key.opaque) && (from.at > 0 || (together(stroke) && from.path > 0));
+    const masked = on || this.masked(stroke, from.path);
+    const to = masked ? this.along(stroke, from) : this.over(strokes, from);
     const stretch: Stretch = { from, to, handle: undefined, vertices: 0 };
     if (on) {
       this.runs[this.runs.length - 1].stretches.push(stretch);
@@ -273,50 +343,74 @@ export class GrownLines {
     return to;
   }
 
+  /** Where a stretch of a mask from `from` ends, within `stroke`, or its path where each is a union. */
+  private along(stroke: Stroke, from: LinePlace): LinePlace {
+    const { paths } = stroke;
+    const end = together(stroke) ? paths.length : from.path + 1;
+    let place = from;
+    let left = this.most;
+    while (place.path < end) {
+      const path = paths[place.path];
+      if (path.length - place.at > left) {
+        return this.cut(path, place, left);
+      }
+
+      left -= path.length - place.at;
+      place = { stroke: from.stroke, path: place.path + 1, at: 0, lead: 0 };
+    }
+
+    return place;
+  }
+
   /**
-   * Where STRETCH numbers from `from` end, a path longer than that cut:
-   * within its path, or its stroke, or, null, while the lines may overlap.
+   * Where a stretch from `from` ends of lines drawn one over another, those
+   * of one paint, or of colours: before a line drawn through a mask, and cut
+   * within none but one that may overlap itself.
    */
-  private reach(
-    strokes: readonly Stroke[],
-    from: LinePlace,
-    within: "path" | "stroke" | null,
-  ): LinePlace {
-    let { stroke, path, at, lead } = from;
-    let left = STRETCH;
-    while (stroke < strokes.length && (stroke === from.stroke || !within)) {
-      const { paths } = strokes[stroke];
-      if (stroke !== from.stroke && !overlaps(strokes[stroke], this.key.opaque)) {
+  private over(strokes: readonly Stroke[], from: LinePlace): LinePlace {
+    const first = strokes[from.stroke];
+    let place = from;
+    let left = this.most;
+    for (let k = from.stroke; k < strokes.length; k++) {
+      const stroke = strokes[k];
+      const { paths } = stroke;
+      if (stroke !== first && (first.paint || stroke.paint)) {
         break;
       }
 
-      for (; path < paths.length; path++) {
-        const p = paths[path];
-        if (within === "path" && path !== from.path) {
-          return { stroke, path, at: 0, lead: 0 };
+      const loose = overlaps(stroke, this.key.opaque);
+      const one = !loose && together(stroke);
+      while (place.path < paths.length) {
+        const path = paths[place.path];
+        const numbers = one ? numbersOf(paths, left) : path.length - place.at;
+        if (!loose && this.masked(stroke, place.path)) {
+          return place;
         }
 
-        if (p.length - at > left) {
-          return at === 0 && p.length <= STRETCH
-            ? { stroke, path, at: 0, lead: 0 }
-            : this.cut(p, { stroke, path, at, lead }, left);
+        if (numbers > left) {
+          return loose ? this.cut(path, place, left) : place;
         }
 
-        left -= p.length - at;
-        at = 0;
-        lead = 0;
+        left -= numbers;
+        place = { stroke: k, path: one ? paths.length : place.path + 1, at: 0, lead: 0 };
       }
 
-      stroke++;
-      path = 0;
+      place = { stroke: k + 1, path: 0, at: 0, lead: 0 };
     }
 
-    return { stroke, path: 0, at: 0, lead: 0 };
+    return place;
   }
 
-  /** The place some `left` numbers on in `path` from `from`, a command at least. */
+  /**
+   * The place some `left` numbers on in `path` from `from`, a command at
+   * least; `from` itself for a path not begun that fits in a stretch whole.
+   */
   private cut(path: Path, from: LinePlace, left: number): LinePlace {
     let { at, lead } = from;
+    if (at === 0 && path.length <= this.most) {
+      return from;
+    }
+
     const end = Math.min(path.length, at + Math.max(left, 1));
     while (at < end) {
       const next = commandAfter(path, at);
@@ -330,36 +424,5 @@ export class GrownLines {
     return at < path.length
       ? { ...from, at, lead }
       : { stroke: from.stroke, path: from.path + 1, at: 0, lead: 0 };
-  }
-
-  /** Where some STRETCH numbers of lines short enough to be outlined end from `from`, those of one paint. */
-  private outlines(strokes: readonly Stroke[], from: LinePlace): LinePlace {
-    let { stroke, path } = from;
-    let left = STRETCH;
-    const first = strokes[stroke];
-    for (; stroke < strokes.length; stroke++) {
-      const own = strokes[stroke];
-      const { paths, paint } = own;
-      if (own !== first && (first.paint || paint || overlaps(own, this.key.opaque))) {
-        break;
-      }
-
-      const one = together(own);
-      for (; path < paths.length; path++) {
-        if (one ? path === 0 && long(own) : paths[path].length > left) {
-          return { stroke, path, at: 0, lead: 0 };
-        }
-
-        left -= paths[path].length;
-      }
-
-      path = 0;
-      if (left <= 0) {
-        stroke++;
-        break;
-      }
-    }
-
-    return { stroke, path: 0, at: 0, lead: 0 };
   }
 }

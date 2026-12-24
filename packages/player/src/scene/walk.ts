@@ -523,7 +523,7 @@ export function walkObject(
       key[3] = by ? by[3] : d;
       key[4] = least;
       // A layer with a painted line in pieces, each textured by its paint as a fill's part is, and
-      // one that grows.
+      // one that grows or whose lines are dear to make one shape of (line-pieces.ts).
       const drawn = view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
       const lines = drawn ? drawn.handle : null;
       const pieces = drawn ? drawn.pieces : null;
@@ -604,7 +604,7 @@ export function walkObject(
           view.textures.use(texture.id);
         }
 
-        // Its long lines' union, as a mask (grown-lines.ts), which no span copies.
+        // A dear line's union, as a mask (line-pieces.ts), which no span copies.
         if (through) {
           view.unkept++;
           const first = view.masks.maskBegin(view.scene);

@@ -1943,6 +1943,17 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Lines too dear to make one shape of, cleared and drawn anew on every frame or standing, each
+    // crossing drawn once, and a thousand chords once left out (scripts/DearLines.as).
+    name: "dear-lines",
+    swf: (abc) => bare(abc, 1, "DearLines", 256, 128),
+    script: "DearLines",
+    frames: 6,
+    capture: [1, 2, 6],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "line-scale-modes",
     swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
     script: "LineScaleModes",

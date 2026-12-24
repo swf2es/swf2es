@@ -1,6 +1,6 @@
-// SWFs whose script adds one more piece to a drawing on every frame, on
-// the stage or as a mask: what growing-bench.ts times and growing-counts.ts
-// counts the work of.
+// SWFs whose script adds one more piece to a drawing on every frame, or
+// clears it and draws all of them anew, on the stage or as a mask: what
+// growing-bench.ts times and growing-counts.ts counts the work of.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as w from "../swf-writer.ts";
@@ -17,6 +17,8 @@ export const GROWING_SHAPES = [
   "strokes",
   "trail",
   "faint",
+  "again",
+  "chords",
   "path",
   "one",
   "shaded",
@@ -61,7 +63,7 @@ export function growingSwf(shape: string, place: string, at: number): Uint8Array
 const PASSED = 8;
 const COUNTED = 32;
 
-/** What a frame that draws one more piece has made anew, a mean over COUNTED frames. */
+/** What a frame that draws one more piece, or all of them anew, has made, a mean over COUNTED frames. */
 export interface GrowingWork {
   /** The contours the tessellator fills. */
   contours: number;
@@ -73,7 +75,7 @@ export interface GrowingWork {
   draws: number;
 }
 
-/** The work of a frame that adds a `shape` to a drawing of `at` on the "stage" or a "mask". */
+/** The work of a frame that adds a `shape` to a drawing of `at`, or draws them anew, on the "stage" or a "mask". */
 export async function growingWork(shape: string, place: string, at: number): Promise<GrowingWork> {
   const { error, meters } = await benchPlayer(
     growingSwf(shape, place, at),

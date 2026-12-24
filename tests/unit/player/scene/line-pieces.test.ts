@@ -1,12 +1,16 @@
-// Lines a script goes on drawing (scene/grown-lines.ts): kept in stretches
-// as they grow, they show what the same lines stroked anew do, and only the
+// Lines drawn in pieces (scene/line-pieces.ts): those a script goes on
+// drawing, those whose union is dear to make and those the line builder has
+// no room for show what their unions do, and of a line that grows only the
 // last stretch is stroked again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Tessellator } from "@swf2es/native/render";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import type { ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
 import type { FillTessellator } from "../../../../packages/player/dist/scene/fills.js";
 import { type DrawnLines, LineCache } from "../../../../packages/player/dist/scene/lines.js";
+import { strokePart } from "../../../../packages/player/dist/scene/shapes.js";
+import { layerStrokes } from "../../../../packages/player/dist/scene/strokes.js";
 import { Geometries, type GeometryHandle } from "../../../../packages/render/dist/index.js";
 import { copied, numbers } from "../display/random-drawing.ts";
 
@@ -92,6 +96,31 @@ function* hits(geometries: Geometries, { id }: GeometryHandle, x: number, y: num
   }
 }
 
+/** `layer`'s lines each as one geometry, however dear: its paths' unions, or triangles where `opaque`. */
+function unions(
+  geometries: Geometries,
+  layer: ShapeLayer,
+  key: Float64Array,
+  opaque: boolean,
+): DrawnLines {
+  const [a, b, c, d, least] = key;
+  const pieces = layer.strokes.flatMap(({ paint }, i) => {
+    const data = layerStrokes(layer, a, b, c, d, least, tessellate.lines, null, opaque, i, i + 1);
+    assert.ok(data !== undefined && data !== "refused");
+    const part = data && paint ? strokePart(data, a, b, c, d, paint) : { geometry: data };
+    return part?.geometry
+      ? [
+          {
+            part: { paint: null, mesh: null },
+            handle: geometries.add(part.geometry),
+            through: null,
+          },
+        ]
+      : [];
+  });
+  return { handle: null, pieces };
+}
+
 /** What lines show at (x, y) over nothing: how opaque, and of what, blended in their order. */
 function shown(geometries: Geometries, lines: DrawnLines | null, x: number, y: number) {
   const sum = [0, 0, 0, 0];
@@ -158,7 +187,7 @@ function draw(d: Drawing, pen: { x: number; y: number }, random: () => number, h
   }
 }
 
-test("lines kept as they grow show what they do stroked anew, whatever their paints, caps and joins", () => {
+test("lines kept as they grow show what their unions do, whatever their paints, caps and joins", () => {
   let checked = 0;
   let through = 0;
   for (let seed = 1; seed <= 40; seed++) {
@@ -192,12 +221,11 @@ test("lines kept as they grow show what they do stroked anew, whatever their pai
       }
 
       const fresh = new Geometries();
-      const anew = new LineCache(fresh, tessellate);
       const spare = copied(d.layers);
       for (const [n, layer] of d.layers.entries()) {
         const opaque = seed % 5 !== 0;
         const kept = lines.take(layer, key, null, opaque);
-        const whole = anew.take(spare[n], key, null, opaque);
+        const whole = unions(fresh, spare[n], key, opaque);
         through += kept?.pieces?.some((piece) => piece.through) ? 1 : 0;
         if (n < d.layers.length - 1 && random() < 0.8) {
           continue;
@@ -215,7 +243,7 @@ test("lines kept as they grow show what they do stroked anew, whatever their pai
           checked++;
           assert.ok(
             near(is, was),
-            `seed ${seed}, command ${i}, layer ${n}, at ${x}, ${y}: ${is}, anew ${was}`,
+            `seed ${seed}, command ${i}, layer ${n}, at ${x}, ${y}: ${is}, their unions ${was}`,
           );
         }
       }
@@ -280,7 +308,7 @@ test("a line cut anywhere has its joins there, its caps at its ends alone and no
       assert.equal(drawn !== undefined, i > 100);
 
       const fresh = new Geometries();
-      const whole = new LineCache(fresh, tessellate).take(copied(d.layers)[0], key, null, true);
+      const whole = unions(fresh, copied(d.layers)[0], key, true);
       for (const at of [0, 1, 86, 87, 88, 176, 177, 178, i - 1, i]) {
         for (let k = 0; at <= i && k < 64; k++) {
           const x = tooth(at)[0] + (k % 8) * 1.6 - 5.63;
@@ -332,8 +360,10 @@ test("of a line that grows, only the end is stroked again, or the stretch that w
 
       return taken;
     };
-    // Whole as long as it stands, and taken apart as it is found to grow.
-    assert.ok(take()?.handle);
+    // Whole as long as it stands, half clear through a mask, and taken apart as it is found to grow.
+    const [mask] = take()?.pieces ?? [];
+    assert.equal(mask?.through?.length, color >>> 24 === 255 ? undefined : 1);
+    assert.equal(built.length, 1);
     d.lineTo(...point());
     assert.equal(take()?.handle, null);
     assert.equal(built.length, 10);
@@ -356,5 +386,202 @@ test("of a line that grows, only the end is stroked again, or the stretch that w
     // In stretches from the first through another transform too, as a zoom has one a frame.
     key[0] = 1.5;
     assert.ok(take()?.pieces && Math.max(...built) < 400);
+  }
+});
+
+/** Lines drawn once, by what they do, each of `n` points of `random`'s. */
+const DRAWN: Record<string, (d: Drawing, random: () => number, n: number) => void> = {
+  chords: (d, random, n) => {
+    for (let i = 0; i < n; i++) {
+      d.lineTo(random() * 200, random() * 200);
+    }
+  },
+  curves: (d, random, n) => {
+    for (let i = 0; i < n / 4; i++) {
+      d.curveTo(random() * 200, random() * 200, random() * 200, random() * 200);
+    }
+  },
+  // Never across itself but for its width, which reaches over many of its steps.
+  graph: (d, random, n) => {
+    for (let i = 0; i < n * 2; i++) {
+      d.lineTo((i * 200) / (n * 2), random() * 200);
+    }
+  },
+  // Paths apart, each a union over the others, and between them lines of their own.
+  strokes: (d, random, n) => {
+    for (let i = 0; i < n; i++) {
+      if (i % 40 === 0) {
+        if (i % 80 === 0) {
+          d.lineStyle(lineOf(i % 160 ? 0x90a02040 : 0xff20a040, 3));
+        }
+
+        d.moveTo(random() * 200, random() * 200);
+      }
+
+      d.lineTo(random() * 200, random() * 200);
+    }
+  },
+  // The paths of drawPath, all one union.
+  path: (d, random, n) => {
+    for (let i = 0; i < n; i += 4) {
+      const data = Array.from({ length: 8 }, () => random() * 200);
+      d.drawPath([1, 2, 2, 2], data, "evenOdd");
+    }
+  },
+};
+
+test("lines drawn once show what their unions do, dear ones through a mask", () => {
+  const ways = new Map<string, number>();
+  for (const [name, points] of Object.entries(DRAWN)) {
+    for (let seed = 1; seed <= 12; seed++) {
+      const random = numbers(seed);
+      const d = new Drawing();
+      d.lineStyle(lineOf(0x802040a0, 1 + random() * 8, seed % 3, (seed >> 1) % 3));
+      if (seed % 4 === 3) {
+        d.lineGradient(gradient);
+      }
+
+      d.moveTo(100, 100);
+      points(d, random, [12, 40, 120][seed % 3]);
+      const key =
+        seed % 5 === 3 ? Float64Array.of(0.8, 0.5, -0.7, 1.1, 1) : Float64Array.of(1, 0, 0, 1, 1);
+      const geometries = new Geometries();
+      const fresh = new Geometries();
+      const lines = new LineCache(geometries, tessellate);
+      for (const [n, layer] of d.layers.entries()) {
+        const opaque = seed % 2 === 0;
+        const kept = lines.take(layer, key, null, opaque);
+        const whole = unions(fresh, layer, key, opaque);
+        const way = kept?.pieces?.some((piece) => piece.through) ? "masked" : "filled";
+        ways.set(`${name} ${way}`, (ways.get(`${name} ${way}`) ?? 0) + 1);
+        for (let k = 0; k < 400; k++) {
+          const [u, v] = [random() * 200, random() * 200];
+          const x = key[0] * u + key[2] * v;
+          const y = key[1] * u + key[3] * v;
+          const [is, was] = [shown(geometries, kept, x, y), shown(fresh, whole, x, y)];
+          assert.ok(
+            near(is, was),
+            `${name}, seed ${seed}, layer ${n}, at ${x}, ${y}: ${is}, their unions ${was}`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const name of Object.keys(DRAWN)) {
+    for (const way of ["masked", "filled"]) {
+      assert.ok(ways.get(`${name} ${way}`), `${name}, ${way}: ${[...ways]}`);
+    }
+  }
+});
+
+test("a line goes the same way through every transform, as it stands and as it grows", () => {
+  const random = numbers(5);
+  for (const [name, points] of Object.entries(DRAWN)) {
+    for (const n of [12, 40, 120]) {
+      const d = new Drawing();
+      d.lineStyle(lineOf(0x802040a0, 4));
+      d.moveTo(100, 100);
+      points(d, random, n);
+      const [layer] = d.layers;
+      const at = layer.strokes.at(-1)?.paths.at(-1)?.slice(-2) as [number, number];
+      const masked = (lines: LineCache, key: Float64Array) =>
+        Boolean(lines.take(layer, key, null, false)?.pieces?.some((piece) => piece.through));
+      const lines = new LineCache(new Geometries(), tessellate);
+      const first = masked(lines, Float64Array.of(1, 0, 0, 1, 1));
+      for (const by of [0.1, 0.9, 1.1, 5]) {
+        assert.equal(masked(lines, Float64Array.of(by, by / 9, 0, -by, 1)), first, `${name} ${n}`);
+      }
+
+      // On by a line that leads nowhere, which has it grow and no more.
+      d.lineTo(...at);
+      assert.equal(masked(lines, Float64Array.of(1, 0, 0, 1, 1)), first, `${name} ${n}, grown`);
+    }
+  }
+});
+
+test("the outlines of artwork, long as they are, stay one geometry but for a longer one drawn half clear", () => {
+  for (const [legs, whole] of [
+    [100, true],
+    [400, false],
+  ] as const) {
+    const d = new Drawing();
+    d.lineStyle(lineOf(0x802040a0, 2));
+    d.moveTo(200, 100);
+    for (let i = 1; i <= legs; i++) {
+      const [turn, far] = [(i / legs) * 2 * Math.PI, 80 + 20 * Math.cos(i)];
+      d.lineTo(100 + Math.cos(turn) * far, 100 + Math.sin(turn) * far);
+    }
+
+    const lines = new LineCache(new Geometries(), tessellate);
+    const taken = lines.take(d.layers[0], Float64Array.of(1, 0, 0, 1, 1), null, false);
+    assert.equal(Boolean(taken?.handle), whole);
+  }
+});
+
+test("lines the builder has no room for are drawn all the same", () => {
+  const key = Float64Array.of(1, 0, 0, 1, 1);
+  const random = numbers(9);
+  const short = new Tessellator({ memoryLimit: 2 << 20 }).tessellate;
+  // A hundred short ones half clear, and one of whole alpha.
+  for (const [points, color, count] of [
+    [6, 0x802040a0, 100],
+    [900, 0xff2040a0, 1],
+  ]) {
+    const d = new Drawing();
+    d.beginFill({ type: "solid", color: 0xff112233 });
+    d.lineStyle(lineOf(color, 20));
+    const ends: [number, number][] = [];
+    for (let k = 0; k < count; k++) {
+      d.moveTo(random() * 200, random() * 200);
+      for (let i = 0; i < points; i++) {
+        const end: [number, number] = [random() * 200, random() * 200];
+        d.curveTo(random() * 200, random() * 200, ...end);
+        ends.push(end);
+      }
+    }
+
+    const [layer] = d.layers;
+    const [a, b, c, e, least] = key;
+    // Not by assert.equal, which would print all of a geometry.
+    const whole = layerStrokes(layer, a, b, c, e, least, short.lines, null, true);
+    assert.ok(whole === "refused", `${count} of ${points} fit`);
+    const geometries = new Geometries();
+    const taken = new LineCache(geometries, short).take(layer, key, null, true);
+    for (let k = 0; k < ends.length; k += Math.ceil(ends.length / 50)) {
+      assert.ok(shown(geometries, taken, ...ends[k])[3] > 0.49, `${count} of ${points}: ${k}`);
+    }
+  }
+});
+
+test("a thousand half clear chords of a small square, and curves by the thousand, are all drawn", () => {
+  const key = Float64Array.of(1, 0, 0, 1, 1);
+  const random = numbers(4);
+  for (const [count, curved, color] of [
+    [1000, false, 0x802040a0],
+    [30_000, true, 0xff2040a0],
+  ] as const) {
+    const d = new Drawing();
+    d.lineStyle(lineOf(color, 4));
+    const ends: [number, number][] = [];
+    for (let i = 0; i < count; i++) {
+      const end: [number, number] = [random() * 200, random() * 200];
+      if (curved) {
+        d.curveTo(random() * 800, random() * 800, ...end);
+      } else {
+        d.lineTo(...end);
+      }
+
+      ends.push(end);
+    }
+
+    const geometries = new Geometries();
+    const taken = new LineCache(geometries, tessellate).take(d.layers[0], key, null, true);
+    const most = curved ? 12 : 1;
+    assert.ok(taken?.pieces && taken.pieces.length <= most, `${taken?.pieces?.length} pieces`);
+    // Each at least a point of its own, as many show one alike.
+    for (let k = 0; k < count; k += count / 20) {
+      assert.ok(shown(geometries, taken, ...ends[k])[3] > 0.49, `${k} of ${count}`);
+    }
   }
 });

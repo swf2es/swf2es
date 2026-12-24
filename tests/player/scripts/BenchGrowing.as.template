@@ -42,6 +42,18 @@ package
 			}
 
 			addChild(art);
+			style();
+			g.moveTo(x0, y0);
+			for (var i:int = 0; i < START; i++)
+			{
+				draw();
+			}
+
+			addEventListener(Event.ENTER_FRAME, step);
+		}
+
+		private function style():void
+		{
 			switch (DRAWN)
 			{
 				case "one":
@@ -57,17 +69,11 @@ package
 					g.lineStyle(4, 0x203040);
 					break;
 				case "faint":
+				case "again":
+				case "chords":
 					g.lineStyle(4, 0x203040, 0.5);
 					break;
 			}
-
-			g.moveTo(x0, y0);
-			for (var i:int = 0; i < START; i++)
-			{
-				draw();
-			}
-
-			addEventListener(Event.ENTER_FRAME, step);
 		}
 
 		private function random():Number
@@ -78,7 +84,20 @@ package
 
 		private function step(e:Event):void
 		{
-			draw();
+			if (DRAWN != "again" && DRAWN != "chords")
+			{
+				draw();
+				return;
+			}
+
+			// All of it anew, as a graph or lightning is drawn.
+			g.clear();
+			style();
+			g.moveTo(x0, y0);
+			for (var i:int = 0; i < START; i++)
+			{
+				draw();
+			}
 		}
 
 		private function draw():void
@@ -126,6 +145,9 @@ package
 					break;
 				case "brush":
 					g.drawCircle(x0, y0, 20);
+					break;
+				case "chords":
+					g.lineTo(300 + random() * 200, 200 + random() * 200);
 					break;
 				default:
 					g.lineTo(x0, y0);
