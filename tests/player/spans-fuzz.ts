@@ -1,5 +1,6 @@
 // Fuzzes spans (docs/renderer.md, "Spans") with random changes to a tree of
-// containers and shapes, made as the player makes them, flags and all:
+// containers and shapes, some with a line drawn through a mask of its own
+// (line-pieces.ts), made as the player makes them, flags and all:
 // moves, shapes drawn anew, added, removed and moved to another parent,
 // containers moved to another parent or place, hidden and shown, coloured,
 // masked and unmasked, cached as bitmaps, blended, drawn by BitmapData.draw,
@@ -48,6 +49,12 @@ const { value, exception } = await withPage(
         noHScale: false, noVScale: false, pixelHinting: false, noClose: false, fill: null });
       d.moveTo(x, y + 12);
       d.curveTo(x + 4, y + 20, x + 8, y + 12);
+      if (color % 4 === 0) {
+        // Half clear and across itself so often that it is drawn through a mask.
+        d.lineStyle({ width: 20, color: 0x80ff0000, startCap: 0, endCap: 0, join: 0, miterLimit: 3,
+          noHScale: false, noVScale: false, pixelHinting: false, noClose: false, fill: null });
+        for (let i = 0; i < 40; i++) d.lineTo(x + ((i * 37) % 10), i % 2 ? y : y + 12);
+      }
     }
 
     return d;

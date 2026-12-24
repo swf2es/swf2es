@@ -125,6 +125,7 @@ const SCENES: Record<string, Scene> = {
   "canvas-shown": { warmUp: 10, frames: 40 },
   "canvas-read": { warmUp: 10, frames: 40 },
   "canvas-scratched": { warmUp: 10, frames: 40 },
+  "bitmap-edited": { warmUp: 10, frames: 40 },
   // Warmed up until each of the texts has been shown.
   "text-retyped-device": { tags: field(false), warmUp: 16, frames: 40 },
   "text-retyped-embedded": { tags: field(true), warmUp: 16, frames: 40 },

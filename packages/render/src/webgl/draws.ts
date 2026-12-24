@@ -188,6 +188,9 @@ export class Draws {
   private tableRows = new Int32Array(RUN_MOST);
   private tableCounts = new Int32Array(RUN_MOST);
   private tableOffsets = new Int32Array(RUN_MOST);
+  /** The run table's rows as last uploaded, and how many: 0 where a run was written over them. */
+  private toldRows = new Int32Array(RUN_MOST);
+  private told = 0;
   private runs = new Int32Array(RUN_STRIDE * 256);
   private commandStarts = new Uint32Array(256);
   private prepared = false;
@@ -534,6 +537,11 @@ export class Draws {
     const height = Math.ceil(count / RUN_MOST);
     if (multi && height > 0) {
       this.sizeRunTable(height);
+    }
+
+    // As the draw before left it for one of as many fills on the same rows, as a brush drawn into
+    // bitmap after bitmap is: no upload into a texture that draws not yet run read.
+    if (multi && !this.tells(count)) {
       const gl = this.gl;
       this.state.bindTexture(RUN_UNIT, this.runTable);
       this.state.activeTexture(RUN_UNIT);
@@ -542,7 +550,7 @@ export class Draws {
         0,
         0,
         0,
-        RUN_MOST,
+        height > 1 ? RUN_MOST : count,
         height,
         gl.RED_INTEGER,
         gl.INT,
@@ -552,6 +560,32 @@ export class Draws {
 
     this.batches.upload();
     this.prepared = true;
+  }
+
+  /** Whether the run table holds the `count` rows gathered already; they are taken as told if not. */
+  private tells(count: number): boolean {
+    const rows = this.tableRows;
+    let same = 0;
+    const most = Math.min(count, this.told);
+    while (same < most && rows[same] === this.toldRows[same]) {
+      same++;
+    }
+
+    if (same === count) {
+      return true;
+    }
+
+    if (this.toldRows.length < rows.length) {
+      this.toldRows = new Int32Array(rows.length);
+      same = 0;
+    }
+
+    for (let k = same; k < count; k++) {
+      this.toldRows[k] = rows[k];
+    }
+
+    this.told = count;
+    return false;
   }
 
   private sizeRunTable(height: number): void {
@@ -567,6 +601,7 @@ export class Draws {
 
     this.runTableHeight = Math.min(this.runTableMost, Math.max(height, this.runTableHeight * 2));
     this.runTable = gl.createTexture();
+    this.told = 0;
     this.state.bindTexture(RUN_UNIT, this.runTable);
     this.state.activeTexture(RUN_UNIT);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32I, RUN_MOST, this.runTableHeight);
@@ -897,6 +932,7 @@ export class Draws {
       state.bindSampler(RUN_UNIT, null);
       if (!this.prepared) {
         state.activeTexture(RUN_UNIT);
+        this.told = 0;
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, draws, 1, gl.RED_INTEGER, gl.INT, this.runRows);
       }
 

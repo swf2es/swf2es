@@ -156,6 +156,8 @@ export class Paints {
   private readonly stores = new WeakMap<BitmapStore, Kept>();
   /** The stores whose textures are pinned (drawn), weakly, which readAllBack brings back. */
   private readonly pins = new Set<WeakRef<BitmapStore>>();
+  /** Whether each store uploaded in part is held to its pixels converted whole (RenderView's `checked`). */
+  checked = false;
   /** @internal The small stores' pixels, fetched with another's. */
   readonly readsAhead = new ReadsAhead((reads) => this.gpu?.readAll(reads) ?? null);
   /** Whether readAllBack is reading, which no script asked for. */
@@ -225,6 +227,36 @@ export class Paints {
   }
 
   /**
+   * `kept`'s texture set to `store`'s pixels, those that changed since it
+   * held them alone where that is known, so that a pixel set in a large
+   * bitmap neither converts nor uploads the rest.
+   */
+  private setStore(store: BitmapStore, kept: Kept, idle?: number): void {
+    const { textures } = this;
+    const id = kept.handle.id;
+    // Made first, as that may bring back other pixels than those the changes were counted in.
+    const pixels = store.texels;
+    const part = store.changedSince(kept.version);
+    const held = part && textures.current(id);
+    if (!part) {
+      textures.set(id, store.width, store.height, this.bytesOf(store, id), idle);
+    } else if (held) {
+      rgbaInto(pixels, held, store.holdsAlpha, store.width, part);
+      if (this.checked) {
+        const whole = new Uint8Array(held.length);
+        rgbaInto(pixels, whole, store.holdsAlpha);
+        if (held.some((byte, i) => byte !== whole[i])) {
+          throw new Error("a bitmap changed outside the part of it to upload");
+        }
+      }
+
+      textures.setPart(id, held, part, idle);
+    } else {
+      textures.setPart(id, this.bytesOf(store, id), part, idle);
+    }
+  }
+
+  /**
    * `store`'s texture, its pixels as drawn (`drawable`) uploaded again if
    * they changed since, converted into the bytes the texture keeps (Textures'
    * `bytes`), so that a store drawn into every frame allocates none. A
@@ -244,8 +276,9 @@ export class Paints {
 
       if (kept.version !== store.version) {
         // Counted current only once set: pixels that could not be made are asked for again.
-        this.textures.set(id, store.width, store.height, this.bytesOf(store, id), idle);
+        this.setStore(store, kept, idle);
         kept.version = store.version;
+        store.changesTaken();
         store.uploaded();
       } else if (idle !== undefined) {
         this.textures.idleWithin(id, idle);
@@ -278,6 +311,7 @@ export class Paints {
     }
 
     // The texture holds the pixels now: a library bitmap's go till they are read, made again then.
+    store.changesTaken();
     store.uploaded();
     this.stores.set(store, {
       handle,

@@ -165,13 +165,13 @@ function failing(unwinding: boolean) {
   return builder;
 }
 
-test("a layer the line builder refuses has no lines, kept so", () => {
+test("a layer the line builder refuses is asked for once more, in pieces, and has no lines, kept so", () => {
   const builder = failing(false);
   const lines = new LineCache(new Geometries(), { layer: tessellate.layer, lines: builder });
   const layer = straightLine();
   assert.equal(take(lines, layer, key(1, 0, 0, 1, 1), null, true), null);
   assert.equal(take(lines, layer, key(1, 0, 0, 1, 1), null, true), null);
-  assert.equal(builder.asked, 1);
+  assert.equal(builder.asked, 2);
 });
 
 test("a layer the line builder unwound on is asked for once more, and again on a later take", () => {
@@ -245,11 +245,11 @@ test("a painted layer's lines come in pieces in order: runs of a colour together
     assert.ok(texels[k + 1] >= 49 && texels[k + 1] <= 51);
   }
 
-  // Found again, and stroked anew once a piece is let go of.
+  // Found again, and the piece that was let go of stroked anew alone.
   assert.equal(lines.take(layer, key(0, 2, -2, 0, 1), null, true)?.pieces, pieces);
   geometries.remove(pieces[2].handle.id);
   const again = lines.take(layer, key(0, 2, -2, 0, 1), null, true)?.pieces;
   assert.notEqual(again, pieces);
-  assert.equal(geometries.alive(pieces[0].handle), false);
-  assert.ok(again?.every((p) => geometries.alive(p.handle)));
+  assert.deepEqual(again?.slice(0, 2), pieces.slice(0, 2));
+  assert.ok(again?.length === 3 && again.every((p) => geometries.alive(p.handle)));
 });

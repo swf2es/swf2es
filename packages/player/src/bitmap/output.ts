@@ -1,5 +1,6 @@
 import { BitmapStore } from "./bitmap.js";
 import { type ColorTransformValues, drawBitmap } from "./composite.js";
+import type { PixelRect } from "./pixel-rect.js";
 
 /**
  * The most pixels `over` composites: past about 24 by 24 the draw kernel is
@@ -16,6 +17,8 @@ export class BitmapOutput {
   private readonly store: BitmapStore;
   private readonly x: number;
   private readonly y: number;
+  /** The part of the store it was last found to fit, all that is written. */
+  private area: PixelRect | null = null;
 
   constructor(store: BitmapStore, x: number, y: number) {
     this.store = store;
@@ -26,7 +29,7 @@ export class BitmapOutput {
   /** A flat offset would let an overhanging row wrap into the next. */
   fits(width: number, height: number): boolean {
     const { store, x, y } = this;
-    return (
+    const fits =
       !store.disposed &&
       !store.newerOnGpu &&
       !store.holdsAlpha &&
@@ -39,8 +42,9 @@ export class BitmapOutput {
       width > 0 &&
       height > 0 &&
       x + width <= store.width &&
-      y + height <= store.height
-    );
+      y + height <= store.height;
+    this.area = fits ? { x, y, width, height } : null;
+    return fits;
   }
 
   get readable(): Uint32Array {
@@ -48,7 +52,7 @@ export class BitmapOutput {
   }
 
   get pixels(): Uint32Array {
-    return this.store.pixels;
+    return this.area ? this.store.pixelsIn(this.area) : this.store.pixels;
   }
 
   get offset(): number {
@@ -86,7 +90,7 @@ export class BitmapOutput {
         "drawing",
       );
     } else if (this.written) {
-      this.store.changed();
+      this.store.changed(this.area);
     }
   }
 
@@ -113,7 +117,7 @@ export class BitmapOutput {
 
         if (!into) {
           void store.readable;
-          into = store.pixels;
+          into = this.pixels;
         }
 
         if (sa === 255) {
@@ -132,7 +136,7 @@ export class BitmapOutput {
     }
 
     if (into) {
-      store.changed();
+      store.changed(this.area);
     }
   }
 }

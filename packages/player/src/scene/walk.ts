@@ -523,7 +523,7 @@ export function walkObject(
       key[3] = by ? by[3] : d;
       key[4] = least;
       // A layer with a painted line in pieces, each textured by its paint as a fill's part is, and
-      // one that grows.
+      // one that grows or whose lines are dear to make one shape of (line-pieces.ts).
       const drawn = view.lineCache.take(layers[i], key, by ? null : lineBy, opaque, layerLines);
       const lines = drawn ? drawn.handle : null;
       const pieces = drawn ? drawn.pieces : null;
@@ -571,9 +571,20 @@ export function walkObject(
 
         const stopColor = stopColorOf(part, color);
         const texture = part.paint ? view.paints.paintTexture(part, stopColor) : null;
-        // A line through a mask is left out where one more masks nothing, not its rectangle drawn.
-        if ((part.paint && !texture) || (through && view.masks.full)) {
+        if (part.paint && !texture) {
           view.unkept++;
+          continue;
+        }
+
+        // With no room for one more mask, which would leave the rectangle whole, a line of a colour is
+        // drawn as its stretches are, darker where they overlap.
+        if (through && view.masks.full) {
+          unsupported.masks++;
+          view.unkept++;
+          for (let k = 0; !part.paint && k < through.length; k++) {
+            view.scene.draw(through[k].id, placed, NORMAL);
+          }
+
           continue;
         }
 
@@ -604,9 +615,8 @@ export function walkObject(
           view.textures.use(texture.id);
         }
 
-        // Its long lines' union, as a mask (grown-lines.ts), which no span copies.
+        // A dear line's union, as a mask (line-pieces.ts).
         if (through) {
-          view.unkept++;
           const first = view.masks.maskBegin(view.scene);
           for (let k = 0; k < through.length; k++) {
             view.scene.draw(through[k].id, placed, NORMAL);

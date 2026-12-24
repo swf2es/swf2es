@@ -130,19 +130,31 @@ are filled with, a gradient or a bitmap too, as only what it covers
 counts.
 
 A line drawn on by `lineTo` or `drawPath` is kept in stretches of some
-hundred segments once it is longer and grows (`scene/grown-lines.ts`),
+hundred segments once it is longer and grows (`scene/line-pieces.ts`),
 only the last stroked again: each begins with the segment before it, for
 the join between them, and the last has the line's caps, or the join where
 it closes, which change as it goes on. At whole alpha the stretches are
-drawn one after another. A half clear, faded or painted line must not
-darken where it crosses itself, and its union takes libtess2 a third of a
-second at 2,000 crossing segments: there the stretches, triangles that may
-overlap, are a mask in the stencil, and one rectangle in the line's paint
-is drawn through it. One outline that a fill gains points in is still
+drawn one after another. One outline that a fill gains points in is still
 tessellated whole each time, which takes 1.6 ms at 2,000 points where it
 seldom crosses itself, and ten times that for a scribble.
-`tests/player/growing-counts.ts` holds the work of one piece more to those
-small numbers, and `growing-bench.ts` times it.
+`tests/player/growing-counts.ts` holds the work of one piece more to small
+numbers, and `growing-bench.ts` times it.
+
+A half clear, faded or painted line must not darken where it crosses
+itself. A short one is a union that libtess2 makes, one geometry with the
+layer's others. That takes it a third of a second at 2,000 segments of a
+trail, though, and for 1,000 chords of a small square ten seconds and all
+the memory it has. So a line of more than a hundred segments (320 numbers),
+or one that crosses itself more than 32 times (`scene/line-crossings.ts`),
+is triangles that may overlap, as a mask in the stencil, and one rectangle
+in its paint is drawn through it, whether the line grows, is drawn anew on
+every frame or stands. Its path alone decides, so that it is drawn one way
+through every transform. Artwork keeps its one geometry: of 8.7 million
+lines' paths in real SWFs none crossed itself more than 32 times, and one
+in 2,000 was longer. What the builder still has no room for is stroked
+again in short stretches with no union made, and a layer of more than some
+5,000 segments goes to it a part at a time, so that no line is left out for
+its size.
 
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version

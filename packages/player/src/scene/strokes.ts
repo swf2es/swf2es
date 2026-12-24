@@ -7,7 +7,7 @@
 // path instead, with no tessellator. Here the layer is packed as
 // strokes.zig reads it. A line filled with a paint is built white, to be
 // textured (scene/shapes.ts, strokePart). A line a script goes on drawing
-// is built a stretch at a time (stretchStrokes, scene/grown-lines.ts).
+// is built a stretch at a time (stretchStrokes, scene/line-pieces.ts).
 import type { Line } from "@swf2es/format";
 import type { GeometryData } from "@swf2es/render";
 import {
@@ -102,6 +102,14 @@ export interface LinePlace {
   lead: number;
 }
 
+/**
+ * What the builder made of lines: their geometry, or null for lines that
+ * draw nothing; "refused" where it could not, past its memory or for a
+ * position not a number; undefined where it had no instance, or unwound
+ * again, which a later frame may try again.
+ */
+export type BuiltLines = GeometryData | null | "refused" | undefined;
+
 /** Whether a stroke is drawn as triangles that may overlap: unseen, at whole alpha. */
 export function overlaps({ line, paint }: Stroke, opaque: boolean): boolean {
   return opaque && !paint && line.color >>> 24 === 255;
@@ -111,10 +119,7 @@ export function overlaps({ line, paint }: Stroke, opaque: boolean): boolean {
  * `layer`'s lines, those from `from` to before `to`, through the linear
  * transform (a b c d), at least `least` wide, as wide as `by` makes them (a
  * 9-slice's line space) or null, built by `builder`; those of whole alpha as
- * triangles that may overlap where `opaque`. Null for none, or where the
- * builder refused them (a position not a number, or past its memory);
- * undefined where it had no instance, or unwound again, which a later
- * frame may try again.
+ * triangles that may overlap where `opaque`.
  */
 export function layerStrokes(
   layer: ShapeLayer,
@@ -128,7 +133,7 @@ export function layerStrokes(
   opaque = false,
   from = 0,
   to = layer.strokes.length,
-): GeometryData | null | undefined {
+): BuiltLines {
   return stretchStrokes(
     layer,
     { a, b, c, d, least, by, opaque },
@@ -153,7 +158,7 @@ export function stretchStrokes(
   from: LinePlace,
   to: LinePlace,
   overlapping = false,
-): GeometryData | null | undefined {
+): BuiltLines {
   // Seen through a transform that collapses the plane, lines cover nothing.
   if (key.a * key.d - key.b * key.c === 0) {
     return null;
@@ -343,10 +348,7 @@ class Packed {
   }
 }
 
-/**
- * The lines packed into the builder's input and built: null where the
- * builder refused them, undefined where it had no instance or unwound.
- */
+/** The lines packed into the builder's input and built, undefined where it unwound this once. */
 function build(
   layer: ShapeLayer,
   key: LineKey,
@@ -354,7 +356,7 @@ function build(
   from: LinePlace,
   to: LinePlace,
   overlapping: boolean,
-): GeometryData | null | undefined {
+): BuiltLines {
   const strokes = layer.strokes;
   const end = to.path > 0 || to.at > 0 ? to.stroke + 1 : to.stroke;
   let size = 6;
@@ -414,5 +416,5 @@ function build(
   }
 
   const built = packed.build(builder);
-  return built === undefined && !builder.unwound ? null : built;
+  return built === undefined && !builder.unwound ? "refused" : built;
 }

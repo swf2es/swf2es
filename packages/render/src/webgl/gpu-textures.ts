@@ -1,6 +1,6 @@
 import type { GlState } from "@swf2es/context3d/device";
 import { RAMP_BYTES, rampOf } from "../ramps.js";
-import { ROW_FLOATS, ROWS_A_LINE, type Rows } from "../rows.js";
+import { ROWS_A_LINE, type Rows } from "../rows.js";
 import { MIRROR, REPEAT, SMOOTH } from "../scene.js";
 import { LINE_TEXELS, type Textures } from "../textures.js";
 import { OUTLINE_ROW, OUTLINE_UNIT, ROW_TEXELS, TEXTURE_UNIT } from "./programs.js";
@@ -346,46 +346,40 @@ export class GpuTextures {
       }
 
       // Pixels of the same size go into the texture there is; another size makes it again.
-      if (this.sizes[id * 2] === data.width && this.sizes[id * 2 + 1] === data.height) {
-        const from = data.rowsFrom;
-        const to = data.rowsTo;
-        if (
-          data.pixels instanceof Uint8Array &&
-          from !== undefined &&
-          to !== undefined &&
-          from >= 0 &&
-          to > from &&
-          to <= data.height
-        ) {
-          const stride = data.width * 4;
-          gl.texSubImage2D(
-            gl.TEXTURE_2D,
-            0,
-            0,
-            from,
-            data.width,
-            to - from,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            data.pixels.subarray(from * stride, to * stride),
-          );
-        } else {
-          gl.texSubImage2D(
-            gl.TEXTURE_2D,
-            0,
-            0,
-            0,
-            data.width,
-            data.height,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            data.pixels,
-          );
+      if (
+        data.pixels &&
+        this.sizes[id * 2] === data.width &&
+        this.sizes[id * 2 + 1] === data.height
+      ) {
+        const part = data.part;
+        const x = part ? part.x : 0;
+        const y = part ? part.y : 0;
+        const width = part ? part.width : data.width;
+        const height = part ? part.height : data.height;
+        // A part's rows lie a whole row of the texture's apart in the pixels.
+        const apart = width < data.width;
+        if (apart) {
+          gl.pixelStorei(gl.UNPACK_ROW_LENGTH, data.width);
+        }
+
+        gl.texSubImage2D(
+          gl.TEXTURE_2D,
+          0,
+          x,
+          y,
+          width,
+          height,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data.pixels,
+          (y * data.width + x) * 4,
+        );
+        if (apart) {
+          gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
         }
 
         data.pixels = null;
-        data.rowsFrom = undefined;
-        data.rowsTo = undefined;
+        data.part = null;
         continue;
       }
 
@@ -403,8 +397,7 @@ export class GpuTextures {
         data.pixels,
       );
       data.pixels = null;
-      data.rowsFrom = undefined;
-      data.rowsTo = undefined;
+      data.part = null;
     }
 
     textures.pending.length = 0;
@@ -516,7 +509,11 @@ export class GpuTextures {
     return sampler;
   }
 
-  /** The rows a frame wrote, uploaded in one call, the texture made taller first if they need it. */
+  /**
+   * The rows a frame wrote, uploaded in one call, the texture made taller
+   * first if they need it: those alone where they take one line, as a draw
+   * into a bitmap's few do, else whole lines.
+   */
   uploadRows(rows: Rows): void {
     const gl = this.gl;
     const lines = Math.max(1, Math.ceil(rows.count / ROWS_A_LINE));
@@ -529,17 +526,18 @@ export class GpuTextures {
     }
 
     if (rows.count > 0) {
-      // Whole lines: the data holds ROW_FLOATS a row for as many rows as its lines hold.
+      // The data holds ROW_FLOATS a row for as many rows as its lines hold.
       gl.texSubImage2D(
         gl.TEXTURE_2D,
         0,
         0,
         0,
-        width,
+        lines > 1 ? width : rows.count * ROW_TEXELS,
         lines,
         gl.RGBA,
         gl.FLOAT,
-        rows.data.subarray(0, lines * ROWS_A_LINE * ROW_FLOATS),
+        rows.data,
+        0,
       );
     }
   }
