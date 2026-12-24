@@ -125,8 +125,10 @@ anew. A layer once drawn takes 32 fills or lines and no more
 tessellates 16 and sends 37 KB on average, not half a megabyte. And the
 contours of one fill that goes on growing are kept in layers of 32
 (`scene/grown-fills.ts`, `Grown`), on the stage those whose boxes touch in
-one layer, as they may cancel. What is drawn on by `lineTo` alone, one
-long line or one outline, is still made whole each time.
+one layer, as they may cancel. A mask of them is one part whatever they
+are filled with, a gradient or a bitmap too, as only what it covers
+counts. What is drawn on by `lineTo` alone, one long line or one
+outline, is still made whole each time.
 `tests/player/growing-counts.ts` holds the work of one piece more to those
 small numbers, and `growing-bench.ts` times it.
 

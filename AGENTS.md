@@ -330,8 +330,8 @@ node tests/player/growing-bench.ts [<checkout>...] [--shape circles,trail...] [-
                               # script adds a piece to on every frame, on the stage or as a mask:
                               # frame times from the first piece and once it holds thousands
 node tests/player/growing-counts.ts [shape...]   # one more piece in a drawing of 2,000: contours
-                              # tessellated, lines stroked and bytes sent to GL, held to small
-                              # numbers (part of pnpm test)
+                              # tessellated, lines stroked, bytes sent to GL and draws, held to
+                              # small numbers (part of pnpm test)
 node tests/player/work-counts.ts [--update] [--runs N] [scene...]   # the work of small scenes of
                               # what games do (captures in tiles, small bitmaps read, text retyped,
                               # a still stage, hit tests): draws by CPU and GPU, waits for the GPU,

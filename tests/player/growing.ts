@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as w from "../swf-writer.ts";
 import { benchPlayer } from "./chrome.ts";
+import { libraryAbcs } from "./libraries.ts";
 import { compiler } from "./scripts.ts";
 
 /** What a piece is (growing-bench.ts). */
@@ -18,6 +19,7 @@ export const GROWING_SHAPES = [
   "faint",
   "path",
   "one",
+  "shaded",
   "brush",
   "outline",
 ];
@@ -29,6 +31,8 @@ export function growingSwf(shape: string, place: string, at: number): Uint8Array
   assert.ok(GROWING_SHAPES.includes(shape), `no shape ${shape}`);
   assert.ok(place === "stage" || place === "mask", `no place ${place}`);
   assert.ok(Number.isInteger(at) && at >= 0, "a whole number of pieces");
+  // Fetched for the page, where no test before this one did.
+  libraryAbcs();
   const name = `BenchGrowing${place}${shape}${at}`;
   const abc = compiler()(
     name,
@@ -65,6 +69,8 @@ export interface GrowingWork {
   lineNumbers: number;
   /** The bytes of geometry GL is sent, not those its buffers are made or grown with. */
   sentBytes: number;
+  /** The draws GL makes, each of a multi-draw's apart: those of all there is, not of what is new. */
+  draws: number;
 }
 
 /** The work of a frame that adds a `shape` to a drawing of `at` on the "stage" or a "mask". */
@@ -84,5 +90,6 @@ export async function growingWork(shape: string, place: string, at: number): Pro
     contours: mean("fillContours"),
     lineNumbers: mean("lineNumbers"),
     sentBytes: mean("sentBytes"),
+    draws: mean("subDraws"),
   };
 }

@@ -55,3 +55,34 @@ test("fills of one bitmap sampled alike, one after another, are one part; any ot
     assert.equal(texels[i + 1], positions[i + 1]);
   }
 });
+
+test("a mask's fills are one part, of no texels, whatever they are of", () => {
+  const a = new BitmapStore(8, 8, true, 0xff00ff00);
+  const gradient = {
+    type: "gradient" as const,
+    radial: false,
+    focal: 0,
+    matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+    stops: [
+      { ratio: 0, color: 0xffff0000 },
+      { ratio: 255, color: 0xff0000ff },
+    ],
+    spread: 0,
+    linearRgb: false,
+  };
+  const layer: ShapeLayer = {
+    fills: [
+      { fill: gradient, contours: square(0), winding: "nonZero" },
+      { fill: gradient, contours: square(20), winding: "nonZero" },
+      { fill: image(a, 40), contours: square(40), winding: "nonZero" },
+      { fill: { type: "solid", color: 0xff112233 }, contours: square(60), winding: "nonZero" },
+    ],
+    strokes: [],
+  };
+  assert.equal(layerParts(layer, tessellate).length, 4);
+  const parts = layerParts(layer, tessellate, true);
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].paint, null);
+  assert.equal(parts[0].geometry.texels, undefined);
+  assert.equal(parts[0].geometry.indices.length / 3, 8);
+});
