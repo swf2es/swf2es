@@ -10,6 +10,7 @@ package
 	import flash.events.Event;
 	import flash.geom.Matrix;
 	import flash.geom.Point;
+	import flash.geom.Rectangle;
 	import flash.text.TextField;
 
 	public class WorkScenes extends MovieClip
@@ -52,6 +53,11 @@ package
 					addChild(new Bitmap(canvas));
 					brush = blob(12, 1);
 					act = currentLabel == "canvas-shown" ? paint : currentLabel == "canvas-read" ? paintAndRead : scratch;
+					break;
+				case "bitmap-edited":
+					canvas = new BitmapData(640, 480, false, 0xff8090a0);
+					addChild(new Bitmap(canvas));
+					act = edit;
 					break;
 				case "text-retyped-device":
 				case "text-retyped-embedded":
@@ -184,6 +190,16 @@ package
 		private function scratch():void
 		{
 			stroke(BlendMode.ERASE);
+		}
+
+		/** A map of which a script changes a little: a pixel, a square, a copy near each other. */
+		private function edit():void
+		{
+			place.x = 20 + step * 37 % 560;
+			place.y = 20 + step * 23 % 400;
+			canvas.copyPixels(sheet, new Rectangle(0, 0, 32, 24), place, null, null, true);
+			canvas.fillRect(new Rectangle(place.x + 8, place.y + 20, 16, 16), 0xff305070);
+			canvas.setPixel32(place.x + 34, place.y + 4, 0xffffff00);
 		}
 
 		/** A score: the same few characters, in eight texts that come round. */

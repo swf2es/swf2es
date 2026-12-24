@@ -321,5 +321,24 @@
     "clears": 40,
     "bitmapSamples": 0,
     "jsCalls": 36091
+  },
+  "bitmap-edited": {
+    "cpuDraws": 0,
+    "gpuDraws": 0,
+    "readbacks": 0,
+    "readbackPixels": 0,
+    "readTogether": 0,
+    "readForNothing": 0,
+    "texUploads": 120,
+    "texUploadBytes": 49848320,
+    "sentBytes": 0,
+    "glyphs": 0,
+    "fillContours": 0,
+    "lineNumbers": 0,
+    "calls": 45,
+    "subDraws": 45,
+    "clears": 40,
+    "bitmapSamples": 0,
+    "jsCalls": 46328
   }
 }
