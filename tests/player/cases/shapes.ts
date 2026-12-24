@@ -1954,6 +1954,17 @@ export const shapeCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Fills that cross themselves too often for a mesh of their crossings, a hole in each by
+    // even-odd that chords gone over twice leave as it is (scripts/DearFills.as).
+    name: "dear-fills",
+    swf: (abc) => bare(abc, 1, "DearFills", 192, 64),
+    script: "DearFills",
+    frames: 2,
+    capture: [1, 2],
+    tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
     name: "line-scale-modes",
     swf: (abc) => bare(abc, 1, "LineScaleModes", 240, 80),
     script: "LineScaleModes",

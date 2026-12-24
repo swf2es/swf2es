@@ -568,6 +568,76 @@ test("a layer short of memory gives each fill what a layer of its own would", ()
   }
 });
 
+/** `n` chords of a square of 200, one contour. */
+function chords(n: number): number[] {
+  const random = generator(7);
+
+  return Array.from({ length: n * 2 }, () => random() * 200);
+}
+
+/** The Park-Miller generator, from 0 to 1. */
+function generator(seed: number): () => number {
+  let state = seed;
+
+  return () => {
+    state = (state * 16807) % 2147483647;
+    return state / 2147483647;
+  };
+}
+
+test("rows fill what crosses itself as a mesh of its crossings does, but for a thousandth", () => {
+  const exact = new Tessellator();
+  const rows = new Tessellator({ rows: true });
+  for (const nonZero of [false, true]) {
+    const mesh = exact.tessellate([chords(600)], nonZero);
+    const geometry = rows.tessellate([chords(600)], nonZero);
+    assert.ok(mesh && geometry);
+    assert.ok(Math.abs(area(geometry) - area(mesh)) < area(mesh) / 1000);
+  }
+
+  // As many triangles at most however often it crosses itself, and right on the whole.
+  const many = rows.tessellate([chords(20000)], false);
+  assert.ok(many && many.indices.length / 3 < 2 ** 19);
+  assert.ok(Math.abs(area(many) - 20000) < 1000);
+});
+
+test("a fill the memory runs out for at its crossings is filled in rows, alone or in a layer", () => {
+  // A square of 40 with a bar in it wound again, and chords of it gone over there and back.
+  const random = generator(7);
+  const there = Array.from({ length: 4000 }, (_, i) => [
+    (i * 36) / 4000 + random() * 4,
+    (i % 2) * 36 + random() * 4,
+  ]);
+  const contour = [
+    ...[0, 0, 0, 40, 40, 40, 40, 0, 0, 0, 16, 0, 16, 40, 24, 40, 24, 0, 0, 0],
+    ...there.flat(),
+    ...there.reverse().flat(),
+  ];
+  assert.equal(new Tessellator({ bands: true }).tessellate([contour], false), null);
+
+  const tess = new Tessellator();
+  const alone = tess.tessellate([contour], false);
+  assert.ok(alone && Math.abs(area(alone) - 32 * 40) < 0.01);
+  const layer = tess.tessellate.layer([[path(contour)], [path([0, 0, 9, 0, 0, 9])]], [true, true]);
+  assert.ok(layer?.[0] && layer[1]);
+  assert.ok(Math.abs(area(layer[0]) - 40 * 40) < 0.01);
+  assert.equal(area(layer[1]), 40.5);
+});
+
+test("a fill refused is null, and one that covers nothing a geometry of no area", () => {
+  for (const options of [{}, { bands: true }, { rows: true }]) {
+    const tess = new Tessellator(options);
+    const layer = tess.tessellate.layer(
+      [[path([0, 0, Number.NaN, 0, 0, 9])], [path([0, 0, 9, 0, 4, 0])]],
+      [false, false],
+    );
+    assert.equal(layer?.[0], null);
+    assert.ok(layer?.[1]);
+    assert.equal(area(layer[1]), 0);
+    assert.equal(tess.tessellate([[0, 0, Number.NaN, 0, 0, 9]], true), null);
+  }
+});
+
 test("one convex contour is a fan, its points as given; one that winds round twice is not", () => {
   const tess = new Tessellator();
   for (const n of [3, 4, 7, 32]) {
