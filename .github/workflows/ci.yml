@@ -95,6 +95,33 @@ jobs:
       # A subset of the Tamarin acceptance tests; the full set runs in tamarin.yml.
       - if: matrix.mode == 'release' && matrix.part.determinism
         run: pnpm tamarin ecma3/Array as3/Types
+  # The player's cases in Firefox (docs/architecture/testing.md), a third each, as in Chrome.
+  # A failure is in the job's log and does not fail the run, nor hold a merge, while it is new:
+  # once two weeks of dev have passed it with no failure but a change's own, take the
+  # continue-on-error off.
+  firefox:
+    name: firefox (cases ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # A shard takes about 5 minutes; Firefox cannot be made to stop a script that hangs.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: true
+      # The store of the same cases in Chrome, whose scripts are these.
+      - uses: ./.github/actions/setup
+        with:
+          oracle: "true"
+          firefox: "true"
+          store: release-cases ${{ matrix.shard }}/3
+      # Firefox finds what GL there is through an X display, headless too, and blocks WebGL
+      # where there is none.
+      - run: xvfb-run -a node tests/player/run.ts --browser firefox --shard ${{ matrix.shard }}/3
   # Ruffle's corpus against tests/player/corpus/baseline.json, beside the tests, so a
   # change that lowers a test's standing fails its PR.
   # Checked, as pnpm test:checked's pages are: the player's shortcuts and the renderer's spans
