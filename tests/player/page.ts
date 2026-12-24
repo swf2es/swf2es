@@ -2367,6 +2367,14 @@ function firstUses(links: { step: number; ms: number }[]): {
     wrap(target, method, (args) => {
       add("textures");
       const data = args.find((a) => ArrayBuffer.isView(a)) as ArrayBufferView | undefined;
+      if (data && method === "texSubImage2D") {
+        // A part of what the array holds, mostly.
+        const [, , , , width, height, format, type] = args;
+        const each = texelBytes(WebGL2RenderingContext.prototype, format, type);
+        add("textureBytes", (width as number) * (height as number) * each);
+        return;
+      }
+
       const image = args.find(
         (a) => typeof a === "object" && a !== null && !ArrayBuffer.isView(a) && "width" in a,
       ) as { width: number; height: number } | undefined;
@@ -3035,9 +3043,40 @@ async function contextLossSwf(
 }
 
 /**
+ * A bitmap over the middle of `player`'s stage, and what writes a little of
+ * it as a script does, at a place of `step`'s: what is uploaded in part.
+ */
+async function editedBitmap(player: Player): Promise<(step: number) => void> {
+  const { BitmapStore } = (await import("/player/bitmap/bitmap.js" as string)) as {
+    BitmapStore: new (
+      width: number,
+      height: number,
+      transparent: boolean,
+      fill: number,
+    ) => {
+      setPixel32(x: number, y: number, argb: number): void;
+      fillRect(x: number, y: number, width: number, height: number, argb: number): void;
+    };
+  };
+  const { BitmapObject } = (await import("/player/display/display.js" as string)) as {
+    BitmapObject: new (store: object) => DisplayObject;
+  };
+  const store = new BitmapStore(101, 67, true, 0x80406080);
+  const shown = new BitmapObject(store);
+  shown.matrix = { a: 1, b: 0, c: 0, d: 1, tx: 150, ty: 110 };
+  player.stage.addChildAt(shown, player.stage.children.length);
+  return (step) => {
+    const [x, y] = [(step * 29) % 80, (step * 17) % 50];
+    store.fillRect(x, y, 13, 9, (0x90c02040 + step * 0x051709) >>> 0);
+    store.setPixel32(x + 15, y + 11, 0xffffff00);
+  };
+}
+
+/**
  * Play a SWF with no scripts in two renderers at once, one of which loses
  * its WebGL context and gets it back as `plan` says: each `t` plays a
- * frame and draws it in both, `l` loses the context, `r` waits for it to
+ * frame and draws it in both, each `e` writes a part of a bitmap first
+ * shown there (editedBitmap), `l` loses the context, `r` waits for it to
  * come back, which it does once the steps between have run, and `s`
  * resizes both. `k`, `c` and `d` lose it inside the renderer's own work
  * (lossTrap): at its next program link, a frame's or a restore's; there
@@ -3067,6 +3106,7 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
     ]);
   let lost = false;
   let wide = false;
+  let edits: ((step: number) => void)[] | null = null;
   try {
     for (let step = 0; step < plan.length; step++) {
       if (uncaught.errors.length > 0) {
@@ -3103,6 +3143,14 @@ async function contextLossPlanSwf(base64: string, plan: string): Promise<string 
 
           break;
         }
+
+        case "e":
+          edits ??= [await editedBitmap(steady.player), await editedBitmap(losing.player)];
+          for (const edit of edits) {
+            edit(step);
+          }
+
+          break;
 
         case "k":
           trap.arm("link");

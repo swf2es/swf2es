@@ -984,14 +984,15 @@ export function shaderFilter(
   const channels = program.channels;
   const out = new Float32Array(width * height * channels);
   program.run(use.values, images, width, height, out, x0 - left, y0 - top);
-  const pixels = dest.pixels;
+  const area = { x: x0, y: y0, width, height };
+  const pixels = dest.pixelsIn(area);
   for (let y = 0, at = 0; y < height; y++) {
     for (let x = 0; x < width; x++, at += channels) {
       pixels[(y0 + y) * dest.width + x0 + x] = outputPixel(out, at, channels, dest.transparent);
     }
   }
 
-  dest.changed();
+  dest.changed(area);
 }
 
 /** A coordinate's pixel, clamped to the edges, NaN to the first. */

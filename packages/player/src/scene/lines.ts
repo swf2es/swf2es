@@ -3,15 +3,16 @@
 // is seen through, found again
 // by a hash of the transform's numbers, and kept while the geometries keep
 // them, within a budget of vertices for those not drawn lately. A layer
-// with a line filled with a paint is kept in pieces (LinePiece), and so is
-// one of long lines that a script goes on drawing (grown-lines.ts).
+// with a line filled with a paint is kept in pieces (line-pieces.ts), and
+// so is one of long lines that a script goes on drawing, of a line that is
+// dear to make one shape of, or of too many for one geometry.
 import { type Geometries, type GeometryHandle, IDLE_FRAMES } from "@swf2es/render";
 import type { ShapeLayer } from "../display/shapes.js";
 import { evenWidth, scalesEvenly } from "../display/stretch.js";
 import { same } from "../display/value-lists.js";
 import type { FillTessellator } from "./fills.js";
-import { GrownLines, longLines } from "./grown-lines.js";
-import { type Part, type PartPaint, strokePart } from "./shapes.js";
+import { dearLines, LinePieces, longLines, manyLines } from "./line-pieces.js";
+import type { PartPaint } from "./shapes.js";
 import { type LineKey, layerStrokes } from "./strokes.js";
 
 /**
@@ -48,29 +49,34 @@ function mixHash(h: number, x: number): number {
  * A layer's lines as of its `version`: whether they all scale
  * both ways (scalesEvenly), what the layer brings to its object's settled
  * stretch (evenWidth), whether any of a colour is of whole alpha, whether
- * any is filled with a paint, whether they are long and changed since they
- * were first drawn, and their entries by their key's hash.
+ * any is not, whether any is filled with a paint, whether they are long and
+ * changed since they were first drawn, whether they are too many for one
+ * geometry, and one of them dear to make (dearLines), null till asked; and
+ * their entries by their key's hash.
  */
 export interface LayerLines {
   version: number;
   even: boolean;
   width: number;
   whole: boolean;
+  faint: boolean;
   painted: boolean;
   growing: boolean;
+  many: boolean | null;
+  dear: boolean | null;
   byHash: Map<number, LineEntry[]>;
 }
 
 /**
- * A part of a painted or growing layer's lines, drawn in order: each run of
- * lines of a colour, each line of a paint, textured (strokePart), and each
- * stretch of a line. Its paint, not its geometry, whose arrays the registry
- * lets go of once on the GPU.
+ * A part of a layer's lines in pieces, drawn in order: each run of lines of
+ * colours, each line of a paint, textured (strokePart), and each stretch of
+ * a line. Its paint, not its geometry, whose arrays the registry lets go of
+ * once on the GPU.
  */
 export interface LinePiece {
   part: PartPaint;
   handle: GeometryHandle;
-  /** What the geometry, a rectangle around them, is drawn through as a mask: a long line's stretches. */
+  /** What the geometry, a rectangle around them, is drawn through as a mask: a dear line's stretches. */
   through: readonly GeometryHandle[] | null;
 }
 
@@ -84,8 +90,8 @@ export interface DrawnLines {
 interface LineEntry extends LineKey, DrawnLines {
   handle: GeometryHandle | null;
   pieces: LinePiece[] | null;
-  /** What keeps the pieces of a layer that grows, for what it gains. */
-  grown: GrownLines | null;
+  /** What made the pieces, and keeps them for what the layer gains. */
+  apart: LinePieces | null;
   version: number;
   /**
    * Its layer's lines and its key's hash there, which hold no layer; its
@@ -134,8 +140,11 @@ export class LineCache {
         even: false,
         width: 0,
         whole: false,
+        faint: false,
         painted: false,
         growing: false,
+        many: null,
+        dear: null,
         byHash: new Map(),
       };
       this.byLayer.set(layer, lines);
@@ -147,13 +156,18 @@ export class LineCache {
       lines.even = scalesEvenly(layer);
       lines.width = evenWidth(layer);
       lines.whole = false;
+      lines.faint = false;
       lines.painted = false;
+      lines.many = null;
+      lines.dear = null;
       for (let i = 0; i < layer.strokes.length; i++) {
         const stroke = layer.strokes[i];
         if (stroke.paint) {
           lines.painted = true;
         } else if (stroke.line.color >>> 24 === 255) {
           lines.whole = true;
+        } else {
+          lines.faint = true;
         }
       }
     }
@@ -230,49 +244,48 @@ export class LineCache {
       return known;
     }
 
-    // What is kept of a layer that grows stays, its last stretch apart.
-    const grown = lines.growing ? (known?.grown ?? this.growing(key, by, opaque)) : null;
-    if (known && (!grown || known.grown !== grown)) {
+    // What is kept of a layer in pieces stays, but for its last.
+    let apart = this.inPieces(layer, lines, opaque)
+      ? (known?.apart ?? this.pieces(key, by, opaque))
+      : null;
+    if (known && (!apart || known.apart !== apart)) {
       this.release(known);
     }
 
     this.counts.strokeContexts++;
     let handle: GeometryHandle | null = null;
-    let pieces: LinePiece[] | null = null;
     let vertices = 0;
-    if (grown) {
-      if (!grown.update(layer)) {
-        grown.release();
-        return null;
-      }
-
-      pieces = grown.pieces;
-      vertices = grown.vertices;
-    } else if (lines.painted) {
-      const built = this.paintedPieces(layer, a, b, c, d, least, by, opaque);
-      // Not built, as where no instance could be made: none kept, so that a later frame asks again.
-      if (!built) {
-        return null;
-      }
-
-      pieces = built.pieces;
-      vertices = built.vertices;
-    } else {
+    if (!apart) {
       const data = layerStrokes(layer, a, b, c, d, least, this.tessellator.lines, by, opaque);
-      // As for the pieces.
+      // Not built, as where no instance could be made: none kept, so that a later frame asks again.
       if (data === undefined) {
         return null;
       }
 
-      handle = data ? this.geometries.add(data) : null;
-      vertices = data ? data.positions.length / 2 : 0;
+      if (data === "refused") {
+        apart = this.pieces(key, by, opaque, true);
+      } else if (data) {
+        handle = this.geometries.add(data);
+        vertices = data.positions.length / 2;
+      }
     }
 
+    if (apart) {
+      // As for one geometry.
+      if (!apart.update(layer, lines.growing)) {
+        apart.release();
+        return null;
+      }
+
+      vertices = apart.vertices;
+    }
+
+    const pieces = apart ? apart.pieces : null;
     if (known) {
       this.vertices += vertices - known.vertices;
       known.handle = handle;
       known.pieces = pieces;
-      known.grown = grown;
+      known.apart = apart;
       known.version = version;
       known.vertices = vertices;
       known.usedAt = frame;
@@ -292,7 +305,7 @@ export class LineCache {
         opaque,
         handle,
         pieces,
-        grown,
+        apart,
         version,
         within: lines,
         hash,
@@ -312,76 +325,35 @@ export class LineCache {
     return known;
   }
 
-  /** What keeps the stretches of a layer that grows, through a key as take has it. */
-  private growing(key: Float64Array, by: readonly number[] | null, opaque: boolean): GrownLines {
-    const [a, b, c, d, least] = key;
-    const own = by ? by.slice(0, 4) : null;
-    return new GrownLines(this.geometries, this.tessellator.lines, {
-      a,
-      b,
-      c,
-      d,
-      least,
-      by: own,
-      opaque,
-    });
-  }
-
   /**
-   * A painted layer's lines as its pieces, in order: each run of lines of
-   * a colour built together, each painted line alone and textured, and the
-   * vertices they hold. Undefined where the builder built none, which a
-   * later frame may try again.
+   * Whether `layer`'s lines are kept in pieces, and not as one geometry:
+   * painted, growing, too many, or one of them dear to make one shape of
+   * where it may not overlap itself, not drawn `opaque` at whole alpha.
    */
-  private paintedPieces(
-    layer: ShapeLayer,
-    a: number,
-    b: number,
-    c: number,
-    d: number,
-    least: number,
-    by: readonly number[] | null,
-    opaque: boolean,
-  ): { pieces: LinePiece[]; vertices: number } | undefined {
-    const strokes = layer.strokes;
-    const builder = this.tessellator.lines;
-    const pieces: LinePiece[] = [];
-    let vertices = 0;
-    for (let from = 0; from < strokes.length; ) {
-      const paint = strokes[from].paint;
-      let to = from + 1;
-      while (!paint && to < strokes.length && !strokes[to].paint) {
-        to++;
-      }
-
-      const data = layerStrokes(layer, a, b, c, d, least, builder, by, opaque, from, to);
-      if (data === undefined) {
-        for (const piece of pieces) {
-          this.geometries.remove(piece.handle.id);
-        }
-
-        return undefined;
-      }
-
-      const part: Part | null = !data
-        ? null
-        : paint
-          ? strokePart(data, a, b, c, d, paint)
-          : { geometry: data, paint: null, mesh: null };
-      if (part) {
-        const { paint: painted, mesh } = part;
-        pieces.push({
-          part: { paint: painted, mesh },
-          handle: this.geometries.add(part.geometry),
-          through: null,
-        });
-        vertices += part.geometry.positions.length / 2;
-      }
-
-      from = to;
+  private inPieces(layer: ShapeLayer, lines: LayerLines, opaque: boolean): boolean {
+    if (lines.painted || lines.growing) {
+      return true;
     }
 
-    return { pieces, vertices };
+    lines.many ??= manyLines(layer);
+    if (lines.many || (opaque && !lines.faint)) {
+      return lines.many;
+    }
+
+    lines.dear ??= dearLines(layer);
+    return lines.dear;
+  }
+
+  /** What makes the pieces of a layer through a key as take has it, `refused` as one geometry or not. */
+  private pieces(
+    key: Float64Array,
+    by: readonly number[] | null,
+    opaque: boolean,
+    refused = false,
+  ): LinePieces {
+    const [a, b, c, d, least] = key;
+    const own = { a, b, c, d, least, by: by ? by.slice(0, 4) : null, opaque };
+    return new LinePieces(this.geometries, this.tessellator.lines, own, refused);
   }
 
   /** Whether `e` holds geometries. */
@@ -427,15 +399,9 @@ export class LineCache {
 
   /** The geometries `e` holds let go of, those still kept. */
   private release(e: LineEntry): void {
-    e.grown?.release();
+    e.apart?.release();
     if (e.handle && this.geometries.alive(e.handle)) {
       this.geometries.remove(e.handle.id);
-    }
-
-    for (const piece of e.pieces ?? []) {
-      if (this.geometries.alive(piece.handle)) {
-        this.geometries.remove(piece.handle.id);
-      }
     }
   }
 

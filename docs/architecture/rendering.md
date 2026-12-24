@@ -130,19 +130,31 @@ are filled with, a gradient or a bitmap too, as only what it covers
 counts.
 
 A line drawn on by `lineTo` or `drawPath` is kept in stretches of some
-hundred segments once it is longer and grows (`scene/grown-lines.ts`),
+hundred segments once it is longer and grows (`scene/line-pieces.ts`),
 only the last stroked again: each begins with the segment before it, for
 the join between them, and the last has the line's caps, or the join where
 it closes, which change as it goes on. At whole alpha the stretches are
-drawn one after another. A half clear, faded or painted line must not
-darken where it crosses itself, and its union takes libtess2 a third of a
-second at 2,000 crossing segments: there the stretches, triangles that may
-overlap, are a mask in the stencil, and one rectangle in the line's paint
-is drawn through it. One outline that a fill gains points in is still
+drawn one after another. One outline that a fill gains points in is still
 tessellated whole each time, which takes 1.6 ms at 2,000 points where it
 seldom crosses itself, and ten times that for a scribble.
-`tests/player/growing-counts.ts` holds the work of one piece more to those
-small numbers, and `growing-bench.ts` times it.
+`tests/player/growing-counts.ts` holds the work of one piece more to small
+numbers, and `growing-bench.ts` times it.
+
+A half clear, faded or painted line must not darken where it crosses
+itself. A short one is a union that libtess2 makes, one geometry with the
+layer's others. That takes it a third of a second at 2,000 segments of a
+trail, though, and for 1,000 chords of a small square ten seconds and all
+the memory it has. So a line of more than a hundred segments (320 numbers),
+or one that crosses itself more than 32 times (`scene/line-crossings.ts`),
+is triangles that may overlap, as a mask in the stencil, and one rectangle
+in its paint is drawn through it, whether the line grows, is drawn anew on
+every frame or stands. Its path alone decides, so that it is drawn one way
+through every transform. Artwork keeps its one geometry: of 8.7 million
+lines' paths in real SWFs none crossed itself more than 32 times, and one
+in 2,000 was longer. What the builder still has no room for is stroked
+again in short stretches with no union made, and a layer of more than some
+5,000 segments goes to it a part at a time, so that no line is left out for
+its size.
 
 A drawing redrawn every frame, as a software 3D engine draws its
 triangles a fill each, is kept from piling up layers. Its new version
@@ -592,6 +604,20 @@ test walks down with the point in both places, where a thing was drawn
 and where it is, and takes the box of a hit alone. So nothing is paid for
 the picture but that note, and it is the same with no renderer attached,
 and for each of the frames a host catches up at once.
+
+A script that tests a full container asks of what is near the point: each
+container under it keeps the bounds of all that a test could find in it,
+in its own space (`display/test-bounds.ts`), and one far from the point in
+both places is passed over, with all in it. They are bounds of their own,
+as what a test meets is what is drawn, not what a SWF recorded of a
+shape's or a text's size. They are worked out once two pictures in a row
+had the container as it is, as what changes on most frames costs less gone
+through than measured, and stand until something in it changes, by the
+marks the pointer's pick goes by ([input](input.md)). Nothing is passed
+over that is in no picture, nor of what moved once a test has made a
+picture of something, which it may be found by. A 3D object, whose plane
+moves with what is above it, leaves its container no bounds, and one
+clipped by a mask keeps those of all it holds.
 
 Not reproduced: AVM1's `_droptarget`, which goes by the picture in Flash
 and by where things are here; 3D objects, tested where they are; the

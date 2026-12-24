@@ -25,9 +25,10 @@ export const unsupported = {
   /** Texts with advanced anti-aliasing, drawn as normal. */
   advancedTexts: 0,
   /**
-   * Masks that mask nothing, a 3D one or one inside what it masks; and what
+   * Masks that mask nothing, a 3D one or one inside what it masks; what
    * would clip a mask's own coverage (its mask, scrollRect, clip layer or
-   * gutter), which it is drawn without.
+   * gutter), which it is drawn without; and lines drawn through no mask, as
+   * the stencil has no room for theirs, darker where they cross themselves.
    */
   masks: 0,
   /** Blend modes no blend is drawn for, a Pixel Bender shader's, drawn as normal. */

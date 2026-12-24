@@ -178,7 +178,7 @@ export function drawBitmap(
       const { x, y, width, height } = area;
       const { tx, ty } = grid.matrix;
       transferRows(
-        store.pixels,
+        store.pixelsIn(area),
         y * store.width + x,
         store.width,
         source.readable,
@@ -188,7 +188,7 @@ export function drawBitmap(
         height,
       );
       store.holdsAlpha = true;
-      store.changed();
+      store.changed(area);
       return;
     }
 
@@ -196,7 +196,7 @@ export function drawBitmap(
     // erase must not restore the alpha left by the first one there.
     const keepClear = layer === "drawing" && (code === ALPHA || code === ERASE);
     if (drawPlaced(grid, store, source, area, plain ? null : transform, code, keepClear, rows)) {
-      store.changed();
+      store.changed(area);
     }
   } finally {
     grid.job.source = EMPTY;
@@ -295,7 +295,7 @@ function drawRows(
   const { coverage } = grid;
   const buffers = grid.buffers(area.width);
   const { pixels: row, hits, us, vs } = buffers;
-  let into = source === store ? store.pixels : null;
+  let into = source === store ? store.pixelsIn(area) : null;
   // A blend or a translucent tint reads the stored alpha. A direct
   // draw uses alpha 255. In place it must still see earlier writes.
   const opaque = direct && source === store && source.holdsAlpha ? 0xff000000 : 0;
@@ -309,7 +309,7 @@ function drawRows(
     const { first, end, firstWhole, wholeEnd, full, past } = buffers;
     const at = y * store.width + area.x;
     const pos = store.width * (store.height - 1 - y) + area.x;
-    into ??= store.pixels;
+    into ??= store.pixelsIn(area);
 
     // An opaque draw visits both clamped ends from the
     // outside in before the interior. Only a self-draw can see it.
@@ -575,7 +575,7 @@ function drawnNatively(
     (ct ? (ct.snapshot ? DRAW_SKIP_ZERO_ALPHA : DRAW_BITMAP_TRANSFORM) : 0);
   const result = kernel.draw(job);
   if (result === "written") {
-    kernel.writeBack(job, store.pixels);
+    kernel.writeBack(job, store.pixelsIn(area));
   }
 
   return result;
@@ -683,7 +683,7 @@ function composite(
           continue;
         }
 
-        into ??= store.pixels;
+        into ??= store.pixelsIn(area);
         into[i] = sa === 255 ? p : (over(p, into[i]) | opaque) >>> 0;
       }
     }
@@ -695,7 +695,7 @@ function composite(
   const n = area.width;
   const { pixels: row, hits } = grid.buffers(n);
   hits.fill(256, 0, n);
-  into = store.pixels;
+  into = store.pixelsIn(area);
 
   for (let y = area.y; y < area.y + area.height; y++) {
     const j = (y - ty) * source.width + (area.x - tx);
@@ -754,7 +754,7 @@ function drawUnlayered(grid: DrawGrid, store: BitmapStore, area: PixelRect): voi
 
       const n = coverage.hits(x, samples);
       if (n > 0 && (opaque || n < 256)) {
-        into ??= store.pixels;
+        into ??= store.pixelsIn(area);
         const i = y * store.width + x;
         const p = opaque ? into[i] | 0xff000000 : into[i];
         put(store, into, i, NORMAL, scaleBy(p, n));
@@ -763,7 +763,7 @@ function drawUnlayered(grid: DrawGrid, store: BitmapStore, area: PixelRect): voi
   }
 
   if (into) {
-    store.changed();
+    store.changed(area);
   }
 }
 

@@ -3,7 +3,7 @@
 // checked against a walk of it where the view is `checked`, and what makes
 // an object plain enough for its span to stand for it.
 import type { ColorTransform } from "@swf2es/format";
-import { firstDifference, type Span, spanDifference } from "@swf2es/render";
+import { DRAW, firstDifference, type Span, spanDifference } from "@swf2es/render";
 import { BitmapObject } from "../display/bitmapobject.js";
 import type { Container } from "../display/container.js";
 import { CLEAN, type DisplayObject } from "../display/displayobject.js";
@@ -61,7 +61,8 @@ export function spanBegun(
 
   if (o.dirty === CLEAN && !(isContainer && (o as Container).descendantsDirty)) {
     const s = view.spans.kept(o, context, view.geometries, view.textures);
-    if (s) {
+    // Where the stencil has no room for one more mask, a line is not drawn through one.
+    if (s && !view.masks.full) {
       view.copySpan(o, s, tint);
       return TAKEN;
     }
@@ -119,9 +120,14 @@ export function takeSpan(
   scene.appendDraws(spans.scene, from, from + s.end - s.first, rowsFirst - rowsFrom);
   const end = scene.length;
   const rowsEnd = rows.count;
+  const kind = scene.kind;
   const geometry = scene.geometry;
   const texture = scene.texture;
   for (let e = first; e < end; e++) {
+    if (kind[e] !== DRAW) {
+      continue;
+    }
+
     view.geometries.use(geometry[e]);
     if (texture[e] >= 0) {
       view.textures.use(texture[e]);
@@ -133,8 +139,9 @@ export function takeSpan(
     for (let e = first; e < end; e++) {
       const t = texture[e];
       if (
-        view.geometries.usedIn(geometry[e]) !== view.geometries.frame ||
-        (t >= 0 && view.textures.usedIn(t) !== view.textures.frame)
+        kind[e] === DRAW &&
+        (view.geometries.usedIn(geometry[e]) !== view.geometries.frame ||
+          (t >= 0 && view.textures.usedIn(t) !== view.textures.frame))
       ) {
         throw new Error(`the span of ${describe(o)} names entry ${e - first} unused`);
       }

@@ -51,10 +51,9 @@ export const scriptWork = { changes: 0 };
  * (DisplayObject.invalidate), and the pick's own fields, mouseEnabled,
  * mouseChildren, a hitArea, a button's enabled. While it stands still,
  * the pointer has no need to pick again at a frame's end. One for every
- * player: another's moving it costs a pick, never an event. `picks`
- * counts the pointer's picks, which an object's pickChangedAt is told in.
+ * player: another's moving it costs a pick, never an event.
  */
-export const pickWork = { changes: 0, picks: 0 };
+export const pickWork = { changes: 0 };
 
 /**
  * A count that moves whenever a display object's parent is set, the hit
@@ -197,23 +196,24 @@ export function serials(): number {
 }
 
 /**
- * Whether `d`'s pick bounds were marked stale since pick `picks` and are
- * stale still: all above it, and the buttons it or one above it is the hit
- * test state of, were marked then too (DisplayObject.pickChanged). One a
- * pick worked out again since its mark, as a field's fit settled within
- * that pick marks it, has to be marked again.
+ * Whether `d`'s pick bounds were marked stale at `now`, the clock of
+ * pictures, and are stale still: all above it, and the buttons it or one
+ * above it is the hit test state of, were marked then too
+ * (DisplayObject.pickChanged). One a pick worked out again since its mark,
+ * as a field's fit settled within that pick marks it, has to be marked
+ * again.
  */
-const markedSince = (d: DisplayObject, picks: number): boolean =>
-  d.pickStale && d.pickChangedAt === picks;
+const markedSince = (d: DisplayObject, now: number): boolean =>
+  d.pickStale && d.pickChangedAt === now;
 
 /**
  * A change in the hit test state `d` changes where its buttons are hit:
- * each not marked since pick `picks` is.
+ * each not marked at `now` is.
  */
-function hitTestChanged(d: DisplayObject, picks: number): void {
+function hitTestChanged(d: DisplayObject, now: number): void {
   const buttons = d.hitTestOf as ButtonObject[];
   for (let i = 0; i < buttons.length; i++) {
-    if (!markedSince(buttons[i], picks)) {
+    if (!markedSince(buttons[i], now)) {
       buttons[i].pickChanged(true);
     }
   }
@@ -530,11 +530,13 @@ export class DisplayObject {
   /** Whether its pick bounds are being worked out, under which a hitArea or hit test state may meet it again. */
   pickMeasuring = false;
   /**
-   * The pick (pickWork.picks) before which it or something under it last
-   * changed, or it was made: one that changes between every two picks is
-   * not worth its bounds, and the pick goes through it instead.
+   * When it or something under it last changed, or it was made, on the
+   * clock of pictures, which each pick and each picture drawn moves: one
+   * that changes between every two picks is not worth its bounds, and the
+   * pick goes through it instead, as a script's shape test does one that
+   * changes between every two pictures (test-bounds.ts).
    */
-  pickChangedAt = pickWork.picks;
+  pickChangedAt = pictures.clock;
   /**
    * The display objects whose frames its frames run: a container's own
    * children array, a button's states (ButtonObject), none for the rest.
@@ -711,25 +713,25 @@ export class DisplayObject {
   /**
    * Mark the pick bounds above it stale, and its own unless `own` is false
    * (input/hit-test.ts), and those of the buttons it or one above it is the
-   * hit test state of, and above them: one marked since the last pick, and
-   * stale still, has had all that marked already (markedSince).
+   * hit test state of, and above them: one marked since the clock last
+   * moved, and stale still, has had all that marked already (markedSince).
    */
   pickChanged(own: boolean): void {
-    const picks = pickWork.picks;
+    const now = pictures.clock;
     if (own) {
       this.pickStale = true;
-      this.pickChangedAt = picks;
+      this.pickChangedAt = now;
     }
 
     if (this.hitTestOf !== null) {
-      hitTestChanged(this, picks);
+      hitTestChanged(this, now);
     }
 
-    for (let p = this.parent; p && !markedSince(p, picks); p = p.parent) {
+    for (let p = this.parent; p && !markedSince(p, now); p = p.parent) {
       p.pickStale = true;
-      p.pickChangedAt = picks;
+      p.pickChangedAt = now;
       if (p.hitTestOf !== null) {
-        hitTestChanged(p, picks);
+        hitTestChanged(p, now);
       }
     }
   }

@@ -304,10 +304,16 @@ work beside it and throws where the two differ, on in the checked build
   advances before a late mark;
 - `Scripting.checkPicks` makes a full pick, without kept bounds, beside
   each pick that used them, and picks at a frame end that would have
-  skipped it;
+  skipped it; and it asks in full of each container a script's shape test
+  passed over by its bounds, where nothing may be found, nor a picture
+  made (`tests/unit/player/display/test-bounds.test.ts` feeds it seeded
+  random lists, changes and tests);
 - `RenderView.checkSpans` walks each object whose span of the scene list
   the frame took from the frame before, and compares the two entry for
-  entry and row for row ([renderer.md](../renderer.md#spans)).
+  entry and row for row ([renderer.md](../renderer.md#spans));
+- the same flag has each bitmap uploaded in part compare the bytes its
+  texture then holds with its pixels (`Paints.checked`), so that a native
+  that names too small a box for what it wrote throws.
   `tests/player/spans-fuzz.ts` feeds it seeded random changes (moves,
   shapes drawn anew, added and removed, objects moved to other parents and
   places, visibility, colour, masks, bitmap caches, blends, BitmapData

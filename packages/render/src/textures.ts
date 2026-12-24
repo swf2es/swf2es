@@ -25,12 +25,19 @@ export interface TextureData {
   /** Whether its pixels are a ramp's record, which the backend builds the line from (addRamp). */
   ramp?: boolean;
   /**
-   * The rows [rowsFrom, rowsTo) that changed since the last upload, which
-   * the backend uploads alone where it can (setRows); absent, the whole
-   * texture is uploaded. Every other way of setting a texture clears them.
+   * What changed since the last upload, which the backend uploads alone
+   * where it can (setPart); null, the whole texture is uploaded. Every
+   * other way of setting a texture clears it.
    */
-  rowsFrom?: number;
-  rowsTo?: number;
+  part?: TexelRect | null;
+}
+
+/** Texels of a texture, at least one, all within it. */
+export interface TexelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /**
@@ -81,6 +88,8 @@ export class Textures extends Registry {
   /** The bytes each texture was last added or set from, where `bytes` lent them, and the frame. */
   private readonly kept: (Uint8Array | null)[] = [];
   private readonly setAt: number[] = [];
+  /** Each texture's version once it was set from the bytes it keeps (current). */
+  private readonly keptAs: number[] = [];
   /** Whether each texture was set again since it was added, which keeps its bytes for a while. */
   private readonly changing: boolean[] = [];
   /** Bytes no texture keeps, by length, the least lately spared first. */
@@ -112,6 +121,14 @@ export class Textures extends Registry {
     const bytes = new Uint8Array(length);
     this.lent.add(bytes);
     return bytes;
+  }
+
+  /**
+   * The bytes texture `id` keeps, if they are what it holds now: whole, for
+   * setPart to be given again with a part of them changed.
+   */
+  current(id: number): Uint8Array | null {
+    return this.keptAs[id] === this.version(id) ? (this.kept[id] ?? null) : null;
   }
 
   /** A texture of `pixels`, let go of once undrawn for `idle` frames. */
@@ -197,26 +214,32 @@ export class Textures extends Registry {
   }
 
   /**
-   * As set, at the size it has, where only rows [from, to) of `pixels`
-   * changed since they were last set, as a glyph atlas's do when a glyph is
-   * drawn into it: the backend may upload those rows alone. A band still
+   * As set, at the size it has, where only `part` of `pixels` changed since
+   * the texture was last set or written, as a glyph atlas's does when a
+   * glyph is drawn into it: the backend may upload that alone. A part still
    * waiting to be uploaded widens to take this one in; an upload of the
    * whole texture still waiting stays whole.
    */
-  setRows(id: number, pixels: Uint8Array, from: number, to: number): void {
+  setPart(id: number, pixels: Uint8Array, part: TexelRect, idle?: number): void {
     const data = this.data[id];
     if (!data) {
       return;
     }
 
-    const pending = data.pixels !== null;
-    const whole = pending && data.rowsFrom === undefined;
-    const before = pending ? data.rowsFrom : undefined;
-    const beforeTo = pending ? data.rowsTo : undefined;
-    this.setAs(id, data.width, data.height, pixels, undefined, true);
-    if (!whole) {
-      data.rowsFrom = before === undefined ? from : Math.min(before, from);
-      data.rowsTo = beforeTo === undefined ? to : Math.max(beforeTo, to);
+    const waiting = data.pixels !== null || data.fill !== null || Boolean(data.source);
+    const before = data.part;
+    this.setAs(id, data.width, data.height, pixels, idle, true);
+    if (!waiting) {
+      data.part = { x: part.x, y: part.y, width: part.width, height: part.height };
+    } else if (before) {
+      const x = Math.min(before.x, part.x);
+      const y = Math.min(before.y, part.y);
+      data.part = {
+        x,
+        y,
+        width: Math.max(before.x + before.width, part.x + part.width) - x,
+        height: Math.max(before.y + before.height, part.y + part.height) - y,
+      };
     }
   }
 
@@ -249,8 +272,7 @@ export class Textures extends Registry {
       data.recover = undefined;
       data.pixels = null;
       data.fill = null;
-      data.rowsFrom = undefined;
-      data.rowsTo = undefined;
+      data.part = null;
       this.keep(id, null);
       this.pending.push(id);
     }
@@ -420,8 +442,7 @@ export class Textures extends Registry {
       data.pixels = pixels;
       data.source = null;
       data.fill = null;
-      data.rowsFrom = undefined;
-      data.rowsTo = undefined;
+      data.part = null;
       this.keep(id, pixels);
       this.changing[id] = changing;
       this.pending.push(id);
@@ -441,6 +462,7 @@ export class Textures extends Registry {
     }
 
     this.kept[id] = own;
+    this.keptAs[id] = this.version(id);
     this.setAt[id] = this.frame;
   }
 
