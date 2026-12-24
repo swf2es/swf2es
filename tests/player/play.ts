@@ -35,13 +35,16 @@ const task = () => new Promise((done) => setTimeout(done, 0));
  * three). In adl, too, a weak listener collected at System.gc is heard no
  * more from the next frame on. Nothing is collected where the engine
  * gives no `gc` (Chrome without --js-flags=--expose-gc, node without
- * --expose-gc).
+ * --expose-gc). Firefox's is Playwright's, which answers when it is done.
  */
 async function collect(): Promise<void> {
-  const gc = (globalThis as { gc?: () => void }).gc;
+  const gc = (globalThis as { gc?: () => void | Promise<void> }).gc;
   for (let i = 0; i < 3; i++) {
     await task();
-    gc?.();
+    const done = gc?.();
+    if (done) {
+      await done;
+    }
   }
 }
 

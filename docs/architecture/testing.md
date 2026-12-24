@@ -90,8 +90,8 @@
   stands in for a missing build, `SWF2ES_CHROME` is best left unset, and a
   browser it names is warned about unless it is Google Chrome of the
   pinned version. CI caches the build by playwright-core's version.
-  Firefox and WebKit install the same way (`pnpm exec playwright-core
-  install firefox webkit`), for a later runner across engines. The
+  Firefox installs the same way (`pnpm exec playwright-core install
+  firefox`), for the cases in it ([below](#the-cases-in-firefox)). The
   oracles take adl and amxmlc from `SWF2ES_ADL` and `SWF2ES_AMXMLC`, else, on Linux
   with podman or docker, from swf2es's own container
   (`oracle/containers.ts`, its image built from `oracle/containers/`),
@@ -239,6 +239,32 @@ except known gaps. In CPU mode only `CPU_CASES` must have no omitted
 draws. Every run, including the default GPU shards, checks that
 membership of `CHECK_CASES` agrees with whether a case drew into a
 bitmap.
+
+### The cases in Firefox
+
+`node tests/player/run.ts --browser firefox` plays the same cases in the
+Firefox that playwright-core pins, against the same references and
+tolerances (`tests/player/firefox.ts`). It is not in CI yet. `chrome.ts`'s
+`withPage` opens the page there where its options say so, by Playwright's
+API, as Firefox has no DevTools protocol: what needs that (heap counts,
+CPU profiles, stopping a script) fails and says so. `--drawer` is Chrome's
+alone, its limits measured on SwiftShader.
+
+Mesa's llvmpipe draws its WebGL, on the CPU, and the run stops before the
+first case where another renderer answers. That takes more than
+`LIBGL_ALWAYS_SOFTWARE`, which only Mesa heeds: where NVIDIA's driver is
+installed too, Mesa's EGL has to be named. llvmpipe runs on one thread. On
+several, `blitFramebuffer` copied its source as it was before the draws
+just made into it, and the nested blends came out wrong and not twice the
+same; the same cases are right in Chrome on the same rasterizer. A texture
+of more than 8192 texels a side, SwiftShader's limit, throws, as several
+at llvmpipe's 16384 took more memory than a test may.
+
+`tests/player/firefox-gaps.ts` lists the cases Firefox does not play as
+Flash drew them, each with why and with what it reports, word for word. A
+listed case that passes, or fails otherwise, fails the run, so that a
+mended one leaves the list. Six of the seven are llvmpipe's rounding: Chrome
+draws the same pixels on Mesa's lavapipe.
 
 CI (`.github/workflows/ci.yml`) runs `pnpm check`, the typecheck and the
 native binaries' rebuild in a job of its own, the compiler's (its Zig
