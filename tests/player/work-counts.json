@@ -321,5 +321,43 @@
     "clears": 40,
     "bitmapSamples": 0,
     "jsCalls": 36091
+  },
+  "text-long-device": {
+    "cpuDraws": 0,
+    "gpuDraws": 0,
+    "readbacks": 0,
+    "readbackPixels": 0,
+    "readTogether": 0,
+    "readForNothing": 0,
+    "texUploads": 80,
+    "texUploadBytes": 696320,
+    "sentBytes": 0,
+    "glyphs": 0,
+    "fillContours": 0,
+    "lineNumbers": 0,
+    "calls": 40,
+    "subDraws": 560,
+    "clears": 40,
+    "bitmapSamples": 0,
+    "jsCalls": 292920
+  },
+  "text-long-embedded": {
+    "cpuDraws": 0,
+    "gpuDraws": 0,
+    "readbacks": 0,
+    "readbackPixels": 0,
+    "readTogether": 0,
+    "readForNothing": 0,
+    "texUploads": 80,
+    "texUploadBytes": 1392640,
+    "sentBytes": 0,
+    "glyphs": 0,
+    "fillContours": 0,
+    "lineNumbers": 0,
+    "calls": 80,
+    "subDraws": 80,
+    "clears": 40,
+    "bitmapSamples": 0,
+    "jsCalls": 524103
   }
 }

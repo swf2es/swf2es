@@ -130,6 +130,9 @@ const SCENES: Record<string, Scene> = {
   "text-retyped-embedded": { tags: field(true), warmUp: 16, frames: 40 },
   "text-appended-device": { tags: field(false), warmUp: 100, frames: 40 },
   "text-appended-embedded": { tags: field(true), warmUp: 100, frames: 40 },
+  // Many lines of text, one of them written on.
+  "text-long-device": { tags: field(false), warmUp: 20, frames: 40 },
+  "text-long-embedded": { tags: field(true), warmUp: 20, frames: 40 },
   "text-new-glyphs": { tags: field(false), warmUp: 20, frames: 40 },
   still: { tags: crowd(), warmUp: 20, frames: 60, element: true },
   "still-metered": {
