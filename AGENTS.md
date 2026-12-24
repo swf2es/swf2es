@@ -25,7 +25,7 @@ pnpm exec playwright-core install --no-shell chromium   # the tests' browser: th
                  # build on Linux arm64), into Playwright's browser cache (~/.cache/ms-playwright,
                  # ~/Library/Caches/ms-playwright on macOS, %LOCALAPPDATA%\ms-playwright on
                  # Windows); pnpm install does not fetch it, a bump of playwright-core moves it;
-                 # firefox and webkit install the same way, for a later runner across engines
+                 # firefox installs the same way, for tests/player/run.ts --browser firefox
 pnpm build       # the pinned Zig → codegen.wasm (Zig downloaded once), then tsc -b for all
                  # packages, then the browser build
 pnpm check       # Biome format + lint; `pnpm format` applies fixes
@@ -70,6 +70,9 @@ node oracle/flash.ts --root file.swf [frames, 2 at least]   # what it traces run
                               # application's content, at its own version: traces only, AS3 only
 node tests/player/run.ts [--shard i/n] [case...]   # the player's cases in Chrome vs Flash's
                               # frames (--shard: every n-th from the i-th, as CI splits them)
+node tests/player/run.ts --browser firefox [--shard i/n] [case...]   # the same in playwright-core's
+                              # Firefox, on Mesa's software GL (it refuses another): the cases it draws
+                              # apart are in firefox-gaps.ts, and must differ just as listed (not in CI)
 node tests/player/run.ts --update [case...]  # draw the player's references in Flash
                               # (SWF2ES_FLASH_FRESH=1: not from oracle/out/flash's cache)
 node tests/player/run.ts --drawer cpu|check|auto [--all | case...] [--threads N]

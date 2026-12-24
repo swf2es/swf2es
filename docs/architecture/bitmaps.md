@@ -589,7 +589,10 @@ host may give and otherwise the browser's: WebCodecs' `ImageDecoder` for
 a PNG or GIF, whose frame is copied as it is, straight alpha (its RGBA
 conversion goes through premultiplied values and loses low alphas'
 colours), and `createImageBitmap` through a canvas for a JPEG, which is
-opaque; no JPEG library comes along. Where there is no canvas (node, Deno,
+opaque; no JPEG library comes along. Firefox's `ImageDecoder` (159) gives
+premultiplied colours in a format that says they are straight, which a
+PNG of one translucent pixel tells, asked once: a `VideoFrame` of an
+unpremultiplied `ImageBitmap` has them exactly there. Where there is no canvas (node, Deno,
 Bun), the decoder is Wuffs' in `@swf2es/native/image`, loaded only there,
 whose pixels are Chrome's byte for byte on every PNG, GIF and JPEG tried
 (PNG's colour types and depths, palettes and tRNS, Adam7; JPEG baseline

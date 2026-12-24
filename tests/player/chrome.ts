@@ -99,8 +99,13 @@ export interface PlayerJob {
   timeout?: number;
 }
 
+/** The browsers the page is opened in: Chrome (withPage), and Firefox by Playwright's API (firefox.ts). */
+export type Browser = "chrome" | "firefox";
+
 /** How to run jobs: a time each job's scripts may take, a listener for each result, and more directories to serve. */
 export interface RunOptions {
+  /** Chrome by default. */
+  browser?: Browser;
   timeout?: number;
   onResult?: (index: number, result: PlayerResult) => void;
   mounts?: [string, string][];
@@ -148,7 +153,7 @@ export interface PlayerResult {
 }
 
 /** What a call to the page answers when the page's renderer died before answering. */
-const CRASHED = "the page crashed";
+export const CRASHED = "the page crashed";
 
 export class DevTools {
   private id = 0;
@@ -299,29 +304,53 @@ async function browser(): Promise<string> {
 }
 
 /** What `Runtime.evaluate` gives: the value, or what threw. */
-interface Evaluated<T> {
+export interface Evaluated<T> {
   value?: T;
   exception: string | null;
+}
+
+/** What is done with an open page: `send` and `listen` speak the DevTools protocol, Chrome's alone. */
+export type PageRun<T> = (
+  /** `limit`, in ms, in place of the options' timeout. */
+  evaluate: <R>(expression: string, limit?: number) => Promise<Evaluated<R>>,
+  send: <R>(method: string, params?: object) => Promise<R>,
+  fresh: () => Promise<void>,
+  listen: (method: string, listener: (params: Record<string, unknown>) => void) => void,
+) => Promise<T>;
+
+/** The page to open at the served `url`, the options its own query says in it (page.ts). */
+export function pageUrl(url: string, { page = "", drawer, threads }: RunOptions): string {
+  // The checked build's tests have the player check its own shortcuts
+  // too, SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal, and the drawer
+  // option draws BitmapData's draws on the CPU (page.ts).
+  const flags = [
+    ...(process.env.SWF2ES_CHECKED ? ["checked"] : []),
+    ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
+    ...(drawer ? [`drawer=${drawer}`] : []),
+    ...(threads ? [`threads=${threads}`] : []),
+  ];
+
+  return `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`;
 }
 
 /**
  * One headless Chrome on the served page, for `run` to evaluate expressions
  * in once `ready` names a function the page has defined; `fresh` loads the
- * page again, as a new document, and waits for it the same way.
+ * page again, as a new document, and waits for it the same way. Another
+ * browser's page, by the options, is opened for the same `run`.
  */
 export async function withPage<T>(
   ready: string,
-  run: (
-    /** `limit`, in ms, in place of the options' timeout. */
-    evaluate: <R>(expression: string, limit?: number) => Promise<Evaluated<R>>,
-    send: <R>(method: string, params?: object) => Promise<R>,
-    fresh: () => Promise<void>,
-    listen: (method: string, listener: (params: Record<string, unknown>) => void) => void,
-  ) => Promise<T>,
+  run: PageRun<T>,
   gpu = false,
   options: RunOptions = {},
 ): Promise<T> {
-  const { timeout, mounts, csp, page = "", isolated = true, args = [], drawer, threads } = options;
+  if (options.browser === "firefox") {
+    const { withFirefox } = await import("./firefox.ts");
+    return withFirefox(ready, run, gpu, options);
+  }
+
+  const { timeout, mounts, csp, isolated = true, args = [] } = options;
   const path = await browser();
   const { server, url } = await serve(mounts, csp, isolated);
   const profile = mkdtempSync(join(tmpdir(), "swf2es-chrome-"));
@@ -414,18 +443,7 @@ export async function withPage<T>(
     // Navigating answers once the new document has replaced the old, and
     // brings a crashed page back in a new renderer.
     const fresh = async () => {
-      // The checked build's tests have the player check its own shortcuts
-      // too, SWF2ES_PLAYERGLOBAL=adobe plays on Flash Player's playerglobal, and the drawer
-      // option draws BitmapData's draws on the CPU (page.ts).
-      const flags = [
-        ...(process.env.SWF2ES_CHECKED ? ["checked"] : []),
-        ...(process.env.SWF2ES_PLAYERGLOBAL === "adobe" ? ["adobe"] : []),
-        ...(drawer ? [`drawer=${drawer}`] : []),
-        ...(threads ? [`threads=${threads}`] : []),
-      ];
-      await devtools.send("Page.navigate", {
-        url: `${url}${page}${flags.length ? `?${flags.join("&")}` : ""}`,
-      });
+      await devtools.send("Page.navigate", { url: pageUrl(url, options) });
       // The page loads its modules unbundled: on a loaded machine that has
       // taken more than 10 s, so wait up to a minute, and fail rather than
       // run every job of the document against a page without the function.
@@ -637,8 +655,10 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
       return results;
     },
     options.gpu ?? false,
-    // V8's collector at hand, for a SWF's System.gc (page.ts, collect).
-    { ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] },
+    // V8's collector at hand, for a SWF's System.gc (play.ts, collect), as firefox.ts has its own.
+    options.browser === "firefox"
+      ? options
+      : { ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] },
   );
 }
 
