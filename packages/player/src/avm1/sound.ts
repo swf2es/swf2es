@@ -7,6 +7,8 @@
 import { avm1 } from "@swf2es/runtime";
 import { type DisplayObject, MovieClip } from "../display/display.js";
 import type { SoundCharacter } from "../display/timeline.js";
+import type { FetchResult } from "../hosts.js";
+import { prepareArriving } from "../media/arriving-sound.js";
 import type { AudioHost, DecodedSound } from "../media/audio.js";
 import {
   type SharedMixer,
@@ -14,16 +16,17 @@ import {
   stopTimelineSounds,
   updateMixes,
 } from "../media/sounds.js";
+import type { Pieces } from "../pieces.js";
 import type { Avm1 } from "./avm1.js";
 import { targetOf } from "./globals/MovieClip.js";
+import type { SoundClassHost } from "./globals/Sound.js";
+import { NO_ARGS } from "./queue.js";
 import {
   type Avm1SoundTransform,
   FULL,
   mixOfTransform,
-  type SoundClassHost,
   transformOfMix,
-} from "./globals/Sound.js";
-import { NO_ARGS } from "./queue.js";
+} from "./sound-transform.js";
 
 /** The movie's sounds, as Sound and the timeline's sounds see them. */
 export class Avm1Sounds implements SoundClassHost {
@@ -174,6 +177,28 @@ export class Avm1Sounds implements SoundClassHost {
     } else {
       this.shared.stopAll();
     }
+  }
+
+  get soundBufferTime(): number {
+    return this.movie.soundBufferTime;
+  }
+
+  /** A sound asked for as a loaded movie is, its device and decoder made ready as it comes. */
+  requestSound(
+    url: string,
+    signal: AbortSignal,
+    pieces: Pieces,
+    deliver: (result: FetchResult) => void,
+  ): void {
+    this.audio?.warm?.();
+    prepareArriving();
+    const net = this.movie.net;
+    const request = { url, method: "GET" as const, headers: [], body: null };
+    net.after(net.request(request, "content", signal, pieces), deliver);
+  }
+
+  callback(o: avm1.Avm1Object, name: string, args: avm1.Value[]): void {
+    this.movie.callback(o, name, args);
   }
 
   /** A Sound's sound has ended: its onSoundComplete runs once the frame's actions have. */

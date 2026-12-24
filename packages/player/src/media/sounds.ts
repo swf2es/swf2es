@@ -10,6 +10,7 @@ import type { DisplayObject, MovieClip } from "../display/display.js";
 import type { Library, SoundCharacter, SoundStream, TimelineSounds } from "../display/timeline.js";
 import { dispatchEvent } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
+import type { ArrivingSound } from "./arriving-sound.js";
 import {
   type AudioHost,
   type DecodedSound,
@@ -258,7 +259,12 @@ export function stopTimelineSounds(h: SoundHost): void {
 export interface TimelineSound {
   /** The display object it plays under, whose transforms it takes; null for AVM1's global Sound. */
   owner: DisplayObject | null;
-  character: SoundCharacter;
+  /** The transform it takes in place of its owner's, as a sound AVM1's Sound loaded does; null for none. */
+  own: (() => SoundMix) | null;
+  /** The sound it plays; null for one that plays as it comes from the network. */
+  character: SoundCharacter | null;
+  /** What plays a sound as it comes, and says when it has ended; null for one timed by `duration`. */
+  arriving: ArrivingSound | null;
   /** The clip whose stream it is; null for an event sound. */
   clip: MovieClip | null;
   started: number;
@@ -355,6 +361,9 @@ export function timelineMix(h: SoundHost, owner: DisplayObject | null): SoundMix
   return outputMix(mix, h.mixer);
 }
 
+const mixOfSound = (h: SoundHost, sound: TimelineSound): SoundMix =>
+  sound.own === null ? timelineMix(h, sound.owner) : outputMix(sound.own(), h.mixer);
+
 /** A sprite's transform or the mixer's changed: every timeline sound's mix follows. */
 export function updateTimelineMixes(s: Scripting): void {
   updateMixes(soundHostOf(s));
@@ -366,7 +375,7 @@ export function updateTimelineMixes(s: Scripting): void {
 export function updateMixes(h: SoundHost): void {
   h.updateMicrophones?.();
   for (const sound of timelineSounds.get(h) ?? []) {
-    sound.playing?.setMix(timelineMix(h, sound.owner));
+    sound.playing?.setMix(mixOfSound(h, sound));
   }
 }
 
@@ -383,6 +392,30 @@ export function stopTimelineSound(h: SoundHost, sound: TimelineSound): void {
   }
 }
 
+const NOT_YET = {
+  own: null,
+  character: null,
+  arriving: null,
+  clip: null,
+  playing: null,
+  stopped: false,
+  decoding: false,
+  endedAt: null,
+  onEnd: null,
+  stoppedAt: null,
+  stream: null,
+} satisfies Partial<TimelineSound>;
+
+function addTimelineSound(h: SoundHost, sound: TimelineSound): void {
+  let active = timelineSounds.get(h);
+  if (!active) {
+    active = new Set();
+    timelineSounds.set(h, active);
+  }
+
+  active.add(sound);
+}
+
 function playTimelineSound(
   h: SoundHost,
   owner: DisplayObject | null,
@@ -392,34 +425,26 @@ function playTimelineSound(
   loops: number,
   shape: PlayShape,
   duration: number,
+  own: (() => SoundMix) | null = null,
 ): TimelineSound | null {
+  // Without a device a loaded sound goes on by the clock, unheard, as one that streams does.
   const task = h.soundClip(character);
-  if (!task || liveSoundsOf(h) >= MAX_SOUNDS) {
+  if ((!task && own === null) || liveSoundsOf(h) >= MAX_SOUNDS) {
     return null;
   }
 
   const sound: TimelineSound = {
+    ...NOT_YET,
     owner,
+    own,
     character,
     clip,
     started: h.now,
     duration,
-    playing: null,
-    stopped: false,
-    decoding: true,
-    endedAt: null,
-    onEnd: null,
-    stoppedAt: null,
-    stream: null,
+    decoding: task !== null,
   };
-  let active = timelineSounds.get(h);
-  if (!active) {
-    active = new Set();
-    timelineSounds.set(h, active);
-  }
-
-  active.add(sound);
-  void task.then(
+  addTimelineSound(h, sound);
+  void task?.then(
     (decoded) => {
       sound.decoding = false;
       // A stream whose decode took frames starts as far in as the clock has
@@ -429,7 +454,7 @@ function playTimelineSound(
         sound.playing = decoded.play(
           start,
           loops,
-          timelineMix(h, owner),
+          mixOfSound(h, sound),
           clip ? { ...shape, atMs: late } : shape,
         );
       }
@@ -505,8 +530,9 @@ function startEventSound(
 
 /**
  * AVM1's Sound.start: an event sound of `character` from `offset` ms, `loops`
- * times, under `owner`'s transforms (none for the global Sound), whose end
- * `onEnd` hears with the frame; null where it cannot play.
+ * times, under `owner`'s transforms (none for the global Sound), or `own`
+ * where given, whose end `onEnd` hears with the frame; null where it cannot
+ * play.
  */
 export function startScriptSound(
   h: SoundHost,
@@ -515,6 +541,7 @@ export function startScriptSound(
   offset: number,
   loops: number,
   onEnd: () => void,
+  own: (() => SoundMix) | null = null,
 ): TimelineSound | null {
   const definition = character.definition;
   const length = (definition.sampleCount * 1000) / definition.sampleRate;
@@ -528,6 +555,7 @@ export function startScriptSound(
     loops,
     {},
     (length - start) * loops,
+    own,
   );
   if (sound) {
     sound.onEnd = onEnd;
@@ -536,8 +564,38 @@ export function startScriptSound(
   return sound;
 }
 
-/** The sounds playing under exactly `owner`, as AVM1's Sound.stop() of a clip stops them; null for the global Sound's. */
-export function soundsOf(h: SoundHost, owner: DisplayObject | null): TimelineSound[] {
+/**
+ * A sound that plays as it comes, as a streaming Sound.loadSound's does,
+ * under `own` and the global transform; null where every channel is taken.
+ */
+export function startArrivingSound(
+  h: SoundHost,
+  arriving: ArrivingSound,
+  own: () => SoundMix,
+  onEnd: () => void,
+): TimelineSound | null {
+  if (liveSoundsOf(h) >= MAX_SOUNDS) {
+    return null;
+  }
+
+  const sound: TimelineSound = {
+    ...NOT_YET,
+    owner: null,
+    own,
+    arriving,
+    playing: arriving,
+    started: h.now,
+    duration: Number.POSITIVE_INFINITY,
+    onEnd,
+  };
+  addTimelineSound(h, sound);
+  arriving.setMix(mixOfSound(h, sound));
+  arriving.pump();
+  return sound;
+}
+
+/** The sounds playing under exactly `owner`, as AVM1's Sound.stop() of a clip stops them. */
+export function soundsOf(h: SoundHost, owner: DisplayObject): TimelineSound[] {
   return [...(timelineSounds.get(h) ?? [])].filter((sound) => sound.owner === owner);
 }
 
@@ -697,6 +755,7 @@ export function stopSoundsUnder(
   for (const sound of timelineSounds.get(h) ?? []) {
     if (
       sound.owner !== null &&
+      sound.character !== null &&
       within(sound.owner, display) &&
       stops(sound.owner, sound.character)
     ) {
@@ -768,6 +827,10 @@ export function timelineSoundsOf(h: SoundHost): TimelineSounds {
   };
 }
 
+/** Whether a sound has played its time: one that still comes, all of it. */
+const hasRun = (h: SoundHost, sound: TimelineSound): boolean =>
+  sound.arriving === null ? h.now - sound.started >= sound.duration : sound.arriving.pump();
+
 /**
  * The timeline's sounds that have played their time are over, with the
  * frame: a NoMultiple may start one again, and AVM1 Sound's hears it.
@@ -781,7 +844,7 @@ export function finishTimelineSounds(h: SoundHost): void {
       continue;
     }
 
-    if (sound.endedAt === null && h.now - sound.started >= sound.duration) {
+    if (sound.endedAt === null && hasRun(h, sound)) {
       sound.endedAt = h.now;
       if (sound.clip?.stream === sound) {
         sound.clip.stream = null;
