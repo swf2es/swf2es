@@ -1128,7 +1128,7 @@ export class Code {
    * is read only where SWFs on both sides of `version` were loaded.
    */
   runsBefore(version: number): boolean {
-    if (this.newestSwf < version) {
+    if (this.allBefore(version)) {
       return true;
     }
 
@@ -1137,6 +1137,11 @@ export class Code {
     }
 
     return ((this.runningLibrary() ?? this.s.library)?.version ?? 0) < version;
+  }
+
+  /** Whether every SWF loaded is of a version before `version`. */
+  allBefore(version: number): boolean {
+    return this.newestSwf < version;
   }
 
   private sawVersion(library: Library): void {

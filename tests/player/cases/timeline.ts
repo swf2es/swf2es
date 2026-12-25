@@ -1426,7 +1426,7 @@ function orphans(abc: Uint8Array): Uint8Array {
 // A five-frame root places a Box, an Outer and a Box3 and makes the rest,
 // and loads a SWF of a four-frame root with a four-frame clip
 // (scripts/FreshClips.as.template).
-function freshClips(compile: Compile): Uint8Array {
+function freshClips(compile: Compile, version = 10): Uint8Array {
   const moving = (square: number, ty = 0) => [
     w.place({ depth: 2, character: square, matrix: { tx: 0, ty } }),
     w.showFrame(),
@@ -1459,11 +1459,14 @@ function freshClips(compile: Compile): Uint8Array {
     "utf8",
   );
   const abc = compile(
-    "FreshClips",
-    template.replaceAll("@@INNER@@", Buffer.from(inner).toString("base64")),
+    `FreshClips${version}`,
+    template
+      .replaceAll("@@INNER@@", Buffer.from(inner).toString("base64"))
+      .replaceAll("@@VERSION@@", String(version)),
   );
   const [first, ...rest] = moving(1);
   return w.swf({
+    version,
     width: 200,
     height: 100,
     frameRate: 24,
@@ -2613,6 +2616,14 @@ export const timelineCases: PlayerCase[] = [
     build: freshClips,
     frames: 5,
     capture: [2, 3],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "fresh-clips-v9",
+    build: (compile) => freshClips(compile, 9),
+    frames: 5,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

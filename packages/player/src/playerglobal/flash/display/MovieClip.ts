@@ -3,7 +3,7 @@
 // their frame is entered, in the frame's script phase; a goto takes the
 // next phase there.
 import { avm2 } from "@swf2es/runtime";
-import type { MovieClip } from "../../../display/display.js";
+import { type MovieClip, notFresh } from "../../../display/display.js";
 import { advancing } from "../../../display/displayobject.js";
 import type { FrameName, Timeline } from "../../../display/timeline.js";
 import type { Scripting } from "../../../scripting.js";
@@ -137,6 +137,12 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
    */
   const goto = (clip: MovieClip, frame: number, play: boolean) => {
     if ((clip.library.version ?? 10) <= 9) {
+      // One a script has just made sits out this frame in its own one's stead, and so does each
+      // under it (`fresh-clips-v9`).
+      if (s.lifecycle.madeClip) {
+        notFresh(clip);
+      }
+
       if (advancing.watch) {
         advancing.watch.sitOut(clip);
       } else {

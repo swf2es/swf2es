@@ -753,7 +753,13 @@ such a listener. A clip a script makes with `new`, added or not, runs its first
 frame's script at the end of that frame's script phase, after the
 display list's, in the order made, and sits out the next frame's
 advance: made in frame 1, it is on its frame 1 through frame 2 and on
-frame 2 in frame 3. The order Flash runs the orphans' scripts in, among
+frame 2 in frame 3. So do the clips its first frame placed
+(`fresh-clips`), but where a script of a version 9 SWF made it, they play
+on without it. The player goes by that only where every SWF loaded is
+before version 10: which SWF's script runs is on the stack alone, too
+dear to read for each clip. In a version 9 SWF a goto in the frame a clip
+was made in keeps it, and all in it, out of that one advance, not of
+another (`fresh-clips-v9`). The order Flash runs the orphans' scripts in, among
 themselves and against the display list's, shifts with the case's layout
 (three recordings gave three orders), so the player has an order of its
 own, the orphans before the display list, the most recently created clip
