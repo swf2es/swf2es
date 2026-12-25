@@ -388,6 +388,8 @@ interface ClipActions {
   corrupt: number;
 }
 
+const ENTER_FRAME = ["onEnterFrame"];
+
 /** The AS2 methods a clip's events call from SWF 6, by the event's bit. */
 const METHODS = new Map<number, string>([
   [ClipEvent.load, "onLoad"],
@@ -2697,7 +2699,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * From SWF 6, the AS2 method of `event` on `clip`'s object, queued. An
    * onEnterFrame comes only where there is one as the frame's events are
    * queued: one a timer or a script of that frame sets first runs in the
-   * next, one it puts in another's place at once (Flash Player 32).
+   * next, one it puts in another's place at once (Flash Player 32). The
+   * page's listener for it counts as one.
    */
   method(clip: DisplayObject, event: number, unload: boolean): void {
     const name = METHODS.get(event);
@@ -2709,7 +2712,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     if (
       event === ClipEvent.enterFrame &&
       face !== null &&
-      avm1.find(face, name, this.swfOf(clip).version) === undefined
+      avm1.find(face, name, this.swfOf(clip).version) === undefined &&
+      !this.external.hears(face, ENTER_FRAME)
     ) {
       return;
     }
