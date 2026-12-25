@@ -10,7 +10,7 @@ import { CONTENT, type DisplayObject, TextObject } from "../../display/display.j
 import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
 import { applied, type CharFormat, emptyFormat, type PartialFormat } from "../../text/text.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
-import { DEPTH_BIAS } from "./MovieClip.js";
+import { scriptDepth } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
 import { formatOf, newTextFormat } from "./TextFormat.js";
 
@@ -21,8 +21,8 @@ type Obj = avm1.Avm1Object;
 export interface TextFieldHost {
   readonly realm: avm1.Realm;
   readonly version: number;
-  /** removeTextField: `d` removed, where a script may remove it. */
-  remove(d: DisplayObject): void;
+  /** removeTextField: `d` removed, where code of `version` may remove it. */
+  remove(d: DisplayObject, version: number): void;
   /** The field's text changed by a script: the variable it is bound to takes it. */
   textChanged(field: TextObject): void;
   /** The field's variable set: bound to it from now on. */
@@ -323,8 +323,8 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
 
     return undefined;
   });
-  method("removeTextField", avm1.VERSION_6, (field) => {
-    host.remove(field);
+  method("removeTextField", avm1.VERSION_6, (field, _, version) => {
+    host.remove(field, version);
     return undefined;
   });
   method("getNewTextFormat", avm1.VERSION_6, (field, _, version) =>
@@ -339,7 +339,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     return undefined;
   });
   method("getDepth", avm1.READ_ONLY | avm1.VERSION_6, (field) =>
-    field.depth === null ? undefined : field.depth - DEPTH_BIAS,
+    field.depth === null ? undefined : scriptDepth(field.depth),
   );
   // The indices as Rust casts them to usize, NaN and below 0 to 0; a range backwards is none.
   method("replaceText", avm1.VERSION_7, (field, args, version) => {
