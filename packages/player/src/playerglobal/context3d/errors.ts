@@ -182,11 +182,30 @@ export function flashError(error: unknown, swfVersion: number): FlashError | nul
   return null;
 }
 
-/** Only known backend failures become Flash errors; programming errors still surface. */
-export function translateErrors(natives: avm2.Natives, s: Scripting): void {
-  // The SWF sees only Flash's error, its number and no more, as Flash gives it. The console
-  // names the call and what it refused, once each, so a report says what to fix.
+/** Names on the console what a Context3D call refused: `call`, its native's name, and why. */
+export type TellRefusal = (call: string, why: string, id: number) => void;
+
+/**
+ * The SWF sees only Flash's error, its number and no more, or none with error checking off. The
+ * console names the call and what it refused, once each, so a report says what to fix.
+ */
+export function refusalTeller(s: Scripting): TellRefusal {
   const told = new Set<string>();
+  return (call, why, id) => {
+    const said = `${call}: ${why} (Error #${id})`;
+    if (!told.has(said)) {
+      told.add(said);
+      s.warn(`swf2es: ${said}`);
+    }
+  };
+}
+
+/** Only known backend failures become Flash errors; programming errors still surface. */
+export function translateErrors(
+  natives: avm2.Natives,
+  s: Scripting,
+  tell: TellRefusal = refusalTeller(s),
+): void {
   const keys = Object.keys(natives);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
@@ -210,12 +229,7 @@ export function translateErrors(natives: avm2.Natives, s: Scripting): void {
         const flash = flashError(error, s.rt.swfVersion);
         if (flash) {
           const { id, kind, values } = flash;
-          const said = `${key}: ${(error as Error).message} (Error #${id})`;
-          if (!told.has(said)) {
-            told.add(said);
-            s.warn(`swf2es: ${said}`);
-          }
-
+          tell(key, (error as Error).message, id);
           if (unchecked && !(this as { $checking?: boolean }).$checking) {
             return undefined;
           }
