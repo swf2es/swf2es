@@ -362,14 +362,15 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_framesloaded",
     {
-      // -1 for a load's root in error, which has -1 bytes.
+      // -1 for a load's root in error, which has -1 bytes, and while it still comes.
       get: (f) => {
         if (!(f.target instanceof MovieClip)) {
           return undefined;
         }
 
         const swf = f.movie.swfOf(f.target);
-        return swf.root === f.target && swf.length < 0 ? -1 : f.target.totalFrames;
+        const none = swf.length < 0 || swf.loading !== null;
+        return swf.root === f.target && none ? -1 : f.target.totalFrames;
       },
       set: null,
     },

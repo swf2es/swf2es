@@ -2147,10 +2147,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.levels.get(n) ?? this.makeLevel(n);
   }
 
-  /** The bytes of the SWF `d` is of that have come, and in all: its size, or a load's so far. */
+  /**
+   * The bytes of the SWF `d` is of that have come, and in all: its size, or
+   * a load's so far, 0 where getBytesTotal gives -1 as none have.
+   */
   progressOf(d: DisplayObject): [loaded: number, total: number] {
     const swf = this.swfOf(d);
-    return swf.loading ? [swf.loading.loaded, swf.loading.total] : [swf.size, swf.size];
+    return swf.loading
+      ? [swf.loading.loaded, Math.max(0, swf.loading.total)]
+      : [swf.size, swf.size];
   }
 
   /**

@@ -142,7 +142,7 @@ export class Avm1Swf {
   /**
    * What has come of the movie loading in its place, while this, empty,
    * stands for it: the bytes so far and in all, which getBytesLoaded,
-   * getBytesTotal and getProgress give then.
+   * getBytesTotal and getProgress give then, -1 in all until some came.
    */
   loading: { loaded: number; total: number } | null = null;
 
