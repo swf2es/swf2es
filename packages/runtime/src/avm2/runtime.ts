@@ -3293,12 +3293,15 @@ export class Runtime {
     }
 
     const own: Traits | undefined = v.$traits;
-    if (own === traits || (own !== undefined && own === type.subtype)) {
+    if (own === traits || (own !== undefined && own.takenAs === traits)) {
       return v;
     }
 
     if (this.isInstanceOf(v, traits)) {
-      type.subtype = own ?? null;
+      if (own !== undefined) {
+        own.takenAs = traits;
+      }
+
       return v;
     }
 

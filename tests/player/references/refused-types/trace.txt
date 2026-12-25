@@ -52,6 +52,7 @@ TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.di
 null: null
 Object: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Point.
 hidden class's: TypeError: Error #1034: Type Coercion failed: cannot convert Hidden@ to flash.geom.Point.
+internal class's: TypeError: Error #1034: Type Coercion failed: cannot convert RefusedInternal@ to flash.geom.Point.
 Array: TypeError: Error #1034: Type Coercion failed: cannot convert []@ to flash.geom.Point.
 empty string: TypeError: Error #1034: Type Coercion failed: cannot convert "" to flash.geom.Point.
 quotes: TypeError: Error #1034: Type Coercion failed: cannot convert "a"b" to flash.geom.Point.
@@ -64,6 +65,7 @@ RegExp: TypeError: Error #1034: Type Coercion failed: cannot convert RegExp@ to 
 Error: TypeError: Error #1034: Type Coercion failed: cannot convert Error@ to flash.geom.Point.
 class: TypeError: Error #1034: Type Coercion failed: cannot convert flash.display::Sprite$ to flash.geom.Point.
 hidden class: TypeError: Error #1034: Type Coercion failed: cannot convert Hidden$ to flash.geom.Point.
+internal class: TypeError: Error #1034: Type Coercion failed: cannot convert RefusedInternal$ to flash.geom.Point.
 Class: TypeError: Error #1034: Type Coercion failed: cannot convert Class$ to flash.geom.Point.
 prototype: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Point.
 function: TypeError: Error #1034: Type Coercion failed: cannot convert Function to flash.geom.Point.

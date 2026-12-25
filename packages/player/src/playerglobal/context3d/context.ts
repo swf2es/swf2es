@@ -23,16 +23,26 @@ import type { Scripting } from "../../scripting.js";
 import { storeOf } from "../flash/display/bitmap-stores.js";
 
 import { argumentChecks, most } from "./arguments.js";
+import type { TellRefusal } from "./errors.js";
 import type { AsObject, Bindings, ContextState } from "./lifecycle.js";
 import { writeReadback } from "./readback.js";
 
 /** maxBackBufferWidth and maxBackBufferHeight of a disposed context, as AIR reads them. */
 const DISPOSED_MOST = 2048;
 
+/** Why a draw, clear or present did nothing (refuse), where more than one says so. */
+const NO_BACK_BUFFER = "no back buffer is configured";
+const COMPRESSED_TARGET = "the render target is a compressed texture";
+
 /** The SWF version from which a refused size is #3780 or #3781, not #3669. */
 const SIZE_ERRORS_FROM = 30;
 
-export function registerContext(natives: avm2.Natives, s: Scripting, bindings: Bindings): void {
+export function registerContext(
+  natives: avm2.Natives,
+  s: Scripting,
+  bindings: Bindings,
+  tell: TellRefusal,
+): void {
   const { oneOf, within, programType } = argumentChecks(s);
   const { contexts, buffers, programs, textures, state, requireClear, texture, request, dispose } =
     bindings;
@@ -83,26 +93,45 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
   };
 
   /**
-   * The context of a draw, clear or present, or null where it was disposed: enableErrorChecking,
-   * on, has the three refuse what they cannot do; off, they do nothing and say nothing.
+   * A draw, clear or present, `call`, cannot be done: error #`id` with enableErrorChecking on. Off,
+   * as by default, Flash does nothing and tells nobody; here the console says `why`, once.
    */
-  const checkedState = (object: AsObject): ContextState | null => {
+  const refuse = (
+    object: AsObject,
+    call: "clear" | "drawTriangles" | "present",
+    id: number,
+    why: string,
+    ...values: number[]
+  ): void => {
+    if (object.$checking) {
+      throw s.rt.error("Error", id, ...values);
+    }
+
+    tell(`flash.display3D::Context3D#${call}`, why, id);
+  };
+  /** The context of a draw, clear or present, or null, `call` refused, where it was disposed. */
+  const checkedState = (
+    object: AsObject,
+    call: "clear" | "drawTriangles" | "present",
+  ): ContextState | null => {
     const entry = contexts.get(object);
     if (entry && !entry.backend.disposed) {
       return entry;
     }
-    if (object.$checking) {
-      throw s.rt.error("Error", 3694);
-    }
 
+    refuse(object, call, 3694, "the context is disposed");
     return null;
   };
   /**
    * How many colour outputs a clear or draw writes, checked as AIR checks them: the others
    * only beside a texture target (#3728), each of its size, format, depth and antialiasing
-   * (#3729). 0 where they are refused and `checking` is off.
+   * (#3729). 0 where `call` is refused for them and error checking is off.
    */
-  const colorOutputs = (entry: ContextState, checking: boolean): number => {
+  const colorOutputs = (
+    object: AsObject,
+    call: "clear" | "drawTriangles",
+    entry: ContextState,
+  ): number => {
     let count = 1;
     for (let i = 0; i < entry.outputs.length; i++) {
       const output = entry.outputs[i];
@@ -112,10 +141,7 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
 
       const target = entry.target?.value;
       if (!target) {
-        if (checking) {
-          throw s.rt.error("Error", 3728);
-        }
-
+        refuse(object, call, 3728, "a color output is set but no texture is the first");
         return 0;
       }
       if (
@@ -125,10 +151,12 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
         output.depth !== entry.targetDepth ||
         output.antiAlias !== entry.targetAntiAlias
       ) {
-        if (checking) {
-          throw s.rt.error("Error", 3729);
-        }
-
+        refuse(
+          object,
+          call,
+          3729,
+          "the color outputs differ in size, format, depth or antialiasing",
+        );
         return 0;
       }
       count = i + 2;
@@ -287,29 +315,22 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     clear(r = 0, g = 0, b = 0, a = 1, depth = 1, stencil = 0, mask = 0xffffffff): void {
-      const entry = checkedState(this as unknown as AsObject);
+      const context = this as unknown as AsObject;
+      const entry = checkedState(context, "clear");
       if (!entry) {
         return;
       }
-
-      const checking = this.$checking;
       if (entry.compressedTarget) {
-        if (checking) {
-          throw s.rt.error("Error", 3746);
-        }
-
+        refuse(context, "clear", 3746, COMPRESSED_TARGET);
         return;
       }
 
       const backend = entry.backend;
       if (entry.backWidth === 0) {
-        if (checking) {
-          throw s.rt.error("Error", 3698);
-        }
-
+        refuse(context, "clear", 3698, NO_BACK_BUFFER);
         return;
       }
-      if (!colorOutputs(entry, checking)) {
+      if (!colorOutputs(context, "clear", entry)) {
         return;
       }
 
@@ -647,62 +668,68 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     drawTriangles(object: AsObject | null, first = 0, count = -1): void {
-      const entry = checkedState(this as unknown as AsObject);
+      const context = this as unknown as AsObject;
+      const entry = checkedState(context, "drawTriangles");
       if (!entry) {
         return;
       }
       if (!object) {
         throw s.rt.error("TypeError", 2007, "indexBuffer");
       }
-
-      const checking = this.$checking;
       if (entry.compressedTarget) {
-        if (checking) {
-          throw s.rt.error("Error", 3746);
-        }
-
+        refuse(context, "drawTriangles", 3746, COMPRESSED_TARGET);
         return;
       }
 
       const drawn = entry.program && programs.get(entry.program);
-      if (checking) {
+      if (this.$checking) {
         requireClear(entry);
       }
       // Every stream bound is one the program reads; one not uploaded, which reads none, the
       // backend refuses.
       const unread = entry.streams & ~(drawn?.value.attributes || -1);
       if (unread) {
-        if (checking) {
-          throw s.rt.error("Error", 3607, 31 - Math.clz32(unread & -unread));
-        }
-
+        const stream = 31 - Math.clz32(unread & -unread);
+        const why = `vertex stream ${stream} is set but the program does not read it`;
+        refuse(context, "drawTriangles", 3607, why, stream);
         return;
       }
       // Every colour output bound, and no more, is one the program writes.
-      const outputs = colorOutputs(entry, checking);
+      const outputs = colorOutputs(context, "drawTriangles", entry);
       if (!outputs) {
         return;
       }
       if (drawn && !drawn.disposed && drawn.value.outputs !== outputs) {
-        if (checking) {
-          throw s.rt.error("Error", 3774);
-        }
-
+        refuse(
+          context,
+          "drawTriangles",
+          3774,
+          "the program writes other color outputs than are set",
+        );
         return;
       }
 
       const indices = buffers.get(object);
-      if (!indices || indices.disposed || indices.owner !== (this as unknown as AsObject)) {
-        if (checking) {
-          throw s.rt.error("Error", 3601);
-        }
-
+      if (!indices || indices.disposed || indices.owner !== context) {
+        refuse(context, "drawTriangles", 3601, "the index buffer is disposed or another context's");
+        return;
+      }
+      if (entry.backWidth === 0) {
+        refuse(context, "drawTriangles", 3698, NO_BACK_BUFFER);
         return;
       }
       // With error checking off AIR accepts a draw while the buffer awaits its clear.
-      if (entry.backWidth && (entry.target || !entry.pendingBackBuffer)) {
-        entry.backend.draw(indices.value, first, count);
+      if (entry.pendingBackBuffer && !entry.target) {
+        refuse(
+          context,
+          "drawTriangles",
+          3692,
+          "the back buffer awaits a clear since configured anew",
+        );
+        return;
       }
+
+      entry.backend.draw(indices.value, first, count);
     }
 
     drawToBitmapData(destination: AsObject): void {
@@ -731,7 +758,8 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     present(): void {
-      const entry = checkedState(this as unknown as AsObject);
+      const context = this as unknown as AsObject;
+      const entry = checkedState(context, "present");
       if (!entry) {
         return;
       }
@@ -748,8 +776,8 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       // No back buffer: AIR still asks for the clear, then shows nothing and says nothing of it.
       if (!entry.backWidth) {
         const required = entry.depth ? 7 : 1;
-        if (this.$checking && (entry.cleared & required) !== required) {
-          throw s.rt.error("Error", 3692);
+        if ((entry.cleared & required) !== required) {
+          refuse(context, "present", 3692, NO_BACK_BUFFER);
         }
 
         return;

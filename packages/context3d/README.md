@@ -83,11 +83,12 @@ decodes them to RGBA on the CPU (`dxt.ts`) where it has not. AIR charges their
 quota at DXT1's eighth of the BGRA reservation and DXT5's quarter (a 2048
 texture 3 MiB and 6 MiB: 170 and 85 fit), and the aggregate counts their
 chains as S3TC's blocks even where the CPU decodes them to RGBA, so that every
-GPU allocates alike. Compressed textures are at least 4x4 (Error #3745, here
-`compressedSize`). A compressed texture also takes pixels, as AIR's does, and as AIR
-compresses them, they are encoded to its blocks (`dxt.ts`), so that a GPU with
-S3TC and one without draw them alike. The player injects its native whole-level
-encoder through `setDxtEncoder`; standalone backends and native refusals use the
+GPU allocates alike. One with a side under 4 is held decoded on every GPU: Flash
+refuses it from SWF 17 (#3745), which the player tells, not the backend. A
+compressed texture also takes pixels, as AIR's does, and as AIR compresses them,
+they are encoded to its blocks (`dxt.ts`), so that a GPU with S3TC and one
+without draw them alike. The player injects its native whole-level encoder
+through `setDxtEncoder`; standalone backends and native refusals use the
 TypeScript encoder. `context3d` retains no dependency on `native`.
 The RGBA staging array a texture uploads
 through is made at its first pixel upload or CPU decoding, so compressed
