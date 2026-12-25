@@ -137,7 +137,7 @@ export function fontHooks(s: Scripting): Record<string, avm2.ClassHook> {
     "flash.text::Font": {
       create: (traits) => {
         const object = Object.create(traits.proto);
-        object.$font = s.symbols.fontSymbol(traits);
+        object.$font = s.symbols.madeFont(traits);
         return object;
       },
     },
