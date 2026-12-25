@@ -128,6 +128,12 @@ export function byteBudgets() {
       for (const r of [...held.slice(2), ...cubes]) {
         r.dispose();
       }
+      // One of less than a block, which no GPU stores as one.
+      const small = c.createTexture(2, 2, false, "compressed");
+      small.uploadCompressed(new Uint8Array(8));
+      small.uploadCompressed(new Uint8Array(8), 1);
+      small.upload(new Uint32Array(4));
+      small.dispose();
       check(
         compressed.gl.getError() === compressed.gl.NO_ERROR,
         "compressed textures left a GL error",
@@ -149,13 +155,6 @@ export function byteBudgets() {
           over = caught;
         }
         check(over instanceof Context3DError && over.reason === "limit", "aggregate counts blocks");
-        over = undefined;
-        try {
-          tight.backend.createTexture(2, 2, false, "compressed");
-        } catch (caught) {
-          over = caught;
-        }
-        check(over instanceof Context3DError && over.reason === "compressedSize", "4x4 at least");
       } finally {
         tight.backend.dispose();
         tight.gl.getExtension("WEBGL_lose_context")?.loseContext();

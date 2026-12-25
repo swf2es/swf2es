@@ -894,12 +894,11 @@ export class WebGLContext3D implements Context3D {
     if (compressedFormat(format) && rectangle) {
       throw new Context3DError("unsupported", "Context3D rectangle textures are not compressed");
     }
-    if (compressedFormat(format) && (width < 4 || height < 4)) {
-      throw new Context3DError("compressedSize", "Context3D compressed textures are at least 4x4");
-    }
 
     const gl = this.gl;
-    const storage = this.s3tcFormat(format) || storageFormat(gl, format);
+    // WebGL stores whole blocks alone at level 0, so a smaller texture is held decoded.
+    const blocks = width >= 4 && height >= 4;
+    const storage = (blocks && this.s3tcFormat(format)) || storageFormat(gl, format);
     const size = this.chainBytes(width, height, levels, faces, format);
     const kind = cube ? 2 : rectangle ? 1 : 0;
     const countLimit = cube

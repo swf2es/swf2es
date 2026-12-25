@@ -16,6 +16,8 @@ import type { ContextState } from "./lifecycle.js";
 
 const BUFFER_USAGES = ["staticDraw", "dynamicDraw"] as const;
 const PROGRAM_TYPES: readonly ProgramType[] = ["vertex", "fragment"];
+/** The SWF version from which a compressed texture has a side of 4 at least, in Flash Player 32. */
+const COMPRESSED_SIZE_FROM = 17;
 
 /**
  * A maxBackBufferWidth or maxBackBufferHeight set: AIR takes it between the back buffer's
@@ -108,7 +110,11 @@ export function argumentChecks(s: Scripting) {
     if (width > most || height > most) {
       throw s.rt.error("ArgumentError", tooBig, most);
     }
-    if (compressedFormat(format) && (width < 4 || height < 4)) {
+    if (
+      s.rt.swfVersion >= COMPRESSED_SIZE_FROM &&
+      compressedFormat(format) &&
+      (width < 4 || height < 4)
+    ) {
       throw s.rt.error("ArgumentError", 3745);
     }
     profileFormat(entry, format);

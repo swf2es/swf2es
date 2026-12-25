@@ -1,4 +1,7 @@
-/** Backend failures stay independent of the API that exposes them to content. */
+/**
+ * Backend failures stay independent of the API that exposes them to content. "compressedSize" is
+ * an older copy's of this package, whose compressed textures were 4x4 at least.
+ */
 export type Context3DErrorReason =
   | "disposed"
   | "backBuffer"
