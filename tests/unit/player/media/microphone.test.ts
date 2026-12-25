@@ -97,7 +97,7 @@ async function setup(audioEnabled = true, realTime: (() => number) | null = null
   const call = (o: avm2.AsObject, key: string, ...args: avm2.Value[]) =>
     rt.callProperty(o, rt.publicName(key), ...args);
   const listen = (o: avm2.AsObject, type: string, fn: (event: avm2.AsObject) => void) => {
-    const listener = { $f: fn };
+    const listener = rt.newFunctionObject(fn, null);
     call(o, "addEventListener", type, listener);
     return () => call(o, "removeEventListener", type, listener);
   };
@@ -410,7 +410,7 @@ test("a child's loopback and listeners go with it; the parent's loopback stays",
     h.call(h.mic, "setLoopBack", true);
     running = child;
     h.call(h.mic, "setLoopBack", true);
-    const childListener = { $f: () => {} };
+    const childListener = h.rt.newFunctionObject(() => {}, null);
     h.call(h.mic, "addEventListener", "activate", childListener);
     h.s.code.calledLibrary = (fn) => (fn === childListener ? child : null);
     assert.equal(h.opens.length, 1);
@@ -434,7 +434,15 @@ test("a weak sampleData listener collected closes the microphone at its next sam
   const h = await setup();
   try {
     const listen = () =>
-      h.call(h.mic, "addEventListener", "sampleData", { $f: () => {} }, false, 0, true);
+      h.call(
+        h.mic,
+        "addEventListener",
+        "sampleData",
+        h.rt.newFunctionObject(() => {}, null),
+        false,
+        0,
+        true,
+      );
     listen();
     assert.equal(h.opens.length, 1);
     h.opens[0].events.state("granted");

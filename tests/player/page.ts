@@ -81,6 +81,7 @@ import {
   avm1Options,
   type Collections,
   describe,
+  logged,
   playFrames,
   playsAvm1,
   playsAvm2,
@@ -380,10 +381,10 @@ async function scriptingFor(
     storage?: SharedObjectStorage;
     /**
      * An AS3 error nothing caught written into `trace` as Flash's debug
-     * projector writes it into its log, its text, and played on as Flash
-     * plays on, not kept in `uncaught`; the stack Flash writes after the
-     * text is not, as the player's has no files and lines. A JavaScript
-     * error, the player's own, still goes to `uncaught`.
+     * projector writes it into its log, its text and its stack, and played
+     * on as Flash plays on, not kept in `uncaught`; the files and lines a
+     * SWF compiled with them has in Flash's stack are not in the player's.
+     * A JavaScript error, the player's own, still goes to `uncaught`.
      */
     debugLog?: boolean;
     /** What the server of each socket it opens does (scriptedSockets), as avm1For's. */
@@ -439,7 +440,7 @@ async function scriptingFor(
           if (error instanceof Error || unheardEvent(scripting.rt, error)) {
             options.onUncaught?.(error);
           } else {
-            trace.push(...describe(error, scripting).split(/\r|\n/));
+            trace.push(...logged(error, scripting).split(/\r|\n/));
           }
         }
       : options.onUncaught,

@@ -7,12 +7,13 @@ package
 	// Loads children-N.swf in turn: kinds of them, each unloaded once it is
 	// complete or, given keep, kept on the stage that many frames first; stop=0
 	// unloads with unload() rather than unloadAndStop(), and vary=1 with each
-	// in turn, every other pair in EXIT_FRAME rather than ENTER_FRAME; prefix
-	// names others.
+	// in turn, every other pair in EXIT_FRAME rather than ENTER_FRAME; hand=1
+	// keeps each until it was given to the next; prefix names others.
 	public class LeakMain extends Sprite
 	{
 		private var count:int = 0;
 		private var loading:Boolean = false;
+		private var before:Loader;
 		public function LeakMain()
 		{
 			addEventListener(Event.ENTER_FRAME, next);
@@ -54,7 +55,14 @@ package
 				{
 					if (keep == 0)
 					{
-						done();
+						if (params.hand == "1")
+						{
+							hand(loader);
+						}
+						else
+						{
+							done();
+						}
 						return;
 					}
 					addChild(loader);
@@ -70,6 +78,20 @@ package
 					addEventListener(phase, wait);
 				});
 			loader.load(new URLRequest(prefix + (count % kinds) + ".swf"));
+		}
+
+		// By name, as a page of rooms has the new one take over from the old.
+		private function hand(loader:Loader):void
+		{
+			if (before)
+			{
+				Object(loader.content).takes(before.content);
+				before.unloadAndStop();
+			}
+			before = loader;
+			loading = false;
+			count++;
+			trace("loaded " + count);
 		}
 	}
 }

@@ -187,9 +187,16 @@ test("a method that refused its arguments is named in #1063 and left out of the 
     "ArgumentError: Error #1063: Argument count mismatch on Test/foo(). Expected 1, got 0.",
   );
   assert.equal(error?.$omitEntry, true);
-  // A native's, which its caller checks, names no method.
+  // A native's, which its caller checks, is not in the stack: its identifier names it, if it has one.
+  const message = (native: () => void) =>
+    (rt.argumentCountError(0, 2, false, native) as Error).message;
+  const natives = { $Nflash$dnet$c$cSocket$sclose() {} };
   assert.equal(
-    (rt.argumentCountError(0, 2, false) as Error).message,
+    message(natives.$Nflash$dnet$c$cSocket$sclose),
+    "ArgumentError: Error #1063: Argument count mismatch on flash.net::Socket/close(). Expected 0, got 2.",
+  );
+  assert.equal(
+    message(() => {}),
     "ArgumentError: Error #1063: Argument count mismatch on function. Expected 0, got 2.",
   );
 
@@ -198,7 +205,7 @@ test("a method that refused its arguments is named in #1063 and left out of the 
     "    at $_Test$sfoo (swf2es-3.js:4:9)",
     "    at $_Test$sbar (swf2es-3.js:9:2)",
   ].join("\n");
-  assert.deepEqual(avm2.stackNames(stack, false, true), ["Test/bar"]);
+  assert.deepEqual(avm2.stackNames(stack, true), ["Test/bar"]);
 });
 
 test("a method whose check enter makes is named from its identifier, not the stack", () => {

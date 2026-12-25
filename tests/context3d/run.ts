@@ -70,6 +70,7 @@ const scripts = compileScripts(
     "BranchTextures",
     "TextureFormats",
     "MultipleTargets",
+    "Refusals",
   ].map((name) => ({
     name,
     source: fixtureSource(name),
@@ -132,6 +133,7 @@ for (const name of [
   "BranchTextures",
   "TextureFormats",
   "MultipleTargets",
+  "Refusals",
 ]) {
   const abc = scripts.get(name);
   assert.ok(abc);
@@ -148,6 +150,7 @@ for (const name of [
     name === "BranchTextures" ||
     name === "TextureFormats" ||
     name === "MultipleTargets" ||
+    name === "Refusals" ||
     name === "RenderTargets" ||
     name === "BackBuffer" ||
     name === "BackBufferConstrained" ||
@@ -471,6 +474,7 @@ if (!process.argv.includes("--build-only")) {
         "BranchTextures",
         "TextureFormats",
         "MultipleTargets",
+        "Refusals",
       ]) {
         const result = await evaluate<{ trace: string[] }>(
           `import("/repo/tests/context3d/page.ts").then(m => m.shaderFixture(${JSON.stringify(fixture)}))`,

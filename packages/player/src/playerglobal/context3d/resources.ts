@@ -1,8 +1,6 @@
 import {
   blockBytes,
   compressedFormat,
-  isContext3DError,
-  isSamplerBiasError,
   MOST_CUBE,
   profileLimits,
   TEXEL_BYTES,
@@ -26,7 +24,8 @@ import { flashError } from "./errors.js";
 import type { AsObject, Bindings } from "./lifecycle.js";
 
 export function registerResources(natives: avm2.Natives, s: Scripting, bindings: Bindings): void {
-  const { dynamicUsage, streamingLevels, textureFormat } = argumentChecks(s);
+  const { dynamicUsage, textureFormat, profileFormat, positiveSize, levelledTexture } =
+    argumentChecks(s);
   const {
     buffers,
     programs,
@@ -38,10 +37,8 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     state,
     context,
     buffer,
-    program,
     construct,
     texture,
-    bytes,
   } = bindings;
 
   /** Context3D's natives that make resources; the others are context.ts's ContextNatives. */
@@ -53,7 +50,8 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       stride: number,
       usage: string | null = "staticDraw",
     ): AsObject {
-      const dynamic = dynamicUsage(usage);
+      const owner = this as unknown as AsObject;
+      const { backend } = state(owner);
       if (count < 0 || stride < 0) {
         throw s.rt.error("Error", 2004);
       }
@@ -64,8 +62,8 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
         throw s.rt.error("ArgumentError", 3671);
       }
 
-      const owner = this as unknown as AsObject;
-      const resource = allocate(owner, () => context(owner).createBuffer(count, stride, dynamic));
+      const dynamic = dynamicUsage(usage);
+      const resource = allocate(owner, () => backend.createBuffer(count, stride, dynamic));
       const object = construct("VertexBuffer3D", resource);
       buffers.set(
         object,
@@ -81,8 +79,8 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     }
 
     createIndexBuffer(count: number, usage: string | null = "staticDraw"): AsObject {
-      const dynamic = dynamicUsage(usage);
       const owner = this as unknown as AsObject;
+      const { backend } = state(owner);
       if (count < 0) {
         throw s.rt.error("Error", 2004);
       }
@@ -93,7 +91,8 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
         throw s.rt.error("ArgumentError", 3670);
       }
 
-      const resource = allocate(owner, () => context(owner).createBuffer(count, 0, dynamic));
+      const dynamic = dynamicUsage(usage);
+      const resource = allocate(owner, () => backend.createBuffer(count, 0, dynamic));
       const object = construct("IndexBuffer3D", resource);
       buffers.set(
         object,
@@ -128,20 +127,17 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     createTexture(
       width: number,
       height: number,
-      format: string,
+      format: string | null,
       _target: boolean,
       levels = 0,
     ): AsObject {
       const entry = state(this as unknown as AsObject);
-      const backend = entry.backend;
-      const compressed = textureFormat(entry, format);
-      const most = profileLimits(entry.profile).textureSize;
-      if (!this.$ignoreResourceLimits && (width > most || height > most)) {
-        throw s.rt.error("ArgumentError", 3683, most);
-      }
-      streamingLevels(levels, Math.max(width, height));
+      const most = this.$ignoreResourceLimits
+        ? Number.POSITIVE_INFINITY
+        : profileLimits(entry.profile).textureSize;
+      const kind = levelledTexture(entry, format, width, height, levels, most, 3683);
       const value = allocate(this as unknown as AsObject, () =>
-        backend.createTexture(width, height, false, compressed, levels),
+        entry.backend.createTexture(width, height, false, kind, levels),
       );
       const object = construct("Texture", value, "flash.display3D.textures");
       textures.set(
@@ -171,15 +167,15 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       if (!most) {
         throw s.rt.error("Error", 3782);
       }
-      const kind = textureFormat(entry, format);
-      if (width <= 0 || height <= 0) {
-        throw s.rt.error("ArgumentError", 3681);
+
+      const kind = textureFormat(format);
+      positiveSize(width, height);
+      profileFormat(entry, kind);
+      if (compressedFormat(kind)) {
+        throw s.rt.error("ArgumentError", 3762);
       }
       if (!this.$ignoreResourceLimits && (width > most || height > most)) {
         throw s.rt.error("ArgumentError", 3766, most);
-      }
-      if (compressedFormat(kind)) {
-        throw s.rt.error("ArgumentError", 3762);
       }
 
       const value = allocate(this as unknown as AsObject, () =>
@@ -200,16 +196,12 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       return object;
     }
 
-    createCubeTexture(size: number, format: string, _target: boolean, levels = 0): AsObject {
+    createCubeTexture(size: number, format: string | null, _target: boolean, levels = 0): AsObject {
       const entry = state(this as unknown as AsObject);
-      const backend = entry.backend;
-      const compressed = textureFormat(entry, format);
-      if (!this.$ignoreResourceLimits && size > MOST_CUBE) {
-        throw s.rt.error("ArgumentError", 3705);
-      }
-      streamingLevels(levels, size);
+      const most = this.$ignoreResourceLimits ? Number.POSITIVE_INFINITY : MOST_CUBE;
+      const kind = levelledTexture(entry, format, size, size, levels, most, 3705);
       const value = allocate(this as unknown as AsObject, () =>
-        backend.createTexture(size, size, true, compressed, levels),
+        entry.backend.createTexture(size, size, true, kind, levels),
       );
       const object = construct("CubeTexture", value, "flash.display3D.textures");
       textures.set(
@@ -262,7 +254,11 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       value.uploadBytes(storage.buffer, offset, start, count);
     }
 
-    uploadFromVector(values: AsObject, start: number, count: number): void {
+    uploadFromVector(values: AsObject | null, start: number, count: number): void {
+      if (!values) {
+        throw s.rt.error("TypeError", 2007, "data");
+      }
+
       buffer(this as unknown as AsObject).upload(values.$a, start, count);
     }
 
@@ -273,16 +269,35 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
   }
 
   class ProgramNatives {
-    upload(vertex: AsObject, fragment: AsObject): void {
-      try {
-        program(this as unknown as AsObject).upload(bytes(vertex), bytes(fragment));
-      } catch (error) {
-        if (isSamplerBiasError(error)) {
-          throw s.rt.error("Error", 3696);
-        }
-
-        throw error;
+    /** Flash asks these of both programs before it reads either; a disposed one takes any. */
+    upload(vertex: AsObject | null, fragment: AsObject | null): void {
+      const resource = programs.get(this as unknown as AsObject);
+      if (resource?.disposed) {
+        return;
       }
+      if (!resource || !contexts.has(resource.owner)) {
+        throw s.rt.error("Error", 3694);
+      }
+      if (!vertex) {
+        throw s.rt.error("TypeError", 2007, "source_vertex");
+      }
+      if (!fragment) {
+        throw s.rt.error("TypeError", 2007, "source_fragment");
+      }
+
+      const vertexBytes = avm2.bytesOf(s.rt, vertex);
+      const fragmentBytes = avm2.bytesOf(s.rt, fragment);
+      if (!vertexBytes.length || !fragmentBytes.length) {
+        throw s.rt.error("ArgumentError", 3615);
+      }
+      if (!vertexBytes.littleEndian || !fragmentBytes.littleEndian) {
+        throw s.rt.error("ArgumentError", 3612);
+      }
+
+      resource.value.upload(
+        vertexBytes.buffer.subarray(0, vertexBytes.length),
+        fragmentBytes.buffer.subarray(0, fragmentBytes.length),
+      );
     }
 
     dispose(): void {
@@ -291,7 +306,16 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     }
   }
 
-  function uploadTexture(object: AsObject, source: AsObject, level: number, face: number): void {
+  function uploadTexture(
+    object: AsObject,
+    source: AsObject | null,
+    level: number,
+    face: number,
+  ): void {
+    if (!source) {
+      throw s.rt.error("TypeError", 2007, "source");
+    }
+
     const value = texture(object);
     // AIR accepts this call after explicit texture disposal without reviving
     // the resource. A disposed owner context is still rejected above.
@@ -304,9 +328,6 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     }
     if (level >= value.levels) {
       throw s.rt.error("ArgumentError", 3674);
-    }
-    if (!source) {
-      throw s.rt.error("TypeError", 2007, "source");
     }
 
     const bitmap = storeOf(s, source);
@@ -371,8 +392,9 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
   /**
    * The ATF's levels uploaded to `value`, checked as AIR checks them after
    * its header: a format AIR knows (#3677), the texture's (#3675), levels
-   * that decode (#3677), then the texture's size (#3679). 0 where it is
-   * uploaded, else the error's ID, and nothing uploaded.
+   * that decode (#3677), the texture's size (#3679), then a cube for a
+   * cube (#3675). 0 where it is uploaded, else the error's ID, and
+   * nothing uploaded.
    */
   function applyAtf(
     object: AsObject,
@@ -391,7 +413,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
     ) {
       return ATF_IDS.decode;
     }
-    if (kind !== value.format || header.cube !== value.cube) {
+    if (kind !== value.format) {
       return ATF_IDS.format;
     }
 
@@ -408,6 +430,9 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
 
     if (header.width !== value.width || header.height !== value.height) {
       return 3679;
+    }
+    if (header.cube !== value.cube) {
+      return ATF_IDS.format;
     }
 
     // Every level is checked before any goes up, so that an upload is whole or
@@ -511,7 +536,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
         id = entry.disposed ? id : applyAtf(object, value, copy, readAtfHeader(copy, 0));
       } catch (error) {
         // The backend's own failure, which a synchronous upload throws translated, as an event.
-        const flash = isContext3DError(error) ? flashError(error) : null;
+        const flash = flashError(error, s.rt.swfVersion);
         if (!flash) {
           throw error;
         }
@@ -547,7 +572,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       uploadTextureBytes(this as unknown as AsObject, data, offset, level, 0);
     }
 
-    uploadFromBitmapData(source: AsObject, level = 0): void {
+    uploadFromBitmapData(source: AsObject | null, level = 0): void {
       uploadTexture(this as unknown as AsObject, source, level, 0);
     }
   }
@@ -557,12 +582,8 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       uploadTextureBytes(this as unknown as AsObject, data, offset, 0, 0);
     }
 
-    uploadFromBitmapData(source: AsObject): void {
-      if (!source) {
-        throw s.rt.error("TypeError", 2007, "source");
-      }
-
-      if (textures.get(this as unknown as AsObject)?.disposed) {
+    uploadFromBitmapData(source: AsObject | null): void {
+      if (source && textures.get(this as unknown as AsObject)?.disposed) {
         return;
       }
 
@@ -583,7 +604,7 @@ export function registerResources(natives: avm2.Natives, s: Scripting, bindings:
       uploadTextureBytes(this as unknown as AsObject, data, offset, level, face);
     }
 
-    uploadFromBitmapData(source: AsObject, face: number, level = 0): void {
+    uploadFromBitmapData(source: AsObject | null, face: number, level = 0): void {
       uploadTexture(this as unknown as AsObject, source, level, face);
     }
   }

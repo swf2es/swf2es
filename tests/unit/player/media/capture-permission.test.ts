@@ -44,9 +44,12 @@ test("AIR capture permission follows the host and answers denial after revocatio
       const klass = rt.classNamed(`flash.media::${name}`);
       const object = rt.construct(klass);
       const received: avm2.Value[] = [];
-      call(object, "addEventListener", "permissionStatus", {
-        $f: (event: avm2.AsObject) => received.push(get(event, "status")),
-      });
+      call(
+        object,
+        "addEventListener",
+        "permissionStatus",
+        rt.newFunctionObject((event: avm2.AsObject) => received.push(get(event, "status")), null),
+      );
       assert.equal(rt.in("permissionStatus", klass), true);
       assert.equal(rt.in("requestPermission", object), true);
       assert.equal(get(klass, "permissionStatus"), "unknown");
@@ -65,9 +68,12 @@ test("AIR capture permission follows the host and answers denial after revocatio
     }
     const camera = rt.construct(rt.classNamed("flash.media::Camera"));
     const late: avm2.Value[] = [];
-    call(camera, "addEventListener", "permissionStatus", {
-      $f: (event: avm2.AsObject) => late.push(get(event, "status")),
-    });
+    call(
+      camera,
+      "addEventListener",
+      "permissionStatus",
+      rt.newFunctionObject((event: avm2.AsObject) => late.push(get(event, "status")), null),
+    );
     call(camera, "requestPermission");
     s.captureLifetime.abort();
     answer("granted");

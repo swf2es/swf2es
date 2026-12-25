@@ -8,9 +8,9 @@ import { boundKey, methodKey, type Traits, untypedSetKey } from "./traits.js";
 
 /**
  * A native with argument counts to check, when it has any, its declared
- * parameter count (see nativeFactory), and, when it declares a parameter
- * of a primitive type, those types to coerce a call's arguments to where
- * the compiler did not (see coercedNative).
+ * parameter count (see nativeFactory), and, when it declares a typed
+ * parameter, the types to coerce a call's arguments to where the compiler
+ * did not (see installMethod).
  */
 export type CountedMethod = Method & {
   $min?: number;
@@ -21,14 +21,7 @@ export type CountedMethod = Method & {
   $original?: Method;
 };
 
-/**
- * The parameter types avmplus' coerceEnter converts to without a class to
- * test against: the primitives, and Object, which takes undefined as null.
- * A native checks a class-typed parameter itself.
- */
-const COERCED = new Set<TypeRef>(["String", "Number", "int", "uint", "Boolean", "float", "Object"]);
-
-/** Factories nativeFactory made, whose methods coercedNative coerces. */
+/** Factories nativeFactory made, whose methods' arguments installMethod has coerced. */
 const natives = new WeakSet<Factory>();
 
 /** A native a class declares, by its key: the class, "#" for an instance's or "." for a static one. */
@@ -156,13 +149,13 @@ export function isNativeFactory(factory: Factory): boolean {
 /**
  * `f`, a method `factory` made, installed in `traits`' prototype at dispatch id `d`,
  * with what a call the compiler did not bind needs to coerce its arguments
- * by its declared `params`, if it is a native that declares a primitive or
- * Object one. avmplus coerces a native's arguments on entry, however it was
- * called; a compiled call bound to it has coerced them already, and calls
- * it as it is, so only the runtime's untyped paths pay: callBound, by the
- * types kept on `f`, the same for every runtime, which may share it; and
- * an untyped set, through a wrapper this runtime's `proto` keeps at
- * untypedSetKey(d), which a method that needs none hides from its base's.
+ * by its declared `params`, if it is a native that declares a typed one.
+ * avmplus coerces a native's arguments on entry, however it was called, so
+ * that one of another class is TypeError 1034; a compiled call bound to it
+ * has coerced them already, and calls it as it is, so only the runtime's
+ * untyped paths pay: callBound, by the types kept on `f`; and an untyped
+ * set, through a wrapper this runtime's `proto` keeps at untypedSetKey(d),
+ * which a method that needs none hides from its base's.
  */
 export function installMethod(
   rt: Runtime,
@@ -174,11 +167,16 @@ export function installMethod(
 ): void {
   const proto = traits.methodHome(3);
   const bound = (f as Method & { $bound?: Method }).$bound ?? f;
+  const typed = natives.has(factory) && params.some((t) => t !== null);
+  if (typed) {
+    f = coercedNative(f, params);
+  }
+
   proto[methodKey(d)] = f;
   proto[boundKey(d)] = bound;
   rt.installed(f, bound, traits, d, !natives.has(factory));
   const key = untypedSetKey(d);
-  if (!natives.has(factory) || !params.some((t) => COERCED.has(t))) {
+  if (!typed) {
     if (key in proto) {
       proto[key] = undefined;
     }
@@ -186,19 +184,48 @@ export function installMethod(
     return;
   }
 
-  const m = f as CountedMethod;
-  const types = params.map((t) => (COERCED.has(t) ? t : null));
-  m.$coerce = types;
+  const type = params[0];
+  if (type === null) {
+    proto[key] = undefined;
+  } else {
+    proto[key] =
+      typeof type === "string"
+        ? function (this: Value, v: Value): Value {
+            return bound.call(this, rt.coerce(v, type));
+          }
+        : function (this: Value, v: Value): Value {
+            return bound.call(this, rt.coerceTo(v, type));
+          };
+  }
+}
+
+/**
+ * Native `f` with `params`' types for callBound to coerce its arguments by.
+ * A function that serves another binding too, or another runtime, whose
+ * classes are not this one's, keeps the types it has unless they say the
+ * same, and this binding gets a function of its own that calls it.
+ */
+function coercedNative(f: CountedMethod, params: TypeRef[]): Method {
+  const types = f.$coerce;
+  if (
+    types !== undefined &&
+    (types.length !== params.length || types.some((t, i) => t !== params[i]))
+  ) {
+    const own: CountedMethod & { $id?: number } = function (this: Value, ...args: Value[]): Value {
+      return Reflect.apply(f, this, args);
+    };
+    own.$length = f.$length ?? f.length;
+    own.$id = (f as Method & { $id?: number }).$id;
+    own.$min = f.$min;
+    own.$max = f.$max;
+    f = own;
+  }
+
+  f.$coerce = params;
   // callBound coerces only a method with counts.
-  m.$min ??= 0;
-  m.$max ??= -1;
-  const type = types[0];
-  proto[key] =
-    type === null || type === undefined
-      ? undefined
-      : function (this: Value, v: Value): Value {
-          return f.call(this, rt.coerce(v, type));
-        };
+  f.$min ??= 0;
+  f.$max ??= -1;
+  return f;
 }
 
 /** A method with no body, as an interface's: VerifyError 1001, naming it, when called. */

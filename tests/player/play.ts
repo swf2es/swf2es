@@ -205,3 +205,15 @@ export function describe(e: unknown, scripting: Scripting | null): string {
     return "an error that could not be described";
   }
 }
+
+/**
+ * `e`, which nothing caught, as the debugger player writes it into its log:
+ * an AS3 Error's stack trace, which its text heads, and anything else as
+ * describe does.
+ */
+export function logged(e: unknown, scripting: Scripting): string {
+  const { rt } = scripting;
+  const stack =
+    rt.stackOf(e as never) && rt.callProperty(e as never, rt.publicName("getStackTrace"));
+  return typeof stack === "string" ? stack.trimEnd() : describe(e, scripting);
+}

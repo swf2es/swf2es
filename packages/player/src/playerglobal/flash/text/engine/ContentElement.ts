@@ -1,6 +1,5 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
-import { coerceArgument } from "../../display/InteractiveObject.js";
 import { lockElementFormat } from "./ElementFormat.js";
 import { engineString, rotations } from "./values.js";
 
@@ -220,8 +219,7 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
       return this.$contentFormat ?? null;
     }
 
-    set elementFormat(value: Value) {
-      const format = coerceArgument(s, value, "flash.text.engine::ElementFormat");
+    set elementFormat(format: Value) {
       if (format !== null) {
         lockElementFormat(format);
       }
@@ -234,8 +232,7 @@ export function contentElementNatives(s: Scripting): avm2.Natives {
       return this.$eventMirror ?? null;
     }
 
-    set eventMirror(value: Value) {
-      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+    set eventMirror(mirror: Value) {
       if (mirror !== (this.$eventMirror ?? null)) {
         this.$eventMirror = mirror;
         s.mirrorChanges++;

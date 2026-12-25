@@ -11,7 +11,7 @@ import {
   type Texture3D,
   VERTEX_SLOTS,
 } from "@swf2es/context3d";
-import { avm2 } from "@swf2es/runtime";
+import type { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../as3/types.js";
 import { encodeDxt } from "../../bitmap/dxt.js";
 import { dispatchEvent } from "../../scripting/events.js";
@@ -73,6 +73,8 @@ export interface ContextState {
   compressedTarget: boolean;
   program: AsObject | null;
   vertices: (AsObject | null)[];
+  /** Which of `vertices` are not null, a bit each. */
+  streams: number;
   textures: (AsObject | null)[];
   resources: Set<Resource<ResourceValue>>;
 }
@@ -143,6 +145,7 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
     }
     entry.resources.clear();
     entry.vertices.fill(null);
+    entry.streams = 0;
     entry.textures.fill(null);
     entry.program = null;
     entry.target = null;
@@ -164,6 +167,7 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
     for (let i = 0; i < owner.vertices.length; i++) {
       if (owner.vertices[i] === object) {
         owner.vertices[i] = null;
+        owner.streams &= ~(1 << i);
       }
       if (owner.textures[i] === object) {
         owner.textures[i] = null;
@@ -236,18 +240,6 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
 
     return value.value;
   };
-  const program = (o: AsObject): Program3D => {
-    const value = programs.get(o);
-    if (!value) {
-      throw s.rt.error("Error", 3694);
-    }
-
-    if (value.disposed || !contexts.has(value.owner)) {
-      throw s.rt.error("Error", 3694);
-    }
-
-    return value.value;
-  };
   const construct = (
     name: string,
     resource?: ResourceValue,
@@ -279,11 +271,6 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
 
     return entry.value;
   };
-  const bytes = (o: AsObject): Uint8Array => {
-    const storage = avm2.bytesOf(s.rt, o);
-    return storage.buffer.subarray(0, storage.length);
-  };
-
   const deferEvent = (deliver: () => void): void => {
     // A constructor's request must leave the current script turn, including
     // its first-frame scripts, before the frame queue can deliver the result.
@@ -415,6 +402,7 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
         compressedTarget: false,
         program: null,
         vertices: new Array(VERTEX_SLOTS).fill(null),
+        streams: 0,
         textures: new Array(SAMPLER_SLOTS).fill(null),
         resources: new Set(),
       });
@@ -505,10 +493,8 @@ export function createBindings(s: Scripting, host: Stage3DHost) {
     context,
     requireClear,
     buffer,
-    program,
     construct,
     texture,
-    bytes,
     request,
     unavailable,
     dispose,

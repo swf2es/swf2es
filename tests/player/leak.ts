@@ -5,6 +5,9 @@
 // - loader: one player whose main SWF loads a child SWF with a Loader,
 //   unloads it and loads the next, KINDS different children in turn;
 // - same: the same, the one child every time;
+// - handed: loader's, each child given the one before, which it takes as a
+//   DisplayObject, a call nothing binds, before that one is unloaded: what
+//   the runtime keeps to coerce it by must not chain the children;
 // - fresh: each child played whole in a player of its own, in turn, as
 //   the corpus's runner plays its tests in one document;
 // - avm1: the same with AVM1 SWFs, each of frames of DoAction blocks; nor
@@ -149,11 +152,15 @@ function child(name: string): string {
     "\n      ",
   );
   return `package {
+  import flash.display.DisplayObject;
   import flash.display.Sprite;
   public class ${name} extends Sprite {
     public var total:Number = 0;
     public function ${name}() {
       ${calls}
+    }
+    public function takes(before:DisplayObject):void {
+      x = before.x;
     }
 ${methods}
   }
@@ -408,6 +415,7 @@ await withSteppedPage(
     for (const mode of [
       "loader",
       "same",
+      "handed",
       "fresh",
       "avm1",
       "avm1movie",
@@ -457,12 +465,12 @@ await withSteppedPage(
         }
       } else {
         error =
-          mode === "loader" || mode === "same" || mode === "avm1movie"
+          mode === "loader" || mode === "same" || mode === "handed" || mode === "avm1movie"
             ? await page.open(
                 mainSwf,
                 mode === "avm1movie"
                   ? `/leak/main.swf?kinds=${KINDS}&prefix=avm1-movie-&keep=3&vary=1`
-                  : `/leak/main.swf?kinds=${mode === "same" ? 1 : KINDS}`,
+                  : `/leak/main.swf?kinds=${mode === "same" ? 1 : KINDS}${mode === "handed" ? "&hand=1" : ""}`,
                 cached,
               )
             : mode === "bitmaps"

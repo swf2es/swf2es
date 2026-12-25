@@ -1,7 +1,6 @@
 import { avm2 } from "@swf2es/runtime";
 import type { PlayerglobalClasses } from "../../../../as3/types.js";
 import type { Scripting } from "../../../../scripting.js";
-import { coerceArgument } from "../../display/InteractiveObject.js";
 import { lockFontDescription } from "./FontDescription.js";
 import { faceMetrics } from "./metrics.js";
 import { baselines, engineString, rotations } from "./values.js";
@@ -118,8 +117,7 @@ export function elementFormatNatives(s: Scripting): avm2.Natives {
       return state.fontDescription;
     }
 
-    set fontDescription(value: avm2.Value) {
-      const font = coerceArgument(s, value, fontClass);
+    set fontDescription(font: avm2.Value) {
       const state = writable(this);
       if (font === null) {
         throw s.rt.error("TypeError", 2007, "fontDescription");

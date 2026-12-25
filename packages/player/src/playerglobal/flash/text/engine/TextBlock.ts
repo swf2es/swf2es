@@ -1,6 +1,5 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
-import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
 import { boundary, reportUnformatted } from "./boundaries.js";
 import { contentLength, hasMirrors, invalidateLines } from "./ContentElement.js";
 import { compose } from "./compose.js";
@@ -33,8 +32,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       return this.$content ?? null;
     }
 
-    set content(value: Value) {
-      const element = coerceArgument(s, value, "flash.text.engine::ContentElement");
+    set content(element: Value) {
       if (element?.$group) {
         throw s.rt.error("ArgumentError", 2004);
       }
@@ -57,7 +55,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
     }
 
     set baselineFontDescription(value: Value) {
-      this.$font = coerceArgument(s, value, "flash.text.engine::FontDescription");
+      this.$font = value;
     }
 
     get baselineFontSize(): number {
@@ -152,7 +150,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       tabVector ??= s.rt.applyType(s.rt.classNamed("__AS3__.vec::Vector"), [
         s.rt.classNamed("flash.text.engine::TabStop"),
       ]);
-      const stops = coerceInstance(s, value, tabVector).$a;
+      const stops = value.$a;
       let previous = 0;
       for (const stop of stops) {
         const position = stop.$tabStop?.position ?? 0;
@@ -239,9 +237,7 @@ export function textBlockNatives(s: Scripting): avm2.Natives {
       this.$hasMirrors = undefined;
     }
 
-    releaseLines(start: Value, end: Value): void {
-      const first = coerceArgument(s, start, "flash.text.engine::TextLine");
-      const last = coerceArgument(s, end, "flash.text.engine::TextLine");
+    releaseLines(first: Value, last: Value): void {
       if (!first || !last) {
         throw s.rt.error("TypeError", 2007, first ? "lastLine" : "firstLine");
       }

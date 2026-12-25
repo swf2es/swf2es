@@ -216,7 +216,8 @@ export async function shaderFixture(
     | "AGALStandard"
     | "BranchTextures"
     | "TextureFormats"
-    | "MultipleTargets",
+    | "MultipleTargets"
+    | "Refusals",
   /** Whether the context offers S3TC; without it, compressed textures decode on the CPU. */
   s3tc = true,
   air = fixture === "IgnoreResourceLimits",
@@ -229,6 +230,8 @@ export async function shaderFixture(
     print: (line) => trace.push(line),
     audio: null,
     air,
+    // AIR's errors carry their text, which this one is about.
+    debugger: fixture === "Refusals",
   });
   // As AIR's reference ran, on a screen of 192 DPI.
   if (fixture === "BestResolution") {
@@ -302,7 +305,9 @@ export async function shaderFixture(
           ? 11
           : fixture === "AGALProfiles"
             ? 6
-            : 1;
+            : fixture === "Refusals"
+              ? 2
+              : 1;
     check(
       owned.length === (fixture === "IgnoreResourceLimits" && air ? 2 : expectedContexts),
       "unexpected shader context count",
@@ -382,7 +387,8 @@ export async function recovery(cancel: "none" | "lost" | "queued") {
     "recovery program Error 3694",
     "recovery texture-bytes Error 3694",
     "recovery texture Error 3694",
-    "recovery cube-target Error 3694",
+    // A call that only sets where to draw does nothing, as in Flash.
+    "recovery cube-target undefined",
   ];
   let player: Player | null = null;
   const drain = async (): Promise<void> => {

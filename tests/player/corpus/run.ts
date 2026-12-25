@@ -62,6 +62,11 @@ if (tests.length === 0) {
   process.exit(2);
 }
 
+/** The time zones of tests whose trace tells the one Flash recorded them in. */
+const ZONES: Record<string, string | undefined> = {
+  "avm2/error_1034_debug_string": "Europe/Berlin",
+};
+
 // The libraries the page serves the tests' code with, fetched if missing.
 libraryAbcs();
 console.log(`${tests.length} tests`);
@@ -88,7 +93,7 @@ for (const t of tests) {
     apiVersion: "root",
     storage: {},
     // Flash's .sol files write a date's zone, and these were written in UTC.
-    timezone: t.sharedObjects.length ? "UTC" : undefined,
+    timezone: t.sharedObjects.length ? "UTC" : ZONES[t.path],
     // Recorded from Flash Player's debug projector's log.
     debugLog: true,
     // As Flash Player has it, whether or not Ruffle's test asks its runner for a renderer.

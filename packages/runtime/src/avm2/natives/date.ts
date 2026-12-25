@@ -377,6 +377,9 @@ function set(rt: Runtime, time: number, index: number, args: Value[]): number {
 
 const timeOf = (o: AsObject): number => o.$time ?? Number.NaN;
 
+/** Date `o` as its class's own toString gives it. */
+export const dateText = (o: AsObject): string => format(timeOf(o), 0);
+
 const KEYWORDS = "JanFebMarAprMayJunJulAugSepOctNovDecSunMonTueWedThuFriSatGMTUTC";
 const UTC_KEYWORD = 12 + 7 + 1;
 

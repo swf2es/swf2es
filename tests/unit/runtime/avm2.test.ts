@@ -183,11 +183,17 @@ test("an enumerated own undefined masks the prototype, but a deleted value falls
   assert.equal(rt.nextValue(object, index), 42);
 });
 
-test("an error names an object by its class without the package", () => {
+test("an error names an object by its class and quotes a string, as Flash's debugger", () => {
   const rt = avm2.createRuntime();
-  assert.equal(rt.describe(new Traits("Object", null).instance()), "Object@0");
-  assert.equal(rt.describe(new Traits("flash.net::URLRequest", null).instance()), "URLRequest@0");
-  assert.equal(rt.describe("text"), "text");
+  assert.equal(rt.describe(new Traits("Object", null).instance()), "Object@00000000000");
+  assert.equal(
+    rt.describe(new Traits("flash.net::URLRequest", null).instance()),
+    "flash.net::URLRequest@00000000000",
+  );
+  assert.equal(rt.describe("text"), '"text"');
+  assert.equal(rt.describe(1.5), "1.5");
+  assert.equal(rt.describe(true), "true");
+  assert.equal(rt.describe(rt.newFunctionObject(() => {}, null)), "Function");
 });
 
 test("an error names a class by its package and name joined by a dot, as Flash's debugger", () => {
@@ -195,6 +201,11 @@ test("an error names a class by its package and name joined by a dot, as Flash's
   assert.equal(new Traits("flash.text::TextField", object).errorName, "flash.text.TextField");
   assert.equal(new Traits("Test.as$38::Second", object).errorName, "Test.as$38.Second");
   assert.equal(object.errorName, "Object");
+  assert.equal(
+    new Traits("__AS3__.vec::Vector.<flash.display::Sprite>", object).errorName,
+    "__AS3__.vec.Vector.<flash.display::Sprite>",
+  );
+  assert.equal(new Traits("__AS3__.vec::Vector$int", object).errorName, "__AS3__.vec.Vector.<int>");
   const classTraits = new Traits("Class", object);
   assert.equal(
     new Traits("flash.text::TextField$", classTraits).errorName,

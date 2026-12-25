@@ -11,6 +11,11 @@
 // else ioError #2032, its bytes still there. A listener added after `load`
 // hears the response and changes nothing. So an application's request asks
 // the host for such a body (FetchRequest.errorBody).
+//
+// A stream is open, `connected`, from the `load` that took its request to
+// `close` or the next `load`, whatever came of it, a failure too: one not
+// open refuses to be read (#2029), one with nothing left is at its end
+// (#2030). Its endian and encoding are the stream's own, kept throughout.
 import { avm2 } from "@swf2es/runtime";
 import type { As3, As3Classes } from "../../../as3/types.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
@@ -27,14 +32,24 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
   const bufferOf = (stream: AsObject): AsObject =>
     (stream.$buffer ??= s.rt.construct(s.rt.classNamed("flash.utils::ByteArray")) as AsObject);
+  const requireOpen = (stream: AsObject): void => {
+    if (!stream.$connected) {
+      throw s.rt.error("flash.errors::IOError", 2029);
+    }
+  };
   // The arguments go to the buffer's method as the stream's were given, which it checks.
-  const read = (stream: AsObject, method: ByteArrayMethod, ...args: Value[]): Value =>
-    s.rt.callProp(bufferOf(stream) as ByteArray, method, ...(args as never));
+  const read = (stream: AsObject, method: ByteArrayMethod, ...args: Value[]): Value => {
+    requireOpen(stream);
+    return s.rt.callProp(bufferOf(stream) as ByteArray, method, ...(args as never));
+  };
   const stop = (stream: AsObject): void => {
     stream.$generation = (stream.$generation ?? 0) + 1;
     stream.$abort?.abort();
     stream.$abort = null;
     stream.$connected = false;
+    if (stream.$buffer) {
+      avm2.bytesOf(s.rt, stream.$buffer).clear();
+    }
   };
 
   const progressEvent = (loaded: number, total: number): AsObject =>
@@ -54,12 +69,10 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
     declare $connected: boolean | undefined;
 
     load(request: Value): void {
+      stop(this);
       const source = requestGiven(s.rt, request);
-      this.$abort?.abort();
-      const generation = (this.$generation ?? 0) + 1;
-      this.$generation = generation;
-      this.$connected = false;
-      this.$buffer = undefined;
+      const generation = this.$generation as number;
+      this.$connected = true;
       const abort = new AbortController();
       this.$abort = abort;
       // AIR's: whether an HTTP error will complete, decided as the load is asked for.
@@ -75,7 +88,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
           }
 
           streamed = true;
-          this.$connected = true;
           dispatchEvent(s, this, s.event("open"));
           const response = s.httpResponseStatus({ ...head, bytes: null }, url);
           if (response && this.$generation === generation) {
@@ -112,7 +124,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
           const response = s.httpResponseStatus(result, url);
           this.$abort = null;
           if (bytes === null) {
-            this.$connected = false;
             if (response && !streamed) {
               dispatchEvent(s, this, response);
               if (this.$generation !== generation) {
@@ -141,7 +152,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
           }
 
           if (!streamed) {
-            this.$connected = true;
             dispatchEvent(s, this, s.event("open"));
             if (this.$generation !== generation) {
               return;
@@ -197,14 +207,12 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
     }
 
     get bytesAvailable(): number {
+      requireOpen(this);
       return avm2.bytesOf(s.rt, bufferOf(this)).available;
     }
 
     close(): void {
-      if (!this.$abort && !this.$connected) {
-        throw s.rt.error("flash.errors::IOError", 2029);
-      }
-
+      requireOpen(this);
       stop(this);
     }
 
@@ -250,6 +258,10 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
       return read(this, "readUTFBytes", length);
     }
     readMultiByte(length: Value, charset: Value): Value {
+      if (charset === null || charset === undefined) {
+        throw s.rt.error("TypeError", 2007, "charSet");
+      }
+
       return read(this, "readMultiByte", length, charset);
     }
     readObject(): Value {
