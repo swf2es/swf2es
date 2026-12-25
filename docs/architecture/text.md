@@ -221,6 +221,18 @@ other fonts have not been compared with a real Windows. To add a font, play
 the probe on Windows and put its text beside these files. Tahoma and Segoe UI
 are not in it: no machine that had them was measured.
 
+Widths are whole pixels too: each character of a device font moves the pen
+its width in the font's units at the format's size, taken to a 64th of a pixel
+and then to a pixel, a half up. That is every width of Flash Player 32 in
+swf2es's container, for the Latin-1 characters of the core fonts and YaHei at
+2 to 127 pixels, but for a few accented letters. On Windows, GDI likely takes
+the widths some fonts list for each size (their `hdmx` table) instead: with
+FreeType's interpreter 35, which reads that table, Flash gives those. At 9 to
+24 pixels they are the rounded ones for 76 to 100% of the characters, by font,
+and lines so measured are nearer to them than unrounded ones in all but
+regular Times New Roman. A page cannot read that table either. A `TextLine`
+keeps the browser's widths.
+
 The table goes by the font's name, in any case, or the first name of a
 list, and not by the face the host found for it: a movie's lines are as
 high on a machine without Arial, with a provider of the application's own
