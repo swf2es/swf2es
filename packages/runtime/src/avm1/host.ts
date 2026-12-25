@@ -135,8 +135,8 @@ export interface Host {
    * as duplicateMovieClip does it, without an init object.
    */
   duplicate?(target: Target, name: string, depth: number): void;
-  /** RemoveSprite: `target` removed, where it is at a depth a script may remove. */
-  remove?(target: Target): void;
+  /** RemoveSprite: `target` removed, where it is at a depth code of `version` may remove. */
+  remove?(target: Target, version: number): void;
   /**
    * StartDrag: `target` follows the pointer, its registration point under
    * it where `lockCenter`, kept within `bounds` (left, top, right, bottom
