@@ -201,6 +201,7 @@ package
 			point("null", null);
 			point("Object", {});
 			point("hidden class's", new Hidden());
+			point("internal class's", new RefusedInternal());
 			point("Array", []);
 			point("empty string", "");
 			point("quotes", "a\"b");
@@ -213,6 +214,7 @@ package
 			point("Error", new Error("x"));
 			point("class", Sprite);
 			point("hidden class", Hidden);
+			point("internal class", RefusedInternal);
 			point("Class", Class);
 			point("prototype", Sprite.prototype);
 			point("function", function():void
@@ -289,6 +291,14 @@ package
 					v.(x == 1);
 				});
 		}
+	}
+}
+
+// The unnamed package's own: no namespace to leave out of its name.
+package
+{
+	internal class RefusedInternal
+	{
 	}
 }
 

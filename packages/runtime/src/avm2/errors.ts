@@ -214,7 +214,9 @@ function describeClass(cls: AsObject): string {
   }
 
   const ns = ((desc.abc as Abc).names[desc.name] as Multiname).namespaces[0];
-  return ns?.kind === NS_Public ? name : name.slice(name.indexOf("::") + 2);
+  const colons = name.indexOf("::");
+  // An internal class of the unnamed package has none to leave out.
+  return ns?.kind === NS_Public || colons < 0 ? name : name.slice(colons + 2);
 }
 
 /** A method bound to its receiver, by both their names; any other function has none. */
