@@ -1,0 +1,189 @@
+  Goer made
+shown
+  Goer, frame 3
+  nested
+    frameConstructed: a 1[b 4[c 5], layer[d 2]]
+    script of a: a 1[b 4[c 5], layer[d 2]]
+    exitFrame: a 1[b 4[c 5], layer[d 2]]
+    frameConstructed: a 1[b 1[c 5], layer[d 2]]
+    script of b: a 1[b 1[c 5], layer[d 2]]
+    exitFrame: a 1[b 1[c 5], layer[d 2]]
+    frameConstructed: a 1[b 1[c 1], layer[d 2]]
+    script of c: a 1[b 1[c 1], layer[d 2]]
+    exitFrame: a 1[b 1[c 1], layer[d 2]]
+    frameConstructed: a 1[b 1[c 1], layer[d 1]]
+    script of d: a 1[b 1[c 1], layer[d 1]]
+    exitFrame: a 1[b 1[c 1], layer[d 1]]
+    then a 1[b 1[c 1], layer[d 1]]
+  another button in it
+    frameConstructed: layer[<inner 1>, d 1]
+    script of d: layer[<inner 1>, d 1]
+    exitFrame: layer[<inner 1>, d 1]
+    then layer[<inner 1>, d 1]
+  that again
+    frameConstructed: layer[<inner 3>, d 1]
+    exitFrame: layer[<inner 3>, d 1]
+    then layer[<inner 3>, d 1]
+  on its first frame
+    frameConstructed: a 1
+    exitFrame: a 1
+    then a 1
+  a state not shown
+    then over 3
+  the one shown as another state too
+    then both 4
+  and as it is
+    frameConstructed: both 1
+    script of both: both 1
+    exitFrame: both 1
+    then both 1
+  off the display list
+    frameConstructed: a 1
+    script of a: a 1
+    exitFrame: a 1
+    then a 1
+  the button added: a 3
+  a button made: up 1, over 3
+scripts
+  one that stops it
+    frameConstructed: stops 1
+    stops: stops 1
+    exitFrame: stops 1
+    then stops 1
+  one that sends it on
+    frameConstructed: goes 1
+    goes: goes 1
+    frameConstructed: goes 3
+    script of goes: goes 3
+    exitFrame: goes 3
+    exitFrame: goes 3
+    then goes 3
+  again
+    frameConstructed: goes 1
+    goes: goes 1
+    frameConstructed: goes 3
+    script of goes: goes 3
+    exitFrame: goes 3
+    exitFrame: goes 3
+    then goes 3
+  its own that sets the state
+    frameConstructed: sets 2
+    its state set: sets 2
+    frameConstructed: sets 1
+    script of sets: sets 1
+    exitFrame: sets 1
+    exitFrame: sets 1
+    then sets 1
+changed after the second clip's frame
+  a later one taken off
+    frameConstructed: layer[a 1, b 3, c 3]
+    script of a: layer[a 1, b 3, c 3]
+    exitFrame: layer[a 1, b 3, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of b: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    RangeError 2006
+    then layer[a 1, b 1]
+  an earlier one taken off
+    frameConstructed: layer[a 1, b 3, c 3]
+    script of a: layer[a 1, b 3, c 3]
+    exitFrame: layer[a 1, b 3, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of b: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    RangeError 2006
+    then layer[b 1, c 3]
+  one put first
+    frameConstructed: layer[a 1, b 3, c 3]
+    script of a: layer[a 1, b 3, c 3]
+    exitFrame: layer[a 1, b 3, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of b: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of new: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[new 3, a 1, b 1, c 3]
+    exitFrame: layer[new 3, a 1, b 1, c 3]
+    then layer[new 3, a 1, b 1, c 3]
+  one put last
+    frameConstructed: layer[a 1, b 3, c 3]
+    script of a: layer[a 1, b 3, c 3]
+    exitFrame: layer[a 1, b 3, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of b: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of new: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[a 1, b 1, c 1, new 3]
+    script of c: layer[a 1, b 1, c 1, new 3]
+    exitFrame: layer[a 1, b 1, c 1, new 3]
+    then layer[a 1, b 1, c 1, new 3]
+  one put in a later one
+    frameConstructed: layer[a 1, b 3, c 3]
+    script of a: layer[a 1, b 3, c 3]
+    exitFrame: layer[a 1, b 3, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of b: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of new: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[a 1, b 1, c 1[new 3]]
+    script of c: layer[a 1, b 1, c 1[new 3]]
+    exitFrame: layer[a 1, b 1, c 1[new 3]]
+    frameConstructed: layer[a 1, b 1, c 1[new 1]]
+    script of new: layer[a 1, b 1, c 1[new 1]]
+    exitFrame: layer[a 1, b 1, c 1[new 1]]
+    then layer[a 1, b 1, c 1[new 1]]
+  no state shown
+    frameConstructed: layer[a 1, b 3, c 3]
+    script of a: layer[a 1, b 3, c 3]
+    exitFrame: layer[a 1, b 3, c 3]
+    frameConstructed: layer[a 1, b 1, c 3]
+    script of b: layer[a 1, b 1, c 3]
+    exitFrame: layer[a 1, b 1, c 3]
+    frameConstructed: layer[a 1, b 1, c 1]
+    script of c: layer[a 1, b 1, c 1]
+    exitFrame: layer[a 1, b 1, c 1]
+    then layer[a 1, b 1, c 1]
+made by a script, its up state sent on as it is added
+  Sent added, on frame 1
+  Sent, frame 3
+  Sent sent, on frame 3
+  Sent, frame 1
+  SentButton made
+made by a script, one of its up state's three sending the others on
+  Row 0, frame 3
+  Row 1, frame 3
+  Row 2, frame 3
+  Row 0, frame 1
+  Row 1, frame 1
+  Row 0, frame 4
+  Row 0 sent
+  Row 2, frame 4
+  Row 2 sent
+  Row 2, frame 1
+  RowButton made
+on
+  Goer sent
+  Goer made
+  Goer, frame 3
+  Goer sent
+  Goer, frame 1
+  placed: up 2, over 3
+  sent 1, state 1[kid 1], made 1, over 1
+  sent 1, state 1[kid 1], made 1, over 1
+  sent 1, state 1[kid 1], made 2, over 1
+  sent 1, state 1[kid 1], made 3, over 1
+  sent 1, state 1[kid 1], made 4, over 1
+  sent and shown
+  sent 2, state 2[kid 2], made 5, over 1
+  sent 3, state 3[kid 3], made 6, over 1
+  sent 4, state 4[kid 4], made 7, over 1
+  sent 5, state 5[kid 5], made 8, over 1
+  sent and shown
+  sent 2, state 2[kid 2], made 9, over 1
+  sent 3, state 3[kid 3], made 1, over 1
+  sent 4, state 4[kid 4], made 2, over 1

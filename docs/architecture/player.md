@@ -313,11 +313,11 @@ shape or text swapped, as a timeline swaps them on every frame, drops
 none. When the frame's walks visited everything, that took a tick in
 `walk-bench.ts`'s 13,000 objects from 284 to 117 µs and a round of
 scripts from 122 to 44. Since they go by marks (below), only a walk of
-everything makes or reads the lists: a round that walks everything, a
-button being made, and the checked build's walk of every clip to advance;
-the walks by marks visit marked children in the lists' order instead. A
-button's states, which it changes without its parent knowing, are walked
-as they are. Another round runs only when the last ran a script and
+everything makes or reads the lists: a round that walks everything, and
+the checked build's walk of every clip to advance; the walks by marks
+visit marked children in the lists' order instead. A button's states,
+which it changes without its parent knowing, are walked as they are.
+Another round runs only when the last ran a script and
 something a round reads changed since it walked, which `scriptWork`
 counts: a clip's frame, its frame scripts, `makingChildren` or
 `timelineChild`, a children list or a button's states, an object made
@@ -350,15 +350,18 @@ older asset SWFs walks those clips and what leads to them, not
 everything: with `walk-bench.ts --old 50` (650 such clips) a menu of
 `--orphans 300 --menu 50` went from 58 to 3.5 ms, and with `--old 200`
 (2,600) from 65 to 11 ms. After an overflow and without a stage, rounds
-walk everything; a button being made has all under it walked, as its
-round may be the only one to reach it. Once its orphans held no script
-due, a menu of buttons a script makes, each running the frame scripts
-due, no longer walks them all for each: in `walk-bench.ts --orphans 300
---menu 50` a menu went from 56 to 1.5 ms, and a tick from 550 to 350 µs;
-with `--orphans 1000 --menu 200`, from about 560 to 5.2 ms. The checked
-build walks every round both ways, and fails unless the walk of what is
-marked lists the clips due in the whole walk's order and each of the
-others runs nothing in its turn.
+walk everything. What is made for a button's states, and the button as
+the clips of the one it shows play again, may be on no list: each round
+visits it after the lists (`Scripting.unstated`), by marks too, so that
+in `walk-bench.ts --rigs 0 --state 1000` a state of clips sent back from
+their third frames is shown in 8 ms, not 30. Once its orphans held no
+script due, a menu of buttons a script makes, each running the frame
+scripts due, no longer walks them all for each: in `walk-bench.ts
+--orphans 300 --menu 50` a menu went from 56 to 1.5 ms, and a tick from
+550 to 350 µs; with `--orphans 1000 --menu 200`, from about 560 to 5.2
+ms. The checked build walks every round both ways, and fails unless the
+walk of what is marked lists the clips due in the whole walk's order and
+each of the others runs nothing in its turn.
 
 The walk that finds the clips to advance goes by marks too
 (`advanceDue`, display/advance.ts), as most clips' advance does nothing:
@@ -465,33 +468,54 @@ its click takes off is over still when it is back (the unit test "a
 button's states come and go as the pointer moves and presses, in Flash
 Player 32's order", and the one after it).
 
-In a SWF after version 9, a state so shown then runs such a frame too,
-one for each MovieClip in it at any depth, scripts or none, and none for
-a Sprite or what is in another button; as a button is made, that is
-before its own constructor. The frame scripts due on the display list run
-in it, the orphans' and those of what scripts made, a new button's
-states' among them. Those all run in the first of a state's frames, and
-the others walk the list again only where the count that spares a round
-(`scriptWork`) moved meanwhile, as in a `FRAME_CONSTRUCTED` or
-`EXIT_FRAME` listener, which hears every one of them
-(`button-state-frames`). Two things Flash does in them the player does
-not: scripts of the states of a button still being made do not run in a
-frame that a character's constructor causes by a goto, only in those once
-the states are made; and Flash sends every clip in a state it shows back
-to its first frame, playing, which the player lets play on. A clip whose
-`super()` is making that button has its first frame's script run there
-if it registered it before `super()`; else it keeps it for later when a
-timeline placed it, by a frame or a frame script's goto, or a script
-made it with `new` outside the frame's own frame scripts, and one a
-frame script made loses it, as adl shows (`button-frame-order`, Ruffle's
-`frame_script_button_order`). Before its `FRAME_CONSTRUCTED`, that frame
-makes alive what is placed and not yet alive, as a frame's construct
-phase does: so a goto places every child of the frame it lands on before
-it makes any alive, and a button among them makes the rest alive in its
-early frame, ahead of the clip whose constructor is making it, as adl
-shows (`goto-place-first`). A parent's `FRAME_CONSTRUCTED` listener then
-finds them all: Flash's own component parameters are set from one, once
-for each frame, and a clip made after it kept none.
+Once a state so shown has been told of, each MovieClip in it goes back to
+its first frame and plays, as `gotoAndPlay(1)` sends it, at any depth and
+a parent before its children: an over state's animation plays from its
+start at every hover. One on its first frame already goes nowhere, so its
+script does not run again nor its sound play, but it plays, a `stop()`
+there undone; one from another frame has both, so a first frame that
+stops it does so again. A Sprite of several frames is not sent, nor what
+is in another button, nor a clip of a state not shown, which plays on
+where it is. Flash goes through a container's children by index, as many
+as there were when it came to them: a listener or a frame script that
+puts one first has a clip sent again and the last not at all, one put
+last is not sent, and where one was taken off the button's setter throws
+#2006 at the end, which is reported where the button is being made. By
+the pointer Flash Player 32 crashes there, where the player reports it
+and tells the events that follow (`button-state-restart`, and the unit
+test "a button's state plays from its first frame each time the pointer
+shows it").
+
+After version 9 each of those gotos runs its own frame before the next
+clip goes, moved or not, so a state runs one for each MovieClip in it,
+scripts or none; as a button is made, that is before its own constructor.
+Before, none does, and each clip sent sits out the next advance as any
+goto's does (`button-state-restart-v9`). The frame scripts due on the
+display list run in it, the orphans' and those of what scripts made, a
+new button's states' among them, and as it is made those of what it has
+made for them so far, in a goto by an `ADDED` listener of the one it
+shows too. A goto one of those scripts has another clip of the state do
+runs its frame inside it, though the button be on no list yet
+(`Scripting.unstated`). The list is walked for them again after the first
+only where the count that spares a round (`scriptWork`) moved meanwhile,
+as where a clip has gone to its first frame, or in a `FRAME_CONSTRUCTED`
+or `EXIT_FRAME` listener, which hears every one of them
+(`button-state-frames`).
+
+A clip whose `super()` is making that button has its first frame's script
+run in the up state's frame if it registered it before `super()`; else it
+keeps it for later when a timeline placed it, by a frame or a frame
+script's goto, or a script made it with `new` outside the frame's own
+frame scripts, and one a frame script made loses it, as adl shows
+(`button-frame-order`, Ruffle's `frame_script_button_order`). Before its
+`FRAME_CONSTRUCTED`, a state's frame makes alive what is placed and not
+yet alive, as a frame's construct phase does: so a goto places every
+child of the frame it lands on before it makes any alive, and a button
+among them makes the rest alive in its early frame, ahead of the clip
+whose constructor is making it, as adl shows (`goto-place-first`). A
+parent's `FRAME_CONSTRUCTED` listener then finds them all: Flash's own
+component parameters are set from one, once for each frame, and a clip
+made after it kept none.
 
 A goto plays or stops its clip as it happens, before the frame it lands
 on has its script run, so a `stop()` or `play()` there has the last word:
@@ -753,7 +777,13 @@ such a listener. A clip a script makes with `new`, added or not, runs its first
 frame's script at the end of that frame's script phase, after the
 display list's, in the order made, and sits out the next frame's
 advance: made in frame 1, it is on its frame 1 through frame 2 and on
-frame 2 in frame 3. The order Flash runs the orphans' scripts in, among
+frame 2 in frame 3. So do the clips its first frame placed
+(`fresh-clips`), but where a script of a version 9 SWF made it, they play
+on without it. The player goes by that only where every SWF loaded is
+before version 10: which SWF's script runs is on the stack alone, too
+dear to read for each clip. In a version 9 SWF a goto in the frame a clip
+was made in keeps it, and all in it, out of that one advance, not of
+another (`fresh-clips-v9`). The order Flash runs the orphans' scripts in, among
 themselves and against the display list's, shifts with the case's layout
 (three recordings gave three orders), so the player has an order of its
 own, the orphans before the display list, the most recently created clip

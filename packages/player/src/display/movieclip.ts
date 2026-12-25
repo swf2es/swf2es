@@ -191,6 +191,8 @@ export class MovieClip extends Container {
   private running = true;
   private playingStream: object | null = null;
   private sitsOutNext = false;
+  /** Whether the clips its first frame places are fresh (freshWithKids). */
+  private freshKids = false;
   /**
    * currentFrame once its script ran, so that entering a frame runs its
    * script once; 0 until then, as when the clip moves, though it is back
@@ -300,8 +302,8 @@ export class MovieClip extends Container {
 
   /**
    * Made by a script with `new`, or placed on the first frame of one that
-   * was as it was made: Flash has such a clip sit out the next frame's
-   * advance, wherever it is by then (`fresh-clips`).
+   * was as it was made (freshWithKids): Flash has such a clip sit out the
+   * next frame's advance, wherever it is by then (`fresh-clips`).
    */
   get fresh(): boolean {
     return this.sitsOutNext;
@@ -312,6 +314,16 @@ export class MovieClip extends Container {
     if (fresh) {
       this.mayAdvance();
     }
+  }
+
+  /**
+   * It is fresh, its first frame yet to be placed, and the clips that frame
+   * places are to be with it, and those on theirs; what a goto places later,
+   * or a script adds, plays on at once.
+   */
+  freshWithKids(): void {
+    this.fresh = true;
+    this.freshKids = true;
   }
 
   /**
@@ -555,9 +567,9 @@ export class MovieClip extends Container {
       child.placeFrame = frame;
       this.library.avm1?.placing(child, places, place);
       this.placeAtDepth(child, depth);
-      // Before its own first frame is placed, which the hook may do: those it places sit out too.
-      if (later === "held" && this.fresh && child instanceof MovieClip) {
-        child.fresh = true;
+      // Before its own first frame is placed, which the hook may do.
+      if (later === "held" && this.freshKids && child instanceof MovieClip) {
+        child.freshWithKids();
       }
 
       if (library.placed) {
@@ -990,14 +1002,6 @@ export class MovieClip extends Container {
 
     this.currentFrame = 1;
     this.runFrame(1, "held");
-    // What a goto places later, or a script adds, plays on at once: only these sit out with it.
-    if (this.fresh) {
-      for (const { display } of this.held) {
-        if (display instanceof MovieClip) {
-          display.fresh = true;
-        }
-      }
-    }
   }
 
   /**

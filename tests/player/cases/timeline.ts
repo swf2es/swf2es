@@ -236,6 +236,46 @@ function nameClash(abc: Uint8Array): Uint8Array {
 }
 
 /**
+ * A button whose up and over states send themselves on as they are made,
+ * and for scripts to make, a clip, a button whose up state sends itself on
+ * as the button takes it, and one of three clips, one of which sends the
+ * others on (ButtonStateRestart.as).
+ */
+function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
+  const nine: Uint8Array[][] = Array.from({ length: 9 }, () => []);
+  return clipsOf(
+    abc,
+    [
+      [1, "Clip", nine],
+      [2, "Goer", nine],
+      [4, "Sent", nine],
+      [6, "Row", nine],
+    ],
+    [
+      [
+        w.button2Records(5, [{ states: 1, character: 4 }]),
+        w.button2Records(
+          7,
+          Array.from({ length: 3 }, () => ({ states: 1, character: 6 })),
+        ),
+        w.symbolClass([
+          [5, "SentButton"],
+          [7, "RowButton"],
+        ]),
+      ],
+      [
+        w.button2Records(3, [
+          { states: 1, character: 2 },
+          { states: 2, character: 2 },
+        ]),
+        named(1, 3, "placed"),
+      ],
+    ],
+    version,
+  );
+}
+
+/**
  * Clips that throw as they are made, and refuse a child's name, on the
  * root, on clips' first and later frames, in a button's states and made
  * by a script (ChildErrors.as).
@@ -1426,7 +1466,7 @@ function orphans(abc: Uint8Array): Uint8Array {
 // A five-frame root places a Box, an Outer and a Box3 and makes the rest,
 // and loads a SWF of a four-frame root with a four-frame clip
 // (scripts/FreshClips.as.template).
-function freshClips(compile: Compile): Uint8Array {
+function freshClips(compile: Compile, version = 10): Uint8Array {
   const moving = (square: number, ty = 0) => [
     w.place({ depth: 2, character: square, matrix: { tx: 0, ty } }),
     w.showFrame(),
@@ -1459,11 +1499,14 @@ function freshClips(compile: Compile): Uint8Array {
     "utf8",
   );
   const abc = compile(
-    "FreshClips",
-    template.replaceAll("@@INNER@@", Buffer.from(inner).toString("base64")),
+    `FreshClips${version}`,
+    template
+      .replaceAll("@@INNER@@", Buffer.from(inner).toString("base64"))
+      .replaceAll("@@VERSION@@", String(version)),
   );
   const [first, ...rest] = moving(1);
   return w.swf({
+    version,
     width: 200,
     height: 100,
     frameRate: 24,
@@ -2609,10 +2652,39 @@ export const timelineCases: PlayerCase[] = [
     root: true,
   },
   {
+    name: "button-state-restart",
+    swf: buttonStateRestart,
+    script: "ButtonStateRestart",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos' frames.
+    frames: 135,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-restart-v9",
+    swf: (abc) => buttonStateRestart(abc, 9),
+    script: "ButtonStateRestart",
+    frames: 20,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "fresh-clips",
     build: freshClips,
     frames: 5,
     capture: [2, 3],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "fresh-clips-v9",
+    build: (compile) => freshClips(compile, 9),
+    frames: 5,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

@@ -4,6 +4,7 @@
 import type { ButtonObject } from "./buttonobject.js";
 import type { Container } from "./container.js";
 import { BUTTON, CLIP, type DisplayObject, OTHER } from "./displayobject.js";
+import type { MovieClip } from "./movieclip.js";
 
 /**
  * The clips and buttons a walk of them all visits at and under a container,
@@ -150,6 +151,18 @@ export function scriptChildren(
   }
 
   return d.kind === BUTTON ? (d as ButtonObject).playingStates() : d.frameChildren;
+}
+
+/** Neither `o` nor a clip under it is fresh any more (MovieClip.fresh). */
+export function notFresh(o: DisplayObject): void {
+  if (o.kind === CLIP) {
+    (o as MovieClip).fresh = false;
+  }
+
+  const children = o.kind === BUTTON ? (o as ButtonObject).playingStates() : o.frameChildren;
+  for (let i = 0; i < children.length; i++) {
+    notFresh(children[i]);
+  }
 }
 
 /**

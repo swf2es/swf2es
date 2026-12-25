@@ -650,6 +650,8 @@ test("idle callbacks give a move their time, or one short slice on their timeout
     delete global.requestIdleCallback;
   });
 
+  // A clock that stands still: a slow machine takes nothing off what is given.
+  t.mock.method(performance, "now", () => 0);
   const { given, soon } = code(["moving", "moving", "done"]);
   soon();
   soon();
@@ -658,13 +660,13 @@ test("idle callbacks give a move their time, or one short slice on their timeout
 
   // Idle: the callback's own time.
   asked.shift()?.run({ timeRemaining: () => 30, didTimeout: false });
-  assert.ok(given[0] > 29 && given[0] <= 30, `${given[0]} ms`);
+  assert.deepEqual(given, [30]);
   assert.equal(asked.length, 1, "asked again while moving");
   assert.equal(asked[0].timeout, 100, "with a short timeout");
 
   // Busy: on its timeout, one slice of a few milliseconds.
   asked.shift()?.run({ timeRemaining: () => 0, didTimeout: true });
-  assert.ok(given[1] > 0 && given[1] <= 6, `a slice of ${given[1]} ms`);
+  assert.deepEqual(given, [30, 6]);
   assert.equal(asked[0].timeout, 100);
 
   asked.shift()?.run({ timeRemaining: () => 0, didTimeout: true });
@@ -673,11 +675,11 @@ test("idle callbacks give a move their time, or one short slice on their timeout
 
 test("without idle callbacks a timer gives a move one slice as often as the timeout", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => 0);
   const { given, soon } = code(["moving", "moving", "done"]);
   soon();
   t.mock.timers.tick(0);
-  assert.equal(given.length, 1);
-  assert.ok(given[0] > 0 && given[0] <= 6);
+  assert.deepEqual(given, [6]);
   t.mock.timers.tick(99);
   assert.equal(given.length, 1, "not before 100 ms");
   t.mock.timers.tick(1);

@@ -62,6 +62,36 @@ package
 			_menu = null;
 		}
 
+		private var _button:SimpleButton = null;
+		private var _state:Sprite = null;
+
+		/** A button on the stage, and a state of `count` clips for it to show. */
+		public function state(count:int):void
+		{
+			_button = new SimpleButton();
+			addChild(_button);
+			_state = new Sprite();
+			for (var i:int = 0; i < count; i++)
+			{
+				_state.addChild(new WalkStep());
+			}
+		}
+
+		/** The button's state taken away, each of its clips sent to `frame`. */
+		public function away(frame:int):void
+		{
+			_button.upState = null;
+			for (var i:int = 0; i < _state.numChildren; i++)
+			{
+				MovieClip(_state.getChildAt(i)).gotoAndStop(frame);
+			}
+		}
+
+		public function show():void
+		{
+			_button.upState = _state;
+		}
+
 		private var _list:Sprite = null;
 		private var _spinner:Shape = null;
 		private var _moving:Array = [];
@@ -217,6 +247,19 @@ package
 		private function hear(e:Event):void
 		{
 			heard++;
+		}
+	}
+
+	/** A clip of three frames, its first and last with a script. */
+	public class WalkStep extends MovieClip
+	{
+		public function WalkStep()
+		{
+			addFrameScript(0, entered, 2, entered);
+		}
+
+		private function entered():void
+		{
 		}
 	}
 

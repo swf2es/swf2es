@@ -8,11 +8,54 @@ import {
   type ButtonObject,
   type DisplayObject,
   type MovieClip,
+  notFresh,
   scriptWork,
 } from "../display/display.js";
+import { advancing } from "../display/displayobject.js";
 import { finishSounds } from "../media/sounds.js";
 import type { Scripting } from "../scripting.js";
 import { constructGoto, constructPending } from "./construct.js";
+
+/**
+ * A script's jump to `frame`, playing or stopped: at once, or when the
+ * frame script asking returns, as Flash defers a goto from one. The clip
+ * plays or stops as the goto happens, before the landing frame's script
+ * runs, so a stop() or play() there has the last word, and one the asking
+ * script calls after a deferred goto has none (`goto-stops`). Whether it
+ * has happened, and its cycle is to run.
+ */
+export function gotoFrame(s: Scripting, clip: MovieClip, frame: number, play: boolean): boolean {
+  if ((clip.library.version ?? 10) <= 9) {
+    // One a script has just made sits out this frame in its own one's stead, and so does each
+    // under it (`fresh-clips-v9`).
+    if (s.lifecycle.madeClip) {
+      notFresh(clip);
+    }
+
+    if (advancing.watch) {
+      advancing.watch.sitOut(clip);
+    } else {
+      clip.skipsAfter = s.frames;
+    }
+
+    s.lateGoto(clip, frame);
+  }
+
+  if (s.inFrameScript === clip) {
+    clip.queuedGoto = frame;
+    clip.queuedPlay = play;
+    return false;
+  }
+
+  if (play) {
+    clip.play();
+  } else {
+    clip.playing = false;
+  }
+
+  clip.gotoFrame(frame);
+  return true;
+}
 
 /**
  * What a goto that has happened runs in a SWF of version 10 or later, as
@@ -29,9 +72,9 @@ export function gotoCycle(s: Scripting, clip: MovieClip): void {
 
 /**
  * A frame's phases but its timelines' advance, inside another frame: a
- * goto's, or one for a state of `button`, whose own scripts run in it
- * though it be on no list yet. `settled` and what is returned are
- * runFrameScripts', for the state's next frame.
+ * goto's, one of a clip in a state of `button` among them, whose states'
+ * scripts run in it though the button be on no list yet. `settled` and
+ * what is returned are runFrameScripts', for the state's next goto.
  */
 export function cycle(s: Scripting, button: ButtonObject | null = null, settled = -1): number {
   // Two scripts that send their clip to each other's frame nest cycles
@@ -72,7 +115,7 @@ export function cycle(s: Scripting, button: ButtonObject | null = null, settled 
     s.broadcast("frameConstructed");
     const root = s.stage ?? button;
     if (root !== null) {
-      ended = s.runFrameScripts(root, button, settled);
+      ended = s.runFrameScripts(root, settled);
     }
 
     s.broadcast("exitFrame");
