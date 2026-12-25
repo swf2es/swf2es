@@ -1931,9 +1931,11 @@ As a load arrives:
   gets from then on stays. Its `scrollRect` and `blendMode` go with what it
   showed, whether a script or its place set them, `_visible` is true and
   `_focusrect` null again, and so they are after an unload (Flash Player
-  32 and adl), its transform and alpha staying. Its `cacheAsBitmap` and
-  `filters` go too where the SWF it is placed in is below version 9, and
-  stay from there on;
+  32 and adl), its transform and alpha staying. A mask set on it, or that
+  it was, a mask layer's too, goes with them, so that what it masked shows
+  whole from the frame that asked. Its `cacheAsBitmap` and `filters` go
+  too where the SWF it is placed in is below version 9, and stay from
+  there on; a level, placed in none, always loses them;
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the
@@ -2006,10 +2008,11 @@ variable, its handlers and its registered class gone, so that a function
 saved from it finds nothing on it (Flash Player 32, whether the timeline
 placed the clip, a script made it or a load filled it). A load that
 arrives in it before then empties it first. Asked twice, it unloads
-twice, its clip events with it. One asked between frames goes as the next frame's actions end, or before that with the pointer's
-next event to a button or a clip in button mode, once its actions have
-run, whether they asked it or a `Mouse` listener did before them: so
-what `onPress` or `on (release)` unloads is gone before the next frame.
+twice, its clip events with it. One asked between frames goes as the next
+frame's actions end, or before that with the pointer's next event to a
+button or a clip in button mode, once its actions have run, whether they
+asked it or a `Mouse` listener did before them: so what `onPress` or
+`on (release)` unloads is gone before the next frame.
 A key's event is none such, on (keyPress) and Enter's or Space's press
 of what has the focus among them, nor is a press on a text field.
 

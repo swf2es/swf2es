@@ -390,6 +390,91 @@ _root.onEnterFrame = function () { show("empty", unload); delete _root.onEnterFr
   }
 });
 
+test("a level loses its filters and cacheAsBitmap as another movie loads, whatever its version", async () => {
+  // As Flash Player 32's projector traces them.
+  for (const version of [8, 9]) {
+    const played = await play(
+      `_global.show = function (n) {
+  trace([n, _level1.filters.length, _level1.cacheAsBitmap].join(" "));
+};
+loadMovieNum("a.swf", 1);`,
+      {
+        fetch: files({
+          "a.swf": movie(
+            `this.filters = [new flash.filters.BlurFilter()]; show("a"); loadMovieNum("b.swf", 1);`,
+            version,
+          ),
+          "b.swf": movie(`show("b");`, version),
+        }),
+      },
+      version,
+    );
+    for (let i = 0; i < 4; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
+
+    assert.deepEqual(take(played), ["a 1 true", "b 0 false"]);
+  }
+});
+
+test("a clip emptied for a load or an unload is neither masked nor a mask any more", async () => {
+  // As Flash Player 32's projector draws them, in SWF 8 and 10: only a mask set from
+  // onLoadStart on outlives the load.
+  const names = ["before", "asked", "waiting", "started"];
+  const played = await play(
+    `_global.masks = function (name) { _root[name].setMask(_root[name + "Mask"]); };
+var on = {onLoadStart: function (c) { if (c._name.indexOf("started") == 0) { masks("started"); } }};
+var loaders = [];
+var load = function (name) {
+  var loader = new MovieClipLoader();
+  loaders.push(loader);
+  loader.addListener(on);
+  loader.loadClip("one.swf", _root[name]);
+};
+var both = function (name, depth) {
+  createEmptyMovieClip(name, depth); createEmptyMovieClip(name + "Mask", depth + 1);
+};
+both("before", 1); both("asked", 3); both("waiting", 5); both("started", 7); both("unloaded", 9);
+masks("before"); masks("unloaded");
+load("before"); load("askedMask"); load("waiting"); load("startedMask");
+masks("asked"); unloadedMask.unloadMovie(); under.unloadMovie(); layer.unloadMovie();
+_root.onEnterFrame = function () { masks("waiting"); delete _root.onEnterFrame; };`,
+    { fetch: files({ "one.swf": movie("") }) },
+    8,
+    [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 1, name: "layer", clipDepth: 2 }),
+      w.place({ depth: 2, character: 1, name: "under" }),
+      w.place({ depth: 3, character: 1, name: "other", clipDepth: 4 }),
+    ],
+  );
+  const { root } = played.player;
+  const named = (name: string) => {
+    const found = root.children.find((c) => c.name === name);
+    assert.ok(found, name);
+    return found;
+  };
+  const masked = () => [...names, "unloaded"].filter((name) => named(name).mask !== null);
+
+  // The frame that asked has ended: what it had masked shows whole while the loads wait.
+  assert.deepEqual(masked(), []);
+  assert.equal(named("beforeMask").maskOf, null);
+  assert.equal(named("layer").clipDepth, 0);
+  assert.equal(named("other").clipDepth, 4);
+
+  played.player.tick();
+  assert.deepEqual(masked(), ["waiting"]);
+
+  for (let i = 0; i < 2; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(masked(), ["started"]);
+  assert.deepEqual(take(played), []);
+});
+
 test("the timeline's methods move a clip, play and stop it", async () => {
   assert.deepEqual(
     await traces(
