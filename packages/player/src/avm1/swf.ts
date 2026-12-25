@@ -115,7 +115,10 @@ export class Avm1Swf {
   readonly sources = new Map<number, Avm1Swf>();
   /** Those of the frames so far, in the order of their tags. */
   private readonly imports = new Set<Avm1Swf>();
-  /** The movie it is part of: for one imported, the SWF that imported it, or what imported that; else itself. */
+  /**
+   * The movie it is part of: for one imported, the SWF that imported it, or what imported that;
+   * for the empty one of a clip unloaded, its parent's SWF; else itself.
+   */
   movie: Avm1Swf = this;
   /** Each button character's condition blocks, by its id, gathered from the action list once. */
   buttonHandlers: Map<number, ButtonHandler[]> | null = null;
@@ -142,7 +145,7 @@ export class Avm1Swf {
   /**
    * What has come of the movie loading in its place, while this, empty,
    * stands for it: the bytes so far and in all, which getBytesLoaded,
-   * getBytesTotal and getProgress give then.
+   * getBytesTotal and getProgress give then, -1 in all until some came.
    */
   loading: { loaded: number; total: number } | null = null;
 
@@ -215,9 +218,14 @@ export class Avm1Swf {
 
   /**
    * What its clips and its code find by `name`, any case: what it finds
-   * itself, else, for one imported, from SWF 6, what its movie does.
+   * itself, else, for one imported, from SWF 6, what its movie does. An
+   * unloaded clip's finds what its parent's does.
    */
   lookup(name: string): Named | null {
+    if (this.library === null) {
+      return this.movie === this ? null : this.movie.lookup(name);
+    }
+
     const key = asciiLower(name);
     const found = this.find(key);
 

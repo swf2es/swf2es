@@ -1463,7 +1463,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         },
         goto: (frame, play) => {
           clip.playing = play;
-          if (frame !== clip.currentFrame) {
+          // One unloaded, waiting for a load or in error has no frame to go to.
+          if (frame !== clip.currentFrame && clip.totalFrames > 0) {
             clip.gotoFrame(frame);
           }
         },
@@ -2153,10 +2154,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.levels.get(n) ?? this.makeLevel(n);
   }
 
-  /** The bytes of the SWF `d` is of that have come, and in all: its size, or a load's so far. */
+  /**
+   * The bytes of the SWF `d` is of that have come, and in all: its size, or
+   * a load's so far, 0 where getBytesTotal gives -1 as none have.
+   */
   progressOf(d: DisplayObject): [loaded: number, total: number] {
     const swf = this.swfOf(d);
-    return swf.loading ? [swf.loading.loaded, swf.loading.total] : [swf.size, swf.size];
+    return swf.loading
+      ? [swf.loading.loaded, Math.max(0, swf.loading.total)]
+      : [swf.size, swf.size];
   }
 
   /**
@@ -2251,19 +2257,33 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /**
    * What `target` was drawn with taken off, whether a script or its place
-   * gave it, as Flash Player 32 empties a clip for a load, before its
-   * onLoadStart, or for an unload; its place and colour stay. What a
-   * script gives it from then on outlives the load.
+   * gave it, as Flash Player 32 and adl empty a clip for a load, before its
+   * onLoadStart, or for an unload; one hidden shows again, and one that was
+   * masked or a mask is neither. Its place and colour stay, and so do its
+   * filters and cacheAsBitmap where the SWF it is placed in is of version 9
+   * or later, but no level's. What a script gives it from then on outlives
+   * the load.
    */
   private clearEffects(target: MovieClip): void {
     target.scrollRect = null;
     target.scroll = null;
-    target.filters = [];
     target.setBlendMode("normal");
-    target.setCachedAsBitmap(false);
+    target.unmask();
+    if (!target.visible) {
+      target.setVisible(true);
+    }
+
+    // A level is placed in no SWF.
+    const parent = this.levelNumbers.has(target) ? null : target.parent;
+    if (parent === null || this.swfOf(parent).version < 9) {
+      target.filters = [];
+      target.setCachedAsBitmap(false);
+    }
+
     const native = nativeOf(target);
     if (native !== null) {
       native.scrollRect = NO_SCROLL;
+      native.focusRect = null;
     }
   }
 

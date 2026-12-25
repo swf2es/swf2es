@@ -1958,15 +1958,36 @@ It arrives between frames, its images decoded and its code compiled.
 Loads into one clip, or by one MovieClipLoader, arrive in the order
 asked, as Ruffle's test runner has them, one slow to answer holding the
 next two seconds at most; a second load into a clip replaces one under
-way, which is neither read nor told of. As it arrives, as Ruffle has it:
+way, which is neither read nor told of.
 
-- what the clip showed unloads, its unload events run, and all scripts
-  gave the clip goes, whatever its attributes (a level 0's too), its
-  registered class with it, and a MovieClipLoader's listeners hear
-  onLoadStart; its `scrollRect`, `blendMode`, `cacheAsBitmap` and
-  `filters` go before they do, whether a script or its place set them,
-  and so they do at an unload (Flash Player 32), its transform and alpha
-  staying;
+While a load waits for its answer, its clip is as `unloadMovie` leaves
+one (below): the code after the call still finds what it showed, which
+goes as the actions that asked end, its unload events run and its sounds
+stopped. From then on the clip has no frames, no children and 0 bytes,
+`_url` and `getSWFVersion()` its parent's, its place in the display list
+and its transform its own, and its `onClipEvent (enterFrame)` goes on
+(Flash Player 32, over HTTP, the same from SWF 5 to 10, by GetURL2,
+`loadMovie` or `loadClip`, asked in a frame script, an event or a
+timer). `attachMovie` finds its parent's SWF's names in it, and a goto
+goes nowhere. Each load asked unloads the clip once more, as each
+`unloadMovie` does. A level, though, shows what it did until the answer
+begins.
+
+As a load arrives:
+
+- its clip is emptied again, of all that scripts gave it as it waited or
+  what a level showed, whatever its attributes (a level 0's too), with
+  another unload event, which Flash has too, though not each time; it has
+  the load's `_url`, 0 bytes of -1 and `_framesloaded` -1, still without
+  frames, and a MovieClipLoader's listeners hear onLoadStart. What it
+  gets from then on stays. Its `scrollRect` and `blendMode` go with what it
+  showed, whether a script or its place set them, `_visible` is true and
+  `_focusrect` null again, and so they are after an unload (Flash Player
+  32 and adl), its transform and alpha staying. A mask set on it, or that
+  it was, a mask layer's too, goes with them, so that what it masked shows
+  whole from the frame that asked. Its `cacheAsBitmap` and `filters` go
+  too where the SWF it is placed in is below version 9, and stay from
+  there on; a level, placed in none, always loses them;
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the
@@ -2038,11 +2059,12 @@ there, and then it is an empty movie of its parent's SWF without a
 variable, its handlers and its registered class gone, so that a function
 saved from it finds nothing on it (Flash Player 32, whether the timeline
 placed the clip, a script made it or a load filled it). A load that
-arrives in it before then empties it first. One asked between frames
-goes as the next frame's actions end, or before that with the pointer's
-next event to a button or a clip in button mode, once its actions have
-run, whether they asked it or a `Mouse` listener did before them: so
-what `onPress` or `on (release)` unloads is gone before the next frame.
+arrives in it before then empties it first. Asked twice, it unloads
+twice, its clip events with it. One asked between frames goes as the next
+frame's actions end, or before that with the pointer's next event to a
+button or a clip in button mode, once its actions have run, whether they
+asked it or a `Mouse` listener did before them: so what `onPress` or
+`on (release)` unloads is gone before the next frame.
 A key's event is none such, on (keyPress) and Enter's or Space's press
 of what has the focus among them, nor is a press on a text field.
 
@@ -2305,11 +2327,19 @@ AVM1, so nothing is expected from it.
   with constants and has no `eval`, `with` or nested function), or
   inline caches for names; each is to be measured on the corpus's
   heaviest SWFs and kept only for a gain that repeats.
-- **Loading.** Flash's loading state between the call and the arrival
-  (`_currentframe` 0: the corpus's `movieclip_state_values`), as over
-  HTTP it empties the clip once the actions that asked end, be the clip
-  renamed after that, where here it shows what it did until the load
-  arrives; a load into a text field's path, which Flash makes a clip;
+- **Loading.** A clip that the main movie's first frame loads into, or
+  unloads, shows what it did for one frame more in Flash Player 32's
+  projector, though not in adl; a clip whose load has begun has the
+  frame count and the version of the SWF's header in Flash once those
+  have come, where here it has no frames until it is all there, and one
+  stopped by then stays before its first frame, what scripts made in it
+  since the answer began still there, where here it plays, emptied; a
+  level that is not there, which Flash makes as the answer to a load or a
+  `loadVariables` into it begins, and here a load at once and
+  `loadVariables` never, `loadClip` finding none by the name "_levelN"; a
+  clip made in one whose load failed, which finds no name to attach in
+  Flash, and here its parent's SWF's; a load into a text field's path,
+  which Flash makes a clip;
   two loads into one clip, or a load and then an unload before its
   answer begins, where over HTTP Flash has every load arrive, the last
   answer staying; a load into level 0 keeps the first SWF's stage size

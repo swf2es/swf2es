@@ -70,7 +70,7 @@ mcl.loadClip("missing.swf", createEmptyMovieClip("other", 2));`,
     "start _level0.mc undefined",
     `progress _level0.mc ${child.length} ${child.length}`,
     "complete _level0.mc 0 from start",
-    "start _level0.other undefined",
+    // Of a file that is not there no start is told (Flash Player 32 over HTTP, and adl).
     "error _level0.other URLNotFound 404 3",
   ]);
   played.player.tick();
