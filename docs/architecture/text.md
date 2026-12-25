@@ -73,7 +73,15 @@ host rasterizes white and its row colours. A device font
 other by its name; where the machine has no such font, a serif one, as
 Flash's default is, unless the name is a well-known sans-serif or
 monospace system font (Tahoma, Verdana, Consolas), which gets one of its
-kind. Each underlined run draws a rule in its text colour, including under spaces.
+kind. A list of names with commas is as many fonts, the first there is
+taken. Each underlined run draws a rule in its text colour, including under spaces.
+
+The inner clip ends the draw that the texts around a field share, so a field
+of device text gets one only where its ink may cross the edge: an authored
+field is often a pixel lower than its line, whose last row most letters
+leave empty. The ink is measured a character at a time and taken a pixel
+larger; embedded glyphs, shaped runs, underlines in that row and lines too
+wide are clipped by the line's box as before.
 
 A field whose `antiAliasType` is advanced has its embedded glyphs drawn
 as Flash's Saffron draws them (`scene/advanced.ts`, `text/saffron.ts`
@@ -186,7 +194,61 @@ place, size or bounds are asked, it is drawn or hit, or the frame is
 drawn, and is by the `autoSize` of then: a label given its text and then
 `autoSize` right keeps the right edge it had before the text
 (`text-autosize-later`, `text-autosize-text-later`). A device font's
-metrics come from the host, whose fonts may differ from Flash's.
+advances come from the host, whose fonts may differ from Flash's; its lines'
+heights are Flash's own where they are known.
+
+### Device fonts' line heights
+
+Flash on Windows takes a device font's ascent and descent from GDI, whole
+pixels for each size, which GDI reads from a list in the font (its `VDMX`
+table) rather than works out from the font's ratios. Chrome on Windows
+rounds the ratios, and no page can read the list. Arial 11 is 11+3 in
+Flash and 10+2 rounded; of the sizes 6 to 60, Arial's line is as high both
+ways at 17 of 55. A pixel a line is enough for `textHeight`, `maxscroll` and
+`bottomScroll` to differ, and with them a script that scrolls or sizes by them.
+
+So the player has a table of what Flash measured
+(`text/device-heights.ts`): `_sans`, `_serif`, `_typewriter` and Microsoft's
+core fonts for the web but Andale Mono, and Microsoft YaHei, in four styles, at
+each size from 1 to 127 pixels.
+The heights are read with `getLineMetrics` by a probe SWF, and
+`tools/device-heights.ts` packs them, a character for each size, into
+`device-heights.generated.ts`. `tools/device-heights/core-fonts.txt` holds
+Flash Player 32's own output, played under Wine with Microsoft's font files;
+Flash Player 11 and AIR's adl say the same there. `yahei.txt` was measured so
+too, and there Wine gives the numbers that Flash gave on Windows in #1697; the
+other fonts have not been compared with a real Windows. To add a font, play
+the probe on Windows and put its text beside these files. Tahoma and Segoe UI
+are not in it: no machine that had them was measured.
+
+Widths are whole pixels too: each character of a device font moves the pen
+its width in the font's units at the format's size, taken to a 64th of a pixel
+and then to a pixel, a half up. That is every width of Flash Player 32 in
+swf2es's container, for the Latin-1 characters of the core fonts and YaHei at
+2 to 127 pixels, but for a few accented letters. On Windows, GDI likely takes
+the widths some fonts list for each size (their `hdmx` table) instead: with
+FreeType's interpreter 35, which reads that table, Flash gives those. At 9 to
+24 pixels they are the rounded ones for 76 to 100% of the characters, by font,
+and lines so measured are nearer to them than unrounded ones in all but
+regular Times New Roman. A page cannot read that table either. A `TextLine`
+keeps the browser's widths.
+
+The table goes by the font's name, in any case, or the first name of a
+list, and not by the face the host found for it: a movie's lines are as
+high on a machine without Arial, with a provider of the application's own
+and in node with none, so that its layout is the same everywhere. Any other
+font, and a size past 127, has the host's heights. The face's own ascent
+stays the one its glyphs are rasterized by, each run placed by its baseline,
+which is the line's, on a whole canvas pixel as Flash has it.
+
+`text-device-heights` holds AS3's `getLineMetrics`, `textHeight`,
+`maxScrollV` and `bottomScrollV` to adl's, and `avm1-device-heights` AVM1's
+`getTextExtent`, `textHeight`, `maxscroll` and `bottomScroll`.
+
+Two things are left. Flash measures a scaled field at the size it is shown
+at, so that Arial 12 at a scale of 2 has half of 24's heights, 10.5+3, where
+the player keeps 12+3. And a SWF 7 field's `textHeight` counts its last
+line's leading.
 
 The optional `DeviceFontProvider` belongs to the player. The VM passes
 it to each library's `FontSet`, including imports and loaded movies.
@@ -215,8 +277,8 @@ snapshots need never advance the stage frame.
 `canvasFonts` adapts a host's 2D canvas factory. It uses one canvas
 on demand, resetting the font, spacing and direction after a resize.
 The browser keeps its own measurement and drawing canvases by default.
-Without a host in node, layout uses approximate advances and a draw
-reports the omitted runs.
+Without a host in node, layout uses approximate advances, with the line
+heights above, and a draw reports the omitted runs.
 
 Static text (DefineText, DefineText2) is a `StaticText`: its records'
 glyphs where the authoring tool put them, each record keeping the font,
@@ -288,7 +350,7 @@ changes again before attaching the new regions.
 
 Device text uses the same font provider as the player's other text.
 For baselines and `getFontMetrics`, the player uses ratios measured in AIR
-for common faces. A font description caches its resolved face until a
+for common faces, not the whole pixels a TextField's lines have. A font description caches its resolved face until a
 setter changes it. Metrics returned to a script are separate objects.
 
 The engine handles horizontal layout. Font substitution, embedded CFF,

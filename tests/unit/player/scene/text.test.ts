@@ -9,6 +9,7 @@ import {
   fieldItems,
   overruns,
 } from "../../../../packages/player/dist/scene/text.js";
+import { FontSet } from "../../../../packages/player/dist/text/fonts.js";
 import { Textures } from "../../../../packages/render/dist/index.js";
 
 test("blank, declined and incomplete glyphs alone keep neither a page nor font tables", () => {
@@ -184,4 +185,54 @@ test("device text resumes in a new run at a tab stop", () => {
       ["b", 32],
     ],
   );
+});
+
+test("a field lower than its device text's line is clipped only where ink is in the way", () => {
+  // Arial 12 is 12+3 in Flash; ink a pixel below the baseline, but p's 2.5.
+  const fonts = {
+    measureText: (_font: string, text: string) => ({
+      width: 6 * text.length,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: 5,
+      actualBoundingBoxAscent: 9,
+      actualBoundingBoxDescent: text.includes("p") ? 2.5 : 0.2,
+      fontBoundingBoxAscent: 11,
+      fontBoundingBoxDescent: 3,
+    }),
+    rasterize: () => null,
+  };
+  const clips = (text: string, height: number, underline = false, width = 100) => {
+    const field = new TextObject(null);
+    field.fonts = new FontSet(fonts);
+    field.width = width;
+    field.height = height;
+    field.model.defaultFormat = {
+      ...field.model.defaultFormat,
+      font: "Arial",
+      size: 12,
+      underline,
+    };
+    field.model.setText(text);
+    const omitted = { advanced: false, clip: null, clipFrom: 0, clipTo: 0 };
+    fieldItems(field, omitted);
+    return omitted.clip !== null;
+  };
+
+  // The whole line inside the gutters, then a pixel too low for it.
+  assert.equal(clips("count", 19), false);
+  assert.equal(clips("tap", 19), false);
+  assert.equal(clips("count", 18), false);
+  assert.equal(clips("tap", 18), true);
+  // Its ink and the pixel for its edges fill 14 to 15.2, which 18 leaves room for, 17 not.
+  assert.equal(clips("count", 17), true);
+
+  // A rule under it is a row of its own; wider text and shaped runs are clipped as before.
+  assert.equal(clips("count", 18, true), true);
+  assert.equal(clips("count count count count", 18), true);
+  assert.equal(clips("cou\u0301nt", 18), true);
+
+  // Ink the host does not measure may be anywhere.
+  fonts.measureText = () => null as never;
+  assert.equal(clips("ruled", 19), false);
+  assert.equal(clips("ruled", 18), true);
 });

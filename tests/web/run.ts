@@ -1694,7 +1694,8 @@ check(
       // A stall of a quarter second, as a loaded machine may give, has the timer play a call,
       // which never draws.
       assert.ok(s.shown || (!s.drew && s.draw === 0), `a timer's call at ${i} drew`);
-      played += s.frames;
+      // The first call's were due before the span begins, which is at its time.
+      played += i === 0 ? 0 : s.frames;
     }
     const span = (r.heard.at(-1)?.time ?? 0) - r.heard[0].time;
     const expected = (span / 1000) * r.rate;

@@ -180,6 +180,10 @@ node tools/avmplus-libraries.ts [--update]   # avmplus' builtin.abc and shell_to
 node tools/as3-types.ts [--update]   # the TypeScript declarations of builtin's, playerglobal's and
                               # AIR's classes, for natives' Runtime.prop (docs/architecture/runtime.md);
                               # pnpm as3:playerglobal, as3:air and avmplus-libraries --update run it
+node tools/device-heights.ts [--update]   # the player's table of the line heights Flash gives device
+                              # fonts, from what it measured (tools/device-heights/*.txt);
+                              # --probe file.swf [font...] writes the SWF that measures them, to
+                              # play on a Windows machine that has a font (docs/architecture/text.md)
 node tools/version.ts <version>   # every published package at that version, and the player's own
                               # copy of it, which its context menu shows (docs/releasing.md)
 node tools/publish.ts [--dry-run] # pack and publish the packages to npm in dependency order, passing

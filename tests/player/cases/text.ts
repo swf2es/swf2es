@@ -1253,6 +1253,16 @@ export const textCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "text-device-heights",
+    swf: (abc) => bare(abc, 1, "TextDeviceHeights"),
+    script: "TextDeviceHeights",
+    frames: 1,
+    // Its trace alone, as field-position's.
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "font-natives",
     build: fontNatives,
     frames: 1,
