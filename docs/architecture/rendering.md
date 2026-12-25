@@ -766,7 +766,10 @@ A 3D object is drawn, bounded and hit in perspective, as Flash Player 32
 that of the nearest container above it with one set on its transform, or
 else its SWF's root's, or the stage's for one on the stage: the centre in
 that container's own space, the root's at the stage's centre, and the
-focal length the field of view's over the stage's width. Its matrix3D,
+focal length the field of view's over the stage's width. The centre stays
+where it is in view when that container has a scrollRect, which moves
+what is in it under the centre (`three-d-scrolled`), as a game scrolls a
+world of walls under its camera. Its matrix3D,
 those of the 3D objects above it and the 2D matrices between go into one
 3D transform to the container's space, which the projection divides, a
 point at depth z drawn at f / (f + z) of its distance from the centre: a
