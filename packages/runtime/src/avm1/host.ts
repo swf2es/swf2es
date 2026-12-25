@@ -57,6 +57,8 @@ export interface DisplayNative {
    * is none.
    */
   live(): Avm1Object | null;
+  /** Whether `other`'s path is this one's, character for character: `==` of the two (Flash 32). */
+  samePath(other: DisplayNative): boolean;
   /** GetProperty's property `index` (0 `_x` to 21 `_ymouse`), undefined for none. */
   property(index: number, version: number): Value;
   /** SetProperty's property `index` set: false where there is none. */

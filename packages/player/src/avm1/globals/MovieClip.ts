@@ -913,6 +913,27 @@ export class ClipNative implements avm1.DisplayNative {
     return this.movie.faceOf(d);
   }
 
+  samePath(other: avm1.DisplayNative): boolean {
+    let a: DisplayObject | null = this.target;
+    let b = other.target as DisplayObject | null;
+    while (a !== b) {
+      if (
+        a === null ||
+        b === null ||
+        a.name !== b.name ||
+        this.movie.levelOf(a) !== null ||
+        this.movie.levelOf(b) !== null
+      ) {
+        return false;
+      }
+
+      a = a.parent;
+      b = b.parent;
+    }
+
+    return true;
+  }
+
   property(index: number, version: number): Value {
     const p = PROPERTIES[index];
     return p === undefined ? undefined : p[1].get(this, version);

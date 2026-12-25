@@ -163,6 +163,39 @@ b.valueOf = function () { return 7; }; trace(b == null);`;
   assert.deepEqual(await traces(source("a.getRect(a)"), 8), expected);
 });
 
+test("clips are equal by their paths, and any two that are gone are", async () => {
+  // Flash 32's, of SWF 6, 7, 8 and 10.
+  const source = `function t(l, a, b) { trace(l + " " + (a == b) + " " + (a === b)); }
+var r = _root; function mk(p, n, d) { return p.createEmptyMovieClip(n, d); }
+var a1 = mk(r, "s", 101), b1 = mk(r, "s", 102); t("same name", a1, b1);
+b1._name = "u"; t("renamed", a1, b1); b1._name = "S"; t("other case", a1, b1);
+var p1 = mk(r, "p", 103), p2 = mk(r, "p", 104); var c1 = mk(p1, "k", 1), c2 = mk(p2, "k", 1);
+t("parents of one name", c1, c2); p2._name = "q"; t("a parent renamed", c1, c2);
+var x = mk(r, "x", 107); x.removeMovieClip(); var y = mk(r, "y", 108); y.removeMovieClip();
+t("both gone", x, y); t("gone and undefined", x, undefined); t("gone and there", x, a1);
+var z1 = mk(r, "z", 109); z1.removeMovieClip(); var z2 = mk(r, "z", 110); t("replaced", z1, z2);
+z2._name = "zz"; t("replacement renamed", z1, z2);
+t("child and parent", a1, r); t("root and level", _root, _level0); t("clip and its path", a1, "_level0.s");`;
+  const expected = [
+    "same name true true",
+    "renamed false false",
+    "other case false false",
+    "parents of one name true true",
+    "a parent renamed false false",
+    "both gone true true",
+    "gone and undefined false false",
+    "gone and there false false",
+    "replaced true true",
+    "replacement renamed false false",
+    "child and parent false false",
+    "root and level true true",
+    "clip and its path false false",
+  ];
+  for (const version of [6, 8, 10]) {
+    assert.deepEqual(await traces(source, version), expected, `SWF ${version}`);
+  }
+});
+
 test("points and bounds go between a clip's space and the root's in twips", async () => {
   assert.deepEqual(
     await traces(

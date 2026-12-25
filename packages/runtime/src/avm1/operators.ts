@@ -154,9 +154,10 @@ export function strictlyEquals(a: Value, b: Value): boolean {
 }
 
 /**
- * Whether two clips' AVM1 objects reach the same clip now, as references
- * do: one to a removed clip finds the clip at its path (adl); one that
- * finds none equals no other.
+ * Whether two clips' AVM1 objects are equal, as Flash compares references
+ * to clips, buttons and fields: by the paths of what they reach now, so
+ * two of one name under one parent are, and so are any two that reach
+ * nothing (Flash 32).
  */
 function sameClip(a: object, b: object): boolean {
   const da = (a as { display?: DisplayNative | null }).display;
@@ -165,8 +166,15 @@ function sameClip(a: object, b: object): boolean {
     return false;
   }
 
-  const live = da.live();
-  return live !== null && live === db.live();
+  const la = da.live();
+  const lb = db.live();
+  if (la === lb) {
+    return true;
+  }
+
+  const na = la?.display;
+  const nb = lb?.display;
+  return !!na && !!nb && na.samePath(nb);
 }
 
 /** ToInt32, as the bitwise actions and ToInteger take a value: NaN and the infinities 0. */

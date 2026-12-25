@@ -1136,9 +1136,11 @@ the corpus, where it is not what Ruffle does:
   has it, and a SWF 4's functions run as a SWF 5's (`V5`).
 - A clip compares as NaN with anything, Less2 and Greater giving
   undefined, and a clip as `__resolve` is skipped as a primitive is.
-  Equals2 and StrictEquals take two clip references as equal where they
-  reach the same clip now; one that reaches none equals no other
-  reference, nor undefined.
+  Equals2 and StrictEquals compare two references to clips, buttons or
+  fields by the paths of what they reach now, in the case they are
+  written: two of one name under one parent are equal, whatever their
+  depths, and so are any two that reach nothing, though not to undefined
+  (Flash 32).
 - `gotoAndStop` takes a whole number as a frame, anything else as a
   frame's number or label, after a path's last `:` or `.` (`b:start`),
   labels in any ASCII case; a frame past the last goes there, its
@@ -1403,7 +1405,10 @@ The timers of `setInterval` and `setTimeout` run by the player's clock,
 every interval of at least 10 ms (Ruffle's minimum), with ids from 1.
 They fire between frames, the earliest first, with the root's clip as
 target and what they queued run after them, at most 10 a pass (Ruffle's
-`MAX_TICKS`); a method's on a removed clip stops its timer. adl fires an
+`MAX_TICKS`). A method's timer on a clip, a button or a field calls what
+is at its path as it fires, another put there since among them, and
+stops for good where nothing is (Flash 32); one without the method then
+is passed over. adl fires an
 interval shorter than a frame several times a frame, by its clock (the
 `avm1-timers` cases trace what does not depend on the host's timing).
 With `realTime: null`, as the tests have it, a frame's duration passes
