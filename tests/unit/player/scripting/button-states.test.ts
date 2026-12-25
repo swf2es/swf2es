@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -165,11 +165,18 @@ test("a button dropped is let go of, its states and their clips too, whatever th
     player.tick();
   }
 
-  // What a job read of a WeakRef is held to its end, and some of what that held a collection more.
-  for (let i = 0; i < 3; i++) {
-    await setImmediate();
+  // Collected till none is left, as V8's compiler, on a thread of its own, holds
+  // what it read of them till its code is done. What leaks is there after them all.
+  let left: string[] = [];
+  for (let tries = 0; tries < 200; tries++) {
+    // A task of its own too: what this one read of a WeakRef is held to its end.
+    await setTimeout(tries < 10 ? 5 : 50);
     gc();
+    left = [...new Set(kept.filter(([, ref]) => ref.deref()).map(([what]) => what))];
+    if (left.length === 0) {
+      break;
+    }
   }
 
-  assert.deepEqual([...new Set(kept.filter(([, ref]) => ref.deref()).map(([what]) => what))], []);
+  assert.deepEqual(left, []);
 });
