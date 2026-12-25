@@ -2250,19 +2250,30 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /**
    * What `target` was drawn with taken off, whether a script or its place
-   * gave it, as Flash Player 32 empties a clip for a load, before its
-   * onLoadStart, or for an unload; its place and colour stay. What a
-   * script gives it from then on outlives the load.
+   * gave it, as Flash Player 32 and adl empty a clip for a load, before its
+   * onLoadStart, or for an unload; one hidden shows again. Its place and
+   * colour stay, and so do its filters and cacheAsBitmap where the SWF it is
+   * placed in is of version 9 or later. What a script gives it from then on
+   * outlives the load.
    */
   private clearEffects(target: MovieClip): void {
     target.scrollRect = null;
     target.scroll = null;
-    target.filters = [];
     target.setBlendMode("normal");
-    target.setCachedAsBitmap(false);
+    if (!target.visible) {
+      target.setVisible(true);
+    }
+
+    const parent = this.levelNumbers.has(target) ? null : target.parent;
+    if (this.swfOf(parent ?? target).version < 9) {
+      target.filters = [];
+      target.setCachedAsBitmap(false);
+    }
+
     const native = nativeOf(target);
     if (native !== null) {
       native.scrollRect = NO_SCROLL;
+      native.focusRect = null;
     }
   }
 

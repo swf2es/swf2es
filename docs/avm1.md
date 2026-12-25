@@ -1927,10 +1927,12 @@ As a load arrives:
   another unload event, which Flash has too, though not each time; it has
   the load's `_url`, 0 bytes of -1 and `_framesloaded` -1, still without
   frames, and a MovieClipLoader's listeners hear onLoadStart. What it
-  gets from then on stays. Its `scrollRect`, `blendMode`, `cacheAsBitmap`
-  and `filters` go with what it showed, whether a script or its place set
-  them, and so they do at an unload (Flash Player 32), its transform and
-  alpha staying;
+  gets from then on stays. Its `scrollRect` and `blendMode` go with what it
+  showed, whether a script or its place set them, `_visible` is true and
+  `_focusrect` null again, and so they are after an unload (Flash Player
+  32 and adl), its transform and alpha staying. Its `cacheAsBitmap` and
+  `filters` go too where the SWF it is placed in is below version 9, and
+  stay from there on;
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the

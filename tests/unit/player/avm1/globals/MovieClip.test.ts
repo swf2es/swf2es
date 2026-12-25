@@ -338,14 +338,17 @@ this.onEnterFrame = function () {
 });
 
 test("what a load's listener gives a clip outlives the load, unlike what it was given before", async () => {
-  // As Flash Player 32's projector traces them, from each of the three events.
-  const played = await play(
-    `_global.effects = function (c) {
+  // As Flash Player 32's projector traces them, from each of the three events: a clip hidden
+  // shows again, and one placed in a SWF 9 keeps its filters and cacheAsBitmap.
+  for (const version of [8, 9]) {
+    const played = await play(
+      `_global.effects = function (c) {
   c.scrollRect = {x: 1, y: 2, width: 3, height: 4}; c.blendMode = "multiply"; c.cacheAsBitmap = true;
-  c.filters = [new flash.filters.BlurFilter()];
+  c.filters = [new flash.filters.BlurFilter()]; c._visible = false; c._focusrect = false;
 };
 _global.show = function (n, c) {
-  trace([c._name, n, c.scrollRect, c.blendMode, c.cacheAsBitmap, c.filters.length].join(" "));
+  trace([c._name, n, c.scrollRect, c.blendMode, c.cacheAsBitmap, c.filters.length, c._visible,
+    c._focusrect].join(" "));
 };
 var load = function (name, depth, event) {
   var c = createEmptyMovieClip(name, depth);
@@ -359,27 +362,32 @@ var load = function (name, depth, event) {
   return c;
 };
 load("start", 1, "onLoadStart"); load("progress", 2, "onLoadProgress"); load("complete", 3, "onLoadComplete");
-effects(load("call", 4, "none"));`,
-    { fetch: files({ "one.swf": movie(`show("frame", this);`) }) },
-  );
+effects(load("call", 4, "none"));
+effects(createEmptyMovieClip("unload", 5)); unload.unloadMovie(); show("asked", unload);
+_root.onEnterFrame = function () { show("empty", unload); delete _root.onEnterFrame; };`,
+      { fetch: files({ "one.swf": movie(`show("frame", this);`) }) },
+      version,
+    );
+    for (let i = 0; i < 3; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
 
-  for (let i = 0; i < 3; i++) {
-    await played.deliver();
-    played.player.tick();
+    const kept = "(x=1, y=2, w=3, h=4) multiply true 1 false false";
+    const gone = `undefined normal ${version < 9 ? "false 0" : "true 1"} true null`;
+    assert.deepEqual(take(played).sort(), [
+      `call frame ${gone}`,
+      `call init ${gone}`,
+      `complete frame ${kept}`,
+      `complete init ${kept}`,
+      `progress frame ${kept}`,
+      `progress init ${kept}`,
+      `start frame ${kept}`,
+      `start init ${kept}`,
+      `unload asked ${kept}`,
+      `unload empty ${gone}`,
+    ]);
   }
-
-  const kept = "(x=1, y=2, w=3, h=4) multiply true 1";
-  const gone = "undefined normal false 0";
-  assert.deepEqual(take(played).sort(), [
-    `call frame ${gone}`,
-    `call init ${gone}`,
-    `complete frame ${kept}`,
-    `complete init ${kept}`,
-    `progress frame ${kept}`,
-    `progress init ${kept}`,
-    `start frame ${kept}`,
-    `start init ${kept}`,
-  ]);
 });
 
 test("the timeline's methods move a clip, play and stop it", async () => {
