@@ -1397,6 +1397,15 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    name: "loaded-names",
+    swf: (abc) => bare(abc, 1, "LoadedNames"),
+    script: "LoadedNames",
+    frames: 20,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     name: "system-natives",
     swf: (abc) => bare(abc, 2, "SystemNatives"),
     script: "SystemNatives",

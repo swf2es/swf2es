@@ -1,0 +1,14 @@
+constructor: Error 2078 false
+made: taken true
+Loader: taken true
+Loader added: taken true
+added: Error 2078 false
+stage: Error 2071 false
+loaded, constructor: Error 2078 false
+loaded, added: Error 2078 false
+loaded root: Error 2078 false
+its new parent's: Error 2078 false
+removed: Error 2078 false
+unloaded: Error 2078 false
+image: Error 2078 false
+a Bitmap made: taken true

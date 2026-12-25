@@ -297,13 +297,17 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       return this.$display === s.stage ? null : this.$display.name;
     }
 
-    /** Flash refuses a timeline-placed object's name, so a script's touch there never marks it (the `replaces` case). */
+    /**
+     * Flash refuses the name of what the player placed, so a script's touch there never marks it
+     * (the `replaces` case): a timeline's objects, and for good a SWF's root and a loaded image
+     * (`loaded-names`), which alone have a LoaderInfo of their own.
+     */
     set name(v: Value) {
       if (v === null || v === undefined) {
         throw s.rt.error("TypeError", 2007, "name");
       }
 
-      if (this.$display.placeFrame > 0) {
+      if (this.$display.placeFrame > 0 || this.$display.loaderInfo) {
         throw s.rt.error("flash.errors::IllegalOperationError", 2078);
       }
 
