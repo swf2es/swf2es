@@ -1196,7 +1196,7 @@
   "avm2/finddef": {"matched":3,"lines":3,"traced":3,"error":null},
   "avm2/findprop_global_prototype": {"matched":6,"lines":6,"traced":6,"error":null},
   "avm2/flash_media_video_constructor": {"matched":60,"lines":157,"traced":157,"error":null},
-  "avm2/flash_media_video_rotation_probe": {"matched":12,"lines":28,"traced":28,"error":null},
+  "avm2/flash_media_video_rotation_probe": {"matched":28,"lines":28,"traced":28,"error":null},
   "avm2/flash_media_video_setter": {"matched":7,"lines":41,"traced":41,"error":null},
   "avm2/flash_trace": {"matched":17,"lines":17,"traced":17,"error":null},
   "avm2/flash_ui_mouse_cursor": {"matched":35,"lines":35,"traced":35,"error":null},

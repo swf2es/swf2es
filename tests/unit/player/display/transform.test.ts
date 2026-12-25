@@ -209,3 +209,55 @@ test("a rotation's sines are Flash's, from a table of quarter degrees", () => {
     assert.deepEqual(terms, [a, b, 0 - b, a], `${degrees} degrees`);
   }
 });
+
+test("a matrix made from scales and a rotation is whole 65536ths, a half up, and made anew whole", () => {
+  const terms = (d: DisplayObject) =>
+    [d.matrix.a, d.matrix.b, d.matrix.c, d.matrix.d].map((v) => v * 65536);
+  // Scales and rotation, then the matrix in 65536ths, as Flash Player 32 and adl have it for AS3 and AVM1.
+  const flash = [
+    [1.5, 1.5, 45, 69512, 69512, -69512, 69512],
+    [-1.5, 1.5, 45, -69511, -69511, -69512, 69512],
+    [1.5, -1.5, 45, 69512, 69512, 69511, -69511],
+    [1.5, 1.5, -45, 69512, -69511, 69511, 69512],
+    [1.5, 1.5, 135, -69511, 69512, -69512, -69511],
+    [0.00001, 0.99999999, 0, 0, 0, 0, 65535],
+    [40000, 1, 0, -2147483648, 0, 0, 65536],
+    [Number.POSITIVE_INFINITY, 1, 45, -1518501888, -1518501888, -46341, 46341],
+    [Number.NaN, 1, 45, 0, 0, -46341, 46341],
+  ];
+  for (const [x, y, degrees, ...expected] of flash) {
+    const d = new DisplayObject();
+    d.setScaleX(x);
+    d.setScaleY(y);
+    d.setRotation(degrees);
+    assert.deepEqual(terms(d), expected, `${x} by ${y} at ${degrees} degrees`);
+  }
+
+  // Set to what it is, a scale leaves a matrix set whole as it was; to another, both columns are made anew.
+  const e = new DisplayObject();
+  e.setMatrix({ a: 1 / 3, b: 0, c: 0, d: 2 / 3, tx: 0, ty: 0 });
+  e.setScaleX(e.scaleX);
+  e.setRotation(e.rotation);
+  assert.deepEqual([e.matrix.a, e.matrix.d], [1 / 3, 2 / 3]);
+  e.setScaleX(0.5);
+  assert.deepEqual(terms(e), [32768, 0, 0, 43690]);
+
+  // However often it is scaled, nothing adds up.
+  const f = new DisplayObject();
+  f.setRotation(30);
+  for (let i = 0; i < 100; i++) {
+    f.setScaleX(1 + i / 97);
+    f.setScaleY(1 + i / 89);
+  }
+
+  f.setScaleX(1);
+  f.setScaleY(1);
+  assert.deepEqual(terms(f), [56756, 32768, -32768, 56756]);
+
+  // A half turn of a matrix made from a negative scale reads 180, not -180.
+  const g = new DisplayObject();
+  g.setScaleX(-1);
+  const h = new DisplayObject();
+  h.setMatrix(g.matrix);
+  assert.deepEqual([h.scaleX, h.rotation], [1, 180]);
+});

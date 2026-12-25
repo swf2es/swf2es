@@ -1118,7 +1118,8 @@ the corpus, where it is not what Ruffle does:
   what does not fit an int -2^31 twips; `_alpha` is an 8.8 multiplier,
   the percentage's 256ths cut toward zero (`33` is `32.8125`); `_xscale`
   and `_yscale` give back the percentage set, so integer steps reach
-  exact ends (`avm1-scale-ramp`), and past 32768 times draw at that;
+  exact ends (`avm1-scale-ramp`), and one of 32768 times or more, either
+  way, draws at -32768;
   `_rotation` is set modulo 360 into -180 to 180; `_width` and `_height`
   are the bounds through the clip's matrix with each corner rounded to
   twips, and set over a base, the content's own bounds turned by the

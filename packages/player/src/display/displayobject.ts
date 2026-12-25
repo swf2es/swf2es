@@ -248,14 +248,15 @@ let made = 0;
 
 const DEGREES = 180 / Math.PI;
 
-/** A matrix column of scale `from` stretched to scale `to`; zeroed for a NaN, and null where there is no proportion to keep. */
-function scaled(to: number, from: number, x: number, y: number): [number, number] | null {
-  if (Number.isNaN(to)) {
-    return [0, 0];
-  }
+/** A scale in the whole 65536ths Flash's matrices take, cut towards 0: none for a NaN, the least one past either end. */
+function fixedScale(scale: number): number {
+  const n = Math.trunc(scale * 65536);
+  return n >= -0x80000000 && n < 0x80000000 ? n : Number.isNaN(n) ? 0 : -0x80000000;
+}
 
-  const f = to / from;
-  return Number.isFinite(f) ? [x * f, y * f] : null;
+/** A matrix term of a scale in 65536ths, by a sine or cosine: to the nearest 65536th, a half up, never -0. */
+function term(scale: number, sine: number): number {
+  return Math.round(scale * sine) / 65536 + 0;
 }
 
 /** Flash's angles are whole 65536ths of a degree: a quarter turn, and a step of its sine table. */
@@ -295,6 +296,9 @@ function sinCos(degrees: number): [number, number] {
   const angle = Math.trunc(degrees * 65536);
   return [tableSine(angle), tableSine(angle + QUARTER_TURN)];
 }
+
+/** The sine and cosine of no turn. */
+const UNTURNED: readonly [number, number] = [0, 1];
 
 /** Degrees into Flash's range, -180 to 180 with both ends kept as given; a NaN stays NaN. */
 export function normalizeDegrees(degrees: number): number {
@@ -927,13 +931,11 @@ export class DisplayObject {
   }
 
   /**
-   * A scale set stretches its column of the matrix in proportion, so the
-   * other column stays exactly as it was, as Flash's does (the corpus's
-   * `displayobject_invalid_floats`); from a scale of 0 or NaN, where there
-   * is no proportion, the column is made anew from the angles. A NaN is
-   * reported back as set, as Flash reports it: a NaN scale zeroes its
-   * column, a NaN rotation leaves the matrix as it was and counts as none
-   * from then on.
+   * A scale or rotation set makes the whole matrix anew from the scales, the
+   * rotation and the skew, as Flash does (`remake`); set to what it is, it
+   * leaves the matrix as it was. A NaN is reported back as set, as Flash
+   * reports it: a NaN scale zeroes its column, a NaN rotation leaves the
+   * matrix as it was and counts as none from then on.
    */
   setScaleX(v: number): void {
     if (this.space) {
@@ -941,23 +943,8 @@ export class DisplayObject {
       return;
     }
 
-    if (!this.decomposed) {
-      this.decompose();
-    }
-
-    if (this.unmade) {
+    if (v !== this.scaleX || this.unmade) {
       this._scaleX = v;
-      this.remake();
-      return;
-    }
-
-    const column = scaled(v, this._scaleX, this[LOCAL_MATRIX].a, this[LOCAL_MATRIX].b);
-    this._scaleX = v;
-    if (column) {
-      this.moving();
-      this.matrix = { ...this[LOCAL_MATRIX], a: column[0], b: column[1] };
-      this.invalidate(TRANSFORM | MATRIX);
-    } else {
       this.remake();
     }
   }
@@ -968,23 +955,8 @@ export class DisplayObject {
       return;
     }
 
-    if (!this.decomposed) {
-      this.decompose();
-    }
-
-    if (this.unmade) {
+    if (v !== this.scaleY || this.unmade) {
       this._scaleY = v;
-      this.remake();
-      return;
-    }
-
-    const column = scaled(v, this._scaleY, this[LOCAL_MATRIX].c, this[LOCAL_MATRIX].d);
-    this._scaleY = v;
-    if (column) {
-      this.moving();
-      this.matrix = { ...this[LOCAL_MATRIX], c: column[0], d: column[1] };
-      this.invalidate(TRANSFORM | MATRIX);
-    } else {
       this.remake();
     }
   }
@@ -995,26 +967,33 @@ export class DisplayObject {
       return;
     }
 
-    if (!this.decomposed) {
-      this.decompose();
-    }
-
-    this._rotation = normalizeDegrees(degrees);
-    if (!Number.isNaN(degrees)) {
-      this.remake();
+    const rotation = normalizeDegrees(degrees);
+    if (rotation !== this.rotation || this.unmade) {
+      this._rotation = rotation;
+      if (!Number.isNaN(degrees)) {
+        this.remake();
+      }
     }
   }
 
+  /**
+   * The matrix from the scales, the rotation and the skew, every term a
+   * whole 65536th as Flash makes it (measured in Flash Player 32 and adl,
+   * AS3 and AVM1 alike): 150% at 45 degrees is 69512/65536.
+   */
   private remake(): void {
     this.moving();
     this.unmade = false;
-    const [sinR, cosR] = sinCos(this._rotation || 0);
-    const [sinQ, cosQ] = sinCos((this._rotation || 0) + this._skew);
+    const x = fixedScale(this._scaleX);
+    const y = fixedScale(this._scaleY);
+    const rotation = this._rotation || 0;
+    const [sinR, cosR] = rotation === 0 ? UNTURNED : sinCos(rotation);
+    const [sinQ, cosQ] = this._skew === 0 ? [sinR, cosR] : sinCos(rotation + this._skew);
     this.matrix = {
-      a: (this._scaleX || 0) * cosR,
-      b: (this._scaleX || 0) * sinR,
-      c: -(this._scaleY || 0) * sinQ,
-      d: (this._scaleY || 0) * cosQ,
+      a: term(x, cosR),
+      b: term(x, sinR),
+      c: 0 - term(y, sinQ),
+      d: term(y, cosQ),
       tx: this[LOCAL_MATRIX].tx,
       ty: this[LOCAL_MATRIX].ty,
     };

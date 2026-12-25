@@ -243,9 +243,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
     "_xscale",
     {
       get: (f) =>
-        f.xscale !== null && f.target.scaleX === clampScale(f.xscale / 100)
-          ? f.xscale
-          : f.target.scaleX * 100,
+        f.xscale !== null && f.target.scaleX === f.xscale / 100 ? f.xscale : f.target.scaleX * 100,
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
@@ -259,9 +257,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
     "_yscale",
     {
       get: (f) =>
-        f.yscale !== null && f.target.scaleY === clampScale(f.yscale / 100)
-          ? f.yscale
-          : f.target.scaleY * 100,
+        f.yscale !== null && f.target.scaleY === f.yscale / 100 ? f.yscale : f.target.scaleY * 100,
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
@@ -537,22 +533,14 @@ function mouse(d: DisplayObject, movie: Movie): [number, number] {
   return [roundEven(x) / 20, roundEven(y) / 20];
 }
 
-/**
- * The largest scale Flash's matrix holds, either way: a larger `_xscale`
- * or `_yscale` is given back as set but draws at this (adl).
- */
-const MAX_SCALE = 32768;
-
-const clampScale = (s: number): number => Math.max(-MAX_SCALE, Math.min(MAX_SCALE, s));
-
 /** Preserve explicit percentages without a divide/multiply round trip; size setters supply factors. */
 function setScaleX(f: ClipNative, s: number, percent = s * 100): void {
-  f.target.setScaleX(clampScale(s));
+  f.target.setScaleX(s);
   f.xscale = percent;
 }
 
 function setScaleY(f: ClipNative, s: number, percent = s * 100): void {
-  f.target.setScaleY(clampScale(s));
+  f.target.setScaleY(s);
   f.yscale = percent;
 }
 
