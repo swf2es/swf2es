@@ -347,6 +347,34 @@ test("a button's change of state plays DefineButtonSound's sound for it", { skip
   );
 });
 
+test("a state a button shows plays its first frame's sound again, unless it is on that frame", {
+  skip,
+}, async () => {
+  // The levels the FP32 debug projector plays rise at the same steps as here, and at
+  // gotoAndPlay(1)s in their place.
+  const clip = [w.startSound(1), w.showFrame(), w.showFrame(), w.showFrame(), w.end()];
+  const log = await played(
+    `if (n == 1) {
+        stop();
+        var made:SimpleButton = new SimpleButton();
+        made.name = "made";
+        addChild(made);
+      }
+      made = getChildByName("made") as SimpleButton;
+      var state:MovieClip = (made.upState || getChildByName("ringer")) as MovieClip;
+      if (n == 4) state.gotoAndStop(2);
+      if (n != 3) made.upState = state;
+      if (n < 3) state.stop();`,
+    5,
+    { extra: [w.sprite(20, 3, clip), w.place({ depth: 3, character: 20, name: "ringer" })] },
+  );
+  assert.deepEqual(
+    log.filter((e) => e[1] === "play" && e[3] === "tone" && e[4] === 0).map((e) => e[0]),
+    // Placed; shown from its second frame; at n = 2 on its first; at n = 4 from its second again.
+    [1, 2, 5],
+  );
+});
+
 test("a clip a script takes off plays its stream on; one the timeline takes off stops it", {
   skip,
 }, async () => {

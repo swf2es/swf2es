@@ -1,0 +1,64 @@
+  Goer made
+  Goer sent
+  Goer made
+  Goer sent
+shown
+  nested
+    then a 1[b 1[c 1], layer[d 1]]
+  another button in it
+    then layer[<inner 1>, d 1]
+  that again
+    then layer[<inner 3>, d 1]
+  on its first frame
+    then a 1
+  a state not shown
+    then over 3
+  the one shown as another state too
+    then both 4
+  and as it is
+    then both 1
+  off the display list
+    then a 1
+  the button added: a 3
+  a button made: up 1, over 3
+scripts
+  one that stops it
+    then stops 1
+  one that sends it on
+    then goes 1
+  again
+    then goes 1
+  its own that sets the state
+    then sets 2
+changed after the second clip's frame
+  a later one taken off
+    then layer[a 1, b 1, c 1]
+  an earlier one taken off
+    then layer[a 1, b 1, c 1]
+  one put first
+    then layer[a 1, b 1, c 1]
+  one put last
+    then layer[a 1, b 1, c 1]
+  one put in a later one
+    then layer[a 1, b 1, c 1]
+  no state shown
+    then layer[a 1, b 1, c 1]
+on
+  Goer, frame 1
+  Goer, frame 3
+  placed: up 1, over 3
+  sent 1, state 1[kid 1], made 1, over 1
+  sent 1, state 1[kid 1], made 1, over 1
+  sent 1, state 1[kid 1], made 2, over 1
+  Goer, frame 3
+  sent 1, state 1[kid 1], made 3, over 1
+  sent 1, state 1[kid 1], made 4, over 1
+  sent and shown
+  sent 1, state 1[kid 1], made 5, over 1
+  sent 2, state 2[kid 2], made 6, over 1
+  sent 3, state 3[kid 3], made 7, over 1
+  sent 4, state 4[kid 4], made 8, over 1
+  sent and shown
+  sent 1, state 1[kid 1], made 9, over 1
+  sent 2, state 2[kid 2], made 1, over 1
+  sent 3, state 3[kid 3], made 2, over 1

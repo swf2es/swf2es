@@ -235,6 +235,29 @@ function nameClash(abc: Uint8Array): Uint8Array {
   );
 }
 
+/** A button whose up and over states send themselves on as they are made, and a clip for scripts to make (ButtonStateRestart.as). */
+function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
+  const nine: Uint8Array[][] = Array.from({ length: 9 }, () => []);
+  return clipsOf(
+    abc,
+    [
+      [1, "Clip", nine],
+      [2, "Goer", nine],
+    ],
+    [
+      [],
+      [
+        w.button2Records(3, [
+          { states: 1, character: 2 },
+          { states: 2, character: 2 },
+        ]),
+        named(1, 3, "placed"),
+      ],
+    ],
+    version,
+  );
+}
+
 /**
  * Clips that throw as they are made, and refuse a child's name, on the
  * root, on clips' first and later frames, in a button's states and made
@@ -2606,6 +2629,27 @@ export const timelineCases: PlayerCase[] = [
     script: "ButtonStateFrames",
     // Flash's harness counts the EXIT_FRAMEs of the states' frames.
     frames: 80,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-restart",
+    swf: buttonStateRestart,
+    script: "ButtonStateRestart",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos' frames.
+    frames: 120,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-restart-v9",
+    swf: (abc) => buttonStateRestart(abc, 9),
+    script: "ButtonStateRestart",
+    frames: 20,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

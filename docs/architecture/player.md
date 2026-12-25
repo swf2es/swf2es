@@ -465,32 +465,51 @@ its click takes off is over still when it is back (the unit test "a
 button's states come and go as the pointer moves and presses, in Flash
 Player 32's order", and the one after it).
 
-In a SWF after version 9, a state so shown then runs such a frame too,
-one for each MovieClip in it at any depth, scripts or none, and none for
-a Sprite or what is in another button; as a button is made, that is
-before its own constructor. The frame scripts due on the display list run
-in it, the orphans' and those of what scripts made, a new button's
-states' among them. Those all run in the first of a state's frames, and
-the others walk the list again only where the count that spares a round
-(`scriptWork`) moved meanwhile, as in a `FRAME_CONSTRUCTED` or
-`EXIT_FRAME` listener, which hears every one of them
-(`button-state-frames`). As a character's constructor causes a frame by a
-goto, the scripts of what is made for the button's states so far run too.
-Flash sends every clip in a state it shows back to its first frame,
-playing, which the player lets play on. A clip whose
-`super()` is making that button has its first frame's script run there
-if it registered it before `super()`; else it keeps it for later when a
-timeline placed it, by a frame or a frame script's goto, or a script
-made it with `new` outside the frame's own frame scripts, and one a
-frame script made loses it, as adl shows (`button-frame-order`, Ruffle's
-`frame_script_button_order`). Before its `FRAME_CONSTRUCTED`, that frame
-makes alive what is placed and not yet alive, as a frame's construct
-phase does: so a goto places every child of the frame it lands on before
-it makes any alive, and a button among them makes the rest alive in its
-early frame, ahead of the clip whose constructor is making it, as adl
-shows (`goto-place-first`). A parent's `FRAME_CONSTRUCTED` listener then
-finds them all: Flash's own component parameters are set from one, once
-for each frame, and a clip made after it kept none.
+Once a state so shown has been told of, each MovieClip in it goes back to
+its first frame and plays, as `gotoAndPlay(1)` sends it, at any depth and
+a parent before its children: an over state's animation plays from its
+start at every hover. One on its first frame already goes nowhere, so its
+script does not run again nor its sound play, but it plays, a `stop()`
+there undone; one from another frame has both, so a first frame that
+stops it does so again. A Sprite of several frames is not sent, nor what
+is in another button, nor a clip of a state not shown, which plays on
+where it is. Flash goes through a container's children by index, as many
+as there were when it came to them: a listener or a frame script that
+puts one first has a clip sent again and the last not at all, one put
+last is not sent, and where one was taken off the button's setter throws
+#2006 at the end, which is reported where the button is being made. By
+the pointer Flash Player 32 crashes there, where the player reports it
+and tells the events that follow (`button-state-restart`, and the unit
+test "a button's state plays from its first frame each time the pointer
+shows it").
+
+After version 9 each of those gotos runs its own frame before the next
+clip goes, moved or not, so a state runs one for each MovieClip in it,
+scripts or none; as a button is made, that is before its own constructor.
+Before, none does, and each clip sent sits out the next advance as any
+goto's does (`button-state-restart-v9`). The frame scripts due on the
+display list run in it, the orphans' and those of what scripts made, a
+new button's states' among them, and as it is made those of what it has
+made for them so far. The list is walked for them again after the first
+only where the count that spares a round (`scriptWork`) moved meanwhile,
+as where a clip has gone to its first frame, or in a `FRAME_CONSTRUCTED`
+or `EXIT_FRAME` listener, which hears every one of them
+(`button-state-frames`).
+
+A clip whose `super()` is making that button has its first frame's script
+run in the up state's frame if it registered it before `super()`; else it
+keeps it for later when a timeline placed it, by a frame or a frame
+script's goto, or a script made it with `new` outside the frame's own
+frame scripts, and one a frame script made loses it, as adl shows
+(`button-frame-order`, Ruffle's `frame_script_button_order`). Before its
+`FRAME_CONSTRUCTED`, a state's frame makes alive what is placed and not
+yet alive, as a frame's construct phase does: so a goto places every
+child of the frame it lands on before it makes any alive, and a button
+among them makes the rest alive in its early frame, ahead of the clip
+whose constructor is making it, as adl shows (`goto-place-first`). A
+parent's `FRAME_CONSTRUCTED` listener then finds them all: Flash's own
+component parameters are set from one, once for each frame, and a clip
+made after it kept none.
 
 A goto plays or stops its clip as it happens, before the frame it lands
 on has its script run, so a `stop()` or `play()` there has the last word:

@@ -691,7 +691,13 @@ export class PointerInput implements Pointer {
     const next = d.enabled ? state : "up";
     if (d.state !== next) {
       d.enter(next, sound && d.enabled);
-      this.scripting.showState(d);
+      try {
+        this.scripting.showState(d);
+      } catch (error) {
+        // A script took a clip from the state as it was shown (playAgain). Flash Player 32
+        // crashes there; the events that follow are told here all the same.
+        this.scripting.reportUncaught(error);
+      }
     }
   }
 
