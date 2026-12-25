@@ -209,15 +209,17 @@ ways at 17 of 55. A pixel a line is enough for `textHeight`, `maxscroll` and
 
 So the player has a table of what Flash measured
 (`text/device-heights.ts`): `_sans`, `_serif`, `_typewriter` and Microsoft's
-core fonts for the web but Andale Mono, in four styles, at each size from 1 to 127 pixels.
+core fonts for the web but Andale Mono, and Microsoft YaHei, in four styles, at
+each size from 1 to 127 pixels.
 The heights are read with `getLineMetrics` by a probe SWF, and
 `tools/device-heights.ts` packs them, a character for each size, into
 `device-heights.generated.ts`. `tools/device-heights/core-fonts.txt` holds
 Flash Player 32's own output, played under Wine with Microsoft's font files;
-Flash Player 11 and AIR's adl say the same there; no real Windows has been
-asked yet. To add a font, play the probe on Windows and put its text beside
-that file. Tahoma, Segoe UI and Microsoft
-YaHei are not in it: no machine that had them was measured.
+Flash Player 11 and AIR's adl say the same there. `yahei.txt` was measured so
+too, and there Wine gives the numbers that Flash gave on Windows in #1697; the
+other fonts have not been compared with a real Windows. To add a font, play
+the probe on Windows and put its text beside these files. Tahoma and Segoe UI
+are not in it: no machine that had them was measured.
 
 The table goes by the font's name, in any case, or the first name of a
 list, and not by the face the host found for it: a movie's lines are as

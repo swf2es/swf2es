@@ -81,10 +81,14 @@ const FONTS = [
 ];
 
 /**
- * Names Windows gives another font for. Times is as wide as what Flash draws
- * a font it cannot find in, Times New Roman, so the probe takes it for missing.
+ * Other names of a font measured. Times is as wide as what Flash draws a
+ * font it cannot find in, Times New Roman, so the probe takes it for
+ * missing. YaHei's own name is found on a Chinese Windows alone.
  */
-const ALIASES: Record<string, string> = { times: "times new roman" };
+const ALIASES: Record<string, string> = {
+  times: "times new roman",
+  "\u5fae\u8f6f\u96c5\u9ed1": "microsoft yahei",
+};
 
 /** A font's ascents and descents, [ascent, descent] at each size from 1. */
 export type Heights = [number, number][];
