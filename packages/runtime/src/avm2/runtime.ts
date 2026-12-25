@@ -4225,8 +4225,8 @@ export class Runtime {
   }
 
   /** See checkFilter in runtime-xml.ts. */
-  checkFilter(v: Value): void {
-    checkFilter(this, v);
+  checkFilter(v: Value): Value {
+    return checkFilter(this, v);
   }
 
   /** See escapeElement in runtime-xml.ts. */
