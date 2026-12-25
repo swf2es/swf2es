@@ -20,6 +20,26 @@ test("a well-known system font falls back to a font of its kind", () => {
   assert.equal(cssFont("Courier New", 11, false, false), '11px "Courier New", monospace');
 });
 
+test("Flash's own device fonts are named in any case", () => {
+  assert.equal(cssFont("_SANS", 12, false, false), '12px "Arial", "Helvetica", sans-serif');
+});
+
+test("a list of names is as many families, then the kind of the first name with one", () => {
+  assert.equal(
+    cssFont("Verdana,Georgia", 11, false, false),
+    '11px "Verdana", "Georgia", sans-serif',
+  );
+  assert.equal(
+    cssFont("No Such Font,Consolas", 11, false, false),
+    '11px "No Such Font", "Consolas", monospace',
+  );
+  // One of Flash's own is always there: nothing after it is asked for.
+  assert.equal(
+    cssFont("Georgia,_sans,Tahoma", 11, false, false),
+    '11px "Georgia", "Arial", "Helvetica", sans-serif',
+  );
+});
+
 test("any other font falls back to serif, as Flash's default is", () => {
   assert.equal(cssFont("Georgia", 11, false, false), '11px "Georgia", serif');
   assert.equal(cssFont("No Such Font", 11, false, false), '11px "No Such Font", serif');

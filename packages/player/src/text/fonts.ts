@@ -72,28 +72,34 @@ const MONOSPACE = new Set([
   "monaco",
 ]);
 
-/** The CSS kind a device font named `font` falls back to: serif, as Flash's default is, unless its name is a known font of another kind. */
-function fallback(font: string): string {
-  const name = font.toLowerCase();
-  if (SANS.has(name)) {
-    return "sans-serif";
-  }
+/** Flash's own device fonts, in any case, as the browser has them: their CSS kind last. */
+const GENERICS = new Map([
+  ["_sans", ["Arial", "Helvetica", "sans-serif"]],
+  ["_serif", ["Times New Roman", "Times", "serif"]],
+  ["_typewriter", ["Courier New", "Courier", "monospace"]],
+]);
 
-  return MONOSPACE.has(name) ? "monospace" : "serif";
-}
-
-/** A device font as the browser has it: `_sans`, `_serif` and `_typewriter` as its kinds, any other by name, then the kind its name is known for. */
+/**
+ * A device font as the browser has it: one of Flash's own as its kind, any
+ * other by name, then the CSS kind its name is known for, or serif, as
+ * Flash's default is. Of names between commas Flash takes the first there
+ * is, a space beside one part of it (adl), as CSS does.
+ */
 function fontFamily(font: string): string[] {
-  switch (font) {
-    case "_sans":
-      return ["Arial", "Helvetica", "sans-serif"];
-    case "_serif":
-      return ["Times New Roman", "Times", "serif"];
-    case "_typewriter":
-      return ["Courier New", "Courier", "monospace"];
-    default:
-      return [font, fallback(font)];
+  const families: string[] = [];
+  let kind = "";
+  for (const name of font.split(",")) {
+    const key = name.toLowerCase();
+    const generic = GENERICS.get(key);
+    if (generic) {
+      return [...families, ...generic];
+    }
+
+    families.push(name);
+    kind ||= SANS.has(key) ? "sans-serif" : MONOSPACE.has(key) ? "monospace" : "";
   }
+
+  return [...families, kind || "serif"];
 }
 
 /** A device font's metrics at a size, in pixels: an advance for each character, the ascent and descent. */

@@ -73,7 +73,8 @@ host rasterizes white and its row colours. A device font
 other by its name; where the machine has no such font, a serif one, as
 Flash's default is, unless the name is a well-known sans-serif or
 monospace system font (Tahoma, Verdana, Consolas), which gets one of its
-kind. Each underlined run draws a rule in its text colour, including under spaces.
+kind. A list of names with commas is as many fonts, the first there is
+taken. Each underlined run draws a rule in its text colour, including under spaces.
 
 A field whose `antiAliasType` is advanced has its embedded glyphs drawn
 as Flash's Saffron draws them (`scene/advanced.ts`, `text/saffron.ts`
