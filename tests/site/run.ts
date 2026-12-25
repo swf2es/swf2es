@@ -1495,7 +1495,7 @@ async function check(): Promise<void> {
               [published.run.avm2, published.run.avm1, published.run.stage3d]
                 .map((run) => run?.brackets ?? "")
                 .filter((why) => why !== "")
-                .map((why) => `* Ruffle's time is not comparable: ${why}.`),
+                .map((why) => `* Ruffle's time is not directly comparable: ${why}.`),
             );
             // Ruffle's line of each row: its time, and against swf2es' in its accessible name
             // alone, its bar on the row's scale, on which the longer of the others' takes 70% of
@@ -1511,7 +1511,9 @@ async function check(): Promise<void> {
               const bar = (70 * ruffle) / Math.max(swf2es, flash);
               return {
                 text: `Ruffle ${ruffle.toLocaleString("en-US")} ms${
-                  bracketed ? "*, not comparable, as the note below says" : `, ${against} swf2es`
+                  bracketed
+                    ? "*, not directly comparable, as the note below says"
+                    : `, ${against} swf2es`
                 }`,
                 bar: Math.min(100, bar),
                 cut: bar > 100,
@@ -1527,7 +1529,8 @@ async function check(): Promise<void> {
             for (const { shown } of page.ruffle) {
               assert.match(shown, /^Ruffle (–|[\d,.]+ ms\*?)$/);
             }
-            // Beside each row's name: how many times as fast, never rounded up.
+            // Beside each row's name: how many times as fast, never rounded up, with the asterisk
+            // where Ruffle's time is not comparable.
             assert.equal(page.against.length, sorted.length);
             for (const [i, { swf2es, ruffle, bracketed, ratio, name }] of sorted.entries()) {
               const text = page.against[i];
@@ -1536,11 +1539,11 @@ async function check(): Promise<void> {
               const rest = text.slice(start.length);
               if (ruffle === null) {
                 assert.equal(rest, "");
-              } else if (bracketed) {
-                assert.equal(rest, " · Ruffle* not comparable");
               } else {
-                const times = Number(/^ · ([\d.]+)× as fast as Ruffle$/.exec(rest)?.[1]);
-                assert.ok(times <= ruffle / swf2es && times > ruffle / swf2es - 0.1, text);
+                const [, times, mark] = /^ · ([\d.]+)× as fast as Ruffle(.*)$/.exec(rest) ?? [];
+                assert.equal(mark, bracketed ? "*, not directly comparable" : "", text);
+                const exact = ruffle / swf2es;
+                assert.ok(Number(times) <= exact && Number(times) > exact - 0.1, text);
               }
             }
 
