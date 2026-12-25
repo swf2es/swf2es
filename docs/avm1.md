@@ -1211,9 +1211,10 @@ the button-like `press`, `release`, `releaseOutside`, `rollOver`,
 `rollOut`, `dragOver`, `dragOut`. From SWF 5 each runs its block with the
 clip as target and `this`, and from SWF 6 the methods of the same names
 (`onLoad`, `onPress`...), looked up as the queue reaches them, without
-`__resolve`, run after it; `initialize`, `construct`, `keyPress` and
-`data` have none. A clip gets its `load` as it enters its first frame,
-before its tags run, and its `enterFrame` each frame after, before it
+`__resolve`, run after it; `initialize`, `keyPress` and `data` have
+none, and `construct` has `onConstruct`. A clip with clip actions gets
+its `load` as it enters its first frame, before its tags run, and every
+clip its `enterFrame` each frame after, before it
 plays, whether it plays or not, and while it is empty of frames too,
 unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
 
@@ -1224,8 +1225,8 @@ the corpus, where it is not what Ruffle does:
 - A clip the timeline places has its `initialize` events queued as it is
   made, before its children's, and its construction after: the class
   `Object.registerClass` binds to its symbol's export name as the queue
-  reaches it, which its prototype becomes, then its `construct` events,
-  then the class's constructor on it, with `__constructor__` (and
+  reaches it, which its prototype becomes, then its `construct` events and
+  its `onConstruct`, then the class's constructor on it, with `__constructor__` (and
   `constructor` up to SWF 6) as `new` gives them. Its `initialize` events
   see MovieClip's prototype, not the class's (Ruffle gives the class's as
   the clip is made). Only a sprite's clip takes a class: a button of a
@@ -1242,15 +1243,33 @@ the corpus, where it is not what Ruffle does:
   from frame 1; a sprite's initialization still runs only once.
 - A clip a script makes, by `attachMovie`, `duplicateMovieClip` (with the
   source's matrix, colour and clip actions) or `createEmptyMovieClip`, is
-  placed, its first frame entered and its `load` and first frame's
-  actions queued; then at once its class's prototype, its `construct`
-  events, the init object's properties (before the `construct` events up
-  to SWF 6, after them from 7), set in the reverse of for..in's order,
-  its class's constructor and its `onConstruct`, which nothing it throws
-  leaves; its `initialize` events wait in the queue. Ruffle runs neither
-  event for such a clip, and `onConstruct` only for
-  `createEmptyMovieClip`'s. `attachMovie`, like `duplicateMovieClip`,
-  gives a SWF 5 nothing back.
+  placed, its first frame entered and its first frame's actions queued,
+  after its `load` where it has one; then it is constructed at once: its
+  class's prototype, its `construct` events, its `onConstruct`, which
+  nothing it throws leaves, the init object's properties, set in the
+  reverse of for..in's order, and its class's constructor. Up to SWF 6
+  the init object's come before the `construct` events, so that an
+  `onConstruct` sees them only there. Its `initialize` events wait in the
+  queue. Ruffle runs neither event for such a clip, and `onConstruct`
+  only for `createEmptyMovieClip`'s. `attachMovie`, like
+  `duplicateMovieClip`, gives a SWF 5 nothing back.
+- `onConstruct` runs for the timeline's clips too, one MovieClip's
+  prototype has also for those of no class and no clip actions; a SWF 5's
+  clips have none, and take no class, whichever SWF registered it.
+- A clip with clip actions, of whatever events, gets its `load` as it
+  enters its first frame: queued before the frame's actions, its `load`
+  clip events and then `onLoad`, looked up as it runs, whoever assigned it
+  by then. So does a clip a load has filled. Any other clip gets none
+  there: a clip without a class never has its `onLoad` called, be it its
+  own, its init object's or MovieClip's prototype's, and one with a class
+  has it queued as its constructor returns, where its object has an
+  `onLoad` by then, its class's, its constructor's or its init object's.
+  That is after its first frame's actions and its children's, and for a
+  timeline's clip after its parent's frame's. An `onLoad` assigned once
+  `attachMovie` returned is therefore not called, but one that replaces
+  the class's is, as the method is looked up when it runs (the
+  `avm1-onload-swf*` cases; Flash Player 32 and adl agree at SWF 5 to 10
+  and 15).
 - Where a function of the SWF's, called by CallFunction or CallMethod,
   returns to code the queue runs, the initializations and constructions
   queued by then run, before the code goes on (Ruffle runs them only in
@@ -2299,7 +2318,11 @@ AVM1, so nothing is expected from it.
   projector), which here comes before the first frame. attachMovie of a
   name that is no sprite's (a shape's, a bitmap's) gives the clip it is
   called on in Flash (the projector), and undefined here.
-- **Events.** `initialize` clip events and DoInitAction blocks of one frame
+- **Events.** A constructor's throw ends the actions that called
+  `attachMovie` in Flash, and here it goes on; a class registered by a
+  SWF 5's code is taken by a later SWF's clips here, and by none in Flash
+  Player 32; `this.removeMovieClip()` in an `onConstruct` leaves the clip
+  there and removes it here. `initialize` clip events and DoInitAction blocks of one frame
   of a SWF without imports run in the order of their tags in Flash (adl),
   and here all the `initialize` events first; a key's go to the clips the newest first in
   Flash Player 32's plug-in, and here the lowest first, as in Ruffle.

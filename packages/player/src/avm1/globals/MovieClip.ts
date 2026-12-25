@@ -800,7 +800,7 @@ export class ClipNative implements avm1.DisplayNative {
   handlers: Handler[] | null = null;
   /** The events of clip actions Flash could not read, which stop the SWF as one comes. */
   corrupt = 0;
-  /** Whether a clip's load came, on its first frame. */
+  /** Whether a clip has no load to come on its first frame: it came, or the clip has no clip actions and no load filled it. */
   loaded = false;
   /** Whether its unload came. */
   unloaded = false;
@@ -816,6 +816,11 @@ export class ClipNative implements avm1.DisplayNative {
     readonly target: DisplayObject,
   ) {
     this.type = target instanceof MovieClip ? "movieclip" : "object";
+  }
+
+  /** Whether the clip has clip actions, those Flash cannot read among them. */
+  get acts(): boolean {
+    return this.handlers !== null || this.corrupt !== 0;
   }
 
   get(name: string, version: number): Value | typeof avm1.ABSENT {

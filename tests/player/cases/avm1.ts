@@ -3188,6 +3188,61 @@ trace("registered " + Object.registerClass("clip", C));`;
   );
 }
 
+// Which clips get an onLoad and when, in a SWF of `version`: those the
+// timeline places on frame 2, of a symbol with a registered class and one
+// without, with clip events and without, then those avm1/onload-attach.as
+// makes there.
+function avm1OnLoad(version: number): Uint8Array {
+  const file = (name: string) =>
+    as1(readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8"), version);
+  const said = (what: string) => `trace("${what} " + this._name);`;
+  const inner = avm1Sprite(1, [[as1(`trace("frame 1 of inner in " + _parent._name);`, version)]]);
+  const clip = (id: number, script = "") =>
+    avm1Sprite(id, [
+      [
+        w.place({ depth: 1, character: 1, name: "inner" }),
+        as1(`${said("frame 1 of")}${script}`, version),
+      ],
+    ]);
+  const own = `this.onLoad = function () { trace("onLoad its frame assigned"); };`;
+  return avm1Swf(
+    version,
+    [
+      inner,
+      clip(2),
+      clip(3),
+      clip(4, own),
+      w.exportAssets([
+        [1, "inner"],
+        [2, "kid"],
+        [3, "bare"],
+        [4, "own"],
+      ]),
+    ],
+    [
+      [file("onload")],
+      [
+        w.place({ depth: 1, character: 2, name: "classy" }),
+        w.place({ depth: 2, character: 3, name: "plain" }),
+        w.place({
+          depth: 3,
+          character: 3,
+          name: "acting",
+          clipActions: clipEvents(version, [[EVENT.load, said("load event")]]),
+        }),
+        w.place({
+          depth: 4,
+          character: 3,
+          name: "leaving",
+          clipActions: clipEvents(version, [[EVENT.unload, said("unload event")]]),
+        }),
+        file("onload-attach"),
+      ],
+      [as1(`trace("frame 3"); stop();`, version)],
+    ],
+  );
+}
+
 // The scales and rotation of duplicateMovieClip's copies, avm1/duplicate-transform.as,
 // of clips a script scaled and turned and of ones a timeline placed so.
 function avm1DuplicateTransform(version: number): Uint8Array {
@@ -5978,6 +6033,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[5, 6, 8, 15].map(
+    (version): PlayerCase => ({
+      name: `avm1-onload-swf${version}`,
+      swf: avm1OnLoad(version),
+      traced: true,
+      frames: 3,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[8, 15].map(
     (version): PlayerCase => ({
       name: `avm1-duplicate-transform-swf${version}`,

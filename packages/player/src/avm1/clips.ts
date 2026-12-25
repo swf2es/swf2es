@@ -190,10 +190,8 @@ export class ScriptClips {
   /**
    * A display object a script made, put in `parent` at timeline depth
    * `depth` as `name` and made: its first frame entered, its children
-   * placed, its load queued; then its construct events, its init
-   * object's properties, before them up to SWF 6, its class's constructor
-   * and its onConstruct at once, its initialize events queued as it was
-   * made (adl:
+   * placed, the frame's actions queued; then constructed at once
+   * (`constructed`), its initialize events queued as it was made (adl:
    * Ruffle runs neither event, and onConstruct only for
    * createEmptyMovieClip's).
    */
@@ -228,50 +226,77 @@ export class ScriptClips {
       return child;
     }
 
-    const version = this.movie.swfOf(child).version;
-    const constr = this.movie.classes.classOf(child);
+    // It is constructed as the queue's constructions are: a function returning in it
+    // runs only initializations queued (the corpus's register_and_init_order).
+    const pass = this.movie.queue.priority;
+    this.movie.queue.priority = CONSTRUCT;
+    try {
+      this.constructed(child, face, native, init);
+    } finally {
+      this.movie.queue.priority = pass;
+    }
+
+    return child;
+  }
+
+  /**
+   * A clip constructed, as its script makes it or as the queue reaches a
+   * timeline's: its class's prototype on its object, its construct events
+   * and its onConstruct, its init object's properties, before those up to
+   * SWF 6 and after them from 7, then its class's constructor. A clip
+   * without clip actions gets its load only now, as the last thing queued,
+   * and only where it has a class and an onLoad by then: one set after
+   * attachMovie returned is never called (Flash Player 32 and adl).
+   */
+  constructed(
+    clip: DisplayObject,
+    face: avm1.Avm1Object,
+    native: ClipNative,
+    init: avm1.Avm1Object | null,
+  ): void {
+    const { movie } = this;
+    const { version } = movie.swfOf(clip);
+    const constr = movie.classes.classOf(clip);
     if (constr !== null) {
       face.define(
         "__proto__",
         avm1.get(constr, "prototype", version),
         avm1.DONT_ENUM | avm1.DONT_DELETE,
       );
+      // A hook the page made since the clip was placed finds the class's function.
+      face.watchers?.changed?.(null);
     }
 
-    // It is constructed as the queue's constructions are: a function returning in it
-    // runs only initializations queued (the corpus's register_and_init_order).
-    const pass = this.movie.queue.priority;
-    this.movie.queue.priority = CONSTRUCT;
+    if (version <= 6) {
+      this.initProperties(face, init, version);
+    }
+
+    for (const block of constructBlocks(native)) {
+      movie.queue.runOne(new Queued(BLOCK, clip, native.swf, block), []);
+    }
+
+    // From MovieClip's prototype or its class's, what it throws caught there (adl, and
+    // the corpus's movieclip_onconstruct); a SWF 5 has none.
+    const cx = version > 5 ? movie.activationOf(clip) : null;
+    if (cx !== null) {
+      movie.rt.callMethod(cx, face, "onConstruct", NO_ARGS, version);
+    }
+
+    if (version > 6) {
+      this.initProperties(face, init, version);
+    }
+
+    if (constr === null) {
+      return;
+    }
+
     try {
-      // A SWF 6 sets the init object's properties before the construct events, a later one
-      // after (adl).
-      if (version <= 6) {
-        this.initProperties(face, init, version);
-      }
-
-      for (const block of constructBlocks(native)) {
-        this.movie.queue.runOne(new Queued(BLOCK, child, native.swf, block), []);
-      }
-
-      if (version > 6) {
-        this.initProperties(face, init, version);
-      }
-
-      if (constr !== null) {
-        this.construct(child, face, constr);
-      }
-
-      // Then its onConstruct, from MovieClip's prototype or its class's, what it
-      // throws caught there (adl, and the corpus's movieclip_onconstruct).
-      const cx = this.movie.activationOf(child);
-      if (cx !== null) {
-        this.movie.rt.callMethod(cx, face, "onConstruct", NO_ARGS, version);
-      }
+      this.construct(clip, face, constr);
     } finally {
-      this.movie.queue.priority = pass;
+      if (!native.acts && avm1.find(face, "onLoad", version) !== undefined) {
+        movie.method(clip, ClipEvent.load, false);
+      }
     }
-
-    return child;
   }
 
   /** An init object's properties set on `face`, in the reverse of for..in's order, as Flash sets them. */
@@ -294,7 +319,7 @@ export class ScriptClips {
   }
 
   /** `constr` run on the clip's object as its constructor, as `new` runs one. */
-  construct(clip: DisplayObject, face: avm1.Avm1Object, constr: avm1.Avm1Function): void {
+  private construct(clip: DisplayObject, face: avm1.Avm1Object, constr: avm1.Avm1Function): void {
     const cx = this.movie.activationOf(clip);
     if (cx === null) {
       return;

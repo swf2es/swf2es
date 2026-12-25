@@ -34,7 +34,7 @@ import { give, nativeOf } from "./globals/MovieClip.js";
 import type { Gathered } from "./imports.js";
 import { textFor } from "./net.js";
 import { atNamePath, type NamePath, namePathOf } from "./paths.js";
-import { CALL, NO_BLOCKS, NORMAL, Queued } from "./queue.js";
+import { CALL, NORMAL, Queued } from "./queue.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 
 type Value = avm1.Value;
@@ -610,18 +610,10 @@ export class MovieLoads {
       if (load.status === "loaded" && load.loader !== null) {
         this.movie.queue.enqueue(
           NORMAL,
-          new Queued(
-            CALL,
-            this.movie.root,
-            null,
-            0,
-            0,
-            false,
-            "broadcastMessage",
-            NO_BLOCKS,
-            load.loader,
-            ["onLoadInit", load.target.avm1 ?? undefined],
-          ),
+          new Queued(CALL, this.movie.root, null, 0, 0, false, "broadcastMessage", load.loader, [
+            "onLoadInit",
+            load.target.avm1 ?? undefined,
+          ]),
         );
       }
     }
