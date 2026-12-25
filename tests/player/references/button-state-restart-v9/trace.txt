@@ -43,9 +43,15 @@ changed after the second clip's frame
     then layer[a 1, b 1, c 1]
   no state shown
     then layer[a 1, b 1, c 1]
+made by a script, its up state sent on as it is added
+  Sent added, on frame 1
+  Sent sent, on frame 3
+  SentButton made
 on
   Goer, frame 1
   Goer, frame 3
+  Sent, frame 1
+  Sent, frame 1
   placed: up 1, over 3
   sent 1, state 1[kid 1], made 1, over 1
   sent 1, state 1[kid 1], made 1, over 1

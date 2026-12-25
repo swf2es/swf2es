@@ -205,6 +205,9 @@ package
 					_button.upState = null;
 				});
 
+			trace("made by a script, its up state sent on as it is added");
+			new SentButton();
+
 			_ended = 0;
 			trace("on");
 		}
@@ -321,6 +324,64 @@ package
 			{
 				trace("  Goer, frame " + frame);
 			}
+		}
+	}
+}
+
+package
+{
+	import flash.display.MovieClip;
+	import flash.events.Event;
+
+	// Sends itself on as its button takes it, and says so for its first frame out.
+	public class Sent extends MovieClip
+	{
+		private var _said:int = 0;
+
+		public function Sent()
+		{
+			addFrameScript(0, first, 2, third);
+			addEventListener(Event.ADDED, added);
+		}
+
+		private function added(e:Event):void
+		{
+			removeEventListener(Event.ADDED, added);
+			trace("  Sent added, on frame " + currentFrame);
+			gotoAndStop(3);
+			trace("  Sent sent, on frame " + currentFrame);
+		}
+
+		private function first():void
+		{
+			said("1");
+		}
+
+		private function third():void
+		{
+			said("3");
+		}
+
+		private function said(frame:String):void
+		{
+			if (++_said < 3)
+			{
+				trace("  Sent, frame " + frame);
+			}
+		}
+	}
+}
+
+package
+{
+	import flash.display.SimpleButton;
+
+	// Its up state a Sent alone.
+	public class SentButton extends SimpleButton
+	{
+		public function SentButton()
+		{
+			trace("  SentButton made");
 		}
 	}
 }

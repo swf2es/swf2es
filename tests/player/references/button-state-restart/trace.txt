@@ -148,6 +148,12 @@ changed after the second clip's frame
     script of c: layer[a 1, b 1, c 1]
     exitFrame: layer[a 1, b 1, c 1]
     then layer[a 1, b 1, c 1]
+made by a script, its up state sent on as it is added
+  Sent added, on frame 1
+  Sent, frame 3
+  Sent sent, on frame 3
+  Sent, frame 1
+  SentButton made
 on
   Goer sent
   Goer made

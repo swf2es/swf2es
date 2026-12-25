@@ -490,7 +490,8 @@ Before, none does, and each clip sent sits out the next advance as any
 goto's does (`button-state-restart-v9`). The frame scripts due on the
 display list run in it, the orphans' and those of what scripts made, a
 new button's states' among them, and as it is made those of what it has
-made for them so far. The list is walked for them again after the first
+made for them so far, in a goto by an `ADDED` listener of the one it
+shows too. The list is walked for them again after the first
 only where the count that spares a round (`scriptWork`) moved meanwhile,
 as where a clip has gone to its first frame, or in a `FRAME_CONSTRUCTED`
 or `EXIT_FRAME` listener, which hears every one of them

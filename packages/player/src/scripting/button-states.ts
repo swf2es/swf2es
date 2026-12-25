@@ -18,14 +18,20 @@ import type { Scripting } from "../scripting.js";
 import { extendsClass } from "./construct.js";
 import { cycle, gotoFrame } from "./frame.js";
 
+/** Have `button` show the state it is in, each clip in it playing again from its first frame. */
+export function showState(s: Scripting, button: ButtonObject): void {
+  const state = putState(s, button);
+  if (state !== null) {
+    playState(s, button, state, false);
+  }
+}
+
 /**
- * Have `button` show the state it is in: the one it showed is told that it
- * goes, then the new one that it leaves what holds it, and that it comes,
- * though the two be one, and each clip in it plays again from its first
- * frame. `made`, the button's states are new, and their first scripts run
- * up, over, down, hit.
+ * Put the state `button` is in in place of the one it showed: that one is
+ * told that it goes, then the new one that it leaves what holds it, and
+ * that it comes, though the two be one. The state it shows, if any.
  */
-export function showState(s: Scripting, button: ButtonObject, made = false): void {
+export function putState(s: Scripting, button: ButtonObject): DisplayObject | null {
   const old = button.shown;
   if (old !== null) {
     s.lifecycle.hiding(old, button.holds(old));
@@ -35,7 +41,7 @@ export function showState(s: Scripting, button: ButtonObject, made = false): voi
   const state = button.stateObject(button.state);
   // One that holds the button cannot be its child (ButtonObject.show).
   if (state === null || state.encloses(button)) {
-    return;
+    return null;
   }
 
   if (state.parent !== null && state.parent !== button) {
@@ -44,6 +50,20 @@ export function showState(s: Scripting, button: ButtonObject, made = false): voi
 
   button.show();
   s.lifecycle.added(state);
+  return state;
+}
+
+/**
+ * Have each clip in `state`, which `button` shows, play again from its
+ * first frame. `made`, the button's states are new, and their first
+ * scripts run up, over, down, hit.
+ */
+export function playState(
+  s: Scripting,
+  button: ButtonObject,
+  state: DisplayObject,
+  made: boolean,
+): void {
   playAgain(s, button, state, { made, settled: -1 });
 }
 

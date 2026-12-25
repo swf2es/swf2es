@@ -84,7 +84,7 @@ import {
   playerNatives,
 } from "./playerglobal/index.js";
 import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-version.js";
-import { showState } from "./scripting/button-states.js";
+import { playState, putState, showState } from "./scripting/button-states.js";
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
@@ -266,7 +266,7 @@ export class Scripting {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
     library: Library;
   }[] = [];
-  /** @internal The characters made for the states of buttons being made, on no list and in no button yet. */
+  /** @internal The characters made for the states of buttons being made, on no list, till the button shows one. */
   readonly unstated: DisplayObject[] = [];
   /** @internal The children of the gotos under way placed and not yet made alive, each goto's in order. */
   readonly placing: {
@@ -860,11 +860,15 @@ export class Scripting {
         },
         held: (display) => this.lifecycle.added(display, true),
       });
+      // Its listeners may send a clip on, whose cycle runs the scripts of all the states.
+      const state = putState(this, button);
+      this.unstated.length = before;
+      if (state !== null) {
+        playState(this, button, state, true);
+      }
     } finally {
       this.unstated.length = before;
     }
-
-    showState(this, button, true);
   }
 
   /** Have `button` show the state it is in, as scripts hear of it (button-states.ts). */

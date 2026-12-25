@@ -235,7 +235,11 @@ function nameClash(abc: Uint8Array): Uint8Array {
   );
 }
 
-/** A button whose up and over states send themselves on as they are made, and a clip for scripts to make (ButtonStateRestart.as). */
+/**
+ * A button whose up and over states send themselves on as they are made,
+ * and for scripts to make, a clip and a button whose up state sends itself
+ * on as the button takes it (ButtonStateRestart.as).
+ */
 function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
   const nine: Uint8Array[][] = Array.from({ length: 9 }, () => []);
   return clipsOf(
@@ -243,9 +247,10 @@ function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
     [
       [1, "Clip", nine],
       [2, "Goer", nine],
+      [4, "Sent", nine],
     ],
     [
-      [],
+      [w.button2Records(5, [{ states: 1, character: 4 }]), w.symbolClass([[5, "SentButton"]])],
       [
         w.button2Records(3, [
           { states: 1, character: 2 },
