@@ -41,6 +41,40 @@ ${cases.map(([xml]) => `st(${JSON.stringify(xml)});`).join("\n")}`;
   );
 });
 
+test("ignoreWhite drops text written as whitespace, not CDATA nor entities of it", async () => {
+  // Flash 32's: the text nodes' character codes with ignoreWhite, then without.
+  const cases: [string, string, string][] = [
+    ["   ", "", "[32,32,32]"],
+    ["\t\n\r ", "", "[9,10,13,32]"],
+    [" <!-- c --> ", "", "[32][32]"],
+    ["  x  ", "[32,32,120,32,32]", "[32,32,120,32,32]"],
+    ["<![CDATA[   ]]>", "[32,32,32]", "[32,32,32]"],
+    ["<![CDATA[]]>", "[]", "[]"],
+    ["  <![CDATA[ ]]>  ", "[32]", "[32,32][32][32,32]"],
+    ["&#32;", "[32]", "[32]"],
+    ["&#x20;", "[32]", "[32]"],
+    ["  &#32; ", "[32,32,32,32]", "[32,32,32,32]"],
+    ["&#0;", "[]", "[]"],
+    [" &#0; ", "[32]", "[32]"],
+    ["x&#0;y<![CDATA[z]]>", "[120][122]", "[120][122]"],
+  ];
+  const played = await play(`
+function codes(s, white) {
+  var x = new XML(); x.ignoreWhite = white; x.parseXML("<a>" + s + "</a>"); var r = "";
+  for (var n = x.firstChild.firstChild; n != null; n = n.nextSibling) {
+    var c = []; for (var i = 0; i < n.nodeValue.length; i++) { c.push(n.nodeValue.charCodeAt(i)); } r += "[" + c + "]";
+  }
+  return r;
+}
+${cases.map(([xml]) => `trace(codes(${JSON.stringify(xml)}, true) + " " + codes(${JSON.stringify(xml)}, false));`).join("\n")}
+trace(new XML("<a k='x&#0;y'/>"));`);
+
+  assert.deepEqual(take(played), [
+    ...cases.map(([, dropped, kept]) => `${dropped} ${kept}`),
+    '<a k="x" />',
+  ]);
+});
+
 test("XML's documents, nodes and their properties are Flash's", async () => {
   const played = await play(`
 var u = new XML(undefined);

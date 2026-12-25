@@ -77,6 +77,125 @@ trace(this.getNextHighestDepth());`,
   );
 });
 
+test("removeMovieClip stops at depth 1048576 up to SWF 8, swapDepths and getInstanceAtDepth at 2130690044, and getDepth reads back any", async () => {
+  // Flash 32's, of SWF 7 and 8: a depth past 2^31 less the bias wraps, and reads back whole.
+  const source = `var n = 0;
+function clip(d) { n++; return this.createEmptyMovieClip("p" + n, n).createEmptyMovieClip("k", d); }
+function t(d) {
+  var c = clip(d); var p = c._parent;
+  var r = d + " " + c.getDepth() + " " + (p.getInstanceAtDepth(d) == c) + " " + p.getNextHighestDepth();
+  c.swapDepths(3); r += " " + c.getDepth();
+  c = clip(d); p = c._parent; c.removeMovieClip(); r += " " + typeof p.k;
+  p = clip(5)._parent; p.createTextField("f", d, 0, 0, 5, 5); r += " " + p.f.getDepth();
+  p.f.removeTextField(); trace(r + " " + typeof p.f);
+}
+var ds = [0, -16384, -16385, 1048575, 1048576, 2130690044, 2130690045, 2147467263, 2147467264, 2147483647, -2147483648];
+for (var i = 0; i < ds.length; i++) { t(ds[i]); }
+clip(2130690044); var all = this["p" + n]; all.createEmptyMovieClip("l", 2147467264); trace(all.getNextHighestDepth());
+all.createEmptyMovieClip("m", 2147483647); trace(all.getNextHighestDepth());`;
+  const expected = [
+    "0 0 true 1 3 undefined 0 undefined",
+    "-16384 -16384 true 0 3 movieclip -16384 object",
+    "-16385 -16385 true 0 -16385 movieclip -16385 object",
+    "1048575 1048575 true 1048576 3 undefined 1048575 undefined",
+    "1048576 1048576 true 1048577 3 movieclip 1048576 object",
+    "2130690044 2130690044 true 2130690045 3 movieclip 2130690044 object",
+    "2130690045 2130690045 false 0 2130690045 movieclip 2130690045 object",
+    "2147467263 2147467263 false 0 2147467263 movieclip 2147467263 object",
+    "2147467264 2147467264 true 2147467265 2147467264 movieclip 2147467264 object",
+    "2147483647 2147483647 true 0 2147483647 movieclip 2147483647 object",
+    "-2147483648 -2147483648 true 0 -2147483648 movieclip -2147483648 object",
+    "2147467265",
+    "0",
+  ];
+
+  assert.deepEqual(await traces(source, 7), expected);
+  assert.deepEqual(await traces(source, 8), expected);
+});
+
+test("removeMovieClip, RemoveSprite and removeTextField reach the depths of their code's version", async () => {
+  // Flash 32's, a SWF 9 or later loaded into an 8 and the other way round too.
+  const source = `var ds = [1048575, 1048576, 2130690031, 2130690032]; var r = "";
+for (var i = 0; i < ds.length; i++) {
+  createEmptyMovieClip("m" + i, 100 + i); createEmptyMovieClip("s" + i, 200 + i); createEmptyMovieClip("t" + i, 300 + i);
+  var m = this["m" + i], s = this["s" + i], t = this["t" + i];
+  m.createEmptyMovieClip("k", ds[i]); m.k.removeMovieClip();
+  s.createEmptyMovieClip("k", ds[i]); var k = s.k; removeMovieClip(k);
+  t.createTextField("k", ds[i], 0, 0, 5, 5); t.k.removeTextField();
+  r += (m.k == undefined) + "," + (s.k == undefined) + "," + (t.k == undefined) + " ";
+}
+trace(r);`;
+  const low = "true,true,true false,false,false false,false,false false,false,false ";
+  const high = "true,true,true true,true,true true,true,true false,false,false ";
+  for (const [version, reach] of [
+    [6, low],
+    [8, low],
+    [9, high],
+    [15, high],
+  ] as const) {
+    assert.deepEqual(await traces(source, version), [reach], `SWF ${version}`);
+  }
+
+  for (const [version, reach, other] of [
+    [8, low, high],
+    [10, high, low],
+  ] as const) {
+    const played = await play(
+      `${source} createEmptyMovieClip("holder", 2).loadMovie("child.swf");`,
+      { fetch: files({ "child.swf": movie(source, version === 8 ? 10 : 8) }) },
+      version,
+    );
+    await played.deliver();
+    played.player.tick();
+    played.player.tick();
+    assert.deepEqual(take(played), [reach, other]);
+  }
+});
+
+test("getBounds and getRect give an object of no prototype, which is == to null", async () => {
+  const source = (call: string) => `var b = ${call}; var ks = []; for (var k in b) { ks.push(k); }
+trace(typeof b + " " + (b == null) + " " + (b === null) + " " + typeof b.__proto__ + " " + typeof b.hasOwnProperty + " " + ks);
+b.valueOf = function () { return 7; }; trace(b == null);`;
+  const expected = ["object true false undefined undefined yMax,yMin,xMax,xMin", "false"];
+
+  assert.deepEqual(await traces(source("a.getBounds(a)"), 6), expected);
+  assert.deepEqual(await traces(source("a.getBounds(this)"), 8), expected);
+  assert.deepEqual(await traces(source("a.getRect(a)"), 8), expected);
+});
+
+test("clips are equal by their paths, and any two that are gone are", async () => {
+  // Flash 32's, of SWF 6, 7, 8 and 10.
+  const source = `function t(l, a, b) { trace(l + " " + (a == b) + " " + (a === b)); }
+var r = _root; function mk(p, n, d) { return p.createEmptyMovieClip(n, d); }
+var a1 = mk(r, "s", 101), b1 = mk(r, "s", 102); t("same name", a1, b1);
+b1._name = "u"; t("renamed", a1, b1); b1._name = "S"; t("other case", a1, b1);
+var p1 = mk(r, "p", 103), p2 = mk(r, "p", 104); var c1 = mk(p1, "k", 1), c2 = mk(p2, "k", 1);
+t("parents of one name", c1, c2); p2._name = "q"; t("a parent renamed", c1, c2);
+var x = mk(r, "x", 107); x.removeMovieClip(); var y = mk(r, "y", 108); y.removeMovieClip();
+t("both gone", x, y); t("gone and undefined", x, undefined); t("gone and there", x, a1);
+var z1 = mk(r, "z", 109); z1.removeMovieClip(); var z2 = mk(r, "z", 110); t("replaced", z1, z2);
+z2._name = "zz"; t("replacement renamed", z1, z2);
+t("child and parent", a1, r); t("root and level", _root, _level0); t("clip and its path", a1, "_level0.s");`;
+  const expected = [
+    "same name true true",
+    "renamed false false",
+    "other case false false",
+    "parents of one name true true",
+    "a parent renamed false false",
+    "both gone true true",
+    "gone and undefined false false",
+    "gone and there false false",
+    "replaced true true",
+    "replacement renamed false false",
+    "child and parent false false",
+    "root and level true true",
+    "clip and its path false false",
+  ];
+  for (const version of [6, 8, 10]) {
+    assert.deepEqual(await traces(source, version), expected, `SWF ${version}`);
+  }
+});
+
 test("points and bounds go between a clip's space and the root's in twips", async () => {
   assert.deepEqual(
     await traces(

@@ -143,3 +143,41 @@ test("a movie that holds itself to 30 fps by spinning keeps its pace, the host's
   const median = gaps[gaps.length >> 1];
   assert.ok(median >= 33 && median <= 34, `median gap ${median}`);
 });
+
+test("a method's timer calls what is at its clip's path as it fires, and stops where nothing is", async () => {
+  // Flash 32's: a and the field replaced at once, b only after its timer found none, c's
+  // replacement without the method until later.
+  const lines: string[] = [];
+  const avm1 = new Avm1(codegen, {
+    print: (line) => lines.push(line),
+    realTime: null,
+    audio: null,
+  });
+  const player = new Player(
+    movie(
+      `var r = _root; var fr = 0;
+function ping() { trace(fr + " " + this._name + " " + this.getDepth()); }
+function mk(n, d) { var c = r.createEmptyMovieClip(n, d); c.ping = ping; return c; }
+function field(d) { r.createTextField("t", d, 0, 0, 5, 5); r.t.ping = ping; }
+var a = mk("a1", 10), b = mk("b1", 11), c = mk("c1", 12); field(13);
+setInterval(a, "ping", 400); setInterval(b, "ping", 400); setInterval(c, "ping", 400); setInterval(r.t, "ping", 400);
+r.onEnterFrame = function () {
+  fr++;
+  if (fr == 2) {
+    a.removeMovieClip(); mk("a1", 20); b.removeMovieClip(); c.removeMovieClip(); r.createEmptyMovieClip("c1", 22);
+    r.t.removeTextField(); field(23);
+  }
+  if (fr == 6) { mk("b1", 21); r.c1.ping = ping; r.t.removeTextField(); }
+};`,
+      10,
+    ),
+    null,
+    avm1,
+  );
+  await player.start();
+  for (let i = 0; i < 9; i++) {
+    player.tick();
+  }
+
+  assert.deepEqual(lines, ["3 a1 20", "3 t 23", "7 a1 20", "7 c1 22"]);
+});

@@ -135,7 +135,7 @@ export interface Movie extends GeomHost {
     init: avm1.Avm1Object | null,
   ): DisplayObject | null;
   /** removeMovieClip: `d` removed, where a script may remove it. */
-  remove(d: DisplayObject): void;
+  remove(d: DisplayObject, version: number): void;
   /** A property of `d`'s AVM1 object set, which a text field bound to it shows. */
   propertyChanged(d: DisplayObject, name: string, value: Value, version: number): void;
   /** loadVariables: the variables at `url` set on `d`, `form`'s sent with them. */
@@ -148,6 +148,10 @@ export interface Movie extends GeomHost {
 
 /** AVM1's depths are the timeline's less this, as Flash gives them to scripts. */
 export const DEPTH_BIAS = 16384;
+/** The highest timeline depth scripts swap to and find clips at, 2^31 - 16777220, as Ruffle has it. */
+export const MAX_DEPTH = 2130706428;
+/** The depth scripts read of a timeline depth, which wrapped as the bias was added (Flash 32). */
+export const scriptDepth = (depth: number): number => (depth - DEPTH_BIAS) | 0;
 
 /**
  * The depth Flash gives the root of an AVM1 movie an AS3 Loader holds,
@@ -910,6 +914,27 @@ export class ClipNative implements avm1.DisplayNative {
     return this.movie.faceOf(d);
   }
 
+  samePath(other: avm1.DisplayNative): boolean {
+    let a: DisplayObject | null = this.target;
+    let b = other.target as DisplayObject | null;
+    while (a !== b) {
+      if (
+        a === null ||
+        b === null ||
+        a.name !== b.name ||
+        this.movie.levelOf(a) !== null ||
+        this.movie.levelOf(b) !== null
+      ) {
+        return false;
+      }
+
+      a = a.parent;
+      b = b.parent;
+    }
+
+    return true;
+  }
+
   property(index: number, version: number): Value {
     const p = PROPERTIES[index];
     return p === undefined ? undefined : p[1].get(this, version);
@@ -951,7 +976,11 @@ function clipOf(self: Value): MovieClip | null {
   return d instanceof MovieClip ? d : null;
 }
 
-/** The bounds of `d` in `target`'s space, or the invalid ones of nothing, as an Object of xMin, xMax, yMin, yMax. */
+/**
+ * The bounds of `d` in `target`'s space, or the invalid ones of nothing:
+ * xMin, xMax, yMin and yMax on an object of no prototype, which is `==` to
+ * null as it has no valueOf (Flash 32).
+ */
 function boundsObject(
   movie: Movie,
   d: DisplayObject,
@@ -975,7 +1004,7 @@ function boundsObject(
 
   // Twips of nothing: one more in another clip's space once switched, as Flash.
   const none = target !== d && movie.newInvalidBounds ? 0x8000000 : 0x7ffffff;
-  const o = movie.realm.newObject(version);
+  const o = new avm1.Avm1Object();
   avm1.set(o, "xMin", (r?.xMin ?? none) / 20, version);
   avm1.set(o, "xMax", (r?.xMax ?? none) / 20, version);
   avm1.set(o, "yMin", (r?.yMin ?? none) / 20, version);
@@ -1274,7 +1303,7 @@ export function movieClipClass(movie: Movie): {
   // the Loader's own depth where AS3 loaded it.
   method("getDepth", avm1.READ_ONLY | avm1.VERSION_6, (clip) =>
     clip.depth !== null
-      ? clip.depth - DEPTH_BIAS
+      ? scriptDepth(clip.depth)
       : clip === movie.root
         ? (movie.hosted ? LOADER_DEPTH : 0) - DEPTH_BIAS
         : undefined,
@@ -1450,11 +1479,11 @@ export function movieClipClass(movie: Movie): {
   });
   proto.define(
     "removeMovieClip",
-    realm.method((self) => {
+    realm.method((self, _, version) => {
       // Any display object's, as removeMovieClip.call(field) takes a text field.
       const d = self instanceof avm1.Avm1Object ? self.display?.live()?.display?.target : undefined;
       if (d !== undefined) {
-        movie.remove(d as DisplayObject);
+        movie.remove(d as DisplayObject, version);
       }
 
       return undefined;
@@ -1464,17 +1493,20 @@ export function movieClipClass(movie: Movie): {
   method("getNextHighestDepth", avm1.VERSION_7, (clip) => {
     let highest = -1;
     for (const depth of clip.depths.keys()) {
-      highest = Math.max(highest, depth);
+      if (depth <= MAX_DEPTH) {
+        highest = Math.max(highest, scriptDepth(depth));
+      }
     }
 
-    return Math.max(0, highest - (DEPTH_BIAS - 1));
+    return Math.max(0, (highest + 1) | 0);
   });
   method("getInstanceAtDepth", avm1.VERSION_7, (clip, args, version) => {
     if (args.length === 0) {
       return undefined;
     }
 
-    const child = clip.depths.get((avm1.toNumber(args[0], version) | 0) + DEPTH_BIAS);
+    const depth = ((avm1.toNumber(args[0], version) | 0) + DEPTH_BIAS) | 0;
+    const child = depth > MAX_DEPTH ? undefined : clip.depths.get(depth);
     return child === undefined ? undefined : (give(child) ?? give(clip) ?? undefined);
   });
   method("getSWFVersion", 0, (clip) => {
@@ -1524,12 +1556,14 @@ function swapDepths(movie: Movie, clip: MovieClip, arg: Value, version: number):
     }
   }
 
-  if (depth === null || depth < 0 || depth > 2130706428 || depth === clip.depth) {
+  // Nor does a clip already out of that range leave its depth (Flash 32).
+  const from = clip.depth as number;
+  const swaps = (d: number) => d >= 0 && d <= MAX_DEPTH;
+  if (depth === null || depth === from || !swaps(depth) || !swaps(from)) {
     return;
   }
 
   const other = parent.depths.get(depth);
-  const from = clip.depth as number;
   if (other !== undefined) {
     parent.swapChildren(clip, other);
     parent.depths.set(from, other);

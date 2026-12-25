@@ -7,7 +7,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { ButtonObject } from "../../display/display.js";
 import { filtersProperty } from "./filters.js";
-import { blendModeProperty, cacheAsBitmapProperty, DEPTH_BIAS, type Movie } from "./MovieClip.js";
+import { blendModeProperty, cacheAsBitmapProperty, type Movie, scriptDepth } from "./MovieClip.js";
 
 /** Button: its constructor and its prototype, as `_global.Button`. */
 export function buttonClass(movie: Movie): {
@@ -28,7 +28,7 @@ export function buttonClass(movie: Movie): {
     realm.method((self) => {
       const d = self instanceof avm1.Avm1Object ? self.display?.target : undefined;
       const depth = (d as { depth?: number | null } | undefined)?.depth;
-      return depth === undefined || depth === null ? undefined : depth - DEPTH_BIAS;
+      return depth === undefined || depth === null ? undefined : scriptDepth(depth);
     }),
     avm1.VERSION_6,
   );

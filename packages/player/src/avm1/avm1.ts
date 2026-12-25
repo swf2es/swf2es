@@ -678,7 +678,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       duplicate: (target, name, depth) => {
         this.duplicate(target as DisplayObject, name, depth, null);
       },
-      remove: (target) => this.remove(target as DisplayObject),
+      remove: (target, version) => this.remove(target as DisplayObject, version),
       startDrag: (target, lockCenter, bounds) =>
         this.startDrag(target as DisplayObject, lockCenter, bounds),
       stopDrag: () => this.stopDrag(),
@@ -1514,8 +1514,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** removeMovieClip and RemoveSprite (clips.ts). */
-  remove(d: DisplayObject): void {
-    this.scriptClips.remove(d);
+  remove(d: DisplayObject, version: number): void {
+    this.scriptClips.remove(d, version);
   }
 
   textChanged(field: TextObject): void {

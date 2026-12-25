@@ -433,7 +433,7 @@ export function removeSprite(cx: Activation, value: Value, version: number): voi
     return;
   }
 
-  cx.host.remove?.(target);
+  cx.host.remove?.(target, version);
   if (cx.target !== null && cx.host.removed?.(cx.target)) {
     setTargetClip(cx, cx.base);
   }
