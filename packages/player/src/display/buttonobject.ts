@@ -239,6 +239,24 @@ export class ButtonObject extends Container {
     return state === "up" ? this.upState : state === "over" ? this.overState : this.downState;
   }
 
+  /** The state it shows, its one child; null while it shows none. AVM1's shows its records instead. */
+  get shown(): DisplayObject | null {
+    return this.children[0] ?? null;
+  }
+
+  /** Whether `d` is one of its states. */
+  holds(d: DisplayObject): boolean {
+    return this.up === d || this.over === d || this.down === d || this.hitTest === d;
+  }
+
+  /** Show no state, until `show`. */
+  hide(): void {
+    const shown = this.shown;
+    if (shown !== null) {
+      this.removeChild(shown);
+    }
+  }
+
   /** Show state `state`, with the sound DefineButtonSound gives the change. */
   setState(state: ButtonState, sound = true): void {
     if (sound) {
@@ -391,99 +409,118 @@ export class ButtonObject extends Container {
   }
 }
 
+/** A button's states in the order Flash makes them. */
+const STATES = [BUTTON_UP, BUTTON_OVER, BUTTON_DOWN, BUTTON_HIT_TEST] as const;
+
+/** What a button's states tell as they are made. */
+export interface StateMaker {
+  /** Bring a character to life, placed, under the button; false where its constructor threw. */
+  made(display: DisplayObject, character: DisplayCharacter): boolean;
+  /** Bring to life the container of a state of other than one character. */
+  holderMade?(holder: Container): void;
+  /** One of a holder's characters is in it now. */
+  held?(display: DisplayObject): void;
+}
+
 /**
- * Make a button's states from its records. AVM1 builds only the state it
- * shows; AS3 makes up, over, down, then hit test: each state the one character it
- * shows, else a container of its characters by depth, one for none too. A
- * character in several states is made once for each. `made` brings a
- * character to life once placed, and `holderMade` each container, once all
- * four states' characters are, as Flash names them after those; the hit
- * test state takes only the records' transforms.
+ * Make a button's states from its records: up, over, down, then hit test,
+ * or the last alone for AVM1, which makes the state it shows as it shows
+ * it. Each state is the one character it shows, else a container of its
+ * characters by depth, one for none too. A character in several states is
+ * made once for each. The first record's are made for all its states before
+ * the next one's, and the containers once every character is, as Flash
+ * names them (`button-states`). The hit test state takes only the records'
+ * transforms. The button shows none of them yet (ButtonObject.show).
  */
 export function buttonStates(
   button: ButtonObject,
   character: ButtonCharacter,
   library: Library,
-  made: (display: DisplayObject, character: DisplayCharacter) => boolean | void,
-  holderMade: (holder: Container) => void,
+  maker: StateMaker,
 ): void {
-  const holders: Container[] = [];
-  // Records whose character's constructor threw in a state: Flash leaves it out of that one, and
-  // the rest have none made (`child-errors`).
-  const failed = new Set<ButtonRecord>();
-  const state = (flag: number): DisplayObject => {
-    const parts: { display: DisplayObject; character: DisplayCharacter; record: ButtonRecord }[] =
-      [];
-    let count = 0;
-    const places = placesOf(character);
-    for (let i = 0; i < character.records.length; i++) {
-      const record = character.records[i];
-      const c = record.states & flag ? library.characters.get(record.character) : undefined;
-      if (
-        c &&
-        c.type !== "binary" &&
-        c.type !== "font" &&
-        c.type !== "fontCff" &&
-        c.type !== "sound"
-      ) {
-        count++;
-        if (failed.has(record)) {
-          continue;
-        }
-
-        const display = displayFor(c, library);
-        display.applyPlace(places, flag === BUTTON_HIT_TEST ? 2 * i + 1 : 2 * i);
-        parts.push({ display, character: c, record });
-      }
-    }
-
-    // Made as the button's, under it, though in no container's list: a
-    // script sees the stage from them, and no parent above them.
-    if (count === 1 && parts.length === 1) {
-      const { display, character: c, record } = parts[0];
-      display.parent = button;
-      parentage.changes++;
-      if (made(display, c) !== false) {
-        return display;
-      }
-
-      display.parent = null;
-      parentage.changes++;
-      failed.add(record);
-      parts.length = 0;
-    }
-
-    const holder = new Container();
-    holder.parent = button;
-    parentage.changes++;
-    for (const part of parts) {
-      holder.placeAtDepth(part.display, part.record.depth);
-      if (made(part.display, part.character) === false) {
-        failed.add(part.record);
-        holder.removeAtDepth(part.record.depth);
-      }
-    }
-
-    holders.push(holder);
-    return holder;
-  };
-
+  const flags = library.avm1 ? [BUTTON_HIT_TEST] : STATES;
   if (library.avm1) {
-    button.makeAvm1States(made);
-    button.hitTestState = state(BUTTON_HIT_TEST);
-    button.show();
-    return;
+    button.makeAvm1States((display, c) => maker.made(display, c));
   }
 
-  button.upState = state(BUTTON_UP);
-  button.overState = state(BUTTON_OVER);
-  button.downState = state(BUTTON_DOWN);
-  button.hitTestState = state(BUTTON_HIT_TEST);
-  for (const holder of holders) {
-    holderMade(holder);
+  const parts: { display: DisplayObject; depth: number }[][] = flags.map(() => []);
+  const counts = flags.map(() => 0);
+  const places = placesOf(character);
+  for (let i = 0; i < character.records.length; i++) {
+    const record = character.records[i];
+    const c = library.characters.get(record.character);
+    if (
+      !c ||
+      c.type === "binary" ||
+      c.type === "font" ||
+      c.type === "fontCff" ||
+      c.type === "sound"
+    ) {
+      continue;
+    }
+
+    let failed = false;
+    for (let k = 0; k < flags.length; k++) {
+      if (!(record.states & flags[k])) {
+        continue;
+      }
+
+      counts[k]++;
+      // Flash leaves one whose constructor threw out of its state, and the record's other
+      // states have none made (`child-errors`).
+      if (failed) {
+        continue;
+      }
+
+      const display = displayFor(c, library);
+      display.applyPlace(places, flags[k] === BUTTON_HIT_TEST ? 2 * i + 1 : 2 * i);
+      // Made as the button's, under it, though in no container's list: a
+      // script sees the stage from them, and no parent above them.
+      setParent(display, button);
+      if (maker.made(display, c) === false) {
+        setParent(display, null);
+        failed = true;
+      } else {
+        parts[k].push({ display, depth: record.depth });
+      }
+    }
   }
 
-  button.show();
+  for (let k = 0; k < flags.length; k++) {
+    const own = parts[k];
+    let state = own[0]?.display;
+    if (counts[k] !== 1 || own.length !== 1) {
+      const holder = new Container();
+      maker.holderMade?.(holder);
+      for (const { display, depth } of own) {
+        holder.placeAtDepth(display, depth);
+        maker.held?.(display);
+      }
+
+      state = holder;
+    }
+
+    switch (flags[k]) {
+      case BUTTON_UP:
+        button.upState = state;
+        break;
+      case BUTTON_OVER:
+        button.overState = state;
+        break;
+      case BUTTON_DOWN:
+        button.downState = state;
+        break;
+      default:
+        button.hitTestState = state;
+    }
+  }
+}
+
+/** `display` under `parent`, but in no list of its. */
+function setParent(display: DisplayObject, parent: Container | null): void {
+  advancing.watch?.parent(display, display.parent);
+  display.parent = parent;
+  parentage.changes++;
 }
 
 /**

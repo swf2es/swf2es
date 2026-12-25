@@ -431,24 +431,35 @@ uncaught, and the cycle and its caller go on, as in Flash and Ruffle.
 The goto itself still throws to its caller its own errors: the stack
 overflow, #1023, and an unknown scene or label, #2108 and #2109.
 
-A button made in a SWF after version 9 whose up state has a clip runs
-such a frame too, once its states are made and its parent has its named
-property, before its own constructor: the frame scripts due on the
-display list, the orphans' and those of what scripts made, its states'
-among them. A clip whose `super()` is making that button has its first
-frame's script run there if it registered it before `super()`; else it
-keeps it for later when a timeline placed it, by a frame or a frame
-script's goto, or a script made it with `new` outside the frame's own
-frame scripts, and one a frame script made loses it, as adl shows
-(`button-frame-order`, Ruffle's `frame_script_button_order`). Before its
-`FRAME_CONSTRUCTED`, that frame makes alive what is placed and not yet
-alive, as a frame's construct phase does: so a goto places every child
-of the frame it lands on before it makes any alive, and a button among
-them makes the rest alive in its early frame, ahead of the clip whose
-constructor is making it, as adl shows (`goto-place-first`). A parent's
-`FRAME_CONSTRUCTED` listener then finds them all: Flash's own component
-parameters are set from one, once for each frame, and a clip made after
-it kept none.
+A button is made from the inside: its object and its parent's named
+property first, then its states, then its constructor. Its first
+record's character is made for each state it is in, up, over, down and
+hit test, then the next record's; each sees the stage and no parent, and
+hears nothing yet. A state of other than one character then gets a
+Sprite, named after all of them, whose children hear `ADDED` as they
+join it. The button shows its up state last, which is told as a child
+is, `ADDED` through the button to the root and `ADDED_TO_STAGE` down the
+whole of it, so that a clip nested in a character hears that twice; its
+`parent` stays null. The other states hear nothing (`button-states`).
+
+In a SWF after version 9, a state so shown then runs such a frame too,
+one for each MovieClip in it at any depth, scripts or none, and none for
+a Sprite; as a button is made, that is before its own constructor. The
+frame scripts due on the display list run in it, the orphans' and those
+of what scripts made, a new button's states' among them. A clip whose
+`super()` is making that button has its first frame's script run there
+if it registered it before `super()`; else it keeps it for later when a
+timeline placed it, by a frame or a frame script's goto, or a script
+made it with `new` outside the frame's own frame scripts, and one a
+frame script made loses it, as adl shows (`button-frame-order`, Ruffle's
+`frame_script_button_order`). Before its `FRAME_CONSTRUCTED`, that frame
+makes alive what is placed and not yet alive, as a frame's construct
+phase does: so a goto places every child of the frame it lands on before
+it makes any alive, and a button among them makes the rest alive in its
+early frame, ahead of the clip whose constructor is making it, as adl
+shows (`goto-place-first`). A parent's `FRAME_CONSTRUCTED` listener then
+finds them all: Flash's own component parameters are set from one, once
+for each frame, and a clip made after it kept none.
 
 A goto plays or stops its clip as it happens, before the frame it lands
 on has its script run, so a `stop()` or `play()` there has the last word:

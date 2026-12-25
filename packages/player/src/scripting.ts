@@ -84,6 +84,7 @@ import {
   playerNatives,
 } from "./playerglobal/index.js";
 import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-version.js";
+import { showState } from "./scripting/button-states.js";
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
@@ -836,17 +837,23 @@ export class Scripting {
     }
   }
 
-  /** A button's states from its records, each a Sprite of its characters where it has other than one, all constructed. */
+  /**
+   * A button's states from its records, each a Sprite of its characters
+   * where it has other than one, all constructed, and the one it shows put
+   * up. Only then do its characters hear of it, as their Sprite takes them,
+   * and as the button takes the one it shows (`button-states`).
+   */
   makeButtonStates(button: ButtonObject, character: ButtonCharacter, bound: Library): void {
     const library = libraryOf(character, bound);
     const sprite = this.rt.classNamed("flash.display::Sprite");
-    buttonStates(
-      button,
-      character,
-      library,
-      (display, c) => this.construct(display, c, library),
-      (holder) => this.constructAs(holder, sprite),
-    );
+    buttonStates(button, character, library, {
+      made: (display, c) => constructChild(this, display, c, library, true),
+      holderMade: (holder) => {
+        this.constructAs(holder, sprite);
+      },
+      held: (display) => this.lifecycle.added(display, true),
+    });
+    showState(this, button, true);
   }
 
   /** A flash.events.Event of `type`. */

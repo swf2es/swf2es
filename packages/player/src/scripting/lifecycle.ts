@@ -257,6 +257,15 @@ export class Lifecycle {
     }
   }
 
+  /** A button shows its state `display` no more: told as a removal, an orphan unless it `stays` a state. */
+  hiding(display: DisplayObject, stays: boolean): void {
+    if (!stays) {
+      this.orphan(display);
+    }
+
+    this.tell(display);
+  }
+
   private tell(display: DisplayObject): void {
     this.dispatch(display.object, "removed", true);
     if (this.onStage(display)) {

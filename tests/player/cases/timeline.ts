@@ -274,6 +274,35 @@ function childErrors(abc: Uint8Array): Uint8Array {
   );
 }
 
+// A button on frame 2 of a clip in all four states, another in two, and a Sprite in two: each of
+// the clips holds one of its own, and the up and over states are of two characters or more.
+function buttonStates(abc: Uint8Array, version: number): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Kid", [[]]],
+      [3, "First", [[named(1, 2, "kid")]]],
+      [4, "Second", [[named(1, 2, "kid")]]],
+      [5, "Plain", [[]]],
+    ],
+    [
+      [],
+      [
+        w.button2Records(6, [
+          { states: 15, character: 3 },
+          { states: 3, character: 4 },
+          { states: 5, character: 5 },
+        ]),
+        w.symbolClass([[6, "Button"]]),
+        named(1, 6, "button"),
+      ],
+      [],
+    ],
+    version,
+  );
+}
+
 // A level that loops and one a script sends about: its door on the first frame and the last, a
 // spark from the second to the third, which its fourth takes off.
 function gotoListeners(abc: Uint8Array): Uint8Array {
@@ -2474,6 +2503,28 @@ export const timelineCases: PlayerCase[] = [
     swf: childErrors,
     script: "ChildErrors",
     frames: 10,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-states",
+    swf: (abc) => buttonStates(abc, 30),
+    script: "ButtonStates",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // No frame runs for the states' clips; the rest is the same.
+    name: "button-states-v9",
+    swf: (abc) => buttonStates(abc, 9),
+    script: "ButtonStates",
+    frames: 6,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
