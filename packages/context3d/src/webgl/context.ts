@@ -1740,13 +1740,14 @@ export class WebGLContext3D implements Context3D {
     return sampler;
   }
 
-  setProgram(program: Program3D): void {
+  setProgram(program: Program3D | null): void {
     this.alive();
-    const state = this.program(program);
-    if (!state.handle) {
-      throw new Context3DError("program", "Context3D experiment: program not uploaded");
+    if (!program) {
+      this.selected = null;
+      return;
     }
 
+    const state = this.program(program);
     this.selected = program;
     for (let i = 0; i < state.samplers.length; i++) {
       const source = state.samplers[i].source;
@@ -1877,8 +1878,13 @@ export class WebGLContext3D implements Context3D {
     }
 
     const state = this.program(this.selected);
-    if (this.textureMask & ~state.samplerMask) {
-      throw new TextureBindingError("unused");
+    if (!state.handle) {
+      throw new Context3DError("program", "Context3D draw needs an uploaded program");
+    }
+
+    const unused = this.textureMask & ~state.samplerMask;
+    if (unused) {
+      throw new TextureBindingError("unused", 31 - Math.clz32(unused & -unused));
     }
     if (state.level) {
       this.relinkForSamplerStates(state);
@@ -1893,17 +1899,26 @@ export class WebGLContext3D implements Context3D {
           this.textureSlots[other.index] === texture &&
           this.samplerStates[source.index] !== this.samplerStates[other.index]
         ) {
-          throw new TextureBindingError("conflicting");
+          throw new TextureBindingError("conflicting", source.index, other.index);
         }
       }
     }
 
-    const count = triangles === -1 ? Math.floor((indices.count - first) / 3) * 3 : triangles * 3;
+    // -1 is every triangle the buffer has, from wherever: past a first index above 0 there are
+    // not as many.
+    const count = triangles === -1 ? Math.floor(indices.count / 3) * 3 : triangles * 3;
     if (!Number.isInteger(first) || !Number.isInteger(count) || first < 0 || count < 0) {
-      throw new Context3DError("triangleCount", "Context3D draw has invalid triangle parameters");
+      throw new Context3DError("triangleCount", "Context3D draw has invalid triangle parameters", [
+        triangles,
+        first,
+      ]);
     }
     if (first > indices.count - count) {
-      throw new Context3DError("drawRange", "Context3D draw exceeds its index buffer");
+      throw new Context3DError("drawRange", "Context3D draw exceeds its index buffer", [
+        count / 3,
+        first,
+        indices.count,
+      ]);
     }
     if (count % 3 !== 0) {
       throw new Context3DError("triangleCount", "Context3D experiment: incomplete triangle");
@@ -1926,15 +1941,17 @@ export class WebGLContext3D implements Context3D {
       const slot = state.attributes[i];
       const binding = this.vertices[slot];
       if (!binding) {
-        throw new Context3DError("vertexBinding", "Context3D experiment: missing vertex binding");
+        throw new Context3DError("vertexBinding", "Context3D experiment: missing vertex binding", [
+          slot,
+        ]);
       }
 
       const buffer = this.buffer(binding.buffer);
       if (!binding.valid) {
-        throw new VertexOffsetError("Vertex attribute exceeds its stride");
+        throw new VertexOffsetError("Vertex attribute exceeds its stride", slot);
       }
 
-      validateVertices(buffer, index, binding, first, count, maximum);
+      validateVertices(buffer, index, binding, slot, first, count, maximum);
 
       if (!binding.applied || (buffer.wide && binding.packedVersion !== buffer.version)) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer.handle);
@@ -1978,20 +1995,22 @@ export class WebGLContext3D implements Context3D {
               texture === this.outputs[1] ||
               texture === this.outputs[2])))
       ) {
-        throw new TextureBindingError("feedback");
+        throw new TextureBindingError("feedback", slot);
       }
       const resource = texture && this.textures.get(texture);
       if (!resource || !texture) {
-        throw new TextureBindingError("missing");
+        throw new TextureBindingError("missing", slot);
       }
       if (texture.cube !== binding.source.cube) {
-        throw new TextureBindingError("dimension");
+        // One with nothing uploaded yet is refused for that first.
+        const uploaded = resource.uploaded.some((levels) => levels !== 0);
+        throw new TextureBindingError(uploaded ? "dimension" : "unuploaded", slot);
       }
       if ((texture.cube || texture.rectangle) && (this.samplerStates[slot] & 3) !== 0) {
-        throw new TextureBindingError("wrap");
+        throw new TextureBindingError("wrap", slot);
       }
       if (texture.rectangle && this.samplerStates[slot] >> 5 !== 0) {
-        throw new TextureBindingError("rectangleMip");
+        throw new TextureBindingError("rectangleMip", slot);
       }
       if (texture.cube) {
         let uploaded = 0;
@@ -1999,22 +2018,20 @@ export class WebGLContext3D implements Context3D {
           uploaded |= resource.uploaded[face];
         }
         if (!uploaded) {
-          throw new TextureBindingError("unuploaded");
+          throw new TextureBindingError("unuploaded", slot);
         }
       }
-      const base = texture.streaming
-        ? this.streamingBase(texture, resource, this.samplerStates[slot] >>> 5 !== 0)
-        : 0;
+      const base = texture.streaming ? this.streamingBase(texture, resource, slot) : 0;
       for (let face = 0; !texture.streaming && face < resource.uploaded.length; face++) {
         if (!texture.cube && !(resource.uploaded[face] & 1)) {
-          throw new TextureBindingError("unuploaded");
+          throw new TextureBindingError("unuploaded", slot);
         }
         // AIR requires every cube face and mip even with mip filtering disabled.
         if (
           (texture.cube || this.samplerStates[slot] >>> 5 !== 0) &&
           resource.uploaded[face] !== (1 << texture.levels) - 1
         ) {
-          throw new TextureBindingError("mipmaps");
+          throw new TextureBindingError("mipmaps", slot);
         }
       }
       // AGAL must say a compressed texture is one, and which: AIR reads nothing otherwise.
@@ -2088,19 +2105,19 @@ export class WebGLContext3D implements Context3D {
    * streaming level (#3700 before); without, its level 0 alone (#3713), as a texture that
    * does not stream.
    */
-  private streamingBase(texture: Texture3D, resource: TextureState, mip: boolean): number {
+  private streamingBase(texture: Texture3D, resource: TextureState, slot: number): number {
     const faces = resource.uploaded.length;
     let uploaded = 0;
     for (let face = 0; face < faces; face++) {
       uploaded |= resource.uploaded[face];
     }
     if (!uploaded) {
-      throw new TextureBindingError("unuploaded");
+      throw new TextureBindingError("unuploaded", slot);
     }
-    if (!mip) {
+    if (this.samplerStates[slot] >>> 5 === 0) {
       for (let face = 0; face < faces; face++) {
         if (!(resource.uploaded[face] & 1)) {
-          throw new TextureBindingError("streaming");
+          throw new TextureBindingError("streaming", slot);
         }
       }
 
@@ -2120,7 +2137,7 @@ export class WebGLContext3D implements Context3D {
       base--;
     }
     if (base > texture.streaming) {
-      throw new TextureBindingError("mipmaps");
+      throw new TextureBindingError("mipmaps", slot);
     }
 
     return base;

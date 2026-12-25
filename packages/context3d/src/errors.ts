@@ -52,6 +52,8 @@ export type Context3DErrorReason =
   | "agalVaryingPartial"
   | "agalRegister"
   | "agalIndirect"
+  | "agalIndirectRegister"
+  | "agalIndirectSource"
   | "agalSourceEncoding"
   | "agalDiscard"
   | "agalMask"
@@ -62,10 +64,18 @@ export type Context3DErrorReason =
   | "agalOpcodeVersion"
   | "agalFragmentOnly"
   | "agalSamplerStage"
+  | "agalSamplerRead"
+  | "agalSamplerWrite"
+  | "agalSamplerOperand"
+  | "agalSamplerReuse"
+  | "agalVectorMask"
+  | "agalMatrixSwizzle"
   | "agalElse"
   | "agalEndIf"
   | "agalEmptyBranch"
   | "agalConditionDestination"
+  | "agalConstantCondition"
+  | "agalOpenBlock"
   | "agalScalar"
   | "agalNesting"
   | "agalConditionOutput"
@@ -74,6 +84,7 @@ export type Context3DErrorReason =
   | "agalDepthIndex"
   | "agalDepthMask"
   | "agalInstanceStage"
+  | "agalInstanceWrite"
   | "agalOutputTwice"
   | "agalOutputSlots"
   | "agalConditionDerivative"
@@ -82,15 +93,19 @@ export type Context3DErrorReason =
   | "agalSamplerIndex"
   | "agalSamplerDimension"
   | "agalSamplerMip"
-  | "agalSamplerFilter";
+  | "agalSamplerFilter"
+  | "agalSamplerWrap";
 
-/** Which of the backend's errors an error is, under its brand. */
+/**
+ * Which of the backend's errors an error is, under its brand. "samplerBias" is an older copy's
+ * of this package, which had an error of its own for agalSamplerReuse.
+ */
 export type Context3DErrorKind =
   | "context3d"
   | "vertexOffset"
   | "scissorBounds"
-  | "samplerBias"
-  | "textureBinding";
+  | "textureBinding"
+  | "samplerBias";
 
 /**
  * The backend's errors are told by a brand under a symbol of the global
@@ -116,10 +131,17 @@ export function context3DErrorKind(error: unknown): Context3DErrorKind | null {
 
 export class Context3DError extends Error {
   readonly reason: Context3DErrorReason;
+  /** What Flash's message for it names, in the places its text has them. */
+  readonly values: readonly (string | number | undefined)[];
 
-  constructor(reason: Context3DErrorReason, message: string) {
+  constructor(
+    reason: Context3DErrorReason,
+    message: string,
+    values: readonly (string | number | undefined)[] = [],
+  ) {
     super(message);
     this.reason = reason;
+    this.values = values;
   }
 }
 

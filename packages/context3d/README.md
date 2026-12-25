@@ -174,10 +174,10 @@ depth, clamped by the depth buffer. AIR's indirect reads reach the first 128
 vertex constants in every version and read 0 past them, so a program's bank
 stays `vc[128]`. Higher registers are addressed directly. Fragment programs have
 no indirect reads (#3639). AIR reads `iid` from vertex stream 15. In every
-version `sne` compares, two constant operands are
-refused (#3625, as are `kil`, `ddx` and `ddy` of a constant), each colour output
-is written once (#3744) from `oc0` up without gaps (#3775), and samplers take
-the four wraps and any format, which a draw then checks.
+version `sne` compares, two constant operands are refused (#3625, as is the
+one of every instruction but `mov` that takes one), each colour output is
+written once (#3744) from `oc0` up without gaps (#3775), and samplers take the
+four wraps and any format, which a draw then checks.
 
 Colour outputs 1 to 3 (`setColorOutput`) draw beside the target: the player
 binds them for `setRenderToTexture`'s `colorOutputIndex`, refuses them beside the
@@ -193,6 +193,9 @@ Left out, and why:
   and Flash Player 32's playerglobal does not; `iid` reads stream 15 meanwhile.
 - Colour outputs on an antialiased target (#3708): AIR takes them.
 - The same texture bound to two outputs, which AIR draws into with the later one.
+- A disposed program, texture or vertex buffer still bound: Flash goes on drawing
+  with it until another is set, where here a draw finds none bound.
+- `m33`, `m44` and `m43` with attributes as the matrix (#3708), which AIR takes.
 - `baselineConstrained` fragment programs are held to 96 instructions (#3715),
   ps_2_0's 64 arithmetic and 32 texture ones, counted as AGAL's: AIR counts
   Direct3D's, of which a matrix, `nrm` or a comparison takes several.
@@ -202,18 +205,24 @@ Left out, and why:
   its Direct3D 9 compile fails (#3613), so no reference shows what they draw;
   swf2es runs them as it runs a fragment program's.
 
-Core failures carry typed reasons. The Flash adapter maps them to catchable AS3
-errors, including resource limits (#3691), disposed objects (#3694), draw bounds
-and AGAL validation/linkage. Every profile is served; the software render mode
-reports an asynchronous ErrorEvent #3702 so content can retry. Concurrent requests
-coalesce; requesting again after creation retires the preceding context and
-creates a new one. Broader unchecked-error precedence remains experimental.
+Core failures carry typed reasons and what Flash's message of each names (its
+`values`: the program, operand and instruction of an AGAL error, a stream or a
+sampler of a draw's). The Flash adapter maps them to catchable AS3 errors,
+including resource limits (#3691), disposed objects (#3694), draw bounds and AGAL
+validation/linkage. `drawTriangles`, `clear` and `present` tell a SWF of them only
+while `enableErrorChecking` is on: off, as Flash has it by default, a call that
+cannot be done does nothing, and the console names why once. Calls that only set
+what is drawn, `setProgram` among them, do nothing on a disposed context
+(`tests/context3d/Refusals.as`).
+
+Every profile is served; the software render mode reports an asynchronous
+ErrorEvent #3702 so content can retry. Concurrent requests coalesce; requesting
+again after creation retires the preceding context and creates a new one.
 The adapter tells the core's errors by a brand under
 `Symbol.for("swf2es.context3d.error")`, not by `instanceof`, so a backend from
 another copy of this package, as a page beside the browser build bundles, has
 its errors mapped too: test them with `isContext3DError`, `isVertexOffsetError`,
-`isScissorBoundsError`, `isSamplerBiasError`, `isTextureBindingError` or
-`context3DErrorKind`. A backend's errors must come from a version of this
+`isScissorBoundsError`, `isTextureBindingError` or `context3DErrorKind`. A backend's errors must come from a version of this
 package that brands them (any after 0.1.27); an older copy's escape unmapped.
 The constructor rejects antialiased host contexts before allocating GPU handles:
 its explicit resolve/present path requires `antialias: false`.

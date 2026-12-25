@@ -64,6 +64,7 @@ export function validateVertices(
   vertex: BufferState,
   index: BufferState,
   binding: VertexBinding,
+  slot: number,
   first: number,
   count: number,
   maximum: number,
@@ -72,7 +73,7 @@ export function validateVertices(
     return;
   }
   if (maximum >= vertex.uploaded.length) {
-    throw new Context3DError("vertexData", "Context3D vertex outside its buffer");
+    throw new Context3DError("vertexData", "Context3D vertex outside its buffer", [slot]);
   }
   if (
     binding.checkedIndex === index &&
@@ -87,7 +88,7 @@ export function validateVertices(
   const values = index.indices as Uint16Array;
   for (let i = first; i < first + count; i++) {
     if (!vertex.uploaded[values[i]]) {
-      throw new Context3DError("vertexStream", "Context3D vertex not uploaded");
+      throw new Context3DError("vertexStream", "Context3D vertex not uploaded", [slot]);
     }
   }
 

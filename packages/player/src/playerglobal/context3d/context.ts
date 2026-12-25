@@ -1,27 +1,16 @@
 import {
   BLEND_FACTORS,
-  type BlendFactor,
   COMPARE_MODES,
-  type CompareMode,
   CULL_FACES,
-  type CullFace,
   compressedFormat,
   isContext3DError,
-  isScissorBoundsError,
-  isTextureBindingError,
-  isVertexOffsetError,
   MOST_BACK_BUFFER,
-  type ProgramType,
   profileLimits,
   SAMPLER_FILTERS,
   SAMPLER_MIPS,
   SAMPLER_SLOTS,
   SAMPLER_WRAPS,
-  type SamplerFilter,
-  type SamplerMip,
-  type SamplerWrap,
   STENCIL_ACTIONS,
-  type StencilAction,
   screenPixels,
   VERTEX_FORMATS,
   VERTEX_SLOTS,
@@ -44,21 +33,9 @@ const DISPOSED_MOST = 2048;
 const SIZE_ERRORS_FROM = 30;
 
 export function registerContext(natives: avm2.Natives, s: Scripting, bindings: Bindings): void {
-  const { within, programType } = argumentChecks(s);
-  const {
-    contexts,
-    buffers,
-    programs,
-    textures,
-    state,
-    context,
-    requireClear,
-    buffer,
-    program,
-    texture,
-    request,
-    dispose,
-  } = bindings;
+  const { oneOf, within, programType } = argumentChecks(s);
+  const { contexts, buffers, programs, textures, state, requireClear, texture, request, dispose } =
+    bindings;
   const matrixConstants = new Float32Array(16);
   // setProgramConstantsFromByteArray's floats, and the view of a ByteArray's buffer it reads.
   let constantScratch = new Float32Array(16);
@@ -106,11 +83,26 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
   };
 
   /**
+   * The context of a draw, clear or present, or null where it was disposed: enableErrorChecking,
+   * on, has the three refuse what they cannot do; off, they do nothing and say nothing.
+   */
+  const checkedState = (object: AsObject): ContextState | null => {
+    const entry = contexts.get(object);
+    if (entry && !entry.backend.disposed) {
+      return entry;
+    }
+    if (object.$checking) {
+      throw s.rt.error("Error", 3694);
+    }
+
+    return null;
+  };
+  /**
    * How many colour outputs a clear or draw writes, checked as AIR checks them: the others
    * only beside a texture target (#3728), each of its size, format, depth and antialiasing
-   * (#3729).
+   * (#3729). 0 where they are refused and `checking` is off.
    */
-  const colorOutputs = (entry: ContextState): number => {
+  const colorOutputs = (entry: ContextState, checking: boolean): number => {
     let count = 1;
     for (let i = 0; i < entry.outputs.length; i++) {
       const output = entry.outputs[i];
@@ -120,7 +112,11 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
 
       const target = entry.target?.value;
       if (!target) {
-        throw s.rt.error("Error", 3728);
+        if (checking) {
+          throw s.rt.error("Error", 3728);
+        }
+
+        return 0;
       }
       if (
         output.value.width !== target.width ||
@@ -129,7 +125,11 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
         output.depth !== entry.targetDepth ||
         output.antiAlias !== entry.targetAntiAlias
       ) {
-        throw s.rt.error("Error", 3729);
+        if (checking) {
+          throw s.rt.error("Error", 3729);
+        }
+
+        return 0;
       }
       count = i + 2;
     }
@@ -213,10 +213,23 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       aa: number,
       depth = true,
       best = false,
-      _zoom = false,
+      zoom = false,
     ): void {
       const entry = state(this as unknown as AsObject);
       const backend = entry.backend;
+      // Older content may ask for none while there is none: Flash compares before it checks.
+      if (
+        s.rt.swfVersion < SIZE_ERRORS_FROM &&
+        entry.width === 0 &&
+        width === 0 &&
+        height === 0 &&
+        aa <= 0 &&
+        !depth &&
+        !zoom
+      ) {
+        return;
+      }
+
       // With best resolution AIR draws at the screen's pixels, and holds those to 32 and to
       // maxBackBufferWidth and maxBackBufferHeight: 16 by 16 is 32 by 32 at a scale of 2.
       // The browser's zoom is in contentsScaleFactor already, so the zoom flag adds nothing,
@@ -274,22 +287,32 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     clear(r = 0, g = 0, b = 0, a = 1, depth = 1, stencil = 0, mask = 0xffffffff): void {
-      const entry = state(this as unknown as AsObject);
-      if (entry.compressedTarget) {
-        throw s.rt.error("Error", 3746);
+      const entry = checkedState(this as unknown as AsObject);
+      if (!entry) {
+        return;
       }
 
-      const backend = entry.backend;
-      // Without error checking, as after a size refused, AIR clears nothing and says nothing.
-      if (entry.backWidth === 0) {
-        if (this.$checking) {
-          throw s.rt.error("Error", 3698);
+      const checking = this.$checking;
+      if (entry.compressedTarget) {
+        if (checking) {
+          throw s.rt.error("Error", 3746);
         }
 
         return;
       }
 
-      colorOutputs(entry);
+      const backend = entry.backend;
+      if (entry.backWidth === 0) {
+        if (checking) {
+          throw s.rt.error("Error", 3698);
+        }
+
+        return;
+      }
+      if (!colorOutputs(entry, checking)) {
+        return;
+      }
+
       // AIR reads the mask's three low bits alone: 8 clears nothing, 15 clears all.
       const bits = mask & 7;
       if (entry.pendingBackBuffer && !entry.target && bits) {
@@ -319,38 +342,27 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       filter: string | null,
       mip: string | null,
     ): void {
-      if (wrap === null) {
-        throw s.rt.error("TypeError", 2007, "wrap");
-      }
-      if (!SAMPLER_WRAPS.includes(wrap as SamplerWrap)) {
-        throw s.rt.error("ArgumentError", 2008, "wrap");
-      }
-      if (filter === null) {
-        throw s.rt.error("TypeError", 2007, "filter");
-      }
-      if (!SAMPLER_FILTERS.includes(filter as SamplerFilter)) {
-        throw s.rt.error("ArgumentError", 2008, "filter");
-      }
-      if (mip === null) {
-        throw s.rt.error("TypeError", 2007, "mipfilter");
-      }
-      if (!SAMPLER_MIPS.includes(mip as SamplerMip)) {
-        throw s.rt.error("ArgumentError", 2008, "mipfilter");
-      }
+      const wrapping = oneOf(SAMPLER_WRAPS, wrap, "wrap");
+      const filtering = oneOf(SAMPLER_FILTERS, filter, "filter");
+      const mipping = oneOf(SAMPLER_MIPS, mip, "mipfilter");
       if (index < 0 || index >= 16) {
         throw s.rt.error("RangeError", 2006);
       }
 
-      const backend = contexts.get(this as unknown as AsObject)?.backend;
-      if (backend) {
-        backend.setSampler(index, wrap as SamplerWrap, filter as SamplerFilter, mip as SamplerMip);
-      }
+      contexts
+        .get(this as unknown as AsObject)
+        ?.backend.setSampler(index, wrapping, filtering, mipping);
     }
 
     setTextureAt(index: number, object: AsObject | null): void {
-      const entry = state(this as unknown as AsObject);
       if (index < 0 || index >= SAMPLER_SLOTS) {
         throw s.rt.error("RangeError", 2006);
+      }
+
+      // Like every call that only sets what is drawn, it does nothing once disposed.
+      const entry = contexts.get(this as unknown as AsObject);
+      if (!entry) {
+        return;
       }
       if (object && !textures.has(object)) {
         // An AS3-created TextureBase has no native resource and leaves this slot intact.
@@ -374,7 +386,10 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
         throw s.rt.error("ArgumentError", 3770);
       }
 
-      const entry = state(this as unknown as AsObject);
+      const entry = contexts.get(this as unknown as AsObject);
+      if (!entry) {
+        return;
+      }
       if (output > 0 && profileLimits(entry.profile).colorOutputs === 1) {
         throw s.rt.error("ArgumentError", 3779);
       }
@@ -410,7 +425,11 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     setRenderToBackBuffer(): void {
-      const entry = state(this as unknown as AsObject);
+      const entry = contexts.get(this as unknown as AsObject);
+      if (!entry) {
+        return;
+      }
+
       entry.compressedTarget = false;
       entry.backend.setRenderTarget(null);
       entry.target = null;
@@ -418,10 +437,18 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       resetOutputs(entry);
     }
 
-    setProgram(object: AsObject): void {
-      const entry = state(this as unknown as AsObject);
-      entry.backend.setProgram(program(object));
-      entry.program = object;
+    /** Takes any program, as Flash does: a draw asks for a valid one (#3600). */
+    setProgram(object: AsObject | null): void {
+      const entry = contexts.get(this as unknown as AsObject);
+      if (!entry) {
+        return;
+      }
+
+      const resource = object && programs.get(object);
+      const valid =
+        resource && !resource.disposed && resource.owner === (this as unknown as AsObject);
+      entry.backend.setProgram(valid ? resource.value : null);
+      entry.program = valid ? object : null;
     }
 
     setVertexBufferAt(index: number, object: AsObject | null, offset = 0, format = "float4"): void {
@@ -429,14 +456,8 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       const backend = owner?.backend;
       const entry = object && buffers.get(object);
       const live = entry && !entry.disposed && contexts.has(entry.owner);
-      if (backend && live) {
-        if (format === null) {
-          throw s.rt.error("TypeError", 2007, "format");
-        }
-
-        if (!VERTEX_FORMATS.includes(format as VertexFormat)) {
-          throw s.rt.error("ArgumentError", 2008, "format");
-        }
+      if (entry && !entry.disposed) {
+        oneOf(VERTEX_FORMATS, format, "vertexStreamFormat");
       }
 
       if (index < 0) {
@@ -453,19 +474,30 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
 
       backend.setVertex(index, live ? entry.value : null, offset, format as VertexFormat);
       owner.vertices[index] = live ? object : null;
+      owner.streams = live ? owner.streams | (1 << index) : owner.streams & ~(1 << index);
     }
 
     setProgramConstantsFromVector(
       type: string | null,
       first: number,
-      values: AsObject,
+      values: AsObject | null,
       count = -1,
     ): void {
+      if (!values) {
+        throw s.rt.error("TypeError", 2007, "data");
+      }
+
       const stage = programType(type);
       const data: number[] = values.$a;
-      const entry = state(this as unknown as AsObject);
-      const asked = count === -1 ? Math.floor(data.length / 4) : count;
-      entry.backend.setConstants(stage, first, data, within(stage, first, asked));
+      const registers = within(stage, first, count === -1 ? Math.floor(data.length / 4) : count);
+      if (registers * 4 > data.length) {
+        throw s.rt.error("RangeError", 3669);
+      }
+      if (registers > 0) {
+        contexts
+          .get(this as unknown as AsObject)
+          ?.backend.setConstants(stage, first, data, registers);
+      }
     }
 
     /** Little-endian floats whatever the ByteArray's endian, its position left as it is. */
@@ -476,10 +508,11 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       data: AsObject | null,
       offset: number,
     ): void {
-      const stage = programType(type);
       if (!data) {
         throw s.rt.error("TypeError", 2007, "data");
       }
+
+      const stage = programType(type);
       if (first < 0) {
         throw s.rt.error("RangeError", 2006);
       }
@@ -489,8 +522,12 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
         throw s.rt.error("RangeError", 3669);
       }
 
-      const entry = state(this as unknown as AsObject);
       const registers = within(stage, first, count);
+      const entry = contexts.get(this as unknown as AsObject);
+      if (!entry) {
+        return;
+      }
+
       const n = registers * 4;
       if (constantScratch.length < n) {
         constantScratch = new Float32Array(n);
@@ -521,51 +558,40 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     setProgramConstantsFromMatrix(
-      type: string,
+      type: string | null,
       first: number,
-      matrix: AsObject,
+      matrix: AsObject | null,
       transpose = false,
     ): void {
-      const backend = context(this as unknown as AsObject);
-      if (type !== "vertex" && type !== "fragment") {
-        throw s.rt.error("ArgumentError", 2008, "programType");
-      }
       if (!matrix) {
         throw s.rt.error("TypeError", 2007, "matrix");
       }
-      if (first < 0) {
-        throw s.rt.error("RangeError", 2006);
+
+      const stage = programType(type);
+      const registers = within(stage, first, 4);
+      const backend = contexts.get(this as unknown as AsObject)?.backend;
+      if (!backend) {
+        return;
       }
 
-      const registers = within(type as ProgramType, first, 4);
       const values: Float32Array = matrix.$matrix3D;
       for (let i = 0; i < 16; i++) {
         matrixConstants[i] = values[transpose ? (i % 4) * 4 + Math.floor(i / 4) : i];
       }
 
-      backend.setConstants(type, first, matrixConstants, registers);
+      backend.setConstants(stage, first, matrixConstants, registers);
     }
 
-    setCulling(face: string): void {
-      if (!CULL_FACES.includes(face as CullFace)) {
-        throw s.rt.error("ArgumentError", 2008, "triangleFaceToCull");
-      }
-
+    setCulling(face: string | null): void {
+      const culled = oneOf(CULL_FACES, face, "triangleFaceToCull");
       // AIR validates enum values but otherwise ignores these setters after disposal.
-      contexts.get(this as unknown as AsObject)?.backend.setCulling(face as CullFace);
+      contexts.get(this as unknown as AsObject)?.backend.setCulling(culled);
     }
 
-    setBlendFactors(source: string, destination: string): void {
-      if (!BLEND_FACTORS.includes(source as BlendFactor)) {
-        throw s.rt.error("ArgumentError", 2008, "sourceFactor");
-      }
-      if (!BLEND_FACTORS.includes(destination as BlendFactor)) {
-        throw s.rt.error("ArgumentError", 2008, "destinationFactor");
-      }
-
-      contexts
-        .get(this as unknown as AsObject)
-        ?.backend.setBlend(source as BlendFactor, destination as BlendFactor);
+    setBlendFactors(source: string | null, destination: string | null): void {
+      const from = oneOf(BLEND_FACTORS, source, "sourceFactor");
+      const to = oneOf(BLEND_FACTORS, destination, "destinationFactor");
+      contexts.get(this as unknown as AsObject)?.backend.setBlend(from, to);
     }
 
     setColorMask(red: boolean, green: boolean, blue: boolean, alpha: boolean): void {
@@ -573,37 +599,20 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     setStencilActions(
-      face = "frontAndBack",
-      compare = "always",
-      pass = "keep",
-      depthFail = "keep",
-      stencilFail = "keep",
+      face: string | null = "frontAndBack",
+      compare: string | null = "always",
+      pass: string | null = "keep",
+      depthFail: string | null = "keep",
+      stencilFail: string | null = "keep",
     ): void {
-      if (!CULL_FACES.includes(face as CullFace)) {
-        throw s.rt.error("ArgumentError", 2008, "triangleFace");
-      }
-      if (!COMPARE_MODES.includes(compare as CompareMode)) {
-        throw s.rt.error("ArgumentError", 2008, "compareMode");
-      }
-      if (!STENCIL_ACTIONS.includes(pass as StencilAction)) {
-        throw s.rt.error("ArgumentError", 2008, "actionOnBothPass");
-      }
-      if (!STENCIL_ACTIONS.includes(depthFail as StencilAction)) {
-        throw s.rt.error("ArgumentError", 2008, "actionOnDepthFail");
-      }
-      if (!STENCIL_ACTIONS.includes(stencilFail as StencilAction)) {
-        throw s.rt.error("ArgumentError", 2008, "actionOnDepthPassStencilFail");
-      }
-
+      const faces = oneOf(CULL_FACES, face, "triangleFace");
+      const mode = oneOf(COMPARE_MODES, compare, "compareMode");
+      const passed = oneOf(STENCIL_ACTIONS, pass, "actionOnBothPass");
+      const depthFailed = oneOf(STENCIL_ACTIONS, depthFail, "actionOnDepthFail");
+      const stencilFailed = oneOf(STENCIL_ACTIONS, stencilFail, "actionOnDepthPassStencilFail");
       contexts
         .get(this as unknown as AsObject)
-        ?.backend.setStencilActions(
-          face as CullFace,
-          compare as CompareMode,
-          pass as StencilAction,
-          depthFail as StencilAction,
-          stencilFail as StencilAction,
-        );
+        ?.backend.setStencilActions(faces, mode, passed, depthFailed, stencilFailed);
     }
 
     setStencilReferenceValue(reference: number, readMask = 255, writeMask = 255): void {
@@ -612,12 +621,9 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
         ?.backend.setStencilReference(reference, readMask, writeMask);
     }
 
-    setDepthTest(write: boolean, compare: string): void {
-      if (!COMPARE_MODES.includes(compare as CompareMode)) {
-        throw s.rt.error("ArgumentError", 2008, "passCompareMode");
-      }
-
-      contexts.get(this as unknown as AsObject)?.backend.setDepth(write, compare as CompareMode);
+    setDepthTest(write: boolean, compare: string | null): void {
+      const mode = oneOf(COMPARE_MODES, compare, "passCompareMode");
+      contexts.get(this as unknown as AsObject)?.backend.setDepth(write, mode);
     }
 
     setScissorRectangle(rect: AsObject | null): void {
@@ -640,74 +646,62 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
       );
     }
 
-    drawTriangles(object: AsObject, first = 0, count = -1): void {
+    drawTriangles(object: AsObject | null, first = 0, count = -1): void {
+      const entry = checkedState(this as unknown as AsObject);
+      if (!entry) {
+        return;
+      }
       if (!object) {
         throw s.rt.error("TypeError", 2007, "indexBuffer");
       }
 
-      try {
-        const entry = state(this as unknown as AsObject);
-        if (entry.compressedTarget) {
+      const checking = this.$checking;
+      if (entry.compressedTarget) {
+        if (checking) {
           throw s.rt.error("Error", 3746);
         }
-        const drawn = entry.program && programs.get(entry.program);
-        if (this.$checking) {
-          requireClear(entry);
-          // Every stream bound is one the program reads.
-          const read = drawn && !drawn.disposed ? drawn.value.attributes : -1;
-          for (let i = 0; i < entry.vertices.length; i++) {
-            if (entry.vertices[i] && !(read & (1 << i))) {
-              throw s.rt.error("Error", 3607, i);
-            }
-          }
+
+        return;
+      }
+
+      const drawn = entry.program && programs.get(entry.program);
+      if (checking) {
+        requireClear(entry);
+      }
+      // Every stream bound is one the program reads; one not uploaded, which reads none, the
+      // backend refuses.
+      const unread = entry.streams & ~(drawn?.value.attributes || -1);
+      if (unread) {
+        if (checking) {
+          throw s.rt.error("Error", 3607, 31 - Math.clz32(unread & -unread));
         }
-        // Every colour output bound, and no more, is one the program writes.
-        const outputs = colorOutputs(entry);
-        if (drawn && !drawn.disposed && drawn.value.outputs !== outputs) {
+
+        return;
+      }
+      // Every colour output bound, and no more, is one the program writes.
+      const outputs = colorOutputs(entry, checking);
+      if (!outputs) {
+        return;
+      }
+      if (drawn && !drawn.disposed && drawn.value.outputs !== outputs) {
+        if (checking) {
           throw s.rt.error("Error", 3774);
         }
 
-        const indices = buffer(object);
-        // With error checking off AIR accepts a draw while the buffer awaits its clear.
-        if (entry.backWidth && (entry.target || !entry.pendingBackBuffer)) {
-          entry.backend.draw(indices, first, count);
-        }
-      } catch (error) {
-        if (isVertexOffsetError(error)) {
-          throw s.rt.error("RangeError", 3610);
-        }
-        if (isScissorBoundsError(error)) {
-          throw s.rt.error("Error", 3706);
-        }
-        if (isTextureBindingError(error)) {
-          switch (error.reason) {
-            case "feedback":
-              throw s.rt.error("Error", 3604);
-            case "unused":
-              throw s.rt.error("Error", 3697);
-            case "conflicting":
-              throw s.rt.error("Error", 3695);
-            case "unuploaded":
-              throw s.rt.error("Error", 3605);
-            case "mipmaps":
-              throw s.rt.error("Error", 3700);
-            case "streaming":
-              throw s.rt.error("Error", 3713);
-            case "rectangleMip":
-              throw s.rt.error("Error", 3755);
-            case "wrap":
-              throw s.rt.error("Error", 3753);
-            case "dimension":
-              throw s.rt.error("Error", 3754);
-            case "missing":
-              throw s.rt.error("Error", 3663);
-            case "format":
-              // AIR's message for it changed at SWF 19.
-              throw s.rt.error("Error", s.rt.swfVersion >= 19 ? 3763 : 3606, error.sampler);
-          }
+        return;
+      }
+
+      const indices = buffers.get(object);
+      if (!indices || indices.disposed || indices.owner !== (this as unknown as AsObject)) {
+        if (checking) {
+          throw s.rt.error("Error", 3601);
         }
 
-        throw error;
+        return;
+      }
+      // With error checking off AIR accepts a draw while the buffer awaits its clear.
+      if (entry.backWidth && (entry.target || !entry.pendingBackBuffer)) {
+        entry.backend.draw(indices.value, first, count);
       }
     }
 
@@ -737,7 +731,11 @@ export function registerContext(natives: avm2.Natives, s: Scripting, bindings: B
     }
 
     present(): void {
-      const entry = state(this as unknown as AsObject);
+      const entry = checkedState(this as unknown as AsObject);
+      if (!entry) {
+        return;
+      }
+
       entry.compressedTarget = false;
       resetOutputs(entry);
       // AIR returns to the back buffer even when the following validation fails.

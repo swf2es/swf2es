@@ -2,11 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   Context3DError,
+  type Context3DErrorReason,
   type Profile,
   type ProgramType,
-  SamplerBiasError,
   translate,
 } from "@swf2es/context3d";
+
+function refused(run: () => unknown, reason: Context3DErrorReason): void {
+  assert.throws(run, (error) => {
+    assert.ok(error instanceof Context3DError);
+    assert.equal(error.reason, reason);
+    return true;
+  });
+}
 
 function mov(fragment = false): Uint8Array {
   const bytes = new Uint8Array(31);
@@ -77,27 +85,25 @@ test("indirect sources reject unverified stages, offsets, register types and res
   const valid = mov();
   new DataView(valid.buffer).setUint32(19, 0x80000001, true);
   translate(valid, "vertex");
-  for (const [offset, value] of [
-    [15, 8],
-    [19, 0],
-    [19, 2],
-    [20, 3],
-    [20, 16],
-    [21, 4],
-    [22, 129],
-    [22, 1],
-    [22, 0],
-  ]) {
+  const mutations: [number, number, Context3DErrorReason][] = [
+    [15, 8, "agalAttributeIndex"],
+    [19, 0, "agalIndirectRegister"],
+    [19, 2, "agalIndirectRegister"],
+    [20, 3, "agalIndirectSource"],
+    [20, 16, "agalReserved"],
+    [21, 4, "agalReserved"],
+    [22, 129, "agalReserved"],
+    [22, 1, "agalReserved"],
+    [22, 0, "agalSourceEncoding"],
+  ];
+  for (const [offset, value, reason] of mutations) {
     const bytes = valid.slice();
     bytes[offset] = value;
     // With no indirect flag the nonzero offset is still invalid.
     if (offset === 22 && value === 0) {
       bytes[17] = 1;
     }
-    assert.throws(
-      () => translate(initialized(bytes, "vertex"), "vertex"),
-      `byte ${offset}: ${value}`,
-    );
+    refused(() => translate(initialized(bytes, "vertex"), "vertex"), reason);
   }
   for (const [type, limit] of [
     [0, 8],
@@ -112,7 +118,7 @@ test("indirect sources reject unverified stages, offsets, register types and res
     assert.throws(() => translate(initialized(bytes, "vertex"), "vertex"));
   }
   valid[6] = 1;
-  assert.throws(() => translate(valid, "fragment"), /indirect constant/);
+  refused(() => translate(valid, "fragment"), "agalIndirect");
 });
 
 test("indirect matrix rows advance the offset without advancing the index register", () => {
@@ -129,11 +135,11 @@ test("indirect matrix rows advance the offset without advancing the index regist
     assert.doesNotMatch(result.source, /t8/);
     if (opcode !== 0x18) {
       bytes[13] = 5;
-      assert.throws(() => translate(computation(bytes, "vertex"), "vertex"), /matrix/);
+      refused(() => translate(computation(bytes, "vertex"), "vertex"), "agalVectorMask");
       bytes[13] = 7;
     }
     bytes[26] = 0xc6;
-    assert.throws(() => translate(computation(bytes, "vertex"), "vertex"), /matrix/);
+    refused(() => translate(computation(bytes, "vertex"), "vertex"), "agalMatrixSwizzle");
   }
 });
 
@@ -277,14 +283,14 @@ test("temporary matrix spans are bounded independently of constant registers", (
       }
       if (rows === 3) {
         bytes[13] = 5;
-        assert.throws(() => translate(computation(bytes, stage), stage), /Unsupported AGAL matrix/);
+        refused(() => translate(computation(bytes, stage), stage), "agalVectorMask");
         bytes[13] = 7;
       }
       bytes[23]++;
-      assert.throws(() => translate(computation(bytes, stage), stage), /Invalid AGAL temporary/);
+      refused(() => translate(computation(bytes, stage), stage), "agalTemporaryIndex");
       bytes[23]--;
       bytes[26] = 0xc6;
-      assert.throws(() => translate(computation(bytes, stage), stage), /Unsupported AGAL matrix/);
+      refused(() => translate(computation(bytes, stage), stage), "agalMatrixSwizzle");
     }
   }
 });
@@ -358,34 +364,45 @@ test("2D texture samplers preserve filtering/wrapping and reject unsupported enc
     view.setUint32(27, flags, true);
     translate(bytes, "fragment");
   }
-  for (const flags of [6, 0x2005, 0x10005, 0x20005, 0x80005, 0x400005, 0x3000005, 0x4000005]) {
+  const mutations: [number, Context3DErrorReason][] = [
+    [6, "agalSamplerOperand"],
+    [0x2005, "agalSamplerDimension"],
+    [0x10005, "agalSampler"],
+    [0x20005, "agalSampler"],
+    [0x80005, "agalSampler"],
+    [0x400005, "agalSamplerWrap"],
+    [0x3000005, "agalSamplerMip"],
+    [0x4000005, "agalSamplerMip"],
+  ];
+  for (const [flags, reason] of mutations) {
     view.setUint32(27, flags, true);
-    assert.throws(() => translate(bytes, "fragment"), /AGAL sampler/);
+    refused(() => translate(bytes, "fragment"), reason);
   }
   for (let filter = 6; filter < 16; filter++) {
     view.setUint32(27, 5 | (filter << 28), true);
-    assert.throws(() => translate(bytes, "fragment"), /AGAL sampler filter/);
+    refused(() => translate(bytes, "fragment"), "agalSamplerFilter");
   }
   view.setUint32(27, 5, true);
-  for (const index of [8, 0x1000000, 0xff000007]) {
-    view.setUint32(23, index, true);
-    assert.throws(() => translate(bytes, "fragment"), /AGAL sampler/);
-  }
+  view.setUint32(23, 8, true);
+  refused(() => translate(bytes, "fragment"), "agalSamplerIndex");
+  // A sampler's swizzle is not read.
+  view.setUint32(23, 0xff000007, true);
+  assert.equal(translate(bytes, "fragment").samplers[0].index, 7);
   view.setUint32(23, 0, true);
   bytes[6] = 0;
-  assert.throws(() => translate(bytes, "vertex"), /Unsupported AGAL sampler/);
+  refused(() => translate(bytes, "vertex"), "agalFragmentOnly");
   bytes[6] = 1;
   const doubled = new Uint8Array(55);
   doubled.set(bytes);
   doubled.set(bytes.subarray(7), 31);
   doubled[14] = 2;
   new DataView(doubled.buffer).setUint32(51, 0x10000005, true);
-  assert.throws(() => translate(doubled, "fragment"), /Conflicting AGAL sampler/);
+  refused(() => translate(doubled, "fragment"), "agalSamplerReuse");
   new DataView(doubled.buffer).setUint32(51, 0x01000005, true);
-  assert.throws(() => translate(doubled, "fragment"), /Conflicting AGAL sampler/);
+  refused(() => translate(doubled, "fragment"), "agalSamplerReuse");
   new DataView(doubled.buffer).setUint32(27, 0x20000005, true);
   new DataView(doubled.buffer).setUint32(51, 0x30000005, true);
-  assert.throws(() => translate(doubled, "fragment"), /Conflicting AGAL sampler/);
+  refused(() => translate(doubled, "fragment"), "agalSamplerReuse");
 });
 
 test("unary math validates unused operands and three-lane vector destinations", () => {
@@ -396,25 +413,26 @@ test("unary math validates unused operands and three-lane vector destinations", 
       const view = new DataView(bytes.buffer);
       view.setUint32(7, opcode, true);
       bytes[13] = 7;
+      bytes[19] = 1;
+      refused(() => translate(computation(bytes, stage), stage), "agalConstants");
+      bytes[19] = fragment ? 4 : 0;
       translate(computation(bytes, stage), stage);
       bytes[23] = 1;
-      assert.throws(
-        () => translate(computation(bytes, stage), stage),
-        /Nonempty unused AGAL source/,
-      );
+      refused(() => translate(computation(bytes, stage), stage), "agalUnusedSource");
       bytes[23] = 0;
       bytes[22] = 128;
-      assert.throws(
+      refused(
         () => translate(computation(bytes, stage), stage),
-        /Unsupported AGAL (source encoding|indirect constant)/,
+        fragment ? "agalIndirect" : "agalIndirectRegister",
       );
     }
     for (const opcode of [0x0e, 0x11]) {
       const bytes = opcode === 0x11 ? binary(opcode, 1, fragment) : mov(fragment);
       new DataView(bytes.buffer).setUint32(7, opcode, true);
-      assert.throws(() => translate(computation(bytes, stage), stage), /vector write mask/);
+      bytes[19] = fragment ? 4 : 0;
+      refused(() => translate(computation(bytes, stage), stage), "agalVectorMask");
       bytes[13] = 2;
-      assert.throws(() => translate(computation(bytes, stage), stage), /vector write mask/);
+      refused(() => translate(computation(bytes, stage), stage), "agalVectorMask");
       bytes[13] = 7;
       translate(computation(bytes, stage), stage);
     }
@@ -445,7 +463,7 @@ test("discard validates its destination, stage, source and unused operand", () =
     assert.throws(() => translate(changed, "fragment"));
   }
   bytes[6] = 0;
-  assert.throws(() => translate(bytes, "vertex"), /Invalid AGAL discard/);
+  refused(() => translate(bytes, "vertex"), "agalFragmentOnly");
 });
 
 test("comparisons support both stages and validate the constant bank", () => {
@@ -458,7 +476,7 @@ test("comparisons support both stages and validate the constant bank", () => {
     }
 
     bytes[23] = 128;
-    assert.throws(() => translate(bytes, "vertex"), /constant/);
+    refused(() => translate(bytes, "vertex"), "agalConstantIndex");
     const fragment = binary(opcode, 27, true);
     const result = translate(fragment, "fragment");
     assert.deepEqual(result.constants, [27]);
@@ -467,7 +485,7 @@ test("comparisons support both stages and validate the constant bank", () => {
     }
 
     fragment[23] = 28;
-    assert.throws(() => translate(fragment, "fragment"), /constant/);
+    refused(() => translate(fragment, "fragment"), "agalConstantIndex");
   }
 });
 
@@ -511,7 +529,7 @@ test("samplers read RGBA, DXT1 or DXT5, and a slot reads one", () => {
   doubled.set(bytes.subarray(7), 31);
   doubled[14] = 2;
   new DataView(doubled.buffer).setUint32(51, 0x205, true);
-  assert.throws(() => translate(doubled, "fragment"), /Conflicting AGAL sampler/);
+  refused(() => translate(doubled, "fragment"), "agalSamplerReuse");
 });
 
 test("cube samplers use three coordinates and cannot share a slot with 2D samplers", () => {
@@ -532,10 +550,10 @@ test("cube samplers use three coordinates and cannot share a slot with 2D sample
   doubled.set(bytes.subarray(7), 31);
   doubled[14] = 2;
   new DataView(doubled.buffer).setUint32(51, 0x12000005, true);
-  assert.throws(() => translate(doubled, "fragment"), /Conflicting AGAL sampler/);
+  refused(() => translate(doubled, "fragment"), "agalSamplerReuse");
 });
 
-test("ignoresampler preserves dimensionality and cannot silently conflict within a shader", () => {
+test("ignoresampler preserves dimensionality, for every read of its sampler", () => {
   for (const cube of [false, true]) {
     const bytes = mov(true);
     const view = new DataView(bytes.buffer);
@@ -552,11 +570,12 @@ test("ignoresampler preserves dimensionality and cannot silently conflict within
     doubled[14] = 2;
     doubled[14] = 2;
     translate(doubled, "fragment");
+    // The flag alone may differ between reads of a sampler.
     doubled[53] ^= 4;
-    assert.throws(() => translate(doubled, "fragment"), /Conflicting AGAL sampler/);
+    assert.equal(translate(doubled, "fragment").samplers[0].ignore, true);
     for (const bit of [0x10000, 0x20000, 0x80000]) {
       view.setUint32(27, 0x40005 | bit, true);
-      assert.throws(() => translate(bytes, "fragment"), /sampler encoding/);
+      refused(() => translate(bytes, "fragment"), "agalSampler");
     }
   }
 });
@@ -593,36 +612,27 @@ test("sampler bias is signed eighths, independent of sampler flags and register 
     doubled[14] = 2;
     assert.equal(translate(doubled, "fragment").samplers.length, 1);
     doubled[49] = 128;
-    assert.throws(() => translate(doubled, "fragment"), SamplerBiasError);
+    refused(() => translate(doubled, "fragment"), "agalSamplerReuse");
     doubled[47] = 6;
     assert.deepEqual(
       translate(doubled, "fragment").samplers.map((s) => s.bias),
       [15.875, -16],
     );
-    doubled[50] = 1;
-    assert.throws(() => translate(doubled, "fragment"), /Unsupported AGAL sampler/);
+    doubled[47] = 8;
+    refused(() => translate(doubled, "fragment"), "agalSamplerIndex");
   }
 });
 
 test("AIR rejects unwritten temporary lanes and incomplete outputs during upload", () => {
   const untouched = mov();
   untouched[19] = 2;
-  assert.throws(
-    () => translate(untouched, "vertex"),
-    (error) => error instanceof Context3DError && error.reason === "agalTemporaryRead",
-  );
+  refused(() => translate(untouched, "vertex"), "agalTemporaryRead");
   const partial = mov();
   partial[13] = 3;
-  assert.throws(
-    () => translate(partial, "vertex"),
-    (error) => error instanceof Context3DError && error.reason === "agalVertexOutput",
-  );
+  refused(() => translate(partial, "vertex"), "agalVertexOutput");
   const color = mov(true);
   color[13] = 3;
-  assert.throws(
-    () => translate(color, "fragment"),
-    (error) => error instanceof Context3DError && error.reason === "agalColorMask",
-  );
+  refused(() => translate(color, "fragment"), "agalColorMask");
 });
 
 /** A program of `version` for `stage`: its rows of six words each. */
@@ -658,7 +668,7 @@ test("each profile takes the AGAL versions AIR gives it, version 0 as 1", () => 
       if (version <= newest) {
         run();
       } else {
-        assert.throws(run, (e) => e instanceof Context3DError && e.reason === "agalProfileVersion");
+        refused(run, "agalProfileVersion");
       }
     }
   }
