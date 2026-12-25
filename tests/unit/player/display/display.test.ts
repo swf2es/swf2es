@@ -994,19 +994,6 @@ test("the walks' kept lists follow every clip, container and button that comes, 
       what,
     );
   };
-  // Ends leave a clip out with all it holds.
-  const checkEnds = (top: Container, what: string) => {
-    const { items, ends } = walkList(top);
-    for (let i = 0; i < items.length; i++) {
-      for (let k = i + 1; k < ends[i]; k++) {
-        assert.ok(items[i].encloses(items[k]), what);
-      }
-
-      if (ends[i] < items.length) {
-        assert.ok(!items[i].encloses(items[ends[i]]), what);
-      }
-    }
-  };
   // A 32-bit LCG, so that the run is the same every time.
   let seed = 11;
   const random = (n: number) => {
@@ -1091,7 +1078,6 @@ test("the walks' kept lists follow every clip, container and button that comes, 
       for (const top of [stage as Container, some]) {
         same(walkList(top).items, walked(top, []), `step ${step}`);
         same(listed(top, []), advanced(top, []), `step ${step}, through buttons`);
-        checkEnds(top, `step ${step}, ends`);
       }
     }
   }
@@ -1117,8 +1103,8 @@ test("the walks' kept lists follow every clip, container and button that comes, 
   );
 });
 
-test("the walks' lists are made again in the arrays they had, holding none that left", () => {
-  // A busy movie's list is made again every frame: new arrays each time were most of what its
+test("the walks' lists are made again in the array they had, holding none that left", () => {
+  // A busy movie's list is made again every frame: a new array each time was most of what its
   // walks allocated.
   const tags: Uint8Array[] = [
     w.sprite(3, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
@@ -1129,14 +1115,13 @@ test("the walks' lists are made again in the arrays they had, holding none that 
 
   const { root, stage } = movie(tags);
   const first = walkList(stage as Container);
-  const { items, ends } = first;
+  const { items } = first;
   const length = items.length;
   const gone = root.children[root.children.length - 1];
   root.removeChild(gone);
   const again = walkList(stage as Container);
   assert.equal(again, first);
   assert.equal(again.items, items);
-  assert.equal(again.ends, ends);
   assert.equal(items.length, length - 1);
   assert.ok(!items.includes(gone));
 

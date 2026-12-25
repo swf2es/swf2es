@@ -42,7 +42,7 @@ export class Container extends DisplayObject {
   /**
    * The clips and buttons the frame's walks visit at and under it, in
    * their order, kept while no clip or container comes or goes below it
-   * (walkList), and its arrays after, to be made again in; null where it
+   * (walkList), and its array after, to be made again in; null where it
    * has never been long enough to keep.
    */
   walk: WalkList | null = null;
