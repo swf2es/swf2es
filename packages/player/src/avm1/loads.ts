@@ -444,10 +444,11 @@ export class MovieLoads {
    * A load's answer began: what its clip got while it waited goes, or what
    * a level showed until now, with an unload event again; it is the load's,
    * by its URL, still of no frames and of -1 bytes until some come; and
-   * onLoadStart (Flash Player 32 and adl, over HTTP). False where the load
-   * went no further: its clip was removed, or a listener ended it.
+   * onLoadStart, but for one that `failed` (Flash Player 32 and adl, over
+   * HTTP). False where the load went no further: its clip was removed, or a
+   * listener ended it.
    */
-  private begin(load: MovieLoad): boolean {
+  private begin(load: MovieLoad, failed = false): boolean {
     const target = load.target;
     // A load gives its clip to scripts, listeners or none: references keep the path it has now.
     const face = give(target) ?? undefined;
@@ -472,7 +473,10 @@ export class MovieLoads {
     const loading = new Avm1Swf(null, null, version, load.url, 0);
     loading.loading = { loaded: 0, total: -1 };
     this.movie.fill(target, loading, NO_FRAMES);
-    this.tell(load, "onLoadStart", [face]);
+    if (!failed) {
+      this.tell(load, "onLoadStart", [face]);
+    }
+
     if (load.status !== "pending" || this.movie.removed(target)) {
       load.status = "done";
       return false;
@@ -485,7 +489,7 @@ export class MovieLoads {
    * A load's bytes arrived, between frames: begun, where it was not as
    * they came (begin); then the SWF or image takes its place, or an empty
    * one where the bytes are neither, with onLoadProgress, where the last
-   * piece did not tell it, and onLoadComplete, or onLoadError where
+   * piece did not tell it, and onLoadComplete, or onLoadError alone where
    * nothing came. A clip removed meanwhile takes nothing, and nothing is
    * told; one a listener removes or unloads is told no more.
    */
@@ -512,7 +516,7 @@ export class MovieLoads {
       return;
     }
 
-    if (!load.started && !this.begin(load)) {
+    if (!load.started && !this.begin(load, arrived.type === "failed")) {
       load.status = "done";
       return;
     }
