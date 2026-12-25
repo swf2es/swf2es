@@ -1258,8 +1258,9 @@ the corpus, where it is not what Ruffle does:
   only for `createEmptyMovieClip`'s. `attachMovie`, like
   `duplicateMovieClip`, gives a SWF 5 nothing back.
 - `onConstruct` runs for the timeline's clips too, one MovieClip's
-  prototype has also for those of no class and no clip actions; a SWF 5's
-  clips have none, and take no class, whichever SWF registered it.
+  prototype has also for those of no class and no clip actions, but not
+  for a level's root; a SWF 5's clips have none, and take no class,
+  whichever SWF registered it.
 - A clip with clip actions, of whatever events, gets its `load` as it
   enters its first frame: queued before the frame's actions, its `load`
   clip events and then `onLoad`, looked up as it runs, whoever assigned it

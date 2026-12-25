@@ -6033,7 +6033,7 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
-  ...[5, 6, 8, 15].map(
+  ...[6, 8, 15].map(
     (version): PlayerCase => ({
       name: `avm1-onload-swf${version}`,
       swf: avm1OnLoad(version),

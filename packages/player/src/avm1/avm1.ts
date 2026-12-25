@@ -1635,8 +1635,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     // Placed by a timeline, its class's constructor and its construct events wait too;
-    // a script constructs what it makes itself.
-    if (d === this.scriptClips.scripted) {
+    // a script constructs what it makes itself, and a level's root nothing does, not even
+    // for MovieClip.prototype's onConstruct (Flash Player 32).
+    if (d === this.scriptClips.scripted || this.levelNumbers.has(d)) {
       return;
     }
 
@@ -1646,7 +1647,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     if (
       this.exported(d) ||
       constructBlocks(native).length > 0 ||
-      (version > 5 && avm1.find(face, "onConstruct", version) !== undefined)
+      avm1.find(face, "onConstruct", version) !== undefined
     ) {
       this.queue.enqueue(CONSTRUCT, new Queued(CONSTRUCTION, d));
     }
