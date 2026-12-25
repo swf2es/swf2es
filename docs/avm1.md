@@ -2095,7 +2095,10 @@ as for its loads.
 Each movie's import makes its own copy from bytes read once, as Ruffle
 makes a movie of each import, so the copy goes with the movie that
 imported it, and another movie's import of the same SWF runs its
-#initclip again.
+#initclip again. Of its images only those its exports are or show are
+decoded (`avm1/exported.ts`): as no root of it is made, nothing else in
+it can come to be shown, and a shared library may be mostly images its
+importer never names.
 
 What a name finds is one rule (`Avm1Swf.lookup`), which Flash Player 32's
 projector and adl share, in SWF 5 to 8 without regard to case:

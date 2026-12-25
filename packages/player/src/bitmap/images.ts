@@ -7,6 +7,7 @@
 import {
   type BitmapCharacter,
   type BitmapPixels,
+  type Character,
   INVALID_PIXELS,
   type Library,
 } from "../display/timeline.js";
@@ -246,10 +247,14 @@ export function hasUndecoded(library: Library): boolean {
   return false;
 }
 
-/** Decode every image of `library` not yet decoded, all at once. */
-export async function decodeImages(library: Library, decode: ImageDecode | null): Promise<void> {
+/** Decode every image of `library` not yet decoded, or of `characters` of it alone, all at once. */
+export async function decodeImages(
+  library: Library,
+  decode: ImageDecode | null,
+  characters: Iterable<Character> = library.characters.values(),
+): Promise<void> {
   const pending: Promise<void>[] = [];
-  for (const character of library.characters.values()) {
+  for (const character of characters) {
     // A lossless bitmap's pixels are inflated when asked for: never here.
     if (character.type === "bitmap" && character.definition.type === "image" && !character.pixels) {
       pending.push(decodeOne(character, decode));

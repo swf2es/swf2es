@@ -315,6 +315,83 @@ test("a name two libraries have, which the importer imports of neither, is the f
   assert.deepEqual(lines.sort(), ["a of one", "b of deep"]);
 });
 
+test("of an imported SWF's images, those its exports are or show are decoded", async () => {
+  // A GIF by its first bytes, told by its last.
+  const image = (id: number) =>
+    w.tag(21, Uint8Array.from([id, 0, 0x47, 0x49, 0x46, 0x38, id]), true);
+  const fill = (bitmap: number) => ({ bitmap, type: 0x41 as const });
+  const corners: w.PathCommand[] = [
+    { move: [0, 0] },
+    { line: [200, 0] },
+    { line: [200, 200] },
+    { line: [0, 0] },
+  ];
+  const filled = (id: number, bitmap: number) =>
+    w.shape({
+      id,
+      bounds: [0, 200, 0, 200],
+      fills: [fill(bitmap)],
+      paths: [{ fill1: 1, commands: corners }],
+    });
+  const sprite = (id: number, ...frames: number[]) =>
+    w.sprite(id, frames.length, [
+      ...frames.flatMap((character, i) => [w.place({ depth: i + 1, character }), w.showFrame()]),
+      w.end(),
+    ]);
+  const library = movie([
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(image),
+    filled(12, 2),
+    w.morphShape({
+      id: 13,
+      startBounds: [0, 200, 0, 200],
+      endBounds: [0, 200, 0, 200],
+      fills: [fill(3)],
+      start: [{ fill1: 1, commands: corners }],
+      end: [corners],
+    }),
+    filled(14, 4),
+    w.button2Records(24, [{ states: 2, character: 14 }]),
+    w.shape({
+      id: 15,
+      version: 4,
+      bounds: [0, 200, 0, 200],
+      fills: [],
+      lines: [{ width: 20, color: 0, fill: fill(5) }],
+      paths: [{ fill1: 0, line: 1, commands: corners }],
+    }),
+    filled(17, 7),
+    filled(18, 8),
+    // Its last frames' characters, a clip in it, and what that places.
+    sprite(20, 12, 13),
+    sprite(21, 24, 20, 15),
+    // On the root, which an import makes none of, and in a clip nothing exports.
+    w.place({ depth: 1, character: 17 }),
+    sprite(22, 18),
+    w.exportAssets([
+      [1, "picture"],
+      [21, "clip"],
+    ]),
+  ]);
+  const decoded: number[] = [];
+  const { player, lines } = importing(
+    movie([
+      w.importAssets("library.swf", [[9, "clip"]]),
+      as1(`var c = attachMovie("clip", "c", 1); trace(typeof c + " " + c._totalframes);`),
+    ]),
+    { "library.swf": library },
+    {
+      decodeImage: async (data) => {
+        decoded.push(data[data.length - 1]);
+        return { width: 1, height: 1, rgba: new Uint8Array(4) };
+      },
+    },
+  );
+  await player.start();
+
+  assert.deepEqual(lines, ["movieclip 3"]);
+  assert.deepEqual(decoded.sort(), [1, 2, 3, 4, 5]);
+});
+
 test("a library with none of the names an import asks for is not used at all", async () => {
   const library = movie([
     w.sprite(2, 1, [w.showFrame(), w.end()]),
