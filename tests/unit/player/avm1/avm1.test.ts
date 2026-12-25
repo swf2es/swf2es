@@ -962,7 +962,7 @@ test("a goto loop through a frame with a ScriptLimits times out, its timeout cou
   assert.ok(!looped.lines.includes("three"));
 });
 
-test("the timers fire between frames by the frame clock, the earliest first, getTimer counting frames", async () => {
+test("the timers fire by the frame clock, those as long as a frame with one, getTimer counting frames", async () => {
   const swf = w.swf({
     version: 6,
     width: 10,
@@ -993,7 +993,8 @@ trace("frame 1 " + getTimer());`,
     "frame 1 0",
     "tick b1 100",
     "frame 2 100",
-    "timeout a 150",
+    // The first frame it is due by, the time that frame's, as in Flash Player 32.
+    "timeout a 200",
     "tick b2 200",
     "frame 3 200",
     "tick b3 300",

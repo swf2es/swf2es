@@ -149,6 +149,25 @@ test("Sound plays an exported sound under its transform, and hears its end with 
   ]);
 });
 
+test("a clip that onSoundComplete's code removes is gone once it returns, with no unload", async () => {
+  // As Flash Player 32's projector has it, and the other callbacks (callbacks.test.ts).
+  const { lines } = await play(
+    soundSwf(
+      `var r = _root; r.createEmptyMovieClip("v", 1); r.v.onUnload = function () { trace("unload"); };
+      var s = new Sound(), t = new Sound();
+      s.attachSound("beep"); t.attachSound("beep");
+      s.onSoundComplete = function () { r.v.removeMovieClip(); trace("first " + (r.v != undefined)); };
+      t.onSoundComplete = function () { trace("second " + (r.v != undefined)); };
+      s.start(); t.start();`,
+      {},
+    ),
+  );
+  assert.deepEqual(
+    lines.map((line) => line.slice(3)),
+    ["first true", "second false"],
+  );
+});
+
 test("a clip's Sound sets the clip's transform, and stop() stops what plays under it", async () => {
   const { log, lines } = await play(
     soundSwf(

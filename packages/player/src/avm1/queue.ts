@@ -70,7 +70,7 @@ export class ActionQueue {
   private readonly queues: Queued[][] = [[], [], [], []];
   private readonly heads = [0, 0, 0, 0];
   /** Whether the queue is running, which a function's return runs the earlier passes of. */
-  private running = false;
+  running = false;
   /** The pass of the action the queue runs, and the pass `next` last took from. */
   priority = NORMAL;
   private taken = NORMAL;

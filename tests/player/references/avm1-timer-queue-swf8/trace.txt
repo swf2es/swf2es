@@ -1,0 +1,73 @@
+clip load placed
+frame 1 of placed
+ef 1
+frame 1 of fn
+clip load ev
+frame 1 of ev
+frame 1 of kid
+clip load ev
+frame 1 of ev
+ef 2
+ef 3
+one
+removed fn+ ev+ in+ tl+ made- gone to-
+two fn- ev- in- tl- made- gone to-
+frame 1 of made
+frame 3 of tl
+later fn- ev- in- tl- made+ gone to+
+ef 4
+ef 5
+frame 1 of fn
+clip load ev
+frame 1 of ev
+frame 1 of kid
+clip load ev
+frame 1 of ev
+ef 6
+ef 7
+replacing
+replaced fn+ ev+ in+ tl+ made- gone to-
+two fn- ev- in- tl+ made- gone to-
+frame 1 of fn2
+frame 1 of ev2
+frame 1 of in2
+later fn- ev- in- tl+ made- gone to- +++
+ef 8
+clip unload ev
+ef 9
+frame 1 of fn
+clip load ev
+frame 1 of ev
+frame 1 of kid
+clip load ev
+frame 1 of ev
+ef 10
+ef 11
+removed fn+ ev+ in+ tl+ made- gone to-
+onUnload fn
+clip unload ev
+onUnload in holder
+clip unload ev
+frame 3 of tl
+after the frame fn- ev- in- tl- made- gone to+
+ef 12
+frame 1 of fn
+clip load ev
+frame 1 of ev
+frame 1 of kid
+clip load ev
+frame 1 of ev
+ef 13
+ef 14
+long
+removed fn+ ev+ in+ tl+ made- gone to-
+two fn- ev- in- tl- made- gone to-
+ef 15
+frame 1 of made
+frame 3 of tl
+made enters
+ef 16
+ticks enters
+made enters
+ef 17
+ticks enters
