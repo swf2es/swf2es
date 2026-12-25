@@ -218,3 +218,39 @@ test("without a browser's canvas, the default decoder is Wuffs' (@swf2es/native/
   );
   assert.equal(await decodeImage(Uint8Array.of(1, 2, 3), "jpeg"), null);
 });
+
+test("the default decoder's buffers become the pixels, and a host's are left as they were", async () => {
+  const cases = pngCases().filter((c) => c.width * c.height > 0);
+  const definitions = cases.map(
+    (c, i): Bitmap => ({
+      id: i + 1,
+      type: "image",
+      format: "png",
+      data: writePng(c).png,
+      alpha: null,
+      opaque: false,
+    }),
+  );
+  const own = library(definitions);
+  await decodeImages(own.library, decodeImage);
+
+  const given: DecodedImage[] = [];
+  const host = library(definitions.map((d) => ({ ...d })));
+  await decodeImages(host.library, async (data, format) => {
+    const image = await decodeImage(data, format);
+    if (image) {
+      given.push({ ...image, rgba: image.rgba.slice() });
+      given.push(image);
+    }
+
+    return image;
+  });
+
+  assert.deepEqual(
+    host.characters.map((c) => c.pixels?.pixels),
+    own.characters.map((c) => c.pixels?.pixels),
+  );
+  for (let i = 0; i < given.length; i += 2) {
+    assert.deepEqual(given[i + 1].rgba, given[i].rgba);
+  }
+});

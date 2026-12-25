@@ -1,5 +1,5 @@
 // ImportAssets and ImportAssets2 in an AVM1 SWF: the SWFs it imports from,
-// fetched, read and their images decoded before its first frame, theirs
+// fetched, read and the images they export decoded before its first frame, theirs
 // with them, then given to its VM (Avm1.installImports), where an imported
 // clip plays its own SWF's actions.
 //
@@ -21,6 +21,7 @@ import { type Library, readLibrary } from "../display/timeline.js";
 import { type ImportEdge, type Imported, readImportGraph, walkImports } from "../imports.js";
 import type { CaptureSession } from "../media/capture-session.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
+import { exportedBitmaps } from "./exported.js";
 
 /** An imported SWF and what it imports in turn, which its VM takes first. */
 export interface Avm1Imported extends Imported {
@@ -91,7 +92,8 @@ export class Avm1Imports {
     const library = readLibrary(swf, this.deviceFonts);
     const ready = this.capture?.prepareActions(swf, library.actions);
     const found = this.findModule?.(swf.bytes, library.actions ?? null);
-    await decodeImages(library, this.decodeImage);
+    // Nothing can show the others: a library of many keeps them as its bytes.
+    await decodeImages(library, this.decodeImage, exportedBitmaps(swf, library));
     if (ready || found) {
       await Promise.all([ready, found]);
     }
