@@ -297,8 +297,10 @@ function sinCos(degrees: number): [number, number] {
   return [tableSine(angle), tableSine(angle + QUARTER_TURN)];
 }
 
-/** The sine and cosine of no turn. */
-const UNTURNED: readonly [number, number] = [0, 1];
+/** The last rotation a matrix was made with, and its sine and cosine: a turned clip is scaled more often than it is turned. */
+let lastRotation = 0;
+let lastSine = 0;
+let lastCosine = 1;
 
 /** Degrees into Flash's range, -180 to 180 with both ends kept as given; a NaN stays NaN. */
 export function normalizeDegrees(degrees: number): number {
@@ -987,8 +989,19 @@ export class DisplayObject {
     const x = fixedScale(this._scaleX);
     const y = fixedScale(this._scaleY);
     const rotation = this._rotation || 0;
-    const [sinR, cosR] = rotation === 0 ? UNTURNED : sinCos(rotation);
-    const [sinQ, cosQ] = this._skew === 0 ? [sinR, cosR] : sinCos(rotation + this._skew);
+    if (rotation !== lastRotation) {
+      [lastSine, lastCosine] = sinCos(rotation);
+      lastRotation = rotation;
+    }
+
+    const sinR = lastSine;
+    const cosR = lastCosine;
+    let sinQ = sinR;
+    let cosQ = cosR;
+    if (this._skew !== 0) {
+      [sinQ, cosQ] = sinCos(rotation + this._skew);
+    }
+
     this.matrix = {
       a: term(x, cosR),
       b: term(x, sinR),
