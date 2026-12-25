@@ -217,7 +217,8 @@ list, and not by the face the host found for it: a movie's lines are as
 high on a machine without Arial, with a provider of the application's own
 and in node with none, so that its layout is the same everywhere. Any other
 font, and a size past 127, has the host's heights. The face's own ascent
-stays the one its glyphs are rasterized by.
+stays the one its glyphs are rasterized by, each run placed by its baseline,
+which is the line's, on a whole canvas pixel as Flash has it.
 
 `text-device-heights` holds AS3's `getLineMetrics`, `textHeight`,
 `maxScrollV` and `bottomScrollV` to adl's, and `avm1-device-heights` AVM1's

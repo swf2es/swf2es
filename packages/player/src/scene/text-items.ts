@@ -52,7 +52,8 @@ const WHITE = 0xffffffff;
 /**
  * A device text run drawn: its glyphs' quads in the atlas of its
  * generation, at their pens, or its texture rasterized, with its size and
- * left overhang in texels; and the style, metrics and resolution it was
+ * where its pen starts in it, `left` texels in and its baseline `up` down;
+ * and the style, metrics and resolution it was
  * asked for, which find it again among the runs of its text: its glyphs'
  * by the resolution they are placed at, its texture's by the scale it was
  * rasterized at (deviceRasterScale).
@@ -67,6 +68,7 @@ interface DeviceRun {
   width: number;
   height: number;
   left: number;
+  up: number;
   /**
    * Texels a text pixel it is drawn at; 0 for a texture drawn a texel a
    * canvas pixel at any resolution its scale is asked for.
@@ -194,18 +196,20 @@ export class TextItems {
         return;
       }
 
-      // A texel a canvas pixel, the run's origin `left` texels in, past its overhang; on a whole
-      // canvas pixel, which its texels then each cover, not two halves of two.
+      // A texel a canvas pixel, the run's pen `left` texels in, past its overhang, its baseline
+      // `up` down; on a whole canvas pixel, which its texels then each cover, not two halves of
+      // two.
       const k = 1 / (run.resolution || resolution);
       const x = item.x - run.left * k;
+      const y = item.top + item.ascent - run.up * k;
       const a = places[at];
       const b = places[at + 1];
       const c = places[at + 2];
       const d = places[at + 3];
       const tx = places[at + 4];
       const ty = places[at + 5];
-      let x0 = a * x + c * item.top + tx;
-      let y0 = b * x + d * item.top + ty;
+      let x0 = a * x + c * y + tx;
+      let y0 = b * x + d * y + ty;
       if (b === 0 && c === 0 && unit > 0) {
         x0 = Math.round(x0 * unit) / unit;
         y0 = Math.round(y0 * unit) / unit;
@@ -333,6 +337,7 @@ export class TextItems {
 
     let scale = raster;
     let left = 0;
+    let up = 0;
     let width = 0;
     let height = 0;
     let font = "";
@@ -344,11 +349,13 @@ export class TextItems {
         return null;
       }
 
-      // One texel spare around the ink, including any left overhang.
+      // One texel spare around the ink, including any left overhang and what is taller than the
+      // font says, as a letter with two accents.
       left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft)) + 1;
       const right = Math.max(m.width, Math.ceil(m.actualBoundingBoxRight));
       width = Math.ceil(left + right) + 1;
-      height = Math.ceil((item.ascent + item.descent) * scale) + 2;
+      up = Math.ceil(Math.max(item.ascent * scale, m.actualBoundingBoxAscent)) + 1;
+      height = up + Math.ceil(Math.max(item.descent * scale, m.actualBoundingBoxDescent)) + 1;
       const most = Math.max(width, height);
       if (most <= TEXT_MOST) {
         break;
@@ -371,7 +378,7 @@ export class TextItems {
       width,
       height,
       x: left,
-      y: item.ascent * scale + 1,
+      y: up,
       letterSpacing: item.letterSpacing * scale,
       rtl: item.rtl,
     });
@@ -408,6 +415,7 @@ export class TextItems {
       width,
       height,
       left,
+      up,
       resolution: scale === raster ? 0 : scale,
       family: item.family,
       rtl: item.rtl,
@@ -452,8 +460,7 @@ export class TextItems {
       item.italic,
     );
     const key = providerId === 0 ? font : `${providerId}:${font}`;
-    // On the baseline as the rasterized run has it, a texel below its ascent.
-    const baseline = Math.round(item.ascent * resolution) + 1;
+    const up = Math.round(item.ascent * resolution);
     // A quad a character at most, those of no ink left out.
     let positions = new Float32Array(text.length * 8);
     let texels = new Float32Array(text.length * 8);
@@ -474,7 +481,7 @@ export class TextItems {
 
       if (cell) {
         const x = at - cell.left;
-        const y = baseline - cell.up;
+        const y = up - cell.up;
         quad(positions, quads, x, y, cell.width, cell.height);
         quad(texels, quads, cell.x, cell.y, cell.width, cell.height);
         quads++;
@@ -519,6 +526,7 @@ export class TextItems {
       width: 0,
       height: 0,
       left: 0,
+      up,
       resolution,
       family: item.family,
       rtl: item.rtl,

@@ -111,6 +111,68 @@ test("standalone snapshots release old glyph quads and whole runs without a stag
   }
 });
 
+test("device text's ink is on the baseline its line gives, whatever the face's ascent, and whole", async () => {
+  // Ink from `up` above the pen's baseline to it, in a face whose own ascent is 10.86 of 12, as a
+  // host that does not round has Arial's.
+  let up = 9;
+  const scaled = (font: string, pixels: number) =>
+    (pixels * Number(/([\d.]+)px/.exec(font)?.[1])) / 12;
+  const fonts = {
+    measureText: (font: string, text: string) => ({
+      width: scaled(font, 6 * text.length),
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: scaled(font, 6),
+      actualBoundingBoxAscent: scaled(font, up),
+      actualBoundingBoxDescent: 0,
+      fontBoundingBoxAscent: scaled(font, 10.86),
+      fontBoundingBoxDescent: scaled(font, 2.54),
+    }),
+    rasterize: (font: string, _text: string, box: { width: number; height: number; y: number }) => {
+      const pixels = new Uint8Array(box.width * box.height * 4);
+      const top = box.y - scaled(font, up);
+      assert.ok(top >= 0 && box.y <= box.height, "the ink is inside the box");
+      pixels.fill(255, top * box.width * 4, box.y * box.width * 4);
+      return pixels;
+    },
+  };
+  /** The rows of `x` that have ink, the first and the one past the last. */
+  const ink = (image: Uint32Array, width: number, x: number, from: number, to: number) => {
+    const rows = [];
+    for (let y = from; y < to; y++) {
+      if (image[y * width + x] >>> 24) {
+        rows.push(y);
+      }
+    }
+
+    return [rows[0], (rows.at(-1) ?? Number.NaN) + 1];
+  };
+
+  // Glyphs on the atlas, and a run with a combining mark, 25 pixels further down; 12 pixels of
+  // ink are more than the face's ascent, and reach the line's top.
+  for (const [height, scale] of [
+    [9, 1],
+    [9, 2],
+    [12, 1],
+  ]) {
+    up = height;
+    const drawer = cpuDrawer();
+    const player = new Player(deviceLabels("H", "H\u0301"), null, null, { ...fonts });
+    try {
+      await player.start();
+      const width = 56 * scale;
+      const place = { ...identity, a: scale, d: scale };
+      const image = drawer.snapshot(player.stage, place, width, 48 * scale, 1);
+      // _sans 12 is 12+3 in Flash: baselines at 2 + 12, and 25 more.
+      const rows = [14, 39].map((baseline) => [(baseline - height) * scale, baseline * scale]);
+      assert.deepEqual(ink(image, width, 4 * scale, 0, 25 * scale), rows[0]);
+      assert.deepEqual(ink(image, width, 4 * scale, 25 * scale, 48 * scale), rows[1]);
+    } finally {
+      player.destroy();
+      drawer.destroy();
+    }
+  }
+});
+
 // Each cell is 250 by 250 with its gutters. Only 64 fit at once.
 const FULL_PAGE = Array.from({ length: 64 }, (_, i) => String.fromCharCode(i + 33)).join("");
 
