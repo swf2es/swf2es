@@ -136,9 +136,12 @@ test("a later GameInput only hears new connections, including a replacement in t
 
   const later = rt.construct(input);
   const added: string[] = [];
-  call(later, "addEventListener", "deviceAdded", {
-    $f: (e: avm2.Value) => added.push(get(get(e, "device"), "id")),
-  });
+  call(
+    later,
+    "addEventListener",
+    "deviceAdded",
+    rt.newFunctionObject((e: avm2.Value) => added.push(get(get(e, "device"), "id")), null),
+  );
   player.tick();
   assert.deepEqual(added, []);
   p.id = "Replacement";

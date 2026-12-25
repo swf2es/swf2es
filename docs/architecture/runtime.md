@@ -93,6 +93,15 @@ which a player has not, are in `natives/shell.ts`. playerglobal is the
 player's (`packages/player/src/playerglobal/flash/display/...`, a path per
 package, so a class's file follows from its qualified name).
 
+A native's arguments are coerced to the types its declaration gives, a
+class's (TypeError 1034 for another's instance) as well as a number's, in
+turn and after their count is checked, as avmplus coerces them on entry
+however the native was called. A call the compiler bound has done so
+already and calls the native as it is; the others go through
+`callBound`, or for a setter through a wrapper of its own
+(`installMethod`, `method-factories.ts`), so a native never checks the
+class of a parameter it declares.
+
 The debugger player's error messages are avmplus' own, generated from its `ErrorConstants.cpp` into `messages.ts`, which
 stays MPL-2.0, and Flash Player's own over them, 2000 and up, generated
 into `player-messages.ts` from the table Flash itself prints as

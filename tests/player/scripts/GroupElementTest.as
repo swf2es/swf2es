@@ -97,8 +97,9 @@ package
 			var target:* = g;
 			try
 			{
-				target.setElements(new <TextElement>[a]);
-				trace("subtype", g.elementCount, g.text);
+				// A Vector of a subclass is refused by Flash Player, and here, but taken by AIR.
+				target.setElements(new <ContentElement>[a]);
+				trace("untyped", g.elementCount, g.text);
 				target.setElements(new <Object>[b]);
 			}
 			catch (error:Error)

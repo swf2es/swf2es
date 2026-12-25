@@ -1,6 +1,5 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
-import { coerceArgument, coerceInstance } from "../../display/InteractiveObject.js";
 import { blockOf, contentLength, invalidateLines, invalidateText } from "./ContentElement.js";
 
 type Element = avm2.AsObject;
@@ -90,24 +89,6 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
     return vector;
   }
 
-  function contents(value: avm2.Value): Element[] | null {
-    if (value == null) {
-      return null;
-    }
-
-    // AIR accepts a vector of a ContentElement subclass too. Its elements
-    // are copied out, so the caller's narrower vector is never written.
-    const cls = vectorClass();
-    if (value.$traits !== cls.$it) {
-      const param = value.$traits?.cls?.$param;
-      if (!param || !s.rt.classOf(param).$it.isSubtypeOf(s.rt.classNamed(elementName).$it)) {
-        coerceInstance(s, value, cls);
-      }
-    }
-
-    return value.$a;
-  }
-
   function validate(group: Element, elements: Element[]): void {
     const seen = elements.length > 1 ? new Set<Element>() : null;
     for (const child of elements) {
@@ -148,8 +129,7 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
       return at(this, index);
     }
 
-    getElementIndex(element: Element): number {
-      const child = coerceArgument(s, element, elementName);
+    getElementIndex(child: Element): number {
       return this.$elements?.indexOf(child) ?? -1;
     }
 
@@ -167,7 +147,7 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
     }
 
     setElements(value: avm2.Value): void {
-      const elements = contents(value);
+      const elements: Element[] | null = value?.$a ?? null;
       if (elements !== null) {
         if (elements.length === 0) {
           return;
@@ -201,7 +181,7 @@ export function groupElementNatives(s: Scripting): avm2.Natives {
     }
 
     replaceElements(begin: number, end: number, value: avm2.Value): avm2.Value {
-      const elements = contents(value);
+      const elements: Element[] | null = value?.$a ?? null;
       if (begin === end && !elements?.length) {
         return null;
       }

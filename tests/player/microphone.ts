@@ -30,7 +30,7 @@ const { value, exception } = await withPage(
   const get = (o, key) => rt.getProperty(o, rt.publicName(key));
   const set = (o, key, value) => rt.setProperty(o, rt.publicName(key), value);
   const call = (o, key, ...args) => rt.callProperty(o, rt.publicName(key), ...args);
-  const listen = (o, type, fn) => { const listener = {$f: fn}; call(o, 'addEventListener', type, listener); return () => call(o, 'removeEventListener', type, listener); };
+  const listen = (o, type, fn) => { const listener = rt.newFunctionObject(fn, null); call(o, 'addEventListener', type, listener); return () => call(o, 'removeEventListener', type, listener); };
   const mic = call(rt.classNamed('flash.media::Microphone'), 'getMicrophone');
   const status = [];
   listen(mic, 'status', e => status.push(get(e, 'code')));

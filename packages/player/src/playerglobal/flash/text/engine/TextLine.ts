@@ -6,7 +6,6 @@ import { apply, invert } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
 import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";
-import { coerceArgument } from "../../display/InteractiveObject.js";
 import { wordOnLeft } from "./boundaries.js";
 import { ComposedLine, interval, refreshMirrors } from "./compose.js";
 import { dumpLine, header } from "./dump.js";
@@ -289,8 +288,7 @@ export function textLineNatives(s: Scripting): avm2.Natives {
       return this.$mirrorRegions ?? null;
     }
 
-    getMirrorRegion(value: Value): Value {
-      const mirror = coerceArgument(s, value, "flash.events::EventDispatcher");
+    getMirrorRegion(mirror: Value): Value {
       const regions = this.$mirrorRegions?.$a;
       // AIR reads the mutable vector directly, even when it is null.
       if (!regions) {

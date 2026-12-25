@@ -17,7 +17,7 @@ import type {
 import type { Domain } from "./domain.js";
 import { DynamicProperties } from "./dynamic-properties.js";
 import type { ClassHook, IndexHook, PropertyHook } from "./hooks.js";
-import { type Multiname, type Namespace, shortClassName } from "./names.js";
+import { formatClassName, type Multiname, type Namespace, shortClassName } from "./names.js";
 import { invalidate, type PropertyCache } from "./property-cache.js";
 
 // Binding kinds, as the compiler encodes them: kind | id << 3.
@@ -221,13 +221,10 @@ export class Traits {
    * "flash.text.TextField"; a class object's as "class " and its class's.
    */
   get errorName(): string {
-    let name = this.name;
-    const statics = this.base?.name === "Class" && name.endsWith("$");
-    if (statics) {
-      name = name.slice(0, -1);
-    }
-
-    const colons = name.lastIndexOf("::");
+    const statics = this.base?.name === "Class" && this.name.endsWith("$");
+    let name = formatClassName(this.name);
+    // The first: a Vector's parameter keeps its own, "__AS3__.vec.Vector.<pkg::T>".
+    const colons = name.indexOf("::");
     if (colons >= 0) {
       name = `${name.slice(0, colons)}.${name.slice(colons + 2)}`;
     }
@@ -639,6 +636,8 @@ export class ClassRef {
    * method's parameter of the type reads them by name on entry.
    */
   traits: Traits | null = null;
+  /** The subtype of it coerceTo took last, whose bases it need not walk again. */
+  subtype: Traits | null = null;
 
   constructor(
     readonly ns: Namespace,
@@ -656,6 +655,8 @@ export class VectorRef {
    * method's parameter of the type reads them by name on entry.
    */
   traits: Traits | null = null;
+  /** The subtype of it coerceTo took last, whose bases it need not walk again. */
+  subtype: Traits | null = null;
 
   constructor(readonly param: TypeRef) {}
 }

@@ -3,39 +3,11 @@
 import { avm2 } from "@swf2es/runtime";
 import { pickWork } from "../../../display/display.js";
 import { tabEnabledDefault } from "../../../input/keyboard.js";
-import type { Scripting } from "../../../scripting.js";
 import { displayOf } from "./DisplayObject.js";
 
 type Value = avm2.Value;
 
-/**
- * `v` as an instance of the class `qualified` names, as Flash coerces a
- * native's argument to its declared type: null for null and undefined,
- * TypeError #1034 for anything else that is not one.
- */
-export function coerceArgument(s: Scripting, v: Value, qualified: string): Value {
-  if (v === null || v === undefined) {
-    return null;
-  }
-
-  return coerceInstance(s, v, s.rt.classNamed(qualified));
-}
-
-/** The same check for a non-null argument and an already resolved class. */
-export function coerceInstance(s: Scripting, v: Value, cls: avm2.AsObject): Value {
-  if (s.rt.isInstance(v, cls)) {
-    return v;
-  }
-
-  const error = s.rt.error("TypeError", 1034, s.rt.describe(v), cls.$it.errorName);
-  if (s.rt.debugger) {
-    Object.defineProperty(error, "$omitNativeEntry", { value: true });
-  }
-
-  throw error;
-}
-
-export function interactiveObjectNatives(s: Scripting): avm2.Natives {
+export function interactiveObjectNatives(): avm2.Natives {
   const natives: avm2.Natives = {};
 
   class InteractiveObjectNatives {
@@ -120,7 +92,7 @@ export function interactiveObjectNatives(s: Scripting): avm2.Natives {
     }
 
     set contextMenu(v: Value) {
-      this.$contextMenu = coerceArgument(s, v, "flash.display::NativeMenu");
+      this.$contextMenu = v;
     }
 
     requestSoftKeyboard(): boolean {

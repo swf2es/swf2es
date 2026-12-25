@@ -3,12 +3,14 @@
 // one; where an AS3 error was made, for a host to show; and what an AS3
 // catch gets, Runtime.caught's.
 
-import type { AsObject, Value } from "./descriptors.js";
+import type { Abc, AsObject, ClassDesc, Value } from "./descriptors.js";
 import { isViewRangeError } from "./domain-memory.js";
 import { FloatValue } from "./float.js";
-import { Namespace, NS_Public, namespace } from "./names.js";
+import { formatClassName, type Multiname, Namespace, NS_Public, namespace } from "./names.js";
+import { dateText } from "./natives/date.js";
 import { errorMessages } from "./player-messages.js";
 import type { Runtime } from "./runtime.js";
+import type { Traits } from "./traits.js";
 
 /** Thrown for an AS3 exception that is an Error the runtime made, before its class existed. */
 export class AsError extends Error {}
@@ -47,11 +49,7 @@ export function stackOf(error: Value): string | null {
  * the unchecked one it calls ("$u" after the name) are one frame; frames
  * of anything else are left out.
  */
-export function stackNames(
-  stack: string | undefined,
-  omitNativeEntry = false,
-  omitEntry = false,
-): string[] {
+export function stackNames(stack: string | undefined, omitEntry = false): string[] {
   const names: string[] = [];
   let previous = "";
   for (const line of stack?.split("\n") ?? []) {
@@ -64,13 +62,10 @@ export function stackNames(
       continue;
     }
 
-    // A native may check a class-typed argument itself. Flash checks it
-    // before entering the method, so the caller is its innermost frame.
-    if (`${id}$u` !== previous && !(omitNativeEntry && id?.startsWith("$N"))) {
+    if (`${id}$u` !== previous) {
       names.push(name);
     }
 
-    omitNativeEntry = false;
     previous = id as string;
   }
 
@@ -83,11 +78,12 @@ export function stackNames(
 }
 
 /**
- * The name of compiled method `f`, as stackNames reads it from its
- * identifier, without the stack: null for a function codegen did not name.
+ * The name of method `f`, as stackNames reads it from its identifier,
+ * without the stack: null for a function neither codegen named nor, in
+ * debugger mode, nativeFactory.
  */
 export function methodName(f: { name: string }): string | null {
-  return /^\$_[\w$]+$/.test(f.name) ? decodeStackName(f.name) : null;
+  return /^\$[_N][\w$]+$/.test(f.name) ? decodeStackName(f.name) : null;
 }
 
 /** The name in identifier `id` (see stackNames), or null for one no method has. */
@@ -171,16 +167,72 @@ export function errorMessage(debuggerMode: boolean, id: number, args: Value[]): 
   return `Error #${id}: ${text}`;
 }
 
-/** A value as avmplus names it in an error message. */
+/** The address Flash writes after an object's name, of as many digits: nothing here has one. */
+const ADDRESS = "@00000000000";
+
+/**
+ * A value as Flash's debugger player writes it in an error message: a
+ * string quoted, an object as its class and address, a class as
+ * "flash.display::Sprite$".
+ */
 export function describe(rt: Runtime, v: Value): string {
+  if (typeof v === "string") {
+    return `"${v}"`;
+  }
+
   if (v === null || typeof v !== "object" || v instanceof FloatValue || v instanceof Namespace) {
     return rt.toString(v);
   }
 
-  // Its class's name without the package, as "Object@0", the address left out.
-  const name: string = v.$traits.name;
-  const colons = name.lastIndexOf("::");
-  return `${colons < 0 ? name : name.slice(colons + 2)}@0`;
+  if (v.$it !== undefined) {
+    return `${describeClass(v)}$`;
+  }
+
+  const traits: Traits = v.$traits;
+  if (traits === rt.functionTraits) {
+    return describeFunction(v);
+  }
+
+  if (rt.arrayTraits !== null && traits.isSubtypeOf(rt.arrayTraits)) {
+    return `[]${ADDRESS}`;
+  }
+
+  if (typeof v.$time === "number") {
+    return `<${dateText(v)}>${ADDRESS}`;
+  }
+
+  return `${traits.cls === null ? traits.name : describeClass(traits.cls)}${ADDRESS}`;
+}
+
+/** A class's name with its package, but without the namespace of one a file keeps to itself. */
+function describeClass(cls: AsObject): string {
+  const name = formatClassName(cls.$it.name);
+  const desc = cls.$desc as ClassDesc | undefined;
+  // A Vector of a type is named here, and public (specializeVector).
+  if (desc === undefined || cls.$param !== undefined) {
+    return name;
+  }
+
+  const ns = ((desc.abc as Abc).names[desc.name] as Multiname).namespaces[0];
+  return ns?.kind === NS_Public ? name : name.slice(name.indexOf("::") + 2);
+}
+
+/** A method bound to its receiver, by both their names; any other function has none. */
+function describeFunction(f: AsObject): string {
+  const name = f.$method === undefined ? null : methodName(f.$method);
+  if (name === null) {
+    return "Function";
+  }
+
+  const traits = f.$of as Traits;
+  const cls = traits.cls;
+  const receiver =
+    cls === null
+      ? `global${ADDRESS}`
+      : cls.$it === traits
+        ? describeClass(cls) + ADDRESS
+        : `${describeClass(cls)}$`;
+  return `MC{${receiver} ${name}()}${ADDRESS}`;
 }
 
 /** An exception as AS3 catches it: a stack overflow is an AS3 Error; the runtime's own errors are not caught. */
