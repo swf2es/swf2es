@@ -156,7 +156,7 @@ the median of a whole tick, and of a lone `runFrameScripts` that finds
 nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
 
     node --expose-gc tests/player/walk-bench.ts [--orphans N] [--menu K] [--old N]
-      [--playing N] [--churn N] [--list N [--moving K] [--scroll]]
+      [--playing N] [--churn N] [--list N [--moving K] [--scroll]] [--state N]
 
 - `--orphans N`: N hidden panels kept off the list, each held by an
   event listener, as content keeps hidden panels;
@@ -169,7 +169,9 @@ nothing to run, in microseconds, over `--reps 5` runs of `--frames 200`.
 - `--churn N`: N clips whose timelines place and remove children every
   frame, listening for ADDED and REMOVED;
 - `--list N`: a still pointer over a scrolled list of N rows of text
-  fields and buttons, what an idle UI list asks each frame end.
+  fields and buttons, what an idle UI list asks each frame end;
+- `--state N`: a button shows a state of N clips, each sent back to its
+  first frame with a goto's own frame, from there and from another.
 
 ### Scripts' shape tests in node
 
