@@ -53,19 +53,28 @@ async function setup() {
   const call = (o: avm2.AsObject, name: string, ...args: avm2.Value[]) =>
     rt.callProperty(o, rt.publicName(name), ...args);
   const sprite = () => rt.construct(rt.classNamed("flash.display::Sprite")) as avm2.AsObject;
+  const fn = (f: () => void) => rt.newFunctionObject(f, null);
   const counter = () => {
     const counted = { calls: 0 };
-    return { counted, fn: { $f: () => counted.calls++ } as avm2.AsObject };
+    return { counted, fn: fn(() => counted.calls++) };
   };
-  return { s, player, rt, call, sprite, counter };
+  return { s, player, rt, call, sprite, fn, counter };
 }
 
 test("a weak listener is called while its function lives, then dropped", async () => {
-  const { player, call, sprite } = await setup();
+  const { player, call, sprite, fn } = await setup();
   const o = sprite();
   const counted = { calls: 0 };
   const listen = () =>
-    call(o, "addEventListener", "enterFrame", { $f: () => counted.calls++ }, false, 0, true);
+    call(
+      o,
+      "addEventListener",
+      "enterFrame",
+      fn(() => counted.calls++),
+      false,
+      0,
+      true,
+    );
   listen();
   player.tick();
   assert.equal(counted.calls, 1);
@@ -98,11 +107,11 @@ test("hasEventListener and willTrigger leave out weak listeners collected", asyn
 });
 
 test("a weak listener is removed by its function, and added twice stays as first added", async () => {
-  const { player, call, sprite, counter } = await setup();
+  const { player, call, sprite, counter, fn } = await setup();
   const removed = sprite();
-  const { counted, fn } = counter();
-  call(removed, "addEventListener", "enterFrame", fn, false, 0, true);
-  call(removed, "removeEventListener", "enterFrame", fn);
+  const { counted, fn: listener } = counter();
+  call(removed, "addEventListener", "enterFrame", listener, false, 0, true);
+  call(removed, "removeEventListener", "enterFrame", listener);
   assert.equal(call(removed, "hasEventListener", "enterFrame"), false);
   player.tick();
   assert.equal(counted.calls, 0);
@@ -112,14 +121,14 @@ test("a weak listener is removed by its function, and added twice stays as first
   const strong = { calls: 0 };
   const weak = { calls: 0 };
   const strongThenWeak = () => {
-    const f = { $f: () => strong.calls++ };
+    const f = fn(() => strong.calls++);
     call(strongFirst, "addEventListener", "enterFrame", f);
     call(strongFirst, "addEventListener", "enterFrame", f, false, 0, true);
   };
   // Weak first: the strong add at another priority changes nothing either.
   const weakFirst = sprite();
   const weakThenStrong = () => {
-    const f = { $f: () => weak.calls++ };
+    const f = fn(() => weak.calls++);
     call(weakFirst, "addEventListener", "enterFrame", f, false, 0, true);
     call(weakFirst, "addEventListener", "enterFrame", f, false, 5, false);
   };
@@ -179,18 +188,23 @@ test("a frame's broadcast holds a display object with a strong listener, not one
 });
 
 test("a broadcast reaches its targets in the order they first listened, strong or weak", async () => {
-  const { player, call, sprite } = await setup();
+  const { player, call, sprite, fn } = await setup();
   const heard: number[] = [];
   const objects = Array.from({ length: 4 }, () => sprite());
-  const fns = objects.map((_, i) => ({ $f: () => heard.push(i) }));
+  const fns = objects.map((_, i) => fn(() => heard.push(i)));
   for (let i = 0; i < objects.length; i++) {
     call(objects[i], "addEventListener", "enterFrame", fns[i], false, 0, i % 2 === 1);
   }
 
   // Held strongly now, the second keeps its place, and so does the third, held weakly now;
   // the first, listening anew, goes last.
-  call(objects[1], "addEventListener", "enterFrame", { $f: () => {} });
-  const weakly = { $f: () => heard.push(-2) };
+  call(
+    objects[1],
+    "addEventListener",
+    "enterFrame",
+    fn(() => {}),
+  );
+  const weakly = fn(() => heard.push(-2));
   call(objects[2], "addEventListener", "enterFrame", weakly, false, 0, true);
   call(objects[2], "removeEventListener", "enterFrame", fns[2]);
   call(objects[0], "removeEventListener", "enterFrame", fns[0]);
@@ -200,10 +214,10 @@ test("a broadcast reaches its targets in the order they first listened, strong o
 });
 
 test("a broadcast keeps its order once the places of those that left are given back", async () => {
-  const { player, call, sprite } = await setup();
+  const { player, call, sprite, fn } = await setup();
   const heard: number[] = [];
   const objects = Array.from({ length: 200 }, () => sprite());
-  const fns = objects.map((_, i) => ({ $f: () => heard.push(i) }));
+  const fns = objects.map((_, i) => fn(() => heard.push(i)));
   for (let i = 0; i < objects.length; i++) {
     call(objects[i], "addEventListener", "enterFrame", fns[i], false, 0, i % 3 === 0);
   }
@@ -253,17 +267,22 @@ test("a weak listener's method lives as long as its object, a static one as its 
 });
 
 test("targets back from weak listeners in one frame keep their places", async () => {
-  const { player, call, sprite } = await setup();
+  const { player, call, sprite, fn } = await setup();
   const heard: number[] = [];
   const objects = Array.from({ length: 6 }, () => sprite());
-  const fns = objects.map((_, i) => ({ $f: () => heard.push(i) }));
+  const fns = objects.map((_, i) => fn(() => heard.push(i)));
   for (let i = 0; i < objects.length; i++) {
     call(objects[i], "addEventListener", "enterFrame", fns[i], false, 0, i < 3);
   }
 
   // The first three come back to strong after the last three listened, the second twice.
   for (const i of [2, 0, 1, 1]) {
-    call(objects[i], "addEventListener", "enterFrame", { $f: () => {} });
+    call(
+      objects[i],
+      "addEventListener",
+      "enterFrame",
+      fn(() => {}),
+    );
   }
 
   player.tick();

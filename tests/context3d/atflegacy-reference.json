@@ -9,5 +9,7 @@
   "atflegacy old-rgb accepted",
   "atflegacy old-rgb ffff0000 ff00ff00 ff0000ff ffffff00",
   "atflegacy new-rgb ArgumentError 3677",
+  "atflegacy small accepted",
+  "atflegacy small-cube accepted",
   "atflegacy complete"
 ]

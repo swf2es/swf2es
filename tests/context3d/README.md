@@ -122,6 +122,7 @@ node tests/context3d/oracle.ts --backbufferlegacy    # compiled as SWF 15
 node tests/context3d/oracle.ts --framevalidation
 node tests/context3d/oracle.ts --framevalidationflat
 node tests/context3d/oracle.ts --contextarguments
+node tests/context3d/oracle.ts --refusals
 # With Wine at 192 DPI (below):
 node tests/context3d/oracle.ts --bestresolution
 node tests/context3d/oracle.ts --profiles
@@ -1154,3 +1155,12 @@ reads them back through a sampler, clears and draws into them, and checks
 their sampler formats; `MultipleTargets.as` draws into up to four textures at
 once and checks which bindings one output leaves the others, and AIR's #3728,
 #3729 and #3774. The browser plays all five as SWF 51.
+
+`Refusals.as` holds the whole message of what AIR refuses: every string, null,
+index and size a call takes, each operand, instruction and sampler of an AGAL
+program with the fault it names of two, and draws, first with error checking on
+and then off, when AIR throws nothing and leaves the pixels alone. Then it asks
+the same of a disposed context. Flash Player 32 answers the same, but for the
+newest AGAL version it names (3, not AIR's 4) and a draw with no stream at all
+where the program reads one, which it refuses (#3611, as swf2es does) and AIR
+does not; the fixture asks neither.

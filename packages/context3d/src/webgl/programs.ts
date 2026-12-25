@@ -57,8 +57,9 @@ export function uploadProgram(
   fragment: Uint8Array,
   profile: Profile,
 ): void {
-  // Translate both before allocating anything on the GPU.
-  const vs = translateShader(vertex, "vertex", profile, 0, true);
+  // Translate both before allocating anything on the GPU, the fragment program first: of two
+  // with a fault, Flash refuses that one.
+  //
   // The fragment program it already is keeps the samplers its draws found with mip levels or
   // anisotropy: an engine that uploads its programs again and again links each once, not
   // once here and once more at its next draw.
@@ -66,11 +67,13 @@ export function uploadProgram(
   const same = kept !== null && kept.profile === profile && equal(kept.fragment, fragment);
   const derivatives = same ? kept.derivatives : 0;
   const fs = translateShader(fragment, "fragment", profile, derivatives, true);
+  const vs = translateShader(vertex, "vertex", profile, 0, true);
   for (let i = 0; i < fs.varyings.length; i++) {
     if (fs.varyings[i] & ~(vs.varyings[i] ?? 0)) {
       throw new Context3DError(
         "agalVaryingMissing",
         "Fragment program reads an unwritten varying component",
+        [i],
       );
     }
   }
@@ -79,6 +82,7 @@ export function uploadProgram(
       throw new Context3DError(
         "agalVaryingPartial",
         "Vertex program only partially writes a varying",
+        [i],
       );
     }
   }

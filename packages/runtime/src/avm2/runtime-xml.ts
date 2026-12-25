@@ -13,7 +13,7 @@ import type { Runtime } from "./runtime.js";
 export function getDescendants(rt: Runtime, o: Value, mn: Multiname): Value {
   const properties: PropertyHook | null | undefined = o?.$traits?.properties;
   if (!properties) {
-    throw rt.error("TypeError", 1016, rt.describe(o));
+    throw rt.error("TypeError", 1016, rt.traitsOf(o).errorName);
   }
 
   return properties.descendants(rt, o, mn);
@@ -28,11 +28,13 @@ export function setDefaultXmlNamespace(rt: Runtime, ns: Value): void {
   }
 }
 
-/** checkfilter: x.(...) filters XML and XMLList only, else TypeError 1123. */
-export function checkFilter(rt: Runtime, v: Value): void {
+/** checkfilter: `v`, as x.(...) filters XML and XMLList only, else TypeError 1123. */
+export function checkFilter(rt: Runtime, v: Value): Value {
   if (!v?.$traits?.properties) {
-    throw rt.error("TypeError", 1123, rt.describe(v));
+    throw rt.error("TypeError", 1123, rt.traitsOf(v).errorName);
   }
+
+  return v;
 }
 
 /** esc_xelem, as AvmCore::ToXMLString: XML's own XML, else a string escaped and trimmed. */

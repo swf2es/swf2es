@@ -32,5 +32,5 @@ before aabb aabb aabb
 split view abb abb aabb
 removed from view null abb abb
 after Abb abb
-subtype 1 A
+untyped 1 A
 coercion 1034 	at GroupElementTest()

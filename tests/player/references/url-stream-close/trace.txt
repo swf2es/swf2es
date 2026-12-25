@@ -1,2 +1,41 @@
-first 2029
-second 2029
+new: false bigEndian 3
+  bytesAvailable Error 2029
+  readByte Error 2029
+  readBytes Error 2029
+  readBytes of null Error 2029
+  readMultiByte Error 2029
+  readMultiByte of null TypeError 2007
+closed Error 2029
+loading: true littleEndian 0
+  0
+  bytesAvailable ok
+  readByte Error 2030
+  readBytes ok
+  readBytes of null TypeError 2007
+  readMultiByte Error 2030
+  readMultiByte of null TypeError 2007
+loading another: true littleEndian 0
+  0
+  bytesAvailable ok
+  readByte Error 2030
+  readBytes ok
+  readBytes of null TypeError 2007
+  readMultiByte Error 2030
+  readMultiByte of null TypeError 2007
+loading nothing TypeError 2007
+refused: false littleEndian 0
+  bytesAvailable Error 2029
+  readByte Error 2029
+  readBytes Error 2029
+  readBytes of null Error 2029
+  readMultiByte Error 2029
+  readMultiByte of null TypeError 2007
+closed ok
+closed: false littleEndian 0
+  bytesAvailable Error 2029
+  readByte Error 2029
+  readBytes Error 2029
+  readBytes of null Error 2029
+  readMultiByte Error 2029
+  readMultiByte of null TypeError 2007
+closed twice Error 2029

@@ -175,23 +175,26 @@ export const FRAGMENT_CONSTANTS = 200;
 export const VERTEX_FORMATS = ["float1", "float2", "float3", "float4", "bytes4"] as const;
 export type VertexFormat = (typeof VERTEX_FORMATS)[number];
 
-export class VertexOffsetError extends Error {}
+export class VertexOffsetError extends Error {
+  /** The vertex stream it names. */
+  readonly stream: number;
+
+  constructor(message: string, stream: number) {
+    super(message);
+    this.stream = stream;
+  }
+}
 
 export class ScissorBoundsError extends Error {}
 
-export class SamplerBiasError extends Error {}
-
 brand(VertexOffsetError, "vertexOffset");
 brand(ScissorBoundsError, "scissorBounds");
-brand(SamplerBiasError, "samplerBias");
 
 // Told by their brands (errors.ts), as the player takes a backend from any copy of the package.
 export const isVertexOffsetError = (error: unknown): error is VertexOffsetError =>
   context3DErrorKind(error) === "vertexOffset";
 export const isScissorBoundsError = (error: unknown): error is ScissorBoundsError =>
   context3DErrorKind(error) === "scissorBounds";
-export const isSamplerBiasError = (error: unknown): error is SamplerBiasError =>
-  context3DErrorKind(error) === "samplerBias";
 
 export class TextureBindingError extends Error {
   readonly reason:
@@ -207,13 +210,16 @@ export class TextureBindingError extends Error {
     | "format"
     | "streaming";
 
-  /** The sampler it names, where it names one. */
+  /** The sampler it names. */
   readonly sampler: number;
+  /** The other sampler a conflict names. */
+  readonly other: number;
 
-  constructor(reason: TextureBindingError["reason"], sampler = -1) {
-    super(`Invalid texture binding: ${reason}`);
+  constructor(reason: TextureBindingError["reason"], sampler: number, other = -1) {
+    super(`Invalid texture binding on sampler ${sampler}: ${reason}`);
     this.reason = reason;
     this.sampler = sampler;
+    this.other = other;
   }
 }
 
@@ -372,7 +378,8 @@ export interface Context3D {
   setColorOutput(index: number, texture: Texture3D | null, face?: number): void;
   setSampler(index: number, wrap: SamplerWrap, filter: SamplerFilter, mip: SamplerMip): void;
   setTexture(index: number, texture: Texture3D | null): void;
-  setProgram(program: Program3D): void;
+  /** What draws use, looked at as each draws: null, or a program not uploaded, refuses them. */
+  setProgram(program: Program3D | null): void;
   /** Offset counts 32-bit words; bytes4 consumes one word, normalized on the GPU. */
   setVertex(index: number, buffer: Buffer3D | null, offset: number, format: VertexFormat): void;
   setConstants(stage: ProgramType, first: number, values: ArrayLike<number>, count: number): void;

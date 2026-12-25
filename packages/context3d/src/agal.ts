@@ -1,8 +1,8 @@
 // AGAL 1, 2 and 3 to GLSL ES 3.00, with AIR's validation.
 // Format: https://github.com/adobe/glsl2agal/blob/master/agalassembler/agal.h
 // Each version's registers and rules are as AIR 51 enforces them (tests/context3d/AGALProfiles.as).
-import { type Profile, profileLimits, SamplerBiasError } from "./backend.js";
-import { Context3DError } from "./errors.js";
+import { type Profile, profileLimits } from "./backend.js";
+import { Context3DError, type Context3DErrorReason } from "./errors.js";
 
 export type ProgramType = "vertex" | "fragment";
 
@@ -89,7 +89,23 @@ const VERSION2 = new Set([0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21]);
 const UNARY = new Set([
   0, 5, 8, 9, 0x0a, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x14, 0x15, 0x16, 0x1a, 0x1b, 0x27,
 ]);
+/** ddx, ddy, kil and tex. */
+const FRAGMENT_ONLY = new Set([0x1a, 0x1b, 0x27, 0x28]);
+/** Those that make a vector of three, and may write only the whole of it: nrm, crs, m33, m43. */
+const THREE_COMPONENTS = new Set([0x0e, 0x11, 0x17, 0x19]);
 const COMPARISONS = ["==", "!=", ">", "<"];
+/** The opcodes as AIR's errors name them, from mov; it has no name for "___". */
+const NAMES = (
+  "mov add sub mul div rcp min max frc sqt rsq pow log exp nrm sin cos crs dp3 dp4 abs neg sat " +
+  "m33 m44 m43 ddx ddy ife ine ifg ifl els eif ___ ___ ___ ___ ted kil tex sge slt sgn seq sne tld"
+).split(" ");
+/** The newest AGAL version AIR knows, though no profile here takes it: a later one is none. */
+const NEWEST = 4;
+/** The bits of a source operand's second word that are to be 0 in every operand. */
+const RESERVED = 0x7ffcf0f0;
+const DESTINATION = "destination operand";
+/** The source operand that is `offset` bytes into a program: each instruction's are at 8 and 16. */
+const sourceName = (offset: number): string => `source operand ${((offset - 7) % 24) / 8}`;
 /**
  * The vertex constants an indirect read reaches: AIR's reach the first 128 in AGAL 2 and 3
  * too, and read 0 past them; the rest only direct reads reach.
@@ -130,33 +146,60 @@ export function translateShader(
   pack: boolean,
 ): ShaderSource {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 31 || (bytes.length - 7) % 24 !== 0) {
-    throw new Context3DError("agalLength", "Invalid AGAL program length");
+  // The instruction translated, from 1, and which of its operands: what an error names.
+  let token = 0;
+  let operand = "";
+  /**
+   * An error with what AIR's message of it names: the program, the operand (or `what`), the
+   * instruction and `value`. The checks are in AIR's order, so that a program with several
+   * faults is refused for the same one.
+   */
+  const refusal = (
+    reason: Context3DErrorReason,
+    message: string,
+    what: string | number = operand,
+    value?: number,
+  ): Context3DError =>
+    new Context3DError(
+      reason,
+      token ? `${message}, instruction ${token} of the ${stage} program` : message,
+      [stage, what, token, value],
+    );
+  if (bytes.length < 31) {
+    throw refusal("agalLength", "AGAL program too short");
+  }
+  if (bytes[0] !== 0xa0) {
+    throw refusal("agalMagic", "Invalid AGAL magic byte");
   }
 
   // AIR takes version 0 as 1.
   const version = data.getUint32(1, true) || 1;
-  const limits = registers(Math.min(version, 3), profile);
-  if ((bytes.length - 7) / 24 > limits.tokens) {
-    throw new Context3DError("agalTokens", "Too many AGAL instructions");
-  }
-  if (bytes[0] !== 0xa0) {
-    throw new Context3DError("agalMagic", "Invalid AGAL magic byte");
+  if (version > NEWEST) {
+    throw refusal("agalVersion", `Unknown AGAL version ${version}`, NEWEST);
   }
   if (version > profileLimits(profile).agal) {
-    throw new Context3DError(
+    throw refusal(
       "agalProfileVersion",
       `AGAL version ${version} is not valid in the ${profile} profile`,
+      version,
     );
   }
   if (bytes[5] !== 0xa1) {
-    throw new Context3DError("agalStageMarker", "Invalid AGAL stage marker");
+    throw refusal("agalStageMarker", "Invalid AGAL stage marker");
   }
   if (bytes[6] > 1) {
-    throw new Context3DError("agalStage", "Invalid AGAL shader type");
+    throw refusal("agalStage", "Invalid AGAL shader type");
+  }
+
+  const limits = registers(version, profile);
+  // Bytes past the last whole instruction are not read.
+  const tokens = Math.floor((bytes.length - 7) / 24);
+  const end = 7 + tokens * 24;
+  if (tokens > limits.tokens) {
+    throw refusal("agalTokens", "Too many AGAL instructions", limits.tokens + 1);
   }
   if (bytes[6] !== (stage === "vertex" ? 0 : 1)) {
-    throw new Context3DError(
+    throw refusal(
       stage === "vertex" ? "agalVertexStage" : "agalFragmentStage",
       "Invalid AGAL shader type",
     );
@@ -165,7 +208,7 @@ export function translateShader(
   // Direct-only shaders keep their sparse uniform uploads. An indirect shader
   // shares one bank for direct and indexed reads, without duplicate uniforms.
   let indirect = false;
-  for (let offset = 7; offset < bytes.length; offset += 24) {
+  for (let offset = 7; offset < end; offset += 24) {
     const opcode = data.getUint32(offset, true);
     if (
       data.getUint32(offset + 12, true) >>> 31 ||
@@ -191,21 +234,10 @@ export function translateShader(
   let level = 0;
   const readTemporary = (index: number, mask: number): void => {
     if (!temporaries[index]) {
-      throw new Context3DError("agalTemporaryRead", "AGAL temporary read before writing");
+      throw refusal("agalTemporaryRead", "AGAL temporary read before writing");
     }
     if ((temporaries[index] & mask) !== mask) {
-      throw new Context3DError(
-        "agalTemporaryComponent",
-        "AGAL temporary component read before writing",
-      );
-    }
-  };
-  const outputInBlock = (): void => {
-    if (blocks.length) {
-      throw new Context3DError(
-        "agalConditionOutput",
-        "AGAL outputs cannot be written in conditionals",
-      );
+      throw refusal("agalTemporaryComponent", "AGAL temporary component read before writing");
     }
   };
   const register = (type: number, index: number, write: boolean): string => {
@@ -213,27 +245,25 @@ export function translateShader(
     let declaration: string;
     switch (type) {
       case 0:
-        if (write || stage !== "vertex" || index >= limits.attributes) {
-          const reason = write
-            ? "agalAttributeWrite"
-            : stage !== "vertex"
-              ? "agalAttributeStage"
-              : "agalAttributeIndex";
-          throw new Context3DError(reason, "Invalid AGAL attribute");
+        if (index >= limits.attributes) {
+          throw refusal("agalAttributeIndex", "AGAL attribute index out of bounds");
+        }
+        if (write) {
+          throw refusal("agalAttributeWrite", "AGAL attribute written");
+        }
+        if (stage !== "vertex") {
+          throw refusal("agalAttributeStage", "AGAL attribute in a fragment program");
         }
         name = `va${index}`;
         declaration = `layout(location = ${index}) in vec4 ${name};`;
         attributes.add(index);
         break;
       case 1:
-        if (
-          write ||
-          index >= (stage === "vertex" ? limits.vertexConstants : limits.fragmentConstants)
-        ) {
-          throw new Context3DError(
-            write ? "agalConstantWrite" : "agalConstantIndex",
-            "Invalid AGAL constant",
-          );
+        if (index >= (stage === "vertex" ? limits.vertexConstants : limits.fragmentConstants)) {
+          throw refusal("agalConstantIndex", "AGAL constant index out of bounds");
+        }
+        if (write) {
+          throw refusal("agalConstantWrite", "AGAL constant written");
         }
 
         if (indirect && stage === "vertex" && index < bank) {
@@ -247,19 +277,18 @@ export function translateShader(
         break;
       case 2:
         if (index >= limits.temporaries) {
-          throw new Context3DError("agalTemporaryIndex", "Invalid AGAL temporary");
+          throw refusal("agalTemporaryIndex", "AGAL temporary index out of bounds");
         }
         name = `t${index}`;
         declaration = `vec4 ${name};`;
         break;
       case 3:
-        if (!write || index >= (stage === "vertex" ? 1 : limits.outputs)) {
-          throw new Context3DError(
-            write ? "agalOutputIndex" : "agalOutputRead",
-            "Invalid AGAL output",
-          );
+        if (index >= (stage === "vertex" ? 1 : limits.outputs)) {
+          throw refusal("agalOutputIndex", "AGAL output index out of bounds");
         }
-        outputInBlock();
+        if (!write) {
+          throw refusal("agalOutputRead", "AGAL output read");
+        }
         if (index === 0) {
           return "result";
         }
@@ -268,39 +297,48 @@ export function translateShader(
         declaration = `vec4 ${name} = vec4(0.0);`;
         break;
       case 4:
-        if (index >= limits.varyings || write !== (stage === "vertex")) {
-          throw new Context3DError(
-            index >= limits.varyings
-              ? "agalVaryingIndex"
-              : write
-                ? "agalVaryingWrite"
-                : "agalVaryingRead",
-            "Invalid AGAL varying",
-          );
+        if (index >= limits.varyings) {
+          throw refusal("agalVaryingIndex", "AGAL varying index out of bounds");
+        }
+        if (write !== (stage === "vertex")) {
+          throw write
+            ? refusal("agalVaryingWrite", "AGAL varying written in a fragment program")
+            : refusal("agalVaryingRead", "AGAL varying read in a vertex program");
         }
         name = `v${index}`;
         declaration = `${stage === "vertex" ? "out" : "in"} vec4 ${name};`;
         break;
+      case 5:
+        // A texture read's own sampler never comes here.
+        if (stage === "fragment" && index >= limits.samplers) {
+          throw refusal("agalSamplerIndex", "AGAL sampler index out of bounds");
+        }
+        if (write) {
+          throw refusal("agalSamplerWrite", "AGAL sampler written");
+        }
+
+        throw stage === "vertex"
+          ? refusal("agalSamplerStage", "AGAL sampler in a vertex program")
+          : refusal("agalSamplerRead", "AGAL sampler read as a value");
       case 6:
         if (stage === "vertex") {
-          throw new Context3DError("agalDepthStage", "AGAL depth output in a vertex program");
-        }
-        if (!write) {
-          throw new Context3DError("agalRegister", "Unsupported AGAL register");
+          throw refusal("agalDepthStage", "AGAL depth output in a vertex program");
         }
         if (!limits.depth || index !== 0) {
-          throw new Context3DError("agalDepthIndex", "Invalid AGAL depth output");
+          throw refusal("agalDepthIndex", "AGAL depth output index out of bounds");
         }
-        outputInBlock();
+        if (!write) {
+          throw refusal("agalRegister", "AGAL depth output read");
+        }
         name = "depth";
         declaration = "vec4 depth = vec4(0.0);";
         break;
       case 7:
-        if (stage !== "vertex") {
-          throw new Context3DError("agalInstanceStage", "AGAL instance id in a fragment program");
+        if (write) {
+          throw refusal("agalInstanceWrite", "AGAL instance id written");
         }
-        if (write || index !== 0) {
-          throw new Context3DError("agalRegister", "Unsupported AGAL register");
+        if (stage !== "vertex") {
+          throw refusal("agalInstanceStage", "AGAL instance id in a fragment program");
         }
         // AIR reads the instance id from vertex stream 15, which a draw must bind (#3611).
         name = "va15";
@@ -308,7 +346,7 @@ export function translateShader(
         attributes.add(15);
         break;
       default:
-        throw new Context3DError("agalRegister", "Unsupported AGAL register");
+        throw refusal("agalRegister", "Unknown AGAL register");
     }
 
     names.set(name, declaration);
@@ -318,19 +356,26 @@ export function translateShader(
   const source = (offset: number, row = 0): string => {
     const low = data.getUint32(offset, true);
     const high = data.getUint32(offset + 4, true);
+    operand = sourceName(offset);
+    if (high & RESERVED) {
+      throw refusal("agalReserved", "AGAL operand's reserved bits set");
+    }
+
     let name: string;
     if (high >>> 31) {
-      const type = (high >>> 8) & 255;
-      const component = (high >>> 16) & 255;
+      const type = (high >>> 8) & 15;
+      const component = (high >>> 16) & 3;
       const add = (low >>> 16) & 255;
-      if (
-        stage !== "vertex" ||
-        high >>> 24 !== 128 ||
-        (high & 255) !== 1 ||
-        type > 2 ||
-        component > 3
-      ) {
-        throw new Context3DError("agalIndirect", "Unsupported AGAL indirect constant");
+      if (stage !== "vertex") {
+        throw refusal("agalIndirect", "AGAL indirect read in a fragment program");
+      }
+      if ((high & 15) !== 1) {
+        // A register that may not be read here at all is refused as such.
+        register(high & 15, low & 65535, false);
+        throw refusal("agalIndirectRegister", "AGAL indirect read of no constant");
+      }
+      if (type > 2 && type !== 6) {
+        throw refusal("agalIndirectSource", "AGAL indirect read by an unsupported register");
       }
 
       const index = register(type, low & 65535, false);
@@ -341,10 +386,10 @@ export function translateShader(
       name = `readConstant(${index}.${components[component]}, ${add + row}.0)`;
     } else {
       if (high >>> 8 || ((low >>> 16) & 255) !== 0) {
-        throw new Context3DError("agalSourceEncoding", "Unsupported AGAL source encoding");
+        throw refusal("agalSourceEncoding", "AGAL indirect fields in a direct read");
       }
 
-      name = register(high & 255, (low & 65535) + row, false);
+      name = register(high & 15, (low & 65535) + row, false);
     }
 
     const swizzle = low >>> 24;
@@ -359,7 +404,10 @@ export function translateShader(
       const type = high & 255;
       const index = (low & 65535) + row;
       if (type === 2) {
-        readTemporary(index, readMask);
+        // Of a matrix AIR looks at the first row alone.
+        if (row === 0) {
+          readTemporary(index, readMask);
+        }
       } else if (type === 4) {
         varyings[index] |= readMask;
       }
@@ -368,46 +416,142 @@ export function translateShader(
     return `${name}.${lanes}`;
   };
 
+  /** The operand at `offset`, which a kil or a conditional takes one component of. */
+  const scalarSource = (offset: number): string => {
+    if (!scalar(offset)) {
+      throw refusal("agalScalar", "AGAL operand must be scalar", sourceName(offset));
+    }
+
+    return source(offset);
+  };
+
+  /** Refuses the operand at `offset` of an instruction that takes none there, unless it is 0. */
+  const unusedSource = (offset: number): void => {
+    if (data.getUint32(offset, true) || data.getUint32(offset + 4, true)) {
+      throw refusal("agalUnusedSource", "Unused AGAL operand not 0", sourceName(offset));
+    }
+  };
+
+  /** The sampler a texture read names at `offset`, with the properties its other reads gave it. */
+  const samplerOperand = (offset: number): SamplerSource => {
+    const low = data.getUint32(offset, true);
+    const high = data.getUint32(offset + 4, true);
+    operand = sourceName(offset);
+    if ((high & 255) !== 5) {
+      throw refusal("agalSamplerOperand", "AGAL texture read of no sampler");
+    }
+
+    const index = low & 65535;
+    const bias = data.getInt8(offset + 2) / 8;
+    const format = (high >>> 8) & 15;
+    const dimension = (high >>> 12) & 15;
+    const special = (high >>> 16) & 15;
+    const wrap = (high >>> 20) & 15;
+    const mip = (high >>> 24) & 15;
+    const filter = high >>> 28;
+    if (index >= limits.samplers) {
+      throw refusal("agalSamplerIndex", "AGAL sampler index out of bounds");
+    }
+    if (dimension > 1) {
+      throw refusal("agalSamplerDimension", "Unknown AGAL sampler dimension", operand, dimension);
+    }
+    if (filter > 5) {
+      throw refusal("agalSamplerFilter", "Unknown AGAL sampler filter", operand, filter);
+    }
+    if (mip > 2) {
+      throw refusal("agalSamplerMip", "Unknown AGAL sampler mipmap mode", operand, mip);
+    }
+    if (wrap > 3) {
+      throw refusal("agalSamplerWrap", "Unknown AGAL sampler wrapping", operand, wrap);
+    }
+    // Of the special flags only ignoresampler: AIR refuses centroid and single.
+    if (special & ~4) {
+      throw refusal("agalSampler", "Unsupported AGAL sampler flag", operand, special);
+    }
+
+    const cube = dimension === 1;
+    const previous = samplers.get(index);
+    // The one property that reads of a sampler may differ in.
+    const ignore = (special & 4) !== 0 || (previous?.ignore ?? false);
+    if (
+      previous &&
+      (previous.format !== format ||
+        previous.filter !== filter ||
+        previous.wrap !== wrap ||
+        previous.mip !== mip ||
+        previous.cube !== cube ||
+        previous.bias !== bias)
+    ) {
+      throw refusal("agalSamplerReuse", "AGAL sampler read again with other properties");
+    }
+
+    const read = { index, format, filter, wrap, mip, cube, ignore, bias };
+    samplers.set(index, read);
+    names.set(`fs${index}`, `uniform ${cube ? "samplerCube" : "sampler2D"} fs${index};`);
+
+    return read;
+  };
+
+  const noDestination = (dest: number, opcode: number): void => {
+    if (dest !== 0) {
+      throw refusal(
+        "agalConditionDestination",
+        `AGAL ${NAMES[opcode]} with a destination`,
+        NAMES[opcode],
+      );
+    }
+  };
+
+  const constantOperands = (): Context3DError =>
+    refusal("agalConstants", "AGAL operands are both constants", token);
+
   const scalar = (offset: number): boolean => {
     const swizzle = data.getUint32(offset, true) >>> 24;
     return swizzle === (swizzle & 3) * 0x55;
   };
 
-  for (let offset = 7; offset < bytes.length; offset += 24) {
+  for (let offset = 7; offset < end; offset += 24) {
     const opcode = data.getUint32(offset, true);
+    token++;
     if (opcode > 0x2e) {
-      throw new Context3DError("agalOpcodeRange", "AGAL opcode out of range");
+      throw refusal("agalOpcodeRange", "AGAL opcode out of range", opcode);
     }
+
+    const opcodeName = NAMES[opcode];
     // tld, a vertex texture read AIR names but does not do: its sampler is refused first.
     if (opcode === 0x2e && stage === "vertex") {
-      throw new Context3DError("agalSamplerStage", "AGAL sampler in a vertex program");
+      throw refusal(
+        "agalSamplerStage",
+        "AGAL sampler in a vertex program",
+        sourceName(offset + 16),
+      );
     }
     // Unsupported instructions may have no destination or a sampler operand;
     // do not misreport those layouts as malformed arithmetic registers.
     if (!SUPPORTED.has(opcode) && !VERSION2.has(opcode)) {
-      throw new Context3DError("agalOpcode", "Unsupported AGAL opcode");
+      throw refusal("agalOpcode", `Unsupported AGAL opcode ${opcodeName}`, opcodeName);
     }
-    if ((opcode === 0x1a || opcode === 0x1b) && stage !== "fragment") {
-      throw new Context3DError("agalFragmentOnly", "AGAL opcode only in fragment programs");
+    if (FRAGMENT_ONLY.has(opcode) && stage !== "fragment") {
+      throw refusal("agalFragmentOnly", `AGAL ${opcodeName} in a vertex program`, opcodeName);
     }
     if (VERSION2.has(opcode) && version < 2) {
-      throw new Context3DError("agalOpcodeVersion", "AGAL opcode needs version 2");
+      throw refusal("agalOpcodeVersion", `AGAL ${opcodeName} needs version 2`, opcodeName);
     }
 
     const dest = data.getUint32(offset + 4, true);
     const block = blocks[blocks.length - 1];
     if (opcode === 0x20 || opcode === 0x21) {
+      unusedSource(offset + 8);
+      unusedSource(offset + 16);
+      noDestination(dest, opcode);
       if (!block) {
-        throw new Context3DError(
-          opcode === 0x20 ? "agalElse" : "agalEndIf",
-          "AGAL else or eif without if",
-        );
+        throw refusal(opcode === 0x20 ? "agalElse" : "agalEndIf", "AGAL else or eif without if");
       }
       if (opcode === 0x20 && block.otherwise) {
-        throw new Context3DError("agalElse", "AGAL else chain broken");
+        throw refusal("agalElse", "AGAL else chain broken");
       }
       if (!block.instructions) {
-        throw new Context3DError("agalEmptyBranch", "Empty AGAL conditional branch");
+        throw refusal("agalEmptyBranch", "Empty AGAL conditional branch");
       }
 
       if (opcode === 0x20) {
@@ -432,18 +576,19 @@ export function translateShader(
     }
 
     if (opcode >= 0x1c && opcode <= 0x1f) {
-      if (dest !== 0) {
-        throw new Context3DError("agalConditionDestination", "AGAL conditional with a destination");
+      const a = scalarSource(offset + 8);
+      const b = scalarSource(offset + 16);
+      if (
+        data.getUint32(offset + 8, true) === data.getUint32(offset + 16, true) &&
+        data.getUint32(offset + 12, true) === data.getUint32(offset + 20, true)
+      ) {
+        throw refusal("agalConstantCondition", "AGAL conditional of an operand and itself");
       }
-      if (!scalar(offset + 8) || !scalar(offset + 16)) {
-        throw new Context3DError("agalScalar", "AGAL conditional operands must be scalar");
-      }
+      noDestination(dest, opcode);
       if (blocks.length === NESTING) {
-        throw new Context3DError("agalNesting", "AGAL conditionals nested too deep");
+        throw refusal("agalNesting", "AGAL conditionals nested too deep");
       }
 
-      const a = source(offset + 8);
-      const b = source(offset + 16);
       if (block) {
         block.instructions++;
       }
@@ -467,73 +612,85 @@ export function translateShader(
     }
 
     const unary = UNARY.has(opcode);
-    if (unary && (data.getUint32(offset + 16, true) || data.getUint32(offset + 20, true))) {
-      throw new Context3DError("agalUnusedSource", "Nonempty unused AGAL source");
-    }
     if (block) {
       block.instructions++;
     }
 
     if (opcode === 0x27) {
-      const operand = data.getUint32(offset + 8, true);
-      const type = data.getUint32(offset + 12, true);
-      const swizzle = operand >>> 24;
-      if (type === 1 && stage === "fragment" && dest === 0) {
-        throw new Context3DError("agalConstants", "AGAL operands are both constants");
+      const a = scalarSource(offset + 8);
+      unusedSource(offset + 16);
+      if ((data.getUint32(offset + 12, true) & 15) === 1) {
+        throw constantOperands();
       }
-      if (
-        stage !== "fragment" ||
-        dest !== 0 ||
-        (type !== 2 && type !== 4) ||
-        swizzle !== (swizzle & 3) * 0x55
-      ) {
-        throw new Context3DError("agalDiscard", "Invalid AGAL discard");
-      }
+      noDestination(dest, opcode);
 
       const p = block ? `${block.predicate} && ` : "";
-      lines.push(`if (${p}${source(offset + 8)}.x < 0.0) { discard; }`);
+      lines.push(`if (${p}${a}.x < 0.0) { discard; }`);
       continue;
     }
 
-    const mask = (dest >>> 16) & 255;
-    if (mask === 0 || mask > 15) {
-      throw new Context3DError("agalMask", "Invalid AGAL write mask");
+    const a = source(offset + 8);
+    let b = "";
+    let sampler: SamplerSource | null = null;
+    if (unary) {
+      unusedSource(offset + 16);
+    } else if (opcode === 0x28) {
+      sampler = samplerOperand(offset + 16);
+    } else {
+      b = source(offset + 16);
     }
 
+    // Two constants, or the one of an instruction that takes one, AIR wants precomputed.
+    if (
+      opcode !== 0 &&
+      opcode !== 0x28 &&
+      (data.getUint32(offset + 12, true) & 15) === 1 &&
+      (unary || (data.getUint32(offset + 20, true) & 15) === 1)
+    ) {
+      throw constantOperands();
+    }
+
+    operand = DESTINATION;
+    if ((dest >>> 20) & 15) {
+      throw refusal("agalReserved", "AGAL destination's reserved bits set");
+    }
+
+    const mask = (dest >>> 16) & 15;
     const targetType = dest >>> 24;
     const targetIndex = dest & 65535;
     const target = register(targetType, targetIndex, true);
-    if (stage === "fragment" && targetType === 3) {
+    if (targetType === 3 && stage === "fragment") {
       if (mask !== 15) {
-        throw new Context3DError("agalColorMask", "AGAL color output must write all components");
+        throw refusal("agalColorMask", "AGAL color output must write all components");
       }
       if (outputs & (1 << targetIndex)) {
-        throw new Context3DError("agalOutputTwice", "AGAL color output written twice");
+        throw refusal("agalOutputTwice", "AGAL color output written twice");
       }
     }
     if (targetType === 6 && mask !== 1) {
-      throw new Context3DError("agalDepthMask", "AGAL depth output must write only x");
+      throw refusal("agalDepthMask", "AGAL depth output must write only x");
     }
-    if (opcode === 0x28 && block && data.getUint32(offset + 12, true) !== 4) {
-      throw new Context3DError(
+    if (mask === 0) {
+      throw refusal("agalMask", "AGAL write mask is zero");
+    }
+    if ((targetType === 3 || targetType === 6) && blocks.length) {
+      throw refusal("agalConditionOutput", "AGAL outputs cannot be written in conditionals");
+    }
+    if (opcode >= 0x17 && opcode <= 0x19 && data.getUint32(offset + 16, true) >>> 24 !== 0xe4) {
+      throw refusal("agalMatrixSwizzle", `AGAL ${opcodeName} with a swizzled matrix`, opcodeName);
+    }
+    if (THREE_COMPONENTS.has(opcode) && mask !== 7) {
+      throw refusal("agalVectorMask", `AGAL ${opcodeName} must write xyz`, opcodeName);
+    }
+    if (opcode === 0x28 && block && (data.getUint32(offset + 12, true) & 15) !== 4) {
+      throw refusal(
         "agalConditionTexture",
         "AGAL texture reads in conditionals take only varyings",
       );
     }
     if ((opcode === 0x1a || opcode === 0x1b) && block) {
-      throw new Context3DError("agalConditionDerivative", "AGAL ddx and ddy in a conditional");
+      throw refusal("agalConditionDerivative", "AGAL ddx and ddy in a conditional");
     }
-    // Two constants make a value AIR wants precomputed; a lone one in kil, ddx and ddy too.
-    if (
-      opcode !== 0 &&
-      opcode !== 0x28 &&
-      (data.getUint32(offset + 12, true) & 255) === 1 &&
-      (unary ? opcode === 0x1a || opcode === 0x1b : (data.getUint32(offset + 20, true) & 255) === 1)
-    ) {
-      throw new Context3DError("agalConstants", "AGAL operands are both constants");
-    }
-    const a = source(offset + 8);
-    const b = unary || opcode === 0x28 ? "" : source(offset + 16);
 
     // AIR differs for overlaps that shuffle written lanes. Replicating the
     // destination lane for a scalar write is safe; unused lanes do not matter.
@@ -543,10 +700,7 @@ export function translateShader(
         if (data.getUint32(operand + 4, true) === dest >>> 24 && (low & 65535) === (dest & 65535)) {
           for (let lane = 0; lane < 4; lane++) {
             if (mask & (1 << lane) && ((low >>> (24 + lane * 2)) & 3) !== lane) {
-              throw new Context3DError(
-                "unsupported",
-                "Unsupported AGAL swizzled scalar-math overlap",
-              );
+              throw refusal("unsupported", "Unsupported AGAL swizzled scalar-math overlap");
             }
           }
         }
@@ -609,10 +763,6 @@ export function translateShader(
         break;
       case 0x0e:
       case 0x11:
-        if (mask !== 7) {
-          throw new Context3DError("unsupported", "Unsupported AGAL vector write mask");
-        }
-
         expression = opcode === 0x0e ? `normalize(${a}.xyz)` : `cross(${a}.xyz, ${b}.xyz)`;
         break;
       case 0x12:
@@ -635,14 +785,9 @@ export function translateShader(
       case 0x19: {
         const rows = opcode === 0x18 ? 4 : 3;
         const dimensions = opcode === 0x17 ? ".xyz" : "";
-        const matrixHigh = data.getUint32(offset + 20, true);
-        const matrixType = matrixHigh & 255;
-        if (
-          (rows === 3 && (mask & 8 || ((matrixType === 2 || matrixHigh >>> 31) && mask !== 7))) ||
-          (matrixType !== 1 && matrixType !== 2) ||
-          data.getUint32(offset + 16, true) >>> 24 !== 0xe4
-        ) {
-          throw new Context3DError("unsupported", "Unsupported AGAL matrix operand or write mask");
+        const matrixType = data.getUint32(offset + 20, true) & 255;
+        if (matrixType !== 1 && matrixType !== 2) {
+          throw refusal("unsupported", "Unsupported AGAL matrix operand");
         }
 
         const dots: string[] = [];
@@ -662,57 +807,7 @@ export function translateShader(
         expression = `(-targetY * dFdy(${a}))`;
         break;
       case 0x28: {
-        const low = data.getUint32(offset + 16, true);
-        const high = data.getUint32(offset + 20, true);
-        const index = low & 65535;
-        const bias = data.getInt8(offset + 18) / 8;
-        const format = (high >>> 8) & 15;
-        const dimension = (high >>> 12) & 15;
-        const special = (high >>> 16) & 15;
-        const wrap = (high >>> 20) & 15;
-        const mip = (high >>> 24) & 15;
-        const filter = high >>> 28;
-        if (stage !== "fragment" || low >>> 24 !== 0 || (high & 255) !== 5) {
-          throw new Context3DError("agalSampler", "Unsupported AGAL sampler encoding");
-        }
-        if (index >= limits.samplers) {
-          throw new Context3DError("agalSamplerIndex", "AGAL sampler index out of bounds");
-        }
-        if (dimension > 1) {
-          throw new Context3DError("agalSamplerDimension", "Unknown AGAL sampler dimension");
-        }
-        // Of the special flags only ignoresampler: AIR refuses centroid and single.
-        if (special & ~4 || wrap > 3) {
-          throw new Context3DError("agalSampler", "Unsupported AGAL sampler encoding");
-        }
-        if (mip > 2) {
-          throw new Context3DError("agalSamplerMip", "Unknown AGAL sampler mipmap mode");
-        }
-        if (filter > 5) {
-          throw new Context3DError("agalSamplerFilter", "Unknown AGAL sampler filter");
-        }
-
-        const cube = dimension === 1;
-        const ignore = (special & 4) !== 0;
-        const previous = samplers.get(index);
-        if (previous && previous.bias !== bias) {
-          throw new SamplerBiasError("Conflicting AGAL sampler biases");
-        }
-
-        if (
-          previous &&
-          (previous.format !== format ||
-            previous.filter !== filter ||
-            previous.wrap !== wrap ||
-            previous.mip !== mip ||
-            previous.cube !== cube ||
-            previous.ignore !== ignore)
-        ) {
-          throw new Context3DError("agalSampler", "Conflicting AGAL sampler states");
-        }
-
-        samplers.set(index, { index, format, filter, wrap, mip, cube, ignore, bias });
-        names.set(`fs${index}`, `uniform ${cube ? "samplerCube" : "sampler2D"} fs${index};`);
+        const { index, filter, mip, cube, ignore, bias } = sampler as SamplerSource;
         const coordinate = `${a}.${cube ? "xyz" : "xy"}`;
         // With no mip level to choose and one filter whether it magnifies or minifies, a
         // read takes no derivatives, and neither bias nor footprint matters: level 0 gives
@@ -742,7 +837,7 @@ export function translateShader(
         expression = `vec4(notEqual(${a}, ${b}))`;
         break;
       default:
-        throw new Context3DError("agalOpcode", "Unsupported AGAL opcode");
+        throw refusal("agalOpcode", `Unsupported AGAL opcode ${opcodeName}`, opcodeName);
     }
 
     let lanes = "";
@@ -785,23 +880,28 @@ export function translateShader(
     }
   }
 
+  // Of the whole program: no one instruction of it.
+  token = 0;
+  if (blocks.length) {
+    throw refusal("agalOpenBlock", "AGAL conditional not ended");
+  }
   if (output !== 15) {
-    throw new Context3DError(
+    throw refusal(
       stage === "vertex" ? "agalVertexOutput" : "agalFragmentOutput",
       "AGAL program does not write its complete output",
     );
   }
   if (outputs & (outputs + 1)) {
-    throw new Context3DError("agalOutputSlots", "AGAL color outputs are not consecutive");
+    throw refusal("agalOutputSlots", "AGAL color outputs are not consecutive");
   }
   // ps_2_0's 64 arithmetic and 32 texture instructions, which AIR counts once the program
   // is valid; an instruction here is taken as one there.
-  if (
-    profile === "baselineConstrained" &&
-    stage === "fragment" &&
-    (bytes.length - 7) / 24 > CONSTRAINED_FRAGMENT
-  ) {
-    throw new Context3DError("agalNativeLength", "Too many instructions for the native shader");
+  if (profile === "baselineConstrained" && stage === "fragment" && tokens > CONSTRAINED_FRAGMENT) {
+    throw new Context3DError("agalNativeLength", "Too many instructions for the native shader", [
+      stage,
+      CONSTRAINED_FRAGMENT,
+      tokens,
+    ]);
   }
 
   const count = stage === "fragment" ? 32 - Math.clz32(outputs) : 1;

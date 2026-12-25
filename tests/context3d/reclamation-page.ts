@@ -147,7 +147,7 @@ async function ready(count: number): Promise<void> {
 
 export function bound(): void {
   check(run, "reclamation not initialized");
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     let failed = false;
     try {
       call("invalidBinding", i);

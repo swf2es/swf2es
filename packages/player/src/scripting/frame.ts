@@ -4,10 +4,72 @@
 // frame from version 10; and the errors nothing caught, thrown as the
 // frame ends.
 
-import { type DisplayObject, type MovieClip, scriptWork } from "../display/display.js";
+import {
+  type ButtonObject,
+  type DisplayObject,
+  type MovieClip,
+  notFresh,
+  scriptWork,
+  sitOut,
+} from "../display/display.js";
+import { advancing } from "../display/displayobject.js";
 import { finishSounds } from "../media/sounds.js";
 import type { Scripting } from "../scripting.js";
-import { constructPending } from "./construct.js";
+import { constructGoto, constructPending } from "./construct.js";
+
+/**
+ * A script's jump to `frame`, playing or stopped: at once, or when the
+ * frame script asking returns, as Flash defers a goto from one. The clip
+ * plays or stops as the goto happens, before the landing frame's script
+ * runs, so a stop() or play() there has the last word, and one the asking
+ * script calls after a deferred goto has none (`goto-stops`). Whether it
+ * has happened, and its cycle is to run.
+ */
+export function gotoFrame(s: Scripting, clip: MovieClip, frame: number, play: boolean): boolean {
+  if ((clip.library.version ?? 10) <= 9) {
+    s.lateGoto(clip, frame);
+  }
+
+  if (s.inFrameScript === clip) {
+    clip.queuedGoto = frame;
+    clip.queuedPlay = play;
+    return false;
+  }
+
+  if (play) {
+    clip.play();
+  } else {
+    clip.playing = false;
+  }
+
+  landGoto(s, clip, frame);
+  return true;
+}
+
+/**
+ * `clip` put on `frame`, its goto's time come. In a SWF of version 9 or
+ * earlier it sits out the next advance from here on, and so does each clip
+ * under it by now, those the frame placed among them, wherever a script puts
+ * them; not one a script puts under it later (`sent-then-added-v9`).
+ */
+export function landGoto(s: Scripting, clip: MovieClip, frame: number): void {
+  clip.gotoFrame(frame);
+  if ((clip.library.version ?? 10) > 9) {
+    return;
+  }
+
+  // One a script has just made sits out this frame in its own one's stead, and so does each
+  // under it (`fresh-clips-v9`).
+  if (s.lifecycle.madeClip) {
+    notFresh(clip);
+  }
+
+  if (advancing.watch) {
+    advancing.watch.sitOut(clip);
+  } else {
+    sitOut(clip, s.frames);
+  }
+}
 
 /**
  * What a goto that has happened runs in a SWF of version 10 or later, as
@@ -17,10 +79,18 @@ import { constructPending } from "./construct.js";
  * placed it made alive already. Version 9 runs none (`goto-children`).
  */
 export function gotoCycle(s: Scripting, clip: MovieClip): void {
-  if ((clip.library.version ?? 10) < 10 || !s.stage) {
-    return;
+  if ((clip.library.version ?? 10) >= 10 && s.stage) {
+    cycle(s);
   }
+}
 
+/**
+ * A frame's phases but its timelines' advance, inside another frame: a
+ * goto's, one of a clip in a state of `button` among them, whose states'
+ * scripts run in it though the button be on no list yet. `settled` and
+ * what is returned are runFrameScripts', for the state's next goto.
+ */
+export function cycle(s: Scripting, button: ButtonObject | null = null, settled = -1): number {
   // Two scripts that send their clip to each other's frame nest cycles
   // without end, in Flash till it gives up some 1400 deep; here a script's
   // stack overflow, before the JavaScript stack's. Overflowed once, no
@@ -28,7 +98,7 @@ export function gotoCycle(s: Scripting, clip: MovieClip): void {
   // their script loops, so a script that catches the error cannot start
   // it over; the frame's own scripts still run.
   if (s.overflowed) {
-    return;
+    return -1;
   }
 
   if (s.cycles >= MAX_GOTO_CYCLES) {
@@ -45,15 +115,29 @@ export function gotoCycle(s: Scripting, clip: MovieClip): void {
   // handler, has its cycle's errors reported by onUncaught at once, or
   // else thrown when the next frame ends.
   s.cycles++;
+  let ended = -1;
   try {
     // What frames placed and has yet to be made alive is made first.
     constructPending(s);
+    if (button !== null) {
+      // The children of the gotos under way too, which their parents' listeners look for.
+      for (const goto of [...s.placing]) {
+        constructGoto(s, goto);
+      }
+    }
+
     s.broadcast("frameConstructed");
-    s.runFrameScripts(s.stage);
+    const root = s.stage ?? button;
+    if (root !== null) {
+      ended = s.runFrameScripts(root, settled);
+    }
+
     s.broadcast("exitFrame");
   } finally {
     s.cycles--;
   }
+
+  return ended;
 }
 
 export function throwUncaught(s: Scripting, errors: unknown[]): void {

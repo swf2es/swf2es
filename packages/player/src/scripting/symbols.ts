@@ -6,6 +6,7 @@ import {
   readDefinedId,
   readImports,
   readSymbolClass,
+  readVideoStream,
   type Sound,
   type Swf,
   tags,
@@ -44,6 +45,17 @@ interface Symbol {
   library: Library;
 }
 
+/**
+ * The display classes whose instances a script makes of the symbol bound to
+ * their class, and what it must be. Any other, a Shape, a Video or a Loader,
+ * is made as one of an unbound class; a TextField takes an edit text's bounds.
+ */
+const DISPLAY_SYMBOLS = new Map<string, DisplayCharacter["type"]>([
+  ["flash.display::Sprite", "sprite"],
+  ["flash.display::SimpleButton", "button"],
+  ["flash.display::Bitmap", "bitmap"],
+]);
+
 interface SharedAudio {
   definition: WeakRef<Sound>;
   decoded: DecodedSound | null;
@@ -72,6 +84,21 @@ function firstFrameIds(swf: Swf): Set<number> {
   }
 
   return ids;
+}
+
+/**
+ * The video stream `swf` defines as `id`, if it does: a character an AS3
+ * SWF's library leaves out, as its frames are not decoded, but which a class
+ * bound to it is bound to all the same.
+ */
+function videoStream(swf: Swf, id: number): Character | undefined {
+  for (const t of swf.tags) {
+    if (t.code === tags.DefineVideoStream && readDefinedId(swf.bytes, t) === id) {
+      return { type: "video", ...readVideoStream(swf.bytes, t), views: new Set() };
+    }
+  }
+
+  return undefined;
 }
 
 export class Symbols {
@@ -125,7 +152,7 @@ export class Symbols {
       } else if (t.code === tags.SymbolClass) {
         for (const [id, name] of readSymbolClass(swf.bytes, t)) {
           const qualified = qualify(name);
-          const character = library.characters.get(id);
+          const character = library.characters.get(id) ?? videoStream(swf, id);
           // A character keeps the class first bound to it, as in Flash: a later
           // frame's SymbolClass that binds the id again, as a preloader's second
           // frame binding its program's own document class to 0, changes neither
@@ -192,16 +219,36 @@ export class Symbols {
     }
   }
 
-  /** The bitmap a class SymbolClass bound is of, if `traits` or a base is one's. */
-  bitmapSymbol(traits: SymbolTraits): BitmapCharacter | null {
+  /** What `traits` or its nearest bound base was bound to, if any is. */
+  private nearest(traits: SymbolTraits): Symbol | null {
     for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
       const symbol = this.symbolOf(t);
       if (symbol) {
-        return symbol.character.type === "bitmap" ? symbol.character : null;
+        return symbol;
       }
     }
 
     return null;
+  }
+
+  /**
+   * Error #2136, with which Flash refuses to make an instance of a class
+   * bound to a character of another kind than its own, a ByteArray's to a
+   * video's: naming the SWF whose code runs, not the class's (adl;
+   * tests/unit/player/scripting/symbols.test.ts).
+   */
+  private mismatched(): avm2.Value {
+    return this.s.rt.error("Error", 2136, this.s.code.runningUrl() ?? this.s.url);
+  }
+
+  /** The bitmap a class SymbolClass bound is of, if `traits` or a base is one's. */
+  bitmapSymbol(traits: SymbolTraits): BitmapCharacter | null {
+    const character = this.nearest(traits)?.character;
+    if (character && character.type !== "bitmap") {
+      throw this.mismatched();
+    }
+
+    return character ?? null;
   }
 
   /**
@@ -210,46 +257,43 @@ export class Symbols {
    * see each other's writes, as Flash's.
    */
   binarySymbol(traits: SymbolTraits): Uint8Array<ArrayBuffer> | null {
-    for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
-      const symbol = this.symbolOf(t);
-      if (symbol) {
-        const character = symbol.character;
-        if (character.type !== "binary") {
-          return null;
-        }
-
-        character.shared ??= new Uint8Array(character.data);
-        return character.shared;
-      }
+    const character = this.nearest(traits)?.character;
+    if (!character) {
+      return null;
     }
 
-    return null;
+    if (character.type !== "binary") {
+      throw this.mismatched();
+    }
+
+    character.shared ??= new Uint8Array(character.data);
+    return character.shared;
   }
 
   /** A DefineSound a class or one of its bases was bound to. */
   soundSymbol(traits: SymbolTraits): SoundCharacter | null {
-    for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
-      const symbol = this.symbolOf(t);
-      if (symbol) {
-        return symbol.character.type === "sound" ? symbol.character : null;
-      }
+    const character = this.nearest(traits)?.character;
+    if (character && character.type !== "sound") {
+      throw this.mismatched();
     }
 
-    return null;
+    return character ?? null;
+  }
+
+  /** The DefineFont a Font a script makes is of, as fontSymbol finds it. */
+  madeFont(traits: SymbolTraits): AnyFontCharacter | null {
+    const font = this.fontSymbol(traits);
+    if (!font && this.nearest(traits)) {
+      throw this.mismatched();
+    }
+
+    return font;
   }
 
   /** A DefineFont a class or one of its bases was bound to. */
   fontSymbol(traits: SymbolTraits): AnyFontCharacter | null {
-    for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
-      const symbol = this.symbolOf(t);
-      if (symbol) {
-        return symbol.character.type === "font" || symbol.character.type === "fontCff"
-          ? symbol.character
-          : null;
-      }
-    }
-
-    return null;
+    const character = this.nearest(traits)?.character;
+    return character?.type === "font" || character?.type === "fontCff" ? character : null;
   }
 
   /**
@@ -291,21 +335,19 @@ export class Symbols {
       return null;
     }
 
-    const cls = this.s.rt.classNamed(qualified, domain);
-    for (let t: SymbolTraits | null = cls.$it; t; t = t.base as SymbolTraits | null) {
-      const symbol = this.symbolOf(t);
-      if (symbol) {
-        const character = symbol.character;
-        return character.type === "binary" ||
-          character.type === "font" ||
-          character.type === "fontCff" ||
-          character.type === "sound"
-          ? null
-          : { character, library: symbol.library };
-      }
+    const traits = this.s.rt.classNamed(qualified, domain).$it as SymbolTraits | undefined;
+    const symbol = traits && this.nearest(traits);
+    if (!symbol) {
+      return null;
     }
 
-    return null;
+    const character = symbol.character;
+    return character.type === "binary" ||
+      character.type === "font" ||
+      character.type === "fontCff" ||
+      character.type === "sound"
+      ? null
+      : { character, library: symbol.library };
   }
 
   /** Keep a SWF's own fonts and fonts registered elsewhere available to its fields. */
@@ -444,6 +486,30 @@ export class Symbols {
   }
 
   /**
+   * `character` where an instance a script makes of the class of `traits`,
+   * bound to it, is made of it (DISPLAY_SYMBOLS); #2136 where its class
+   * takes one of another kind.
+   */
+  private displayedBy(traits: SymbolTraits, character: Character): DisplayCharacter | null {
+    for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
+      if (t.name === "flash.text::TextField") {
+        return character.type === "text" ? character : null;
+      }
+
+      const kind = DISPLAY_SYMBOLS.get(t.name);
+      if (kind) {
+        if (character.type !== kind) {
+          throw this.mismatched();
+        }
+
+        return character;
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * The display object for an instance a script makes with `new`: the
    * character of a class SymbolClass bound, if the class or a base of it
    * is one, else an empty clip, shape or container by the nearest base;
@@ -462,25 +528,21 @@ export class Symbols {
       fonts: new FontSet(this.s.deviceFonts),
     };
     for (let t: SymbolTraits | null = traits; t; t = t.base as SymbolTraits | null) {
-      // A display object's class bound to data has no display of it.
       const symbol = this.symbolOf(t);
-      if (
-        symbol &&
-        symbol.character.type !== "binary" &&
-        symbol.character.type !== "font" &&
-        symbol.character.type !== "fontCff" &&
-        symbol.character.type !== "sound"
-      ) {
-        if (symbol.character.type === "text") {
+      const character = symbol && this.displayedBy(t, symbol.character);
+      if (symbol && character) {
+        if (character.type === "text") {
           // A new linked TextField has its symbol's bounds, but not its timeline's initial text.
           const creator = this.s.code.codeLibrary() ?? library;
-          return new TextObject(symbol.character, false, symbol.library, creator.version);
+          return new TextObject(character, false, symbol.library, creator.version);
         }
 
-        const display = displayFor(symbol.character, symbol.library, false, "script");
+        const display = displayFor(character, symbol.library, false, "script");
         // A bound button a script makes has its states, as a timeline's does.
-        if (display instanceof ButtonObject && symbol.character.type === "button") {
-          this.s.makeButtonStates(display, symbol.character, symbol.library);
+        if (display instanceof ButtonObject && character.type === "button") {
+          // Named before them, as a timeline's is.
+          display.name = `instance${++this.s.instances}`;
+          this.s.makeButtonStates(display, character, symbol.library);
         }
 
         return display;

@@ -30,9 +30,12 @@ test("a removal callback can release the line before the one being recreated", a
   const last = rt.callProperty(block, create, middle);
   const child = rt.construct(rt.classNamed("flash.display::Sprite"));
   rt.callProperty(last, rt.publicName("addChild"), child);
-  rt.callProperty(child, rt.publicName("addEventListener"), "removed", {
-    $f: () => rt.callProperty(block, release, middle, middle),
-  });
+  rt.callProperty(
+    child,
+    rt.publicName("addEventListener"),
+    "removed",
+    rt.newFunctionObject(() => rt.callProperty(block, release, middle, middle), null),
+  );
 
   rt.callProperty(block, rt.publicName("recreateTextLine"), last, middle);
   assert.ok(rt.getProperty(first, rt.publicName("nextLine")) === last);
@@ -54,7 +57,7 @@ test("a listener added to a mirror after layout is heard on the line and its chi
   rt.callProperty(line, add, child);
   assert.equal(heard(child, "added"), false);
 
-  const listener = { $f: () => {} };
+  const listener = rt.newFunctionObject(() => {}, null);
   rt.callProperty(mirror, rt.publicName("addEventListener"), "added", listener);
   assert.equal(heard(line, "added"), true);
   assert.equal(heard(child, "added"), true);
@@ -120,9 +123,12 @@ test("deep mirrors refuse an oversized line before installing a partial region v
   rt.setProperty(items[0], eventMirror, null);
   const child = rt.construct(rt.classNamed("flash.display::Sprite"));
   rt.callProperty(line, rt.publicName("addChild"), child);
-  rt.callProperty(child, rt.publicName("addEventListener"), "removed", {
-    $f: () => rt.setProperty(items[0], eventMirror, mirror),
-  });
+  rt.callProperty(
+    child,
+    rt.publicName("addEventListener"),
+    "removed",
+    rt.newFunctionObject(() => rt.setProperty(items[0], eventMirror, mirror), null),
+  );
   assert.throws(
     () => rt.callProperty(block, rt.publicName("recreateTextLine"), line),
     (error) => rt.toString(error).includes("#1000"),

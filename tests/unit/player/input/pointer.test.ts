@@ -474,6 +474,7 @@ test("Mouse.hide and show change the host cursor without changing pointer target
     mouseVisible: true,
     rt: { classNamed: () => ({}), construct: () => ({ $stopped: 0 }), call: () => {} },
     clipboard: new Clipboard(null),
+    showState: () => {},
   } as unknown as Scripting;
   const input = new PointerInput(stage, scripting);
   scripting.pointer = input;
@@ -1207,6 +1208,230 @@ test("a pressed button dragged off shows over, and down again back on; one dragg
     ],
   ]);
   assert.deepEqual(step("up", 150, 20), ["up", ["mouseUp b null false 50,20 @150,20"]]);
+});
+
+/**
+ * A script of this directory with a button at 40, 40 playing, ButtonPointer
+ * or the SWF `swf` makes of `name`: `at` gives it the pointer, whose button
+ * is down or not, at a point of the button's.
+ */
+async function buttonPointer(
+  name = "ButtonPointer",
+  swf = (abc: Uint8Array) => bare(abc, 1, name, 200, 200),
+) {
+  const wasm = await WebAssembly.compile(
+    await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const source = readFileSync(new URL(`./${name}.as`, import.meta.url), "utf8");
+  const abc = compileScripts([{ name, source }], out).get(name) as Uint8Array;
+  const lines: string[] = [];
+  const errors: unknown[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    onUncaught: (error) => errors.push(error),
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(swf(abc), scripting);
+  await player.start();
+  player.tick();
+  lines.length = 0;
+  const pointer = player.pointer;
+  assert.ok(pointer);
+  let pressed = 0;
+  const at = (x: number, y: number, down = 0): string => {
+    const type = down === pressed ? "move" : down ? "down" : "up";
+    pressed = down;
+    pointer.handle(type, { x: 40 + x, y: 40 + y, button: 0, buttons: down });
+    return lines.splice(0).join(", ");
+  };
+  const leave = (): string => {
+    pointer.handle("leave", { x: 0, y: 0, buttons: 0 });
+    return lines.splice(0).join(", ");
+  };
+  // Until nothing is told but the frame itself.
+  const frames = (): string => {
+    const heard: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      player.tick();
+      heard.push(...lines.splice(0));
+    }
+
+    return heard.slice(0, -1).join(", ");
+  };
+  const button = player.root.children.find((c) => c instanceof ButtonObject) as ButtonObject;
+  const set = (name: string, value: unknown) => {
+    const rt = scripting.rt;
+    rt.setProperty(button.object, rt.publicName(name), value as never);
+  };
+
+  return { at, leave, frames, button, set, player, scripting, errors };
+}
+
+test("a button's states come and go as the pointer moves and presses, in Flash Player 32's order", {
+  skip,
+}, async () => {
+  const { at, leave } = await buttonPointer();
+  // What the FP32 debug projector traced at each of these points: a state's
+  // clips have a frame each, here the up state's two and the others' one.
+  const toOver = "up gone, over shown, frame";
+  const toUp = "over gone, up shown, frame, frame";
+  const toDown = "over gone, down shown, frame";
+  const release = "down gone, over shown, frame, mouseUp b, click b";
+  assert.equal(at(20, 20), `${toOver}, mouseMove b, rollOver b, mouseOver b`);
+  // A press has the button it rests on up and over again first.
+  assert.equal(at(20, 20, 1), `${toUp}, ${toOver}, ${toDown}, mouseDown b`);
+  assert.equal(at(20, 20), release);
+  assert.equal(at(90, 20), `${toUp}, mouseMove s, mouseOut b, rollOut b, rollOver s, mouseOver s`);
+  assert.equal(at(90, 20, 1), "mouseDown s");
+  assert.equal(at(90, 20), "mouseUp s, click s");
+  assert.equal(
+    at(20, 20),
+    `${toOver}, mouseMove b, mouseOut s, rollOut s, rollOver b, mouseOver b`,
+  );
+
+  // Pressed, off it, on it again and let go.
+  at(20, 20, 1);
+  const off = "down gone, over shown, frame, mouseMove s, mouseOut b, rollOut b, rollOver s";
+  assert.equal(at(90, 20, 1), `${off}, mouseOver s`);
+  assert.equal(
+    at(22, 20, 1),
+    `${toDown}, mouseMove b, mouseOut s, rollOut s, rollOver b, mouseOver b`,
+  );
+  assert.equal(at(22, 20), release);
+  // Pressed, and let go off it.
+  at(22, 20, 1);
+  assert.equal(at(90, 20, 1), `${off}, mouseOver s`);
+  assert.equal(at(90, 20), `${toUp}, mouseUp s`);
+  // Pressed on the stage, dragged on and let go there.
+  assert.equal(at(90, 120), "mouseMove stage, mouseOut s, rollOut s");
+  assert.equal(at(90, 120, 1), "mouseDown stage");
+  assert.equal(at(22, 22, 1), "mouseMove b, rollOver b, mouseOver b");
+  assert.equal(at(22, 22), `${toOver}, mouseUp b`);
+  // Out of the player: the events come first.
+  assert.equal(leave(), `mouseOut b, rollOut b, mouseLeave stage, ${toUp}`);
+});
+
+/** ButtonRestart's SWF: its Clip is a square on three frames. */
+function buttonRestart(abc: Uint8Array): Uint8Array {
+  const commands = [
+    { move: [0, 0] },
+    { line: [1200, 0] },
+    { line: [1200, 1200] },
+    { line: [0, 1200] },
+    { line: [0, 0] },
+  ] as w.PathCommand[];
+  const square = {
+    id: 1,
+    bounds: [0, 1200, 0, 1200],
+    fills: [0xff0000],
+    paths: [{ fill1: 1, commands }],
+  } as Parameters<typeof w.shape>[0];
+
+  return w.swf({
+    width: 200,
+    height: 200,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.shape(square),
+      w.sprite(2, 3, [
+        w.place({ depth: 1, character: 1 }),
+        w.showFrame(),
+        w.showFrame(),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.doAbc(abc),
+      w.symbolClass([
+        [0, "ButtonRestart"],
+        [2, "Clip"],
+      ]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+test("a button's state plays from its first frame each time the pointer shows it", {
+  skip,
+}, async () => {
+  const { at, player, scripting, errors } = await buttonPointer("ButtonRestart", buttonRestart);
+  // Each clip on to its third frame, where it stops.
+  const wait = () => {
+    for (let i = 0; i < 4; i++) {
+      player.tick();
+    }
+  };
+
+  // As the FP32 debug projector traced it, the pointer moved as here.
+  wait();
+  const over = "script u3 o1 p3 d3, script u3 o1 p1 d3, rollOver u3 o1 p1 d3";
+  assert.equal(at(20, 20), over);
+  wait();
+  // Up and over again, then down.
+  const press = [
+    "script u1 o3 p3 d3",
+    "script u1 o1 p3 d3",
+    "script u1 o1 p1 d3",
+    "script u1 o1 p1 d1",
+    "mouseDown u1 o1 p1 d1",
+  ].join(", ");
+  assert.equal(at(20, 20, 1), press);
+  // Let go within the frame, the over state's clips are on their first frame yet: no script.
+  assert.equal(at(20, 20), "mouseUp u1 o1 p1 d1, click u1 o1 p1 d1");
+  wait();
+  assert.equal(at(20, 20, 1), press);
+  assert.equal(at(95, 20, 1), "rollOut u1 o1 p1 d1");
+  assert.equal(at(95, 20), "");
+  wait();
+  assert.equal(at(20, 20), over);
+  wait();
+  assert.equal(at(95, 20), "script u1 o3 p3 d3, rollOut u1 o3 p3 d3");
+
+  // A clip its sibling's script takes off as the state is shown: Flash Player
+  // 32 crashes, where a script that shows it so is thrown #2006
+  // (button-state-restart). Here it is reported, and the events go on.
+  wait();
+  const { rt } = scripting;
+  rt.setProperty(player.root.object, rt.publicName("takes"), true);
+  assert.equal(at(20, 20), "script u3 o1 p3 d3, rollOver u3 o1 p3 d3");
+  assert.equal(errors.length, 1);
+  assert.match(rt.toString(errors[0] as never), /^RangeError: Error #2006/);
+});
+
+test("a button changes state under a still pointer, disabled goes up, and off the stage keeps its state", {
+  skip,
+}, async () => {
+  // As FP32 traced it moved, disabled and taken off under a pointer that stood still.
+  const { at, frames, button, set, player, scripting } = await buttonPointer();
+  at(20, 20);
+  set("x", 400);
+  assert.equal(frames(), "frame, over gone, up shown, frame, frame, mouseOut b, rollOut b, frame");
+  set("x", 40);
+  assert.equal(frames(), "frame, up gone, over shown, frame, rollOver b, mouseOver b, frame");
+
+  // Taken off as it is over, it is over still when it is back, wherever.
+  const { rt } = scripting;
+  const root = player.root.object;
+  rt.callProperty(root, rt.publicName("removeChild"), button.object);
+  assert.equal(frames(), "over gone, frame, rollOut b, frame");
+  set("x", 400);
+  rt.callProperty(root, rt.publicName("addChild"), button.object);
+  assert.equal(frames(), "over shown, frame, frame");
+  assert.equal(button.state, "over");
+
+  // Disabled, the pointer has it up as it comes and as it goes.
+  set("enabled", false);
+  set("x", 40);
+  assert.equal(
+    frames(),
+    "frame, over gone, up shown, frame, frame, rollOver b, mouseOver b, frame",
+  );
+  assert.equal(at(20, 20, 1), "mouseDown b");
+  assert.equal(at(20, 20), "mouseUp b, click b");
+  set("x", 400);
+  assert.equal(frames(), "frame, mouseOut b, rollOut b, frame");
 });
 
 test("a double click on an object whose doubleClickEnabled is true sends doubleClick for the second click", {

@@ -236,6 +236,46 @@ function nameClash(abc: Uint8Array): Uint8Array {
 }
 
 /**
+ * A button whose up and over states send themselves on as they are made,
+ * and for scripts to make, a clip, a button whose up state sends itself on
+ * as the button takes it, and one of three clips, one of which sends the
+ * others on (ButtonStateRestart.as).
+ */
+function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
+  const nine: Uint8Array[][] = Array.from({ length: 9 }, () => []);
+  return clipsOf(
+    abc,
+    [
+      [1, "Clip", nine],
+      [2, "Goer", nine],
+      [4, "Sent", nine],
+      [6, "Row", nine],
+    ],
+    [
+      [
+        w.button2Records(5, [{ states: 1, character: 4 }]),
+        w.button2Records(
+          7,
+          Array.from({ length: 3 }, () => ({ states: 1, character: 6 })),
+        ),
+        w.symbolClass([
+          [5, "SentButton"],
+          [7, "RowButton"],
+        ]),
+      ],
+      [
+        w.button2Records(3, [
+          { states: 1, character: 2 },
+          { states: 2, character: 2 },
+        ]),
+        named(1, 3, "placed"),
+      ],
+    ],
+    version,
+  );
+}
+
+/**
  * Clips that throw as they are made, and refuse a child's name, on the
  * root, on clips' first and later frames, in a button's states and made
  * by a script (ChildErrors.as).
@@ -270,6 +310,70 @@ function childErrors(abc: Uint8Array): Uint8Array {
         named(7, 8, "sent"),
         named(8, 2, "last"),
       ],
+    ],
+  );
+}
+
+// A button on frame 2 of a clip in all four states, another in two, and a Sprite in two: each of
+// the clips holds one of its own, and the up and over states are of two characters or more.
+function buttonStates(abc: Uint8Array, version: number): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Kid", [[]]],
+      [3, "First", [[named(1, 2, "kid")]]],
+      [4, "Second", [[named(1, 2, "kid")]]],
+      [5, "Plain", [[]]],
+    ],
+    [
+      [],
+      [
+        w.button2Records(6, [
+          { states: 15, character: 3 },
+          { states: 3, character: 4 },
+          { states: 5, character: 5 },
+        ]),
+        w.symbolClass([[6, "Button"]]),
+        named(1, 6, "button"),
+      ],
+      [],
+    ],
+    version,
+  );
+}
+
+// A button in each of four clips, a child after it, two of which throw as they are given it and one
+// refuses it; and one on the root whose up and over states have a clip that puts itself elsewhere,
+// the first with another.
+function buttonMade(abc: Uint8Array): Uint8Array {
+  const panel = [[named(1, 6, "button"), named(2, 5, "after")]];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Mover", [[]]],
+      [5, "After", [[]]],
+      [7, "Panel", panel],
+      [8, "Sealed", panel],
+    ],
+    [
+      [
+        w.button2(6, 1),
+        w.symbolClass([[6, "Button"]]),
+        named(1, 7, "panel"),
+        named(2, 7, "throws1"),
+        named(3, 7, "throws2"),
+        named(4, 8, "sealed"),
+        w.button2Records(9, [
+          { states: 3, character: 2 },
+          { states: 5, character: 1 },
+          { states: 8, character: 1 },
+        ]),
+        named(5, 9, "button"),
+        named(6, 5, "last"),
+      ],
+      [],
     ],
   );
 }
@@ -317,6 +421,27 @@ function gotoSitsOut(abc: Uint8Array): Uint8Array {
         w.place({ depth: 3, character: 3 }),
       ],
     ],
+    9,
+  );
+}
+
+// In version 9: a clip of ten frames for scripts/SentThenAdded.as to make, which holds one as long,
+// and a clip of one frame from its fourth frame to its eighth.
+function sentThenAdded(abc: Uint8Array): Uint8Array {
+  const frames: Uint8Array[][] = Array.from({ length: 10 }, () => []);
+  const holds = frames.slice();
+  holds[0] = [w.place({ depth: 1, character: 2 })];
+  holds[3] = [w.place({ depth: 2, character: 1 })];
+  holds[8] = [w.remove(2)];
+
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, null, frames],
+      [3, "Clip", holds],
+    ],
+    [[]],
     9,
   );
 }
@@ -1362,7 +1487,7 @@ function orphans(abc: Uint8Array): Uint8Array {
 // A five-frame root places a Box, an Outer and a Box3 and makes the rest,
 // and loads a SWF of a four-frame root with a four-frame clip
 // (scripts/FreshClips.as.template).
-function freshClips(compile: Compile): Uint8Array {
+function freshClips(compile: Compile, version = 10): Uint8Array {
   const moving = (square: number, ty = 0) => [
     w.place({ depth: 2, character: square, matrix: { tx: 0, ty } }),
     w.showFrame(),
@@ -1395,11 +1520,14 @@ function freshClips(compile: Compile): Uint8Array {
     "utf8",
   );
   const abc = compile(
-    "FreshClips",
-    template.replaceAll("@@INNER@@", Buffer.from(inner).toString("base64")),
+    `FreshClips${version}`,
+    template
+      .replaceAll("@@INNER@@", Buffer.from(inner).toString("base64"))
+      .replaceAll("@@VERSION@@", String(version)),
   );
   const [first, ...rest] = moving(1);
   return w.swf({
+    version,
     width: 200,
     height: 100,
     frameRate: 24,
@@ -2470,6 +2598,16 @@ export const timelineCases: PlayerCase[] = [
     root: true,
   },
   {
+    name: "sent-then-added-v9",
+    swf: sentThenAdded,
+    script: "SentThenAdded",
+    frames: 225,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "child-errors",
     swf: childErrors,
     script: "ChildErrors",
@@ -2480,10 +2618,104 @@ export const timelineCases: PlayerCase[] = [
     root: true,
   },
   {
+    name: "button-states",
+    swf: (abc) => buttonStates(abc, 30),
+    script: "ButtonStates",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // No frame runs for the states' clips; the rest is the same.
+    name: "button-states-v9",
+    swf: (abc) => buttonStates(abc, 9),
+    script: "ButtonStates",
+    frames: 6,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-set",
+    swf: (abc) => clipsOf(abc, [], [[], []]),
+    script: "ButtonStateSet",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-set-v9",
+    swf: (abc) => clipsOf(abc, [], [[], []], 9),
+    script: "ButtonStateSet",
+    frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-made",
+    swf: buttonMade,
+    script: "ButtonMade",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-frames",
+    swf: (abc) => clipsOf(abc, [[1, "Clip", [[], [], []]]], [[], []]),
+    script: "ButtonStateFrames",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 80,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-restart",
+    swf: buttonStateRestart,
+    script: "ButtonStateRestart",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos' frames.
+    frames: 135,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-restart-v9",
+    swf: (abc) => buttonStateRestart(abc, 9),
+    script: "ButtonStateRestart",
+    frames: 20,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "fresh-clips",
     build: freshClips,
     frames: 5,
     capture: [2, 3],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "fresh-clips-v9",
+    build: (compile) => freshClips(compile, 9),
+    frames: 5,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

@@ -1,5 +1,6 @@
 // What SymbolClass binds and the libraries share: a sound's decode, made
-// on first play and shared by the identical sounds of every library alive.
+// on first play and shared by the identical sounds of every library alive;
+// the document class; and what a class bound to a character may be of.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,17 +8,28 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
-import { readSwf, type Sound, tags } from "../../../../packages/format/dist/index.js";
+import { containerEngine } from "../../../../oracle/oracle.ts";
+import { readSwf, type Sound, tags, zlibCompress } from "../../../../packages/format/dist/index.js";
 import {
   readLibrary,
   type SoundCharacter,
 } from "../../../../packages/player/dist/display/timeline.js";
 import type { DecodedSound } from "../../../../packages/player/dist/media/audio.js";
+import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
+import { square } from "../../../player/cases/common.ts";
+import { libraryAbcs } from "../../../player/libraries.ts";
+import { compiler } from "../../../player/scripts.ts";
 import {
   BitWriter,
+  binaryData,
+  button2,
+  defineSound,
+  doAbc,
+  editText,
   end,
   fileAttributes,
+  font3,
   showFrame,
   sprite,
   swf,
@@ -28,6 +40,16 @@ import {
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
+
+// This file's own out directory: the other test files compile at the same time.
+const out = fileURLToPath(new URL("../../out/player-symbols/", import.meta.url));
+
+let skip: string | false = false;
+try {
+  containerEngine();
+} catch (e) {
+  skip = (e as Error).message;
+}
 
 test("identical sounds in separate SWF libraries share one decode per player", async () => {
   const wasm = await WebAssembly.compile(
@@ -210,4 +232,143 @@ test("the first class bound to 0 or to an id the first frame does not define is 
   const five = sprite(5, 1, [showFrame(), end()]);
   assert.equal(root(classesOf([symbols, five, showFrame()])), "Main");
   assert.equal(root(classesOf([symbols, showFrame(), five, showFrame()])), "A");
+});
+
+/** A character of each kind a class can be bound to. */
+const KINDS: Record<string, (id: number) => Uint8Array> = {
+  shape: (id) => square(id, 0xff0000),
+  sprite: (id) => sprite(id, 1, [showFrame(), end()]),
+  // A DefineBitsLossless2 of 3 by 2 pixels of 32 bits.
+  bitmap: (id) => {
+    const pixels = zlibCompress(new Uint8Array(24).fill(255));
+    return tag(36, Uint8Array.from([id, id >> 8, 5, 3, 0, 2, 0, ...pixels]), true);
+  },
+  binary: (id) => binaryData(id, new Uint8Array(5)),
+  sound: (id) => defineSound(id, { rate: 3, sixteen: true, samples: 4410 }, new Uint8Array(8820)),
+  font: (id) =>
+    font3({
+      id,
+      name: "Probe",
+      ascent: 800,
+      descent: 200,
+      glyphs: [{ char: "A", advance: 500, boxes: [[0, -500, 400, 0]] }],
+    }),
+  video: (id) => videoStream(id, 40, 30),
+  button: (id) => button2(id, 1),
+  edit: (id) => editText(id, "abc", 400, 300),
+};
+
+/**
+ * Flash's classes, each with the kind it loads its symbol of and what an
+ * instance of it tells, or with what one tells whatever it is bound to.
+ */
+const BASES: Record<string, { fits?: string; made: string }> = {
+  "flash.utils::ByteArray": { fits: "binary", made: "5" },
+  "flash.media::Sound": { fits: "sound", made: "8820" },
+  "flash.text::Font": { fits: "font", made: "Probe" },
+  "flash.display::BitmapData": { fits: "bitmap", made: "3 by 2" },
+  "flash.display::Sprite": { fits: "sprite", made: "0 by 0" },
+  "flash.display::MovieClip": { fits: "sprite", made: "0 by 0" },
+  "flash.display::SimpleButton": { fits: "button", made: "50 by 50" },
+  "flash.display::Bitmap": { fits: "bitmap", made: "3 by 2" },
+  "flash.display::Shape": { made: "0 by 0" },
+  "flash.display::Loader": { made: "0 by 0" },
+  "flash.media::Video": { made: "320 by 240" },
+  "flash.events::EventDispatcher": { made: "made" },
+};
+
+const MAIN = `package {
+  import flash.display.*;
+  import flash.media.Sound;
+  import flash.text.Font;
+  import flash.utils.*;
+
+  public class Main extends Sprite {
+    public function Main() {
+      for each (var name:String in NAMES) {
+        trace(name + ": " + made(getDefinitionByName(name) as Class));
+      }
+    }
+
+    private function made(type:Class):String {
+      try {
+        var o:* = new type();
+        return o is ByteArray ? o.length : o is Sound ? o.bytesTotal : o is Font ? o.fontName
+          : o is BitmapData || o is DisplayObject ? o.width + " by " + o.height : "made";
+      } catch (e:Error) {
+        return e.message;
+      }
+
+      return null;
+    }
+  }
+}
+`;
+
+// The expected lines are AIR's, the SWF run as adl's content: a refusal ends the playing
+// of a SWF there and in Flash Player 32's projector, which prints "error: out of memory",
+// so that the player cases' harness cannot record it.
+test("a class bound to a character of another kind than its own is refused with #2136", {
+  skip,
+}, async () => {
+  const characters = [square(1, 0xff0000)];
+  const bound: [number, string][] = [[0, "Main"]];
+  const expected: string[] = [];
+  let classes = "";
+  for (const [base, { fits, made }] of Object.entries(BASES)) {
+    const [name, local] = base.split("::");
+    for (const [kind, define] of Object.entries(KINDS)) {
+      const id = bound.length + 1;
+      const type = `${local}_${kind}`;
+      // BitmapData's constructor alone asks for arguments.
+      const body = local === "BitmapData" ? `public function ${type}() { super(7, 8); }` : "";
+      characters.push(define(id));
+      bound.push([id, type]);
+      classes += `package { import ${name}.${local}; public class ${type} extends ${local} { ${body} } }\n`;
+      expected.push(
+        `${type}: ${
+          fits === undefined || fits === kind
+            ? made
+            : "Error #2136: The SWF file file:///bound.swf contains invalid data."
+        }`,
+      );
+    }
+  }
+
+  const compile = compiler(out);
+  const names = JSON.stringify(bound.slice(1).map(([, type]) => type));
+  const movie = swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      fileAttributes(true),
+      ...characters,
+      doAbc(compile("Classes", classes), "Classes"),
+      doAbc(compile("Main", MAIN.replace("NAMES", names)), "Main"),
+      symbolClass(bound),
+      showFrame(),
+      end(),
+    ],
+  });
+  const wasm = await WebAssembly.compile(
+    await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => lines.push(line),
+    realTime: null,
+    debugger: true,
+    url: "file:///bound.swf",
+  });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(movie, scripting);
+  try {
+    await player.start();
+  } finally {
+    player.destroy();
+  }
+
+  assert.deepEqual(lines, expected);
 });

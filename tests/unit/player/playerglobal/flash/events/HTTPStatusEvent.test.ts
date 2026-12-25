@@ -417,7 +417,7 @@ test("Flash Player content gets httpStatus alone", { skip }, async () => {
     "== stream 404 unheard",
     "  httpStatus 404",
     "  ioError",
-    "  failed [] false",
+    "  failed [] true",
   ]);
   assert.deepEqual(from("== stream 404").slice(0, 3), [
     "== stream 404",

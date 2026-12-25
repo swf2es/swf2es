@@ -39,9 +39,13 @@
 // is under the pointer (PointerInput.frameEnded). --moving K slides K of
 // the rows each frame, --scroll scrolls the list a pixel a frame.
 //
+// --state N times a script that has a button on the stage show a state of N
+// clips, each sent back to its first frame with a goto's own frame: all of
+// them there already, then each from its third, whose script then runs.
+//
 //   node --expose-gc tests/player/walk-bench.ts [--rigs N] [--frames N] [--reps N]
 //     [--orphans N] [--menu K] [--old N] [--playing N] [--churn N]
-//     [--list N [--moving K] [--scroll]]
+//     [--list N [--moving K] [--scroll]] [--state N]
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -69,6 +73,7 @@ const churn = option("churn", 0);
 const list = option("list", 0);
 const moving = option("moving", 0);
 const scroll = args.includes("--scroll");
+const state = option("state", 0);
 
 const SOURCE = readFileSync(new URL("./scripts/WalkBench.as", import.meta.url), "utf8");
 
@@ -168,6 +173,16 @@ function treeSwf(): Uint8Array {
       w.end(),
     ]),
   );
+  // A clip of three frames for a button's state, a shape on them all.
+  tags.push(
+    w.sprite(27, 3, [
+      w.place({ depth: 1, character: 1 }),
+      w.showFrame(),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ]),
+  );
   // A menu's row: a shape, and a button whose every state is a WalkPart.
   tags.push(
     w.button2(24, 10),
@@ -186,6 +201,7 @@ function treeSwf(): Uint8Array {
       [22, "WalkPanel"],
       [23, "WalkRow"],
       [26, "WalkChurn"],
+      [27, "WalkStep"],
       ...(old > 0 ? ([[40, "WalkOld"]] as [number, string][]) : []),
     ]),
   );
@@ -338,4 +354,23 @@ if (menu > 0) {
   }
 
   console.log(`  menu of ${menu} rows, ${orphans} orphan panels  ${show(builds)}`);
+}
+
+if (state > 0) {
+  call("state", state);
+  player.tick();
+  for (const frame of [1, 3]) {
+    const shows: number[] = [];
+    for (let rep = 0; rep < reps + 2; rep++) {
+      call("away", frame);
+      const start = performance.now();
+      call("show");
+      const ms = performance.now() - start;
+      if (rep >= 2) {
+        shows.push(ms * 1000);
+      }
+    }
+
+    console.log(`  state of ${state} clips shown from frame ${frame}  ${show(shows)}`);
+  }
 }

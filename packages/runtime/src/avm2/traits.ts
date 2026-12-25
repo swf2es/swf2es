@@ -17,7 +17,7 @@ import type {
 import type { Domain } from "./domain.js";
 import { DynamicProperties } from "./dynamic-properties.js";
 import type { ClassHook, IndexHook, PropertyHook } from "./hooks.js";
-import { type Multiname, type Namespace, shortClassName } from "./names.js";
+import { formatClassName, type Multiname, type Namespace, shortClassName } from "./names.js";
 import { invalidate, type PropertyCache } from "./property-cache.js";
 
 // Binding kinds, as the compiler encodes them: kind | id << 3.
@@ -179,6 +179,13 @@ export class Traits {
   lastInterface: Traits | null = null;
   lastInterfaceKeys: readonly (string | undefined)[] = NO_VALUES;
   /**
+   * The type Runtime.coerceTo last took an instance as, whose bases it need
+   * not walk again: one of its bases or interfaces, which it holds anyway.
+   * The type keeps no such note of it, as that would keep the classes of a
+   * SWF let go of alive for as long as the type's own.
+   */
+  takenAs: Traits | null = null;
+  /**
    * The cache entries for these traits of names looked up on more traits
    * than their own caches keep (property-cache.ts), by name; emptied with
    * every cache.
@@ -221,13 +228,10 @@ export class Traits {
    * "flash.text.TextField"; a class object's as "class " and its class's.
    */
   get errorName(): string {
-    let name = this.name;
-    const statics = this.base?.name === "Class" && name.endsWith("$");
-    if (statics) {
-      name = name.slice(0, -1);
-    }
-
-    const colons = name.lastIndexOf("::");
+    const statics = this.base?.name === "Class" && this.name.endsWith("$");
+    let name = formatClassName(this.name);
+    // The first: a Vector's parameter keeps its own, "__AS3__.vec.Vector.<pkg::T>".
+    const colons = name.indexOf("::");
     if (colons >= 0) {
       name = `${name.slice(0, colons)}.${name.slice(colons + 2)}`;
     }

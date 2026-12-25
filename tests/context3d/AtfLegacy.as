@@ -211,6 +211,17 @@ package
 					bgra.uploadCompressedTextureFromByteArray(atf("ATF_rgb"), 0);
 				});
 			bgra.dispose();
+			// It makes compressed textures of less than a block, which SWF 17 refuses (#3745).
+			probe("small", function():void
+				{
+					context.createTexture(1, 1, "compressed", false).dispose();
+					context.createTexture(2, 2, "compressedAlpha", false).dispose();
+					context.createTexture(4, 2, "compressed", false).dispose();
+				});
+			probe("small-cube", function():void
+				{
+					context.createCubeTexture(2, "compressedAlpha", false).dispose();
+				});
 			complete = true;
 			trace("atflegacy complete");
 		}

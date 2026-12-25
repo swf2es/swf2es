@@ -1,7 +1,11 @@
 import {
-  type Context3DError,
   type Context3DErrorReason,
+  context3DErrorKind,
   isContext3DError,
+  isScissorBoundsError,
+  isTextureBindingError,
+  isVertexOffsetError,
+  type TextureBindingError,
 } from "@swf2es/context3d";
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../scripting.js";
@@ -59,6 +63,8 @@ const ERROR_IDS: Record<Context3DErrorReason, number> = {
   agalVaryingPartial: 3633,
   agalRegister: 3655,
   agalIndirect: 3639,
+  agalIndirectRegister: 3640,
+  agalIndirectSource: 3642,
   agalSourceEncoding: 3643,
   agalDiscard: 3703,
   agalMask: 3653,
@@ -69,10 +75,18 @@ const ERROR_IDS: Record<Context3DErrorReason, number> = {
   agalOpcodeVersion: 3726,
   agalFragmentOnly: 3622,
   agalSamplerStage: 3637,
+  agalSamplerRead: 3638,
+  agalSamplerWrite: 3649,
+  agalSamplerOperand: 3693,
+  agalSamplerReuse: 3696,
+  agalVectorMask: 3628,
+  agalMatrixSwizzle: 3689,
   agalElse: 3752,
   agalEndIf: 3623,
   agalEmptyBranch: 3748,
   agalConditionDestination: 3627,
+  agalConstantCondition: 3758,
+  agalOpenBlock: 3739,
   agalScalar: 3703,
   agalNesting: 3624,
   agalConditionOutput: 3751,
@@ -81,6 +95,7 @@ const ERROR_IDS: Record<Context3DErrorReason, number> = {
   agalDepthIndex: 3749,
   agalDepthMask: 3756,
   agalInstanceStage: 3788,
+  agalInstanceWrite: 3786,
   agalOutputTwice: 3744,
   agalOutputSlots: 3775,
   agalConditionDerivative: 3742,
@@ -90,36 +105,112 @@ const ERROR_IDS: Record<Context3DErrorReason, number> = {
   agalSamplerDimension: 3664,
   agalSamplerMip: 3666,
   agalSamplerFilter: 3665,
+  agalSamplerWrap: 3667,
 };
 
 /** The class of each error that is not an Error. */
 const ERROR_CLASSES: Partial<Record<Context3DErrorReason, string>> = {
+  range: "RangeError",
   drawRange: "RangeError",
+  vertexData: "RangeError",
   texturePowerOfTwo: "ArgumentError",
   compressedSize: "ArgumentError",
 };
 
+/** What a draw refuses a sampler's texture for. */
+const TEXTURE_IDS: Record<TextureBindingError["reason"], number> = {
+  feedback: 3604,
+  unuploaded: 3605,
+  format: 3763,
+  missing: 3663,
+  conflicting: 3695,
+  unused: 3697,
+  mipmaps: 3700,
+  streaming: 3713,
+  wrap: 3753,
+  dimension: 3754,
+  rectangleMip: 3755,
+};
+
+/** The natives that fail silently, doing nothing, unless enableErrorChecking is on. */
+const UNCHECKED = new Set([
+  "flash.display3D::Context3D#clear",
+  "flash.display3D::Context3D#drawTriangles",
+  "flash.display3D::Context3D#present",
+]);
+
+interface FlashError {
+  readonly id: number;
+  /** Its class. */
+  readonly kind: string;
+  /** What its message names. */
+  readonly values: readonly (string | number | undefined)[];
+}
+
 /**
- * A backend failure's Flash error: its ID and class. Null for a reason this
+ * A backend failure's Flash error. Null for what is no such failure, and for a reason this
  * player does not know, which a newer copy of the backend's package may give.
  */
-export function flashError(error: Context3DError): { id: number; kind: string } | null {
-  if (!Object.hasOwn(ERROR_IDS, error.reason)) {
-    return null;
+export function flashError(error: unknown, swfVersion: number): FlashError | null {
+  if (isContext3DError(error)) {
+    if (!Object.hasOwn(ERROR_IDS, error.reason)) {
+      return null;
+    }
+
+    return {
+      id: ERROR_IDS[error.reason],
+      kind: ERROR_CLASSES[error.reason] ?? "Error",
+      values: error.values ?? [],
+    };
+  }
+  if (isVertexOffsetError(error)) {
+    return { id: 3610, kind: "RangeError", values: [error.stream] };
+  }
+  if (isScissorBoundsError(error)) {
+    return { id: 3706, kind: "Error", values: [] };
+  }
+  if (isTextureBindingError(error) && Object.hasOwn(TEXTURE_IDS, error.reason)) {
+    // AIR's message for a format changed at SWF 19.
+    const id = error.reason === "format" && swfVersion < 19 ? 3606 : TEXTURE_IDS[error.reason];
+
+    return { id, kind: "Error", values: [error.sampler, error.other] };
+  }
+  if (context3DErrorKind(error) === "samplerBias") {
+    return { id: ERROR_IDS.agalSamplerReuse, kind: "Error", values: [] };
   }
 
-  return { id: ERROR_IDS[error.reason], kind: ERROR_CLASSES[error.reason] ?? "Error" };
+  return null;
+}
+
+/** Names on the console what a Context3D call refused: `call`, its native's name, and why. */
+export type TellRefusal = (call: string, why: string, id: number) => void;
+
+/**
+ * The SWF sees only Flash's error, its number and no more, or none with error checking off. The
+ * console names the call and what it refused, once each, so a report says what to fix.
+ */
+export function refusalTeller(s: Scripting): TellRefusal {
+  const told = new Set<string>();
+  return (call, why, id) => {
+    const said = `${call}: ${why} (Error #${id})`;
+    if (!told.has(said)) {
+      told.add(said);
+      s.warn(`swf2es: ${said}`);
+    }
+  };
 }
 
 /** Only known backend failures become Flash errors; programming errors still surface. */
-export function translateErrors(natives: avm2.Natives, s: Scripting): void {
-  // The SWF sees only Flash's error, its number and no more, as Flash gives it. The console
-  // names the call and what it refused, once each, so a report says what to fix.
-  const told = new Set<string>();
+export function translateErrors(
+  natives: avm2.Natives,
+  s: Scripting,
+  tell: TellRefusal = refusalTeller(s),
+): void {
   const keys = Object.keys(natives);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     const native = natives[key](s.rt);
+    const unchecked = UNCHECKED.has(key);
     // Fixed arguments avoid an array allocation in native draw/state calls.
     natives[key] = avm2.plain(function (
       this: avm2.Value,
@@ -135,16 +226,15 @@ export function translateErrors(natives: avm2.Natives, s: Scripting): void {
       try {
         return native.call(this, a, b, c, d, e, f, g, h);
       } catch (error) {
-        const flash = isContext3DError(error) ? flashError(error) : null;
+        const flash = flashError(error, s.rt.swfVersion);
         if (flash) {
-          const { id, kind } = flash;
-          const said = `${key}: ${(error as Error).message} (Error #${id})`;
-          if (!told.has(said)) {
-            told.add(said);
-            s.warn(`swf2es: ${said}`);
+          const { id, kind, values } = flash;
+          tell(key, (error as Error).message, id);
+          if (unchecked && !(this as { $checking?: boolean }).$checking) {
+            return undefined;
           }
 
-          throw s.rt.error(kind, id);
+          throw s.rt.error(kind, id, ...values);
         }
 
         throw error;

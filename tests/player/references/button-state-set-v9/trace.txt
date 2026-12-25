@@ -1,0 +1,128 @@
+  Main root1: added, in Stage null, on stage
+  Main root1: addedToStage, in Stage null, on stage
+  Main: frameConstructed
+  MovieClip deep2: added, in MovieClip deep1, off stage
+  MovieClip deep1: added, in Sprite deep, off stage
+  MovieClip deep3: added, in Sprite deep, off stage
+  Sprite deep4: added, in Sprite deep, off stage
+  MovieClip there: added, in MovieClip holder, off stage
+  MovieClip holder: added, in Main root1, on stage
+  Main root1: added of MovieClip holder, in Main root1, on stage
+  MovieClip holder: addedToStage, in Main root1, on stage
+  MovieClip there: addedToStage, in MovieClip holder, on stage
+-- off stage
+over
+up: a
+  MovieClip a: added, in null, off stage, up MovieClip a
+  SimpleButton button: added of MovieClip a, in null, off stage, up MovieClip a
+up: a again
+  MovieClip a: removed, in null, off stage, up MovieClip a
+  SimpleButton button: removed of MovieClip a, in null, off stage, up MovieClip a
+  MovieClip a: added, in null, off stage, up MovieClip a
+  SimpleButton button: added of MovieClip a, in null, off stage, up MovieClip a
+up: a Sprite
+  MovieClip a: removed, in null, off stage, up Sprite plain
+  SimpleButton button: removed of MovieClip a, in null, off stage, up Sprite plain
+  Sprite plain: added, in null, off stage, up Sprite plain
+  SimpleButton button: added of Sprite plain, in null, off stage, up Sprite plain
+up: a
+  Sprite plain: removed, in null, off stage, up MovieClip a
+  SimpleButton button: removed of Sprite plain, in null, off stage, up MovieClip a
+  MovieClip a: added, in null, off stage, up MovieClip a
+  SimpleButton button: added of MovieClip a, in null, off stage, up MovieClip a
+-- on stage
+  SimpleButton button: added, in Main root1, on stage, up MovieClip a
+  Main root1: added of SimpleButton button, in Main root1, on stage, up MovieClip a
+  SimpleButton button: addedToStage, in Main root1, on stage, up MovieClip a
+  MovieClip a: addedToStage, in null, on stage, up MovieClip a
+down, hit
+up: b
+  MovieClip a: removed, in null, on stage, up MovieClip b
+  SimpleButton button: removed of MovieClip a, in null, on stage, up MovieClip b
+  Main root1: removed of MovieClip a, in null, on stage, up MovieClip b
+  MovieClip a: removedFromStage, in null, on stage, up MovieClip b
+  MovieClip b: added, in null, on stage, up MovieClip b
+  SimpleButton button: added of MovieClip b, in null, on stage, up MovieClip b
+  Main root1: added of MovieClip b, in null, on stage, up MovieClip b
+  MovieClip b: addedToStage, in null, on stage, up MovieClip b
+up: b again
+  MovieClip b: removed, in null, on stage, up MovieClip b
+  SimpleButton button: removed of MovieClip b, in null, on stage, up MovieClip b
+  Main root1: removed of MovieClip b, in null, on stage, up MovieClip b
+  MovieClip b: removedFromStage, in null, on stage, up MovieClip b
+  MovieClip b: added, in null, on stage, up MovieClip b
+  SimpleButton button: added of MovieClip b, in null, on stage, up MovieClip b
+  Main root1: added of MovieClip b, in null, on stage, up MovieClip b
+  MovieClip b: addedToStage, in null, on stage, up MovieClip b
+up: three clips, two Sprites
+  MovieClip b: removed, in null, on stage, up Sprite deep
+  SimpleButton button: removed of MovieClip b, in null, on stage, up Sprite deep
+  Main root1: removed of MovieClip b, in null, on stage, up Sprite deep
+  MovieClip b: removedFromStage, in null, on stage, up Sprite deep
+  Sprite deep: added, in null, on stage, up Sprite deep
+  SimpleButton button: added of Sprite deep, in null, on stage, up Sprite deep
+  Main root1: added of Sprite deep, in null, on stage, up Sprite deep
+  Sprite deep: addedToStage, in null, on stage, up Sprite deep
+  MovieClip deep1: addedToStage, in Sprite deep, on stage, up Sprite deep
+  MovieClip deep2: addedToStage, in MovieClip deep1, on stage, up Sprite deep
+  MovieClip deep3: addedToStage, in Sprite deep, on stage, up Sprite deep
+  Sprite deep4: addedToStage, in Sprite deep, on stage, up Sprite deep
+up: the over state
+  Sprite deep: removed, in null, on stage, up MovieClip over
+  SimpleButton button: removed of Sprite deep, in null, on stage, up MovieClip over
+  Main root1: removed of Sprite deep, in null, on stage, up MovieClip over
+  Sprite deep: removedFromStage, in null, on stage, up MovieClip over
+  MovieClip deep1: removedFromStage, in Sprite deep, on stage, up MovieClip over
+  MovieClip deep2: removedFromStage, in MovieClip deep1, on stage, up MovieClip over
+  MovieClip deep3: removedFromStage, in Sprite deep, on stage, up MovieClip over
+  Sprite deep4: removedFromStage, in Sprite deep, on stage, up MovieClip over
+  MovieClip over: added, in null, on stage, up MovieClip over
+  SimpleButton button: added of MovieClip over, in null, on stage, up MovieClip over
+  Main root1: added of MovieClip over, in null, on stage, up MovieClip over
+  MovieClip over: addedToStage, in null, on stage, up MovieClip over
+over: null
+up: null
+  MovieClip over: removed, in null, on stage, up null
+  SimpleButton button: removed of MovieClip over, in null, on stage, up null
+  Main root1: removed of MovieClip over, in null, on stage, up null
+  MovieClip over: removedFromStage, in null, on stage, up null
+up: a Shape
+  SimpleButton button: added of Shape shape, in null, on stage, up Shape shape
+  Main root1: added of Shape shape, in null, on stage, up Shape shape
+up: a child of another
+  SimpleButton button: removed of Shape shape, in null, on stage, up MovieClip there
+  Main root1: removed of Shape shape, in null, on stage, up MovieClip there
+  MovieClip there: removed, in MovieClip holder, on stage, up MovieClip there
+  MovieClip holder: removed of MovieClip there, in MovieClip holder, on stage, up MovieClip there
+  Main root1: removed of MovieClip there, in MovieClip holder, on stage, up MovieClip there
+  MovieClip there: removedFromStage, in MovieClip holder, on stage, up MovieClip there
+  MovieClip there: added, in null, on stage, up MovieClip there
+  SimpleButton button: added of MovieClip there, in null, on stage, up MovieClip there
+  Main root1: added of MovieClip there, in null, on stage, up MovieClip there
+  MovieClip there: addedToStage, in null, on stage, up MovieClip there
+down: the up state, then a child of the stage's
+the up state added elsewhere
+  MovieClip there: removed, in null, on stage, up MovieClip there
+  SimpleButton button: removed of MovieClip there, in null, on stage, up MovieClip there
+  Main root1: removed of MovieClip there, in null, on stage, up MovieClip there
+  MovieClip there: removedFromStage, in null, on stage, up MovieClip there
+  MovieClip there: added, in Main root1, on stage, up MovieClip there
+  Main root1: added of MovieClip there, in Main root1, on stage, up MovieClip there
+  MovieClip there: addedToStage, in Main root1, on stage, up MovieClip there
+MovieClip there, in Main root1
+the button taken off and put back
+  SimpleButton button: removed, in Main root1, on stage, up MovieClip there
+  Main root1: removed of SimpleButton button, in Main root1, on stage, up MovieClip there
+  SimpleButton button: removedFromStage, in Main root1, on stage, up MovieClip there
+  SimpleButton button: added, in Main root1, on stage, up MovieClip there
+  Main root1: added of SimpleButton button, in Main root1, on stage, up MovieClip there
+  SimpleButton button: addedToStage, in Main root1, on stage, up MovieClip there
+-- from its constructor
+four states
+  MovieClip up1: added, in null, off stage
+one
+  MovieClip up3: added, in MovieClip up2, off stage, up MovieClip up1
+  Sub before super
+  MovieClip up2: added, in null, off stage, up MovieClip up1
+  Sub after super
+-- done

@@ -1,6 +1,5 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../../scripting.js";
-import { coerceArgument } from "../../display/InteractiveObject.js";
 import { blockOf, invalidateLines } from "./ContentElement.js";
 
 export function graphicElementNatives(s: Scripting): avm2.Natives {
@@ -15,8 +14,7 @@ export function graphicElementNatives(s: Scripting): avm2.Natives {
       return this.$holder?.$graphic ?? null;
     }
 
-    set graphic(value: avm2.Value) {
-      const graphic = coerceArgument(s, value, "flash.display::DisplayObject");
+    set graphic(graphic: avm2.Value) {
       if (graphic === (this.$holder?.$graphic ?? null)) {
         return;
       }

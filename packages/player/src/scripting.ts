@@ -84,6 +84,7 @@ import {
   playerNatives,
 } from "./playerglobal/index.js";
 import { type ApiVersionOption, runtimeApiVersion } from "./scripting/api-version.js";
+import { playState, putState, showState } from "./scripting/button-states.js";
 import { Clipboard } from "./scripting/clipboard.js";
 import { Code } from "./scripting/code.js";
 import { trackConnection } from "./scripting/connections.js";
@@ -236,14 +237,6 @@ export class Scripting {
   lateTotal = 0;
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
-  /** @internal queueDue's stack of the clips open in a list it walks (openClip), kept. */
-  readonly openClip: (DisplayObject | null)[] = [];
-  /** @internal */
-  readonly openEnd: number[] = [];
-  /** @internal */
-  readonly openDue: boolean[] = [];
-  /** @internal Where in its queue the last walk came to `also`. */
-  alsoAt = 0;
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when
@@ -265,6 +258,14 @@ export class Scripting {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
     library: Library;
   }[] = [];
+  /**
+   * What a round of frame scripts visits after all lists, as none of them
+   * may have it: the characters made for the states of a button being
+   * made, then the button while the clips of the state it shows play again
+   * (button-states.ts). Those of a button inside another's come after it.
+   * @internal
+   */
+  readonly unstated: DisplayObject[] = [];
   /** @internal The children of the gotos under way placed and not yet made alive, each goto's in order. */
   readonly placing: {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
@@ -836,17 +837,42 @@ export class Scripting {
     }
   }
 
-  /** A button's states from its records, each a Sprite of its characters where it has other than one, all constructed. */
+  /**
+   * A button's states from its records, each a Sprite of its characters
+   * where it has other than one, all constructed, and the one it shows put
+   * up. Only then do its characters hear of it, as their Sprite takes them,
+   * and as the button takes the one it shows (`button-states`).
+   */
   makeButtonStates(button: ButtonObject, character: ButtonCharacter, bound: Library): void {
     const library = libraryOf(character, bound);
     const sprite = this.rt.classNamed("flash.display::Sprite");
-    buttonStates(
-      button,
-      character,
-      library,
-      (display, c) => this.construct(display, c, library),
-      (holder) => this.constructAs(holder, sprite),
-    );
+    const before = this.unstated.length;
+    try {
+      buttonStates(button, character, library, {
+        made: (display, c) => {
+          this.unstated.push(display);
+          return constructChild(this, display, c, library, true);
+        },
+        holderMade: (holder) => {
+          this.constructAs(holder, sprite);
+        },
+        held: (display) => this.lifecycle.added(display, true),
+      });
+      // Its listeners may send a clip on, whose cycle runs the scripts of all the states.
+      const state = putState(this, button);
+      this.unstated.length = before;
+      if (state !== null) {
+        this.unstated.push(button);
+        playState(this, button, state, true);
+      }
+    } finally {
+      this.unstated.length = before;
+    }
+  }
+
+  /** Have `button` show the state it is in, as scripts hear of it (button-states.ts). */
+  showState(button: ButtonObject): void {
+    showState(this, button);
   }
 
   /** A flash.events.Event of `type`. */
@@ -1080,11 +1106,11 @@ export class Scripting {
    * those registered as scripts ran (lateScripts). A clip a script removes
    * still runs its own, as Flash queues them first. Rounds until none is
    * left, bounded, as a script that jumps on every run would never settle.
-   * `also`, a button being made, is visited after them all, for one none
-   * of them has; a clip visited twice still runs a frame's script once.
+   * What no list may have yet (`unstated`) is visited after them all; a
+   * clip visited twice still runs a frame's script once.
    */
-  runFrameScripts(root: DisplayObject, also: DisplayObject | null = null): void {
-    runFrameScripts(this, root, also);
+  runFrameScripts(root: DisplayObject, settled = -1): number {
+    return runFrameScripts(this, root, settled);
   }
 
   /**

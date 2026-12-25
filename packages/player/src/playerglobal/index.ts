@@ -184,7 +184,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...systemNatives(s),
     ...workerNatives(s),
     ...telemetryNatives(),
-    ...interactiveObjectNatives(s),
+    ...interactiveObjectNatives(),
     ...fileFilterNatives(s),
     ...socketNatives(s, sockets),
     ...secureSocketNatives(s, sockets),
@@ -247,7 +247,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...microphoneNatives(s),
     ...keyboardNatives(),
     ...gameInputNatives(s),
-    ...contextMenuNatives(s),
+    ...contextMenuNatives(),
     ...accelerometerNatives(s),
     ...printJobNatives(s),
   };

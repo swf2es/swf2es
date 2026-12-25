@@ -77,13 +77,13 @@ export function construct(
     display.enterFirstFrame();
   } else if (display instanceof ButtonObject && character.type === "button") {
     const own = library.origins?.get(character) ?? library;
-    buttonStates(
-      display,
-      character,
-      own,
-      (d, c) => construct(d, c, own),
-      () => {},
-    );
+    buttonStates(display, character, own, {
+      made: (d, c) => {
+        construct(d, c, own);
+        return true;
+      },
+    });
+    display.show();
   }
 }
 

@@ -31,4 +31,4 @@ export { EMPTY_TIMELINE, MovieClip } from "./movieclip.js";
 export { ShapeObject } from "./shapeobject.js";
 export { fieldOffset, StaticTextObject, scrollMoved, TextObject } from "./textobjects.js";
 export { VideoObject } from "./videoobject.js";
-export { Clips, scriptChildren, walkList } from "./walk.js";
+export { Clips, notFresh, scriptChildren, sitOut, walkList } from "./walk.js";

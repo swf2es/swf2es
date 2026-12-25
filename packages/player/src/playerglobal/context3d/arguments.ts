@@ -2,6 +2,7 @@
 // a value it refuses.
 
 import {
+  compressedFormat,
   FRAGMENT_CONSTANTS,
   type ProgramType,
   profileLimits,
@@ -12,6 +13,11 @@ import {
 import type { Scripting } from "../../scripting.js";
 
 import type { ContextState } from "./lifecycle.js";
+
+const BUFFER_USAGES = ["staticDraw", "dynamicDraw"] as const;
+const PROGRAM_TYPES: readonly ProgramType[] = ["vertex", "fragment"];
+/** The SWF version from which a compressed texture has a side of 4 at least, in Flash Player 32. */
+const COMPRESSED_SIZE_FROM = 17;
 
 /**
  * A maxBackBufferWidth or maxBackBufferHeight set: AIR takes it between the back buffer's
@@ -24,26 +30,25 @@ export function most(value: number, size: number, limit: number): number {
 
 /** The checks, throwing AIR's errors in `s`'s runtime. */
 export function argumentChecks(s: Scripting) {
-  /** Whether a buffer's usage is dynamicDraw: only it and staticDraw are, by their case. */
-  const dynamicUsage = (usage: string | null): boolean => {
-    switch (usage) {
-      case "staticDraw":
-        return false;
-      case "dynamicDraw":
-        return true;
-      case null:
-        throw s.rt.error("TypeError", 2007, "bufferUsage");
-      default:
-        throw s.rt.error("ArgumentError", 2008, "bufferUsage");
+  /** One of the strings a parameter takes: AIR names the parameter, for null (#2007) or another. */
+  const oneOf = <T extends string>(values: readonly T[], value: string | null, name: string): T => {
+    if (!values.includes(value as T)) {
+      throw value === null
+        ? s.rt.error("TypeError", 2007, name)
+        : s.rt.error("ArgumentError", 2008, name);
     }
+
+    return value as T;
   };
+  /** Whether a buffer's usage is dynamicDraw. */
+  const dynamicUsage = (usage: string | null): boolean =>
+    oneOf(BUFFER_USAGES, usage, "bufferUsage") === "dynamicDraw";
   /** AIR 51 refuses a negative streamingLevels (#2004) and one past the smallest level (#3711). */
   const streamingLevels = (levels: number, side: number): void => {
     if (levels < 0) {
       throw s.rt.error("Error", 2004);
     }
-    // A side that is no power of two, which the backend refuses, has no levels to compare.
-    if (side > 0 && levels > Math.floor(Math.log2(side))) {
+    if (levels > Math.floor(Math.log2(side))) {
       throw s.rt.error("ArgumentError", 3711);
     }
   };
@@ -62,33 +67,70 @@ export function argumentChecks(s: Scripting) {
 
     return count;
   };
-  /** A program type, which AIR names programType when it refuses one. */
+  /** Asked for each draw's constants: a match is told without a search. */
   const programType = (type: string | null): ProgramType => {
-    switch (type) {
-      case "vertex":
-      case "fragment":
-        return type;
-      case null:
-        throw s.rt.error("TypeError", 2007, "programType");
-      default:
-        throw s.rt.error("ArgumentError", 2008, "programType");
+    if (type === "vertex" || type === "fragment") {
+      return type;
     }
+
+    return oneOf(PROGRAM_TYPES, type, "programType");
   };
 
-  /** A texture's format: one Flash names (#2008), and in rgbaHalfFloat's case one its profile has (#3759). */
-  const textureFormat = (entry: ContextState, format: string | null): TextureFormat => {
-    if (format === null) {
-      throw s.rt.error("TypeError", 2007, "format");
-    }
-    if (!TEXTURE_FORMATS.includes(format as TextureFormat)) {
-      throw s.rt.error("ArgumentError", 2008, "format");
-    }
+  const textureFormat = (format: string | null): TextureFormat =>
+    oneOf(TEXTURE_FORMATS, format, "textureFormat");
+  /** Refuses a format the context's profile does not have. */
+  const profileFormat = (entry: ContextState, format: TextureFormat): void => {
     if (format === "rgbaHalfFloat" && !profileLimits(entry.profile).halfFloat) {
       throw s.rt.error("ArgumentError", 3759);
     }
+  };
+  const positiveSize = (width: number, height: number): void => {
+    if (width <= 0 || height <= 0) {
+      throw s.rt.error("ArgumentError", 3681);
+    }
+  };
+  /**
+   * The format of a texture or a cube, once its sides, levels and format are ones AIR takes,
+   * asked in its order. `most` is the longest side, past which it is error `tooBig`.
+   */
+  const levelledTexture = (
+    entry: ContextState,
+    name: string | null,
+    width: number,
+    height: number,
+    levels: number,
+    most: number,
+    tooBig: number,
+  ): TextureFormat => {
+    const format = textureFormat(name);
+    positiveSize(width, height);
+    if (width & (width - 1) || height & (height - 1)) {
+      throw s.rt.error("ArgumentError", 3682);
+    }
+    if (width > most || height > most) {
+      throw s.rt.error("ArgumentError", tooBig, most);
+    }
+    if (
+      s.rt.swfVersion >= COMPRESSED_SIZE_FROM &&
+      compressedFormat(format) &&
+      (width < 4 || height < 4)
+    ) {
+      throw s.rt.error("ArgumentError", 3745);
+    }
+    profileFormat(entry, format);
+    streamingLevels(levels, Math.max(width, height));
 
-    return format as TextureFormat;
+    return format;
   };
 
-  return { dynamicUsage, streamingLevels, within, programType, textureFormat };
+  return {
+    oneOf,
+    dynamicUsage,
+    within,
+    programType,
+    textureFormat,
+    profileFormat,
+    positiveSize,
+    levelledTexture,
+  };
 }

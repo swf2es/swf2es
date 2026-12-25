@@ -73,6 +73,8 @@ export class Lifecycle {
    */
   private readonly orphans: Orphan[] = [];
   private droppedOrphans = 0;
+  /** The frame count (Scripting.frames) as a script last made a clip. */
+  private madeClipIn = -1;
   /** How many frames' ends there were (afterScripts), and the frame of the last. */
   private ends = 0;
   private endedFrame = 0;
@@ -225,12 +227,7 @@ export class Lifecycle {
    * Flash throws, and the first removal goes on.
    */
   remove(display: DisplayObject): void {
-    const at = this.leaving.indexOf(display);
-    if (at >= 0) {
-      const error = this.leavingErrors[at];
-      throw this.s.rt.error(error === 2025 ? "ArgumentError" : "Error", error);
-    }
-
+    this.refuseLeaving(display);
     this.telling(display, 2094);
     this.orphan(display);
     display.parent?.removeChild(display);
@@ -255,6 +252,30 @@ export class Lifecycle {
       this.leaving.pop();
       this.leavingErrors.pop();
     }
+  }
+
+  /** What a script that removes `display` while its removal is being told of is thrown. */
+  private refuseLeaving(display: DisplayObject): void {
+    const at = this.leaving.indexOf(display);
+    if (at >= 0) {
+      const error = this.leavingErrors[at];
+      throw this.s.rt.error(error === 2025 ? "ArgumentError" : "Error", error);
+    }
+  }
+
+  /**
+   * A button shows its state `display` no more: told as a removal, an
+   * orphan unless it `stays` a state. A listener that has the button
+   * change its state meanwhile is thrown #2094, as one that removes what
+   * is leaving is (`button-state-frames`).
+   */
+  hiding(display: DisplayObject, stays: boolean): void {
+    this.refuseLeaving(display);
+    if (!stays) {
+      this.orphan(display);
+    }
+
+    this.telling(display, 2094);
   }
 
   private tell(display: DisplayObject): void {
@@ -378,14 +399,28 @@ export class Lifecycle {
    * A script made `display` with `new`. Flash runs its first frame's
    * script at the end of this frame's, in the order made, has it sit out
    * the next frame's advance, and plays it on from there, on the display
-   * list or as an orphan.
+   * list or as an orphan. The clips on its first frame sit out with it, but
+   * where the SWF whose script made it is of version 9 (`fresh-clips-v9`).
+   * Told only where all SWFs are: the stack, which has the script's SWF, is
+   * too dear to read for each clip, and a newer SWF's scripts mostly make
+   * the older one's clips.
    */
   made(display: DisplayObject): void {
     this.madeThisFrame.push(display);
     scriptWork.changes++;
     if (display instanceof MovieClip) {
-      display.fresh = true;
+      this.madeClipIn = this.s.frames;
+      if (this.s.code.allBefore(10)) {
+        display.fresh = true;
+      } else {
+        display.freshWithKids();
+      }
     }
+  }
+
+  /** Whether a script has made a clip since the last advance, which it is to sit out the next of (MovieClip.fresh). */
+  get madeClip(): boolean {
+    return this.madeClipIn === this.s.frames;
   }
 
   /**

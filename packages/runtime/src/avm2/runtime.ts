@@ -1875,6 +1875,11 @@ export class Runtime {
       // A checked native already has a wrapper. An extra frame can put
       // its caller beyond the stack that codeDomain sees.
       f.$closure = checked ? CHECKED_CLOSURE : DIRECT_CLOSURE;
+      if (this.debugger) {
+        // What an error names it by (describe).
+        f.$method = original;
+      }
+
       // Whose method it is, for moduleOf.
       f.$of = this.receiverTraits(o) ?? traits;
       if (via !== undefined) {
@@ -3019,7 +3024,8 @@ export class Runtime {
     const key = mn ?? this;
     let traits = this.scopeTraits.get(key);
     if (!traits) {
-      traits = new Traits("catch", null);
+      // Its variable's name is its type's, which errors tell.
+      traits = new Traits(mn?.name ?? "catch", null);
       if (mn?.name) {
         traits.describe({
           slots: 1,
@@ -3286,7 +3292,16 @@ export class Runtime {
       type.traits = traits;
     }
 
-    if (v.$traits === traits || this.isInstanceOf(v, traits)) {
+    const own: Traits | undefined = v.$traits;
+    if (own === traits || (own !== undefined && own.takenAs === traits)) {
+      return v;
+    }
+
+    if (this.isInstanceOf(v, traits)) {
+      if (own !== undefined) {
+        own.takenAs = traits;
+      }
+
       return v;
     }
 
@@ -3971,7 +3986,7 @@ export class Runtime {
    * that in debugger mode the innermost AS3 frame is the method, which
    * Flash names in the message ("flash.display::AVM1Movie/call()") and
    * leaves out of the stack, its check made before the call; a native's
-   * (`entered` false), checked by its caller, is "function". A method that
+   * (`entered` false) is checked by its caller, and not in it. A method that
    * hands its check to `enter` in a tail call is `entry`, its name read
    * from its identifier: JavaScriptCore drops a tail call's frame, so the
    * stack may not have it, and then nothing is left out.
@@ -3982,11 +3997,11 @@ export class Runtime {
     entered = true,
     entry: Method | null = null,
   ): Value {
-    if (!this.debugger || !entered) {
+    if (!this.debugger) {
       return this.error("ArgumentError", 1063, "function", required, given);
     }
 
-    const innermost = stackNames(new Error().stack)[0];
+    const innermost = entered ? stackNames(new Error().stack)[0] : undefined;
     const method = (entry === null ? innermost : methodName(entry)) ?? undefined;
     const error = this.error(
       "ArgumentError",
@@ -4210,8 +4225,8 @@ export class Runtime {
   }
 
   /** See checkFilter in runtime-xml.ts. */
-  checkFilter(v: Value): void {
-    checkFilter(this, v);
+  checkFilter(v: Value): Value {
+    return checkFilter(this, v);
   }
 
   /** See escapeElement in runtime-xml.ts. */
@@ -4242,16 +4257,18 @@ export class Runtime {
     if (min !== undefined) {
       const max = f.$max as number;
       if (args.length < min || (max >= 0 && args.length > max)) {
-        throw this.argumentCountError(min, args.length, false);
+        throw this.argumentCountError(min, args.length, false, f);
       }
 
-      // A native's primitive and Object parameters, coerced as avmplus coerces them on entry.
+      // A native's typed parameters, coerced as avmplus coerces them on entry.
       const types = f.$coerce;
       if (types !== undefined) {
         for (let i = 0; i < args.length && i < types.length; i++) {
           const type = types[i];
-          if (type !== null) {
+          if (typeof type === "string") {
             args[i] = this.coerce(args[i], type);
+          } else if (type !== null) {
+            args[i] = this.coerceTo(args[i], type);
           }
         }
       }

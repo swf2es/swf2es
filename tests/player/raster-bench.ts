@@ -62,9 +62,10 @@ interface Result {
 }
 
 async function measure(dir: string | null): Promise<Result[]> {
+  // All that the player loads, as one checkout's may import what the other's no longer exports.
   const mounts: [string, string][] = dir
-    ? ["native", "render", "player"].map((pkg) => [
-        `/${pkg}/`,
+    ? ["native", "format", "render", "codegen", "context3d", "runtime", "player"].map((pkg) => [
+        pkg === "context3d" ? "/context3d-backend/" : `/${pkg}/`,
         `${resolve(dir, "packages", pkg, "dist")}${sep}`,
       ])
     : [];

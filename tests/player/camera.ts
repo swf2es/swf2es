@@ -29,7 +29,7 @@ const { value, exception } = await withPage(
   const camera = call(rt.classNamed('flash.media::Camera'), 'getCamera');
   const video = rt.construct(rt.classNamed('flash.media::Video'), 64, 48);
   const status = [];
-  call(camera, 'addEventListener', 'status', {$f: e => status.push(get(e, 'code'))});
+  call(camera, 'addEventListener', 'status', rt.newFunctionObject(e => status.push(get(e, 'code')), null));
   const view = new RenderView({ width: 64, height: 48, preserveDrawingBuffer: true });
   const wait = async (condition, label) => {
     const until = performance.now() + 8000;
@@ -43,7 +43,7 @@ const { value, exception } = await withPage(
     check(get(camera, 'muted') === true, 'camera began unmuted');
     call(camera, 'setMode', 320, 240, 10, true);
     call(camera, 'setMotionLevel', 0, 100);
-    call(camera, 'addEventListener', 'activity', {$f: () => {}});
+    call(camera, 'addEventListener', 'activity', rt.newFunctionObject(() => {}, null));
     check(tracks.length === 0, 'settings opened camera');
     call(video, 'attachCamera', camera);
     await wait(() => get(video, 'videoWidth') > 0 && get(camera, 'currentFPS') > 0, 'camera frames');

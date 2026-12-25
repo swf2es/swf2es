@@ -83,8 +83,8 @@ export const BUTTON = 2;
  * round of frame scripts (scripting/frame-scripts.ts' frameScriptRound) walks to reach it, its
  * parents and the buttons it is a state of, up to a clip or button marked
  * already, whose own were marked with it. A container of no frames is
- * climbed through even when marked: a walk of a button being made passes
- * it by in its list, and leaves its mark be.
+ * climbed through even when marked: one emptied since is passed by, and
+ * keeps its mark, though those above it lose theirs.
  */
 export function markScriptsDue(o: DisplayObject): void {
   for (let p: DisplayObject | null = o; p !== null; p = p.parent) {
@@ -172,9 +172,9 @@ export interface AdvanceWatch {
   /** A clip's skipsAfter set; `old` was it. */
   skips(clip: DisplayObject, old: number): void;
   /**
-   * A goto sent `clip`, of a SWF of version 9 or earlier: it and every clip
-   * in it sit out the advance each comes to next, this frame's or, where its
-   * turn has been, the next one's (`goto-sits-out`).
+   * A goto has sent `clip`, of a SWF of version 9 or earlier: it and every
+   * clip in it sit out the advance each comes to next, this frame's or, where
+   * its turn has been, the next one's (`goto-sits-out`).
    */
   sitOut(clip: DisplayObject): void;
   /** `display` became an orphan, or stopped being one. */

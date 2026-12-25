@@ -61,7 +61,7 @@ async function setup(realTime: (() => number) | null = null) {
   const call = (o: avm2.AsObject, key: string, ...args: avm2.Value[]) =>
     rt.callProperty(o, rt.publicName(key), ...args);
   const listen = (o: avm2.AsObject, type: string, fn: (event: avm2.AsObject) => void) => {
-    const listener = { $f: fn };
+    const listener = rt.newFunctionObject(fn, null);
     call(o, "addEventListener", type, listener);
     return () => call(o, "removeEventListener", type, listener);
   };
@@ -377,7 +377,7 @@ test("a child's camera listeners go through removal; the parent's capture stays"
     const child = {} as Library;
     h.s.code.runningLibrary = () => parent;
     h.call(h.video, "attachCamera", h.camera);
-    const childListener = { $f: () => {} };
+    const childListener = h.rt.newFunctionObject(() => {}, null);
     h.call(h.camera, "addEventListener", "activate", childListener);
     h.s.code.calledLibrary = (fn) => (fn === childListener ? child : null);
     stopCameras(h.s, child);

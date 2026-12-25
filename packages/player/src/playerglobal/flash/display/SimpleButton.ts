@@ -25,9 +25,12 @@ export function simpleButtonNatives(s: Scripting): avm2.Natives {
   const set = (o: AsObject, state: ButtonState | "hitTest", v: Value): void => {
     const b = buttonOf(o);
     const d = v === null || v === undefined ? null : displayOf(v);
-    // A state is the button's own: out of the container it was in. One that holds the button
-    // stays where it is: it cannot be the button's child (show).
-    if (d?.parent && d.parent !== b && !d.encloses(b)) {
+    const old = state === "hitTest" ? b.hitTestState : b.stateObject(state);
+    // A state is the button's own: out of the container it was in, unheard where it is not
+    // shown (`button-state-set`). One that holds the button stays where it is: it cannot be the
+    // button's child (show).
+    const shown = state === b.state;
+    if (!shown && d?.parent && d.parent !== b && !d.encloses(b)) {
       d.parent.removeChild(d);
     }
 
@@ -45,10 +48,19 @@ export function simpleButtonNatives(s: Scripting): avm2.Natives {
         b.hitTestState = d;
     }
 
-    b.show();
+    if (shown) {
+      s.showState(b);
+    } else {
+      b.show();
+      // One that is no state any more plays on, as what a script took off a list does.
+      if (old !== null && old.parent === null && !b.holds(old)) {
+        s.lifecycle.orphan(old);
+      }
+    }
+
     // adl reports #2150 as an error nothing caught, from the setter of the state the button
     // shows, and the script goes on with the state set (`button-cycle`).
-    if (d?.encloses(b) && state === b.state) {
+    if (shown && d?.encloses(b)) {
       s.reportUncaught(s.rt.error("ArgumentError", 2150));
     }
   };

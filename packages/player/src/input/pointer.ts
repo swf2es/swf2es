@@ -4,6 +4,7 @@ import type { As3 } from "../as3/types.js";
 import { toStage } from "../display/bounds.js";
 import {
   ButtonObject,
+  type ButtonState,
   CONTENT,
   type Container,
   type DisplayObject,
@@ -329,7 +330,8 @@ export class PointerInput implements Pointer {
   }
 
   /**
-   * Flash Player 32's order, measured: a pointer at a new point first sends
+   * Flash Player 32's order, measured: a pointer at a new point first has
+   * the buttons it leaves and comes to show their states, then sends
    * `mouseMove` to what is under it, then moves the hover there (`mouseOut`
    * and roll outs from what it was over, roll overs and `mouseOver` on what
    * it is over), and only then a press or a release; a press or a release
@@ -427,7 +429,7 @@ export class PointerInput implements Pointer {
     } else if (p.button === 1 || p.button === 2) {
       this.otherButton(type, p.button, this.stage, point);
     } else if ((p.button ?? 0) === 0) {
-      s.clipboard.gesture(() => this.button(type, this.stage, point));
+      s.clipboard.gesture(() => this.button(type, this.stage, point, true));
     }
   }
 
@@ -465,6 +467,7 @@ export class PointerInput implements Pointer {
     // The move a press or a release at a new point makes is the button's state before it.
     const moveDown = type === "move" ? down : this.held;
     if (moved) {
+      this.hoverStates(this.hover, over, moveDown);
       if (target) {
         this.send("mouseMove", target, p, moveDown);
       }
@@ -491,7 +494,7 @@ export class PointerInput implements Pointer {
     if (type !== "move" && (p.button ?? 0) === 0) {
       // A press or a release is a user's gesture, in whose handlers alone a
       // script may write to the clipboard: not the hover's events around it.
-      this.scripting.clipboard.gesture(() => this.button(type, target, p));
+      this.scripting.clipboard.gesture(() => this.button(type, target, p, moved));
     }
 
     if (type !== "move" && (p.button === 1 || p.button === 2)) {
@@ -504,6 +507,7 @@ export class PointerInput implements Pointer {
     }
 
     if (!moved) {
+      this.hoverStates(this.hover, over, down);
       this.hoverTo(over, p, down);
     }
 
@@ -622,6 +626,7 @@ export class PointerInput implements Pointer {
           this.redraws++;
         }
 
+        this.hoverStates(this.hover, over, this.held);
         this.hoverTo(over, p, this.held);
       }
     }
@@ -639,6 +644,60 @@ export class PointerInput implements Pointer {
       throw new Error(
         `nothing counted changed since the last pick, which found ${this.found?.name ?? "nothing"}, but ${again?.name ?? "nothing"} is under (${p.x}, ${p.y})`,
       );
+    }
+  }
+
+  /**
+   * The states of the buttons a hover from `previous` to `target` is over,
+   * which Flash Player 32 shows before any event of the move, one button's
+   * wholly, its listeners and its scripts, before the other's.
+   */
+  private hoverStates(
+    previous: DisplayObject | null,
+    target: DisplayObject | null,
+    down: boolean,
+  ): void {
+    if (target === previous || (target instanceof TextObject && target.wasStatic)) {
+      return;
+    }
+
+    // A pressed button the pointer drags off shows over until the release,
+    // and down again when it comes back; one it is dragged onto stays up,
+    // as Flash Player 32 shows them.
+    const held = down && this.pressed;
+    if (previous) {
+      this.buttonState(previous, previous === held ? "over" : "up", previous !== held);
+    }
+
+    if (target && !held) {
+      this.buttonState(target, "over");
+    } else if (target && target === held) {
+      this.buttonState(target, "down", false);
+    }
+  }
+
+  /**
+   * Have `d`, if it is a button, show state `state`, as scripts hear of it,
+   * with the sound for the change unless `sound` is false. A disabled one
+   * is up whatever the pointer does over it, and one off the stage keeps
+   * the state it had, down or over, until the pointer finds it again
+   * (Flash Player 32).
+   */
+  private buttonState(d: DisplayObject, state: ButtonState, sound = true): void {
+    if (!(d instanceof ButtonObject) || !this.stage.encloses(d)) {
+      return;
+    }
+
+    const next = d.enabled ? state : "up";
+    if (d.state !== next) {
+      d.enter(next, sound && d.enabled);
+      try {
+        this.scripting.showState(d);
+      } catch (error) {
+        // A script took a clip from the state as it was shown (playAgain). Flash Player 32
+        // crashes there; the events that follow are told here all the same.
+        this.scripting.reportUncaught(error);
+      }
     }
   }
 
@@ -671,12 +730,7 @@ export class PointerInput implements Pointer {
       }
     }
 
-    // A pressed button the pointer drags off shows over until the release,
-    // and down again when it comes back; one it is dragged onto stays up,
-    // as Flash Player 32 shows them.
-    const held = down && this.pressed;
     if (previous) {
-      buttonState(previous, previous === held ? "over" : "up", previous !== held);
       // Off the stage, it hears no mouseOut, only its roll outs.
       if (this.stage.encloses(previous)) {
         this.send("mouseOut", previous, p, down, true, target);
@@ -690,12 +744,6 @@ export class PointerInput implements Pointer {
     }
 
     if (target) {
-      if (!held) {
-        buttonState(target, "over");
-      } else if (target === held) {
-        buttonState(target, "down", false);
-      }
-
       for (let d: DisplayObject | null = target; d && d !== common; d = d.parent) {
         this.send("rollOver", d, p, down, false, previous);
       }
@@ -714,8 +762,9 @@ export class PointerInput implements Pointer {
 
   /**
    * The pointer gone from the player: out of what it was over, then the
-   * stage's `mouseLeave`. Flash leaves the mouse's position where it was
-   * but gives the out and roll outs the stage point (-1, -1).
+   * stage's `mouseLeave`, and only then, as Flash Player 32 has it, a
+   * button's state. Flash leaves the mouse's position where it was but
+   * gives the out and roll outs the stage point (-1, -1).
    */
   private leave(p: PointerState): void {
     // Once, until the pointer is back: a host may tell of a leave twice.
@@ -725,16 +774,31 @@ export class PointerInput implements Pointer {
 
     this.gone = true;
     this.last = null;
+    const previous = this.hover;
     this.hoverTo(null, { ...p, x: -1, y: -1 }, false);
     const stage = this.stage.object;
     if (stage && heard(stage, "mouseLeave")) {
       dispatchEvent(this.scripting, stage, this.scripting.event("mouseLeave"));
     }
+
+    this.hoverStates(previous, null, false);
   }
 
-  /** The left button pressed or let go over `target`: focus, a button's state, and the mouse events. */
-  private button(type: "down" | "up", target: DisplayObject | null, p: PointerState): void {
+  /** The left button pressed or let go over `target`, `moved` there: focus, a button's state, and the mouse events. */
+  private button(
+    type: "down" | "up",
+    target: DisplayObject | null,
+    p: PointerState,
+    moved: boolean,
+  ): void {
     if (type === "down") {
+      // Flash Player 32 has the button the pointer rests on up and over again before it is
+      // down, which a state's scripts hear and nothing else tells.
+      if (!moved && target instanceof ButtonObject && target.state === "over") {
+        this.buttonState(target, "up", false);
+        this.buttonState(target, "over", false);
+      }
+
       this.held = true;
       this.pressed = target;
       this.pressedLink =
@@ -757,13 +821,14 @@ export class PointerInput implements Pointer {
       }
 
       if (target) {
-        buttonState(target, "down");
+        this.buttonState(target, "down");
         this.send("mouseDown", target, p, true);
       }
     } else {
       const pressed = this.pressed;
       if (pressed instanceof ButtonObject && pressed !== target && pressed.enabled) {
         pressed.releasedOutside();
+        this.buttonState(pressed, "up", false);
       }
 
       const url = this.pressedLink;
@@ -793,7 +858,7 @@ export class PointerInput implements Pointer {
       }
 
       if (target) {
-        buttonState(target, "over");
+        this.buttonState(target, "over");
         this.send("mouseUp", target, p, false);
       }
 
@@ -934,15 +999,4 @@ function buttonLike(d: DisplayObject | null): boolean {
   return (
     d instanceof ButtonObject || !!(d?.object as { $buttonMode?: boolean } | null)?.$buttonMode
   );
-}
-
-/**
- * Show state `state` of `d`, if it is an enabled button, with the sound for
- * the change unless `sound` is false: the pointer moves a disabled one
- * through none.
- */
-function buttonState(d: DisplayObject, state: "up" | "over" | "down", sound = true): void {
-  if (d instanceof ButtonObject && d.enabled) {
-    d.setState(state, sound);
-  }
 }

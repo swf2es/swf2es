@@ -4,7 +4,7 @@ import { PROFILES, type Profile, type Stage3DHost } from "@swf2es/context3d";
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../scripting.js";
 import { registerContext } from "./context3d/context.js";
-import { translateErrors } from "./context3d/errors.js";
+import { refusalTeller, translateErrors } from "./context3d/errors.js";
 import { type AsObject, createBindings } from "./context3d/lifecycle.js";
 import { registerResources } from "./context3d/resources.js";
 
@@ -79,7 +79,8 @@ export function installContext3D(s: Scripting, host: Stage3DHost): () => void {
   }
 
   avm2.registerNativeClass(natives, "flash.display::Stage3D", StageNatives);
-  registerContext(natives, s, bindings);
+  const tell = refusalTeller(s);
+  registerContext(natives, s, bindings, tell);
   registerResources(natives, s, bindings);
 
   // Keep the existing Flash-tested position validation and property storage.
@@ -95,7 +96,7 @@ export function installContext3D(s: Scripting, host: Stage3DHost): () => void {
     };
   }
 
-  translateErrors(natives, s);
+  translateErrors(natives, s, tell);
   Object.assign(s.rt.natives, natives);
 
   return bindings.close;

@@ -4,8 +4,8 @@
 // next phase there.
 import { avm2 } from "@swf2es/runtime";
 import type { MovieClip } from "../../../display/display.js";
-import { advancing } from "../../../display/displayobject.js";
 import type { FrameName, Timeline } from "../../../display/timeline.js";
+import { gotoFrame } from "../../../scripting/frame.js";
 import type { Scripting } from "../../../scripting.js";
 
 type Value = avm2.Value;
@@ -128,35 +128,8 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
 
     throw s.rt.error("ArgumentError", 2109, frame, unnamed ? frame : scenes[i].name);
   };
-  /**
-   * Jump to `frame`, playing or stopped: at once, or when the frame script
-   * asking returns, as Flash defers a goto from one. The clip plays or stops
-   * as the goto happens, before the landing frame's script runs, so a
-   * stop() or play() there has the last word, and one the asking script
-   * calls after a deferred goto has none (`goto-stops`).
-   */
   const goto = (clip: MovieClip, frame: number, play: boolean) => {
-    if ((clip.library.version ?? 10) <= 9) {
-      if (advancing.watch) {
-        advancing.watch.sitOut(clip);
-      } else {
-        clip.skipsAfter = s.frames;
-      }
-
-      s.lateGoto(clip, frame);
-    }
-
-    if (s.inFrameScript === clip) {
-      clip.queuedGoto = frame;
-      clip.queuedPlay = play;
-    } else {
-      if (play) {
-        clip.play();
-      } else {
-        clip.playing = false;
-      }
-
-      clip.gotoFrame(frame);
+    if (gotoFrame(s, clip, frame, play)) {
       s.gotoCycle(clip);
     }
   };

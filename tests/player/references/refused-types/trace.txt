@@ -1,0 +1,89 @@
+addChild: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+addChild: TypeError: Error #1034: Type Coercion failed: cannot convert "text" to flash.display.DisplayObject.
+addChild: TypeError: Error #1034: Type Coercion failed: cannot convert 5 to flash.display.DisplayObject.
+addChild: TypeError: Error #2007: Parameter child must be non-null.
+addChild: TypeError: Error #1034: Type Coercion failed: cannot convert flash.display::BitmapData@ to flash.display.DisplayObject.
+addChild: ArgumentError: Error #1063: Argument count mismatch on flash.display::DisplayObjectContainer/addChild(). Expected 1, got 0.
+addChildAt: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+addChildAt: ArgumentError: Error #1063: Argument count mismatch on flash.display::DisplayObjectContainer/addChildAt(). Expected 2, got 1.
+contains: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+contains: TypeError: Error #2007: Parameter child must be non-null.
+getBounds: TypeError: Error #1034: Type Coercion failed: cannot convert flash.geom::Point@ to flash.display.DisplayObject.
+globalToLocal: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Point.
+startDrag: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Rectangle.
+addEventListener: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to Function.
+dispatchEvent: TypeError: Error #1034: Type Coercion failed: cannot convert "x" to flash.events.Event.
+removeEventListener: TypeError: Error #1034: Type Coercion failed: cannot convert 5 to Function.
+mask =: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+mask =: none
+hitArea =: TypeError: Error #1034: Type Coercion failed: cannot convert flash.display::Shape@ to flash.display.Sprite.
+transform =: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Transform.
+scrollRect =: TypeError: Error #1034: Type Coercion failed: cannot convert flash.geom::Point@ to flash.geom.Rectangle.
+scale9Grid =: TypeError: Error #1034: Type Coercion failed: cannot convert 5 to flash.geom.Rectangle.
+matrix =: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Matrix.
+beginBitmapFill: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.BitmapData.
+beginGradientFill: ArgumentError: Error #1063: Argument count mismatch on flash.display::Graphics/beginGradientFill(). Expected 4, got 2.
+draw: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.IBitmapDrawable.
+draw: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Matrix.
+copyPixels: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Rectangle.
+fillRect: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Rectangle.
+setTextFormat: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.text.TextFormat.
+writeBytes: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.utils.ByteArray.
+loadBytes: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.utils.ByteArray.
+load: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.net.URLRequest.
+load: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.net.URLRequest.
+load: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.net.URLRequest.
+concat: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Matrix.
+containsPoint: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Point.
+content =: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.text.engine.ContentElement.
+new Bitmap: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.BitmapData.
+index left: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+lock read: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Rectangle.
+  read x
+  read y
+two read: none
+closure: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+applied: TypeError: Error #1034: Type Coercion failed: cannot convert flash.events::Event@ to flash.display.DisplayObject.
+definition: ArgumentError: Error #1063: Argument count mismatch on global/flash.utils::getDefinitionByName(). Expected 1, got 0.
+TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+	at RefusedTypes/closures()
+TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.display.DisplayObject.
+	at RefusedTypes/closures()
+null: null
+Object: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Point.
+hidden class's: TypeError: Error #1034: Type Coercion failed: cannot convert Hidden@ to flash.geom.Point.
+internal class's: TypeError: Error #1034: Type Coercion failed: cannot convert RefusedInternal@ to flash.geom.Point.
+Array: TypeError: Error #1034: Type Coercion failed: cannot convert []@ to flash.geom.Point.
+empty string: TypeError: Error #1034: Type Coercion failed: cannot convert "" to flash.geom.Point.
+quotes: TypeError: Error #1034: Type Coercion failed: cannot convert "a"b" to flash.geom.Point.
+Number: TypeError: Error #1034: Type Coercion failed: cannot convert 1.5 to flash.geom.Point.
+-Infinity: TypeError: Error #1034: Type Coercion failed: cannot convert -Infinity to flash.geom.Point.
+uint: TypeError: Error #1034: Type Coercion failed: cannot convert 4294967295 to flash.geom.Point.
+Boolean: TypeError: Error #1034: Type Coercion failed: cannot convert true to flash.geom.Point.
+Date: TypeError: Error #1034: Type Coercion failed: cannot convert <Invalid Date>@ to flash.geom.Point.
+RegExp: TypeError: Error #1034: Type Coercion failed: cannot convert RegExp@ to flash.geom.Point.
+Error: TypeError: Error #1034: Type Coercion failed: cannot convert Error@ to flash.geom.Point.
+class: TypeError: Error #1034: Type Coercion failed: cannot convert flash.display::Sprite$ to flash.geom.Point.
+hidden class: TypeError: Error #1034: Type Coercion failed: cannot convert Hidden$ to flash.geom.Point.
+internal class: TypeError: Error #1034: Type Coercion failed: cannot convert RefusedInternal$ to flash.geom.Point.
+Class: TypeError: Error #1034: Type Coercion failed: cannot convert Class$ to flash.geom.Point.
+prototype: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to flash.geom.Point.
+function: TypeError: Error #1034: Type Coercion failed: cannot convert Function to flash.geom.Point.
+method: TypeError: Error #1034: Type Coercion failed: cannot convert MC{RefusedTypes$ RefusedTypes$/shared()}@ to flash.geom.Point.
+native method: TypeError: Error #1034: Type Coercion failed: cannot convert MC{RefusedTypes@ flash.display::DisplayObjectContainer/addChild()}@ to flash.geom.Point.
+Namespace: TypeError: Error #1034: Type Coercion failed: cannot convert b to flash.geom.Point.
+Vector: TypeError: Error #1034: Type Coercion failed: cannot convert __AS3__.vec::Vector.<flash.display::Sprite>@ to flash.geom.Point.
+Vector of ints: TypeError: Error #1034: Type Coercion failed: cannot convert Vector.<int>@ to flash.geom.Point.
+Vector's class: TypeError: Error #1034: Type Coercion failed: cannot convert Vector.<int>$ to flash.geom.Point.
+to Vector.<int>: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to __AS3__.vec.Vector.<int>.
+to Vector.<*>: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to __AS3__.vec.Vector.<*>.
+to Vector.<Sprite>: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to __AS3__.vec.Vector.<flash.display::Sprite>.
+to Vector.<Vector.<int>>: TypeError: Error #1034: Type Coercion failed: cannot convert Object@ to __AS3__.vec.Vector.<__AS3__.vec::Vector.<int>>.
+pushed: TypeError: Error #1034: Type Coercion failed: cannot convert "abc" to flash.display.Sprite.
+missing: ReferenceError: Error #1069: Property missing not found on __AS3__.vec.Vector.<flash.display::Sprite> and there is no default value.
+elements: TypeError: Error #1034: Type Coercion failed: cannot convert __AS3__.vec::Vector.<flash.display::Sprite>@ to __AS3__.vec.Vector.<flash.text.engine::ContentElement>.
+graphicsData: TypeError: Error #1034: Type Coercion failed: cannot convert []@ to __AS3__.vec.Vector.<flash.display::IGraphicsData>.
+descendants of a Sprite: TypeError: Error #1016: Descendants operator (..) not supported on type flash.display.Sprite.
+a Sprite filtered: TypeError: Error #1123: Filter operator not supported on type flash.display.Sprite.
+a number filtered: TypeError: Error #1123: Filter operator not supported on type Number.
+a Vector filtered: TypeError: Error #1123: Filter operator not supported on type __AS3__.vec.Vector.<int>.

@@ -27,6 +27,7 @@ const fixture =
     "BranchTextures",
     "TextureFormats",
     "MultipleTargets",
+    "Refusals",
     "AGALValidation",
     "ByteBudgets",
     "ResourceObjects",
@@ -107,9 +108,13 @@ writeFileSync(
           ? 90000
           : fixture.startsWith("BackBuffer")
             ? 20000
-            : ["AGALStandard", "BranchTextures", "TextureFormats", "MultipleTargets"].includes(
-                  fixture,
-                )
+            : [
+                  "AGALStandard",
+                  "BranchTextures",
+                  "TextureFormats",
+                  "MultipleTargets",
+                  "Refusals",
+                ].includes(fixture)
               ? 6000
               : 2000
       });
@@ -145,7 +150,7 @@ writeFileSync(
       fixture === "BestResolution"
         ? "<requestedDisplayResolution>high</requestedDisplayResolution>"
         : ""
-    }<depthAndStencil>${fixture === "Stencil" || fixture === "ContextArguments" || fixture === "AGALStandard" || fixture === "MultipleTargets" || fixture === "ColorMask" || fixture === "Depth" || fixture === "Multisampling" || fixture === "TargetMultisampling" || fixture === "RenderTargets" || fixture === "CubeTargets" || fixture === "Reconfigure" || fixture === "FrameValidation" || fixture.startsWith("BackBuffer")}</depthAndStencil>
+    }<depthAndStencil>${fixture === "Stencil" || fixture === "ContextArguments" || fixture === "AGALStandard" || fixture === "MultipleTargets" || fixture === "Refusals" || fixture === "ColorMask" || fixture === "Depth" || fixture === "Multisampling" || fixture === "TargetMultisampling" || fixture === "RenderTargets" || fixture === "CubeTargets" || fixture === "Reconfigure" || fixture === "FrameValidation" || fixture.startsWith("BackBuffer")}</depthAndStencil>
   </initialWindow>
   <supportedProfiles>extendedDesktop</supportedProfiles>
   <diagnostics><traceToConsole>true</traceToConsole></diagnostics>

@@ -2,14 +2,15 @@
 // which play on: the clip, the children its first frame places (and
 // theirs), wherever they are by then; not a clip a script puts into it, nor
 // one a goto places; nor a clip a timeline places, nor a loaded SWF's
-// root. Each label is a clip made one way, shown as its currentFrame with
-// its clips' in brackets, at each of the root's frame events. No frame
-// scripts of theirs: the order Flash runs a new clip's first one in is not
-// what this asks. The inner SWF's bytes are put in as base64 by
-// tests/player/cases.ts. A goto from a script ends a frame of its own in
-// Flash, whose EXIT_FRAME the harness counts as a frame: the gotos are all
-// in the constructor, where the first runs the root's frame 1 script too,
-// before the harness counts.
+// root. In a SWF of version 9 the children play on too, and a goto adds no
+// other frame out. Each label is a clip made one way, shown as its
+// currentFrame with its clips' in brackets, at each of the root's frame
+// events. No frame scripts of theirs: the order Flash runs a new clip's
+// first one in is not what this asks. The inner SWF's bytes, as base64, and
+// the version are put in by tests/player/cases/timeline.ts. A goto from a
+// script ends a frame of its own in Flash, whose EXIT_FRAME the harness
+// counts as a frame: the gotos are all in the constructor, where the first
+// runs the root's frame 1 script too, before the harness counts.
 package
 {
 	import flash.display.DisplayObject;
@@ -111,7 +112,19 @@ package
 			mover = new Kid();
 			addChild(mover);
 			load();
-			report("ctor");
+			if (@@VERSION@@ > 9)
+			{
+				report("ctor");
+			}
+			else
+			{
+				// The late kids are not alive yet here, which is not what this asks. One sent on
+				// with a new Kid put into it: the Kid has no frame out of its own either.
+				var given:Box = track("GN", new Box()) as Box;
+				given.addChild(new Kid());
+				given.gotoAndPlay(2);
+				addChild(given);
+			}
 		}
 
 		private function track(label:String, d:DisplayObject):DisplayObject
