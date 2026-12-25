@@ -214,6 +214,15 @@ function alphaOf(percent: number): number {
 }
 
 /**
+ * The scale of a percentage: the one a clip has now where that reads as
+ * `percent`, as a hundredth of a hundredfold misses some by a last digit,
+ * and `_xscale = _xscale` changes nothing in Flash.
+ */
+function factorOf(percent: number, now: number): number {
+  return percent === now * 100 ? now : percent / 100;
+}
+
+/**
  * The display properties, in GetProperty's and SetProperty's order: `_x`
  * is 0, `_ymouse` 21.
  */
@@ -252,7 +261,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
         const n = numberOf(value, version);
         if (n !== null) {
           f.target.touch();
-          setScaleX(f, n / 100, n);
+          setScaleX(f, factorOf(n, f.target.scaleX), n);
         }
       },
     },
@@ -266,7 +275,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
         const n = numberOf(value, version);
         if (n !== null) {
           f.target.touch();
-          setScaleY(f, n / 100, n);
+          setScaleY(f, factorOf(n, f.target.scaleY), n);
         }
       },
     },

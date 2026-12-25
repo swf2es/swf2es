@@ -567,6 +567,38 @@ trace(a._xscale - 100); trace(a._yscale - 100);`,
   );
 });
 
+test("a scale set to what it reads leaves the matrix as it was, by name or by SetProperty", async () => {
+  // Clips placed turned and scaled, and a copy of each: a hundredth of what _xscale reads is
+  // not the scale it was read from for some of them. Flash Player 32 moves none.
+  const clips = 60;
+  const placed = Array.from({ length: clips }, (_, i) => {
+    const angle = i * 2.39996;
+    const a = (0.3 + i / 40) * Math.cos(angle);
+    const b = (0.3 + i / 40) * Math.sin(angle);
+    return w.place({ depth: i + 1, character: 2, name: `p${i}`, matrix: { a, b, c: -b, d: a } });
+  });
+  const played = await play(
+    `function terms(clip) { var m = clip.transform.matrix; return [m.a, m.b, m.c, m.d].join(" "); }
+function moved(clip) {
+  var before = terms(clip);
+  clip._xscale = clip._xscale; clip._yscale = clip._yscale;
+  setProperty(clip, 2, getProperty(clip, 2)); setProperty(clip, 3, getProperty(clip, 3));
+  return terms(clip) == before ? 0 : 1;
+}
+var placed = 0; var copied = 0;
+for (var i = 0; i < ${clips}; i++) {
+  this["p" + i].duplicateMovieClip("copy", 1000);
+  copied += moved(copy);
+  placed += moved(this["p" + i]);
+}
+trace(placed + " " + copied);`,
+    {},
+    8,
+    [w.sprite(2, 1, [w.showFrame(), w.end()]), ...placed],
+  );
+  assert.deepEqual(take(played), ["0 0"]);
+});
+
 test("_width and _height scale a turned clip by its turned, unscaled bounds, and a scale past 32768 draws at that (adl)", async () => {
   assert.deepEqual(
     await traces(
