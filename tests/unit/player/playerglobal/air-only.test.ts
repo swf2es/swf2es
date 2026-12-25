@@ -46,6 +46,7 @@ const NAMES = [
 const LOOKUPS = `package {
   import flash.desktop.NativeApplication;
   import flash.display.Sprite;
+  import flash.net.FileReference;
   import flash.net.Socket;
   import flash.system.ApplicationDomain;
   import flash.system.Security;
@@ -81,6 +82,12 @@ const LOOKUPS = `package {
         trace("vsyncEnabled", stage["vsyncEnabled"]);
       } catch (e:Error) {
         trace("vsyncEnabled", e.name, e.errorID);
+      }
+      // One Flash's playerglobal leaves unmarked: AIR's refuses it only for want of a file.
+      try {
+        trace("extension", new FileReference()["extension"]);
+      } catch (e:Error) {
+        trace("extension", e.name, e.errorID);
       }
       trace("sandbox", Security.sandboxType);
     }
@@ -144,6 +151,7 @@ test("on the web AIR's classes are not defined, by name or by code", { skip }, a
     "stage.nativeWindow false",
     "tcpNoDelay ReferenceError 1069",
     "vsyncEnabled ReferenceError 1056",
+    "extension ReferenceError 1069",
     "sandbox remote",
   ]);
 });
@@ -166,6 +174,7 @@ test("in AIR they are", { skip }, async () => {
     "stage.nativeWindow true",
     "tcpNoDelay false",
     "vsyncEnabled true",
+    "extension Error 2037",
     "sandbox application",
   ]);
 });
@@ -189,7 +198,7 @@ test("a class that extends one links in AIR alone", { skip }, async () => {
 
   // Flash Player's plugin stops the SWF at the DoABC, Class not found.
   await assert.rejects(play(swf, false), /VerifyError #1014/);
-  assert.equal((await play(swf, true)).length, 14);
+  assert.equal((await play(swf, true)).length, 15);
 });
 
 test("only AIR adds a setter to PrintJob.orientation", { skip }, async () => {

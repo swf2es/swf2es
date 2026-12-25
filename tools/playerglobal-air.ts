@@ -50,3 +50,12 @@ export const AIR_KEPT = [
   // TouchEvent.touchIntent's values, which a pointer's pointerType answers.
   "flash.events::TouchEventIntent",
 ];
+
+/**
+ * Members AIR added to classes Flash Player has, unversioned in Flash Player's
+ * playerglobal: a class, then its member as tools/playerglobal.ts --check
+ * names it. Our sources mark them AIR 1.0's themselves. Flash Player 32's
+ * projector refuses FileReference.extension with ReferenceError #1069, as
+ * it does others this does not name yet, which the web still finds.
+ */
+export const AIR_ONLY_MEMBERS = ["flash.net::FileReference instance getter extension"];

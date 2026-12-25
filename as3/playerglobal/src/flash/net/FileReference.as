@@ -53,6 +53,8 @@ package flash.net
 			_save(bytes, defaultFileName);
 		}
 
+		// AIR's alone (AIR_ONLY_MEMBERS in tools/playerglobal-air.ts).
+		[API("661")]
 		public function get extension():String
 		{
 			// The name throws where there is no file, as Flash's does.

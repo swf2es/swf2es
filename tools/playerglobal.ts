@@ -27,7 +27,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { container, containerEngine, libraries } from "../oracle/oracle.ts";
 import { type Class, readSurface, type Trait } from "./abc-surface/read.ts";
-import { AIR_ONLY } from "./playerglobal-air.ts";
+import { AIR_ONLY, AIR_ONLY_MEMBERS } from "./playerglobal-air.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const SOURCES = "as3/playerglobal/src";
@@ -348,6 +348,17 @@ function airMarked(shape: Shape): Shape {
   return out;
 }
 
+/** A class's shape with those of its members that AIR_ONLY_MEMBERS names as AIR 1.0's. */
+function airMembersMarked(name: string, shape: Shape): Shape {
+  const out: Shape = new Map();
+  for (const [key, v] of shape) {
+    const marked = AIR_ONLY_MEMBERS.includes(`${name} ${key.replace(/\{[^}]*\}::/, "")}`);
+    out.set(marked ? key.replace("{package:@v0}", "{package:@v1}") : key, v);
+  }
+
+  return out;
+}
+
 /** Each difference between our classes and Flash Player's same ones, as a line. */
 export function check(ours: Uint8Array, flash: Uint8Array): string[] {
   const theirs = shapes(flash, asOurInternalMark);
@@ -363,7 +374,10 @@ export function check(ours: Uint8Array, flash: Uint8Array): string[] {
       continue;
     }
 
-    const ref = AIR_ONLY.includes(name) ? airMarked(flashShape) : flashShape;
+    const ref = airMembersMarked(
+      name,
+      AIR_ONLY.includes(name) ? airMarked(flashShape) : flashShape,
+    );
 
     for (const [key, v] of ref) {
       if (shape.get(key) !== v) {
