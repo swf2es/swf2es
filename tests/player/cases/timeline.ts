@@ -237,8 +237,9 @@ function nameClash(abc: Uint8Array): Uint8Array {
 
 /**
  * A button whose up and over states send themselves on as they are made,
- * and for scripts to make, a clip and a button whose up state sends itself
- * on as the button takes it (ButtonStateRestart.as).
+ * and for scripts to make, a clip, a button whose up state sends itself on
+ * as the button takes it, and one of three clips, one of which sends the
+ * others on (ButtonStateRestart.as).
  */
 function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
   const nine: Uint8Array[][] = Array.from({ length: 9 }, () => []);
@@ -248,9 +249,20 @@ function buttonStateRestart(abc: Uint8Array, version?: number): Uint8Array {
       [1, "Clip", nine],
       [2, "Goer", nine],
       [4, "Sent", nine],
+      [6, "Row", nine],
     ],
     [
-      [w.button2Records(5, [{ states: 1, character: 4 }]), w.symbolClass([[5, "SentButton"]])],
+      [
+        w.button2Records(5, [{ states: 1, character: 4 }]),
+        w.button2Records(
+          7,
+          Array.from({ length: 3 }, () => ({ states: 1, character: 6 })),
+        ),
+        w.symbolClass([
+          [5, "SentButton"],
+          [7, "RowButton"],
+        ]),
+      ],
       [
         w.button2Records(3, [
           { states: 1, character: 2 },
@@ -2644,7 +2656,7 @@ export const timelineCases: PlayerCase[] = [
     swf: buttonStateRestart,
     script: "ButtonStateRestart",
     // Flash's harness counts the EXIT_FRAMEs of the gotos' frames.
-    frames: 120,
+    frames: 135,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

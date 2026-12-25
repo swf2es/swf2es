@@ -243,8 +243,8 @@ export class Scripting {
   readonly openEnd: number[] = [];
   /** @internal */
   readonly openDue: boolean[] = [];
-  /** @internal Where in its queue the last walk came to `also`. */
-  alsoAt = 0;
+  /** @internal Where in its queue the last walk came to `unstated`. */
+  unstatedAt = 0;
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when
@@ -266,7 +266,13 @@ export class Scripting {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
     library: Library;
   }[] = [];
-  /** @internal The characters made for the states of buttons being made, on no list, till the button shows one. */
+  /**
+   * What a round of frame scripts visits after all lists, as none of them
+   * may have it: the characters made for the states of a button being
+   * made, then the button while the clips of the state it shows play again
+   * (button-states.ts). Those of a button inside another's come after it.
+   * @internal
+   */
   readonly unstated: DisplayObject[] = [];
   /** @internal The children of the gotos under way placed and not yet made alive, each goto's in order. */
   readonly placing: {
@@ -864,6 +870,7 @@ export class Scripting {
       const state = putState(this, button);
       this.unstated.length = before;
       if (state !== null) {
+        this.unstated.push(button);
         playState(this, button, state, true);
       }
     } finally {
@@ -1107,11 +1114,11 @@ export class Scripting {
    * those registered as scripts ran (lateScripts). A clip a script removes
    * still runs its own, as Flash queues them first. Rounds until none is
    * left, bounded, as a script that jumps on every run would never settle.
-   * `also`, a button being made, is visited after them all, for one none
-   * of them has; a clip visited twice still runs a frame's script once.
+   * What no list may have yet (`unstated`) is visited after them all; a
+   * clip visited twice still runs a frame's script once.
    */
-  runFrameScripts(root: DisplayObject, also: DisplayObject | null = null, settled = -1): number {
-    return runFrameScripts(this, root, also, settled);
+  runFrameScripts(root: DisplayObject, settled = -1): number {
+    return runFrameScripts(this, root, settled);
   }
 
   /**

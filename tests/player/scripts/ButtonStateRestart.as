@@ -207,6 +207,8 @@ package
 
 			trace("made by a script, its up state sent on as it is added");
 			new SentButton();
+			trace("made by a script, one of its up state's three sending the others on");
+			new RowButton();
 
 			_ended = 0;
 			trace("on");
@@ -382,6 +384,60 @@ package
 		public function SentButton()
 		{
 			trace("  SentButton made");
+		}
+	}
+}
+
+package
+{
+	import flash.display.MovieClip;
+
+	// One of three, sent on as it is made: back on its first frame, the second
+	// sends the others on, whose scripts run inside its own.
+	public class Row extends MovieClip
+	{
+		private static var _made:int = 0;
+
+		private const _index:int = _made++;
+		private var _sent:Boolean = false;
+
+		public function Row()
+		{
+			addFrameScript(0, first, 2, entered, 3, entered);
+			gotoAndStop(3);
+		}
+
+		private function first():void
+		{
+			stop();
+			entered();
+			if (_index == 1 && !_sent)
+			{
+				_sent = true;
+				Row(parent.getChildAt(0)).gotoAndStop(4);
+				trace("  Row 0 sent");
+				Row(parent.getChildAt(2)).gotoAndStop(4);
+				trace("  Row 2 sent");
+			}
+		}
+
+		private function entered():void
+		{
+			trace("  Row " + _index + ", frame " + currentFrame);
+		}
+	}
+}
+
+package
+{
+	import flash.display.SimpleButton;
+
+	// Its up state three Rows.
+	public class RowButton extends SimpleButton
+	{
+		public function RowButton()
+		{
+			trace("  RowButton made");
 		}
 	}
 }

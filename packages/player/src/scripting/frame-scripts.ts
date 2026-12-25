@@ -30,20 +30,15 @@ import { constructScriptPlaced } from "./construct.js";
  * those registered as scripts ran (lateScripts). A clip a script removes
  * still runs its own, as Flash queues them first. Rounds until none is
  * left, bounded, as a script that jumps on every run would never settle.
- * `also`, a button being made, is visited after them all, for one none
- * of them has; a clip visited twice still runs a frame's script once.
+ * What no list may have yet (Scripting.unstated) is visited after them
+ * all; a clip visited twice still runs a frame's script once.
  *
  * Returned is scriptWork's count as the rounds ran out, or -1 where they
  * were stopped. Given it back as `settled`, the next pass over the same
- * `root` and `also` walks nothing if the count still stands there, as
- * a round would not: a button's state has a frame for each of its clips.
+ * `root` walks nothing if the count still stands there, as a round would
+ * not: a button's state has a frame for each of its clips.
  */
-export function runFrameScripts(
-  s: Scripting,
-  root: DisplayObject,
-  also: DisplayObject | null = null,
-  settled = -1,
-): number {
+export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1): number {
   // A script's error is reported apart: its goto still happens, and the
   // scripts after it still run, as in Flash (the unit test "a frame
   // script's goto happens though the script throws after it").
@@ -51,7 +46,7 @@ export function runFrameScripts(
   const stopped = () => s.overflowed && s.cycles > 0;
   if (scriptWork.changes === settled && s.lateScripts.length === 0) {
     if (walkChecks.on) {
-      checkRoundLeftOut(s, [], root, also, stopped);
+      checkRoundLeftOut(s, [], root, stopped);
     }
 
     return settled;
@@ -68,14 +63,14 @@ export function runFrameScripts(
       // since this one walked: every clip this one visited is left on a
       // frame whose script ran, or one held back as it will be again.
       const changes = scriptWork.changes;
-      if (!frameScriptRound(s, queue, root, also, stopped)) {
+      if (!frameScriptRound(s, queue, root, stopped)) {
         ended = scriptWork.changes === changes && !stopped() ? changes : -1;
         break;
       }
 
       if (scriptWork.changes === changes) {
         if (walkChecks.on) {
-          checkRoundLeftOut(s, queue, root, also, stopped);
+          checkRoundLeftOut(s, queue, root, stopped);
         }
 
         ended = stopped() ? -1 : changes;
@@ -108,13 +103,12 @@ function checkRoundLeftOut(
   s: Scripting,
   queue: (MovieClip | null)[],
   root: DisplayObject,
-  also: DisplayObject | null,
   stopped: () => boolean,
 ): void {
   const changes = scriptWork.changes;
   const marked = s.framesMarked;
   if (
-    frameScriptRound(s, queue, root, also, stopped) ||
+    frameScriptRound(s, queue, root, stopped) ||
     s.framesMarked !== marked ||
     scriptWork.changes !== changes
   ) {
@@ -127,7 +121,6 @@ function frameScriptRound(
   s: Scripting,
   queue: (MovieClip | null)[],
   root: DisplayObject,
-  also: DisplayObject | null,
   stopped: () => boolean,
 ): boolean {
   let ran = false;
@@ -168,7 +161,7 @@ function frameScriptRound(
     }
   };
   if (!pruning(s)) {
-    const count = queueAll(s, queue, root, also, null);
+    const count = queueAll(s, queue, root, null);
     // Each let go of as it runs, so that the kept list holds none past the round.
     for (let i = 0; i < count; i++) {
       const o = queue[i] as MovieClip;
@@ -180,11 +173,11 @@ function frameScriptRound(
   }
 
   if (walkChecks.on) {
-    checkedRound(s, queue, root, also, own);
+    checkedRound(s, queue, root, own);
     return runLateScripts(s, stopped) || ran;
   }
 
-  const count = queueDue(s, queue, root, also, null);
+  const count = queueDue(s, queue, root, null);
   for (let i = 0; i < count; i++) {
     const o = queue[i] as MovieClip;
     queue[i] = null;
@@ -381,15 +374,14 @@ function pruning(s: Scripting): boolean {
 
 /**
  * The clips a round visits, in its order, into `queue`, from the orphans,
- * newest first, `root`, what scripts made, what buttons being made have
- * for their states, and `also`: every one with an AS3 object. `peeked`
- * makes it change nothing (scriptChildren). The count.
+ * newest first, `root`, what scripts made, and what buttons being made or
+ * shown have for their states (Scripting.unstated): every one with an AS3
+ * object. `peeked` makes it change nothing (scriptChildren). The count.
  */
 function queueAll(
   s: Scripting,
   queue: (MovieClip | null)[],
   root: DisplayObject,
-  also: DisplayObject | null,
   peeked: Set<DisplayObject> | null,
 ): number {
   let count = 0;
@@ -430,13 +422,9 @@ function queueAll(
     visit(display);
   }
 
-  s.alsoAt = count;
+  s.unstatedAt = count;
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i]);
-  }
-
-  if (also) {
-    visit(also);
   }
 
   return count;
@@ -444,11 +432,10 @@ function queueAll(
 
 /**
  * The clips of queueAll's order that are due as it walks or listed
- * always (MovieClip.listedAlways), and every one under `also`, a button
- * being made, and under what is made for its states before it has them,
- * whose round may be the only one to reach them: what is marked
- * alone walked (DisplayObject.scriptsDue), a clip not marked passed by
- * with all it holds. What it walks keeps its mark only with such a clip
+ * always (MovieClip.listedAlways), and every one under what no list may
+ * have yet (Scripting.unstated): of the rest what is marked alone walked
+ * (DisplayObject.scriptsDue), a clip not marked passed by with all it
+ * holds. What it walks keeps its mark only with such a clip
  * at or under it, as their scripts are yet to run, and a round inside
  * this one's must find them. `peeked` as queueAll's.
  */
@@ -456,7 +443,6 @@ function queueDue(
   s: Scripting,
   queue: (MovieClip | null)[],
   root: DisplayObject,
-  also: DisplayObject | null,
   peeked: Set<DisplayObject> | null,
 ): number {
   // The clips open around the item a list's walk is at, where each ends, and whether one due
@@ -508,7 +494,7 @@ function queueDue(
     settle(o, due);
     return due;
   };
-  // A container's list where the whole is walked (`also`); else its marked children, in the
+  // A container's list where the whole is walked (`unstated`); else its marked children, in the
   // list's order: no frame's walk makes the lists any more, and one made again would walk the rest.
   const under = (c: Container, all: boolean): boolean => {
     if (all) {
@@ -589,13 +575,9 @@ function queueDue(
     visit(display, false);
   }
 
-  s.alsoAt = count;
+  s.unstatedAt = count;
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i], true);
-  }
-
-  if (also) {
-    visit(also, true);
   }
 
   return count;
@@ -613,15 +595,14 @@ function checkedRound(
   s: Scripting,
   queue: (MovieClip | null)[],
   root: DisplayObject,
-  also: DisplayObject | null,
   own: (o: MovieClip) => void,
 ): void {
   const firstDue = new Set<DisplayObject>();
-  const count = queueDue(s, queue, root, also, firstDue);
+  const count = queueDue(s, queue, root, firstDue);
   const firstAll = new Set<DisplayObject>();
   const all: (MovieClip | null)[] = [];
-  const total = queueAll(s, all, root, also, firstAll);
-  const allAlso = s.alsoAt;
+  const total = queueAll(s, all, root, firstAll);
+  const unstated = s.unstatedAt;
   for (const button of firstAll) {
     if (!firstDue.has(button)) {
       throw new Error("a round of frame scripts left out a button's first scripts");
@@ -634,7 +615,7 @@ function checkedRound(
   let j = 0;
   for (let i = 0; i < total; i++) {
     const o = all[i] as MovieClip;
-    kept[i] = i >= allAlso || o.listedAlways || o.scriptedFrame !== o.currentFrame;
+    kept[i] = i >= unstated || o.listedAlways || o.scriptedFrame !== o.currentFrame;
     if (kept[i] && queue[j++] !== o) {
       throw new Error(`a round of frame scripts walked out of order at ${j - 1}`);
     }

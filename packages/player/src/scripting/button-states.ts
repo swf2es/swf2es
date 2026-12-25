@@ -20,9 +20,14 @@ import { cycle, gotoFrame } from "./frame.js";
 
 /** Have `button` show the state it is in, each clip in it playing again from its first frame. */
 export function showState(s: Scripting, button: ButtonObject): void {
-  const state = putState(s, button);
-  if (state !== null) {
-    playState(s, button, state, false);
+  s.unstated.push(button);
+  try {
+    const state = putState(s, button);
+    if (state !== null) {
+      playState(s, button, state, false);
+    }
+  } finally {
+    s.unstated.pop();
   }
 }
 
@@ -55,8 +60,8 @@ export function putState(s: Scripting, button: ButtonObject): DisplayObject | nu
 
 /**
  * Have each clip in `state`, which `button` shows, play again from its
- * first frame. `made`, the button's states are new, and their first
- * scripts run up, over, down, hit.
+ * first frame, the button in Scripting.unstated. `made`, its states are
+ * new, and their first scripts run up, over, down, hit.
  */
 export function playState(
   s: Scripting,

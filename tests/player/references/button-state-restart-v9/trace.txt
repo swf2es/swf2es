@@ -47,11 +47,26 @@ made by a script, its up state sent on as it is added
   Sent added, on frame 1
   Sent sent, on frame 3
   SentButton made
+made by a script, one of its up state's three sending the others on
+  RowButton made
 on
   Goer, frame 1
   Goer, frame 3
   Sent, frame 1
   Sent, frame 1
+  Row 0, frame 1
+  Row 0, frame 1
+  Row 1, frame 1
+  Row 0 sent
+  Row 2 sent
+  Row 1, frame 1
+  Row 2, frame 4
+  Row 2, frame 4
+  Row 0, frame 4
+  Row 1, frame 1
+  Row 2, frame 4
+  Row 0, frame 4
+  Row 2, frame 4
   placed: up 1, over 3
   sent 1, state 1[kid 1], made 1, over 1
   sent 1, state 1[kid 1], made 1, over 1

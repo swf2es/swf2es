@@ -115,7 +115,7 @@ export function cycle(s: Scripting, button: ButtonObject | null = null, settled 
     s.broadcast("frameConstructed");
     const root = s.stage ?? button;
     if (root !== null) {
-      ended = s.runFrameScripts(root, button, settled);
+      ended = s.runFrameScripts(root, settled);
     }
 
     s.broadcast("exitFrame");

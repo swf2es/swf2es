@@ -154,6 +154,18 @@ made by a script, its up state sent on as it is added
   Sent sent, on frame 3
   Sent, frame 1
   SentButton made
+made by a script, one of its up state's three sending the others on
+  Row 0, frame 3
+  Row 1, frame 3
+  Row 2, frame 3
+  Row 0, frame 1
+  Row 1, frame 1
+  Row 0, frame 4
+  Row 0 sent
+  Row 2, frame 4
+  Row 2 sent
+  Row 2, frame 1
+  RowButton made
 on
   Goer sent
   Goer made
