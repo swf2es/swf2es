@@ -266,6 +266,8 @@ export class Scripting {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
     library: Library;
   }[] = [];
+  /** @internal The characters made for the states of buttons being made, on no list and in no button yet. */
+  readonly unstated: DisplayObject[] = [];
   /** @internal The children of the gotos under way placed and not yet made alive, each goto's in order. */
   readonly placing: {
     placed: { display: DisplayObject; character: DisplayCharacter }[];
@@ -846,13 +848,22 @@ export class Scripting {
   makeButtonStates(button: ButtonObject, character: ButtonCharacter, bound: Library): void {
     const library = libraryOf(character, bound);
     const sprite = this.rt.classNamed("flash.display::Sprite");
-    buttonStates(button, character, library, {
-      made: (display, c) => constructChild(this, display, c, library, true),
-      holderMade: (holder) => {
-        this.constructAs(holder, sprite);
-      },
-      held: (display) => this.lifecycle.added(display, true),
-    });
+    const before = this.unstated.length;
+    try {
+      buttonStates(button, character, library, {
+        made: (display, c) => {
+          this.unstated.push(display);
+          return constructChild(this, display, c, library, true);
+        },
+        holderMade: (holder) => {
+          this.constructAs(holder, sprite);
+        },
+        held: (display) => this.lifecycle.added(display, true),
+      });
+    } finally {
+      this.unstated.length = before;
+    }
+
     showState(this, button, true);
   }
 

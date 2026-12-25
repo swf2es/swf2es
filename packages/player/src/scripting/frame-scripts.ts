@@ -381,8 +381,9 @@ function pruning(s: Scripting): boolean {
 
 /**
  * The clips a round visits, in its order, into `queue`, from the orphans,
- * newest first, `root`, what scripts made, and `also`: every one with an
- * AS3 object. `peeked` makes it change nothing (scriptChildren). The count.
+ * newest first, `root`, what scripts made, what buttons being made have
+ * for their states, and `also`: every one with an AS3 object. `peeked`
+ * makes it change nothing (scriptChildren). The count.
  */
 function queueAll(
   s: Scripting,
@@ -430,6 +431,10 @@ function queueAll(
   }
 
   s.alsoAt = count;
+  for (let i = 0; i < s.unstated.length; i++) {
+    visit(s.unstated[i]);
+  }
+
   if (also) {
     visit(also);
   }
@@ -440,7 +445,8 @@ function queueAll(
 /**
  * The clips of queueAll's order that are due as it walks or listed
  * always (MovieClip.listedAlways), and every one under `also`, a button
- * being made, whose round may be the only one to reach it: what is marked
+ * being made, and under what is made for its states before it has them,
+ * whose round may be the only one to reach them: what is marked
  * alone walked (DisplayObject.scriptsDue), a clip not marked passed by
  * with all it holds. What it walks keeps its mark only with such a clip
  * at or under it, as their scripts are yet to run, and a round inside
@@ -584,6 +590,10 @@ function queueDue(
   }
 
   s.alsoAt = count;
+  for (let i = 0; i < s.unstated.length; i++) {
+    visit(s.unstated[i], true);
+  }
+
   if (also) {
     visit(also, true);
   }

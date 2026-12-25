@@ -474,11 +474,10 @@ states' among them. Those all run in the first of a state's frames, and
 the others walk the list again only where the count that spares a round
 (`scriptWork`) moved meanwhile, as in a `FRAME_CONSTRUCTED` or
 `EXIT_FRAME` listener, which hears every one of them
-(`button-state-frames`). Two things Flash does in them the player does
-not: scripts of the states of a button still being made do not run in a
-frame that a character's constructor causes by a goto, only in those once
-the states are made; and Flash sends every clip in a state it shows back
-to its first frame, playing, which the player lets play on. A clip whose
+(`button-state-frames`). As a character's constructor causes a frame by a
+goto, the scripts of what is made for the button's states so far run too.
+Flash sends every clip in a state it shows back to its first frame,
+playing, which the player lets play on. A clip whose
 `super()` is making that button has its first frame's script run there
 if it registered it before `super()`; else it keeps it for later when a
 timeline placed it, by a frame or a frame script's goto, or a script
