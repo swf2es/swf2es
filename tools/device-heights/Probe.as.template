@@ -1,0 +1,182 @@
+// The line heights Flash gives device fonts, for tools/device-heights.ts,
+// which puts the fonts' names in FONTS: traced, and shown as text to copy
+// where there is no debug player to trace. It loads and sends nothing.
+package
+{
+	import flash.display.Sprite;
+	import flash.display.StageAlign;
+	import flash.display.StageScaleMode;
+	import flash.events.Event;
+	import flash.events.MouseEvent;
+	import flash.system.Capabilities;
+	import flash.system.System;
+	import flash.text.Font;
+	import flash.text.TextField;
+	import flash.text.TextFormat;
+	import flash.text.TextLineMetrics;
+
+	public class Main extends Sprite
+	{
+		private static const NAMES:Array = FONTS;
+		private static const STYLES:Array = ["regular", "bold", "italic", "bold italic"];
+		private static const LARGEST:int = 127;
+		private static const NOBODY:String = "swf2es has no such font";
+		private static const CHINESE:String = "\u6f22\u5b57";
+
+		private const _listed:Object = {};
+		private const _status:TextField = new TextField();
+		private const _output:TextField = new TextField();
+		private const _button:Sprite = new Sprite();
+		private const _lines:Array = [];
+		private var _next:int = 0;
+
+		public function Main()
+		{
+			// The oracle's harness runs it off its stage.
+			if (stage)
+			{
+				stage.align = StageAlign.TOP_LEFT;
+				stage.scaleMode = StageScaleMode.NO_SCALE;
+			}
+
+			_status.defaultTextFormat = new TextFormat("_sans", 14);
+			_status.selectable = false;
+			_status.x = 110;
+			_status.y = 14;
+			_status.width = 680;
+			_status.height = 24;
+			addChild(_status);
+
+			_output.defaultTextFormat = new TextFormat("_typewriter", 11);
+			_output.multiline = true;
+			_output.wordWrap = true;
+			_output.border = true;
+			_output.x = 10;
+			_output.y = 46;
+			_output.width = 779;
+			_output.height = 543;
+			addChild(_output);
+
+			const label:TextField = new TextField();
+			label.defaultTextFormat = new TextFormat("_sans", 14, 0xffffff, true, null, null, null, null, "center");
+			label.selectable = false;
+			label.width = 90;
+			label.height = 24;
+			label.y = 3;
+			label.text = "Copy all";
+			_button.graphics.beginFill(0x336699);
+			_button.graphics.drawRect(0, 0, 90, 28);
+			_button.graphics.endFill();
+			_button.addChild(label);
+			_button.mouseChildren = false;
+			_button.buttonMode = true;
+			_button.x = 10;
+			_button.y = 10;
+			_button.visible = false;
+			_button.addEventListener(MouseEvent.CLICK, copy);
+			addChild(_button);
+
+			for each (var font:Font in Font.enumerateFonts(true))
+			{
+				_listed[font.fontName.toLowerCase()] = true;
+			}
+
+			say("swf2es device heights 1");
+			say("player|" + Capabilities.version + "|" + Capabilities.playerType + "|" + Capabilities.os + "|" + Capabilities.language);
+			say("fallback|12=" + height(NOBODY, 12, 0, "Hg") + " 13=" + height(NOBODY, 13, 0, "Hg") + " 40=" + height(NOBODY, 40, 0, "Hg"));
+			addEventListener(Event.ENTER_FRAME, measureNext);
+		}
+
+		private function say(line:String):void
+		{
+			trace(line);
+			_lines.push(line);
+		}
+
+		private function field(name:String, size:int, style:int, text:String):TextField
+		{
+			const t:TextField = new TextField();
+			t.defaultTextFormat = new TextFormat(name, size, 0, (style & 1) != 0, (style & 2) != 0);
+			t.text = text;
+			return t;
+		}
+
+		// "12+3", its ascent and descent; what else it says where they are not its whole height
+		// is for whoever reads it, as no font has shown it yet.
+		private function height(name:String, size:int, style:int, text:String):String
+		{
+			const t:TextField = field(name, size, style, text);
+			const m:TextLineMetrics = t.getLineMetrics(0);
+			var s:String = m.ascent + "+" + m.descent;
+			if (m.leading != 0 || t.textHeight != m.ascent + m.descent)
+			{
+				s += "+" + m.leading + "=" + t.textHeight;
+			}
+
+			return s;
+		}
+
+		// Font.enumerateFonts may know a font by its name in the system's language alone, so one
+		// that is as wide as none at all is not there, and any other is.
+		private function found(name:String):String
+		{
+			if (_listed[name.toLowerCase()])
+			{
+				return "listed";
+			}
+
+			const sample:String = "Hamburgefonstiv 123";
+			if (name.charAt(0) == "_" || field(name, 40, 0, sample).textWidth != field(NOBODY, 40, 0, sample).textWidth)
+			{
+				return "found";
+			}
+
+			return "missing";
+		}
+
+		private function measureNext(event:Event):void
+		{
+			if (_next == NAMES.length)
+			{
+				removeEventListener(Event.ENTER_FRAME, measureNext);
+				say("end");
+				_output.text = _lines.join("\n");
+				_status.text = "Done. Click \"Copy all\" (or click the text, then Ctrl+A and Ctrl+C) and paste it.";
+				_button.visible = true;
+				return;
+			}
+
+			const name:String = NAMES[_next++];
+			_status.text = "Measuring font " + _next + " of " + NAMES.length + ": " + name;
+			const state:String = found(name);
+			say("font|" + name + "|" + state);
+			if (state == "missing")
+			{
+				return;
+			}
+
+			const series:Array = [];
+			for (var style:int = 0; style < STYLES.length; style++)
+			{
+				const heights:Array = [];
+				for (var size:int = 1; size <= LARGEST; size++)
+				{
+					heights.push(height(name, size, style, "Hg"));
+				}
+
+				const measured:String = heights.join(" ");
+				const same:int = series.indexOf(measured);
+				series.push(measured);
+				say("heights|" + name + "|" + STYLES[style] + "|" + (same < 0 ? measured : "as " + STYLES[same]));
+			}
+
+			say("chinese|" + name + "|12=" + height(name, 12, 0, CHINESE) + " 13=" + height(name, 13, 0, CHINESE) + " 40=" + height(name, 40, 0, CHINESE));
+		}
+
+		private function copy(event:MouseEvent):void
+		{
+			System.setClipboard(_lines.join("\r\n"));
+			_status.text = "Copied.";
+		}
+	}
+}

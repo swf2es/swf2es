@@ -95,8 +95,8 @@ test("standalone snapshots release old glyph quads and whole runs without a stag
       try {
         await player.start();
         const image = drawer.snapshot(player.stage, identity, 56, 48, 1);
-        assert.equal(image[6 * 56 + 4] >>> 24, 255);
-        assert.equal(image[31 * 56 + 4] >>> 24, 255);
+        assert.equal(image[10 * 56 + 4] >>> 24, 255);
+        assert.equal(image[35 * 56 + 4] >>> 24, 255);
       } finally {
         player.destroy();
       }
@@ -149,8 +149,8 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     for (let pass = 0; pass < 2; pass++) {
       for (const host of hosts) {
         const image = await draw(host);
-        assert.equal(image[6 * 600 + 4] >>> 24, 255);
-        assert.equal(image[31 * 600 + 4] >>> 24, 255);
+        assert.equal(image[10 * 600 + 4] >>> 24, 255);
+        assert.equal(image[35 * 600 + 4] >>> 24, 255);
       }
     }
 
@@ -165,8 +165,8 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     const mixed = { ...fonts };
     await draw(mixed, deviceLabels(FULL_PAGE, ""));
     const fields = await draw(mixed, deviceLabels("AB", "cd"));
-    assert.equal(fields[6 * 600 + 4] >>> 24, 255);
-    assert.equal(fields[31 * 600 + 4] >>> 24, 255);
+    assert.equal(fields[10 * 600 + 4] >>> 24, 255);
+    assert.equal(fields[35 * 600 + 4] >>> 24, 255);
     assert.equal(drawer.unsupported, 0);
 
     // A run too large on its own can fall back. The next snapshot
@@ -175,7 +175,7 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     await draw(host, deviceLabels(`${FULL_PAGE}a`, ""));
     assert.equal(drawer.unsupported, 1);
     const image = await draw(host);
-    assert.equal(image[31 * 600 + 4] >>> 24, 255);
+    assert.equal(image[35 * 600 + 4] >>> 24, 255);
     assert.equal(drawer.unsupported, 1);
   } finally {
     drawer.destroy();
@@ -198,7 +198,7 @@ test("a projected label and its filter retry the text crowded off a full page", 
     player.root.addChildAt(clip, 1);
     const frame = drawer.render(player, { transparent: true });
     assert.ok(frame?.missingDeviceText);
-    assert.equal(frame.pixels[31 * 600 + 4] >>> 24, 0);
+    assert.equal(frame.pixels[35 * 600 + 4] >>> 24, 0);
     assert.equal(drawer.filteredRects.length, 4);
 
     // Nothing in the filter or the plane changed. The missing
@@ -207,7 +207,7 @@ test("a projected label and its filter retry the text crowded off a full page", 
     for (let i = 0; i < 2; i++) {
       const next = drawer.render(player, { transparent: true });
       assert.ok(next && !next.missingDeviceText);
-      assert.equal(next.pixels[31 * 600 + 4] >>> 24, 255);
+      assert.equal(next.pixels[35 * 600 + 4] >>> 24, 255);
       assert.equal(drawer.filteredRects.length, i === 0 ? 4 : 0);
     }
 

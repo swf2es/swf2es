@@ -2,6 +2,7 @@
 // a SWF's embedded fonts, found by name, and the host's for a device font.
 import type { Font } from "@swf2es/format";
 import { canvasFonts, type DeviceFontProvider } from "./device-fonts.js";
+import { flashHeights } from "./device-heights.js";
 
 /** A SWF's embedded fonts: DefineFont through 3, by name. */
 export class FontSet {
@@ -102,11 +103,15 @@ function fontFamily(font: string): string[] {
   return [...families, kind || "serif"];
 }
 
-/** A device font's metrics at a size, in pixels: an advance for each character, the ascent and descent. */
+/** A device font's metrics at a size, in pixels: an advance for each character, the ascents and descents. */
 export interface DeviceMetrics {
   advance(char: string): number;
+  /** The face's own, as the host has it, which its runs are rasterized by. */
   ascent: number;
   descent: number;
+  /** A TextField's line's: Flash's where they are known (device-heights.ts), else the face's. */
+  lineAscent: number;
+  lineDescent: number;
   /** Average character width in pixels, for the default tab grid. */
   readonly averageWidth: number;
 }
@@ -218,12 +223,15 @@ export function deviceMetrics(
     return metrics;
   }
 
+  const line = flashHeights(font, size, bold, italic);
   const c = provider ?? measurer();
   const css = c && cssFont(font, size, bold, italic);
   const box = c && css ? c.measureText(css, "Mg", 0) : null;
   if (c && css && box) {
     const widths = new Map<string, number>();
     let average: number | undefined;
+    const ascent = box.fontBoundingBoxAscent ?? size * 0.9;
+    const descent = box.fontBoundingBoxDescent ?? size * 0.2;
     metrics = {
       advance: (char) => {
         let w = widths.get(char);
@@ -250,8 +258,10 @@ export function deviceMetrics(
 
         return average;
       },
-      ascent: box.fontBoundingBoxAscent ?? size * 0.9,
-      descent: box.fontBoundingBoxDescent ?? size * 0.2,
+      ascent,
+      descent,
+      lineAscent: line?.ascent ?? ascent,
+      lineDescent: line?.descent ?? descent,
     };
   } else {
     metrics = {
@@ -259,6 +269,8 @@ export function deviceMetrics(
       averageWidth: size / 2,
       ascent: size * 0.9,
       descent: size * 0.2,
+      lineAscent: line?.ascent ?? size * 0.9,
+      lineDescent: line?.descent ?? size * 0.2,
     };
   }
 
