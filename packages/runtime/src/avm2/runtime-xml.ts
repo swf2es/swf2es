@@ -28,11 +28,13 @@ export function setDefaultXmlNamespace(rt: Runtime, ns: Value): void {
   }
 }
 
-/** checkfilter: x.(...) filters XML and XMLList only, else TypeError 1123. */
-export function checkFilter(rt: Runtime, v: Value): void {
+/** checkfilter: `v`, as x.(...) filters XML and XMLList only, else TypeError 1123. */
+export function checkFilter(rt: Runtime, v: Value): Value {
   if (!v?.$traits?.properties) {
     throw rt.error("TypeError", 1123, rt.describe(v));
   }
+
+  return v;
 }
 
 /** esc_xelem, as AvmCore::ToXMLString: XML's own XML, else a string escaped and trimmed. */
