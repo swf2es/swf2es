@@ -440,7 +440,13 @@ Sprite, named after all of them, whose children hear `ADDED` as they
 join it. The button shows its up state last, which is told as a child
 is, `ADDED` through the button to the root and `ADDED_TO_STAGE` down the
 whole of it, so that a clip nested in a character hears that twice; its
-`parent` stays null. The other states hear nothing (`button-states`).
+`parent` stays null. The other states hear nothing (`button-states`). A
+script that sets the state a button shows has the old one hear
+`REMOVED` and the new one `ADDED` alike, on the stage or off it, though
+the two be one; a state it does not show changes unheard, and one that
+is a state no more plays on as an orphan (`button-state-set`). Flash
+Player tells the same as the pointer changes the state, which the player
+does not yet.
 
 In a SWF after version 9, a state so shown then runs such a frame too,
 one for each MovieClip in it at any depth, scripts or none, and none for

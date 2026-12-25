@@ -856,6 +856,11 @@ export class Scripting {
     showState(this, button, true);
   }
 
+  /** Have `button` show the state it is in, as scripts hear of it (button-states.ts). */
+  showState(button: ButtonObject): void {
+    showState(this, button);
+  }
+
   /** A flash.events.Event of `type`. */
   event(type: string, bubbles = false): AsObject {
     return this.rt.construct(this.rt.classNamed("flash.events::Event"), type, bubbles, false);

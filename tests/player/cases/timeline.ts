@@ -2531,6 +2531,27 @@ export const timelineCases: PlayerCase[] = [
     root: true,
   },
   {
+    name: "button-state-set",
+    swf: (abc) => clipsOf(abc, [], [[], []]),
+    script: "ButtonStateSet",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-state-set-v9",
+    swf: (abc) => clipsOf(abc, [], [[], []], 9),
+    script: "ButtonStateSet",
+    frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     name: "fresh-clips",
     build: freshClips,
     frames: 5,

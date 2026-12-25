@@ -1672,7 +1672,7 @@
   "avm2/simplebutton_childprops": {"matched":144,"lines":144,"traced":144,"error":null},
   "avm2/simplebutton_childshuffle": {"matched":23,"lines":23,"traced":23,"error":null},
   "avm2/simplebutton_constr": {"matched":36,"lines":36,"traced":36,"error":null},
-  "avm2/simplebutton_constr_childevents": {"matched":10,"lines":48,"traced":44,"error":null},
+  "avm2/simplebutton_constr_childevents": {"matched":48,"lines":48,"traced":48,"error":null},
   "avm2/simplebutton_constr_params": {"matched":42,"lines":42,"traced":42,"error":null},
   "avm2/simplebutton_mouseenabled": {"matched":26,"lines":26,"traced":26,"error":null},
   "avm2/simplebutton_multi_children": {"matched":20,"lines":20,"traced":20,"error":null},
