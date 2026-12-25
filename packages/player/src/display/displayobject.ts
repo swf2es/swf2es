@@ -812,6 +812,17 @@ export class DisplayObject {
     this.invalidate(TRANSFORM);
   }
 
+  /** Neither masked nor a mask any more, of an object or of a timeline's layers. */
+  unmask(): void {
+    this.setMask(null);
+    this.maskOf?.setMask(null);
+    if (this.clipDepth > 0) {
+      this.clipDepth = 0;
+      this.invalidate(TRANSFORM);
+      this.parent?.invalidate(CHILDREN);
+    }
+  }
+
   setCachedAsBitmap(cached: boolean): void {
     this.cachedAsBitmap = cached;
     this.invalidate(TRANSFORM);

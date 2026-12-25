@@ -1,0 +1,6 @@
+given false false multiply true 1 (x=0, y=0, w=5, h=5) 50 30
+given false false multiply true 1 (x=0, y=0, w=5, h=5) 50 30
+asked false false multiply true 1 (x=0, y=0, w=5, h=5) 50 30
+asked false false multiply true 1 (x=0, y=0, w=5, h=5) 50 30
+unloaded true null normal false 0 undefined 50 30
+loaded true null normal false 0 undefined 50 30

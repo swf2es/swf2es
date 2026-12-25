@@ -10,9 +10,9 @@
 // to AVM1 (docs/avm1.md, "Loading movies").
 //
 // MovieLoads keeps loadMovie's and MovieClipLoader's loads from when they
-// are asked until they are done with: each arrives between frames in the
-// order asked, unloads what its clip showed and fills it, telling the
-// loader's listeners as it goes.
+// are asked until they are done with: what the clip showed unloads as the
+// actions that asked end, and each arrives between frames in the order
+// asked and fills its clip, telling the loader's listeners as it goes.
 import { readSwf, type Swf } from "@swf2es/format";
 import type { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
@@ -162,7 +162,7 @@ const samePath = (a: NamePath, b: NamePath) =>
   a.names.length === b.names.length &&
   a.names.every((name, i) => name === b.names[i]);
 
-/** What a clip unloaded or in error shows: no frames, which it never enters. */
+/** What a clip unloaded, waiting for a load or in error shows: no frames, which it never enters. */
 const NO_FRAMES: Timeline = { ...EMPTY_TIMELINE, frameCount: 0 };
 
 /**
@@ -181,7 +181,10 @@ export class MovieLoads {
    * order asked.
    */
   private readonly arrivals = new WeakMap<object, Promise<void>>();
-  /** Where the clips scripts asked to unload since actionsRan last ran were, in order. */
+  /**
+   * Where the clips were that scripts asked to unload, or to load into,
+   * since actionsRan last ran, in order and once for each time asked.
+   */
   private unloads: NamePath[] = [];
   /** Where the loads asked since then go. */
   private asked: Destination[] = [];
@@ -245,6 +248,12 @@ export class MovieLoads {
     loader: avm1.Avm1Object | null,
   ): void {
     const to = this.destination(target);
+    // What the clip shows unloads as an unload's does, long before the answer, but a level's
+    // stays until the answer begins (Flash Player 32, whatever the SWF's version).
+    if (this.movie.levelOf(target) === null) {
+      this.unloads.push(to.path);
+    }
+
     // A load into a clip that another is under way into replaces it, which tells nothing.
     for (const earlier of this.movieLoads) {
       if (earlier.status === "pending" && this.into(earlier, target, to.path)) {
@@ -313,7 +322,7 @@ export class MovieLoads {
 
   /**
    * What a load hears as its answer comes, in a frame after each word
-   * (net.request): its target emptied for it and onLoadStart as it
+   * (net.request): its target taken by it (begin) and onLoadStart as it
    * begins, then onLoadProgress at each piece, the target's
    * getBytesLoaded growing with it, as Flash's (adl, a server sending a
    * piece every 100 ms: onLoadStart as the answer begins, onLoadProgress
@@ -432,17 +441,22 @@ export class MovieLoads {
   }
 
   /**
-   * A load's answer began: as Ruffle's movie_loader has it, what the clip
-   * showed unloads, its variables go, and onLoadStart. False where the
-   * load went no further: its clip was removed, or a listener ended it.
+   * A load's answer began: what its clip got while it waited goes, or what
+   * a level showed until now, with an unload event again; it is the load's,
+   * by its URL, still of no frames and of -1 bytes until some come; and
+   * onLoadStart, but for one that `failed` (Flash Player 32 and adl, over
+   * HTTP). False where the load went no further: its clip was removed, or a
+   * listener ended it.
    */
-  private begin(load: MovieLoad): boolean {
+  private begin(load: MovieLoad, failed = false): boolean {
     const target = load.target;
     // A load gives its clip to scripts, listeners or none: references keep the path it has now.
     const face = give(target) ?? undefined;
-    const others = this.unloads.filter((path) => this.at(path) !== target);
-    if (others.length < this.unloads.length) {
-      this.unloads = others;
+    // The unloads asked of it between frames come first, those of others wait for the frame's end.
+    const asked = this.unloads;
+    const others = asked.filter((path) => this.at(path) !== target);
+    this.unloads = others;
+    for (let i = others.length; i < asked.length; i++) {
       this.unloaded(target);
     }
 
@@ -456,8 +470,13 @@ export class MovieLoads {
       return false;
     }
 
-    this.movie.fill(target, new Avm1Swf(null, null, version, load.url, 0));
-    this.tell(load, "onLoadStart", [face]);
+    const loading = new Avm1Swf(null, null, version, load.url, 0);
+    loading.loading = { loaded: 0, total: -1 };
+    this.movie.fill(target, loading, NO_FRAMES);
+    if (!failed) {
+      this.tell(load, "onLoadStart", [face]);
+    }
+
     if (load.status !== "pending" || this.movie.removed(target)) {
       load.status = "done";
       return false;
@@ -470,7 +489,7 @@ export class MovieLoads {
    * A load's bytes arrived, between frames: begun, where it was not as
    * they came (begin); then the SWF or image takes its place, or an empty
    * one where the bytes are neither, with onLoadProgress, where the last
-   * piece did not tell it, and onLoadComplete, or onLoadError where
+   * piece did not tell it, and onLoadComplete, or onLoadError alone where
    * nothing came. A clip removed meanwhile takes nothing, and nothing is
    * told; one a listener removes or unloads is told no more.
    */
@@ -497,7 +516,7 @@ export class MovieLoads {
       return;
     }
 
-    if (!load.started && !this.begin(load)) {
+    if (!load.started && !this.begin(load, arrived.type === "failed")) {
       load.status = "done";
       return;
     }
@@ -650,15 +669,14 @@ export class MovieLoads {
       }
     }
 
-    if (!this.unloads.some((p) => samePath(p, path))) {
-      this.unloads.push(path);
-    }
+    this.unloads.push(path);
   }
 
   /**
    * A frame's actions have run, or a button event's: a load they asked is
    * lost where nothing is at its clip's path by now, and the clips now
-   * where they asked to unload one are emptied, in order.
+   * where they asked to unload one, or to load into one, are emptied, in
+   * order.
    */
   actionsRan(): void {
     for (const to of this.asked) {
@@ -705,10 +723,12 @@ export class MovieLoads {
       this.movie.releaseCode(unloading);
     }
 
-    this.movie.fill(
-      d,
-      new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0),
-      NO_FRAMES,
-    );
+    const emptied = new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0);
+    // Its parent's names still name what attachMovie places in it.
+    if (parent !== null) {
+      emptied.movie = swf;
+    }
+
+    this.movie.fill(d, emptied, NO_FRAMES);
   }
 }

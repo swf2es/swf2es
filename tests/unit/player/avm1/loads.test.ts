@@ -5,7 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ClipEvent } from "@swf2es/format";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
 import {
+  type FetchProgress,
   type FetchRequest,
   type FetchResult,
   platformCapabilities,
@@ -240,7 +242,8 @@ this.onEnterFrame = function () {
 
 test("a SWF 5's clip actions run on as SWF 4 code on a clip whose load failed, once its answer has come", async () => {
   // As Flash Player 32's projector runs them, a 404 coming 600 ms late: `this` and `_root` are
-  // nothing to SWF 4 code, and true is 1. A later SWF's find them.
+  // nothing to SWF 4 code, and true is 1. A later SWF's find them, and so does a SWF 5's while
+  // the answer is still to come, the clip on frame 0 by then too.
   for (const [version, failed] of [
     [5, "undefined undefined 1"],
     [6, "movieclip movieclip true"],
@@ -289,7 +292,11 @@ test("a SWF 5's clip actions run on as SWF 4 code on a clip whose load failed, o
       played.player.tick();
       assert.deepEqual(take(played), ["movieclip movieclip true"], `SWF ${version}, waiting`);
       answer({ bytes: null, status: 404, headers: [] });
-      assert.deepEqual(await frame(), [failed], `SWF ${version}, failed`);
+      assert.deepEqual(
+        await frame(),
+        ["data movieclip movieclip true", failed],
+        `SWF ${version}, failed`,
+      );
       assert.deepEqual(await frame(), [`data ${failed}`, failed], `SWF ${version}, after`);
     } finally {
       played.player.destroy();
@@ -526,12 +533,13 @@ mcl.loadClip("child.swf", createEmptyMovieClip("c", 1));`,
     frames.push(take(played));
   }
 
-  // Its length is its header's, from the first piece on, as Flash's.
+  // Its length is its header's, from the first piece on, and -1 before that, as Flash's (Flash
+  // Player 32 and adl, from a server sending the head, then a piece every 150 ms).
   const n = child.length;
   const third = Math.ceil(n / 3);
   // Each piece is told the frame after it comes.
   assert.deepEqual(frames, [
-    ["start 0 0"],
+    ["start 0 -1"],
     [`progress ${third} ${n} ${third} ${n} ${third} ${n}`],
     [`progress ${2 * third} ${n} ${2 * third} ${n} ${2 * third} ${n}`],
     [`progress ${n} ${n} ${n} ${n} ${n} ${n}`],
@@ -870,4 +878,253 @@ this.onEnterFrame = function () {
     "renamed2 4 undefined",
     "1",
   ]);
+});
+
+/** `source` played with a clip `placed` of two frames and a child, and a `tick` of its own each frame. */
+function waiting(source: string, version: number, fetch: Avm1Options["fetch"]) {
+  const code = (actions: string) => [...script(actions, version)(flashAssembler()).end().bytes()];
+
+  return play(source, { url: "http://example.test/main.swf", fetch }, version, [
+    w.sprite(1, 1, [w.showFrame(), w.end()]),
+    w.sprite(2, 2, [
+      w.place({ depth: 1, character: 1, name: "inner" }),
+      w.doAction(code("stop();")),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ]),
+    w.place({
+      depth: 1,
+      character: 2,
+      name: "placed",
+      clipActions: w.clipActions(version, [
+        { events: ClipEvent.enterFrame, actions: code(`_root.entered = _currentframe;`) },
+        { events: ClipEvent.unload, actions: code(`trace("unload " + _root.n);`) },
+      ]),
+    }),
+    w.place({
+      depth: 2,
+      character: 1,
+      name: "driver",
+      clipActions: w.clipActions(version, [
+        { events: ClipEvent.enterFrame, actions: code(`_root.tick();`) },
+      ]),
+    }),
+  ]);
+}
+
+test("a clip shows nothing from the end of the frame that loads into it, waits as an unloaded one, and is the load's once its answer begins", async () => {
+  // As Flash Player 32's projector traces it of SWF 5 to 10, from a server that sends the head
+  // 120 ms late and the body as late again.
+  for (const version of [5, 6, 8, 9]) {
+    const child = movie(`mine = "child"; stop();`, version);
+    const head = { status: 200, headers: [] };
+    let progress: FetchProgress | undefined;
+    let answer = (_: FetchResult) => {};
+    const played = await waiting(
+      `n = 0;
+state = function (c) {
+  return c._currentframe + "/" + c._totalframes + " " + c._framesloaded + ", " +
+    (c.getBytesTotal() > 0 ? "all" : c.getBytesLoaded() + "/" + c.getBytesTotal()) + ", " +
+    typeof (c.inner) + ", " + (c.mine == undefined ? "-" : c.mine) + ", " +
+    (c.late == undefined ? "-" : c.late) + ", " + c._url.split("/").pop() + ", " + c._x;
+};
+tick = function () {
+  n++;
+  if (n == 2) {
+    placed.mine = "main";
+    placed._x = 7;
+    loadMovie("child.swf", "placed");
+    trace("asked " + state(placed));
+  }
+  if (n == 4 || n == 7) {
+    trace("waits " + state(placed) + ", " + entered);
+    placed.late = "late" + n;
+  }
+  if (n == 11) {
+    trace("ends " + state(placed) + ", " + entered);
+  }
+};`,
+      version,
+      (_request, _signal, heard) => {
+        progress = heard;
+        return new Promise((done) => {
+          answer = done;
+        });
+      },
+    );
+    const told: string[][] = [];
+    for (let i = 1; i <= 11; i++) {
+      if (i === 6) {
+        progress?.open(head, child.length);
+      } else if (i === 9) {
+        answer({ ...head, bytes: child });
+        await played.deliver();
+      }
+
+      await new Promise((next) => setTimeout(next, 0));
+      played.player.tick();
+      told.push(take(played));
+    }
+
+    assert.deepEqual(
+      told,
+      [
+        [],
+        ["asked 1/2 2, all, movieclip, main, -, main.swf, 7", "unload 2"],
+        [],
+        ["waits 0/0 0, 0/0, undefined, -, -, main.swf, 7, 0"],
+        [],
+        ["unload 5"],
+        ["waits 0/0 -1, 0/-1, undefined, -, -, child.swf, 7, 0"],
+        [],
+        [],
+        [],
+        ["ends 1/1 1, all, undefined, child, late7, child.swf, 7, 1"],
+      ],
+      `SWF ${version}`,
+    );
+    played.player.destroy();
+  }
+});
+
+test("each load and unload asked of a clip unloads it as the frame's actions end, a level only as the answer begins", async () => {
+  // As Flash Player 32's projector traces it, the answers 300 ms late. Its trace goes on as those
+  // of all three loads come, where here a later load or unload has replaced the first one.
+  const answers: (() => void)[] = [];
+  const child = movie(`if (!this.ran) { ran = true; trace(this + " runs"); } stop();`);
+  const played = await waiting(
+    `n = 0;
+loadMovieNum("child.swf?now", 1);
+tick = function () {
+  n++;
+  if (n == 3) {
+    _level1.mine = "level";
+    loadMovieNum("child.swf", 1);
+    placed.loadMovie("child.swf");
+    placed.unloadMovie();
+    placed.unloadMovie();
+    placed.loadMovie("child.swf");
+    trace("asked " + placed._totalframes);
+  }
+  if (n == 5) {
+    trace("waits " + placed._totalframes + " " + _level1._totalframes + " " + _level1.mine);
+    placed.loadMovie("child.swf");
+  }
+  if (n == 7) {
+    trace("came " + placed._totalframes + " " + _level1._totalframes + " " + _level1.mine);
+  }
+};`,
+    8,
+    (request) =>
+      new Promise((done) => {
+        const answer = () => done({ status: 200, headers: [], bytes: child });
+        if (request.url.endsWith("now")) {
+          answer();
+        } else {
+          answers.push(answer);
+        }
+      }),
+  );
+  await played.deliver();
+  for (let i = 1; i <= 7; i++) {
+    if (i === 6) {
+      for (const answer of answers) {
+        answer();
+      }
+
+      await played.deliver();
+    }
+
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), [
+    "_level1 runs",
+    "asked 2",
+    "unload 3",
+    "unload 3",
+    "unload 3",
+    "unload 3",
+    "waits 0 1 level",
+    "unload 5",
+    "unload 5",
+    "_level1 runs",
+    "_level0.placed runs",
+    "came 1 1 undefined",
+  ]);
+});
+
+test("a clip that waits for a load, or is unloaded, takes what its parent's SWF attaches until the answer begins, and has no frame to go to", async () => {
+  // As Flash Player 32's projector traces it of SWF 6 and 8, the answer 250 ms late.
+  for (const version of [6, 8]) {
+    const child = movie(`stop();`, version);
+    let answer = (_: FetchResult) => {};
+    const played = await play(
+      `createEmptyMovieClip("waits", 1).loadMovie("child.swf");
+createEmptyMovieClip("empty", 2).unloadMovie();
+createEmptyMovieClip("failed", 3).loadMovie("missing.swf");
+show = function (text) {
+  var clips = [waits, empty, failed];
+  for (var i = 0; i < 3; i++) {
+    var c = clips[i];
+    text += ", " + c._name + " " + c._currentframe + "/" + c._totalframes + " " + c.att._totalframes;
+    // One made in a failed load's clip still finds the names of the SWF around it here.
+    if (c != failed) {
+      text += " " + c.made.att._totalframes;
+    }
+  }
+  trace(text);
+};
+attach = function (c) {
+  c.attachMovie("two", "att", 7);
+  c.createEmptyMovieClip("made", 8).attachMovie("two", "att", 1);
+  c.gotoAndStop(2);
+  c.play();
+};
+n = 0;
+this.onEnterFrame = function () {
+  n++;
+  if (n == 3) {
+    attach(waits);
+    attach(empty);
+    attach(failed);
+    show("attached");
+  }
+  if (n == 6) {
+    show("came");
+  }
+};`,
+      {
+        fetch: (request) =>
+          request.url.endsWith("missing.swf")
+            ? Promise.resolve({ bytes: null, status: 404, headers: [] })
+            : new Promise((done) => {
+                answer = done;
+              }),
+      },
+      version,
+      [w.sprite(1, 2, [w.showFrame(), w.showFrame(), w.end()]), w.exportAssets([[1, "two"]])],
+    );
+    for (let i = 1; i <= 6; i++) {
+      if (i === 5) {
+        answer({ bytes: child, status: 200, headers: [] });
+        await played.deliver();
+      }
+
+      await new Promise((next) => setTimeout(next, 0));
+      played.player.tick();
+    }
+
+    const none = version < 7 ? "" : "undefined";
+    assert.deepEqual(
+      take(played),
+      [
+        `attached, waits 0/0 2 2, empty 0/0 2 2, failed 0/0 ${none}`,
+        `came, waits 1/1 ${none} ${none}, empty 0/0 2 2, failed 0/0 ${none}`,
+      ],
+      `SWF ${version}`,
+    );
+    played.player.destroy();
+  }
 });
