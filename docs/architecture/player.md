@@ -408,10 +408,14 @@ frame after they go on as before (`goto-children`, recorded as version
 `ENTER_FRAME` stands still with all in it; a clip off the display list
 sits its next frame out there and no later one; and a kid sent to a frame
 in the frame its parent was sits out the parent's frame only, not one
-more. The player keeps the frame count of the goto on the clip, not a
-flag. From version 10 a goto leaves the frames that follow as they were.
-The version is the clip's own SWF's, which the case does not try across
-a loaded SWF.
+more. What is in it is what is there as the goto lands, those its frame
+placed among them: a child a script takes out after sits the frame out
+all the same, and a clip a script puts in after plays on, or sits out one
+frame if new, as anywhere (`sent-then-added-v9`). So the goto marks each
+clip under the one it sent (`landGoto`), with the frame count, not a
+flag: one no frame reaches is past it by the frame after. From version 10
+a goto leaves the frames that follow as they were. The version is the
+clip's own SWF's, which the case does not try across a loaded SWF.
 
 From version 10 a goto, once it happens, runs a frame of its own: what it
 placed is made alive, and anything frames placed that is still waiting to

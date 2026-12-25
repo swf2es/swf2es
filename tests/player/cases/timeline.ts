@@ -425,6 +425,27 @@ function gotoSitsOut(abc: Uint8Array): Uint8Array {
   );
 }
 
+// In version 9: a clip of ten frames for scripts/SentThenAdded.as to make, which holds one as long,
+// and a clip of one frame from its fourth frame to its eighth.
+function sentThenAdded(abc: Uint8Array): Uint8Array {
+  const frames: Uint8Array[][] = Array.from({ length: 10 }, () => []);
+  const holds = frames.slice();
+  holds[0] = [w.place({ depth: 1, character: 2 })];
+  holds[3] = [w.place({ depth: 2, character: 1 })];
+  holds[8] = [w.remove(2)];
+
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, null, frames],
+      [3, "Clip", holds],
+    ],
+    [[]],
+    9,
+  );
+}
+
 // A root of 5 empty frames, for scripts/ScriptAgain.as.
 function scriptAgain(abc: Uint8Array): Uint8Array {
   return w.swf({
@@ -2571,6 +2592,16 @@ export const timelineCases: PlayerCase[] = [
     swf: gotoSitsOut,
     script: "GotoSitsOut",
     frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "sent-then-added-v9",
+    swf: sentThenAdded,
+    script: "SentThenAdded",
+    frames: 225,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

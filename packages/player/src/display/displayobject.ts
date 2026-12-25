@@ -172,9 +172,9 @@ export interface AdvanceWatch {
   /** A clip's skipsAfter set; `old` was it. */
   skips(clip: DisplayObject, old: number): void;
   /**
-   * A goto sent `clip`, of a SWF of version 9 or earlier: it and every clip
-   * in it sit out the advance each comes to next, this frame's or, where its
-   * turn has been, the next one's (`goto-sits-out`).
+   * A goto has sent `clip`, of a SWF of version 9 or earlier: it and every
+   * clip in it sit out the advance each comes to next, this frame's or, where
+   * its turn has been, the next one's (`goto-sits-out`).
    */
   sitOut(clip: DisplayObject): void;
   /** `display` became an orphan, or stopped being one. */

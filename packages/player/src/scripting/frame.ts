@@ -10,6 +10,7 @@ import {
   type MovieClip,
   notFresh,
   scriptWork,
+  sitOut,
 } from "../display/display.js";
 import { advancing } from "../display/displayobject.js";
 import { finishSounds } from "../media/sounds.js";
@@ -26,18 +27,6 @@ import { constructGoto, constructPending } from "./construct.js";
  */
 export function gotoFrame(s: Scripting, clip: MovieClip, frame: number, play: boolean): boolean {
   if ((clip.library.version ?? 10) <= 9) {
-    // One a script has just made sits out this frame in its own one's stead, and so does each
-    // under it (`fresh-clips-v9`).
-    if (s.lifecycle.madeClip) {
-      notFresh(clip);
-    }
-
-    if (advancing.watch) {
-      advancing.watch.sitOut(clip);
-    } else {
-      clip.skipsAfter = s.frames;
-    }
-
     s.lateGoto(clip, frame);
   }
 
@@ -53,8 +42,33 @@ export function gotoFrame(s: Scripting, clip: MovieClip, frame: number, play: bo
     clip.playing = false;
   }
 
-  clip.gotoFrame(frame);
+  landGoto(s, clip, frame);
   return true;
+}
+
+/**
+ * `clip` put on `frame`, its goto's time come. In a SWF of version 9 or
+ * earlier it sits out the next advance from here on, and so does each clip
+ * under it by now, those the frame placed among them, wherever a script puts
+ * them; not one a script puts under it later (`sent-then-added-v9`).
+ */
+export function landGoto(s: Scripting, clip: MovieClip, frame: number): void {
+  clip.gotoFrame(frame);
+  if ((clip.library.version ?? 10) > 9) {
+    return;
+  }
+
+  // One a script has just made sits out this frame in its own one's stead, and so does each
+  // under it (`fresh-clips-v9`).
+  if (s.lifecycle.madeClip) {
+    notFresh(clip);
+  }
+
+  if (advancing.watch) {
+    advancing.watch.sitOut(clip);
+  } else {
+    sitOut(clip, s.frames);
+  }
 }
 
 /**

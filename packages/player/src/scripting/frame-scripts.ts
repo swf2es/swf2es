@@ -20,6 +20,7 @@ import {
 } from "../display/display.js";
 import type { Scripting } from "../scripting.js";
 import { constructScriptPlaced } from "./construct.js";
+import { landGoto } from "./frame.js";
 
 /**
  * Run the frame scripts of the clips that entered a frame with one since
@@ -220,7 +221,7 @@ function runClipScript(s: Scripting, o: MovieClip): boolean {
     o.playing = false;
   }
 
-  o.gotoFrame(frame);
+  landGoto(s, o, frame);
   // A goto of its own happens once its script returned: what it places
   // is made at once, though another clip's script is running around it.
   constructScriptPlaced(s, placed);

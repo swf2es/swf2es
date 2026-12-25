@@ -1,0 +1,110 @@
+sent, a new one takes it
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), holder 1 (2)
+  sent 3 (8), played 8 (9), holder 2 (3)
+  sent 4 (9), played 9 (10), holder 3 (4)
+sent, it takes a new one
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (2)
+  sent 3 (8), played 8 (9), added 2 (3)
+  sent 4 (9), played 9 (10), added 3 (4)
+sent, it takes one that played
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8)
+  sent 3 (8), played 8 (9)
+  sent 4 (9), played 9 (10)
+sent, its child is taken out
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8)
+  sent 3 (8), played 8 (9)
+  sent 4 (9), played 9 (10)
+sent, its child takes a new one
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (2)
+  sent 3 (8), played 8 (9), added 2 (3)
+  sent 4 (9), played 9 (10), added 3 (4)
+sent, it takes a sprite of a new one
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (2)
+  sent 3 (8), played 8 (9), added 2 (3)
+  sent 4 (9), played 9 (10), added 3 (4)
+sent, it takes a new one, sent again
+  sent 6 (7), played 6 (7)
+  sent 3 (7), played 7 (8), added 1 (1)
+  sent 4 (8), played 8 (9), added 2 (2)
+  sent 5 (9), played 9 (10), added 3 (3)
+sent to its own frame, it takes a new one
+  sent 6 (7), played 6 (7)
+  sent 6 (7), played 7 (8), added 1 (2)
+  sent 7 (8), played 8 (9), added 2 (3)
+  sent 8 (9), played 9 (10), added 3 (4)
+sent by its own script, which adds a new one
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (1)
+  sent 3 (8), played 8 (9), added 2 (2)
+  sent 4 (9), played 9 (10), added 3 (3)
+a new one that holds it is sent, it is taken out
+  sent 6 (7), played 6 (7)
+  sent 6 (7), played 7 (8), made 3 (1)
+  sent 7 (8), played 8 (9), made 4 (2)
+  sent 8 (9), played 9 (10), made 5 (3)
+as the goto takes a child off, it takes a new one
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (1)
+  sent 3 (8), played 8 (9), added 2 (2)
+  sent 4 (9), played 9 (10), added 3 (3)
+sent, a new one takes it, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), holder 1 (2)
+  sent 3 (8), played 8 (9), holder 2 (3)
+  sent 4 (9), played 9 (10), holder 3 (4)
+sent, it takes a new one, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (2)
+  sent 3 (8), played 8 (9), added 2 (3)
+  sent 4 (9), played 9 (10), added 3 (4)
+sent, it takes one that played, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8)
+  sent 3 (8), played 8 (9)
+  sent 4 (9), played 9 (10)
+sent, its child is taken out, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8)
+  sent 3 (8), played 8 (9)
+  sent 4 (9), played 9 (10)
+sent, its child takes a new one, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (2)
+  sent 3 (8), played 8 (9), added 2 (3)
+  sent 4 (9), played 9 (10), added 3 (4)
+sent, it takes a sprite of a new one, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (2)
+  sent 3 (8), played 8 (9), added 2 (3)
+  sent 4 (9), played 9 (10), added 3 (4)
+sent, it takes a new one, sent again, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 3 (7), played 7 (8), added 1 (1)
+  sent 4 (8), played 8 (9), added 2 (2)
+  sent 5 (9), played 9 (10), added 3 (3)
+sent to its own frame, it takes a new one, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 6 (7), played 7 (8), added 1 (2)
+  sent 7 (8), played 8 (9), added 2 (3)
+  sent 8 (9), played 9 (10), added 3 (4)
+sent by its own script, which adds a new one, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (1)
+  sent 3 (8), played 8 (9), added 2 (2)
+  sent 4 (9), played 9 (10), added 3 (3)
+a new one that holds it is sent, it is taken out, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 6 (7), played 7 (8), made 3 (1)
+  sent 7 (8), played 8 (9), made 4 (2)
+  sent 8 (9), played 9 (10), made 5 (3)
+as the goto takes a child off, it takes a new one, at EXIT_FRAME
+  sent 6 (7), played 6 (7)
+  sent 2 (7), played 7 (8), added 1 (1)
+  sent 3 (8), played 8 (9), added 2 (2)
+  sent 4 (9), played 9 (10), added 3 (3)

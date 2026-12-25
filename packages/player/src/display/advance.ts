@@ -27,7 +27,7 @@ import {
   serials,
 } from "./displayobject.js";
 import type { MovieClip } from "./movieclip.js";
-import { walkList } from "./walk.js";
+import { sitOut, walkList } from "./walk.js";
 
 /** The orphans, as Lifecycle walks them. */
 interface Orphans {
@@ -298,16 +298,17 @@ export class AdvanceWalk {
     }
   };
 
-  /** One a goto made sit this frame out, with all in it (MovieClip.skipsAfter). */
+  /** One a goto made sit this frame out (MovieClip.skipsAfter). */
   private sitsOut(clip: MovieClip): boolean {
     return clip.skipsAfter >= 0 && clip.skipsAfter === this.frames;
   }
 
   /**
    * Whether a clip whose advance does something is at or under `o`, which
-   * keeps its mark so: walked where it is marked. One that sits out keeps
-   * its marks, all in it unwalked; an AVM1 movie's root keeps its own, its
-   * VM playing what it holds, so that marks from inside stop at it.
+   * keeps its mark so: walked where it is marked. One that sits out is
+   * passed by alone, its mark kept for the next frame; an AVM1 movie's root
+   * keeps its own, its VM playing what it holds, so that marks from inside
+   * stop at it.
    */
   private visit(o: DisplayObject): boolean {
     if (!o.advanceDue || o.avm1Root) {
@@ -326,8 +327,6 @@ export class AdvanceWalk {
 
       // Or one under a state it passed by, one that holds it.
       due ||= (o as ButtonObject).statesAdvance;
-    } else if (o.kind === CLIP && this.sitsOut(o as MovieClip)) {
-      return true;
     } else if (o instanceof Container) {
       due = this.under(o);
     }
@@ -344,7 +343,10 @@ export class AdvanceWalk {
   private under(c: Container): boolean {
     let any = false;
     if (c.kind === CLIP && (c as MovieClip).advances) {
-      this.list.add(c as MovieClip);
+      if (!this.sitsOut(c as MovieClip)) {
+        this.list.add(c as MovieClip);
+      }
+
       any = true;
     }
 
@@ -365,38 +367,25 @@ export class AdvanceWalk {
 
   /**
    * Every clip at and under `root`, then among `orphans`, newest first, as
-   * the frame's walk found them all before the marks. The clips under a container from the list it keeps (walkList); a button's
-   * states all play, whichever it shows, walked as they are.
+   * the frame's walk found them all before the marks, but those that sit it
+   * out. The clips under a container from the list it keeps (walkList); a
+   * button's states all play, whichever it shows, walked as they are.
    */
   private collectAll(root: DisplayObject, orphans: Orphans | null): MovieClip[] {
     const clips: MovieClip[] = [];
-    const sitsOut = (clip: MovieClip) => this.sitsOut(clip);
     const collect = (o: DisplayObject) => {
-      if (o.kind === CLIP && sitsOut(o as MovieClip)) {
-        return;
-      }
-
       if (o instanceof Container && o.kind !== BUTTON) {
-        const { items, ends } = walkList(o);
-        for (let i = 0; i < items.length; ) {
+        const { items } = walkList(o);
+        for (let i = 0; i < items.length; i++) {
           const item = items[i];
           if (item.kind === BUTTON) {
             collect(item);
-          } else if (sitsOut(item as MovieClip)) {
-            i = ends[i];
-            continue;
-          } else {
+          } else if (!this.sitsOut(item as MovieClip)) {
             clips.push(item as MovieClip);
           }
-
-          i++;
         }
 
         return;
-      }
-
-      if (o.kind === CLIP) {
-        clips.push(o as MovieClip);
       }
 
       const children = o.kind === BUTTON ? (o as ButtonObject).playingStates() : o.frameChildren;
@@ -497,18 +486,9 @@ class AdvancePhase implements AdvanceWatch {
     }
   }
 
-  sitOut(o: DisplayObject): void {
+  sitOut(clip: DisplayObject): void {
     this.sent = true;
-    if (o.kind === CLIP) {
-      const clip = o as MovieClip;
-      const passed = this.turn !== null && clip.madeAt >= this.turn.madeAt;
-      clip.skipsAfter = passed ? this.frames + 1 : this.frames;
-    }
-
-    const children = o.kind === BUTTON ? (o as ButtonObject).playingStates() : o.frameChildren;
-    for (let i = 0; i < children.length; i++) {
-      this.sitOut(children[i]);
-    }
+    sitOut(clip, this.frames, this.turn);
   }
 
   /** No longer watching: the watch around it back. */
@@ -683,14 +663,6 @@ class AdvancePhase implements AdvanceWatch {
     const frames = this.frames;
     const found: MovieClip[] = [];
     const visit = (o: DisplayObject) => {
-      if (o.kind === CLIP) {
-        const clip = o as MovieClip;
-        const skips = skipsThen.has(clip) ? (skipsThen.get(clip) as number) : clip.skipsAfter;
-        if (skips >= 0 && skips === frames) {
-          return;
-        }
-      }
-
       if (o.kind === BUTTON) {
         let states = statesThen.get(o) ?? o.frameChildren;
         // An AVM1 button's are its children, which may have changed.
@@ -713,7 +685,11 @@ class AdvancePhase implements AdvanceWatch {
       }
 
       if (o.kind === CLIP) {
-        found.push(o as MovieClip);
+        const clip = o as MovieClip;
+        const skips = skipsThen.has(clip) ? (skipsThen.get(clip) as number) : clip.skipsAfter;
+        if (skips < 0 || skips !== frames) {
+          found.push(clip);
+        }
       }
 
       const children = childrenOf(o);

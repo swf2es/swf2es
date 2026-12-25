@@ -260,12 +260,12 @@ export class MovieClip extends Container {
   }
 
   /**
-   * The frame count (Scripting.frames) at a script's goto in a SWF of
-   * version 9 or earlier, a goto to the frame it is on among them: the next
-   * frame it sits out, with all in it, as Flash has such a clip
-   * (`goto-children`). A stamp, not a flag: one a skipped parent took along,
-   * or a clip no frame reached, is past by the frame after and never skips.
-   * From version 10 a goto leaves its frames as they were.
+   * The frame count (Scripting.frames) at a script's goto, of it or of a
+   * clip it was under by then, in a SWF of version 9 or earlier, a goto to
+   * the frame it was on among them: the next frame it sits out, as Flash has
+   * such clips (`goto-children`). A stamp, not a flag: of a clip no frame
+   * reached, it is past by the frame after and never skips. From version 10
+   * a goto leaves its frames as they were.
    */
   get skipsAfter(): number {
     return this.skipStamp;

@@ -10,16 +10,13 @@ import type { MovieClip } from "./movieclip.js";
  * The clips and buttons a walk of them all visits at and under a container,
  * in tree order, parents first (a round of frame scripts that walks
  * everything, the checked build's walk of every clip to advance), the
- * order the walks by marks keep too: `ends[i]` is the index after
- * `items[i]` and all under it, to leave a clip out with what it holds. A
- * button's states are not in it, its end the index after it: they are
- * walked as they are, which a button changes without its parent knowing
+ * order the walks by marks keep too. A button's states are not in it: they
+ * are walked as they are, which a button changes without its parent knowing
  * (`frameChildren`, `scriptChildren`).
  */
 export interface WalkList {
   items: DisplayObject[];
-  ends: number[];
-  /** Whether it is what is under its container now; once not, its arrays are made again in. */
+  /** Whether it is what is under its container now; once not, its array is made again in. */
   current: boolean;
 }
 
@@ -30,7 +27,7 @@ const KEPT_WALK = 32;
  * Those a walk of them all visits at and under `root`, as WalkList lays
  * them out: kept on each container till a clip or a container comes or goes
  * under it (Container.relist), so that such a walk visits the clips alone,
- * not every object with children. Made again in the arrays it had. The
+ * not every object with children. Made again in the array it had. The
  * frame's own walks go by marks (display/advance.ts, scripting/frame-scripts.ts' queueDue)
  * and make none.
  */
@@ -40,11 +37,10 @@ export function walkList(root: Container): WalkList {
     return list;
   }
 
-  list ??= { items: [], ends: [], current: false };
+  list ??= { items: [], current: false };
   const length = listInto(root, list, 0, false);
-  // Cut to length, which keeps the arrays' room unless far shorter: a length of 0 would not.
+  // Cut to length, which keeps the array's room unless far shorter: a length of 0 would not.
   list.items.length = length;
-  list.ends.length = length;
   list.current = true;
   root.walk = list;
   return list;
@@ -61,21 +57,18 @@ function listInto(c: Container, list: WalkList, at: number, keep = true): number
     return at;
   }
 
-  const { items, ends } = list;
+  const { items } = list;
   const start = at;
   let n = at;
   if (c.kind === CLIP) {
-    items[n] = c;
-    ends[n++] = 0;
+    items[n++] = c;
   }
 
   const children = c.children;
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (child.kind === BUTTON) {
-      items[n] = child;
-      ends[n] = n + 1;
-      n++;
+      items[n++] = child;
       continue;
     }
 
@@ -89,17 +82,10 @@ function listInto(c: Container, list: WalkList, at: number, keep = true): number
       continue;
     }
 
-    const base = n;
     const keptItems = kept.items;
-    const keptEnds = kept.ends;
     for (let k = 0; k < keptItems.length; k++) {
-      items[n] = keptItems[k];
-      ends[n++] = keptEnds[k] + base;
+      items[n++] = keptItems[k];
     }
-  }
-
-  if (c.kind === CLIP) {
-    ends[start] = n;
   }
 
   // Long enough, kept for the next list made above it, which then copies it.
@@ -107,19 +93,16 @@ function listInto(c: Container, list: WalkList, at: number, keep = true): number
   if (keep && length >= KEPT_WALK) {
     let own = c.walk;
     if (!own) {
-      own = { items: [], ends: [], current: false };
+      own = { items: [], current: false };
       c.walk = own;
     }
 
     const ownItems = own.items;
-    const ownEnds = own.ends;
     for (let k = 0; k < length; k++) {
       ownItems[k] = items[start + k];
-      ownEnds[k] = ends[start + k] - start;
     }
 
     ownItems.length = length;
-    ownEnds.length = length;
     own.current = true;
   }
 
@@ -162,6 +145,24 @@ export function notFresh(o: DisplayObject): void {
   const children = o.kind === BUTTON ? (o as ButtonObject).playingStates() : o.frameChildren;
   for (let i = 0; i < children.length; i++) {
     notFresh(children[i]);
+  }
+}
+
+/**
+ * Each clip at and under `o` sits out the advance of frame `frames`
+ * (MovieClip.skipsAfter), or, once the advances have come to the clip
+ * `turn`, the one after it where its own turn has been.
+ */
+export function sitOut(o: DisplayObject, frames: number, turn: MovieClip | null = null): void {
+  if (o.kind === CLIP) {
+    const clip = o as MovieClip;
+    const passed = turn !== null && clip.madeAt >= turn.madeAt;
+    clip.skipsAfter = passed ? frames + 1 : frames;
+  }
+
+  const children = o.kind === BUTTON ? (o as ButtonObject).playingStates() : o.frameChildren;
+  for (let i = 0; i < children.length; i++) {
+    sitOut(children[i], frames, turn);
   }
 }
 
