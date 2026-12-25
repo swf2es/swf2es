@@ -199,6 +199,23 @@ async function decodeFrame(
     const [plane] = await image.copyTo(raw);
     const width = image.displayWidth;
     const height = image.displayHeight;
+    // Rows packed from the buffer's start, as they usually are, are put in order where they lie.
+    if (plane.offset === 0 && plane.stride === width * 4 && raw.length === width * height * 4) {
+      for (let at = 0; at < raw.length; at += 4) {
+        if (order) {
+          const blue = raw[at];
+          raw[at] = raw[at + 2];
+          raw[at + 2] = blue;
+        }
+
+        if (opaque) {
+          raw[at + 3] = 255;
+        }
+      }
+
+      return { width, height, rgba: raw };
+    }
+
     const rgba = new Uint8Array(width * height * 4);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -271,7 +288,9 @@ async function decodeOne(character: BitmapCharacter, decode: ImageDecode | null)
     const cache = byDefinition;
     pixels = decode(definition.data, definition.format).then(
       (image) =>
-        image && image.width > 0 && image.height > 0 ? pixelsOf(definition, image) : INVALID_PIXELS,
+        image && image.width > 0 && image.height > 0
+          ? pixelsOf(definition, image, decode === decodeImage)
+          : INVALID_PIXELS,
       // A decoder that failed is asked again by the next load, as before it was shared.
       (error) => {
         cache.delete(definition);
@@ -314,7 +333,11 @@ export async function decodeImageFile(
     return null;
   }
 
-  return pixelsOf({ id: 0, type: "image", format, data, alpha: null, opaque: false }, image);
+  return pixelsOf(
+    { id: 0, type: "image", format, data, alpha: null, opaque: false },
+    image,
+    decode === decodeImage,
+  );
 }
 
 /** Alpha capability comes from the file, even when every decoded pixel is opaque. */
@@ -374,14 +397,26 @@ function hasAlpha(data: Uint8Array, format: "png" | "gif"): boolean {
   return true;
 }
 
-/** The pixels Flash makes of a decoded image, as adl shows them. */
+/**
+ * The pixels Flash makes of a decoded image, as adl shows them. An image
+ * the player's own decoder gave (`owned`), which nothing else holds, has
+ * its buffer reused: each pixel's four bytes are read before its word is
+ * written over them.
+ */
 function pixelsOf(
   definition: Extract<BitmapCharacter["definition"], { type: "image" }>,
   image: DecodedImage,
+  owned: boolean,
 ): BitmapPixels {
   const { width, height, rgba } = image;
   const count = width * height;
-  const pixels = new Uint32Array(count);
+  const whole =
+    owned &&
+    rgba.byteOffset === 0 &&
+    rgba.byteLength === count * 4 &&
+    rgba.buffer.byteLength === count * 4 &&
+    rgba.buffer instanceof ArrayBuffer;
+  const pixels = whole ? new Uint32Array(rgba.buffer) : new Uint32Array(count);
   if (definition.format !== "jpeg") {
     // Flash uses an 8-bit shift for partial alpha, and preserves opaque channels.
     for (let i = 0; i < count; i++) {
