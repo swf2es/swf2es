@@ -157,3 +157,35 @@ test("Microsoft YaHei has the heights Flash gave on Windows (#1697)", () => {
   assert.deepEqual(flashHeights("Microsoft YaHei", 16, false, false), { ascent: 17, descent: 4 });
   assert.deepEqual(flashHeights("Microsoft YaHei", 16, true, true), { ascent: 17, descent: 5 });
 });
+
+test("a device font's characters are whole pixels wide, a half up and by 64ths", () => {
+  const widths: Record<string, number> = {
+    a: 6.67,
+    b: 3.49,
+    c: 4.5,
+    d: 4.4925,
+    e: 4.49,
+    f: 0,
+    g: 0.3,
+  };
+  const provider: DeviceFontProvider = {
+    ...rounding,
+    measureText: (font, text, spacing) => ({
+      ...rounding.measureText(font, text, spacing)!,
+      width: widths[text] ?? 5,
+    }),
+  };
+  const o = field("abcdefg", { provider });
+  assert.deepEqual(
+    o.layout.lines[0].chars.slice(0, 7).map((c) => c.advance),
+    // 4.4925 is 4.5 to a 64th.
+    [140, 60, 100, 100, 80, 0, 0],
+  );
+
+  o.model.defaultFormat = { ...o.model.defaultFormat, letterSpacing: 0.5 };
+  o.model.setText("ab");
+  assert.deepEqual(
+    o.layout.lines[0].chars.slice(0, 2).map((c) => c.advance),
+    [150, 70],
+  );
+});

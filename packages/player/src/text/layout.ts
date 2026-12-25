@@ -202,7 +202,9 @@ function measure(field: LayoutField, code: number, format: CharFormat, previous:
     format.italic,
     field.fonts?.deviceFonts,
   );
-  const advance = twips(m.advance(String.fromCharCode(code)), deviceSize, deviceSize) + spacing;
+  // Flash moves the pen a device font's whole pixels, the width taken to a 64th first.
+  const width = Math.floor((Math.round(m.advance(String.fromCharCode(code)) * 64) + 32) / 64);
+  const advance = width * TWIPS + spacing;
   return {
     font: null,
     glyph: null,
