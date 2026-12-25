@@ -89,6 +89,14 @@ const TWO_RUNS: Record<string, string> = {
 };
 
 /**
+ * The tests played a frame more than their test.toml says: their last
+ * setInterval, longer than a frame, falls due as the last frame's time is
+ * over, where Ruffle fires it; in Flash it comes with the next frame (24
+ * times of 24 at their rate and intervals in Flash Player 32).
+ */
+const FRAME_MORE = new Set(["avm1/loadmovie_var_persistence", "avm1/string_paths_eval2"]);
+
+/**
  * The subset of TOML test.toml uses: tables, arrays of tables, and keys
  * with numbers, strings, booleans and inline tables as values. An array of
  * tables' entries are numbered, as "checks.0".
@@ -152,7 +160,8 @@ function test(path: string): RuffleTest | null {
   }
 
   const values = readToml(readFileSync(toml, "utf8"));
-  const frames = number(values.get("num_frames") ?? values.get("num_ticks"), 1);
+  const frames =
+    number(values.get("num_frames") ?? values.get("num_ticks"), 1) + (FRAME_MORE.has(path) ? 1 : 0);
   const outputPath = (values.get("output_path") ?? '"output.txt"').replace(/^"|"$/g, "");
   const output = existsSync(join(dir, outputPath))
     ? readFileSync(join(dir, outputPath), "utf8")

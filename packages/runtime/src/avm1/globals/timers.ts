@@ -74,12 +74,16 @@ export class Timers {
     return this.list.includes(timer);
   }
 
-  /** The timer due first by `time`, of two due at once the one set first; null for none. */
-  due(time: number): Timer | null {
+  /**
+   * The timer due first by `time`, of two due at once the one set first,
+   * among those of an interval below `limit`; null for none.
+   */
+  due(time: number, limit: number): Timer | null {
     let first: Timer | null = null;
     for (const t of this.list) {
       if (
         t.due <= time &&
+        t.interval < limit &&
         (first === null || t.due < first.due || (t.due === first.due && t.seq < first.seq))
       ) {
         first = t;

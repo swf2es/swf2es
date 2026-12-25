@@ -219,7 +219,7 @@ export class Avm1Sounds implements SoundClassHost {
     const cx = movie.activationOf(root);
     for (const o of completed) {
       if (cx !== null && !movie.halted) {
-        movie.rt.callMethod(cx, o, "onSoundComplete", NO_ARGS, movie.version);
+        movie.unqueued(() => movie.rt.callMethod(cx, o, "onSoundComplete", NO_ARGS, movie.version));
       }
     }
 

@@ -13,8 +13,9 @@
 // Where adl parts from Ruffle, adl decides (docs/avm1.md, "Clip events").
 // A root frame's DoInitAction blocks run as the root enters it, before
 // its places, each sprite's once. setInterval's timers fire between
-// frames by the player's clock, and scripts that run past the script
-// timeout have the movie's actions disabled.
+// frames, those as long as a frame with one, by the player's clock, and
+// scripts that run past the script timeout have the movie's actions
+// disabled.
 //
 // Avm1 coordinates the frame; what changes for other reasons is in files
 // of its own, each a part the movie owns: the action queue (queue.ts),
@@ -1237,7 +1238,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * The next frame: the clips play, the newest first, those a clip before
    * them took off the display list left out, each dispatching its
    * enterFrame and queueing the actions of the frame it enters; then the
-   * queue runs, and the timers due by the next frame fire.
+   * timers due fire and the queue runs, and the short timers due by the
+   * next frame fire.
    */
   tick(frameRate = this.rate): void {
     this.rate = frameRate;
@@ -1292,6 +1294,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       this.clips = clips.filter((clip) => !this.removed(clip));
+      // The timers due come with the frame, once its clips have played on and before its actions
+      // run, those they queue then after its own (Flash Player 32).
+      this.timers.fire();
       // A load's onLoadInit after the frame's actions of what it loaded and those their gotos
       // queued, as adl runs them: a first frame that sends a clip to a frame that stops it has
       // stopped it before onLoadInit can send it on (Ruffle queues onLoadInit before those).
@@ -1317,8 +1322,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * The stage is drawn once a frame's actions have run and before the
    * timers after it fire, as a script's shape tests find it
    * (display/picture.ts); in a movie an AS3 Loader holds, as the AS3 frame is.
+   * What its actions removed is gone by then (Flash Player 32).
    */
   private framePictured(): void {
+    this.dropPending();
     this.realm.redrawAsked = false;
     if (this.standalone) {
       pictureDrawn(this.root.parent);
@@ -1374,6 +1381,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** Between frames: what the network answered is delivered, and the timers due by the real clock fire. */
   idle(): void {
+    // What the events since the last pass removed is gone for what comes now (Flash Player 32).
+    this.dropPending();
     this.network();
     if (this.halted || !this.loaded || this.realm.timers.size === 0) {
       return;
@@ -1382,7 +1391,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.timers.idleStarted();
     this.timers.begin();
     try {
-      this.timers.fire();
+      this.timers.between();
     } finally {
       this.timers.end();
     }
@@ -1832,7 +1841,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.timers.begin();
     try {
-      this.broadcast(stage, "onResize", []);
+      this.unqueued(() => this.broadcast(stage, "onResize", []));
       this.queue.run();
     } finally {
       this.timers.end();
@@ -1863,6 +1872,33 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.net.settled();
   }
 
+  /** Whether a callback runs which the queue did not call (unqueued). */
+  private direct = false;
+
+  /**
+   * `call`, a callback the player makes itself, not through the queue: a
+   * timer's, LoadVars' and XML's, a Sound's, a connection's, onResize, a
+   * menu's, or the focus's. The clips it removes go as it returns, before
+   * the next one, and have no unload (Flash Player 32 and adl); one within
+   * what the queue runs, or within another, is a part of that. What it
+   * queues runs once those that come with it have run.
+   */
+  unqueued(call: () => void): void {
+    if (this.direct || this.queue.running) {
+      call();
+      return;
+    }
+
+    const kept = this.pending.length;
+    this.direct = true;
+    try {
+      call();
+    } finally {
+      this.dropPending(kept);
+      this.direct = false;
+    }
+  }
+
   /** `o[name](...args)` in the root's activation, as a network callback between frames runs it. */
   callback(
     o: avm1.Avm1Object,
@@ -1872,7 +1908,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   ): void {
     const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
     if (cx !== null) {
-      this.rt.callMethod(cx, o, name, args, this.swfVersion, accept);
+      this.unqueued(() => this.rt.callMethod(cx, o, name, args, this.swfVersion, accept));
     }
   }
 
@@ -1967,13 +2003,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     let result: Value;
     this.timers.begin();
     try {
-      this.rt.call(cx, () => {
-        const method = avm1.get(o, name, this.version, o, false);
-        result =
-          method instanceof avm1.Avm1Function
-            ? avm1.invoke(method, o, args, this.version)
-            : fallback;
-      });
+      this.unqueued(() =>
+        this.rt.call(cx, () => {
+          const method = avm1.get(o, name, this.version, o, false);
+          result =
+            method instanceof avm1.Avm1Function
+              ? avm1.invoke(method, o, args, this.version)
+              : fallback;
+        }),
+      );
       this.realm.called(o, name, args);
       this.queue.run();
     } finally {
@@ -2460,15 +2498,18 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const native = nativeOf(d);
     if (d instanceof MovieClip && native !== null && !native.unloaded) {
       native.unloaded = true;
-      this.dispatch(d, ClipEvent.unload);
+      if (!this.direct || this.queue.running) {
+        this.dispatch(d, ClipEvent.unload);
+      }
     }
   }
 
   /**
-   * Whether `d`, being removed, stays a frame: a clip with an unload
-   * handler, a clip event's or an onUnload anywhere on its object, or one
-   * with such a clip in it, as Flash keeps it to run them. Its unload and
-   * theirs come now.
+   * Whether `d`, being removed, stays until what removes it has run: a clip
+   * with an unload handler, a clip event's or, from SWF 6, an onUnload
+   * anywhere on its object, or one with such a clip in it, as Flash keeps
+   * it to run them. Its unload and theirs come now, but where a callback the
+   * queue did not call removes it (unqueued).
    */
   private keeps(d: DisplayObject): boolean {
     if (this.swfOf(d).version < 5 || nativeOf(d)?.pending || !this.delays(d)) {
@@ -2510,7 +2551,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       const face = d.avm1;
-      if (face !== null && avm1.find(face, "onUnload", this.swfOf(d).version) !== undefined) {
+      const version = face === null ? 0 : this.methodVersion(d);
+      if (face !== null && version >= 6 && avm1.find(face, "onUnload", version) !== undefined) {
         return true;
       }
     }
@@ -2522,13 +2564,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     );
   }
 
-  /** The clips kept a frame for their unload handlers go, as the next frame starts. */
-  private dropPending(): void {
-    if (this.pending.length === 0) {
+  /** The clips kept for their unload handlers go, but the first `kept` of them. */
+  private dropPending(kept = 0): void {
+    if (this.pending.length <= kept) {
       return;
     }
 
-    for (const d of this.pending.splice(0)) {
+    for (const d of this.pending.splice(kept)) {
       const parent = d.parent;
       if (parent instanceof Container) {
         this.markPaths(d);

@@ -13,6 +13,9 @@ import type { Avm1 } from "./avm1.js";
 /** The ms in a frame of the SWF's rate. */
 const frameMs = (rate: number) => 1000 / (rate || 24);
 
+/** How often Flash looks for timers due, in ms: those it finds at once run before what any queued. */
+const POLL_MS = 1000 / 60;
+
 export const defaultClock = (): (() => number) | null =>
   typeof performance !== "undefined" ? () => performance.now() : null;
 
@@ -63,10 +66,19 @@ export class Timers {
     return this.spin?.ahead() ?? 0;
   }
 
-  /** A frame's actions have run: until the next frame, its time passes and the timers due fire. */
+  /** A frame's actions have run: until the next frame, its time passes and the short timers due fire. */
   afterFrame(rate: number): void {
-    this.frameClock += frameMs(rate);
-    this.fire();
+    const end = this.frameClock + frameMs(rate);
+    if (this.realTime === null) {
+      while (this.frameClock + POLL_MS < end) {
+        this.frameClock += POLL_MS;
+        this.between();
+      }
+    } else {
+      this.between();
+    }
+
+    this.frameClock = end;
   }
 
   /**
@@ -120,22 +132,41 @@ export class Timers {
     this.movie.eventPictured();
   }
 
-  /** The timers due by now, each running what it queues after it. */
-  fire(): void {
+  /**
+   * Between frames: the timers due whose interval is shorter than a frame,
+   * and then what they queued. Those as long as a frame wait for one, even
+   * while Flash Player 32 fires others in between.
+   */
+  between(): void {
+    if (this.fire(frameMs(this.movie.frameRate))) {
+      this.movie.queue.run();
+    }
+  }
+
+  /**
+   * The timers due by now, those of an interval below `limit`, one after
+   * another, the stage drawn after one that asked updateAfterEvent: whether
+   * any were.
+   */
+  fire(limit = Number.POSITIVE_INFINITY): boolean {
     const movie = this.movie;
     const root = movie.root as MovieClip | null;
     if (movie.realm.timers.size === 0 || root === null) {
-      return;
+      return false;
     }
 
+    let fired = false;
     movie.rt.fireTimers(
       this.now(),
+      limit,
       movie.version,
       () => movie.activationOf(root),
-      () => {
-        movie.queue.run();
+      (callback) => {
+        fired = true;
+        movie.unqueued(callback);
         movie.eventPictured();
       },
     );
+    return fired;
   }
 }

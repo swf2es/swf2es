@@ -1255,15 +1255,21 @@ export class Runtime {
   }
 
   /**
-   * Fire the timers due by `time` on the player's clock, the earliest
-   * first, at most `MAX_TICKS` of them, each in the activation `cx` gives
-   * (the root's), `after` running what each queued; while one runs, the
-   * clock reads its time.
+   * Fire the timers of an interval below `limit` due by `time` on the
+   * player's clock, the earliest first, at most `MAX_TICKS` of them, each in
+   * the activation `cx` gives (the root's) and through `run`, which does the
+   * player's own work around it; while one runs, the clock reads its time.
    */
-  fireTimers(time: number, version: number, cx: () => Activation | null, after: () => void): void {
+  fireTimers(
+    time: number,
+    limit: number,
+    version: number,
+    cx: () => Activation | null,
+    run: (callback: () => void) => void,
+  ): void {
     const timers = this.realm.timers;
     for (let ticks = 0; ticks < MAX_TICKS && !this.disabled; ticks++) {
-      const timer = timers.due(time);
+      const timer = timers.due(time, limit);
       if (timer === null) {
         break;
       }
@@ -1280,7 +1286,11 @@ export class Runtime {
       }
 
       const activation = cx();
-      if (activation !== null) {
+      if (activation === null) {
+        continue;
+      }
+
+      run(() => {
         if (method === null) {
           this.call(activation, () => {
             invoke(callback, undefined, args, version);
@@ -1288,9 +1298,7 @@ export class Runtime {
         } else {
           this.callMethod(activation, object, method, args, version, undefined, false);
         }
-      }
-
-      after();
+      });
     }
 
     timers.now = time;

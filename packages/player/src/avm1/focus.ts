@@ -249,7 +249,7 @@ export class FocusTracker implements TabHost {
 
     this.movie.timers.begin();
     try {
-      run(cx, face, this.movie.version);
+      this.movie.unqueued(() => run(cx, face, this.movie.version));
     } finally {
       this.movie.timers.end();
     }

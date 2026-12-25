@@ -1290,13 +1290,18 @@ the corpus, where it is not what Ruffle does:
   and `getNextHighestDepth` pass by what is above it, though not what
   wrapped (Flash 32). CloneSprite takes its depth as it is,
   which Flash's compiler biases.
-- A clip removed with an `unload` handler, a clip event's or an
-  `onUnload` anywhere on its object, or with such a clip in it, gets its
-  `unload` now, the children's first, and stays, drawn and found by its
-  name, at a depth below the timeline's until the next frame, as Ruffle
-  keeps it. What it queued before runs where it has no clip actions of
+- A clip removed with an `unload` handler, a clip event's or, from SWF 6,
+  an `onUnload` anywhere on its object, or with such a clip in it, gets its
+  `unload` now, the children's first, and stays, found by its name, at a
+  depth below the timeline's until the frame's actions have run: it is gone
+  for the picture of the frame and for the timers after it (Flash Player
+  32, adl; the `avm1-timer-queue-swf*` cases), where Ruffle keeps it to the
+  next frame. What it queued before runs where it has no clip actions of
   its own, and does not where it has (Ruffle runs none of it); a clip
-  removed without such a handler runs none of it.
+  removed without such a handler runs none of it. One that an input's
+  handler removes stays for the press that follows its `mouseDown`, and
+  is gone for what comes after. A clip that code outside the queue removes
+  has no `unload` ("Time and the script timeout").
 - The main movie's root gets its `load` once its first frame's actions
   have run, so an `onLoad` they set is called (the corpus's
   `root_onload`, a known failure of Ruffle's); adl's harness, whose root
@@ -1443,19 +1448,56 @@ selection with the focus; Selection's indices are the focused field's,
 
 The timers of `setInterval` and `setTimeout` run by the player's clock,
 every interval of at least 10 ms (Ruffle's minimum), with ids from 1.
-They fire between frames, the earliest first, with the root's clip as
-target and what they queued run after them, at most 10 a pass (Ruffle's
-`MAX_TICKS`). A method's timer on a clip, a button or a field calls what
-is at its path as it fires, another put there since among them, and
+They fire the earliest first, with the root's clip as target, at most 10
+a pass (Ruffle's `MAX_TICKS`; Flash Player 32 fires all that are due, an
+interval once). A method's timer on a clip, a button or a field calls
+what is at its path as it fires, another put there since among them, and
 stops for good where nothing is (Flash 32); one without the method then
-is passed over. adl fires an
-interval shorter than a frame several times a frame, by its clock (the
-`avm1-timers` cases trace what does not depend on the host's timing).
-With `realTime: null`, as the tests have it, a frame's duration passes
-after each frame's actions. `getTimer` gives whole ms since the start:
-on that frame clock, which stands still through a frame, a script asking
-again and again sees a ms pass every fifth call from the twentieth, as
-Ruffle has it, so a wait for it ends.
+is passed over. adl fires an interval shorter than a frame several times
+a frame, by its clock (the `avm1-timers` cases trace what does not
+depend on the host's timing). With `realTime: null`, as the tests have
+it, a frame's duration passes after each frame's actions, a 60th of a
+second at a time, as often as Flash Player 32 looks for timers that are
+due. `getTimer` gives whole ms since the start: on that frame clock,
+which stands still through a frame, a script asking again and again sees
+a ms pass every fifth call from the twentieth, as Ruffle has it, so a
+wait for it ends.
+
+A timer whose interval is shorter than a frame comes between frames; one
+as long as a frame or longer comes only with one, the first it is due by,
+even while shorter ones fire in between (Flash Player 32 at 10, 25 and 30
+frames a second, `setTimeout` as `setInterval`: at 10, one of 99 ms came
+between frames 24 times of 24 and one of 100 ms never). With a frame, the
+timers due fire once its clips have played on and before its actions run,
+so a clip one attaches plays on from the next frame, and what they queue
+runs after the frame's own actions.
+
+The timers due at once run one after another, and then, not after each,
+what they queued: the frame actions of the clips they attached or sent to
+a frame, their children's constructions and `onLoad`s. `updateAfterEvent`
+in one draws the stage as its code returns, before the next one and before
+the queue. A clip that a timer's code removes is there until that code
+returns, then gone, for the next timer too, and has no `unload`: not its
+`onUnload`, its clip event's nor those of a clip in it, whether
+`removeMovieClip`, a goto or another clip at its depth removed it. An
+`unloadMovie` waits for the end of the next frame's actions ("Loading
+movies"). All of it was the same at SWF 5, 6, 7, 8, 10 and 15 in Flash
+Player 32, and in adl (`Avm1.unqueued`; the `avm1-timer-queue-swf*` cases).
+
+So do the other callbacks the player makes itself, each measured alone:
+LoadVars' `onLoad` and `onData`, XML's `onLoad`, XMLSocket's `onConnect`,
+`onData` and `onClose`, NetConnection's `onStatus`, a Sound's `onLoad` and
+`onSoundComplete`, LocalConnection's methods and `onStatus`,
+`Stage.onResize`, a context menu's `onSelect` and its items', and the
+focus's `onSetFocus` and `onKillFocus` as the pointer or Tab moves it;
+`onHTTPStatus`, `onID3` and a camera's or microphone's, not measured, are
+run as these are. The handlers that the queue
+runs give what they remove its `unload` at once, as a frame's actions do:
+the mouse's, the keys' and the buttons', in clip events, methods and
+listeners alike, a field's `onChanged` and `onScroller`, a clip's `onData`
+and MovieClipLoader's events; and so does a callback that a script brings
+about, as `Selection.setFocus` in one of these does. FileReference's events
+and the page's calls, which were not measured, are run as those are.
 
 Scripts that run past the script timeout, Flash's 15 seconds or the
 SWF's ScriptLimits', have the movie's actions disabled from there, its
