@@ -3,8 +3,9 @@
 // beside them: two figures and how the runs were made, then each set's rows, fastest first, a
 // bar and a time to each player, with a switch between AS3's benchmarks, AVM1's sections and, once
 // the docs time them, Stage3D's scenes, against AIR on a GPU. A
-// row says how many times as fast swf2es is as each. Its bars are on a scale of its own, on
-// which Ruffle's is cut where it runs past the track.
+// row says how many times as fast swf2es is as each, with an asterisk where Ruffle's time does
+// not compare directly, which a note explains. Its bars are on a scale of its own, on which
+// Ruffle's is cut where it runs past the track.
 import type { Race } from "../../../benchmarks.ts";
 import { benchmarks, number, REPOSITORY } from "../../site.ts";
 
@@ -120,11 +121,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                   <h3>{race.name}</h3>
                   <p class="against">
                     <span class="sr-only">swf2es is </span><b class="ratio">{times(race.ratio)}</b><span class="sr-only"> as fast as</span> {set.flash}{race.ruffle !== null && (
-                      race.bracketed ? (
-                        <span> · Ruffle<span aria-hidden="true">*</span><span class="sr-only"> not comparable</span></span>
-                      ) : (
-                        <span> · <b>{overRuffle(race, race.ruffle, placesOf(set.races))}</b><span class="sr-only"> as fast as</span> Ruffle</span>
-                      )
+                      <span> · <b>{overRuffle(race, race.ruffle, placesOf(set.races))}</b><span class="sr-only"> as fast as</span> Ruffle{race.bracketed && <Fragment><span aria-hidden="true">*</span><span class="sr-only">, not directly comparable</span></Fragment>}</span>
                     )}
                   </p>
                   <span class="bars" aria-hidden="true">
@@ -153,7 +150,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
                         </span>
                       ) : race.bracketed ? (
                         <span>
-                          {number(race.ruffle)} ms<span class="mark" aria-hidden="true">*</span><span class="sr-only">, not comparable, as the note below says</span>
+                          {number(race.ruffle)} ms<span class="mark" aria-hidden="true">*</span><span class="sr-only">, not directly comparable, as the note below says</span>
                         </span>
                       ) : (
                         <span>{number(race.ruffle)} ms<span class="sr-only">, {against(race.ruffle, race.swf2es)} swf2es</span></span>
@@ -164,7 +161,7 @@ const source = `${REPOSITORY}/blob/main/docs/benchmarks.md`;
               ))}
             </ol>
             {set.run.brackets && (
-              <p class="footnote">* Ruffle's time is not comparable: {set.run.brackets}.</p>
+              <p class="footnote">* Ruffle's time is not directly comparable: {set.run.brackets}.</p>
             )}
             <p class="footnote">
               {set.run.made}.{set.run.ruffle && ` ${set.run.ruffle}.`}
