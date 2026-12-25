@@ -440,13 +440,21 @@ Sprite, named after all of them, whose children hear `ADDED` as they
 join it. The button shows its up state last, which is told as a child
 is, `ADDED` through the button to the root and `ADDED_TO_STAGE` down the
 whole of it, so that a clip nested in a character hears that twice; its
-`parent` stays null. The other states hear nothing (`button-states`). A
-script that sets the state a button shows has the old one hear
+`parent` stays null. The other states hear nothing (`button-states`).
+
+A script that sets the state a button shows has the old one hear
 `REMOVED` and the new one `ADDED` alike, on the stage or off it, though
 the two be one; a state it does not show changes unheard, and one that
-is a state no more plays on as an orphan (`button-state-set`). Flash
-Player tells the same as the pointer changes the state, which the player
-does not yet.
+is a state no more plays on as an orphan (`button-state-set`). The pointer changes the state in the same way,
+before any event of what it did is told: Flash Player 32 has the button
+it leaves up, then the one it comes to over, each with its frames, then
+sends `mouseMove`, the outs and the overs. A press has the button the
+pointer rests on up and over again before it is down. Out of the player
+alone the events come first. A disabled button goes up as the pointer
+comes or goes, and one off the stage keeps the state it had, so one that
+its click takes off is over still when it is back (the unit test "a
+button's states come and go as the pointer moves and presses, in Flash
+Player 32's order", and the one after it).
 
 In a SWF after version 9, a state so shown then runs such a frame too,
 one for each MovieClip in it at any depth, scripts or none, and none for

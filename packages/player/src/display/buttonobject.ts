@@ -259,18 +259,22 @@ export class ButtonObject extends Container {
 
   /** Show state `state`, with the sound DefineButtonSound gives the change. */
   setState(state: ButtonState, sound = true): void {
+    this.enter(state, sound);
+    this.show();
+  }
+
+  /** Be in state `state`, with its change's sound, but show what it did until it is shown (Scripting.showState). */
+  enter(state: ButtonState, sound = true): void {
     if (sound) {
       this.playSound(BUTTON_SOUNDS[this.state][state]);
     }
 
     this.state = state;
-    this.show();
   }
 
-  /** A press on it released elsewhere: up, with over to up's sound, as Ruffle's ReleaseOutside plays. */
+  /** The sound of a press on it released elsewhere: over to up's, as Ruffle's ReleaseOutside plays. */
   releasedOutside(): void {
     this.playSound(0);
-    this.setState("up", false);
   }
 
   /** DefineButtonSound's sound `index`, if it has one. */

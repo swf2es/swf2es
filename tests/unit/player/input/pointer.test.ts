@@ -474,6 +474,7 @@ test("Mouse.hide and show change the host cursor without changing pointer target
     mouseVisible: true,
     rt: { classNamed: () => ({}), construct: () => ({ $stopped: 0 }), call: () => {} },
     clipboard: new Clipboard(null),
+    showState: () => {},
   } as unknown as Scripting;
   const input = new PointerInput(stage, scripting);
   scripting.pointer = input;
@@ -1207,6 +1208,133 @@ test("a pressed button dragged off shows over, and down again back on; one dragg
     ],
   ]);
   assert.deepEqual(step("up", 150, 20), ["up", ["mouseUp b null false 50,20 @150,20"]]);
+});
+
+const BUTTON_SOURCE = readFileSync(new URL("./ButtonPointer.as", import.meta.url), "utf8");
+
+/** ButtonPointer playing: `at` gives it the pointer, whose button is down or not, at a point of the button's. */
+async function buttonPointer() {
+  const wasm = await WebAssembly.compile(
+    await readFile(fileURLToPath(import.meta.resolve("@swf2es/codegen/codegen.wasm"))),
+  );
+  const abc = compileScripts([{ name: "ButtonPointer", source: BUTTON_SOURCE }], out).get(
+    "ButtonPointer",
+  ) as Uint8Array;
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), { print: (line) => lines.push(line) });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(bare(abc, 1, "ButtonPointer", 200, 200), scripting);
+  await player.start();
+  player.tick();
+  lines.length = 0;
+  const pointer = player.pointer;
+  assert.ok(pointer);
+  let pressed = 0;
+  const at = (x: number, y: number, down = 0): string => {
+    const type = down === pressed ? "move" : down ? "down" : "up";
+    pressed = down;
+    pointer.handle(type, { x: 40 + x, y: 40 + y, button: 0, buttons: down });
+    return lines.splice(0).join(", ");
+  };
+  const leave = (): string => {
+    pointer.handle("leave", { x: 0, y: 0, buttons: 0 });
+    return lines.splice(0).join(", ");
+  };
+  // Until nothing is told but the frame itself.
+  const frames = (): string => {
+    const heard: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      player.tick();
+      heard.push(...lines.splice(0));
+    }
+
+    return heard.slice(0, -1).join(", ");
+  };
+  const button = player.root.children.find((c) => c instanceof ButtonObject) as ButtonObject;
+  const set = (name: string, value: unknown) => {
+    const rt = scripting.rt;
+    rt.setProperty(button.object, rt.publicName(name), value as never);
+  };
+
+  return { at, leave, frames, button, set, player, scripting };
+}
+
+test("a button's states come and go as the pointer moves and presses, in Flash Player 32's order", {
+  skip,
+}, async () => {
+  const { at, leave } = await buttonPointer();
+  // What the FP32 debug projector traced at each of these points: a state's
+  // clips have a frame each, here the up state's two and the others' one.
+  const toOver = "up gone, over shown, frame";
+  const toUp = "over gone, up shown, frame, frame";
+  const toDown = "over gone, down shown, frame";
+  const release = "down gone, over shown, frame, mouseUp b, click b";
+  assert.equal(at(20, 20), `${toOver}, mouseMove b, rollOver b, mouseOver b`);
+  // A press has the button it rests on up and over again first.
+  assert.equal(at(20, 20, 1), `${toUp}, ${toOver}, ${toDown}, mouseDown b`);
+  assert.equal(at(20, 20), release);
+  assert.equal(at(90, 20), `${toUp}, mouseMove s, mouseOut b, rollOut b, rollOver s, mouseOver s`);
+  assert.equal(at(90, 20, 1), "mouseDown s");
+  assert.equal(at(90, 20), "mouseUp s, click s");
+  assert.equal(
+    at(20, 20),
+    `${toOver}, mouseMove b, mouseOut s, rollOut s, rollOver b, mouseOver b`,
+  );
+
+  // Pressed, off it, on it again and let go.
+  at(20, 20, 1);
+  const off = "down gone, over shown, frame, mouseMove s, mouseOut b, rollOut b, rollOver s";
+  assert.equal(at(90, 20, 1), `${off}, mouseOver s`);
+  assert.equal(
+    at(22, 20, 1),
+    `${toDown}, mouseMove b, mouseOut s, rollOut s, rollOver b, mouseOver b`,
+  );
+  assert.equal(at(22, 20), release);
+  // Pressed, and let go off it.
+  at(22, 20, 1);
+  assert.equal(at(90, 20, 1), `${off}, mouseOver s`);
+  assert.equal(at(90, 20), `${toUp}, mouseUp s`);
+  // Pressed on the stage, dragged on and let go there.
+  assert.equal(at(90, 120), "mouseMove stage, mouseOut s, rollOut s");
+  assert.equal(at(90, 120, 1), "mouseDown stage");
+  assert.equal(at(22, 22, 1), "mouseMove b, rollOver b, mouseOver b");
+  assert.equal(at(22, 22), `${toOver}, mouseUp b`);
+  // Out of the player: the events come first.
+  assert.equal(leave(), `mouseOut b, rollOut b, mouseLeave stage, ${toUp}`);
+});
+
+test("a button changes state under a still pointer, disabled goes up, and off the stage keeps its state", {
+  skip,
+}, async () => {
+  // As FP32 traced it moved, disabled and taken off under a pointer that stood still.
+  const { at, frames, button, set, player, scripting } = await buttonPointer();
+  at(20, 20);
+  set("x", 400);
+  assert.equal(frames(), "frame, over gone, up shown, frame, frame, mouseOut b, rollOut b, frame");
+  set("x", 40);
+  assert.equal(frames(), "frame, up gone, over shown, frame, rollOver b, mouseOver b, frame");
+
+  // Taken off as it is over, it is over still when it is back, wherever.
+  const { rt } = scripting;
+  const root = player.root.object;
+  rt.callProperty(root, rt.publicName("removeChild"), button.object);
+  assert.equal(frames(), "over gone, frame, rollOut b, frame");
+  set("x", 400);
+  rt.callProperty(root, rt.publicName("addChild"), button.object);
+  assert.equal(frames(), "over shown, frame, frame");
+  assert.equal(button.state, "over");
+
+  // Disabled, the pointer has it up as it comes and as it goes.
+  set("enabled", false);
+  set("x", 40);
+  assert.equal(
+    frames(),
+    "frame, over gone, up shown, frame, frame, rollOver b, mouseOver b, frame",
+  );
+  assert.equal(at(20, 20, 1), "mouseDown b");
+  assert.equal(at(20, 20), "mouseUp b, click b");
+  set("x", 400);
+  assert.equal(frames(), "frame, mouseOut b, rollOut b, frame");
 });
 
 test("a double click on an object whose doubleClickEnabled is true sends doubleClick for the second click", {

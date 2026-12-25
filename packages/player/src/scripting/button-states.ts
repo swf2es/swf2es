@@ -3,7 +3,9 @@
 // ADDED_TO_STAGE, REMOVED and REMOVED_FROM_STAGE, though its `parent` is
 // null. And for each clip in it a frame's phases run at once, but the
 // timelines' advance, as after a goto. A state it does not show comes and
-// goes unheard (`button-states`, `button-state-set`).
+// goes unheard (`button-states`, `button-state-set`). So it is as the
+// button is made, as a script sets the state and as the pointer changes
+// it (PointerInput.buttonState); AVM1's buttons tell nothing.
 import { type ButtonObject, Container, type DisplayObject, MovieClip } from "../display/display.js";
 import type { Scripting } from "../scripting.js";
 import { extendsClass } from "./construct.js";
