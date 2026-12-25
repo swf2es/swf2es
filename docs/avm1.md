@@ -2336,10 +2336,17 @@ AVM1, so nothing is expected from it.
   `attachMovie` in Flash, and here it goes on; a class registered by a
   SWF 5's code is taken by a later SWF's clips here, and by none in Flash
   Player 32; `this.removeMovieClip()` in an `onConstruct` leaves the clip
-  there and removes it here. `initialize` clip events and DoInitAction blocks of one frame
-  of a SWF without imports run in the order of their tags in Flash (adl),
-  and here all the `initialize` events first; a key's go to the clips the newest first in
-  Flash Player 32's plug-in, and here the lowest first, as in Ruffle.
+  there and removes it here. The constructions that wait as a function
+  of the SWF's returns also run as `unloadMovie`, `loadMovie`,
+  `loadVariables` and `getURL` do, called as methods, in Flash Player 32,
+  but not as `removeMovieClip`, `stop` or `gotoAndPlay` do: with
+  `attachMovie("B", "b", 1); b.unloadMovie(); nextFrame();` a class's
+  `onLoad` for a clip in B comes before the next frame's script there,
+  and after it here. `initialize` clip events and DoInitAction blocks of
+  one frame of a SWF without imports run in the order of their tags in
+  Flash (adl), and here all the `initialize` events first; a key's go to
+  the clips the newest first in Flash Player 32's plug-in, and here the
+  lowest first, as in Ruffle.
 - **Scopes.** `SetVariable` in a With's body whose object only inherits a
   plain value of the name sets it on that object, where Flash (adl and
   Flash Player 32) goes on to the next scope, as `DefineLocal` on a
@@ -2361,10 +2368,11 @@ AVM1, so nothing is expected from it.
   is up to 0.0004 degrees from the true one, which is what is read here;
   a main movie up to SWF 7 rounds the scales to 65536ths, in the clips
   of its own SWF and of loaded ones up to 7 (Flash Player 32); and a
-  column of no length reads as turned by 90 degrees. In a SWF 8, setting
-  `transform.matrix` leaves `_xscale`, `_yscale` and `_rotation` as they
-  were, and the next of them set makes the matrix from those; here, as
-  in Flash from SWF 9, they are read from the new matrix.
+  column of no length reads as turned by 90 degrees in a clip a timeline
+  placed. In a SWF 8, setting `transform.matrix` leaves `_xscale`,
+  `_yscale` and `_rotation` as they were, and the next of them set makes
+  the matrix from those; here, as in Flash from SWF 9, they are read from
+  the new matrix.
   Scale mode, alignment and resize events are shared with the host for
   AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.

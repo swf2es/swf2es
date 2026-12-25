@@ -261,3 +261,25 @@ test("a matrix made from scales and a rotation is whole 65536ths, a half up, and
   h.setMatrix(g.matrix);
   assert.deepEqual([h.scaleX, h.rotation], [1, 180]);
 });
+
+test("an infinite scale of either sign draws at -32768, and a finite one after it makes the matrix whole again", () => {
+  const terms = (d: DisplayObject) =>
+    [d.matrix.a, d.matrix.b, d.matrix.c, d.matrix.d].map((v) => v * 65536);
+  // In 65536ths, as Flash Player 32 and adl have them for AS3 and AVM1: at 0 degrees, then at 30.
+  for (const scale of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const d = new DisplayObject();
+    d.setScaleX(scale);
+    assert.equal(d.scaleX, scale);
+    assert.deepEqual(terms(d), [-2147483648, 0, 0, 65536]);
+    d.setScaleY(scale);
+    assert.deepEqual(terms(d), [-2147483648, 0, 0, -2147483648]);
+    d.setRotation(30);
+    assert.deepEqual(terms(d), [-1859780608, -1073741824, 1073741824, -1859780608]);
+    d.setScaleX(1);
+    assert.deepEqual(terms(d), [56756, 32768, 1073741824, -1859780608]);
+    d.setScaleY(1);
+    assert.deepEqual(terms(d), [56756, 32768, -32768, 56756]);
+    d.setRotation(0);
+    assert.deepEqual(terms(d), [65536, 0, 0, 65536]);
+  }
+});

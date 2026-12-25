@@ -599,6 +599,46 @@ trace(placed + " " + copied);`,
   assert.deepEqual(take(played), ["0 0"]);
 });
 
+test("an infinite scale or size draws at -32768 until a finite one, and a size of -Infinity is ignored", async () => {
+  // As Flash Player 32 traces them, at SWF 8.
+  const terms = async (set: string) =>
+    await traces(
+      `function show() { var m = a.transform.matrix; trace(a._xscale + " " + a._yscale + " " + a._width + " " + a._height + " | " + [m.a * 65536, m.b * 65536, m.c * 65536, m.d * 65536].join(" ")); }
+${set}`,
+      8,
+    );
+  const whole = "100 100 20 20 | 65536 0 0 65536";
+  for (const infinite of ["Infinity", "-Infinity"]) {
+    assert.deepEqual(
+      await terms(`a._xscale = ${infinite}; show(); a._xscale = 100; show();
+a._yscale = ${infinite}; show(); a._yscale = 100; show();
+a._rotation = 30; a._xscale = ${infinite}; show(); a._xscale = 100; show();`),
+      [
+        `${infinite} 100 655360 20 | -2147483648 0 0 65536`,
+        whole,
+        `100 ${infinite} 20 655360 | 65536 0 0 -2147483648`,
+        whole,
+        `${infinite} 100 567570 327697.3 | -1859780608 -1073741824 -32768 56756`,
+        "100 100 27.3 27.3 | 56756 32768 -32768 56756",
+      ],
+    );
+  }
+
+  assert.deepEqual(
+    await terms(`a._width = Infinity; show(); a._width = 20; show();
+a._height = Infinity; show(); a._height = 20; show();
+a._width = -Infinity; show(); a._height = -Infinity; show();`),
+    [
+      "Infinity 100 655360 20 | -2147483648 0 0 65536",
+      whole,
+      "100 Infinity 20 655360 | 65536 0 0 -2147483648",
+      whole,
+      whole,
+      whole,
+    ],
+  );
+});
+
 test("a turned clip's width set to what it is moves it by Flash's sines, not by the true ones", async () => {
   // As Flash Player 32 has it: once, then 20 times more.
   assert.deepEqual(

@@ -677,7 +677,14 @@ that only mirrors, with no `b` and no `c`, as a negative scale there:
 `new Matrix(-1, 0, 0, 1)` is `scaleX` -1 and `rotation` 0, and here
 `scaleX` 1 and `rotation` 180, as AVM1 has it. A column of no length
 counts as turned by 90 degrees there and by none here, which shows once
-its scale is set again.
+its scale is set again: in a matrix a timeline placed, whatever it is,
+and in one a script set only where it has a `b` or a `c`.
+
+A rotation of 32768 degrees or more either way is more than 65536ths of
+a degree in 32 bits hold: Flash makes the matrix with -32768 degrees,
+so turned by -8, though the property reads the rest of 360, and NaN for
+an infinite one (AS3 and AVM1 alike). Here the matrix turns as the
+property reads, and by none for an infinite one.
 
 The corpus's ramps add to what the getters return, so each step's value
 rests on the one before, and they part from the player where Flash's
