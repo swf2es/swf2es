@@ -225,12 +225,7 @@ export class Lifecycle {
    * Flash throws, and the first removal goes on.
    */
   remove(display: DisplayObject): void {
-    const at = this.leaving.indexOf(display);
-    if (at >= 0) {
-      const error = this.leavingErrors[at];
-      throw this.s.rt.error(error === 2025 ? "ArgumentError" : "Error", error);
-    }
-
+    this.refuseLeaving(display);
     this.telling(display, 2094);
     this.orphan(display);
     display.parent?.removeChild(display);
@@ -255,6 +250,30 @@ export class Lifecycle {
       this.leaving.pop();
       this.leavingErrors.pop();
     }
+  }
+
+  /** What a script that removes `display` while its removal is being told of is thrown. */
+  private refuseLeaving(display: DisplayObject): void {
+    const at = this.leaving.indexOf(display);
+    if (at >= 0) {
+      const error = this.leavingErrors[at];
+      throw this.s.rt.error(error === 2025 ? "ArgumentError" : "Error", error);
+    }
+  }
+
+  /**
+   * A button shows its state `display` no more: told as a removal, an
+   * orphan unless it `stays` a state. A listener that has the button
+   * change its state meanwhile is thrown #2094, as one that removes what
+   * is leaving is (`button-state-frames`).
+   */
+  hiding(display: DisplayObject, stays: boolean): void {
+    this.refuseLeaving(display);
+    if (!stays) {
+      this.orphan(display);
+    }
+
+    this.telling(display, 2094);
   }
 
   private tell(display: DisplayObject): void {

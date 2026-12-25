@@ -9,7 +9,7 @@ import { avm2 } from "@swf2es/runtime";
 import {
   BitmapObject,
   ButtonObject,
-  Container,
+  type Container,
   type DisplayObject,
   MovieClip,
   takeSerial,
@@ -146,12 +146,21 @@ function classOf(s: Scripting, library: Library, character: DisplayCharacter): A
  * made it goes on, a parent's constructor or a frame. Only a property its
  * parent refuses is thrown, which does end that parent's constructor, in
  * Flash too (`child-errors`).
+ *
+ * A button's object is there first, with its parent's property of its
+ * name, so that its states find both, and its constructor runs once they
+ * are made (`button-states`); the property is set again after its events,
+ * as any child's. Where the first setting throws, that is told here, and
+ * the button is left without states, its constructor not run
+ * (`button-made`). One of a button's `state` hears no event yet, but as
+ * the state is put together (Scripting.makeButtonStates).
  */
 export function constructChild(
   s: Scripting,
   display: DisplayObject,
   character: DisplayCharacter,
   timeline: Library,
+  state = false,
 ): boolean {
   // An imported character is its own SWF's: its class is bound by its id
   // there, and its states are of that SWF's characters.
@@ -185,80 +194,24 @@ export function constructChild(
       s.rt.setProperty(parent, avm2.qname(avm2.publicNs, display.name), object);
     }
   };
-  // A button's states are made before its constructor runs, as Flash has
-  // them; in a SWF after 9, one whose up state has a clip has a frame run
-  // then too: the frame scripts due on the display list, the orphans and
-  // what scripts made, the button's states up, over, down, hit among them
-  // (`button-frame-order`, Ruffle's frame_script_button_order). Its parent
-  // has its property by then, as scripts there find it (`simplebutton_symbolclass`).
-  if (display instanceof ButtonObject && character.type === "button") {
-    // Named before its states, as Flash names an object when it is made.
-    if (display.name === "") {
-      display.name = `instance${++s.instances}`;
-    }
-
-    s.makeButtonStates(display, character, library);
-    if ((library.version ?? 10) > 9 && hasClip(display.upState)) {
-      const cls = classOf(s, library, character);
-      s.pending = display;
-      let object: avm2.AsObject | null;
-      try {
-        object = s.rt.allocate(cls);
-      } finally {
-        s.pending = null;
-      }
-
-      // A name the parent refuses is thrown once the button is constructed, as another child's is.
-      let refused: { error: unknown } | null = null;
-      if (object) {
-        try {
-          named(object);
-        } catch (error) {
-          refused = { error };
-        }
-      }
-
-      display.firstScripts = true;
-      // What is placed and not yet alive is made first, as a frame's
-      // construct phase makes it: the frame's other children, and those
-      // of the gotos under way, which their parents' listeners look for.
-      constructPending(s);
-      for (const goto of [...s.placing]) {
-        constructGoto(s, goto);
-      }
-
-      s.broadcast("frameConstructed");
-      s.runFrameScripts(s.stage ?? display, display);
-      s.broadcast("exitFrame");
-      if (object) {
-        try {
-          s.rt.constructSuper(cls, object);
-        } catch (error) {
-          s.reportUncaught(error, timeline);
-          return false;
-        }
-
-        if (bytes !== null) {
-          object.$metaData = metaData;
-        }
-
-        if (refused) {
-          throw refused.error;
-        }
-
-        s.lifecycle.added(display, true);
-        return true;
-      }
-    }
-  }
 
   const cls = classOf(s, library, character);
   let object: AsObject;
   try {
-    object =
-      character.type === "bitmap" && display instanceof BitmapObject
-        ? constructBitmap(s, display, cls)
-        : s.constructAs(display, cls);
+    if (display instanceof ButtonObject && character.type === "button") {
+      object = allocateAs(s, display, cls);
+      if (display.object) {
+        named(object);
+        s.makeButtonStates(display, character, library);
+      }
+
+      s.rt.constructSuper(cls, object);
+    } else if (character.type === "bitmap" && display instanceof BitmapObject) {
+      object = constructBitmap(s, display, cls);
+    } else {
+      object = s.constructAs(display, cls);
+    }
+
     if (!display.object) {
       throw notDisplayed(s, cls);
     }
@@ -275,10 +228,29 @@ export function constructChild(
     object.$metaData = metaData;
   }
 
-  s.lifecycle.added(display, true);
+  if (!state) {
+    s.lifecycle.added(display, true);
+  }
+
   // After its events, whose listeners do not find the property yet (`playhead-events`).
   named(object);
   return true;
+}
+
+/** An instance of `cls` with `display` its other face, its constructor yet to run. */
+function allocateAs(s: Scripting, display: DisplayObject, cls: AsObject): AsObject {
+  s.pending = display;
+  try {
+    const object = s.rt.allocate(cls);
+    // A class whose instances are made whole is of values, not display objects.
+    if (object === null) {
+      throw notDisplayed(s, cls);
+    }
+
+    return object;
+  } finally {
+    s.pending = null;
+  }
 }
 
 /** Flash's refusal of a symbol's class that is no DisplayObject, once an instance of it was made. */
@@ -465,7 +437,7 @@ export function constructPending(s: Scripting): void {
  * makes the rest first leaves none to make again. One that fails is
  * reported, and the rest are still made, as in the construct phase.
  */
-function constructGoto(s: Scripting, goto: (typeof s.placing)[number]): void {
+export function constructGoto(s: Scripting, goto: (typeof s.placing)[number]): void {
   for (let next = goto.placed.shift(); next; next = goto.placed.shift()) {
     if (!awaited(next.display)) {
       continue;
@@ -506,7 +478,7 @@ export function rootClass(s: Scripting, library: Library, domain: avm2.Domain): 
 }
 
 /** Whether `cls` is the class named `name` or extends it. */
-function extendsClass(cls: AsObject, name: string): boolean {
+export function extendsClass(cls: AsObject, name: string): boolean {
   for (let t: { name: string; base: unknown } | null = cls.$it; t; t = t.base as typeof t) {
     if (t.name === name) {
       return true;
@@ -514,12 +486,4 @@ function extendsClass(cls: AsObject, name: string): boolean {
   }
 
   return false;
-}
-
-/** Whether a button's state is a clip or holds one among its own children. */
-function hasClip(state: DisplayObject | null): boolean {
-  return (
-    state instanceof MovieClip ||
-    (state instanceof Container && state.children.some((c) => c instanceof MovieClip))
-  );
 }

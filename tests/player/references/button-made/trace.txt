@@ -1,0 +1,30 @@
+  panel given it, up null, in Panel, held true, label null
+frame 1
+  panel: 2 children, label given 1 at 10, up MovieClip
+  new button, label given 1 at 10, up MovieClip
+  panel's button heard addedToStage
+  panel given it, up MovieClip, in Panel, held true, label given 1
+  new after
+  panel made, 2 children, label given 2 at 20, up MovieClip
+  throws1 given it, up null, in Panel, held true, label null
+  uncaught Error time 1
+  new after
+  throws1 made, 2 children, label given 1 at 10, up null
+  throws2 given it, up null, in Panel, held true, label null
+  new button, label given 1 at 10, up MovieClip
+  throws2's button heard addedToStage
+  throws2 given it, up MovieClip, in Panel, held true, label given 1
+  uncaught Error time 2
+  uncaught ReferenceError 1056
+  new after
+  sealed made, 2 children
+  moved to Main
+  moved to Main
+  new last
+frame 2
+  up Sprite in null [Mover in Sprite, MovieClip in Sprite]
+  over Mover in Main
+  down MovieClip in null
+  Main in Stage [Panel in Main [Button in Panel, After in Panel], Panel in Main [Button in Panel, After in Panel], Panel in Main [Button in Panel, null], Sealed in Main [Button in Sealed, After in Sealed], SimpleButton in Main, After in Main, Mover in Main]
+  took 7 off, 0 left
+  over Mover in null

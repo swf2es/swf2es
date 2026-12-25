@@ -1,0 +1,139 @@
+  Main root1: added, in Stage, on stage
+  Main root1: addedToStage, in Stage, on stage
+Main: frameConstructed, button null
+-- frame 1
+Main: exitFrame, button null
+First #1 constructed, in null, on stage
+Kid kid constructed, in First #1, on stage
+Kid kid made of 0
+  Kid kid: added, in First #1, on stage
+  First #1: added of Kid kid, in First #1, on stage
+  Main root1: added of Kid kid, in First #1, on stage
+  Kid kid: addedToStage, in First #1, on stage
+First #1 made of 1
+First #2 constructed, in null, on stage
+Kid kid constructed, in First #2, on stage
+Kid kid made of 0
+  Kid kid: added, in First #2, on stage
+  First #2: added of Kid kid, in First #2, on stage
+  Main root1: added of Kid kid, in First #2, on stage
+  Kid kid: addedToStage, in First #2, on stage
+First #2 made of 1
+First #3 constructed, in null, on stage
+Kid kid constructed, in First #3, on stage
+Kid kid made of 0
+  Kid kid: added, in First #3, on stage
+  First #3: added of Kid kid, in First #3, on stage
+  Main root1: added of Kid kid, in First #3, on stage
+  Kid kid: addedToStage, in First #3, on stage
+First #3 made of 1
+First #4 constructed, in null, on stage
+Kid kid constructed, in First #4, on stage
+Kid kid made of 0
+  Kid kid: added, in First #4, on stage
+  First #4: added of Kid kid, in First #4, on stage
+  Main root1: added of Kid kid, in First #4, on stage
+  Kid kid: addedToStage, in First #4, on stage
+First #4 made of 1
+Second #5 constructed, in null, on stage
+Kid kid constructed, in Second #5, on stage
+Kid kid made of 0
+  Kid kid: added, in Second #5, on stage
+  Second #5: added of Kid kid, in Second #5, on stage
+  Main root1: added of Kid kid, in Second #5, on stage
+  Kid kid: addedToStage, in Second #5, on stage
+Second #5 made of 1
+Second #6 constructed, in null, on stage
+Kid kid constructed, in Second #6, on stage
+Kid kid made of 0
+  Kid kid: added, in Second #6, on stage
+  Second #6: added of Kid kid, in Second #6, on stage
+  Main root1: added of Kid kid, in Second #6, on stage
+  Kid kid: addedToStage, in Second #6, on stage
+Second #6 made of 1
+Plain #7 constructed, in null, on stage
+Plain #8 constructed, in null, on stage
+  First #1: added, in Sprite #9, off stage
+  Second #5: added, in Sprite #9, off stage
+  Plain #7: added, in Sprite #9, off stage
+  First #2: added, in Sprite #10, off stage
+  Second #6: added, in Sprite #10, off stage
+  First #3: added, in Sprite #11, off stage
+  Plain #8: added, in Sprite #11, off stage
+  Main root1: added of Sprite #9, in null, on stage
+  First #1: addedToStage, in Sprite #9, on stage
+  Kid kid: addedToStage, in First #1, on stage
+  Second #5: addedToStage, in Sprite #9, on stage
+  Kid kid: addedToStage, in Second #5, on stage
+  Plain #7: addedToStage, in Sprite #9, on stage
+Button button constructed, in Main root1, on stage
+  up Sprite #9, over Sprite #10
+  down Sprite #11, hit First #4
+  scripts: none
+  Button button: added, in Main root1, on stage
+  Main root1: added of Button button, in Main root1, on stage
+  Button button: addedToStage, in Main root1, on stage
+Main: frameConstructed, button Button button, up Sprite #9
+-- frame 2
+Main: exitFrame, button Button button, up Sprite #9
+Main: frameConstructed, button Button button, up Sprite #9
+-- frame 3
+First #13 constructed, in null, off stage
+Kid kid constructed, in First #13, off stage
+Kid kid made of 0
+  Kid kid: added, in First #13, off stage
+  First #13: added of Kid kid, in First #13, off stage
+First #13 made of 1
+First #14 constructed, in null, off stage
+Kid kid constructed, in First #14, off stage
+Kid kid made of 0
+  Kid kid: added, in First #14, off stage
+  First #14: added of Kid kid, in First #14, off stage
+First #14 made of 1
+First #15 constructed, in null, off stage
+Kid kid constructed, in First #15, off stage
+Kid kid made of 0
+  Kid kid: added, in First #15, off stage
+  First #15: added of Kid kid, in First #15, off stage
+First #15 made of 1
+First #16 constructed, in null, off stage
+Kid kid constructed, in First #16, off stage
+Kid kid made of 0
+  Kid kid: added, in First #16, off stage
+  First #16: added of Kid kid, in First #16, off stage
+First #16 made of 1
+Second #17 constructed, in null, off stage
+Kid kid constructed, in Second #17, off stage
+Kid kid made of 0
+  Kid kid: added, in Second #17, off stage
+  Second #17: added of Kid kid, in Second #17, off stage
+Second #17 made of 1
+Second #18 constructed, in null, off stage
+Kid kid constructed, in Second #18, off stage
+Kid kid made of 0
+  Kid kid: added, in Second #18, off stage
+  Second #18: added of Kid kid, in Second #18, off stage
+Second #18 made of 1
+Plain #19 constructed, in null, off stage
+Plain #20 constructed, in null, off stage
+  First #13: added, in Sprite #21, off stage
+  Second #17: added, in Sprite #21, off stage
+  Plain #19: added, in Sprite #21, off stage
+  First #14: added, in Sprite #22, off stage
+  Second #18: added, in Sprite #22, off stage
+  First #15: added, in Sprite #23, off stage
+  Plain #20: added, in Sprite #23, off stage
+Button #12 constructed, in null, off stage
+  up Sprite #21, over Sprite #22
+  down Sprite #23, hit First #16
+  scripts: First #1 in #9, First #2 in #10, First #3 in #11, First #4, Kid kid in #1, Kid kid in #2, Kid kid in #3, Kid kid in #4, Kid kid in #5, Kid kid in #6, Second #5 in #9, Second #6 in #10
+made Button #12
+  Button #12: added, in Main root1, on stage
+  Main root1: added of Button #12, in Main root1, on stage
+  Button #12: addedToStage, in Main root1, on stage
+  First #13: addedToStage, in Sprite #21, on stage
+  Kid kid: addedToStage, in First #13, on stage
+  Second #17: addedToStage, in Sprite #21, on stage
+  Kid kid: addedToStage, in Second #17, on stage
+  Plain #19: addedToStage, in Sprite #21, on stage
+-- done

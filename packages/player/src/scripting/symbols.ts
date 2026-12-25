@@ -540,6 +540,8 @@ export class Symbols {
         const display = displayFor(character, symbol.library, false, "script");
         // A bound button a script makes has its states, as a timeline's does.
         if (display instanceof ButtonObject && character.type === "button") {
+          // Named before them, as a timeline's is.
+          display.name = `instance${++this.s.instances}`;
           this.s.makeButtonStates(display, character, symbol.library);
         }
 

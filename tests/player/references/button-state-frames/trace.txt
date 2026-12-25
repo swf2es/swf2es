@@ -1,0 +1,109 @@
+nested
+  a button
+    0 constructed, 0 ended
+  a clip that holds it
+    1 constructed, 1 ended
+  a Sprite of it and two clips
+    2 constructed, 2 ended
+between
+  a script at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of second
+    exitFrame
+    exitFrame
+    4 constructed, 4 ended
+  a script at frameConstructed
+    frameConstructed
+    script of first
+    frameConstructed
+    script of second
+    frameConstructed
+    frameConstructed
+    4 constructed, 4 ended
+  a script again at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of first again
+    exitFrame
+    exitFrame
+    4 constructed, 4 ended
+  a goto at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of first, frame 2
+    exitFrame
+    exitFrame
+    exitFrame
+    5 constructed, 5 ended
+  a goto at frameConstructed
+    frameConstructed
+    script of first
+    frameConstructed
+    frameConstructed
+    script of first, frame 2
+    frameConstructed
+    frameConstructed
+    5 constructed, 5 ended
+  a clip at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of fourth
+    exitFrame
+    exitFrame
+    4 constructed, 4 ended
+  a clip at frameConstructed
+    frameConstructed
+    script of first
+    frameConstructed
+    script of fourth
+    frameConstructed
+    frameConstructed
+    4 constructed, 4 ended
+  a clip off the list at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of loose
+    exitFrame
+    exitFrame
+    4 constructed, 4 ended
+  a script on this one at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of the root
+    exitFrame
+    exitFrame
+    4 constructed, 4 ended
+  another state at exitFrame
+    script of first
+    exitFrame
+    exitFrame
+    script of over
+    exitFrame
+    exitFrame
+    4 constructed, 4 ended
+going
+  a state set, the old one's removedFromStage listener sets none
+    heard removedFromStage
+  uncaught Error 2094
+    up null, in the root
+  a state set, the old one's removed listener sets another
+    heard removed
+  uncaught Error 2094
+    up other shown, in the root
+  a state set, the old one's removedFromStage listener takes the button off
+    heard removedFromStage
+    heard removedFromStage
+  uncaught Error 2094
+    up new, in null
+  the button goes, its state's listener sets none
+    heard removedFromStage
+    heard removedFromStage
+  uncaught Error 2094
+    up null, in null
