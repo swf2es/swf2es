@@ -179,6 +179,13 @@ export class Traits {
   lastInterface: Traits | null = null;
   lastInterfaceKeys: readonly (string | undefined)[] = NO_VALUES;
   /**
+   * The type Runtime.coerceTo last took an instance as, whose bases it need
+   * not walk again: one of its bases or interfaces, which it holds anyway.
+   * The type keeps no such note of it, as that would keep the classes of a
+   * SWF let go of alive for as long as the type's own.
+   */
+  takenAs: Traits | null = null;
+  /**
    * The cache entries for these traits of names looked up on more traits
    * than their own caches keep (property-cache.ts), by name; emptied with
    * every cache.
@@ -636,8 +643,6 @@ export class ClassRef {
    * method's parameter of the type reads them by name on entry.
    */
   traits: Traits | null = null;
-  /** The subtype of it coerceTo took last, whose bases it need not walk again. */
-  subtype: Traits | null = null;
 
   constructor(
     readonly ns: Namespace,
@@ -655,8 +660,6 @@ export class VectorRef {
    * method's parameter of the type reads them by name on entry.
    */
   traits: Traits | null = null;
-  /** The subtype of it coerceTo took last, whose bases it need not walk again. */
-  subtype: Traits | null = null;
 
   constructor(readonly param: TypeRef) {}
 }
