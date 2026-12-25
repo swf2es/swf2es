@@ -76,11 +76,17 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
     ),
   };
 
-  assert.throws(() => key("close").call(stream), /2029/);
+  // A stream not open refuses to be closed and read (FP32 and adl, as all below).
+  for (const name of ["close", "get:bytesAvailable", "readByte", "readBytes", "readObject"]) {
+    assert.throws(() => key(name).call(stream), /2029/, name);
+  }
+  assert.throws(() => key("readMultiByte").call(stream, 0, null), /2007/);
+  assert.equal(key("get:connected").call(stream), false);
   // The private stop native may be called for cleanup without an open request.
   assert.doesNotThrow(() => key("stop").call(stream));
   key("load").call(stream, { $url: "data.bin", url: "data.bin" });
   assert.equal(requests[0].url, "data.bin");
+  assert.equal(key("get:connected").call(stream), true);
   assert.equal(key("get:bytesAvailable").call(stream), 0);
   requests[0].deliver({ bytes: new Uint8Array([1, 2, 3]), status: 200, headers: [] });
   assert.deepEqual(events, ["open", "progress", "httpStatus", "complete"]);
@@ -96,7 +102,8 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
   assert.equal(requests[1].signal.aborted, true);
   requests[1].deliver({ bytes: new Uint8Array([4]), status: 200, headers: [] });
   assert.deepEqual(events, ["open", "progress", "httpStatus", "complete"]);
-  assert.equal(key("get:bytesAvailable").call(stream), 0);
+  assert.equal(key("get:connected").call(stream), false);
+  assert.throws(() => key("get:bytesAvailable").call(stream), /2029/);
 
   key("load").call(stream, { $url: "missing.bin?new=2", url: "missing.bin?new=2" });
   requests[2].deliver({ bytes: null, status: 404, headers: [] });
@@ -106,10 +113,17 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
     "status=404",
     "Error #2032: Stream Error. URL: http://example.test/missing.bin?new=2",
   ]);
-  assert.equal(key("get:connected").call(stream), false);
+  // Open after a failure too, with nothing to read.
+  assert.equal(key("get:connected").call(stream), true);
+  assert.equal(key("get:bytesAvailable").call(stream), 0);
 
   key("load").call(stream, { $url: "local.bin", url: "local.bin" });
   requests[3].deliver({ bytes: null, status: 0, headers: [], local: true });
   assert.deepEqual(events.slice(-2), ["httpStatus", "ioError"]);
   assert.deepEqual(errors.slice(-2), ["status=0", "Error #2032: Stream Error"]);
+
+  // A load refused closes the stream it was to replace.
+  assert.throws(() => key("load").call(stream, null), /2007/);
+  assert.equal(key("get:connected").call(stream), false);
+  assert.throws(() => key("get:bytesAvailable").call(stream), /2029/);
 });
