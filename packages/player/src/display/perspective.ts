@@ -78,12 +78,24 @@ function projectorOf(o: DisplayObject): DisplayObject | null {
   return null;
 }
 
-/** The projection `d` projects through: its own, or the default of the stage or a root. */
+/**
+ * The projection `d` projects through, its own or the default of the stage
+ * or a root, centred in `d`'s space: a scrollRect on `d` moves what is in
+ * it under the centre, which stays where it is in view.
+ */
 function projectionOf(d: DisplayObject): Projection {
-  if (d.projection) {
-    return d.projection;
-  }
+  const p = d.projection ?? unsetProjection(d);
+  const { scroll } = d;
+  return scroll
+    ? {
+        fieldOfView: p.fieldOfView,
+        centerX: p.centerX + scroll.xMin,
+        centerY: p.centerY + scroll.yMin,
+      }
+    : p;
+}
 
+function unsetProjection(d: DisplayObject): Projection {
   const stage = d.parent === null && d.loaderInfo !== null;
   const size = stageSizeOf(d);
   return stage ? defaultProjection(250, 250) : defaultProjection(size.width / 2, size.height / 2);
