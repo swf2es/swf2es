@@ -2684,12 +2684,28 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return shown.library === null && made !== null ? made.version : shown.version;
   }
 
-  /** From SWF 6, the AS2 method of `event` on `clip`'s object, queued. */
+  /**
+   * From SWF 6, the AS2 method of `event` on `clip`'s object, queued. An
+   * onEnterFrame comes only where there is one as the frame's events are
+   * queued: one a timer or a script of that frame sets first runs in the
+   * next, one it puts in another's place at once (Flash Player 32).
+   */
   method(clip: DisplayObject, event: number, unload: boolean): void {
     const name = METHODS.get(event);
-    if (name !== undefined && this.methodVersion(clip) >= 6) {
-      this.queue.enqueue(NORMAL, new Queued(METHOD, clip, null, 0, 0, unload, name));
+    if (name === undefined || this.methodVersion(clip) < 6) {
+      return;
     }
+
+    const face = clip.avm1;
+    if (
+      event === ClipEvent.enterFrame &&
+      face !== null &&
+      avm1.find(face, name, this.swfOf(clip).version) === undefined
+    ) {
+      return;
+    }
+
+    this.queue.enqueue(NORMAL, new Queued(METHOD, clip, null, 0, 0, unload, name));
   }
 
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {

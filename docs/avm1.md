@@ -1220,7 +1220,11 @@ none, and `construct` has `onConstruct`. A clip with clip actions gets
 its `load` as it enters its first frame, before its tags run, and every
 clip its `enterFrame` each frame after, before it
 plays, whether it plays or not, and while it is empty of frames too,
-unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
+unloaded or its load failed (the `avm1-emptied-frames-swf*` cases). An
+`onEnterFrame` comes only where there is one, the clip's or a
+prototype's, as the frame's events are queued: one that a timer or a
+script of that frame sets first runs in the next, while one put in
+another's place runs at once (Flash Player 32 at SWF 6, 8 and 15).
 
 What adl traces of them at SWF 5 to 8 (the `avm1-events-swf*`,
 `avm1-construct-swf*`, `avm1-depths-swf*` and `avm1-initclip` cases), and

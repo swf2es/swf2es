@@ -299,3 +299,27 @@ var j = setInterval(function () { clearInterval(j); trace("next " + r.made.ran);
     "ef 2",
   ]);
 });
+
+test("an onEnterFrame set during a frame comes from the next, one put in another's place at once", async () => {
+  // Flash 32's: whether there is one is seen as the frame's events are queued. The root's comes last.
+  const lines = await ticked(
+    `var r = _root; var fr = 0;
+r.a.onEnterFrame = function () {
+  fr++; trace("a " + fr);
+  if (fr == 1) { r.onEnterFrame = function () { trace("first"); }; }
+  if (fr == 3) { r.onEnterFrame = function () { trace("second"); }; }
+  if (fr == 4) { delete r.onEnterFrame; }
+};
+var i = setInterval(function () {
+  clearInterval(i); trace("timer");
+  MovieClip.prototype.onEnterFrame = function () { if (this == r.b) { trace("b"); } };
+}, 100);`,
+    [
+      w.sprite(2, 1, [w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 2, name: "a" }),
+      w.place({ depth: 2, character: 2, name: "b" }),
+    ],
+    4,
+  );
+  assert.deepEqual(lines, ["timer", "a 1", "b", "a 2", "first", "b", "a 3", "second", "b", "a 4"]);
+});
