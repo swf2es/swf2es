@@ -64,12 +64,7 @@ function entity(text: string): string | null {
     return null;
   }
 
-  // &#0; is nothing (adl).
   const code = Number.parseInt(digits, radix);
-  if (code === 0) {
-    return "";
-  }
-
   return code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? null : String.fromCodePoint(code);
 }
 
@@ -77,9 +72,16 @@ function entity(text: string): string | null {
  * Text or an attribute's value with its entities decoded, each alone: a
  * bare `&` before one is kept, and `&&amp;` is `&&`, as Flash has them
  * (Ruffle's avm1_unescape); `&#X41;`, an unknown name, are kept as written.
+ * `&#0;` ends the text, what follows it lost (Flash 32).
  */
 function unescapeXml(text: string): string {
-  return text.includes("&") ? text.replace(/&[^;&]*;/g, (e) => entity(e) ?? e) : text;
+  if (!text.includes("&")) {
+    return text;
+  }
+
+  const decoded = text.replace(/&[^;&]*;/g, (e) => entity(e) ?? e);
+  const end = decoded.indexOf("\0");
+  return end < 0 ? decoded : decoded.slice(0, end);
 }
 
 const isWhite = (c: string | undefined) => c === " " || c === "\t" || c === "\n" || c === "\r";
@@ -95,9 +97,10 @@ interface Parsed {
 /**
  * `text` read into `root`'s children as Flash reads it (adl): elements,
  * text, and CDATA as text; the XML declaration and DOCTYPE, in any case,
- * kept aside; comments dropped; whitespace-only text too where
- * `ignoreWhite`. Any other `<?` is malformed, and any other `<!` an
- * element whose name starts with `!`. Attributes need no space between
+ * kept aside; comments dropped; text written as whitespace alone too where
+ * `ignoreWhite`, though not CDATA nor entities of it. Empty CDATA makes a
+ * node of no text (Flash 32). Any other `<?` is malformed, and any other
+ * `<!` an element whose name starts with `!`. Attributes need no space between
  * them, and a name's first value is kept. An end tag of an element further
  * up closes those within it as unmatched starts; one of none is an error.
  * It stops at the first error, what it read before kept. `id` gets each
@@ -113,11 +116,7 @@ function parseXml(
   const parsed: Parsed = { status: OK, xmlDecl: null, docTypeDecl: null };
   const open: XmlNode[] = [root];
   const top = () => open[open.length - 1];
-  const addText = (value: string) => {
-    if (value !== "" && !(ignoreWhite && allWhite(value))) {
-      top().adopt(new XmlNode(TEXT_NODE, value), version);
-    }
-  };
+  const addText = (value: string) => top().adopt(new XmlNode(TEXT_NODE, value), version);
   const fail = (status: number): Parsed => {
     parsed.status = status;
     return parsed;
@@ -133,7 +132,11 @@ function parseXml(
         next = text.length;
       }
 
-      addText(unescapeXml(text.slice(i, next)));
+      const written = text.slice(i, next);
+      if (!(ignoreWhite && allWhite(written))) {
+        addText(unescapeXml(written));
+      }
+
       i = next;
       continue;
     }
