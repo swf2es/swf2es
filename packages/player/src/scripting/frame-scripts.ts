@@ -422,7 +422,6 @@ function queueAll(
     visit(display);
   }
 
-  s.unstatedAt = count;
   for (let i = 0; i < s.unstated.length; i++) {
     visit(s.unstated[i]);
   }
@@ -432,12 +431,11 @@ function queueAll(
 
 /**
  * The clips of queueAll's order that are due as it walks or listed
- * always (MovieClip.listedAlways), and every one under what no list may
- * have yet (Scripting.unstated): of the rest what is marked alone walked
+ * always (MovieClip.listedAlways): what is marked alone walked
  * (DisplayObject.scriptsDue), a clip not marked passed by with all it
- * holds. What it walks keeps its mark only with such a clip
- * at or under it, as their scripts are yet to run, and a round inside
- * this one's must find them. `peeked` as queueAll's.
+ * holds. What it walks keeps its mark only with such a clip at or under
+ * it, as their scripts are yet to run, and a round inside this one's must
+ * find them. `peeked` as queueAll's.
  */
 function queueDue(
   s: Scripting,
@@ -445,33 +443,20 @@ function queueDue(
   root: DisplayObject,
   peeked: Set<DisplayObject> | null,
 ): number {
-  // The clips open around the item a list's walk is at, where each ends, and whether one due
-  // is at or under each.
-  const openClip = s.openClip;
-  const openEnd = s.openEnd;
-  const openDue = s.openDue;
-  let open = 0;
   let count = 0;
   // A clip's own, before what it holds, as queueAll has them: whether it is due, or listed
   // always, which keeps its mark too.
-  const clip = (o: MovieClip, all: boolean) => {
-    if (o.scriptedFrame !== o.currentFrame) {
-      if (o.object) {
-        queue[count++] = o;
-      }
-
-      return true;
-    }
-
-    if ((all || o.listedAlways) && o.object) {
+  const clip = (o: MovieClip) => {
+    const due = o.scriptedFrame !== o.currentFrame || o.listedAlways;
+    if (due && o.object) {
       queue[count++] = o;
     }
 
-    return o.listedAlways;
+    return due;
   };
-  // Whether a clip at or under `o` is due, walked if marked, or anyway with `all`.
-  const visit = (o: DisplayObject, all: boolean): boolean => {
-    if (!o.scriptsDue && !all) {
+  // Whether a clip at or under `o` is due, walked if marked.
+  const visit = (o: DisplayObject): boolean => {
+    if (!o.scriptsDue) {
       return false;
     }
 
@@ -480,7 +465,7 @@ function queueDue(
       const children = scriptChildren(o, peeked);
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
-        if ((child.kind !== OTHER || child.frameChildren.length !== 0) && visit(child, all)) {
+        if ((child.kind !== OTHER || child.frameChildren.length !== 0) && visit(child)) {
           due = true;
         }
       }
@@ -488,55 +473,20 @@ function queueDue(
       // Or one under a state it passed by, one that holds it.
       due ||= (o as ButtonObject).statesDue;
     } else if (o instanceof Container) {
-      due = under(o, all);
+      due = under(o);
     }
 
     settle(o, due);
     return due;
   };
-  // A container's list where the whole is walked (`unstated`); else its marked children, in the
-  // list's order: no frame's walk makes the lists any more, and one made again would walk the rest.
-  const under = (c: Container, all: boolean): boolean => {
-    if (all) {
-      const { items, ends } = walkList(c);
-      const base = open;
-      let any = false;
-      for (let i = 0; i < items.length; i++) {
-        while (open > base && openEnd[open - 1] <= i) {
-          close(base);
-        }
-
-        const item = items[i];
-        if (item.kind === BUTTON) {
-          if (visit(item, all)) {
-            any = true;
-            if (open > base) {
-              openDue[open - 1] = true;
-            }
-          }
-
-          continue;
-        }
-
-        const due = clip(item as MovieClip, all);
-        any ||= due;
-        openClip[open] = item;
-        openEnd[open] = ends[i];
-        openDue[open++] = due;
-      }
-
-      while (open > base) {
-        close(base);
-      }
-
-      return any;
-    }
-
+  // A container's marked children, in its order: no kept list (walkList), which no frame's walk
+  // makes any more, and which would walk the rest to be made again.
+  const under = (c: Container): boolean => {
     if (c.avm1Root) {
       return false;
     }
 
-    let any = c.kind === CLIP && clip(c as MovieClip, false);
+    let any = c.kind === CLIP && clip(c as MovieClip);
     const children = c.children;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
@@ -545,9 +495,9 @@ function queueDue(
       }
 
       if (child.kind === BUTTON) {
-        any = visit(child, false) || any;
+        any = visit(child) || any;
       } else if (child.kind !== OTHER || child.frameChildren.length !== 0) {
-        const due = under(child as Container, false);
+        const due = under(child as Container);
         settle(child, due);
         any ||= due;
       }
@@ -555,29 +505,19 @@ function queueDue(
 
     return any;
   };
-  // The innermost clip open in a list ends: its mark settled, and the one around it told.
-  const close = (base: number) => {
-    const due = openDue[--open];
-    settle(openClip[open] as DisplayObject, due);
-    openClip[open] = null;
-    if (due && open > base) {
-      openDue[open - 1] = true;
-    }
-  };
   s.lifecycle.eachOrphanRoot((o) => {
-    if (!visit(o, false) && o.orphanEntry !== null) {
+    if (!visit(o) && o.orphanEntry !== null) {
       o.orphanEntry.due = false;
     }
   }, true);
 
-  visit(root, false);
+  visit(root);
   for (const display of s.lifecycle.fresh) {
-    visit(display, false);
+    visit(display);
   }
 
-  s.unstatedAt = count;
   for (let i = 0; i < s.unstated.length; i++) {
-    visit(s.unstated[i], true);
+    visit(s.unstated[i]);
   }
 
   return count;
@@ -602,7 +542,6 @@ function checkedRound(
   const firstAll = new Set<DisplayObject>();
   const all: (MovieClip | null)[] = [];
   const total = queueAll(s, all, root, firstAll);
-  const unstated = s.unstatedAt;
   for (const button of firstAll) {
     if (!firstDue.has(button)) {
       throw new Error("a round of frame scripts left out a button's first scripts");
@@ -615,7 +554,7 @@ function checkedRound(
   let j = 0;
   for (let i = 0; i < total; i++) {
     const o = all[i] as MovieClip;
-    kept[i] = i >= unstated || o.listedAlways || o.scriptedFrame !== o.currentFrame;
+    kept[i] = o.listedAlways || o.scriptedFrame !== o.currentFrame;
     if (kept[i] && queue[j++] !== o) {
       throw new Error(`a round of frame scripts walked out of order at ${j - 1}`);
     }

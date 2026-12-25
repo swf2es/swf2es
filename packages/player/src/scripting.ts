@@ -237,14 +237,6 @@ export class Scripting {
   lateTotal = 0;
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
-  /** @internal queueDue's stack of the clips open in a list it walks (openClip), kept. */
-  readonly openClip: (DisplayObject | null)[] = [];
-  /** @internal */
-  readonly openEnd: number[] = [];
-  /** @internal */
-  readonly openDue: boolean[] = [];
-  /** @internal Where in its queue the last walk came to `unstated`. */
-  unstatedAt = 0;
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when

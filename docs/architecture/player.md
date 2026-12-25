@@ -313,11 +313,11 @@ shape or text swapped, as a timeline swaps them on every frame, drops
 none. When the frame's walks visited everything, that took a tick in
 `walk-bench.ts`'s 13,000 objects from 284 to 117 µs and a round of
 scripts from 122 to 44. Since they go by marks (below), only a walk of
-everything makes or reads the lists: a round that walks everything, a
-button being made, and the checked build's walk of every clip to advance;
-the walks by marks visit marked children in the lists' order instead. A
-button's states, which it changes without its parent knowing, are walked
-as they are. Another round runs only when the last ran a script and
+everything makes or reads the lists: a round that walks everything, and
+the checked build's walk of every clip to advance; the walks by marks
+visit marked children in the lists' order instead. A button's states,
+which it changes without its parent knowing, are walked as they are.
+Another round runs only when the last ran a script and
 something a round reads changed since it walked, which `scriptWork`
 counts: a clip's frame, its frame scripts, `makingChildren` or
 `timelineChild`, a children list or a button's states, an object made
@@ -350,15 +350,18 @@ older asset SWFs walks those clips and what leads to them, not
 everything: with `walk-bench.ts --old 50` (650 such clips) a menu of
 `--orphans 300 --menu 50` went from 58 to 3.5 ms, and with `--old 200`
 (2,600) from 65 to 11 ms. After an overflow and without a stage, rounds
-walk everything; a button being made has all under it walked, as its
-round may be the only one to reach it. Once its orphans held no script
-due, a menu of buttons a script makes, each running the frame scripts
-due, no longer walks them all for each: in `walk-bench.ts --orphans 300
---menu 50` a menu went from 56 to 1.5 ms, and a tick from 550 to 350 µs;
-with `--orphans 1000 --menu 200`, from about 560 to 5.2 ms. The checked
-build walks every round both ways, and fails unless the walk of what is
-marked lists the clips due in the whole walk's order and each of the
-others runs nothing in its turn.
+walk everything. What is made for a button's states, and the button as
+the clips of the one it shows play again, may be on no list: each round
+visits it after the lists (`Scripting.unstated`), by marks too, so that
+in `walk-bench.ts --rigs 0 --state 1000` a state of clips sent back from
+their third frames is shown in 8 ms, not 30. Once its orphans held no
+script due, a menu of buttons a script makes, each running the frame
+scripts due, no longer walks them all for each: in `walk-bench.ts
+--orphans 300 --menu 50` a menu went from 56 to 1.5 ms, and a tick from
+550 to 350 µs; with `--orphans 1000 --menu 200`, from about 560 to 5.2
+ms. The checked build walks every round both ways, and fails unless the
+walk of what is marked lists the clips due in the whole walk's order and
+each of the others runs nothing in its turn.
 
 The walk that finds the clips to advance goes by marks too
 (`advanceDue`, display/advance.ts), as most clips' advance does nothing:
