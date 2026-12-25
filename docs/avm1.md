@@ -1128,9 +1128,10 @@ the corpus, where it is not what Ruffle does:
   (`avm1-duplicate-transform-swf*`); `_width` and `_height`
   are the bounds through the clip's matrix with each corner rounded to
   twips, and set over a base, the content's own bounds turned by the
-  clip's rotation, unscaled, in whole twips: the side set scales to the
-  value over its base, the other to its size now over its base, both
-  positive (not Ruffle's `set_width`), a negative one ignored;
+  clip's rotation with its matrix's sines, unscaled, in whole twips: the
+  side set scales to the value over its base, the other to its size now
+  over its base, both positive (not Ruffle's `set_width`), a negative one
+  ignored;
   undefined, null and NaN leave any of them be. `_visible` takes a
   number. `_droptarget` is `""` in every version (Ruffle: undefined up to
   SWF 5). `_quality` is `HIGH`, which ToggleQuality toggles, drawn by

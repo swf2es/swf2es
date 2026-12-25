@@ -26,6 +26,7 @@ import {
   fieldOffset,
   MovieClip,
   parentage,
+  sinCos,
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
@@ -559,9 +560,10 @@ function setScaleY(f: ClipNative, s: number, percent = s * 100): void {
 
 /**
  * `_width` or `_height` set, as adl sets them: the bounds of the object's
- * own content turned by its rotation, unscaled, in whole twips, are the
- * base; the side set scales to the value over its base, the other to its
- * size now over its base, both positive. A negative value changes nothing.
+ * own content turned by its rotation, with the sines its matrix has,
+ * unscaled, in whole twips, are the base; the side set scales to the
+ * value over its base, the other to its size now over its base, both
+ * positive. A negative value changes nothing.
  */
 function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   if (value < 0) {
@@ -586,9 +588,7 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   const r = twipsBounds(d, null);
   const width = r === null ? 0 : r.xMax - r.xMin;
   const height = r === null ? 0 : r.yMax - r.yMin;
-  const radians = ((d.rotation || 0) * Math.PI) / 180;
-  const cos = Math.abs(Math.cos(radians));
-  const sin = Math.abs(Math.sin(radians));
+  const [sin, cos] = sinCos(d.rotation || 0).map(Math.abs);
   const baseWidth = Math.round(cos * width + sin * height) / 20;
   const baseHeight = Math.round(sin * width + cos * height) / 20;
   const [w, h] = size(d);

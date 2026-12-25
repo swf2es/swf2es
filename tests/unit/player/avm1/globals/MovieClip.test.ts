@@ -599,6 +599,24 @@ trace(placed + " " + copied);`,
   assert.deepEqual(take(played), ["0 0"]);
 });
 
+test("a turned clip's width set to what it is moves it by Flash's sines, not by the true ones", async () => {
+  // As Flash Player 32 has it: once, then 20 times more.
+  assert.deepEqual(
+    await traces(
+      `function show() { trace(a._width + " " + a._height + " " + a._xscale + " " + a._yscale); }
+a._xscale = 12500; a._yscale = 12500; a._rotation = 33.1; show();
+a._width = a._width; show();
+for (var i = 0; i < 20; i++) { a._width = a._width; }
+show();`,
+    ),
+    [
+      "3454.1 3454.1 12500 12500",
+      "3451.95 3451.95 12492.2242314647 12492.2242314647",
+      "3409 3409 12336.8896925859 12336.8896925859",
+    ],
+  );
+});
+
 test("_width and _height scale a turned clip by its turned, unscaled bounds, and a scale past 32768 draws at that (adl)", async () => {
   assert.deepEqual(
     await traces(

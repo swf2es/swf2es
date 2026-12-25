@@ -292,7 +292,7 @@ function tableSine(angle: number): number {
 }
 
 /** The sine and cosine Flash turns a matrix by `degrees` with (tableSine). */
-function sinCos(degrees: number): [number, number] {
+export function sinCos(degrees: number): [number, number] {
   const angle = Math.trunc(degrees * 65536);
   return [tableSine(angle), tableSine(angle + QUARTER_TURN)];
 }
