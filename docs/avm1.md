@@ -1916,7 +1916,8 @@ stopped. From then on the clip has no frames, no children and 0 bytes,
 and its transform its own, and its `onClipEvent (enterFrame)` goes on
 (Flash Player 32, over HTTP, the same from SWF 5 to 10, by GetURL2,
 `loadMovie` or `loadClip`, asked in a frame script, an event or a
-timer). Each load asked unloads the clip once more, as each
+timer). `attachMovie` finds its parent's SWF's names in it, and a goto
+goes nowhere. Each load asked unloads the clip once more, as each
 `unloadMovie` does. A level, though, shows what it did until the answer
 begins.
 
@@ -2275,8 +2276,15 @@ AVM1, so nothing is expected from it.
   unloads, shows what it did for one frame more in Flash Player 32's
   projector, though not in adl; a clip whose load has begun has the
   frame count and the version of the SWF's header in Flash once those
-  have come, where here it has no frames until it is all there; a load
-  into a text field's path, which Flash makes a clip;
+  have come, where here it has no frames until it is all there, and one
+  stopped by then stays before its first frame, what scripts made in it
+  since the answer began still there, where here it plays, emptied; a
+  level that is not there, which Flash makes as the answer to a load or a
+  `loadVariables` into it begins, and here a load at once and
+  `loadVariables` never, `loadClip` finding none by the name "_levelN"; a
+  clip made in one whose load failed, which finds no name to attach in
+  Flash, and here its parent's SWF's; a load into a text field's path,
+  which Flash makes a clip;
   two loads into one clip, or a load and then an unload before its
   answer begins, where over HTTP Flash has every load arrive, the last
   answer staying; a load into level 0 keeps the first SWF's stage size

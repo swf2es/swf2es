@@ -1463,7 +1463,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         },
         goto: (frame, play) => {
           clip.playing = play;
-          if (frame !== clip.currentFrame) {
+          // One unloaded, waiting for a load or in error has no frame to go to.
+          if (frame !== clip.currentFrame && clip.totalFrames > 0) {
             clip.gotoFrame(frame);
           }
         },

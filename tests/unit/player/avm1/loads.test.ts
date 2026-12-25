@@ -1054,3 +1054,77 @@ tick = function () {
     "came 1 1 undefined",
   ]);
 });
+
+test("a clip that waits for a load, or is unloaded, takes what its parent's SWF attaches until the answer begins, and has no frame to go to", async () => {
+  // As Flash Player 32's projector traces it of SWF 6 and 8, the answer 250 ms late.
+  for (const version of [6, 8]) {
+    const child = movie(`stop();`, version);
+    let answer = (_: FetchResult) => {};
+    const played = await play(
+      `createEmptyMovieClip("waits", 1).loadMovie("child.swf");
+createEmptyMovieClip("empty", 2).unloadMovie();
+createEmptyMovieClip("failed", 3).loadMovie("missing.swf");
+show = function (text) {
+  var clips = [waits, empty, failed];
+  for (var i = 0; i < 3; i++) {
+    var c = clips[i];
+    text += ", " + c._name + " " + c._currentframe + "/" + c._totalframes + " " + c.att._totalframes;
+    // One made in a failed load's clip still finds the names of the SWF around it here.
+    if (c != failed) {
+      text += " " + c.made.att._totalframes;
+    }
+  }
+  trace(text);
+};
+attach = function (c) {
+  c.attachMovie("two", "att", 7);
+  c.createEmptyMovieClip("made", 8).attachMovie("two", "att", 1);
+  c.gotoAndStop(2);
+  c.play();
+};
+n = 0;
+this.onEnterFrame = function () {
+  n++;
+  if (n == 3) {
+    attach(waits);
+    attach(empty);
+    attach(failed);
+    show("attached");
+  }
+  if (n == 6) {
+    show("came");
+  }
+};`,
+      {
+        fetch: (request) =>
+          request.url.endsWith("missing.swf")
+            ? Promise.resolve({ bytes: null, status: 404, headers: [] })
+            : new Promise((done) => {
+                answer = done;
+              }),
+      },
+      version,
+      [w.sprite(1, 2, [w.showFrame(), w.showFrame(), w.end()]), w.exportAssets([[1, "two"]])],
+    );
+    for (let i = 1; i <= 6; i++) {
+      if (i === 5) {
+        answer({ bytes: child, status: 200, headers: [] });
+        await played.deliver();
+      }
+
+      await new Promise((next) => setTimeout(next, 0));
+      played.player.tick();
+    }
+
+    const none = version < 7 ? "" : "undefined";
+    assert.deepEqual(
+      take(played),
+      [
+        `attached, waits 0/0 2 2, empty 0/0 2 2, failed 0/0 ${none}`,
+        `came, waits 1/1 ${none} ${none}, empty 0/0 2 2, failed 0/0 ${none}`,
+      ],
+      `SWF ${version}`,
+    );
+    played.player.destroy();
+  }
+});

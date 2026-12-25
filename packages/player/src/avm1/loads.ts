@@ -723,10 +723,12 @@ export class MovieLoads {
       this.movie.releaseCode(unloading);
     }
 
-    this.movie.fill(
-      d,
-      new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0),
-      NO_FRAMES,
-    );
+    const emptied = new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0);
+    // Its parent's names still name what attachMovie places in it.
+    if (parent !== null) {
+      emptied.movie = swf;
+    }
+
+    this.movie.fill(d, emptied, NO_FRAMES);
   }
 }
