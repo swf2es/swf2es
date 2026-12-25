@@ -452,7 +452,9 @@ there until the button shows it (`button-made`).
 A script that sets the state a button shows has the old one hear
 `REMOVED` and the new one `ADDED` alike, on the stage or off it, though
 the two be one; a state it does not show changes unheard, and one that
-is a state no more plays on as an orphan (`button-state-set`). The pointer changes the state in the same way,
+is a state no more plays on as an orphan (`button-state-set`). A listener
+that has the button change its state as the old one goes is thrown #2094
+(`button-state-frames`). The pointer changes the state in the same way,
 before any event of what it did is told: Flash Player 32 has the button
 it leaves up, then the one it comes to over, each with its frames, then
 sends `mouseMove`, the outs and the overs. A press has the button the
@@ -465,9 +467,18 @@ Player 32's order", and the one after it).
 
 In a SWF after version 9, a state so shown then runs such a frame too,
 one for each MovieClip in it at any depth, scripts or none, and none for
-a Sprite; as a button is made, that is before its own constructor. The
-frame scripts due on the display list run in it, the orphans' and those
-of what scripts made, a new button's states' among them. A clip whose
+a Sprite or what is in another button; as a button is made, that is
+before its own constructor. The frame scripts due on the display list run
+in it, the orphans' and those of what scripts made, a new button's
+states' among them. Those all run in the first of a state's frames, and
+the others walk the list again only where the count that spares a round
+(`scriptWork`) moved meanwhile, as in a `FRAME_CONSTRUCTED` or
+`EXIT_FRAME` listener, which hears every one of them
+(`button-state-frames`). Two things Flash does in them the player does
+not: scripts of the states of a button still being made do not run in a
+frame that a character's constructor causes by a goto, only in those once
+the states are made; and Flash sends every clip in a state it shows back
+to its first frame, playing, which the player lets play on. A clip whose
 `super()` is making that button has its first frame's script run there
 if it registered it before `super()`; else it keeps it for later when a
 timeline placed it, by a frame or a frame script's goto, or a script

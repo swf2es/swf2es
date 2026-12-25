@@ -6,7 +6,13 @@
 // goes unheard (`button-states`, `button-state-set`). So it is as the
 // button is made, as a script sets the state and as the pointer changes
 // it (PointerInput.buttonState); AVM1's buttons tell nothing.
-import { type ButtonObject, Container, type DisplayObject, MovieClip } from "../display/display.js";
+import {
+  BUTTON,
+  type ButtonObject,
+  Container,
+  type DisplayObject,
+  MovieClip,
+} from "../display/display.js";
 import type { Scripting } from "../scripting.js";
 import { extendsClass } from "./construct.js";
 import { cycle } from "./frame.js";
@@ -49,7 +55,8 @@ export function showState(s: Scripting, button: ButtonObject, made = false): voi
 
 /**
  * The clips at and under `display` that have a frame run for them:
- * MovieClips to scripts, no Sprite of several frames, after version 9.
+ * MovieClips to scripts, no Sprite of several frames, after version 9, and
+ * none under another button (`button-state-frames`).
  */
 function clipsIn(display: DisplayObject): number {
   let count = 0;
@@ -62,7 +69,7 @@ function clipsIn(display: DisplayObject): number {
     count++;
   }
 
-  if (display instanceof Container) {
+  if (display instanceof Container && display.kind !== BUTTON) {
     const children = display.children;
     for (let i = 0; i < children.length; i++) {
       count += clipsIn(children[i]);
