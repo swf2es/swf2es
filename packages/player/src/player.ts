@@ -612,7 +612,7 @@ export class Player {
         ? performance.now() +
           Math.max(MIN_STREAM_BUDGET_MS, Math.min(MAX_STREAM_BUDGET_MS, passed / 2))
         : Infinity;
-    timers?.hostPassed(passed);
+    clock?.hostPassed(passed);
     const deferRender = n > 1;
     let ran = false;
     try {
@@ -630,7 +630,7 @@ export class Player {
 
         // Owed as each frame starts: a frame that throws leaves those after it owed.
         this.owed = rest + Math.max(0, ordinary - 1 - i) * frame;
-        timers?.frameAt((n - 1 - i) * frame, rest);
+        clock?.frameAt((n - 1 - i) * frame, rest);
         ran = true;
         this.tick(!deferRender);
         // A host listener can unload the movie in the middle of a batch.
@@ -652,7 +652,7 @@ export class Player {
 
       throw error;
     } finally {
-      timers?.frameAt(Number.NaN, Number.NaN);
+      clock?.frameAt(Number.NaN, Number.NaN);
       this.lastRan = n;
       if (resuming) {
         timers?.release();
@@ -672,6 +672,7 @@ export class Player {
       if (ahead <= 0) {
         timers?.betweenFrames(frame);
         // An AVM1 SWF's setInterval timers too.
+        this.scripting?.loads.lookAtAvm1Timers();
         this.avm1?.idle();
       }
 

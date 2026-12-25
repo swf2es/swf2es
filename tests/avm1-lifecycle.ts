@@ -147,6 +147,11 @@ if (x.data.v == undefined) {
 stop();`);
 }
 
+/** A movie that traces "t" every 10 ms. */
+export function timerMovie(): Uint8Array {
+  return movie(`setInterval(function () { trace("t"); }, 10); stop();`);
+}
+
 /** A movie that scrolls a clip in its first frame, and logs the clip's width before the next render and after it. */
 export function scrollMovie(): Uint8Array {
   return movie(`${prelude}

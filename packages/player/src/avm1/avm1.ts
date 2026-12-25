@@ -30,6 +30,7 @@ import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
 import { decodeImage, type ImageDecode } from "../bitmap/images.js";
+import type { HostClock } from "../clock.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -239,6 +240,8 @@ export interface Avm1Options {
    * on, as the tests have them.
    */
   realTime?: (() => number) | null;
+  /** With a real clock, the time an AS3 player's timers go by, for a movie it loads (clock.ts). */
+  hostClock?: HostClock;
   /** The script timeout in seconds where the SWF sets none: Flash's 15 by default. */
   scriptTimeout?: number;
   /** Where SharedObject keeps its .sol files: the browser's localStorage by default, AS3's own. */
@@ -620,6 +623,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.timers = new Timers(
       this,
       options.realTime === undefined ? defaultClock() : options.realTime,
+      options.hostClock ?? null,
     );
     if (options.scriptTimeout !== undefined) {
       this.rt.scriptTimeout = options.scriptTimeout;
@@ -1296,7 +1300,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.clips = clips.filter((clip) => !this.removed(clip));
       // The timers due come with the frame, once its clips have played on and before its actions
       // run, those they queue then after its own (Flash Player 32).
-      this.timers.fire();
+      this.timers.withFrame();
       // A load's onLoadInit after the frame's actions of what it loaded and those their gotos
       // queued, as adl runs them: a first frame that sends a clip to a frame that stops it has
       // stopped it before onLoadInit can send it on (Ruffle queues onLoadInit before those).
@@ -1384,6 +1388,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // What the events since the last pass removed is gone for what comes now (Flash Player 32).
     this.dropPending();
     this.network();
+    this.lookAtTimers();
+  }
+
+  /** Between frames: the timers due by the real clock fire. */
+  lookAtTimers(): void {
     if (this.halted || !this.loaded || this.realm.timers.size === 0) {
       return;
     }

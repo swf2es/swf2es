@@ -20,6 +20,7 @@ import {
   sharedMovie,
   soundMovie,
   stageMovie,
+  timerMovie,
   unloadMovie,
 } from "../../../avm1-lifecycle.ts";
 import { bare } from "../../../player/cases.ts";
@@ -48,11 +49,15 @@ const audio: AudioHost = {
   },
 };
 
-async function play(movie: Uint8Array, url = "http://example.test/swf/main.swf") {
+async function play(
+  movie: Uint8Array,
+  url = "http://example.test/swf/main.swf",
+  realTime: (() => number) | null = null,
+) {
   const lines: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
-    realTime: null,
+    realTime,
     url,
     audio,
     fetch: async () => ({ bytes: movie, status: 200, headers: [] }),
@@ -92,6 +97,29 @@ test("a loaded movie's clips are scrolled as the AS3 player renders", { skip }, 
     p.control("load");
     await p.until("avm1:scroll set 50");
     await p.until("avm1:scroll 15 (x=20, y=10, w=15, h=12)");
+  } finally {
+    p.player.destroy();
+  }
+});
+
+test("a loaded movie's short timers fire between the player's frames, one once a call", {
+  skip,
+}, async () => {
+  let now = 0;
+  const p = await play(timerMovie(), undefined, () => now);
+  try {
+    p.control("load");
+    const counts: number[] = [];
+    for (let i = 0; i < 160; i++) {
+      await p.scripting.settled();
+      const before = p.lines.length;
+      now += 1000 / 60;
+      p.player.advance(1000 / 60);
+      counts.push(p.lines.slice(before).filter((line) => line === "t").length);
+    }
+
+    // Flash's 60 a second, not one a frame.
+    assert.match(counts.slice(-120).join(""), /^1{120}$/);
   } finally {
     p.player.destroy();
   }

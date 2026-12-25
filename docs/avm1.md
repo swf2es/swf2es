@@ -1450,31 +1450,50 @@ selection with the focus; Selection's indices are the focused field's,
 
 ### Time and the script timeout
 
-The timers of `setInterval` and `setTimeout` run by the player's clock,
-every interval of at least 10 ms (Ruffle's minimum), with ids from 1.
-They fire the earliest first, with the root's clip as target, at most 10
-a pass (Ruffle's `MAX_TICKS`; Flash Player 32 fires all that are due, an
-interval once). A method's timer on a clip, a button or a field calls
-what is at its path as it fires, another put there since among them, and
-stops for good where nothing is (Flash 32); one without the method then
-is passed over. adl fires an interval shorter than a frame several times
-a frame, by its clock (the `avm1-timers` cases trace what does not
-depend on the host's timing). With `realTime: null`, as the tests have
-it, a frame's duration passes after each frame's actions, a 60th of a
-second at a time, as often as Flash Player 32 looks for timers that are
-due. `getTimer` gives whole ms since the start: on that frame clock,
-which stands still through a frame, a script asking again and again sees
-a ms pass every fifth call from the twentieth, as Ruffle has it, so a
-wait for it ends.
+The timers of `setInterval` and `setTimeout` go by the player's clock,
+with ids from 1 and an interval of at least 10 ms (Ruffle's minimum).
+Flash Player 32 looks at them some 60 times a second, and in each look
+fires each one that is due once, in the order they were set, however many
+there are and whichever fell due first; Ruffle does the same now. One set
+in a look waits for the next, so a `setTimeout(f, 0)` that sets itself
+again runs once a look, and one cleared in it does not fire. The times a
+timer missed while a script or a hidden page held the player are lost, not
+caught up with. What was measured, by a 1 ms timer that notes each look, at
+2, 12, 24, 25 and 30 frames a second:
 
-A timer whose interval is shorter than a frame comes between frames; one
-as long as a frame or longer comes only with one, the first it is due by,
-even while shorter ones fire in between (Flash Player 32 at 10, 25 and 30
-frames a second, `setTimeout` as `setInterval`: at 10, one of 99 ms came
-between frames 24 times of 24 and one of 100 ms never). With a frame, the
-timers due fire once its clips have played on and before its actions run,
-so a clip one attaches plays on from the next frame, and what they queue
-runs after the frame's own actions.
+- A timer shorter than a frame comes in any look, between frames or with
+  one, and keeps its own beat: 20 ms come 49 times a second, though the
+  looks are 17 ms apart, 33 ms 30 times and 10 ms in every look.
+- One as long as a frame or longer comes only with a frame, the first it is
+  due by, and counts from there again (`setTimeout` as `setInterval`): at 12
+  frames a second, one of 100 ms comes every second frame, 6 times a second,
+  not 10. With a frame, the timers fire once its clips have played on and
+  before its actions run, so a clip one attaches plays on from the next
+  frame, and what they queue runs after the frame's own actions. Beside a
+  shorter timer, one of exactly a frame comes between frames at times.
+- A timer counts from the time it is set, not from its frame's or from when
+  the timer that set it was due.
+
+Player.advance is the look here: a frame's, or the call's own where it plays
+none, 60 a second on most displays, more on a faster one, where a 10 ms
+timer then comes up to 100 times a second. A timer as long as a frame goes
+by the time its frame fell due, not by the call's, which comes up to a
+display's frame after it, so one of exactly a frame's length comes once in
+every frame. In Flash it is never twice either, but misses frames by the
+jitter of its own looks: 40 ms at 25 frames a second come in 61 of 100, 25 at
+40 in 50 and 50 at 20 in 70. For the same reason, one a little longer than a
+frame comes in every second frame here, where Flash has it in some more (34
+ms at 30: 15 a second, Flash 19). An AVM1 movie in an AS3 one goes by the
+AS3 player's time and has the same looks (`HostClock`, `Timers.fired`).
+With `realTime: null`, as the tests have it, a frame's duration passes after
+each frame's actions, a look each 60th of a second.
+
+A method's timer on a clip, a button or a field calls what is at its path
+as it fires, another put there since among them, and stops for good where
+nothing is (Flash 32); one without the method then is passed over.
+`getTimer` gives whole ms since the start: on the frame clock, which stands
+still through a frame, a script asking again and again sees a ms pass every
+fifth call from the twentieth, as Ruffle has it, so a wait for it ends.
 
 The timers due at once run one after another, and then, not after each,
 what they queued: the frame actions of the clips they attached or sent to

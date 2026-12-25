@@ -89,12 +89,18 @@ const TWO_RUNS: Record<string, string> = {
 };
 
 /**
- * The tests played a frame more than their test.toml says: their last
- * setInterval, longer than a frame, falls due as the last frame's time is
- * over, where Ruffle fires it; in Flash it comes with the next frame (24
- * times of 24 at their rate and intervals in Flash Player 32).
+ * The tests played a frame more than their test.toml says, as Flash Player
+ * 32 takes longer over the same trace. The last setInterval of the first
+ * two, longer than a frame, falls due as the last frame's time is over,
+ * where Ruffle fires it; in Flash it comes with the next frame (24 times of
+ * 24 at their rate and intervals). The third wants seven calls of the
+ * shortest interval, and at its 10 frames a second Flash makes six a frame.
  */
-const FRAME_MORE = new Set(["avm1/loadmovie_var_persistence", "avm1/string_paths_eval2"]);
+const FRAME_MORE = new Set([
+  "avm1/loadmovie_var_persistence",
+  "avm1/string_paths_eval2",
+  "avm1/timer_run_actions",
+]);
 
 /**
  * The subset of TOML test.toml uses: tables, arrays of tables, and keys

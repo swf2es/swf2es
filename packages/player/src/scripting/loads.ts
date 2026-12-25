@@ -203,6 +203,17 @@ export class Loads {
     }
   }
 
+  /** Between frames: the AVM1 movies' timers, which wait as AS3's do while a frame is held. */
+  lookAtAvm1Timers(): void {
+    if (this.s.timers.held) {
+      return;
+    }
+
+    for (const movie of this.avm1Movies.values()) {
+      movie.vm.lookAtTimers();
+    }
+  }
+
   /**
    * The frame over: the movies unloaded in it go, or, listening, are kept
    * stopped; those kept go once nothing keeps them.
@@ -1531,6 +1542,7 @@ export class Loads {
         localConnections: s.localConnections,
         deferLocal: (deliver) => this.deferLocal(deliver),
         realTime: s.timers.realTime,
+        hostClock: s.timers.host,
         platform: s.platform,
         screenCapabilities: s.screenCapabilities,
         debugger: s.rt.debugger,

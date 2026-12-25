@@ -234,11 +234,11 @@ export class Timers {
     }
 
     this.spin.settle();
-    this.host.at = this.host.called();
+    this.host.passBegins();
     try {
       this.fireDue(this.host.at, Number.NaN, frameMs, true);
     } finally {
-      this.host.at = Number.NaN;
+      this.host.frameAt(Number.NaN, Number.NaN);
     }
   }
 

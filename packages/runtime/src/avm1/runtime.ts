@@ -23,6 +23,7 @@ import {
 import { caught, enterTry, enterWith, leave, returned, scopes } from "./control.js";
 import { Avm1Throw, BASE_REMOVED, Disabled, Halt, NotYet, TimedOut } from "./errors.js";
 import { Avm1Super, argumentsOf, ScriptFunction, superOf } from "./functions.js";
+import type { Look } from "./globals/timers.js";
 import type { Host, Target } from "./host.js";
 import { extend, implementsOp, instanceOf } from "./inheritance.js";
 import {
@@ -87,9 +88,6 @@ export {
   TimedOut,
   type Units,
 };
-
-/** The most timers a pass fires, as Ruffle's MAX_TICKS: a timer far behind catches up over frames. */
-const MAX_TICKS = 10;
 
 /** A module's default export. */
 export type Factory = (rt: Runtime) => Blocks;
@@ -1255,27 +1253,28 @@ export class Runtime {
   }
 
   /**
-   * Fire the timers of an interval below `limit` due by `time` on the
-   * player's clock, the earliest first, at most `MAX_TICKS` of them, each in
-   * the activation `cx` gives (the root's) and through `run`, which does the
-   * player's own work around it; while one runs, the clock reads its time.
+   * Fire the timers due in `look`, each once, in the order they were set,
+   * each in the activation `cx` gives (the root's) and through `run`, which
+   * does the player's own work around it. One set by another waits for the
+   * next look, and one another clears does not fire (Flash Player 32).
    */
   fireTimers(
-    time: number,
-    limit: number,
+    look: Look,
     version: number,
     cx: () => Activation | null,
     run: (callback: () => void) => void,
   ): void {
     const timers = this.realm.timers;
-    for (let ticks = 0; ticks < MAX_TICKS && !this.disabled; ticks++) {
-      const timer = timers.due(time, limit);
-      if (timer === null) {
+    for (const timer of timers.due(look)) {
+      if (this.disabled) {
         break;
       }
 
-      timers.now = timer.due;
-      timers.fired(timer);
+      if (timer.gone) {
+        continue;
+      }
+
+      timers.fired(timer, look);
       // A method's clip is the one at its path now, another put there since among them; where
       // none is, the timer stops for good (Flash 32; Ruffle stops it once the first is gone).
       const { callback, method, args } = timer;
@@ -1300,8 +1299,6 @@ export class Runtime {
         }
       });
     }
-
-    timers.now = time;
   }
 
   /** A new object, as `{}` makes one: what the player gives a clip until clips have their class. */

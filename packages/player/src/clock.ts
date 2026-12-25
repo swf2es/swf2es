@@ -181,6 +181,8 @@ export class HostClock {
   private host = Number.NaN;
   /** elapsed() when `host` last moved, to tell the time between calls. */
   private hostReal = 0;
+  /** current() as the frame or the pass that runs began. */
+  private began = 0;
   /**
    * The time of the frame or the between-frames pass that runs, which a
    * timer started in it counts from; NaN outside. A frame's is the call's
@@ -218,6 +220,21 @@ export class HostClock {
     return time + this.lead(real);
   }
 
+  /** The time of the look that runs, a frame's or one between frames. */
+  lookAt(): number {
+    return Number.isNaN(this.at) ? this.current() : this.at;
+  }
+
+  /** How long the frame or the pass that runs has run, in ms. */
+  ran(): number {
+    return this.current() - this.began;
+  }
+
+  /** The time now, in a frame or a pass as long after its time as it has run. */
+  now(): number {
+    return Number.isNaN(this.at) ? this.current() : this.at + this.ran();
+  }
+
   /** The time of the host's last call. */
   called(): number {
     const real = this.elapsed();
@@ -241,6 +258,13 @@ export class HostClock {
     const lead = off ? 0 : this.lead(this.elapsed());
     this.at = off ? Number.NaN : this.host - slot + lead;
     this.grid = off ? Number.NaN : this.host - slot - rest + lead;
+    this.began = off ? 0 : this.current();
+  }
+
+  /** A pass between frames begins, at the time of the host's call: frameAt with NaN ends it. */
+  passBegins(): void {
+    this.at = this.called();
+    this.began = this.current();
   }
 }
 
