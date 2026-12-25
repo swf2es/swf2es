@@ -3188,6 +3188,29 @@ trace("registered " + Object.registerClass("clip", C));`;
   );
 }
 
+// The scales and rotation of duplicateMovieClip's copies, avm1/duplicate-transform.as,
+// of clips a script scaled and turned and of ones a timeline placed so.
+function avm1DuplicateTransform(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/duplicate-transform.as", import.meta.url), "utf8");
+  const placed = (depth: number, name: string, [a, b, c, d]: number[]) =>
+    w.place({ depth, character: 2, name, matrix: { a, b, c, d, tx: 200, ty: 100 } });
+  return avm1Swf(
+    version,
+    [
+      square(1, 0x3366cc, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]),
+      w.exportAssets([[2, "box"]]),
+    ],
+    [
+      [
+        placed(1, "placed", [0.5, 0.5, -1, 1]),
+        placed(2, "skewed", [1, 0.25, -0.5, 1]),
+        as1(source, version),
+      ],
+    ],
+  );
+}
+
 // What DefineLocal, DefineLocal2 and Delete2 do in a SWF of `version`,
 // avm1/locals.as, then in a catch, whose variable is an object's of its own
 // over the function's variables or the timeline's, and with a
@@ -5955,6 +5978,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[8, 15].map(
+    (version): PlayerCase => ({
+      name: `avm1-duplicate-transform-swf${version}`,
+      swf: avm1DuplicateTransform(version),
+      traced: true,
+      frames: 1,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7, 8, 15].map(
     (version): PlayerCase => ({
       name: `avm1-locals-swf${version}`,

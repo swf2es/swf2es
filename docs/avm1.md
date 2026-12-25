@@ -1120,7 +1120,12 @@ the corpus, where it is not what Ruffle does:
   and `_yscale` give back the percentage set, so integer steps reach
   exact ends (`avm1-scale-ramp`), and one of 32768 times or more, either
   way, draws at -32768;
-  `_rotation` is set modulo 360 into -180 to 180; `_width` and `_height`
+  `_rotation` is set modulo 360 into -180 to 180; a clip that got its
+  matrix whole, from a place or as a `duplicateMovieClip`'s copy, reads
+  the lengths of its columns and the first one's angle, so the copy of a
+  clip set to 150, 75 and 45 degrees reads 150.00124076489,
+  75.0006203824452 and 45, and of one set to -100, 100 and 180 degrees
+  (`avm1-duplicate-transform-swf*`); `_width` and `_height`
   are the bounds through the clip's matrix with each corner rounded to
   twips, and set over a base, the content's own bounds turned by the
   clip's rotation, unscaled, in whole twips: the side set scales to the
@@ -2314,7 +2319,15 @@ AVM1, so nothing is expected from it.
   and `cacheAsBitmap`.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
   no text field's properties. AVM1 does not expose `Stage.displayState`,
-  nor MovieClip's undocumented `beginMeshFill`.
+  nor MovieClip's undocumented `beginMeshFill`. What a clip reads of a
+  matrix it got whole differs in small ways: the angle Flash works out
+  is up to 0.0004 degrees from the true one, which is what is read here;
+  a main movie up to SWF 7 rounds the scales to 65536ths, in the clips
+  of its own SWF and of loaded ones up to 7 (Flash Player 32); and a
+  column of no length reads as turned by 90 degrees. In a SWF 8, setting
+  `transform.matrix` leaves `_xscale`, `_yscale` and `_rotation` as they
+  were, and the next of them set makes the matrix from those; here, as
+  in Flash from SWF 9, they are read from the new matrix.
   Scale mode, alignment and resize events are shared with the host for
   AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.

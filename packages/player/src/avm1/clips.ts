@@ -144,7 +144,9 @@ export class ScriptClips {
       return null;
     }
 
-    child.matrix = { ...d.matrix };
+    // Taken apart as any matrix set whole: the copy's scales are the columns' lengths, whatever
+    // percentages the source was given (Flash Player 32 and adl).
+    child.setMatrix(d.matrix);
     child.colorTransform = d.colorTransform === null ? null : { ...d.colorTransform };
     const native = nativeOf(d);
     if (native !== null && native.handlers !== null) {
