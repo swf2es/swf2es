@@ -1260,13 +1260,7 @@ export class Runtime {
    * (the root's), `after` running what each queued; while one runs, the
    * clock reads its time.
    */
-  fireTimers(
-    time: number,
-    version: number,
-    cx: () => Activation | null,
-    after: () => void,
-    removed: (object: Avm1Object) => boolean,
-  ): void {
+  fireTimers(time: number, version: number, cx: () => Activation | null, after: () => void): void {
     const timers = this.realm.timers;
     for (let ticks = 0; ticks < MAX_TICKS && !this.disabled; ticks++) {
       const timer = timers.due(time);
@@ -1276,21 +1270,23 @@ export class Runtime {
 
       timers.now = timer.due;
       timers.fired(timer);
-      // A method's object a removed clip: the timer stops, as Ruffle has it.
-      if (timer.method !== null && removed(timer.callback)) {
+      // A method's clip is the one at its path now, another put there since among them; where
+      // none is, the timer stops for good (Flash 32; Ruffle stops it once the first is gone).
+      const { callback, method, args } = timer;
+      const object = method === null || !callback.display ? callback : callback.display.live();
+      if (object === null) {
         timers.remove(timer.id);
         continue;
       }
 
       const activation = cx();
       if (activation !== null) {
-        if (timer.method === null) {
+        if (method === null) {
           this.call(activation, () => {
-            invoke(timer.callback, undefined, timer.args, version);
+            invoke(callback, undefined, args, version);
           });
         } else {
-          const { callback, method, args } = timer;
-          this.callMethod(activation, callback, method, args, version, undefined, false);
+          this.callMethod(activation, object, method, args, version, undefined, false);
         }
       }
 

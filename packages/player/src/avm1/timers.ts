@@ -7,7 +7,7 @@
 // ruffle): MIT OR Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle
 // contributors.
 import { SpinClock } from "../clock.js";
-import { MovieClip } from "../display/display.js";
+import type { MovieClip } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
 
 /** The ms in a frame of the SWF's rate. */
@@ -135,10 +135,6 @@ export class Timers {
       () => {
         movie.queue.run();
         movie.eventPictured();
-      },
-      (object) => {
-        const target = object.display?.target;
-        return target instanceof MovieClip && movie.removed(target);
       },
     );
   }

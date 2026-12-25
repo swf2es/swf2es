@@ -253,11 +253,12 @@ function textExtent(
   const layout = field.layout;
   const first = layout.lines[0];
   const out = new avm1.Avm1Object();
-  avm1.set(out, "ascent", (first?.ascent ?? 0) / 20, version);
-  avm1.set(out, "descent", (first?.descent ?? 0) / 20, version);
+  // for..in lists the newest first: in Flash's order of them.
   avm1.set(out, "width", layout.width / 20, version);
   avm1.set(out, "height", layout.height / 20, version);
-  avm1.set(out, "textFieldHeight", field.height, version);
   avm1.set(out, "textFieldWidth", field.width, version);
+  avm1.set(out, "textFieldHeight", field.height, version);
+  avm1.set(out, "ascent", (first?.ascent ?? 0) / 20, version);
+  avm1.set(out, "descent", (first?.descent ?? 0) / 20, version);
   return out;
 }

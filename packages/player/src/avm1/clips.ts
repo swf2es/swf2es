@@ -19,14 +19,16 @@ import {
 } from "../display/display.js";
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, DEPTH_BIAS, give, nativeOf } from "./globals/MovieClip.js";
+import { ClipNative, DEPTH_BIAS, give, MAX_DEPTH, nativeOf } from "./globals/MovieClip.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
 import { NO_HANDLERS } from "./swf.js";
 
-/** The highest timeline depth scripts place at, 2^31 - 16777220, as Ruffle has it. */
-const MAX_DEPTH = 2130706428;
-/** The depth from which removeMovieClip removes nothing. */
-const MAX_REMOVE_DEPTH = 2130706416;
+/**
+ * The timeline depth from which removeMovieClip in code of `version`
+ * removes nothing: a script's 1048576 up to SWF 8, 2130690032 from 9
+ * (Flash 32; the corpus's remove_movie_clip is a SWF 15).
+ */
+const maxRemoveDepth = (version: number) => (version < 9 ? 1048576 + DEPTH_BIAS : 2130706416);
 
 /** The blocks of a clip's construct events. */
 export function constructBlocks(native: ClipNative): number[] {
@@ -168,17 +170,16 @@ export class ScriptClips {
 
   /**
    * removeMovieClip and RemoveSprite: `d` removed, where it is at a depth
-   * scripts place at (a timeline's clip swapped there too), as Flash
-   * removes only those.
+   * code of `version` removes from (a timeline's clip swapped there too).
    */
-  remove(d: DisplayObject): void {
+  remove(d: DisplayObject, version: number): void {
     const parent = this.movie.levelOf(d) !== null ? null : d.parent;
     const depth = d.depth;
     if (
       !(parent instanceof Container) ||
       depth === null ||
       depth < DEPTH_BIAS ||
-      depth >= MAX_REMOVE_DEPTH ||
+      depth >= maxRemoveDepth(version) ||
       this.movie.removed(d)
     ) {
       return;

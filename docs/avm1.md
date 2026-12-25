@@ -1155,9 +1155,11 @@ the corpus, where it is not what Ruffle does:
   has it, and a SWF 4's functions run as a SWF 5's (`V5`).
 - A clip compares as NaN with anything, Less2 and Greater giving
   undefined, and a clip as `__resolve` is skipped as a primitive is.
-  Equals2 and StrictEquals take two clip references as equal where they
-  reach the same clip now; one that reaches none equals no other
-  reference, nor undefined.
+  Equals2 and StrictEquals compare two references to clips, buttons or
+  fields by the paths of what they reach now, in the case they are
+  written: two of one name under one parent are equal, whatever their
+  depths, and so are any two that reach nothing, though not to undefined
+  (Flash 32).
 - `gotoAndStop` takes a whole number as a frame, anything else as a
   frame's number or label, after a path's last `:` or `.` (`b:start`),
   labels in any ASCII case; a frame past the last goes there, its
@@ -1193,7 +1195,8 @@ the corpus, where it is not what Ruffle does:
   `localToGlobal` and `globalToLocal` work in twips, rounding as
   Flash's matrices do; `getBounds` of nothing is 6710886.35 each way, and
   in another clip's space 6710886.4 for good once code of SWF 8, or any
-  code under a root of SWF 8, has called `getBounds` or `getRect`.
+  code under a root of SWF 8, has called `getBounds` or `getRect`. What
+  either gives has no prototype, so no `valueOf`, and is `==` to null.
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
   off by a few twips.
 
@@ -1275,10 +1278,15 @@ the corpus, where it is not what Ruffle does:
   queued by then run, before the code goes on (Ruffle runs them only in
   the queue's order).
 - `removeMovieClip` and RemoveSprite remove only what is at a script's
-  depths, below Ruffle's 2130706416 (a timeline's clip swapped there
-  too); `attachMovie`, `duplicateMovieClip` and CloneSprite place at a
-  script's depths up to 2130706428, and `createEmptyMovieClip` anywhere,
-  its depth wrapped as an int. CloneSprite takes its depth as it is,
+  depths from 0 (a timeline's clip swapped there too) to 1048575 in code
+  up to SWF 8, whatever the main SWF's version, and to 2130690031 from 9
+  (Ruffle has the latter for all); `attachMovie`, `duplicateMovieClip` and
+  CloneSprite place at timeline depths up to 2130706428, a script's
+  2130690044, and `createEmptyMovieClip` anywhere, its depth wrapped as
+  an int, which `getDepth` reads back whole. `swapDepths` moves no clip to
+  or from a depth outside -16384 to 2130690044, and `getInstanceAtDepth`
+  and `getNextHighestDepth` pass by what is above it, though not what
+  wrapped (Flash 32). CloneSprite takes its depth as it is,
   which Flash's compiler biases.
 - A clip removed with an `unload` handler, a clip event's or an
   `onUnload` anywhere on its object, or with such a clip in it, gets its
@@ -1435,7 +1443,10 @@ The timers of `setInterval` and `setTimeout` run by the player's clock,
 every interval of at least 10 ms (Ruffle's minimum), with ids from 1.
 They fire between frames, the earliest first, with the root's clip as
 target and what they queued run after them, at most 10 a pass (Ruffle's
-`MAX_TICKS`); a method's on a removed clip stops its timer. adl fires an
+`MAX_TICKS`). A method's timer on a clip, a button or a field calls what
+is at its path as it fires, another put there since among them, and
+stops for good where nothing is (Flash 32); one without the method then
+is passed over. adl fires an
 interval shorter than a frame several times a frame, by its clock (the
 `avm1-timers` cases trace what does not depend on the host's timing).
 With `realTime: null`, as the tests have it, a frame's duration passes
@@ -1873,7 +1884,8 @@ AVM1): the parser's statuses are Flash 8's list (an unclosed element -9,
 an end tag of an element further up -9 and closes those within it, an
 unquoted value -6, an unterminated one -8, any `<?` but the declaration
 -6); `<!x>` is an element; attributes need no space between them and
-keep a name's first value; `&nbsp;` decodes, and `&#0;` is nothing; the
+keep a name's first value; `&nbsp;` decodes, and `&#0;` ends its text;
+`ignoreWhite` drops text written as whitespace, not CDATA or `&#32;`; the
 declaration and DOCTYPE are found in any case and toString writes them
 first; `new XML(undefined)` parses nothing; an `XMLNode` without a type
 and a value is no node; and the prototypes' properties are in Flash's
