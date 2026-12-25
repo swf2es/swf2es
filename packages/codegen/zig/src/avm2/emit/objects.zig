@@ -589,8 +589,15 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
             try refs.poolString(em, a);
             try out.text(")");
         },
-        .dxnslate, .checkfilter => {
-            try out.text(if (op == .dxnslate) "rt.setDefaultXmlNamespace(" else "rt.checkFilter(");
+        .dxnslate => {
+            try out.text("rt.setDefaultXmlNamespace(");
+            try em.reg(src);
+            try out.text(")");
+        },
+        .checkfilter => {
+            // It leaves the value it checks, which its register may not hold: a local's is a copy.
+            try em.assign(i, false);
+            try out.text("rt.checkFilter(");
             try em.reg(src);
             try out.text(")");
         },
