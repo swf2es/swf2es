@@ -106,6 +106,8 @@ function fontFamily(font: string): string[] {
 /** A device font's metrics at a size, in pixels: an advance for each character, the ascents and descents. */
 export interface DeviceMetrics {
   advance(char: string): number;
+  /** How far below the baseline a character's ink reaches, in pixels; infinite where not known. */
+  inkBelow(char: string): number;
   /** The face's own, as the host has it, which its runs are rasterized by. */
   ascent: number;
   descent: number;
@@ -229,6 +231,7 @@ export function deviceMetrics(
   const box = c && css ? c.measureText(css, "Mg", 0) : null;
   if (c && css && box) {
     const widths = new Map<string, number>();
+    const inks = new Map<string, number>();
     let average: number | undefined;
     const ascent = box.fontBoundingBoxAscent ?? size * 0.9;
     const descent = box.fontBoundingBoxDescent ?? size * 0.2;
@@ -245,6 +248,19 @@ export function deviceMetrics(
         }
 
         return w;
+      },
+      // Apart from the widths: only text that overruns its field asks, and layout asks for the
+      // widths of every character.
+      inkBelow: (char) => {
+        let below = inks.get(char);
+        if (below === undefined) {
+          below = c.measureText(css, char, 0)?.actualBoundingBoxDescent ?? Number.POSITIVE_INFINITY;
+          if (char.length === 1) {
+            inks.set(char, below);
+          }
+        }
+
+        return below;
       },
       get averageWidth() {
         if (average === undefined) {
@@ -266,6 +282,7 @@ export function deviceMetrics(
   } else {
     metrics = {
       advance: () => size / 2,
+      inkBelow: () => Number.POSITIVE_INFINITY,
       averageWidth: size / 2,
       ascent: size * 0.9,
       descent: size * 0.2,

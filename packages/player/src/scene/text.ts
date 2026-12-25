@@ -9,6 +9,7 @@ import type { shapeLayers } from "../display/shapes.js";
 import { same } from "../display/value-lists.js";
 import { type DeviceItem, deviceMetrics } from "../text/fonts.js";
 import { GUTTER, type LaidChar, shownLines, type TextLayout } from "../text/layout.js";
+import { plainText } from "./device-glyphs.js";
 
 /**
  * Steps of a canvas pixel a text pixel that device text is placed at: a
@@ -260,7 +261,14 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
     height: o.textClipBottom(first) - GUTTER / 20,
   };
   const top = (dy + layout.lines[first].y) / 20;
-  if (overruns(inner, left / 20, top, (right - left) / 20, bottom / 20 - top)) {
+  const height = bottom / 20 - top;
+  const width = (right - left) / 20;
+  // A clip ends the draw the texts around it share. A field a pixel or two lower than its line,
+  // as many are, needs none while no ink is down there.
+  if (
+    overruns(inner, left / 20, top, width, height) &&
+    overruns(inner, left / 20, top, width, Math.min(height, inkBottom(items, textFrom) - top))
+  ) {
     omitted.clip = {
       x: inner.left,
       y: inner.top,
@@ -273,6 +281,35 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
 
   caret(o, items);
   return items;
+}
+
+/**
+ * How far down the ink of a field's text, items[from] on, may reach, in
+ * the text's pixels, a pixel more than measured for its anti-aliasing;
+ * infinite where that is not known a character at a time: an embedded
+ * font's outlines, and runs a browser shapes.
+ */
+function inkBottom(items: readonly TextItem[], from: number): number {
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (let i = from; i < items.length; i++) {
+    const item = items[i];
+    if (item.kind === "underline") {
+      bottom = Math.max(bottom, item.y + item.height);
+      continue;
+    }
+
+    if (item.kind !== "device" || !plainText(item.text)) {
+      return Number.POSITIVE_INFINITY;
+    }
+
+    const metrics = deviceMetrics(item.family, item.size, item.bold, item.italic, item.provider);
+    for (let k = 0; k < item.text.length; k++) {
+      const below = Math.max(0, metrics.inkBelow(item.text[k]));
+      bottom = Math.max(bottom, item.top + item.ascent + below + 1);
+    }
+  }
+
+  return bottom;
 }
 
 /**

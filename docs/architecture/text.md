@@ -76,6 +76,13 @@ monospace system font (Tahoma, Verdana, Consolas), which gets one of its
 kind. A list of names with commas is as many fonts, the first there is
 taken. Each underlined run draws a rule in its text colour, including under spaces.
 
+The inner clip ends the draw that the texts around a field share, so a field
+of device text gets one only where its ink may cross the edge: an authored
+field is often a pixel lower than its line, whose last row most letters
+leave empty. The ink is measured a character at a time and taken a pixel
+larger; embedded glyphs, shaped runs, underlines in that row and lines too
+wide are clipped by the line's box as before.
+
 A field whose `antiAliasType` is advanced has its embedded glyphs drawn
 as Flash's Saffron draws them (`scene/advanced.ts`, `text/saffron.ts`
 and the renderer's glyph program), all of a field's as one geometry of
