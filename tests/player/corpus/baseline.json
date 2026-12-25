@@ -504,7 +504,7 @@
   "avm1/removed_clip_halts_script": {"matched":15,"lines":15,"traced":15,"error":null},
   "avm1/removed_target_clip_scope": {"matched":35,"lines":35,"traced":35,"error":null},
   "avm1/resolve_different_root": {"matched":2,"lines":2,"traced":2,"error":null},
-  "avm1/rewind_depth": {"matched":29,"lines":30,"traced":30,"error":null},
+  "avm1/rewind_depth": {"matched":30,"lines":30,"traced":30,"error":null},
   "avm1/root_button_mode": {"matched":10,"lines":10,"traced":10,"error":null},
   "avm1/root_global_parent": {"matched":6,"lines":6,"traced":6,"error":null},
   "avm1/root_onload": {"matched":1,"lines":1,"traced":1,"error":null},
