@@ -352,7 +352,11 @@ its value on the stack.
 Local variables live on the activation object, since `eval` and
 `GetVariable` of a computed name can reach them; `arguments` and
 `super`, which most functions never read, are made on it as a lookup
-first misses them (`Avm1Object.lazy`).
+first misses them (`Avm1Object.lazy`). One that `DefineLocal` made is
+DontDelete, a function's named function from SWF 6 too: `Delete2` of it
+gives false and leaves it, in a function that closes over it as well. A
+parameter without a register, and what code sets on the activation object
+as a function's `this`, can be deleted.
 
 What adl traces of them at SWF 5 to 10 (the `avm1-functions-swf*` player
 cases), where it is not what Ruffle does:
@@ -371,11 +375,13 @@ cases), where it is not what Ruffle does:
   SWF 5 function runs above the clip of its `this`, or else of its
   caller's target, as Flash 5 did, its variables not found reaching the
   timeline (`counter()` of a SWF 5 counts on the root). A SWF 5
-  function's named `DefineFunction` defines it on that clip, not as a
-  local variable, which `DefineLocal` still makes.
+  function's named `DefineFunction` sets it as a variable is set, on that
+  clip where neither a local variable nor a With's object has the name,
+  where `DefineLocal` still makes a local variable.
 - `arguments` is an array of the arguments, `callee` and `caller`
   DontEnum on it, `caller` the function that called, null from a block; a
-  new one each call, not tied to the parameters. `Delete2` removes it.
+  new one each call, not tied to the parameters. `Delete2` removes it,
+  but not `super`.
 - `super` is made where a method is called on an object: by
   `CallMethod`, `new`, a getter or setter, `Function.call` and `apply`; a
   function called by name has none, and a SWF 5 none at all (Ruffle makes
@@ -441,9 +447,14 @@ activation of its own:
   in another in a frame's code, 12 in a function's from SWF 6 (its
   activation object is one more), but 13 in a SWF 5 function's, and fewer
   in a function that closes over Withs or a catch. Ruffle has no limit.
-- `DefineLocal` in a With's body defines the variable on the scope under
-  the With's object where the object lacks it, as in Ruffle; `SetVariable`
-  sets it where the chain has it, else on the timeline.
+- `DefineLocal` in a With's body defines a function's local variable,
+  whatever the With's object has: a read in the body still finds the
+  object's. A timeline's is set as a variable is: on the first With's
+  object that has the name itself, as a display property or by a setter
+  it inherits, else on the clip (the `avm1-locals-swf*` cases, and Flash
+  Player 32; Ruffle sets both on the With's object where it has the
+  name). `DefineLocal2` makes a local variable the function does not have
+  yet, and a timeline's only where the name is nowhere on the chain.
 - A catch into a variable makes an object for it, held over the catch
   body above the chain, as a With's object is (Ruffle sets the variable
   as SetVariable does): the variable is gone after the catch, an outer
@@ -690,8 +701,10 @@ though a SetVariable path in a timeline's code takes no `this`: adl sets
 nothing for `this.x` there, where a function's sets it. adl keeps a
 frame's `this` as a variable that `Delete2` can remove, which is not
 reproduced. A variable set without a path goes where the chain has it,
-else on the target's clip; `DefineLocal` defines it on the top scope, at
-a frame's level the clip.
+else on the target's clip; `DefineLocal` makes a function's local
+variable, and sets a timeline's so. `Delete2` takes the first object on
+the chain that has the name itself, a DontDelete one stopping it, and
+passes over one that inherits it or has a child of the name.
 
 ### Builtins
 
@@ -2284,6 +2297,12 @@ AVM1, so nothing is expected from it.
   of a SWF without imports run in the order of their tags in Flash (adl),
   and here all the `initialize` events first; a key's go to the clips the newest first in
   Flash Player 32's plug-in, and here the lowest first, as in Ruffle.
+- **Scopes.** `SetVariable` in a With's body whose object only inherits a
+  plain value of the name sets it on that object, where Flash (adl and
+  Flash Player 32) goes on to the next scope, as `DefineLocal` on a
+  timeline does here: `with (clip) { enabled = false; }` sets the
+  timeline's `enabled` there. XML's `ignoreWhite` and `contentType`, which
+  an XML takes itself in Flash, are plain values here.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. Embedded video, `NetStream` playback

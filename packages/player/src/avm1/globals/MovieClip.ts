@@ -856,6 +856,10 @@ export class ClipNative implements avm1.DisplayNative {
     return avm1.ABSENT;
   }
 
+  hasProperty(name: string): boolean {
+    return name.charCodeAt(0) === 0x5f && BY_NAME.has(asciiLower(name));
+  }
+
   set(name: string, value: Value, version: number): boolean {
     if (name.charCodeAt(0) !== 0x5f) {
       return false;

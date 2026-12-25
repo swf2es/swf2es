@@ -3188,6 +3188,61 @@ trace("registered " + Object.registerClass("clip", C));`;
   );
 }
 
+// What DefineLocal, DefineLocal2 and Delete2 do in a SWF of `version`,
+// avm1/locals.as, then in a catch, whose variable is an object's of its own
+// over the function's variables or the timeline's, and with a
+// DefineFunction2's parameter that has no register.
+function avm1Locals(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/locals.as", import.meta.url), "utf8");
+  const erased = (name: string) => concat(op("Delete2", lit(name)), lit(" "), getVar(name));
+  const caught = tryDo(
+    "e",
+    [throwOf(lit("thrown"))],
+    [
+      local("e", lit("var")),
+      local("in", lit("var")),
+      traceOf(concat(lit("catch "), getVar("e"), lit(" "), getVar("in"))),
+      traceOf(concat(lit("erase in "), erased("in"))),
+      traceOf(concat(lit("erase e "), erased("e"))),
+    ],
+    null,
+  );
+  const after = traceOf(concat(lit("after "), getVar("e"), lit(" "), getVar("in")));
+  const clip = avm1Sprite(3, [[w.place({ depth: 1, character: 2, name: "kid" })]]);
+  return avm1Swf(
+    version,
+    [square(1, 0x3366cc, 200), avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]), clip],
+    [
+      [
+        w.place({ depth: 1, character: 3, name: "clip" }),
+        as1(source, version),
+        block(
+          defineFn("catches", [], caught, after),
+          drop(callFunction("catches")),
+          caught,
+          after,
+          ...(version >= 7
+            ? [
+                defineFn2(
+                  "registers",
+                  2,
+                  0,
+                  [
+                    ["p", 1],
+                    ["q", 0],
+                  ],
+                  traceOf(concat(lit("parameters "), erased("p"), lit(", "), erased("q"))),
+                ),
+                drop(callFunction("registers", lit("p"), lit("q"))),
+              ]
+            : []),
+        ),
+      ],
+      [as1("stop();", version)],
+    ],
+  );
+}
+
 // Clips a script makes and removes by depth in a SWF of `version`,
 // avm1/depths.as, and from SWF 7 avm1/depths7.as.
 function avm1Depths(version: number): Uint8Array {
@@ -5900,6 +5955,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[5, 6, 7, 8, 15].map(
+    (version): PlayerCase => ({
+      name: `avm1-locals-swf${version}`,
+      swf: avm1Locals(version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-depths-swf${version}`,

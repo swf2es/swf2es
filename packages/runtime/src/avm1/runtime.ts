@@ -917,20 +917,13 @@ function defineFunction(
     return;
   }
 
-  // A SWF 5 function's named function is its clip's, not a local variable (adl).
+  // A SWF 5 function's named function is set as a variable is, its clip's where nothing under it
+  // has the name, not made a local one (adl and Flash Player 32).
   if (version < 6 && cx.callee !== null) {
-    let s: Scope | null = cx.scope;
-    while (s !== null && s.kind !== SCOPE_Target) {
-      s = s.parent;
-    }
-
-    if (s !== null) {
-      set(s.object, key, fn, version);
-      return;
-    }
+    setVariable(cx, key, fn, version);
+  } else {
+    defineLocal(cx, key, fn, version);
   }
-
-  defineLocal(cx, key, fn, version);
 }
 
 /**

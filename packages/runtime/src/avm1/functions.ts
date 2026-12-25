@@ -15,7 +15,14 @@ import { Activation, PENDING_Arguments, PENDING_Super, type Region } from "./act
 import { retarget, targetOrRoot } from "./clips.js";
 import { BASE_REMOVED, Disabled } from "./errors.js";
 import type { Target } from "./host.js";
-import { Avm1Function, Avm1Object, DONT_ENUM, fold, type Property } from "./objects.js";
+import {
+  Avm1Function,
+  Avm1Object,
+  DONT_DELETE,
+  DONT_ENUM,
+  fold,
+  type Property,
+} from "./objects.js";
 import type { Realm } from "./realm.js";
 import { SCOPE_Local, SCOPE_Target, Scope } from "./scope.js";
 import { isPrimitive, type Value } from "./values.js";
@@ -320,8 +327,8 @@ export function pendingLocal(
     p = o.add("arguments", argumentsOf(cx, cx.args, version), 0);
   } else if (cx.pending & PENDING_Super && named(name, "super", version)) {
     cx.pending &= ~PENDING_Super;
-    // Not listed by for..in, as `arguments` is (adl).
-    p = o.add("super", superOf(cx, cx.receiver, version), DONT_ENUM);
+    // Neither listed by for..in nor deleted, as `arguments` is (adl).
+    p = o.add("super", superOf(cx, cx.receiver, version), DONT_ENUM | DONT_DELETE);
   }
 
   if (cx.pending === 0) {
