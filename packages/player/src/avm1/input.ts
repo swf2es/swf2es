@@ -17,7 +17,7 @@ import {
 import type { Avm1 } from "./avm1.js";
 import type { InputState } from "./globals/Key.js";
 import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
-import { BLOCK, NO_ARGS, NO_BLOCKS, NORMAL, NOTIFY, Queued } from "./queue.js";
+import { BLOCK, NO_ARGS, NORMAL, NOTIFY, Queued } from "./queue.js";
 import { handlersOfButton, NO_HANDLERS } from "./swf.js";
 
 /** The pointer's events that make a clip a button where its clip actions have one (Ruffle's BUTTON_EVENT_FLAGS). */
@@ -332,7 +332,7 @@ export class Avm1Input implements InputState {
     if (object !== null && this.movie.root !== null) {
       this.movie.queue.enqueue(
         NORMAL,
-        new Queued(NOTIFY, this.movie.root, null, 0, 0, false, name, NO_BLOCKS, object, args),
+        new Queued(NOTIFY, this.movie.root, null, 0, 0, false, name, object, args),
       );
     }
   }

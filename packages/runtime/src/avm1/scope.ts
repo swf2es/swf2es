@@ -12,6 +12,7 @@ import type { Host, Target } from "./host.js";
 import { PRIMITIVE } from "./inheritance.js";
 import {
   type Avm1Object,
+  DONT_DELETE,
   find,
   fold,
   foundValue,
@@ -20,6 +21,7 @@ import {
   Avm1Object as ObjectClass,
   removeOwn,
   set,
+  takes,
 } from "./objects.js";
 import type { Value } from "./values.js";
 
@@ -325,37 +327,85 @@ function inLocalScope(cx: Variables): boolean {
 /** Whether a name has a `:` or a `.`, a path, in every version. */
 const isPath = (name: string) => lastSeparator(name, 5) >= 0;
 
-/** Set `name` on the top scope, or on the first below a `with` that lacks it. */
-function defineOn(scope: Scope, name: string, value: Value, version: number): void {
-  let s = scope;
-  while (s.kind === SCOPE_With && s.parent !== null && s.object.own(name, version) === undefined) {
+/** The scope under the `with`s and catches the code runs in: a function's activation object, or the timeline's clip. */
+function frameScope(cx: Variables): Scope {
+  let s = cx.scope;
+  while (s.kind === SCOPE_With && s.parent !== null) {
+    s = s.parent;
+  }
+
+  return s;
+}
+
+/**
+ * DefineLocal: in a function, a variable of its activation object, whatever
+ * a `with` around it has, which Delete2 leaves. Elsewhere it is set as
+ * SetVariable sets it: by its path, on the first `with`'s object that takes
+ * the name, or on the timeline's clip (adl and Flash Player 32).
+ */
+export function defineLocal(cx: Variables, name: string, value: Value, version: number): void {
+  let s = frameScope(cx);
+  if (s.kind === SCOPE_Local) {
+    const local = s.object;
+    if (name !== "" && local.watchers === null && local.own(name, version) === undefined) {
+      local.add(name, value, DONT_DELETE);
+    } else {
+      set(local, name, value, version);
+    }
+
+    return;
+  }
+
+  if (isPath(name)) {
+    setVariable(cx, name, value, version);
+    return;
+  }
+
+  s = cx.scope;
+  while (s.kind === SCOPE_With && s.parent !== null && !takes(s.object, name, version)) {
     s = s.parent;
   }
 
   set(s.object, name, value, version);
 }
 
-/** DefineLocal: a variable of the activation's top scope; a path outside a function is set as SetVariable sets it. */
-export function defineLocal(cx: Variables, name: string, value: Value, version: number): void {
-  if (!inLocalScope(cx) && isPath(name)) {
-    setVariable(cx, name, value, version);
-  } else {
-    defineOn(cx.scope, name, value, version);
-  }
-}
-
-/** DefineLocal2: as DefineLocal of undefined, where the variable is not there yet. */
+/**
+ * DefineLocal2: as DefineLocal of undefined, where the function's activation
+ * object, or outside one anything on the scope chain, does not have the
+ * variable yet.
+ */
 export function defineLocal2(cx: Variables, name: string, version: number): void {
-  if (!inLocalScope(cx) && isPath(name)) {
+  const scope = frameScope(cx);
+  if (scope.kind === SCOPE_Local) {
+    if (scope.object.own(name, version) === undefined) {
+      defineLocal(cx, name, undefined, version);
+    }
+
+    return;
+  }
+
+  if (isPath(name)) {
     if (getVariable(cx, name, version) === undefined) {
       setVariable(cx, name, undefined, version);
     }
-  } else if (!has(cx.scope.object, name, version)) {
-    defineOn(cx.scope, name, undefined, version);
+
+    return;
   }
+
+  for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
+    if (has(s.object, name, version)) {
+      return;
+    }
+  }
+
+  defineLocal(cx, name, undefined, version);
 }
 
-/** Delete2: a path's variable on its object, or a name on the first scope that has it. */
+/**
+ * Delete2: a path's variable on its object, or a name on the first scope
+ * whose object has it as its own: a name it inherits, or a clip's child, is
+ * passed over (adl and Flash Player 32).
+ */
 export function deleteVariable(cx: Variables, name: string, version: number): boolean {
   const separator = lastSeparator(name, 5);
   if (separator >= 0) {
@@ -373,7 +423,7 @@ export function deleteVariable(cx: Variables, name: string, version: number): bo
   }
 
   for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
-    if (has(s.object, name, version)) {
+    if (s.object.own(name, version) !== undefined) {
       return removeOwn(s.object, name, version);
     }
   }

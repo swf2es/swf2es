@@ -35,6 +35,8 @@ export interface DisplayNative {
    * ABSENT for none of them.
    */
   get(name: string, version: number): Value | typeof ABSENT;
+  /** Whether `name` is a display property, in any case: what `set` takes. */
+  hasProperty(name: string): boolean;
   /**
    * A set of a display property by name, which the object takes where it
    * has no property of its own of the name: whether it was one.

@@ -1624,6 +1624,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       native.handlers = source.handlers;
     }
 
+    // Without clip actions it has no load on its first frame, only its class's once
+    // constructed (ScriptClips.constructed), until a load fills it (Flash Player 32 and adl).
+    native.loaded = !native.acts;
+
     // Its initialize events wait for the queue's first pass, before its children's.
     for (const h of native.handlers ?? NO_HANDLERS) {
       if (h.events & ClipEvent.initialize) {
@@ -1632,19 +1636,21 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     // Placed by a timeline, its class's constructor and its construct events wait too;
-    // a script constructs what it makes itself.
-    if (d === this.scriptClips.scripted) {
+    // a script constructs what it makes itself, and a level's root nothing does, not even
+    // for MovieClip.prototype's onConstruct (Flash Player 32).
+    if (d === this.scriptClips.scripted || this.levelNumbers.has(d)) {
       return;
     }
 
     // Its class is the one registered as it is constructed: a first frame's
     // DoInitAction blocks run after its places are made, before the queue.
-    const constructs = constructBlocks(native);
-    if (constructs.length > 0 || this.exported(d)) {
-      this.queue.enqueue(
-        CONSTRUCT,
-        new Queued(CONSTRUCTION, d, native.swf, 0, 0, false, "", constructs),
-      );
+    const { version } = this.swfOf(d);
+    if (
+      this.exported(d) ||
+      constructBlocks(native).length > 0 ||
+      avm1.find(face, "onConstruct", version) !== undefined
+    ) {
+      this.queue.enqueue(CONSTRUCT, new Queued(CONSTRUCTION, d));
     }
   }
 
@@ -2539,7 +2545,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const native = nativeOf(clip);
     if (native !== null && !native.loaded) {
       native.loaded = true;
-      // The main movie's root gets its load once its first frame's actions run (`load`).
+      // The main movie's root gets its load once its first frame's actions run (`startScripts`).
       if (clip !== this.movieRoot) {
         this.dispatch(clip, ClipEvent.load);
       }

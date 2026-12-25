@@ -27,7 +27,7 @@ export const NORMAL = 3;
 export const FRAME = 0;
 /** A block alone, a DoInitAction's or a clip event's, by its index. */
 export const BLOCK = 1;
-/** A timeline's clip's construction: its registered class's prototype and constructor, and its construct events. */
+/** A timeline's clip's construction (ScriptClips.constructed). */
 export const CONSTRUCTION = 2;
 /** An AS2 event method, `name`, of the clip's object. */
 export const METHOD = 3;
@@ -51,14 +51,13 @@ export class Queued {
     /** Whether it is an unload's, which runs for a clip removed since. */
     readonly unload = false,
     readonly name = "",
-    readonly blocks: number[] = NO_BLOCKS,
     /** A NOTIFY's broadcaster or a CALL's object, and the arguments. */
     readonly object: avm1.Avm1Object | null = null,
     readonly args: avm1.Value[] = NO_ARGS,
   ) {}
 }
 
-export const NO_BLOCKS: number[] = [];
+const NO_BLOCKS: number[] = [];
 
 /** How many queued actions of a priority run before those run are dropped from its queue. */
 const COMPACT_AT = 4096;
@@ -228,9 +227,14 @@ export class ActionQueue {
       case BLOCK:
         this.runBlock(q.swf, q.index, [], clip);
         break;
-      case CONSTRUCTION:
-        this.construction(q);
+      case CONSTRUCTION: {
+        const face = clip.avm1;
+        const native = face?.display;
+        if (face !== null && native instanceof ClipNative) {
+          this.movie.scriptClips.constructed(clip, face, native, null);
+        }
         break;
+      }
       case METHOD: {
         const face = clip.avm1;
         const cx = this.movie.activationOf(clip);
@@ -273,36 +277,6 @@ export class ActionQueue {
     }
 
     return pool;
-  }
-
-  /**
-   * A timeline's clip constructed: its registered class's prototype, its
-   * construct events, then the class's constructor on it.
-   */
-  private construction(q: Queued): void {
-    const face = q.clip.avm1;
-    if (face === null) {
-      return;
-    }
-
-    const constr = this.movie.classes.classOf(q.clip);
-    if (constr !== null) {
-      face.define(
-        "__proto__",
-        avm1.get(constr, "prototype", this.movie.swfOf(q.clip).version),
-        avm1.DONT_ENUM | avm1.DONT_DELETE,
-      );
-      // A hook the page made since the clip was placed finds the class's function.
-      face.watchers?.changed?.(null);
-    }
-
-    for (const block of q.blocks) {
-      this.runBlock(q.swf, block, [], q.clip);
-    }
-
-    if (constr !== null) {
-      this.movie.scriptClips.construct(q.clip, face, constr);
-    }
   }
 
   /** CallFrame: the actions of `clip`'s frame `frame`, run now in order, each with a pool of its own. */

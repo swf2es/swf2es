@@ -916,6 +916,19 @@ function virtual(o: Avm1Object, name: string, version: number): Property | undef
 }
 
 /**
+ * Whether a set of a name in a `with` of `o` is `o`'s: a property of its
+ * own, a display property, or a setter's on its prototypes. A value it
+ * inherits, or a clip's child, is not (adl and Flash Player 32).
+ */
+export function takes(o: Avm1Object, name: string, version: number): boolean {
+  return (
+    o.own(name, version) !== undefined ||
+    o.display?.hasProperty(name) === true ||
+    virtual(o, name, version) !== undefined
+  );
+}
+
+/**
  * An array's `length` as a set changes it: elements past a shorter one go,
  * an index past it grows it. Under a watcher, adl sets `length` twice, as
  * the array and then as the set: the watcher is told of both, the first

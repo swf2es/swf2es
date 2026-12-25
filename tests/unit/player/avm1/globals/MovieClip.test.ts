@@ -660,6 +660,96 @@ trace(a._xscale - 100); trace(a._yscale - 100);`,
   );
 });
 
+test("a scale set to what it reads leaves the matrix as it was, by name or by SetProperty", async () => {
+  // Clips placed turned and scaled, and a copy of each: a hundredth of what _xscale reads is
+  // not the scale it was read from for some of them. Flash Player 32 moves none.
+  const clips = 60;
+  const placed = Array.from({ length: clips }, (_, i) => {
+    const angle = i * 2.39996;
+    const a = (0.3 + i / 40) * Math.cos(angle);
+    const b = (0.3 + i / 40) * Math.sin(angle);
+    return w.place({ depth: i + 1, character: 2, name: `p${i}`, matrix: { a, b, c: -b, d: a } });
+  });
+  const played = await play(
+    `function terms(clip) { var m = clip.transform.matrix; return [m.a, m.b, m.c, m.d].join(" "); }
+function moved(clip) {
+  var before = terms(clip);
+  clip._xscale = clip._xscale; clip._yscale = clip._yscale;
+  setProperty(clip, 2, getProperty(clip, 2)); setProperty(clip, 3, getProperty(clip, 3));
+  return terms(clip) == before ? 0 : 1;
+}
+var placed = 0; var copied = 0;
+for (var i = 0; i < ${clips}; i++) {
+  this["p" + i].duplicateMovieClip("copy", 1000);
+  copied += moved(copy);
+  placed += moved(this["p" + i]);
+}
+trace(placed + " " + copied);`,
+    {},
+    8,
+    [w.sprite(2, 1, [w.showFrame(), w.end()]), ...placed],
+  );
+  assert.deepEqual(take(played), ["0 0"]);
+});
+
+test("an infinite scale or size draws at -32768 until a finite one, and a size of -Infinity is ignored", async () => {
+  // As Flash Player 32 traces them, at SWF 8.
+  const terms = async (set: string) =>
+    await traces(
+      `function show() { var m = a.transform.matrix; trace(a._xscale + " " + a._yscale + " " + a._width + " " + a._height + " | " + [m.a * 65536, m.b * 65536, m.c * 65536, m.d * 65536].join(" ")); }
+${set}`,
+      8,
+    );
+  const whole = "100 100 20 20 | 65536 0 0 65536";
+  for (const infinite of ["Infinity", "-Infinity"]) {
+    assert.deepEqual(
+      await terms(`a._xscale = ${infinite}; show(); a._xscale = 100; show();
+a._yscale = ${infinite}; show(); a._yscale = 100; show();
+a._rotation = 30; a._xscale = ${infinite}; show(); a._xscale = 100; show();`),
+      [
+        `${infinite} 100 655360 20 | -2147483648 0 0 65536`,
+        whole,
+        `100 ${infinite} 20 655360 | 65536 0 0 -2147483648`,
+        whole,
+        `${infinite} 100 567570 327697.3 | -1859780608 -1073741824 -32768 56756`,
+        "100 100 27.3 27.3 | 56756 32768 -32768 56756",
+      ],
+    );
+  }
+
+  assert.deepEqual(
+    await terms(`a._width = Infinity; show(); a._width = 20; show();
+a._height = Infinity; show(); a._height = 20; show();
+a._width = -Infinity; show(); a._height = -Infinity; show();`),
+    [
+      "Infinity 100 655360 20 | -2147483648 0 0 65536",
+      whole,
+      "100 Infinity 20 655360 | 65536 0 0 -2147483648",
+      whole,
+      whole,
+      whole,
+    ],
+  );
+});
+
+test("a turned clip's width set to what it is moves it by Flash's sines, not by the true ones", async () => {
+  // As Flash Player 32 has it: once, then 20 times more.
+  assert.deepEqual(
+    await traces(
+      `function show() { trace(a._width + " " + a._height + " " + a._xscale + " " + a._yscale); }
+a._xscale = 12500; a._yscale = 12500; a._rotation = 33.1; show();
+a._width = a._width; show();
+for (var i = 0; i < 20; i++) { a._width = a._width; }
+show();`,
+    ),
+    [
+      "3454.1 3454.1 12500 12500",
+      "3451.95 3451.95 12492.2242314647 12492.2242314647",
+      "3409 3409 12336.8896925859 12336.8896925859",
+    ],
+  );
+});
+
 test("_width and _height scale a turned clip by its turned, unscaled bounds, and a scale past 32768 draws at that (adl)", async () => {
   assert.deepEqual(
     await traces(

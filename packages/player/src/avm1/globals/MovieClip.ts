@@ -26,6 +26,7 @@ import {
   fieldOffset,
   MovieClip,
   parentage,
+  sinCos,
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
@@ -214,6 +215,15 @@ function alphaOf(percent: number): number {
 }
 
 /**
+ * The scale of a percentage: the one a clip has now where that reads as
+ * `percent`, as a hundredth of a hundredfold misses some by a last digit,
+ * and `_xscale = _xscale` changes nothing in Flash.
+ */
+function factorOf(percent: number, now: number): number {
+  return percent === now * 100 ? now : percent / 100;
+}
+
+/**
  * The display properties, in GetProperty's and SetProperty's order: `_x`
  * is 0, `_ymouse` 21.
  */
@@ -247,14 +257,12 @@ const PROPERTIES: [string, DisplayProperty][] = [
     "_xscale",
     {
       get: (f) =>
-        f.xscale !== null && f.target.scaleX === clampScale(f.xscale / 100)
-          ? f.xscale
-          : f.target.scaleX * 100,
+        f.xscale !== null && f.target.scaleX === f.xscale / 100 ? f.xscale : f.target.scaleX * 100,
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
           f.target.touch();
-          setScaleX(f, n / 100, n);
+          setScaleX(f, factorOf(n, f.target.scaleX), n);
         }
       },
     },
@@ -263,14 +271,12 @@ const PROPERTIES: [string, DisplayProperty][] = [
     "_yscale",
     {
       get: (f) =>
-        f.yscale !== null && f.target.scaleY === clampScale(f.yscale / 100)
-          ? f.yscale
-          : f.target.scaleY * 100,
+        f.yscale !== null && f.target.scaleY === f.yscale / 100 ? f.yscale : f.target.scaleY * 100,
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
           f.target.touch();
-          setScaleY(f, n / 100, n);
+          setScaleY(f, factorOf(n, f.target.scaleY), n);
         }
       },
     },
@@ -542,30 +548,23 @@ function mouse(d: DisplayObject, movie: Movie): [number, number] {
   return [roundEven(x) / 20, roundEven(y) / 20];
 }
 
-/**
- * The largest scale Flash's matrix holds, either way: a larger `_xscale`
- * or `_yscale` is given back as set but draws at this (adl).
- */
-const MAX_SCALE = 32768;
-
-const clampScale = (s: number): number => Math.max(-MAX_SCALE, Math.min(MAX_SCALE, s));
-
 /** Preserve explicit percentages without a divide/multiply round trip; size setters supply factors. */
 function setScaleX(f: ClipNative, s: number, percent = s * 100): void {
-  f.target.setScaleX(clampScale(s));
+  f.target.setScaleX(s);
   f.xscale = percent;
 }
 
 function setScaleY(f: ClipNative, s: number, percent = s * 100): void {
-  f.target.setScaleY(clampScale(s));
+  f.target.setScaleY(s);
   f.yscale = percent;
 }
 
 /**
  * `_width` or `_height` set, as adl sets them: the bounds of the object's
- * own content turned by its rotation, unscaled, in whole twips, are the
- * base; the side set scales to the value over its base, the other to its
- * size now over its base, both positive. A negative value changes nothing.
+ * own content turned by its rotation, with the sines its matrix has,
+ * unscaled, in whole twips, are the base; the side set scales to the
+ * value over its base, the other to its size now over its base, both
+ * positive. A negative value changes nothing.
  */
 function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   if (value < 0) {
@@ -590,9 +589,7 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   const r = twipsBounds(d, null);
   const width = r === null ? 0 : r.xMax - r.xMin;
   const height = r === null ? 0 : r.yMax - r.yMin;
-  const radians = ((d.rotation || 0) * Math.PI) / 180;
-  const cos = Math.abs(Math.cos(radians));
-  const sin = Math.abs(Math.sin(radians));
+  const [sin, cos] = sinCos(d.rotation || 0).map(Math.abs);
   const baseWidth = Math.round(cos * width + sin * height) / 20;
   const baseHeight = Math.round(sin * width + cos * height) / 20;
   const [w, h] = size(d);
@@ -817,7 +814,7 @@ export class ClipNative implements avm1.DisplayNative {
   handlers: Handler[] | null = null;
   /** The events of clip actions Flash could not read, which stop the SWF as one comes. */
   corrupt = 0;
-  /** Whether a clip's load came, on its first frame. */
+  /** Whether a clip has no load to come on its first frame: it came, or the clip has no clip actions and no load filled it. */
   loaded = false;
   /** Whether its unload came. */
   unloaded = false;
@@ -833,6 +830,11 @@ export class ClipNative implements avm1.DisplayNative {
     readonly target: DisplayObject,
   ) {
     this.type = target instanceof MovieClip ? "movieclip" : "object";
+  }
+
+  /** Whether the clip has clip actions, those Flash cannot read among them. */
+  get acts(): boolean {
+    return this.handlers !== null || this.corrupt !== 0;
   }
 
   get(name: string, version: number): Value | typeof avm1.ABSENT {
@@ -859,6 +861,10 @@ export class ClipNative implements avm1.DisplayNative {
     }
 
     return avm1.ABSENT;
+  }
+
+  hasProperty(name: string): boolean {
+    return name.charCodeAt(0) === 0x5f && BY_NAME.has(asciiLower(name));
   }
 
   set(name: string, value: Value, version: number): boolean {

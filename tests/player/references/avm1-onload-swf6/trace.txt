@@ -1,0 +1,102 @@
+Kid onConstruct classy given 
+Kid constructor classy given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+frame 1 of inner in classy
+frame 1 of classy
+frame 1 of inner in plain
+frame 1 of plain
+load event acting
+MovieClip's onLoad acting given 
+frame 1 of inner in acting
+frame 1 of acting
+MovieClip's onLoad leaving given 
+frame 1 of inner in leaving
+frame 1 of leaving
+attach, no class
+attach, a class
+Kid onConstruct kid1 given 42
+Kid constructor kid1 given 42
+Kid onConstruct kid2 given 
+Kid constructor kid2 given 
+Kid onConstruct kid3 given 
+Kid constructor kid3 given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Mute onConstruct mute1 given 
+Mute constructor mute1 given 
+Mute onConstruct mute2 given 
+Mute constructor mute2 given 
+Mute onConstruct mute3 given 
+Mute constructor mute3 given 
+duplicate
+Mute onConstruct kid4 given 13
+Mute constructor kid4 given 13
+MovieClip's onConstruct bare3 given 3
+frame 2 ends
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Inner onConstruct inner given 
+Inner constructor inner given 
+Kid onLoad classy given 
+frame 1 of inner in bare1
+frame 1 of bare1
+frame 1 of inner in bare2
+frame 1 of bare2
+frame 1 of inner in own1
+frame 1 of own1
+frame 1 of inner in kid1
+frame 1 of kid1
+Kid onLoad kid1 given 42
+frame 1 of inner in kid2
+frame 1 of kid2
+assigned onLoad kid2 given 
+frame 1 of inner in kid3
+frame 1 of kid3
+frame 1 of inner in mute1
+frame 1 of mute1
+frame 1 of inner in mute2
+frame 1 of mute2
+assigned onLoad mute2 given 
+frame 1 of inner in mute3
+frame 1 of mute3
+assigned onLoad mute3 given 
+load event acting1
+assigned onLoad acting1 given 
+frame 1 of inner in acting1
+frame 1 of acting1
+frame 1 of inner in plain1
+frame 1 of plain1
+frame 1 of inner in kid4
+frame 1 of kid4
+assigned onLoad kid4 given 13
+frame 1 of inner in bare3
+frame 1 of bare3
+assigned onLoad inner given 
+frame 3

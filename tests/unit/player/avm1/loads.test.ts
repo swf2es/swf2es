@@ -214,6 +214,70 @@ this.onUnload = function () { trace("unload " + this); };`),
   assert.deepEqual(take(played), ["_level1 0 "]);
 });
 
+test("a class registered by the main SWF and MovieClip.prototype's onConstruct are for a level's clips, not its root's nor a SWF 5's", async () => {
+  // The level's SWF, of `version`: a clip of the class's symbol and one of another, placed and attached.
+  const level = (version: number) =>
+    w.swf({
+      version,
+      width: 10,
+      height: 10,
+      frameCount: 1,
+      tags: [
+        w.sprite(1, 1, [w.showFrame(), w.end()]),
+        w.sprite(2, 1, [w.showFrame(), w.end()]),
+        w.exportAssets([
+          [1, "kid"],
+          [2, "bare"],
+        ]),
+        w.place({ depth: 1, character: 1, name: "placed" }),
+        w.place({ depth: 2, character: 2, name: "plain" }),
+        w.doAction([
+          ...script(
+            `trace("frame 1 of " + this);
+this.attachMovie("kid", "made", 1);
+this.attachMovie("bare", "bared", 2);`,
+            version,
+          )(flashAssembler())
+            .end()
+            .bytes(),
+        ]),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const constructed = [
+    "onConstruct _level1.placed",
+    "constructor _level1.placed",
+    "onConstruct _level1.plain",
+    "frame 1 of _level1",
+    "onConstruct _level1.made",
+    "constructor _level1.made",
+    "onConstruct _level1.bared",
+  ];
+  // The main SWF's version, the level's, and what Flash Player 32 traces.
+  const flash: [number, number, string[]][] = [
+    [8, 8, constructed],
+    [6, 6, constructed],
+    [8, 5, ["frame 1 of _level1"]],
+    [6, 5, ["frame 1 of _level1"]],
+    [5, 5, ["frame 1 of _level1"]],
+  ];
+  for (const [main, loaded, expected] of flash) {
+    const played = await play(
+      `function Kid() { trace("constructor " + this); }
+Kid.prototype = new MovieClip();
+Object.registerClass("kid", Kid);
+MovieClip.prototype.onConstruct = function () { trace("onConstruct " + this); };
+loadMovieNum("level.swf", 1);`,
+      { fetch: files({ "level.swf": level(loaded) }) },
+      main,
+    );
+    await played.deliver();
+    played.player.tick();
+    assert.deepEqual(take(played), expected, `SWF ${loaded} loaded by SWF ${main}`);
+  }
+});
+
 test("a failed load, bytes that are no SWF, and an image leave the clip as Flash's states have them", async () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const played = await play(
