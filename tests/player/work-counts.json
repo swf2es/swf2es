@@ -349,16 +349,16 @@
     "readTogether": 0,
     "readForNothing": 0,
     "texUploads": 40,
-    "texUploadBytes": 35840,
+    "texUploadBytes": 33280,
     "sentBytes": 0,
     "glyphs": 0,
     "fillContours": 0,
     "lineNumbers": 0,
     "calls": 40,
-    "subDraws": 560,
+    "subDraws": 520,
     "clears": 40,
     "bitmapSamples": 0,
-    "jsCalls": 46894
+    "jsCalls": 45614
   },
   "text-long-embedded": {
     "cpuDraws": 0,

@@ -1,0 +1,85 @@
+Arial 11 extent 11+3 15 19, 4: 29 2/1, 33: 29 1/2
+Arial 12 extent 12+3 16 20, 4: 31 2/1, 35: 31 1/2
+Arial 13 extent 13+3 17 21, 4: 33 2/1, 37: 33 1/2
+Arial 14 extent 13+3 17 21, 4: 33 2/1, 37: 33 1/2
+Arial 15 extent 14+3 18 22, 4: 35 2/1, 39: 35 1/2
+Arial 16 extent 15+4 20 24, 4: 39 2/1, 43: 39 1/2
+Arial 17 extent 15+4 20 24, 4: 39 2/1, 43: 39 1/2
+Arial 18 extent 17+4 22 26, 4: 43 2/1, 47: 43 1/2
+Arial 19 extent 18+4 23 27, 4: 45 2/1, 49: 45 1/2
+Arial 20 extent 19+5 25 29, 4: 49 2/1, 53: 49 1/2
+Arial 21 extent 19+5 25 29, 4: 49 2/1, 53: 49 1/2
+Arial 22 extent 21+5 27 31, 4: 53 2/1, 57: 53 1/2
+Arial 23 extent 21+5 27 31, 4: 53 2/1, 57: 53 1/2
+Arial 24 extent 23+6 30 34, 4: 59 2/1, 63: 59 1/2
+Arial 25 extent 23+5 29 33, 4: 57 2/1, 61: 57 1/2
+Arial 26 extent 24+6 31 35, 4: 61 2/1, 65: 61 1/2
+Arial 27 extent 26+6 33 37, 4: 65 2/1, 69: 65 1/2
+Verdana 11 extent 11+2 14 18, 4: 27 2/1, 31: 27 1/2
+Verdana 12 extent 12+2 15 19, 4: 29 2/1, 33: 29 1/2
+Verdana 13 extent 13+3 17 21, 4: 33 2/1, 37: 33 1/2
+Verdana 14 extent 14+3 18 22, 4: 35 2/1, 39: 35 1/2
+Verdana 15 extent 15+3 19 23, 4: 37 2/1, 41: 37 1/2
+Verdana 16 extent 15+3 19 23, 4: 37 2/1, 41: 37 1/2
+Verdana 17 extent 17+3 21 25, 4: 41 2/1, 45: 41 1/2
+Verdana 18 extent 18+4 23 27, 4: 45 2/1, 49: 45 1/2
+Verdana 19 extent 19+4 24 28, 4: 47 2/1, 51: 47 1/2
+Verdana 20 extent 21+4 26 30, 4: 51 2/1, 55: 51 1/2
+Verdana 21 extent 21+4 26 30, 4: 51 2/1, 55: 51 1/2
+Verdana 22 extent 22+4 27 31, 4: 53 2/1, 57: 53 1/2
+Verdana 23 extent 23+5 29 33, 4: 57 2/1, 61: 57 1/2
+Verdana 24 extent 24+5 30 34, 4: 59 2/1, 63: 59 1/2
+Verdana 25 extent 26+5 32 36, 4: 63 2/1, 67: 63 1/2
+Verdana 26 extent 27+5 33 37, 4: 65 2/1, 69: 65 1/2
+Verdana 27 extent 27+5 33 37, 4: 65 2/1, 69: 65 1/2
+_serif 11 extent 11+3 15 19, 4: 29 2/1, 33: 29 1/2
+_serif 12 extent 12+3 16 20, 4: 31 2/1, 35: 31 1/2
+_serif 13 extent 12+3 16 20, 4: 31 2/1, 35: 31 1/2
+_serif 14 extent 14+3 18 22, 4: 35 2/1, 39: 35 1/2
+_serif 15 extent 13+4 18 22, 4: 35 2/1, 39: 35 1/2
+_serif 16 extent 15+4 20 24, 4: 39 2/1, 43: 39 1/2
+_serif 17 extent 15+4 20 24, 4: 39 2/1, 43: 39 1/2
+_serif 18 extent 16+4 21 25, 4: 41 2/1, 45: 41 1/2
+_serif 19 extent 16+5 22 26, 4: 43 2/1, 47: 43 1/2
+_serif 20 extent 18+5 24 28, 4: 47 2/1, 51: 47 1/2
+_serif 21 extent 18+5 24 28, 4: 47 2/1, 51: 47 1/2
+_serif 22 extent 20+5 26 30, 4: 51 2/1, 55: 51 1/2
+_serif 23 extent 20+6 27 31, 4: 53 2/1, 57: 53 1/2
+_serif 24 extent 21+5 27 31, 4: 53 2/1, 57: 53 1/2
+_serif 25 extent 23+6 30 34, 4: 59 2/1, 63: 59 1/2
+_serif 26 extent 24+6 31 35, 4: 61 2/1, 65: 61 1/2
+_serif 27 extent 24+7 32 36, 4: 63 2/1, 67: 63 1/2
+_typewriter 11 extent 11+3 15 19, 4: 29 2/1, 33: 29 1/2
+_typewriter 12 extent 12+4 17 21, 4: 33 2/1, 37: 33 1/2
+_typewriter 13 extent 12+4 17 21, 4: 33 2/1, 37: 33 1/2
+_typewriter 14 extent 12+4 17 21, 4: 33 2/1, 37: 33 1/2
+_typewriter 15 extent 13+4 18 22, 4: 35 2/1, 39: 35 1/2
+_typewriter 16 extent 13+5 19 23, 4: 37 2/1, 41: 37 1/2
+_typewriter 17 extent 15+5 21 25, 4: 41 2/1, 45: 41 1/2
+_typewriter 18 extent 16+5 22 26, 4: 43 2/1, 47: 43 1/2
+_typewriter 19 extent 16+5 22 26, 4: 43 2/1, 47: 43 1/2
+_typewriter 20 extent 17+6 24 28, 4: 47 2/1, 51: 47 1/2
+_typewriter 21 extent 17+6 24 28, 4: 47 2/1, 51: 47 1/2
+_typewriter 22 extent 18+7 26 30, 4: 51 2/1, 55: 51 1/2
+_typewriter 23 extent 19+6 26 30, 4: 51 2/1, 55: 51 1/2
+_typewriter 24 extent 20+7 28 32, 4: 55 2/1, 59: 55 1/2
+_typewriter 25 extent 22+7 30 34, 4: 59 2/1, 63: 59 1/2
+_typewriter 26 extent 22+8 31 35, 4: 61 2/1, 65: 61 1/2
+_typewriter 27 extent 23+7 31 35, 4: 61 2/1, 65: 61 1/2
+Trebuchet MS 11 extent 12+4 17 21, 4: 33 2/1, 37: 33 1/2
+Trebuchet MS 12 extent 13+5 19 23, 4: 37 2/1, 41: 37 1/2
+Trebuchet MS 13 extent 14+4 19 23, 4: 37 2/1, 41: 37 1/2
+Trebuchet MS 14 extent 14+4 19 23, 4: 37 2/1, 41: 37 1/2
+Trebuchet MS 15 extent 16+4 21 25, 4: 41 2/1, 45: 41 1/2
+Trebuchet MS 16 extent 17+5 23 27, 4: 45 2/1, 49: 45 1/2
+Trebuchet MS 17 extent 17+6 24 28, 4: 47 2/1, 51: 47 1/2
+Trebuchet MS 18 extent 18+5 24 28, 4: 47 2/1, 51: 47 1/2
+Trebuchet MS 19 extent 19+5 25 29, 4: 49 2/1, 53: 49 1/2
+Trebuchet MS 20 extent 20+6 27 31, 4: 53 2/1, 57: 53 1/2
+Trebuchet MS 21 extent 21+6 28 32, 4: 55 2/1, 59: 55 1/2
+Trebuchet MS 22 extent 21+6 28 32, 4: 55 2/1, 59: 55 1/2
+Trebuchet MS 23 extent 22+6 29 33, 4: 57 2/1, 61: 57 1/2
+Trebuchet MS 24 extent 23+6 30 34, 4: 59 2/1, 63: 59 1/2
+Trebuchet MS 25 extent 25+7 33 37, 4: 65 2/1, 69: 65 1/2
+Trebuchet MS 26 extent 26+7 34 38, 4: 67 2/1, 71: 67 1/2
+Trebuchet MS 27 extent 28+7 36 40, 4: 71 2/1, 75: 71 1/2

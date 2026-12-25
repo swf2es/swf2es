@@ -94,7 +94,7 @@ test("each player's device fonts measure fields and TextLines and draw their bit
         trace(field.textWidth, line.textWidth);
         var b:BitmapData = new BitmapData(60, 40, true, 0);
         b.draw(this);
-        trace(b.getPixel32(4, 6) >>> 24, b.getPixel32(3, 26) >>> 24);
+        trace(b.getPixel32(4, 10) >>> 24, b.getPixel32(3, 26) >>> 24);
       }
     }
   }`,
@@ -127,7 +127,7 @@ test("each player's device fonts measure fields and TextLines and draw their bit
       const frame = drawer.render(play.player, { transparent: true });
       assert.ok(frame && !frame.missingDeviceText);
       const alpha = [255, 128, 64][i];
-      assert.equal(frame.pixels[6 * frame.width + 4] >>> 24, alpha);
+      assert.equal(frame.pixels[10 * frame.width + 4] >>> 24, alpha);
       assert.equal(frame.pixels[26 * frame.width + 3] >>> 24, alpha);
       const counts = [fonts.measured.length, fonts.drawn.length];
       assert.ok(counts.every((n) => n > 0));
@@ -184,7 +184,7 @@ test("AVM1 getTextExtent and whole runs use the host, whose pixels may be scratc
     const frame = drawer.render(play.player, { transparent: true });
     assert.ok(frame && !frame.missingDeviceText);
     assert.deepEqual(fonts.drawn, ["a\u0301"]);
-    assert.equal(frame.pixels[6 * frame.width + 4] >>> 24, 192);
+    assert.equal(frame.pixels[10 * frame.width + 4] >>> 24, 192);
     fonts.buffer.fill(0);
     assert.deepEqual(drawer.render(play.player, { transparent: true })?.pixels, frame.pixels);
     assert.equal(fonts.drawn.length, 1);

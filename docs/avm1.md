@@ -2298,8 +2298,12 @@ AVM1, so nothing is expected from it.
   Scale mode, alignment and resize events are shared with the host for
   AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.
-  `asfunction:` links, HTML parsing for SWF 6 and 7 fields, and some
-  layout metrics (`textWidth`, `maxscroll`) still differ from Flash.
+  `asfunction:` links and HTML parsing for SWF 6 and 7 fields still
+  differ from Flash. So does `textWidth` in device fonts, whose widths are
+  the browser's. The heights of their lines, and `maxscroll` with them,
+  are Flash's in the fonts measured ([text.md](architecture/text.md),
+  "Device fonts' line heights") and the browser's in others, but for a
+  scaled field's, and in SWF 7 `textHeight` counts the last line's leading.
 - **The corpus.** `mixed_avm/` (12 tests, AS3 loading AS2 and the
   reverse) and `from_gnash/` (404, Gnash's test suite for each class at
   SWF 5 to 8, many of them Ruffle's known failures) are not run, and the

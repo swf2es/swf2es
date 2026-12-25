@@ -131,7 +131,7 @@ function heightOf(field: LayoutField, format: CharFormat): { ascent: number; des
     format.italic,
     field.fonts?.deviceFonts,
   );
-  return { ascent: Math.trunc(m.ascent * TWIPS), descent: Math.trunc(m.descent * TWIPS) };
+  return { ascent: Math.trunc(m.lineAscent * TWIPS), descent: Math.trunc(m.lineDescent * TWIPS) };
 }
 
 function measure(field: LayoutField, code: number, format: CharFormat, previous: number): Measure {
@@ -193,8 +193,16 @@ function measure(field: LayoutField, code: number, format: CharFormat, previous:
     return { font, glyph, advance, pen, run: false, kern, ascent, descent, shown: true };
   }
 
-  const m = deviceMetrics(format.font, size, format.bold, format.italic, field.fonts?.deviceFonts);
-  const advance = twips(m.advance(String.fromCharCode(code)), size, size) + spacing;
+  // As heightOf measures it.
+  const deviceSize = Math.max(1, size);
+  const m = deviceMetrics(
+    format.font,
+    deviceSize,
+    format.bold,
+    format.italic,
+    field.fonts?.deviceFonts,
+  );
+  const advance = twips(m.advance(String.fromCharCode(code)), deviceSize, deviceSize) + spacing;
   return {
     font: null,
     glyph: null,
@@ -202,8 +210,8 @@ function measure(field: LayoutField, code: number, format: CharFormat, previous:
     pen: advance,
     run: false,
     kern: 0,
-    ascent: twips(m.ascent, size, size),
-    descent: twips(m.descent, size, size),
+    ascent: twips(m.lineAscent, deviceSize, deviceSize),
+    descent: twips(m.lineDescent, deviceSize, deviceSize),
     shown: true,
   };
 }

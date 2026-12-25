@@ -2,6 +2,7 @@
 // a SWF's embedded fonts, found by name, and the host's for a device font.
 import type { Font } from "@swf2es/format";
 import { canvasFonts, type DeviceFontProvider } from "./device-fonts.js";
+import { flashHeights } from "./device-heights.js";
 
 /** A SWF's embedded fonts: DefineFont through 3, by name. */
 export class FontSet {
@@ -72,35 +73,47 @@ const MONOSPACE = new Set([
   "monaco",
 ]);
 
-/** The CSS kind a device font named `font` falls back to: serif, as Flash's default is, unless its name is a known font of another kind. */
-function fallback(font: string): string {
-  const name = font.toLowerCase();
-  if (SANS.has(name)) {
-    return "sans-serif";
-  }
+/** Flash's own device fonts, in any case, as the browser has them: their CSS kind last. */
+const GENERICS = new Map([
+  ["_sans", ["Arial", "Helvetica", "sans-serif"]],
+  ["_serif", ["Times New Roman", "Times", "serif"]],
+  ["_typewriter", ["Courier New", "Courier", "monospace"]],
+]);
 
-  return MONOSPACE.has(name) ? "monospace" : "serif";
-}
-
-/** A device font as the browser has it: `_sans`, `_serif` and `_typewriter` as its kinds, any other by name, then the kind its name is known for. */
+/**
+ * A device font as the browser has it: one of Flash's own as its kind, any
+ * other by name, then the CSS kind its name is known for, or serif, as
+ * Flash's default is. Of names between commas Flash takes the first there
+ * is, a space beside one part of it (adl), as CSS does.
+ */
 function fontFamily(font: string): string[] {
-  switch (font) {
-    case "_sans":
-      return ["Arial", "Helvetica", "sans-serif"];
-    case "_serif":
-      return ["Times New Roman", "Times", "serif"];
-    case "_typewriter":
-      return ["Courier New", "Courier", "monospace"];
-    default:
-      return [font, fallback(font)];
+  const families: string[] = [];
+  let kind = "";
+  for (const name of font.split(",")) {
+    const key = name.toLowerCase();
+    const generic = GENERICS.get(key);
+    if (generic) {
+      return [...families, ...generic];
+    }
+
+    families.push(name);
+    kind ||= SANS.has(key) ? "sans-serif" : MONOSPACE.has(key) ? "monospace" : "";
   }
+
+  return [...families, kind || "serif"];
 }
 
-/** A device font's metrics at a size, in pixels: an advance for each character, the ascent and descent. */
+/** A device font's metrics at a size, in pixels: an advance for each character, the ascents and descents. */
 export interface DeviceMetrics {
   advance(char: string): number;
+  /** How far below the baseline a character's ink reaches, in pixels; infinite where not known. */
+  inkBelow(char: string): number;
+  /** The face's own, as the host has it, which its runs are rasterized by. */
   ascent: number;
   descent: number;
+  /** A TextField's line's: Flash's where they are known (device-heights.ts), else the face's. */
+  lineAscent: number;
+  lineDescent: number;
   /** Average character width in pixels, for the default tab grid. */
   readonly averageWidth: number;
 }
@@ -212,12 +225,16 @@ export function deviceMetrics(
     return metrics;
   }
 
+  const line = flashHeights(font, size, bold, italic);
   const c = provider ?? measurer();
   const css = c && cssFont(font, size, bold, italic);
   const box = c && css ? c.measureText(css, "Mg", 0) : null;
   if (c && css && box) {
     const widths = new Map<string, number>();
+    const inks = new Map<string, number>();
     let average: number | undefined;
+    const ascent = box.fontBoundingBoxAscent ?? size * 0.9;
+    const descent = box.fontBoundingBoxDescent ?? size * 0.2;
     metrics = {
       advance: (char) => {
         let w = widths.get(char);
@@ -232,6 +249,19 @@ export function deviceMetrics(
 
         return w;
       },
+      // Apart from the widths: only text that overruns its field asks, and layout asks for the
+      // widths of every character.
+      inkBelow: (char) => {
+        let below = inks.get(char);
+        if (below === undefined) {
+          below = c.measureText(css, char, 0)?.actualBoundingBoxDescent ?? Number.POSITIVE_INFINITY;
+          if (char.length === 1) {
+            inks.set(char, below);
+          }
+        }
+
+        return below;
+      },
       get averageWidth() {
         if (average === undefined) {
           let sum = 0;
@@ -244,15 +274,20 @@ export function deviceMetrics(
 
         return average;
       },
-      ascent: box.fontBoundingBoxAscent ?? size * 0.9,
-      descent: box.fontBoundingBoxDescent ?? size * 0.2,
+      ascent,
+      descent,
+      lineAscent: line?.ascent ?? ascent,
+      lineDescent: line?.descent ?? descent,
     };
   } else {
     metrics = {
       advance: () => size / 2,
+      inkBelow: () => Number.POSITIVE_INFINITY,
       averageWidth: size / 2,
       ascent: size * 0.9,
       descent: size * 0.2,
+      lineAscent: line?.ascent ?? size * 0.9,
+      lineDescent: line?.descent ?? size * 0.2,
     };
   }
 

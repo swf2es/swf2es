@@ -5297,6 +5297,52 @@ trace("again " + t._x + " " + t._y);`,
     maxOutliers: 40,
   },
 
+  // The heights of device text's lines, as text-device-heights has AS3 read
+  // them: a format's getTextExtent, a field's textHeight and, in fields each
+  // a pixel taller, how far its two lines scroll and the last shown.
+  {
+    name: "avm1-device-heights",
+    swf: avm1Swf(
+      8,
+      [],
+      [
+        [
+          as1(
+            `var fonts = ["Arial", "Verdana", "_serif", "_typewriter", "Trebuchet MS"];
+for (var i = 0; i < fonts.length; i++) {
+  for (var size = 11; size < 28; size += 1) {
+    var f = new TextFormat(fonts[i], size, 0, size % 2 == 0);
+    f.leading = 1;
+    f.align = "center";
+    var e = f.getTextExtent("Hg");
+    var s = fonts[i] + " " + size + " extent " + e.ascent + "+" + e.descent + " " + e.height + " " + e.textFieldHeight;
+    var last = "";
+    for (var h = 4; h < 90; h++) {
+      _root.createTextField("t", 1, 0, 0, 240, h);
+      t.multiline = true;
+      t.setNewTextFormat(f);
+      t.text = "One line\\nand another";
+      var now = t.textHeight + " " + t.maxscroll + "/" + t.bottomScroll;
+      if (now != last) {
+        s += ", " + h + ": " + now;
+        last = now;
+      }
+    }
+    trace(s);
+  }
+}`,
+            8,
+          ),
+        ],
+      ],
+    ),
+    traced: true,
+    frames: 1,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+
   ...[7, 8].map(
     (version): PlayerCase => ({
       name: `avm1-bitmap-smoothing-swf${version}`,

@@ -95,8 +95,8 @@ test("standalone snapshots release old glyph quads and whole runs without a stag
       try {
         await player.start();
         const image = drawer.snapshot(player.stage, identity, 56, 48, 1);
-        assert.equal(image[6 * 56 + 4] >>> 24, 255);
-        assert.equal(image[31 * 56 + 4] >>> 24, 255);
+        assert.equal(image[10 * 56 + 4] >>> 24, 255);
+        assert.equal(image[35 * 56 + 4] >>> 24, 255);
       } finally {
         player.destroy();
       }
@@ -108,6 +108,68 @@ test("standalone snapshots release old glyph quads and whole runs without a stag
     assert.ok(state.view.textures.size < 512);
   } finally {
     drawer.destroy();
+  }
+});
+
+test("device text's ink is on the baseline its line gives, whatever the face's ascent, and whole", async () => {
+  // Ink from `up` above the pen's baseline to it, in a face whose own ascent is 10.86 of 12, as a
+  // host that does not round has Arial's.
+  let up = 9;
+  const scaled = (font: string, pixels: number) =>
+    (pixels * Number(/([\d.]+)px/.exec(font)?.[1])) / 12;
+  const fonts = {
+    measureText: (font: string, text: string) => ({
+      width: scaled(font, 6 * text.length),
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: scaled(font, 6),
+      actualBoundingBoxAscent: scaled(font, up),
+      actualBoundingBoxDescent: 0,
+      fontBoundingBoxAscent: scaled(font, 10.86),
+      fontBoundingBoxDescent: scaled(font, 2.54),
+    }),
+    rasterize: (font: string, _text: string, box: { width: number; height: number; y: number }) => {
+      const pixels = new Uint8Array(box.width * box.height * 4);
+      const top = box.y - scaled(font, up);
+      assert.ok(top >= 0 && box.y <= box.height, "the ink is inside the box");
+      pixels.fill(255, top * box.width * 4, box.y * box.width * 4);
+      return pixels;
+    },
+  };
+  /** The rows of `x` that have ink, the first and the one past the last. */
+  const ink = (image: Uint32Array, width: number, x: number, from: number, to: number) => {
+    const rows = [];
+    for (let y = from; y < to; y++) {
+      if (image[y * width + x] >>> 24) {
+        rows.push(y);
+      }
+    }
+
+    return [rows[0], (rows.at(-1) ?? Number.NaN) + 1];
+  };
+
+  // Glyphs on the atlas, and a run with a combining mark, 25 pixels further down; 12 pixels of
+  // ink are more than the face's ascent, and reach the line's top.
+  for (const [height, scale] of [
+    [9, 1],
+    [9, 2],
+    [12, 1],
+  ]) {
+    up = height;
+    const drawer = cpuDrawer();
+    const player = new Player(deviceLabels("H", "H\u0301"), null, null, { ...fonts });
+    try {
+      await player.start();
+      const width = 56 * scale;
+      const place = { ...identity, a: scale, d: scale };
+      const image = drawer.snapshot(player.stage, place, width, 48 * scale, 1);
+      // _sans 12 is 12+3 in Flash: baselines at 2 + 12, and 25 more.
+      const rows = [14, 39].map((baseline) => [(baseline - height) * scale, baseline * scale]);
+      assert.deepEqual(ink(image, width, 4 * scale, 0, 25 * scale), rows[0]);
+      assert.deepEqual(ink(image, width, 4 * scale, 25 * scale, 48 * scale), rows[1]);
+    } finally {
+      player.destroy();
+      drawer.destroy();
+    }
   }
 });
 
@@ -149,8 +211,8 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     for (let pass = 0; pass < 2; pass++) {
       for (const host of hosts) {
         const image = await draw(host);
-        assert.equal(image[6 * 600 + 4] >>> 24, 255);
-        assert.equal(image[31 * 600 + 4] >>> 24, 255);
+        assert.equal(image[10 * 600 + 4] >>> 24, 255);
+        assert.equal(image[35 * 600 + 4] >>> 24, 255);
       }
     }
 
@@ -165,8 +227,8 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     const mixed = { ...fonts };
     await draw(mixed, deviceLabels(FULL_PAGE, ""));
     const fields = await draw(mixed, deviceLabels("AB", "cd"));
-    assert.equal(fields[6 * 600 + 4] >>> 24, 255);
-    assert.equal(fields[31 * 600 + 4] >>> 24, 255);
+    assert.equal(fields[10 * 600 + 4] >>> 24, 255);
+    assert.equal(fields[35 * 600 + 4] >>> 24, 255);
     assert.equal(drawer.unsupported, 0);
 
     // A run too large on its own can fall back. The next snapshot
@@ -175,7 +237,7 @@ test("one movie's device glyphs cannot force the next snapshot into drawing whol
     await draw(host, deviceLabels(`${FULL_PAGE}a`, ""));
     assert.equal(drawer.unsupported, 1);
     const image = await draw(host);
-    assert.equal(image[31 * 600 + 4] >>> 24, 255);
+    assert.equal(image[35 * 600 + 4] >>> 24, 255);
     assert.equal(drawer.unsupported, 1);
   } finally {
     drawer.destroy();
@@ -198,7 +260,7 @@ test("a projected label and its filter retry the text crowded off a full page", 
     player.root.addChildAt(clip, 1);
     const frame = drawer.render(player, { transparent: true });
     assert.ok(frame?.missingDeviceText);
-    assert.equal(frame.pixels[31 * 600 + 4] >>> 24, 0);
+    assert.equal(frame.pixels[35 * 600 + 4] >>> 24, 0);
     assert.equal(drawer.filteredRects.length, 4);
 
     // Nothing in the filter or the plane changed. The missing
@@ -207,7 +269,7 @@ test("a projected label and its filter retry the text crowded off a full page", 
     for (let i = 0; i < 2; i++) {
       const next = drawer.render(player, { transparent: true });
       assert.ok(next && !next.missingDeviceText);
-      assert.equal(next.pixels[31 * 600 + 4] >>> 24, 255);
+      assert.equal(next.pixels[35 * 600 + 4] >>> 24, 255);
       assert.equal(drawer.filteredRects.length, i === 0 ? 4 : 0);
     }
 
