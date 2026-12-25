@@ -3972,6 +3972,50 @@ function avm1Timers(version: number): Uint8Array {
   });
 }
 
+// What a timer's code queues and removes (timer-queue.as), and the picture of a frame whose
+// actions remove clips with unload handlers: squares made by the script, one placed with clip
+// events, one in another, and one on a timeline the script sends to another frame.
+function avm1TimerQueue(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/timer-queue.as", import.meta.url), "utf8");
+  const ran = `trace("frame 1 of " + this._name); this.ran = 1;`;
+  const heard = tracedEvents(version, "clip", ["load", "unload"]);
+  return w.swf({
+    version,
+    width: 80,
+    height: 20,
+    frameRate: 4,
+    frameCount: 1,
+    tags: [
+      ...(version >= 8 ? [w.fileAttributes(false)] : []),
+      w.backgroundColor(0xffffff),
+      square(1, 0xff0000, 300),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 }), as1(ran, version)]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 2, name: "kid" })]]),
+      avm1Sprite(4, [
+        [as1("stop();", version)],
+        [w.place({ depth: 1, character: 2, name: "ev", clipActions: heard })],
+        [w.remove(1), as1(`trace("frame 3 of tl"); this.ran = 1;`, version)],
+      ]),
+      avm1Sprite(5, [[]]),
+      w.exportAssets([
+        [2, "square"],
+        [3, "holder"],
+      ]),
+      w.place({ depth: 1, character: 4, name: "tl", matrix: { tx: 1200 } }),
+      w.place({ depth: 2, character: 2, name: "placed", matrix: { ty: 1000 }, clipActions: heard }),
+      w.place({
+        depth: 3,
+        character: 5,
+        name: "ticks",
+        clipActions: clipEvents(version, [[EVENT.enterFrame, "_root.onFrame();"]]),
+      }),
+      as1(source, version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 // Past the recursion limit, a ScriptLimits of 40 here, Flash disables the
 // movie's actions, the rest of the frame's and every later frame's, which
 // no catch or finally runs, and its timeline plays on: frame 2 places a
@@ -6258,6 +6302,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       traced: true,
       frames: 8,
       capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[5, 6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-timer-queue-swf${version}`,
+      swf: avm1TimerQueue(version),
+      traced: true,
+      frames: 18,
+      capture: [10, 11, 12, 13],
       tolerance: 0,
       maxOutliers: 0,
     }),
