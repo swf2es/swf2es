@@ -58,11 +58,13 @@ const SANS = new Set([
   "lucida sans",
   "lucida sans unicode",
   "microsoft sans serif",
+  "microsoft yahei",
   "ms sans serif",
   "segoe ui",
   "tahoma",
   "trebuchet ms",
   "verdana",
+  "\u5fae\u8f6f\u96c5\u9ed1",
 ]);
 const MONOSPACE = new Set([
   "andale mono",

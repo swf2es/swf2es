@@ -1803,7 +1803,8 @@ Install or register the fonts you need before playback. Measurements
 and glyphs are cached by provider. A different set of fonts needs a
 new provider. The available fonts and their widths can differ from
 Flash's. The height of a line in `_sans`, `_serif`, `_typewriter`, Arial,
-Times New Roman, Courier New, Verdana and the other core fonts for the web
+Times New Roman, Courier New, Verdana, the other core fonts for the web and
+Microsoft YaHei
 is the one Flash measured on Windows, whatever font the provider has under
 the name; other fonts' heights are the provider's. Without a provider, node
 uses approximate widths, and heights where Flash's are not known, and

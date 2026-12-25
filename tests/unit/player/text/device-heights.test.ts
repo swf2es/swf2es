@@ -129,3 +129,31 @@ test("a field scrolls and shows its lines at the heights Flash's do", () => {
   assert.deepEqual(scrolls(34, false), [2, 1]);
   assert.deepEqual(scrolls(35, false), [1, 2]);
 });
+
+test("Microsoft YaHei has the heights Flash gave on Windows (#1697)", () => {
+  const two = "\u5916\u89c2\r\u65f6\u95f4 12:34";
+  const yahei = { font: "Microsoft YaHei", bold: true, provider: rounding };
+  // Two lines' textHeight by size and leading, from Flash Player 20 and 35.
+  for (const [size, leading, height] of [
+    [11, 1, 33],
+    [12, 0, 34],
+    [12, 1, 35],
+    [12, 2, 36],
+    [13, 1, 39],
+    [14, 1, 39],
+    [16, 1, 45],
+  ]) {
+    assert.equal(field(two, { ...yahei, size, leading }).layout.height / 20, height);
+    const chinese = field(two, { ...yahei, font: "\u5fae\u8f6f\u96c5\u9ed1", size, leading });
+    assert.equal(chinese.layout.height / 20, height);
+  }
+
+  for (let height = 34; height <= 41; height++) {
+    const o = field(two, { ...yahei, leading: 1, height });
+    assert.deepEqual([maxScrollV(o), shownLines(o, 0)], height < 39 ? [2, 1] : [1, 2]);
+  }
+
+  // Its regular's list is another.
+  assert.deepEqual(flashHeights("Microsoft YaHei", 16, false, false), { ascent: 17, descent: 4 });
+  assert.deepEqual(flashHeights("Microsoft YaHei", 16, true, true), { ascent: 17, descent: 5 });
+});
