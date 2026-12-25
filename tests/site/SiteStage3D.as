@@ -8,6 +8,7 @@ package
 	import flash.system.Worker;
 	import flash.system.WorkerDomain;
 	import flash.utils.ByteArray;
+	import flash.utils.Endian;
 
 	public class SiteStage3D extends Sprite
 	{
@@ -38,6 +39,7 @@ package
 					context.present();
 					// Refused by the backend, whose error the SWF gets as Flash's.
 					var bad:ByteArray = new ByteArray();
+					bad.endian = Endian.LITTLE_ENDIAN;
 					bad.writeUnsignedInt(0);
 					bad.writeUnsignedInt(0);
 					try
