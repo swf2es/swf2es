@@ -48,8 +48,11 @@ export function showState(s: Scripting, button: ButtonObject, made = false): voi
     button.firstScripts = true;
   }
 
+  // Its clips' scripts all run in the first, and the display list is walked again only where
+  // something has moved since that a pass of frame scripts reads.
+  let settled = -1;
   for (let i = 0; i < frames; i++) {
-    cycle(s, button);
+    settled = cycle(s, button, settled);
   }
 }
 

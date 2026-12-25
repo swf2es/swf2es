@@ -30,9 +30,10 @@ export function gotoCycle(s: Scripting, clip: MovieClip): void {
 /**
  * A frame's phases but its timelines' advance, inside another frame: a
  * goto's, or one for a state of `button`, whose own scripts run in it
- * though it be on no list yet.
+ * though it be on no list yet. `settled` and what is returned are
+ * runFrameScripts', for the state's next frame.
  */
-export function cycle(s: Scripting, button: ButtonObject | null = null): void {
+export function cycle(s: Scripting, button: ButtonObject | null = null, settled = -1): number {
   // Two scripts that send their clip to each other's frame nest cycles
   // without end, in Flash till it gives up some 1400 deep; here a script's
   // stack overflow, before the JavaScript stack's. Overflowed once, no
@@ -40,7 +41,7 @@ export function cycle(s: Scripting, button: ButtonObject | null = null): void {
   // their script loops, so a script that catches the error cannot start
   // it over; the frame's own scripts still run.
   if (s.overflowed) {
-    return;
+    return -1;
   }
 
   if (s.cycles >= MAX_GOTO_CYCLES) {
@@ -57,6 +58,7 @@ export function cycle(s: Scripting, button: ButtonObject | null = null): void {
   // handler, has its cycle's errors reported by onUncaught at once, or
   // else thrown when the next frame ends.
   s.cycles++;
+  let ended = -1;
   try {
     // What frames placed and has yet to be made alive is made first.
     constructPending(s);
@@ -70,13 +72,15 @@ export function cycle(s: Scripting, button: ButtonObject | null = null): void {
     s.broadcast("frameConstructed");
     const root = s.stage ?? button;
     if (root !== null) {
-      s.runFrameScripts(root, button);
+      ended = s.runFrameScripts(root, button, settled);
     }
 
     s.broadcast("exitFrame");
   } finally {
     s.cycles--;
   }
+
+  return ended;
 }
 
 export function throwUncaught(s: Scripting, errors: unknown[]): void {

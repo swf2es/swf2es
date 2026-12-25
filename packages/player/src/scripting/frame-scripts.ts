@@ -32,17 +32,32 @@ import { constructScriptPlaced } from "./construct.js";
  * left, bounded, as a script that jumps on every run would never settle.
  * `also`, a button being made, is visited after them all, for one none
  * of them has; a clip visited twice still runs a frame's script once.
+ *
+ * Returned is scriptWork's count as the rounds ran out, or -1 where they
+ * were stopped. Given it back as `settled`, the next pass over the same
+ * `root` and `also` walks nothing if the count still stands there, as
+ * a round would not: a button's state has a frame for each of its clips.
  */
 export function runFrameScripts(
   s: Scripting,
   root: DisplayObject,
   also: DisplayObject | null = null,
-): void {
+  settled = -1,
+): number {
   // A script's error is reported apart: its goto still happens, and the
   // scripts after it still run, as in Flash (the unit test "a frame
   // script's goto happens though the script throws after it").
   // Overflowed, cycles stop their script loops; the frame's own pass goes on.
   const stopped = () => s.overflowed && s.cycles > 0;
+  if (scriptWork.changes === settled && s.lateScripts.length === 0) {
+    if (walkChecks.on) {
+      checkRoundLeftOut(s, [], root, also, stopped);
+    }
+
+    return settled;
+  }
+
+  let ended = -1;
   takeLateScripts(s);
   const depth = s.scriptDepth++;
   const queue = s.scriptQueues[depth] ?? [];
@@ -54,6 +69,7 @@ export function runFrameScripts(
       // frame whose script ran, or one held back as it will be again.
       const changes = scriptWork.changes;
       if (!frameScriptRound(s, queue, root, also, stopped)) {
+        ended = scriptWork.changes === changes && !stopped() ? changes : -1;
         break;
       }
 
@@ -62,6 +78,7 @@ export function runFrameScripts(
           checkRoundLeftOut(s, queue, root, also, stopped);
         }
 
+        ended = stopped() ? -1 : changes;
         break;
       }
     }
@@ -78,6 +95,8 @@ export function runFrameScripts(
       s.lateTotal = 0;
     }
   }
+
+  return ended;
 }
 
 /**

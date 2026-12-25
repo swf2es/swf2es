@@ -1095,8 +1095,8 @@ export class Scripting {
    * `also`, a button being made, is visited after them all, for one none
    * of them has; a clip visited twice still runs a frame's script once.
    */
-  runFrameScripts(root: DisplayObject, also: DisplayObject | null = null): void {
-    runFrameScripts(this, root, also);
+  runFrameScripts(root: DisplayObject, also: DisplayObject | null = null, settled = -1): number {
+    return runFrameScripts(this, root, also, settled);
   }
 
   /**
