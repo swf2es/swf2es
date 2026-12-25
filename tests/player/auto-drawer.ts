@@ -219,7 +219,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       stamps.destroy();
     }
 
-    // Small bitmaps drawn and read later: the first read brings the others, each its own
+    // Small bitmaps drawn and read later: the first read brings 48 others, each its own
     // pixels, but for those drawn, filled or copied into since, which hold what they do now.
     for (const drawer of ["gpu", "auto"]) {
       const many = new RenderView({ ...auto, checked: false, drawer });
@@ -251,15 +251,15 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
         const alone = Array.from({ length: 60 }, (_, i) => make(reference, i));
         reference.paints.readsAhead.take = () => null;
         same(stores[20], alone[20].readable);
-        assert(waits === 1 && many.paints.readsAhead.fetched === 59, "one read brought " +
-          many.paints.readsAhead.fetched + " of 59 others");
+        assert(waits === 1 && many.paints.readsAhead.fetched === 48, "one read brought " +
+          many.paints.readsAhead.fetched + " others, not 48");
         alter(many, stores);
         alter(reference, alone);
         for (let i = 59; i >= 0; i--) {
           same(stores[i], alone[i].readable);
         }
 
-        // The three altered: one's read brings the other two.
+        // The eleven left and the three altered: one's read brings the others.
         assert(waits === 2, waits + " waits for 60 small bitmaps");
         assert(!many.drawerCounts || many.drawerCounts.readbacks <= 2, "reads that waited for nothing told");
       } finally {

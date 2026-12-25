@@ -59,11 +59,35 @@ function gpu(wait = () => {}) {
 test("the first read of many small bitmaps brings the others", () => {
   const { ahead, waits, make, read } = gpu();
   const copies = Array.from({ length: 1500 }, () => make(22));
-  // In any order.
+  // Twice as many each time, as all of them are read.
+  assert.equal(copies.filter(read).length, 6);
+  assert.deepEqual(waits, [49, 97, 193, 385, 769, 7]);
+  assert.equal(ahead.fetched, 1494);
+});
+
+test("in any other order they come in few waits too", () => {
+  const { waits, make, read } = gpu();
+  const copies = Array.from({ length: 1500 }, () => make(22));
   const order = copies.map((_, i) => copies[(i * 7 + 400) % copies.length]);
-  assert.equal(order.filter(read).length, 1);
-  assert.deepEqual(waits, [1500]);
-  assert.equal(ahead.fetched, 1499);
+  assert(order.filter(read).length <= 40, `${waits.length} waits`);
+});
+
+test("one from the middle brings those drawn after it, then the first drawn", () => {
+  const { ahead, waits, make, read } = gpu();
+  const copies = Array.from({ length: 3000 }, () => make(32));
+  // An animation's frames, drawn one after another among thousands.
+  assert.equal(copies.slice(2000, 2049).filter(read).length, 1);
+  assert.deepEqual(waits, [49]);
+
+  // Read in part, the next brings no more than the first did.
+  assert.equal(copies.slice(1000, 1010).filter(read).length, 1);
+  assert.equal(copies.slice(500, 510).filter(read).length, 1);
+  assert.deepEqual(waits, [49, 97, 49]);
+
+  // Near the end the first drawn are next.
+  copies.slice(2990).filter(read);
+  assert.equal(ahead.taken, 48 + 9 + 9 + 9);
+  assert.equal(read(copies[0]), false);
 });
 
 test("a bitmap drawn into since is read again, and one filled or gone not at all", () => {
@@ -96,7 +120,12 @@ test("large bitmaps are read alone, and many small ones a few MiB at a time", ()
 
   const copies = Array.from({ length: 100 }, () => make(128));
   assert.equal(copies.filter(read).length, 2);
-  assert.deepEqual(waits, [64, 36]);
+  assert.deepEqual(waits, [49, 51]);
+
+  // 4 MiB of pixels at the most.
+  const more = Array.from({ length: 200 }, () => make(128));
+  more.filter(read);
+  assert.deepEqual(waits, [49, 51, 64, 64, 64, 8]);
 });
 
 test("a script that reads few of those it draws has them fetched no longer", () => {
@@ -113,7 +142,7 @@ test("a script that reads few of those it draws has them fetched no longer", () 
 
     return ahead.fetched - fetched;
   };
-  frames(20, 1);
+  frames(60, 1);
   const batches = waits.length;
   assert(frames(500, 1) <= 500, "fetched more than one bitmap a read in vain");
   assert(waits.length - batches <= 10, `${waits.length - batches} batches for 500 reads`);
@@ -155,7 +184,7 @@ test("each of the bitmaps read together is told its share of the wait", () => {
 
 test("the refs of bitmaps read or gone are let go of", () => {
   const { ahead, make, read } = gpu();
-  const { waiting } = ahead as unknown as { waiting: Set<unknown> };
+  const { waiting } = ahead as unknown as { waiting: Map<unknown, unknown> };
   const copies = Array.from({ length: 50 }, () => make(16));
   assert.equal(waiting.size, 50);
   ahead.forget(copies[0].ref);
