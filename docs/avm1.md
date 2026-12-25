@@ -1224,7 +1224,12 @@ unloaded or its load failed (the `avm1-emptied-frames-swf*` cases). An
 `onEnterFrame` comes only where there is one, the clip's or a
 prototype's, as the frame's events are queued: one that a timer or a
 script of that frame sets first runs in the next, while one put in
-another's place runs at once (Flash Player 32 at SWF 6, 8 and 15).
+another's place runs at once (Flash Player 32 at SWF 6, 8 and 15). Two
+cases differ in Flash and are known gaps: once a clip of a registered class
+has had its own `onEnterFrame` deleted, the class prototype's does not come
+back, as it does here; and after `MovieClip.prototype` has had one that was
+deleted, a getter for it on a clip runs in the frame that adds it, where
+here it runs from the next.
 
 What adl traces of them at SWF 5 to 8 (the `avm1-events-swf*`,
 `avm1-construct-swf*`, `avm1-depths-swf*` and `avm1-initclip` cases), and
@@ -1472,7 +1477,9 @@ caught up with. What was measured, by a 1 ms timer that notes each look, at
   frame, and what they queue runs after the frame's own actions. Beside a
   shorter timer, one of exactly a frame comes between frames at times.
 - A timer counts from the time it is set, not from its frame's or from when
-  the timer that set it was due.
+  the timer that set it was due. The first call of a short one is a look
+  early at times in Flash, which no rule found explains (20 ms came after
+  16 in 13 of 15, 30 ms after 15 in 2 of 8); here it never is.
 
 Player.advance is the look here: a frame's, or the call's own where it plays
 none, 60 a second on most displays, more on a faster one, where a 10 ms
@@ -1483,7 +1490,7 @@ every frame. In Flash it is never twice either, but misses frames by the
 jitter of its own looks: 40 ms at 25 frames a second come in 61 of 100, 25 at
 40 in 50 and 50 at 20 in 70. For the same reason, one a little longer than a
 frame comes in every second frame here, where Flash has it in some more (34
-ms at 30: 15 a second, Flash 19). An AVM1 movie in an AS3 one goes by the
+ms at 30: 15 a second, Flash 18). An AVM1 movie in an AS3 one goes by the
 AS3 player's time and has the same looks (`HostClock`, `Timers.fired`).
 With `realTime: null`, as the tests have it, a frame's duration passes after
 each frame's actions, a look each 60th of a second.
