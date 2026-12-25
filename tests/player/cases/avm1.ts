@@ -2285,6 +2285,72 @@ function avm1EmptiedFrames(version: number): Uint8Array {
 }
 
 /**
+ * What a clip is drawn with once it is emptied, by an unload and then by a
+ * load: the square loaded into the second shows, though it was hidden, and
+ * blurred in a SWF 9, no more in a SWF 8.
+ */
+function avm1EmptiedEffects(version: number): Uint8Array {
+  const state = `
+look = function(text, clip) {
+  trace(text + " " + clip._visible + " " + clip._focusrect + " " + clip.blendMode + " " + clip.cacheAsBitmap + " " + clip.filters.length + " " + clip.scrollRect + " " + clip._alpha + " " + clip._x);
+};`;
+  const placed = (depth: number, name: string) =>
+    w.place({
+      depth,
+      character: 1,
+      name,
+      matrix: { tx: 600, ty: 600 },
+      blurs: [8],
+      quality: 1,
+      blendMode: 3,
+      cacheAsBitmap: true,
+    });
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 8,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      placed(1, "unloaded"),
+      placed(2, "loaded"),
+      as1(state, version),
+      w.showFrame(),
+      w.showFrame(),
+      as1(
+        `
+var clips = [unloaded, loaded];
+for (var i = 0; i < 2; i++) {
+  clips[i]._visible = false;
+  clips[i]._focusrect = false;
+  clips[i]._alpha = 50;
+  clips[i].scrollRect = new flash.geom.Rectangle(0, 0, 5, 5);
+  look("given", clips[i]);
+}
+unloaded.unloadMovie();
+loaded.loadMovie("square.swf");
+look("asked", unloaded);
+look("asked", loaded);`,
+        version,
+      ),
+      w.showFrame(),
+      as1(`look("unloaded", unloaded);`, version),
+      w.showFrame(),
+      w.showFrame(),
+      w.showFrame(),
+      as1(`look("loaded", loaded); stop();`, version),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * What the enterFrame handler of a clip placed with it finds, told once a
  * few events after `n` is gone or 0: before a load into the clip, after it
  * failed, once the clip is unloaded, and after a load of what is no SWF;
@@ -5739,6 +5805,31 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       frames: 7,
       capture: [],
       tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-emptied-effects-swf${version}`,
+      swf: avm1EmptiedEffects(version),
+      files: {
+        "square.swf": w.swf({
+          version: 8,
+          width: 100,
+          height: 100,
+          frameCount: 1,
+          tags: [
+            w.fileAttributes(false),
+            as1(`beginFill(0xcc3300); lineTo(40, 0); lineTo(40, 40); lineTo(0, 40); endFill();`, 8),
+            w.showFrame(),
+            w.end(),
+          ],
+        }),
+      },
+      traced: true,
+      frames: 8,
+      capture: [8],
+      tolerance: 2,
       maxOutliers: 0,
     }),
   ),
