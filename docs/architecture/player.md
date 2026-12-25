@@ -441,6 +441,13 @@ join it. The button shows its up state last, which is told as a child
 is, `ADDED` through the button to the root and `ADDED_TO_STAGE` down the
 whole of it, so that a clip nested in a character hears that twice; its
 `parent` stays null. The other states hear nothing (`button-states`).
+The parent has its property set once more after the button's own events,
+as for any child. Where the first setting throws, that is told there and
+the button is left as it is, its states not made and its constructor not
+run; the second ends the constructor of the parent that is making it. A
+character whose constructor put it in another container is taken out of
+it again by its state's Sprite, and one that is a state by itself stays
+there until the button shows it (`button-made`).
 
 A script that sets the state a button shows has the old one hear
 `REMOVED` and the new one `ADDED` alike, on the stage or off it, though

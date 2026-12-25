@@ -497,6 +497,11 @@ export function buttonStates(
       const holder = new Container();
       maker.holderMade?.(holder);
       for (const { display, depth } of own) {
+        // One its constructor put in another container leaves it for its state (`button-made`).
+        if (display.parent !== button) {
+          display.parent?.removeChild(display);
+        }
+
         holder.placeAtDepth(display, depth);
         maker.held?.(display);
       }

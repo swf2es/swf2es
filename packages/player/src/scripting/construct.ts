@@ -148,9 +148,12 @@ function classOf(s: Scripting, library: Library, character: DisplayCharacter): A
  * Flash too (`child-errors`).
  *
  * A button's object is there first, with its parent's property of its
- * name, so that its states find both, and its constructor runs last, once
- * they are made (`button-states`). One of a button's `state` hears no
- * event yet, but as the state is put together (Scripting.makeButtonStates).
+ * name, so that its states find both, and its constructor runs once they
+ * are made (`button-states`); the property is set again after its events,
+ * as any child's. Where the first setting throws, that is told here, and
+ * the button is left without states, its constructor not run
+ * (`button-made`). One of a button's `state` hears no event yet, but as
+ * the state is put together (Scripting.makeButtonStates).
  */
 export function constructChild(
   s: Scripting,
@@ -193,19 +196,12 @@ export function constructChild(
   };
 
   const cls = classOf(s, library, character);
-  // A name a button's parent refuses is thrown once the button is made, as another child's is.
-  let refused: { error: unknown } | null = null;
   let object: AsObject;
   try {
     if (display instanceof ButtonObject && character.type === "button") {
       object = allocateAs(s, display, cls);
       if (display.object) {
-        try {
-          named(object);
-        } catch (error) {
-          refused = { error };
-        }
-
+        named(object);
         s.makeButtonStates(display, character, library);
       }
 
@@ -232,19 +228,12 @@ export function constructChild(
     object.$metaData = metaData;
   }
 
-  if (refused !== null) {
-    throw refused.error;
-  }
-
   if (!state) {
     s.lifecycle.added(display, true);
   }
 
   // After its events, whose listeners do not find the property yet (`playhead-events`).
-  if (character.type !== "button") {
-    named(object);
-  }
-
+  named(object);
   return true;
 }
 

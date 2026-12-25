@@ -303,6 +303,41 @@ function buttonStates(abc: Uint8Array, version: number): Uint8Array {
   );
 }
 
+// A button in each of four clips, a child after it, two of which throw as they are given it and one
+// refuses it; and one on the root whose up and over states have a clip that puts itself elsewhere,
+// the first with another.
+function buttonMade(abc: Uint8Array): Uint8Array {
+  const panel = [[named(1, 6, "button"), named(2, 5, "after")]];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Mover", [[]]],
+      [5, "After", [[]]],
+      [7, "Panel", panel],
+      [8, "Sealed", panel],
+    ],
+    [
+      [
+        w.button2(6, 1),
+        w.symbolClass([[6, "Button"]]),
+        named(1, 7, "panel"),
+        named(2, 7, "throws1"),
+        named(3, 7, "throws2"),
+        named(4, 8, "sealed"),
+        w.button2Records(9, [
+          { states: 3, character: 2 },
+          { states: 5, character: 1 },
+          { states: 8, character: 1 },
+        ]),
+        named(5, 9, "button"),
+        named(6, 5, "last"),
+      ],
+      [],
+    ],
+  );
+}
+
 // A level that loops and one a script sends about: its door on the first frame and the last, a
 // spark from the second to the third, which its fourth takes off.
 function gotoListeners(abc: Uint8Array): Uint8Array {
@@ -2546,6 +2581,17 @@ export const timelineCases: PlayerCase[] = [
     swf: (abc) => clipsOf(abc, [], [[], []], 9),
     script: "ButtonStateSet",
     frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "button-made",
+    swf: buttonMade,
+    script: "ButtonMade",
+    // Flash's harness counts the EXIT_FRAMEs of the states' frames.
+    frames: 30,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
