@@ -417,8 +417,13 @@ node tests/bench/untyped/run.ts [<dir A> <dir B>] [runs]   # untyped property ac
                               # runtime's lookup, output vs avmshell; two ab.ts snapshots interleaved
 node tests/bench/native-collections/run.ts [<dir A> <dir B>] [runs]   # the natives that walk Arrays
                               # and Vectors (map, filter, sort, conversion), as the one above
-node tests/bench/bitmap-draws.ts <checkout A> <checkout B> [cases] [seed] [--big]   # random
+node tests/bench/bitmap-draws.ts <checkout A> <checkout B> [cases] [seed] [--big | --copies]   # random
                               # BitmapData draws and copies in two built checkouts, every pixel compared
+                              # (--copies: copyPixels between bitmaps copied into often)
+node tests/bench/copy-pixels.ts [<checkout A> <checkout B>] [runs] [--sizes 8,64] [--ms N] [mode...] [kind...]
+                              # BitmapData.copyPixels a call and a pixel in node, by the tile's size, its
+                              # clear, solid and other pixels and what the call does with them; two
+                              # checkouts interleaved, whether their pixels are equal
 node tests/bench/filters.ts [<checkout A> <checkout B>] [runs] [--calls N] [--size N] [case...]
                               # applyFilter's glows and drop shadows on a half-transparent bitmap
                               # in node, two checkouts interleaved, whether their pixels are equal
