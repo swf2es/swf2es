@@ -61,6 +61,16 @@ export const threeDCases: PlayerCase[] = [
     maxOutliers: 500,
   },
   {
+    name: "three-d-scrolled",
+    swf: (abc) => bare(abc, 5, "ThreeDScrolled", 500, 340),
+    script: "ThreeDScrolled",
+    frames: 5,
+    capture: [1, 4],
+    tolerance: 40,
+    // The edges of 15 cards; Flash Player 32 draws the same as adl.
+    maxOutliers: 1000,
+  },
+  {
     name: "three-d-nested-turn",
     swf: (abc) => bare(abc, 4, "ThreeDNestedTurn", 500, 300),
     script: "ThreeDNestedTurn",

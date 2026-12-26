@@ -23,6 +23,7 @@ import {
 import { caught, enterTry, enterWith, leave, returned, scopes } from "./control.js";
 import { Avm1Throw, BASE_REMOVED, Disabled, Halt, NotYet, TimedOut } from "./errors.js";
 import { Avm1Super, argumentsOf, ScriptFunction, superOf } from "./functions.js";
+import type { Look } from "./globals/timers.js";
 import type { Host, Target } from "./host.js";
 import { extend, implementsOp, instanceOf } from "./inheritance.js";
 import {
@@ -87,9 +88,6 @@ export {
   TimedOut,
   type Units,
 };
-
-/** The most timers a pass fires, as Ruffle's MAX_TICKS: a timer far behind catches up over frames. */
-const MAX_TICKS = 10;
 
 /** A module's default export. */
 export type Factory = (rt: Runtime) => Blocks;
@@ -917,20 +915,13 @@ function defineFunction(
     return;
   }
 
-  // A SWF 5 function's named function is its clip's, not a local variable (adl).
+  // A SWF 5 function's named function is set as a variable is, its clip's where nothing under it
+  // has the name, not made a local one (adl and Flash Player 32).
   if (version < 6 && cx.callee !== null) {
-    let s: Scope | null = cx.scope;
-    while (s !== null && s.kind !== SCOPE_Target) {
-      s = s.parent;
-    }
-
-    if (s !== null) {
-      set(s.object, key, fn, version);
-      return;
-    }
+    setVariable(cx, key, fn, version);
+  } else {
+    defineLocal(cx, key, fn, version);
   }
-
-  defineLocal(cx, key, fn, version);
 }
 
 /**
@@ -1262,49 +1253,52 @@ export class Runtime {
   }
 
   /**
-   * Fire the timers due by `time` on the player's clock, the earliest
-   * first, at most `MAX_TICKS` of them, each in the activation `cx` gives
-   * (the root's), `after` running what each queued; while one runs, the
-   * clock reads its time.
+   * Fire the timers due in `look`, each once, in the order they were set,
+   * each in the activation `cx` gives (the root's) and through `run`, which
+   * does the player's own work around it. One set by another waits for the
+   * next look, and one another clears does not fire (Flash Player 32).
    */
   fireTimers(
-    time: number,
+    look: Look,
     version: number,
     cx: () => Activation | null,
-    after: () => void,
-    removed: (object: Avm1Object) => boolean,
+    run: (callback: () => void) => void,
   ): void {
     const timers = this.realm.timers;
-    for (let ticks = 0; ticks < MAX_TICKS && !this.disabled; ticks++) {
-      const timer = timers.due(time);
-      if (timer === null) {
+    for (const timer of timers.due(look)) {
+      if (this.disabled) {
         break;
       }
 
-      timers.now = timer.due;
-      timers.fired(timer);
-      // A method's object a removed clip: the timer stops, as Ruffle has it.
-      if (timer.method !== null && removed(timer.callback)) {
+      if (timer.gone) {
+        continue;
+      }
+
+      timers.fired(timer, look);
+      // A method's clip is the one at its path now, another put there since among them; where
+      // none is, the timer stops for good (Flash 32; Ruffle stops it once the first is gone).
+      const { callback, method, args } = timer;
+      const object = method === null || !callback.display ? callback : callback.display.live();
+      if (object === null) {
         timers.remove(timer.id);
         continue;
       }
 
       const activation = cx();
-      if (activation !== null) {
-        if (timer.method === null) {
-          this.call(activation, () => {
-            invoke(timer.callback, undefined, timer.args, version);
-          });
-        } else {
-          const { callback, method, args } = timer;
-          this.callMethod(activation, callback, method, args, version, undefined, false);
-        }
+      if (activation === null) {
+        continue;
       }
 
-      after();
+      run(() => {
+        if (method === null) {
+          this.call(activation, () => {
+            invoke(callback, undefined, args, version);
+          });
+        } else {
+          this.callMethod(activation, object, method, args, version, undefined, false);
+        }
+      });
     }
-
-    timers.now = time;
   }
 
   /** A new object, as `{}` makes one: what the player gives a clip until clips have their class. */

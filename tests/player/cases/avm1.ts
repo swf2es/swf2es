@@ -2285,6 +2285,72 @@ function avm1EmptiedFrames(version: number): Uint8Array {
 }
 
 /**
+ * What a clip is drawn with once it is emptied, by an unload and then by a
+ * load: the square loaded into the second shows, though it was hidden, and
+ * blurred in a SWF 9, no more in a SWF 8.
+ */
+function avm1EmptiedEffects(version: number): Uint8Array {
+  const state = `
+look = function(text, clip) {
+  trace(text + " " + clip._visible + " " + clip._focusrect + " " + clip.blendMode + " " + clip.cacheAsBitmap + " " + clip.filters.length + " " + clip.scrollRect + " " + clip._alpha + " " + clip._x);
+};`;
+  const placed = (depth: number, name: string) =>
+    w.place({
+      depth,
+      character: 1,
+      name,
+      matrix: { tx: 600, ty: 600 },
+      blurs: [8],
+      quality: 1,
+      blendMode: 3,
+      cacheAsBitmap: true,
+    });
+
+  return w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 24,
+    frameCount: 8,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      placed(1, "unloaded"),
+      placed(2, "loaded"),
+      as1(state, version),
+      w.showFrame(),
+      w.showFrame(),
+      as1(
+        `
+var clips = [unloaded, loaded];
+for (var i = 0; i < 2; i++) {
+  clips[i]._visible = false;
+  clips[i]._focusrect = false;
+  clips[i]._alpha = 50;
+  clips[i].scrollRect = new flash.geom.Rectangle(0, 0, 5, 5);
+  look("given", clips[i]);
+}
+unloaded.unloadMovie();
+loaded.loadMovie("square.swf");
+look("asked", unloaded);
+look("asked", loaded);`,
+        version,
+      ),
+      w.showFrame(),
+      as1(`look("unloaded", unloaded);`, version),
+      w.showFrame(),
+      w.showFrame(),
+      w.showFrame(),
+      as1(`look("loaded", loaded); stop();`, version),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/**
  * What the enterFrame handler of a clip placed with it finds, told once a
  * few events after `n` is gone or 0: before a load into the clip, after it
  * failed, once the clip is unloaded, and after a load of what is no SWF;
@@ -3188,6 +3254,139 @@ trace("registered " + Object.registerClass("clip", C));`;
   );
 }
 
+// Which clips get an onLoad and when, in a SWF of `version`: those the
+// timeline places on frame 2, of a symbol with a registered class and one
+// without, with clip events and without, then those avm1/onload-attach.as
+// makes there.
+function avm1OnLoad(version: number): Uint8Array {
+  const file = (name: string) =>
+    as1(readFileSync(new URL(`../avm1/${name}.as`, import.meta.url), "utf8"), version);
+  const said = (what: string) => `trace("${what} " + this._name);`;
+  const inner = avm1Sprite(1, [[as1(`trace("frame 1 of inner in " + _parent._name);`, version)]]);
+  const clip = (id: number, script = "") =>
+    avm1Sprite(id, [
+      [
+        w.place({ depth: 1, character: 1, name: "inner" }),
+        as1(`${said("frame 1 of")}${script}`, version),
+      ],
+    ]);
+  const own = `this.onLoad = function () { trace("onLoad its frame assigned"); };`;
+  return avm1Swf(
+    version,
+    [
+      inner,
+      clip(2),
+      clip(3),
+      clip(4, own),
+      w.exportAssets([
+        [1, "inner"],
+        [2, "kid"],
+        [3, "bare"],
+        [4, "own"],
+      ]),
+    ],
+    [
+      [file("onload")],
+      [
+        w.place({ depth: 1, character: 2, name: "classy" }),
+        w.place({ depth: 2, character: 3, name: "plain" }),
+        w.place({
+          depth: 3,
+          character: 3,
+          name: "acting",
+          clipActions: clipEvents(version, [[EVENT.load, said("load event")]]),
+        }),
+        w.place({
+          depth: 4,
+          character: 3,
+          name: "leaving",
+          clipActions: clipEvents(version, [[EVENT.unload, said("unload event")]]),
+        }),
+        file("onload-attach"),
+      ],
+      [as1(`trace("frame 3"); stop();`, version)],
+    ],
+  );
+}
+
+// The scales and rotation of duplicateMovieClip's copies, avm1/duplicate-transform.as,
+// of clips a script scaled and turned and of ones a timeline placed so.
+function avm1DuplicateTransform(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/duplicate-transform.as", import.meta.url), "utf8");
+  const placed = (depth: number, name: string, [a, b, c, d]: number[]) =>
+    w.place({ depth, character: 2, name, matrix: { a, b, c, d, tx: 200, ty: 100 } });
+  return avm1Swf(
+    version,
+    [
+      square(1, 0x3366cc, 400),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]),
+      w.exportAssets([[2, "box"]]),
+    ],
+    [
+      [
+        placed(1, "placed", [0.5, 0.5, -1, 1]),
+        placed(2, "skewed", [1, 0.25, -0.5, 1]),
+        as1(source, version),
+      ],
+    ],
+  );
+}
+
+// What DefineLocal, DefineLocal2 and Delete2 do in a SWF of `version`,
+// avm1/locals.as, then in a catch, whose variable is an object's of its own
+// over the function's variables or the timeline's, and with a
+// DefineFunction2's parameter that has no register.
+function avm1Locals(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/locals.as", import.meta.url), "utf8");
+  const erased = (name: string) => concat(op("Delete2", lit(name)), lit(" "), getVar(name));
+  const caught = tryDo(
+    "e",
+    [throwOf(lit("thrown"))],
+    [
+      local("e", lit("var")),
+      local("in", lit("var")),
+      traceOf(concat(lit("catch "), getVar("e"), lit(" "), getVar("in"))),
+      traceOf(concat(lit("erase in "), erased("in"))),
+      traceOf(concat(lit("erase e "), erased("e"))),
+    ],
+    null,
+  );
+  const after = traceOf(concat(lit("after "), getVar("e"), lit(" "), getVar("in")));
+  const clip = avm1Sprite(3, [[w.place({ depth: 1, character: 2, name: "kid" })]]);
+  return avm1Swf(
+    version,
+    [square(1, 0x3366cc, 200), avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]), clip],
+    [
+      [
+        w.place({ depth: 1, character: 3, name: "clip" }),
+        as1(source, version),
+        block(
+          defineFn("catches", [], caught, after),
+          drop(callFunction("catches")),
+          caught,
+          after,
+          ...(version >= 7
+            ? [
+                defineFn2(
+                  "registers",
+                  2,
+                  0,
+                  [
+                    ["p", 1],
+                    ["q", 0],
+                  ],
+                  traceOf(concat(lit("parameters "), erased("p"), lit(", "), erased("q"))),
+                ),
+                drop(callFunction("registers", lit("p"), lit("q"))),
+              ]
+            : []),
+        ),
+      ],
+      [as1("stop();", version)],
+    ],
+  );
+}
+
 // Clips a script makes and removes by depth in a SWF of `version`,
 // avm1/depths.as, and from SWF 7 avm1/depths7.as.
 function avm1Depths(version: number): Uint8Array {
@@ -3767,6 +3966,50 @@ function avm1Timers(version: number): Uint8Array {
       w.showFrame(),
       w.showFrame(),
       as1(`trace("root 7 " + later.join(", ")); stop();`, version),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+// What a timer's code queues and removes (timer-queue.as), and the picture of a frame whose
+// actions remove clips with unload handlers: squares made by the script, one placed with clip
+// events, one in another, and one on a timeline the script sends to another frame.
+function avm1TimerQueue(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/timer-queue.as", import.meta.url), "utf8");
+  const ran = `trace("frame 1 of " + this._name); this.ran = 1;`;
+  const heard = tracedEvents(version, "clip", ["load", "unload"]);
+  return w.swf({
+    version,
+    width: 80,
+    height: 20,
+    frameRate: 4,
+    frameCount: 1,
+    tags: [
+      ...(version >= 8 ? [w.fileAttributes(false)] : []),
+      w.backgroundColor(0xffffff),
+      square(1, 0xff0000, 300),
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 }), as1(ran, version)]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 2, name: "kid" })]]),
+      avm1Sprite(4, [
+        [as1("stop();", version)],
+        [w.place({ depth: 1, character: 2, name: "ev", clipActions: heard })],
+        [w.remove(1), as1(`trace("frame 3 of tl"); this.ran = 1;`, version)],
+      ]),
+      avm1Sprite(5, [[]]),
+      w.exportAssets([
+        [2, "square"],
+        [3, "holder"],
+      ]),
+      w.place({ depth: 1, character: 4, name: "tl", matrix: { tx: 1200 } }),
+      w.place({ depth: 2, character: 2, name: "placed", matrix: { ty: 1000 }, clipActions: heard }),
+      w.place({
+        depth: 3,
+        character: 5,
+        name: "ticks",
+        clipActions: clipEvents(version, [[EVENT.enterFrame, "_root.onFrame();"]]),
+      }),
+      as1(source, version),
       w.showFrame(),
       w.end(),
     ],
@@ -5742,6 +5985,31 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       maxOutliers: 0,
     }),
   ),
+  ...[8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-emptied-effects-swf${version}`,
+      swf: avm1EmptiedEffects(version),
+      files: {
+        "square.swf": w.swf({
+          version: 8,
+          width: 100,
+          height: 100,
+          frameCount: 1,
+          tags: [
+            w.fileAttributes(false),
+            as1(`beginFill(0xcc3300); lineTo(40, 0); lineTo(40, 40); lineTo(0, 40); endFill();`, 8),
+            w.showFrame(),
+            w.end(),
+          ],
+        }),
+      },
+      traced: true,
+      frames: 8,
+      capture: [8],
+      tolerance: 2,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 8].map(
     (version): PlayerCase => ({
       name: `avm1-failed-load-swf${version}`,
@@ -5900,6 +6168,39 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     tolerance: 0,
     maxOutliers: 0,
   },
+  ...[6, 8, 15].map(
+    (version): PlayerCase => ({
+      name: `avm1-onload-swf${version}`,
+      swf: avm1OnLoad(version),
+      traced: true,
+      frames: 3,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[8, 15].map(
+    (version): PlayerCase => ({
+      name: `avm1-duplicate-transform-swf${version}`,
+      swf: avm1DuplicateTransform(version),
+      traced: true,
+      frames: 1,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[5, 6, 7, 8, 15].map(
+    (version): PlayerCase => ({
+      name: `avm1-locals-swf${version}`,
+      swf: avm1Locals(version),
+      traced: true,
+      frames: 2,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
   ...[5, 6, 7].map(
     (version): PlayerCase => ({
       name: `avm1-depths-swf${version}`,
@@ -6001,6 +6302,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       traced: true,
       frames: 8,
       capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[5, 6, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-timer-queue-swf${version}`,
+      swf: avm1TimerQueue(version),
+      traced: true,
+      frames: 18,
+      capture: [10, 11, 12, 13],
       tolerance: 0,
       maxOutliers: 0,
     }),

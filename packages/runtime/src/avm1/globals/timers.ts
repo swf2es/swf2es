@@ -3,7 +3,8 @@
 // core/src/timer.rs and avm1/globals.rs (create_timer) have them: MIT OR
 // Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 // The timers are the runtime's, the clock the player's: it tells the
-// runtime the time and asks it to fire what is due between frames.
+// runtime the time and has it look at them, some 60 times a second as
+// Flash Player 32 does, in its frames and between them.
 
 import { Avm1Function, Avm1Object, type Native } from "../objects.js";
 import { toInt32 } from "../operators.js";
@@ -26,17 +27,32 @@ export class Timer {
     public due: number,
     /** setTimeout's: it fires once. */
     readonly once: boolean,
-    /** Its place among those due at once: the one set first fires first. */
-    public seq: number,
   ) {}
+
+  /** Cleared, or fired its once: a look that has it yet to fire passes it by. */
+  gone = false;
 }
 
-/** A runtime's timers, by when they fall due. */
+/** A look of the player's at the timers. */
+export interface Look {
+  /** Its time on their clock, in ms. */
+  readonly time: number;
+  /** The time of the frame it comes with, which the timers as long as one go by; null between frames. */
+  readonly frame: number | null;
+  /** How long a frame is, in ms. */
+  readonly frameMs: number;
+}
+
+/** How far past a look's time a timer still counts as due, in ms: what sums of frames round off. */
+const SLACK = 1e-6;
+
+/** A runtime's timers, in the order they were set. */
 export class Timers {
-  /** The time now on the player's clock, in ms: a timer set now counts from it. */
+  /** The time now on the frame clock, in ms. */
   now = 0;
+  /** The time now on the real clock for a timer of so many ms to count from; null by the frame clock. */
+  from: ((interval: number) => number) | null = null;
   private counter = 0;
-  private seq = 0;
   private readonly list: Timer[] = [];
 
   get size(): number {
@@ -53,9 +69,8 @@ export class Timers {
   ): number {
     this.counter = (this.counter + 1) | 0;
     const ms = Math.max(interval, MIN_INTERVAL);
-    this.list.push(
-      new Timer(this.counter, callback, method, args, ms, this.now + ms, once, this.seq++),
-    );
+    const due = (this.from?.(ms) ?? this.now) + ms;
+    this.list.push(new Timer(this.counter, callback, method, args, ms, due, once));
     return this.counter;
   }
 
@@ -66,40 +81,47 @@ export class Timers {
       return false;
     }
 
+    this.list[i].gone = true;
     this.list.splice(i, 1);
     return true;
   }
 
-  has(timer: Timer): boolean {
-    return this.list.includes(timer);
+  /**
+   * The timers due in `look`, in the order they were set: those shorter
+   * than a frame by its time, the others by the frame's, and only with one
+   * (Flash Player 32).
+   */
+  due(look: Look): Timer[] {
+    const { time, frame, frameMs } = look;
+    return this.list.filter((t) =>
+      t.interval < frameMs ? t.due <= time + SLACK : frame !== null && t.due <= frame + SLACK,
+    );
   }
 
-  /** The timer due first by `time`, of two due at once the one set first; null for none. */
-  due(time: number): Timer | null {
-    let first: Timer | null = null;
-    for (const t of this.list) {
-      if (
-        t.due <= time &&
-        (first === null || t.due < first.due || (t.due === first.due && t.seq < first.seq))
-      ) {
-        first = t;
-      }
-    }
-
-    return first;
-  }
-
-  /** `timer` fired: due again an interval on, or gone for a timeout. */
-  fired(timer: Timer): void {
+  /**
+   * `timer` fires in `look`: gone for a timeout, else due again. One as
+   * long as a frame counts from the frame; a shorter one keeps its own
+   * beat, 20 ms coming 50 times a second though the looks are 17 ms
+   * apart. Either way the times it missed are lost, not caught up with
+   * (Flash Player 32).
+   */
+  fired(timer: Timer, look: Look): void {
+    const { interval } = timer;
     if (timer.once) {
       this.remove(timer.id);
+    } else if (interval < look.frameMs) {
+      const missed = Math.floor((look.time - timer.due) / interval);
+      timer.due += (Math.max(missed, 0) + 1) * interval;
     } else {
-      timer.due += timer.interval;
-      timer.seq = this.seq++;
+      timer.due = (look.frame ?? look.time) + interval;
     }
   }
 
   clear(): void {
+    for (const timer of this.list) {
+      timer.gone = true;
+    }
+
     this.list.length = 0;
   }
 }

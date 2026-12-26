@@ -7,7 +7,7 @@
 // wait has the clock skip to the time it waits for, the frames after it
 // held until the real clock is there (clock.ts).
 import type { avm2 } from "@swf2es/runtime";
-import { SpinClock } from "../clock.js";
+import { GRID_SLACK, HostClock, SpinClock } from "../clock.js";
 import { pictureDrawn } from "../display/picture.js";
 import type { Scripting } from "../scripting.js";
 
@@ -40,31 +40,8 @@ export class Timers {
   renderAsked = false;
   /** The URL of the SWF that scheduled the currently firing timer callback, or null outside one. */
   activeUrl: string | null = null;
-  /**
-   * The timers' time with a real clock: the host's, the sum of what it
-   * passed to advance() since the first call, which started it at the
-   * real clock's; NaN until then. Frames lie on an exact grid by it, where
-   * the real clock read as each runs wobbles with the host's latency, and
-   * a timer as long as a frame would miss frames by a fraction of a ms.
-   */
-  private host = Number.NaN;
-  /** elapsed() when `host` last moved, to tell the time between calls. */
-  private hostReal = 0;
-  /**
-   * The time of the frame or the between-frames pass that runs, which a
-   * timer started in it counts from; NaN outside. A frame's is the call's
-   * time, less the frame interval for each frame the call plays after it.
-   */
-  private at = Number.NaN;
-  /**
-   * The running frame's time on the frame grid: the time it fell due,
-   * which the timers as long as a frame or longer go by, so that one of
-   * the frame's length fires every frame however the host's calls fall
-   * (a 25 fps SWF's frames are 33 and 50 ms apart at 60 Hz). Those shorter
-   * go by `at`, so as not to wait for a between-frames check's time plus
-   * their delay while the frame runs late.
-   */
-  private grid = Number.NaN;
+  /** The timers' time with a real clock, which the AVM1 movies it loads share. */
+  readonly host: HostClock;
   /**
    * While a frame waits for a load from bytes, the host's time of the
    * frame's slot: no timer due after it fires until release(); Infinity
@@ -85,6 +62,10 @@ export class Timers {
   ) {
     this.realTime = options.realTime === undefined ? defaultClock() : options.realTime;
     this.spin = new SpinClock(() => this.elapsed());
+    this.host = new HostClock(
+      () => this.elapsed(),
+      (real) => this.spin.lead(real),
+    );
     // getTimer's zero: when the player is made, as Flash's is when it starts.
     if (this.realTime) {
       this.elapsed();
@@ -113,11 +94,6 @@ export class Timers {
     return this.realTime ? this.spin.ahead() : 0;
   }
 
-  /** What the clock tells beyond the real clock at `real`: the timers' time keeps to getTimer's. */
-  private lead(real: number): number {
-    return this.spin.lead(real);
-  }
-
   /**
    * Milliseconds since the start by the real clock, unrounded: the sum of
    * its forward steps, so that a reading that is not finite is skipped and
@@ -136,34 +112,16 @@ export class Timers {
     return this.sum;
   }
 
-  /** The timers' time now with a real clock: the host's, run on by the real clock since. */
-  private current(): number {
-    const real = this.elapsed();
-    const time = Number.isNaN(this.host) ? real : this.host + (real - this.hostReal);
-    return time + this.lead(real);
-  }
-
-  /** advance() was called with `passed` ms: the host's time moves on. */
+  /** advance() was called with `passed` ms. */
   hostPassed(passed: number): void {
-    if (!this.realTime) {
-      return;
+    if (this.realTime) {
+      this.host.passed(passed);
     }
-
-    const real = this.elapsed();
-    this.host = Number.isNaN(this.host) ? real : this.host + passed;
-    this.hostReal = real;
   }
 
-  /**
-   * The next frame of the call runs `slot` ms of frames before its last,
-   * and fell due on the grid `rest` ms before that; both NaN once the
-   * call's frames are over.
-   */
+  /** The call's next frame, or NaN once they are over (HostClock.frameAt). */
   frameAt(slot: number, rest: number): void {
-    const off = Number.isNaN(slot) || Number.isNaN(this.host);
-    const lead = off ? 0 : this.lead(this.elapsed());
-    this.at = off ? Number.NaN : this.host - slot + lead;
-    this.grid = off ? Number.NaN : this.host - slot - rest + lead;
+    this.host.frameAt(slot, rest);
   }
 
   /**
@@ -172,9 +130,14 @@ export class Timers {
    * fire once each, the ticks they lost dropped. Already waiting, nothing.
    */
   holdAfter(ms: number): void {
-    if (this.realTime && this.cap === Number.POSITIVE_INFINITY && !Number.isNaN(this.host)) {
-      this.cap = this.host + this.lead(this.elapsed()) + ms;
+    if (this.realTime && !this.held && this.host.started) {
+      this.cap = this.host.called() + ms;
     }
+  }
+
+  /** Whether a frame waits (holdAfter). */
+  get held(): boolean {
+    return this.cap !== Number.POSITIVE_INFINITY;
   }
 
   /** The frame that waited has played: the timers fire as they fall due again. */
@@ -249,8 +212,9 @@ export class Timers {
   frameTimers(): void {
     if (this.realTime) {
       // A frame run by tick() alone, not advance(), goes by the time now.
-      const now = Number.isNaN(this.at) ? this.current() : this.at;
-      const grid = Number.isNaN(this.grid) ? now : this.grid;
+      const { at, grid: slot } = this.host;
+      const now = Number.isNaN(at) ? this.host.current() : at;
+      const grid = Number.isNaN(slot) ? now : slot;
       this.fireDue(now, grid, 1000 / this.s.frameRate, false);
     } else {
       this.fireByClock();
@@ -270,12 +234,11 @@ export class Timers {
     }
 
     this.spin.settle();
-    const real = this.elapsed();
-    this.at = (Number.isNaN(this.host) ? real : this.host) + this.lead(real);
+    this.host.passBegins();
     try {
-      this.fireDue(this.at, Number.NaN, frameMs, true);
+      this.fireDue(this.host.at, Number.NaN, frameMs, true);
     } finally {
-      this.at = Number.NaN;
+      this.host.frameAt(Number.NaN, Number.NaN);
     }
   }
 
@@ -385,8 +348,9 @@ export class Timers {
     // the grid, which it fires by; others from the frame's or the pass's.
     let from = this.now;
     if (this.realTime) {
-      const long = ms >= 1000 / this.s.frameRate && !Number.isNaN(this.grid);
-      from = long ? this.grid : Number.isNaN(this.at) ? this.current() : this.at;
+      const { at, grid } = this.host;
+      const long = ms >= 1000 / this.s.frameRate && !Number.isNaN(grid);
+      from = long ? grid : Number.isNaN(at) ? this.host.current() : at;
     }
 
     const record: TimerRecord = {
@@ -419,9 +383,6 @@ export class Timers {
     return this.running.has(object);
   }
 }
-
-/** How far past a pass's time a timer still counts as due, in ms: far below a whole one. */
-const GRID_SLACK = 1e-6;
 
 /** The real clock where the host has one, browsers and node alike; else none, and the frame clock. */
 function defaultClock(): (() => number) | null {

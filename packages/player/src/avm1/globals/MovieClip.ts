@@ -26,6 +26,7 @@ import {
   fieldOffset,
   MovieClip,
   parentage,
+  sinCos,
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
@@ -135,7 +136,7 @@ export interface Movie extends GeomHost {
     init: avm1.Avm1Object | null,
   ): DisplayObject | null;
   /** removeMovieClip: `d` removed, where a script may remove it. */
-  remove(d: DisplayObject): void;
+  remove(d: DisplayObject, version: number): void;
   /** A property of `d`'s AVM1 object set, which a text field bound to it shows. */
   propertyChanged(d: DisplayObject, name: string, value: Value, version: number): void;
   /** loadVariables: the variables at `url` set on `d`, `form`'s sent with them. */
@@ -148,6 +149,10 @@ export interface Movie extends GeomHost {
 
 /** AVM1's depths are the timeline's less this, as Flash gives them to scripts. */
 export const DEPTH_BIAS = 16384;
+/** The highest timeline depth scripts swap to and find clips at, 2^31 - 16777220, as Ruffle has it. */
+export const MAX_DEPTH = 2130706428;
+/** The depth scripts read of a timeline depth, which wrapped as the bias was added (Flash 32). */
+export const scriptDepth = (depth: number): number => (depth - DEPTH_BIAS) | 0;
 
 /**
  * The depth Flash gives the root of an AVM1 movie an AS3 Loader holds,
@@ -210,6 +215,15 @@ function alphaOf(percent: number): number {
 }
 
 /**
+ * The scale of a percentage: the one a clip has now where that reads as
+ * `percent`, as a hundredth of a hundredfold misses some by a last digit,
+ * and `_xscale = _xscale` changes nothing in Flash.
+ */
+function factorOf(percent: number, now: number): number {
+  return percent === now * 100 ? now : percent / 100;
+}
+
+/**
  * The display properties, in GetProperty's and SetProperty's order: `_x`
  * is 0, `_ymouse` 21.
  */
@@ -243,14 +257,12 @@ const PROPERTIES: [string, DisplayProperty][] = [
     "_xscale",
     {
       get: (f) =>
-        f.xscale !== null && f.target.scaleX === clampScale(f.xscale / 100)
-          ? f.xscale
-          : f.target.scaleX * 100,
+        f.xscale !== null && f.target.scaleX === f.xscale / 100 ? f.xscale : f.target.scaleX * 100,
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
           f.target.touch();
-          setScaleX(f, n / 100, n);
+          setScaleX(f, factorOf(n, f.target.scaleX), n);
         }
       },
     },
@@ -259,14 +271,12 @@ const PROPERTIES: [string, DisplayProperty][] = [
     "_yscale",
     {
       get: (f) =>
-        f.yscale !== null && f.target.scaleY === clampScale(f.yscale / 100)
-          ? f.yscale
-          : f.target.scaleY * 100,
+        f.yscale !== null && f.target.scaleY === f.yscale / 100 ? f.yscale : f.target.scaleY * 100,
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
           f.target.touch();
-          setScaleY(f, n / 100, n);
+          setScaleY(f, factorOf(n, f.target.scaleY), n);
         }
       },
     },
@@ -362,14 +372,15 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_framesloaded",
     {
-      // -1 for a load's root in error, which has -1 bytes.
+      // -1 for a load's root in error, which has -1 bytes, and while it still comes.
       get: (f) => {
         if (!(f.target instanceof MovieClip)) {
           return undefined;
         }
 
         const swf = f.movie.swfOf(f.target);
-        return swf.root === f.target && swf.length < 0 ? -1 : f.target.totalFrames;
+        const none = swf.length < 0 || swf.loading !== null;
+        return swf.root === f.target && none ? -1 : f.target.totalFrames;
       },
       set: null,
     },
@@ -537,30 +548,23 @@ function mouse(d: DisplayObject, movie: Movie): [number, number] {
   return [roundEven(x) / 20, roundEven(y) / 20];
 }
 
-/**
- * The largest scale Flash's matrix holds, either way: a larger `_xscale`
- * or `_yscale` is given back as set but draws at this (adl).
- */
-const MAX_SCALE = 32768;
-
-const clampScale = (s: number): number => Math.max(-MAX_SCALE, Math.min(MAX_SCALE, s));
-
 /** Preserve explicit percentages without a divide/multiply round trip; size setters supply factors. */
 function setScaleX(f: ClipNative, s: number, percent = s * 100): void {
-  f.target.setScaleX(clampScale(s));
+  f.target.setScaleX(s);
   f.xscale = percent;
 }
 
 function setScaleY(f: ClipNative, s: number, percent = s * 100): void {
-  f.target.setScaleY(clampScale(s));
+  f.target.setScaleY(s);
   f.yscale = percent;
 }
 
 /**
  * `_width` or `_height` set, as adl sets them: the bounds of the object's
- * own content turned by its rotation, unscaled, in whole twips, are the
- * base; the side set scales to the value over its base, the other to its
- * size now over its base, both positive. A negative value changes nothing.
+ * own content turned by its rotation, with the sines its matrix has,
+ * unscaled, in whole twips, are the base; the side set scales to the
+ * value over its base, the other to its size now over its base, both
+ * positive. A negative value changes nothing.
  */
 function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   if (value < 0) {
@@ -585,9 +589,7 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   const r = twipsBounds(d, null);
   const width = r === null ? 0 : r.xMax - r.xMin;
   const height = r === null ? 0 : r.yMax - r.yMin;
-  const radians = ((d.rotation || 0) * Math.PI) / 180;
-  const cos = Math.abs(Math.cos(radians));
-  const sin = Math.abs(Math.sin(radians));
+  const [sin, cos] = sinCos(d.rotation || 0).map(Math.abs);
   const baseWidth = Math.round(cos * width + sin * height) / 20;
   const baseHeight = Math.round(sin * width + cos * height) / 20;
   const [w, h] = size(d);
@@ -812,7 +814,7 @@ export class ClipNative implements avm1.DisplayNative {
   handlers: Handler[] | null = null;
   /** The events of clip actions Flash could not read, which stop the SWF as one comes. */
   corrupt = 0;
-  /** Whether a clip's load came, on its first frame. */
+  /** Whether a clip has no load to come on its first frame: it came, or the clip has no clip actions and no load filled it. */
   loaded = false;
   /** Whether its unload came. */
   unloaded = false;
@@ -828,6 +830,11 @@ export class ClipNative implements avm1.DisplayNative {
     readonly target: DisplayObject,
   ) {
     this.type = target instanceof MovieClip ? "movieclip" : "object";
+  }
+
+  /** Whether the clip has clip actions, those Flash cannot read among them. */
+  get acts(): boolean {
+    return this.handlers !== null || this.corrupt !== 0;
   }
 
   get(name: string, version: number): Value | typeof avm1.ABSENT {
@@ -854,6 +861,10 @@ export class ClipNative implements avm1.DisplayNative {
     }
 
     return avm1.ABSENT;
+  }
+
+  hasProperty(name: string): boolean {
+    return name.charCodeAt(0) === 0x5f && BY_NAME.has(asciiLower(name));
   }
 
   set(name: string, value: Value, version: number): boolean {
@@ -909,6 +920,27 @@ export class ClipNative implements avm1.DisplayNative {
     return this.movie.faceOf(d);
   }
 
+  samePath(other: avm1.DisplayNative): boolean {
+    let a: DisplayObject | null = this.target;
+    let b = other.target as DisplayObject | null;
+    while (a !== b) {
+      if (
+        a === null ||
+        b === null ||
+        a.name !== b.name ||
+        this.movie.levelOf(a) !== null ||
+        this.movie.levelOf(b) !== null
+      ) {
+        return false;
+      }
+
+      a = a.parent;
+      b = b.parent;
+    }
+
+    return true;
+  }
+
   property(index: number, version: number): Value {
     const p = PROPERTIES[index];
     return p === undefined ? undefined : p[1].get(this, version);
@@ -950,7 +982,11 @@ function clipOf(self: Value): MovieClip | null {
   return d instanceof MovieClip ? d : null;
 }
 
-/** The bounds of `d` in `target`'s space, or the invalid ones of nothing, as an Object of xMin, xMax, yMin, yMax. */
+/**
+ * The bounds of `d` in `target`'s space, or the invalid ones of nothing:
+ * xMin, xMax, yMin and yMax on an object of no prototype, which is `==` to
+ * null as it has no valueOf (Flash 32).
+ */
 function boundsObject(
   movie: Movie,
   d: DisplayObject,
@@ -974,7 +1010,7 @@ function boundsObject(
 
   // Twips of nothing: one more in another clip's space once switched, as Flash.
   const none = target !== d && movie.newInvalidBounds ? 0x8000000 : 0x7ffffff;
-  const o = movie.realm.newObject(version);
+  const o = new avm1.Avm1Object();
   avm1.set(o, "xMin", (r?.xMin ?? none) / 20, version);
   avm1.set(o, "xMax", (r?.xMax ?? none) / 20, version);
   avm1.set(o, "yMin", (r?.yMin ?? none) / 20, version);
@@ -1273,7 +1309,7 @@ export function movieClipClass(movie: Movie): {
   // the Loader's own depth where AS3 loaded it.
   method("getDepth", avm1.READ_ONLY | avm1.VERSION_6, (clip) =>
     clip.depth !== null
-      ? clip.depth - DEPTH_BIAS
+      ? scriptDepth(clip.depth)
       : clip === movie.root
         ? (movie.hosted ? LOADER_DEPTH : 0) - DEPTH_BIAS
         : undefined,
@@ -1449,11 +1485,11 @@ export function movieClipClass(movie: Movie): {
   });
   proto.define(
     "removeMovieClip",
-    realm.method((self) => {
+    realm.method((self, _, version) => {
       // Any display object's, as removeMovieClip.call(field) takes a text field.
       const d = self instanceof avm1.Avm1Object ? self.display?.live()?.display?.target : undefined;
       if (d !== undefined) {
-        movie.remove(d as DisplayObject);
+        movie.remove(d as DisplayObject, version);
       }
 
       return undefined;
@@ -1463,17 +1499,20 @@ export function movieClipClass(movie: Movie): {
   method("getNextHighestDepth", avm1.VERSION_7, (clip) => {
     let highest = -1;
     for (const depth of clip.depths.keys()) {
-      highest = Math.max(highest, depth);
+      if (depth <= MAX_DEPTH) {
+        highest = Math.max(highest, scriptDepth(depth));
+      }
     }
 
-    return Math.max(0, highest - (DEPTH_BIAS - 1));
+    return Math.max(0, (highest + 1) | 0);
   });
   method("getInstanceAtDepth", avm1.VERSION_7, (clip, args, version) => {
     if (args.length === 0) {
       return undefined;
     }
 
-    const child = clip.depths.get((avm1.toNumber(args[0], version) | 0) + DEPTH_BIAS);
+    const depth = ((avm1.toNumber(args[0], version) | 0) + DEPTH_BIAS) | 0;
+    const child = depth > MAX_DEPTH ? undefined : clip.depths.get(depth);
     return child === undefined ? undefined : (give(child) ?? give(clip) ?? undefined);
   });
   method("getSWFVersion", 0, (clip) => {
@@ -1523,12 +1562,14 @@ function swapDepths(movie: Movie, clip: MovieClip, arg: Value, version: number):
     }
   }
 
-  if (depth === null || depth < 0 || depth > 2130706428 || depth === clip.depth) {
+  // Nor does a clip already out of that range leave its depth (Flash 32).
+  const from = clip.depth as number;
+  const swaps = (d: number) => d >= 0 && d <= MAX_DEPTH;
+  if (depth === null || depth === from || !swaps(depth) || !swaps(from)) {
     return;
   }
 
   const other = parent.depths.get(depth);
-  const from = clip.depth as number;
   if (other !== undefined) {
     parent.swapChildren(clip, other);
     parent.depths.set(from, other);

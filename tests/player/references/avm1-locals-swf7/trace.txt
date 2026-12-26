@@ -1,0 +1,54 @@
+has inside own
+has after var
+has: own, root undefined
+lacks inside var
+lacks after var
+lacks: undefined, root undefined
+inherits inside inherited
+inherits after var
+inherits: inherited, root undefined
+both inside inner
+both after var, under outer
+both: inner, root undefined
+outer inside outer
+outer after var, under outer
+outer: undefined, root undefined
+again second
+again: own, root undefined
+assign undefined
+assign: set, root undefined
+clip 77 var, 0 movieclip
+function function number function undefined
+bare has inside own
+bare has after set
+bare has: own, root undefined
+bare lacks inside undefined
+bare lacks after set
+bare lacks: undefined, root undefined
+bare again first
+bare again first
+erase false 123 false, root root
+erase bare false, none false
+erase with true 1 false 1
+erase outer false 5
+erase set true
+erase root true undefined
+timeline has: 1, root undefined
+timeline lacks: undefined, root 2
+timeline inherits: inherited, root 3
+timeline erase true inherited undefined
+timeline setter got S undefined
+timeline outer: 4, root undefined
+timeline bare: undefined, root kept
+timeline clip 11 0 movieclip var
+timeline erase kid true movieclip undefined
+timeline var 5 true undefined
+catch thrown var
+erase in false var
+erase e true var
+after var var
+catch var var
+erase in true undefined
+erase e true undefined
+after undefined undefined
+parameters false undefined, true undefined

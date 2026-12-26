@@ -27,6 +27,10 @@ const crossCutting: Record<string, string> = {
     "one focus and one Selection across an AS3 host and its AVM1 movies: keyboard.ts, avm1.ts, Selection",
   "scripting/avm1-movie.test.ts":
     "AVM1 movies an AS3 Loader holds: loads.ts with sounds.ts, AVM1's Sound and Stage, and unloads",
+  "avm1/callbacks.test.ts":
+    "clips removed by what the player calls and by what the queue runs: timers.ts, loads, input and sockets",
+  "avm1/looks.test.ts":
+    "AVM1's timers on a real clock through Player.advance: timers.ts, clock.ts and the runtime's timers",
   "bitmap/library-bitmaps.test.ts":
     "a SWF's lossless bitmaps inflated when wanted and let go of once uploaded: timeline.ts, bitmap.ts, paints.ts",
   "bitmap/store-textures.test.ts":

@@ -149,6 +149,25 @@ test("Sound plays an exported sound under its transform, and hears its end with 
   ]);
 });
 
+test("a clip that onSoundComplete's code removes is gone once it returns, with no unload", async () => {
+  // As Flash Player 32's projector has it, and the other callbacks (callbacks.test.ts).
+  const { lines } = await play(
+    soundSwf(
+      `var r = _root; r.createEmptyMovieClip("v", 1); r.v.onUnload = function () { trace("unload"); };
+      var s = new Sound(), t = new Sound();
+      s.attachSound("beep"); t.attachSound("beep");
+      s.onSoundComplete = function () { r.v.removeMovieClip(); trace("first " + (r.v != undefined)); };
+      t.onSoundComplete = function () { trace("second " + (r.v != undefined)); };
+      s.start(); t.start();`,
+      {},
+    ),
+  );
+  assert.deepEqual(
+    lines.map((line) => line.slice(3)),
+    ["first true", "second false"],
+  );
+});
+
 test("a clip's Sound sets the clip's transform, and stop() stops what plays under it", async () => {
   const { log, lines } = await play(
     soundSwf(
@@ -258,16 +277,16 @@ _root.inChild.start();`),
     ],
   });
   const empty = w.swf({ version: 8, width: 20, height: 20, frameCount: 1, tags: [w.end()] });
-  // How each takes it away, and the frame its sound stops: an unload empties the clip as the
-  // frame ends, and a load into it when the new movie arrives.
-  const takeAway: Record<string, [string, number]> = {
-    removeMovieClip: ["holder.removeMovieClip();", 4],
-    createEmptyMovieClip: ['createEmptyMovieClip("holder", 1);', 4],
-    unloadMovie: ["holder.unloadMovie();", 4],
-    unloadClip: ["new MovieClipLoader().unloadClip(holder);", 4],
-    loadMovie: ['holder.loadMovie("empty.swf");', 5],
+  // How each takes it away. Its sound stops in the frame that asks: an unload empties the clip as
+  // that frame ends, and so does a load into it, however late its answer (Flash Player 32).
+  const takeAway: Record<string, string> = {
+    removeMovieClip: "holder.removeMovieClip();",
+    createEmptyMovieClip: 'createEmptyMovieClip("holder", 1);',
+    unloadMovie: "holder.unloadMovie();",
+    unloadClip: "new MovieClipLoader().unloadClip(holder);",
+    loadMovie: 'holder.loadMovie("empty.swf");',
   };
-  for (const [name, [source, stopped]] of Object.entries(takeAway)) {
+  for (const [name, source] of Object.entries(takeAway)) {
     const parent = w.swf({
       version: 8,
       width: 20,
@@ -307,7 +326,7 @@ onEnterFrame = function () {
       [
         [1, "play", 0, "beep", 0, 3, 1, 1],
         [2, "play", 1, "tone", 0, 1, 1, 1],
-        [stopped, "stop", 1],
+        [4, "stop", 1],
         [12, "stop", 0],
       ],
       name,

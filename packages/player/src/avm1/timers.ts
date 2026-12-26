@@ -6,12 +6,15 @@
 // GetTime's frame clock follows Ruffle's (https://github.com/ruffle-rs/
 // ruffle): MIT OR Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle
 // contributors.
-import { SpinClock } from "../clock.js";
-import { MovieClip } from "../display/display.js";
+import { GRID_SLACK, HostClock, SpinClock } from "../clock.js";
+import type { MovieClip } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
 
 /** The ms in a frame of the SWF's rate. */
 const frameMs = (rate: number) => 1000 / (rate || 24);
+
+/** How often Flash looks for timers due, in ms: those it finds in one look run before what any queued. */
+const POLL_MS = 1000 / 60;
 
 export const defaultClock = (): (() => number) | null =>
   typeof performance !== "undefined" ? () => performance.now() : null;
@@ -20,7 +23,7 @@ export const defaultClock = (): (() => number) | null =>
 const timeoutClock =
   typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
 
-/** The movie's clock and its timers, which fire between frames. */
+/** The movie's clock and its timers, which fire in its frames and between them. */
 export class Timers {
   /** The frame clock, ms since the start, a frame's duration on each frame. */
   private frameClock = 0;
@@ -33,14 +36,49 @@ export class Timers {
   private beginDepth = 0;
   /** getTimer on the real clock, skipping a spin on it; none on the frame clock. */
   private readonly spin: SpinClock | null;
+  /** The time the timers go by with a real clock, an AS3 loader's for a movie it loads; none on the frame clock. */
+  private readonly host: HostClock | null;
 
   constructor(
     private readonly movie: Avm1,
     readonly realTime: (() => number) | null,
+    host: HostClock | null,
   ) {
     this.start = this.realTime?.() ?? 0;
     const real = this.realTime;
-    this.spin = real === null ? null : new SpinClock(() => real() - this.start);
+    if (real === null) {
+      this.spin = null;
+      this.host = null;
+      return;
+    }
+
+    const elapsed = () => real() - this.start;
+    const spin = new SpinClock(elapsed);
+    this.spin = spin;
+    const clock = host ?? new HostClock(elapsed, (time) => spin.lead(time));
+    this.host = clock;
+    movie.realm.timers.from = (interval) => this.setAt(clock, interval);
+  }
+
+  /** advance() was called with `passed` ms. */
+  hostPassed(passed: number): void {
+    this.host?.passed(passed);
+  }
+
+  /** The call's next frame, or NaN once they are over (HostClock.frameAt). */
+  frameAt(slot: number, rest: number): void {
+    this.host?.frameAt(slot, rest);
+  }
+
+  /**
+   * What a timer of `interval` ms set now counts from: the time as it is
+   * set, however long the script has run (Flash Player 32), but one as
+   * long as a frame from the frame's place on the grid, whole ms after it,
+   * so that one set again and again as it fires keeps to the frames.
+   */
+  private setAt(host: HostClock, interval: number): number {
+    const long = interval >= frameMs(this.movie.frameRate);
+    return long && !Number.isNaN(host.grid) ? host.grid + Math.floor(host.ran()) : host.now();
   }
 
   /** A frame starts: GetTime's calls are counted afresh. */
@@ -63,16 +101,26 @@ export class Timers {
     return this.spin?.ahead() ?? 0;
   }
 
-  /** A frame's actions have run: until the next frame, its time passes and the timers due fire. */
+  /**
+   * A frame's actions have run: on the frame clock, its time passes until
+   * the next frame, looking at the timers on the way. On the real clock
+   * the host's calls between frames do (idle).
+   */
   afterFrame(rate: number): void {
-    this.frameClock += frameMs(rate);
-    this.fire();
+    const end = this.frameClock + frameMs(rate);
+    if (this.realTime === null) {
+      while (this.frameClock + POLL_MS < end - GRID_SLACK) {
+        this.frameClock += POLL_MS;
+        this.between();
+      }
+    }
+
+    this.frameClock = end;
   }
 
   /**
    * The time on the player's clock: the real clock's since the start, and
-   * what a spin skipped on getTimer, so that the timers keep to it; or the
-   * frame clock.
+   * what a spin skipped on getTimer; or the frame clock.
    */
   now(): number {
     if (this.realTime === null || this.spin === null) {
@@ -120,26 +168,48 @@ export class Timers {
     this.movie.eventPictured();
   }
 
-  /** The timers due by now, each running what it queues after it. */
-  fire(): void {
+  /** A look at the timers with a frame, whose queue runs what they queue: all that are due. */
+  withFrame(): void {
+    this.look(true);
+  }
+
+  /**
+   * A look between frames: the timers due whose interval is shorter than a
+   * frame, and then what they queued.
+   */
+  between(): void {
+    if (this.look(false)) {
+      this.movie.queue.run();
+    }
+  }
+
+  /**
+   * The timers due, one after another, the stage drawn after one that asked
+   * updateAfterEvent: whether any were.
+   */
+  private look(withFrame: boolean): boolean {
     const movie = this.movie;
+    const { timers } = movie.realm;
     const root = movie.root as MovieClip | null;
-    if (movie.realm.timers.size === 0 || root === null) {
-      return;
+    if (timers.size === 0 || root === null) {
+      return false;
     }
 
+    const host = this.host;
+    const time = host === null ? this.frameClock : host.lookAt();
+    const slot = host === null || Number.isNaN(host.grid) ? time : host.grid;
+    let fired = false;
+    timers.now = this.now();
     movie.rt.fireTimers(
-      this.now(),
+      { time, frame: withFrame ? slot : null, frameMs: frameMs(movie.frameRate) },
       movie.version,
       () => movie.activationOf(root),
-      () => {
-        movie.queue.run();
+      (callback) => {
+        fired = true;
+        movie.unqueued(callback);
         movie.eventPictured();
       },
-      (object) => {
-        const target = object.display?.target;
-        return target instanceof MovieClip && movie.removed(target);
-      },
     );
+    return fired;
   }
 }

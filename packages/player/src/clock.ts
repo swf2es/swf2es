@@ -6,7 +6,8 @@
 // once, and the clock holds at the time it waited for until the real one
 // passes it, the next frame with it (Player.advance). AS3's getTimer
 // (scripting/timers.ts) and AVM1's (avm1/timers.ts) share one of these
-// each, so both clocks skip alike.
+// each, so both clocks skip alike. And the time their timers go by
+// (HostClock).
 
 /**
  * The clock of one movie's scripts on a real clock: what getTimer tells,
@@ -167,6 +168,108 @@ export class SpinClock {
     return Math.max(real + this.skip, this.floor) - real;
   }
 }
+
+/**
+ * The time timers go by with a real clock: the host's, the sum of what it
+ * passed to Player.advance since the first call, which started it at the
+ * real clock's. Frames lie on an exact grid by it, where the real clock
+ * read as each runs wobbles with the host's latency, and a timer as long
+ * as a frame would miss frames by a fraction of a ms.
+ */
+export class HostClock {
+  /** NaN until the first call. */
+  private host = Number.NaN;
+  /** elapsed() when `host` last moved, to tell the time between calls. */
+  private hostReal = 0;
+  /** current() as the frame or the pass that runs began. */
+  private began = 0;
+  /**
+   * The time of the frame or the between-frames pass that runs, which a
+   * timer started in it counts from; NaN outside. A frame's is the call's
+   * time, less the frame interval for each frame the call plays after it.
+   */
+  at = Number.NaN;
+  /**
+   * The running frame's time on the frame grid: the time it fell due,
+   * which the timers as long as a frame or longer go by, so that one of
+   * the frame's length fires every frame however the host's calls fall
+   * (a 25 fps SWF's frames are 33 and 50 ms apart at 60 Hz). Those shorter
+   * go by `at`, so as not to wait for a between-frames check's time plus
+   * their delay while the frame runs late.
+   */
+  grid = Number.NaN;
+
+  /**
+   * `elapsed`: the real clock's ms since the start; `lead`: what the
+   * scripts' clock tells beyond it at a time (SpinClock).
+   */
+  constructor(
+    private readonly elapsed: () => number,
+    private readonly lead: (real: number) => number,
+  ) {}
+
+  /** Whether the host has called. */
+  get started(): boolean {
+    return !Number.isNaN(this.host);
+  }
+
+  /** The time now: the host's, run on by the real clock since its call. */
+  current(): number {
+    const real = this.elapsed();
+    const time = this.started ? this.host + (real - this.hostReal) : real;
+    return time + this.lead(real);
+  }
+
+  /** The time of the look that runs, a frame's or one between frames. */
+  lookAt(): number {
+    return Number.isNaN(this.at) ? this.current() : this.at;
+  }
+
+  /** How long the frame or the pass that runs has run, in ms. */
+  ran(): number {
+    return this.current() - this.began;
+  }
+
+  /** The time now, in a frame or a pass as long after its time as it has run. */
+  now(): number {
+    return Number.isNaN(this.at) ? this.current() : this.at + this.ran();
+  }
+
+  /** The time of the host's last call. */
+  called(): number {
+    const real = this.elapsed();
+    return (this.started ? this.host : real) + this.lead(real);
+  }
+
+  /** advance() was called with `passed` ms: the host's time moves on. */
+  passed(ms: number): void {
+    const real = this.elapsed();
+    this.host = this.started ? this.host + ms : real;
+    this.hostReal = real;
+  }
+
+  /**
+   * The next frame of the call runs `slot` ms of frames before its last,
+   * and fell due on the grid `rest` ms before that; both NaN once the
+   * call's frames are over.
+   */
+  frameAt(slot: number, rest: number): void {
+    const off = Number.isNaN(slot) || !this.started;
+    const lead = off ? 0 : this.lead(this.elapsed());
+    this.at = off ? Number.NaN : this.host - slot + lead;
+    this.grid = off ? Number.NaN : this.host - slot - rest + lead;
+    this.began = off ? 0 : this.current();
+  }
+
+  /** A pass between frames begins, at the time of the host's call: frameAt with NaN ends it. */
+  passBegins(): void {
+    this.at = this.called();
+    this.began = this.current();
+  }
+}
+
+/** How far past a look's time a timer still counts as due, in ms: far below a whole one. */
+export const GRID_SLACK = 1e-6;
 
 /** Calls to getTimer a spin's dense windows are counted in. */
 const SPIN_WINDOW = 1024;

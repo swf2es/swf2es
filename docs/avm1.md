@@ -352,7 +352,11 @@ its value on the stack.
 Local variables live on the activation object, since `eval` and
 `GetVariable` of a computed name can reach them; `arguments` and
 `super`, which most functions never read, are made on it as a lookup
-first misses them (`Avm1Object.lazy`).
+first misses them (`Avm1Object.lazy`). One that `DefineLocal` made is
+DontDelete, a function's named function from SWF 6 too: `Delete2` of it
+gives false and leaves it, in a function that closes over it as well. A
+parameter without a register, and what code sets on the activation object
+as a function's `this`, can be deleted.
 
 What adl traces of them at SWF 5 to 10 (the `avm1-functions-swf*` player
 cases), where it is not what Ruffle does:
@@ -371,11 +375,13 @@ cases), where it is not what Ruffle does:
   SWF 5 function runs above the clip of its `this`, or else of its
   caller's target, as Flash 5 did, its variables not found reaching the
   timeline (`counter()` of a SWF 5 counts on the root). A SWF 5
-  function's named `DefineFunction` defines it on that clip, not as a
-  local variable, which `DefineLocal` still makes.
+  function's named `DefineFunction` sets it as a variable is set, on that
+  clip where neither a local variable nor a With's object has the name,
+  where `DefineLocal` still makes a local variable.
 - `arguments` is an array of the arguments, `callee` and `caller`
   DontEnum on it, `caller` the function that called, null from a block; a
-  new one each call, not tied to the parameters. `Delete2` removes it.
+  new one each call, not tied to the parameters. `Delete2` removes it,
+  but not `super`.
 - `super` is made where a method is called on an object: by
   `CallMethod`, `new`, a getter or setter, `Function.call` and `apply`; a
   function called by name has none, and a SWF 5 none at all (Ruffle makes
@@ -441,9 +447,14 @@ activation of its own:
   in another in a frame's code, 12 in a function's from SWF 6 (its
   activation object is one more), but 13 in a SWF 5 function's, and fewer
   in a function that closes over Withs or a catch. Ruffle has no limit.
-- `DefineLocal` in a With's body defines the variable on the scope under
-  the With's object where the object lacks it, as in Ruffle; `SetVariable`
-  sets it where the chain has it, else on the timeline.
+- `DefineLocal` in a With's body defines a function's local variable,
+  whatever the With's object has: a read in the body still finds the
+  object's. A timeline's is set as a variable is: on the first With's
+  object that has the name itself, as a display property or by a setter
+  it inherits, else on the clip (the `avm1-locals-swf*` cases, and Flash
+  Player 32; Ruffle sets both on the With's object where it has the
+  name). `DefineLocal2` makes a local variable the function does not have
+  yet, and a timeline's only where the name is nowhere on the chain.
 - A catch into a variable makes an object for it, held over the catch
   body above the chain, as a With's object is (Ruffle sets the variable
   as SetVariable does): the variable is gone after the catch, an outer
@@ -690,8 +701,10 @@ though a SetVariable path in a timeline's code takes no `this`: adl sets
 nothing for `this.x` there, where a function's sets it. adl keeps a
 frame's `this` as a variable that `Delete2` can remove, which is not
 reproduced. A variable set without a path goes where the chain has it,
-else on the target's clip; `DefineLocal` defines it on the top scope, at
-a frame's level the clip.
+else on the target's clip; `DefineLocal` makes a function's local
+variable, and sets a timeline's so. `Delete2` takes the first object on
+the chain that has the name itself, a DontDelete one stopping it, and
+passes over one that inherits it or has a child of the name.
 
 ### Builtins
 
@@ -1105,13 +1118,20 @@ the corpus, where it is not what Ruffle does:
   what does not fit an int -2^31 twips; `_alpha` is an 8.8 multiplier,
   the percentage's 256ths cut toward zero (`33` is `32.8125`); `_xscale`
   and `_yscale` give back the percentage set, so integer steps reach
-  exact ends (`avm1-scale-ramp`), and past 32768 times draw at that;
-  `_rotation` is set modulo 360 into -180 to 180; `_width` and `_height`
+  exact ends (`avm1-scale-ramp`), and one of 32768 times or more, either
+  way, draws at -32768;
+  `_rotation` is set modulo 360 into -180 to 180; a clip that got its
+  matrix whole, from a place or as a `duplicateMovieClip`'s copy, reads
+  the lengths of its columns and the first one's angle, so the copy of a
+  clip set to 150, 75 and 45 degrees reads 150.00124076489,
+  75.0006203824452 and 45, and of one set to -100, 100 and 180 degrees
+  (`avm1-duplicate-transform-swf*`); `_width` and `_height`
   are the bounds through the clip's matrix with each corner rounded to
   twips, and set over a base, the content's own bounds turned by the
-  clip's rotation, unscaled, in whole twips: the side set scales to the
-  value over its base, the other to its size now over its base, both
-  positive (not Ruffle's `set_width`), a negative one ignored;
+  clip's rotation with its matrix's sines, unscaled, in whole twips: the
+  side set scales to the value over its base, the other to its size now
+  over its base, both positive (not Ruffle's `set_width`), a negative one
+  ignored;
   undefined, null and NaN leave any of them be. `_visible` takes a
   number. `_droptarget` is `""` in every version (Ruffle: undefined up to
   SWF 5). `_quality` is `HIGH`, which ToggleQuality toggles, drawn by
@@ -1136,9 +1156,11 @@ the corpus, where it is not what Ruffle does:
   has it, and a SWF 4's functions run as a SWF 5's (`V5`).
 - A clip compares as NaN with anything, Less2 and Greater giving
   undefined, and a clip as `__resolve` is skipped as a primitive is.
-  Equals2 and StrictEquals take two clip references as equal where they
-  reach the same clip now; one that reaches none equals no other
-  reference, nor undefined.
+  Equals2 and StrictEquals compare two references to clips, buttons or
+  fields by the paths of what they reach now, in the case they are
+  written: two of one name under one parent are equal, whatever their
+  depths, and so are any two that reach nothing, though not to undefined
+  (Flash 32).
 - `gotoAndStop` takes a whole number as a frame, anything else as a
   frame's number or label, after a path's last `:` or `.` (`b:start`),
   labels in any ASCII case; a frame past the last goes there, its
@@ -1174,7 +1196,8 @@ the corpus, where it is not what Ruffle does:
   `localToGlobal` and `globalToLocal` work in twips, rounding as
   Flash's matrices do; `getBounds` of nothing is 6710886.35 each way, and
   in another clip's space 6710886.4 for good once code of SWF 8, or any
-  code under a root of SWF 8, has called `getBounds` or `getRect`.
+  code under a root of SWF 8, has called `getBounds` or `getRect`. What
+  either gives has no prototype, so no `valueOf`, and is `==` to null.
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
   off by a few twips.
 
@@ -1192,11 +1215,21 @@ the button-like `press`, `release`, `releaseOutside`, `rollOver`,
 `rollOut`, `dragOver`, `dragOut`. From SWF 5 each runs its block with the
 clip as target and `this`, and from SWF 6 the methods of the same names
 (`onLoad`, `onPress`...), looked up as the queue reaches them, without
-`__resolve`, run after it; `initialize`, `construct`, `keyPress` and
-`data` have none. A clip gets its `load` as it enters its first frame,
-before its tags run, and its `enterFrame` each frame after, before it
+`__resolve`, run after it; `initialize`, `keyPress` and `data` have
+none, and `construct` has `onConstruct`. A clip with clip actions gets
+its `load` as it enters its first frame, before its tags run, and every
+clip its `enterFrame` each frame after, before it
 plays, whether it plays or not, and while it is empty of frames too,
-unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
+unloaded or its load failed (the `avm1-emptied-frames-swf*` cases). An
+`onEnterFrame` comes only where there is one, the clip's or a
+prototype's, as the frame's events are queued: one that a timer or a
+script of that frame sets first runs in the next, while one put in
+another's place runs at once (Flash Player 32 at SWF 6, 8 and 15). Two
+cases differ in Flash and are known gaps: once a clip of a registered class
+has had its own `onEnterFrame` deleted, the class prototype's does not come
+back, as it does here; and after `MovieClip.prototype` has had one that was
+deleted, a getter for it on a clip runs in the frame that adds it, where
+here it runs from the next.
 
 What adl traces of them at SWF 5 to 8 (the `avm1-events-swf*`,
 `avm1-construct-swf*`, `avm1-depths-swf*` and `avm1-initclip` cases), and
@@ -1205,8 +1238,8 @@ the corpus, where it is not what Ruffle does:
 - A clip the timeline places has its `initialize` events queued as it is
   made, before its children's, and its construction after: the class
   `Object.registerClass` binds to its symbol's export name as the queue
-  reaches it, which its prototype becomes, then its `construct` events,
-  then the class's constructor on it, with `__constructor__` (and
+  reaches it, which its prototype becomes, then its `construct` events and
+  its `onConstruct`, then the class's constructor on it, with `__constructor__` (and
   `constructor` up to SWF 6) as `new` gives them. Its `initialize` events
   see MovieClip's prototype, not the class's (Ruffle gives the class's as
   the clip is made). Only a sprite's clip takes a class: a button of a
@@ -1223,32 +1256,61 @@ the corpus, where it is not what Ruffle does:
   from frame 1; a sprite's initialization still runs only once.
 - A clip a script makes, by `attachMovie`, `duplicateMovieClip` (with the
   source's matrix, colour and clip actions) or `createEmptyMovieClip`, is
-  placed, its first frame entered and its `load` and first frame's
-  actions queued; then at once its class's prototype, its `construct`
-  events, the init object's properties (before the `construct` events up
-  to SWF 6, after them from 7), set in the reverse of for..in's order,
-  its class's constructor and its `onConstruct`, which nothing it throws
-  leaves; its `initialize` events wait in the queue. Ruffle runs neither
-  event for such a clip, and `onConstruct` only for
-  `createEmptyMovieClip`'s. `attachMovie`, like `duplicateMovieClip`,
-  gives a SWF 5 nothing back.
+  placed, its first frame entered and its first frame's actions queued,
+  after its `load` where it has one; then it is constructed at once: its
+  class's prototype, its `construct` events, its `onConstruct`, which
+  nothing it throws leaves, the init object's properties, set in the
+  reverse of for..in's order, and its class's constructor. Up to SWF 6
+  the init object's come before the `construct` events, so that an
+  `onConstruct` sees them only there. Its `initialize` events wait in the
+  queue. Ruffle runs neither event for such a clip, and `onConstruct`
+  only for `createEmptyMovieClip`'s. `attachMovie`, like
+  `duplicateMovieClip`, gives a SWF 5 nothing back.
+- `onConstruct` runs for the timeline's clips too, one MovieClip's
+  prototype has also for those of no class and no clip actions, but not
+  for a level's root; a SWF 5's clips have none, and take no class,
+  whichever SWF registered it.
+- A clip with clip actions, of whatever events, gets its `load` as it
+  enters its first frame: queued before the frame's actions, its `load`
+  clip events and then `onLoad`, looked up as it runs, whoever assigned it
+  by then. So does a clip a load has filled. Any other clip gets none
+  there: a clip without a class never has its `onLoad` called, be it its
+  own, its init object's or MovieClip's prototype's, and one with a class
+  has it queued as its constructor returns, where its object has an
+  `onLoad` by then, its class's, its constructor's or its init object's.
+  That is after its first frame's actions and its children's, and for a
+  timeline's clip after its parent's frame's. An `onLoad` assigned once
+  `attachMovie` returned is therefore not called, but one that replaces
+  the class's is, as the method is looked up when it runs (the
+  `avm1-onload-swf*` cases; Flash Player 32 and adl agree at SWF 5 to 10
+  and 15).
 - Where a function of the SWF's, called by CallFunction or CallMethod,
   returns to code the queue runs, the initializations and constructions
   queued by then run, before the code goes on (Ruffle runs them only in
   the queue's order).
 - `removeMovieClip` and RemoveSprite remove only what is at a script's
-  depths, below Ruffle's 2130706416 (a timeline's clip swapped there
-  too); `attachMovie`, `duplicateMovieClip` and CloneSprite place at a
-  script's depths up to 2130706428, and `createEmptyMovieClip` anywhere,
-  its depth wrapped as an int. CloneSprite takes its depth as it is,
+  depths from 0 (a timeline's clip swapped there too) to 1048575 in code
+  up to SWF 8, whatever the main SWF's version, and to 2130690031 from 9
+  (Ruffle has the latter for all); `attachMovie`, `duplicateMovieClip` and
+  CloneSprite place at timeline depths up to 2130706428, a script's
+  2130690044, and `createEmptyMovieClip` anywhere, its depth wrapped as
+  an int, which `getDepth` reads back whole. `swapDepths` moves no clip to
+  or from a depth outside -16384 to 2130690044, and `getInstanceAtDepth`
+  and `getNextHighestDepth` pass by what is above it, though not what
+  wrapped (Flash 32). CloneSprite takes its depth as it is,
   which Flash's compiler biases.
-- A clip removed with an `unload` handler, a clip event's or an
-  `onUnload` anywhere on its object, or with such a clip in it, gets its
-  `unload` now, the children's first, and stays, drawn and found by its
-  name, at a depth below the timeline's until the next frame, as Ruffle
-  keeps it. What it queued before runs where it has no clip actions of
+- A clip removed with an `unload` handler, a clip event's or, from SWF 6,
+  an `onUnload` anywhere on its object, or with such a clip in it, gets its
+  `unload` now, the children's first, and stays, found by its name, at a
+  depth below the timeline's until the frame's actions have run: it is gone
+  for the picture of the frame and for the timers after it (Flash Player
+  32, adl; the `avm1-timer-queue-swf*` cases), where Ruffle keeps it to the
+  next frame. What it queued before runs where it has no clip actions of
   its own, and does not where it has (Ruffle runs none of it); a clip
-  removed without such a handler runs none of it.
+  removed without such a handler runs none of it. One that an input's
+  handler removes stays for the press that follows its `mouseDown`, and
+  is gone for what comes after. A clip that code outside the queue removes
+  has no `unload` ("Time and the script timeout").
 - The main movie's root gets its `load` once its first frame's actions
   have run, so an `onLoad` they set is called (the corpus's
   `root_onload`, a known failure of Ruffle's); adl's harness, whose root
@@ -1393,18 +1455,79 @@ selection with the focus; Selection's indices are the focused field's,
 
 ### Time and the script timeout
 
-The timers of `setInterval` and `setTimeout` run by the player's clock,
-every interval of at least 10 ms (Ruffle's minimum), with ids from 1.
-They fire between frames, the earliest first, with the root's clip as
-target and what they queued run after them, at most 10 a pass (Ruffle's
-`MAX_TICKS`); a method's on a removed clip stops its timer. adl fires an
-interval shorter than a frame several times a frame, by its clock (the
-`avm1-timers` cases trace what does not depend on the host's timing).
-With `realTime: null`, as the tests have it, a frame's duration passes
-after each frame's actions. `getTimer` gives whole ms since the start:
-on that frame clock, which stands still through a frame, a script asking
-again and again sees a ms pass every fifth call from the twentieth, as
-Ruffle has it, so a wait for it ends.
+The timers of `setInterval` and `setTimeout` go by the player's clock,
+with ids from 1 and an interval of at least 10 ms (Ruffle's minimum).
+Flash Player 32 looks at them some 60 times a second, and in each look
+fires each one that is due once, in the order they were set, however many
+there are and whichever fell due first; Ruffle does the same now. One set
+in a look waits for the next, so a `setTimeout(f, 0)` that sets itself
+again runs once a look, and one cleared in it does not fire. The times a
+timer missed while a script or a hidden page held the player are lost, not
+caught up with. What was measured, by a 1 ms timer that notes each look, at
+2, 12, 24, 25 and 30 frames a second:
+
+- A timer shorter than a frame comes in any look, between frames or with
+  one, and keeps its own beat: 20 ms come 49 times a second, though the
+  looks are 17 ms apart, 33 ms 30 times and 10 ms in every look.
+- One as long as a frame or longer comes only with a frame, the first it is
+  due by, and counts from there again (`setTimeout` as `setInterval`): at 12
+  frames a second, one of 100 ms comes every second frame, 6 times a second,
+  not 10. With a frame, the timers fire once its clips have played on and
+  before its actions run, so a clip one attaches plays on from the next
+  frame, and what they queue runs after the frame's own actions. Beside a
+  shorter timer, one of exactly a frame comes between frames at times.
+- A timer counts from the time it is set, not from its frame's or from when
+  the timer that set it was due. The first call of a short one is a look
+  early at times in Flash, which no rule found explains (20 ms came after
+  16 in 13 of 15, 30 ms after 15 in 2 of 8); here it never is.
+
+Player.advance is the look here: a frame's, or the call's own where it plays
+none, 60 a second on most displays, more on a faster one, where a 10 ms
+timer then comes up to 100 times a second. A timer as long as a frame goes
+by the time its frame fell due, not by the call's, which comes up to a
+display's frame after it, so one of exactly a frame's length comes once in
+every frame. In Flash it is never twice either, but misses frames by the
+jitter of its own looks: 40 ms at 25 frames a second come in 61 of 100, 25 at
+40 in 50 and 50 at 20 in 70. For the same reason, one a little longer than a
+frame comes in every second frame here, where Flash has it in some more (34
+ms at 30: 15 a second, Flash 18). An AVM1 movie in an AS3 one goes by the
+AS3 player's time and has the same looks (`HostClock`, `Timers.fired`).
+With `realTime: null`, as the tests have it, a frame's duration passes after
+each frame's actions, a look each 60th of a second.
+
+A method's timer on a clip, a button or a field calls what is at its path
+as it fires, another put there since among them, and stops for good where
+nothing is (Flash 32); one without the method then is passed over.
+`getTimer` gives whole ms since the start: on the frame clock, which stands
+still through a frame, a script asking again and again sees a ms pass every
+fifth call from the twentieth, as Ruffle has it, so a wait for it ends.
+
+The timers due at once run one after another, and then, not after each,
+what they queued: the frame actions of the clips they attached or sent to
+a frame, their children's constructions and `onLoad`s. `updateAfterEvent`
+in one draws the stage as its code returns, before the next one and before
+the queue. A clip that a timer's code removes is there until that code
+returns, then gone, for the next timer too, and has no `unload`: not its
+`onUnload`, its clip event's nor those of a clip in it, whether
+`removeMovieClip`, a goto or another clip at its depth removed it. An
+`unloadMovie` waits for the end of the next frame's actions ("Loading
+movies"). All of it was the same at SWF 5, 6, 7, 8, 10 and 15 in Flash
+Player 32, and in adl (`Avm1.unqueued`; the `avm1-timer-queue-swf*` cases).
+
+So do the other callbacks the player makes itself, each measured alone:
+LoadVars' `onLoad` and `onData`, XML's `onLoad`, XMLSocket's `onConnect`,
+`onData` and `onClose`, NetConnection's `onStatus`, a Sound's `onLoad` and
+`onSoundComplete`, LocalConnection's methods and `onStatus`,
+`Stage.onResize`, a context menu's `onSelect` and its items', and the
+focus's `onSetFocus` and `onKillFocus` as the pointer or Tab moves it;
+`onHTTPStatus`, `onID3` and a camera's or microphone's, not measured, are
+run as these are. The handlers that the queue
+runs give what they remove its `unload` at once, as a frame's actions do:
+the mouse's, the keys' and the buttons', in clip events, methods and
+listeners alike, a field's `onChanged` and `onScroller`, a clip's `onData`
+and MovieClipLoader's events; and so does a callback that a script brings
+about, as `Selection.setFocus` in one of these does. FileReference's events
+and the page's calls, which were not measured, are run as those are.
 
 Scripts that run past the script timeout, Flash's 15 seconds or the
 SWF's ScriptLimits', have the movie's actions disabled from there, its
@@ -1835,7 +1958,8 @@ AVM1): the parser's statuses are Flash 8's list (an unclosed element -9,
 an end tag of an element further up -9 and closes those within it, an
 unquoted value -6, an unterminated one -8, any `<?` but the declaration
 -6); `<!x>` is an element; attributes need no space between them and
-keep a name's first value; `&nbsp;` decodes, and `&#0;` is nothing; the
+keep a name's first value; `&nbsp;` decodes, and `&#0;` ends its text;
+`ignoreWhite` drops text written as whitespace, not CDATA or `&#32;`; the
 declaration and DOCTYPE are found in any case and toString writes them
 first; `new XML(undefined)` parses nothing; an `XMLNode` without a type
 and a value is no node; and the prototypes' properties are in Flash's
@@ -1906,15 +2030,36 @@ It arrives between frames, its images decoded and its code compiled.
 Loads into one clip, or by one MovieClipLoader, arrive in the order
 asked, as Ruffle's test runner has them, one slow to answer holding the
 next two seconds at most; a second load into a clip replaces one under
-way, which is neither read nor told of. As it arrives, as Ruffle has it:
+way, which is neither read nor told of.
 
-- what the clip showed unloads, its unload events run, and all scripts
-  gave the clip goes, whatever its attributes (a level 0's too), its
-  registered class with it, and a MovieClipLoader's listeners hear
-  onLoadStart; its `scrollRect`, `blendMode`, `cacheAsBitmap` and
-  `filters` go before they do, whether a script or its place set them,
-  and so they do at an unload (Flash Player 32), its transform and alpha
-  staying;
+While a load waits for its answer, its clip is as `unloadMovie` leaves
+one (below): the code after the call still finds what it showed, which
+goes as the actions that asked end, its unload events run and its sounds
+stopped. From then on the clip has no frames, no children and 0 bytes,
+`_url` and `getSWFVersion()` its parent's, its place in the display list
+and its transform its own, and its `onClipEvent (enterFrame)` goes on
+(Flash Player 32, over HTTP, the same from SWF 5 to 10, by GetURL2,
+`loadMovie` or `loadClip`, asked in a frame script, an event or a
+timer). `attachMovie` finds its parent's SWF's names in it, and a goto
+goes nowhere. Each load asked unloads the clip once more, as each
+`unloadMovie` does. A level, though, shows what it did until the answer
+begins.
+
+As a load arrives:
+
+- its clip is emptied again, of all that scripts gave it as it waited or
+  what a level showed, whatever its attributes (a level 0's too), with
+  another unload event, which Flash has too, though not each time; it has
+  the load's `_url`, 0 bytes of -1 and `_framesloaded` -1, still without
+  frames, and a MovieClipLoader's listeners hear onLoadStart. What it
+  gets from then on stays. Its `scrollRect` and `blendMode` go with what it
+  showed, whether a script or its place set them, `_visible` is true and
+  `_focusrect` null again, and so they are after an unload (Flash Player
+  32 and adl), its transform and alpha staying. A mask set on it, or that
+  it was, a mask layer's too, goes with them, so that what it masked shows
+  whole from the frame that asked. Its `cacheAsBitmap` and `filters` go
+  too where the SWF it is placed in is below version 9, and stay from
+  there on; a level, placed in none, always loses them;
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the
@@ -1986,11 +2131,12 @@ there, and then it is an empty movie of its parent's SWF without a
 variable, its handlers and its registered class gone, so that a function
 saved from it finds nothing on it (Flash Player 32, whether the timeline
 placed the clip, a script made it or a load filled it). A load that
-arrives in it before then empties it first. One asked between frames
-goes as the next frame's actions end, or before that with the pointer's
-next event to a button or a clip in button mode, once its actions have
-run, whether they asked it or a `Mouse` listener did before them: so
-what `onPress` or `on (release)` unloads is gone before the next frame.
+arrives in it before then empties it first. Asked twice, it unloads
+twice, its clip events with it. One asked between frames goes as the next
+frame's actions end, or before that with the pointer's next event to a
+button or a clip in button mode, once its actions have run, whether they
+asked it or a `Mouse` listener did before them: so what `onPress` or
+`on (release)` unloads is gone before the next frame.
 A key's event is none such, on (keyPress) and Enter's or Space's press
 of what has the focus among them, nor is a press on a text field.
 
@@ -2021,7 +2167,10 @@ as for its loads.
 Each movie's import makes its own copy from bytes read once, as Ruffle
 makes a movie of each import, so the copy goes with the movie that
 imported it, and another movie's import of the same SWF runs its
-#initclip again.
+#initclip again. Of its images only those its exports are or show are
+decoded (`avm1/exported.ts`): as no root of it is made, nothing else in
+it can come to be shown, and a shared library may be mostly images its
+importer never names.
 
 What a name finds is one rule (`Avm1Swf.lookup`), which Flash Player 32's
 projector and adl share, in SWF 5 to 8 without regard to case:
@@ -2253,11 +2402,19 @@ AVM1, so nothing is expected from it.
   with constants and has no `eval`, `with` or nested function), or
   inline caches for names; each is to be measured on the corpus's
   heaviest SWFs and kept only for a gain that repeats.
-- **Loading.** Flash's loading state between the call and the arrival
-  (`_currentframe` 0: the corpus's `movieclip_state_values`), as over
-  HTTP it empties the clip once the actions that asked end, be the clip
-  renamed after that, where here it shows what it did until the load
-  arrives; a load into a text field's path, which Flash makes a clip;
+- **Loading.** A clip that the main movie's first frame loads into, or
+  unloads, shows what it did for one frame more in Flash Player 32's
+  projector, though not in adl; a clip whose load has begun has the
+  frame count and the version of the SWF's header in Flash once those
+  have come, where here it has no frames until it is all there, and one
+  stopped by then stays before its first frame, what scripts made in it
+  since the answer began still there, where here it plays, emptied; a
+  level that is not there, which Flash makes as the answer to a load or a
+  `loadVariables` into it begins, and here a load at once and
+  `loadVariables` never, `loadClip` finding none by the name "_levelN"; a
+  clip made in one whose load failed, which finds no name to attach in
+  Flash, and here its parent's SWF's; a load into a text field's path,
+  which Flash makes a clip;
   two loads into one clip, or a load and then an unload before its
   answer begins, where over HTTP Flash has every load arrive, the last
   answer staying; a load into level 0 keeps the first SWF's stage size
@@ -2280,10 +2437,27 @@ AVM1, so nothing is expected from it.
   projector), which here comes before the first frame. attachMovie of a
   name that is no sprite's (a shape's, a bitmap's) gives the clip it is
   called on in Flash (the projector), and undefined here.
-- **Events.** `initialize` clip events and DoInitAction blocks of one frame
-  of a SWF without imports run in the order of their tags in Flash (adl),
-  and here all the `initialize` events first; a key's go to the clips the newest first in
-  Flash Player 32's plug-in, and here the lowest first, as in Ruffle.
+- **Events.** A constructor's throw ends the actions that called
+  `attachMovie` in Flash, and here it goes on; a class registered by a
+  SWF 5's code is taken by a later SWF's clips here, and by none in Flash
+  Player 32; `this.removeMovieClip()` in an `onConstruct` leaves the clip
+  there and removes it here. The constructions that wait as a function
+  of the SWF's returns also run as `unloadMovie`, `loadMovie`,
+  `loadVariables` and `getURL` do, called as methods, in Flash Player 32,
+  but not as `removeMovieClip`, `stop` or `gotoAndPlay` do: with
+  `attachMovie("B", "b", 1); b.unloadMovie(); nextFrame();` a class's
+  `onLoad` for a clip in B comes before the next frame's script there,
+  and after it here. `initialize` clip events and DoInitAction blocks of
+  one frame of a SWF without imports run in the order of their tags in
+  Flash (adl), and here all the `initialize` events first; a key's go to
+  the clips the newest first in Flash Player 32's plug-in, and here the
+  lowest first, as in Ruffle.
+- **Scopes.** `SetVariable` in a With's body whose object only inherits a
+  plain value of the name sets it on that object, where Flash (adl and
+  Flash Player 32) goes on to the next scope, as `DefineLocal` on a
+  timeline does here: `with (clip) { enabled = false; }` sets the
+  timeline's `enabled` there. XML's `ignoreWhite` and `contentType`, which
+  an XML takes itself in Flash, are plain values here.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. Embedded video, `NetStream` playback
@@ -2294,7 +2468,16 @@ AVM1, so nothing is expected from it.
   and `cacheAsBitmap`.
 - **Display.** `duplicateMovieClip` copies no drawing a script made and
   no text field's properties. AVM1 does not expose `Stage.displayState`,
-  nor MovieClip's undocumented `beginMeshFill`.
+  nor MovieClip's undocumented `beginMeshFill`. What a clip reads of a
+  matrix it got whole differs in small ways: the angle Flash works out
+  is up to 0.0004 degrees from the true one, which is what is read here;
+  a main movie up to SWF 7 rounds the scales to 65536ths, in the clips
+  of its own SWF and of loaded ones up to 7 (Flash Player 32); and a
+  column of no length reads as turned by 90 degrees in a clip a timeline
+  placed. In a SWF 8, setting `transform.matrix` leaves `_xscale`,
+  `_yscale` and `_rotation` as they were, and the next of them set makes
+  the matrix from those; here, as in Flash from SWF 9, they are read from
+  the new matrix.
   Scale mode, alignment and resize events are shared with the host for
   AVM1 movies loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.

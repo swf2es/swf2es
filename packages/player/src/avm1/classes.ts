@@ -32,7 +32,8 @@ export class RegisteredClasses {
 
   /**
    * The class Object.registerClass bound to `d`'s character's export name
-   * in its SWF, null for none.
+   * in its SWF, null for none; a SWF 5's clip takes none, whichever SWF
+   * registered it (Flash Player 32).
    */
   classOf(d: DisplayObject): avm1.Avm1Function | null {
     // A sprite's only: a button's symbol stays a Button (the corpus's register_class).
@@ -41,7 +42,7 @@ export class RegisteredClasses {
     // last of the two to register the name wins, as Ruffle's registry has it.
     const id = d instanceof MovieClip ? d.character?.id : undefined;
     const swf = this.movie.swfOf(d);
-    const name = id === undefined ? undefined : swf.exportNames.get(id);
+    const name = id === undefined || swf.version < 6 ? undefined : swf.exportNames.get(id);
     return name === undefined ? null : (this.registered.get(classKey(name, swf.version)) ?? null);
   }
 

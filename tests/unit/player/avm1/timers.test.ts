@@ -12,6 +12,7 @@ import { createCodegen } from "@swf2es/codegen";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
+import { rectPath } from "../../../player/cases/common.ts";
 import * as w from "../../../swf-writer.ts";
 
 const codegen = await createCodegen(
@@ -20,8 +21,8 @@ const codegen = await createCodegen(
   ),
 );
 
-/** A SWF 8 of one frame whose actions are `source`, at `frameRate`. */
-function movie(source: string, frameRate = 24): Uint8Array {
+/** A SWF 8 of one frame whose actions are `source`, after the tags `placed`, at `frameRate`. */
+function movie(source: string, frameRate = 24, placed: Uint8Array[] = []): Uint8Array {
   return w.swf({
     version: 8,
     width: 10,
@@ -29,6 +30,7 @@ function movie(source: string, frameRate = 24): Uint8Array {
     frameRate,
     frameCount: 1,
     tags: [
+      ...placed,
       w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]),
       w.showFrame(),
       w.end(),
@@ -142,4 +144,182 @@ test("a movie that holds itself to 30 fps by spinning keeps its pace, the host's
   gaps.sort((a, b) => a - b);
   const median = gaps[gaps.length >> 1];
   assert.ok(median >= 33 && median <= 34, `median gap ${median}`);
+});
+
+test("a method's timer calls what is at its clip's path as it fires, and stops where nothing is", async () => {
+  // Flash 32's: a and the field replaced at once, b only after its timer found none, c's
+  // replacement without the method until later.
+  const lines: string[] = [];
+  const avm1 = new Avm1(codegen, {
+    print: (line) => lines.push(line),
+    realTime: null,
+    audio: null,
+  });
+  const player = new Player(
+    movie(
+      `var r = _root; var fr = 0;
+function ping() { trace(fr + " " + this._name + " " + this.getDepth()); }
+function mk(n, d) { var c = r.createEmptyMovieClip(n, d); c.ping = ping; return c; }
+function field(d) { r.createTextField("t", d, 0, 0, 5, 5); r.t.ping = ping; }
+var a = mk("a1", 10), b = mk("b1", 11), c = mk("c1", 12); field(13);
+setInterval(a, "ping", 400); setInterval(b, "ping", 400); setInterval(c, "ping", 400); setInterval(r.t, "ping", 400);
+r.onEnterFrame = function () {
+  fr++;
+  if (fr == 2) {
+    a.removeMovieClip(); mk("a1", 20); b.removeMovieClip(); c.removeMovieClip(); r.createEmptyMovieClip("c1", 22);
+    r.t.removeTextField(); field(23);
+  }
+  if (fr == 6) { mk("b1", 21); r.c1.ping = ping; r.t.removeTextField(); }
+};`,
+      10,
+    ),
+    null,
+    avm1,
+  );
+  await player.start();
+  for (let i = 0; i < 9; i++) {
+    player.tick();
+  }
+
+  assert.deepEqual(lines, ["3 a1 20", "3 t 23", "7 a1 20", "7 c1 22"]);
+});
+
+/** The trace of `source` in a SWF 8 with `placed`, after `ticks` frames at 10 a second, on the frames' clock. */
+async function ticked(source: string, placed: Uint8Array[], ticks: number): Promise<string[]> {
+  const lines: string[] = [];
+  const avm1 = new Avm1(codegen, {
+    print: (line) => lines.push(line),
+    realTime: null,
+    audio: null,
+  });
+  const player = new Player(movie(source, 10, placed), null, avm1);
+  await player.start();
+  for (let i = 0; i < ticks; i++) {
+    player.tick();
+  }
+
+  return lines;
+}
+
+const actions = (source: string) =>
+  w.doAction([...script(source, 8)(flashAssembler()).end().bytes()]);
+const SQUARE = w.shape({
+  id: 1,
+  bounds: [0, 400, 0, 400],
+  fills: [0xff0000],
+  paths: [{ fill1: 1, commands: rectPath(0, 0, 20, 20) }],
+});
+
+test("timers due together run one after another and then what they queued, a later one after that", async () => {
+  // Flash 32's, which looks for timers due some 60 times a second.
+  const lines = await ticked(
+    `var r = _root; r.n = 0;
+function once(ms, body) { var i = setInterval(function () { clearInterval(i); body(); }, ms); }
+r.onEnterFrame = function () { trace("ef"); };
+once(20, function () { r.attachMovie("s", "a", 10); trace("one"); });
+once(20, function () { r.attachMovie("s", "b", 11); trace("two " + r.a.ran); });
+once(60, function () { trace("three " + r.a.ran); });`,
+    [
+      w.sprite(2, 1, [actions("trace(this._name); this.ran = true;"), w.showFrame(), w.end()]),
+      w.exportAssets([[2, "s"]]),
+    ],
+    1,
+  );
+  assert.deepEqual(lines, ["one", "two undefined", "a", "b", "three true", "ef"]);
+});
+
+test("updateAfterEvent draws a timer's changes before the next timer, and before what it queued", async () => {
+  // Flash 32's: a shape is hit where it was drawn last and is now.
+  const hits = (clip: string) =>
+    `${clip}.hitTest(5, 5, true) + " " + ${clip}.hitTest(105, 5, true)`;
+  const lines = await ticked(
+    `var r = _root; r.attachMovie("still", "c", 10); r.stop();
+function once(ms, body) { var i = setInterval(function () { clearInterval(i); body(); }, ms); }
+once(20, function () { r.c._x = 100; trace("moved " + ${hits("r.c")}); updateAfterEvent(); });
+once(20, function () { trace("drawn " + ${hits("r.c")}); });
+once(50, function () { r.attachMovie("mover", "m", 11); trace("made " + ${hits("r.m")}); updateAfterEvent(); });
+once(80, function () { trace("moved since " + ${hits("r.m")}); });`,
+    [
+      SQUARE,
+      w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+      w.sprite(3, 1, [
+        w.place({ depth: 1, character: 1 }),
+        actions("this._x = 100;"),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.exportAssets([
+        [2, "still"],
+        [3, "mover"],
+      ]),
+    ],
+    0,
+  );
+  assert.deepEqual(lines, [
+    "moved false false",
+    "drawn false true",
+    "made true false",
+    "moved since false false",
+  ]);
+});
+
+test("a timer of a frame or longer comes with one, its clips played on, its queue after the frame's", async () => {
+  // Flash 32's, whatever shorter timers fire in between.
+  const lines = await ticked(
+    `var r = _root; var fr = 0; r.two.stop();
+r.onEnterFrame = function () { fr++; trace("ef " + fr); };
+var short = 0; var s = setInterval(function () { short++; }, 40);
+var i = setInterval(function () {
+  clearInterval(i); clearInterval(s);
+  trace("long " + (short > 1) + " " + r.plays._currentframe + " " + r.two._currentframe);
+  r.attachMovie("s", "made", 10); r.two.gotoAndStop(2);
+}, 100);
+var j = setInterval(function () { clearInterval(j); trace("next " + r.made.ran); }, 100);`,
+    [
+      w.sprite(2, 2, [
+        w.showFrame(),
+        actions("trace(this._name + ' frame 2'); this.ran = true;"),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.sprite(3, 1, [actions("trace('made'); this.ran = true;"), w.showFrame(), w.end()]),
+      w.exportAssets([[3, "s"]]),
+      w.place({ depth: 1, character: 2, name: "two" }),
+      w.place({ depth: 2, character: 2, name: "plays" }),
+    ],
+    2,
+  );
+  assert.deepEqual(lines, [
+    "long true 2 1",
+    "next undefined",
+    "plays frame 2",
+    "ef 1",
+    "made",
+    "two frame 2",
+    "ef 2",
+  ]);
+});
+
+test("an onEnterFrame set during a frame comes from the next, one put in another's place at once", async () => {
+  // Flash 32's: whether there is one is seen as the frame's events are queued. The root's comes last.
+  const lines = await ticked(
+    `var r = _root; var fr = 0;
+r.a.onEnterFrame = function () {
+  fr++; trace("a " + fr);
+  if (fr == 1) { r.onEnterFrame = function () { trace("first"); }; }
+  if (fr == 3) { r.onEnterFrame = function () { trace("second"); }; }
+  if (fr == 4) { delete r.onEnterFrame; }
+};
+var i = setInterval(function () {
+  clearInterval(i); trace("timer");
+  MovieClip.prototype.onEnterFrame = function () { if (this == r.b) { trace("b"); } };
+}, 100);`,
+    [
+      w.sprite(2, 1, [w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 2, name: "a" }),
+      w.place({ depth: 2, character: 2, name: "b" }),
+    ],
+    4,
+  );
+  assert.deepEqual(lines, ["timer", "a 1", "b", "a 2", "first", "b", "a 3", "second", "b", "a 4"]);
 });

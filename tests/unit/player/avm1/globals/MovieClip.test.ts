@@ -77,6 +77,125 @@ trace(this.getNextHighestDepth());`,
   );
 });
 
+test("removeMovieClip stops at depth 1048576 up to SWF 8, swapDepths and getInstanceAtDepth at 2130690044, and getDepth reads back any", async () => {
+  // Flash 32's, of SWF 7 and 8: a depth past 2^31 less the bias wraps, and reads back whole.
+  const source = `var n = 0;
+function clip(d) { n++; return this.createEmptyMovieClip("p" + n, n).createEmptyMovieClip("k", d); }
+function t(d) {
+  var c = clip(d); var p = c._parent;
+  var r = d + " " + c.getDepth() + " " + (p.getInstanceAtDepth(d) == c) + " " + p.getNextHighestDepth();
+  c.swapDepths(3); r += " " + c.getDepth();
+  c = clip(d); p = c._parent; c.removeMovieClip(); r += " " + typeof p.k;
+  p = clip(5)._parent; p.createTextField("f", d, 0, 0, 5, 5); r += " " + p.f.getDepth();
+  p.f.removeTextField(); trace(r + " " + typeof p.f);
+}
+var ds = [0, -16384, -16385, 1048575, 1048576, 2130690044, 2130690045, 2147467263, 2147467264, 2147483647, -2147483648];
+for (var i = 0; i < ds.length; i++) { t(ds[i]); }
+clip(2130690044); var all = this["p" + n]; all.createEmptyMovieClip("l", 2147467264); trace(all.getNextHighestDepth());
+all.createEmptyMovieClip("m", 2147483647); trace(all.getNextHighestDepth());`;
+  const expected = [
+    "0 0 true 1 3 undefined 0 undefined",
+    "-16384 -16384 true 0 3 movieclip -16384 object",
+    "-16385 -16385 true 0 -16385 movieclip -16385 object",
+    "1048575 1048575 true 1048576 3 undefined 1048575 undefined",
+    "1048576 1048576 true 1048577 3 movieclip 1048576 object",
+    "2130690044 2130690044 true 2130690045 3 movieclip 2130690044 object",
+    "2130690045 2130690045 false 0 2130690045 movieclip 2130690045 object",
+    "2147467263 2147467263 false 0 2147467263 movieclip 2147467263 object",
+    "2147467264 2147467264 true 2147467265 2147467264 movieclip 2147467264 object",
+    "2147483647 2147483647 true 0 2147483647 movieclip 2147483647 object",
+    "-2147483648 -2147483648 true 0 -2147483648 movieclip -2147483648 object",
+    "2147467265",
+    "0",
+  ];
+
+  assert.deepEqual(await traces(source, 7), expected);
+  assert.deepEqual(await traces(source, 8), expected);
+});
+
+test("removeMovieClip, RemoveSprite and removeTextField reach the depths of their code's version", async () => {
+  // Flash 32's, a SWF 9 or later loaded into an 8 and the other way round too.
+  const source = `var ds = [1048575, 1048576, 2130690031, 2130690032]; var r = "";
+for (var i = 0; i < ds.length; i++) {
+  createEmptyMovieClip("m" + i, 100 + i); createEmptyMovieClip("s" + i, 200 + i); createEmptyMovieClip("t" + i, 300 + i);
+  var m = this["m" + i], s = this["s" + i], t = this["t" + i];
+  m.createEmptyMovieClip("k", ds[i]); m.k.removeMovieClip();
+  s.createEmptyMovieClip("k", ds[i]); var k = s.k; removeMovieClip(k);
+  t.createTextField("k", ds[i], 0, 0, 5, 5); t.k.removeTextField();
+  r += (m.k == undefined) + "," + (s.k == undefined) + "," + (t.k == undefined) + " ";
+}
+trace(r);`;
+  const low = "true,true,true false,false,false false,false,false false,false,false ";
+  const high = "true,true,true true,true,true true,true,true false,false,false ";
+  for (const [version, reach] of [
+    [6, low],
+    [8, low],
+    [9, high],
+    [15, high],
+  ] as const) {
+    assert.deepEqual(await traces(source, version), [reach], `SWF ${version}`);
+  }
+
+  for (const [version, reach, other] of [
+    [8, low, high],
+    [10, high, low],
+  ] as const) {
+    const played = await play(
+      `${source} createEmptyMovieClip("holder", 2).loadMovie("child.swf");`,
+      { fetch: files({ "child.swf": movie(source, version === 8 ? 10 : 8) }) },
+      version,
+    );
+    await played.deliver();
+    played.player.tick();
+    played.player.tick();
+    assert.deepEqual(take(played), [reach, other]);
+  }
+});
+
+test("getBounds and getRect give an object of no prototype, which is == to null", async () => {
+  const source = (call: string) => `var b = ${call}; var ks = []; for (var k in b) { ks.push(k); }
+trace(typeof b + " " + (b == null) + " " + (b === null) + " " + typeof b.__proto__ + " " + typeof b.hasOwnProperty + " " + ks);
+b.valueOf = function () { return 7; }; trace(b == null);`;
+  const expected = ["object true false undefined undefined yMax,yMin,xMax,xMin", "false"];
+
+  assert.deepEqual(await traces(source("a.getBounds(a)"), 6), expected);
+  assert.deepEqual(await traces(source("a.getBounds(this)"), 8), expected);
+  assert.deepEqual(await traces(source("a.getRect(a)"), 8), expected);
+});
+
+test("clips are equal by their paths, and any two that are gone are", async () => {
+  // Flash 32's, of SWF 6, 7, 8 and 10.
+  const source = `function t(l, a, b) { trace(l + " " + (a == b) + " " + (a === b)); }
+var r = _root; function mk(p, n, d) { return p.createEmptyMovieClip(n, d); }
+var a1 = mk(r, "s", 101), b1 = mk(r, "s", 102); t("same name", a1, b1);
+b1._name = "u"; t("renamed", a1, b1); b1._name = "S"; t("other case", a1, b1);
+var p1 = mk(r, "p", 103), p2 = mk(r, "p", 104); var c1 = mk(p1, "k", 1), c2 = mk(p2, "k", 1);
+t("parents of one name", c1, c2); p2._name = "q"; t("a parent renamed", c1, c2);
+var x = mk(r, "x", 107); x.removeMovieClip(); var y = mk(r, "y", 108); y.removeMovieClip();
+t("both gone", x, y); t("gone and undefined", x, undefined); t("gone and there", x, a1);
+var z1 = mk(r, "z", 109); z1.removeMovieClip(); var z2 = mk(r, "z", 110); t("replaced", z1, z2);
+z2._name = "zz"; t("replacement renamed", z1, z2);
+t("child and parent", a1, r); t("root and level", _root, _level0); t("clip and its path", a1, "_level0.s");`;
+  const expected = [
+    "same name true true",
+    "renamed false false",
+    "other case false false",
+    "parents of one name true true",
+    "a parent renamed false false",
+    "both gone true true",
+    "gone and undefined false false",
+    "gone and there false false",
+    "replaced true true",
+    "replacement renamed false false",
+    "child and parent false false",
+    "root and level true true",
+    "clip and its path false false",
+  ];
+  for (const version of [6, 8, 10]) {
+    assert.deepEqual(await traces(source, version), expected, `SWF ${version}`);
+  }
+});
+
 test("points and bounds go between a clip's space and the root's in twips", async () => {
   assert.deepEqual(
     await traces(
@@ -338,14 +457,17 @@ this.onEnterFrame = function () {
 });
 
 test("what a load's listener gives a clip outlives the load, unlike what it was given before", async () => {
-  // As Flash Player 32's projector traces them, from each of the three events.
-  const played = await play(
-    `_global.effects = function (c) {
+  // As Flash Player 32's projector traces them, from each of the three events: a clip hidden
+  // shows again, and one placed in a SWF 9 keeps its filters and cacheAsBitmap.
+  for (const version of [8, 9]) {
+    const played = await play(
+      `_global.effects = function (c) {
   c.scrollRect = {x: 1, y: 2, width: 3, height: 4}; c.blendMode = "multiply"; c.cacheAsBitmap = true;
-  c.filters = [new flash.filters.BlurFilter()];
+  c.filters = [new flash.filters.BlurFilter()]; c._visible = false; c._focusrect = false;
 };
 _global.show = function (n, c) {
-  trace([c._name, n, c.scrollRect, c.blendMode, c.cacheAsBitmap, c.filters.length].join(" "));
+  trace([c._name, n, c.scrollRect, c.blendMode, c.cacheAsBitmap, c.filters.length, c._visible,
+    c._focusrect].join(" "));
 };
 var load = function (name, depth, event) {
   var c = createEmptyMovieClip(name, depth);
@@ -359,27 +481,117 @@ var load = function (name, depth, event) {
   return c;
 };
 load("start", 1, "onLoadStart"); load("progress", 2, "onLoadProgress"); load("complete", 3, "onLoadComplete");
-effects(load("call", 4, "none"));`,
-    { fetch: files({ "one.swf": movie(`show("frame", this);`) }) },
-  );
+effects(load("call", 4, "none"));
+effects(createEmptyMovieClip("unload", 5)); unload.unloadMovie(); show("asked", unload);
+_root.onEnterFrame = function () { show("empty", unload); delete _root.onEnterFrame; };`,
+      { fetch: files({ "one.swf": movie(`show("frame", this);`) }) },
+      version,
+    );
+    for (let i = 0; i < 3; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
 
-  for (let i = 0; i < 3; i++) {
+    const kept = "(x=1, y=2, w=3, h=4) multiply true 1 false false";
+    const gone = `undefined normal ${version < 9 ? "false 0" : "true 1"} true null`;
+    assert.deepEqual(take(played).sort(), [
+      `call frame ${gone}`,
+      `call init ${gone}`,
+      `complete frame ${kept}`,
+      `complete init ${kept}`,
+      `progress frame ${kept}`,
+      `progress init ${kept}`,
+      `start frame ${kept}`,
+      `start init ${kept}`,
+      `unload asked ${kept}`,
+      `unload empty ${gone}`,
+    ]);
+  }
+});
+
+test("a level loses its filters and cacheAsBitmap as another movie loads, whatever its version", async () => {
+  // As Flash Player 32's projector traces them.
+  for (const version of [8, 9]) {
+    const played = await play(
+      `_global.show = function (n) {
+  trace([n, _level1.filters.length, _level1.cacheAsBitmap].join(" "));
+};
+loadMovieNum("a.swf", 1);`,
+      {
+        fetch: files({
+          "a.swf": movie(
+            `this.filters = [new flash.filters.BlurFilter()]; show("a"); loadMovieNum("b.swf", 1);`,
+            version,
+          ),
+          "b.swf": movie(`show("b");`, version),
+        }),
+      },
+      version,
+    );
+    for (let i = 0; i < 4; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
+
+    assert.deepEqual(take(played), ["a 1 true", "b 0 false"]);
+  }
+});
+
+test("a clip emptied for a load or an unload is neither masked nor a mask any more", async () => {
+  // As Flash Player 32's projector draws them, in SWF 8 and 10: only a mask set from
+  // onLoadStart on outlives the load.
+  const names = ["before", "asked", "waiting", "started"];
+  const played = await play(
+    `_global.masks = function (name) { _root[name].setMask(_root[name + "Mask"]); };
+var on = {onLoadStart: function (c) { if (c._name.indexOf("started") == 0) { masks("started"); } }};
+var loaders = [];
+var load = function (name) {
+  var loader = new MovieClipLoader();
+  loaders.push(loader);
+  loader.addListener(on);
+  loader.loadClip("one.swf", _root[name]);
+};
+var both = function (name, depth) {
+  createEmptyMovieClip(name, depth); createEmptyMovieClip(name + "Mask", depth + 1);
+};
+both("before", 1); both("asked", 3); both("waiting", 5); both("started", 7); both("unloaded", 9);
+masks("before"); masks("unloaded");
+load("before"); load("askedMask"); load("waiting"); load("startedMask");
+masks("asked"); unloadedMask.unloadMovie(); under.unloadMovie(); layer.unloadMovie();
+_root.onEnterFrame = function () { masks("waiting"); delete _root.onEnterFrame; };`,
+    { fetch: files({ "one.swf": movie("") }) },
+    8,
+    [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.place({ depth: 1, character: 1, name: "layer", clipDepth: 2 }),
+      w.place({ depth: 2, character: 1, name: "under" }),
+      w.place({ depth: 3, character: 1, name: "other", clipDepth: 4 }),
+    ],
+  );
+  const { root } = played.player;
+  const named = (name: string) => {
+    const found = root.children.find((c) => c.name === name);
+    assert.ok(found, name);
+    return found;
+  };
+  const masked = () => [...names, "unloaded"].filter((name) => named(name).mask !== null);
+
+  // The frame that asked has ended: what it had masked shows whole while the loads wait.
+  assert.deepEqual(masked(), []);
+  assert.equal(named("beforeMask").maskOf, null);
+  assert.equal(named("layer").clipDepth, 0);
+  assert.equal(named("other").clipDepth, 4);
+
+  played.player.tick();
+  assert.deepEqual(masked(), ["waiting"]);
+
+  for (let i = 0; i < 2; i++) {
     await played.deliver();
     played.player.tick();
   }
 
-  const kept = "(x=1, y=2, w=3, h=4) multiply true 1";
-  const gone = "undefined normal false 0";
-  assert.deepEqual(take(played).sort(), [
-    `call frame ${gone}`,
-    `call init ${gone}`,
-    `complete frame ${kept}`,
-    `complete init ${kept}`,
-    `progress frame ${kept}`,
-    `progress init ${kept}`,
-    `start frame ${kept}`,
-    `start init ${kept}`,
-  ]);
+  assert.deepEqual(masked(), ["started"]);
+  assert.deepEqual(take(played), []);
 });
 
 test("the timeline's methods move a clip, play and stop it", async () => {
@@ -445,6 +657,96 @@ trace(a._xscale == 100 && a._yscale == 100);
 trace(a._xscale - 100); trace(a._yscale - 100);`,
     ),
     ["true", "0", "0"],
+  );
+});
+
+test("a scale set to what it reads leaves the matrix as it was, by name or by SetProperty", async () => {
+  // Clips placed turned and scaled, and a copy of each: a hundredth of what _xscale reads is
+  // not the scale it was read from for some of them. Flash Player 32 moves none.
+  const clips = 60;
+  const placed = Array.from({ length: clips }, (_, i) => {
+    const angle = i * 2.39996;
+    const a = (0.3 + i / 40) * Math.cos(angle);
+    const b = (0.3 + i / 40) * Math.sin(angle);
+    return w.place({ depth: i + 1, character: 2, name: `p${i}`, matrix: { a, b, c: -b, d: a } });
+  });
+  const played = await play(
+    `function terms(clip) { var m = clip.transform.matrix; return [m.a, m.b, m.c, m.d].join(" "); }
+function moved(clip) {
+  var before = terms(clip);
+  clip._xscale = clip._xscale; clip._yscale = clip._yscale;
+  setProperty(clip, 2, getProperty(clip, 2)); setProperty(clip, 3, getProperty(clip, 3));
+  return terms(clip) == before ? 0 : 1;
+}
+var placed = 0; var copied = 0;
+for (var i = 0; i < ${clips}; i++) {
+  this["p" + i].duplicateMovieClip("copy", 1000);
+  copied += moved(copy);
+  placed += moved(this["p" + i]);
+}
+trace(placed + " " + copied);`,
+    {},
+    8,
+    [w.sprite(2, 1, [w.showFrame(), w.end()]), ...placed],
+  );
+  assert.deepEqual(take(played), ["0 0"]);
+});
+
+test("an infinite scale or size draws at -32768 until a finite one, and a size of -Infinity is ignored", async () => {
+  // As Flash Player 32 traces them, at SWF 8.
+  const terms = async (set: string) =>
+    await traces(
+      `function show() { var m = a.transform.matrix; trace(a._xscale + " " + a._yscale + " " + a._width + " " + a._height + " | " + [m.a * 65536, m.b * 65536, m.c * 65536, m.d * 65536].join(" ")); }
+${set}`,
+      8,
+    );
+  const whole = "100 100 20 20 | 65536 0 0 65536";
+  for (const infinite of ["Infinity", "-Infinity"]) {
+    assert.deepEqual(
+      await terms(`a._xscale = ${infinite}; show(); a._xscale = 100; show();
+a._yscale = ${infinite}; show(); a._yscale = 100; show();
+a._rotation = 30; a._xscale = ${infinite}; show(); a._xscale = 100; show();`),
+      [
+        `${infinite} 100 655360 20 | -2147483648 0 0 65536`,
+        whole,
+        `100 ${infinite} 20 655360 | 65536 0 0 -2147483648`,
+        whole,
+        `${infinite} 100 567570 327697.3 | -1859780608 -1073741824 -32768 56756`,
+        "100 100 27.3 27.3 | 56756 32768 -32768 56756",
+      ],
+    );
+  }
+
+  assert.deepEqual(
+    await terms(`a._width = Infinity; show(); a._width = 20; show();
+a._height = Infinity; show(); a._height = 20; show();
+a._width = -Infinity; show(); a._height = -Infinity; show();`),
+    [
+      "Infinity 100 655360 20 | -2147483648 0 0 65536",
+      whole,
+      "100 Infinity 20 655360 | 65536 0 0 -2147483648",
+      whole,
+      whole,
+      whole,
+    ],
+  );
+});
+
+test("a turned clip's width set to what it is moves it by Flash's sines, not by the true ones", async () => {
+  // As Flash Player 32 has it: once, then 20 times more.
+  assert.deepEqual(
+    await traces(
+      `function show() { trace(a._width + " " + a._height + " " + a._xscale + " " + a._yscale); }
+a._xscale = 12500; a._yscale = 12500; a._rotation = 33.1; show();
+a._width = a._width; show();
+for (var i = 0; i < 20; i++) { a._width = a._width; }
+show();`,
+    ),
+    [
+      "3454.1 3454.1 12500 12500",
+      "3451.95 3451.95 12492.2242314647 12492.2242314647",
+      "3409 3409 12336.8896925859 12336.8896925859",
+    ],
   );
 });
 

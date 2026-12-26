@@ -182,6 +182,8 @@ export interface ShapeCharacter {
   /** The DefineShape's bounds: its records, read once into `layers`, are not kept. */
   shape: ShapeBounds;
   layers: ShapeLayer[];
+  /** Its bitmap fills' bitmaps, by id, null for one its SWF lacks; none without such fills. */
+  bitmaps?: ReadonlyMap<number, BitmapCharacter | null>;
 }
 
 /** DefineMorphShape or DefineMorphShape2, and its latest blends by ratio, least recent first (morph.ts). */

@@ -21,6 +21,7 @@ export {
   pickWork,
   rootOf,
   scriptWork,
+  sinCos,
   TRANSFORM,
   takeScrolls,
   takeSerial,

@@ -652,9 +652,15 @@ untransformed width, positive, from a scale of 0 as well as from any
 other, and a negative width changes nothing, as Flash has it (the
 corpus's `displayobject_width` and `_height`, 4852 and 6052 lines of
 ramps, in twips: a drawing thinner than one is no width, so `nan_scale`'s
-`Number.MIN_VALUE` square is as good as none). A scale set stretches its
-column of the matrix in proportion, so the other column stays exactly as
-it was, and a scale set to NaN reads back NaN and zeroes its column; a
+`Number.MIN_VALUE` square is as good as none).
+
+A scale or a rotation set makes the whole matrix anew, every term a
+whole 65536th (`remake`; Flash Player 32 and adl, AS3 and AVM1 alike):
+the scale is cut to 65536ths toward zero, and its products with the sine
+and the cosine are rounded, a half up, so 1.5 at 45 degrees is
+69512/65536 and -1.5 is -69511/65536. A scale past the 32768 a matrix
+holds, either way, is -32768. Set to the value it has, neither touches
+the matrix. A scale set to NaN reads back NaN and zeroes its column; a
 NaN rotation reads back NaN and leaves the matrix; a NaN position is 0
 (`displayobject_invalid_floats`). Rotation is reported in Flash's
 range, -180 to 180, both ends as given. The sine and cosine a rotation
@@ -663,11 +669,26 @@ degrees (`tableSine`): between two entries Flash goes only a quarter of
 the way it should, so 33 and 33.25 degrees are right, and at 33.1 a strip
 of 1000 pixels is a pixel too narrow (the `rotation-terms` case, and
 2,400 angles in Flash Player 32). A matrix the timeline places or a
-script sets whole is kept as it is, until a script turns the object. The
-ramps
-add to what the getters return, so each step's value rests on the one
-before, and they part from the player where Flash's arithmetic does from
-IEEE's: Flash Player's `-0.9981818181818182 + 1/550` is not the nearest
+script sets whole is kept as it is, until a script scales or turns the
+object.
+
+Two things about a matrix set whole differ from Flash. AS3 reads one
+that only mirrors, with no `b` and no `c`, as a negative scale there:
+`new Matrix(-1, 0, 0, 1)` is `scaleX` -1 and `rotation` 0, and here
+`scaleX` 1 and `rotation` 180, as AVM1 has it. A column of no length
+counts as turned by 90 degrees there and by none here, which shows once
+its scale is set again: in a matrix a timeline placed, whatever it is,
+and in one a script set only where it has a `b` or a `c`.
+
+A rotation of 32768 degrees or more either way is more than 65536ths of
+a degree in 32 bits hold: Flash makes the matrix with -32768 degrees,
+so turned by -8, though the property reads the rest of 360, and NaN for
+an infinite one (AS3 and AVM1 alike). Here the matrix turns as the
+property reads, and by none for an infinite one.
+
+The corpus's ramps add to what the getters return, so each step's value
+rests on the one before, and they part from the player where Flash's
+arithmetic does from IEEE's: Flash Player's `-0.9981818181818182 + 1/550` is not the nearest
 double to the sum, which the 32-bit player's x87 extended precision
 explains, as it does the avmshell's (see [Testing against
 oracles](testing.md#testing-against-oracles)); swf2es follows IEEE
@@ -745,7 +766,10 @@ A 3D object is drawn, bounded and hit in perspective, as Flash Player 32
 that of the nearest container above it with one set on its transform, or
 else its SWF's root's, or the stage's for one on the stage: the centre in
 that container's own space, the root's at the stage's centre, and the
-focal length the field of view's over the stage's width. Its matrix3D,
+focal length the field of view's over the stage's width. The centre stays
+where it is in view when that container has a scrollRect, which moves
+what is in it under the centre (`three-d-scrolled`), as a game scrolls a
+world of walls under its camera. Its matrix3D,
 those of the 3D objects above it and the 2D matrices between go into one
 3D transform to the container's space, which the projection divides, a
 point at depth z drawn at f / (f + z) of its distance from the centre: a
@@ -867,17 +891,10 @@ eye adl still projects its 2D children's bounds through the negative w,
 and `hitTestPoint(0, 0, false)` on it is true; the player gives such an
 object no bounds and no hits.
 
-Left as they are: adl composes a 2D matrix a scale or rotation setter
-makes in 16.16 fixed point (scale cut, sines and cosines rounded, so
-`rotation = 30` reads `a` 0.86602783203125 and `scaleX = 0.1` reads
-0.0999908447265625, a scale below 2^-16 nothing), in 2D as well, and it
-goes into the matrix3D as the object enters 3D; a scale set after a whole
-matrix makes all four of its numbers again. The player keeps doubles, and
-stretches a column in proportion as the corpus's `displayobject_invalid_floats`
-has Flash Player do: matching it is a change to every 2D matrix, for
-differences below 2^-16 of a scale, and shows in bounds in a turned
-parent to a twip. A hairline in a 3D object's bitmap straddles two texel
-rows where Flash's covers one, as on the stage.
+The 16.16 matrix a 2D scale or rotation setter makes ("Scale and
+rotation") goes into the matrix3D as the object enters 3D, as in adl. Left
+as it is: a hairline in a 3D object's bitmap straddles two texel rows
+where Flash's covers one, as on the stage.
 
 ## Nine-slice scaling
 

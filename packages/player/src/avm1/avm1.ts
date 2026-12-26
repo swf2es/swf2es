@@ -13,8 +13,9 @@
 // Where adl parts from Ruffle, adl decides (docs/avm1.md, "Clip events").
 // A root frame's DoInitAction blocks run as the root enters it, before
 // its places, each sprite's once. setInterval's timers fire between
-// frames by the player's clock, and scripts that run past the script
-// timeout have the movie's actions disabled.
+// frames, those as long as a frame with one, by the player's clock, and
+// scripts that run past the script timeout have the movie's actions
+// disabled.
 //
 // Avm1 coordinates the frame; what changes for other reasons is in files
 // of its own, each a part the movie owns: the action queue (queue.ts),
@@ -29,6 +30,7 @@ import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
 import { decodeImage, type ImageDecode } from "../bitmap/images.js";
+import type { HostClock } from "../clock.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -238,6 +240,8 @@ export interface Avm1Options {
    * on, as the tests have them.
    */
   realTime?: (() => number) | null;
+  /** With a real clock, the time an AS3 player's timers go by, for a movie it loads (clock.ts). */
+  hostClock?: HostClock;
   /** The script timeout in seconds where the SWF sets none: Flash's 15 by default. */
   scriptTimeout?: number;
   /** Where SharedObject keeps its .sol files: the browser's localStorage by default, AS3's own. */
@@ -383,6 +387,8 @@ interface ClipActions {
   actions: number[] | null;
   corrupt: number;
 }
+
+const ENTER_FRAME = ["onEnterFrame"];
 
 /** The AS2 methods a clip's events call from SWF 6, by the event's bit. */
 const METHODS = new Map<number, string>([
@@ -619,6 +625,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.timers = new Timers(
       this,
       options.realTime === undefined ? defaultClock() : options.realTime,
+      options.hostClock ?? null,
     );
     if (options.scriptTimeout !== undefined) {
       this.rt.scriptTimeout = options.scriptTimeout;
@@ -678,7 +685,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       duplicate: (target, name, depth) => {
         this.duplicate(target as DisplayObject, name, depth, null);
       },
-      remove: (target) => this.remove(target as DisplayObject),
+      remove: (target, version) => this.remove(target as DisplayObject, version),
       startDrag: (target, lockCenter, bounds) =>
         this.startDrag(target as DisplayObject, lockCenter, bounds),
       stopDrag: () => this.stopDrag(),
@@ -1237,7 +1244,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * The next frame: the clips play, the newest first, those a clip before
    * them took off the display list left out, each dispatching its
    * enterFrame and queueing the actions of the frame it enters; then the
-   * queue runs, and the timers due by the next frame fire.
+   * timers due fire and the queue runs, and the short timers due by the
+   * next frame fire.
    */
   tick(frameRate = this.rate): void {
     this.rate = frameRate;
@@ -1292,6 +1300,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       this.clips = clips.filter((clip) => !this.removed(clip));
+      // The timers due come with the frame, once its clips have played on and before its actions
+      // run, those they queue then after its own (Flash Player 32).
+      this.timers.withFrame();
       // A load's onLoadInit after the frame's actions of what it loaded and those their gotos
       // queued, as adl runs them: a first frame that sends a clip to a frame that stops it has
       // stopped it before onLoadInit can send it on (Ruffle queues onLoadInit before those).
@@ -1317,8 +1328,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * The stage is drawn once a frame's actions have run and before the
    * timers after it fire, as a script's shape tests find it
    * (display/picture.ts); in a movie an AS3 Loader holds, as the AS3 frame is.
+   * What its actions removed is gone by then (Flash Player 32).
    */
   private framePictured(): void {
+    this.dropPending();
     this.realm.redrawAsked = false;
     if (this.standalone) {
       pictureDrawn(this.root.parent);
@@ -1374,7 +1387,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** Between frames: what the network answered is delivered, and the timers due by the real clock fire. */
   idle(): void {
+    // What the events since the last pass removed is gone for what comes now (Flash Player 32).
+    this.dropPending();
     this.network();
+    this.lookAtTimers();
+  }
+
+  /** Between frames: the timers due by the real clock fire. */
+  lookAtTimers(): void {
     if (this.halted || !this.loaded || this.realm.timers.size === 0) {
       return;
     }
@@ -1382,7 +1402,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.timers.idleStarted();
     this.timers.begin();
     try {
-      this.timers.fire();
+      this.timers.between();
     } finally {
       this.timers.end();
     }
@@ -1463,7 +1483,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         },
         goto: (frame, play) => {
           clip.playing = play;
-          if (frame !== clip.currentFrame) {
+          // One unloaded, waiting for a load or in error has no frame to go to.
+          if (frame !== clip.currentFrame && clip.totalFrames > 0) {
             clip.gotoFrame(frame);
           }
         },
@@ -1513,8 +1534,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** removeMovieClip and RemoveSprite (clips.ts). */
-  remove(d: DisplayObject): void {
-    this.scriptClips.remove(d);
+  remove(d: DisplayObject, version: number): void {
+    this.scriptClips.remove(d, version);
   }
 
   textChanged(field: TextObject): void {
@@ -1623,6 +1644,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       native.handlers = source.handlers;
     }
 
+    // Without clip actions it has no load on its first frame, only its class's once
+    // constructed (ScriptClips.constructed), until a load fills it (Flash Player 32 and adl).
+    native.loaded = !native.acts;
+
     // Its initialize events wait for the queue's first pass, before its children's.
     for (const h of native.handlers ?? NO_HANDLERS) {
       if (h.events & ClipEvent.initialize) {
@@ -1631,19 +1656,21 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     // Placed by a timeline, its class's constructor and its construct events wait too;
-    // a script constructs what it makes itself.
-    if (d === this.scriptClips.scripted) {
+    // a script constructs what it makes itself, and a level's root nothing does, not even
+    // for MovieClip.prototype's onConstruct (Flash Player 32).
+    if (d === this.scriptClips.scripted || this.levelNumbers.has(d)) {
       return;
     }
 
     // Its class is the one registered as it is constructed: a first frame's
     // DoInitAction blocks run after its places are made, before the queue.
-    const constructs = constructBlocks(native);
-    if (constructs.length > 0 || this.exported(d)) {
-      this.queue.enqueue(
-        CONSTRUCT,
-        new Queued(CONSTRUCTION, d, native.swf, 0, 0, false, "", constructs),
-      );
+    const { version } = this.swfOf(d);
+    if (
+      this.exported(d) ||
+      constructBlocks(native).length > 0 ||
+      avm1.find(face, "onConstruct", version) !== undefined
+    ) {
+      this.queue.enqueue(CONSTRUCT, new Queued(CONSTRUCTION, d));
     }
   }
 
@@ -1825,7 +1852,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.timers.begin();
     try {
-      this.broadcast(stage, "onResize", []);
+      this.unqueued(() => this.broadcast(stage, "onResize", []));
       this.queue.run();
     } finally {
       this.timers.end();
@@ -1856,6 +1883,33 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.net.settled();
   }
 
+  /** Whether a callback runs which the queue did not call (unqueued). */
+  private direct = false;
+
+  /**
+   * `call`, a callback the player makes itself, not through the queue: a
+   * timer's, LoadVars' and XML's, a Sound's, a connection's, onResize, a
+   * menu's, or the focus's. The clips it removes go as it returns, before
+   * the next one, and have no unload (Flash Player 32 and adl); one within
+   * what the queue runs, or within another, is a part of that. What it
+   * queues runs once those that come with it have run.
+   */
+  unqueued(call: () => void): void {
+    if (this.direct || this.queue.running) {
+      call();
+      return;
+    }
+
+    const kept = this.pending.length;
+    this.direct = true;
+    try {
+      call();
+    } finally {
+      this.dropPending(kept);
+      this.direct = false;
+    }
+  }
+
   /** `o[name](...args)` in the root's activation, as a network callback between frames runs it. */
   callback(
     o: avm1.Avm1Object,
@@ -1865,7 +1919,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   ): void {
     const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
     if (cx !== null) {
-      this.rt.callMethod(cx, o, name, args, this.swfVersion, accept);
+      this.unqueued(() => this.rt.callMethod(cx, o, name, args, this.swfVersion, accept));
     }
   }
 
@@ -1960,13 +2014,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     let result: Value;
     this.timers.begin();
     try {
-      this.rt.call(cx, () => {
-        const method = avm1.get(o, name, this.version, o, false);
-        result =
-          method instanceof avm1.Avm1Function
-            ? avm1.invoke(method, o, args, this.version)
-            : fallback;
-      });
+      this.unqueued(() =>
+        this.rt.call(cx, () => {
+          const method = avm1.get(o, name, this.version, o, false);
+          result =
+            method instanceof avm1.Avm1Function
+              ? avm1.invoke(method, o, args, this.version)
+              : fallback;
+        }),
+      );
       this.realm.called(o, name, args);
       this.queue.run();
     } finally {
@@ -2147,10 +2203,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.levels.get(n) ?? this.makeLevel(n);
   }
 
-  /** The bytes of the SWF `d` is of that have come, and in all: its size, or a load's so far. */
+  /**
+   * The bytes of the SWF `d` is of that have come, and in all: its size, or
+   * a load's so far, 0 where getBytesTotal gives -1 as none have.
+   */
   progressOf(d: DisplayObject): [loaded: number, total: number] {
     const swf = this.swfOf(d);
-    return swf.loading ? [swf.loading.loaded, swf.loading.total] : [swf.size, swf.size];
+    return swf.loading
+      ? [swf.loading.loaded, Math.max(0, swf.loading.total)]
+      : [swf.size, swf.size];
   }
 
   /**
@@ -2245,19 +2306,33 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /**
    * What `target` was drawn with taken off, whether a script or its place
-   * gave it, as Flash Player 32 empties a clip for a load, before its
-   * onLoadStart, or for an unload; its place and colour stay. What a
-   * script gives it from then on outlives the load.
+   * gave it, as Flash Player 32 and adl empty a clip for a load, before its
+   * onLoadStart, or for an unload; one hidden shows again, and one that was
+   * masked or a mask is neither. Its place and colour stay, and so do its
+   * filters and cacheAsBitmap where the SWF it is placed in is of version 9
+   * or later, but no level's. What a script gives it from then on outlives
+   * the load.
    */
   private clearEffects(target: MovieClip): void {
     target.scrollRect = null;
     target.scroll = null;
-    target.filters = [];
     target.setBlendMode("normal");
-    target.setCachedAsBitmap(false);
+    target.unmask();
+    if (!target.visible) {
+      target.setVisible(true);
+    }
+
+    // A level is placed in no SWF.
+    const parent = this.levelNumbers.has(target) ? null : target.parent;
+    if (parent === null || this.swfOf(parent).version < 9) {
+      target.filters = [];
+      target.setCachedAsBitmap(false);
+    }
+
     const native = nativeOf(target);
     if (native !== null) {
       native.scrollRect = NO_SCROLL;
+      native.focusRect = null;
     }
   }
 
@@ -2434,15 +2509,18 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const native = nativeOf(d);
     if (d instanceof MovieClip && native !== null && !native.unloaded) {
       native.unloaded = true;
-      this.dispatch(d, ClipEvent.unload);
+      if (!this.direct || this.queue.running) {
+        this.dispatch(d, ClipEvent.unload);
+      }
     }
   }
 
   /**
-   * Whether `d`, being removed, stays a frame: a clip with an unload
-   * handler, a clip event's or an onUnload anywhere on its object, or one
-   * with such a clip in it, as Flash keeps it to run them. Its unload and
-   * theirs come now.
+   * Whether `d`, being removed, stays until what removes it has run: a clip
+   * with an unload handler, a clip event's or, from SWF 6, an onUnload
+   * anywhere on its object, or one with such a clip in it, as Flash keeps
+   * it to run them. Its unload and theirs come now, but where a callback the
+   * queue did not call removes it (unqueued).
    */
   private keeps(d: DisplayObject): boolean {
     if (this.swfOf(d).version < 5 || nativeOf(d)?.pending || !this.delays(d)) {
@@ -2484,7 +2562,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       const face = d.avm1;
-      if (face !== null && avm1.find(face, "onUnload", this.swfOf(d).version) !== undefined) {
+      const version = face === null ? 0 : this.methodVersion(d);
+      if (face !== null && version >= 6 && avm1.find(face, "onUnload", version) !== undefined) {
         return true;
       }
     }
@@ -2496,13 +2575,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     );
   }
 
-  /** The clips kept a frame for their unload handlers go, as the next frame starts. */
-  private dropPending(): void {
-    if (this.pending.length === 0) {
+  /** The clips kept for their unload handlers go, but the first `kept` of them. */
+  private dropPending(kept = 0): void {
+    if (this.pending.length <= kept) {
       return;
     }
 
-    for (const d of this.pending.splice(0)) {
+    for (const d of this.pending.splice(kept)) {
       const parent = d.parent;
       if (parent instanceof Container) {
         this.markPaths(d);
@@ -2519,7 +2598,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const native = nativeOf(clip);
     if (native !== null && !native.loaded) {
       native.loaded = true;
-      // The main movie's root gets its load once its first frame's actions run (`load`).
+      // The main movie's root gets its load once its first frame's actions run (`startScripts`).
       if (clip !== this.movieRoot) {
         this.dispatch(clip, ClipEvent.load);
       }
@@ -2616,12 +2695,30 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return shown.library === null && made !== null ? made.version : shown.version;
   }
 
-  /** From SWF 6, the AS2 method of `event` on `clip`'s object, queued. */
+  /**
+   * From SWF 6, the AS2 method of `event` on `clip`'s object, queued. An
+   * onEnterFrame comes only where there is one as the frame's events are
+   * queued: one a timer or a script of that frame sets first runs in the
+   * next, one it puts in another's place at once (Flash Player 32). The
+   * page's listener for it counts as one.
+   */
   method(clip: DisplayObject, event: number, unload: boolean): void {
     const name = METHODS.get(event);
-    if (name !== undefined && this.methodVersion(clip) >= 6) {
-      this.queue.enqueue(NORMAL, new Queued(METHOD, clip, null, 0, 0, unload, name));
+    if (name === undefined || this.methodVersion(clip) < 6) {
+      return;
     }
+
+    const face = clip.avm1;
+    if (
+      event === ClipEvent.enterFrame &&
+      face !== null &&
+      avm1.find(face, name, this.swfOf(clip).version) === undefined &&
+      !this.external.hears(face, ENTER_FRAME)
+    ) {
+      return;
+    }
+
+    this.queue.enqueue(NORMAL, new Queued(METHOD, clip, null, 0, 0, unload, name));
   }
 
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {

@@ -153,7 +153,7 @@ export class TagShape implements ShapeCharacter {
     private readonly offset: number,
     private readonly length: number,
     private readonly version: number,
-    private readonly bitmaps: Map<number, BitmapCharacter | null> | undefined,
+    readonly bitmaps: ReadonlyMap<number, BitmapCharacter | null> | undefined,
   ) {}
 
   /**

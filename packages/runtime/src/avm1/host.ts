@@ -35,6 +35,8 @@ export interface DisplayNative {
    * ABSENT for none of them.
    */
   get(name: string, version: number): Value | typeof ABSENT;
+  /** Whether `name` is a display property, in any case: what `set` takes. */
+  hasProperty(name: string): boolean;
   /**
    * A set of a display property by name, which the object takes where it
    * has no property of its own of the name: whether it was one.
@@ -57,6 +59,8 @@ export interface DisplayNative {
    * is none.
    */
   live(): Avm1Object | null;
+  /** Whether `other`'s path is this one's, character for character: `==` of the two (Flash 32). */
+  samePath(other: DisplayNative): boolean;
   /** GetProperty's property `index` (0 `_x` to 21 `_ymouse`), undefined for none. */
   property(index: number, version: number): Value;
   /** SetProperty's property `index` set: false where there is none. */
@@ -135,8 +139,8 @@ export interface Host {
    * as duplicateMovieClip does it, without an init object.
    */
   duplicate?(target: Target, name: string, depth: number): void;
-  /** RemoveSprite: `target` removed, where it is at a depth a script may remove. */
-  remove?(target: Target): void;
+  /** RemoveSprite: `target` removed, where it is at a depth code of `version` may remove. */
+  remove?(target: Target, version: number): void;
   /**
    * StartDrag: `target` follows the pointer, its registration point under
    * it where `lockCenter`, kept within `bounds` (left, top, right, bottom
