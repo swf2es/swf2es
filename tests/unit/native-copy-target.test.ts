@@ -157,7 +157,7 @@ test("sources larger together than what a target keeps, or alone, are copied fro
   }
 });
 
-test("numbers that fit no bitmap copy nothing, nor do rows too wide to stage", () => {
+test("numbers that fit no bitmap copy nothing, nor are rows too wide to stage blended", () => {
   const target = made(new Uint32Array(100), 10);
   const s = source(8, 8);
   const at = (x: number, y: number, w: number, h: number, sx = 0, sy = 0, mx = 0) =>
@@ -187,12 +187,14 @@ test("numbers that fit no bitmap copy nothing, nor do rows too wide to stage", (
 
   const wide = made(new Uint32Array(40_000), 40_000);
   const row = source(40_000, 1);
-  assert.equal(
-    wide.copy(0, 0, 0, 40_000, 1, row.pixels, 40_000, 0, 0, null, null, 0, 0, 0, null),
-    false,
-  );
+  const all = (kind: number) =>
+    wide.copy(kind, 0, 0, 40_000, 1, row.pixels, 40_000, 0, 0, null, null, 0, 0, 0, null);
+  assert.equal(all(COPY_OVER), false);
   assert.ok(wide.pixels.every((p) => p === 0));
   assert.deepEqual(target.pixels, before);
+  // Moved as they are, pixels are not staged.
+  assert.equal(all(COPY_MOVE), true);
+  assert.deepEqual(wide.pixels, row.pixels);
 });
 
 test("a target's memory never grows, so that its pixels stay the bitmap's", () => {

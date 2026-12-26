@@ -125,7 +125,7 @@ export class CopyTarget {
    * from (mx, my) unless null. Neither may be this target's own pixels. Each
    * is all of its bitmap's pixels at its sheet's version; without a sheet
    * none of them are kept. False, with nothing copied, where the numbers
-   * do not fit the bitmaps, or a row is too wide to stage.
+   * do not fit the bitmaps, or a row is too wide to be staged for a blend.
    */
   copy(
     kind: number,
@@ -156,6 +156,14 @@ export class CopyTarget {
     this.busy = true;
     const count = width * height;
     let from = this.sheetAt(source, sheet, count);
+    if (from === 0 && kind === COPY_MOVE && mask === null) {
+      // As they are, from where they are: staged, they would be copied twice.
+      const to = y * this.width + x;
+      const at = sy * sourceWidth + sx;
+      transferRows(this.pixels, to, this.width, source, at, sourceWidth, width, height);
+      return true;
+    }
+
     const over = mask === null ? 0 : this.sheetAt(mask, maskSheet, count);
     // The mask may have taken the room the source was found in.
     if (from !== 0 && sheet !== null && sheet.room !== this.room) {
