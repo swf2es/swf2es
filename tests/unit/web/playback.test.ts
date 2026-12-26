@@ -92,6 +92,72 @@ test("the loop reads the clock once more a call only while something hears its f
   assert.equal(told.length, 1);
 });
 
+test("a frame that changes nothing drawn is not told as drawn", (t) => {
+  // A playback without a page, as above, its view's stage changed or as it shows.
+  let unchanged = false;
+  let renders = 0;
+  let undrawn = 0;
+  const player = {
+    advance: () => {
+      player.changes++;
+      return 1;
+    },
+    undrawn: () => undrawn++,
+    focusHighlight: () => null,
+    quality: "HIGH",
+    changes: 0,
+    frameRate: 30,
+    background: 0,
+    stage: {},
+  };
+  const playback = Object.create(Playback.prototype) as Record<string, unknown>;
+  const told: [boolean, boolean][] = [];
+  Object.assign(playback, {
+    onFrame: (s: { drew: boolean; draw: number }) => told.push([s.drew, s.draw > 0]),
+    stats: { time: 0, frames: 0, frameRate: 0, play: 0, draw: 0, drew: false, shown: false },
+    last: null,
+    busy: 0,
+    dpr: 1,
+    quality: "HIGH",
+    drawn: -1,
+    dirty: false,
+    destroyed: false,
+    look: () => ({ bgcolor: null, wmode: "window" }),
+    box: { style: {} },
+    player,
+    textInput: { sync() {} },
+    view: { unchanged: () => unchanged, render: () => renders++ },
+  });
+  const step = playback.step as (now: number, show: boolean) => void;
+  const global = globalThis as { devicePixelRatio?: number };
+  global.devicePixelRatio = 1;
+  t.after(() => {
+    delete global.devicePixelRatio;
+  });
+  let clock = 0;
+  t.mock.method(performance, "now", () => (clock += 5));
+
+  step.call(playback, 0, true);
+  unchanged = true;
+  step.call(playback, 33, true);
+  unchanged = false;
+  step.call(playback, 66, true);
+  // What the host changed draws a stage the same as it shows.
+  unchanged = true;
+  playback.dirty = true;
+  step.call(playback, 99, true);
+
+  assert.deepEqual(told, [
+    [true, true],
+    [false, false],
+    [true, true],
+    [true, true],
+  ]);
+  assert.equal(renders, 3);
+  // Its draw found it as it shows, which settles what a frame not drawn would.
+  assert.equal(undrawn, 0);
+});
+
 test("a call's time never goes back, an animation frame's after the timer's just ahead of it", (t) => {
   // A playback without a page, as above; the player hears what time it is handed.
   const handed: number[] = [];
