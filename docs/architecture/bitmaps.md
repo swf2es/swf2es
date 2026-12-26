@@ -116,6 +116,41 @@ A trapped band gets one retry in a fresh instance. For `copyPixels` and
 of threshold matches includes only committed bands. Other operations
 leave the unprocessed bands as they were if the retry fails.
 
+### Copies into one bitmap
+
+A game that draws its sprites into one bitmap calls `copyPixels`
+hundreds of times a frame. Copying a 64 × 64 tile's rows of the
+destination and the source into the module, and the result out, took two
+thirds of such a call, and a smaller tile was blended in JS for that
+reason. So a store that is copied into often keeps its pixels in the
+module: `CopyTarget` (`packages/native/src/render/copy-target.ts`) is an
+instance of the render module whose memory is one store's own, and the
+store's array is a view of it. Behind the pixels it keeps up to 1,048,576
+pixels of whole sources, each at the version it was taken at, so that a
+copy from a tile sheet or a sprite is one call into the module and moves
+no rows in or out. A source is kept once as many of its pixels were staged
+as it holds, so one that changes before every copy costs no more than the
+rows it gives.
+
+`bitmap/copy-targets.ts` decides which stores have one. A store moves
+there after 1,048,576 pixels were copied into it, or twice its own if that
+is more, with 64 counted for each call. There are at most eight, those
+not yet collected among them, because a browser lets a page reserve only
+some 128 wasm memories. After 120 frames without a copy, or as the last
+player ends, the store takes its pixels back into an array of its own. A
+store whose pixels are replaced, as by a readback from the GPU, moves again
+after as many more copies. Everything else reads and writes the view like
+any other array. The memory never grows, so the view is never detached,
+but code must not hold on to a store's `pixels` from one call to the next,
+since they may move in between.
+
+In place, or with the destination as the mask, copies keep to the loops
+above. The kernel (`copyPlaced`) gives the same pixels as they do. It looks
+for runs of sixteen clear or solid pixels, which sprites mostly are, and
+skips or moves them.
+
+### Reads and writes of many pixels
+
 `setPixels`, `setVector`, `getPixels`, `copyPixelsToByteArray` and
 `getVector` process a full-width rectangle as one run and a narrower
 rectangle as a run per row. The ByteArray path works on its buffer

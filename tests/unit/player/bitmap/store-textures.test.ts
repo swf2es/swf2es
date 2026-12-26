@@ -3,13 +3,19 @@
 // would show pixels gone by. Random writes of every kind, by scripts, by
 // draws on either side, across lost contexts, idle textures and a second
 // view, must leave each texture as the pixels of a store that has none and
-// took the same writes.
+// took the same writes. Half of them are copied into so often at some point
+// that their pixels move into native memory of their own (copy-targets.ts),
+// and back once the copies stop; those of the stores without textures never do.
 //
 // SWF2ES_FUZZ_STEPS and SWF2ES_FUZZ_SEED run it longer, or from another seed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
+import { copyTargetsFrame } from "../../../../packages/player/dist/bitmap/copy-targets.js";
 import { applyFilter } from "../../../../packages/player/dist/bitmap/filters.js";
 import { drawKept } from "../../../../packages/player/dist/bitmap/kept.js";
 import {
@@ -27,6 +33,18 @@ import { alike, bytesOf, HeldTextures, type Rect } from "./held-textures.ts";
 
 const steps = Number(process.env.SWF2ES_FUZZ_STEPS ?? 4000);
 const first = Number(process.env.SWF2ES_FUZZ_SEED ?? 1) >>> 0;
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
+
+/** The store's native memory (its private `placed`), where its pixels lie in one now. */
+const placed = (store: BitmapStore): boolean => {
+  const { placed: target, cpu } = store as unknown as {
+    placed: { pixels: Uint32Array } | null;
+    cpu: Uint32Array;
+  };
+  return target !== null && target.pixels === cpu;
+};
 
 test("a store changed in part uploads that part alone", () => {
   const view = new HeldTextures();
@@ -91,7 +109,7 @@ test("a store changed in part uploads that part alone", () => {
   );
 });
 
-test("whatever is written, by whom and when, textures hold the pixels", () => {
+test("whatever is written, by whom and when, textures hold the pixels", async () => {
   let seed = first;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -133,7 +151,12 @@ test("whatever is written, by whom and when, textures hold the pixels", () => {
       plain: new BitmapStore(width, height, transparent, fill),
     };
   };
-  const pairs = Array.from({ length: 6 }, make);
+  /** One whose plain store counts no copy, so that its pixels stay where they are. */
+  const still = (pair: Pair): Pair => {
+    Object.assign(pair.plain, { copied: Number.NEGATIVE_INFINITY });
+    return pair;
+  };
+  const pairs = Array.from({ length: 6 }, () => still(make()));
   const views = [new HeldTextures(), new HeldTextures()];
 
   /** Within the store or partly, now and then past it, small as a rule. */
@@ -358,20 +381,60 @@ test("whatever is written, by whom and when, textures hold the pixels", () => {
     },
     clone(pair) {
       const at = pairs.indexOf(pair);
-      pairs[(at + 1) % pairs.length] = { held: pair.held.clone(), plain: pair.plain.clone() };
+      const next = still({ held: pair.held.clone(), plain: pair.plain.clone() });
+      pairs[(at + 1) % pairs.length] = next;
     },
     dispose(pair) {
       both(pair, (s) => s.dispose());
-      pairs[pairs.indexOf(pair)] = make();
+      pairs[pairs.indexOf(pair)] = still(make());
+    },
+    // Copied into until its pixels move, by copies that change none.
+    place(pair) {
+      const { width, height } = pair.held;
+      const nothing = new BitmapStore(width, height, true, 0);
+      const whole = { x: 0, y: 0, width, height };
+      const count = Math.ceil((1 << 20) / (width * height + 64)) + 1;
+      for (let i = 0; i < count && !placed(pair.held); i++) {
+        both(pair, (s) => s.copyPixels(nothing, whole, 0, 0, true));
+      }
+    },
+    // Frames without a copy, after which pixels that moved are back.
+    idle() {
+      if (rand() < 0.7) {
+        return;
+      }
+
+      for (let i = 0; i < 130; i++) {
+        copyTargetsFrame();
+      }
+
+      assert.ok(pairs.every(({ held }) => !placed(held)));
     },
   };
   const names = Object.keys(writes);
-  const often = ["setPixel", "fillRect", "copyPixels", "draw", "gpu", "stamp"];
+  const often = [
+    "setPixel",
+    "fillRect",
+    "copyPixels",
+    "copyPixels",
+    "draw",
+    "gpu",
+    "stamp",
+    "place",
+  ];
 
   const log: string[] = [];
+  let copies = 0;
   for (let step = 0; step < steps; step++) {
+    if (step % 250 === 249) {
+      // Memories let go of count against how many there may be until they are collected.
+      gc();
+      await turn();
+    }
+
     const pair = pick(pairs);
     const name = rand() < 0.4 ? pick(often) : pick(names);
+    copies += Number(name === "copyPixels" && placed(pair.held));
     log.push(name);
     const again = () => `SWF2ES_FUZZ_SEED=${first} SWF2ES_FUZZ_STEPS=${step + 1}: ${log.slice(-9)}`;
     try {
@@ -404,4 +467,6 @@ test("whatever is written, by whom and when, textures hold the pixels", () => {
       pick(views).lose();
     }
   }
+
+  assert.ok(copies > steps / 200, `${copies} copies into stores whose pixels had moved`);
 });
