@@ -53,8 +53,8 @@ Wine on Xwayland, which may move the display benchmarks);
 - `draw-path`: a path of 25 commands, its points moved, cleared and drawn
   again by Graphics.drawPath 40,000 times (`draw-path/DrawPath.as`);
 - `primitives`, `typed`, `untyped`, `native-collections`, `display`,
-  `display-readd`, `display-frames`, `as3pb` and `lz4`: see "AVM2 against
-  Flash" below;
+  `display-names`, `display-readd`, `display-frames`, `as3pb` and `lz4`:
+  see "AVM2 against Flash" below;
 - `avm1-*`: see "AVM1 against Flash";
 - `stage3d` and `stage3d-read`: see "Stage3D against AIR", in neither
   group, as they need a GPU and AIR a window.
@@ -521,6 +521,12 @@ display-frames.
   removed by name; and 300 kept Sprites moved by `addChildAt`,
   `swapChildrenAt` and `setChildIndex`. 200 rounds each after 20 to warm
   up, as avm1/Bench.as runs its own.
+- **display-names** (`display/Names.as`): names on 20 MovieClips typed
+  `*`, as timeline code uses them: `x`, `y`, `alpha` and `visible`
+  (position), a child by its name (child), dynamic properties (dynamic),
+  `gotoAndStop` and `currentFrame` (goto), and a function called for each
+  clip as an ENTER_FRAME listener is (handler). 10,000 rounds each after
+  1,000.
 - **display-readd** (`display/Readd.as`): 300 kept Sprites added to a
   layer and removed (readd), beside 300 Sprites made, added and removed
   (fresh), four pairs in one frame, 600 rounds each after 60: each readd
