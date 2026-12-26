@@ -142,10 +142,14 @@ import {
   IC_Get,
   IC_GetSet,
   IC_Method,
+  IC_Native,
   IC_Set,
   IC_Slot,
+  IC_Var,
   invalidate,
   NO_CACHE,
+  NO_ENTRY,
+  type PropertyCache,
   ScopeFinds,
   UNFILLED,
 } from "./property-cache.js";
@@ -1281,6 +1285,86 @@ export class Runtime {
     return this.classOf(ref).$it.proto;
   }
 
+  // A name looked up in a loop: compiled code reads its cache itself, by
+  // entry, so that the engine sees the objects of each site apart, and does
+  // in place what needs no call. The rest it calls these with, the entry
+  // `e` found for `o`: each small, for the engine to inline, and a frame of
+  // the runtime's between the SWF's code and the accessor or method, as
+  // getProperty is, which the player's security checks read (callingScript).
+
+  /** The entry of `mn`'s cache for objects with traits `t` (see cached). */
+  entry(t: Traits | undefined, mn: Multiname): PropertyCache {
+    return cached(t, mn);
+  }
+
+  /** getProperty of `mn` on `o`, whose entry is `e`, not one the site reads in place (from IC_Get on). */
+  getBy(e: PropertyCache, o: Value, mn: Multiname): Value {
+    let r: Value;
+    if (e.kind < IC_Set) {
+      r = (e.get as Method).call(o);
+      return r;
+    }
+
+    if (e.kind === IC_Dynamic) {
+      r = this.dynamicValue(o, e.key);
+      if (r !== NOT_FOUND) {
+        return r;
+      }
+
+      // Nowhere: getProperty would only look in the same places again.
+      if ((e.traits as Traits).dynamic) {
+        return undefined;
+      }
+    }
+
+    r = this.getProperty(o, mn);
+    return r;
+  }
+
+  /**
+   * Dynamic property `name` of `o`, its own or else its prototypes', or
+   * NOT_FOUND. getBy's alone: with getProperty calling it too, in place of
+   * its own copy, both were slower.
+   */
+  private dynamicValue(o: AsObject, name: string): Value {
+    const d: Map<string, Value> | null = o.$d;
+    if (d) {
+      const v = d.get(name);
+      if (v !== undefined || d.has(name)) {
+        return v;
+      }
+    }
+
+    return this.protoValue(o, name);
+  }
+
+  /** setProperty of `mn` on `o`, whose entry is `e`. */
+  setBy(e: PropertyCache, o: Value, mn: Multiname, v: Value): void {
+    switch (e.kind) {
+      case IC_Slot:
+        o[e.key] = this.coerce(v, e.type);
+        return;
+      case IC_GetSet:
+      case IC_Set:
+        (e.set as Method).call(o, v);
+        return;
+      default:
+        this.setProperty(o, mn, v);
+    }
+  }
+
+  /** callProperty of a method, `e` its entry for `o`. */
+  callMethod(e: PropertyCache, o: Value, ...args: Value[]): Value {
+    let r: Value;
+    if (e.kind === IC_Method) {
+      r = (e.get as Method).apply(o, args);
+      return r;
+    }
+
+    r = this.callBound(e.get as CountedMethod, o, args);
+    return r;
+  }
+
   // Where the runtime calls a function for a SWF's code, a getter, a
   // method or a function value, or calls on to the runtime's own function
   // that does, it never returns the call directly but through a variable
@@ -1293,32 +1377,32 @@ export class Runtime {
   getProperty(o: Value, mn: Multiname): Value {
     let r: Value;
     const e = cached(this.receiverTraits(o), mn);
-    if (e !== null) {
-      switch (e.kind) {
-        case IC_Slot:
-        case IC_Const:
-          return o[e.key];
-        case IC_Get:
-        case IC_GetSet:
-          r = (e.get as Method).call(o);
-          return r;
-        case IC_Method:
-          return this.methodClosure(o, e.traits as Traits, e.id);
-        case IC_Dynamic: {
-          const d: Map<string, Value> | null = o.$d;
-          if (d) {
-            const v = d.get(e.key);
-            if (v !== undefined || d.has(e.key)) {
-              return v;
-            }
+    switch (e.kind) {
+      case IC_Var:
+      case IC_Slot:
+      case IC_Const:
+        return o[e.key];
+      case IC_Get:
+      case IC_GetSet:
+        r = (e.get as Method).call(o);
+        return r;
+      case IC_Method:
+      case IC_Native:
+        return this.methodClosure(o, e.traits as Traits, e.id);
+      case IC_Dynamic: {
+        const d: Map<string, Value> | null = o.$d;
+        if (d) {
+          const v = d.get(e.key);
+          if (v !== undefined || d.has(e.key)) {
+            return v;
           }
+        }
 
-          // Not its own: its prototypes', as a method on Array.prototype.
-          if (mn.key === undefined) {
-            const v = this.protoValue(o, e.key);
-            if (v !== NOT_FOUND) {
-              return v;
-            }
+        // Not its own: its prototypes', as a method on Array.prototype.
+        if (mn.key === undefined) {
+          const v = this.protoValue(o, e.key);
+          if (v !== NOT_FOUND) {
+            return v;
           }
         }
       }
@@ -1903,21 +1987,22 @@ export class Runtime {
 
   setProperty(o: Value, mn: Multiname, v: Value, init = false): void {
     const e = cached(this.receiverTraits(o), mn);
-    if (e !== null) {
-      switch (e.kind) {
-        case IC_Slot:
-          o[e.key] = e.type === null ? v : this.coerce(v, e.type);
+    switch (e.kind) {
+      case IC_Var:
+        o[e.key] = v;
+        return;
+      case IC_Slot:
+        o[e.key] = this.coerce(v, e.type);
+        return;
+      case IC_Set:
+      case IC_GetSet:
+        (e.set as Method).call(o, v);
+        return;
+      case IC_Dynamic: {
+        const d: Map<string, Value> | null = o.$d;
+        if (d) {
+          d.set(e.key, v);
           return;
-        case IC_Set:
-        case IC_GetSet:
-          (e.set as Method).call(o, v);
-          return;
-        case IC_Dynamic: {
-          const d: Map<string, Value> | null = o.$d;
-          if (d) {
-            d.set(e.key, v);
-            return;
-          }
         }
       }
     }
@@ -2208,7 +2293,7 @@ export class Runtime {
     // No binding of its own, as callProperty finds one, by its cache.
     const mn = this.stringPrimitiveOrder[0];
     const e = cached(traits, mn);
-    if (e !== null ? e.kind !== IC_Dynamic : this.binds(key, traits, mn)) {
+    if (e === NO_ENTRY ? this.binds(key, traits, mn) : e.kind !== IC_Dynamic) {
       return null;
     }
 
@@ -2360,37 +2445,37 @@ export class Runtime {
   callProperty(o: Value, mn: Multiname, ...args: Value[]): Value {
     let r: Value;
     const e = cached(this.receiverTraits(o), mn);
-    if (e !== null) {
-      switch (e.kind) {
-        case IC_Method:
-        case IC_Call:
-          r = this.callBound(e.get as CountedMethod, o, args);
-          return r;
-        case IC_Slot:
-        case IC_Const:
-          r = this.callValue(o[e.key], o, args, mn);
-          return r;
-        case IC_Get:
-        case IC_GetSet:
-          r = this.callValue((e.get as Method).call(o), o, args, mn);
-          return r;
-        case IC_Dynamic: {
-          const d: Map<string, Value> | null = o.$d;
-          if (d) {
-            const v = d.get(e.key);
-            if (v !== undefined || d.has(e.key)) {
-              r = this.callValue(v, o, args, mn);
-              return r;
-            }
+    switch (e.kind) {
+      case IC_Method:
+      case IC_Native:
+      case IC_Call:
+        r = this.callBound(e.get as CountedMethod, o, args);
+        return r;
+      case IC_Var:
+      case IC_Slot:
+      case IC_Const:
+        r = this.callValue(o[e.key], o, args, mn);
+        return r;
+      case IC_Get:
+      case IC_GetSet:
+        r = this.callValue((e.get as Method).call(o), o, args, mn);
+        return r;
+      case IC_Dynamic: {
+        const d: Map<string, Value> | null = o.$d;
+        if (d) {
+          const v = d.get(e.key);
+          if (v !== undefined || d.has(e.key)) {
+            r = this.callValue(v, o, args, mn);
+            return r;
           }
+        }
 
-          // Not its own: its prototypes', as a method on Array.prototype.
-          if (mn.key === undefined) {
-            const v = this.protoValue(o, e.key);
-            if (v !== NOT_FOUND) {
-              r = this.callValue(v, o, args, mn);
-              return r;
-            }
+        // Not its own: its prototypes', as a method on Array.prototype.
+        if (mn.key === undefined) {
+          const v = this.protoValue(o, e.key);
+          if (v !== NOT_FOUND) {
+            r = this.callValue(v, o, args, mn);
+            return r;
           }
         }
       }

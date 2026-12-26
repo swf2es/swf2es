@@ -30,8 +30,9 @@ list, taken again, and searched (what takes, drops and steps by them
 stays in `enumeration.ts`, beside the step that calls it: called from
 another module, they made the step's functions larger, as the engine
 counts them for inlining, and holey walks 4–7% slower);
-`property-cache.ts`, the inline caches, and `cache-fill.ts`, what a full
-lookup leaves in one; `method-hooks.ts`, the hooks a host puts on a
+`property-cache.ts`, the inline caches, whose entries compiled code reads
+itself in loops (`Runtime.entry`, `getBy`, `setBy` and `callMethod`), and
+`cache-fill.ts`, what a full lookup leaves in one; `method-hooks.ts`, the hooks a host puts on a
 class's compiled methods (`Runtime.hookMethod`, the scripting API's
 `hook`), which replace the method's entries on its class's prototypes and
 the copies subclasses keep as interface aliases (which `newClass` notes,

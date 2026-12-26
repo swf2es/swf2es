@@ -556,6 +556,19 @@ which `newclass` builds from the module's layout:
   function whose captured chain it could not type, keeps on that chain
   which of its objects binds each name (`ScopeFinds`), for the epoch, if
   the chain has no with scope, which has names by its properties too.
+- **Untyped names in loops** read the name's cache at the site
+  (`emit/objects/properties.zig`), its entry in a temporary: a get is
+  `($e = rt.entry(o.$traits, M[1])).kind < 4 ? o[$e.key] : rt.getBy($e, o,
+  M[1])`, which reads a variable or a constant in place; a set writes a
+  variable of no type in place and else calls `rt.setBy`; and a call that
+  finds a method is `rt.callMethod($e, o, ...)`. V8 keeps what it learns of
+  the objects and functions a line of code sees by that line: the
+  runtime's lookup sees every class of the program, a site mostly one or a
+  few. The site calls no accessor or method itself, as the runtime's frame
+  between a SWF's code and what it calls by name is what the player's
+  security checks know such a call by (`callingScript`). Outside loops
+  every name goes to `rt.getProperty` and the rest, as code that runs once
+  would not earn back a longer site.
 - **A class object** is an instance of its static traits, whose base is
   Class's instance traits; it holds its instances' traits (`$it`) and its
   AS3 `prototype`. Class is dynamic, so class objects are, as the builtins

@@ -493,6 +493,9 @@ test("a call is a SWF's only when its code made it directly, or by name through 
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "Object.$m8 (object.js:99:19)"],
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "Runtime.callProperty (rt.js:1145:21)"],
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "eachElement (define.js:77:30)"],
+    // A method and a getter found by name in a loop.
+    ["Runtime.callMethod (rt.js:1034:21)"],
+    ["Runtime.getBy (rt.js:1006:21)"],
     [...named, "invoke (events.js:27:18)"],
     // The chain one site off: another build's, or another call.
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "Runtime.call (rt.js:1183:22)"],

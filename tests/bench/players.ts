@@ -11,10 +11,11 @@
 // into a SWF whose document class is empty: their script runs as it is
 // loaded, its sections tracing their times ("time: dense1k-in 120") by the
 // Date, which each player keeps the same way. Their other lines must be as
-// Flash traces them. display/Display.as, display/Readd.as and
-// display/EnterFrame.as are whole files whose document class runs them,
+// Flash traces them. display/Display.as, display/Names.as, display/Readd.as
+// and display/EnterFrame.as are whole files whose document class runs them,
 // beside a library clip "ball" linked to Ball where they use one;
-// display-readd times the same Sprites added and removed again beside
+// display-names times names on MovieClips typed `*`, as timeline code uses
+// them, display-readd the same Sprites added and removed again beside
 // others left off the list, and display-frames ENTER_FRAME on many Sprites
 // over frames. as3pb is tests/programs/as3pb's benchmark, protobuf through
 // ByteArray and domain memory against AMF3 and JSON, and lz4 LZ4's C as
@@ -111,6 +112,7 @@ const BENCHES: Record<string, Bench> = {
   untyped: { source: "untyped/Untyped.as" },
   "native-collections": { source: "native-collections/Collections.as" },
   display: { source: "display/Display.as", main: true, ball: true },
+  "display-names": { source: "display/Names.as", main: true, ball: true },
   "display-readd": { source: "display/Readd.as", main: true },
   // As avm1-frames: three phases of 30 frames and one more each, at SWF's most frames a second.
   "display-frames": { source: "display/EnterFrame.as", main: true, frames: [100, 255] },

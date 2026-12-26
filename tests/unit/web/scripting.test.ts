@@ -174,6 +174,40 @@ test("hooks chain in the order added and come off one at a time", { skip }, asyn
   player.destroy();
 });
 
+test("hooks added and removed while a loop runs reach the lookups at its sites", {
+  skip,
+}, async () => {
+  const { m, Runner, base, over, player } = await movie();
+  for (const [target, scores] of [
+    [base, [0, 2, 104, 106, 8, 10]],
+    [over, [1, 3, 105, 107, 9, 11]],
+  ] as const) {
+    let unhook: (() => void)[] = [];
+    const between = m.fn((i: number) => {
+      if (i === 2) {
+        unhook = [
+          m.hook("hooks.Base", "score", (call) => (call.original(...call.args) as number) + 100),
+          m.hook("hooks.Base", "get level", (call) => (call.original() as number) + 1000),
+          m.hook("hooks.Base", "set level", (call) => {
+            call.original((call.args[0] as number) + 50);
+          }),
+        ];
+      } else if (i === 4) {
+        for (const remove of unhook) {
+          remove();
+        }
+      }
+    });
+    const rounds = scores.map((score, i) => {
+      const level = i === 2 || i === 3 ? i + 50 : i;
+      return `${score} ${level === i ? level : level + 1000} ${level * 2}`;
+    });
+    assert.equal(Runner.looped(target, 6, between), rounds.join(" "));
+  }
+
+  player.destroy();
+});
+
 test("statics, accessors, single-entry and class-typed methods", { skip }, async () => {
   const { m, Runner, base, player } = await movie();
   m.hook("hooks.Base", "static make", (call) => {
