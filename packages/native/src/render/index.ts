@@ -1,7 +1,8 @@
 // The render module's wrappers, each over an instance of its own: fills
 // (Tessellator), a layer's lines (LineBuilder, also a Tessellator's
 // `tessellate.lines`) and BitmapData's CPU filters and pixel operations
-// (BitmapKernel), BitmapData.draw of a bitmap (DrawKernel), DXT1/DXT5
+// (BitmapKernel), copyPixels into a bitmap kept in the module's memory
+// (CopyTarget), BitmapData.draw of a bitmap (DrawKernel), DXT1/DXT5
 // texture encoding (DxtEncoder), and triangles rasterized as the GPU draws
 // them into a BitmapData (RasterKernel).
 export { over } from "./argb.js";
@@ -23,6 +24,7 @@ export {
   WORDS_SOLID,
   WORDS_UNMULTIPLY,
 } from "./bitmap-kernel.js";
+export { COPY_MOVE, COPY_OVER, COPY_REPLACE, CopySheet, CopyTarget } from "./copy-target.js";
 export {
   DRAW_BEST,
   DRAW_BITMAP_TRANSFORM,

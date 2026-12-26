@@ -156,15 +156,45 @@ export fn overPixels(address: usize, mask: usize, replace: u32) usize {
     const rows = copyRows(p) orelse return 0;
     if (mask == 0) {
         if (replace != 0) return 0;
-        ops.over(rows.dst, rows.src, p, null, false);
+        ops.over(rows.dst, rows.src, p, null, 0, false);
     } else {
         const bytes = ops.rowsBytes(p.w, p.h, p.w) orelse return 0;
         if (!holds(mask, bytes, 4)) return 0;
         if (replace != 0) {
-            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), true);
+            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), p.w, true);
         } else {
-            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), false);
+            ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), p.w, false);
         }
+    }
+    return 1;
+}
+
+/// What copyPlaced does with a pixel: moves it, blends it over the
+/// destination's, or, through a mask, puts it in the destination's place.
+const Placed = enum(u32) { move, over, replace, _ };
+
+/// copyPixels between blocks that lie in the input from call to call, the
+/// destination's among them: `w` × `h` pixels, each block's rows its own
+/// stride apart in pixels, `mask` 0 for none. The source and the mask may
+/// not overlap the destination. 1, or 0 where the arguments are invalid.
+export fn copyPlaced(dst: usize, dst_stride: u32, src: usize, src_stride: u32, w: u32, h: u32, mask: usize, mask_stride: u32, kind: Placed) usize {
+    const p: ops.Rows = .{ .w = w, .h = h, .dst = @intCast(dst), .dst_stride = dst_stride, .src = @intCast(src), .src_stride = src_stride, .transparent = 1 };
+    const rows = copyRows(p) orelse return 0;
+    if (mask == 0) {
+        switch (kind) {
+            .move => ops.move(rows.dst, rows.src, p),
+            .over => ops.over(rows.dst, rows.src, p, null, 0, false),
+            else => return 0,
+        }
+        return 1;
+    }
+
+    const bytes = ops.rowsBytes(w, h, mask_stride) orelse return 0;
+    if (!holds(mask, bytes, 4)) return 0;
+    switch (kind) {
+        .over => ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), mask_stride, false),
+        .replace => ops.over(rows.dst, rows.src, p, @ptrFromInt(mask), mask_stride, true),
+        else => return 0,
     }
     return 1;
 }
