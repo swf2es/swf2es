@@ -30,6 +30,8 @@ if (!dirA || !dirB) {
 interface Build {
   composite: typeof import("../../packages/player/dist/bitmap/composite.js");
   bitmap: typeof import("../../packages/player/dist/bitmap/bitmap.js");
+  /** Null in a checkout from before it. */
+  kernel: typeof import("../../packages/player/dist/bitmap/kernel.js") | null;
 }
 
 async function load(dir: string): Promise<Build> {
@@ -39,6 +41,7 @@ async function load(dir: string): Promise<Build> {
   return {
     composite: await import(`${dist}/${composite}.js`),
     bitmap: await import(`${dist}/bitmap.js`),
+    kernel: existsSync(`${dist}/kernel.js`) ? await import(`${dist}/kernel.js`) : null,
   };
 }
 
@@ -125,15 +128,30 @@ function copyOften(): void {
       return s;
     });
   });
-  // Nothing copied over them, until they count as copied into often: 1,048,576 pixels.
-  for (const pair of kept.slice(0, 6)) {
-    for (const [i, s] of pair.entries()) {
-      const nothing = new builds[i].bitmap.BitmapStore(s.width, s.height, true, 0);
-      for (let left = (1 << 20) + s.width * s.height; left > 0; left -= s.width * s.height) {
-        s.copyPixels(nothing, { x: 0, y: 0, width: s.width, height: s.height }, 0, 0, true);
+  // Nothing copied over them in one frame, so much that the next one's first copy moves them.
+  const nothing = kept.map(([s]) =>
+    builds.map(({ bitmap }) => new bitmap.BitmapStore(s.width, s.height, true, 0)),
+  );
+  const warm = (count: number) => {
+    for (const [i, pair] of kept.slice(0, 6).entries()) {
+      const { width, height } = pair[0];
+      for (const [build, s] of pair.entries()) {
+        for (let left = count; left > 0; left -= width * height) {
+          s.copyPixels(nothing[i][build], { x: 0, y: 0, width, height }, 0, 0, true);
+        }
       }
     }
+  };
+  warm(1.1 * 2 ** 20);
+  for (const { kernel } of builds) {
+    kernel?.drawKernelFrame();
   }
+
+  warm(1);
+  const moved = builds.map(
+    (_, i) => kept.filter((pair) => pair[i].readable.buffer.byteLength > 2 ** 20).length,
+  );
+  console.log(`bitmaps in native memory: ${moved.join(" and ")} of 6`);
 
   for (let c = 0; c < cases; c++) {
     const to = kept[below(6)];

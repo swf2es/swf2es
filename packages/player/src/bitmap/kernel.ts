@@ -50,7 +50,7 @@ export function drawKernelUsed(): void {
   players++;
 }
 
-/** A player ended: the last one lets the draw kernel's instance and the copies' targets go, and their memory with them. */
+/** A player ended: the last one lets the draw kernel's instance go, and its memory with it. */
 export function drawKernelLetGo(): void {
   players = Math.max(0, players - 1);
   if (players === 0) {
@@ -63,7 +63,7 @@ export function drawKernelLetGo(): void {
   }
 }
 
-/** A player's frame played: the draw kernel, idle for DRAW_IDLE_FRAMES of them, lets its instance go, and so do the copies' targets. */
+/** A player's frame begins: the draw kernel, idle for DRAW_IDLE_FRAMES of them, lets its instance go, and so do the copies' targets. */
 export function drawKernelFrame(): void {
   copyTargetsFrame();
   const kernel = draws || null;

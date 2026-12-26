@@ -7,9 +7,7 @@ import { CopyTarget } from "@swf2es/native/render";
 
 /** A store whose pixels may lie in a target. */
 export interface TargetOwner {
-  /** Whether nothing was copied into it since this was last asked. */
-  copyTargetIdle(): boolean;
-  /** Takes its pixels back into an array of its own, and lets the target go. */
+  /** Takes its pixels back into an array of its own, and lets the target go. Where it throws, nothing changed. */
   leaveCopyTarget(): void;
 }
 
@@ -22,60 +20,94 @@ const MOST = 8;
 /** The frames a target goes without a copy before its store takes its pixels back. */
 const IDLE_FRAMES = 120;
 
+/**
+ * A target's owner, its `use` (CopyTarget) and the frames since its last
+ * copy. The owner is held weakly, so that a BitmapData dropped is collected
+ * with its own, and asked for only to take its pixels back: V8 collects
+ * nothing that a WeakRef gave earlier in the same task, a frame's.
+ */
+interface Entry {
+  readonly owner: WeakRef<TargetOwner>;
+  readonly use: { copied: boolean };
+  idle: number;
+}
+
+let entries: Entry[] = [];
 let count = 0;
-const collected = new FinalizationRegistry<null>(() => {
+const collected = new FinalizationRegistry<Entry>((gone) => {
   count--;
+  entries = entries.filter((entry) => entry !== gone);
 });
 
-/** The owners of targets, held weakly, so that a BitmapData dropped is collected with its own. */
-let owners: { ref: WeakRef<TargetOwner>; idle: number }[] = [];
+/**
+ * Whether a memory was refused since the last player ended. None is asked
+ * for again till then: V8 collects all garbage before it refuses one, for
+ * 100 ms and more, which a store copied into each frame would ask of it
+ * each few frames.
+ */
+let refused = false;
 
-/** A target of `pixels`, `width` a row, for `owner`; null where there are as many as may be, or it is refused. */
+/** The frames begun by the realm's players, by which a store tells copies of now from earlier ones. */
+export let copyFrames = 0;
+
+/** A target of `pixels`, `width` a row, for `owner`; null for too many pixels, past MOST targets, or once refused. */
 export function copyTargetFor(
   owner: TargetOwner,
   pixels: Uint32Array,
   width: number,
 ): CopyTarget | null {
-  if (count >= MOST) {
+  if (refused || count >= MOST || pixels.length > CopyTarget.most) {
     return null;
   }
 
   const target = CopyTarget.of(pixels, width);
   if (target) {
+    const entry = { owner: new WeakRef(owner), use: target.use, idle: 0 };
+    entries.push(entry);
     count++;
     // The memory lives as long as any view of it does.
-    collected.register(target.pixels.buffer, null);
-    owners.push({ ref: new WeakRef(owner), idle: 0 });
+    collected.register(target.pixels.buffer, entry);
+  } else {
+    refused = true;
   }
 
   return target;
 }
 
-/** A player's frame played (kernel.ts): targets idle for IDLE_FRAMES of them are let go of. */
+/**
+ * A player's frame begins (kernel.ts): targets idle for IDLE_FRAMES of them
+ * are let go of. Never throws, as the frame is yet to play.
+ */
 export function copyTargetsFrame(): void {
-  if (owners.length > 0) {
-    letGo(IDLE_FRAMES);
+  copyFrames++;
+  if (entries.length > 0) {
+    entries = entries.filter(stays);
   }
 }
 
-/** The last player ended: every target is let go of. */
-export function copyTargetsLetGo(): void {
-  letGo(0);
+/** Whether a target is looked at again next frame. */
+function stays(entry: Entry): boolean {
+  entry.idle = entry.use.copied ? 0 : entry.idle + 1;
+  entry.use.copied = false;
+  if (entry.idle < IDLE_FRAMES) {
+    return true;
+  }
+
+  try {
+    entry.owner.deref()?.leaveCopyTarget();
+  } catch {
+    // No memory for an array of its own: it keeps the target for good, rather than have
+    // V8 collect all garbage for another refusal, frame after frame.
+  }
+
+  return false;
 }
 
-function letGo(frames: number): void {
-  owners = owners.filter((entry) => {
-    const owner = entry.ref.deref();
-    if (!owner) {
-      return false;
-    }
-
-    entry.idle = owner.copyTargetIdle() ? entry.idle + 1 : 0;
-    if (entry.idle < frames) {
-      return true;
-    }
-
-    owner.leaveCopyTarget();
-    return false;
-  });
+/**
+ * The last player ended, and a memory refused may be asked for again. The
+ * targets go as their stores do: one that a page still holds keeps its
+ * pixels there, since copying them out could fail and would gain little.
+ */
+export function copyTargetsLetGo(): void {
+  refused = false;
 }

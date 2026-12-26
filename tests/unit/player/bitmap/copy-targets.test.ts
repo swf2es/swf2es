@@ -1,7 +1,8 @@
 // The bitmaps whose pixels lie in native memory of their own
-// (copy-targets.ts): which move there and when, how many, and that they
-// come back, and that copies leave there what they leave anywhere else.
-// store-textures.test.ts has all else that writes a store between copies.
+// (copy-targets.ts): which move there and when, how many, that they come
+// back, what a refused memory leaves, and that copies leave there what they
+// leave anywhere else. store-textures.test.ts has all else that writes a
+// store between copies.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
@@ -20,8 +21,12 @@ const gc = runInNewContext("gc") as () => void;
 const SIZE = 64;
 const whole = { x: 0, y: 0, width: SIZE, height: SIZE };
 const tile = new BitmapStore(SIZE, SIZE, true, 0x80402010);
-/** The whole copies that move a store's pixels: 1,048,576 of them, and 64 more a call. */
-const COPIES = Math.ceil((1 << 20) / (SIZE * SIZE + 64));
+/** A whole copy, as movesPixels counts it. */
+const CALL = SIZE * SIZE + 64;
+/** The whole copies in one frame after which the next one's first moves a store's pixels: 1,048,576 of them, less a 32nd. */
+const COPIES = Math.ceil((2 ** 20 * 32) / 31 / CALL);
+/** The whole copies that move them within one frame. */
+const AT_ONCE = Math.ceil(2 ** 22 / CALL);
 
 /** Whether the store's pixels lie in the memory of a module. */
 const placed = (store: BitmapStore) => store.readable.byteLength < store.readable.buffer.byteLength;
@@ -34,8 +39,26 @@ function copy(into: BitmapStore, times: number): void {
   }
 }
 
-/** Every target let go of, as the last player to end does, and collected. */
-async function none(): Promise<void> {
+/** Copied into in one frame and the next, so that its pixels move. */
+function copyOften(...stores: BitmapStore[]): void {
+  for (const into of stores) {
+    copy(into, COPIES);
+  }
+
+  drawKernelFrame();
+  for (const into of stores) {
+    copy(into, 1);
+  }
+}
+
+function frames(count: number): void {
+  for (let i = 0; i < count; i++) {
+    drawKernelFrame();
+  }
+}
+
+/** What the test before made collected, and with it the native memory, once the last player ended. */
+async function collected(): Promise<void> {
   drawKernelUsed();
   drawKernelLetGo();
   for (let i = 0; i < 3; i++) {
@@ -46,12 +69,19 @@ async function none(): Promise<void> {
   await turn();
 }
 
-afterEach(none);
+afterEach(collected);
 
-test("a bitmap copied into much and often moves to native memory, and back once copies stop", () => {
+test("a bitmap copied into much moves to native memory in the next frame, and back once copies stop", () => {
+  const less = store();
+  copy(less, COPIES - 1);
+  drawKernelFrame();
+  copy(less, 1);
+  assert.equal(placed(less), false);
+
   const into = store();
-  copy(into, COPIES - 1);
+  copy(into, COPIES);
   assert.equal(placed(into), false);
+  drawKernelFrame();
   const before = into.readable.slice();
   copy(into, 1);
   assert.equal(placed(into), true);
@@ -80,6 +110,54 @@ test("a bitmap copied into much and often moves to native memory, and back once 
   assert.equal(into.getPixel32(3, 4), 0xff0000ff);
   assert.equal(into.getPixel32(4, 4), 0xff405060);
   assert.equal(into.readable.length, SIZE * SIZE);
+});
+
+test("copies of long ago count for nothing, and a few in every frame add up", () => {
+  // Far more over the frames than moves a bitmap in two of them.
+  const [seldom, now] = [store(), store()];
+  for (let i = 0; i < 40; i++) {
+    copy(seldom, COPIES);
+    assert.equal(placed(seldom), false);
+    frames(32);
+  }
+
+  // 32 frames' worth of them is as much as they come to.
+  for (let i = 0; i < 100; i++) {
+    copy(now, 6);
+    drawKernelFrame();
+  }
+
+  assert.equal(placed(now), false);
+  for (let i = 0; i < 100; i++) {
+    copy(now, 12);
+    drawKernelFrame();
+  }
+
+  assert.equal(placed(now), true);
+});
+
+test("a bitmap copied into within one frame alone moves only for far more", () => {
+  const into = store();
+  copy(into, AT_ONCE - 1);
+  assert.equal(placed(into), false);
+  copy(into, 1);
+  assert.equal(placed(into), true);
+
+  // Eight times its own pixels, where that is more.
+  const large = new BitmapStore(1024, 1024, true, 0);
+  const calls = Math.ceil(2 ** 23 / CALL);
+  copy(large, calls - 1);
+  assert.equal(placed(large), false);
+  copy(large, 1);
+  assert.equal(placed(large), true);
+
+  // Moved as they are, its pixels gain little by it.
+  const plain = store();
+  for (let i = 0; i < AT_ONCE; i++) {
+    plain.copyPixels(tile, whole, 0, 0, false);
+  }
+
+  assert.equal(placed(plain), false);
 });
 
 test("copies into native memory are as copies into any bitmap", () => {
@@ -122,12 +200,10 @@ test("copies into native memory are as copies into any bitmap", () => {
 
   for (const transparent of [true, false]) {
     const [into, still] = [0, 1].map(() => new BitmapStore(70, 50, transparent, 0x80402010));
-    // Its copies are never counted, so that it stays where it is.
-    Object.assign(still, { copied: Number.NEGATIVE_INFINITY });
-    for (let i = 0; i < 400; i++) {
-      into.copyPixels(tile, whole, 0, 0, true);
-      still.copyPixels(tile, whole, 0, 0, true);
-    }
+    // It stays where it is, however much is copied.
+    Object.assign(still, { movesPixels: () => false });
+    copyOften(into, still);
+    copyOften(into, still);
 
     assert.equal(placed(into), true);
     for (let i = 0; i < 4000; i++) {
@@ -160,20 +236,37 @@ test("copies into native memory are as copies into any bitmap", () => {
 });
 
 test("a large bitmap moves only for as much copied as twice its pixels", () => {
-  const into = new BitmapStore(2048, 1024, true, 0);
-  const calls = Math.ceil((2 * 2048 * 1024) / (SIZE * SIZE + 64));
-  copy(into, calls - 1);
-  assert.equal(placed(into), false);
-  copy(into, 1);
+  const calls = Math.ceil((2 * 2048 * 1024 * 32) / 31 / CALL);
+  for (const [count, moves] of [
+    [calls - 1, false],
+    [calls, true],
+  ] as const) {
+    const into = new BitmapStore(2048, 1024, true, 0);
+    copy(into, count);
+    drawKernelFrame();
+    copy(into, 1);
+    assert.equal(placed(into), moves);
+  }
+});
+
+test("a bitmap too large for a module's memory stays, and is no refusal to others", () => {
+  const huge = new BitmapStore(6000, 5300, true, 0);
+  const row = new BitmapStore(6000, 100, true, 0x80402010);
+  for (let i = 0; i < 110; i++) {
+    huge.copyPixels(row, { x: 0, y: 0, width: 6000, height: 100 }, 0, (i * 100) % 5300, true);
+  }
+
+  drawKernelFrame();
+  huge.copyPixels(tile, whole, 0, 0, true);
+  assert.equal(placed(huge), false);
+  const into = store();
+  copyOften(into);
   assert.equal(placed(into), true);
 });
 
 test("eight bitmaps lie there at most, and room is made as they are collected", async () => {
   let many = Array.from({ length: 10 }, store);
-  for (const into of many) {
-    copy(into, COPIES);
-  }
-
+  copyOften(...many);
   assert.equal(many.filter(placed).length, 8);
   // Those without a place are copied into where they are.
   copy(many[9], 1);
@@ -182,49 +275,165 @@ test("eight bitmaps lie there at most, and room is made as they are collected", 
 
   // Dropped by the SWF, no list keeps them.
   many = [];
-  for (let i = 0; i < 3; i++) {
-    await turn();
-    gc();
-  }
-
-  await turn();
+  await collected();
   const next = store();
-  copy(next, COPIES);
+  copyOften(next);
   assert.equal(placed(next), true);
 });
 
-test("a clone, a disposed bitmap and the last player to end leave the memory", () => {
-  drawKernelUsed();
-  const [into, other] = [store(), store()];
-  copy(into, COPIES);
-  copy(other, COPIES);
+test("a clone and a disposed bitmap leave the memory", () => {
+  const into = store();
+  copyOften(into);
   const clone = into.clone();
   assert.equal(placed(clone), false);
   into.setPixel32(0, 0, 0);
   assert.notEqual(clone.getPixel32(0, 0), 0);
   into.dispose();
   assert.equal(into.readable.length, 0);
-  assert.equal(placed(other), true);
+});
+
+test("the last player's end copies nothing, and the memory goes with the bitmap", async () => {
+  drawKernelUsed();
+  let held: BitmapStore | null = store();
+  copyOften(held);
+  held.setPixel32(1, 2, 0xff010203);
+  const pixels = held.readable.slice();
+  const memory = new WeakRef(held.readable.buffer);
   drawKernelLetGo();
+  // A page that holds the bitmap reads and writes it as before.
+  assert.equal(placed(held), true);
+  assert.deepEqual(held.readable, pixels);
+  copy(held, 1);
+  assert.notEqual(held.getPixel32(0, 0), 0);
+  await collected();
+  // As a boolean: the runner would print the whole of it.
+  assert.equal(memory.deref() !== undefined, true);
+
+  held = null;
+  await collected();
+  assert.equal(memory.deref() === undefined, true);
+});
+
+test("a bitmap dropped is collected with its memory by a GC within a frame", async () => {
+  let into: BitmapStore | null = store();
+  copyOften(into);
+  const memory = new WeakRef(into.readable.buffer);
+  into = null;
+  // What a WeakRef was made of, or gave, stays till its task ends.
+  await turn();
+  drawKernelFrame();
+  gc();
+  assert.equal(memory.deref() === undefined, true);
+});
+
+test("a memory refused is not asked for again until the last player ends", () => {
+  drawKernelUsed();
+  // The kernels' own instance, made before memory ran out.
+  copyOften(store());
+  const { Instance } = WebAssembly;
+  let asked = 0;
+  WebAssembly.Instance = function refuse() {
+    asked++;
+    throw new RangeError("Out of memory: Cannot allocate Wasm memory for new instance");
+  } as unknown as typeof Instance;
+  const many = [store(), store(), store()];
+  try {
+    for (let i = 0; i < 10; i++) {
+      copyOften(...many);
+    }
+
+    assert.equal(asked, 1);
+    assert.equal(many.some(placed), false);
+    drawKernelLetGo();
+    copyOften(...many);
+    assert.equal(asked, 2);
+  } finally {
+    WebAssembly.Instance = Instance;
+  }
+
+  drawKernelUsed();
+  drawKernelLetGo();
+  copyOften(...many);
+  assert.equal(many.every(placed), true);
+});
+
+test("a bitmap there is no memory to take back stays in its own, and no frame throws", () => {
+  drawKernelUsed();
+  const [into, other] = [store(), store()];
+  copyOften(into, other);
+  let asked = 0;
+  Object.defineProperty(into.readable, "slice", {
+    configurable: true,
+    value: () => {
+      asked++;
+      throw new RangeError("Array buffer allocation failed");
+    },
+  });
+  const pixels = new Uint32Array(into.readable);
+  frames(1000);
+  // Asked once: each time, V8 would collect all garbage first.
+  assert.equal(asked, 1);
+  assert.equal(placed(into), true);
   assert.equal(placed(other), false);
+  assert.equal(
+    into.readable.every((v, i) => v === pixels[i]),
+    true,
+  );
+  copy(into, 1);
   copy(other, 1);
-  assert.equal(other.readable.length, SIZE * SIZE);
+  assert.equal(
+    into.readable.every((v, i) => v === other.readable[i]),
+    true,
+  );
+  frames(1000);
+  drawKernelLetGo();
+  assert.equal(asked, 1);
 });
 
 test("a write a script runs in the middle of keeps the array it writes", () => {
   const into = store();
-  copy(into, COPIES);
+  copyOften(into);
   const colors = Array.from({ length: SIZE * SIZE }, () => 0xff010203);
   Object.defineProperty(colors, 5, {
     get() {
-      // As a player ending, and copies that would move them, within a getter.
-      drawKernelUsed();
-      drawKernelLetGo();
-      copy(into, COPIES + 1);
+      // Frames enough to take the pixels back, and copies that would move them, within a getter.
+      frames(130);
+      copyOften(into);
+      copy(into, AT_ONCE);
       return 0xff010203;
     },
   });
   into.setVector(whole, colors);
   assert.equal(into.getPixel32(9, 0), 0xff010203);
   assert.equal(into.getPixel32(SIZE - 1, SIZE - 1), 0xff010203);
+});
+
+test("a write that throws midway is copied from as far as it came", () => {
+  const into = store();
+  copyOften(into);
+  const colors = Array.from({ length: SIZE * SIZE }, () => 0xffaabbcc);
+  Object.defineProperty(colors, SIZE * 40, {
+    get() {
+      throw new Error("midway");
+    },
+  });
+  // Rows whole, and one that ends past the bytes there are.
+  const bytes = new Uint8Array(SIZE * 40 * 4).fill(0xee);
+  const writes = {
+    setVector: (s: BitmapStore) => s.setVector(whole, colors),
+    setWords: (s: BitmapStore) => s.setWords(whole, bytes, 0, SIZE * 40 + 1, true),
+  };
+  for (const [name, write] of Object.entries(writes)) {
+    // Opaque, a value is written as it is read.
+    const source = new BitmapStore(SIZE, SIZE, false, 0xff102030);
+    // Kept there, at the version it has.
+    for (let i = 0; i < 3; i++) {
+      into.copyPixels(source, whole, 0, 0, false);
+    }
+
+    assert.throws(() => write(source));
+    assert.notEqual(source.getPixel32(0, 0), 0xff102030, name);
+    into.copyPixels(source, whole, 0, 0, false);
+    assert.deepEqual(into.readable, source.readable.slice(), name);
+  }
 });

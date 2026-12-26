@@ -210,8 +210,8 @@ test("a target's memory never grows, so that its pixels stay the bitmap's", () =
   assert.equal(target.pixels.length, 64 * 64);
   assert.equal(target.pixels.buffer, buffer);
   assert.equal(buffer.byteLength, bytes);
-  assert.equal(target.idle(), false);
-  assert.equal(target.idle(), true);
+  assert.equal(target.use.copied, true);
+  assert.equal(CopyTarget.of(new Uint32Array(CopyTarget.most), 1024)?.pixels.length, 30 << 20);
   // More pixels than the module's memory may hold.
   const huge = { length: 40 << 20 } as Uint32Array;
   assert.equal(CopyTarget.of(huge, 1024), null);

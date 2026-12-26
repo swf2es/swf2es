@@ -151,9 +151,9 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
       plain: new BitmapStore(width, height, transparent, fill),
     };
   };
-  /** One whose plain store counts no copy, so that its pixels stay where they are. */
+  /** One whose plain store never moves its pixels, whatever is copied into it. */
   const still = (pair: Pair): Pair => {
-    Object.assign(pair.plain, { copied: Number.NEGATIVE_INFINITY });
+    Object.assign(pair.plain, { movesPixels: () => false });
     return pair;
   };
   const pairs = Array.from({ length: 6 }, () => still(make()));
@@ -400,13 +400,17 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
       both(pair, (s) => s.dispose());
       pairs[pairs.indexOf(pair)] = still(make());
     },
-    // Copied into until its pixels move, by copies that change none.
+    // Copied into so much in one frame that its pixels move in the next, by copies that change none.
     place(pair) {
       const { width, height } = pair.held;
       const nothing = new BitmapStore(width, height, true, 0);
       const whole = { x: 0, y: 0, width, height };
-      const count = Math.ceil((1 << 20) / (width * height + 64)) + 1;
-      for (let i = 0; i < count && !placed(pair.held); i++) {
+      const count = Math.ceil((1.1 * 2 ** 20) / (width * height + 64));
+      for (let i = 0; i <= count && !placed(pair.held); i++) {
+        if (i === count) {
+          copyTargetsFrame();
+        }
+
         both(pair, (s) => s.copyPixels(nothing, whole, 0, 0, true));
       }
     },

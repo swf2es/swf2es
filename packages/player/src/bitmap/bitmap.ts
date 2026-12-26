@@ -24,7 +24,7 @@ import {
   INVALID_PIXELS,
   losslessPixels,
 } from "../display/timeline.js";
-import { copyTargetFor } from "./copy-targets.js";
+import { copyFrames, copyTargetFor } from "./copy-targets.js";
 import { bitmapKernel } from "./kernel.js";
 import type { PixelRect } from "./pixel-rect.js";
 
@@ -73,14 +73,28 @@ const NO_GAPS: readonly PixelRect[] = [];
 const NATIVE_OVER = 2048;
 const OVER = { op: "over" } as const;
 /**
- * The least copyPixels writes into a store before its pixels move into a
- * native memory of their own (copyTargetFor), in pixels, and at least twice
- * the store's: the move costs an instance and a copy of the store, some
- * hundreds of microseconds, which as many copies out of it take ten times over.
+ * The least that copyPixels wrote into a store in the frames before, in
+ * pixels, for its own to move into a native memory (copyTargetFor) at a
+ * frame's first copy, and at least twice the store's: the move costs an
+ * instance and a copy of the store.
  */
 const COPIED_LEAST = 1 << 20;
+/**
+ * The frames after which what was copied counts for nothing, and less each
+ * frame till then: some 30 sprites of 32 by 32 a frame reach COPIED_LEAST.
+ */
+const COPIED_FRAMES = 32;
+/**
+ * The least within one frame, and at least COPIED_STORES times the store's.
+ * A bitmap made and filled in a frame is often done with then, so its pixels
+ * move only where that costs a twentieth of the copies it took, or less.
+ */
+const COPIED_AT_ONCE = 1 << 22;
+const COPIED_STORES = 8;
 /** What a call to copyPixels counts as beside its pixels, which cost a small copy less than the call. */
 const COPY_CALL = 64;
+/** Pixels moved as they are count for an eighth, as native memory saves them that much less than a blend. */
+const MOVED_SHIFT = 3;
 
 /**
  * The round of change notices: a store tells the Bitmaps showing it of its
@@ -497,8 +511,10 @@ export class BitmapStore {
    * often (movesPixels), and once they stop.
    */
   private placed: CopyTarget | null = null;
-  /** What copyPixels wrote since the pixels last moved, or were replaced. */
+  /** What copyPixels wrote since the pixels last moved, the less the longer ago (movesPixels). */
   private copied = 0;
+  /** The frame (copyFrames) it last wrote in. */
+  private copiedIn = -1;
   /** Where copies into other stores keep this one's pixels, made at the first. */
   private sheet: CopySheet | null = null;
   /** `drawable`'s pixels and the version they are of, while the store holds alpha. */
@@ -1118,7 +1134,7 @@ export class BitmapStore {
       const into = this.pixelsIn(to);
       const pixels = source.readable;
       if (
-        this.movesPixels(into, to) &&
+        this.movesPixels(into, rect.width * rect.height) &&
         this.copyPlaced(source, rect, dx, dy, mergeAlpha, alpha, ax, ay)
       ) {
         return;
@@ -1208,9 +1224,10 @@ export class BitmapStore {
     const maskWidth = alpha?.width ?? 0;
     const maskHeight = alpha?.height ?? 0;
 
+    const area = d.width * d.height;
     if (
       apart &&
-      this.movesPixels(into, d) &&
+      this.movesPixels(into, replaces ? area >> MOVED_SHIFT : area) &&
       this.copyPlaced(source, rect, gx, gy, mergeAlpha, alpha, gax, gay)
     ) {
       return;
@@ -1377,18 +1394,35 @@ export class BitmapStore {
 
   /**
    * Whether the pixels, `into`, moved into a native memory of their own
-   * before a copy writes `area` of them: once copies into the store come to
-   * more than the move costs, and again where they were replaced since, as
-   * by those read back from the GPU. Not while an input writes into the
-   * array it was given. Where they do not, `into` stays the store's.
+   * before a copy that counts for `count` of them: at a frame's first copy,
+   * where the frames before copied more than the move costs, or within a
+   * frame that copies far more; and again where they were replaced since,
+   * as by those read back from the GPU. Where not, `into` stays the store's.
    */
-  private movesPixels(into: Uint32Array, area: PixelRect): boolean {
+  private movesPixels(into: Uint32Array, count: number): boolean {
     if (this.placed !== null && this.placed.pixels === into) {
       return false;
     }
 
-    this.copied += area.width * area.height + COPY_CALL;
-    if (this.copied < COPIED_LEAST || this.copied < 2 * into.length || this.writers) {
+    let often = false;
+    if (this.copiedIn !== copyFrames) {
+      const since = Math.min(copyFrames - this.copiedIn, COPIED_FRAMES);
+      this.copied -= Math.ceil((this.copied * since) / COPIED_FRAMES);
+      this.copiedIn = copyFrames;
+      often = this.copied >= COPIED_LEAST && this.copied >= 2 * into.length;
+    }
+
+    this.copied += count + COPY_CALL;
+    if (!often && (this.copied < COPIED_AT_ONCE || this.copied < COPIED_STORES * into.length)) {
+      return false;
+    }
+
+    return this.movePixels(into);
+  }
+
+  private movePixels(into: Uint32Array): boolean {
+    // An input in the middle of a write writes into the array it was given.
+    if (this.writers) {
       return false;
     }
 
@@ -1509,12 +1543,10 @@ export class BitmapStore {
     return this.sheet;
   }
 
-  /** Asked by copy-targets.ts each frame: whether no copy came since the last. */
-  copyTargetIdle(): boolean {
-    return this.placed?.idle() ?? true;
-  }
-
-  /** The pixels back in an array of the engine's, and their target let go of. */
+  /**
+   * The pixels back in an array of the engine's, and their target let go
+   * of. Throws, with nothing changed, where it has no memory for one.
+   */
   leaveCopyTarget(): void {
     // An input in the middle of a write has the array: it stays the store's.
     if (this.placed !== null && this.cpu === this.placed.pixels && !this.writers) {

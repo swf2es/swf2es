@@ -28,6 +28,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
 type Bitmaps = typeof import("../../packages/player/dist/bitmap/bitmap.js");
+type Kernels = typeof import("../../packages/player/dist/bitmap/kernel.js");
 type Store = InstanceType<Bitmaps["BitmapStore"]>;
 
 const MODES = [
@@ -62,11 +63,13 @@ const dirs = rest.filter((a) => !/^\d+$/.test(a));
 assert.ok(dirs.length === 0 || dirs.length === 2, "pass both checkout paths or neither");
 const runs = Number(numbers[0] ?? 7);
 
-const builds: Bitmaps[] = await Promise.all(
-  (dirs.length > 0 ? dirs : [new URL("../..", import.meta.url).pathname]).map(
-    (dir) => import(`${resolve(dir)}/packages/player/dist/bitmap/bitmap.js`),
-  ),
-);
+const checkouts = dirs.length > 0 ? dirs : [new URL("../..", import.meta.url).pathname];
+const load = <T>(name: string): Promise<T[]> =>
+  Promise.all(
+    checkouts.map((dir) => import(`${resolve(dir)}/packages/player/dist/bitmap/${name}.js`)),
+  );
+const builds = await load<Bitmaps>("bitmap");
+const kernels = await load<Kernels>("kernel");
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -74,8 +77,13 @@ const gc = runInNewContext("gc") as () => void;
 const SHEET = 512;
 const WIDTH = 1024;
 const HEIGHT = 768;
-/** What each case copies untimed, in pixels and 64 a call: past where a store's pixels move into the module. */
+/**
+ * What each case copies untimed, in pixels and 64 a call, in the frame
+ * before the timed one: past where a store's pixels move into the module.
+ */
 const WARM = 1 << 22;
+/** Times as many where they are moved as they are, which count for less. */
+const WARM_MOVES = 8;
 /** Tiles a frame of `frame` merges. */
 const SPRITES = 200;
 
@@ -231,13 +239,20 @@ console.log(
 );
 let differ = 0;
 for (const c of cases) {
-  // What the case before made is let go of, as a page's between its frames.
+  // What the case before made is let go of, as a page's between its frames: not in the task
+  // that made it, which holds on to what a WeakRef is made of.
+  await turn(1);
   gc();
   await turn(1);
   // Each build does the same calls in the same order, so that their pixels must be equal.
   const setups = builds.map((b) => setup(b, c));
+  const warm = c.mode === "replace" ? WARM * WARM_MOVES : WARM;
   for (const s of setups) {
-    s.run(Math.ceil(WARM / (c.size * c.size + 64)));
+    s.run(Math.ceil(warm / (c.size * c.size + 64)));
+  }
+
+  for (const { drawKernelFrame } of kernels) {
+    drawKernelFrame();
   }
 
   let calls = 50;

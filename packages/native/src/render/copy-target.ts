@@ -73,6 +73,9 @@ function within(
 }
 
 export class CopyTarget {
+  /** The most pixels a bitmap may have: with what is kept beside them, what the module's 128 MB hold. */
+  static readonly most = 30 * 2 ** 20;
+
   /** The bitmap's pixels, row by row, to read and write as any array's. */
   readonly pixels: Uint32Array;
   private readonly wasm: CopyExports;
@@ -85,7 +88,8 @@ export class CopyTarget {
   /** Names what is kept now: another once it is all let go of for more. */
   private room = ++rooms;
   private used = 0;
-  private busy = true;
+  /** Set by every copy, for whoever clears it to see whether copies still come, without holding the target. */
+  readonly use = { copied: true };
 
   /** A target of `pixels`' own, `width` a row: null where the module or its memory is refused. */
   static of(pixels: Uint32Array, width: number): CopyTarget | null {
@@ -110,13 +114,6 @@ export class CopyTarget {
     this.words = new Uint32Array(wasm.memory.buffer);
     this.pixels = new Uint32Array(wasm.memory.buffer, at, pixels.length);
     this.pixels.set(pixels);
-  }
-
-  /** Whether nothing was copied since this was last asked. */
-  idle(): boolean {
-    const idle = !this.busy;
-    this.busy = false;
-    return idle;
   }
 
   /**
@@ -153,7 +150,7 @@ export class CopyTarget {
       return false;
     }
 
-    this.busy = true;
+    this.use.copied = true;
     const count = width * height;
     let from = this.sheetAt(source, sheet, count);
     if (from === 0 && kind === COPY_MOVE && mask === null) {

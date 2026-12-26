@@ -1343,10 +1343,14 @@ setPixel-shown and setPixel-locked write to `BitmapData` attached to a
 Since that table a bitmap copied into often has its pixels in the native
 module's memory ([bitmaps](architecture/bitmaps.md#copies-into-one-bitmap)).
 On 2026-12-26, over 21 runs in turn with the build before it, that put
-copyPixels-merge at 59 → 20 ms, copyPixels-alphaBitmap at 42 → 16 and
-copyPixels-opaque at 55 → 46, beside Flash's 19, 31 and 39. fillRect-small,
-which follows them, took 38 → 40 for want of the code that they had warmed
-up for it; run later in the script, both builds take 37 to 38.
+copyPixels-merge at 59 → 23 ms, copyPixels-alphaBitmap at 42 → 21 and
+copyPixels-opaque at 55 → 53, beside Flash's 19, 31 and 39. The script runs
+in one frame, within which a bitmap moves only after eight times its pixels
+were copied: three of the merged section's 50 rounds pass before it, six of
+the alphaBitmap one's 20, and more of the opaque one's, whose pixels count
+for less. fillRect-small, which follows them, took 38 → 41 for want of the
+code that they had warmed up for it; run later in the script, both builds
+take 37 to 38.
 
 The 0.1.55 measurements on 2026-12-11 showed the effect of #1472
 against #1470 in the same Chrome build. They put scroll at 236 → 4 ms, by a `copyWithin` a row;
