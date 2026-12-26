@@ -203,9 +203,19 @@ native calls.
   [--runs 3]`: the renderer's fixtures in two checkouts, A/B then B/A,
   with pixel hashes compared ([renderer.md](renderer.md#measuring)).
 - `node tests/bench/bitmap-draws.ts <checkout A> <checkout B> [cases,
-  6000] [seed, 1] [--big]`: random BitmapData draws and copies in every
-  blend mode, each pixel compared, for a change to `drawBitmap` or
-  `copyPixels` that must draw what it drew before, faster.
+  6000] [seed, 1] [--big | --copies]`: random BitmapData draws and copies
+  in every blend mode, each pixel compared, for a change to `drawBitmap`
+  or `copyPixels` that must draw what it drew before, faster. `--copies`
+  makes copies alone, between bitmaps copied into so often that their
+  pixels lie in native memory
+  ([bitmaps](architecture/bitmaps.md#copies-into-one-bitmap)).
+- `node tests/bench/copy-pixels.ts [<checkout A> <checkout B>] [runs, 7]
+  [--sizes 8,16,32,64,128,256] [--ms 5] [mode...] [kind...]`:
+  `BitmapData.copyPixels` in node, in ns a call and a pixel, by the tile's
+  size, by its clear, solid and other pixels, and by what the call does:
+  merged, through an alpha bitmap, moved, from many bitmaps, from one that
+  changes, into one made anew, in a game's frame. Two checkouts run in
+  turn, and it says whether their pixels are equal.
 - `node tests/bench/filters.ts [<checkout A> <checkout B>] [runs, 7]
   [--calls 120] [--size 200] [case...]`: `BitmapData.applyFilter` with an
   inner glow, a glow, a drop shadow, an inner one and a knocked-out
@@ -1329,6 +1339,18 @@ setPixel-shown and setPixel-locked write to `BitmapData` attached to a
 | scroll | 4 | 3 | 28 | 0.75× |
 | copyChannel | 95 | 152 | 176 | 1.60× |
 | floodFill | 15 | 21 | 113 | 1.40× |
+
+Since that table a bitmap copied into often has its pixels in the native
+module's memory ([bitmaps](architecture/bitmaps.md#copies-into-one-bitmap)).
+On 2026-12-26, over 21 runs in turn with the build before it, that put
+copyPixels-merge at 59 → 23 ms, copyPixels-alphaBitmap at 42 → 21 and
+copyPixels-opaque at 55 → 53, beside Flash's 19, 31 and 39. The script runs
+in one frame, within which a bitmap moves only after eight times its pixels
+were copied: three of the merged section's 50 rounds pass before it, six of
+the alphaBitmap one's 20, and more of the opaque one's, whose pixels count
+for less. fillRect-small, which follows them, took 38 → 41 for want of the
+code that they had warmed up for it; run later in the script, both builds
+take 37 to 38.
 
 The 0.1.55 measurements on 2026-12-11 showed the effect of #1472
 against #1470 in the same Chrome build. They put scroll at 236 → 4 ms, by a `copyWithin` a row;

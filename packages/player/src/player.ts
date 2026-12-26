@@ -520,7 +520,7 @@ export class Player {
       return 0;
     }
 
-    drawKernelFrame();
+    drawKernelFrame(performance.now());
 
     // The pointer's and the touches' last moves, so the frame's scripts see where they are now.
     this.pointer?.flush();

@@ -116,6 +116,56 @@ A trapped band gets one retry in a fresh instance. For `copyPixels` and
 of threshold matches includes only committed bands. Other operations
 leave the unprocessed bands as they were if the retry fails.
 
+### Copies into one bitmap
+
+A game that draws its sprites into one bitmap calls `copyPixels`
+hundreds of times a frame. Copying a 64 × 64 tile's rows of the
+destination and the source into the module, and the result out, took two
+thirds of such a call, and a smaller tile was blended in JS for that
+reason. So a store that is copied into often keeps its pixels in the
+module: `CopyTarget` (`packages/native/src/render/copy-target.ts`) is an
+instance of the render module whose memory is one store's own, and the
+store's array is a view of it. Behind the pixels it keeps up to 1,048,576
+pixels of whole sources, each at the version it was taken at, so that a
+copy from a tile sheet or a sprite is one call into the module and moves
+no rows in or out. A source is kept once as many of its pixels were staged
+as it holds, so one that changes before every copy costs no more than the
+rows it gives, and pixels moved as they are from such a source are copied
+straight into the view.
+
+A store moves there at a frame's first copy, once the frames before copied
+1,048,576 pixels into it, or twice its own if that is more
+(`BitmapStore.movesPixels`). Each call counts for 64 more, pixels moved as
+they are for an eighth, since they gain less, and what was copied counts for
+a 32nd less with each frame that passes. Frames are counted at 30 ms apart or
+more, as one of any player begins, so that neither the display's rate nor
+other players on the page change what moves. So a bitmap made, filled and
+disposed in one frame never moves, nor does one copied into now and then.
+Within a single frame it takes 4,194,304 pixels and eight times the store's,
+where the move costs a twentieth of the copies before it at most: a script
+that does all its copies in one frame still gains.
+
+`bitmap/copy-targets.ts` keeps count of them. There are at most eight, those
+not yet collected among them, because a browser lets a page reserve only
+some 128 wasm memories. A memory refused is not asked for again until the
+last player ends, because V8 collects all garbage before each refusal, which
+takes 100 ms and more. After 120 of those frames without a copy the store takes its
+pixels back into an array of its own; where there is no memory for one, it
+stays as it is for good. The last player's end takes nothing back: the
+memory goes with the store, which is held weakly, and a page that holds on
+to one reads it there. A store whose pixels are replaced, as by a readback
+from the GPU, moves again after as many more copies. Everything else reads
+and writes the view like any other array. The memory never grows, so the
+view is never detached, but code must not hold on to a store's `pixels` from
+one call to the next, since they may move in between.
+
+In place, or with the destination as the mask, copies keep to the loops
+above. The kernel (`copyPlaced`) gives the same pixels as they do. It looks
+for runs of sixteen clear or solid pixels, which sprites mostly are, and
+skips or moves them.
+
+### Reads and writes of many pixels
+
 `setPixels`, `setVector`, `getPixels`, `copyPixelsToByteArray` and
 `getVector` process a full-width rectangle as one run and a narrower
 rectangle as a run per row. The ByteArray path works on its buffer

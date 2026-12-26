@@ -238,7 +238,7 @@ fn render(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         "mergePixels",    "overPixels",      "palettePixels",   "matrixPixels", "transformPixels",   "noisePixels", "perlinPixels",
         "wordsPixels",    "drawPixels",      "compositePixels", "encodeDxt",    "filledBy",          "lyonFault",   "checkFill",
         "rasterDraw",     "rasterBand",      "rasterBands",     "rasterBandAt", "rasterDestination", "rasterOver",  "rasterKeep",
-        "displaceFilter", "thresholdPixels", "histogramPixels",
+        "displaceFilter", "thresholdPixels", "histogramPixels", "copyPlaced",
     };
 
     const library = b.path(vendor ++ "libtess2");

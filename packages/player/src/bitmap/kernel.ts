@@ -2,6 +2,7 @@
 // the filters and the pixel operations compute by, in Wasm, and its draw
 // kernel (draw-kernel.ts), which draws a bitmap in the normal blend mode.
 import { BitmapKernel, DrawKernel } from "@swf2es/native/render";
+import { copyTargetsFrame, copyTargetsLetGo } from "./copy-targets.js";
 import { releaseDxtEncoder } from "./dxt.js";
 
 /**
@@ -58,11 +59,13 @@ export function drawKernelLetGo(): void {
     }
 
     releaseDxtEncoder();
+    copyTargetsLetGo();
   }
 }
 
-/** A player's frame played: the draw kernel, idle for DRAW_IDLE_FRAMES of them, lets its instance go. */
-export function drawKernelFrame(): void {
+/** A player's frame begins: the draw kernel, idle for DRAW_IDLE_FRAMES of them, lets its instance go, and so do the copies' targets, by `now` (copyTargetsFrame). */
+export function drawKernelFrame(now?: number): void {
+  copyTargetsFrame(now);
   const kernel = draws || null;
   if (!kernel?.held) {
     idleFrames = 0;
