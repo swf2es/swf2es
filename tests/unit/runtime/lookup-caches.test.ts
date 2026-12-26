@@ -299,3 +299,19 @@ test("a dynamic name's entry finds the object's own, its prototype's, or what ne
   rt.deleteProperty(o, kind);
   assert.equal(get(), "prototype's");
 });
+
+test("a name nowhere on a sealed object throws from its entry too", () => {
+  const rt = avm2.createRuntime();
+  const kind = name(rt, "kind");
+  const sealed = slots(rt.objectTraits, ["x"], 1);
+  const o = sealed.instance();
+  const proto = rt.objectTraits.instance();
+  o.$p = proto;
+  rt.setProperty(proto, kind, "prototype's");
+  assert.equal(rt.getProperty(o, kind), "prototype's");
+  const get = () => rt.getBy(rt.entry(o.$traits, kind), o, kind);
+  assert.equal(rt.entry(o.$traits, kind).kind, IC_Dynamic);
+  assert.equal(get(), "prototype's");
+  rt.deleteProperty(proto, kind);
+  assert.equal(thrown(get), "ReferenceError: Error #1069");
+});

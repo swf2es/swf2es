@@ -1310,6 +1310,11 @@ export class Runtime {
       if (r !== NOT_FOUND) {
         return r;
       }
+
+      // Nowhere: getProperty would only look in the same places again.
+      if ((e.traits as Traits).dynamic) {
+        return undefined;
+      }
     }
 
     r = this.getProperty(o, mn);

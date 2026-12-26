@@ -1,11 +1,11 @@
 // Names on display objects typed `*`, as code on the timeline reads and
 // writes them (`root.clip.x`): the player's own properties and methods,
-// children by the names their clip keeps them under, and dynamic
-// properties, on 20 of the library's "ball" (a MovieClip of one frame,
-// linked to Ball), each holding another as its `body`. The sections loop
-// over the clips in place; handler calls a function of its own for each,
-// as an ENTER_FRAME listener is, with no loop in it. Each section runs a
-// tenth of its rounds to warm up, as display/Display.as's do.
+// children by the names their clip keeps them under, dynamic properties,
+// and names no clip has, on 20 of the library's "ball" (a MovieClip of one
+// frame, linked to Ball), each holding another as its `body`. The sections
+// loop over the clips in place; handler calls a function of its own for
+// each, as an ENTER_FRAME listener is, with no loop in it. Each section runs
+// a tenth of its rounds to warm up, as display/Display.as's do.
 package
 {
 	import flash.display.MovieClip;
@@ -26,6 +26,7 @@ package
 			bench("position", 10000, position, layer);
 			bench("child", 10000, child, layer);
 			bench("dynamic", 10000, dynamics, layer);
+			bench("missing", 10000, missing, layer);
 			bench("goto", 10000, gotos, layer);
 			bench("handler", 10000, handlers, layer);
 			trace("players: done");
@@ -114,6 +115,29 @@ function dynamics(layer:*, rounds:int):Number
 				c.turns = 0;
 			}
 			s += c.vx + c.turns;
+		}
+	}
+
+	return s;
+}
+
+// Names neither a clip nor its prototypes have, as a flag never set.
+function missing(layer:*, rounds:int):Number
+{
+	var s:Number = 0;
+	for (var r:int = 0; r < rounds; r++)
+	{
+		for (var i:int = 0; i < layer.numChildren; i++)
+		{
+			var c:* = layer.getChildAt(i);
+			if (c.selected)
+			{
+				s += 2;
+			}
+			if (c.locked == undefined)
+			{
+				s++;
+			}
 		}
 	}
 

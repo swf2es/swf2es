@@ -524,9 +524,9 @@ display-frames.
 - **display-names** (`display/Names.as`): names on 20 MovieClips typed
   `*`, as timeline code uses them: `x`, `y`, `alpha` and `visible`
   (position), a child by its name (child), dynamic properties (dynamic),
-  `gotoAndStop` and `currentFrame` (goto), and a function called for each
-  clip as an ENTER_FRAME listener is (handler). 10,000 rounds each after
-  1,000. Its times are under "Untyped names through the runtime".
+  names no clip has (missing), `gotoAndStop` and `currentFrame` (goto),
+  and a function called for each clip as an ENTER_FRAME listener is
+  (handler). 10,000 rounds each after 1,000. Its times are under "Untyped names through the runtime".
 - **display-readd** (`display/Readd.as`): 300 kept Sprites added to a
   layer and removed (readd), beside 300 Sprites made, added and removed
   (fresh), four pairs in one frame, 600 rounds each after 60: each readd
@@ -749,10 +749,11 @@ but LZ4's were up to twice them under the profiler) points at:
   | display-names position | 98 | 82 | 66 |
   | display-names child | 79 | 69 | 69 |
   | display-names dynamic | 29 | 23 | 29 |
+  | display-names missing | 116 | 45 | 38 |
   | display-names goto | 222 | 206 | 133 |
   | display-names handler | 55 | 54 | 53 |
 
-  (display-names before: medians of 3.) What display still loses to is the
+  (display-names before: medians of 3; missing: of 6 before and after.) What display still loses to is the
   runtime's frame around each getter, setter and method: calling them from
   the site itself took another 12 ms off in node (73 → 61), but that frame
   is what a security check knows a call by name by (`callingScript`).
