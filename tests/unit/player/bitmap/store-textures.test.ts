@@ -157,6 +157,9 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
     return pair;
   };
   const pairs = Array.from({ length: 6 }, () => still(make()));
+  // The copies into native memory, and those straight after a write that threw.
+  let copies = 0;
+  let kept = 0;
   const views = [new HeldTextures(), new HeldTextures()];
 
   /** Within the store or partly, now and then past it, small as a rule. */
@@ -210,13 +213,21 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
       const values = Array.from({ length: int(r.width * r.height + 9) }, color);
       both(pair, (s) => void s.setVector(r, values));
     },
-    // One of its elements runs a script, which shows the store midway, or throws.
+    // One of its elements runs a script, which shows the store midway, or throws; another copies
+    // the store before, as native memory then keeps its pixels, and straight after.
     setGetter(pair) {
       const r = inside(pair.held);
       const count = r.width * r.height;
       const at = int(count);
       const throws = rand() < 0.5;
       const c = color();
+      const to = pairs.find((p) => p !== pair && placed(p.held)) ?? pick(pairs);
+      const copied = () => {
+        const { width, height } = pair.held;
+        both(to, (s, of) => s.copyPixels(of(pair), { x: 0, y: 0, width, height }, 0, 0, false));
+      };
+      copied();
+      copied();
       both(pair, (s) => {
         const values = Array.from({ length: count }, () => c);
         Object.defineProperty(values, at, {
@@ -238,8 +249,9 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
           assert.equal((e as Error).message, "mid-write");
         }
       });
-      // Shown at the next change, wherever that is.
-      both(pair, (s) => s.setPixel32(0, 0, c));
+      copied();
+      kept += Number(throws && to !== pair && placed(to.held));
+      assert.ok(alike(bytesOf(to.held), bytesOf(to.plain)), "a copy after a write midway");
     },
     setWords(pair) {
       const r = inside(pair.held);
@@ -424,7 +436,6 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
   ];
 
   const log: string[] = [];
-  let copies = 0;
   for (let step = 0; step < steps; step++) {
     if (step % 250 === 249) {
       // Memories let go of count against how many there may be until they are collected.
@@ -469,4 +480,5 @@ test("whatever is written, by whom and when, textures hold the pixels", async ()
   }
 
   assert.ok(copies > steps / 200, `${copies} copies into stores whose pixels had moved`);
+  assert.ok(kept > steps / 2000, `${kept} of them after a write that threw`);
 });

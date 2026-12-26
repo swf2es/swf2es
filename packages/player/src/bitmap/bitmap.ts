@@ -1697,8 +1697,9 @@ export class BitmapStore {
       return this.setValues(this.writable, c, values);
     } finally {
       this.writers--;
-      // Again, as a texture may have been made of them partway through (writers).
-      this.mark(c.x, c.y, c.width, c.height);
+      // Also where a value throws, as those before it are written; and marked again, as a
+      // texture may have been made of them partway through (writers).
+      this.changed(c);
     }
   }
 
@@ -1732,7 +1733,6 @@ export class BitmapStore {
       setRunOf(pixels, row + done, values, k + done, n - done, this.transparent);
     }
 
-    this.changed(c);
     return count;
   }
 
@@ -1759,6 +1759,7 @@ export class BitmapStore {
       this.setBytes(this.writable, c, bytes, at, count, littleEndian);
     } finally {
       this.writers--;
+      this.changed(c);
     }
   }
 
@@ -1817,8 +1818,6 @@ export class BitmapStore {
         this.holdsAlpha = true;
       }
     }
-
-    this.changed(c);
   }
 
   clone(): BitmapStore {
