@@ -526,7 +526,7 @@ display-frames.
   (position), a child by its name (child), dynamic properties (dynamic),
   `gotoAndStop` and `currentFrame` (goto), and a function called for each
   clip as an ENTER_FRAME listener is (handler). 10,000 rounds each after
-  1,000.
+  1,000. Its times are under "Untyped names through the runtime".
 - **display-readd** (`display/Readd.as`): 300 kept Sprites added to a
   layer and removed (readd), beside 300 Sprites made, added and removed
   (fresh), four pairs in one frame, 600 rounds each after 60: each readd
@@ -728,13 +728,41 @@ but LZ4's were up to twice them under the profiler) points at:
   and fills a hole within the length unseen by the runtime, so a cache
   could miss an index; a guard on that store, or a backing store that
   is not a plain array, would cost other code (tried 2026-11-16).
-- **Untyped names through the runtime.** Every get, set and call on a
-  value typed `*` is a call of `rt.getProperty` (17% of untyped's
-  display), `setProperty` or `callProperty`, which looks the name up in
-  the receiver traits' cache (`receiverTraits`, 7.5%) and dispatches on
-  the entry's kind: a getter by `e.get.call(o)`, a dynamic property by
-  a Map's `get` and then `has`. The site keeps nothing of what it found,
-  where Flash's JIT caches it at the call site.
+- **Untyped names through the runtime.** A get, set or call on a value
+  typed `*` looks the name up in the cache its name keeps, by the
+  receiver's traits. All of it done in `rt.getProperty` and the rest,
+  untyped's display spent 23% there, 13% on reading the receiver's traits
+  and 37% in its own loop, where V8 had inlined some of the same: the
+  runtime's lookup sees every class of the program, so that each of its
+  loads is one V8 cannot predict. A loop's code now reads the cache itself
+  (2026-12-26, docs/architecture/compiler.md, "Untyped names in loops"),
+  medians of 5 runs before and after:
+
+  | Section | Before | After | Flash |
+  |---|---|---|---|
+  | untyped display | 157 | 91 | 83 |
+  | untyped data | 72 | 59 | 62 |
+  | untyped poly | 76 | 49 | 133 |
+  | untyped handles | 40 | 27 | 43 |
+  | untyped many | 91 | 40 | 99 |
+  | untyped total | 1,191 | 993 | 1,357 |
+  | display-names position | 98 | 82 | 66 |
+  | display-names child | 79 | 69 | 69 |
+  | display-names dynamic | 29 | 23 | 29 |
+  | display-names goto | 222 | 206 | 133 |
+  | display-names handler | 55 | 54 | 53 |
+
+  (display-names before: medians of 3.) What display still loses to is the
+  runtime's frame around each getter, setter and method: calling them from
+  the site itself took another 12 ms off in node (73 → 61), but that frame
+  is what a security check knows a call by name by (`callingScript`).
+  Sites outside loops, as handler's, are as before. Each site in place is
+  67 bytes longer: over 1,447 modules of SWFs, in loops alone they add
+  0.4%, and everywhere they would add 2.7%, 31% to the module with the
+  most for its size. They also cost what runs a few times: 400 functions
+  of five sites in a loop of 10 rounds took 45 µs more each over their
+  first 100 calls, and 39–48% less from there on. Of goto, most is
+  `gotoAndStop` itself.
 - **Domain memory by `rt.view`, ruled out.** Crossbridge's loads and
   stores are `rt.view.getInt32(address, true)` and the like, the DataView
   read from the runtime at every access. Holding the view in a local for

@@ -679,7 +679,9 @@ pub fn node(em: *MethodEmitter, x: u32) Error!void {
     try out.uint(x);
     try out.text(": for (;;) {\n");
     em.labelOpen[x] |= 2;
+    em.loops += 1;
     try within(em, x, merges.items, 0);
+    em.loops -= 1;
     em.labelOpen[x] &= ~@as(u8, 2);
     try out.text("}\n");
     for (exits, 0..) |y, i| {

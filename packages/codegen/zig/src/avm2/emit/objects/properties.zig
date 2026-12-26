@@ -72,12 +72,9 @@ pub fn getProperty(em: *MethodEmitter, i: u32, a: u32, src: i32) Error!void {
     }
 
     const guarded = maybeStringLength(em, a, src);
-    if (guarded) {
-        // Read twice, so from its register, not from a text held for it.
-        const from = em.copyOf[u(src)].orRegister(src);
-        if (from.isRegister()) {
-            try em.release(from.register());
-        }
+    const here = looksUpHere(em, a, src, src + 1);
+    if (guarded or here) {
+        try readTwice(em, src);
     }
 
     try em.assign(i, false);
@@ -98,6 +95,19 @@ pub fn getProperty(em: *MethodEmitter, i: u32, a: u32, src: i32) Error!void {
         try out.text(" === \"string\" ? ");
         try em.read(src);
         try out.text(".length : ");
+    }
+
+    if (here) {
+        // A variable or a constant in place, below the runtime's IC_Get.
+        try entryKind(em, a, src, src + 1);
+        try out.text(" < 4 ? ");
+        try em.read(src);
+        try out.text("[$e.key] : rt.getBy($e, ");
+        try em.read(src);
+        try out.text(", ");
+        try name(em, a, src + 1);
+        try out.text(")");
+        return;
     }
 
     try out.text("rt.getProperty(");
@@ -198,13 +208,101 @@ pub fn setProperty(em: *MethodEmitter, i: u32, a: u32, src: i32) Error!void {
         return;
     }
 
+    const value = src + @as(i32, @intCast(ir.srcCount[i])) - 1;
+    if (looksUpHere(em, a, src, src + 1)) {
+        // A variable of no type in place, the runtime's IC_Var.
+        try readTwice(em, src);
+        try inBothBranches(em, value);
+        try out.text("if (");
+        try entryKind(em, a, src, src + 1);
+        try out.text(" === 1) ");
+        try em.read(src);
+        try out.text("[$e.key] = ");
+        try em.regAgain(value);
+        try out.text("; else rt.setBy($e, ");
+        try em.read(src);
+        try out.text(", ");
+        try name(em, a, src + 1);
+        try out.text(", ");
+        try em.reg(value);
+        try out.text(")");
+        return;
+    }
+
     try out.text("rt.setProperty(");
     try em.reg(src);
     try out.text(", ");
     try name(em, a, src + 1);
     try out.text(", ");
-    try em.reg(src + @as(i32, @intCast(ir.srcCount[i])) - 1);
+    try em.reg(value);
     try out.text(")");
+}
+
+/// Whether the get, set or call of multiname `a` on register r, its name
+/// from register `from` on, reads the name's cache at the site: in a loop,
+/// for a name the module makes once, on a value that may be an object. The
+/// engine then sees the site's own objects, where the runtime's lookup sees
+/// the whole program's, for half as much code again as a call of it, which
+/// code that runs once would not earn back.
+pub fn looksUpHere(em: *const MethodEmitter, a: u32, r: i32, from: i32) bool {
+    if (em.loops == 0 or !em.copyOf[u(r)].orRegister(r).isRegister()) {
+        return false;
+    }
+
+    switch (em.builtinOf(r)) {
+        .int, .uint, .number, .float, .string, .boolean => return false,
+        else => {},
+    }
+
+    return switch (em.abc.pool.mnKind[a]) {
+        .qname, .multiname => true,
+        .multiname_l => literalName(em, from),
+        else => false,
+    };
+}
+
+/// Register r, which the next instruction reads more than once, written
+/// first, where a text is held for it.
+pub fn readTwice(em: *MethodEmitter, r: i32) Error!void {
+    const from = em.copyOf[u(r)].orRegister(r);
+    if (from.isRegister()) {
+        try em.release(from.register());
+    }
+}
+
+/// A held text longer than this is written once, to its register, where two
+/// branches read it, as a ByteArray's write binds one (bytes.zig).
+const bind_over = 32;
+
+/// Register r, which each branch of what the next instruction writes reads:
+/// a text held for it written first if it is long, else once in each.
+pub fn inBothBranches(em: *MethodEmitter, r: i32) Error!void {
+    if (em.heldLength(r) > bind_over) {
+        try readTwice(em, r);
+    }
+}
+
+/// `($e = rt.entry(r.$traits, M[a])).kind`: what the cache of multiname
+/// `a` has for the object in register r. The verifier has a get's, set's
+/// or call's object null checked, here where the check is still pending;
+/// a primitive has no `$traits`, and so no entry.
+pub fn entryKind(em: *MethodEmitter, a: u32, r: i32, from: i32) Error!void {
+    const out = &em.out;
+    em.readsEntries = true;
+    try out.text("($e = rt.entry(");
+    try em.member(r);
+    try out.text(".$traits, ");
+    try name(em, a, from);
+    try out.text(")).kind");
+}
+
+/// Whether register `from` holds a string of the code's, whose name the
+/// method keeps in its T.
+fn literalName(em: *const MethodEmitter, from: i32) bool {
+    const copy = em.copyOf[u(from)];
+    return from != em.pendingNull and
+        copy.isConstant() and
+        em.ir.op[copy.instruction()] == .pushstring;
 }
 
 pub fn deleteProperty(em: *MethodEmitter, i: u32, a: u32, src: i32) Error!void {
@@ -248,14 +346,9 @@ pub fn name(em: *MethodEmitter, a: u32, from: i32) Error!void {
     }
 
     // The name of a string the code holds is the same each time: made once, in T.
-    const copy = em.copyOf[u(from)];
-    if ((kind == .multiname_l or kind == .multiname_la) and
-        from != em.pendingNull and
-        copy.isConstant() and
-        em.ir.op[copy.instruction()] == .pushstring)
-    {
+    if ((kind == .multiname_l or kind == .multiname_la) and literalName(em, from)) {
         try out.text("T[");
-        try out.uint(try em.literalSlot(a, em.ir.a[copy.instruction()]));
+        try out.uint(try em.literalSlot(a, em.ir.a[em.copyOf[u(from)].instruction()]));
         try out.text("]");
         return;
     }
