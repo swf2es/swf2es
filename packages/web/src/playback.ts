@@ -56,7 +56,10 @@ export interface FrameStats {
    * for a changed quality); 0 where it did not draw.
    */
   draw: number;
-  /** Whether it drew the stage: a coarse clock may time a short drawing as 0 ms. */
+  /**
+   * Whether it drew the stage, whose canvas then has the picture until the browser shows it: not
+   * where a frame changed nothing drawn. A coarse clock may time a short drawing as 0 ms.
+   */
   drew: boolean;
   /** Whether it was an animation frame, which draws, rather than the timer, which never does. */
   shown: boolean;
@@ -105,6 +108,8 @@ export class Playback {
   /** The hidden textarea that takes an IME's text, focused while an input field has focus. */
   private readonly textInput: TextInput;
   private destroyed = false;
+  /** Whether the call's draw drew the stage, rather than leave it as it shows. */
+  private rendered = false;
   /** The stage's quality it last drew by. */
   private quality = "";
   /** The last animation frame's time. */
@@ -308,7 +313,9 @@ export class Playback {
       this.dirty = true;
     }
 
-    let drew = false;
+    // Whether a draw was due, which may find nothing changed (rendered).
+    let due = false;
+    this.rendered = false;
     this.stats.extraFrame = false;
     const smooth = this.smoothing;
     if (
@@ -329,17 +336,17 @@ export class Playback {
         this.report(error);
       }
 
-      drew = true;
+      due = true;
     }
 
     // A frame played and not drawn still settles what a draw would for its scripts.
-    if (!drew && played > 0) {
+    if (!due && played > 0) {
       this.player.undrawn();
     }
 
     // A frame's script may have destroyed the player: there is nothing left to tell of.
     if (this.onFrame && !this.destroyed) {
-      this.told(this.onFrame, now, played, start, drew, show);
+      this.told(this.onFrame, now, played, start, this.rendered, show);
     }
   }
 
@@ -455,6 +462,7 @@ export class Playback {
     // A frame played that changed nothing drawn is left as it shows: no frame for the browser to
     // composite, as Flash repaints nothing of a still stage. What the host changed draws anew.
     if (forced || !this.view.unchanged(this.player.stage)) {
+      this.rendered = true;
       if (positions) {
         return this.view.renderPositions(this.player.stage, positions);
       }

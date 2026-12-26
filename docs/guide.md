@@ -631,13 +631,16 @@ persistence keys and measurement details.
 Set `movie.frameListener` to receive a reused `FrameStats` object for each
 frame update. Copy values you keep, and set the listener to `null` to
 stop. Use `drew` to detect drawing; a coarse clock can report zero time.
+To copy the picture, as for a shader of your own, copy `movie.gl.canvas`
+in the listener when `drew` is true: the browser may clear the canvas once
+it has shown it.
 
 | Field | Meaning |
 | --- | --- |
 | `time` | Timestamp from `performance.now()`. |
 | `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
 | `play`, `draw` | CPU time in milliseconds. |
-| `drew` | Whether the stage was drawn. |
+| `drew` | Whether the stage was drawn. False when a frame changed nothing visible. |
 | `shown` | False for background timer frames. |
 | `extraFrame` | True when a smoothed move reaches its destination between SWF frames. |
 

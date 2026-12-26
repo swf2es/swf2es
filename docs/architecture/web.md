@@ -350,7 +350,8 @@ the player calls it with a `FrameStats` object: `time`, the frame's time
 by `performance.now()`; `frames`, the SWF's frames it played, often 0
 where the display runs faster than the SWF; `frameRate`, the SWF's rate
 then; `play`, the ms those frames took (scripts, events, timeline and
-sound); `drew`, whether it drew the stage; `draw`, the ms drawing took on
+sound); `drew`, whether it drew the stage, false too where a frame
+changed nothing drawn and the canvas was left as it shows; `draw`, the ms drawing took on
 the CPU, with the little work just before it (keeping the text input's
 focus, choosing samples again after a quality change), and 0 where it did
 not draw; and `shown`, false for the frames a timer plays while the page
