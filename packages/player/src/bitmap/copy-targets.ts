@@ -17,7 +17,7 @@ export interface TargetOwner {
  * other module's take from too.
  */
 const MOST = 8;
-/** The frames a target goes without a copy before its store takes its pixels back. */
+/** The frames counted (copyFrames) that a target goes without a copy before its store takes its pixels back. */
 const IDLE_FRAMES = 120;
 
 /**
@@ -47,8 +47,21 @@ const collected = new FinalizationRegistry<Entry>((gone) => {
  */
 let refused = false;
 
-/** The frames begun by the realm's players, by which a store tells copies of now from earlier ones. */
+/**
+ * The least time between two of copyFrames, in ms: what was copied is
+ * weighed the same whatever the display's rate, at each of whose frames a
+ * player calls, and however many players a page has.
+ */
+const FRAME_MS = 30;
+
+/**
+ * The frames counted for the realm's players, by which a store tells copies
+ * of now from earlier ones. It only moves as a player's frame begins, so
+ * that the copies of one never lie in two.
+ */
 export let copyFrames = 0;
+/** When the last was counted. */
+let countedAt = Number.NEGATIVE_INFINITY;
 
 /** A target of `pixels`, `width` a row, for `owner`; null for too many pixels, past MOST targets, or once refused. */
 export function copyTargetFor(
@@ -75,10 +88,19 @@ export function copyTargetFor(
 }
 
 /**
- * A player's frame begins (kernel.ts): targets idle for IDLE_FRAMES of them
- * are let go of. Never throws, as the frame is yet to play.
+ * A player's frame begins (kernel.ts) at `now` ms, counted unless one just
+ * was, and always without a time. Targets idle for IDLE_FRAMES counted are
+ * let go of. Never throws, as the frame is yet to play.
  */
-export function copyTargetsFrame(): void {
+export function copyTargetsFrame(now?: number): void {
+  if (now !== undefined) {
+    if (now - countedAt < FRAME_MS) {
+      return;
+    }
+
+    countedAt = now;
+  }
+
   copyFrames++;
   if (entries.length > 0) {
     entries = entries.filter(stays);

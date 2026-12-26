@@ -137,7 +137,9 @@ A store moves there at a frame's first copy, once the frames before copied
 1,048,576 pixels into it, or twice its own if that is more
 (`BitmapStore.movesPixels`). Each call counts for 64 more, pixels moved as
 they are for an eighth, since they gain less, and what was copied counts for
-a 32nd less with each frame that passes. So a bitmap made, filled and
+a 32nd less with each frame that passes. Frames are counted at 30 ms apart or
+more, as one of any player begins, so that neither the display's rate nor
+other players on the page change what moves. So a bitmap made, filled and
 disposed in one frame never moves, nor does one copied into now and then.
 Within a single frame it takes 4,194,304 pixels and eight times the store's,
 where the move costs a twentieth of the copies before it at most: a script
@@ -147,7 +149,7 @@ that does all its copies in one frame still gains.
 not yet collected among them, because a browser lets a page reserve only
 some 128 wasm memories. A memory refused is not asked for again until the
 last player ends, because V8 collects all garbage before each refusal, which
-takes 100 ms and more. After 120 frames without a copy the store takes its
+takes 100 ms and more. After 120 of those frames without a copy the store takes its
 pixels back into an array of its own; where there is no memory for one, it
 stays as it is for good. The last player's end takes nothing back: the
 memory goes with the store, which is held weakly, and a page that holds on

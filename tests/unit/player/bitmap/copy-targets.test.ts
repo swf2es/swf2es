@@ -136,6 +136,44 @@ test("copies of long ago count for nothing, and a few in every frame add up", ()
   assert.equal(placed(now), true);
 });
 
+test("a bitmap moves the same on every display and beside other players", () => {
+  // Whole copies at each frame of a SWF, among the calls of `players` players at a display's rate.
+  const movesAt = (fps: number, hertz: number, players: number, start: number, copies = 16) => {
+    const into = store();
+    let call = 0;
+    for (let frame = 0; frame < 60; frame++) {
+      for (; call / hertz <= frame / fps; call++) {
+        for (let player = 0; player < players; player++) {
+          drawKernelFrame(start + (call * 1000) / hertz);
+        }
+      }
+
+      copy(into, copies);
+      if (placed(into)) {
+        return frame;
+      }
+    }
+
+    return null;
+  };
+
+  const alone = movesAt(30, 60, 1, 1e6);
+  assert.ok(alone !== null && alone > 10, `${alone}`);
+  let start = 2e6;
+  for (const [hertz, players] of [
+    [60, 6],
+    [120, 1],
+    [144, 4],
+    [240, 1],
+  ]) {
+    const at = movesAt(30, hertz, players, start);
+    assert.ok(at !== null && Math.abs(at - alone) <= 4, `${hertz} Hz, ${players}: ${at}, ${alone}`);
+    start += 1e6;
+  }
+
+  assert.notEqual(movesAt(12, 144, 2, start, 40), null);
+});
+
 test("a bitmap copied into within one frame alone moves only for far more", () => {
   const into = store();
   copy(into, AT_ONCE - 1);

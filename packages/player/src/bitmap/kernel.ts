@@ -63,9 +63,9 @@ export function drawKernelLetGo(): void {
   }
 }
 
-/** A player's frame begins: the draw kernel, idle for DRAW_IDLE_FRAMES of them, lets its instance go, and so do the copies' targets. */
-export function drawKernelFrame(): void {
-  copyTargetsFrame();
+/** A player's frame begins: the draw kernel, idle for DRAW_IDLE_FRAMES of them, lets its instance go, and so do the copies' targets, by `now` (copyTargetsFrame). */
+export function drawKernelFrame(now?: number): void {
+  copyTargetsFrame(now);
   const kernel = draws || null;
   if (!kernel?.held) {
     idleFrames = 0;
