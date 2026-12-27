@@ -34,6 +34,31 @@ with it. The frame passes what the player asks: a load, a save. It never
 names who it is; the content script knows which movie it made the frame for,
 and Chrome tells the worker which page a port is from.
 
+## Which pages
+
+Two switches hold everywhere, for Flash tags and for Ruffle's players, and
+the popup turns one site off, kept as a list of host names: Chrome's match
+patterns, `*://server.example/*`, take a host on any port and over either
+scheme, and so does the extension. For a site that is off, the worker leaves
+the page scripts out (`excludeMatches`), so its pages find no Flash plug-in
+and show what they have for a visitor without one, and the content script
+leaves the tags alone. A frame is judged by the page in the address bar, its
+outermost ancestor, and by its own address: either being off leaves it alone.
+Chrome judges a page script by the frame's own address only, so a frame of
+another site in a page that is off is still told of a plug-in.
+
+The popup's Play button reaches the page alone and is stored nowhere: it sends
+one message to the content scripts of the tab's frames, which play what they
+have, tags Ruffle swapped among it, until the page is left. A frame that
+comes later asks the page's top one, by way of the worker. It cannot bring
+back what the page never wrote: one that looked for Flash as it loaded and
+found none has no tag to play, nor can the extension tell what a page gave
+Ruffle by `player.load()`. For those the site is turned on and the page
+loaded again.
+
+None of this takes a permission more than reading every site does: that one
+already tells the popup the tab's address.
+
 ## Taking a tag's place
 
 The frame is inside a closed shadow root on a plain `<div>`. It was once a

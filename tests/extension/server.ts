@@ -69,6 +69,7 @@ const pages = ({
     `<script>${detection}
       document.write(flashVersion()[0] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
   ],
+  framed: [`${embed("/media/movie.swf")}<iframe src="${closed}/embed"></iframe>`],
   // Every attribute the player takes, none of them as it is by itself.
   attributes: [
     embed(

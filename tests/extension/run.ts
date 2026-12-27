@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
 import { type Seen, serve } from "./server.ts";
@@ -87,24 +87,50 @@ const registered = () =>
       .join(),
   );
 
-/** Turns the switches in the popup itself. */
-async function choose(flash: boolean, ruffle: boolean): Promise<void> {
-  const popup = await context.newPage();
-  await popup.goto(`chrome-extension://${id}/popup/index.html`);
-  for (const [name, on] of Object.entries({ flash, ruffle })) {
-    const box = popup.locator(`input[name=${name}]`);
-    await sleep(100);
-    if ((await box.isChecked()) !== on) {
-      await box.click();
-    }
-  }
+const page = await context.newPage();
 
+/** Where the plug-in's script is not to run. */
+const excluded = () =>
+  worker.evaluate(
+    async () =>
+      (await chrome.scripting.getRegisteredContentScripts({ ids: ["flash"] }))[0]?.excludeMatches ??
+      [],
+  );
+
+/** The popup as it opens over the test page: in a tab of its own, told that the page's is the active one. */
+async function openPopup(): Promise<Page> {
+  const popup = await context.newPage();
+  const url = page.url();
+  await popup.addInitScript((url) => {
+    const tabs = chrome.tabs.query({});
+    chrome.tabs.query = async () =>
+      (await tabs).filter((tab) => (tab.url ?? "about:blank") === url);
+  }, url);
+  await popup.setViewportSize({ width: 320, height: 400 });
+  await popup.goto(`chrome-extension://${id}/popup/index.html`);
+  await popup.locator("h1").waitFor();
+  return popup;
+}
+
+/** Turns the switches of every site in the popup itself. */
+async function choose(flash: boolean, ruffle: boolean): Promise<void> {
+  const popup = await openPopup();
+  await popup.locator("input[name=flash]").setChecked(flash);
+  await popup.locator("input[name=ruffle]").setChecked(ruffle);
   const wanted = [flash && "flash", ruffle && "ruffle"].filter(Boolean).join();
   await until(`the scripts "${wanted}"`, async () => (await registered()) === wanted);
   await popup.close();
 }
 
-const page = await context.newPage();
+/** Turns the page's site on or off, and waits for the plug-in's script to follow. */
+async function chooseSite(on: boolean): Promise<void> {
+  const popup = await openPopup();
+  await popup.locator("input[name=site]").setChecked(on);
+  const pattern = `*://${new URL(page.url()).hostname}/*`;
+  await until("the plug-in's script", async () => (await excluded()).includes(pattern) !== on);
+  await popup.close();
+}
+
 const playerFrame = () =>
   page.frames().find((frame) => frame.url().endsWith("/player/player.html"));
 const state = () =>
@@ -112,9 +138,9 @@ const state = () =>
     ?.evaluate(() => document.documentElement.dataset.state)
     .catch(() => undefined);
 
-async function open(name: string): Promise<void> {
+async function open(name: string, site = `page.test:${PORT}`): Promise<void> {
   requests.length = 0;
-  await page.goto(`http://page.test:${PORT}/${name}`);
+  await page.goto(`http://${site}/${name}`);
 }
 
 async function shot(name: string): Promise<void> {
@@ -131,8 +157,13 @@ async function drawn(): Promise<boolean> {
   return r > 240 && Math.abs(g - 102) < 15 && b < 15;
 }
 
-async function plays(name: string): Promise<void> {
-  await open(name);
+async function plays(name: string, site?: string): Promise<void> {
+  await open(name, site);
+  await playing(name);
+}
+
+/** Waits for the page's one SWF to be drawn, and for the SWF it loads. */
+async function playing(name: string): Promise<void> {
   if ((await until(`${name} to play`, state)) !== "playing") {
     throw new Error(await playerFrame()?.evaluate(() => document.body.innerText));
   }
@@ -143,8 +174,8 @@ async function plays(name: string): Promise<void> {
   await shot(name);
 }
 
-async function untouched(name: string): Promise<void> {
-  await open(name);
+async function untouched(name: string, site?: string): Promise<void> {
+  await open(name, site);
   await sleep(1500);
   assert.equal(await page.evaluate(() => document.querySelectorAll("[data-swf2es]").length), 0);
   assert.equal(playerFrame(), undefined);
@@ -348,11 +379,96 @@ if (group === "flash") {
     );
   });
 } else if (group === "off") {
+  const other = `closed.test:${PORT + 1}`;
+  const popupText = (popup: Page) => popup.evaluate(() => document.body.innerText);
+  /** How many players there are in the page and its frames. */
+  const players = async () => {
+    const all = await Promise.all(
+      page
+        .frames()
+        .map((frame) => frame.evaluate(() => document.querySelectorAll("[data-swf2es]").length)),
+    );
+    return all.reduce((sum, count) => sum + count);
+  };
+
+  await test("a site turned off: its tags stay, and no plug-in is claimed", async () => {
+    await plays("embed");
+    await chooseSite(false);
+    await untouched("embed");
+    await untouched("detect");
+    assert.equal(await page.evaluate(() => document.body.innerText.trim()), "no Flash");
+  });
+  await test("a site is its host's name on any port, and no other name", async () => {
+    await untouched("embed", `page.test:${PORT + 1}`);
+    await plays("embed", `www.page.test:${PORT}`);
+    await plays("embed", other);
+    await plays("detect", other);
+  });
+  await test("its pages' frames go with it, those of another site too", async () => {
+    await open("framed");
+    await sleep(1500);
+    assert.equal(await players(), 0);
+  });
+  await test("Play plays the page once, and the frames that come later", async () => {
+    await open("embed");
+    const popup = await openPopup();
+    await popup.getByRole("button", { name: "Play this page once" }).click();
+    await until("the popup to tell", async () => /Playing/.test(await popupText(popup)));
+    await popup.close();
+    await playing("embed");
+    await page.evaluate((src) => {
+      const frame = document.createElement("iframe");
+      frame.src = src;
+      document.body.append(frame);
+    }, `http://${other}/embed`);
+    await until("the frame's player", async () => (await players()) === 2);
+    assert.deepEqual(await worker.evaluate(() => chrome.storage.local.get(["flash", "off"])), {
+      off: ["page.test"],
+    });
+    await untouched("embed");
+  });
+  await test("turned on again, it plays", async () => {
+    await open("embed");
+    await chooseSite(true);
+    await playing("embed");
+    await plays("detect");
+  });
+  await test("a frame of a site turned off, in a page of one that is on", async () => {
+    await open("embed", other);
+    await chooseSite(false);
+    await plays("framed");
+    await sleep(1000);
+    assert.equal(await players(), 1, "the page's own alone");
+    await open("embed", other);
+    await chooseSite(true);
+  });
+
   await choose(false, false);
   await test("both off: tags stay, and no plug-in is claimed", async () => {
     await untouched("embed");
     await untouched("detect");
     assert.equal(await page.evaluate(() => document.body.innerText.trim()), "no Flash");
+  });
+  await test("Play then plays the page, a tag Ruffle swapped too", async () => {
+    for (const name of ["framed", "ruffle-tag"]) {
+      await open(name);
+      const popup = await openPopup();
+      await popup.locator("#play").click();
+      await playing(name);
+      await popup.close();
+    }
+  });
+  await test("Play tells of a page without Flash, and there is none to press where nothing can play", async () => {
+    await open("none");
+    const popup = await openPopup();
+    await popup.locator("#play").click();
+    await until("the popup to tell", async () => /No Flash/.test(await popupText(popup)));
+    await popup.close();
+    await page.goto("about:blank");
+    const blank = await openPopup();
+    assert.equal(await blank.locator("#play").isVisible(), false);
+    assert.equal(await blank.locator("input[name=site]").isVisible(), false);
+    await blank.close();
   });
 } else if (group === "ruffle") {
   await choose(false, true);

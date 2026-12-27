@@ -1,12 +1,14 @@
-/** The popup's two switches. */
+/** The popup's switches. */
 export interface Settings {
   /** Play the page's own Flash tags, <object> and <embed>. */
   flash: boolean;
   /** Take over the players a page's Ruffle, or the Ruffle extension, makes. */
   ruffle: boolean;
+  /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
+  off: string[];
 }
 
-const DEFAULTS: Settings = { flash: true, ruffle: false };
+const DEFAULTS: Settings = { flash: true, ruffle: false, off: [] };
 
 export async function readSettings(): Promise<Settings> {
   return chrome.storage.local.get<Settings>(DEFAULTS);
@@ -22,4 +24,14 @@ export function onSettingsChanged(listener: () => void): void {
       listener();
     }
   });
+}
+
+/**
+ * The site a page is of: its host's name, whatever the port and over http and https alike, as
+ * Chrome's own match patterns have it. Another subdomain is another site. Null for a page we
+ * never run on.
+ */
+export function siteOf(url: string): string | null {
+  const { protocol, hostname } = URL.parse(url) ?? {};
+  return hostname && /^https?:$/.test(protocol ?? "") ? hostname.replace(/\.$/, "") : null;
 }

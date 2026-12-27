@@ -153,14 +153,14 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   port.postMessage({ kind: "start", attributes: given });
 }
 
-/** Swaps `element` for a player of what `attributes` tell. */
-export function replace(element: Element, attributes: Attributes): void {
+/** Swaps `element` for a player of what `attributes` tell, if they name an address. */
+export function replace(element: Element, attributes: Attributes): boolean {
   let given: Record<string, string>;
   try {
     given = forFrame(attributes);
   } catch {
     // The address of its movie is none.
-    return;
+    return false;
   }
 
   const layout = layoutOf(element);
@@ -231,4 +231,5 @@ export function replace(element: Element, attributes: Attributes): void {
   frame.src = chrome.runtime.getURL("player/player.html");
   root.append(frame);
   element.replaceWith(host);
+  return true;
 }

@@ -1,16 +1,27 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <title>swf2es</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
-  <body>
+  <body hidden>
     <h1>swf2es</h1>
+    <section id="site" hidden>
+      <label>
+        <span>
+          <b id="host"></b>
+          <small>Play Flash on this site</small>
+        </span>
+        <input type="checkbox" name="site" />
+      </label>
+      <button type="button" id="play" hidden>Play this page once</button>
+    </section>
+    <h2>On every site</h2>
     <label>
       <span>
         <b>Replace Flash objects</b>
-        <small>The original &lt;object&gt; and &lt;embed&gt; tags</small>
+        <small>The page's own &lt;object&gt; and &lt;embed&gt; tags</small>
       </span>
       <input type="checkbox" name="flash" />
     </label>
@@ -21,7 +32,8 @@
       </span>
       <input type="checkbox" name="ruffle" />
     </label>
-    <button type="button" id="reload" hidden>Reload page to apply</button>
+    <button type="button" id="reload" class="quiet" hidden>Reload the page to apply</button>
+    <p role="status"></p>
     <script type="module" src="./popup.js"></script>
   </body>
 </html>
