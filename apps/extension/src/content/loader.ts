@@ -7,11 +7,14 @@ import {
   type CrossSiteAnswer,
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
+import { NOBODY, originOf } from "../shared/served.ts";
 
 /** What the player's host answers, as the port takes it, and always with the address it came from. */
 export interface LoadResult extends FetchResult {
   url: string;
   bytes: Uint8Array<ArrayBuffer> | null;
+  /** Whose it is, if it is a SWF: an origin, or NOBODY. */
+  origin: string;
 }
 
 class CrossSiteError extends Error {
@@ -38,24 +41,6 @@ const AS_ANYONE: RequestInit & { targetAddressSpace: string } = {
 /** Whether `bytes` are a SWF's, by its first three: FWS, CWS or ZWS. */
 const isSwf = (bytes: Uint8Array | null) =>
   bytes !== null && /^[FCZ]WS$/.test(String.fromCharCode(...bytes.subarray(0, 3)));
-
-/**
- * Whose SWF an answer is: the site it came from, or nobody's where it is served as a file to
- * download. Flash Player, since 10, played none of those, as a site serves what its visitors
- * upload so, and a SWF among it would read the site as whoever looks at it. Ruffle plays them.
- */
-function originOf(result: LoadResult): string {
-  const { protocol, origin } = new URL(result.url);
-  const isDownload = result.headers.some(
-    ([name, value]) =>
-      name.toLowerCase() === "content-disposition" && /^\s*attachment/i.test(value),
-  );
-  // blob: is of the page's origin, whose bytes may be anyone's.
-  return isDownload || !/^https?:$/.test(protocol) ? NOBODY : origin;
-}
-
-/** An origin of no site, as a data: URL's is told. */
-const NOBODY = "null";
 
 /** The page's origin: nobody's in a frame whose sandbox took it away, which its address still names. */
 const PAGE = self.origin;
@@ -103,18 +88,18 @@ export class Loader {
   async load(asked: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
     // The movie once, and only the one the tag named: nothing in the frame may choose another to
     // be judged by.
-    const at = asked.purpose === "movie" && asked.url === this.src ? this.#at : null;
-    const isMovie = at !== null;
+    const movie = asked.purpose === "movie" && asked.url === this.src ? this.#at : null;
+    const isMovie = movie !== null;
     const purpose = asked.purpose === "movie" && !isMovie ? "data" : asked.purpose;
-    const url = at ?? asked.url;
-    const { protocol, origin } = new URL(url);
+    const url = movie ?? asked.url;
+    const { protocol, origin: at } = new URL(url);
     const request: FetchRequest = { ...asked, url, purpose };
     if (isMovie) {
       this.#at = null;
     }
 
-    const result = await this.#load(request, protocol, origin, signal);
-    const from = originOf(result);
+    const result = await this.#load(request, protocol, at, signal);
+    const { origin: from } = result;
     if (isMovie) {
       this.movie = result;
       this.#movieOrigin = from === NOBODY ? null : from;
@@ -194,11 +179,15 @@ export class Loader {
       signal,
     });
     const wanted = response.ok || request.errorBody;
+    const url = response.url || request.url;
+    const headers = [...response.headers];
     return {
-      url: response.url || request.url,
+      url,
       status: response.status,
-      headers: [...response.headers],
+      headers,
       bytes: wanted ? new Uint8Array(await response.arrayBuffer()) : null,
+      // Another site's headers by CORS lack those that tell. Nor would the worker believe it.
+      origin: response.type === "cors" ? NOBODY : originOf(url, headers),
     };
   }
 
@@ -226,7 +215,7 @@ export class Loader {
 
         const { url, status, headers, read } = answer;
         const bytes = read ? new Uint8Array(await new Blob(parts).arrayBuffer()) : null;
-        resolve({ url, status, headers, bytes });
+        resolve({ url, status, headers, bytes, origin: originOf(url, headers) });
       });
       port.onDisconnect.addListener(() =>
         reject(new CrossSiteError("the extension's worker stopped", true)),

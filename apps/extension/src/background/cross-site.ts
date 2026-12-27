@@ -23,6 +23,7 @@ import {
   type CrossSiteRequest,
   MAX_POLICY_FILES,
 } from "../shared/cross-site.ts";
+import { NOBODY, originOf } from "../shared/served.ts";
 import { publicUrl, Refused } from "./addresses.ts";
 
 const MAX_RESPONSE = 128 * 1024 * 1024;
@@ -180,7 +181,8 @@ async function movieOrigin(
   const key = movieKey(sender, request.player);
   const loaded = (await chrome.storage.session.get<Record<string, string>>(key))[key];
   // A movie the page's process loaded elsewhere by itself is of no origin we know.
-  return loaded ?? (request.movieOrigin === sender.origin ? (sender.origin ?? null) : null);
+  const origin = loaded ?? (request.movieOrigin === sender.origin ? sender.origin : NOBODY);
+  return origin === NOBODY ? null : origin;
 }
 
 async function serve(
@@ -236,7 +238,8 @@ async function serve(
   }
 
   if (isMovie) {
-    await chrome.storage.session.set({ [key]: from.origin });
+    const headers = [...response.headers];
+    await chrome.storage.session.set({ [key]: originOf(response.url, headers) });
   }
 
   const wanted = response.ok && request.purpose !== "send";

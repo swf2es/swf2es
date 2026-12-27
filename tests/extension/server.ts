@@ -136,6 +136,11 @@ const pages = ({
   "read-own-download-child": loads(
     `/download/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`,
   ),
+  // Bytes of a SWF that the site serves as something else, as one of its endpoints may a visitor's:
+  // the page's movie, a SWF its movie loads, and the movie of another site.
+  "read-own-json": read("/json/reader.swf", "/vars.txt"),
+  "read-own-json-child": loads(`/json/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`),
+  "read-its-own-json": read(`${closed}/json/reader.swf`, `${closed}/vars.txt`),
   // A movie of another site is that site's, wherever it is shown.
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
@@ -261,6 +266,8 @@ export function serve(
     const download = { "content-disposition": 'attachment; filename="a.swf"' };
     if (name === "download/reader.swf" || name === "download/movie.swf") {
       send(FLASH, name.endsWith("/movie.swf") ? movie : reader, download);
+    } else if (name === "json/reader.swf") {
+      send("application/json", reader, { "x-content-type-options": "nosniff" });
     } else if (pathname.endsWith("/movie.swf") || pathname.endsWith("/child.swf")) {
       const cors: Record<string, string> = pathname.startsWith("/cors/")
         ? { "access-control-allow-origin": "*" }

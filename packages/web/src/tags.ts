@@ -9,7 +9,8 @@
 /** The element's tag name. */
 export const TAG = "swf2es-player";
 
-const FLASH_TYPES = new Set([
+/** The types a SWF is served and embedded as. */
+export const FLASH_TYPES: ReadonlySet<string> = new Set([
   "application/x-shockwave-flash",
   "application/futuresplash",
   "application/vnd.adobe.flash.movie",
