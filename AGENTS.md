@@ -276,6 +276,9 @@ pnpm --filter @swf2es/desktop start [--trace] [file.swf]   # the desktop app (ap
                               # --trace prints the SWF's trace() to the terminal,
                               # --ignore-certificate-errors[=host,...] leaves HTTPS unverified,
                               # --allow-socket=host:port[,...] opens those sockets unasked
+pnpm --filter @swf2es/relay start [--allow host] [--port N]   # the WebSocket relay for the browser
+                              # extension's sockets (apps/relay/README.md); pnpm --filter
+                              # ./tests/relay test tests it (part of pnpm test)
 pnpm --filter @swf2es/site build   # the site (apps/site: Astro + Starlight; home, player at
                               # play/, the guide from docs/guide.md at docs/, licences) into
                               # apps/site/dist/site/, as GitHub Pages serves it (after pnpm

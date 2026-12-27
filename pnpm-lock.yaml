@@ -79,6 +79,12 @@ importers:
         specifier: 0.1.43
         version: 0.1.43
 
+  apps/relay:
+    dependencies:
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
+
   apps/site:
     dependencies:
       '@swf2es/format':
@@ -301,6 +307,15 @@ importers:
         version: link:../../packages/web
 
   tests/programs: {}
+
+  tests/relay:
+    dependencies:
+      '@swf2es/player-hosts':
+        specifier: workspace:*
+        version: link:../../packages/player-hosts
+      '@swf2es/relay':
+        specifier: workspace:*
+        version: link:../../apps/relay
 
   tests/site: {}
 

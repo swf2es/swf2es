@@ -1,0 +1,12 @@
+{
+  "name": "@swf2es/tests-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test relay.test.ts"
+  },
+  "dependencies": {
+    "@swf2es/player-hosts": "workspace:*",
+    "@swf2es/relay": "workspace:*"
+  }
+}

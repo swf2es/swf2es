@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { request as httpRequest } from "node:http";
+import { type AddressInfo, createServer, type Socket } from "node:net";
+import { type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { addressClass } from "@swf2es/player-hosts/addresses";
+import { isPublic } from "../../apps/relay/src/addresses.ts";
+import { EXTENSION, type RelayOptions, startRelay } from "../../apps/relay/src/relay.ts";
+
+const ORIGIN = `chrome-extension://${EXTENSION}`;
+
+/** A TCP server that sends back what it gets, and who is connected to it. */
+async function echo(t: TestContext) {
+  const clients = new Set<Socket>();
+  const server = createServer((client) => {
+    clients.add(client);
+    client.on("error", () => {}).on("close", () => clients.delete(client));
+    client.on("data", (bytes) => client.write(bytes));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    for (const client of clients) {
+      client.destroy();
+    }
+
+    server.close();
+  });
+  return { port: (server.address() as AddressInfo).port, clients };
+}
+
+async function relay(t: TestContext, options: Partial<RelayOptions> = {}) {
+  const lines: string[] = [];
+  const { server, stop } = startRelay({
+    port: 0,
+    lookup: async () => "127.0.0.1",
+    log: (line) => lines.push(line),
+    ...options,
+  });
+  await once(server, "listening");
+  t.after(stop);
+  return { port: (server.address() as AddressInfo).port, lines };
+}
+
+/** The status a WebSocket handshake for `path` is answered with, 101 if it is taken. */
+function handshake(port: number, path: string, origin: string | null = ORIGIN): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({
+      port,
+      path,
+      host: "127.0.0.1",
+      headers: {
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        ...(origin !== null && { origin }),
+      },
+    });
+    request.on("upgrade", (response, socket) => {
+      socket.destroy();
+      resolve(response.statusCode ?? 0);
+    });
+    request.on("response", (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+async function until(what: string, check: () => boolean): Promise<void> {
+  for (const end = Date.now() + 5000; !check(); ) {
+    assert.ok(Date.now() < end, `waited in vain for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("bytes go both ways as they are, and each end's close reaches the other", async (t) => {
+  const game = await echo(t);
+  const { port } = await relay(t, { allow: ["game.test"] });
+  const connect = async () => {
+    // Node's own WebSocket takes headers, which the standard's does not.
+    const options = { headers: { origin: ORIGIN } } as unknown as string[];
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/game.test/${game.port}`, options);
+    socket.binaryType = "arraybuffer";
+    await once(socket, "open");
+    return socket;
+  };
+
+  const sent = Uint8Array.from({ length: 100_000 }, (_, i) => i % 251);
+  const socket = await connect();
+  const got: number[] = [];
+  socket.onmessage = ({ data }) => got.push(...new Uint8Array(data as ArrayBuffer));
+  socket.send(sent);
+  await until("the echo", () => got.length >= sent.length);
+  assert.deepEqual(Uint8Array.from(got), sent);
+
+  socket.close();
+  await until("the server's end to close", () => game.clients.size === 0);
+
+  const other = await connect();
+  const closed = once(other, "close");
+  await until("the connection", () => game.clients.size === 1);
+  for (const client of game.clients) {
+    client.end();
+  }
+
+  await closed;
+});
+
+test("only the extension is answered", async (t) => {
+  const game = await echo(t);
+  const { port } = await relay(t, { allow: ["game.test"] });
+  const path = `/game.test/${game.port}`;
+  assert.equal(await handshake(port, path), 101);
+  for (const origin of [
+    null,
+    "null",
+    "https://example.com",
+    "http://localhost:8390",
+    "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    `${ORIGIN}.example.com`,
+  ]) {
+    assert.equal(await handshake(port, path, origin), 403, String(origin));
+  }
+
+  const own = await relay(t, { allow: ["game.test"], extensions: ["another"] });
+  assert.equal(await handshake(own.port, path, "chrome-extension://another"), 101);
+  assert.equal(await handshake(own.port, path), 403);
+});
+
+test("a local address is reached only by a name --allow gives", async (t) => {
+  const game = await echo(t);
+  const path = `/game.test/${game.port}`;
+  const any = await relay(t);
+  assert.equal(await handshake(any.port, path), 403);
+  assert.match(any.lines.join(), /127\.0\.0\.1 is a local address/);
+
+  // A pattern covers names whose addresses their owner may point anywhere.
+  const wide = await relay(t, { allow: ["*.test"] });
+  assert.equal(await handshake(wide.port, path), 403);
+
+  const named = await relay(t, { allow: ["Game.test"] });
+  assert.equal(await handshake(named.port, path), 101);
+  assert.equal(await handshake(named.port, `/other.test/${game.port}`), 403);
+});
+
+test("--allow keeps it to those servers", async (t) => {
+  // Public addresses kept for examples would hang; a refusal comes before any connection.
+  const { port, lines } = await relay(t, {
+    allow: ["*.example.com"],
+    lookup: async (host) => {
+      throw new Error(`looked up ${host}`);
+    },
+  });
+  assert.equal(await handshake(port, "/game.example.com/80"), 502);
+  assert.equal(await handshake(port, "/example.com/80"), 502);
+  assert.equal(await handshake(port, "/badexample.com/80"), 403);
+  assert.equal(await handshake(port, "/example.com.evil.test/80"), 403);
+  assert.deepEqual(
+    lines.filter((line) => line.includes("looked up")).length,
+    2,
+    "no name is looked up that may not be reached",
+  );
+});
+
+test("addresses that are none, a server that is not there, and the token", async (t) => {
+  const { port } = await relay(t, { allow: ["game.test"] });
+  for (const path of ["/", "/game.test", "/game.test/0", "/game.test/65536", "/game.test/8x"]) {
+    assert.equal(await handshake(port, path), 400, path);
+  }
+
+  const game = await echo(t);
+  const gone = createServer().listen(0, "127.0.0.1");
+  await once(gone, "listening");
+  const free = (gone.address() as AddressInfo).port;
+  gone.close();
+  await once(gone, "close");
+  assert.equal(await handshake(port, `/game.test/${free}`), 502);
+
+  const secret = await relay(t, { allow: ["game.test"], token: "s3cret" });
+  assert.equal(await handshake(secret.port, `/game.test/${game.port}`), 403);
+  assert.equal(await handshake(secret.port, `/game.test/${game.port}?token=s3cret`), 101);
+  assert.ok(!secret.lines.join().includes("s3cret"), "the token is not logged");
+});
+
+test("it tells the extension that it is the relay", async (t) => {
+  const { port } = await relay(t);
+  const response = await fetch(`http://127.0.0.1:${port}/`);
+  assert.deepEqual(await response.json(), { relay: "swf2es" });
+  assert.equal(response.headers.get("access-control-allow-origin"), null);
+});
+
+test("it knows local addresses as player-hosts does", () => {
+  for (let a = 0; a < 256; a++) {
+    for (let b = 0; b < 256; b++) {
+      for (const c of [0, 2, 99, 100, 113, 200]) {
+        const address = `${a}.${b}.${c}.7`;
+        assert.equal(isPublic(address), addressClass(address) === "public", address);
+      }
+    }
+  }
+
+  for (const address of [
+    "::1",
+    "::",
+    "fe80::1",
+    "fc00::1",
+    "ff02::1",
+    "64:ff9b::7f00:1",
+    "::ffff:127.0.0.1",
+    "2001::1",
+    "2001:db8::1",
+    "2002:7f00:1::",
+    "2606:4700::1111",
+    "2001:4860:4860::8888",
+  ]) {
+    assert.equal(isPublic(address), addressClass(address) === "public", address);
+  }
+});
+
+test("the command says when its port is taken, and what it does not know", async (t) => {
+  const run = async (...args: string[]) => {
+    const cli = fileURLToPath(new URL("../../apps/relay/src/cli.ts", import.meta.url));
+    const child = spawn(process.execPath, [cli, ...args]);
+    t.after(() => child.kill());
+    let output = "";
+    child.stdout.on("data", (text) => {
+      output += text;
+    });
+    child.stderr.on("data", (text) => {
+      output += text;
+    });
+    const [code] = await once(child, "close");
+    return { code, output };
+  };
+  const { port } = await relay(t);
+  const [taken, unknown, noPort, help] = await Promise.all([
+    run("--port", String(port)),
+    run("--what"),
+    run("--port", "x"),
+    run("--help"),
+  ]);
+  assert.equal(taken.code, 1);
+  assert.match(taken.output, /is taken/);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.output, /--allow <host>/);
+  assert.equal(noPort.code, 1);
+  assert.equal(help.code, 0);
+});

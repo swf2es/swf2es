@@ -343,6 +343,10 @@ websites. An app may use any package, and no package may use an app. An
 app is private, never published, but for the desktop app, which npm has as
 `@swf2es/desktop` so that `npx` runs it (`PUBLIC_APPS` in `tools/notices.ts`):
 it is run, not imported, there as here. The boundaries test checks all three.
+`relay` is a WebSocket relay that a player runs beside the browser, for the
+sockets of games in the browser extension; [its README](../../apps/relay/README.md)
+has its protocol and what keeps it from being an open proxy. It uses no
+package, so that it stays small enough to fetch and run at once.
 
 Third-party C swf2es forks lives in `vendor/`, a git submodule each, kept
 apart from `packages/` because it is neither swf2es's code nor under its

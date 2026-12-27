@@ -66,6 +66,9 @@
     "tests/programs": {
       "entry": ["*.ts"]
     },
+    "tests/relay": {
+      "ignoreDependencies": ["@swf2es/relay"]
+    },
     "tests/tamarin": {
       "entry": ["*.ts"]
     },

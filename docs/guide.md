@@ -2499,6 +2499,10 @@ An entry of a list is used for exactly its host and port, except that
 has no entry for is refused, and the console says which host and port it
 asked for.
 
+[apps/relay](https://github.com/swf2es/swf2es/tree/main/apps/relay) is a
+relay of swf2es's own, for the browser extension: it runs on the player's
+computer and answers the extension alone, not web pages.
+
 A player you set up yourself takes `socket:` from
 `webSocketSocketHost(urlFor)` (`@swf2es/player-hosts/websocket`). In node,
 `nodeSocketHost()` (`@swf2es/player-hosts/node`) connects directly, once
