@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "swf2es",
   "minimum_chrome_version": "142",
+  "incognito": "split",
   "icons": { "32": "icon-32.png", "128": "icon-128.png" },
   "action": { "default_icon": { "32": "icon-32.png" }, "default_popup": "popup/index.html" },
   "background": { "service_worker": "background.js" },
