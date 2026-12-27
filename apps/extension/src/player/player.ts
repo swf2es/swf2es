@@ -19,6 +19,10 @@ type Told =
       saves?: [string, Uint8Array][];
     };
 
+// Chrome refuses a sandboxed frame its Clipboard API, whatever it is allowed. The player copies by
+// the copy command where there is none.
+Object.defineProperty(navigator, "clipboard", { value: undefined });
+
 let port: MessagePort | null = null;
 let nextId = 0;
 const waiting = new Map<

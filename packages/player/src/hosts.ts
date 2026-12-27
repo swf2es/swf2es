@@ -993,22 +993,25 @@ function copyByCommand({ text, html }: ClipboardText): void {
     }
   };
   addEventListener("copy", fill, { capture: true });
-  document.execCommand("copy");
-  removeEventListener("copy", fill, { capture: true });
+  try {
+    document.execCommand("copy");
+  } finally {
+    removeEventListener("copy", fill, { capture: true });
+  }
 }
 
 /**
  * The browser's async Clipboard API, which writes during a user's gesture
  * without asking; HTML only where ClipboardItem takes it, else the text
- * alone. A page over http has none, and a sandboxed frame is refused, where
- * the copy command still copies. Null where there is neither, as in node.
+ * alone. On a page over http, which has none, the copy command. Not where a
+ * write is refused: a page may have denied it by its Permissions-Policy,
+ * which the command does not heed. Null where there is neither, as in node.
  */
 export function browserClipboard(): ClipboardHost | null {
   const { navigator, document } = globalThis as { navigator?: Navigator; document?: Document };
   const clipboard = navigator?.clipboard;
-  const hasCommand = typeof document?.execCommand === "function";
   if (typeof clipboard?.writeText !== "function") {
-    return hasCommand ? { write: copyByCommand } : null;
+    return typeof document?.execCommand === "function" ? { write: copyByCommand } : null;
   }
 
   const Item = (globalThis as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
@@ -1023,11 +1026,7 @@ export function browserClipboard(): ClipboardHost | null {
               }),
             ])
           : clipboard.writeText(text);
-      written.catch(() => {
-        if (hasCommand) {
-          copyByCommand({ text, html });
-        }
-      });
+      written.catch(() => {});
     },
   };
 }
