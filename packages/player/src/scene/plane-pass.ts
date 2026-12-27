@@ -49,9 +49,10 @@ export function drawPlane(
   const unchanged = planeUnchanged(o, k, view.frames, view.snapshotting);
   const rect = unchanged && k.rect ? k.rect : drawnRect(o);
   const quad = view.planes.quad;
+  const filled = o.opaqueBackground !== null;
   if (
     !rect ||
-    !placeQuad(o.placed, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, quad)
+    !placeQuad(o.placed, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, filled, quad)
   ) {
     return false;
   }
@@ -190,6 +191,7 @@ function drawPlaneContent(
   view.drawMatrix = o.scroll ? shifted(m, o.scroll) : m;
   view.sliceOwner = null;
   view.ownerSlice = null;
+  view.blended = null;
   let placed = false;
   try {
     view.scene.reset();

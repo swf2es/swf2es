@@ -8,8 +8,9 @@ import type { Matrix } from "@swf2es/format";
 import { filterRect } from "../bitmap/filters.js";
 import type { PixelRect } from "../bitmap/pixel-rect.js";
 import { bounds, paintBounds, toStage } from "./bounds.js";
-import type { DisplayObject } from "./displayobject.js";
-import { apply, concat, isProjective } from "./geometry.js";
+import { backgrounds, type DisplayObject } from "./displayobject.js";
+import { apply, concat, isProjective, type Rect, union } from "./geometry.js";
+import { holdsBackground, ownBox, PLANE_MARGIN } from "./opaque-box.js";
 
 /**
  * The samples a side the bitmap is drawn at before it is averaged to a
@@ -61,6 +62,8 @@ export interface PlaneQuad {
   height: number;
   positions: Float64Array;
   ws: Float64Array;
+  /** The part of the bitmap the quad draws: its left, top, right and bottom, 0 to 1 across and down it. */
+  part: Float64Array;
 }
 
 /**
@@ -72,7 +75,8 @@ export interface PlaneQuad {
  * around. Flash draws it a texel wider and taller than it is, about its
  * centre, and half a pixel of the stage right and down: so unturned at a
  * texel a pixel its left and top edges stay where they are, and magnified
- * it grows as much each way.
+ * it grows as much each way. One `filled` by an opaque background ends at
+ * the rectangle's sides, out to whole pixels, whatever is drawn in it.
  */
 export function placeQuad(
   m: Matrix,
@@ -80,6 +84,7 @@ export function placeQuad(
   yMin: number,
   xMax: number,
   yMax: number,
+  filled: boolean,
   out: PlaneQuad,
 ): boolean {
   const xFrom = Math.floor(xMin);
@@ -116,9 +121,13 @@ export function placeQuad(
   const right = cx + shiftX + (across / 2 + 1) * sx;
   const top = cy + shiftY - (down / 2 + 1) * sy;
   const bottom = cy + shiftY + (down / 2 + 1) * sy;
+  const x0 = filled ? xFrom : left;
+  const y0 = filled ? yFrom : top;
+  const x1 = filled ? xFrom + across : right;
+  const y1 = filled ? yFrom + down : bottom;
   for (let i = 0; i < 4; i++) {
-    const x = i === 1 || i === 2 ? right : left;
-    const y = i >= 2 ? bottom : top;
+    const x = i === 1 || i === 2 ? x1 : x0;
+    const y = i >= 2 ? y1 : y0;
     const q = u * x + v * y + w;
     if (!(q > 0)) {
       return false;
@@ -133,17 +142,21 @@ export function placeQuad(
   out.y = yFrom - 1;
   out.width = across + 2;
   out.height = down + 2;
+  out.part[0] = (x0 - left) / (right - left);
+  out.part[1] = (y0 - top) / (bottom - top);
+  out.part[2] = (x1 - left) / (right - left);
+  out.part[3] = (y1 - top) / (bottom - top);
 
   return true;
 }
 
 /**
  * What a 3D object draws in its own space, which its bitmap holds: its
- * bounds, its children's and its lines', out as far as its filters reach;
- * null for nothing.
+ * bounds, its children's and its lines', and its opaque background's, out as
+ * far as its filters reach; null for nothing.
  */
 export function drawnRect(o: DisplayObject): PixelRect | null {
-  const r = paintBounds(o, true, true);
+  const r = backgrounds.given ? withBackgrounds(o) : paintBounds(o, true, true);
   let rect: PixelRect | null = r && {
     x: r.xMin,
     y: r.yMin,
@@ -155,6 +168,14 @@ export function drawnRect(o: DisplayObject): PixelRect | null {
   }
 
   return rect;
+}
+
+/** What `o` draws and the opaque backgrounds of it and those in it fill, what is not painted too. */
+function withBackgrounds(o: DisplayObject): Rect | null {
+  const painted = paintBounds(o, true, true);
+  return holdsBackground(o)
+    ? union(painted, ownBox(o, o.opaqueBackground === null ? 0 : PLANE_MARGIN))
+    : painted;
 }
 
 /**

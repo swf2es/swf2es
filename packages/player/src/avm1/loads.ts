@@ -60,6 +60,7 @@ async function arrive(
   result: FetchResult,
   decode: ImageDecode | null,
   jpegXr: JpegXrThreads,
+  rootVersion: number,
   deviceFonts?: DeviceFontProvider,
 ): Promise<Arrival> {
   const bytes = result.bytes;
@@ -82,7 +83,7 @@ async function arrive(
   let library: Library;
   try {
     swf = readSwf(bytes);
-    library = readLibrary(swf, deviceFonts);
+    library = readLibrary(swf, deviceFonts, rootVersion);
   } catch {
     return { type: "unknown", status };
   }
@@ -303,7 +304,8 @@ export class MovieLoads {
           load.url = result.url;
         }
 
-        const a = await arrive(result, this.decodeImage, this.jpegXr, this.movie.deviceFonts);
+        const { rootVersion, deviceFonts } = this.movie;
+        const a = await arrive(result, this.decodeImage, this.jpegXr, rootVersion, deviceFonts);
         if (a.type !== "swf") {
           return a;
         }

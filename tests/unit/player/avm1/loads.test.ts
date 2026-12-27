@@ -648,6 +648,39 @@ test("a relative URL resolves as a browser resolves it, its characters as they a
   assert.equal(resolve("http://h.test/p/", "a b.swf"), "http://h.test/p/a b.swf");
 });
 
+test("a clip placed with an opaque background has it where the main SWF is of version 11 or later, whatever its own SWF's", async () => {
+  // Flash Player 32's projector, the SWFs beside each other.
+  const placed = [
+    w.sprite(2, 1, [w.showFrame(), w.end()]),
+    w.place({ depth: 1, character: 2, name: "a", opaqueBackground: 0xff00ff00 }),
+  ];
+  for (const [root, seen] of [
+    [10, "undefined undefined undefined"],
+    [11, "65280 65280 65280"],
+  ] as const) {
+    const played = await play(
+      `createEmptyMovieClip("h8", 5).loadMovie("8.swf");
+createEmptyMovieClip("h11", 6).loadMovie("11.swf");
+var n = 0;
+_root.onEnterFrame = function() {
+  n++;
+  if (n == 3) {
+    trace(a.opaqueBackground + " " + h8.a.opaqueBackground + " " + h11.a.opaqueBackground);
+  }
+};`,
+      { fetch: files({ "8.swf": frames(8, [placed]), "11.swf": frames(11, [placed]) }) },
+      root,
+      placed,
+    );
+    for (let i = 0; i < 4; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
+
+    assert.deepEqual(take(played), [seen], `under a root of version ${root}`);
+  }
+});
+
 test("getURL opens what the movie's base names, as its loads load it", async () => {
   const g = globalThis as { open?: unknown; document?: unknown };
   const opened: string[] = [];

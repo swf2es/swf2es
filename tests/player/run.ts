@@ -170,6 +170,8 @@ const CPU_CASES = [
   "embedded-video-gaps",
   "avm1-embedded-video",
   "avm1-embedded-vp6-alpha-placed",
+  // Runs that erase, which opaque backgrounds draw with.
+  "opaque-draws",
 ];
 
 /**
@@ -220,6 +222,7 @@ const CHECK_CASES = [
   "line-order",
   "mask-pairs",
   "no-fill-colour",
+  "opaque-draws",
   "scale9-changes",
   "script-collapsed-gradients",
   "shape-masks",

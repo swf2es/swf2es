@@ -543,7 +543,7 @@ export interface PlaceSpec {
   blendMode?: number;
   cacheAsBitmap?: boolean;
   visible?: boolean;
-  /** 0xAARRGGBB. */
+  /** 0xAARRGGBB, written as RGBA. */
   opaqueBackground?: number;
   /** CLIPACTIONS' bytes, as clipActions() writes them. */
   clipActions?: Uint8Array;
@@ -729,10 +729,10 @@ export function place(spec: PlaceSpec): Uint8Array {
 
   if (spec.opaqueBackground !== undefined) {
     const c = spec.opaqueBackground;
-    w.u8(c >>> 24)
-      .u8(c >> 16)
+    w.u8(c >> 16)
       .u8(c >> 8)
-      .u8(c);
+      .u8(c)
+      .u8(c >>> 24);
   }
 
   if (spec.clipActions !== undefined) {

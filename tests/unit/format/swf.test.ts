@@ -367,6 +367,13 @@ test("PlaceObject3's class name, visibility and background read as Flash does", 
   assert.equal(backed.opaqueBackground, 0x80112233);
 });
 
+test("PlaceObject3's background is RGBA", () => {
+  // Depth 2, HasOpaqueBackground and HasCharacter, character 1, then the colour.
+  const body = [0x02, 0x40, 2, 0, 1, 0, 0x11, 0x22, 0x33, 0x80];
+  const swf = readSwf(frame(w.tag(tags.PlaceObject3, Uint8Array.from(body))));
+  assert.equal(readPlace(swf.bytes, swf.tags[0]).opaqueBackground, 0x80112233);
+});
+
 test("a string's malformed bytes stand for themselves, as avmplus reads them", () => {
   // A PlaceObject2 with only a name: "é" as UTF-8, as the Latin-1 byte, an
   // overlong NUL, and a four-byte value past U+10FFFF, which must not throw.

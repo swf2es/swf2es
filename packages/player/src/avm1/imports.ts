@@ -60,6 +60,8 @@ export class Avm1Imports {
       bytes: Uint8Array,
       list: ActionList | null,
     ) => Promise<void> | null,
+    /** The version of the root SWF, which places in what is imported follow (Library.rootVersion). */
+    private readonly rootVersion?: () => number,
   ) {}
 
   /** The imports of `swf`, at `url`, each fetched and read with its own; none for a SWF of none. */
@@ -89,7 +91,7 @@ export class Avm1Imports {
       return null;
     }
 
-    const library = readLibrary(swf, this.deviceFonts);
+    const library = readLibrary(swf, this.deviceFonts, this.rootVersion?.());
     const ready = this.capture?.prepareActions(swf, library.actions);
     const found = this.findModule?.(swf.bytes, library.actions ?? null);
     // Nothing can show the others: a library of many keeps them as its bytes.

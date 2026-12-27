@@ -103,7 +103,10 @@ The scene list (`scene.ts`) is a structure of typed arrays in drawing
 order, an entry a drawable or a boundary:
 
 - **Draw:** what is drawn (a geometry, a texture, a glyph run, a 3D
-  object's plane), its row, its blend mode, and flags (smoothing, pixel
+  object's plane), its row, its blend mode (normal, or `ERASE` for one
+  that takes what is below it out of its layer, as an [opaque
+  background](architecture/compositing.md#opaque-backgrounds) in a blend's
+  does), and flags (smoothing, pixel
   snapping, hairline strokes). Textured fills are geometries too, their
   texels in the vertices.
 - **Rows:** a row is an object's concatenated transform and colour
@@ -151,9 +154,9 @@ have changed:
   had (`Registry.generation`), not let go of and handed out again;
 - nothing in it that draws by more than that (`plain` in `span-walk.ts`): it is
   all containers, shapes and bitmaps, with no filter, blend, mask, scroll
-  rectangle, 9-slice grid, 3D transform, bitmap cache, stale shape, clip
-  layer or mask's part, and no paint still to come, shader fill or line
-  that stroked to nothing; and it is walked on the stage, not inside an
+  rectangle, opaque background, 9-slice grid, 3D transform, bitmap cache,
+  stale shape, clip layer or mask's part, and no paint still to come, shader
+  fill or line that stroked to nothing; and it is walked on the stage, not inside an
   alpha mask, a sliced owner or a blend's only child. The object must be
   plain now as well as then: the mask walker clears a mask's flags where
   the mask is used, which may come before its own place on the list, so
@@ -605,10 +608,10 @@ fill's geometry under its row, snapped where `SNAP` says, and the target
 halved from its samples as `drawSampled` halves it. It draws CLEAR
 and RUN of fills of one colour, of textures of their own, bitmaps and
 bitmap fills, and of gradients, under their rows' transforms and colour
-transforms: a texture read as SwiftShader's sampler reads it, nearest or
-smoothed, clamped, repeated or mirrored, and at the stage's pixel where a
-collapsed repeating fill's vertices say so (`TARGET_TEXEL`), by the
-`uStage` `drawInto` sets. A gradient's ramp, a line of the lines' texture
+transforms, over what is there or erasing it: a texture read as
+SwiftShader's sampler reads it, nearest or smoothed, clamped, repeated or
+mirrored, and at the stage's pixel where a collapsed repeating fill's
+vertices say so (`TARGET_TEXEL`), by the `uStage` `drawInto` sets. A gradient's ramp, a line of the lines' texture
 on the GPU, is a texture of its own to the kernel, 256 texels by 1: built
 from its record by `rampOf` where it is one (`Textures.addRamp`), once for
 each time the record is set, the entries the GPU builds byte for byte. A

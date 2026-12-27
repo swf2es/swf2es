@@ -48,6 +48,7 @@ import {
   ALPHA_MASK,
   blendsDirect,
   DRAW,
+  ERASE,
   KERNEL,
   MESH,
   MIRROR,
@@ -93,6 +94,17 @@ const ROW_RADIAL = 7;
 const FRESH = 64;
 const SOLID_FRONT = 128;
 const BELOW_STEP = 256;
+
+/** A RUN's draws in ERASE: what they cover taken away, whatever layer they are in. */
+const ERASING: RasterBlend = {
+  gl: RASTER_GL_OFF,
+  mode: ERASE,
+  fresh: false,
+  solid: false,
+  below: 0,
+  rows: null,
+  row: 0,
+};
 
 /**
  * The target a draw's fills go into as the WebGL backend draws them: the
@@ -459,7 +471,8 @@ export class CpuBackend implements Backend {
    * meshes, which a mask covers as fills, and advanced text,
    * which covers its ink alone, each pop after a push on the same target.
    * RUN draws normal blends, including drawTriangles meshes, planes this
-   * backend drew and advanced text with its outlines. It excludes shader fills.
+   * backend drew and advanced text with its outlines, and in ERASE takes away
+   * what its draws cover. It excludes shader fills.
    * It draws entries whose
    * geometries' arrays are held or whose geometries are gone (the GPU
    * draws nothing for those), and whose
@@ -535,7 +548,7 @@ export class CpuBackend implements Backend {
 
         case RUN:
           if (
-            ops[at + 3] !== NORMAL ||
+            (ops[at + 3] !== NORMAL && ops[at + 3] !== ERASE) ||
             !this.runSupported(
               scene,
               rows,
@@ -1231,7 +1244,17 @@ export class CpuBackend implements Backend {
           break;
         }
 
-        case RUN:
+        case RUN: {
+          const erase = ops[at + 3] === ERASE;
+          if (erase) {
+            // The kernel blends within a scissor: all of what it draws into.
+            const { rect } = this;
+            rect.x = 0;
+            rect.y = 0;
+            rect.width = level.width;
+            rect.height = level.height;
+          }
+
           this.fillRun(
             scene,
             rows,
@@ -1240,10 +1263,12 @@ export class CpuBackend implements Backend {
             ops[at + 1],
             ops[at + 1] + ops[at + 2],
             level.depth,
-            null,
-            null,
+            erase ? ERASING : null,
+            erase ? this.rect : null,
           );
           break;
+        }
+
         case LAYER_PUSH: {
           if (this.drawsDirect(commands, k, scene, geometries, textures)) {
             this.drawDirect(commands, k, scene, rows, geometries, textures, level);
