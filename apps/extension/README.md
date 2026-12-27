@@ -3,8 +3,8 @@
 A Chrome extension that plays the Flash on websites with swf2es. Chrome 142
 or later.
 
-Its popup has a switch for the site of the page you are on, and two for every
-site:
+Its popup has a switch for the site of the page you are on, and three for
+every site:
 
 - **Play Flash on this site** (on at first) leaves the site's pages as they
   are when it is off. A site is its host's name, on any port, over http and
@@ -16,15 +16,19 @@ site:
   Flash plug-in find it.
 - **Replace Ruffle** (off at first) takes over the players that a site's own
   Ruffle, or Ruffle's extension, makes, from tags or by `player.load()`.
+- **Smooth Animation (2×)** (off at first) shows small moves at up to twice the
+  SWF's frame rate, as on [the website](https://swf2es.dev/play/). It takes
+  effect at once, in open pages too.
 
 While Flash is off, for the site or for all of them, **Play this page once**
 plays what the page has until you leave it, and changes no switch.
 
 With Flash on, a site's Flash tags are played by swf2es even where the site
-has Ruffle, which leaves them alone once it finds a Flash plug-in. A change
-applies to pages loaded after it. What a SWF saves, a saved game above all, is
-kept as Flash kept it, up to a megabyte for a site; in an incognito window,
-where Chrome lets extensions in if you say so, until that window is closed.
+has Ruffle, which leaves them alone once it finds a Flash plug-in. A change to
+what is played applies to pages loaded after it. What a SWF saves, a saved game
+above all, is kept as Flash kept it, up to a megabyte for a site; in an
+incognito window, where Chrome lets extensions in if you say so, until that
+window is closed.
 
 ## Online games
 

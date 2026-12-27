@@ -5,8 +5,8 @@
 // From its file's URL, as unpkg redirects to it, an AS3 SWF traces and an
 // AVM1 SWF plays. From the package's own URL, as jsDelivr serves the file,
 // on a cross-origin isolated page, two Flash Workers share a Mutex: their
-// Web Workers start on the CDN's worker.js through a blob: module of the
-// page's. An old page's Flash detection, run as its script loads, finds
+// Web Workers start on the CDN's worker.js through a blob: script of the
+// page's, as they do for a page in a sandboxed frame, which has no origin. An old page's Flash detection, run as its script loads, finds
 // the plug-in that the bundle's classic plugin.js lists, and the <object>
 // it writes plays. A page whose one script is polyfill.js has the same, its
 // options read from swf2esConfig, and so do its frames of its own origin,
@@ -448,6 +448,68 @@ if (!jpegXrAbc) {
 }
 writeFileSync(`${site}jpegxr.swf`, bare(jpegXrAbc, 1, "JpegXrImages"));
 writeFileSync(`${site}jpegxr.html`, page(`${origin}/${VERSION}`, ["jpegxr.swf"]));
+
+// That and a SWF whose Flash Worker answers it, in a sandboxed frame. Such a frame has no origin,
+// so the SWFs are in its page, and its console, another process's, is told through the page above.
+const workerLine = "a worker's answer";
+const workerAbc = compileScripts(
+  [
+    {
+      name: "WorkerCdn",
+      source: `package {
+  import flash.display.Sprite;
+  import flash.events.Event;
+  import flash.system.MessageChannel;
+  import flash.system.Worker;
+  import flash.system.WorkerDomain;
+  public class WorkerCdn extends Sprite {
+    private var channel:MessageChannel;
+    public function WorkerCdn() {
+      if (!Worker.current.isPrimordial) {
+        channel = Worker.current.getSharedProperty("answer");
+        channel.send("${workerLine}");
+        return;
+      }
+
+      var worker:Worker = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      channel = worker.createMessageChannel(Worker.current);
+      worker.setSharedProperty("answer", channel);
+      channel.addEventListener(Event.CHANNEL_MESSAGE, function(e:Event):void {
+        trace(channel.receive());
+        worker.terminate();
+      });
+      worker.start();
+    }
+  }
+}`,
+    },
+  ],
+  out,
+).get("WorkerCdn");
+if (!workerAbc) {
+  throw new Error("missing Worker ABC");
+}
+const inline = (abc: Uint8Array, name: string) =>
+  `data:application/x-shockwave-flash;base64,${Buffer.from(bare(abc, 1, name)).toString("base64")}`;
+writeFileSync(
+  `${site}sandboxed-frame.html`,
+  page(`${origin}/${VERSION}`, [
+    inline(workerAbc, "WorkerCdn"),
+    inline(jpegXrAbc, "JpegXrImages"),
+  ]).replace("<script", '<script src="tell.js"></script>\n<script'),
+);
+writeFileSync(
+  `${site}tell.js`,
+  `for (const kind of ["log", "warn", "error"]) {
+  console[kind] = (...args) => parent.postMessage([kind, args.join(" ")], "*");
+}\n`,
+);
+writeFileSync(
+  `${site}sandboxed.html`,
+  `<!doctype html>
+<script>onmessage = ({ data: [kind, text] }) => console[kind](text);</script>
+<iframe sandbox="allow-scripts" src="sandboxed-frame.html" width="400" height="300"></iframe>`,
+);
 const jpegXrWorker = `/${VERSION}/dist/jpegxr-worker.js`;
 
 /** The URL of the build's one chunk that holds `marker`. */
@@ -817,6 +879,29 @@ await check("Flash Workers share memory, on an isolated page, from the package's
     false,
     { page: "cdn-test/workers.html", mounts },
   ),
+);
+
+asked.length = 0;
+await check(
+  "Flash Workers and JPEG XR's thread start in a sandboxed frame, which has no origin",
+  () =>
+    withPage(
+      "onmessage",
+      async (_evaluate, send, fresh, listen) => {
+        const { traces, errors } = await play(
+          fresh,
+          listen,
+          send,
+          (t) => t.includes(workerLine) && t.some((line) => line.startsWith("frames")),
+        );
+        assert.deepEqual(errors, []);
+        assert.ok(asked.includes(`/${VERSION}/dist/worker.js`), asked.join(" "));
+        assert.ok(asked.includes(jpegXrWorker), asked.join(" "));
+        assert.equal(traces.filter((line) => line.startsWith("image")).length, 3, `${traces}`);
+      },
+      false,
+      { page: "cdn-test/sandboxed.html", mounts, isolated: false },
+    ),
 );
 
 await check("microphone worklet loads from the CDN under the documented CSP", () =>

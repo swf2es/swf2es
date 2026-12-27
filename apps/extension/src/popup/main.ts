@@ -15,10 +15,11 @@ const status = find("[role=status]");
 
 /** Shows the switches as they are stored. */
 async function show(): Promise<void> {
-  const { flash, ruffle, off } = await readSettings();
+  const { flash, ruffle, smooth, off } = await readSettings();
   const isOn = site !== null && !off.includes(site);
   input("flash").checked = flash;
   input("ruffle").checked = ruffle;
+  input("smooth").checked = smooth;
   siteSwitch.checked = isOn;
   // What is played by itself needs no button.
   play.hidden = isOn && flash;
@@ -37,6 +38,11 @@ function onChange(box: HTMLInputElement, change: (on: boolean) => Promise<void>)
 for (const name of ["flash", "ruffle"] as const) {
   onChange(input(name), (on) => writeSettings({ [name]: on }));
 }
+
+// The players in open pages hear of it at once, so no page needs loading again.
+input("smooth").addEventListener("change", () =>
+  writeSettings({ smooth: input("smooth").checked }),
+);
 
 if (site !== null && tab?.id !== undefined) {
   const { id } = tab;

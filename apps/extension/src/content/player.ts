@@ -2,7 +2,7 @@
 import type { FetchRequest } from "@swf2es/player";
 import { MAX_NAMED } from "@swf2es/player-hosts/policy";
 import { cssLength, KEPT } from "@swf2es/web/tags";
-import { askWorker } from "../shared/messages.ts";
+import { askWorker, SETTINGS_CHANGED } from "../shared/messages.ts";
 import { Loader } from "./loader.ts";
 import { carry } from "./sockets.ts";
 import type { Attributes } from "./tags.ts";
@@ -99,6 +99,18 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   const { player } = loader;
   const loads = new Map<number, AbortController>();
   const gone = new AbortController();
+  const smooth = () =>
+    askWorker({ kind: "smooth" }).then(
+      (on) => port.postMessage({ kind: "smooth", on }),
+      // The extension was taken away or updated: it stays as it was.
+      () => {},
+    );
+  const onSettings = (message: unknown) => {
+    if (message === SETTINGS_CHANGED) {
+      smooth();
+    }
+  };
+  chrome.runtime.onMessage.addListener(onSettings);
 
   port.onmessage = async ({ data, ports }: MessageEvent<FrameMessage>) => {
     switch (data.kind) {
@@ -158,12 +170,14 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         break;
       case "gone":
         gone.abort();
+        chrome.runtime.onMessage.removeListener(onSettings);
         port.close();
         break;
     }
   };
 
   port.postMessage({ kind: "start", attributes: { ...given, src: loader.src } });
+  smooth();
 }
 
 /** Swaps `element` for a player of what `attributes` tell, if they name an address. */

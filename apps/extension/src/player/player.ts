@@ -17,6 +17,7 @@ import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 /** What the content script says (src/content/player.ts). */
 type Told =
   | { kind: "start"; attributes: Record<string, string> }
+  | { kind: "smooth"; on: boolean }
   | {
       kind?: undefined;
       id: number;
@@ -179,6 +180,11 @@ async function start(attributes: Record<string, string>): Promise<void> {
 function receive({ data }: MessageEvent<Told>): void {
   if (data.kind === "start") {
     void start(data.attributes);
+    return;
+  }
+
+  if (data.kind === "smooth") {
+    configure({ interpolate: data.on });
     return;
   }
 

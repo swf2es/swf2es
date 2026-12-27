@@ -18,7 +18,7 @@ import { chromium, type Page } from "playwright-core";
 import { startRelay } from "../../apps/relay/src/relay.ts";
 import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
-import { input } from "./movies.ts";
+import { input, threads } from "./movies.ts";
 import { type Seen, serve } from "./server.ts";
 
 const GROUPS: readonly string[] = [
@@ -26,6 +26,7 @@ const GROUPS: readonly string[] = [
   "forms",
   "attributes",
   "input",
+  "threads",
   "sites",
   "guard",
   "off",
@@ -59,9 +60,11 @@ const RELAY = 8341;
 const GAME = 8340;
 const extension = fileURLToPath(new URL("../../apps/extension/dist/extension", import.meta.url));
 assert.ok(existsSync(extension), "build it first: pnpm --filter @swf2es/extension build");
+/** The groups that play another movie.swf. */
+const movies: Record<string, (() => Buffer) | undefined> = { input, threads };
 const requests: Seen[] = [];
 const close = serve(PORT, {
-  movie: group === "input" ? input() : undefined,
+  movie: movies[group]?.(),
   seen: (request) => requests.push(request),
 });
 const context = await chromium.launchPersistentContext("", {
@@ -312,6 +315,28 @@ if (group === "flash") {
     await plays("embed");
     await until("another count", async () => (await saves())[0][1] !== before[1]);
   });
+  await test("Smooth Animation, off at first, takes effect in a player that runs", async () => {
+    await plays("embed");
+    /** What @swf2es/web goes by in the player's own page. */
+    const isSmooth = () =>
+      playerFrame()?.evaluate(async () => {
+        const { configuration } = await import(new URL("../swf2es/swf2es.js", location.href).href);
+        return configuration().interpolate === true;
+      });
+    const popup = await openPopup();
+    const box = popup.locator("input[name=smooth]");
+    assert.equal(await box.isChecked(), false);
+    assert.equal(await isSmooth(), false);
+    await box.setChecked(true);
+    await until("it to be on", isSmooth);
+    assert.equal(await popup.locator("#reload").isVisible(), false);
+    // And in one that starts.
+    await plays("embed");
+    await until("it to be on again", isSmooth);
+    await box.setChecked(false);
+    await until("it to be off", async () => (await isSmooth()) === false);
+    await popup.close();
+  });
 } else if (group === "forms") {
   await test("an <object> around an <embed>, base='.'", async () => {
     await plays("object");
@@ -494,6 +519,18 @@ if (group === "flash") {
     assert.deepEqual(sound(), ["sound: suspended"]);
     await press();
     await until("the sound to start", () => sound().includes("sound: running"));
+  });
+} else if (group === "threads") {
+  await test("a SWF has Stage3D, and background workers, in a frame that has no origin", async () => {
+    const told: string[] = [];
+    page.on("console", (message) => told.push(message.text()));
+    await open("embed");
+    await until("Stage3D's green", () => shows(40, 40, [0, 255, 0]));
+    await until("the worker's answer", () => told.includes("a worker's answer"));
+    assert.deepEqual(
+      told.filter((line) => line.startsWith("swf2es:")),
+      [],
+    );
   });
 } else if (group === "sites") {
   const askedOf = (host: string, path: string) =>

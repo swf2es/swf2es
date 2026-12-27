@@ -58,6 +58,10 @@ page can keep its address from its frames. Chrome judges a page script by the
 frame's own address only, so a frame of another site in a page that is off is
 still told of a plug-in.
 
+A third switch, Smooth Animation, is not about pages: each player asks the
+worker for it as it starts and whenever a switch changes, so it takes effect in
+open pages too.
+
 The switches are in `chrome.storage.local`, which is closed to content
 scripts (`setAccessLevel`): a page that took over its own renderer process
 has whatever a content script has.
