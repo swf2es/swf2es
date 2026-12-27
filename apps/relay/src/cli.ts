@@ -61,8 +61,7 @@ const { server } = startRelay({
 server.on("listening", () => {
   console.log("Ready. Leave this running while you play; Ctrl+C stops it.");
   if (port !== PORT || values.token) {
-    const token = values.token ? "?token=<your token>" : "";
-    console.log(`In the extension, set the relay to ws://localhost:${port}/{host}/{port}${token}`);
+    console.log(`swf2es's extension looks for it on port ${PORT}, and gives no token.`);
   }
 });
 

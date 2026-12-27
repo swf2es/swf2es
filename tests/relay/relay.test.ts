@@ -247,10 +247,14 @@ test("a handshake that is none leaves no connection to the server", async (t) =>
   await until("the server's end to close", () => game.clients.size === 0);
 });
 
-test("it tells the extension that it is the relay", async (t) => {
-  const { port } = await relay(t);
+test("it tells the extension that it is the relay, for whom and what it is kept to", async (t) => {
+  const { port } = await relay(t, { allow: ["Game.test"] });
   const response = await fetch(`http://127.0.0.1:${port}/`);
-  assert.deepEqual(await response.json(), { relay: "swf2es" });
+  assert.deepEqual(await response.json(), {
+    relay: "swf2es",
+    extensions: [EXTENSION],
+    allow: ["game.test"],
+  });
   assert.equal(response.headers.get("access-control-allow-origin"), null);
 });
 

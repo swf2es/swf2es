@@ -93,10 +93,11 @@ export function startRelay({
   }
 
   const server = createServer((_request, response) => {
-    // How the extension knows it from another program on the port.
+    // How the extension knows it from another program on the port, and what it may ask of it. No
+    // page may read this, as no header here says so.
     response
       .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ relay: "swf2es" }));
+      .end(JSON.stringify({ relay: "swf2es", extensions, allow: names }));
   });
 
   server.on("upgrade", async (request, client: Duplex, head) => {

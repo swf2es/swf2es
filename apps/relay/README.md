@@ -23,8 +23,8 @@ installed. It is not on npm yet: `package.json` is private.
 | --- | --- |
 | `--extension <id>` | Answer this extension; needed once, and may be repeated. |
 | `--allow <host>` | Reach only this server, or `*.example.com` for a name and all under it. Repeat it for more. A server on the local network must be named so, in full. |
-| `--port <port>` | Listen on another port. The extension then needs `ws://localhost:<port>/{host}/{port}` as its relay. |
-| `--token <secret>` | Ask for `?token=<secret>` at the end of the address. |
+| `--port <port>` | Listen on another port, for another extension: swf2es's looks on 8390 alone. |
+| `--token <secret>` | Ask for `?token=<secret>` at the end of the address, which swf2es's extension does not give. |
 
 ## Protocol
 
@@ -35,8 +35,10 @@ installed. It is not on npm yet: `package.json` is private.
 - Binary messages are the bytes, in both directions. Their boundaries mean
   nothing, as TCP has none. Either side closing closes the other, which
   still gets what was sent before.
-- `GET /` answers `{"relay":"swf2es"}`, by which the extension knows it from
-  another program on that port.
+- `GET /` answers `{"relay":"swf2es","extensions":[...],"allow":[...]}`, by
+  which the extension knows it from another program on that port, whether it
+  is the one it answers, and which servers were named to it. No web page may
+  read that.
 
 This is what `webSocketSocketHost` (`@swf2es/player-hosts/websocket`)
 speaks, so a player of your own can use such a relay as well.
