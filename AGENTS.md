@@ -294,8 +294,8 @@ pnpm --filter @swf2es/extension build | dev   # the Chrome extension (apps/exten
                               # dist/extension, to load unpacked; dev builds it again as its
                               # sources change (after pnpm build)
 node tests/extension/run.ts [group...]   # the built extension in Chrome on pages with Flash tags,
-                              # with Ruffle and across sites (part of pnpm test, which builds it
-                              # first)
+                              # with Ruffle, across sites and with sockets through the relay (part
+                              # of pnpm test, which builds it first)
 node tests/desktop/smoke.ts         # the desktop app in headless Electron: plays, draws, loads, a
                               # socket, a drop (part of pnpm test; skipped without Electron's binary)
 node tests/desktop/raster-threads.ts   # its threads for draws into bitmaps (--raster-threads):

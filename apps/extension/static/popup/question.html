@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>swf2es: let this game connect?</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body class="question">
+    <h1><img src="../icon.svg" alt="" width="24" height="24" />Let this game connect?</h1>
+    <dl>
+      <dt>Game on</dt>
+      <dd id="page"></dd>
+      <dt>Its files from</dt>
+      <dd id="movies"></dd>
+      <dt>Wants to reach</dt>
+      <dd id="server"></dd>
+    </dl>
+    <p>
+      It may then use any port of that server, through your relay. If the game gave up waiting,
+      reload its page.
+    </p>
+    <div>
+      <button type="button" id="block" class="quiet">Block</button>
+      <button type="button" id="allow" disabled>Allow</button>
+    </div>
+    <script type="module" src="./question.js"></script>
+  </body>
+</html>

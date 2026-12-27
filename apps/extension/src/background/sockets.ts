@@ -1,0 +1,170 @@
+// Games' TCP sockets, which a browser has none of, by the relay that the user runs. It connects to
+// whatever public server it is told, so the user is asked about each first, once for a game.
+import { badPort } from "@swf2es/player-hosts/addresses";
+import { webSocketSocketHost } from "@swf2es/player-hosts/websocket";
+import { pieces } from "../shared/messages.ts";
+import { findRelay, RELAY } from "../shared/relay.ts";
+import { type Asked, readAnswer } from "../shared/servers.ts";
+import { SOCKET_PORT, type SocketAnswer, type SocketRequest } from "../shared/sockets.ts";
+import { isLocal, Refused, socketHost } from "./addresses.ts";
+import { movieOrigin, noteRefusal, wasRefused } from "./movies.ts";
+import { onPort, stayAwake } from "./ports.ts";
+
+type Sender = chrome.runtime.MessageSender;
+type Transport = ReturnType<ReturnType<typeof webSocketSocketHost>["connect"]>;
+
+const relay = webSocketSocketHost(
+  (host, port) => `ws://${RELAY}/${encodeURIComponent(host)}/${port}`,
+);
+
+/**
+ * Asks in a window of its own, which no page can cover or click. That stores the answer itself, as
+ * this worker may have been stopped by then; closed without one, it is asked again another time.
+ */
+async function ask(asked: Asked, port: number): Promise<void> {
+  const query = new URLSearchParams({ asked: JSON.stringify(asked), port: String(port) });
+  const window = await chrome.windows.create({
+    url: `popup/question.html?${query}`,
+    type: "popup",
+    width: 440,
+    height: 320,
+  });
+  await new Promise<void>((resolve) => {
+    const closed = (id: number) => {
+      if (id === window?.id) {
+        chrome.windows.onRemoved.removeListener(closed);
+        resolve();
+      }
+    };
+    chrome.windows.onRemoved.addListener(closed);
+  });
+}
+
+// One question at a time.
+let asking: Promise<unknown> = Promise.resolve();
+
+/** Whether the user lets this game reach the server, asked now if never before. */
+function isAllowed(
+  asked: Asked,
+  port: number,
+  sender: Sender,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const answer = asking.then(async () => {
+    const known = await readAnswer(asked);
+    // After a no, a page asks for nothing more until it is loaded again.
+    if (known || signal.aborted || (await wasRefused(sender))) {
+      return known?.isAllowed ?? false;
+    }
+
+    await ask(asked, port);
+    const isAllowed = (await readAnswer(asked))?.isAllowed ?? false;
+    if (!isAllowed) {
+      await noteRefusal(sender);
+    }
+
+    return isAllowed;
+  });
+  asking = answer.catch(() => {});
+  return answer;
+}
+
+/** The host to connect to; throws a Refused unless the relay and the user let this game reach it. */
+async function judge(request: SocketRequest, sender: Sender, signal: AbortSignal): Promise<string> {
+  const host = socketHost(request.host);
+  const { port } = request;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Refused("not a port");
+  }
+
+  // Mail, shells and such: no game's.
+  if (port < 1024 && badPort(port)) {
+    throw new Refused("not a port for games");
+  }
+
+  // "null" is every sandboxed page's: one's answer would be all the others' too.
+  const page = sender.origin;
+  if (!page || page === "null") {
+    throw new Refused("a page without an origin of its own has no sockets");
+  }
+
+  const found = await findRelay();
+  if (!found?.isOurs) {
+    throw new Refused("no relay runs for it: the extension's popup tells how to start one");
+  }
+
+  // The relay judges the address that a name has; what is plainly local is not even asked about.
+  if (isLocal(host) && !found.allow.includes(host)) {
+    throw new Refused(`it is on a local network, and not named to the relay: --allow ${host}`);
+  }
+
+  const movie = request.isNobodys ? null : await movieOrigin(sender, request.player);
+  const origins = [movie, ...request.otherOrigins].map((origin) => origin ?? "unknown");
+  const asked = { page, movies: [...new Set(origins)].sort(), host };
+  if (!(await isAllowed(asked, port, sender, signal))) {
+    throw new Refused("the user did not allow it");
+  }
+
+  return host;
+}
+
+export function serveSockets(): void {
+  onPort(SOCKET_PORT, (port, sender) => {
+    const gone = new AbortController();
+    const sleep = stayAwake();
+    let isAsked = false;
+    let isOpen = false;
+    let socket: Transport | null = null;
+    const answer = (message: SocketAnswer) => {
+      if (!gone.signal.aborted) {
+        port.postMessage(message);
+      }
+    };
+    const end = () => {
+      sleep();
+      port.disconnect();
+    };
+
+    port.onDisconnect.addListener(() => {
+      gone.abort();
+      // What the game sent last still goes out, which this worker stays awake for.
+      socket?.close();
+    });
+    port.onMessage.addListener(async (message: SocketRequest | string) => {
+      if (typeof message === "string") {
+        if (isOpen) {
+          socket?.send(Uint8Array.fromBase64(message));
+        }
+
+        return;
+      }
+
+      if (isAsked) {
+        return;
+      }
+
+      isAsked = true;
+      try {
+        const host = await judge(message, sender, gone.signal);
+        gone.signal.throwIfAborted();
+        socket = relay.connect(host, message.port, {
+          open() {
+            isOpen = true;
+            answer({ kind: "open" });
+          },
+          data(bytes) {
+            for (const piece of pieces(bytes)) {
+              answer({ kind: "data", bytes: piece });
+            }
+          },
+          error: () =>
+            answer({ kind: "error", error: "the relay did not reach it, and says why itself" }),
+          close: end,
+        });
+      } catch (error) {
+        answer({ kind: "error", error: error instanceof Refused ? error.message : String(error) });
+        end();
+      }
+    });
+  });
+}

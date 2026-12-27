@@ -4,12 +4,15 @@ import { MAX_NAMED } from "@swf2es/player-hosts/policy";
 import { cssLength, KEPT } from "@swf2es/web/tags";
 import { askWorker } from "../shared/messages.ts";
 import { Loader } from "./loader.ts";
+import { carry } from "./sockets.ts";
 import type { Attributes } from "./tags.ts";
 
 type FrameMessage =
   | { kind: "load"; id: number; request: FetchRequest }
   | { kind: "abort"; id: number }
   | { kind: "policy"; url: string }
+  /** A SWF's socket, which the port that comes with this is for. */
+  | { kind: "socket"; host: string; port: number }
   /** Told before the SWF is given the first of its saves. */
   | { kind: "reads-saves" }
   | { kind: "save"; key: string; bytes: Uint8Array | null }
@@ -97,7 +100,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   const loads = new Map<number, AbortController>();
   const gone = new AbortController();
 
-  port.onmessage = async ({ data }: MessageEvent<FrameMessage>) => {
+  port.onmessage = async ({ data, ports }: MessageEvent<FrameMessage>) => {
     switch (data.kind) {
       case "load": {
         const abort = new AbortController();
@@ -129,6 +132,9 @@ function serve(port: MessagePort, given: Record<string, string>): void {
       }
       case "abort":
         loads.get(data.id)?.abort();
+        break;
+      case "socket":
+        carry(ports[0], { ...loader.asker, host: data.host, port: data.port }, gone.signal);
         break;
       case "policy":
         // As many as the worker reads.

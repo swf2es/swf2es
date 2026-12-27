@@ -24,8 +24,9 @@ what a part is told by a less trusted one is checked again.
   extension's own origin and does little: it hands the player its port,
   keeps it from leaving, and opens what it opens in new windows.
 - **The background worker** (`src/background`) makes the requests to other
-  sites, by its host permissions, after judging each. It keeps the saves, and
-  tells the content script what of a page to play.
+  sites, by its host permissions, after judging each, and has SWFs' sockets
+  relayed. It keeps the saves, and tells the content script what of a page to
+  play.
 - **Page scripts**, among the page's own (`world: "MAIN"`): the browser
   build's `plugin.js`, which lists the Flash plug-in, and
   `src/page/ruffle.ts`, which notes what Ruffle is asked to play. The worker
@@ -34,10 +35,12 @@ what a part is told by a less trusted one is checked again.
 
 The player talks to the content script over one MessagePort, and the content
 script to the worker by messages, a `chrome.runtime` port for each request
-among them, closed with it. The frame passes what the player asks: a load, a
-save. It never names who it is; the content script knows which movie it made
-the frame for, and Chrome tells the worker which page a message is from. What
-either could do once taken over is listed [below](#what-is-left).
+and each socket among them, closed with it. The frame passes what the player
+asks: a load, a save, a socket. Chrome tells neither end of a MessagePort
+that the other is gone, so each says so itself. The frame never names who it
+is; the content script knows which movie it made the frame for, and Chrome
+tells the worker which page a message is from. What either could do once
+taken over is listed [below](#what-is-left).
 
 ## Which pages
 
@@ -238,12 +241,46 @@ the window. The switches are the same in both.
 
 ## Sockets
 
-There are none yet: an extension has no raw TCP, and `flash.net.Socket` and
-`XMLSocket` fail as in the web player without a relay.
+An extension has no raw TCP. `flash.net.Socket` and `XMLSocket` go through a
+[relay](../../apps/relay/README.md) that the user runs on the same computer:
+the worker opens one WebSocket to `ws://127.0.0.1:8390` for each, by
+`webSocketSocketHost`, as the web player does with a relay of its page's. That
+address is the only one the pages' Content-Security-Policy has for
+WebSockets, and the only one looked at. The popup tells whether the relay
+runs, and the command that starts it for this copy of the extension.
+`SecureSocket` is not supported.
+
+The relay reaches any public server it is told to, so before each socket the
+worker goes through these, and the SWF is told no more than that it failed:
+
+1. The host is a name or an address and nothing else, and the port none of
+   mail or shells.
+2. The page has an origin of its own. `null` is every sandboxed page's, and
+   one's answer would be all the others' too.
+3. The relay runs, and for this extension.
+4. A host that is plainly on a local network was named to the relay
+   (`--allow`), which tells what was. What address a name has, the relay
+   judges, as it is the one to connect.
+5. The user lets the SWF reach the host.
+
+The user is asked once for the page's site, the sites the SWF and those it
+loaded came from, and the host, on any port. That is in a window of the
+extension's own, which no page can cover, and where Allow works only after a
+moment, as a click or a key meant for the game may land there. Flash Player
+asked the server instead, for a policy file: here the user's answer stands in
+its place. One question is shown at a time; after a no, or a window closed,
+the page asks no more until it is loaded again. That window writes the answer
+itself, into an IndexedDB of the extension's own, where the popup lists it to
+be forgotten: the worker may have been stopped, and a game may have given up,
+as an XMLSocket does after 20 seconds, but the next visit finds it. An
+incognito window asks for itself, and its answers go with it.
+
+What a SWF sent before it closed its socket still goes out, to a slow server
+too, and what the server sent before it closed comes in first.
 
 Chrome stops an extension's worker 30 seconds after its last event, a slow
-server or not. While a request is open the worker calls a cheap API every 20
-seconds. A debugger attached to the worker hides this, and Playwright attaches
+server or not. While a request or a socket is open the worker calls a cheap
+API every 20 seconds. A debugger attached to the worker hides this, and Playwright attaches
 one, so the tests do not show it; it was checked without one, with a server
 that took 38 seconds to answer.
 
@@ -259,6 +296,9 @@ the ways out of the frame:
 - The player says whether it asks for something to show, which may come from
   anywhere, or for data. So it could read any public file, as somebody
   without cookies would, and pass on what the movie knows in the address.
+- It reaches by sockets the servers that the user let this movie reach on this
+  site, on any port, and may have the user asked about others until one is
+  refused.
 - `<link rel="preconnect">` opens a connection, and `<link rel="prerender">`
   has Chrome send a GET, with the cookies a link on another site would bring,
   to any address, a local one among them. Neither is closed by a policy, and
@@ -266,7 +306,8 @@ the ways out of the frame:
 
 What a page could do that took over its own renderer process, where its
 content script runs: read and write its own origin's saves, which are no
-secret to it; and be any site that serves a SWF, by having the worker load
+secret to it; use the sockets that the user allowed a movie on it; and be any
+site that serves a SWF, by having the worker load
 that one as a movie. It then has that site's saves, and reads what policy files
 grant that site, without cookies. What would close this is a way from the
 worker to the frame that does not lead through the page's process.
@@ -299,4 +340,5 @@ among them, that could be shipped by mistake.
 as several sites: `*.test` names this machine, and
 `--ip-address-space-overrides` has Chrome take some of its ports for public
 ones. Its SWFs are written byte by byte (`movies.ts`), but for one in AS3
-that ASC compiles in the oracle's container.
+that ASC compiles in the oracle's container. Its sockets go through the relay
+itself, to a game server of the tests'.

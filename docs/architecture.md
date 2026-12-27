@@ -43,7 +43,7 @@ topic each:
 - [The desktop app](architecture/desktop.md): its page, sandbox,
   network, files, settings and sockets.
 - [The browser extension](architecture/extension.md): its parts and what
-  each is trusted with, loading by Flash's rules, saves.
+  each is trusted with, loading by Flash's rules, saves, sockets.
 - [The demo site](architecture/site.md): the player and the guide on
   GitHub Pages, built by Astro and Starlight.
 - [Testing against oracles](architecture/testing.md): avmshell, Flash as

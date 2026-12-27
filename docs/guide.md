@@ -2393,7 +2393,9 @@ pnpm --filter @swf2es/desktop start movie.swf
 The Chrome extension plays the Flash on websites that still have it: their
 old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
 play with Ruffle. The popup also turns it off for a site, and plays a page of
-such a site once. It is in no store yet;
+such a site once. Online games reach their servers through a small relay that
+you run, for which the popup has the command, and each server only once you
+allow it. It is in no store yet;
 [its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
 how to build it and load it into Chrome.
 

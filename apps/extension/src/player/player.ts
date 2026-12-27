@@ -1,10 +1,17 @@
 // Runs in the sandboxed frame, which has no extension API, no storage, an origin of its own and no
 // way to the network: what the player loads and saves goes through the content script, over the
-// one port it gives.
+// one port it gives, and what a SWF's sockets carry over one for each.
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
-import type { FetchHost, FetchResult, OpenPage, SharedObjectStorage } from "@swf2es/player";
+import type {
+  FetchHost,
+  FetchResult,
+  OpenPage,
+  SharedObjectStorage,
+  SocketHost,
+} from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
+import type { SocketTold } from "../content/sockets.ts";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 
 /** What the content script says (src/content/player.ts). */
@@ -97,8 +104,38 @@ const storage: SharedObjectStorage = {
   },
 };
 
+/** flash.net.Socket and XMLSocket. */
+const sockets: SocketHost = {
+  connect(host, number, events) {
+    const { port1: socket, port2 } = new MessageChannel();
+    socket.onmessage = ({ data }: MessageEvent<SocketTold>) => {
+      switch (data) {
+        case "open":
+          events.open();
+          break;
+        case "error":
+          events.error("Error #2031: Socket Error.");
+          break;
+        case "close":
+          events.close();
+          break;
+        default:
+          events.data(data, true);
+      }
+    };
+    port?.postMessage({ kind: "socket", host, port: number }, [port2]);
+    return {
+      // Of its own, as a view would be sent with all that is behind it.
+      send: (bytes) => socket.postMessage(bytes.slice()),
+      // As a message, as Chrome does not tell the other end that a port was closed.
+      close: () => socket.postMessage(null),
+    };
+  },
+};
+
 configure({
   cache: false,
+  sockets,
   storage,
   fetch: load,
   loadPolicyFile: (url) => tell({ kind: "policy", url: String(url) }),

@@ -15,6 +15,7 @@ import {
   poster,
   postOpener,
   reader,
+  socket,
   sound,
   teller,
 } from "./movies.ts";
@@ -177,6 +178,14 @@ const pages = ({
     ),
   ],
   "movie-redirected": [embed(`${granting}/movie-closed`)],
+  // Its query is the FlashVars.
+  socket: [
+    `<script>document.write('${embed("/media/socket.swf", 'flashvars="VARS"')}'
+      .replace("VARS", location.search.slice(1)))</script>`,
+  ],
+  "socket-sandboxed": [
+    `<iframe sandbox="allow-scripts" src="/socket?host=game.test&amp;port=8340&amp;say=ping"></iframe>`,
+  ],
   // A page that lies in wait for the player's channel, by the frame's old name and by its element.
   hostile: [
     `<script>
@@ -255,6 +264,7 @@ export function serve(
     "media/loader.swf": loader,
     "media/keeper.swf": keeper,
     "media/teller.swf": teller,
+    "media/socket.swf": socket,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
     "media/poster.swf": poster,

@@ -26,6 +26,22 @@ applies to pages loaded after it. What a SWF saves, a saved game above all, is
 kept as Flash kept it, up to a megabyte for a site; in an incognito window,
 where Chrome lets extensions in if you say so, until that window is closed.
 
+## Online games
+
+A browser cannot reach a game's server by itself (`Socket`, `XMLSocket`). A
+[small relay](../relay/README.md) on your computer does it for the extension.
+**Online games** in the popup tells whether it runs, and has the command that
+starts it, with this copy's id in it, to run in a checkout:
+
+```sh
+pnpm --filter @swf2es/relay start --extension <id>
+```
+
+The first time a game wants to reach a server, a window asks you. The answer
+holds for that game on that site, and the popup lists it, to be forgotten. A
+server on your own network is reached only if you name it to the relay too:
+`--allow <host>`, which then reaches no other but those you name.
+
 ## Install
 
 It is in no store yet. From a checkout:
@@ -42,8 +58,7 @@ reload the extension there.
 ## What does not work yet
 
 - The page and the SWF cannot call each other (`ExternalInterface`).
-- Sockets (`Socket`, `XMLSocket`, `SecureSocket`), which a browser cannot
-  open by itself: a SWF is told its connection failed.
+- `SecureSocket`, and a relay at another address than the popup's.
 - The camera and the microphone, which the player's frame is not given.
 - A SWF on another machine of a local network than the page's own.
 - SWFs of two sites in one movie, where the first has read its saves or data
@@ -69,11 +84,11 @@ starts and when that changes: `pnpm build` makes it.
 
 | | |
 | --- | --- |
-| `src/content` | finds Flash, puts the frame in its place, loads and saves for it |
+| `src/content` | finds Flash, puts the frame in its place, loads, saves and has sockets for it |
 | `src/player` | in the frame: the player, sandboxed, and what stands around it |
-| `src/background` | loads from other sites, keeps the saves, registers the page scripts |
+| `src/background` | loads from other sites, has sockets relayed, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
-| `src/popup` | the popup |
+| `src/popup` | the popup, and the window that asks about a game's server |
 | `static` | copied as it is: the manifest, the icon, the pages and their styles |
 | `build.ts` | puts it all together, with the browser build, by Rspack |
 
@@ -83,6 +98,6 @@ How it holds together, and what each part may be trusted with, is in
 ## Releasing
 
 Nothing packs or publishes it yet: a release is a zip of `dist/extension`.
-An extension's storage, what SWFs saved in it, goes with its id: an unpacked
-copy's comes from its folder's path, and the Chrome Web Store gives an item
-one of its own.
+An extension's storage, what SWFs saved in it, goes with its id, and so does
+the relay's `--extension`: an unpacked copy's comes from its folder's path, and
+the Chrome Web Store gives an item one of its own.
