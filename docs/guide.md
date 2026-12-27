@@ -2086,14 +2086,6 @@ Continue with [playback and settings](#desktop-playback-and-settings),
 [command-line options](#desktop-command-line-options), or
 [troubleshooting](#desktop-troubleshooting).
 
-## Play the Flash on websites
-
-The Chrome extension plays the Flash on websites that still have it: their
-old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
-play with Ruffle. It is in no store yet;
-[its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
-how to build it and load it into Chrome.
-
 ## Desktop playback and settings
 
 The View menu controls how the player looks and draws. Menu choices such
@@ -2394,6 +2386,15 @@ In a checkout of the repository the app runs from its sources:
 pnpm build
 pnpm --filter @swf2es/desktop start movie.swf
 ```
+
+## Play the Flash on websites
+
+The Chrome extension plays the Flash on websites that still have it: their
+old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
+play with Ruffle. The popup also turns it off for a site, and plays a page of
+such a site once. It is in no store yet;
+[its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
+how to build it and load it into Chrome.
 
 ## Play an AIR application in a page
 

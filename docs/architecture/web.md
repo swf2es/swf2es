@@ -1,10 +1,10 @@
 # The web embedding
 
 `@swf2es/web` (`packages/web`) plays SWFs on any page, as Flash's plug-in
-did and a browser extension will: a custom element, `<swf2es-player>`,
-defined as the module loads, a function that swaps a page's Flash tags
-for it, and a configuration the page sets once. It depends on the player
-and on player-hosts, whose WebSocket relay carries flash.net.Socket.
+did: a custom element, `<swf2es-player>`, defined as the module loads, a
+function that swaps a page's Flash tags for it, and a configuration the page
+sets once. It depends on the player and on player-hosts, whose WebSocket
+relay carries flash.net.Socket.
 
 The element (`element.ts`) takes an `<embed>`'s attributes, read as
 Flash read them in `attributes.ts`: `src`,
@@ -600,18 +600,22 @@ Not done: a `javascript:` URL from navigateToURL never runs, allowed or not; and
 the element. Nor can a page give the element modules compiled ahead of
 time yet: its only cache is `cache`'s IndexedDB.
 
-## A browser extension, later
+## In a browser extension
 
 A content script's isolated world has no registry (above), so the element
-must be defined in the page's main world, where the page's
-Content-Security-Policy applies to it. The player evaluates the modules it
+cannot be defined there. In the page's main world the page's
+Content-Security-Policy applies to it: the player evaluates the modules it
 compiles with `new Function` (on JavaScriptCore, as Blob URLs' scripts
-where `blob:` is allowed, else by `Function` too),
-and codegen is WebAssembly, so a page needs `'unsafe-eval'` and
-`'wasm-unsafe-eval'` in its script-src, which an extension cannot lift for
-the page, unless every module is compiled ahead of time and imported (see
-[Pages without 'unsafe-eval'](modules.md#pages-without-unsafe-eval)). A page
-with `object-src 'none'` had no Flash tags that worked, but replaceFlash
+where `blob:` is allowed, else by `Function` too), and codegen is
+WebAssembly, so a page needs `'unsafe-eval'` and `'wasm-unsafe-eval'` in its
+script-src, unless every module is compiled ahead of time and imported (see
+[Pages without 'unsafe-eval'](modules.md#pages-without-unsafe-eval)). So
+[the browser extension](extension.md) defines it in a sandboxed page of its
+own, which it frames where the tag was, and shares with this package the
+reading of a tag (`@swf2es/web/tags`), which imports nothing of the player.
+
+An extension that did define it among the page's scripts should know that a
+page with `object-src 'none'` had no Flash tags that worked, but replaceFlash
 swaps them all the same. And under a CSP without eval, inline-function
 calls come to nothing, but a call by a path still reaches any function
 a global path names, `eval` itself among them: script access is the

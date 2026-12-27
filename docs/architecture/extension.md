@@ -93,6 +93,17 @@ the content script has not come for it in five seconds, Ruffle plays it. The
 page can write that attribute too, which gains it nothing: it could have
 written a Flash tag.
 
+## What the browser gives the frame
+
+Being sandboxed, the frame has an origin that no list names, so its `allow`
+gives a feature to any (`fullscreen *`), or it would have none: sound without
+a press once the page may, full screen, gamepads. Chrome refuses such a frame
+the async Clipboard API whatever `allow` says, and the player then copies with
+`document.execCommand("copy")`. Full screen still takes the tag's
+`allowfullscreen="true"`, as Flash's did. A page that calls `focus()` on its
+movie, to give it the keys, reaches the player: the shadow root delegates its
+focus to the frame, and the frame's window to the element.
+
 ## Loading
 
 Flash's rules decide, by `@swf2es/player-hosts`' policy code, as in the
@@ -197,4 +208,5 @@ among them, that could be shipped by mistake.
 `tests/extension` plays pages in the forms sites have in the pinned Chrome,
 as several sites: `*.test` names this machine, and
 `--ip-address-space-overrides` has Chrome take some of its ports for public
-ones. Its SWFs are written byte by byte (`movies.ts`).
+ones. Its SWFs are written byte by byte (`movies.ts`), but for one in AS3
+that ASC compiles in the oracle's container.

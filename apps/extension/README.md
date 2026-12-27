@@ -23,7 +23,7 @@ plays what the page has until you leave it, and changes no switch.
 With Flash on, a site's Flash tags are played by swf2es even where the site
 has Ruffle, which leaves them alone once it finds a Flash plug-in. A change
 applies to pages loaded after it. What a SWF saves, a saved game above all, is
-kept as Flash kept it.
+kept as Flash kept it, up to a megabyte for a site.
 
 ## Install
 
@@ -43,8 +43,8 @@ reload the extension there.
 - The page and the SWF cannot call each other (`ExternalInterface`).
 - Sockets (`Socket`, `XMLSocket`, `SecureSocket`), which a browser cannot
   open by itself: a SWF is told its connection failed.
-- Full screen, sound and the keyboard are the player's own and have no test
-  here.
+- The camera and the microphone, which the player's frame is not given.
+- A SWF on another machine of a local network than the page's own.
 - Firefox.
 
 ## Develop
