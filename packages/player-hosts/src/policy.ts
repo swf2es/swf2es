@@ -292,7 +292,13 @@ function secureOf(value: string | undefined): boolean | null {
  * a NUL, which is not part of it. Rules without a domain are dropped.
  */
 export function parsePolicy(text: string): Policy | null {
-  const children = rootChildren(text.replace(/\0+$/, ""));
+  // Not by /\0+$/, which takes quadratic time on NULs that something follows.
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0) {
+    end--;
+  }
+
+  const children = rootChildren(text.slice(0, end));
   if (!children) {
     return null;
   }

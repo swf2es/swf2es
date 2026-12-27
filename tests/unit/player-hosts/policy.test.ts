@@ -87,6 +87,13 @@ test("a policy is a well-formed document whose root is cross-domain-policy", () 
     )?.access.length,
     1,
   );
+  // A megabyte of them, whoever answers with it, is trimmed at once: a regular expression's
+  // quadratic time took minutes.
+  const nuls = "\0".repeat(1024 * 1024);
+  const started = performance.now();
+  assert.ok(parsePolicy(`<cross-domain-policy/>${nuls}`));
+  assert.equal(parsePolicy(`${nuls}x`), null);
+  assert.ok(performance.now() - started < 10_000);
   // Entities in attributes, and an element nested deeper is no rule.
   assert.deepEqual(
     parsePolicy(
