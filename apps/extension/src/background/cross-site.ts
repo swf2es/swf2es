@@ -205,9 +205,10 @@ async function serve(
   });
   let from: URL;
   try {
-    // What a redirect led to is read only as if asked for itself.
+    // What a redirect led to is read only as if asked for itself, on the same site too: a policy
+    // file elsewhere than at the root is for the files beside and below it alone.
     from = publicUrl(response.url);
-    if (from.origin !== url.origin) {
+    if (from.href !== url.href) {
       await judge(from, origins, request);
     }
   } catch (error) {

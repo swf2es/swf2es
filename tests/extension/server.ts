@@ -297,6 +297,21 @@ export function serve(
           location: `${name === "to-local" ? sites(port).local : sites(port).closed}/vars.txt`,
         })
         .end();
+    } else if (name === "open/policy.xml") {
+      send(
+        "text/xml",
+        '<cross-domain-policy><allow-access-from domain="*"/></cross-domain-policy>',
+      );
+    } else if (name === "open/vars.txt" || name === "private/vars.txt") {
+      send("text/plain", "ok=1");
+    } else if (name === "open/to-private") {
+      response.writeHead(302, { location: "/private/vars.txt" }).end();
+    } else if (name === "crossdomain.xml" && host === "closed.test") {
+      // Grants nothing itself, and lets other files of the site.
+      send(
+        "text/xml",
+        '<cross-domain-policy><site-control permitted-cross-domain-policies="all"/></cross-domain-policy>',
+      );
     } else if (name === "crossdomain.xml" && (host === "granting.test" || host === "local.test")) {
       const domain = host === "local.test" ? "*" : "page.test";
       send(

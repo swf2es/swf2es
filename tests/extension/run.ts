@@ -781,6 +781,17 @@ if (group === "flash") {
     assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "movie" })).read, false);
     assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "data" })).read, false);
   });
+  await test("and reads what a named policy file grants, and not what a redirect from there leads to", async () => {
+    await takeOver("embed");
+    await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    await tell({ kind: "policy", url: `${there}/open/policy.xml` });
+    const reads = async (path: string) =>
+      (await ask({ url: `${there}/${path}`, purpose: "data" })).read;
+    assert.equal(await reads("open/vars.txt"), true);
+    assert.equal(await reads("private/vars.txt"), false);
+    assert.equal(await reads("open/to-private"), false);
+    assert.ok(requests.some((r) => r.path === "/private/vars.txt"));
+  });
   await test("and reads an answer without an end up to its limit, and asks for it once", async () => {
     await takeOver("embed");
     await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
