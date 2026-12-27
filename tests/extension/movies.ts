@@ -1,4 +1,4 @@
-// The SWFs the tests play, in ActionScript 1 but for one. What one does is told by what it then
+// The SWFs the tests play, in ActionScript 1 but for two. What one does is told by what it then
 // asks of the test server.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -127,12 +127,17 @@ export const poster = movie(
 
 /**
  * scripts/Input.as, which does what AVM1 here cannot yet, full screen and the clipboard. Compiled
- * when asked for, as two groups at once would be in each other's way.
+ * when asked for, in a folder of its own, as two groups at once would be in each other's way.
  */
-export function input(): Buffer {
+export const input = () => compiled("Input");
+
+/** Has a Stage3D context and a background worker (scripts/Threads.as). */
+export const threads = () => compiled("Threads");
+
+function compiled(name: string): Buffer {
   const here = fileURLToPath(new URL(".", import.meta.url));
-  const source = readFileSync(`${here}scripts/Input.as`, "utf8");
-  const abc = compileScripts([{ name: "Input", source }], `${here}out`).get("Input") as Uint8Array;
+  const source = readFileSync(`${here}scripts/${name}.as`, "utf8");
+  const abc = compileScripts([{ name, source }], `${here}out/${name}`).get(name) as Uint8Array;
   return Buffer.from(
     w.swf({
       width: 200,
@@ -142,7 +147,7 @@ export function input(): Buffer {
         w.fileAttributes(true),
         w.backgroundColor(0x0033cc),
         w.doAbc(abc),
-        w.symbolClass([[0, "Input"]]),
+        w.symbolClass([[0, name]]),
         w.showFrame(),
         w.end(),
       ],
