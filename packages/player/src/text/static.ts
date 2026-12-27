@@ -99,6 +99,7 @@ function outlineOf(glyph: Glyph): Path[] {
       lines: [],
       records: glyph.records,
       nonZero: true,
+      strokes: null,
       truncated: false,
     };
     contours = shapeLayers(shape).flatMap((layer) => layer.fills.flatMap((f) => f.contours));

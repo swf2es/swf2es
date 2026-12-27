@@ -184,12 +184,16 @@ export class Playback {
   ): Promise<Playback> {
     // The view makes its own tessellator, and throws where the page cannot run the render module.
     const { RenderView } = await import("@swf2es/player/scene");
+    // The canvas the size it is shown at from the start: a SWF's stage may be tens of thousands
+    // of pixels wide, far more than the element shows or a canvas may be.
+    const { scale, salign, wmode } = look();
+    const shown = fitted(player, box, scale, salign, devicePixelRatio || 1).view;
     const view = new RenderView({
-      width: player.width,
-      height: player.height,
-      resolution: 1,
+      width: Math.max(1, shown.width),
+      height: Math.max(1, shown.height),
+      resolution: shown.resolution,
       background: player.background,
-      transparent: look().wmode === "transparent",
+      transparent: wmode === "transparent",
       bitmapResolution: configuration().bitmapResolution,
       drawer: configuration().drawer,
     });
@@ -542,27 +546,10 @@ export class Playback {
     const stageWidth = noScale ? (rect?.width ?? this.box.clientWidth) : this.player.width;
     const stageHeight = noScale ? (rect?.height ?? this.box.clientHeight) : this.player.height;
     this.dpr = devicePixelRatio || 1;
-    const placed = place(
-      this.player.width || 1,
-      this.player.height || 1,
-      this.box.clientWidth,
-      this.box.clientHeight,
-      mode,
-      align,
-      this.dpr,
-    );
+    const { placed, view: whole } = fitted(this.player, this.box, mode, align, this.dpr);
     const view = rect
       ? sourceViewport(rect, this.box.clientWidth, this.box.clientHeight, this.dpr)
-      : viewport(
-          this.player.width || 1,
-          this.player.height || 1,
-          this.box.clientWidth,
-          this.box.clientHeight,
-          mode,
-          placed,
-          this.player.originX,
-          this.player.originY,
-        );
+      : whole;
     const canvas = this.view.canvas;
     canvas.style.left = `${view.css.x}px`;
     canvas.style.top = `${view.css.y}px`;
@@ -638,6 +625,31 @@ export class Playback {
     this.view.destroy();
     this.view.canvas.remove();
   }
+}
+
+/** Where `player`'s stage goes in `box`, and what of it the canvas shows there. */
+function fitted(
+  player: Player,
+  box: HTMLElement,
+  mode: ScaleMode,
+  align: string | null,
+  dpr: number,
+): { placed: Placement; view: Viewport } {
+  const width = player.width || 1;
+  const height = player.height || 1;
+  const { clientWidth, clientHeight } = box;
+  const placed = place(width, height, clientWidth, clientHeight, mode, align, dpr);
+  const view = viewport(
+    width,
+    height,
+    clientWidth,
+    clientHeight,
+    mode,
+    placed,
+    player.originX,
+    player.originY,
+  );
+  return { placed, view };
 }
 
 /** Where the whole stage lies in the box when `view` shows `rect` of it: Stage3D's layers are placed by the stage. */

@@ -146,6 +146,7 @@ export function glyphShape(glyph: Glyph): Parameters<typeof shapeLayers>[0] {
     lines: [],
     records: glyph.records,
     nonZero: true,
+    strokes: null,
     truncated: false,
   };
 }

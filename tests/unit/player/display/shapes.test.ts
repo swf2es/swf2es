@@ -38,6 +38,7 @@ function joined(edges: [number, number, number, number, number?, number?][]): nu
     lines: [],
     records,
     nonZero: false,
+    strokes: null,
     truncated: false,
   };
 
