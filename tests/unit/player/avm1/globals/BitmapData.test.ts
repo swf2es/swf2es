@@ -221,6 +221,75 @@ test("perlinNoise drops a base's sign and stitches each frequency by its own siz
   );
 });
 
+test("a rect and a point are their own fields as stored: no getter is called, and none inherited", async () => {
+  // Flash Player 32, a red bitmap's 2 by 2 pixels copied into 3 by 3 clear ones.
+  const setups = `function inherits(o) { var i = {}; i.__proto__ = o; return i; }
+function gets(o) { var g = {}; for (var n in o) { g.addProperty(n, function() { trace("called"); return 1; }, null); } return g; }
+var o = {x: 0, y: 0};
+function copy(rect, point) {
+  var b = new BitmapData(3, 3, true, 0);
+  var r = b.copyPixels(new BitmapData(3, 3, false, 0xFF0000), rect, point);
+  var c = b.getColorBoundsRect(0xFFFFFFFF, 0, false);
+  trace(r + " " + c.x + " " + c.y + " " + c.width + " " + c.height);
+}
+`;
+  const two = "{x: 0, y: 0, width: 2, height: 2}";
+  assert.deepEqual(
+    await run(`${setups}copy(${two}, {x: 1, y: 1}); copy(inherits(${two}), o); copy(gets(${two}), o);
+copy({x: NaN, y: 0, width: 2, height: 2}, o); copy({x: 0, y: 0, width: 10000000000, height: 2}, o);
+copy({x: 0.9, y: 0, width: 1.9, height: 2}, o); copy(${two}, inherits({x: 1, y: 1})); copy(${two}, gets({x: 1, y: 1}));
+copy(${two}, {x: 1}); copy(${two}, {x: NaN, y: 0}); copy(${two}, {x: 1.9, y: 0});`),
+    [
+      "0 1 1 2 2",
+      "-4 0 0 0 0",
+      "0 0 0 0 0",
+      "0 0 0 0 0",
+      "0 0 0 0 0",
+      "0 0 0 1 2",
+      "0 0 0 2 2",
+      "0 0 0 0 0",
+      "0 0 0 2 2",
+      "0 0 0 0 0",
+      "0 1 0 2 2",
+    ],
+  );
+});
+
+test("a rect ends at its x, whole, and its width as given, whole again", async () => {
+  // Flash Player 32: x and width, the pixels threshold takes and generateFilterRect's rect.
+  assert.deepEqual(
+    await run(`var b = new BitmapData(4, 4), rects = [[3, -1.5], [3.9, -1.1], [0.9, 1.9], [-1, 0.5], [NaN, 2147483651]];
+for (var i = 0; i < rects.length; i++) {
+  var r = {x: rects[i][0], y: 0, width: rects[i][1], height: 1};
+  var g = b.generateFilterRect(r, new flash.filters.ColorMatrixFilter());
+  trace(b.threshold(b, r, {x: 0, y: 0}, ">=", 0, 0) + " " + g.x + " " + g.width);
+}`),
+    ["2 134217727 0", "2 134217727 0", "1 0 1", "0 0 0", "0 0 3"],
+  );
+});
+
+test("hitTest: another bitmap's threshold is 1 left out, and 0 given as undefined", async () => {
+  // Flash Player 32: against a clear pixel and one of alpha 1.
+  assert.deepEqual(
+    await run(`var a = new BitmapData(1, 1), o = {x: 0, y: 0};
+var clear = new BitmapData(1, 1, true, 0), faint = new BitmapData(1, 1, true, 0x01000000);
+trace(a.hitTest(o, 255, clear) + " " + a.hitTest(o, 255, clear, o) + " " + a.hitTest(o, 255, clear, o, undefined));
+trace(a.hitTest(o, 255, faint) + " " + a.hitTest(o, 255, faint, o) + " " + a.hitTest(o, 255, faint, o, 2));`),
+    ["false false true", "true true false"],
+  );
+});
+
+test("draw takes a path from the code's target, and no other value that makes a string", async () => {
+  assert.deepEqual(
+    await run(`mc.createEmptyMovieClip("inner", 1);
+function draws(what) { return made(true).draw(what); }
+trace([draws("mc"), draws("/mc"), draws("_root.mc.inner"), draws("mc/inner"), draws("_level0:mc"), draws("mc/.."), draws("/")]);
+trace([draws(""), draws("."), draws(".."), draws(".mc"), draws("missing"), draws(new String("mc")), draws(5)]);
+tellTarget("mc") { trace(_root.made(true).draw("inner") + " " + _root.made(true).draw("mc")); }`),
+    ["0,0,0,0,0,0,0", "-2,-2,-2,-2,-2,-2,-2", "0 -2"],
+  );
+});
+
 test("the channels are plain properties of BitmapData", async () => {
   assert.deepEqual(
     await run(

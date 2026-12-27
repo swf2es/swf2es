@@ -8,6 +8,7 @@ import {
   decompose3D,
   determinant3D,
   interpolate3D,
+  interpolateAir3D,
   invert3D,
   multiply3D,
   type Orientation,
@@ -140,6 +141,8 @@ export function matrix3DNatives(s: Scripting): avm2.Natives {
       pivot === null || pivot === undefined ? [0, 0, 0] : read3D(pivot as AsObject),
       s.rt.swfVersion >= 13,
     );
+
+  const interpolate = s.air ? interpolateAir3D : interpolate3D;
 
   class Matrix3DNatives {
     declare $matrix3D: Float32Array;
@@ -423,13 +426,13 @@ export function matrix3DNatives(s: Scripting): avm2.Natives {
 
     interpolateTo(to: Value, percent: Value): void {
       const target = data(nonNull(to, "toMat"));
-      data(this).set(interpolate3D(data(this), target, s.rt.toNumber(percent)));
+      data(this).set(interpolate(data(this), target, s.rt.toNumber(percent)));
     }
 
     static interpolate(from: Value, to: Value, percent: Value): AsObject {
       const a = data(nonNull(from, "fromMat"));
       const b = data(nonNull(to, "toMat"));
-      return matrix3D(interpolate3D(a, b, s.rt.toNumber(percent)));
+      return matrix3D(interpolate(a, b, s.rt.toNumber(percent)));
     }
   }
 

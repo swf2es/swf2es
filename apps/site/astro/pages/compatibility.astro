@@ -7,13 +7,11 @@ import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { PACKAGE_LEVEL } from "../../compatibility.ts";
 import { base, compatibility, facts, number, percent, url } from "../site.ts";
 
-const { tamarin, corpus, api, groups } = compatibility;
+const { tamarin, corpus, api } = compatibility;
 const { build, blob } = facts;
 const source = (path: string) => `${blob}${path}`;
 
 const bar = (done: number, of: number) => `--done: ${of === 0 ? 0 : (100 * done) / of}%`;
-/** Members a group of unimplemented natives leaves missing, or none once the group is gone. */
-const natives = (group: string) => groups[group]?.natives ?? 0;
 const varyingClause =
   tamarin.varying.length > 0
     ? `, and ${tamarin.varying.length} because swf2es' result varies from run to run`
@@ -30,12 +28,12 @@ const SUITES: Record<string, string> = {
 const AREAS: Record<string, string> = {
   avm1: "ActionScript 1 and 2 (AVM1)",
   avm2: "ActionScript 3 (AVM2)",
+  import_assets: "Imported assets",
+  mixed_avm: "AS3 and AVM1 together",
   timeline: "Timelines",
 };
 const GROUPS: Record<string, string> = {
-  textEngine: "The Flash Text Engine",
   media: "Streaming media",
-  stage3D: "Stage3D",
   authoring: "Authoring and debugging API",
   flash: "Smaller APIs",
   air: "AIR's API",
@@ -67,43 +65,43 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Display list, timelines, shapes and morphs",
     status: "supported",
-    note: "Browser and desktop stages use WebGL 2. In Node, the CPU drawer can capture 2D stage frames without a GPU.",
+    note: "Drawn with WebGL 2 in browsers and on the desktop. In Node, frames can be drawn on the CPU, without a GPU.",
     href: source("docs/architecture/player.md"),
   },
   {
     name: "Text fields and fonts",
     status: "supported",
-    note: "TextField, embedded and device fonts.",
+    note: "Static, dynamic and input text, HTML text and style sheets, in embedded and device fonts. Device fonts are the browser's, so their text can be a little wider or narrower than in Flash.",
     href: source("docs/architecture/text.md"),
   },
   {
     name: "Bitmaps, filters and blend modes",
     status: "supported",
-    note: "BitmapData operations use WebAssembly and the GPU. Display-object draws into bitmaps can also use the CPU rasterizer.",
+    note: "BitmapData, every filter and every blend mode. Loader takes PNG, JPEG, JPEG XR and GIF images.",
     href: source("docs/architecture/bitmaps.md"),
   },
   {
     name: "Sound",
     status: "supported",
-    note: "Timeline and event sounds, MP3 decoded in WebAssembly.",
+    note: "Timeline and event sounds, loaded and generated sound. MP3, ADPCM, Nellymoser and uncompressed sound play; Speex does not yet.",
     href: source("docs/architecture/sound.md"),
   },
   {
     name: "Loading and security",
     status: "supported",
-    note: "Loader, URLLoader, sandboxes and application domains. Progress is reported while files download, as Flash reported it; a loaded SWF starts playing once it has fully arrived, not while it streams in. Where the server sends no length, the last progress event reports the size that arrived, where Flash kept the total at 0, so that preloaders finish.",
+    note: "Loader, URLLoader, sandboxes and application domains. A loaded SWF starts once it has fully arrived, not while it streams in.",
     href: source("docs/architecture/loading.md"),
   },
   {
     name: "Mouse, keyboard and touch",
     status: "supported",
-    note: "AS3 SWFs can receive touch points and gestures, including swipes, pinches and rotation. The primary touch acts as a mouse by default.",
+    note: "Touch points and gestures reach ActionScript 3; the first finger is also the mouse.",
     href: source("docs/architecture/input.md"),
   },
   {
     name: "Gamepads",
     status: "supported",
-    note: "ActionScript 3 can read buttons and axes through GameInput. You may need to press a button before the browser shows the controller.",
+    note: "Buttons and axes through ActionScript 3's GameInput. A browser may show a controller only after a button is pressed.",
     href: source("docs/architecture/player.md"),
   },
   {
@@ -115,13 +113,19 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "AS3 and AVM1 together",
     status: "partial",
-    note: "AVM1 movies an AS3 Loader holds play in an AVM1 of their own: keys, Tab, focus and Selection one across both, as in Flash Player 32; LocalConnection both ways, an unloaded movie's connections kept as Flash keeps them; ExternalInterface and fscommand to the page beside the host's. AVM1Movie's call and addCallback throw, as in Flash Player. The AS3 player's stage (Stage's scale mode, align, menu and onResize), quality and sound mixer (SoundMixer's transform and stopAll, the global Sound, the 32 channels) are theirs too, and an unloaded movie goes when Flash Player 32 lets it go; Flash keeps the intervals, sounds and Key and Mouse listeners of one with no unload handler running, which stop here. The mouse across them (picks, rollOver and rollOut, drags, the hand cursor) and their AS2 context menus are as in Flash Player 32, and the movies are named as it names them: _root, with no levels. Not yet: the AS3 display list as SWFs those movies load see it, and the mouse wheel, unmeasured.",
+    note: "ActionScript 1 and 2 movies that an AS3 Loader holds share its mouse, keyboard, focus, sound mixer, stage settings and LocalConnection, as in Flash Player. What they see of the AS3 display list around them is still incomplete.",
     href: source("docs/avm1.md"),
+  },
+  {
+    name: "Remoting, LocalConnection and SharedObject",
+    status: "supported",
+    note: "Flash Remoting over HTTP in AMF0 and AMF3, messages between movies, and saved data. SharedObjects on a media server are missing.",
+    href: source("docs/architecture/services.md"),
   },
   {
     name: "Sockets",
     status: "partial",
-    note: "Socket and XMLSocket, in AS3 and AVM1: directly in node and the desktop app, SecureSocket included; in a browser through a WebSocket relay you configure (Ruffle's socketProxy form), and SecureSocket through one that is itself the TLS client and validates the certificate (secureSocketProxy); this site's player has neither.",
+    note: "Socket, XMLSocket and SecureSocket connect directly in Node and the desktop app. In a browser they go through a WebSocket relay the page names, which makes the TLS connection for SecureSocket. This site's player has no relay.",
     href: url("docs/sockets-and-files/"),
   },
   {
@@ -133,43 +137,43 @@ const features: { name: string; status: Status; note: string; href: string }[] =
   {
     name: "Stage3D",
     status: "supported",
-    note: "All profiles and AGAL 1 to 3 on WebGL 2. Enabled by default on desktop. On this site, turn on Enable Stage3D before playing a SWF that needs it.",
+    note: "Every profile and AGAL 1 to 3, on WebGL 2. On by default; a page can turn it off, as can the switch on this site's player.",
     href: source("docs/architecture/services.md"),
   },
   {
     name: "Video and streaming media",
-    status: "missing",
-    note: `A Video can show a live camera. Embedded video, NetStream playback, StageVideo, RTMFP and DRM remain unavailable. This area has ${natives("media")} unimplemented natives.`,
+    status: "partial",
+    note: "Sorenson H.263 and VP6 video in a SWF's own timeline plays, and a Video can show a live camera. NetStream playback, StageVideo, RTMFP and DRM are missing.",
     href: source("docs/roadmap.md"),
   },
   {
     name: "Camera and microphone",
     status: "partial",
-    note: "ActionScript 1, 2 and 3 can show a live camera and play microphone audio locally. The browser or desktop app asks for permission on first use. Publishing to a media server is still missing.",
+    note: "ActionScript 1, 2 and 3 can show a live camera and play the microphone, once the viewer allows it. Publishing to a media server is missing.",
     href: source("docs/camera-microphone.md"),
   },
   {
     name: "Printing",
     status: "supported",
-    note: "ActionScript 1, 2 and 3 can print from a user gesture. The browser and desktop app send rasterized pages to the system print dialog. Silent printing and separate page setup are unavailable.",
+    note: "ActionScript 1, 2 and 3 can print from a click or a key, through the system's print dialog. Printing without the dialog is missing.",
     href: source("docs/architecture/player.md"),
   },
   {
     name: "Pixel Bender shaders",
     status: "partial",
-    note: "ShaderJob on the CPU; ShaderFilter, blend shaders and shader fills on the GPU. A shader line keeps its colour.",
+    note: "ShaderJob runs on the CPU; shader filters, blends and fills run on the GPU. A shader line keeps its plain colour.",
     href: source("docs/architecture/bitmaps.md"),
   },
   {
     name: "The Flash Text Engine",
     status: "supported",
-    note: "Horizontal text layout with formatted runs, inline graphics, tabs and justification. Complex shaping, embedded CFF fonts and rotated text can differ from Flash.",
+    note: "Horizontal text with formatted runs, inline graphics, tabs and justification. Complex scripts, embedded CFF fonts and rotated text can differ from Flash.",
     href: source("docs/architecture/text.md#flash-text-engine"),
   },
   {
     name: "AIR's API",
     status: "partial",
-    note: "AIR packages can run in a browser with virtual files, browser-backed storage, WebSockets and one application window. Desktop apps can also use the host file system and control their application window.",
+    note: "AIR packages run in a browser with virtual files, storage and one window. The desktop app gives them the computer's files and a window of their own to control.",
     href: url("docs/play-an-air-application-in-a-page/"),
   },
 ];
@@ -328,50 +332,39 @@ const features: { name: string; status: Status; note: string; href: string }[] =
       </tr>
     </tfoot>
   </table>
-  <p>The natives most often in a test's way, each a part of Flash Player not supported yet:</p>
-  <table>
-    <thead>
-      <tr><th>What</th><th>Tests stopped</th><th>Classes</th></tr>
-    </thead>
-    <tbody>
-      {
-        corpus.stoppers.map((s) => (
-          <tr>
-            <td>{GROUPS[s.group] ?? s.group}</td>
-            <td>{number(s.tests)}</td>
-            <td>
-              {s.classes.map(([name, tests], i) => (
-                <>
-                  {i > 0 && ", "}
-                  <code>{name.replace(/^.*::/, "")}</code> {tests}
-                </>
-              ))}
-            </td>
-          </tr>
-        ))
-      }
-    </tbody>
-  </table>
   <p class="note">
-    Most of the rest trace a line otherwise than Flash did and stop being compared there;
-    {number(corpus.otherUnsupported)} stop at something else not supported yet.{
-      corpus.varying > 0 && (
-        <> {number(corpus.varying)} whose standing varies from run to run are left out.</>
-      )
+    Most of the rest trace a line otherwise than Flash did, and stop being compared there.
+    {
+      corpus.stoppers.map((s) => (
+        <>
+          {" "}
+          {number(s.tests)} {s.tests === 1 ? "stops" : "stop"} at a part of Flash Player that is
+          missing: {(GROUPS[s.group] ?? s.group).toLowerCase()}, as{" "}
+          {s.classes.map(([name], i) => (
+            <>{i > 0 && ", "}<code>{name.replace(/^.*::/, "")}</code></>
+          ))}.
+        </>
+      ))
+    }
+    {
+      corpus.otherUnsupported > 0 &&
+        ` ${number(corpus.otherUnsupported)} stop at something else that is missing.`
+    }
+    {
+      corpus.varying > 0 &&
+        ` ${number(corpus.varying)} whose standing varies from run to run are left out.`
     }
   </p>
 
   <h2 id="the-flash-api">The flash.* API</h2>
   <p>
     The player's own <code>playerglobal</code> declares every class and member of Flash Player's,
-    with the same signatures, which its build checks. Of those, a member (a method, a property,
-    whose getter and setter count as one, a constant or a variable) counts as implemented
-    unless it is a native method no implementation in the player registers, as
-    <a href={source("tests/unit/player/playerglobal/unimplemented-natives.json")}>the list the
-    tests keep</a> names them; AS3 bodies, constants and variables count as implemented. A
-    class is complete when all its members are. AIR's own API, {number(api.air)} members, is left
-    out. Stage3D's natives count as implemented: the player registers them wherever Stage3D is
-    on, in the desktop app by default and on a page that configures it.
+    with the same signatures, which its build checks. A member is a method, a constant, a
+    variable or a property, whose getter and setter count as one. It counts as implemented
+    unless it is a native method on <a
+      href={source("tests/unit/player/playerglobal/unimplemented-natives.json")}>the list of
+    those the player lacks</a>, which the tests keep. A class is complete when all its members
+    are. AIR's own API, {number(api.air)} members, is left out.
   </p>
   <div class="packages">
     {

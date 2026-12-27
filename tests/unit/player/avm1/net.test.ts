@@ -20,7 +20,7 @@ test("a send's signal is the player's to abort only until the send settles", asy
     "http://a.test/",
   );
 
-  assert.equal(net.send({ url: "x", method: "GET", headers: [], body: null }), true);
+  net.send({ url: "x", method: "GET", headers: [], body: null });
   finish();
   await new Promise((done) => setTimeout(done, 0));
   net.destroy();

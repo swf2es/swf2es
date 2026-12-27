@@ -175,8 +175,8 @@ export class ExternalCalls implements ExternalHost {
       const member = this.movie.rt.version(version).getMember(cx, key, o);
       // Capture super's starting point before a queued action or another
       // property read can change it, as CallMethod does for this version.
-      if (version >= 7 && member instanceof avm1.ScriptFunction) {
-        depth = Math.max(avm1.foundDepth, 1);
+      if (member instanceof avm1.ScriptFunction) {
+        depth = avm1.methodDepth(version);
       }
 
       return member;

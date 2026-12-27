@@ -612,10 +612,10 @@ const Range = extern struct {
 };
 
 /// A fill's contours, `commands[from..]` up to each of `ends`, flattened
-/// (flatten.zig) into the arena and tessellated into `out`: run's status,
+/// to within `flatness` (flatten.zig) into the arena and tessellated into `out`: run's status,
 /// with `out` left null for a fill of no polygon. Its scratch is the
 /// caller's to let go.
-fn flattened(commands: []const f64, from: usize, ends: []const u32, rule: u8) i32 {
+fn flattened(commands: []const f64, from: usize, ends: []const u32, rule: u8, flatness: f64) i32 {
     if (ends.len > most_contours) {
         return -2;
     }
@@ -623,7 +623,7 @@ fn flattened(commands: []const f64, from: usize, ends: []const u32, rule: u8) i3
     var most: usize = 0;
     var start = from;
     for (ends) |end| {
-        most += flatten.bound(commands[start..end]) orelse return -2;
+        most += flatten.bound(commands[start..end], flatness) orelse return -2;
         if (most > most_points) {
             return -2;
         }
@@ -643,7 +643,7 @@ fn flattened(commands: []const f64, from: usize, ends: []const u32, rule: u8) i3
     var contours: usize = 0;
     start = from;
     for (ends) |end| {
-        const added = flatten.polygon(commands[start..end], points[written * 2 ..]);
+        const added = flatten.polygon(commands[start..end], flatness, points[written * 2 ..]);
         start = end;
         // Fewer than three points enclose nothing.
         if (added >= 3) {
@@ -666,14 +666,14 @@ fn flattened(commands: []const f64, from: usize, ends: []const u32, rule: u8) i3
 }
 
 /// Tessellates every fill of a layer in one call, as run would each
-/// alone once flatten.zig has flattened its contours: `count` fills, the
+/// alone once flatten.zig has flattened its contours to within `flatness`: `count` fills, the
 /// contours of fill i ending at `ends[fills[i - 1]..fills[i]]`, each end
 /// counted in f64s from the start of `commands`, where each contour's path
 /// commands follow the last's, and its rule in `rules[i]`. Each fill's
 /// scratch goes once its output is kept. Returns the Layer's address, or 0
 /// where the arguments disagree or the layer's own output does not fit, for
 /// the host to try each fill alone.
-export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, contours: usize, fills: [*]const u32, rules: [*]const u8, count: usize) usize {
+export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, contours: usize, fills: [*]const u32, rules: [*]const u8, count: usize, flatness: f64) usize {
     out = null;
     const head = arena.alloc(@sizeOf(Layer) + count * @sizeOf(Range));
     const kept = arena.alloc(count * @sizeOf(Kept));
@@ -707,7 +707,7 @@ export fn layer(commands: [*]const f64, length: usize, ends: [*]const u32, conto
         range.* = .{ .status = 0, .vertex_start = 0, .vertex_count = 0, .index_start = 0, .index_count = 0 };
         chunk.* = .{ .at = 0, .vertices = 0, .indices = 0 };
         const mark = arena.top;
-        range.status = flattened(commands[0..length], from, own, rules[i]);
+        range.status = flattened(commands[0..length], from, own, rules[i], flatness);
         const result = out orelse {
             arena.top = mark;
             continue;

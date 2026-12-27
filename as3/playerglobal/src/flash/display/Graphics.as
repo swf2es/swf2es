@@ -72,85 +72,106 @@ package flash.display
 		[API("662")]
 		public function drawGraphicsData(graphicsData:Vector.<IGraphicsData>):void
 		{
+			if (graphicsData == null)
+			{
+				return;
+			}
+
 			for (var i:int = 0; i < graphicsData.length; i++)
 			{
-				drawDatum(graphicsData[i]);
+				const datum:IGraphicsData = graphicsData[i];
+				if (datum is IGraphicsFill)
+				{
+					beginFillObject(IGraphicsFill(datum));
+				}
+				else if (datum is GraphicsStroke)
+				{
+					beginStrokeObject(GraphicsStroke(datum));
+				}
+				else if (datum is GraphicsPath)
+				{
+					drawPathObject(GraphicsPath(datum));
+				}
+				else if (datum is GraphicsTrianglePath)
+				{
+					const triangles:GraphicsTrianglePath = GraphicsTrianglePath(datum);
+					if (triangles.vertices != null)
+					{
+						drawTriangles(triangles.vertices, triangles.indices, triangles.uvtData, triangles.culling);
+					}
+				}
 			}
 		}
 
-		// Each kind of graphics data as the drawing call it stands for.
-		private function drawDatum(datum:IGraphicsData):void
+		private function drawPathObject(path:GraphicsPath):void
 		{
-			if (datum is GraphicsSolidFill)
+			if (path.commands != null && path.data != null)
 			{
-				const solid:GraphicsSolidFill = GraphicsSolidFill(datum);
+				drawPath(path.commands, path.data, path.winding);
+			}
+		}
+
+		// Begins a fill as the drawing call it stands for does. One of a class
+		// of a script's own leaves the fill as it is.
+		private function beginFillObject(fill:IGraphicsFill):void
+		{
+			if (fill is GraphicsSolidFill)
+			{
+				const solid:GraphicsSolidFill = GraphicsSolidFill(fill);
 				beginFill(solid.color, solid.alpha);
 			}
-			else if (datum is GraphicsGradientFill)
+			else if (fill is GraphicsGradientFill)
 			{
-				const gradient:GraphicsGradientFill = GraphicsGradientFill(datum);
+				const gradient:GraphicsGradientFill = GraphicsGradientFill(fill);
 				beginGradientFill(gradient.type, gradient.colors, gradient.alphas, gradient.ratios, gradient.matrix, gradient.spreadMethod, gradient.interpolationMethod, gradient.focalPointRatio);
 			}
-			else if (datum is GraphicsBitmapFill)
+			else if (fill is GraphicsBitmapFill)
 			{
-				const bitmap:GraphicsBitmapFill = GraphicsBitmapFill(datum);
+				const bitmap:GraphicsBitmapFill = GraphicsBitmapFill(fill);
 				beginBitmapFill(bitmap.bitmapData, bitmap.matrix, bitmap.repeat, bitmap.smooth);
 			}
-			else if (datum is GraphicsShaderFill)
+			else if (fill is GraphicsShaderFill)
 			{
-				const shader:GraphicsShaderFill = GraphicsShaderFill(datum);
+				const shader:GraphicsShaderFill = GraphicsShaderFill(fill);
 				beginShaderFill(shader.shader, shader.matrix);
 			}
-			else if (datum is GraphicsEndFill)
+			else if (fill is GraphicsEndFill)
 			{
 				endFill();
 			}
-			else if (datum is GraphicsStroke)
-			{
-				stroke(GraphicsStroke(datum));
-			}
-			else if (datum is GraphicsPath)
-			{
-				const path:GraphicsPath = GraphicsPath(datum);
-				if (path.commands != null && path.data != null)
-				{
-					drawPath(path.commands, path.data, path.winding);
-				}
-			}
-			else if (datum is GraphicsTrianglePath)
-			{
-				const triangles:GraphicsTrianglePath = GraphicsTrianglePath(datum);
-				if (triangles.vertices != null)
-				{
-					drawTriangles(triangles.vertices, triangles.indices, triangles.uvtData, triangles.culling);
-				}
-			}
 		}
 
-		// A stroke's line, its fill as the line's own; NaN thickness, no line.
-		private function stroke(stroke:GraphicsStroke):void
+		// Sets the line a stroke stands for: none without a thickness or a
+		// fill, and the one before for a fill that no line can have.
+		private function beginStrokeObject(stroke:GraphicsStroke):void
 		{
-			if (isNaN(stroke.thickness))
+			const fill:IGraphicsFill = stroke.fill;
+			if (fill == null || isNaN(stroke.thickness))
 			{
 				lineStyle();
 				return;
 			}
 
-			const solid:GraphicsSolidFill = stroke.fill as GraphicsSolidFill;
-			lineStyle(stroke.thickness, solid != null ? solid.color : 0, solid != null ? solid.alpha : 1, stroke.pixelHinting, stroke.scaleMode, stroke.caps, stroke.joints, stroke.miterLimit);
-			if (stroke.fill is GraphicsGradientFill)
+			const solid:GraphicsSolidFill = fill as GraphicsSolidFill;
+			if (solid == null && !(fill is GraphicsGradientFill || fill is GraphicsBitmapFill || fill is GraphicsShaderFill))
 			{
-				const gradient:GraphicsGradientFill = GraphicsGradientFill(stroke.fill);
+				return;
+			}
+
+			lineStyle(stroke.thickness, solid != null ? solid.color : 0, solid != null ? solid.alpha : 1, stroke.pixelHinting, stroke.scaleMode, stroke.caps, stroke.joints, stroke.miterLimit);
+			if (fill is GraphicsGradientFill)
+			{
+				const gradient:GraphicsGradientFill = GraphicsGradientFill(fill);
 				lineGradientStyle(gradient.type, gradient.colors, gradient.alphas, gradient.ratios, gradient.matrix, gradient.spreadMethod, gradient.interpolationMethod, gradient.focalPointRatio);
 			}
-			else if (stroke.fill is GraphicsBitmapFill)
+			else if (fill is GraphicsBitmapFill)
 			{
-				const bitmap:GraphicsBitmapFill = GraphicsBitmapFill(stroke.fill);
+				const bitmap:GraphicsBitmapFill = GraphicsBitmapFill(fill);
 				lineBitmapStyle(bitmap.bitmapData, bitmap.matrix, bitmap.repeat, bitmap.smooth);
 			}
-			else if (stroke.fill is GraphicsShaderFill)
+			else if (fill is GraphicsShaderFill)
 			{
-				const shader:GraphicsShaderFill = GraphicsShaderFill(stroke.fill);
+				const shader:GraphicsShaderFill = GraphicsShaderFill(fill);
 				lineShaderStyle(shader.shader, shader.matrix);
 			}
 		}

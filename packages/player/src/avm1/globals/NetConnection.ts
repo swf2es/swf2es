@@ -9,22 +9,22 @@
 // end, as adl's does without a server; any other connects nothing.
 import { avm1 } from "@swf2es/runtime";
 import { Reader, Writer } from "../amf.js";
+import { MessageClasses, type MessageHost } from "../amf-classes.js";
 import type { Avm1Net } from "../net.js";
+import type { Thrown } from "./XMLNode.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
 
 /** What NetConnection asks of the player. */
-export interface NetConnectionHost {
-  readonly realm: avm1.Realm;
-  readonly version: number;
+export interface NetConnectionHost extends MessageHost {
   readonly net: Avm1Net;
-  /** `o[name](...args)` in the root's activation. */
-  callback(o: Obj, name: string, args: Value[]): void;
+  /** `o[name](...args)` in the root's activation: whether it ended without a throw. */
+  callback(o: Obj, name: string, args: Value[]): boolean;
   /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
   registeredName(constr: Value): string | null;
-  /** An XML node's text, as its toString gives it; null for anything else. */
-  xmlText(o: Obj): string | null;
+  /** An XML document's text (RemotingWays), what a script throws kept in `thrown`. */
+  xmlText(o: Obj, thrown: Thrown): string | null | undefined;
 }
 
 /** A remoting header: its name, whether the server must understand it, its AMF0 value. */
@@ -84,7 +84,7 @@ export function remotingValue(
   v: Value | Value[],
   typedName: (constr: Value) => string | null,
   version: number,
-  xml: (o: Obj) => string | null,
+  xml: (o: Obj) => string | null | undefined,
   first = 0,
 ): Uint8Array {
   const w = new Writer(typedName, version, null, { xmlText: xml, first });
@@ -121,12 +121,15 @@ function packet(headers: Header[], calls: Call[]): Uint8Array {
   return join(out);
 }
 
-/** A packet's messages' targets and values read, null where it is no packet. */
-function messagesOf(
-  bytes: Uint8Array,
-  realm: avm1.Realm,
-  version: number,
-): [target: string, value: Value][] | null {
+/** A message of a packet: where to, its value, and the classes that was read with. */
+interface Message {
+  readonly target: string;
+  readonly value: Value;
+  readonly classes: MessageClasses;
+}
+
+/** A packet's messages read, null where it is no packet. */
+function messagesOf(bytes: Uint8Array, host: NetConnectionHost): Message[] | null {
   try {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let at = 2;
@@ -141,8 +144,9 @@ function messagesOf(
       at += n;
       return s;
     };
-    const value = () => {
-      const reader = new Reader(bytes.subarray(at), realm, version);
+    const value = (classes: MessageClasses) => {
+      const { realm, version } = host;
+      const reader = new Reader(bytes.subarray(at), realm, version, false, undefined, classes);
       const v = reader.value();
       at += reader.at;
       return v;
@@ -152,17 +156,18 @@ function messagesOf(
     for (let i = 0; i < headers; i++) {
       text();
       at += 5;
-      value();
+      value(new MessageClasses(host));
     }
 
     const count = view.getUint16(at);
     at += 2;
-    const messages: [string, Value][] = [];
+    const messages: Message[] = [];
     for (let i = 0; i < count; i++) {
       const target = text();
       text();
       at += 4;
-      messages.push([target, value()]);
+      const classes = new MessageClasses(host);
+      messages.push({ target, value: value(classes), classes });
     }
 
     return messages;
@@ -244,11 +249,14 @@ export class Remoting {
     }
 
     // Flash ignores an answer that is no packet.
-    for (const [target, value] of messagesOf(bytes, host.realm, host.version) ?? []) {
+    for (const { target, value, classes } of messagesOf(bytes, host) ?? []) {
       const m = /^\/(\d+)\/(onResult|onStatus)$/.exec(target);
       const responder = m ? calls[Number(m[1]) - 1]?.responder : null;
-      if (m && responder) {
-        host.callback(responder, m[2], [value]);
+      if (m && responder && host.callback(responder, m[2], [value])) {
+        host.guarded(() => {
+          classes.construct();
+          return undefined;
+        });
       }
     }
   }
@@ -326,7 +334,22 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
   );
   const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
   const typedName = (c: Value) => host.registeredName(c);
-  const xml = (o: Obj) => host.xmlText(o);
+  /**
+   * `v` written, and `take` given it; what a script's toString threw as an
+   * XML was written is thrown then.
+   */
+  const written = (
+    v: Value | Value[],
+    version: number,
+    first: number,
+    take: (value: Uint8Array) => void,
+  ) => {
+    const thrown: Thrown = { error: null };
+    take(remotingValue(v, typedName, version, (o) => host.xmlText(o, thrown), first));
+    if (thrown.error !== null) {
+      throw thrown.error;
+    }
+  };
   // A subclass's `super.call(...)` is the connection's call: super's `this` is it.
   const connectionOf = (self: Obj): Obj | null => {
     const o = self instanceof avm1.Avm1Super ? self.self : self;
@@ -374,6 +397,10 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
     }
 
     const text = avm1.stringOf(url, v);
+    if (host.net.offline) {
+      return false;
+    }
+
     if (/^https?:\/\//i.test(text)) {
       remoting.open(self, "remoting", text, text);
     } else {
@@ -398,18 +425,19 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
 
     const responder =
       args.length > 1 ? (args[1] instanceof avm1.Avm1Object ? args[1] : realm.newObject(v)) : null;
-    remoting.queue(c, { method, args: remotingValue(values, typedName, v, xml, 1), responder });
+    written(values, v, 1, (args) => remoting.queue(c, { method, args, responder }));
   });
   method("addHeader", (self, args, v) => {
     const name = avm1.stringOf(args[0], v);
     const mustUnderstand = args.length > 1 ? avm1.toBoolean(args[1], v) : true;
-    const value = remotingValue(args.length > 2 ? args[2] : null, typedName, v, xml);
-    const c = remoting.connection(self);
-    if (c !== undefined) {
-      // One header of a name, its case aside: the last set.
-      c.headers = c.headers.filter((h) => h.name.toLowerCase() !== name.toLowerCase());
-      c.headers.push({ name, mustUnderstand, value });
-    }
+    written(args.length > 2 ? args[2] : null, v, 0, (value) => {
+      const c = remoting.connection(self);
+      if (c !== undefined) {
+        // One header of a name, its case aside: the last set.
+        c.headers = c.headers.filter((h) => h.name.toLowerCase() !== name.toLowerCase());
+        c.headers.push({ name, mustUnderstand, value });
+      }
+    });
   });
   getter("isConnected", (c) => c?.kind === "local");
   getter("uri", (c) => c?.uri);

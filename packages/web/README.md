@@ -67,7 +67,9 @@ as swfobject does, `watchFlash` also lists Flash Player's plug-in,
 `replaceFlash`, which swaps only the tags there now, lists it only with
 `{ plugin: true }`. A script that looks before `watchFlash` runs needs
 `installFlashPlugin` first, from `@swf2es/web/plugin` in a classic script
-ahead of it. The
+ahead of it. Without a bundler, the browser build's `dist/polyfill.js`
+([`swf2es`](https://www.npmjs.com/package/swf2es)) does all of this from
+one `<script>` tag, in the page's frames too. The
 [guide](https://swf2es.dev/docs/replace-the-flash-tags-on-an-existing-page/)
 says how, and when to leave the plug-in out: some libraries pick their
 SWF over HTML5 that works once they find Flash.

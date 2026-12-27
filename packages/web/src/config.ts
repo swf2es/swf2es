@@ -13,6 +13,7 @@ import {
   type FileHost,
   type FileSystemHost,
   type ImageDecoding,
+  type JpegXrDecode,
   type MemoryUsage,
   type ModuleCache,
   playerglobalLibrary,
@@ -181,6 +182,15 @@ export interface Configuration {
    */
   workerUrl?: string | URL;
   /**
+   * The script of the Web Workers that decode a SWF's large JPEG XR images
+   * while it plays on, started as a page loads one, two at most: by default
+   * @swf2es/player-hosts' dist/thread/player-hosts/web-jpegxr-thread.js,
+   * found and started as workerUrl's. Null decodes them on the page's own
+   * thread, where it cannot start workers, as it does by itself once one
+   * did not start.
+   */
+  jpegXrWorkerUrl?: string | URL | null;
+  /**
    * Whether an element shows its "Click to unmute" button over the player
    * while the browser's autoplay rule holds the SWF's sound: on by default;
    * an element's `unmuteprompt` attribute decides for its own SWFs. The
@@ -331,6 +341,28 @@ export async function workerHostForPlayer(ahead: boolean): Promise<WebWorkerHost
     url: config.workerUrl,
     spares: ahead ? undefined : 0,
   });
+}
+
+/**
+ * What decodes a player's large JPEG XR images on the page's Web Workers;
+ * null where the page has none do it. `warn` is told where none does.
+ */
+export function jpegXrDecode(warn: (message: string) => void): JpegXrDecode | null {
+  const url = config.jpegXrWorkerUrl;
+  if (url === null) {
+    return null;
+  }
+
+  return async (file) => {
+    try {
+      // Loaded with the first such image, as workerHostForPlayer loads it.
+      const { webJpegXrDecode } = await import("@swf2es/player-hosts/workers");
+      return await webJpegXrDecode({ url })(file);
+    } catch (error) {
+      warn(`swf2es: JPEG XR images decode on the page's thread: ${error}`);
+      throw error;
+    }
+  };
 }
 
 /** The libraries a player loads: builtin and playerglobal, and AIR's after them for an AIR application (`air`). */

@@ -776,3 +776,13 @@ test("reassigning focus reveals a nonzero caret even when the field was manually
     assert.equal(field.scrollV, 1);
   }
 });
+
+test("Num Lock is a standard key to Flash, though on the numeric keypad to a browser", () => {
+  const { stage, keyboard, heard, listen } = setUp();
+  listen(stage, "keyDown", (e) => heard.push(`${e.args[1]} at ${e.args[2]}`));
+  for (const keyCode of [144, 97, 17]) {
+    keyboard.handle("down", { keyCode, charCode: 0, location: keyCode === 17 ? 2 : 3 });
+  }
+
+  assert.deepEqual(heard, ["144 at 0", "97 at 3", "17 at 2"]);
+});

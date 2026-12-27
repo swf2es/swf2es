@@ -98,6 +98,9 @@ if (FILL_TEXTURES >= STAGE_TEXEL) {
   throw new Error("the fill textures' slots run into vSlot's stage texel bit");
 }
 
+/** A texel on its row's line, moved along it where the line is negative (Rows.lineFrom). */
+const LINED = "t.z != 0.0 ? vec2(t.z < 0.0 ? aTexel.x + t.w : aTexel.x, abs(t.z)) : aTexel";
+
 /**
  * Places a vertex by its row's transform, on a quarter of a pixel of
  * Flash's (uUnit of them a stage pixel, from the stage's origin) where it
@@ -110,10 +113,12 @@ if (FILL_TEXTURES >= STAGE_TEXEL) {
  * in uMergedRows, which the stream keeps for its copy, so that the row
  * changes from frame to frame where the vertices need not; the atlas leaves
  * that attribute disabled and negative. A row's line (Rows.line) puts the
- * texel on that line of its texture. With `radial`, a radial gradient's
- * row (Rows.radial) passes on its focal point and its ramp's line in
- * vRadial, the texel its square's place, which the fragment takes to the
- * ramp (radialFillFragment). With `stage`, the stage fill program's
+ * texel on that line of its texture, and moves it along where a linear
+ * gradient is read from elsewhere (Rows.lineFrom). With `radial`, a radial
+ * gradient's row (Rows.radial) passes on its focal point and its ramp's
+ * line in vRadial, the texel its square's place, moved by the next row's
+ * first two where that is read from elsewhere (Rows.radialFrom), which the
+ * fragment takes to the ramp (radialFillFragment). With `stage`, the stage fill program's
  * (stageFillFragment), a texel of TARGET_TEXEL or below samples the
  * stage's pixel under the fragment instead.
  */
@@ -162,12 +167,19 @@ ${
   radial
     ? `  // Its x the least the place is read at, the middle of the row's least entry: above 0, which
   // tells the fragment to take its place to the ramp.
-  bool radial = t.w > 0.0;
-  float least = floor((t.w - ${(RADIAL - 1).toFixed(1)}) / ${RADIAL_LEAST_STEP.toFixed(1)});
-  float focal = t.w - ${RADIAL.toFixed(1)} - least * ${RADIAL_LEAST_STEP.toFixed(1)};
+  bool radial = t.z >= 0.0 && t.w != 0.0;
+  float held = abs(t.w);
+  float least = floor((held - ${(RADIAL - 1).toFixed(1)}) / ${RADIAL_LEAST_STEP.toFixed(1)});
+  float focal = held - ${RADIAL.toFixed(1)} - least * ${RADIAL_LEAST_STEP.toFixed(1)};
   vRadial = radial ? vec3(least + 0.5, focal, t.z > 0.0 ? t.z : 0.5) : vec3(0.0);
-  vec2 texel = !radial && t.z > 0.0 ? vec2(aTexel.x, t.z) : aTexel;`
-    : "  vec2 texel = t.z > 0.0 ? vec2(aTexel.x, t.z) : aTexel;"
+  vec2 texel = aTexel;
+  if (!radial) {
+    texel = ${LINED};
+  } else if (t.w < 0.0) {
+    int next = row + 1;
+    texel += texelFetch(uRows, ivec2((next & ${ROWS_A_LINE - 1}) * ${ROW_TEXELS}, next >> ${Math.log2(ROWS_A_LINE)}), 0).xy;
+  }`
+    : `  vec2 texel = ${LINED};`
 }
 ${
   stage

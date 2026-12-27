@@ -87,6 +87,11 @@ export function netConnectionNatives(s: Scripting): avm2.Natives {
     /** Null is the local connection, at once and connected; an HTTP URI is only kept. A connection made goes first. */
     connect(command: Value): void {
       const self = this as unknown as AsObject;
+      const local = command === null || command === undefined || s.rt.toString(command) === "null";
+      if (!local) {
+        s.checkNetworking("NetConnection.connect");
+      }
+
       // A gateway connected before is closed as a local one is (the corpus's netconnection_send_remote).
       if (this.$connected || this.$remote) {
         this.$connected = false;
@@ -94,7 +99,7 @@ export function netConnectionNatives(s: Scripting): avm2.Natives {
         status(self, ["code", "NetConnection.Connect.Closed", "level", "status"]);
       }
 
-      if (command === null || command === undefined || s.rt.toString(command) === "null") {
+      if (local) {
         this.$uri = "null";
         this.$connected = true;
         status(self, ["code", "NetConnection.Connect.Success", "level", "status"]);

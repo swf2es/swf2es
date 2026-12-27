@@ -5,13 +5,7 @@
 // a shape is taken by its paths, as the test has it, not by the bounds its
 // SWF recorded.
 import { textExtent } from "../text/static.js";
-import {
-  Container,
-  type DisplayObject,
-  ShapeObject,
-  StaticTextObject,
-  TextObject,
-} from "./display.js";
+import { Container, type DisplayObject, ShapeObject, StaticTextObject } from "./display.js";
 import type { Rect } from "./geometry.js";
 import { ownBounds, shapeBounds } from "./own-bounds.js";
 import { HIDDEN, MOVED, pictures, SAME } from "./picture.js";
@@ -79,8 +73,8 @@ function testBounds(d: Container): Rect | null {
   const box = new Box();
   box.own(d);
   for (const child of d.children) {
-    // Masks are not met, nor a text field but by itself.
-    if (child.clipDepth !== 0 || child.maskOf !== null || child instanceof TextObject) {
+    // Masks are not met.
+    if (child.clipDepth !== 0 || child.maskOf !== null) {
       continue;
     }
 

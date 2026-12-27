@@ -26,8 +26,8 @@ try {
 /** How often the last SWF `traced` had the running code's SWF looked up on the stack. */
 let lookups = 0;
 
-/** What `swf` traces as it starts and in the frame after. */
-async function traced(swf: Uint8Array): Promise<string[]> {
+/** What `swf` traces as it starts and in the `frames` after. */
+async function traced(swf: Uint8Array, frames = 1): Promise<string[]> {
   const lines: string[] = [];
   const scripting = new Scripting(
     await createCodegen(
@@ -48,7 +48,10 @@ async function traced(swf: Uint8Array): Promise<string[]> {
   const player = new Player(swf, scripting);
   await player.start();
   await scripting.settled();
-  player.tick();
+  for (let i = 0; i < frames; i++) {
+    player.tick();
+  }
+
   player.destroy();
   return lines;
 }
@@ -208,4 +211,60 @@ test("the SWF whose code calls the goto decides, not the clip's nor the root's",
   assert.deepEqual(await play(15, 9), ["child: 1", "main: 2109"]);
   assert.deepEqual(await play(9, 15), ["child: 2109", "main: 1"]);
   assert.ok(lookups > 0);
+});
+
+test("a goto to frame 0 from the clip's own frame script is none, and calls off one before it", {
+  skip,
+}, async () => {
+  // As Flash Player 32 plays it: the clip goes on playing, stopped by no gotoAndStop(0). Before
+  // SWF 11 a label that is not there is frame 0 too; from 11 it throws, and leaves the goto before.
+  const source = `package {
+    import flash.display.MovieClip;
+    public class Zero extends MovieClip {
+      private var looped:Boolean = false;
+      public function Zero() {
+        addFrameScript(0, one, 1, two, 2, three, 3, four, 4, five);
+      }
+      private function one():void { trace("1: gotoAndStop(0)"); gotoAndStop(0); }
+      private function two():void { trace("2: gotoAndStop(5), gotoAndStop('0')"); gotoAndStop(5); gotoAndStop("0"); }
+      private function three():void {
+        trace("3: gotoAndPlay(5), a missing label");
+        gotoAndPlay(5);
+        try { gotoAndStop("missing"); } catch (e:Error) { trace(e.errorID); }
+      }
+      private function four():void { trace("4"); }
+      private function five():void { trace("5: stop"); stop(); gotoAndPlay(-1); addFrameScript(0, last); }
+      private function last():void { 
+        if (looped) { trace("1: stop, frame " + currentFrame); stop(); return; }
+        trace("1: prevFrame"); prevFrame(); addFrameScript(1, null, 2, null, 3, null, 4, null); looped = true;
+      }
+    }
+  }`;
+  const abc = compiler(out)("Zero", source);
+  const play = (version: number) =>
+    traced(
+      w.swf({
+        version,
+        width: 10,
+        height: 10,
+        frameRate: 24,
+        frameCount: 6,
+        tags: [
+          w.fileAttributes(true),
+          w.doAbc(abc, "Zero"),
+          w.symbolClass([[0, "Zero"]]),
+          ...Array.from({ length: 6 }, () => w.showFrame()),
+          w.end(),
+        ],
+      }),
+      16,
+    );
+  const start = [
+    "1: gotoAndStop(0)",
+    "2: gotoAndStop(5), gotoAndStop('0')",
+    "3: gotoAndPlay(5), a missing label",
+  ];
+  const end = ["5: stop", "1: prevFrame", "1: stop, frame 1"];
+  assert.deepEqual(await play(10), [...start, "4", ...end]);
+  assert.deepEqual(await play(11), [...start, "2109", ...end]);
 });

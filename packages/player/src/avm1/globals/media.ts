@@ -7,18 +7,21 @@ import { captureDeviceName, captureDeviceNames } from "../../media/capture-devic
 import { microphoneRates } from "../../media/capture-resampler.js";
 import { MicrophoneState } from "../../media/microphone.js";
 import { type Avm1Capture, Avm1Device } from "../capture.js";
+import { fillPrototype } from "../prototypes.js";
 import { videoOf } from "./Video.js";
 
 const HIDDEN = avm1.DONT_ENUM | avm1.DONT_DELETE;
 
 /**
  * A class whose prototype has `methods`, each doing nothing, from the
- * version its flags give; `made` sees each object new makes.
+ * version its flags give; `made` sees each object new makes, and `called`
+ * each `this` it is called on without it.
  */
 function placeholderClass(
   realm: avm1.Realm,
   methods: [name: string, flags: number][],
   made?: (self: avm1.Avm1Object, args: avm1.Value[]) => void,
+  called?: (self: avm1.Avm1Object, args: avm1.Value[]) => void,
 ): { constr: avm1.Avm1Function; proto: avm1.Avm1Object } {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
@@ -27,7 +30,10 @@ function placeholderClass(
       made?.(self, args);
       return self;
     },
-    () => undefined,
+    (self, args) => {
+      called?.(self, args);
+      return undefined;
+    },
   );
 
   for (const [name, flags] of methods) {
@@ -262,17 +268,21 @@ export function microphoneClass(realm: avm1.Realm, capture: Avm1Capture): avm1.A
   return constr;
 }
 
-/** What a stream on the local connection reads, which plays nothing, its buffer's time aside. */
+/**
+ * What a stream on the local connection reads, which plays nothing, null for
+ * its buffer's time; in the order Flash defines them, which for..in reverses.
+ */
 const STREAM_VALUES: [string, avm1.Value][] = [
-  ["audiocodec", 128],
+  ["time", 0],
+  ["currentFps", 0],
+  ["bufferTime", null],
   ["bufferLength", 0],
+  ["liveDelay", 0],
   ["bytesLoaded", 0],
   ["bytesTotal", 0],
-  ["currentFps", 0],
   ["decodedFrames", 0],
-  ["liveDelay", 0],
-  ["time", 0],
   ["videocodec", 2048],
+  ["audiocodec", 128],
 ];
 
 /** A stream made on a NetConnection: whether it has a stream's state (NetConnection.ts). */
@@ -283,10 +293,10 @@ export interface StreamConnections {
 /**
  * `_global.NetStream`: what plays a stream from SWF 5, what publishes or
  * closes one from SWF 6, getInfo from SWF 10. Its properties read
- * undefined, as a stream's do before it connects. The first stream made
- * on a NetConnection that connect took, failed not yet, gives the
- * prototype enumerable getters of a stream's state from SWF 6, over what
- * a script set there, which such a stream reads as one that has found
+ * undefined, as a stream's do before it connects. A stream made on a
+ * NetConnection that connect took, failed not yet, by a call without `new`
+ * too, gives its prototype enumerable getters of a stream's state from SWF
+ * 6 (fillPrototype), which such a stream reads as one that has found
  * nothing to play (adl). Nothing plays, and play tells nothing.
  */
 export function netStreamClass(
@@ -300,7 +310,12 @@ export function netStreamClass(
       const buffer = buffers.get(self);
       return buffer === undefined ? undefined : read(buffer);
     };
-  let streamed = false;
+  const state = (o: avm1.Avm1Object) => {
+    for (const [name, value] of STREAM_VALUES) {
+      const p = o.define(name, undefined, avm1.VERSION_6);
+      p.get = realm.method(ofStream((buffer) => (value === null ? buffer.time : value)));
+    }
+  };
   const made = (self: avm1.Avm1Object, args: avm1.Value[]) => {
     const connection = args.length > 0 ? args[0] : undefined;
     if (!(connection instanceof avm1.Avm1Object) || !connections.streams(connection)) {
@@ -308,27 +323,7 @@ export function netStreamClass(
     }
 
     buffers.set(self, { time: 0 });
-    if (streamed) {
-      return;
-    }
-
-    streamed = true;
-    const getter = (name: string, read: (self: avm1.Avm1Object) => avm1.Value) => {
-      const p = proto.add(name, undefined, avm1.VERSION_6);
-      p.get = realm.method((self) => read(self));
-    };
-
-    for (const [name, value] of STREAM_VALUES) {
-      getter(
-        name,
-        ofStream(() => value),
-      );
-    }
-
-    getter(
-      "bufferTime",
-      ofStream((buffer) => buffer.time),
-    );
+    fillPrototype(self.proto, state);
   };
   const { constr, proto } = placeholderClass(
     realm,
@@ -347,6 +342,7 @@ export function netStreamClass(
       ["seek", 0],
       ["send", avm1.VERSION_6],
     ],
+    made,
     made,
   );
   proto.define(
@@ -391,7 +387,7 @@ export function videoClass(realm: avm1.Realm, capture: Avm1Capture) {
   video.proto.define(
     "clear",
     realm.method((self) => {
-      videoOf(self)?.clear();
+      videoOf(self)?.clear(true);
       return undefined;
     }),
     HIDDEN | avm1.VERSION_6,

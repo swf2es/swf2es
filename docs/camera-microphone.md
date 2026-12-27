@@ -371,7 +371,8 @@ shares the player's enumeration and Stop control.
 
 ## 7. Not in scope
 
-Embedded SWF video frames and NetStream playback are not implemented.
+NetStream playback is not implemented. The video frames a SWF holds are
+[another matter](architecture/bitmaps.md#embedded-video).
 
 `NetStream.attachCamera` and `attachAudio` publish to a media server over
 RTMP; without RTMP they go nowhere, as today, until a separate project

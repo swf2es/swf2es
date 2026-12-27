@@ -16,14 +16,14 @@ render-state constants live beside those modules. These are internal splits, the
 moved parts functions over the context: the package entries and ownership contracts
 stay the same.
 
-This package does not enable Stage3D playback; a page turns it on with
-`@swf2es/web`'s `configure({ stage3D: true })`, which loads this package's
-WebGL 2 backend as a SWF first asks for a context. Underneath, the separate
+Stage3D is on by default in `@swf2es/web`'s element, which loads this
+package's WebGL 2 backend as a SWF first asks for a context;
+`configure({ stage3D: false })` turns it off. Underneath, the separate
 `@swf2es/player/context3d` entry installs the Flash bindings, and
 `@swf2es/player-hosts/stage3d` places canvases and attaches browser loss/restoration
 listeners. Install the bindings before loading playerglobal, and call their
-returned teardown before destroying Scripting. Default playback still reports
-unavailable Context3D through ErrorEvent #3702.
+returned teardown before destroying Scripting. A `Scripting` without them
+reports Context3D unavailable, through ErrorEvent #3702.
 
 The host supplies a positioned, clipped stage container, with the transparent
 display-list canvas above Stage3D slots 0..3. Supply a surface factory to
@@ -268,9 +268,9 @@ must dispose them or the context.
 
 Supported operations, AIR
 references, unsupported formats/profiles and lifecycle stress tests are tracked
-in [tests/context3d](../../tests/context3d/README.md). Stage3D playback is off by
-default in the web element, and on in the desktop app, whose View menu turns it
-off. A web host can explicitly opt in before loading its first player:
+in [tests/context3d](../../tests/context3d/README.md). A web host that wants
+its own canvases or budgets gives the element a factory before loading its
+first player:
 
 ```ts
 import { configure } from "@swf2es/web";
@@ -317,8 +317,8 @@ they are host policy, not AIR limits or a guarantee against context loss. Tune
 them for the workload and account for concurrent slots and players. The limits
 exclude driver overhead and back-buffer attachments, so the browser can still
 lose a context before a logical allocation limit is reached. The
-[public player](https://swf2es.dev/play/) keeps Stage3D off by default.
-Its Enable Stage3D switch uses the same backend defaults as the desktop app.
+[public player](https://swf2es.dev/play/) uses the same backend defaults as the
+desktop app.
 
 Stage3D positions follow the embedding's `scale`/`salign` placement.
 Ordinary back buffers keep their configured pixel dimensions as the canvas
@@ -332,11 +332,11 @@ other modes report the authored dimensions. Display-list pixels and input use
 the same viewport, including coordinates outside the authored rectangle.
 A DPR change affects display-list resolution while Stage dimensions stay
 in stage units. Script settings override embedding defaults
-independently. The desktop app uses the same host, on by default; View › Stage3D turns it
-off and on, with a remembered choice that restarts the movie when changed. It uses the backend's per-type resource count limits and
-byte budgets. The public demo lazily loads the backend when Stage3D is selected
-and restarts the current SWF when the option changes. Its Restart and Close
-controls release the preceding contexts. `wantsBestResolution` back buffers are drawn at the screen's pixels
+independently. The desktop app uses the same host and the backend's per-type
+resource count limits and byte budgets. Its View › Stage3D and the public
+player's Enable Stage3D switch turn it off and on, a remembered choice that
+restarts the movie. The player's Restart and Close controls release the
+preceding contexts. `wantsBestResolution` back buffers are drawn at the screen's pixels
 (see tests/context3d). None of this changes the ActionScript Worker API.
 
 A future WebGPU backend can reuse the Flash adapter, resource contracts and AIR

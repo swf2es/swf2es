@@ -6,6 +6,7 @@ import { MovieClip } from "../../display/movieclip.js";
 import { A4, canPrint, MAX_PPI, PrintDocument } from "../../printing.js";
 import type { Avm1 } from "../avm1.js";
 import { printFrames, stageArea } from "../printing.js";
+import { fillPrototype } from "../prototypes.js";
 
 type Value = avm1.Value;
 const MEASURES = {
@@ -139,7 +140,21 @@ export class Avm1Printing {
     // on sees: up to 6 it inherits nothing, not even toString (adl).
     const proto = new avm1.Avm1Object();
 
-    let measured = false;
+    // Read of anything but a job, the measures are undefined (adl).
+    const measures = (o: avm1.Avm1Object) => {
+      for (const [name, value] of Object.entries(MEASURES)) {
+        const p = o.define(name, undefined, 0);
+        p.get = realm.method((job) => {
+          const active = this.started.get(job);
+          if (active === undefined) {
+            return undefined;
+          }
+
+          return active ? value : 0;
+        });
+        p.set = realm.method(() => undefined);
+      }
+    };
     const constr = realm.nativeClassOf(
       proto,
       (self) => {
@@ -148,25 +163,7 @@ export class Avm1Printing {
         }
 
         this.started.set(self, false);
-        // The first job made adds the measures to the prototype, over what a
-        // script set there, in its place; later jobs add none again, not even
-        // one deleted. Read of anything but a job, they are undefined (adl).
-        if (!measured) {
-          measured = true;
-          for (const [name, value] of Object.entries(MEASURES)) {
-            const p = proto.define(name, undefined, 0);
-            p.get = realm.method((job) => {
-              const active = this.started.get(job);
-              if (active === undefined) {
-                return undefined;
-              }
-
-              return active ? value : 0;
-            });
-            p.set = realm.method(() => undefined);
-          }
-        }
-
+        fillPrototype(self.proto, measures);
         return self;
       },
       () => undefined,

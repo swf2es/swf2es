@@ -89,6 +89,43 @@ this.n = 0;`,
   assert.deepEqual(take(played), ["true true", "child _level0.told", "5 5"]);
 });
 
+test("a clip that removed itself, or code whose target is no clip, unloads nothing by itself or the empty path, though its paths find others", async () => {
+  // As Flash Player 32's projector traces it, the clip's handler made on its own timeline.
+  const gone = `stop();
+onEnterFrame = function () {
+  removeMovieClip(this);
+  unloadMovie(this);
+  loadMovie("none.swf", this);
+};`;
+  const played = await play(
+    `marker = "root";
+_root.createEmptyMovieClip("a", 1).createEmptyMovieClip("kid", 1);
+_root.createEmptyMovieClip("b", 2).createEmptyMovieClip("kid", 1);
+_root.attachMovie("gone", "self", 3);
+tellTarget("/nope") {
+  unloadMovie("");
+  unloadMovie("/a");
+}
+_root.createEmptyMovieClip("clock", 4);
+clock.frames = 0;
+clock.onEnterFrame = function () {
+  this.frames++;
+  if (this.frames == 3) {
+    trace(_root.marker + " " + _root.a.kid + " " + _root.b.kid + " " + _root.self);
+  }
+};`,
+    {},
+    8,
+    [w.sprite(5, 1, [actions(gone, 8), w.showFrame(), w.end()]), w.exportAssets([[5, "gone"]])],
+  );
+  for (let i = 0; i < 4; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), ["root undefined _level0.b.kid undefined"]);
+});
+
 test("a loaded SWF's class keeps working after its clip is removed, its methods' calls returning", async () => {
   const played = await play(
     `var a = createEmptyMovieClip("a", 1);
@@ -334,14 +371,14 @@ this.onEnterFrame = function () {
 
 test("a SWF 5's clip actions run on as SWF 4 code on a clip whose load failed, once its answer has come", async () => {
   // As Flash Player 32's projector runs them, a 404 coming 600 ms late: `this` and `_root` are
-  // nothing to SWF 4 code, and true is 1. A later SWF's find them, and so does a SWF 5's while
+  // nothing to SWF 4 code, nor is `_currentframe`, and true is 1. A later SWF's find them, and so does a SWF 5's while
   // the answer is still to come, the clip on frame 0 by then too.
   for (const [version, failed] of [
-    [5, "undefined undefined 1"],
-    [6, "movieclip movieclip true"],
-    [8, "movieclip movieclip true"],
+    [5, "undefined undefined undefined 1"],
+    [6, "movieclip movieclip number true"],
+    [8, "movieclip movieclip number true"],
   ] as const) {
-    const finds = `typeof this + " " + typeof _root + " " + (1 == 1)`;
+    const finds = `typeof this + " " + typeof _root + " " + typeof _currentframe + " " + (1 == 1)`;
     const handler = (source: string) => [
       ...script(source, version)(flashAssembler()).end().bytes(),
     ];
@@ -367,7 +404,7 @@ test("a SWF 5's clip actions run on as SWF 4 code on a clip whose load failed, o
             {
               events: ClipEvent.enterFrame,
               actions: handler(
-                `trace(${finds}); if (_currentframe == 0) { loadVariables("vars.txt", "/placed"); }`,
+                `trace(${finds}); if (getProperty("", 4) == 0) { loadVariables("vars.txt", "/placed"); }`,
               ),
             },
             { events: ClipEvent.data, actions: handler(`trace("data " + ${finds});`) },
@@ -382,11 +419,15 @@ test("a SWF 5's clip actions run on as SWF 4 code on a clip whose load failed, o
         return take(played);
       };
       played.player.tick();
-      assert.deepEqual(take(played), ["movieclip movieclip true"], `SWF ${version}, waiting`);
+      assert.deepEqual(
+        take(played),
+        ["movieclip movieclip number true"],
+        `SWF ${version}, waiting`,
+      );
       answer({ bytes: null, status: 404, headers: [] });
       assert.deepEqual(
         await frame(),
-        ["data movieclip movieclip true", failed],
+        ["data movieclip movieclip number true", failed],
         `SWF ${version}, failed`,
       );
       assert.deepEqual(await frame(), [`data ${failed}`, failed], `SWF ${version}, after`);

@@ -14,11 +14,8 @@ import {
   jxrEncode,
 } from "../../../../packages/native/dist/atf/jxr.js";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
-import {
-  decodeJpegXr,
-  encodeJpegXr,
-  isJpegXr,
-} from "../../../../packages/player/dist/bitmap/jpegxr.js";
+import { decodeJpegXr, encodeJpegXr } from "../../../../packages/player/dist/bitmap/jpegxr.js";
+import { isJpegXr, jpegXrArea } from "../../../../packages/player/dist/bitmap/jpegxr-file.js";
 import { INVALID_PIXELS } from "../../../../packages/player/dist/display/timeline.js";
 
 /** Fletcher's sum of the bytes, as the player case traces it. */
@@ -294,9 +291,13 @@ test("a file of another format or cut short is unreadable, and one without its d
   }
 
   assert.ok(isJpegXr(whole));
+  assert.equal(jpegXrArea(whole), 24 * 20);
   for (const length of [0, 4, 8, 40]) {
     assert.ok(!isJpegXr(whole.slice(0, length)), `${length} bytes`);
+    assert.equal(jpegXrArea(whole.slice(0, length)), 0, `${length} bytes`);
   }
+
+  assert.equal(jpegXrArea(Uint8Array.of(0x89, 0x50, 0x4e, 0x47)), 0, "a PNG");
 
   // The next image decodes whatever a corrupt one did.
   assert.equal(read(whole), "24x20 true d4275a70");

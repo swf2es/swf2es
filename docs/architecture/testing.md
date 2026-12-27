@@ -148,13 +148,12 @@
   the references come from a Flash Player stopped after the test's frames,
   not closed, which would also write what a script changed after its last
   flush (`avm1/amf0_serde_suite` deletes properties after it flushes). Each
-  test's SharedObjects
-  start empty, in memory, apart from every other test's; the tests Ruffle
-  plays twice (`avm1/shared_object` and the others its
-  `tests/tests/shared_object/mod.rs` lists, with no `test.toml`) are
-  played twice, a frame each, the second run finding what the first flushed,
-  their trace the two runs' one after the other (`output1.txt`, then
-  `output2.txt`), and the file the first wrote compared. Flash Player 32
+  test's SharedObjects are kept in memory, apart from every other test's,
+  and start with the files its `test.toml` names to `load`. A file that
+  Flash writes otherwise on each run (`nondeterministic`) is not compared.
+  A test that plays one SWF several ways, its `[subtests]`, is a test for
+  each, named after the `#`: `avm1/shared_object#initialize` writes a
+  SharedObject that `avm1/shared_object#reload` starts from. Flash Player 32
   writes those files byte for byte in UTC, the zone a date's offset is
   written in, so these tests play in UTC. The frames
   Flash drew are the oracle's matter (above), and a test needing audio,
@@ -165,6 +164,9 @@
   moves focus with Tab, and only the recorded text and editing keys edit
   a field, as Ruffle's input keeps them apart; a press is a first click
   unless its `index` counts it as a second, as Ruffle's runner has it.
+  Where a test gives `allow_networking`, the player is given it as the web
+  element gives it: Scripting's and Avm1's `allowNetworking`, and for
+  "none" no fetches or sockets either.
   A test that gives its window (`viewport_dimensions`) recorded its
   positions in it, the stage shown whole and centred: they are scaled
   back to the stage's, and an AVM1 movie told the window's pixels to a

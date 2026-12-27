@@ -30,11 +30,26 @@ package flash.display
 				fill:IGraphicsFill = null
 			)
 		{
+			if (scaleMode != "none" && scaleMode != "horizontal" && scaleMode != "vertical" && scaleMode != "normal")
+			{
+				Error.throwError(ArgumentError, 2008, "scaleMode");
+			}
+
+			if (caps != "none" && caps != "square" && caps != "round")
+			{
+				Error.throwError(ArgumentError, 2008, "caps");
+			}
+
+			if (joints != "miter" && joints != "bevel" && joints != "round")
+			{
+				Error.throwError(ArgumentError, 2008, "joints");
+			}
+
 			this.thickness = thickness;
 			this.pixelHinting = pixelHinting;
-			this.scaleMode = scaleMode;
-			this.caps = caps;
-			this.joints = joints;
+			this._scaleMode = scaleMode;
+			this._caps = caps;
+			this._joints = joints;
 			this.miterLimit = miterLimit;
 			this.fill = fill;
 		}
@@ -47,7 +62,7 @@ package flash.display
 		{
 			if (value != "none" && value != "square" && value != "round")
 			{
-				throw new ArgumentError("Error #2008: Parameter caps must be one of the accepted values.", 2008);
+				Error.throwError(ArgumentError, 2008, "caps");
 			}
 			else
 			{
@@ -63,7 +78,7 @@ package flash.display
 		{
 			if (value != "miter" && value != "bevel" && value != "round")
 			{
-				throw new ArgumentError("Error #2008: Parameter joints must be one of the accepted values.", 2008);
+				Error.throwError(ArgumentError, 2008, "joints");
 			}
 			else
 			{
@@ -79,7 +94,7 @@ package flash.display
 		{
 			if (value != "none" && value != "horizontal" && value != "vertical" && value != "normal")
 			{
-				throw new ArgumentError("Error #2008: Parameter scaleMode must be one of the accepted values.", 2008);
+				Error.throwError(ArgumentError, 2008, "scaleMode");
 			}
 			else
 			{

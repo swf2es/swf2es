@@ -185,6 +185,21 @@ test("on a browser's listings that take no index past their own, Flash is listed
   );
 });
 
+test("a frame's window has the plug-in in its own navigator, of its own classes", () => {
+  const { navigator } = fakeNavigator();
+  const page = navigator.plugins;
+  class Plugin {}
+  class MimeType {}
+  const own = { plugins: new Listing([]), mimeTypes: new Listing([]) };
+  installFlashPlugin({ navigator: own, Plugin, MimeType });
+
+  const flash = own.plugins.namedItem("Shockwave Flash");
+  assert.ok(flash instanceof Plugin);
+  assert.ok(own.mimeTypes.namedItem("application/x-shockwave-flash") instanceof MimeType);
+  assert.equal(navigator.plugins, page, "the page's own listing");
+  assert.equal(page.namedItem("Shockwave Flash"), null);
+});
+
 test("without a browser's navigator, nothing is listed and nothing throws", () => {
   Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true });
   installFlashPlugin();

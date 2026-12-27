@@ -254,11 +254,44 @@ export function escapeXml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 }
 
+/** The first value a script's toString threw as a message's XML was written, for once it is sent. */
+export interface Thrown {
+  error: avm1.Avm1Throw | null;
+}
+
+/**
+ * An attribute's text in a message, which one that throws ends nothing of:
+ * it is its type's, as is that of each value after it whose toString is a
+ * script's, for no script is called once one has thrown (the corpus's
+ * *_xml_stringification_error).
+ */
+function attributeText(value: Value, version: number, thrown: Thrown): string {
+  const type = value instanceof avm1.Avm1Function ? "[type Function]" : "[type Object]";
+  if (thrown.error !== null) {
+    const native =
+      !(value instanceof avm1.Avm1Object) ||
+      !(avm1.find(value, "toString", version)?.value instanceof avm1.ScriptFunction);
+    return native ? avm1.stringOf(value, version) : type;
+  }
+
+  try {
+    return avm1.stringOf(value, version);
+  } catch (error) {
+    if (!(error instanceof avm1.Avm1Throw)) {
+      throw error;
+    }
+
+    thrown.error = error;
+    return type;
+  }
+}
+
 /**
  * The node as XML text: an element with no children as `<a />`, a
- * document's root as its declarations and its children (adl).
+ * document's root as its declarations and its children (adl). In a message,
+ * what a script throws goes to `thrown`.
  */
-export function serialize(node: XmlNode, version: number): string {
+export function serialize(node: XmlNode, version: number, thrown?: Thrown): string {
   const out: string[] = [];
   if (node.xmlDecl !== null) {
     out.push(node.xmlDecl);
@@ -286,8 +319,9 @@ export function serialize(node: XmlNode, version: number): string {
     if (name !== null) {
       out.push("<", name);
       for (const key of item.attributeNames(version)) {
-        const value = avm1.stringOf(avm1.get(item.attributes, key, version), version);
-        out.push(" ", key, '="', escapeXml(value), '"');
+        const value = avm1.get(item.attributes, key, version);
+        const text = thrown ? attributeText(value, version, thrown) : avm1.stringOf(value, version);
+        out.push(" ", key, '="', escapeXml(text), '"');
       }
 
       if (item.children.length === 0) {

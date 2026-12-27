@@ -21,7 +21,7 @@
 // moves them all into the Map. Each property has its sequence number, the
 // order of its adding, which for..in lists in, elements among the rest.
 import { lowerCase } from "./case.js";
-import { Avm1Throw } from "./errors.js";
+import { Avm1Throw, Disabled } from "./errors.js";
 import { given, handlerBit, known } from "./handlers.js";
 import { ABSENT, type DisplayNative } from "./host.js";
 import { stringOf, toNumber, type Value } from "./values.js";
@@ -628,8 +628,35 @@ export function handlersOf(o: Avm1Object): number {
 /** How far up its object's prototypes `get` found what it gave last, a getter's value too: 0 its own. */
 export let foundDepth = 0;
 
-/** The deepest a prototype chain is walked, as Ruffle stops: no further. */
-const DEPTH = 255;
+/**
+ * How far up its object's prototypes the method `get` gave last was found,
+ * for its call: where its `super` starts. One found on the object itself
+ * is called as if found on its prototype, and up to SWF 6 one found
+ * anywhere is, whether code calls it or the player (Flash Player 32).
+ */
+export function methodDepth(version: number): number {
+  return version < 7 ? 1 : Math.max(foundDepth, 1);
+}
+
+/** `o[name](...args)`, a native calling a method as code does; undefined where it is no function. */
+export function callMember(
+  o: Avm1Object,
+  name: string,
+  args: Value[],
+  version: number,
+  resolving = true,
+): Value {
+  const method = get(o, name, version, o, resolving);
+  return invoke(method, o, args, version, methodDepth(version));
+}
+
+/** How many prototypes a lookup goes up; where there is one more, it disables the movie's actions (Flash Player 32). */
+export const DEPTH = 256;
+
+/** What a lookup throws at the prototype after the last it goes up to, as one that turns back on itself always has. */
+export function endless(): Disabled {
+  return new Disabled(`${DEPTH} prototypes were exceeded`);
+}
 
 /**
  * What `find` gives for a display object's child or property, one object
@@ -646,7 +673,11 @@ const displayFound = new Property("", undefined, DONT_ENUM);
 export function find(o: Avm1Object, name: string, version: number): Property | undefined {
   let key: string | null = null;
   let p: Value = o;
-  for (let depth = 0; p instanceof Avm1Object && depth < DEPTH; depth++) {
+  for (let depth = 0; p instanceof Avm1Object; depth++) {
+    if (depth > DEPTH) {
+      throw endless();
+    }
+
     let own = p.exact(name);
     if (own === undefined && p.lazy !== null) {
       own = p.lazy.local(p, name, version);
@@ -662,7 +693,7 @@ export function find(o: Avm1Object, name: string, version: number): Property | u
     }
 
     // A display object's children and properties, after its own (Ruffle's has_property).
-    if (p.display !== null) {
+    if (p.display !== null && version > 4) {
       const value = p.display.get(name, version);
       if (value !== ABSENT) {
         displayFound.value = value;
@@ -690,7 +721,11 @@ export function get(
 ): Value {
   let key: string | null = null;
   let p: Value = o;
-  for (let depth = 0; p instanceof Avm1Object && depth < DEPTH; depth++) {
+  for (let depth = 0; p instanceof Avm1Object; depth++) {
+    if (depth > DEPTH) {
+      throw endless();
+    }
+
     let own = p.exact(name);
     if (own === undefined && p.lazy !== null) {
       own = p.lazy.local(p, name, version);
@@ -713,7 +748,7 @@ export function get(
       return value;
     }
 
-    if (own === undefined && p.display !== null) {
+    if (own === undefined && p.display !== null && version > 4) {
       const value = p.display.get(name, version);
       if (value !== ABSENT) {
         foundDepth = depth;
@@ -724,8 +759,9 @@ export function get(
     p = p.protoFor(version);
   }
 
+  const value = resolving && resolvers ? resolve(o, name, version, self) : undefined;
   foundDepth = 0;
-  return resolving && resolvers ? resolve(o, name, version, self) : undefined;
+  return value;
 }
 
 function callGetter(p: Property, self: Value, version: number): Value {
@@ -758,7 +794,11 @@ function callSetter(p: Property, setter: Avm1Object, self: Value, value: Value, 
  */
 function resolve(o: Avm1Object, name: string, version: number, self: Value): Value {
   let p: Value = o;
-  for (let depth = 0; p instanceof Avm1Object && depth < DEPTH; depth++) {
+  for (let depth = 0; p instanceof Avm1Object; depth++) {
+    if (depth > DEPTH) {
+      throw endless();
+    }
+
     // adl calls a `__resolve` its version bits hide.
     // A clip is skipped as a primitive is (the corpus's `object_resolve`).
     const own = p.own("__resolve", version);
@@ -767,7 +807,8 @@ function resolve(o: Avm1Object, name: string, version: number, self: Value): Val
       own.value instanceof Avm1Object &&
       own.value.typeOf() !== "movieclip"
     ) {
-      return invoke(own.value, self, [name], version);
+      // Its `super` starts above the object's prototype, wherever it was found (Flash Player 32).
+      return invoke(own.value, self, [name], version, 1);
     }
 
     p = p.protoFor(version);
@@ -802,7 +843,8 @@ export function watched(
   count.calls++;
   try {
     // adl names the property as it was first set, where there is one (`FOO` sets `foo`).
-    return invoke(w.callback, o, [own?.name ?? name, old, value, w.data], version);
+    // The callback's `super` is a method's of the object's prototype.
+    return invoke(w.callback, o, [own?.name ?? name, old, value, w.data], version, 1);
   } finally {
     count.calls--;
   }
@@ -811,7 +853,11 @@ export function watched(
 /** `name`'s stored value on `o` or its prototypes, no getter called: what a watcher is told was there. */
 function stored(o: Avm1Object, name: string, version: number): Value {
   let p: Value = o;
-  for (let depth = 0; p instanceof Avm1Object && depth < DEPTH; depth++) {
+  for (let depth = 0; p instanceof Avm1Object; depth++) {
+    if (depth > DEPTH) {
+      throw endless();
+    }
+
     const own = p.own(name, version);
     if (own !== undefined && allowed(own.flags, version)) {
       return own.value;
@@ -881,7 +927,12 @@ function store(o: Avm1Object, name: string, value: Value, version: number, early
   o.display?.changed?.(name, value, version);
   const own = o.own(name, version);
   // A display property takes the value where the object has no property of the name (Ruffle's set_local).
-  if (own === undefined && o.display !== null && o.display.set(name, value, version)) {
+  if (
+    own === undefined &&
+    o.display !== null &&
+    version > 4 &&
+    o.display.set(name, value, version)
+  ) {
     return;
   }
 
@@ -944,7 +995,11 @@ function virtual(o: Avm1Object, name: string, version: number): Property | undef
   }
 
   let p: Value = o.protoFor(version);
-  for (let depth = 0; p instanceof Avm1Object && depth < DEPTH; depth++) {
+  for (let depth = 1; p instanceof Avm1Object; depth++) {
+    if (depth > DEPTH) {
+      throw endless();
+    }
+
     const v = p.own(name, version);
     if (v !== undefined && v.get !== null && allowed(v.flags, version)) {
       return v;
@@ -1145,7 +1200,11 @@ export function removeOwn(o: Avm1Object, name: string, version: number): boolean
  */
 export function keys(o: Avm1Object, version: number, out: string[] = [], depth = 0): string[] {
   const proto = o.protoFor(version);
-  if (proto instanceof Avm1Object && depth < DEPTH) {
+  if (proto instanceof Avm1Object) {
+    if (depth >= DEPTH) {
+      throw endless();
+    }
+
     const start = out.length;
     keys(proto, version, out, depth + 1);
     let n = start;

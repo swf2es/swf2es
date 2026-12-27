@@ -288,3 +288,144 @@ test("crossed inline ends keep the innermost format until it closes", () => {
     [true, true, false, false],
   );
 });
+
+test("HTML ends at a tag with an attribute that has no quoted value", () => {
+  const read = (html: string) => {
+    const model = new TextModel(8);
+    model.setHtml(html, false);
+    return `${model.text} ${model.formats.map((f) => f.size).join()}`;
+  };
+  // As Flash Player 32 reads each, in AS3 and in SWF 6 and 8.
+  assert.equal(read("a<font size='20'>x</font>y"), "axy 12,20,12");
+  assert.equal(read('a<font size\n=\t"20"color="#ff0000" >x</font >y'), "axy 12,20,12");
+  assert.equal(read("a<font size='20' />x</font>y"), "axy 12,20,12");
+  for (const tag of [
+    "font size=20",
+    "font size='20' color=#ff0000",
+    "font size='20\"",
+    "font size='20' / ",
+    "font size='20' /x",
+    "font size='20',",
+    "font size=='20'",
+    "font ='20'",
+    "br clear",
+    "bx='1 2'",
+    "unknown x",
+  ]) {
+    assert.equal(read(`a<${tag}>x</font>y`), "a 12", tag);
+  }
+
+  assert.equal(read("a<b>x</b y>y"), "ax 12,12");
+  assert.equal(read("a<b>x</b y='5'>y"), "axy 12,12,12");
+  for (const passed of ["!DOCTYPE html", "!x y='>'", "!", "?xml version='1.0'?"]) {
+    assert.equal(read(`a<${passed}>b`), "ab 12,12", passed);
+  }
+
+  assert.equal(read("a<?xml version='1.0'>b"), "a 12");
+  assert.equal(read("a</>b"), "a 12");
+  // A name goes on to white space or an attribute's "=", whatever is in it.
+  assert.equal(read("a<font/size='20'>x</font>y"), "axy 12,12,12");
+  assert.equal(read("a<font data-size='20' 'size='20'>x</font>y"), "axy 12,12,12");
+});
+
+/** `html` read and written again by a SWF of `version`, the attributes of its FONTs but the size left out. */
+function rewritten(html: string, version = 8, set?: (model: TextModel) => void): [string, string] {
+  const model = new TextModel(version);
+  set?.(model);
+  model.setHtml(html, true);
+  const written = model
+    .toHtml()
+    .replace(/<FONT FACE="[^"]*" SIZE="12"[^>]*>/g, "<FONT>")
+    .replace(/<P ALIGN="LEFT">|<\/P>/g, "");
+  return [model.text, written];
+}
+
+test("an image in HTML is a space of size 2 that keeps its attributes", () => {
+  assert.deepEqual(rewritten("A<img src='x.jpg'>B</img>C"), [
+    "A BC",
+    '<FONT>A<FONT SIZE="2"><IMG SRC="x.jpg"> </FONT>BC</FONT>',
+  ]);
+  const attributes =
+    "id='a&amp;b' src='1.jpg' src='2.jpg' width='40.9px' height='abc' align='RIGHT' hspace='4.9' " +
+    "vspace='6' checkPolicyFile='True' other='x'";
+  assert.equal(
+    rewritten(`A<img ${attributes}>`)[1],
+    '<FONT>A<FONT SIZE="2"><IMG SRC="2.jpg" WIDTH="40" ID="a&b" ALIGN="left" VSPACE="6" HSPACE="4" ' +
+      'CHECKPOLICYFILE="true"> </FONT></FONT>',
+  );
+  assert.match(
+    rewritten("A<img src='' align='right' checkPolicyFile='1'>")[1],
+    /<IMG SRC="" ALIGN="right"> </,
+  );
+  // Without a source, before SWF 7 and where the player's sandbox has none, the tag is dropped.
+  assert.equal(rewritten("A<img id='a' width='20'>B")[0], "AB");
+  assert.equal(rewritten("A<img src='x.jpg'>B", 6)[0], "AB");
+  assert.equal(rewritten("A<img src='x.jpg'>B", 32, (model) => (model.images = false))[0], "AB");
+});
+
+test("an image's whole numbers are those its attributes begin with, in 32 bits", () => {
+  const image = (attributes: string) =>
+    /<IMG[^>]*>/.exec(rewritten(`<img src='a' ${attributes}>`)[1])?.[0];
+  assert.equal(
+    image("width='-5' height=' 7' vspace='0' hspace='+3'"),
+    '<IMG SRC="a" WIDTH="-5" HEIGHT="7" VSPACE="0" HSPACE="3">',
+  );
+  assert.equal(
+    image("width='1e2' height='.5' vspace='99999999999' hspace=''"),
+    '<IMG SRC="a" WIDTH="1" VSPACE="1215752191">',
+  );
+});
+
+test("a FONT closes back to an image's only for the same image", () => {
+  const between = (second: string) =>
+    rewritten(`<img src='a'>B<img src='${second}'>C`)[1].replace(/^<FONT [^>]*>|\n/g, "");
+  assert.equal(
+    between("a"),
+    '<IMG SRC="a"> <FONT>B</FONT><IMG SRC="a"> <FONT>C</FONT></FONT>'.replaceAll(
+      "<FONT>",
+      '<FONT SIZE="12">',
+    ),
+  );
+  assert.equal(
+    between("b"),
+    '<IMG SRC="a"> <FONT SIZE="12">B<FONT SIZE="2"><IMG SRC="b"> </FONT>C</FONT></FONT>',
+  );
+});
+
+test("images side by side are one where their attributes are the same", () => {
+  assert.equal(
+    rewritten("<font size='2'>A<img src='a'><img src='a'><img src='a' id='x'>B</font>")[1].replace(
+      /<FONT [^>]*>/,
+      "<FONT>",
+    ),
+    '<FONT>A<IMG SRC="a">  <IMG SRC="a" ID="x"> B</FONT>',
+  );
+});
+
+test("an image is written inside its link from SWF 8 and before its style", () => {
+  const html = "<a href='u'><b><img src='a'></b></a>";
+  assert.match(rewritten(html, 8)[1], /<A HREF="u" TARGET=""><IMG SRC="a"><B> <\/B><\/A>/);
+  assert.match(rewritten(html, 7)[1], /<IMG SRC="a"><A HREF="u" TARGET=""><B> <\/B><\/A>/);
+});
+
+test("white space after an image is condensed into its own from SWF 8", () => {
+  const condense = (model: TextModel) => {
+    model.condenseWhite = true;
+  };
+  assert.equal(rewritten("A  <img src='a'>  B", 8, condense)[0], "A  B");
+  assert.equal(rewritten("A  <img src='a'>  B", 7, condense)[0], "A   B");
+});
+
+test("text put in after an image goes on in its format, and in place of it does not", () => {
+  const after = rewritten("A<img src='a'>B", 8);
+  assert.equal(after[0], "A B");
+  const model = new TextModel(8);
+  model.setHtml("A<img src='a'>B", true);
+  model.replace(2, 2, "in");
+  assert.match(model.toHtml(), /A<FONT SIZE="2"><IMG SRC="a"> in<\/FONT>B/);
+  model.setFormat({ ...emptyFormat(), size: 12 }, 0, 5);
+  assert.match(model.toHtml(), />A<IMG SRC="a"> inB</);
+  model.replace(1, 2, "x");
+  model.replace(0, 5, "y");
+  assert.doesNotMatch(model.toHtml(), /IMG/);
+});

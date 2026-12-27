@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import type { Glyph, ShapeRecord } from "@swf2es/format";
 import { Tessellator } from "@swf2es/native/render";
 import { settleGradients } from "../../../../packages/player/dist/display/collapsed-gradients.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
@@ -11,6 +12,7 @@ import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { morphAt } from "../../../../packages/player/dist/display/morph.js";
 import { axis, sliceLayers } from "../../../../packages/player/dist/display/scale9.js";
 import { facing, type ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
+import { FINEST, finenessOf, stepOf } from "../../../../packages/player/dist/scene/fineness.js";
 import {
   KeptParts,
   type KeptPartsOptions,
@@ -1105,6 +1107,217 @@ test("what is kept of a drawing as it changes is what is made of it anew, whiche
         }
       }
     }
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+/** A disc of radius `r` about (x, y), of curves. */
+const disc = (d: Drawing, x: number, y: number, r: number) =>
+  d.drawRoundRect(x - r, y - r, 2 * r, 2 * r, 2 * r, 2 * r);
+
+/** A drawing of a disc and a ring apart from it, whose two fills are one part. */
+function round(): Drawing {
+  const d = new Drawing();
+  d.beginFill({ type: "solid", color: 0xff0088ff });
+  disc(d, 10, 10, 8);
+  d.beginFill({ type: "solid", color: 0xffff8800 });
+  disc(d, 40, 10, 8);
+  disc(d, 40, 10, 4);
+  d.endFill();
+  return d;
+}
+
+for (const masking of [false, true]) {
+  test(`a shape that grows is made again only at each step, masking ${masking}`, () => {
+    const { tessellator, geometries, parts, calls } = fixture();
+    try {
+      const [layer] = round().layers;
+      let vertices = 0;
+      let last: unknown = null;
+      for (let scale = 1; scale < 60; scale *= 1.02) {
+        const made = parts.partsOf(layer, masking, finenessOf(scale, 0, 0, scale, 1));
+        if (made !== last) {
+          const own = geometries.get(made[0].handle.id)?.positions.length ?? 0;
+          // More chords by the root of two, their count rounded up.
+          assert.ok(own > vertices * 1.2 && !(own > vertices * 1.7 && vertices > 0));
+          vertices = own;
+          last = made;
+        }
+
+        geometries.use(made[0].handle.id);
+        geometries.endFrame();
+      }
+
+      // At its own size, and past 4, 8, 16 and 32 times it.
+      assert.equal(calls.layers, 5);
+      // Shrinking again, or drawn small beside the large one, it stays as it is.
+      for (let scale = 60; scale > 0.1; scale /= 1.1) {
+        assert.equal(parts.partsOf(layer, masking, finenessOf(scale, 0, 0, scale, 1)), last);
+      }
+
+      assert.equal(calls.layers, 5);
+      // Those of the steps before are drawn no more, and expire.
+      for (let i = 0; i <= IDLE_FRAMES + 1; i++) {
+        geometries.use(parts.partsOf(layer, masking, 2)[0].handle.id);
+        geometries.endFrame();
+      }
+
+      assert.equal(geometries.count, 1);
+    } finally {
+      tessellator.dispose();
+    }
+  });
+}
+
+test("a shape of straight edges alone is never made again as it grows", () => {
+  const { tessellator, parts, d, calls } = fixture();
+  try {
+    const made = parts.partsOf(d.layers[0]);
+    for (let fine = 0; fine <= FINEST; fine++) {
+      assert.equal(parts.partsOf(d.layers[0], false, fine), made);
+    }
+
+    assert.equal(calls.layers, 1);
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+for (const keeping of KEEPING) {
+  test(`parts made finer leave the coarser to the frame that drew them, keeping ${keeping}`, () => {
+    const { tessellator, geometries, parts, calls } = fixture(keeping);
+    try {
+      const d = round();
+      const [coarse] = parts.partsOf(d.layers[0]);
+      const [fine] = parts.partsOf(d.layers[0], false, 1);
+      assert.notEqual(fine.handle.id, coarse.handle.id);
+      assert.ok(geometries.alive(coarse.handle));
+      // Expired, the finer come back as they were, or as fine as they are asked for.
+      geometries.remove(fine.handle.id);
+      const [again] = parts.partsOf(d.layers[0], false, 1);
+      assert.equal(again.step, 1);
+      assert.equal(calls.layers, keeping ? 2 : 3);
+      // Drawn on, the drawing lets go of all of them.
+      d.beginFill({ type: "solid", color: 0xff00ff00 });
+      disc(d, 80, 10, 8);
+      d.endFill();
+      const next = parts.partsOf(d.layers[0], false, 1);
+      assert.ok(!geometries.alive(coarse.handle));
+      assert.ok(!geometries.alive(again.handle));
+      assert.equal(geometries.count, next.length);
+    } finally {
+      tessellator.dispose();
+    }
+  });
+}
+
+test("fills found apart are still once their curves are finer", () => {
+  const { tessellator, geometries, parts, calls } = fixture();
+  try {
+    const [layer] = round().layers;
+    const object = {} as DisplayObject;
+    let [part] = parts.partsOf(layer);
+    for (let frame = 0; !part.flat && frame < 8; frame++) {
+      parts.markFlat(object, layer, part);
+      geometries.use(part.handle.id);
+      geometries.endFrame();
+      [part] = parts.partsOf(layer);
+    }
+
+    assert.ok(part.flat);
+    const looked = calls.layers;
+    [part] = parts.partsOf(layer, false, 2);
+    assert.ok(part.flat);
+    assert.equal(geometries.get(part.handle.id)?.flat, true);
+    parts.markFlat(object, layer, part);
+    assert.equal(calls.layers, looked + 1);
+    // Looked into first at that step, they are weighed against its own chords.
+    const [other] = round().layers;
+    [part] = parts.partsOf(other, false, 2);
+    for (let frame = 0; !part.flat && frame < 8; frame++) {
+      geometries.use(part.handle.id);
+      geometries.endFrame();
+      parts.markFlat({} as DisplayObject, other, part);
+    }
+
+    assert.ok(part.flat);
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+test("a layer of too many curves is made as fine as they allow, once", () => {
+  const { tessellator, parts, calls } = fixture();
+  try {
+    const d = new Drawing();
+    d.beginFill({ type: "solid", color: 0xff0088ff });
+    for (let i = 0; i < 100; i++) {
+      disc(d, (i % 20) * 20, Math.floor(i / 20) * 20, 8);
+    }
+
+    d.endFill();
+    const [layer] = d.layers;
+    parts.partsOf(layer);
+    const made = parts.partsOf(layer, false, 5);
+    const [{ step }] = made;
+    assert.equal(step, stepOf(layer, 5));
+    assert.ok(step < stepOf(round().layers[0], 5));
+    const { layers } = calls;
+    for (const more of [5, 6, FINEST]) {
+      assert.equal(parts.partsOf(layer, false, more), made);
+    }
+
+    assert.equal(calls.layers, layers);
+  } finally {
+    tessellator.dispose();
+  }
+});
+
+test("a glyph is made again with more chords where it is drawn larger, for every text", () => {
+  const { tessellator, geometries, parts, calls } = fixture();
+  try {
+    // A square, its right side straight or round.
+    const glyph = (side: ShapeRecord): Glyph => ({
+      code: 65,
+      records: [
+        {
+          type: "style",
+          moveTo: { x: 0, y: 0 },
+          fill0: null,
+          fill1: 1,
+          line: null,
+          styles: null,
+        },
+        { type: "line", dx: 800, dy: 0 },
+        side,
+        { type: "line", dx: -800, dy: 0 },
+        { type: "line", dx: 0, dy: -800 },
+      ],
+      advance: 1024,
+      bounds: null,
+    });
+    const positions = (g: Glyph, fine: number) => {
+      const handle = parts.glyphGeometry(g, fine);
+      assert.ok(handle);
+      return geometries.get(handle.id)?.positions.length ?? 0;
+    };
+    const rounded = glyph({ type: "curve", cx: 400, cy: 400, ax: -400, ay: 400 });
+    const own = positions(rounded, 0);
+    const large = positions(rounded, 4);
+    assert.ok(large > own * 2, `${large} against ${own}`);
+    assert.equal(calls.layers, 2);
+    // The small text beside the large one draws the same.
+    assert.equal(positions(rounded, 0), large);
+    assert.equal(positions(rounded, 1), large);
+    const straight = glyph({ type: "line", dx: 0, dy: 800 });
+    assert.equal(positions(straight, 0), positions(straight, FINEST));
+    assert.equal(calls.layers, 3);
+    // One of no outline, as a space is.
+    const space: Glyph = { ...straight, records: [] };
+    assert.equal(parts.glyphGeometry(space), null);
+    assert.equal(parts.glyphGeometry(space, 3), null);
+    assert.equal(calls.layers, 3);
   } finally {
     tessellator.dispose();
   }

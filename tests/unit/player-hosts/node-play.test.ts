@@ -19,6 +19,7 @@ import { flashAssembler, script } from "../../avm1-script.ts";
 import { decodePng } from "../../player/image.ts";
 import { compiler } from "../../player/scripts.ts";
 import * as w from "../../swf-writer.ts";
+import { actions } from "../player/avm1/network.ts";
 
 const out = fileURLToPath(new URL("../out/node-play/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -672,6 +673,65 @@ test("the frames option ends a real-time player once they have played", async ()
   assert.deepEqual(lines.slice(0, 4), ["frame 1", "frame 2", "frame 3", "frame 4"]);
   // At 50 frames a second, not the SWF's 24.
   assert.ok(performance.now() - started < 5000);
+});
+
+test("the fps option is the rate getTimer() and the timers follow stepped by hand, in AS2 as in AS3", async () => {
+  const as2 = w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameRate: 25,
+    frameCount: 1,
+    tags: [
+      actions(
+        `_root.onEnterFrame = function() { trace("frame " + getTimer()); };
+        setInterval(function() { trace("timer " + getTimer()); }, 100);`,
+        8,
+      ),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const as3 = swfOf(
+    "Times",
+    `package {
+      import flash.display.Sprite;
+      import flash.events.Event;
+      import flash.utils.getTimer;
+      public class Times extends Sprite {
+        public function Times() {
+          addEventListener(Event.ENTER_FRAME, function(e:Event):void { trace("frame " + getTimer()); });
+        }
+      }
+    }`,
+  );
+  // Each with its own rate, and the frame its first event comes in.
+  for (const [swf, own, first] of [
+    [as2, 25, 1],
+    [as3, 24, 2],
+  ] as const) {
+    for (const fps of [undefined, 50]) {
+      const lines: string[] = [];
+      const player = playInNode(swf, { manual: true, trace: null, fps });
+      player.on("trace", (line) => lines.push(line));
+      await player.ready;
+      await player.step(8);
+      player.stop();
+      const times = lines.filter((l) => l.startsWith("frame ")).map((l) => Number(l.slice(6)));
+      const steps = times.slice(1).map((t, i) => t - times[i]);
+      const step = 1000 / (fps ?? own);
+      assert.ok(steps.length >= 6);
+      assert.ok(Math.abs(times[0] - first * step) <= 1, `${fps}: ${times}`);
+      assert.ok(
+        steps.every((ms) => Math.abs(ms - step) <= 1),
+        `${fps}: ${times}`,
+      );
+      if (swf === as2 && fps) {
+        // Every 100 ms, each fifth of these frames, not each second or third as at 25.
+        assert.equal(lines.filter((l) => l.startsWith("timer ")).length, 1, lines.join());
+      }
+    }
+  }
 });
 
 test("frames stepped by hand end at exactly the frames option", async () => {

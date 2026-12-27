@@ -8,12 +8,15 @@ import type { PlacedGlyph } from "./static.js";
 function glyphMatrix(object: StaticTextObject): Matrix {
   const local = object.definition.definition.matrix;
   const m = concat({ ...local, tx: local.tx / 20, ty: local.ty / 20 }, object.matrix);
-  m.a /= 20;
-  m.b /= 20;
-  m.c /= 20;
-  m.d /= 20;
+  m.a = perTwip(m.a);
+  m.b = perTwip(m.b);
+  m.c = perTwip(m.c);
+  m.d = perTwip(m.d);
   return m;
 }
+
+/** A matrix's entry for coordinates in twips, by way of a single float of 20 times it, as Flash's: 1.3 gives 0.065. */
+const perTwip = (v: number): number => Math.fround(v * 20) / 400;
 
 /** Flash reports the transformed corners to the nearest twip. */
 const twip = (v: number): number => halfEven(v * 20) / 20;

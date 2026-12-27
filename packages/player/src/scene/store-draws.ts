@@ -5,7 +5,7 @@
 import { ALPHA, BLEND_NAMES, ERASE, NORMAL, type Tint, tintFits } from "@swf2es/render";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import type { ColorTransformValues } from "../bitmap/composite.js";
-import { drawClock } from "../bitmap/images.js";
+import { drawClock } from "../bitmap/draw-clock.js";
 import { drawKept, drawsKeptQuickly } from "../bitmap/kept.js";
 import { type DisplayObject, pickWork } from "../display/displayobject.js";
 import { drawAlone, snapshotOnCpu } from "./snapshots.js";

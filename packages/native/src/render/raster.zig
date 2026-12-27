@@ -226,6 +226,9 @@ pub const Fill = struct {
     colors: []const u32,
     indices: []const u32,
     row: *const [16]f32,
+    /// What a radial gradient's places are moved by where its row says they are (rows.ts,
+    /// Rows.radialFrom): the next row's first two floats.
+    from: [2]f32 = .{ 0, 0 },
     flags: u32 = 0,
     texels: []const f32 = &.{},
     texture: ?Texture = null,
@@ -454,26 +457,35 @@ const Exact = struct {
     }
 };
 
+/// Whether the fill's row is a radial gradient's to the radial fill program: a line below 0 is a
+/// linear one's, which moves it along by the other float.
+fn isRadial(fill: *const Fill) bool {
+    return fill.flags & RADIAL != 0 and fill.row[6] >= 0.0 and fill.row[7] != 0.0;
+}
+
 /// Decode a focal point only when both the fill flag and its row select a radial gradient.
 fn radialOf(fill: *const Fill) ?Radial {
-    const w = fill.row[7];
-    if (fill.flags & RADIAL == 0 or !(w > 0.0)) return null;
+    if (!isRadial(fill)) return null;
 
+    const w = @abs(fill.row[7]);
     const entry = @floor((w - 1.0) / 4.0);
     return .{ .focal = (w - 2.0) - entry * 4.0, .least = entry + 0.5 };
 }
 
 /// A fill's vertex's texel as the vertex shader passes it on: its own; on
-/// its row's line (rows.ts, Rows.line) where the row names one, unless the
-/// row is a radial gradient's; or where it samples the stage's pixel its
+/// its row's line (rows.ts, Rows.line) where the row names one, moved along
+/// it where that is below 0 (Rows.lineFrom); a radial gradient's place,
+/// moved where its focal point is below 0 (Rows.radialFrom); or where it samples the stage's pixel its
 /// place on the stage, which only a triangle whose last vertex does not
 /// sample it reads.
 fn texelOf(t: *const Target, fill: *const Fill, vertex: u32) [2]f32 {
     const own: [2]f32 = if (fill.texels.len == 0) .{ 0, 0 } else .{ fill.texels[vertex * 2], fill.texels[vertex * 2 + 1] };
     if (!(own[0] <= stage_texel)) {
         const line = fill.row[6];
-        const lined = line > 0.0 and !(fill.flags & RADIAL != 0 and fill.row[7] > 0.0);
-        return .{ own[0], if (lined) line else own[1] };
+        const by = fill.row[7];
+        if (isRadial(fill)) return if (by < 0.0) .{ own[0] + fill.from[0], own[1] + fill.from[1] } else own;
+        if (line == 0.0) return own;
+        return .{ if (line < 0.0) own[0] + by else own[0], @abs(line) };
     }
 
     const m = fill.row;
@@ -2463,7 +2475,8 @@ const Params = extern struct {
 /// blend (Fill.blend) in `blend`, none where that is 0: GL's blending, one
 /// more, in its low four bits, then the mode above them, fresh at bit 12,
 /// solid at 13 and the below at 14; and its colour transform's row, 0 for
-/// none. A pushed layer's row holds its view, then its stage.
+/// none. A pushed layer's row holds its view, then its stage. Last, what a
+/// radial gradient's places are moved by (Fill.from).
 /// Op 3 is a glyph run. Its positions are quads, its colours the mode and
 /// tables, its texels the segments (texture_width of them). All three
 /// blocks travel with the draw, including when a worker draws its bands.
@@ -2487,6 +2500,7 @@ const FillParams = extern struct {
     height: i32,
     blend: u32,
     blend_row: u32,
+    from: [2]f32,
 };
 
 /// rasterDraw's answers but for a draw set up.
@@ -2603,6 +2617,7 @@ fn rasterDraw(address: usize) callconv(.c) usize {
             .colors = if (!colored or r.vertex_count == 0) &.{} else @as([*]const u32, @ptrFromInt(r.colors))[0..r.vertex_count],
             .indices = if (r.index_count == 0) &.{} else @as([*]const u32, @ptrFromInt(r.indices))[0..r.index_count],
             .row = @ptrFromInt(r.row),
+            .from = r.from,
             .flags = r.flags,
             .texels = if (r.texels == 0 or r.vertex_count == 0) &.{} else @as([*]const f32, @ptrFromInt(r.texels))[0 .. r.vertex_count * 2],
             .texture = if (r.texture == 0) null else .{
@@ -3709,6 +3724,38 @@ test "a row's line reads its texture on that line, whatever the texels' second" 
     row[6] = 1.5;
     try drawTextured(&t, &where, &white4, &places, &row, RADIAL, texture, &out);
     try testing.expectEqualSlices(u32, &.{ opaque_blue, opaque_blue, opaque_blue, opaque_blue }, &out);
+}
+
+test "a row moves the texels a gradient is read at" {
+    var out: [4]u32 = undefined;
+    const t = target(4, 1, 1);
+    const where = rectangle(0, 0, 4, 1);
+    // A linear one's along its line, by the row's other float.
+    const along = [8]f32{ 10, 0, 14, 0, 14, 0, 10, 0 };
+    var row = identity;
+    row[6] = -0.5;
+    for ([_]u32{ 0, RADIAL }) |flags| {
+        row[7] = 5;
+        try drawTextured(&t, &where, &white4, &along, &row, flags, entries_ramp, &out);
+        try testing.expectEqualSlices(u32, &.{ 15, 16, 17, 18 }, &entriesOf(4, &out));
+        row[7] = -5;
+        try drawTextured(&t, &where, &white4, &along, &row, flags, entries_ramp, &out);
+        try testing.expectEqualSlices(u32, &.{ 5, 6, 7, 8 }, &entriesOf(4, &out));
+    }
+
+    // A radial one's both ways, by the next row, where its focal point is below 0.
+    const places: [8]f32 = @splat(0);
+    row = radialRow(0, 0);
+    var fill: Fill = .{ .positions = &where, .colors = &white4, .indices = &quad, .row = &row, .from = .{ 0.375, 0.5 }, .flags = RADIAL, .texels = &places, .texture = entries_ramp };
+    try draw(testing.allocator, &t, &.{fill}, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0 }, &entriesOf(4, &out));
+    row[7] = -row[7];
+    try draw(testing.allocator, &t, &.{fill}, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 160, 160, 160, 160 }, &entriesOf(4, &out));
+    // Its texels are its own to a fill that is no radial gradient's.
+    fill.flags = 0;
+    try draw(testing.allocator, &t, &.{fill}, &out, band_samples);
+    try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 0 }, &entriesOf(4, &out));
 }
 
 test "a vertex whose texel is no finite number leaves its triangle's texels no numbers" {

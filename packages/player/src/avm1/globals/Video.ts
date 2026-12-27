@@ -1,5 +1,6 @@
 import { avm1 } from "@swf2es/runtime";
 import { VideoObject } from "../../display/videoobject.js";
+import { fillPrototype } from "../prototypes.js";
 
 /** Only a placed Video has a display object. `new Video()` has just the prototype. */
 export function videoOf(self: avm1.Value): VideoObject | null {
@@ -7,9 +8,7 @@ export function videoOf(self: avm1.Value): VideoObject | null {
   return display instanceof VideoObject ? display : null;
 }
 
-const initialized = new WeakSet<avm1.Avm1Object>();
-
-/** adl installs these properties on the current prototype at its first placement. */
+/** The prototype a placed Video gets, the current one of its class, which its placing fills. */
 export function videoPrototype(
   realm: avm1.Realm,
   video: { constr: avm1.Avm1Function; proto: avm1.Avm1Object } | null,
@@ -21,11 +20,11 @@ export function videoPrototype(
 
   const current = avm1.get(video.constr, "prototype", version);
   const proto = current instanceof avm1.Avm1Object ? current : video.proto;
-  if (initialized.has(proto)) {
-    return proto;
-  }
+  fillPrototype(proto, (p) => videoProperties(realm, p));
+  return proto;
+}
 
-  initialized.add(proto);
+function videoProperties(realm: avm1.Realm, proto: avm1.Avm1Object): void {
   const property = (name: string, read: (display: VideoObject) => avm1.Value) => {
     const p = proto.define(name, undefined, avm1.VERSION_6);
     p.get = realm.method((self) => {
@@ -56,6 +55,4 @@ export function videoPrototype(
 
       return undefined;
     });
-
-  return proto;
 }

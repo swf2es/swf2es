@@ -740,6 +740,289 @@ function collapsedGradients(): Uint8Array {
   return w.swf({ width: 500, height: 200, frameRate: 24, frameCount: 1, tags });
 }
 
+/** Two linear transforms, a b c d, one after the other: `m` within `by`. */
+const within = (by: number[], m: number[]) => [
+  by[0] * m[0] + by[2] * m[1],
+  by[1] * m[0] + by[3] * m[1],
+  by[0] * m[2] + by[2] * m[3],
+  by[1] * m[2] + by[3] * m[3],
+];
+
+/**
+ * Gradients of shapes drawn at every scale, whose square is 32 pixels
+ * across on the screen whatever the shape's, so that each pixel's colour
+ * says where it was read: at the pixel's top left corner, not half a pixel
+ * of the shape's back from its centre. Linear, radial and focal, from a
+ * tenth to 65 times their size, turned, mirrored and skewed, of each
+ * spread, in lines, under a colour transform, in a morph, and at fractions
+ * of a pixel. Each through a mask on whole pixels, which hides its edges.
+ * All of it `zoom` times as large, as a stage shown larger is.
+ */
+function enlargedGradients(zoom: number): Uint8Array {
+  const [linear, radial, focal] = [0x10, 0x12, 0x13] as const;
+  type Kind = typeof linear | typeof radial | typeof focal;
+  const all = [linear, radial, focal] as const;
+  interface Cell {
+    kind: Kind;
+    m: number[];
+    spread?: number;
+    line?: boolean;
+    morph?: boolean;
+    faded?: boolean;
+    /** Off a whole pixel, in twips. */
+    off?: [number, number];
+  }
+  const even = (scale: number) => [scale, 0, 0, scale];
+  const turned = (degrees: number, scale: number) => {
+    const angle = (degrees * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(angle) * scale, Math.sin(angle) * scale];
+    return [cos, sin, -sin, cos];
+  };
+  const cells: Cell[] = [];
+  for (const scale of [0.1, 0.25, 0.5, 1, 3, 10, 65]) {
+    cells.push(...all.map((kind) => ({ kind, m: even(scale) })));
+  }
+
+  for (const [i, m] of [
+    turned(30, 1),
+    turned(30, 6),
+    turned(200, 6),
+    [-6, 0, 0, 6],
+    [6, 0, 0, -6],
+    [8, 0, 5, 6],
+  ].entries()) {
+    cells.push({ kind: linear, m, spread: 1 + (i % 2) }, { kind: radial, m, spread: i % 3 });
+  }
+
+  for (const spread of [1, 2]) {
+    cells.push({ kind: focal, m: even(0.4), spread }, { kind: focal, m: even(12), spread });
+  }
+
+  for (const scale of [0.5, 4, 30]) {
+    cells.push({ kind: linear, m: even(scale), line: true });
+    cells.push({ kind: radial, m: even(scale), line: true });
+  }
+
+  cells.push(
+    { kind: linear, m: even(20), faded: true },
+    { kind: radial, m: even(20), faded: true },
+  );
+  cells.push(
+    { kind: linear, m: even(20), morph: true },
+    { kind: radial, m: even(20), morph: true },
+  );
+  for (const scale of [1, 7]) {
+    for (const off of [
+      [2, 0],
+      [3, 7],
+      [8, 12],
+      [13, 18],
+    ] as [number, number][]) {
+      cells.push({ kind: linear, m: even(scale), off }, { kind: radial, m: even(scale), off });
+    }
+  }
+
+  const [columns, pitch, side] = [11, 44, 40];
+  const tags: Uint8Array[] = [
+    w.fileAttributes(true),
+    w.backgroundColor(0x4060a0),
+    square(1, 0xffffff, side * 20),
+  ];
+  const stops: [number, number][] = [
+    [0, 0xff000000],
+    [255, 0xffffffff],
+  ];
+  for (const [i, { kind, m, spread = 0, line, morph, faded, off = [0, 0] }] of cells.entries()) {
+    const id = i + 2;
+    const [a, b, c, d] = m;
+    const det = a * d - b * c;
+    // The square's 32768 twips over 32 pixels of the screen, turned a little, back through m.
+    const back = [d / det, -b / det, -c / det, a / det];
+    const g = within(back, turned(20, 640 / 32768));
+    const matrix = { a: g[0], b: g[1], c: g[2], d: g[3] };
+    const gradient: w.GradientFillSpec = { type: kind, matrix, spread, stops, focal: 0.4 };
+    // Past the mask's sides whatever its turn, in the shape's own twips.
+    const reach = Math.ceil((side * 20) / Math.sqrt(Math.abs(det)));
+    const edges = [
+      { move: [-reach, -reach] },
+      { line: [reach, -reach] },
+      { line: [reach, reach] },
+      { line: [-reach, reach] },
+      { line: [-reach, -reach] },
+    ] satisfies w.PathCommand[];
+    const bounds: [number, number, number, number] = [-reach, reach, -reach, reach];
+    if (morph) {
+      const fill = { type: kind as typeof linear, startMatrix: matrix, endMatrix: matrix };
+      const both = stops.map(([ratio, color]) => [ratio, color, ratio, color]) as [
+        number,
+        number,
+        number,
+        number,
+      ][];
+      tags.push(
+        w.morphShape({
+          id,
+          version: 2,
+          startBounds: bounds,
+          endBounds: bounds,
+          fills: [{ ...fill, stops: both }],
+          start: [{ fill0: 1, commands: edges }],
+          end: [edges],
+        }),
+      );
+    } else {
+      const across = [{ move: [-reach, 0] }, { line: [reach, 0] }] satisfies w.PathCommand[];
+      tags.push(
+        w.shape({
+          id,
+          version: line || kind === focal ? 4 : 3,
+          bounds,
+          fills: line ? [] : [gradient],
+          lines: line ? [{ width: 2 * reach, color: 0xff00ff00, fill: gradient }] : undefined,
+          paths: [line ? { fill1: 0, line: 1, commands: across } : { fill1: 1, commands: edges }],
+        }),
+      );
+    }
+
+    const x = (4 + (i % columns) * pitch) * 20;
+    const y = (4 + Math.floor(i / columns) * pitch) * 20;
+    const [tx, ty] = [x + side * 10 + off[0], y + side * 10 + off[1]];
+    tags.push(
+      w.place({
+        depth: 2 * i + 1,
+        character: 1,
+        clipDepth: 2 * i + 2,
+        matrix: { a: zoom, d: zoom, tx: x * zoom, ty: y * zoom },
+      }),
+      w.place({
+        depth: 2 * i + 2,
+        character: id,
+        matrix: {
+          a: a * zoom,
+          b: b * zoom,
+          c: c * zoom,
+          d: d * zoom,
+          tx: tx * zoom,
+          ty: ty * zoom,
+        },
+        colorTransform: faded ? { mult: [0.5, 1, 1, 0.75], add: [100, 0, 0, 0] } : undefined,
+        ratio: morph ? 0x4000 : undefined,
+      }),
+    );
+  }
+
+  tags.push(w.showFrame(), w.end());
+  const rows = Math.ceil(cells.length / columns);
+  return w.swf({
+    width: (4 + columns * pitch) * zoom,
+    height: (4 + rows * pitch) * zoom,
+    frameRate: 24,
+    frameCount: 1,
+    tags,
+  });
+}
+
+/** A circle of `radius` twips about the origin, as eight curves, the other way round where `back`. */
+function ringPath(radius: number, back = false): w.PathCommand[] {
+  const turn = back ? -1 : 1;
+  const at = (eighths: number, r: number) => {
+    const angle = (turn * eighths * Math.PI) / 4;
+    return [Math.round(Math.cos(angle) * r), Math.round(Math.sin(angle) * r)];
+  };
+  const commands: w.PathCommand[] = [{ move: at(0, radius) as [number, number] }];
+  for (let i = 1; i <= 8; i++) {
+    const [cx, cy] = at(i - 0.5, radius / Math.cos(Math.PI / 8));
+    const [x, y] = at(i, radius);
+    commands.push({ curve: [cx, cy, x, y] });
+  }
+
+  return commands;
+}
+
+/**
+ * Curves of a few pixels drawn tens of times their size, which are as round
+ * as those of a large shape: a ring as a button's is placed, within a clip
+ * itself enlarged, and small beside it from the same shape; an ellipse
+ * stretched one way and turned; a mask; and a morph. All of it `zoom` times
+ * as large, as a stage shown larger is.
+ */
+function enlargedCurves(zoom: number): Uint8Array {
+  const ring = (id: number, color: number, outer: number, inner: number) =>
+    w.shape({
+      id,
+      version: 3,
+      bounds: [-outer, outer, -outer, outer],
+      fills: [color],
+      paths: [{ fill1: 1, commands: [...ringPath(outer), ...ringPath(inner, true)] }],
+    });
+  const at = (x: number, y: number) => ({ tx: x * 20 * zoom, ty: y * 20 * zoom });
+  const half = Math.SQRT1_2;
+  const tripled = (command: w.PathCommand) =>
+    Object.fromEntries(
+      Object.entries(command).map(([name, points]) => [name, points.map((v: number) => 3 * v)]),
+    ) as w.PathCommand;
+  return w.swf({
+    width: 480 * zoom,
+    height: 260 * zoom,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      ring(1, 0xff204080, 40, 30),
+      w.sprite(2, 1, [
+        w.place({ depth: 1, character: 1, matrix: { a: 5, d: 5 } }),
+        w.showFrame(),
+        w.end(),
+      ]),
+      ring(3, 0xffc03020, 60, 20),
+      square(4, 0x208040, 4000),
+      w.morphShape({
+        id: 5,
+        version: 2,
+        startBounds: [-60, 60, -60, 60],
+        endBounds: [-60, 60, -60, 60],
+        fills: [{ start: 0xff000000, end: 0xff8000ff }],
+        start: [{ fill0: 1, commands: ringPath(20) }],
+        // Three times the start's, for whole twips halfway, which is where a morph's points go.
+        end: [ringPath(20).map(tripled)],
+      }),
+      w.place({
+        depth: 1,
+        character: 2,
+        matrix: { a: 12 * zoom, d: 12 * zoom, ...at(130, 130) },
+      }),
+      w.place({ depth: 2, character: 1, matrix: { a: 6 * zoom, d: 6 * zoom, ...at(130, 130) } }),
+      w.place({
+        depth: 3,
+        character: 3,
+        matrix: {
+          a: 30 * half * zoom,
+          b: 30 * half * zoom,
+          c: -8 * half * zoom,
+          d: 8 * half * zoom,
+          ...at(320, 80),
+        },
+      }),
+      w.place({
+        depth: 4,
+        character: 3,
+        clipDepth: 5,
+        matrix: { a: 16 * zoom, d: 16 * zoom, ...at(420, 70) },
+      }),
+      w.place({ depth: 5, character: 4, matrix: { a: zoom, d: zoom, ...at(360, 10) } }),
+      w.place({
+        depth: 6,
+        character: 5,
+        matrix: { a: 28 * zoom, d: 28 * zoom, ...at(340, 195) },
+        ratio: 0x8000,
+      }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 /**
  * A shape a timeline places as a mask layer by itself is filled by its authored rule, unlike
  * Graphics drawings used as masks and shapes that mask from within a sprite (shape-masks).
@@ -1661,6 +1944,73 @@ export const shapeCases: PlayerCase[] = [
     // edges anti-alias apart, some 15 pixels by more than 32, where one square undrawn is 1,600.
     tolerance: 32,
     maxOutliers: 60,
+  },
+  {
+    name: "enlarged-gradients",
+    swf: enlargedGradients(1),
+    frames: 1,
+    capture: [1],
+    // Every gradient a level or two from Flash's at most, but for the pixels a repeated or
+    // reflected one turns in, which the page's samples average, and a focal one's focus. Read
+    // half a pixel of the shape's off, 80,000 channels are out.
+    tolerance: 2,
+    maxOutliers: 2000,
+  },
+  {
+    name: "enlarged-gradients-shown",
+    swf: enlargedGradients(1),
+    frames: 1,
+    capture: [1],
+    zoom: 2,
+    shown: true,
+    flash: enlargedGradients(2),
+    // As above, on a canvas of four times the pixels.
+    tolerance: 2,
+    maxOutliers: 3500,
+  },
+  {
+    name: "enlarged-gradient-draws",
+    swf: (abc) => bare(abc, 1, "EnlargedGradientDraws", 436, 292),
+    script: "EnlargedGradientDraws",
+    frames: 1,
+    capture: [1],
+    // The mean of a pixel's samples, each read in its place, against Flash's one: apart where a
+    // gradient turns.
+    tolerance: 8,
+    maxOutliers: 0,
+  },
+  {
+    name: "enlarged-curves",
+    swf: enlargedCurves(1),
+    frames: 1,
+    capture: [1],
+    // Edges a fraction of a pixel apart, as Flash's own chords stray up to a quarter of one:
+    // 22 channels by more than 64, where chords made for the shapes' own size put 3,700 out.
+    tolerance: 64,
+    maxOutliers: 40,
+  },
+  {
+    name: "enlarged-curves-shown",
+    swf: enlargedCurves(1),
+    frames: 1,
+    capture: [1],
+    zoom: 2,
+    shown: true,
+    flash: enlargedCurves(2),
+    // As above: 97, and 14,800.
+    tolerance: 64,
+    maxOutliers: 120,
+  },
+  {
+    // One shape growing from frame to frame, and drawn into bitmaps.
+    name: "growing-curves",
+    swf: (abc) => bare(abc, 7, "GrowingCurves", 440, 220),
+    script: "GrowingCurves",
+    frames: 7,
+    capture: [1, 2, 3, 4, 5, 6, 7],
+    // As above: 16 on any frame, and 5,500.
+    tolerance: 64,
+    maxOutliers: 20,
   },
   {
     name: "script-collapsed-gradients",

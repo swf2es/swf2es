@@ -9,9 +9,9 @@
 // that has one for Internet Explorer, and use its XML and DOM paths for
 // everything else too. Every detection script asks navigator first.
 //
-// This file imports nothing, so that the browser build's classic script
-// (packages/swf2es/src/plugin.ts) installs it alone, before a page's
-// scripts run.
+// This file imports nothing, so that the browser build's classic scripts
+// (packages/swf2es/src/plugin.ts and polyfill.ts) install it alone, before
+// a page's scripts run.
 
 const NAME = "Shockwave Flash";
 /** Capabilities.version's numbers (platformCapabilities in @swf2es/player): 32,0,0,465. */
@@ -84,8 +84,8 @@ function entriesOf<T>(list: Listing<T>): T[] {
   return entries;
 }
 
-const prototypeOf = (name: string): object =>
-  (globalThis as unknown as Record<string, { prototype?: object } | undefined>)[name]?.prototype ??
+const prototypeOf = (window: object, name: string): object =>
+  (window as Record<string, { prototype?: object } | undefined>)[name]?.prototype ??
   Object.prototype;
 
 /**
@@ -162,23 +162,24 @@ function extend<T extends object>(
  * build's `dist/plugin.js` does as it loads, for a page's scripts that run
  * before a module. Once a page: where a Flash plug-in is listed already,
  * this does nothing, and where navigator is not a browser's, it throws
- * nothing.
+ * nothing. Each frame has a navigator of its own: `window` is one's of the
+ * page's origin, to list it there, or this one.
  */
-export function installFlashPlugin(): void {
+export function installFlashPlugin(window: object = globalThis): void {
   try {
-    install();
+    install(window);
   } catch {
     // A navigator of a test's or a server's DOM, without the browser's listings' members.
   }
 }
 
-function install(): void {
-  const navigator = globalThis.navigator as Navigator | undefined;
+function install(window: object): void {
+  const { navigator } = window as { navigator?: Navigator };
   if (!navigator?.plugins || !navigator.mimeTypes || navigator.plugins.namedItem(NAME)) {
     return;
   }
 
-  const mimePrototype = prototypeOf("MimeType");
+  const mimePrototype = prototypeOf(window, "MimeType");
   const mimeTypes: MimeType[] = MIME_TYPES.map(([type, description, suffixes]) =>
     Object.create(mimePrototype, {
       type: hidden(type),
@@ -187,7 +188,7 @@ function install(): void {
       enabledPlugin: { get: () => plugin, configurable: true },
     }),
   );
-  const plugin = listing(prototypeOf("Plugin"), mimeTypes, (mime) => mime.type, {
+  const plugin = listing(prototypeOf(window, "Plugin"), mimeTypes, (mime) => mime.type, {
     name: hidden(NAME),
     description: hidden(DESCRIPTION),
     filename: hidden("swf2es.js"),

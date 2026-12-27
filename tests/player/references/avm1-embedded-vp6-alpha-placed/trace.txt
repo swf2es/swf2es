@@ -1,0 +1,2 @@
+corner true outside false
+80x64 alpha 255

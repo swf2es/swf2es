@@ -157,6 +157,21 @@ test("only web's stage3d-webgl.ts imports context3d, reached by a dynamic import
   );
 });
 
+// The browser build's classic scripts (packages/swf2es/src/polyfill.ts and plugin.ts) are what a
+// page with no Flash loads, so what they take from web must bring none of the player with it.
+test("web's tags.ts and plugin.ts import nothing, and the classic scripts nothing else", () => {
+  const imports = (path: string) =>
+    [
+      ...readFileSync(new URL(path, root), "utf8").matchAll(
+        /^(?:import|export)\s(?!type\b)[^;]*?from\s*"([^"]+)"/gm,
+      ),
+    ].map((match) => match[1]);
+  assert.deepEqual(imports("web/src/tags.ts"), []);
+  assert.deepEqual(imports("web/src/plugin.ts"), []);
+  assert.deepEqual(imports("swf2es/src/plugin.ts"), ["@swf2es/web/plugin"]);
+  assert.deepEqual(imports("swf2es/src/polyfill.ts"), ["@swf2es/web/plugin", "@swf2es/web/tags"]);
+});
+
 // render depends on native for its CPU backend alone, so that a page that never draws on the
 // CPU pulls nothing of native in through render's core or its WebGL backend.
 test("only render's src/cpu/ imports native", () => {

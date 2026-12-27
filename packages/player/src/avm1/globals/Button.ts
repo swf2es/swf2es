@@ -2,23 +2,41 @@
 // Ruffle's (https://github.com/ruffle-rs/ruffle) core/src/avm1/globals/
 // button.rs has it: MIT OR Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC
 // and Ruffle contributors. Its events are the pointer's (docs/avm1.md,
-// "Clip events and buttons"); the rest of its properties are among the
-// known gaps.
+// "Clip events and buttons"); scale9Grid is among the known gaps.
 import { avm1 } from "@swf2es/runtime";
 import { ButtonObject } from "../../display/display.js";
+import { fillPrototype } from "../prototypes.js";
 import { filtersProperty } from "./filters.js";
-import { blendModeProperty, cacheAsBitmapProperty, type Movie, scriptDepth } from "./MovieClip.js";
+import {
+  blendModeProperty,
+  cacheAsBitmapProperty,
+  type Movie,
+  scriptDepth,
+  tabIndexProperty,
+} from "./MovieClip.js";
 
-/** Button: its constructor and its prototype, as `_global.Button`. */
+/**
+ * Button: its constructor and its prototype, as `_global.Button`, and what a
+ * button's prototype gets as the button is placed or made.
+ */
 export function buttonClass(movie: Movie): {
   constr: avm1.Avm1Function;
   proto: avm1.Avm1Object;
+  fill: (proto: avm1.Avm1Object) => void;
 } {
   const realm = movie.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
+  const buttonOf = (self: avm1.Avm1Object) => {
+    const d = self.display?.live()?.display?.target;
+    return d instanceof ButtonObject ? d : null;
+  };
+  const fill = (o: avm1.Avm1Object) => tabIndexProperty(realm, o, avm1.VERSION_6, buttonOf);
   const constr = realm.classOf(
     proto,
-    (self) => self,
+    (self) => {
+      fillPrototype(self.proto, fill);
+      return self;
+    },
     () => undefined,
   );
   proto.define("useHandCursor", true, 0);
@@ -32,13 +50,9 @@ export function buttonClass(movie: Movie): {
     }),
     avm1.VERSION_6,
   );
-  const buttonOf = (self: avm1.Avm1Object) => {
-    const d = self.display?.live()?.display?.target;
-    return d instanceof ButtonObject ? d : null;
-  };
   // Read-only as Ruffle declares them, which their setters still take; listed (adl).
   filtersProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf, () => movie.filterFaces);
-  blendModeProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
   cacheAsBitmapProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
-  return { constr, proto };
+  blendModeProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
+  return { constr, proto, fill };
 }

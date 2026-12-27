@@ -20,7 +20,11 @@ export function bitmapNatives(s: Scripting): avm2.Natives {
     display.invalidate(CONTENT);
   };
   const setSnapping = (o: AsObject, v: Value) => {
-    const mode = v === null || v === undefined ? "auto" : s.rt.toString(v);
+    if (v === null || v === undefined) {
+      throw s.rt.error("TypeError", 2007, "pixelSnapping");
+    }
+
+    const mode = s.rt.toString(v);
     if (mode !== "auto" && mode !== "always" && mode !== "never") {
       throw s.rt.error("ArgumentError", 2008, "pixelSnapping");
     }

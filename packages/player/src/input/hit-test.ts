@@ -20,6 +20,7 @@ import {
   ShapeObject,
   StaticTextObject,
   TextObject,
+  VideoObject,
 } from "../display/display.js";
 import {
   apply,
@@ -60,6 +61,7 @@ const isInteractive = (d: DisplayObject): boolean =>
     d instanceof ShapeObject ||
     d instanceof BitmapObject ||
     d instanceof StaticTextObject ||
+    d instanceof VideoObject ||
     d.avm1Root
   );
 
@@ -67,17 +69,18 @@ const mouseEnabled = (d: DisplayObject): boolean =>
   !!d.object && !d.avm1Root && d.object.$mouseEnabled !== false;
 
 /**
- * Whether `d` is the main SWF's root, the stage's child that is a SWF's
- * root: Flash Player 32 never makes it the target. What would, its own
- * artwork, a hit passed up from a child whose mouseEnabled is false, all
- * of it with its mouseChildren false, goes to the stage, as the stage's
- * own empty space does, and it is only ever over as an ancestor. A sprite
- * a script puts on the stage beside it takes its hits as any other.
+ * Whether `d` is a SWF's root, the main one's or a loaded one's: Flash
+ * Player 32 never makes it the target, wherever a script has put it and
+ * whatever its mouseEnabled and buttonMode. What would, its own artwork, a
+ * hit passed up from a child whose mouseEnabled is false, all of it with
+ * its mouseChildren false, goes on to its Loader or what else holds it (the
+ * corpus's `loader_try_click_root`), and it is only ever over as an
+ * ancestor. From the main one that is the stage, as its own empty space is.
  */
-const isMainRoot = (d: DisplayObject): boolean => !!d.loaderInfo && !!d.parent && !d.parent.parent;
+const isRoot = (d: DisplayObject): boolean => !!d.loaderInfo;
 
 /** `d` itself where it takes the pointer, else the hit goes on to its parent. */
-const own = (d: DisplayObject): Pick => (mouseEnabled(d) && !isMainRoot(d) ? d : PROPAGATE);
+const own = (d: DisplayObject): Pick => (mouseEnabled(d) && !isRoot(d) ? d : PROPAGATE);
 
 /**
  * Whether each pick is made again without its bounds (pickBounds), and
@@ -111,9 +114,9 @@ export function hitAreaOf(sprite: DisplayObject): DisplayObject | null {
  * (Ruffle's `mouse_pick_avm2`): within a container, its interactive
  * children first, topmost first, then the rest. A hit on artwork, or on
  * a child whose mouseEnabled is false, goes to the nearest ancestor that
- * takes the pointer, short of the main root (isMainRoot): the stage takes
- * it there. One that goes up is kept while the search goes on, so a
- * disabled field over a button leaves the button its clicks.
+ * takes the pointer and is no SWF's root (isRoot). One that goes up is
+ * kept while the search goes on, so a disabled field over a button leaves
+ * the button its clicks.
  *
  * A sprite with a hitArea is hit where the area draws, wherever the area
  * is on the display list and whether or not it is visible, and its own
@@ -150,9 +153,10 @@ export function pointerTarget(
   // Off for the checked build's pick again in full.
   let pruned = true;
 
-  // Whether `d`'s artwork is under (lx, ly), in its parent's space, its children's included.
-  const drawn = (d: DisplayObject, px: number, py: number): boolean => {
-    if (!d.visible || d.clipDepth > 0 || d.maskOf || !toLocal(d, px, py)) {
+  // Whether `d`'s artwork is under (lx, ly), in its parent's space, its children's included;
+  // `state` for a button's hit test state, which counts hidden or not, as all in it does.
+  const drawn = (d: DisplayObject, px: number, py: number, state = false): boolean => {
+    if (!(d.visible || state) || d.clipDepth > 0 || d.maskOf || !toLocal(d, px, py)) {
       return false;
     }
 
@@ -168,7 +172,7 @@ export function pointerTarget(
 
     if (d instanceof Container) {
       for (const child of d.children) {
-        if (drawn(child, lx, ly)) {
+        if (drawn(child, lx, ly, state)) {
           return true;
         }
       }
@@ -208,7 +212,9 @@ export function pointerTarget(
       // what it draws would go round without end. What clips the button,
       // which those walks would have met, is asked of it here instead.
       if (holdsButton(area, d, stage)) {
-        return mouseEnabled(d) && drawn(area, lx, ly) && !clippedAt(d, probe, true) ? d : null;
+        return mouseEnabled(d) && drawn(area, lx, ly, true) && !clippedAt(d, probe, true)
+          ? d
+          : null;
       }
 
       const parent = area.parent;
@@ -216,7 +222,7 @@ export function pointerTarget(
       parentage.changes++;
       // A disabled button is missed, not passed up: what is under it gets the hit (Ruffle).
       try {
-        return mouseEnabled(d) && drawn(area, lx, ly) ? d : null;
+        return mouseEnabled(d) && drawn(area, lx, ly, true) ? d : null;
       } finally {
         area.parent = parent;
         parentage.changes++;
@@ -251,7 +257,7 @@ export function pointerTarget(
 
     const area = hitAreas.get(d);
     const areaHit =
-      area && area !== d ? () => hitsPoint(area, x, y, true, stage, quality, true) : null;
+      area && area !== d ? () => hitsPoint(area, x, y, true, stage, quality, "all") : null;
     if (areaHit && d.object?.$mouseChildren === false) {
       return areaHit() ? own(d) : null;
     }

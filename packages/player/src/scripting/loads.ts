@@ -12,6 +12,7 @@ import { Avm1Imports, type Gathered } from "../avm1/imports.js";
 import { findActions } from "../avm1/precompiled.js";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, hasUndecoded, imageFormat } from "../bitmap/images.js";
+import { jpegXrArea } from "../bitmap/jpegxr-file.js";
 import { type Container, MovieClip, rootOf, unloads } from "../display/display.js";
 import { type BitmapPixels, type Library, readLibrary } from "../display/timeline.js";
 import type { FetchProgress, FetchPurpose, FetchRequest, FetchResult } from "../hosts.js";
@@ -147,6 +148,13 @@ export class Loads {
 
   /** Loads asked for and not yet completed, in order; each prepared after the one before it. */
   private readonly loads: Load[] = [];
+  /**
+   * Images from bytes that a host's thread decodes (requestImage), in the
+   * order asked: no frame waits for them, nor they for one another.
+   */
+  private readonly imageLoads: Load[] = [];
+  /** The pixels of the JPEG XR images from bytes asked for since the last frame that the player decodes itself. */
+  private ownPixels = 0;
   /** AVM1 movies from bytes, in the order asked, for the end of a frame. */
   private readonly avm1Loads: Avm1Load[] = [];
   private preparing: Promise<void> = Promise.resolve();
@@ -571,10 +579,37 @@ export class Loads {
       return;
     }
 
+    const load = this.newLoad(loader, generation, null, domain, parameters, swf, name);
+    const pixels = jpegXrArea(bytes);
+    if (this.s.jpegXr.take(this.ownPixels + pixels)) {
+      load.bytes = bytes;
+      this.requestImage(load);
+      return;
+    }
+
+    this.ownPixels += pixels;
     this.holding = true;
-    this.enqueue(
-      this.newLoad(loader, generation, null, domain, parameters, swf, name),
-      Promise.resolve({ bytes, status: 0, headers: [] }),
+    this.enqueue(load, Promise.resolve({ bytes, status: 0, headers: [] }));
+  }
+
+  /**
+   * A large JPEG XR image from bytes, decoded on a thread of the host's as
+   * the movie plays on; its content comes in the frame after it is decoded.
+   * Flash does so under ImageDecodingPolicy.ON_LOAD. By default it has the
+   * content in the next frame, whatever its size, and decodes it, on the
+   * movie's thread, as a script first reads its pixels or a frame draws it
+   * (Flash Player 32: some 130 ms for 2048 by 2048). Small images
+   * alone come so here, as they cost no frame its time.
+   */
+  private requestImage(load: Load): void {
+    this.imageLoads.push(load);
+    this.trackRequest(
+      this.s.jpegXr.decode(load.bytes).then(
+        (pixels) => {
+          load.ready = () => this.completeImage(load, pixels, "image/jpegxr");
+        },
+        () => this.noContent(load),
+      ),
     );
   }
 
@@ -1178,11 +1213,7 @@ export class Loads {
       try {
         load.ready = await this.prepare(load);
       } catch {
-        // Unknown or undecodable content, or code that does not link: its
-        // bytes came, as its progress tells first (completeLoad).
-        const text = this.errorText(2124);
-        load.failed = load.url === null ? text : `${text} URL: ${load.url}`;
-        load.arrived = true;
+        this.noContent(load);
       }
     });
   }
@@ -1231,11 +1262,21 @@ export class Loads {
     return `Error #${id}: ${avm2.errorMessages[id]}`;
   }
 
+  /**
+   * Unknown or undecodable content, or code that does not link: its bytes
+   * came, as its progress tells first (completeLoad).
+   */
+  private noContent(load: Load): void {
+    const text = this.errorText(2124);
+    load.failed = load.url === null ? text : `${text} URL: ${load.url}`;
+    load.arrived = true;
+  }
+
   /** Decode an image or link a SWF off the frame; return what the frame does with it. */
   private async prepare(load: Load): Promise<() => () => void> {
     const format = imageFormat(load.bytes);
     if (format) {
-      const pixels = await decodeImageFile(load.bytes, format, this.s.decodeImage);
+      const pixels = await decodeImageFile(load.bytes, format, this.s.decodeImage, this.s.jpegXr);
       if (!pixels) {
         throw new Error("Image decode failed");
       }
@@ -1386,7 +1427,8 @@ export class Loads {
 
   /**
    * Give the loads whose code is linked their content, oldest first, and
-   * stop at one still linking: they complete in the order asked. What
+   * stop at one still linking: they complete in the order asked, but for
+   * the images a host's thread decodes, each as it is ready. What
    * each does at the frame's end is returned. Each delivery and each load
    * is on its own: one whose code throws, as a loaded SWF's document
    * class's constructor, is reported, and those after it still come; none
@@ -1418,15 +1460,28 @@ export class Loads {
     }
 
     while (!this.s.halted && this.loads.length && (this.loads[0].ready || this.loads[0].failed)) {
-      const load = this.loads.shift() as Load;
-      try {
-        this.completeLoad(load, ends);
-      } catch (error) {
-        this.s.reportUncaught(error);
+      this.completeNext(this.loads, 0, ends);
+    }
+
+    this.ownPixels = 0;
+    for (let i = 0; i < this.imageLoads.length && !this.s.halted; ) {
+      if (this.imageLoads[i].ready || this.imageLoads[i].failed) {
+        this.completeNext(this.imageLoads, i, ends);
+      } else {
+        i++;
       }
     }
 
     return ends;
+  }
+
+  private completeNext(loads: Load[], at: number, ends: (() => void)[]): void {
+    const [load] = loads.splice(at, 1);
+    try {
+      this.completeLoad(load, ends);
+    } catch (error) {
+      this.s.reportUncaught(error);
+    }
   }
 
   private completeLoad(load: Load, ends: (() => void)[]): void {
@@ -1545,12 +1600,14 @@ export class Loads {
         storage: s.storage,
         fileHost: s.fileHost,
         decodeImage: s.decodeImage,
+        decodeJpegXr: s.jpegXr.host,
         externalInterface: s.externalInterface ?? undefined,
         moduleCache: s.moduleCache,
         // The page's base, as its loads take it, else its own URL.
         navigate: getUrlNavigate(s.navigate, s.base ?? load.url ?? s.url),
         fsCommand: s.fsCommand ?? undefined,
         sendToUrl: s.sendToUrl,
+        allowNetworking: s.allowNetworking,
         localConnections: s.localConnections,
         deferLocal: (deliver) => this.deferLocal(deliver),
         realTime: s.timers.realTime,

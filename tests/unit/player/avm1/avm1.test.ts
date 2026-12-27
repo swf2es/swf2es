@@ -21,7 +21,7 @@ import { Avm1Assembler, constant, type PushValue, register } from "../../../avm1
 import { skippedExports, skippedExportsTrace } from "../../../avm1-exports.ts";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
-import { files, movie as movieNet, play as playNet, take } from "./network.ts";
+import { actions, files, movie as movieNet, play as playNet, take } from "./network.ts";
 
 const codegen = await createCodegen(
   await WebAssembly.compile(
@@ -1503,4 +1503,93 @@ test("a property the player reads for itself, whose getter throws, warns of noth
 
   assert.equal(avm1.input.read(avm1.root as never, "tabEnabled"), undefined);
   assert.deepEqual(lines, ["set"]);
+});
+
+test("a lookup up more than 256 prototypes stops the movie's scripts", async () => {
+  const chain = (name: string) => `
+var p = {}; p.foo = "found";
+for (var i = 1; i < 262; i++) {
+  var q = {}; q.__proto__ = p; p = q;
+  if (i > 253) { trace(i + " " + p.${name}); }
+}`;
+  assert.deepEqual(take(await playNet(chain("foo"))), ["254 found", "255 found", "256 found"]);
+  // Object.prototype is one more to go up to.
+  assert.deepEqual(take(await playNet(chain("nope"))), ["254 undefined", "255 undefined"]);
+
+  for (const act of [
+    "trace(o.foo)",
+    "o.foo = 1",
+    "for (var k in o) { trace(k); }",
+    "trace(o instanceof Object)",
+    "trace(o == 1)",
+    "with (o) { trace(foo); }",
+    "o.foo()",
+    "trace(Object.prototype.isPrototypeOf(o))",
+  ]) {
+    const played = await playNet(`
+var o = {}; o.__proto__ = o;
+_root.onEnterFrame = function () { trace("frame"); };
+trace("before"); ${act}; trace("after");`);
+    played.player.tick();
+    assert.deepEqual(take(played), ["before"], act);
+  }
+
+  const deleted = await playNet(
+    `var o = {}; o.__proto__ = o; trace(delete o.foo); trace("after");`,
+  );
+  assert.deepEqual(take(deleted), ["false", "after"]);
+});
+
+test("a SWF 4's variables are no properties, and its setProperty takes numbers as a SWF 5's", async () => {
+  const played = await playNet(
+    `trace(_x); trace(_quality); set("_x", "text"); trace(_x); trace(getProperty("", 0));
+setProperty("", 0, 7); trace(getProperty("", 0)); setProperty("", 0, "12abc"); trace(getProperty("", 0));
+setProperty("", 0, ""); trace(getProperty("", 0)); setProperty("", 0, " 8"); trace(getProperty("", 0));
+setProperty("", 0, "1e1"); trace(getProperty("", 0));`,
+    {},
+    4,
+  );
+  assert.deepEqual(take(played), ["undefined", "undefined", "text", "0", "7", "7", "7", "8", "10"]);
+});
+
+test("up to SWF 5 a button and a text field are the clip they are in", async () => {
+  const placed = [
+    w.sprite(2, 1, [
+      actions("trace(this); trace(_parent); trace(typeof _parent);", 5),
+      w.showFrame(),
+      w.end(),
+    ]),
+    w.button2(3, 2),
+    w.editText(4, "words"),
+    w.place({ depth: 1, character: 3, name: "b", matrix: { tx: 220, ty: 240 } }),
+    w.place({ depth: 2, character: 4, name: "f", matrix: { tx: 420, ty: 440 } }),
+  ];
+  const source = `trace(b); trace(typeof b); trace(b == _root); trace(f); trace(f.text); trace(eval("/b"));
+setProperty("b", 0, 33); trace(getProperty("b", 0)); trace(_x); for (var k in _root) { trace(k); }`;
+  assert.deepEqual(
+    take(await playNet(source, {}, 5, placed)).join(" "),
+    "_level0.b.instance1 _level0 movieclip " +
+      "_level0 movieclip true _level0 undefined _level0 33 33 $version f b",
+  );
+  assert.deepEqual(
+    take(await playNet(source, {}, 6, placed)).join(" "),
+    "_level0.b.instance1 _level0.b object " +
+      "_level0.b object false _level0.f words _level0.b 33 0 $version f b",
+  );
+});
+
+test("ASnative(2, 0) tells a function whether `new` called it", async () => {
+  const played = await playNet(`
+var N = ASnative(2, 0); trace(N());
+function A() { trace("A " + N()); }
+function B() { super(); trace("B " + N()); } B.prototype = new A();
+new B(); A(); var o = {}; o.m = A; o.m(); new o.m(); A.call(o); A.apply(o, []);
+function C() { A(); trace("C " + N()); new A(); trace("C " + N()); this.k = function () { trace("k " + N()); }; this.k(); trace("C " + N()); }
+new C(); trace(N());`);
+  assert.deepEqual(
+    take(played),
+    "false,A true,A false,B true,A false,A false,A true,A false,A false,A false,C true,A true,C true,k false,C true,false".split(
+      ",",
+    ),
+  );
 });

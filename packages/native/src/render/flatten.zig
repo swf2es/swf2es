@@ -7,6 +7,8 @@
 //! A contour is a run of f64s: a command, then its coordinates. MOVE x y and
 //! LINE x y go to the point; CURVE cx cy x y is a quadratic and CUBIC c1x c1y
 //! c2x c2y x y a cubic from the pen. The pen starts each contour at 0, 0.
+//! How far a chord may stray from its curve, in the commands' units, is the
+//! caller's: a shape drawn enlarged takes less (the player's fineness.ts).
 const std = @import("std");
 
 pub const move: f64 = 1;
@@ -14,8 +16,6 @@ pub const line: f64 = 2;
 pub const curve: f64 = 3;
 pub const cubic: f64 = 4;
 
-/// How far a chord may stray from its curve, in pixels: the player's FLATNESS.
-const flatness: f64 = 0.02;
 /// The most chords one curve flattens to.
 pub const most_segments = 256;
 
@@ -43,14 +43,14 @@ fn length(x: f64, y: f64) f64 {
 }
 
 /// A quadratic's chords of parameter step 1/n stray at most |p0 - 2c + p2| / 4n².
-pub fn quadraticSegments(x: f64, y: f64, cx: f64, cy: f64, ax: f64, ay: f64) u32 {
+pub fn quadraticSegments(x: f64, y: f64, cx: f64, cy: f64, ax: f64, ay: f64, flatness: f64) u32 {
     @setFloatMode(.strict);
     const bend = length(x - 2 * cx + ax, y - 2 * cy + ay);
     return clamp(@ceil(@sqrt(bend / (4 * flatness))));
 }
 
 /// A cubic's chords stray at most 3|Δ²| / 4n² for the larger of its two second differences.
-pub fn cubicSegments(x: f64, y: f64, c1x: f64, c1y: f64, c2x: f64, c2y: f64, ax: f64, ay: f64) u32 {
+pub fn cubicSegments(x: f64, y: f64, c1x: f64, c1y: f64, c2x: f64, c2y: f64, ax: f64, ay: f64, flatness: f64) u32 {
     @setFloatMode(.strict);
     // Math.max: NaN where either is.
     const first = length(x - 2 * c1x + c2x, y - 2 * c1y + c2y);
@@ -76,9 +76,9 @@ fn width(command: f64) ?usize {
     return null;
 }
 
-/// The most points a contour flattens to, before repeats are dropped, or
+/// The most points a contour flattens to at `flatness`, before repeats are dropped, or
 /// null where its commands are malformed: an unknown command, or one cut short.
-pub fn bound(path: []const f64) ?usize {
+pub fn bound(path: []const f64, flatness: f64) ?usize {
     var points: usize = 0;
     var x: f64 = 0;
     var y: f64 = 0;
@@ -93,9 +93,9 @@ pub fn bound(path: []const f64) ?usize {
         if (size == 3) {
             points += 1;
         } else if (size == 5) {
-            points += quadraticSegments(x, y, at[1], at[2], at[3], at[4]);
+            points += quadraticSegments(x, y, at[1], at[2], at[3], at[4], flatness);
         } else {
-            points += cubicSegments(x, y, at[1], at[2], at[3], at[4], at[5], at[6]);
+            points += cubicSegments(x, y, at[1], at[2], at[3], at[4], at[5], at[6], flatness);
         }
 
         x = at[size - 2];
@@ -120,10 +120,10 @@ const Polygon = struct {
     }
 };
 
-/// Flattens a contour that `bound` measured into `out`, which holds at
-/// least twice its bound, returning the points written: a closing point
+/// Flattens a contour that `bound` measured at the same `flatness` into `out`,
+/// which holds at least twice its bound, returning the points written: a closing point
 /// that repeats the first is dropped.
-pub fn polygon(path: []const f64, out: []f64) usize {
+pub fn polygon(path: []const f64, flatness: f64, out: []f64) usize {
     @setFloatMode(.strict);
     var p: Polygon = .{ .out = out };
     var x: f64 = 0;
@@ -146,7 +146,7 @@ pub fn polygon(path: []const f64, out: []f64) usize {
             const c2y = path[i + 4];
             const ax = path[i + 5];
             const ay = path[i + 6];
-            const n = cubicSegments(x, y, c1x, c1y, c2x, c2y, ax, ay);
+            const n = cubicSegments(x, y, c1x, c1y, c2x, c2y, ax, ay, flatness);
             const steps: f64 = @floatFromInt(n);
             for (1..n) |k| {
                 const t = @as(f64, @floatFromInt(k)) / steps;
@@ -168,7 +168,7 @@ pub fn polygon(path: []const f64, out: []f64) usize {
         const cy = path[i + 2];
         const ax = path[i + 3];
         const ay = path[i + 4];
-        const n = quadraticSegments(x, y, cx, cy, ax, ay);
+        const n = quadraticSegments(x, y, cx, cy, ax, ay, flatness);
         const steps: f64 = @floatFromInt(n);
         for (1..n) |k| {
             const t = @as(f64, @floatFromInt(k)) / steps;
@@ -190,9 +190,11 @@ pub fn polygon(path: []const f64, out: []f64) usize {
 }
 
 const testing = std.testing;
+/// The player's for a shape at its own size.
+const own = 0.02;
 
 fn flattened(path: []const f64, buffer: []f64) []const f64 {
-    const points = polygon(path, buffer[0 .. (bound(path).?) * 2]);
+    const points = polygon(path, own, buffer[0 .. (bound(path, own).?) * 2]);
     return buffer[0 .. points * 2];
 }
 
@@ -204,7 +206,7 @@ test "lines keep their points, repeats and the closing point dropped" {
 
 test "a quadratic's chords and points are the player's" {
     // bend = |(0,0) - 2(5,10) + (10,0)| = 20: ceil(sqrt(20 / 0.08)) = 16 chords.
-    try testing.expectEqual(@as(u32, 16), quadraticSegments(0, 0, 5, 10, 10, 0));
+    try testing.expectEqual(@as(u32, 16), quadraticSegments(0, 0, 5, 10, 10, 0, own));
     var buffer: [64]f64 = undefined;
     const path = [_]f64{ move, 0, 0, curve, 5, 10, 10, 0 };
     const points = flattened(&path, &buffer);
@@ -216,24 +218,37 @@ test "a quadratic's chords and points are the player's" {
 
 test "a cubic's chords are bounded by its larger second difference" {
     // Δ² = (0,0) - 2(0,10) + (10,10) = (10,-10) and (0,10) - 2(10,10) + (10,0) = (-10,-10).
-    const n = cubicSegments(0, 0, 0, 10, 10, 10, 10, 0);
+    const n = cubicSegments(0, 0, 0, 10, 10, 10, 10, 0, own);
     try testing.expectEqual(@as(u32, @intFromFloat(@ceil(@sqrt(3 * @sqrt(200.0) / 0.08)))), n);
 }
 
 test "curves are clamped to one chord and to 256" {
-    try testing.expectEqual(@as(u32, 1), quadraticSegments(0, 0, 5, 0, 10, 0));
-    try testing.expectEqual(@as(u32, 1), quadraticSegments(0, 0, std.math.nan(f64), 0, 10, 0));
-    try testing.expectEqual(@as(u32, 1), cubicSegments(0, 0, 1, 0, std.math.nan(f64), 0, 10, 0));
-    try testing.expectEqual(@as(u32, 256), quadraticSegments(0, 0, 1e6, 1e6, 0, 0));
-    try testing.expectEqual(@as(u32, 256), quadraticSegments(0, 0, std.math.inf(f64), 0, 0, 0));
+    try testing.expectEqual(@as(u32, 1), quadraticSegments(0, 0, 5, 0, 10, 0, own));
+    try testing.expectEqual(@as(u32, 1), quadraticSegments(0, 0, std.math.nan(f64), 0, 10, 0, own));
+    try testing.expectEqual(@as(u32, 1), cubicSegments(0, 0, 1, 0, std.math.nan(f64), 0, 10, 0, own));
+    try testing.expectEqual(@as(u32, 256), quadraticSegments(0, 0, 1e6, 1e6, 0, 0, own));
+    try testing.expectEqual(@as(u32, 256), quadraticSegments(0, 0, std.math.inf(f64), 0, 0, 0, own));
+}
+
+test "a quarter of the flatness doubles the chords, the ends as they were" {
+    const path = [_]f64{ move, 0, 0, curve, 5, 10, 10, 0, cubic, 10, 8, 0, 8, 0, 0 };
+    var coarse: [128]f64 = undefined;
+    var fine: [256]f64 = undefined;
+    const few = polygon(&path, own, coarse[0 .. bound(&path, own).? * 2]);
+    const many = polygon(&path, own / 4.0, fine[0 .. bound(&path, own / 4.0).? * 2]);
+    try testing.expectEqual(@as(u32, 32), quadraticSegments(0, 0, 5, 10, 10, 0, own / 4.0));
+    try testing.expect(many >= 2 * few - 3 and many <= 2 * few);
+    // Every other point of the quadratic's is one the coarse has, by the same parameter.
+    try testing.expectEqualSlices(f64, coarse[0..2], fine[0..2]);
+    try testing.expectEqualSlices(f64, coarse[32..34], fine[64..66]);
 }
 
 test "malformed commands are rejected" {
-    try testing.expectEqual(@as(?usize, null), bound(&.{ move, 0 }));
-    try testing.expectEqual(@as(?usize, null), bound(&.{ 5, 0, 0 }));
-    try testing.expectEqual(@as(?usize, null), bound(&.{ std.math.nan(f64), 0, 0 }));
-    try testing.expectEqual(@as(?usize, null), bound(&.{ move, 0, 0, cubic, 1, 2, 3, 4, 5 }));
-    try testing.expectEqual(@as(?usize, 0), bound(&.{}));
+    try testing.expectEqual(@as(?usize, null), bound(&.{ move, 0 }, own));
+    try testing.expectEqual(@as(?usize, null), bound(&.{ 5, 0, 0 }, own));
+    try testing.expectEqual(@as(?usize, null), bound(&.{ std.math.nan(f64), 0, 0 }, own));
+    try testing.expectEqual(@as(?usize, null), bound(&.{ move, 0, 0, cubic, 1, 2, 3, 4, 5 }, own));
+    try testing.expectEqual(@as(?usize, 0), bound(&.{}, own));
 }
 
 test "a degenerate curve flattens to its ends" {

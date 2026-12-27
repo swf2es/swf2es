@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PATH_CUBIC, PATH_CURVE, PATH_LINE, PATH_MOVE, Tessellator } from "@swf2es/native/render";
+import {
+  FLATNESS,
+  PATH_CUBIC,
+  PATH_CURVE,
+  PATH_LINE,
+  PATH_MOVE,
+  Tessellator,
+} from "@swf2es/native/render";
 import { binary } from "../../packages/native/dist/render/binary.js";
 import { deckContours } from "../player/deck.ts";
 import { tessellationFixtures } from "./tessellate-fixtures.ts";
@@ -1164,5 +1171,34 @@ test("contours apart from each other are filled group by group, as together, and
   for (let limit = 2 << 20; limit < 12 << 20; limit += 300_000) {
     const { status, by } = rawFill(x, contours.slice(0, 200), false, 0, limit);
     assert.ok(status === 0 ? by === APART || by === LIBTESS2 || by === BANDS : status === -1);
+  }
+});
+
+test("a layer's curves are flattened as finely as it asks, its next one's as it does", () => {
+  const tess = new Tessellator();
+  try {
+    // A disc of radius 100 in eight quadratics.
+    const disc = [[PATH_MOVE, 100, 0]];
+    for (let i = 1; i <= 8; i++) {
+      const [mid, end] = [((i - 0.5) * Math.PI) / 4, ((i % 8) * Math.PI) / 4];
+      const reach = 100 / Math.cos(Math.PI / 8);
+      disc[0].push(PATH_CURVE, Math.cos(mid) * reach, Math.sin(mid) * reach);
+      disc[0].push(Math.cos(end) * 100, Math.sin(end) * 100);
+    }
+
+    const count = (flatness?: number) =>
+      (tess.tessellate.layer([disc], [true], false, flatness)?.[0]?.vertices.length ?? 0) / 2;
+    // Twice the chords for a quarter of the flatness: their number is rounded up, a curve's.
+    const own = count();
+    assert.equal(count(FLATNESS), own);
+    assert.ok(Math.abs(count(FLATNESS / 4) - own * 2) <= 8);
+    assert.ok(Math.abs(count(FLATNESS / 16) - own * 4) <= 24);
+    // Not kept for the next call.
+    assert.equal(count(), own);
+    // However fine, 256 chords a curve; one that is no number leaves a chord each.
+    assert.equal(count(0), 256 * 8);
+    assert.equal(count(Number.NaN), 8);
+  } finally {
+    tess.dispose();
   }
 });

@@ -11,12 +11,17 @@ type AsObject = avm2.AsObject;
 /**
  * A copy of a displacement map's BitmapData, made as Flash makes it: a
  * plain BitmapData of the same pixels, not through the object's own
- * clone, which a script may override. Null for none, or one disposed.
+ * clone, which a script may override. Null for none; one disposed as it
+ * is, still a BitmapData, whose size throws.
  */
 export function copyMap(s: Scripting, map: object | null): AsObject | null {
   const store = (map as { $store?: BitmapStore } | null)?.$store;
-  if (!store || store.disposed) {
+  if (!store) {
     return null;
+  }
+
+  if (store.disposed) {
+    return map as AsObject;
   }
 
   const o = s.rt.construct(
@@ -36,16 +41,25 @@ export function displacementMapFilterNatives(s: Scripting): avm2.Natives {
     mapBitmap: [
       (f) => copyMap(s, f.mapBitmap),
       (f, v) => {
-        f.mapBitmap = (v as AsObject | null) ?? null;
+        if (v === null || v === undefined) {
+          throw s.rt.error("TypeError", 2007, "mapBitmap");
+        }
+
+        f.mapBitmap = v as AsObject;
       },
     ],
     mapPoint: [
       (f) => s.rt.construct(s.rt.classNamed("flash.geom::Point"), f.mapPoint[0], f.mapPoint[1]),
       (f, v) => {
         const p = v as As3<"flash.geom::Point"> | null;
-        f.mapPoint = p
-          ? [Math.trunc(num(s.rt.prop(p, "x"))) || 0, Math.trunc(num(s.rt.prop(p, "y"))) || 0]
-          : [0, 0];
+        if (!p) {
+          throw s.rt.error("TypeError", 2007, "mapPoint");
+        }
+
+        f.mapPoint = [
+          Math.trunc(num(s.rt.prop(p, "x"))) || 0,
+          Math.trunc(num(s.rt.prop(p, "y"))) || 0,
+        ];
       },
     ],
     mode: [

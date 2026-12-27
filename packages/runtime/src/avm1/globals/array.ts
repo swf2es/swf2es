@@ -184,7 +184,8 @@ export function arrayClass(realm: Realm): { constr: Avm1Function; proto: Avm1Obj
   const proto = new Avm1Object();
   const constr = realm.classOf(
     proto,
-    (self, args, version) => initArray(realm, self, args, version),
+    // A second super() leaves it as the first made it.
+    (self, args, version) => (self.array ? self : initArray(realm, self, args, version)),
     (_, args, version) => {
       const a = realm.newArray([], version);
       return initArray(realm, a, args, version);

@@ -470,7 +470,8 @@ function parseDate(s: string): number {
           break;
         }
 
-        n = n * 10 + c - 48;
+        // An int, as avmplus': a longer number wraps.
+        n = (Math.imul(n, 10) + c - 48) | 0;
         i++;
       }
 

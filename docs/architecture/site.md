@@ -34,13 +34,14 @@ it needs. Its pages, under the base path:
   a SWF wants around it, and the demos. It plays from the browser build,
   `packages/swf2es/dist/` as a CDN serves it, copied to `player/`: the page
   imports `@swf2es/web`'s API from `player/swf2es.js`, which finds its
-  chunks, `codegen.wasm` and `worker.js` beside itself. Its own scripts
+  chunks, `codegen.wasm` and the workers' scripts beside itself. Its own scripts
   (`src/`) are bundled by Rspack (`bundle.ts`) from what `tsc` wrote into
-  `app/main.js`, `@swf2es/web` left out for that URL, with Stage3D's backend
-  in `app/stage3d.js`, loaded when Stage3D is enabled. The adjacent Sharp Bitmaps
-  switch selects display resolution for vector art drawn into bitmaps. Both
-  switches start off, and changing either restarts the current SWF.
-  Smooth Animation (2×) also starts off and can be toggled during playback.
+  `app/main.js`, `@swf2es/web` left out for that URL. Its three switches
+  (`components/RenderSwitches.astro`) are the playground's too: Stage3D, on
+  until it is turned off; Sharp Bitmaps, off, which draws vector art into
+  bitmaps at the display's resolution; and Smooth Animation (2×), off.
+  Changing one of the first two restarts the current SWF, and the choices
+  are kept for the next visit.
   A first visit loads
   some 17 files, two levels deep, where the packages' own modules under an
   import map were over 900, ten levels deep, in waves of round trips that

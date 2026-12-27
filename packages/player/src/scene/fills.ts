@@ -3,6 +3,7 @@
 // Nothing here draws.
 import type { GeometryData } from "@swf2es/render";
 import type { Path, ShapeLayer } from "../display/shapes.js";
+import { flatnessOf } from "./fineness.js";
 
 /** Triangles a tessellator made of a fill: positions, two a vertex, and indices, three a triangle. */
 export interface FillGeometry {
@@ -22,11 +23,14 @@ export interface FillTessellator {
    * own: finite positions, and indices within the fill's vertices from its
    * `indexOffset`. Where `borrowed`, the geometries need only last until
    * the tessellator's next call, as @swf2es/native's then copies nothing.
+   * The curves' chords may stray `flatness` from them, in the shape's
+   * pixels (scene/fineness.ts).
    */
   layer(
     fills: readonly (readonly Path[])[],
     nonZero: readonly boolean[],
     borrowed?: boolean,
+    flatness?: number,
   ): (FillGeometry | null)[] | null;
   /** A layer's lines built in one call, their outlines filled by this tessellator (strokes.ts). */
   lines: LineBuilder;
@@ -49,13 +53,15 @@ export interface LineBuilder {
  * tessellator refused it. Resolved once at construction, so colour copies
  * do not tessellate again. A drawing used as a mask fills non-zero, even
  * where drawPath asked for even-odd. Where `borrowed`, the geometries are
- * read before the tessellator's next call (FillTessellator.layer).
+ * read before the tessellator's next call (FillTessellator.layer). Curves
+ * are flattened as step `fine` has them (scene/fineness.ts).
  */
 export function resolveFills(
   layer: ShapeLayer,
   masking: boolean,
   tessellate: FillTessellator,
   borrowed = false,
+  fine = 0,
 ): (FillGeometry | null)[] {
   const count = layer.fills.length;
   const rules = new Array<boolean>(count);
@@ -66,7 +72,9 @@ export function resolveFills(
     contours[i] = layer.fills[i].contours;
   }
 
-  return tessellate.layer(contours, rules, borrowed) ?? layer.fills.map(() => null);
+  return (
+    tessellate.layer(contours, rules, borrowed, flatnessOf(fine)) ?? layer.fills.map(() => null)
+  );
 }
 
 /**
@@ -120,7 +128,8 @@ export function partArea(positions: Float32Array, indices: Uint32Array): PartAre
  * do, where a point two of them cover is left out. One filled non-zero is
  * not looked into. Triangles that cover more than the box around them
  * overlap without tessellating anything, as a burst of discs drawn over
- * each other does.
+ * each other does. Their curves are flattened at the part's own step,
+ * `fine`: other chords would cover another area.
  */
 export function fillsApart(
   layer: ShapeLayer,
@@ -128,6 +137,7 @@ export function fillsApart(
   to: number,
   part: PartArea,
   tessellate: FillTessellator,
+  fine = 0,
 ): boolean {
   const apart = part.area;
   if (apart - (part.x1 - part.x0) * (part.y1 - part.y0) > apart * SHARE_APART + PIXELS_APART) {
@@ -147,7 +157,7 @@ export function fillsApart(
   }
 
   // Read before the tessellator's next call.
-  const together = tessellate.layer([contours], [false], true)?.[0];
+  const together = tessellate.layer([contours], [false], true, flatnessOf(fine))?.[0];
   if (!together) {
     return false;
   }

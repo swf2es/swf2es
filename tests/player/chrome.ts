@@ -70,10 +70,15 @@ export interface PlayerJob {
   /**
    * Its SharedObjects kept in memory from these files, by key, rather than
    * in the page's localStorage, and what they come to given back in the
-   * result's `storage`; "previous" for those the job before it ended with,
-   * as a SWF played again finds what it saved (corpus/run.ts's two runs).
+   * result's `storage`.
    */
-  storage?: Record<string, Uint8Array> | "previous";
+  storage?: Record<string, Uint8Array>;
+  /**
+   * What the page lets it reach, as the element's allowNetworking has it:
+   * "internal" opens no page and sends nothing without an answer, "none"
+   * loads and connects nothing either. "all" by default.
+   */
+  allowNetworking?: "all" | "internal" | "none";
   /** The time zone its dates are in, by IANA name, rather than the machine's. */
   timezone?: string;
   /**
@@ -565,8 +570,6 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
         }
 
         const timeout = job.timeout ?? options.timeout;
-        const storage =
-          job.storage === "previous" ? (results[index - 1]?.storage ?? {}) : job.storage;
         let value:
           | {
               images: Record<string, string>;
@@ -598,7 +601,8 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
               draw: job.draw,
               realTime: job.realTime,
               release: job.release,
-              storage: storage ? base64s(storage) : undefined,
+              storage: job.storage ? base64s(job.storage) : undefined,
+              allowNetworking: job.allowNetworking,
               debugLog: job.debugLog,
               stage3D: job.stage3D,
               corpusHost: job.corpusHost,
@@ -646,7 +650,7 @@ export function runPlayer(jobs: PlayerJob[], options: RunOptions = {}): Promise<
           gl: value?.gl ?? "unknown",
           drawer: value?.drawer ? drawerResult(value.drawer) : null,
           error,
-          storage: value?.storage ? bytesOf(value.storage) : storage ? {} : null,
+          storage: value?.storage ? bytesOf(value.storage) : job.storage ? {} : null,
         };
         results.push(result);
         options.onResult?.(index, result);
@@ -1206,6 +1210,8 @@ export interface SteppedPage {
   close(): Promise<void>;
   /** The JS heap in use after a full collection, in bytes. */
   heap(): Promise<number>;
+  /** What the page's ArrayBuffers hold after a full collection, in bytes. */
+  buffers(): Promise<number>;
   /** How many WebAssembly memories the page holds, after a full collection. */
   memories(): Promise<number>;
   /** A heap snapshot written to `path`, for DevTools' Memory panel to open. */
@@ -1249,6 +1255,12 @@ export function withSteppedPage<T>(
           await send("HeapProfiler.collectGarbage");
           await send("HeapProfiler.collectGarbage");
           return (await send<{ usedSize: number }>("Runtime.getHeapUsage")).usedSize;
+        },
+        buffers: async () => {
+          await send("HeapProfiler.collectGarbage");
+          await send("HeapProfiler.collectGarbage");
+          return (await send<{ backingStorageSize: number }>("Runtime.getHeapUsage"))
+            .backingStorageSize;
         },
         memories: async () => {
           await send("HeapProfiler.collectGarbage");

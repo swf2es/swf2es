@@ -8,6 +8,7 @@ import { TextObject } from "../../display/display.js";
 import type { DeviceFontProvider } from "../../text/device-fonts.js";
 import { FontSet } from "../../text/fonts.js";
 import { applied, emptyFormat, type PartialFormat, scriptFormat } from "../../text/text.js";
+import { fillPrototype, holdsNative } from "../prototypes.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -160,15 +161,11 @@ function propertyValue(
   return Array.isArray(v) ? realm.newArray([...v], version) : v;
 }
 
-/** `_global.TextFormat`, and how to make one of a format. */
-export function textFormatClass(host: TextFormatHost): {
-  constr: avm1.Avm1Function;
-  proto: Obj;
-} {
+/** `_global.TextFormat`. */
+export function textFormatClass(host: TextFormatHost): avm1.Avm1Function {
   const realm = host.realm;
-  const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.nativeClassOf(
-    proto,
+  return realm.classOf(
+    new avm1.Avm1Object(realm.objectProto),
     (self, args, version) => {
       const format = emptyFormat();
       for (const [i, key] of PARAMETERS.entries()) {
@@ -181,14 +178,40 @@ export function textFormatClass(host: TextFormatHost): {
         }
       }
 
-      formats.set(self, format);
+      // An object of any class's native data is left as it is, one a first super() made too.
+      if (!holdsNative(self)) {
+        initialize(host, self, format);
+      }
+
       return self;
     },
     () => undefined,
   );
+}
 
+/**
+ * `self` made a TextFormat of `format`: its prototype's properties, and a
+ * getTextExtent of its own, listed, which a script may delete or replace
+ * (Flash Player 32).
+ */
+function initialize(host: TextFormatHost, self: Obj, format: PartialFormat): void {
+  formats.set(self, format);
+  avm1.nativeObjects.add(self);
+  fillPrototype(self.proto, (proto) => formatProperties(host.realm, proto));
+  self.define(
+    "getTextExtent",
+    host.realm.method((o, args, version) => {
+      const own = formats.get(o);
+      return own === undefined ? undefined : textExtent(own, args, version, host.deviceFonts);
+    }),
+    0,
+  );
+}
+
+/** What a TextFormat's prototype gets: each value a format sets. */
+function formatProperties(realm: avm1.Realm, proto: Obj): void {
   for (const [key, store] of PROPERTIES) {
-    const p = proto.add(key, undefined, 0);
+    const p = proto.define(key, undefined, 0);
     p.get = realm.method((self, _, version) => {
       const format = formats.get(self);
       return format === undefined ? undefined : propertyValue(format, key, realm, version);
@@ -205,24 +228,12 @@ export function textFormatClass(host: TextFormatHost): {
       return undefined;
     });
   }
-
-  proto.define(
-    "getTextExtent",
-    realm.method((self, args, version) => {
-      const format = formats.get(self);
-      return format === undefined ? undefined : textExtent(format, args, version, host.deviceFonts);
-    }),
-    avm1.DONT_ENUM | avm1.DONT_DELETE,
-  );
-
-  return { constr, proto };
 }
 
 /** A TextFormat of `format`, of prototype `proto`, as a field's methods make one. */
-export function newTextFormat(proto: Obj, format: PartialFormat): Obj {
+export function newTextFormat(host: TextFormatHost, proto: Obj, format: PartialFormat): Obj {
   const o = new avm1.Avm1Object(proto);
-  formats.set(o, scriptFormat(format));
-  avm1.nativeObjects.add(o);
+  initialize(host, o, scriptFormat(format));
   return o;
 }
 

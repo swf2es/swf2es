@@ -13,7 +13,8 @@
 // entries' edges, at the focus, thousands of radii out, where a float's
 // last bit is a good part of an entry, far enough out that their squares
 // overflow a float, no numbers at all, and collapsed to the centre; each
-// read no lower than a least entry. Vertex colours, colour transforms, snapped
+// read no lower than a least entry. Either read elsewhere than its texels
+// say, by its row, as a shape drawn enlarged is. Vertex colours, colour transforms, snapped
 // fills, at 1, 2 and 4 samples a side; several gradients over one another
 // and over fills of one colour; a ramp named again by later draws, changed
 // between them; and a bitmap of many rows read on a row's line.
@@ -70,6 +71,8 @@ interface Result {
   least: number;
   /** Fills of the radial program whose rows hold less than a radial gradient's focal float. */
   belowRadial: number;
+  /** Fills whose rows have them read elsewhere than at their texels (Rows.lineFrom, radialFrom). */
+  elsewhere: number;
   /** Ramps built from records, those built on the GPU among them, and ramps set again. */
   ramps: number;
   rampsOnGpu: number;
@@ -403,7 +406,7 @@ const { value, exception } = await withPage(
     const result = { renderer, subpixelBits, cases: ${cases}, channels: 0, wrong: 0, furthest: 0, wrongCases: 0,
       drawn: 0, drawnCases: 0, halved: 0, halvedWrong: 0, kinds: {}, maps: {},
       entryCases: [0, 0], entries: [0, 0], entriesApart: [0, 0], entriesMost: [0, 0], least: 0,
-      belowRadial: 0,
+      belowRadial: 0, elsewhere: 0,
       ramps: 0, rampsOnGpu: 0, refilled: 0, backendWrong: 0, backendHalvedWrong: 0, backendLeftOut: 0, examples: [] };
     // A few ramps live at a time, each named by several scenes, and set again now and then.
     const live = [];
@@ -481,6 +484,9 @@ const { value, exception } = await withPage(
       rows.reset();
       const ids = [];
       const rowOf = [];
+      // As far as half of \`across\`, or as little as a rounding.
+      const elsewhere = (across) => Float64Array.from([0, 0], () =>
+        (rand() - 0.5) * across * [1, 0.01, 1e-6][below(3)]);
       for (const fill of fills) {
         const handle = geometries.add({ positions: fill.positions, texels: fill.texels, colors: fill.colors,
           indices: fill.indices });
@@ -496,7 +502,13 @@ const { value, exception } = await withPage(
         if (lined) {
           // A bitmap's row, read on the row's line whatever the texels' v.
           fill.line = below(rowsOfBitmap);
-          rows.line(row, fill.line);
+          if (rand() < 0.4) {
+            result.elsewhere++;
+            rows.lineFrom(row, fill.line, elsewhere(256));
+          } else {
+            rows.line(row, fill.line);
+          }
+
           scene.draw(handle.id, row, R.NORMAL, bitmap.handle.id, WRAP_BITS[spread] | (fill.snap ? R.SNAP : 0));
           continue;
         }
@@ -506,7 +518,13 @@ const { value, exception } = await withPage(
           continue;
         }
 
-        if (fill.ramp.line >= 0) {
+        // Read elsewhere than its texels say, as a shape drawn enlarged is; a linear gradient's
+        // ramp of its own on its first line then.
+        const moved = rand() < 0.4;
+        result.elsewhere += moved ? 1 : 0;
+        if (moved && !fill.radial) {
+          rows.lineFrom(row, Math.max(fill.ramp.line, 0), elsewhere(256));
+        } else if (fill.ramp.line >= 0) {
           rows.line(row, fill.ramp.line);
         }
 
@@ -517,6 +535,10 @@ const { value, exception } = await withPage(
             // the radial program then reads the places as texels, as it reads a bitmap's.
             rows.data[row * 16 + 7] = 0.25 + rand() * 0.5;
             result.belowRadial++;
+          }
+
+          if (moved) {
+            rows.radialFrom(elsewhere(1));
           }
         }
 
@@ -667,7 +689,7 @@ if (exception) {
 
 const result = value as Result;
 console.log(
-  `raster kernel's gradients: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, the furthest by ${result.furthest}, in ${result.wrongCases} scenes, ${result.drawn} samples drawn in ${result.drawnCases}; ${result.halvedWrong} of ${result.halved} halved channels differ; ${result.ramps} ramps built from records, ${result.rampsOnGpu} of them on the GPU, ${result.refilled} set again; ${result.belowRadial} fills of rows below a radial gradient's`,
+  `raster kernel's gradients: ${result.cases} scenes on ${result.renderer} (${result.subpixelBits} sub-pixel bits): ${result.wrong} of ${result.channels} sample channels differ, the furthest by ${result.furthest}, in ${result.wrongCases} scenes, ${result.drawn} samples drawn in ${result.drawnCases}; ${result.halvedWrong} of ${result.halved} halved channels differ; ${result.ramps} ramps built from records, ${result.rampsOnGpu} of them on the GPU, ${result.refilled} set again; ${result.belowRadial} fills of rows below a radial gradient's, ${result.elsewhere} read elsewhere than at their texels`,
 );
 console.log(
   `  entries, by ramps whose texels name them: linear, ${result.entriesApart[0]} of ${result.entries[0]} samples in ${result.entryCases[0]} scenes read another entry than the GPU's, the furthest ${result.entriesMost[0]} apart; radial, ${result.entriesApart[1]} of ${result.entries[1]} in ${result.entryCases[1]}, the furthest ${result.entriesMost[1]} apart, ${result.least} read at their row's least entry`,
@@ -696,6 +718,7 @@ assert.ok(
   result.rampsOnGpu > scenes / 10 && result.refilled > scenes / 50,
   "ramps were built on the GPU, and set again",
 );
+assert.ok(result.elsewhere > scenes / 2, "gradients were read elsewhere than at their texels");
 assert.equal(result.backendLeftOut, 0, "the CPU backend drew every scene");
 if (!gpu) {
   assert.match(result.renderer, /SwiftShader/, "software GL is SwiftShader");

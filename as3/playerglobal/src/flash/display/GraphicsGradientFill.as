@@ -35,15 +35,30 @@ package flash.display
 				focalPointRatio:Number = 0.0
 			)
 		{
+			if (type != GradientType.LINEAR && type != GradientType.RADIAL)
+			{
+				Error.throwError(ArgumentError, 2008, "type");
+			}
+
+			if (spreadMethod != SpreadMethod.PAD && spreadMethod != SpreadMethod.REFLECT && spreadMethod != SpreadMethod.REPEAT)
+			{
+				Error.throwError(ArgumentError, 2008, "spreadMethod");
+			}
+
+			if (interpolationMethod != InterpolationMethod.RGB && interpolationMethod != InterpolationMethod.LINEAR_RGB)
+			{
+				Error.throwError(ArgumentError, 2008, "interpolationMethod");
+			}
+
 			this.alphas = alphas;
 			this.colors = colors;
 			this.focalPointRatio = focalPointRatio;
 			this.matrix = matrix;
 			this.ratios = ratios;
 
-			this.interpolationMethod = interpolationMethod;
-			this.spreadMethod = spreadMethod;
-			this.type = type;
+			this._interpolationMethod = interpolationMethod;
+			this._spreadMethod = spreadMethod;
+			this._type = type;
 		}
 
 		public function get type():String
@@ -52,7 +67,11 @@ package flash.display
 		}
 		public function set type(value:String):*
 		{
-			// TODO do validation
+			if (value != GradientType.LINEAR && value != GradientType.RADIAL)
+			{
+				Error.throwError(ArgumentError, 2008, "type");
+			}
+
 			this._type = value;
 		}
 
@@ -62,7 +81,11 @@ package flash.display
 		}
 		public function set spreadMethod(value:String):*
 		{
-			// TODO do validation
+			if (value != SpreadMethod.PAD && value != SpreadMethod.REFLECT && value != SpreadMethod.REPEAT)
+			{
+				Error.throwError(ArgumentError, 2008, "spreadMethod");
+			}
+
 			this._spreadMethod = value;
 		}
 
@@ -72,7 +95,11 @@ package flash.display
 		}
 		public function set interpolationMethod(value:String):*
 		{
-			// TODO do validation
+			if (value != InterpolationMethod.RGB && value != InterpolationMethod.LINEAR_RGB)
+			{
+				Error.throwError(ArgumentError, 2008, "interpolationMethod");
+			}
+
 			this._interpolationMethod = value;
 		}
 	}

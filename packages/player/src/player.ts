@@ -22,6 +22,7 @@ import { highlighted, type Keyboard, KeyboardInput } from "./input/keyboard.js";
 import { type Pointer, PointerInput, type PointerState } from "./input/pointer.js";
 import { TouchInput } from "./input/touch.js";
 import type { AudioHost } from "./media/audio.js";
+import { embeddedVideosEnded, embeddedVideosFrame } from "./media/embedded-video.js";
 import { soundHostOf, streamFrames, warmAudioFor } from "./media/sounds.js";
 import type { Scripting } from "./scripting.js";
 import type { DeviceFontProvider } from "./text/device-fonts.js";
@@ -207,6 +208,7 @@ export class Player {
 
       // Its first frame's actions, once its code is loaded.
       if (this.avm1) {
+        this.avm1.frameRate = this.frameRate;
         await this.avm1.load(this.swf);
         this.avm1.render();
       }
@@ -222,6 +224,7 @@ export class Player {
     s.onStageLayout?.();
     s.stageColor = this.swfBackground;
     s.frameRate = this.frameRate;
+    s.unrated = this.swf.frameRate === 0;
     s.constructAs(this.stage, s.rt.classNamed("flash.display::Stage"));
     // The first frame has its time too: the clock is a frame's duration on as it runs, as in Flash.
     s.timers.beginFrame(1000 / this.frameRate);
@@ -366,6 +369,7 @@ export class Player {
     this.stopped = true;
     this.scripting?.destroy();
     this.avm1?.destroy();
+    embeddedVideosEnded(this.stage);
     unloads.count++;
   }
 
@@ -761,9 +765,11 @@ export class Player {
     this.drawOwed = !render;
     this.played++;
     this.drawersFrame();
+    embeddedVideosFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
     if (this.avm1 && !this.scripting) {
-      this.avm1.tick();
+      // At the rate it plays at, which a host may have set (playInNode's fps).
+      this.avm1.tick(this.frameRate);
       this.avm1Pointer?.frameEnded();
       this.avm1.external.afterFrame?.();
       if (render) {

@@ -226,9 +226,9 @@ const READY = 2;
  */
 const BAND_SAMPLES = 65536;
 const BAND_SAMPLES_ALONE = 262144;
-/** raster.zig's Params, 18 words, and FillParams, 19. */
+/** raster.zig's Params, 18 words, and FillParams, 21. */
 const PARAMS = 72;
-const FILL = 76;
+const FILL = 84;
 /** FillParams' op: a fill, a layer pushed, one popped (raster.zig's LayerOp); the coarseness above. */
 const OP_PUSH = 1;
 const OP_POP = 2;
@@ -252,6 +252,16 @@ const NO_WORDS = new Uint32Array(0);
 const NO_ROW = new Float32Array(16);
 /** A row's floats (render's ROW_FLOATS): the transform, the gradient's two, the colour transform. */
 const ROW_FLOATS = 16;
+/**
+ * Whether the row at `rows[at]` is a radial gradient's whose places the row
+ * after it moves (render's Rows.radialFrom).
+ */
+function movesRadial(rows: Float32Array, at: number, flags: number): boolean {
+  return (
+    (flags & RASTER_RADIAL) !== 0 && (rows[at + 6] as number) >= 0 && (rows[at + 7] as number) < 0
+  );
+}
+
 /** The most a draw copies in; the module's memory holds its textures and what it sets up besides. */
 const INPUT_BYTES = 48 << 20;
 /**
@@ -473,7 +483,9 @@ export class RasterKernel {
    * ramp, which is a line of a texture of many on the GPU, is given here as
    * a texture of its own, 256 by 1, which any line reads the one row of.
    * With RASTER_RADIAL and a focal point in the row, the texels are a radial
-   * gradient's places. With RASTER_MESH, pass Float32Array depths for
+   * gradient's places. A row that moves either (render's Rows.lineFrom and
+   * Rows.radialFrom) is read as the fill program reads it, a radial one's
+   * next row with it. With RASTER_MESH, pass Float32Array depths for
    * `colors` and normalized u and v for `texels`. The mesh program reads
    * its bitmap at the corner of each Flash pixel, in perspective.
    * With RASTER_PLANE pass depths too, but coordinates in texels.
@@ -512,6 +524,7 @@ export class RasterKernel {
       positions.length !== colors.length * 2 ||
       colors[Symbol.toStringTag] !== format ||
       !whole ||
+      (movesRadial(rows, at, flags) && at + ROW_FLOATS + 2 > rows.length) ||
       !counted(masks) ||
       (blend !== null && (scissor === null || !validRect(scissor, false))) ||
       (sampled && sampled.length !== positions.length) ||
@@ -1386,6 +1399,10 @@ export class RasterKernel {
         floats.set(blendRows.subarray(from, from + ROW_FLOATS), block >> 2);
         block += ROW_FLOATS * 4;
       }
+
+      const moves = movesRadial(rows, at, this.fillFlags[i] as number);
+      floats[f + 19] = moves ? (rows[at + ROW_FLOATS] as number) : 0;
+      floats[f + 20] = moves ? (rows[at + ROW_FLOATS + 1] as number) : 0;
     }
 
     return block;

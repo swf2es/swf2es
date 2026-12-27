@@ -293,6 +293,8 @@ forbids the worker's script, has `start` throw IllegalOperationError 3807,
 Flash's error for a player whose workers are disabled, and the worker is
 terminated. A thread that fails later, as on a SWF that is not one, is an
 error nothing caught on the primordial, and the worker is terminated.
+One made of an empty ByteArray runs, with nothing to play, until it is
+terminated, as in Flash Player 32.
 
 What the embedder gives the primordial is functions on its own thread,
 which no message carries, so a worker's VM has none of it: no `fetch`

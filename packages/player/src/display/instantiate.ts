@@ -37,9 +37,7 @@ export function displayFor(
       return new TextObject(character, true, library);
     case "video": {
       const video = new VideoObject();
-      video.character = character;
-      video.boxWidth = character.width;
-      video.boxHeight = character.height;
+      video.show(character);
       return video;
     }
     // Its states are made where it is constructed (Scripting.construct).

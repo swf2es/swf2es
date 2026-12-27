@@ -185,9 +185,16 @@ test("swf2es' bundle holds the packages whose notices it carries", () => {
   assert.deepEqual([...held].sort(), [...BUNDLED_PACKAGES].sort());
 });
 
-test("swf2es' bundle and the Web Workers' tree hold @swf2es/native/image apart from the rest", () => {
-  // A run from the middle of Wuffs' binary, which no other module shares.
-  const binary = readFileSync(`${root}packages/native/dist/image/binary.js`, "utf8");
+test("swf2es' bundle and the Web Workers' tree hold the decoders loaded on demand apart from the rest", () => {
+  for (const module of ["image", "video"]) {
+    holdsApart(module);
+  }
+});
+
+/** The bundle and the tree have @swf2es/native/<module> in a file of its own. */
+function holdsApart(module: string): void {
+  // A run from the middle of its binary, which no other module shares.
+  const binary = readFileSync(`${root}packages/native/dist/${module}/binary.js`, "utf8");
   const start = binary.indexOf('"AGFzbQ') + 50_000;
   const marker = binary.slice(start, start + 64);
   const holding = (dist: string) => {
@@ -206,18 +213,18 @@ test("swf2es' bundle and the Web Workers' tree hold @swf2es/native/image apart f
     sources: string[];
   };
   for (const source of sources) {
-    assert.match(source, /native\/dist\/image\//, `${chunk} holds it alone`);
+    assert.ok(source.includes(`native/dist/${module}/`), `${chunk} holds it alone: ${source}`);
   }
 
   const thread = `${root}packages/player-hosts/dist/thread/`;
-  assert.deepEqual(holding(thread), ["native/image/binary.js"]);
+  assert.deepEqual(holding(thread), [`native/${module}/binary.js`]);
+  const imported = new RegExp(`from\\s*"[^"]*/${module}/(index|binary)\\.js"`);
   for (const file of readdirSync(thread, { recursive: true, encoding: "utf8" })) {
-    if (file.endsWith(".js") && !file.startsWith("native/image/")) {
-      const code = readFileSync(thread + file, "utf8");
-      assert.doesNotMatch(code, /from\s*"[^"]*\/image\/(index|binary)\.js"/, file);
+    if (file.endsWith(".js") && !file.startsWith(`native/${module}/`)) {
+      assert.doesNotMatch(readFileSync(thread + file, "utf8"), imported, file);
     }
   }
-});
+}
 
 test("the embedded avmplus ABCs are the submodule's", { skip }, () => {
   for (const library of LIBRARIES) {

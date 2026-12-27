@@ -131,6 +131,8 @@ const CPU_CASES = [
   "text-autosize-text-later",
   // Slice 2b, gradients.
   "draw-gradients",
+  "enlarged-gradient-draws",
+  "growing-curves",
   "line-close",
   // Slice 3a, masks and scroll rectangles.
   "draw-clips",
@@ -162,6 +164,12 @@ const CPU_CASES = [
   "draw-triangles",
   "draw-triangles-culling",
   "three-d-mixed",
+  // A stream's pictures, which clips are drawn into bitmaps with.
+  "embedded-video",
+  "embedded-video-frames",
+  "embedded-video-gaps",
+  "avm1-embedded-video",
+  "avm1-embedded-vp6-alpha-placed",
 ];
 
 /**
@@ -174,6 +182,8 @@ const CPU_CASES = [
 const CHECK_CASES = [
   "avm1-draw-erase",
   "avm1-drawing-swf8",
+  "avm1-embedded-video",
+  "avm1-embedded-vp6-alpha-placed",
   "avm1-shape-masks",
   "bitmap-placement",
   "bitmap-rects",
@@ -189,6 +199,10 @@ const CHECK_CASES = [
   "scroll-bounds",
   "draw-triangles",
   "draw-triangles-culling",
+  "embedded-video",
+  "embedded-video-frames",
+  "embedded-video-gaps",
+  "enlarged-gradient-draws",
   "filter-chain-edges",
   "filter-edges-turned",
   "filter-distances",
@@ -197,6 +211,7 @@ const CHECK_CASES = [
   "filtered-draws",
   "filters-draw-quality",
   "focal-point-ratios",
+  "growing-curves",
   "hidden-render-groups",
   "hidden-strokes",
   "hit-drawn",

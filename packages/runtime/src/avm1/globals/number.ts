@@ -65,7 +65,9 @@ export function numberClass(realm: Realm): Class {
   const constr = realm.classOf(
     proto,
     (self, args, version) => {
-      self.primitive = args.length > 0 ? toNumber(args[0], version) : 0;
+      const value = args.length > 0 ? toNumber(args[0], version) : 0;
+      // A second super() leaves it as the first made it.
+      self.primitive ??= value;
       return self;
     },
     (_, args, version) => (args.length > 0 ? toNumber(args[0], version) : 0),

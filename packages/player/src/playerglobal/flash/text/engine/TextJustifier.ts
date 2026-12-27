@@ -13,8 +13,9 @@ export function textJustifierNatives(s: Scripting): avm2.Natives {
     declare $locale: string;
     declare $lineJustification: string;
 
-    get locale(): string {
-      return this.$locale ?? "en";
+    // null before the constructor sets it.
+    get locale(): string | null {
+      return this.$locale ?? null;
     }
 
     "flash.text.engine:TextJustifier::setLocale"(value: string | null): void {

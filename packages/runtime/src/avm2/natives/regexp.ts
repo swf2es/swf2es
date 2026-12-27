@@ -427,11 +427,19 @@ export function replacement(re: RegExp, text: string): string {
  *   and # comments dropped where it is on;
  * - a comment group (?#...) dropped;
  * - in multiline mode, ^ and $ at PCRE's newlines (LINE_START, LINE_END),
- *   multiline as the m flag, (?m) and (?-m) have it where each stands.
- * Escapes and character classes are left as they are.
+ *   multiline as the m flag, (?m) and (?-m) have it where each stands;
+ * - $ outside it, at the text's end or before a last newline (TEXT_END), as
+ *   \\Z is in any mode, and \\A and \\z, the text's start and its end.
+ * PCRE does not compile one of these repeated, so it throws.
+ * Other escapes and character classes are left as they are.
  */
 function fromPcre(source: string, extended: boolean, multiline: boolean): string {
-  if (!extended && !source.includes("(?") && !(multiline && /[$^]/.test(source))) {
+  if (
+    !extended &&
+    !source.includes("(?") &&
+    !(multiline && source.includes("^")) &&
+    !/\$|\\[AZz]/.test(source)
+  ) {
     return source;
   }
 
@@ -447,8 +455,13 @@ function fromPcre(source: string, extended: boolean, multiline: boolean): string
   for (let i = 0; i < source.length; i++) {
     const c = source[i];
     if (c === "\\") {
-      out += source.slice(i, i + 2);
+      const anchor = inClass ? undefined : ANCHORS[source[i + 1]];
+      out += anchor ?? source.slice(i, i + 2);
       i++;
+      if (anchor !== undefined) {
+        refuseRepeat(source, i + 1, x);
+      }
+
       continue;
     }
 
@@ -490,8 +503,9 @@ function fromPcre(source: string, extended: boolean, multiline: boolean): string
       continue;
     }
 
-    if (m && (c === "^" || c === "$")) {
-      out += c === "^" ? LINE_START : LINE_END;
+    if (c === "$" || (m && c === "^")) {
+      out += c === "^" ? LINE_START : m ? LINE_END : TEXT_END;
+      refuseRepeat(source, i + 1, x);
       continue;
     }
 
@@ -572,6 +586,27 @@ const LINE_START = `(?:(?<![\\s\\S])|(?<=${NEWLINE})(?!(?<=\\r)\\n)(?=[\\s\\S]))
 
 /** Multiline $: the end, or before any newline. */
 const LINE_END = `(?=${NEWLINE}|(?![\\s\\S]))`;
+
+/** $ in no multiline mode: the end, or before a newline that ends the text. */
+const TEXT_END = `(?=(?:\\r\\n|${NEWLINE})?(?![\\s\\S]))`;
+
+/** What of a text's ends each escape stands at. */
+const ANCHORS: Partial<Record<string, string>> = {
+  A: "(?<![\\s\\S])",
+  Z: TEXT_END,
+  z: "(?![\\s\\S])",
+};
+
+/** Throws where a quantifier, past the whitespace that `extended` mode drops, follows an anchor at `i`. */
+function refuseRepeat(source: string, i: number, extended: boolean): void {
+  while (extended && i < source.length && isSpace(source[i])) {
+    i++;
+  }
+
+  if (/^(?:[*+?]|\{\d+(?:,\d*)?\})/.test(source.slice(i, i + 24))) {
+    throw new SyntaxError("nothing to repeat");
+  }
+}
 
 const modifiers = (on: string, off: string) => (on || off ? `${on}${off ? `-${off}` : ""}` : "");
 

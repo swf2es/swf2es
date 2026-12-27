@@ -3618,6 +3618,98 @@ trace("bounds, boxes and _alpha: " + hits(later[3]));`,
 }
 
 /**
+ * Which points hit a text field in a clip by the shape: its whole box and
+ * all of its edges, at places within a pixel, empty, hidden, clear, turned,
+ * scaled, masked, and moved or resized since the last frame was drawn.
+ */
+function avm1TextHits(version: number): Uint8Array {
+  return avm1Swf(
+    version,
+    [],
+    [
+      [
+        as1(
+          `var clip = _root.createEmptyMovieClip("clip", 1);
+clip.createTextField("field", 1, 0, 0, 40, 24);
+clip.field.text = "Hi";
+clip._x = 20;
+clip._y = 20;
+function run(across) {
+  var first = "none";
+  var last = "";
+  for (var i = 0; i <= 320; i++) {
+    var at = i * 0.25;
+    if (across ? clip.hitTest(at, 30, true) : clip.hitTest(30, at, true)) {
+      if (first == "none") { first = at; }
+      last = at;
+    }
+  }
+  return first + ".." + last;
+}
+function hits(name) { trace(name + " " + run(true) + " " + run(false)); }
+var places = [0, 0.1, 0.15, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 0.95, 1.5];
+var qualities = ["MEDIUM", "LOW", "HIGH"];
+for (var q = 0; q < 3; q++) {
+  _quality = qualities[q];
+  for (var i = 0; i < places.length; i++) {
+    clip._x = 20 + places[i];
+    clip._y = 20 + places[i];
+    hits(_quality + " " + places[i]);
+  }
+}
+clip._x = 20;
+clip._y = 20;
+clip.field.text = "";
+hits("empty");
+clip.field._visible = false;
+hits("hidden");
+clip.field._visible = true;
+clip.field._alpha = 0;
+hits("clear");
+clip._rotation = 30;
+hits("turned");
+clip._rotation = 0;
+clip._xscale = 150;
+hits("scaled");
+clip._xscale = 100;
+var over = _root.createEmptyMovieClip("over", 2);
+over.beginFill(0, 100);
+over.lineTo(30, 0);
+over.lineTo(30, 30);
+over.lineTo(0, 30);
+over.lineTo(0, 0);
+over.endFill();
+over._x = 20;
+over._y = 20;
+clip.setMask(over);
+hits("masked");
+clip.setMask(null);
+over.removeMovieClip();`,
+          version,
+        ),
+      ],
+      [],
+      [
+        as1(
+          `hits("drawn");
+clip.field._x = 7;
+hits("field moved");
+clip._x += 5;
+hits("clip moved");
+clip.field._width = 21;
+hits("narrower");
+clip.field.removeTextField();
+hits("taken off");
+clip.createTextField("other", 2, 0, 0, 40, 24);
+hits("new");`,
+          version,
+        ),
+      ],
+    ],
+  );
+}
+
+/**
  * Which whole points of a row and a column hit a rectangle's edges and a
  * line's by the shape, their edges at places within a pixel, at each
  * _quality, and points between pixels; then a line past its ends by its caps.
@@ -6085,6 +6177,15 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     swf: avm1HitEdges(8),
     traced: true,
     frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    name: "avm1-text-hits",
+    swf: avm1TextHits(8),
+    traced: true,
+    frames: 4,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

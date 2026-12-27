@@ -9,6 +9,7 @@ import { avm1 } from "@swf2es/runtime";
 import { CONTENT, type DisplayObject, TextObject } from "../../display/display.js";
 import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
 import { applied, type CharFormat, emptyFormat, type PartialFormat } from "../../text/text.js";
+import { fillPrototype } from "../prototypes.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
 import { scriptDepth } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
@@ -38,6 +39,8 @@ export interface FieldState {
   initial: CharFormat;
   /** The default last used to parse HTML. Formats are replaced, never modified in place. */
   htmlDefault: CharFormat | null;
+  /** The default as that HTML left it. */
+  htmlEnd: CharFormat | null;
   variable: string | null;
   /** Its tabIndex, undefined for none. */
   tabIndex: number | undefined;
@@ -56,8 +59,9 @@ export function stateOf(field: TextObject): FieldState {
     const edit = field.definition?.definition;
     state = {
       html: edit?.html ?? false,
-      initial: field.model.defaultFormat,
+      initial: field.initialFormat,
       htmlDefault: null,
+      htmlEnd: null,
       variable: edit?.variable ? edit.variable : null,
       tabIndex: undefined,
       styleSheet: undefined,
@@ -133,25 +137,30 @@ function resetHtmlFormat(field: TextObject): boolean {
  * as htmlText gives it back and a new sheet styles it again.
  */
 function parseHtml(field: TextObject, html: string): void {
-  const styles = stylesOf(stateOf(field).styleSheet);
+  const { model } = field;
+  const state = stateOf(field);
+  const styles = stylesOf(state.styleSheet);
   if (styles === null) {
-    field.model.setHtml(html, field.multiline);
-    return;
+    model.setHtml(html, field.multiline);
+  } else {
+    field.htmlSource = html;
+    model.setHtml(html, field.multiline, false, (selector) => styles.get(selector) ?? null);
   }
 
-  field.htmlSource = html;
-  field.model.setHtml(html, field.multiline, false, (selector) => styles.get(selector) ?? null);
+  state.htmlEnd = model.defaultFormat;
 }
 
 /**
  * `field`'s text set: as HTML under a style sheet. The text it has already
- * changes nothing, its formats included (Ruffle's set_text).
+ * changes nothing, its formats included, unless they are to take the
+ * default (retakesDefault).
  */
 function setText(field: TextObject, text: string): void {
-  if (field.model.samePlainText(text)) {
+  if (!field.retakesDefault && field.model.samePlainText(text)) {
     return;
   }
 
+  field.defaultFormatPending = false;
   if (stateOf(field).styleSheet !== undefined) {
     resetHtmlFormat(field);
     parseHtml(field, text);
@@ -164,7 +173,8 @@ function setText(field: TextObject, text: string): void {
 
 /**
  * `field`'s text set as HTML, as htmlText and a bound variable set it, in
- * a field not HTML as its text. The HTML it has already changes nothing.
+ * a field not HTML as its text. The HTML it has already changes nothing,
+ * as its text.
  */
 export function setHtmlText(field: TextObject, html: string): void {
   if (!isHtml(field)) {
@@ -172,10 +182,22 @@ export function setHtmlText(field: TextObject, html: string): void {
     return;
   }
 
-  if (!resetHtmlFormat(field) && html === htmlTextOf(field)) {
+  const state = stateOf(field);
+  const { model } = field;
+  const asLeft = model.defaultFormat === state.htmlEnd;
+  model.unlinkDefault();
+  if (
+    !field.defaultFormatPending &&
+    html === htmlTextOf(field) &&
+    (asLeft || !resetHtmlFormat(field))
+  ) {
+    state.htmlEnd = model.defaultFormat;
     return;
   }
 
+  resetHtmlFormat(field);
+
+  field.defaultFormatPending = false;
   parseHtml(field, html);
   changed(field);
 }
@@ -189,20 +211,55 @@ export function htmlTextOf(field: TextObject): string {
   return field.htmlSource ?? field.model.toHtml();
 }
 
-/** An index as Rust's `as usize` makes a u32 of a value: wrapped to 32 bits. */
-const indexOf = (v: Value, version: number) => avm1.toNumber(v, version) >>> 0;
+/** An index as Flash Player 32 takes one: wrapped to a signed 32 bits, a negative one before the text. */
+const indexOf = (v: Value, version: number) => avm1.toNumber(v, version) | 0;
 
 /** A colour as Flash keeps one: 24 bits of a u32. */
 const rgbOf = (v: Value, version: number) => (avm1.toNumber(v, version) >>> 0) & 0xffffff;
 
-/** `_global.TextField`. */
-export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function; proto: Obj } {
+/** Defines a property of a field on `proto`, over what is there. */
+function accessors(realm: avm1.Realm, proto: Obj) {
+  return (
+    name: string,
+    get: (field: TextObject, version: number) => Value,
+    set: ((field: TextObject, value: Value, version: number) => void) | null,
+    flags = 0,
+  ): void => {
+    const p = proto.define(name, undefined, flags);
+    p.get = realm.method((self, _, version) => {
+      const field = fieldOf(self);
+      return field === null ? undefined : get(field, version);
+    });
+    if (set !== null) {
+      p.set = realm.method((self, args, version) => {
+        const field = fieldOf(self);
+        if (field !== null) {
+          set(field, args[0], version);
+        }
+
+        return undefined;
+      });
+    }
+  };
+}
+
+/** `_global.TextField`, its prototype, and what a field's prototype gets as the field is made. */
+export function textFieldClass(host: TextFieldHost): {
+  constr: avm1.Avm1Function;
+  proto: Obj;
+  fill: (proto: Obj) => void;
+} {
   const realm = host.realm;
   const proto = new avm1.Avm1Object(realm.objectProto);
+  const fill = (o: Obj) => fieldProperties(host, o);
   // A SWF 5 sees no TextField.prototype, though its fields have it (adl).
   const constr = realm.classOf(
     proto,
-    (self) => self,
+    (self, _, version) => {
+      fillPrototype(self.proto, fill);
+      avm1.ownListeners(self, realm, version);
+      return self;
+    },
     () => undefined,
     avm1.VERSION_6,
   );
@@ -216,7 +273,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
   };
   const textFormat = (format: PartialFormat, version: number): Value => {
     const p = formatProto(version);
-    return p instanceof avm1.Avm1Object ? newTextFormat(p, format) : undefined;
+    return p instanceof avm1.Avm1Object ? newTextFormat(host, p, format) : undefined;
   };
 
   const method = (
@@ -233,45 +290,18 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       avm1.DONT_ENUM | avm1.DONT_DELETE | flags,
     );
   };
-  const property = (
-    name: string,
-    get: (field: TextObject, version: number) => Value,
-    set: ((field: TextObject, value: Value, version: number) => void) | null,
-    flags = 0,
-  ) => {
-    const p = proto.add(name, undefined, flags);
-    p.get = realm.method((self, _, version) => {
-      const field = fieldOf(self);
-      return field === null ? undefined : get(field, version);
-    });
-    if (set !== null) {
-      p.set = realm.method((self, args, version) => {
-        const field = fieldOf(self);
-        if (field !== null) {
-          set(field, args[0], version);
-        }
-
-        return undefined;
-      });
-    }
-  };
-  const flag = (
-    name: string,
-    get: (field: TextObject) => boolean,
-    set: (field: TextObject, value: boolean) => void,
-  ) =>
-    property(name, get, (field, value, version) => {
-      set(field, avm1.toBoolean(value, version));
-      changed(field);
-    });
+  const property = accessors(realm, proto);
 
   // The selection replaced, at the start where there is none, the caret after what came in.
   method("replaceSel", avm1.VERSION_6, (field, args, version) => {
     const text = avm1.stringOf(args[0], version);
     const state = stateOf(field);
-    const [begin, end] = state.selected ? field.selection : [0, 0];
+    const begin = field.replaceSelected(text, state.selected);
+    if (begin === null) {
+      return undefined;
+    }
+
     state.selected = true;
-    field.model.replace(begin, end, text, true);
     // Scrolled to where it went in, not to the caret after it (Flash Player).
     field.select(begin + text.length, begin + text.length, begin);
     changed(field);
@@ -280,15 +310,16 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
   });
   // [begin, end), one character from begin, or the whole text.
   method("getTextFormat", avm1.VERSION_6, (field, args, version) => {
-    const length = field.model.text.length;
     let begin = 0;
-    let end = length;
+    let end = 0x7fffffff;
     if (args.length > 0) {
       begin = indexOf(args[0], version);
       end = args.length > 1 ? indexOf(args[1], version) : begin + 1;
     }
 
-    end = Math.min(end, length);
+    // Of the text as the arguments' valueOf left it.
+    begin = Math.max(0, begin);
+    end = Math.min(end, field.model.text.length);
     if (begin >= end) {
       return textFormat(emptyFormat(), version);
     }
@@ -296,16 +327,26 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     return textFormat(field.model.formatOf(begin, end), version);
   });
   method("setTextFormat", avm1.VERSION_6, (field, args, version) => {
-    const length = field.model.text.length;
     let begin = 0;
-    let end = length;
+    let end = 0x7fffffff;
     let format: Value;
+    let thrown: avm1.Avm1Throw | null = null;
     if (args.length >= 3) {
       begin = indexOf(args[0], version);
       end = indexOf(args[1], version);
       format = args[2];
     } else if (args.length === 2) {
-      begin = indexOf(args[0], version);
+      // Flash Player 32 goes on with 0 for an index whose valueOf throws, and throws at the end.
+      try {
+        begin = indexOf(args[0], version);
+      } catch (e) {
+        if (!(e instanceof avm1.Avm1Throw)) {
+          throw e;
+        }
+
+        thrown = e;
+      }
+
       end = begin + 1;
       format = args[1];
     } else if (args.length === 1) {
@@ -315,10 +356,15 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     }
 
     const change = formatOf(format);
-    end = Math.min(end, length);
+    begin = Math.max(0, begin);
+    end = Math.min(end, field.model.text.length);
     if (change !== null && begin < end) {
       field.model.setFormat(change, begin, end);
       changed(field);
+    }
+
+    if (thrown !== null) {
+      throw thrown;
     }
 
     return undefined;
@@ -334,6 +380,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     const change = formatOf(args[0]);
     if (change !== null) {
       field.model.defaultFormat = applied(field.model.defaultFormat, change);
+      field.defaultFormatPending = true;
     }
 
     return undefined;
@@ -352,13 +399,15 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       return undefined;
     }
 
-    model.replace(Math.min(from, model.text.length), Math.min(to, model.text.length), text, true);
+    const { length } = model.text;
+    field.replaceText(Math.min(from, length), Math.min(to, length), text);
     // Scrolled back to its start, as adl does.
     field.scrollV = 1;
     field.scrollH = 0;
     changed(field);
     return undefined;
   });
+  avm1.initializeBroadcaster(proto, realm, avm1.broadcastVersion(host.version));
 
   // An unknown one is left as it was.
   property(
@@ -403,13 +452,29 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
     },
     avm1.VERSION_8,
   );
-  // No AS2 filter draws yet: a field has none, and takes none.
-  property(
-    "filters",
-    (_, version) => realm.newArray([], version),
-    () => {},
+  filtersProperty(
+    realm,
+    proto,
     avm1.DONT_DELETE | avm1.VERSION_8,
+    (self) => fieldOf(self),
+    () => host.filterFaces,
   );
+  return { constr, proto, fill };
+}
+
+/** What a field's prototype gets as the field is made: each property of every version. */
+function fieldProperties(host: TextFieldHost, proto: Obj): void {
+  const property = accessors(host.realm, proto);
+  const flag = (
+    name: string,
+    get: (field: TextObject) => boolean,
+    set: (field: TextObject, value: boolean) => void,
+  ) =>
+    property(name, get, (field, value, version) => {
+      set(field, avm1.toBoolean(value, version));
+      changed(field);
+    });
+
   property(
     "scroll",
     (field) => field.scrollV,
@@ -453,7 +518,7 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       changed(field);
     },
   );
-  // A u32, kept as an int; nothing is none.
+  // A u32, kept as an int; nothing and -1 are none.
   property(
     "tabIndex",
     (field) => {
@@ -461,8 +526,9 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       return index === undefined ? undefined : index >>> 0;
     },
     (field, value, version) => {
-      stateOf(field).tabIndex =
-        value === undefined || value === null ? undefined : avm1.toNumber(value, version) | 0;
+      const none = value === undefined || value === null;
+      const index = none ? -1 : avm1.toNumber(value, version) | 0;
+      stateOf(field).tabIndex = index === -1 ? undefined : index;
     },
   );
   property(
@@ -649,13 +715,4 @@ export function textFieldClass(host: TextFieldHost): { constr: avm1.Avm1Function
       changed(field);
     },
   );
-
-  filtersProperty(
-    realm,
-    proto,
-    avm1.DONT_DELETE | avm1.VERSION_8,
-    (self) => fieldOf(self),
-    () => host.filterFaces,
-  );
-  return { constr, proto };
 }

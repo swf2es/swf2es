@@ -7,7 +7,8 @@
 // stage, whose kept outputs go with the context. The geometries' arrays are
 // let go of once uploaded, so those are made again by their owners after
 // the loss: shapes tessellated and stroked again, text's glyph quads in an
-// embedded font, advanced and normal, and in a device font.
+// embedded font, advanced and normal, and in a device font. A SWF's own
+// video, still and playing, uploads again the picture its decoder gave.
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import * as w from "../swf-writer.ts";
@@ -18,6 +19,7 @@ import {
   playLostAtStart,
   playShaderFault,
 } from "./chrome.ts";
+import { videoClip, videoFile, videoTags } from "./videos.ts";
 
 /** A closed ring of `n` curves round (cx, cy), `r` twips out: hundreds of vertices once flattened. */
 function ring(cx: number, cy: number, r: number, n: number): w.PathCommand[] {
@@ -129,8 +131,19 @@ const nested = w.sprite(8, 1, [
   w.showFrame(),
 ]);
 
+const video = videoFile("sorenson");
+const videos = [
+  ...videoTags(30, video, 80, 64),
+  videoClip(
+    31,
+    30,
+    video.frames.map((_, i) => i),
+  ),
+];
+
 const tags: Uint8Array[] = [
   w.fileAttributes(false),
+  ...videos,
   large,
   small,
   shaded,
@@ -172,6 +185,8 @@ tags.push(
   }),
   w.place({ depth: depth++, character: 7, matrix: { tx: 1700, ty: 3800 } }),
   w.place({ depth: depth++, character: 8, matrix: { tx: 4500, ty: 4300 }, blurs: [3] }),
+  w.place({ depth: depth++, character: 30, ratio: 3, matrix: { tx: 6200, ty: 3000 } }),
+  w.place({ depth: depth++, character: 31, matrix: { tx: 6200, ty: 4400 } }),
   w.place({ depth: depth++, character: 21, matrix: { tx: 200, ty: 200 } }),
   w.place({ depth: depth++, character: 24, matrix: { tx: 200, ty: 5300 } }),
   // The run that turns every third object in 3D leaves text alone: text in 3D draws a few pixels

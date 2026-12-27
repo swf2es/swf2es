@@ -21,6 +21,20 @@ const crossCutting: Record<string, string> = {
     "stream cursors and catch-up across the player, audio hosts, AVM1 and AS3 loaders",
   "playerglobal/natives-coverage.test.ts":
     "the natives the player's libraries declare against the runtime's and playerglobal's",
+  "allow-networking.test.ts":
+    "allowNetworking's modes over everything that asks the network or the page, in both VMs",
+  "avm1/globals/AsBroadcaster.test.ts":
+    "AsBroadcaster is the runtime's; the player's own broadcasters, TextField and MovieClipLoader, on it",
+  "playerglobal/flash/text/default-formats.test.ts":
+    "a field's default format and selection through TextField, TextFormat, textobjects.ts and text.ts",
+  "playerglobal/flash/display/points.test.ts":
+    "globalToLocal and localToGlobal from an AS3 script, apart from DisplayObject.test.ts",
+  "playerglobal/flash/display/turns.test.ts":
+    "scales, rotations and matrices from an AS3 script, apart from DisplayObject.test.ts",
+  "playerglobal/flash/display/bitmaps.test.ts":
+    "BitmapData's refusals, rects and files from an AS3 script, apart from BitmapData.test.ts's numbers",
+  "playerglobal/nulls.test.ts":
+    "what setters and methods that take strings and arrays say of null, over many of playerglobal's classes",
   "input/avm1-keys.test.ts":
     "keys and focus between an AS3 host and the AVM1 movies it loads: keyboard.ts, avm1.ts and AVM1's focus",
   "input/avm1-focus.test.ts":
@@ -29,6 +43,8 @@ const crossCutting: Record<string, string> = {
     "AVM1 movies an AS3 Loader holds: loads.ts with sounds.ts, AVM1's Sound and Stage, and unloads",
   "avm1/callbacks.test.ts":
     "clips removed by what the player calls and by what the queue runs: timers.ts, loads, input and sockets",
+  "avm1/super.test.ts":
+    "where super starts in what the player and native classes call: the runtime's callMember, XML, LoadVars, flash.geom",
   "avm1/child-names.test.ts":
     "the names containers keep of their children under random scripts: paths.ts, container.ts and MovieClip",
   "avm1/looks.test.ts":

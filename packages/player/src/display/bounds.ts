@@ -12,6 +12,7 @@ import {
   ShapeObject,
   StaticTextObject,
   TextObject,
+  VideoObject,
 } from "./display.js";
 import {
   apply,
@@ -584,7 +585,8 @@ function boundsInThrough(
  * goes by the picture last drawn (Asked). `quality` is the stage's.
  * `pointer`, for the pointer's own pick (Probe), whose place is a pixel's
  * already, or finer on a stage shown larger, and which finds things where
- * they are.
+ * they are: on what `d` shows, or, for a hitArea or a button's hit test
+ * state, on all it holds, hidden or not (Flash Player 32).
  */
 export function hitsPoint(
   d: DisplayObject,
@@ -593,7 +595,7 @@ export function hitsPoint(
   shape: boolean,
   root: DisplayObject | null,
   quality = "HIGH",
-  pointer = false,
+  pointer: "shown" | "all" | null = null,
 ): boolean {
   const up = toStage(d, root);
   if (isProjective(up) && inHidden3D(d)) {
@@ -620,7 +622,9 @@ export function hitsPoint(
   // A mask is not drawn, and adl hits nothing of it, a script's or a timeline's, nor of what
   // is in it. Nor the stage's shape test, though the stage is a root for what a script puts
   // on it: the one root with no parent.
-  const stands = standing(d, root);
+  // A text field that is one is a hitArea all the same (Flash Player 32).
+  const field = pointer === "all" && d instanceof TextObject;
+  const stands = standing((field && d.parent) || d, root);
   if (stands === NOWHERE || (d.parent === null && d.loaderInfo !== null)) {
     return false;
   }
@@ -628,7 +632,7 @@ export function hitsPoint(
   if (pointer) {
     const probe = probeAt(x, y, root, quality);
     const [lx, ly] = apply(toLocal, probe.x, probe.y);
-    return drawnAt(d, lx, ly, probe) && !clippedAbove(d, probe);
+    return drawnAt(d, lx, ly, probe, pointer) && !clippedAbove(d, probe);
   }
 
   ask(halfEven(x), halfEven(y), root, quality);
@@ -700,19 +704,52 @@ export function hitsOwnLocal(d: DisplayObject, lx: number, ly: number, probe: Pr
 
   const hit =
     d instanceof TextObject
-      ? inField(d, lx, ly) && (!d.mask || inMask(d.mask, probe))
-      : drawnAt(d, lx, ly, probe, false);
+      ? inField(d, probe) && (!d.mask || inMask(d.mask, probe))
+      : drawnAt(d, lx, ly, probe, null);
 
   // What clips it is asked only of a hit: a pick tests every object under its
   // containers, and finding the mask layers over one walks its siblings.
   return hit && !clippedAbove(d, probe) && !clippedByLayers(d, probe);
 }
 
-/** Whether (x, y), in the field's space, is in its box and its scroll. */
-function inField(d: TextObject, x: number, y: number): boolean {
-  const r = ownBounds(d, true);
-  const scroll = d.scroll;
-  return r !== null && contains(r, x, y) && (!scroll || contains(scroll, x, y));
+/**
+ * Whether `probe`'s point is in the field's box, text there or not, and in
+ * its scroll. Flash asks it of the point's pixel itself, not of a sample
+ * in the pixel as it asks a shape, with the box's edges rounded to the
+ * samples, a half to the even one, and in it (the `text-hits` and
+ * `avm1-text-hits` cases). A turned field's edges are not rounded: how
+ * Flash has them is not measured.
+ */
+function inField(d: TextObject, probe: Probe): boolean {
+  const box = ownBounds(d, true);
+  if (box === null) {
+    return false;
+  }
+
+  const m = toStage(d, probe.root);
+  const { px, py, samples } = probe;
+  const { scroll } = d;
+  if (!isProjective(m) && ((m.b === 0 && m.c === 0) || (m.a === 0 && m.d === 0))) {
+    const covers = (r: Rect): boolean => {
+      const on = transformRect(r, m);
+      return (
+        px >= halfEven(on.xMin * samples) / samples &&
+        px <= halfEven(on.xMax * samples) / samples &&
+        py >= halfEven(on.yMin * samples) / samples &&
+        py <= halfEven(on.yMax * samples) / samples
+      );
+    };
+
+    return covers(box) && (!scroll || covers(scroll));
+  }
+
+  const toLocal = invert(m);
+  if (toLocal === null) {
+    return false;
+  }
+
+  const [x, y] = apply(toLocal, px, py);
+  return contains(box, x, y) && (!scroll || contains(scroll, x, y));
 }
 
 /**
@@ -786,6 +823,10 @@ function clippedByLayers(d: DisplayObject, probe: Probe): boolean {
 export interface Probe {
   x: number;
   y: number;
+  /** The point whose pixel's sample it is, and the samples a side: a text field's box is asked of them. */
+  px: number;
+  py: number;
+  samples: number;
   root: DisplayObject | null;
   /**
    * The script's test it is of; null for the pointer's own pick, which
@@ -816,8 +857,8 @@ interface Asked {
 
 /** The one test asked at a time: scripts ask thousands a frame, and none runs within one. */
 const asked: Asked = {
-  drawn: { x: 0, y: 0, root: null, asked: null },
-  now: { x: 0, y: 0, root: null, asked: null },
+  drawn: { x: 0, y: 0, px: 0, py: 0, samples: 4, root: null, asked: null },
+  now: { x: 0, y: 0, px: 0, py: 0, samples: 4, root: null, asked: null },
   x: 0,
   y: 0,
   samples: 4,
@@ -831,13 +872,19 @@ function ask(x: number, y: number, root: DisplayObject | null, quality: string):
   const inset = insetOf(quality);
   now.x = x - inset - NUDGE;
   now.y = y + inset;
+  now.px = x;
+  now.py = y;
+  now.samples = samplesOf(quality);
   now.root = root;
   drawn.x = now.x;
   drawn.y = now.y;
+  drawn.px = x;
+  drawn.py = y;
+  drawn.samples = now.samples;
   drawn.root = root;
   asked.x = x;
   asked.y = y;
-  asked.samples = quality === "LOW" ? 1 : quality === "MEDIUM" ? 2 : 4;
+  asked.samples = now.samples;
 }
 
 /**
@@ -944,8 +991,9 @@ function askedAt(
   children: boolean,
 ): boolean {
   const probe = since === NEW ? asked.now : asked.drawn;
+  // Flash finds a text field where it is, as it does a Bitmap.
   if (d instanceof TextObject) {
-    return !children && inField(d, nx, ny) && (!d.mask || inMask(d.mask, probe));
+    return inField(d, asked.now) && (!d.mask || inMask(d.mask, probe));
   }
 
   const scroll = d.scroll;
@@ -1047,8 +1095,12 @@ function ownAskedAt(
 ): boolean {
   const { drawing } = d;
   const { drawn, now } = asked;
-  // Flash finds a Bitmap and a TextLine where they are.
-  if (d instanceof BitmapObject || (drawing === null && d instanceof TextLineObject)) {
+  // Flash finds a Bitmap, a Video and a TextLine where they are.
+  if (
+    d instanceof BitmapObject ||
+    d instanceof VideoObject ||
+    (drawing === null && d instanceof TextLineObject)
+  ) {
     return ownAt(d, nx, ny, now);
   }
 
@@ -1224,12 +1276,25 @@ const NUDGE = 1 / 1024;
  */
 export function probeAt(x: number, y: number, root: DisplayObject | null, quality: string): Probe {
   const inset = insetOf(quality);
-  return { x: x - inset - NUDGE, y: y + inset, root, asked: null };
+  return {
+    x: x - inset - NUDGE,
+    y: y + inset,
+    px: x,
+    py: y,
+    samples: samplesOf(quality),
+    root,
+    asked: null,
+  };
 }
 
 /** Half a sample's side at `quality`. */
 function insetOf(quality: string): number {
-  return quality === "LOW" ? 0.5 : quality === "MEDIUM" ? 0.25 : 0.125;
+  return 0.5 / samplesOf(quality);
+}
+
+/** How many samples a side a pixel has at `quality`. */
+function samplesOf(quality: string): number {
+  return quality === "LOW" ? 1 : quality === "MEDIUM" ? 2 : 4;
 }
 
 /**
@@ -1312,7 +1377,7 @@ function turnsIn(d: DisplayObject, x: number, y: number, probe: Probe, way: numb
 
 /** turnsIn's, of what `d` itself draws. */
 function ownTurns(d: DisplayObject, x: number, y: number, probe: Probe, way: number): number {
-  if (d instanceof BitmapObject) {
+  if (d instanceof BitmapObject || d instanceof VideoObject) {
     return ownAt(d, x, y, probe) ? way : 0;
   }
 
@@ -1427,9 +1492,16 @@ function underRoot(d: DisplayObject): boolean {
 
 /**
  * Whether (x, y), in `d`'s space, is on a fill or a line of `d` or of a
- * child, within the scroll and the masks that clip it.
+ * child, or in the box of a text field, within the scroll and the masks
+ * that clip it: of the children shown, of all of them, or of none.
  */
-function drawnAt(d: DisplayObject, x: number, y: number, probe: Probe, children = true): boolean {
+function drawnAt(
+  d: DisplayObject,
+  x: number,
+  y: number,
+  probe: Probe,
+  children: "shown" | "all" | null,
+): boolean {
   const scroll = d.scroll;
   if (scroll && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
     return false;
@@ -1439,11 +1511,11 @@ function drawnAt(d: DisplayObject, x: number, y: number, probe: Probe, children 
     return false;
   }
 
-  if (ownAt(d, x, y, probe)) {
+  if (d instanceof TextObject ? inField(d, probe) : ownAt(d, x, y, probe)) {
     return true;
   }
 
-  if (children && d instanceof Container) {
+  if (children !== null && d instanceof Container) {
     // Masks are not drawn; a timeline's clip no hit test, as Flash's do not. What a clip
     // layer clips is hit only where the layer covers the probe: a clip that plays its mask
     // to an empty frame hides a part from a shape test too (adl, avm1-hit-test-under-mask).
@@ -1455,7 +1527,11 @@ function drawnAt(d: DisplayObject, x: number, y: number, probe: Probe, children 
       }
 
       const n = clips ? clips.enter(child) : 0;
-      if (child.clipDepth !== 0 || child.maskOf !== null) {
+      if (
+        child.clipDepth !== 0 ||
+        child.maskOf !== null ||
+        (children === "shown" && !child.visible)
+      ) {
         continue;
       }
 
@@ -1464,7 +1540,7 @@ function drawnAt(d: DisplayObject, x: number, y: number, probe: Probe, children 
         toChild &&
         !(child.space && hidden3D(child)) &&
         !(clips && outsideLayers(clips, n, probe)) &&
-        drawnAt(child, ...apply(toChild, x, y), probe)
+        drawnAt(child, ...apply(toChild, x, y), probe, children)
       ) {
         return true;
       }
@@ -1489,6 +1565,11 @@ function ownAt(
   if (d instanceof BitmapObject) {
     const store = d.store;
     return !!store && !store.disposed && x >= 0 && x < store.width && y >= 0 && y < store.height;
+  }
+
+  // So is a Video that shows a picture; one that shows none is not hit.
+  if (d instanceof VideoObject) {
+    return x >= 0 && x < d.boxWidth && y >= 0 && y < d.boxHeight && d.picture !== null;
   }
 
   if (d instanceof StaticTextObject) {

@@ -320,7 +320,8 @@ function rspack(): Notice {
   return {
     title: "Rspack",
     spdx: ["MIT"],
-    text: `dist/swf2es.js, dist/worker.js and dist/chunks/ are bundled by Rspack,
+    text: `dist/swf2es.js, dist/worker.js, dist/jpegxr-worker.js and dist/chunks/
+are bundled by Rspack,
 https://github.com/web-infra-dev/rspack, and hold the runtime it writes
 into a bundle, under the MIT License:
 

@@ -1157,3 +1157,57 @@ test("AVM1 localWithNetwork saves live under #localWithNet, skip http URLs, and 
   await httpPlayer.start();
   assert.ok(stored.has("example.test/app/game.swf/httpSave"));
 });
+
+test("a save's dates are of the class _global.Date gives, asked once; a script's refuses the save, not for good", async () => {
+  // The corpus's shared_object_deserialize_amf0_date_constructor_fallbacks and the ones by it.
+  const { storage } = memory();
+  const url = "file:///t/a.swf";
+  const written = await play(
+    'var so = SharedObject.getLocal("d", "/"); so.data.a = new Date(1); so.data.b = [new Date(2)]; so.flush(); so = SharedObject.getLocal("n", "/"); so.data.a = 1; so.flush();',
+    storage,
+    url,
+  );
+  written.player.destroy();
+  const { lines, player } = await play(
+    `var D = Date; var n = 0; var add = Object.prototype.addProperty;
+function told(name) { var so = SharedObject.getLocal(name, "/"); trace(so === undefined ? so : [so.data.a, so.data.b[0], n]); }
+_global.Date = function () { trace("no"); }; told("d"); told("n");
+add.call(_global, "Date", function () { n++; return D; }, null);
+var so = SharedObject.getLocal("d", "/"); trace([D.prototype.getTime.call(so.data.a), D.prototype.getTime.call(so.data.b[0]), n]);`,
+    storage,
+    url,
+  );
+  assert.deepEqual(lines, ["undefined", "1,undefined,0", "1,2,1"]);
+  player.destroy();
+
+  for (const [change, expected] of [
+    ["_global.Date = {};", "undefined,undefined"],
+    ['ASSetPropFlags(_global, "Date", 0x4000);', "undefined,undefined"],
+    ["_global.Date = flash.display.BitmapData;", "undefined,undefined"],
+    ["_global.Date = Number;", "0,0"],
+  ]) {
+    const again = await play(
+      `${change} var so = SharedObject.getLocal("d", "/"); trace([so.data.a, so.data.b[0]]);`,
+      storage,
+      url,
+    );
+    assert.deepEqual(again.lines, [expected], change);
+  }
+});
+
+test("a save whose XML's toString throws is written, and the throw goes on from flush; members are SWF 6's; only true asks for HTTPS", async () => {
+  const { storage, stored } = memory();
+  const { lines, player } = await play(
+    `var t = new Object(); t.toString = function () { __op("Throw", "e"); }; var x = new XML("<a/>"); x.firstChild.attributes.b = t;
+trace([SharedObject.getLocal("s", "/", 1) == null, SharedObject.getLocal("s", "/", "true") == null, SharedObject.getLocal("s", "/", true) == null]);
+var so = SharedObject.getLocal("x", "/"); trace([typeof so.flush, typeof so.onStatus, typeof so.onSync]); so.data.x = x; so.flush(); trace("not run");`,
+    storage,
+    "file:///t/a.swf",
+  );
+  assert.deepEqual(lines, ["false,false,true", "function,undefined,undefined"]);
+  assert.ok(
+    Buffer.from(stored.get("//x") as Uint8Array).includes('<a b="[type Object]" />'),
+    "written before the throw",
+  );
+  player.destroy();
+});

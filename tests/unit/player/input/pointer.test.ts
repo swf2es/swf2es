@@ -296,6 +296,34 @@ test("a sprite with a hitArea is hit where the area draws, visible or not, and o
   equal(pointerTarget(stage, 75, 90, 100, 100), stage);
 });
 
+test("what is hidden in a hitArea or a button's hit test state takes the pointer, in a sprite not", () => {
+  // As Flash Player 32's mouse had them, a target each.
+  const { stage, root, sprite } = stageWithSprite();
+  const holder = (hidden: BitmapObject) => {
+    const outer = new Container();
+    const inner = new Container();
+    inner.addChildAt(hidden, 0);
+    hidden.visible = false;
+    outer.addChildAt(inner, 0);
+    return outer;
+  };
+  const area = holder(square(50, 50));
+  area.object = { $display: area, $mouseEnabled: false } as never;
+  root.addChildAt(area, 1);
+  equal(pointerTarget(stage, 60, 60, 100, 100), stage);
+  setHitArea(sprite, area);
+  equal(pointerTarget(stage, 60, 60, 100, 100), sprite);
+
+  const button = new ButtonObject();
+  button.object = { $display: button } as never;
+  button.hitTestState = holder(square(0, 80));
+  root.addChildAt(button, 2);
+  equal(pointerTarget(stage, 10, 90, 100, 100), button);
+  assert.ok(button.hitTestState);
+  button.hitTestState.visible = false;
+  equal(pointerTarget(stage, 10, 90, 100, 100), button);
+});
+
 test("a stage resized from under a still pointer is picked again at the frame's end", () => {
   const { stage, root, sprite } = stageWithSprite();
   const area = new Container();

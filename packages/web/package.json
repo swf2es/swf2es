@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/web",
-  "version": "0.1.73",
+  "version": "0.1.74",
   "description": "Plays SWFs on any web page: the <swf2es-player> element, replaceFlash and ExternalInterface",
   "keywords": [
     "swf",
@@ -25,9 +25,17 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    },
     "./plugin": {
       "types": "./dist/plugin.d.ts",
       "default": "./dist/plugin.js"
+    },
+    "./tags": {
+      "types": "./dist/tags.d.ts",
+      "default": "./dist/tags.js"
     }
   },
   "files": [

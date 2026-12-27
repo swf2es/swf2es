@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/swf2es/video-decoders",
+  "tag": "v0.1.0",
+  "commit": "59da75ab30d45085b598f8ca0b40b60dd9fa9c93",
+  "file": "video_decoders.wasm",
+  "sha256": "3d0b5ff629a74c03af2343375b086047ccae9f02ceadae9d7ebac65a9c2f4761"
+}

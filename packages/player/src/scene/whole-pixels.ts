@@ -34,6 +34,31 @@ export function wholePixels(
 }
 
 /**
+ * Whether texels placed by a, b, c, d, tx and ty are the target's pixels
+ * already, `unit` of them a stage pixel: read smoothed, each would be mixed
+ * with the next where the target has several samples a pixel. Flash moves a
+ * Video onto no whole pixel, as it does a Bitmap (wholePixels).
+ */
+export function onWholePixels(
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+  tx: number,
+  ty: number,
+  unit: number,
+): boolean {
+  return (
+    b === 0 &&
+    c === 0 &&
+    Math.abs(a * unit - 1) < 1e-6 &&
+    Math.abs(d * unit - 1) < 1e-6 &&
+    Math.abs(tx * unit - Math.round(tx * unit)) < 1e-6 &&
+    Math.abs(ty * unit - Math.round(ty * unit)) < 1e-6
+  );
+}
+
+/**
  * Whether `placed`, a quad's texels' placement, lands each texel on one of
  * the screen's pixels, `unit` target pixels a stage pixel: axis-aligned,
  * unmirrored and a pixel a texel. Its translation is then moved onto a

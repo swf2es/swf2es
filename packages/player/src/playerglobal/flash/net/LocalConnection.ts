@@ -137,6 +137,7 @@ export function localConnectionNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 2085, "connectionName");
       }
 
+      s.checkNetworking("LocalConnection.connect");
       if (name.includes(":")) {
         throw s.rt.error("ArgumentError", 2004);
       }
@@ -155,6 +156,7 @@ export function localConnectionNatives(s: Scripting): avm2.Natives {
     send(name: string, method: string, ...args: avm2.Value[]): void {
       const endpoint = state(this as unknown as avm2.AsObject);
       endpoint.locked = true;
+      s.checkNetworking("LocalConnection.send");
       if (name === null || method === null) {
         throw s.rt.error("TypeError", 2007, name === null ? "connectionName" : "methodName");
       }

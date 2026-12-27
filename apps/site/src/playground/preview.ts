@@ -80,6 +80,7 @@ async function start(
       codegen: URL.createObjectURL(codegen),
       cache: false,
       workers: false,
+      jpegXrWorkerUrl: null,
       allowCapture: false,
       autoAirWebSockets: false,
       // Stage3D's backend is in this one script, as the sandbox loads no other.

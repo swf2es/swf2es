@@ -51,6 +51,19 @@ trace(mcl._listeners.length + " " + (mcl._listeners[0] == mcl));`);
   ]);
 });
 
+test("a SWF 5 sees a loader's listeners, and nothing of its prototype", async () => {
+  const played = await play(
+    `var l = new MovieClipLoader();
+trace(typeof l._listeners + " " + typeof l.addListener + " " + typeof l.loadClip);
+trace(delete l._listeners);
+for (var k in l) { trace(k); }`,
+    {},
+    5,
+  );
+
+  assert.deepEqual(take(played), ["object undefined undefined", "false"]);
+});
+
 test("a listener hears onLoadStart, onLoadProgress and onLoadComplete as the load arrives, and onLoadInit after its first frame's actions", async () => {
   const child = movie(`trace("child frame " + this.message);`);
   const played = await play(

@@ -167,8 +167,9 @@ export function writeLocalValues(rt: avm2.Runtime, args: Value[]): Uint8Array {
   const w = new Amf0Writer(rt);
   w.out.bytes(A.STRICT_ARRAY);
   w.out.u32(args.length);
-  for (const value of args) {
-    w.value(value);
+  // The last first, as Flash writes a message.
+  for (let i = args.length - 1; i >= 0; i--) {
+    w.value(args[i]);
   }
 
   return w.out.finish();
@@ -328,5 +329,6 @@ export class Amf0Reader {
 export function readLocalValues(rt: avm2.Runtime, bytes: Uint8Array): Value[] {
   const result = new Amf0Reader(rt, bytes).value() as Obj;
 
-  return result.$a as Value[];
+  // Written the last first.
+  return (result.$a as Value[]).reverse();
 }

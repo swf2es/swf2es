@@ -411,7 +411,8 @@ export class KeyboardInput implements Keyboard {
         false,
         k.charCode,
         k.keyCode,
-        k.location ?? 0,
+        // Num Lock is on the numeric keypad to a browser, not to Flash.
+        k.keyCode === 144 ? 0 : (k.location ?? 0),
         !!k.ctrlKey,
         !!k.altKey,
         !!k.shiftKey,

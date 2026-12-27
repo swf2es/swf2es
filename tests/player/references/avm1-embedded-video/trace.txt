@@ -1,0 +1,23 @@
+0 c 1 #.............. tag undefined 80 false 0 80
+1 c 2 ##............. tag undefined 80 false 0 80
+object true v
+2 c 3 ###............ tag C 80 false 0 80
+back a 2 ##............. tag undefined 80 false 0 80
+3 c 4 ####........... tag C 80 false 0 80
+clear a 2 +++++++++++++++ tag undefined 80 false 0 80
+4 c 5 #####.......... tag C 80 false 0 80
+cleared a 2 +++++++++++++++ tag undefined 80 false 0 80
+next a 3 ###............ tag undefined 80 false 0 80
+5 c 6 ######......... tag C 80 false 0 80
+null a 3 ###............ tag undefined 80 false 0 80
+6 c 7 #######........ tag C 80 false 0 80
+set a 3 ###............ tag undefined 80 true 7 80
+shared b 1 #.............. tag B 80 true 7 80
+7 c 8 ########....... tag C 80 true 7 80
+moved b 6 ##............. tag B 80 true 7 160
+8 c 9 #########...... tag C 80 true 7 80
+true false true
+9 c 10 ##########..... tag C 80 true 7 80
+10 c 11 ###########.... tag C 80 true 7 80
+11 c 12 ############... tag C 80 true 7 80
+12 c 1 #.............. tag undefined 80 true 7 80

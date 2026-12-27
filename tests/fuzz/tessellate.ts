@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import { binary } from "../../packages/native/dist/render/binary.js";
 import {
   type FillGeometry,
+  FLATNESS,
   PATH_CUBIC,
   PATH_CURVE,
   PATH_LINE,
@@ -347,7 +348,11 @@ console.log(
 );
 
 /** A contour flattened as the player's JS did, with its length function. */
-function flatten(commands: readonly number[], length: (x: number, y: number) => number): number[] {
+function flatten(
+  commands: readonly number[],
+  length: (x: number, y: number) => number,
+  flatness: number,
+): number[] {
   const points: number[] = [];
   const append = (x: number, y: number) => {
     if (points.length === 0 || points.at(-2) !== x || points.at(-1) !== y) {
@@ -372,7 +377,7 @@ function flatten(commands: readonly number[], length: (x: number, y: number) => 
         length(x - 2 * c1x + c2x, y - 2 * c1y + c2y),
         length(c1x - 2 * c2x + ax, c1y - 2 * c2y + ay),
       );
-      const n = Math.min(256, Math.max(1, Math.ceil(Math.sqrt((3 * bend) / (4 * 0.02)))));
+      const n = Math.min(256, Math.max(1, Math.ceil(Math.sqrt((3 * bend) / (4 * flatness)))));
       for (let k = 1; k < n; k++) {
         const t = k / n;
         const u = 1 - t;
@@ -391,7 +396,7 @@ function flatten(commands: readonly number[], length: (x: number, y: number) => 
 
     const [cx, cy, ax, ay] = commands.slice(i + 1, i + 5);
     const bend = length(x - 2 * cx + ax, y - 2 * cy + ay);
-    const n = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(bend / (4 * 0.02)))));
+    const n = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(bend / (4 * flatness)))));
     for (let k = 1; k < n; k++) {
       const t = k / n;
       const u = 1 - t;
@@ -495,12 +500,14 @@ for (let i = 0; i < cases / 8; i++) {
     rules.push(random() < 0.5);
   }
 
-  const layer = tessellator.tessellate.layer(fills, rules);
+  // As a shape at its own size asks, or one enlarged (packages/player/src/scene/fineness.ts).
+  const flatness = FLATNESS / 4 ** Math.floor(random() * 4);
+  const layer = tessellator.tessellate.layer(fills, rules, false, flatness);
   assert.ok(layer, "layer unavailable");
   for (let f = 0; f < fills.length; f++) {
-    const context = JSON.stringify({ seed, nonZero: rules[f], contours: fills[f] });
-    const js = fills[f].map((c) => flatten(c, Math.hypot)).filter((p) => p.length >= 6);
-    const model = fills[f].map((c) => flatten(c, plain)).filter((p) => p.length >= 6);
+    const context = JSON.stringify({ seed, flatness, nonZero: rules[f], contours: fills[f] });
+    const js = fills[f].map((c) => flatten(c, Math.hypot, flatness)).filter((p) => p.length >= 6);
+    const model = fills[f].map((c) => flatten(c, plain, flatness)).filter((p) => p.length >= 6);
     const expected = tessellator.tessellate(js, rules[f]);
     const exact = tessellator.tessellate(model, rules[f]);
     const together: FillGeometry | null = layer[f];
@@ -528,7 +535,7 @@ for (let i = 0; i < cases / 8; i++) {
     }
 
     const gap = Math.abs(area(together) - area(expected));
-    assert.ok(gap <= 2 * 0.02 * outline, `area ${gap} off over ${outline}: ${context}`);
+    assert.ok(gap <= 2 * flatness * outline, `area ${gap} off over ${outline}: ${context}`);
   }
 }
 

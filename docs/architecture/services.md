@@ -355,8 +355,9 @@ and `resolvePath` take a native path or a `file:`, `app:` or
 File made with no path throws Error 2037, and what reads a file that is
 not there throws Error 3003 (3007 for listing a file). FileReference's
 `name`, `size`, dates and `type` read a File's on disk. The launch's
-`InvokeEvent` carries the directory it was launched from as a File. What
-writes, the dialogs and the asynchronous methods are not supported yet.
+`InvokeEvent` carries the directory it was launched from as a File. The
+dialogs (`browseForOpen` and the like), `spaceAvailable`, the trash and
+`openWithDefaultApplication` are not supported yet.
 `File.test.ts` holds all of it to what adl traced for the same scripts,
 with a POSIX host's paths in place of Windows'.
 
@@ -565,7 +566,12 @@ Both pass through the existing host fetch as `data` requests, retaining
 CORS or the host's sandbox and policy checks. Completion and errors cross
 into player frames. Cancellation and player destruction suppress stale
 callbacks and abort transfers; progress reports the complete byte count,
-not streaming increments. The browser has no creation timestamp and uses
+not streaming increments. A download opens as its answer comes and fails
+where that has no bytes. AS2's differ from AS3's as Flash Player 32 has
+them: an upload the server refuses tells `onHTTPError` alone, where AS3
+dispatches `httpStatus` and then `ioError`; `download` takes only an HTTP
+URL; and `postData`, kept as text, which null and "" leave as it was, goes
+with every request after, a download's then a POST. The browser has no creation timestamp and uses
 the file's modification timestamp for creationDate as well.
 
 The desktop host uses Electron's native dialogs. The main process checks
@@ -580,14 +586,17 @@ hosts; the web tests exercise Chrome's actual file input and File reads.
 Some of playerglobal stands for what the player does not have, and acts
 as Flash does without it (the `system-natives` case). `Stage.stage3Ds` are Flash's four Stage3Ds, whose
 positions are kept within -8192 to 8191, ArgumentError 2006 beyond, and
-by default each request for a Context3D gets ErrorEvent #3702 in the next frame, as
-Flash without a GPU gives, so content can fall back to the display list.
+without a host for them, as in Node, each request for a Context3D gets
+ErrorEvent #3702 in the next frame, as Flash without a GPU gives, so that
+content can fall back to the display list. The web element and the desktop
+app have one.
 `stageVideos` is empty. A `Video` has its own display box (320 by 240 where
 an argument is 0, RangeError 2006 for a negative one) and can show a host-owned
 `VideoSource`. Camera pictures upload directly to WebGL; plain bitmap copies read
 CPU pixels, while copies with masks, filters or scrollRect use the display renderer.
-AVM1 timelines can place DefineVideoStream symbols for live previews. Embedded
-video frames and NetStream playback are still missing.
+A timeline's DefineVideoStream shows its own frames
+([embedded video](bitmaps.md#embedded-video)), or, attached to one, a camera's.
+NetStream playback is still missing.
 
 An optional `CaptureHost` provides Camera and Microphone devices, frames, mono PCM,
 and permission state. The browser host in `@swf2es/player-hosts` uses getUserMedia,
@@ -616,7 +625,8 @@ last set). In AMF0 every value is AMF0, a call's arguments one table of
 references whose first object is 0; in AMF3, the default, strings,
 numbers, booleans, null and undefined stay AMF0, and the rest is 0x11
 and AMF3, a call's arguments sharing its tables, a header's value its
-own. An answer's `/n/onResult` and `/n/onStatus` go to the call's
+own. A `Vector.<*>` is written with no class's name, where avmshell
+writes `*`. An answer's `/n/onResult` and `/n/onStatus` go to the call's
 Responder; an HTTP error is `Call.Failed` ("HTTP: Status n", or "HTTP:
 Failed" with no answer), one that is no packet `Call.BadVersion`, an
 empty one nothing; a call on a local connection, or on none, sends

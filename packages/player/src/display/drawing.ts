@@ -29,6 +29,7 @@ import {
   type Stroke,
   type TriangleParts,
   type Winding,
+  wholeWidth,
 } from "./shapes.js";
 
 const TWIPS = 20;
@@ -37,6 +38,11 @@ const PATH_COORDINATES = [0, 2, 2, 4, 4, 4, 6];
 /** Flash stores a pen coordinate in signed twips, using int.MIN_VALUE on overflow. */
 function coordinate(n: number): number {
   return n >= -2147483648 / TWIPS && n <= 2147483647 / TWIPS ? n : -2147483648 / TWIPS;
+}
+
+/** `e`, a path's extent, `pad` wider on each side. */
+function padded(e: readonly number[], pad: number): Rect {
+  return { xMin: e[0] - pad, yMin: e[1] - pad, xMax: e[2] + pad, yMax: e[3] + pad };
 }
 
 /** The quadratic approximation of a quarter ellipse Flash's drawRoundRect uses: two curves, meeting at 45°. */
@@ -473,13 +479,7 @@ export class Drawing {
     const kept: number[] = [];
     // Those culled, which a transform that turns the drawing over draws in their place.
     const other: number[] = [];
-    const e: [number, number, number, number, number] = [
-      Infinity,
-      Infinity,
-      -Infinity,
-      -Infinity,
-      this.stroke ? Math.max(this.stroke.line.width / TWIPS, 1) / 2 : 0,
-    ];
+    const e: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
     // Scalars, no arrays a triangle: a 3D engine draws thousands of them anew every frame.
     for (let k = 0; k < count * 3; k += 3) {
       const a = indices ? indices[k] : k;
@@ -596,6 +596,7 @@ export class Drawing {
       fills: own.fills,
       strokes: own.stroke ? [own.stroke] : [],
       extent: e,
+      extentLine: line,
     };
     if (own.meshes) {
       layer.meshes = own.meshes;
@@ -674,6 +675,7 @@ export class Drawing {
         // A mesh's arrays never change once drawn.
         meshes: layer.meshes?.slice(),
         extent: layer.extent,
+        extentLine: layer.extentLine,
         // Never changed once drawn.
         mirrored: layer.mirrored,
       });
@@ -686,7 +688,41 @@ export class Drawing {
     this.version++;
   }
 
-  /** The extent of painted paths, with stroke widths when `lines` is set. Flash also reports unpainted segments to scripts. */
+  /**
+   * The other drawing's layers, copied, and all that is open in it: what is
+   * drawn next goes on here as it would have there.
+   */
+  protected goOnFrom(other: Drawing): void {
+    this.copyFrom(other);
+    const own = (layer: ShapeLayer | null): ShapeLayer | null =>
+      layer && (this.layers[other.layers.indexOf(layer)] ?? null);
+    const ownStroke = (stroke: Stroke | null): Stroke | null => {
+      const i = stroke ? other.layers.findIndex((l) => l.strokes.includes(stroke)) : -1;
+      return stroke && i >= 0
+        ? this.layers[i].strokes[other.layers[i].strokes.indexOf(stroke)]
+        : null;
+    };
+    const { fill, fillLayer } = other;
+    this.fillLayer = own(fillLayer);
+    this.fill = (fill && this.fillLayer?.fills[fillLayer?.fills.indexOf(fill) ?? -1]) ?? null;
+    this.fillStart = other.fillStart;
+    this.stroke = ownStroke(other.stroke);
+    this.closing = ownStroke(other.closing);
+    this.towardX = other.towardX;
+    this.towardY = other.towardY;
+    this.heading = other.heading;
+    this.bent = other.bent;
+    this.pathed = other.pathed;
+    this.resumed = own(other.resumed);
+    this.x = other.x;
+    this.y = other.y;
+  }
+
+  /**
+   * The extent of painted paths, with stroke widths when `lines` is set.
+   * `reported`, what Flash tells scripts, has unpainted segments too, and
+   * lines as wide as wholeWidth has them, a hairline of no width.
+   */
   bounds(lines: boolean, reported = false): Rect | null {
     const kept = this.kept[lines ? 1 : 0];
     if (kept?.version === this.version) {
@@ -694,33 +730,35 @@ export class Drawing {
     }
 
     let r: Rect | null = null;
-    const take = (path: Path, pad: number) => {
-      const e = extent(path);
-      if (e) {
-        r = union(r, { xMin: e[0] - pad, yMin: e[1] - pad, xMax: e[2] + pad, yMax: e[3] + pad });
-      }
-    };
-    for (const layer of this.layers) {
-      const e = layer.extent;
-      if (e) {
-        const pad = lines ? e[4] : 0;
-        r = union(r, { xMin: e[0] - pad, yMin: e[1] - pad, xMax: e[2] + pad, yMax: e[3] + pad });
+    let told: Rect | null = null;
+    // The box of a path or of triangles, and the line on it, if it is one's.
+    const take = (e: readonly number[] | null, line: Line | null | undefined) => {
+      if (e === null) {
+        return;
       }
 
+      const half = lines && line ? Math.max(line.width / TWIPS, 1) / 2 : 0;
+      const box = padded(e, half);
+      r = union(r, box);
+      const whole = half === 0 ? 0 : wholeWidth(line as Line) / 2;
+      told = union(told, whole === half ? box : padded(e, whole));
+    };
+    for (const layer of this.layers) {
+      take(layer.extent ?? null, layer.extentLine);
       for (const f of layer.fills) {
         for (const c of f.contours) {
-          take(c, 0);
+          take(extent(c), null);
         }
       }
 
       for (const s of layer.strokes) {
         for (const p of s.paths) {
-          take(p, lines ? Math.max(s.line.width / TWIPS, 1) / 2 : 0);
+          take(extent(p), s.line);
         }
       }
     }
 
-    const measured = union(r, this.unpainted);
+    const measured = union(told, this.unpainted);
     this.kept[lines ? 1 : 0] = { version: this.version, r, reported: measured };
     return reported ? measured : r;
   }

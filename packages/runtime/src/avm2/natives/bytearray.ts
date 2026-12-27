@@ -367,7 +367,8 @@ export function byteArrayNatives(rt: Runtime): Natives {
       // From the buffer as it is now: a target that grows, this ByteArray
       // too, gets a new buffer, and the bytes come from the old one. As in
       // DataInput::ReadByteArray, the target is sized first: one that
-      // cannot grow leaves the position where it was.
+      // cannot grow leaves the position where it was, and this one's length
+      // set to less than its position moves that.
       const to = bytesOf(rt, bytes);
       const source = b.buffer;
       const view = b.view;
@@ -376,7 +377,7 @@ export function byteArrayNatives(rt: Runtime): Natives {
         to.extend(offset + count);
       }
 
-      b.position = (from + count) >>> 0;
+      b.position = (b.position + count) >>> 0;
       copyBytes(to, offset, source, from, count, view);
     }
 

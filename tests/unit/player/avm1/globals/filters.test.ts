@@ -110,7 +110,7 @@ trace(d.getPixel32(0, 3).toString(16) + " " + d.getPixel32(3, 3).toString(16) + 
   );
 });
 
-test("applyFilter answers -6 where AS3 refuses the rect or the filter, its rect's numbers as AS3's", async () => {
+test("applyFilter answers -6 where AS3 refuses the rect or the filter, an edge past an int's range too", async () => {
   // adl: an x of NaN, -Infinity or a height of Infinity, a width of 2e8, a shadow cast NaN far.
   assert.deepEqual(
     await run(`var B = flash.display.BitmapData, R = flash.geom.Rectangle, P = flash.geom.Point;

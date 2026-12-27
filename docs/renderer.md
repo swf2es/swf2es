@@ -38,7 +38,10 @@ of each kind of object is in modules of its own under
   version track replacements. The renderer remembers up to nine
   variants, enough for a mirrored list and four recent nine-slice
   sizes per facing. Older sizes can go while their geometry still
-  serves the current frame.
+  serves the current frame. Curves have the chords that the largest a
+  layer is drawn asks for (`fineness.ts`), in steps: a layer that grows
+  past one is made again, its coarser parts left to expire, as the
+  frame may have drawn them already.
 - `fills.ts` and `strokes.ts`: fills tessellated, and lines built, by
   `@swf2es/native/render`, a layer in one call; `lines.ts` keeps a
   layer's lines by the stretch they were built for, and
@@ -106,10 +109,13 @@ order, an entry a drawable or a boundary:
 - **Rows:** a row is an object's concatenated transform and colour
   transform (`rows.ts`: the linear part, the translation, the line a
   ramp kept as a line texture is read on and, for a radial gradient, its
-  focal point and least entry (float 7, `Rows.radial`), the colour
-  transform's multipliers and offsets), four texels of a float texture
-  uploaded once a frame or a draw into a bitmap: the rows written alone
-  where they take one of its lines, else whole lines.
+  focal point and least entry (float 7, `Rows.radial`), either's sign
+  changed where the gradient is read elsewhere than at its texels
+  (`Rows.lineFrom`, and `Rows.radialFrom`, whose second row every radial
+  gradient's draw takes, so that no row's number changes as an object
+  moves), the colour transform's multipliers and offsets), four texels of
+  a float texture uploaded once a frame or a draw into a bitmap: the rows
+  written alone where they take one of its lines, else whole lines.
 - **Boundaries:** push and pop of a filter layer, a blend layer, a mask
   (its drawing between push and use), a scroll rectangle's clip, and a
   kept layer (`cacheAsBitmap`, or a filter's output kept while its object

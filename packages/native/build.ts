@@ -5,8 +5,12 @@
 // module is written as base64 into src/<sub-path>/binary.ts, and the
 // vendored C's notices into LICENSE.third-party. render also links lyon,
 // swf2es/tessellate's release archive (src/render/lyon/), whose digest must
-// be the one its release.json names. --check verifies that, each binary's
-// inputs' digest and the notices without building.
+// be the one its release.json names. video is a release whole, not built
+// here: swf2es/video-decoders' module, whose digest must be the one
+// src/video/release.json names. --check verifies those, each binary's
+// inputs' digest and the notices without building. After a new release of
+// it, change release.json and its LICENSE.third-party, and give its file:
+// --video <video_decoders.wasm>.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +30,11 @@ const lyon = join(here, "src/render/lyon");
 const LYON_ARCHIVE = join(lyon, "libswf2es_tessellate.a");
 const LYON_RELEASE = join(lyon, "release.json");
 const LYON_NOTICES = join(lyon, "LICENSE.third-party");
+/** The video decoders: swf2es/video-decoders' release, as its CI built it, in binary.ts alone. */
+const video = join(here, "src/video");
+const VIDEO_BINARY = join(video, "binary.ts");
+const VIDEO_RELEASE = join(video, "release.json");
+const VIDEO_NOTICES = join(video, "LICENSE.third-party");
 
 /** A directory's files that match, sorted: more than build.zig compiles, never less. */
 const files = (dir: string, pattern: RegExp) =>
@@ -236,30 +245,60 @@ See the License for the specific language governing permissions and
 limitations under the License.
 `;
 
-interface LyonRelease {
+interface Release {
   repository: string;
   tag: string;
   sha256: string;
 }
 
-const lyonRelease = (): LyonRelease => JSON.parse(readFileSync(LYON_RELEASE, "utf8"));
+const release = (file: string): Release => JSON.parse(readFileSync(file, "utf8"));
 
-/** The archive checked in is the release release.json names, byte for byte. */
-function checkLyon(): void {
-  const digest = createHash("sha256").update(readFileSync(LYON_ARCHIVE)).digest("hex");
-  if (digest !== lyonRelease().sha256) {
-    throw new Error(`${LYON_ARCHIVE} is not the release in release.json (sha256 ${digest})`);
+/** `bytes`, which `name` holds, are the release `file` names, byte for byte. */
+function checkRelease(bytes: Uint8Array, name: string, file: string): void {
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (digest !== release(file).sha256) {
+    throw new Error(`${name} is not the release in ${file} (sha256 ${digest})`);
   }
 }
 
 /** The tessellate release's own notices, under where the archive comes from. */
 function lyonNotice(): string {
-  const { repository, tag } = lyonRelease();
+  const { repository, tag } = release(LYON_RELEASE);
   return `src/render/lyon/libswf2es_tessellate.a, linked into the render module, is
 ${repository}'s release ${tag}, built by its CI. It holds
 lyon's fill tessellator and the code below; the release's notices follow.
 
 ${readFileSync(LYON_NOTICES, "utf8")}`;
+}
+
+/** The video decoders' release's notices, the same way. */
+function videoNotice(): string {
+  const { repository, tag } = release(VIDEO_RELEASE);
+  return `The video module is ${repository}'s release ${tag},
+built by its CI; the release's notices follow.
+
+${readFileSync(VIDEO_NOTICES, "utf8")}`;
+}
+
+/** The module in src/video/binary.ts. */
+function videoModule(): Uint8Array {
+  const [, base64] = readFileSync(VIDEO_BINARY, "utf8").match(/"([^"]*)";/) ?? [];
+  return Buffer.from(base64 ?? "", "base64");
+}
+
+/** src/video/binary.ts written of a release's file, which must be the one release.json names. */
+async function takeVideo(file: string): Promise<void> {
+  const bytes = readFileSync(file);
+  checkRelease(bytes, file, VIDEO_RELEASE);
+  const imports = WebAssembly.Module.imports(await WebAssembly.compile(bytes));
+  if (imports.length > 0) {
+    throw new Error(`unexpected imports: ${JSON.stringify(imports)}`);
+  }
+
+  writeFileSync(
+    VIDEO_BINARY,
+    `// Written by packages/native/build.ts of the release in release.json; its decoders are under the MIT license.\nexport const binary =\n  "${bytes.toString("base64")}";\n`,
+  );
 }
 
 /** Each vendored library's notice, verbatim, and the derived work's, under the sub-path that compiles it in. */
@@ -278,6 +317,10 @@ function notices(): string {
     ],
     ["@swf2es/native/atf: jxrlib", readFileSync(join(vendor, "jxrlib/LICENSE"), "utf8")],
     ["@swf2es/native/image: Wuffs", readFileSync(join(vendor, "wuffs/LICENSE"), "utf8")],
+    [
+      "@swf2es/native/video: h263-rs, NihAV's VP6, the crates they use, and Rust's std",
+      videoNotice(),
+    ],
     ["@swf2es/native: Zig's standard library and compiler-rt", ZIG],
   ];
 
@@ -310,7 +353,13 @@ function inputDigest(binary: Binary): string {
 
 const target = (binary: Binary) => join(here, "src", binary.path, "binary.ts");
 const license = join(here, "LICENSE.third-party");
-checkLyon();
+const videoAt = process.argv.indexOf("--video");
+if (videoAt >= 0) {
+  await takeVideo(process.argv[videoAt + 1] ?? "");
+}
+
+checkRelease(readFileSync(LYON_ARCHIVE), LYON_ARCHIVE, LYON_RELEASE);
+checkRelease(videoModule(), VIDEO_BINARY, VIDEO_RELEASE);
 if (process.argv.includes("--check")) {
   for (const binary of BINARIES) {
     if (!readFileSync(target(binary), "utf8").includes(`inputs: ${inputDigest(binary)}`)) {

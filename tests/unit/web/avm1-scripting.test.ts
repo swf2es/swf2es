@@ -535,6 +535,8 @@ test("a listened clip takes the pointer, the hand and the focus as one with a ha
   assert.deepEqual(seen, ["onRollOver", "onPress", "onRelease", "onRollOut"]);
   assert.deepEqual(take(p), []);
   assert.equal(root.focus(), "_level0.hero");
+  // The focus takes the hover with it.
+  assert.deepEqual(seen.splice(4), ["onRollOver"]);
   assert.equal(p.avm1.focusTracker.tabbables().length, 2);
 
   // Disabled, it hears nothing, as its handler would not.

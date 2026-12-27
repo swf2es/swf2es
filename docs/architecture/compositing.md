@@ -321,10 +321,12 @@ source between pixels, the four corners' weights in 256ths each
 truncated; past the rect as the mode says: wrapped, clamped, its own
 place where the whole pixel it lands on is past it (ignore), or the
 filter's colour; where the map is not, or there is none, it keeps its
-own. Its rect grows by a quarter of each scale, whole, and none with no
-map; `generateFilterRect` takes any filter's rect within the bitmap first,
-and a displacement's result, and an inner glow's, shadow's, bevel's or
-gradient filter's, within it too. adl keeps each part of a shadow's or a
+own. `generateFilterRect` takes any filter's rect within the bitmap first,
+and an inner glow's, shadow's, bevel's or gradient filter's result within
+it too, and a displacement's but in colour mode. A displacement grows it
+as far as the pixel of the whole map farthest from 128 in the axis's
+channel moves any other, whole pixels, a scale past 65535 as 65535 (adl
+and Flash Player 32). adl keeps each part of a shadow's or a
 bevel's offset in 256ths in an int: 2^23 − 1 or more wraps round to
 −2^23 − 256 and less stops there (`shadowOffset`), so the rect reaches
 −8388866, as Infinity's does; and its angle is 6.79e-9 radians off, so the

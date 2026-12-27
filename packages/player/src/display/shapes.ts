@@ -182,6 +182,16 @@ function takeCubicTurns(
 }
 
 /**
+ * A line's width as Flash keeps it for scripts, a whole pixel, half to
+ * even: under one a hairline's, 0.
+ */
+export function wholeWidth(line: Line): number {
+  const pixels = line.width / TWIPS;
+  const whole = Math.round(pixels);
+  return Math.abs(pixels % 1) === 0.5 && whole % 2 ? whole - 1 : whole;
+}
+
+/**
  * The path's extent, each curve at its true extremes, as [xMin, yMin,
  * xMax, yMax]; null for a path with no points. It allocates only its
  * answer: the bounds of every shape drawn, a pen's redrawn each frame
@@ -341,10 +351,11 @@ export interface ShapeLayer {
   meshes?: TriangleMesh[];
   /**
    * Where drawTriangles' triangles of the layer lie, drawn or not, as
-   * xMin, yMin, xMax, yMax, and the half width of the line set as they
-   * were drawn: the bounds count them all, the line's width too.
+   * xMin, yMin, xMax, yMax, and the line set as they were drawn: the
+   * bounds count them all, the line's width too.
    */
-  extent?: [number, number, number, number, number];
+  extent?: [number, number, number, number];
+  extentLine?: Line | null;
   /**
    * What a culled drawTriangles draws where its object is mirrored on the
    * screen or in a BitmapData's draw, as adl culls there; readGraphicsData
@@ -425,6 +436,7 @@ export function facing(layers: ShapeLayer[], mirrored: boolean, version = 0): Sh
       strokes: parts.stroke ? [parts.stroke, ...rest] : rest,
       meshes: parts.meshes,
       extent: layer.extent,
+      extentLine: layer.extentLine,
     };
   });
   mirroredLayers.set(layers, made);

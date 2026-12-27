@@ -6,7 +6,6 @@ import {
   readDefinedId,
   readImports,
   readSymbolClass,
-  readVideoStream,
   type Sound,
   type Swf,
   tags,
@@ -86,21 +85,6 @@ function firstFrameIds(swf: Swf): Set<number> {
   return ids;
 }
 
-/**
- * The video stream `swf` defines as `id`, if it does: a character an AS3
- * SWF's library leaves out, as its frames are not decoded, but which a class
- * bound to it is bound to all the same.
- */
-function videoStream(swf: Swf, id: number): Character | undefined {
-  for (const t of swf.tags) {
-    if (t.code === tags.DefineVideoStream && readDefinedId(swf.bytes, t) === id) {
-      return { type: "video", ...readVideoStream(swf.bytes, t), views: new Set() };
-    }
-  }
-
-  return undefined;
-}
-
 export class Symbols {
   private readonly audioEntries = new WeakMap<SoundCharacter, SharedAudio>();
   private readonly sharedAudio = new Map<number, SharedAudio[]>();
@@ -152,7 +136,7 @@ export class Symbols {
       } else if (t.code === tags.SymbolClass) {
         for (const [id, name] of readSymbolClass(swf.bytes, t)) {
           const qualified = qualify(name);
-          const character = library.characters.get(id) ?? videoStream(swf, id);
+          const character = library.characters.get(id);
           // A character keeps the class first bound to it, as in Flash: a later
           // frame's SymbolClass that binds the id again, as a preloader's second
           // frame binding its program's own document class to 0, changes neither

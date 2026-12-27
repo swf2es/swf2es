@@ -140,7 +140,7 @@ function securityObject(realm: avm1.Realm, sandboxType: string): avm1.Avm1Object
   );
   security.define(
     "loadPolicyFile",
-    realm.method(() => undefined),
+    realm.method(() => true),
     0,
   );
   security.define("sandboxType", sandboxType, 0);

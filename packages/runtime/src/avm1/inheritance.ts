@@ -6,7 +6,7 @@
 // "Classes").
 
 import type { Activation } from "./activation.js";
-import { Avm1Object, DONT_ENUM, get, set, VERSION_6 } from "./objects.js";
+import { Avm1Object, DEPTH, DONT_ENUM, endless, get, set, VERSION_6 } from "./objects.js";
 import type { Realm } from "./realm.js";
 import { isPrimitive, toNumber, type Value } from "./values.js";
 
@@ -23,9 +23,6 @@ function refuse(cx: Activation, value: Value): void {
     cx.host.trace(PRIMITIVE);
   }
 }
-
-/** The deepest a prototype chain is walked, as objects.ts walks one. */
-const DEPTH = 255;
 
 /**
  * A class's or an interface's `prototype` as InstanceOf and ImplementsOp
@@ -55,7 +52,11 @@ export function instanceOf(realm: Realm, value: Value, constr: Value, version: n
   }
 
   let p = value.protoFor(version);
-  for (let depth = 0; p instanceof Avm1Object && depth < DEPTH; depth++) {
+  for (let depth = 1; p instanceof Avm1Object; depth++) {
+    if (depth > DEPTH) {
+      throw endless();
+    }
+
     if (p === prototype) {
       return true;
     }

@@ -889,10 +889,22 @@ export function sprite(id: number, frameCount: number, tags: Uint8Array[]): Uint
   return tag(39, concat([new BitWriter().u16(id).u16(frameCount).done(), ...tags]));
 }
 
-/** An empty DefineVideoStream, for displaying a live source. */
-export function videoStream(id: number, width: number, height: number, flags = 0): Uint8Array {
-  const w = new BitWriter().u16(id).u16(0).u16(width).u16(height).u8(flags).u8(0);
+/** A DefineVideoStream: by default an empty one, for displaying a live source. */
+export function videoStream(
+  id: number,
+  width: number,
+  height: number,
+  flags = 0,
+  codec = 0,
+  frameCount = 0,
+): Uint8Array {
+  const w = new BitWriter().u16(id).u16(frameCount).u16(width).u16(height).u8(flags).u8(codec);
   return tag(60, w.done());
+}
+
+/** A VideoFrame: frame `frame` of the stream `id`. */
+export function videoFrame(id: number, frame: number, data: Uint8Array): Uint8Array {
+  return tag(61, new BitWriter().u16(id).u16(frame).raw(data).done());
 }
 
 /** A DefineScalingGrid: the 9-slice grid of sprite or button `id`, in twips. */

@@ -41,15 +41,20 @@ export const MAX_DEPTH = 1024;
 
 /** A remoting packet's ways, where they part from a .sol file's (globals/NetConnection.ts). */
 export interface RemotingWays {
-  /** An XML node's text, which it is written as; null for anything else. */
-  xmlText(o: Obj): string | null;
+  /**
+   * An XML document's text, which it is written as; undefined for an
+   * XMLNode that is none, which is written unsupported (the corpus's
+   * netconnection_serialize_xml_node); null for anything else.
+   */
+  xmlText(o: Obj): string | null | undefined;
   /** The place the first object written takes among the references: 1 in a call, 0 in a header (adl). */
   readonly first: number;
   /**
    * Whether it is a LocalConnection's message, whose arrays keep what they
    * lack: Flash writes the properties for..in lists, so a hole, a hidden
    * element or a function is none to the receiver, where a packet writes
-   * it undefined. A property's stored value is written, not its getter's.
+   * it undefined. A property's stored value is written, not its getter's,
+   * and every XML takes a place among the references.
    */
   readonly local?: boolean;
 }
@@ -83,7 +88,7 @@ export class Writer {
     private readonly data: Obj | null,
     /**
      * A remoting packet's ways, where they part from a .sol file's: an XML
-     * node as its text, a date's zone as 0, an array of indices alone as a
+     * document as its text, a date's zone as 0, an array of indices alone as a
      * strict array (the corpus's netconnection_serialize_arrays), a full
      * one alone in a LocalConnection's message, a getter or an element
      * that throws undefined, its values bounded.
@@ -210,7 +215,12 @@ export class Writer {
       this.double(v);
     } else if (typeof v === "string") {
       this.string(v);
-    } else if (v instanceof avm1.Avm1Object) {
+    } else if (
+      v instanceof avm1.Avm1Object &&
+      (this.remoting?.local || !(v instanceof avm1.Avm1Function))
+    ) {
+      // A function is one of a LocalConnection's arguments as an object of nothing, and in a
+      // packet undefined (the corpus's localconnection_top_level, netconnection_serialize_arrays).
       this.object(v);
     } else {
       this.byte(UNDEFINED);
@@ -279,12 +289,17 @@ export class Writer {
       return;
     }
 
-    const xml = this.remoting?.xmlText(o) ?? null;
+    const xml = this.remoting === null ? null : this.remoting.xmlText(o);
+    if (xml === undefined) {
+      this.byte(UNSUPPORTED);
+      return;
+    }
+
     if (xml !== null) {
-      // Below an object, an XML takes a place among a call's references; an argument's, or an
-      // array's of arguments, takes none (Flash Player 32's LocalConnection, from AVM1 to
-      // AVM1 and AS3; the corpus's amf0_serde_suite, whose XML is a property).
-      this.xml(o, xml, this.objects > 0);
+      // An XML takes a place among a LocalConnection's references (the corpus's
+      // localconnection_xml_reference_*), and below an object among a call's (its
+      // amf0_serde_suite); a call's argument, or an array's of arguments, takes none.
+      this.xml(o, xml, this.remoting?.local === true || this.objects > 0);
       return;
     }
 
@@ -482,6 +497,20 @@ function constructorOf(o: Obj, version: number): Value {
   return found === undefined || found.get ? undefined : found.value;
 }
 
+/** What a reader makes of the values that are of a class. */
+export interface ReaderClasses {
+  /** A date of `time`. */
+  date(time: number): Value;
+  /** An XML document of `text`. */
+  xml(text: string): Value;
+  /**
+   * The class Object.registerClass bound to a typed object's name, which a
+   * .sol file's is read back as an object of (Flash Player 32); null for
+   * none, as Object.
+   */
+  typed?(name: string): avm1.Avm1Function | null;
+}
+
 /** AMF0 read back into AVM1 values; a marker it does not know ends the file there. */
 export class Reader {
   at = 0;
@@ -499,13 +528,8 @@ export class Reader {
     data = false,
     /** Remoting's value limit; .sol reads use Infinity to match their uncapped writer. */
     private left = MAX_VALUES,
-    private readonly xml: ((text: string) => Value) | null = null,
-    /**
-     * The class Object.registerClass bound to a typed object's name, which
-     * a .sol file's is read back as an object of (Flash Player 32); null
-     * for none, as Object.
-     */
-    private readonly typed: ((name: string) => avm1.Avm1Function | null) | null = null,
+    /** What makes dates and XML documents; null for Flash's own Date, and no XML. */
+    private readonly classes: ReaderClasses | null = null,
   ) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.references = data ? [undefined] : [];
@@ -555,6 +579,31 @@ export class Reader {
     }
   }
 
+  /**
+   * A LocalConnection message's arguments: a strict array of them, the last
+   * first, as Flash writes and reads them. An argument that is a reference
+   * to nothing read, as an XML is counted by the writer and not here,
+   * leaves what the argument read before it left in its place (the corpus's
+   * localconnection_xml_reference_slot_behavior).
+   */
+  arguments(): Value[] {
+    this.at++;
+    this.references.push(undefined);
+    const count = this.u32();
+    if (count > this.left) {
+      throw new RangeError("AMF0 too many values");
+    }
+
+    const args = new Array<Value>(count);
+    for (let i = count - 1; i >= 0; i--) {
+      const reference = this.bytes[this.at] === REFERENCE;
+      const value = this.value();
+      args[i] = reference && value === undefined ? args[i + 1] : value;
+    }
+
+    return args;
+  }
+
   private marked(): Value {
     const marker = this.bytes[this.at++];
     switch (marker) {
@@ -585,7 +634,7 @@ export class Reader {
       case TYPED_OBJECT: {
         // Read whether or not a class is looked up: an optional call would skip it.
         const alias = this.name();
-        return this.object(this.typed?.(alias) ?? null);
+        return this.object(this.classes?.typed?.(alias) ?? null);
       }
       case ECMA_ARRAY: {
         // Its length, an int, which holes at its end leave longer than its entries (adl: new
@@ -626,12 +675,13 @@ export class Reader {
         const time = this.view.getFloat64(this.at);
         this.at += 8;
         this.u16();
-        // Flash's own Date, whatever a script set _global.Date to.
-        return this.realm.construct(this.realm.Date.constr, [time], this.version);
+        return this.classes === null
+          ? this.realm.construct(this.realm.Date.constr, [time], this.version)
+          : this.classes.date(time);
       }
       case XML: {
         const text = this.utf8(this.u32());
-        return this.xml?.(text);
+        return this.classes?.xml(text);
       }
       default:
         throw new RangeError(`AMF0 marker ${marker}`);
@@ -676,14 +726,7 @@ export class Reader {
       return o;
     }
 
-    const version = this.version;
-    const prototype = constr.own("prototype", version)?.value;
-    const o = new avm1.Avm1Object(prototype instanceof avm1.Avm1Object ? prototype : undefined);
-    if (version < 7) {
-      o.define("constructor", constr, avm1.DONT_ENUM);
-    }
-
-    o.define("__constructor__", constr, avm1.DONT_ENUM);
+    const o = this.realm.allocate(constr, this.version);
     this.references.push(o);
     this.entries(o);
     this.unconstructed.push([o, constr]);

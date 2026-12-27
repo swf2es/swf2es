@@ -398,6 +398,7 @@ const stats = {
   odd: 0,
   gradients: 0,
   radial: 0,
+  elsewhere: 0,
   entries: 0,
   solid: 0,
   clashes: 0,
@@ -1055,6 +1056,12 @@ function textured(
   const gradient = random() < 0.35;
   const radial = gradient && random() < 0.7;
   if (gradient) {
+    // The row after it too, which a radial gradient's may say it is moved by.
+    const rows = new Float32Array(32);
+    rows.set(fill.row);
+    rows[16] = (random() - 0.5) * [1, 1e4][below(2)];
+    rows[17] = odd && random() < 0.2 ? oddities[below(oddities.length)] : random() - 0.5;
+    fill.row = rows;
     fill.row[6] = [0.5, below(height) + 0.5, (random() - 0.5) * 40, -1][below(4)];
     fill.row[7] = [0, 0.5, random() * 2 + 1 + below(80) * 4, (random() - 0.5) * 4000][below(4)];
     fill.flags |= random() < 0.8 === radial ? RASTER_RADIAL : 0;
@@ -1331,6 +1338,7 @@ function gradients(round: number): void {
     const lined = radial ? lines > 1 || random() < 0.5 : random() < 0.6;
     const texels = new Float32Array(positions.length);
     let entry: number;
+    let atFocal = false;
     if (radial) {
       const least = [0, 0, 8, below(300)][below(4)];
       // The focal point as the row holds it, a float beside its least entry.
@@ -1339,7 +1347,7 @@ function gradients(round: number): void {
       // The focal point itself off the centre only under a row that keeps the texels' planes
       // exact: under a turned one a sample's place is a rounding's width off it, toward any side,
       // where the ramp's every entry lies.
-      const atFocal = random() < 0.1 && (!turn || focal === 0);
+      atFocal = random() < 0.1 && (!turn || focal === 0);
       const out = atFocal ? 0 : below(900);
       const toward = random() * Math.PI * 2;
       const place = out / 256;
@@ -1363,6 +1371,22 @@ function gradients(round: number): void {
     }
 
     row[6] = lined ? line + 0.5 : 0;
+    // Or read as far elsewhere as its texels are off, as its row says.
+    const rows = new Float32Array(32);
+    rows.set(row);
+    const moved = random() < 0.4 && (radial ? !atFocal : lined);
+    if (moved) {
+      const by = [f(random() - 0.5), radial ? f(random() - 0.5) : 0];
+      for (let i = 0; i < texels.length; i++) {
+        texels[i] -= by[i & 1];
+      }
+
+      rows[6] = radial ? rows[6] : -rows[6];
+      rows[7] = radial ? -rows[7] : by[0];
+      rows.set(by, 16);
+      stats.elsewhere++;
+    }
+
     const read = lined || !radial ? line : 0;
     const at = (read * 256 + wrapped(entry, wrap)) * 4;
     const indices = Uint32Array.from(colors, (_, i) => i);
@@ -1370,7 +1394,7 @@ function gradients(round: number): void {
       positions,
       colors,
       indices,
-      row,
+      row: rows,
       flags: snap | wrap | (radial ? RASTER_RADIAL : 0),
       texels,
       texture: ramp,
@@ -1919,10 +1943,10 @@ function words(textured = false): void {
     floats[base + 17] =
       textured || random() < 0.9 ? 1 << below(3) : [0, -1, NaN, Infinity][below(4)];
     for (let k = 0; k < fills && k < 4; k++) {
-      const at = base + params + k * 19;
+      const at = base + params + k * 21;
       if (textured) {
         // The vertices' positions, depths, indices, row and texels in order.
-        const vertices = at + 19;
+        const vertices = at + 21;
         const flag =
           random() < 0.5
             ? RASTER_MESH | (below(8) & (RASTER_SMOOTH | RASTER_REPEAT))
@@ -2087,7 +2111,10 @@ assert.ok(
 );
 assert.ok(cases < 200 || (stats.chains > 0 && stats.miscounted > 0 && stats.stencilled > 0));
 assert.ok(
-  cases < 200 || (stats.radial * 4 > stats.gradients && stats.entries > 50 * stats.gradients),
+  cases < 200 ||
+    (stats.radial * 4 > stats.gradients &&
+      stats.elsewhere * 4 > stats.gradients &&
+      stats.entries > 50 * stats.gradients),
   `${stats.radial} radial fills and ${stats.entries} samples in ${stats.gradients} scenes of gradients`,
 );
 assert.ok(
@@ -2101,5 +2128,5 @@ assert.ok(
   `${stats.layers} layers in ${stats.layered} scenes, ${stats.unpopped} never composited, ${stats.deepest} deep at most; ${stats.wildDrawn} of ${stats.wild} random ones drawn`,
 );
 console.log(
-  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes checked sample by sample and composited over other pixels, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time; ${stats.layered} scenes of ${stats.layers} layers as their fills cut to them, ${stats.unpopped} never composited, ${stats.deepest} deep at most, ${stats.refusedLayers} draws of layers refused and ${stats.wildDrawn} of ${stats.wild} of random ones drawn; without a trap`,
+  `fuzz raster: ${stats.within} meshes within the target, ${stats.sound} of them still meshes on the sub-pixel grid, each sample covered once or not at all, as the top-left rule read sample by sample covers it, and ${stats.whole} split triangles' parts as the triangle whole; ${stats.crossing} meshes across or past its sides covered as the rule covers them uncut, but for ${stats.moved} samples within one and a half sub-pixel units of an edge a side cut, ${stats.twice} of them covered twice, and ${stats.deep} samples well within all covered; ${stats.once} samples covered once; ${stats.blends} stacks of flat fills the whole-number source over, over ${stats.blended} samples; ${stats.scenes} scenes checked sample by sample and composited over other pixels, ${stats.halved} halved, ${stats.solid} with textures of one colour as with their bytes, ${stats.clashes} more that name one id as two textures refused; ${stats.gradients} scenes of gradients' fills at one place each, ${stats.radial} of the fills radial and ${stats.elsewhere} read elsewhere than at their texels, their entries' colours over ${stats.entries} samples; ${stats.masked} scenes of masks and flat fills as a stencil kept sample by sample has them, ${stats.masks} samples counted up or down and ${stats.kept} kept from a fill, ${stats.chains} of the scenes within masks up to 255 and ${stats.miscounted} steps at counts that are not the masks pushed, and ${stats.stencilled} of the scenes above with masks among their fills; ${stats.odd} scenes of numbers that are none or past any target and ${stats.words} params of random words, ${stats.taken} drawn a band at a time; ${stats.layered} scenes of ${stats.layers} layers as their fills cut to them, ${stats.unpopped} never composited, ${stats.deepest} deep at most, ${stats.refusedLayers} draws of layers refused and ${stats.wildDrawn} of ${stats.wild} of random ones drawn; without a trap`,
 );

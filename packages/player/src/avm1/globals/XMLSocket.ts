@@ -165,7 +165,7 @@ export function xmlSocketClass(host: XmlSocketHost, xml: avm1.Avm1Function): avm
       given === undefined || given === null ? swfDomain(host.url) : avm1.stringOf(given, v);
     // A port out of range is refused, as AS3's Socket refuses it, and nothing connects.
     const port = avm1.toNumber(args[1], v) | 0;
-    if (port < 0 || port > 0xffff) {
+    if (port < 0 || port > 0xffff || host.net.offline) {
       return false;
     }
 

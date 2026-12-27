@@ -106,7 +106,7 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
       version,
     ),
   );
-  method("transform", (_, args, version) => transform(realm, args, version));
+  method("transform", (_, args, version) => transform(host, args, version));
   /** Each rule of the CSS set as a style; false for CSS Flash rejects. */
   const parse = (self: Obj, css: string, version: number): boolean => {
     const rules = parseCss(css);
@@ -147,7 +147,7 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
       const result =
         data === null || data === undefined
           ? false
-          : avm1.invoke(avm1.get(self, "parse", version), self, [data], version);
+          : avm1.callMember(self, "parse", [data], version);
       avm1.set(self, "loaded", result, version);
       realm.callHandler(self, "onLoad", [result], version);
       return undefined;
@@ -159,7 +159,8 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
 }
 
 /** A style object's TextFormat, by the TextFormat class `_global` has now; null for none given. */
-function transform(realm: avm1.Realm, args: Value[], version: number): Value {
+function transform(host: LoadHost, args: Value[], version: number): Value {
+  const realm = host.realm;
   if (args.length === 0 || args[0] === undefined || args[0] === null) {
     return null;
   }
@@ -175,8 +176,8 @@ function transform(realm: avm1.Realm, args: Value[], version: number): Value {
   }
 
   return proto instanceof avm1.Avm1Object
-    ? newTextFormat(proto, format)
-    : newTextFormat(realm.objectProto, format);
+    ? newTextFormat(host, proto, format)
+    : newTextFormat(host, realm.objectProto, format);
 }
 
 /** A number as parseInt reads it, any suffix after it ignored, to an int. */

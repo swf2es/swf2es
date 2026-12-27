@@ -126,7 +126,8 @@ export function invert3D(m: Raw): Raw | null {
  * the last bit: the axis made a unit one in float32, the rotation's
  * elements in doubles, and the pivot's translations multiplied on in
  * float32. Before SWF 13 Flash took the axis as it came, not made a unit
- * one first, which scales what a longer axis turns.
+ * one first, which scales what a longer axis turns; one of no length in
+ * float32 it takes so in every SWF, which leaves the cosine alone.
  */
 export function rotation3D(
   degrees: number,
@@ -137,9 +138,11 @@ export function rotation3D(
   let [x, y, z] = axis;
   if (unit) {
     const length = f(Math.sqrt(f(f(f(x * x) + f(y * y)) + f(z * z))));
-    x = f(x / length);
-    y = f(y / length);
-    z = f(z / length);
+    if (length !== 0) {
+      x = f(x / length);
+      y = f(y / length);
+      z = f(z / length);
+    }
   }
 
   // Rounded as Flash's, multiplied before the division.
@@ -247,6 +250,35 @@ function less3(a: readonly number[], k: number, b: readonly number[]): number[] 
   return a.map((x, i) => f(x - f(k * b[i])));
 }
 
+/** The quaternion of a matrix's linear part, read as a rotation's whatever it is. */
+function quaternionOf(m: ArrayLike<number>): number[] {
+  const rotation = [0, 0, 0, 0];
+  const trace = m[0] + m[5] + m[10];
+  if (trace > 0) {
+    rotation[3] = Math.sqrt(1 + trace) / 2;
+    rotation[0] = (m[6] - m[9]) / (4 * rotation[3]);
+    rotation[1] = (m[8] - m[2]) / (4 * rotation[3]);
+    rotation[2] = (m[1] - m[4]) / (4 * rotation[3]);
+  } else if (m[0] > m[5] && m[0] > m[10]) {
+    rotation[0] = Math.sqrt(1 + m[0] - m[5] - m[10]) / 2;
+    rotation[3] = (m[6] - m[9]) / (4 * rotation[0]);
+    rotation[1] = (m[1] + m[4]) / (4 * rotation[0]);
+    rotation[2] = (m[8] + m[2]) / (4 * rotation[0]);
+  } else if (m[5] > m[10]) {
+    rotation[1] = Math.sqrt(1 + m[5] - m[0] - m[10]) / 2;
+    rotation[0] = (m[1] + m[4]) / (4 * rotation[1]);
+    rotation[3] = (m[8] - m[2]) / (4 * rotation[1]);
+    rotation[2] = (m[6] + m[9]) / (4 * rotation[1]);
+  } else {
+    rotation[2] = Math.sqrt(1 + m[10] - m[0] - m[5]) / 2;
+    rotation[0] = (m[8] + m[2]) / (4 * rotation[2]);
+    rotation[1] = (m[6] + m[9]) / (4 * rotation[2]);
+    rotation[3] = (m[1] - m[4]) / (4 * rotation[2]);
+  }
+
+  return rotation;
+}
+
 /**
  * Translation, rotation and scale, each [x, y, z, w], as Matrix3D.decompose
  * gives them: the columns made orthonormal one after another, in float32,
@@ -288,28 +320,7 @@ export function decompose3D(raw: Raw, orientation: Orientation): number[][] {
       rotation[2] = f(f(m[1] - m[4]) / twice);
     }
   } else if (orientation === "quaternion") {
-    const trace = m[0] + m[5] + m[10];
-    if (trace > 0) {
-      rotation[3] = Math.sqrt(1 + trace) / 2;
-      rotation[0] = (m[6] - m[9]) / (4 * rotation[3]);
-      rotation[1] = (m[8] - m[2]) / (4 * rotation[3]);
-      rotation[2] = (m[1] - m[4]) / (4 * rotation[3]);
-    } else if (m[0] > m[5] && m[0] > m[10]) {
-      rotation[0] = Math.sqrt(1 + m[0] - m[5] - m[10]) / 2;
-      rotation[3] = (m[6] - m[9]) / (4 * rotation[0]);
-      rotation[1] = (m[1] + m[4]) / (4 * rotation[0]);
-      rotation[2] = (m[8] + m[2]) / (4 * rotation[0]);
-    } else if (m[5] > m[10]) {
-      rotation[1] = Math.sqrt(1 + m[5] - m[0] - m[10]) / 2;
-      rotation[0] = (m[1] + m[4]) / (4 * rotation[1]);
-      rotation[3] = (m[8] - m[2]) / (4 * rotation[1]);
-      rotation[2] = (m[6] + m[9]) / (4 * rotation[1]);
-    } else {
-      rotation[2] = Math.sqrt(1 + m[10] - m[0] - m[5]) / 2;
-      rotation[0] = (m[8] + m[2]) / (4 * rotation[2]);
-      rotation[1] = (m[6] + m[9]) / (4 * rotation[2]);
-      rotation[3] = (m[1] - m[4]) / (4 * rotation[2]);
-    }
+    return [translation, quaternionOf(m), [scaleX, scaleY, scaleZ, 0]];
   } else {
     rotation[1] = f(Math.asin(-m[2]));
     if (m[2] !== 1 && m[2] !== -1) {
@@ -338,37 +349,34 @@ export function transform3D(m: Raw, x0: number, y0: number, z0: number, w = 1): 
 }
 
 /**
- * Both taken apart as decompose takes them, the translations and scales
- * lerped and the rotations slerped, and put together with the scale
- * applied after the rotation, as adl does: a scale that is not uniform
- * then stretches the turned axes (the `three-d` case). Ruffle's corpus
- * has the scale dropped, which adl does not.
+ * Flash Player's: the translations lerped and the rotations slerped, each
+ * read off its matrix as it is, scale and all, whose length alone goes, and
+ * nothing of the scale in what comes of it. Two nearly the same are lerped,
+ * and stay as short as that leaves them (Flash Player 32, random matrices).
  */
 export function interpolate3D(from: Raw, to: Raw, percent: number): Raw {
+  const k = Math.max(0, Math.min(1, percent));
+  const r = slerp(unit4(quaternionOf(from)), unit4(quaternionOf(to)), k, 0.99);
+  return compose3D(
+    lerp3([...from.subarray(12, 15)], [...to.subarray(12, 15)], k),
+    r,
+    [1, 1, 1],
+    "quaternion",
+  );
+}
+
+/**
+ * AIR's: both taken apart as decompose takes them, the translations and
+ * scales lerped and the rotations slerped, and put together with the scale
+ * applied after the rotation, as adl does: a scale that is not uniform then
+ * stretches the turned axes (the `three-d` case).
+ */
+export function interpolateAir3D(from: Raw, to: Raw, percent: number): Raw {
   const [t0, q0, s0] = decompose3D(from, "quaternion");
   const [t1, q1, s1] = decompose3D(to, "quaternion");
-  const lerp = (a: number[], b: number[]) => [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * percent);
-  let dot = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3];
-  let end = q1;
-  if (dot < 0) {
-    dot = -dot;
-    end = q1.map((c) => -c);
-  }
-
-  let k0 = 1 - percent;
-  let k1 = percent;
-  if (dot <= 0.9995) {
-    const theta = Math.acos(dot);
-    const sinTheta = Math.sin(theta);
-    k0 = Math.sin((1 - percent) * theta) / sinTheta;
-    k1 = Math.sin(percent * theta) / sinTheta;
-  }
-
-  let r = q0.map((c, i) => c * k0 + end[i] * k1);
-  const length = Math.hypot(...r);
-  r = length === 0 ? [0, 0, 0, 1] : r.map((c) => c / length);
-  const [sx, sy, sz] = lerp(s0, s1);
-  const turned = compose3D(lerp(t0, t1), r, [1, 1, 1], "quaternion");
+  const r = unit4(slerp(q0, q1, percent, 0.9995));
+  const [sx, sy, sz] = lerp3(s0, s1, percent);
+  const turned = compose3D(lerp3(t0, t1, percent), r, [1, 1, 1], "quaternion");
   return multiply3D(
     translation3D(turned[12], turned[13], turned[14]),
     multiply3D(
@@ -376,6 +384,32 @@ export function interpolate3D(from: Raw, to: Raw, percent: number): Raw {
       turned.map((v, i) => (i >= 12 && i < 15 ? 0 : v)),
     ),
   );
+}
+
+const lerp3 = (a: number[], b: number[], k: number) =>
+  [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * k);
+
+/** A quaternion made a unit one; none for one of no length. */
+function unit4(q: number[]): number[] {
+  const length = Math.hypot(...q);
+  return length === 0 ? [0, 0, 0, 1] : q.map((c) => c / length);
+}
+
+/** From `q0` to `q1` the short way round; straight, its length not made up for, where their dot is over `near`. */
+function slerp(q0: number[], q1: number[], k: number, near: number): number[] {
+  let dot = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3];
+  const sign = dot < 0 ? -1 : 1;
+  dot *= sign;
+  let k0 = 1 - k;
+  let k1 = k;
+  if (dot <= near) {
+    const theta = Math.acos(dot);
+    const sinTheta = Math.sin(theta);
+    k0 = Math.sin((1 - k) * theta) / sinTheta;
+    k1 = Math.sin(k * theta) / sinTheta;
+  }
+
+  return q0.map((c, i) => c * k0 + q1[i] * sign * k1);
 }
 
 /**

@@ -1595,3 +1595,47 @@ trace(at(upper) + " " + at(lower)); lower.swapDepths(7); trace(upper.getDepth() 
     assert.deepEqual(take(played), expected, `SWF ${version} in place of ${main}`);
   }
 });
+
+test("duplicateMovieClip copies what a script drew, and the copy's drawing goes on from there", async () => {
+  const played = await play(`
+function size(n, c) { trace(n + " " + c._width + " x " + c._height); }
+var a = _root.createEmptyMovieClip("a", 1);
+a.beginFill(0xff0000, 100); a.lineTo(100, 0); a.lineTo(100, 50); a.lineTo(0, 50); a.lineTo(0, 0); a.endFill();
+a.moveTo(30, 200);
+var b = a.duplicateMovieClip("b", 2); size("copy", b);
+trace(b.hitTest(50, 25, true) + " " + b.hitTest(50, 80, true));
+b.lineStyle(0, 0, 100); b.lineTo(300, 0); size("copy drawn on", b); size("source after", a);
+a.clear(); size("source cleared", a); size("copy after", b);
+var c = _root.createEmptyMovieClip("c", 3); c.lineStyle(10, 0, 100); c.moveTo(0, 0); c.lineTo(100, 0);
+var d = c.duplicateMovieClip("d", 4); size("line", d); d.lineTo(100, 200); size("line goes on", d);
+var e = _root.createEmptyMovieClip("e", 5); e.beginFill(0x00ff00, 100); e.lineTo(80, 0); e.lineTo(80, 80);
+var f = e.duplicateMovieClip("f", 6); size("open fill", f); f.lineTo(0, 200); f.endFill(); size("open fill goes on", f);
+var g = _root.createEmptyMovieClip("g", 7);
+g.beginFill(0x00ff00, 100); g.lineTo(80, 0); g.lineTo(80, 80); g.lineTo(0, 0); g.endFill();
+duplicateMovieClip("g", "h", 8); size("by action", h);
+var i = g.createEmptyMovieClip("i", 1); i.beginFill(0, 100); i.lineTo(400, 0); i.lineTo(400, 400); i.endFill();
+var j = g.duplicateMovieClip("j", 9); size("with a child", j); trace(typeof j.i);
+var k = _root.createEmptyMovieClip("k", 10); var l = k.duplicateMovieClip("l", 11);
+k.beginFill(0, 100); k.lineTo(60, 0); k.lineTo(60, 60); k.endFill(); size("drawn after", l);
+j.clear(); size("copy cleared", j); size("its source", g);`);
+
+  // Flash Player 32's.
+  assert.deepEqual(take(played), [
+    "copy 100 x 50",
+    "true false",
+    "copy drawn on 300 x 200",
+    "source after 100 x 50",
+    "source cleared 0 x 0",
+    "copy after 300 x 200",
+    "line 110 x 10",
+    "line goes on 110 x 210",
+    "open fill 80 x 80",
+    "open fill goes on 80 x 200",
+    "by action 80 x 80",
+    "with a child 80 x 80",
+    "undefined",
+    "drawn after 0 x 0",
+    "copy cleared 0 x 0",
+    "its source 400 x 400",
+  ]);
+});

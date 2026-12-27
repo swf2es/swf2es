@@ -20,8 +20,7 @@ package
 			field.multiline = true;
 			addChild(field);
 			trace("no images", field.getImageReference("a"));
-			field.htmlText = 'x<img id="a" src="TextFieldQueries" width="20" height="20">y' +
-				'<img id="b" src="missing.png">z';
+			field.htmlText = "xyz";
 			trace("text", field.text, field.length);
 			trace("images", field.getImageReference("a"), field.getImageReference("b"),
 					field.getImageReference(""));

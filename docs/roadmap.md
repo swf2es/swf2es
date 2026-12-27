@@ -20,18 +20,26 @@ links; how much of AS3 and Flash's behaviour it matches, in
   list, text and the Flash Text Engine, bitmaps and filters, sound,
   loading, input, workers and every Stage3D profile.
 - **The renderer** draws browser and desktop stages with WebGL 2.
-  The [CPU rasterizer](cpu-raster.md) draws display objects into bitmaps
-  and can capture stages in Node.
-- **The embeddings:** the `<swf2es-player>` element and
-  `replaceFlash` (`@swf2es/web`), the desktop app (Electron), and the
-  demo site on GitHub Pages.
+  The [CPU rasterizer](cpu-raster.md) draws display objects into bitmaps,
+  where the player finds it faster than reading the GPU's pixels back, and
+  whole stages in Node.
+- **The embeddings:** the `<swf2es-player>` element and `replaceFlash`
+  (`@swf2es/web`), one script tag for a page that has Flash already
+  (`swf2es`), the desktop app (Electron), and the site with its player
+  and playground.
 
 ## Next
 
+- **API documentation** on the site, generated from what the code
+  declares: the packages' types, and the classes of `flash.*` the player
+  has, with what each is missing.
+- **Crowds:** scenes with a hundred animated characters and more, whose
+  frames go to the display list's walk and to draw calls; measured on a
+  scene of our own first ([renderer.md](renderer.md#measuring)).
+- **Tests of AVM1 games in Node** (#1776): a movie played from a script,
+  with a fixed clock and seed, its objects read between frames.
 - **Pixel Bender shader lines** (`lineShaderStyle`). Shader filters,
   blends and fills already run on the GPU.
-- **Split the compiler's large files**, following the renderer backend,
-  the scene view and the AVM2 runtime.
 
 ## Parked
 
@@ -42,11 +50,8 @@ Each waits for a profile, a case or a user that asks for it:
 - **A filtered layer's edges:** at 4 or 8 samples, its edge samples
   differ from the stage's, which `tests/player/filter-coverage.ts`
   allows a quarter of a pixel's coverage for.
-- **A mask before a filter:** adl masks an object's content before its
-  filters, so a glow surrounds the masked shape; the renderer filters and
-  then clips.
-- **NetStream and video:** H.264 through WebCodecs first, the older
-  codecs as small wasm modules later.
+- **NetStream playback:** H.264 through WebCodecs, the older codecs by
+  embedded video's decoders.
 - **The compiler's measured candidates,** after its baseline of #30–#33
   ([benchmarks.md](benchmarks.md#what-changed-and-why)):
   verification's IR kept from the first walk, where its second pass is
@@ -82,18 +87,26 @@ order:
 - workers ([workers.md](workers.md));
 - AVM1 ([avm1.md](avm1.md); what is left under
   [Known gaps](avm1.md#known-gaps));
-- modules compiled ahead of time and cached in IndexedDB, and pages
-  without `'unsafe-eval'`;
+- modules compiled ahead of time and cached in IndexedDB, AVM1's too, and
+  pages without `'unsafe-eval'`;
 - the web element, the desktop app and the demo site;
-- Stage3D, on by default in the desktop app and an option on a page;
+- Stage3D, on by default;
 - zlib, LZMA, MP3 and libtess2 in wasm, built by one pinned Zig, then
   lines and BitmapData's kernels in Zig too, with no JavaScript paths
   left;
 - the renderer of swf2es's own, replacing Pixi (#650, #651);
-- CI's tests in parallel jobs (#652).
-- A short README with the details in [guide.md](guide.md) (#669), and the
-  internal docs brought up to date (#671).
-- The site in [Astro and Starlight](architecture/site.md) and the
-  [architecture docs](architecture.md) split by topic.
+- CI's tests in parallel jobs (#652);
+- a short README with the details in [guide.md](guide.md) (#669), the
+  site in [Astro and Starlight](architecture/site.md) and the
+  [architecture docs](architecture.md) split by topic;
 - [Pixel Bender](architecture/bitmaps.md#pixel-bender) filters, blends
-  and fills on the GPU, with `ShaderJob` on the CPU.
+  and fills on the GPU, with `ShaderJob` on the CPU;
+- the [CPU rasterizer](cpu-raster.md), and stages drawn in Node;
+- large [JPEG XR](architecture/bitmaps.md#jpeg-xr) images decoded on Web
+  Workers (#1802);
+- AIR applications, in the desktop app and in a page;
+- a movie's objects read, called and hooked
+  [from the page](guide.md#scripting-a-movie), AS3's and AVM1's;
+- gamepads, printing, and the camera and microphone;
+- [video in a SWF's own timeline](architecture/bitmaps.md#embedded-video),
+  Sorenson H.263 and VP6 (#1699).

@@ -705,6 +705,16 @@ export const bitmapCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Which points hit a text field, alone and in a sprite, by its whole box (scripts/TextHits.as).
+    name: "text-hits",
+    swf: (abc) => bare(abc, 2, "TextHits", 100, 80),
+    script: "TextHits",
+    frames: 4,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     // Drawn bitmaps unshown for longer than an idle texture is kept, then read and shown
     // (scripts/DrawIdle.as).
     name: "draw-idle",

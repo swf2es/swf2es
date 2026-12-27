@@ -19,6 +19,28 @@ var keys = []; for (var k in new LoadVars()) { keys.push(k); } trace(keys.length
   assert.deepEqual(take(played), ["b=1%262&a=x%20y", "A B##z#ä", "0"]);
 });
 
+test("send and sendAndLoad read the variables even where nothing is sent, loaded set first", async () => {
+  // Flash Player 32's, as Ruffle's load_vars_allow_networking records them.
+  const played = await play(
+    `function text(name, value) { return { toString: function () { trace(name); return value; } }; }
+var out = new LoadVars();
+out.addProperty("probe", function () { trace("get"); return text("probe", "value"); }, null);
+var back = new LoadVars();
+back.addProperty("_bytesLoaded", function () {}, function (v) { trace("_bytesLoaded " + v); });
+back.addProperty("_bytesTotal", function () {}, function (v) { trace("_bytesTotal " + v); });
+back.addProperty("loaded", function () {}, function (v) { trace("loaded " + v); });
+trace(out.sendAndLoad(text("url", "a.txt"), back, text("method", "POST")));
+trace(out.sendAndLoad(text("url", "b.txt"), null, text("method", "POST")));
+trace(out.send());`,
+  );
+  assert.deepEqual(take(played), [
+    ...["url", "method", "get", "probe", "loaded false", "_bytesLoaded 0", "_bytesTotal undefined"],
+    "true",
+    ...["url", "method", "get", "probe", "false"],
+    ...["get", "probe", "false"],
+  ]);
+});
+
 test("an escape cut short takes the = or & after it from decode, load and loadVariables", async () => {
   // Flash Player 32's, each form's variables newest first.
   const cases: [string, string][] = [

@@ -50,3 +50,6 @@ trace(d.toString(), "|", d.toUTCString(), "|", d.toLocaleTimeString());
 trace(new Date(99, 0).fullYear, new Date(100, 0).fullYear, Date.UTC(2004, 8, 12));
 // The constructor clips a parsed string's time; Date.parse does not.
 trace(new Date("Sep 13 275760 00:00:01 UTC").time, Date.parse("Sep 13 275760 00:00:01 UTC"));
+// A number in a string is an int, which wraps.
+trace(Date.parse("Apr 12 2147483647"), Date.parse("Apr 12 2147483648"), Date.parse("Apr 12 4294967296"), Date.parse("Apr 12 4294969300"));
+trace(Date.parse("Apr 4294967297 2004"), Date.parse("Apr 12 2004 4294967306:20"));

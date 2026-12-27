@@ -21,6 +21,7 @@ import { makeRoom, moveLast, same } from "../display/value-lists.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { browserFonts, cssFont, type DeviceItem, measurements } from "../text/fonts.js";
 import { DeviceGlyphs, GLYPH_MOST, PHASES, plainText } from "./device-glyphs.js";
+import { placedFineness } from "./fineness.js";
 import type { Parts } from "./parts.js";
 import { deviceRasterScale, type TextItem } from "./text.js";
 
@@ -226,7 +227,19 @@ export class TextItems {
     }
 
     const geometry =
-      item.kind === "glyph" ? this.parts.glyphGeometry(item.glyph) : this.parts.unitQuad();
+      item.kind === "glyph"
+        ? this.parts.glyphGeometry(
+            item.glyph,
+            placedFineness(
+              places[at],
+              places[at + 1],
+              places[at + 2],
+              places[at + 3],
+              item.m,
+              pixel / unit,
+            ),
+          )
+        : this.parts.unitQuad();
     if (!geometry) {
       return;
     }

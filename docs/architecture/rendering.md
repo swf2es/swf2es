@@ -65,7 +65,17 @@ sides, a seam Flash Pro leaves inside a fill, goes to neither, so it
 cannot change the winding, `shared-fill-edges`) and tessellated by
 `@swf2es/native`'s libtess2, a layer in one call (`scene/fills.ts`,
 `resolveFills`; [packages/native](../../packages/native/README.md)), which
-flattens their curves too. Contours of a fill whose boxes do not touch are
+flattens their curves too: to within 0.02 of the shape's own pixels while
+it is drawn at up to four canvas pixels to each of them, whichever way it
+is stretched the most, and to within half of that for each time it is
+drawn twice as large (`scene/fineness.ts`), so that a dot placed sixty
+times its size is as round as a disc, its chords at most a twelfth of a
+pixel off where Flash's own are up to a quarter. A shape that grows from
+frame to frame is tessellated again only as it passes such a step; one
+that shrinks, or is drawn small beside a large one, draws the finer
+triangles, and one with no curve is never made again; a layer stops at
+16,384 chords, some 20 ms' work. So too a mask's fills, a morph's and a
+glyph's. Contours of a fill whose boxes do not touch are
 filled apart, a group that touches at a time (`native/src/render/apart.zig`),
 as libtess2's time over all of them goes up with the square of their
 number: 2,000 circles of one fill take 6 ms, not 47. A fill of four contours or more and a thousand
@@ -390,7 +400,9 @@ A layer's fills are its geometries in order: a stretch of solid fills
 one, and a stretch of bitmap fills of one bitmap, smoothed and repeated
 alike, one, each vertex sampling through its own fill's matrix
 (`scene/shapes.ts`); any other fill between them parts them. A gradient
-fill is one of its own.
+fill is one of its own. Flash reads a gradient at the top left corner of
+each pixel it draws, whatever the scale, so where a drawing is not at its
+own size its row moves the place read there (`scene/pixel-corners.ts`).
 
 The renderer keeps a drawing's fills and strokes as it keeps a shape's,
 per display object rather than per character, since a drawing changes,
@@ -475,7 +487,9 @@ and without them (`edgeBounds`, where the shape has one) for `getRect`,
 as Flash reports the recorded rectangles even where the shape's edges
 disagree with them (the corpus's `displayobject_getrect`); for a
 drawing, the extent of its paths, curves at their true extremes, with
-the lines' half widths and square caps for the bounds with lines; for a
+the lines' half widths and square caps for the bounds with lines, each
+width a whole number of pixels as Flash rounds it for scripts, half to
+even, so that a hairline adds nothing (adl and Flash Player 32); for a
 container, the union of its children's bounds, each through the child's
 matrix, with its own drawing's. `width` and `height` are the bounds
 through the object's own matrix, in its parent's space, or what that
@@ -528,7 +542,13 @@ across as for one down, nor in AVM1 as in AS3, where one down of 1, 2
 or 3 pixels is hit half a pixel further right; and a stage shown
 larger, whose points Flash takes to the pixels of the screen. A line
 ends by its caps, round, none or square, and its joints count as round.
-The shape test asks for a SWF's root above the object, the bounds test
+A text field is hit over its whole box, text there or not, hidden or
+clear, alone or in what is tested, and where it is by now rather than
+where it was last drawn, as a `Bitmap` is. It is asked of the point's
+pixel, not of a sample in it, the box's edges rounded to the samples of a
+pixel, a half to the even one, and in it (`inField`; the `text-hits` and
+`avm1-text-hits` cases); a turned field's edges are not rounded, which is
+not measured. The shape test asks for a SWF's root above the object, the bounds test
 does not; the stage counts as one, with the main SWF's `LoaderInfo`, so
 that what a script puts on the stage itself has the stage for its
 `root` and takes the pointer's hits, as a window over the whole movie
@@ -579,8 +599,8 @@ cases in node, `pnpm test:checked`), and
 
 Not reproduced: what a scaled object with a `scrollRect` shows is moved in
 Flash by whole pixels of the stage, so what is in one is up to a pixel
-off; a line under a pixel wide, which Flash's AS3 bounds take as of no
-width, counts with half a pixel around it; and what is in a 3D object is
+off; a line under a pixel wide is hit with half a pixel around it, where
+Flash tells which pixel it colours; and what is in a 3D object is
 hit in Flash at the stage's origin alone. `width`, `height` and
 `getBounds` still box a turned child's box again, where Flash joins the
 corners for them too. The corpus's `displayobject_getrect`,
@@ -713,13 +733,25 @@ own, the matrix is made from them, and a matrix set whole, by a
 `PlaceObject` or `transform.matrix`, is taken apart into them, the
 scales by the lengths of its columns and the rotation by the angle of
 the first, a skew by the second's. So `scaleX = -0.5` reads back as
--0.5 and halves the width, where a matrix taken apart would read 0.5 at
-a half turn; and `width` sets `scaleX` to the value over the object's
-untransformed width, positive, from a scale of 0 as well as from any
-other, and a negative width changes nothing, as Flash has it (the
-corpus's `displayobject_width` and `_height`, 4852 and 6052 lines of
-ramps, in twips: a drawing thinner than one is no width, so `nan_scale`'s
-`Number.MIN_VALUE` square is as good as none).
+-0.5 and halves the width, where a placed matrix of the same reads 0.5 at
+a half turn. A matrix a script sets that mirrors has a negative `scaleY`, or,
+where `b` and `c` are 0 and `a` or `d` is 1, its `a` and `d` for scales:
+`new Matrix(-1, 0, 0, 1)` is `scaleX` -1 and `rotation` 0. A column of no
+length counts as turned by 90 degrees, which a placed matrix's `rotation`
+reads too. In SWF 8 `transform.matrix` leaves the scales and the rotation as
+they were, and the next of them set to another value makes the matrix from
+those (Flash Player 32 for all of it).
+
+A `width` or a `height` set sets both scales (`scalesForSize`): the bounds
+of the object's own content through its rotation and skew alone, their
+corners in whole twips, are the base, and each side's scale is its size
+over its base, the set side's the value, the other's what it measures now.
+So a height set turns a mirrored object back, and a width set on content of
+no height leaves a `scaleY` of 0. A negative value changes nothing (the
+corpus's `displayobject_width` and `_height`, 4852 and 6052 lines of ramps,
+in twips: a drawing thinner than one is no width, so `nan_scale`'s
+`Number.MIN_VALUE` square is as good as none). In 3D the side's own scale
+alone is set.
 
 A scale or a rotation set makes the whole matrix anew, every term a
 whole 65536th (`remake`; Flash Player 32 and adl, AS3 and AVM1 alike):
@@ -728,7 +760,7 @@ and the cosine are rounded, a half up, so 1.5 at 45 degrees is
 69512/65536 and -1.5 is -69511/65536. A scale past the 32768 a matrix
 holds, either way, is -32768. Set to the value it has, neither touches
 the matrix. A scale set to NaN reads back NaN and zeroes its column; a
-NaN rotation reads back NaN and leaves the matrix; a NaN position is 0
+NaN rotation reads back NaN and counts as none; a NaN position is 0
 (`displayobject_invalid_floats`). Rotation is reported in Flash's
 range, -180 to 180, both ends as given. The sine and cosine a rotation
 makes its matrix with are Flash's, whole 65536ths from a table of quarter
@@ -736,22 +768,13 @@ degrees (`tableSine`): between two entries Flash goes only a quarter of
 the way it should, so 33 and 33.25 degrees are right, and at 33.1 a strip
 of 1000 pixels is a pixel too narrow (the `rotation-terms` case, and
 2,400 angles in Flash Player 32). A matrix the timeline places or a
-script sets whole is kept as it is, until a script scales or turns the
-object.
-
-Two things about a matrix set whole differ from Flash. AS3 reads one
-that only mirrors, with no `b` and no `c`, as a negative scale there:
-`new Matrix(-1, 0, 0, 1)` is `scaleX` -1 and `rotation` 0, and here
-`scaleX` 1 and `rotation` 180, as AVM1 has it. A column of no length
-counts as turned by 90 degrees there and by none here, which shows once
-its scale is set again: in a matrix a timeline placed, whatever it is,
-and in one a script set only where it has a `b` or a `c`.
+script sets whole is kept as it is, in single floats and whole twips,
+until a script scales or turns the object.
 
 A rotation of 32768 degrees or more either way is more than 65536ths of
 a degree in 32 bits hold: Flash makes the matrix with -32768 degrees,
 so turned by -8, though the property reads the rest of 360, and NaN for
-an infinite one (AS3 and AVM1 alike). Here the matrix turns as the
-property reads, and by none for an infinite one.
+an infinite one (AS3 and AVM1 alike). With a skew the sum of the two wraps.
 
 The corpus's ramps add to what the getters return, so each step's value
 rests on the one before, and they part from the player where Flash's
@@ -771,12 +794,16 @@ too, with ArgumentError 2004 before writing anything. Its arithmetic
 (`display/matrix3d.ts`) is Flash's float32, to the last bit where adl was asked:
 products and sums each rounded, `recompose`'s Euler angles through float32
 sines and cosines, `appendRotation` with the axis made a unit one in
-float32 and the pivot multiplied on, `invert` by Gauss-Jordan elimination
+float32 and the pivot multiplied on (an axis of no length leaves the
+cosine alone), `invert` by Gauss-Jordan elimination
 with partial pivoting in float32, and `decompose` making the columns
 orthonormal one after another, so a skew goes and a mirror is the z
-scale's sign. `interpolate` lerps the translations and scales and slerps
-the rotations, and applies the scale after the rotation, as adl does;
-Ruffle's corpus drops the scale. Before SWF 13 Flash had the determinant
+scale's sign. `interpolate` is Flash Player 32's: it lerps the
+translations, slerps the quaternions it reads off the matrices as they
+are and leaves the scale out, the percent held to 0 to 1; two whose dot
+is over 0.99 it lerps, and leaves as short as that makes them. AIR's,
+under `air`, lerps the scales too and applies them after the rotation.
+Before SWF 13 Flash had the determinant
 of the other sign and turned about an axis as given, not a unit one, and
 the player does so for such SWFs (`matrix3d-swf12`, `matrix3d-swf13`).
 `pointAt`, a stub in Ruffle and Shumway, is adl's to a float32 rounding
@@ -865,8 +892,11 @@ box in a space it shares a plane with is measured only up to where the two
 meet. adl reports a 3D object's `concatenatedMatrix` as null, and that of
 a 2D object in one in the space of the bitmap the 3D object is drawn into:
 up to the 3D object, then two pixels out from its bounds' top left out to
-whole pixels. `localToGlobal` through a plane is to a whole pixel and
-`globalToLocal` to a twip. Before a 3D object is first drawn, adl's bounds,
+whole pixels. In 2D `localToGlobal` and `globalToLocal` cut the point to
+twips and take it through single-float matrices, each product rounded
+(`twips.ts`, as AVM1's do; Flash Player 32): an object scaled to nothing
+gives `globalToLocal`'s point back as it is. `localToGlobal` through a
+plane is to a whole pixel and `globalToLocal` to a twip. Before a 3D object is first drawn, adl's bounds,
 concatenated matrices and points of anything on its list are not yet
 made, its concatenated matrices five times their size, and the cases read
 them a frame later. An object with a

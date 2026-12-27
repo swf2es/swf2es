@@ -14,19 +14,26 @@ export interface VideoPicture {
   readPixels(): Uint8Array | Uint8ClampedArray;
 }
 
+/** A picture an embedded video's decoder gave: premultiplied RGBA, top row first, valid as a VideoPicture is. */
+export interface DecodedPicture {
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+}
+
 export interface VideoView {
   pixelsChanged(disposed: boolean): void;
 }
 
-/** Shared by every Video attached to a capture or, later, a playing stream. */
+/** Shared by every Video attached to a capture; an embedded video's decoder has one of its own. */
 export class VideoSource {
-  private current: VideoPicture | null = null;
+  private current: VideoPicture | DecodedPicture | null = null;
   private serial = 0;
   private cpu: BitmapStore | null = null;
   private cpuVersion = -1;
   readonly views = new Set<WeakRef<VideoView>>();
 
-  get picture(): VideoPicture | null {
+  get picture(): VideoPicture | DecodedPicture | null {
     return this.current;
   }
 
@@ -35,7 +42,7 @@ export class VideoSource {
   }
 
   /** Publish only when the image changes; null clears it when the source ends. */
-  publish(picture: VideoPicture | null): void {
+  publish(picture: VideoPicture | DecodedPicture | null): void {
     if (
       picture &&
       (!Number.isInteger(picture.width) ||
@@ -68,7 +75,7 @@ export class VideoSource {
       return null;
     }
 
-    if (!picture.retain) {
+    if (!("image" in picture) || !picture.retain) {
       return null;
     }
 
@@ -88,7 +95,8 @@ export class VideoSource {
       return this.cpu;
     }
 
-    const bytes = picture.readPixels();
+    const decoded = "pixels" in picture;
+    const bytes = decoded ? picture.pixels : picture.readPixels();
     if (bytes.length !== picture.width * picture.height * 4) {
       throw new RangeError("Invalid video frame pixels");
     }
@@ -98,12 +106,13 @@ export class VideoSource {
     }
 
     const store = this.cpu;
+    const ready = decoded || picture.opaque;
     const pixels = store.pixels;
     for (let i = 0; i < pixels.length; i++) {
       const at = i * 4;
       const pixel =
         (bytes[at + 3] << 24) | (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
-      pixels[i] = picture.opaque ? pixel : premultiply(pixel);
+      pixels[i] = ready ? pixel : premultiply(pixel);
     }
 
     store.changed();

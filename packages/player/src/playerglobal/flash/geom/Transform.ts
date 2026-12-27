@@ -93,9 +93,32 @@ function offstageTranslation(pixels: number, scale: number): number {
 }
 
 /** The matrix a flash.geom.Matrix holds. */
-export function matrixOf(s: Scripting, o: AsObject): Linear {
+function matrixOf(s: Scripting, o: AsObject): Linear {
   const value = (i: number) => Number(s.rt.getProperty(o, MATRIX_NAMES[i]));
   return { a: value(0), b: value(1), c: value(2), d: value(3), tx: value(4), ty: value(5) };
+}
+
+/**
+ * A position as Flash keeps it, in whole twips: truncated toward zero, and
+ * past int's range int's least, as x86 converts it (the bitmap-sampling
+ * case's traces, from adl). NaN is 0.
+ */
+export function wholeTwips(v: number): number {
+  const twips = Math.trunc((v || 0) * 20);
+  return (twips >= -0x80000000 && twips <= 0x7fffffff ? twips : -0x80000000) / 20;
+}
+
+/** A flash.geom.Matrix set on `d`, as Flash keeps it: in single floats, its translation in whole twips. */
+export function assignMatrix(s: Scripting, d: DisplayObject, matrix: AsObject): void {
+  const m = matrixOf(s, matrix);
+  d.assignMatrix({
+    a: Math.fround(m.a),
+    b: Math.fround(m.b),
+    c: Math.fround(m.c),
+    d: Math.fround(m.d),
+    tx: wholeTwips(m.tx),
+    ty: wholeTwips(m.ty),
+  });
 }
 
 /** A new flash.geom.ColorTransform of `c`. */
@@ -188,7 +211,7 @@ export function transformNatives(s: Scripting): avm2.Natives {
     set matrix(v: Value) {
       this.$display.touch();
       if (v) {
-        this.$display.setMatrix(matrixOf(s, v as AsObject));
+        assignMatrix(s, this.$display, v as AsObject);
       } else {
         this.$display.enter3D();
       }

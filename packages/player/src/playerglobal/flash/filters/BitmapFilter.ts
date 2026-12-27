@@ -154,7 +154,7 @@ function filterValues(s: Scripting) {
         (f) => s.rt.array([...f.colors]),
         (f, v) => {
           // A hole reads as undefined, colour 0, where map would skip it.
-          const values = elements(v, "colors");
+          const values = elements(v, "colors Array");
           f.colors = Array.from({ length: Math.min(16, values.length) }, (_, i) =>
             color(values[i]),
           );
@@ -166,7 +166,7 @@ function filterValues(s: Scripting) {
       alphas: [
         (f) => s.rt.array([...f.alphas]),
         (f, v) => {
-          const values = elements(v, "alphas");
+          const values = elements(v, "alphas Array");
           f.alphas = Array.from({ length: f.colors.length }, (_, i) =>
             i < values.length ? alpha(values[i]) : 1,
           );

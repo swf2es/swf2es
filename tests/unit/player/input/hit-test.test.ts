@@ -84,6 +84,53 @@ test("a sprite whose hitArea is its parent, or the root, is hit wherever that dr
   equal(at(stage, 150, 150), outer);
 });
 
+// As Flash Player 32 picks them, in buttonMode and wherever a script puts them too.
+test("a loaded SWF's root leaves what it would take to its Loader, or to what else holds it", () => {
+  const { stage, root, outer, inner } = nested();
+  const wrapper = sprite(0, 0, 0);
+  const loader = sprite(210, 0, 0);
+  const content = sprite(0, 0, 50);
+  const off = sprite(60, 0, 50);
+  const on = sprite(120, 0, 50);
+  content.loaderInfo = {} as never;
+  content.addChildAt(off, 1);
+  content.addChildAt(on, 2);
+  loader.addChildAt(content, 0);
+  wrapper.addChildAt(loader, 0);
+  root.addChildAt(wrapper, 1);
+  const enable = (d: Container, key: "$mouseEnabled" | "$mouseChildren", value: boolean) => {
+    (d.object as unknown as Record<string, boolean>)[key] = value;
+  };
+  enable(off, "$mouseEnabled", false);
+  // Its own artwork, a hit passed up to it, and an object in it that takes the pointer.
+  const picks = () => [220, 280, 340].map((x) => at(stage, x, 10));
+
+  equal(
+    picks().every((found, i) => found === [loader, loader, on][i]),
+    true,
+  );
+  enable(content, "$mouseChildren", false);
+  equal(
+    picks().every((found) => found === loader),
+    true,
+  );
+  enable(content, "$mouseChildren", true);
+  enable(loader, "$mouseEnabled", false);
+  equal(
+    picks().every((found, i) => found === [wrapper, wrapper, on][i]),
+    true,
+  );
+  // On the stage itself, as the main root's.
+  content.setMatrix({ a: 1, b: 0, c: 0, d: 1, tx: 210, ty: 0 });
+  stage.addChildAt(content, 1);
+  equal(
+    picks().every((found, i) => found === [stage, stage, on][i]),
+    true,
+  );
+  equal(at(stage, 10, 10), outer);
+  equal(at(stage, 60, 60), inner);
+});
+
 test("two sprites that are each other's hitArea are each hit where the other draws", () => {
   const { stage, root } = nested();
   const a = sprite(250, 0, 50);

@@ -2010,7 +2010,8 @@ export class CpuBackend implements Backend {
       // which draws a run with a radial gradient's fill in it: without the flag, the entry's
       // neighbours decide how the GPU reads it.
       const at = scene.row[i] * ROW_FLOATS;
-      const focal = rows.data[at + ROW_RADIAL];
+      const along = rows.data[at + ROW_LINE];
+      const focal = along < 0 ? 0 : Math.abs(rows.data[at + ROW_RADIAL]);
       if (focal > 0 && !(sampler & RADIAL_FILL)) {
         return false;
       }
@@ -2022,7 +2023,7 @@ export class CpuBackend implements Backend {
       if (
         line !== undefined &&
         (sampler & SMOOTH ||
-          rows.data[at + ROW_LINE] !== line + 0.5 ||
+          Math.abs(along) !== line + 0.5 ||
           (focal > 0 && focal < 1) ||
           samplesStage(data))
       ) {

@@ -37,7 +37,7 @@ export function stageNatives(s: Scripting): avm2.Natives {
     }
 
     get frameRate(): number {
-      return s.frameRate;
+      return s.unrated ? 0 : s.frameRate;
     }
 
     /** The AIR application's window the stage is in; null outside AIR, or where the host has none. */
@@ -47,6 +47,7 @@ export function stageNatives(s: Scripting): avm2.Natives {
 
     set frameRate(v: Value) {
       s.frameRate = Math.max(0.01, Math.min(1000, Number(v)));
+      s.unrated = false;
     }
 
     get stageWidth(): number {

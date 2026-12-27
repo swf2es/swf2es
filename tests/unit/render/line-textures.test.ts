@@ -93,6 +93,44 @@ test("a radial gradient's row carries its focal point past RADIAL and its least 
   assert.equal(rows.data[next * ROW_FLOATS + 7], 0);
 });
 
+test("a gradient read elsewhere says so by its row's signs, a radial one how far in the next", () => {
+  const rows = new Rows();
+  const places = Float64Array.of(1, 0, 0, 1, 0, 0);
+  const by = Float64Array.of(-3.5, 0.25);
+  const linear = rows.addPlaced(places, 0, null);
+  rows.lineFrom(linear, 7, by);
+  assert.deepEqual(Array.from(rows.data.subarray(6, 8)), [-7.5, -3.5]);
+
+  // As the store grows, the row it is said in is taken in the grown one.
+  while (rows.count * ROW_FLOATS < rows.data.length - ROW_FLOATS) {
+    rows.addPlaced(places, 0, null);
+  }
+
+  const radial = rows.addPlaced(places, 0, null);
+  rows.radial(radial, 0.5, 8);
+  const at = radial * ROW_FLOATS;
+  const held = rows.data[at + 7];
+  rows.radialFrom(by);
+  assert.equal(rows.count, radial + 2);
+  assert.equal(rows.data[at + 7], -held);
+  assert.deepEqual(Array.from(rows.data.subarray(at + ROW_FLOATS, at + 2 * ROW_FLOATS)), [
+    -3.5,
+    0.25,
+    ...new Array(14).fill(0),
+  ]);
+
+  // One read at its texels takes as many rows, so that those after it keep their numbers.
+  const still = rows.addPlaced(places, 0, null);
+  rows.radial(still, 0.5, 8);
+  rows.radialFrom(null);
+  assert.equal(rows.count, still + 2);
+  assert.equal(rows.data[still * ROW_FLOATS + 7], held);
+  assert.deepEqual(
+    Array.from(rows.data.subarray((still + 1) * ROW_FLOATS, (still + 2) * ROW_FLOATS)),
+    new Array(16).fill(0),
+  );
+});
+
 test("the backend keeps the lines in one texture, which every line's id names and none deletes", () => {
   const created: object[] = [];
   const deleted: object[] = [];

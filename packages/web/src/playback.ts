@@ -581,13 +581,14 @@ export class Playback {
       this.resample();
     }
 
-    // AVM1's _xmouse is measured in the screen's pixels, as Flash Player measures it.
+    // mouseX and AVM1's _xmouse are measured in the screen's pixels, as Flash Player measures them.
     if (this.player.avm1) {
       this.player.avm1.pixelRatio = placed.resolution;
     }
 
     // Flash takes the pointer in the margins too, at stage coordinates past its edges.
     if (this.scripting) {
+      this.scripting.pixelRatio = placed.resolution;
       this.scripting.stageViewportX = view.x;
       this.scripting.stageViewportY = view.y;
       this.scripting.stageViewportWidth = screenWidth;

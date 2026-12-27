@@ -36,6 +36,7 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
     httpStatus: (status: number) => ({ $type: "httpStatus", $status: status, $stopped: 0 }),
     // Flash Player content: AIR's response status is HTTPStatusEvent.test.ts's.
     httpResponseStatus: () => null,
+    checkNetworking: () => {},
     loads: {
       requestBytes: (
         request: { url: string },

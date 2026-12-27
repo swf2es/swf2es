@@ -36,10 +36,12 @@ frame. A host can now supply `cpuDrawer()` for both script engines.
 The CPU `Drawer` draws display objects into BitmapData and captures
 stage frames in node using wasm SIMD.
 
-- To the pixel with the GPU path, which is the one oracle (section 7,
-  decision 1). Filtered draws are the exception: they run on the native
-  `applyFilter` kernels, and differ from the GPU's within a stated
-  tolerance (section 5).
+- To the pixel with the GPU path of BitmapData's draws, which is the one
+  oracle (section 7, decision 1). Filtered draws are the exception: they
+  run on the native `applyFilter` kernels, and differ from the GPU's
+  within a stated tolerance (section 5). A stage on a page is another: its
+  driver averages the samples of an edge, rounding as it likes, so a
+  partly covered pixel can be a level off the CPU's.
 - Available without a GPU or a canvas in node and Deno. A WebGL host
   can use the CPU for draws whose pixels the script reads back. Browser
   and desktop stages use WebGL.
@@ -639,6 +641,13 @@ comparison with Flash's references may, at an edge sample.
   a 256th of an entry below its edge reads the entry after. It is
   SwiftShader's, on the GPU path and the CPU alike; another GPU's nearest
   read need not cut so.
+- A gradient's texels are made for its shape at its own size on whole
+  pixels (`Sampling`); drawn any other way, its row says how much further
+  they are read (`Rows.lineFrom`, `Rows.radialFrom`, by
+  `scene/pixel-corners.ts`), which the vertex shader and `texelOf` add in
+  one single-float addition each. A radial gradient's two are in the row
+  after its own, which `RasterKernel.fill` hands over in the fill's params
+  (`Fill.from`); a line's one is in the row itself.
 - A radial gradient is no longer a texture over its region: each fragment
   finds its place from the focal point (`radialPlace` in
   `webgl/programs.ts`, the row's focus and least entry in `vRadial`) and

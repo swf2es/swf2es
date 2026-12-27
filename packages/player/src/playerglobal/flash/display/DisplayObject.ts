@@ -34,10 +34,19 @@ import {
 } from "../../../display/geometry.js";
 import { stagePoint3D } from "../../../display/perspective.js";
 import { gridInside, sliceBounds } from "../../../display/scale9.js";
+import {
+  invertTwips,
+  pointerIn,
+  rectTwips,
+  scalesForSize,
+  toStageTwips,
+  transformTwips,
+  twipsMatrix,
+} from "../../../display/twips.js";
 import type { Scripting } from "../../../scripting.js";
 import { filterClassName, filterKindOf, recordOf } from "../filters/BitmapFilter.js";
 import { copyMap } from "../filters/DisplacementMapFilter.js";
-import { colorOf, keptMultiplier, matrixOf } from "../geom/Transform.js";
+import { assignMatrix, colorOf, keptMultiplier, wholeTwips } from "../geom/Transform.js";
 import { blendModeOf } from "./blend-modes.js";
 import { kernelOfShader, shaderUse } from "./shaders.js";
 
@@ -58,11 +67,33 @@ function given(s: Scripting, v: Value, name: string): void {
   }
 }
 
-/** A point of the stage's in `d`'s plane: through a 3D object's in perspective, NaN where the matrices flatten it. */
-function stageToLocal(s: Scripting, d: DisplayObject, p: Value): [number, number] {
+/** A flash.geom.Point's numbers; TypeError 2007 for null. */
+function coordinates(s: Scripting, p: Value): [number, number] {
   given(s, p, "point");
-  const x = Number(s.rt.prop(p as As3<"flash.geom::Point">, "x"));
-  const y = Number(s.rt.prop(p as As3<"flash.geom::Point">, "y"));
+  const o = p as As3<"flash.geom::Point">;
+  return [Number(s.rt.prop(o, "x")), Number(s.rt.prop(o, "y"))];
+}
+
+/** Pixels as whole twips: NaN as 0, and anything past an int's range int's least (Flash Player 32). */
+function pointTwips(v: number): number {
+  const t = v * 20;
+  return t > -2147483649 && t < 2147483648 ? Math.trunc(t) : Number.isNaN(t) ? 0 : -2147483648;
+}
+
+/** Whether `d` or what holds it is turned in 3D. */
+function isTurned(d: DisplayObject, stage: DisplayObject | null): boolean {
+  for (let p: DisplayObject | null = d; p !== null && p !== stage; p = p.parent) {
+    if (p.space) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** A point of the stage's in `d`'s plane: through a 3D object's in perspective, NaN where the matrices flatten it. */
+function stageToPlane(s: Scripting, d: DisplayObject, p: Value): [number, number] {
+  const [x, y] = coordinates(s, p);
   const up = toStage(d, s.stage);
   const m = invert(up);
   if (m) {
@@ -73,6 +104,17 @@ function stageToLocal(s: Scripting, d: DisplayObject, p: Value): [number, number
   const dx = x - up.tx;
   const dy = y - up.ty;
   return [(up.d * dx - up.c * dy) / 0, (up.a * dy - up.b * dx) / 0];
+}
+
+/** The pointer in `d`'s space, through a 3D object's plane as it is. */
+function mouseIn(s: Scripting, d: DisplayObject): [number, number] {
+  const m = toStage(d, s.stage);
+  if (!isProjective(m)) {
+    return pointerIn(m, s.mouseStageX, s.mouseStageY, s.pixelRatio);
+  }
+
+  const back = invert(m);
+  return back ? apply(back, s.mouseStageX, s.mouseStageY) : [0, 0];
 }
 
 /** Flash keeps positions in twips, so what it reports of bounds is a multiple of a twentieth. */
@@ -97,6 +139,33 @@ function axisExtent(low: number, high: number, scale: number, translation: numbe
   const b = edgeTwip(scaledEdge(high, scale), 0);
   const tx = Math.round(translation * 20);
   return ((Math.max(a, b) + tx) | 0) - ((Math.min(a, b) + tx) | 0);
+}
+
+/**
+ * `d`'s width or height set: in 2D by both scales, as Flash sets them
+ * (`scalesForSize`); in 3D the side's own scale alone, in proportion where
+ * it is turned.
+ */
+function setSize(d: DisplayObject, value: number, horizontal: boolean): void {
+  if (!d.space) {
+    const [sx, sy] = scalesForSize(d, value, horizontal);
+    d.setScales(sx, sy);
+    return;
+  }
+
+  const r = reportedBounds(d, true);
+  const base = r === null ? 0 : twips(horizontal ? r.xMax - r.xMin : r.yMax - r.yMin);
+  const turned = d.rotation !== 0;
+  const current = turned ? size(d, horizontal) : base;
+  const scale = turned ? (horizontal ? d.scaleX : d.scaleY) : 1;
+  const next = current > 0 ? (scale * value) / current : 0;
+  if (horizontal || r === null) {
+    d.setScaleX(next);
+  }
+
+  if (!horizontal || r === null) {
+    d.setScaleY(next);
+  }
 }
 
 /** One extent in the parent's space. A flat TextField rounds each transformed corner
@@ -132,6 +201,12 @@ function size(d: DisplayObject, horizontal: boolean): number {
     return ((high - low) | 0) / 20;
   }
 
+  const m = d.placed;
+  if (!isProjective(m) && !(d instanceof TextObject)) {
+    const r = rectTwips(local, twipsMatrix(m));
+    return (horizontal ? r.xMax - r.xMin : r.yMax - r.yMin) / 20;
+  }
+
   const r = placedRect(d, local);
   const low = horizontal ? r.xMin : r.yMin;
   const high = horizontal ? r.xMax : r.yMax;
@@ -156,16 +231,6 @@ function rectangle(s: Scripting, r: Rect): Value {
  * `at` in pixels moved by `offset` in twips, summed in twips: Flash's
  * positions are whole twips, without a pixel sum's noise.
  */
-/**
- * A position as Flash keeps it, in whole twips: truncated toward zero, and
- * past int's range int's least, as x86 converts it (the bitmap-sampling
- * case's traces, from adl). NaN is 0.
- */
-function wholeTwips(v: number): number {
-  const twips = Math.trunc((v || 0) * 20);
-  return (twips >= -0x80000000 && twips <= 0x7fffffff ? twips : -0x80000000) / 20;
-}
-
 function withOffset(at: number, offset: number): number {
   return offset === 0 ? at : (at * 20 + offset) / 20;
 }
@@ -486,13 +551,11 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     get mouseX(): number {
-      const m = invert(toStage(this.$display, s.stage));
-      return m ? apply(m, s.mouseStageX, s.mouseStageY)[0] : 0;
+      return mouseIn(s, this.$display)[0];
     }
 
     get mouseY(): number {
-      const m = invert(toStage(this.$display, s.stage));
-      return m ? apply(m, s.mouseStageX, s.mouseStageY)[1] : 0;
+      return mouseIn(s, this.$display)[1];
     }
 
     /** The bounds through the object's own matrix, in its parent's space. */
@@ -500,15 +563,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       return size(this.$display, true);
     }
 
-    /**
-     * scaleX becomes the value over the object's untransformed width, as
-     * Flash sets it: positive whatever the sign was, from a scale of 0 as
-     * from any other, and not at all for a negative value or no width.
-     * Under a turn or skew, where Flash's rule is more involved, the
-     * current scale is adjusted in proportion instead. The width is
-     * Flash's, in twips: a drawing thinner than one is no width (the
-     * corpus's `nan_scale`).
-     */
+    /** A negative or NaN value changes nothing. */
     set width(v: Value) {
       const value = Number(v);
       if (!(value >= 0)) {
@@ -526,21 +581,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
         return;
       }
 
-      const r = reportedBounds(d, true);
-      const base = r ? twips(r.xMax - r.xMin) : 0;
-      const current = d.rotation === 0 && d.skew === 0 ? base : size(d, true);
-      // Nothing to measure that way: a scale of 0, as adl gives it, and of 0 the other way too
-      // where there is nothing at all, so that content drawn later stays unseen (size-of-empty).
-      if (!(current > 0)) {
-        d.setScaleX(0);
-        if (r === null) {
-          d.setScaleY(0);
-        }
-      } else if (d.rotation === 0 && d.skew === 0) {
-        d.setScaleX(value / base);
-      } else {
-        d.setScaleX((d.scaleX * value) / current);
-      }
+      setSize(d, value, true);
     }
 
     get height(): number {
@@ -564,21 +605,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
         return;
       }
 
-      const r = reportedBounds(d, true);
-      const base = r ? twips(r.yMax - r.yMin) : 0;
-      const current = d.rotation === 0 && d.skew === 0 ? base : size(d, false);
-      // Nothing to measure that way: a scale of 0, as adl gives it, and of 0 the other way too
-      // where there is nothing at all, so that content drawn later stays unseen (size-of-empty).
-      if (!(current > 0)) {
-        d.setScaleY(0);
-        if (r === null) {
-          d.setScaleX(0);
-        }
-      } else if (d.rotation === 0 && d.skew === 0) {
-        d.setScaleY(value / base);
-      } else {
-        d.setScaleY((d.scaleY * value) / current);
-      }
+      setSize(d, value, false);
     }
 
     getBounds(target: Value): Value {
@@ -803,28 +830,37 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       this.$accessibilityProperties = v;
     }
 
-    /** A point of this object's space in the stage's: through the matrices up to the stage. */
-    /** Through a plane, to a whole pixel, as adl gives it (the `three-d-bounds` case). */
+    /**
+     * A point of this object's space in the stage's: through the matrices up to the stage, in
+     * twips. Through a plane, to a whole pixel, as adl gives it (the `three-d-bounds` case).
+     */
     localToGlobal(p: Value): Value {
-      given(s, p, "point");
-      const m = toStage(this.$display, s.stage);
-      const x = Number(s.rt.prop(p as As3<"flash.geom::Point">, "x"));
-      const y = Number(s.rt.prop(p as As3<"flash.geom::Point">, "y"));
-      const [gx, gy] = apply(m, x, y);
-      return isProjective(m) ? point(s, Math.round(gx) + 0, Math.round(gy) + 0) : point(s, gx, gy);
+      const d = this.$display;
+      const [x, y] = coordinates(s, p);
+      if (isTurned(d, s.stage)) {
+        const [gx, gy] = apply(toStage(d, s.stage), x, y);
+        return point(s, Math.round(gx) + 0, Math.round(gy) + 0);
+      }
+
+      const [tx, ty] = transformTwips(toStageTwips(d, s.stage), pointTwips(x), pointTwips(y));
+      return point(s, tx / 20, ty / 20);
     }
 
     /**
-     * A point of the stage's space in this object's: the inverse of the way up. Through a plane,
-     * to a twip, as adl gives it.
+     * A point of the stage's space in this object's: the inverse of the way up, in twips, and the
+     * point itself where that has none. Through a plane, to a twip, as adl gives it.
      */
     globalToLocal(p: Value): Value {
-      const [x, y] = stageToLocal(s, this.$display, p);
-      if (!isProjective(toStage(this.$display, s.stage))) {
-        return point(s, x, y);
+      const d = this.$display;
+      if (isTurned(d, s.stage)) {
+        const [x, y] = stageToPlane(s, d, p);
+        return point(s, Math.round(x * 20) / 20 + 0, Math.round(y * 20) / 20 + 0);
       }
 
-      return point(s, Math.round(x * 20) / 20 + 0, Math.round(y * 20) / 20 + 0);
+      const [x, y] = coordinates(s, p).map(pointTwips);
+      const m = invertTwips(toStageTwips(d, s.stage));
+      const [tx, ty] = m ? transformTwips(m, x, y) : [x, y];
+      return point(s, tx / 20, ty / 20);
     }
 
     /**
@@ -842,7 +878,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     /** The point of this object's plane, z = 0, under a point of the stage, as a Vector3D. */
     globalToLocal3D(p: Value): Value {
-      const [x, y] = stageToLocal(s, this.$display, p);
+      const [x, y] = stageToPlane(s, this.$display, p);
       return s.rt.construct(s.rt.classNamed("flash.geom::Vector3D"), x, y, 0);
     }
 
@@ -866,7 +902,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       if (from.space) {
         this.$display.setMatrix3D(from.space.shown);
       } else {
-        this.$display.setMatrix(matrixOf(s, s.rt.getProperty(t, MATRIX_NAME) as AsObject));
+        assignMatrix(s, this.$display, s.rt.getProperty(t, MATRIX_NAME) as AsObject);
       }
 
       this.$display.colorTransform = colorOf(s, s.rt.getProperty(t, COLOR_NAME) as AsObject);

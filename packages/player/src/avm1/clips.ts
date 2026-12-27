@@ -19,6 +19,7 @@ import {
 } from "../display/display.js";
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
+import { duplicateDrawing } from "./globals/drawing.js";
 import { ClipNative, DEPTH_BIAS, give, MAX_DEPTH, nativeOf } from "./globals/MovieClip.js";
 import { ON_CONSTRUCT, ON_LOAD } from "./handlers.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
@@ -123,8 +124,9 @@ export class ScriptClips {
   /**
    * duplicateMovieClip and CloneSprite: a new one of `d`'s character, or an
    * empty clip or field for a script's, beside it at timeline depth `depth` as
-   * `name`, with its matrix, colour and clip actions; null where `d` has
-   * no clip for a parent or the depth is out of range.
+   * `name`, with its matrix, colour and clip actions, and what a script drew
+   * in it (Flash Player 32); null where `d` has no clip for a parent or the
+   * depth is out of range.
    */
   duplicate(
     d: DisplayObject,
@@ -158,6 +160,10 @@ export class ScriptClips {
     // percentages the source was given (Flash Player 32 and adl).
     child.setMatrix(d.matrix);
     child.colorTransform = d.colorTransform === null ? null : { ...d.colorTransform };
+    if (d instanceof MovieClip && child instanceof MovieClip) {
+      child.drawing = duplicateDrawing(d);
+    }
+
     const native = nativeOf(d);
     if (native !== null && native.handlers !== null) {
       this.handed.set(child, native);

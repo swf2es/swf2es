@@ -12,7 +12,11 @@ export function videoNatives(s: Scripting): avm2.Natives {
     declare $display: VideoObject;
     declare $deblocking: number | undefined;
 
-    /** Ints, as the constructor takes them: a negative one is RangeError 2006, a 0 either way the default 320 by 240. */
+    /**
+     * Ints, as the constructor takes them: a negative one is RangeError
+     * 2006, a 0 either way the default 320 by 240. A timeline's video
+     * keeps its stream's box, whatever a class bound to it passes on.
+     */
     "flash.media:Video::ctor"(width: Value, height: Value): void {
       const w = s.rt.toInt(width);
       const h = s.rt.toInt(height);
@@ -20,7 +24,7 @@ export function videoNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("RangeError", 2006);
       }
 
-      if (w > 0 && h > 0) {
+      if (w > 0 && h > 0 && !this.$display.character) {
         this.$display.boxWidth = w;
         this.$display.boxHeight = h;
       }
@@ -35,11 +39,19 @@ export function videoNatives(s: Scripting): avm2.Natives {
     }
 
     get deblocking(): number {
-      return this.$deblocking ?? 0;
+      const stream = this.$display.character;
+      return stream?.type === "video" ? stream.deblocking : (this.$deblocking ?? 0);
     }
 
     set deblocking(v: Value) {
-      this.$deblocking = s.rt.toInt(v);
+      const value = s.rt.toInt(v);
+      const stream = this.$display.character;
+      if (stream?.type === "video") {
+        // The stream's, for all its videos, and for the frames they show from now on.
+        stream.deblocking = Math.max(0, Math.min(7, value));
+      } else {
+        this.$deblocking = value;
+      }
     }
 
     get smoothing(): boolean {

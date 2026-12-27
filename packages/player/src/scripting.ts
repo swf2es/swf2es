@@ -18,6 +18,7 @@ import type { Swf } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "./as3/types.js";
 import { type ImageDecode, type ImageDecoding, imageDecoder } from "./bitmap/images.js";
+import { JpegXrThreads } from "./bitmap/jpegxr.js";
 import { walkChecks } from "./display/advance.js";
 import {
   type ButtonObject,
@@ -38,6 +39,7 @@ import {
 import { browserFileHost, type FileHost } from "./files.js";
 import {
   type AirApplication,
+  type AllowNetworking,
   browserClipboard,
   browserNavigate,
   type CaptureHost,
@@ -53,6 +55,7 @@ import {
   type FullScreenHost,
   globalWebSocketHost,
   hostTouchPoints,
+  type JpegXrDecode,
   type MemoryUsage,
   type ModuleCache,
   memoryStore,
@@ -97,7 +100,12 @@ import {
   WeakTargets,
 } from "./scripting/events.js";
 import { gotoCycle, playFrame, throwUncaught } from "./scripting/frame.js";
-import { frameScriptRegistered, lateGoto, runFrameScripts } from "./scripting/frame-scripts.js";
+import {
+  frameScriptRegistered,
+  frameScriptTaken,
+  lateGoto,
+  runFrameScripts,
+} from "./scripting/frame-scripts.js";
 import { FullScreen } from "./scripting/full-screen.js";
 import { type HandedModules, ModuleHandover, ModuleRecorder } from "./scripting/handover.js";
 import { Imports } from "./scripting/imports.js";
@@ -237,6 +245,8 @@ export class Scripting {
   lateTotal = 0;
   /** @internal The clips whose frame a round marked lost (MovieClip.scriptLost), cleared as the passes end. */
   readonly lostScripts: MovieClip[] = [];
+  /** @internal The frame of each clip a frame script took the frame's script from, cleared the same way. */
+  readonly takenScripts = new Map<MovieClip, number>();
   /**
    * Where an error nothing caught goes as it happens, so that the frame
    * goes on, as in Flash and Ruffle; null to have the frame throw them when
@@ -297,6 +307,17 @@ export class Scripting {
     return this.stopped.signal;
   }
 
+  /**
+   * Throws Flash's SecurityError of `api` where allowNetworking is "none",
+   * or, for what reaches the page, "internal" too.
+   */
+  checkNetworking(api: string, page = false): void {
+    const given = this.allowNetworking;
+    if (given === "none" || (page && given === "internal")) {
+      throw this.rt.error("SecurityError", 2146, this.url, api, given);
+    }
+  }
+
   /** Whether destroy has been called: the player plays, loads and connects no more. */
   destroyed = false;
   /**
@@ -306,8 +327,10 @@ export class Scripting {
    */
   halted = false;
   readonly localConnections: LocalConnections;
-  /** Whether sendToURL sends, as an embedding's allowNetworking "internal" or "none" has it not. */
+  /** Whether sendToURL sends. */
   readonly sendToUrl: boolean;
+  /** What the embedding lets the SWF reach (checkNetworking). */
+  readonly allowNetworking: AllowNetworking;
   /** Takes what fscommand sends, or nothing does. */
   readonly fsCommand: ((command: string, args: string, callers: string[]) => void) | null;
   /** What System.gc asks of the host, or nothing does. */
@@ -322,6 +345,8 @@ export class Scripting {
   fetch: FetchHost | null = null;
   /** Decodes the images of a SWF's JPEG tags as it is linked; the browser's by default, or Wuffs' where there is none (images.ts' decodeImage), null for none. */
   readonly decodeImage: ImageDecode | null;
+  /** Large JPEG XR files' decoding on the host's threads (the option `decodeJpegXr`). */
+  readonly jpegXr: JpegXrThreads;
   /**
    * How BitmapData.draw renders a display object, set by the host once it
    * has a renderer (a RenderView); null where there is none.
@@ -439,10 +464,14 @@ export class Scripting {
   contentsScaleFactor = 1;
   /** Told once contentsScaleFactor changes, as Stage3D's back buffers follow it. */
   readonly contentsScaleListeners = new Set<() => void>();
+  /** The screen's pixels to a stage pixel, as the host shows the stage; `mouseX` is in them. */
+  pixelRatio = 1;
   /** The latest pointer position in stage coordinates. */
   mouseStageX = 0;
   mouseStageY = 0;
   frameRate = 24;
+  /** Whether the SWF's header has a rate of 0, which stage.frameRate reads until a script sets one. */
+  unrated = false;
   /** Frames played since the start. */
   frames = 0;
   quality = "HIGH";
@@ -558,8 +587,15 @@ export class Scripting {
        * ignored it.
        */
       exit?: ((code: number) => void) | null;
-      /** Whether sendToURL sends: true by default; false drops what it sends, as allowNetworking "internal" did. */
+      /** Whether sendToURL sends: true by default; false drops what it sends. */
       sendToUrl?: boolean;
+      /**
+       * What the SWF may reach: "all" by default. What Flash refused under
+       * "internal" and "none" throws its SecurityErrors, #2146 and
+       * fscommand's #2149; an AIR application's is not asked. The hosts are
+       * the embedder's still: this keeps the SWF's calls from them.
+       */
+      allowNetworking?: AllowNetworking;
       /** Where to keep compiled modules across page loads: none by default (see ModuleCache). */
       moduleCache?: ModuleCache | null;
       decodeImage?: ImageDecode | null;
@@ -572,6 +608,13 @@ export class Scripting {
        * `decodeImage` of the host's own it means nothing.
        */
       imageDecoding?: ImageDecoding;
+      /**
+       * Decodes large JPEG XR files on threads of the host's, so that the
+       * movie plays on meanwhile; none by default, and the player then
+       * decodes them itself, as it does small ones. With a `decodeImage`
+       * of null, no image is decoded.
+       */
+      decodeJpegXr?: JpegXrDecode | null;
       screenCapabilities?: Partial<ScreenCapabilities>;
       /**
        * The host's full screen, which Stage.displayState asks for; none by
@@ -626,6 +669,7 @@ export class Scripting {
     this.trimTrailingHtmlBreak = options.trimTrailingHtmlBreak ?? false;
     this.timers = new Timers(this, options);
     this.decodeImage = imageDecoder(options);
+    this.jpegXr = new JpegXrThreads(this.decodeImage && (options.decodeJpegXr ?? null));
     this.externalInterface = options.externalInterface ?? null;
     const socket = options.socket;
     const secure = socket?.secure;
@@ -676,6 +720,7 @@ export class Scripting {
       this.code.recorder = new ModuleRecorder();
     }
     this.sendToUrl = options.sendToUrl ?? true;
+    this.allowNetworking = options.air ? "all" : (options.allowNetworking ?? "all");
     this.moduleCache = options.moduleCache ?? null;
     const fetch = options.fetch;
     this.fetch = fetch
@@ -715,6 +760,7 @@ export class Scripting {
     this.rt.anyBefore = (version) => this.code.anyBefore(version);
     // At any version (`swf-version-10-in-30`).
     this.rt.sealsArrays = true;
+    this.rt.anyVectorAlias = "";
     this.mainDomain = this.rt.childDomain(this.rt.root);
     this.codegen.reset(this.rt.apiVersion);
   }
@@ -1129,6 +1175,11 @@ export class Scripting {
    */
   frameScriptRegistered(clip: MovieClip, frame: number, had: boolean): void {
     frameScriptRegistered(this, clip, frame, had);
+  }
+
+  /** The script of the frame `clip` is on taken away, which the walk under way goes by still. */
+  frameScriptTaken(clip: MovieClip): void {
+    frameScriptTaken(this, clip);
   }
 
   /**

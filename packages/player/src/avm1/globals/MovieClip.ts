@@ -21,17 +21,18 @@ import {
   fieldOffset,
   MovieClip,
   parentage,
-  sinCos,
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
-import { apply, halfEven, invert, type Rect } from "../../display/geometry.js";
+import { apply, type Rect } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
 import {
   concatTwips,
   invertTwips,
+  pointerIn,
   rectTwips,
+  scalesForSize,
   type TwipsMatrix,
   toStageTwips,
   transformTwips,
@@ -42,7 +43,8 @@ import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
 import { drawingMethods } from "./drawing.js";
 import { type FilterFaces, filtersProperty } from "./filters.js";
-import { assignTransform, type GeomHost, makeGeom, transformOf } from "./geom.js";
+import { assignTransform, type GeomHost, transformOf } from "./geom.js";
+import { makeGeom } from "./geometry.js";
 import { formVars } from "./LoadVars.js";
 
 type Value = avm1.Value;
@@ -523,37 +525,9 @@ export const IDENTITY_COLOR = {
 /** The display properties by name in lower case, which they are found by in any case. */
 const BY_NAME = new Map(PROPERTIES.map(([name, p]) => [name, p]));
 
-/**
- * The pointer in `d`'s space, as Flash gives it (Ruffle's
- * local_mouse_position): through the matrix from `d`'s twips to the
- * screen's pixels (`pixelRatio` of them a stage pixel), whose translation
- * a matrix keeps whole, so a whole pixel, and back to whole twips, each
- * rounded half to even; where that matrix cannot be inverted, as for a
- * clip scaled to nothing, the pointer's pixels are taken as twips (the
- * corpus's `mouse_pos`).
- */
-function mouse(d: DisplayObject, movie: Movie): [number, number] {
-  const m = toStage(d, movie.root.parent);
-  const ratio = movie.pixelRatio;
-  const px = movie.mouseX * ratio;
-  const py = movie.mouseY * ratio;
-  const device = {
-    a: (m.a * ratio) / 20,
-    b: (m.b * ratio) / 20,
-    c: (m.c * ratio) / 20,
-    d: (m.d * ratio) / 20,
-    tx: halfEven(m.tx * ratio),
-    ty: halfEven(m.ty * ratio),
-  };
-  const back = invert(device);
-  if (back === null) {
-    return [halfEven(px) / 20, halfEven(py) / 20];
-  }
-
-  const x = back.a * px + back.c * py + halfEven(back.tx);
-  const y = back.b * px + back.d * py + halfEven(back.ty);
-  return [halfEven(x) / 20, halfEven(y) / 20];
-}
+/** The pointer in `d`'s space. */
+const mouse = (d: DisplayObject, movie: Movie): [number, number] =>
+  pointerIn(toStage(d, movie.root.parent), movie.mouseX, movie.mouseY, movie.pixelRatio);
 
 /** Preserve explicit percentages without a divide/multiply round trip; size setters supply factors. */
 function setScaleX(f: ClipNative, s: number, percent = s * 100): void {
@@ -567,11 +541,8 @@ function setScaleY(f: ClipNative, s: number, percent = s * 100): void {
 }
 
 /**
- * `_width` or `_height` set, as adl sets them: the bounds of the object's
- * own content turned by its rotation, with the sines its matrix has,
- * unscaled, in whole twips, are the base; the side set scales to the
- * value over its base, the other to its size now over its base, both
- * positive. A negative value changes nothing.
+ * `_width` or `_height` set, as adl sets them, by both scales
+ * (`scalesForSize`). A negative value changes nothing.
  */
 function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   if (value < 0) {
@@ -595,17 +566,10 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
     return;
   }
 
-  const r = twipsBounds(d, null);
-  const width = r === null ? 0 : r.xMax - r.xMin;
-  const height = r === null ? 0 : r.yMax - r.yMin;
-  const [sin, cos] = sinCos(d.rotation || 0).map(Math.abs);
-  const baseWidth = Math.round(cos * width + sin * height) / 20;
-  const baseHeight = Math.round(sin * width + cos * height) / 20;
-  const [w, h] = size(d);
-  const sx = baseWidth !== 0 ? (horizontal ? value : w) / baseWidth : 0;
-  const sy = baseHeight !== 0 ? (horizontal ? h : value) / baseHeight : 0;
-  setScaleX(f, sx);
-  setScaleY(f, sy);
+  const [sx, sy] = scalesForSize(d, value, horizontal);
+  d.setScales(sx, sy);
+  f.xscale = sx * 100;
+  f.yscale = sy * 100;
 }
 
 /** `d`'s bounds in twips, its own (`m` null) or through matrix `m`; null for an object with nothing in it. */
@@ -627,7 +591,7 @@ function pathProperty(face: ClipNative, name: string, version: number): Value | 
       return movie.faceOf(movie.rootOf(face.target)) ?? undefined;
     case "_parent": {
       const parent = movie.levelOf(face.target) !== null ? null : face.target.parent;
-      return parent === null ? undefined : (give(parent) ?? undefined);
+      return parent === null ? undefined : (give(scriptedAs(parent, version)) ?? undefined);
     }
     case "_global":
       return version >= 6 ? movie.realm.global : avm1.ABSENT;
@@ -663,6 +627,17 @@ export function nativeOf(d: DisplayObject): ClipNative | null {
   return native instanceof ClipNative ? native : null;
 }
 
+/** What `d` is to a script of `version`: up to SWF 5, whose only objects are clips, the clip it is in (Flash Player 32). */
+export function scriptedAs(d: DisplayObject, version: number): DisplayObject {
+  if (version <= 5) {
+    while (!(d instanceof MovieClip) && d.parent !== null) {
+      d = d.parent;
+    }
+  }
+
+  return d;
+}
+
 /** `d`'s AVM1 object for a script to keep: a reference to it keeps the path `d` has now (ClipNative.given). */
 export function give(d: DisplayObject): avm1.Avm1Object | null {
   const face = d.avm1;
@@ -685,6 +660,10 @@ export class ClipNative implements avm1.DisplayNative {
   yscale: number | null = null;
   /** A clip's own `_focusrect` from SWF 6, null for the stage's. */
   focusRect: boolean | null = null;
+  /** A clip's or a button's `tabIndex`, undefined for none. */
+  tabIndex: number | undefined = undefined;
+  /** Whether its `tabIndex` was read through the prototype's getter. */
+  tabIndexRead = false;
   given = false;
   remembered = 0;
   /** Whether the page has ever listened to it (listeners.ts). */
@@ -749,7 +728,7 @@ export class ClipNative implements avm1.DisplayNative {
     const child = childByName(this.target, name, version > 6);
     if (child !== null) {
       // An object without an AVM1 object of its own, a shape's, is its parent's.
-      return give(child) ?? give(this.target) ?? undefined;
+      return give(scriptedAs(child, version)) ?? give(this.target) ?? undefined;
     }
 
     if (magic) {
@@ -1031,6 +1010,54 @@ export function cacheAsBitmapProperty(
   });
   p.set = realm.method((self, args, version) => {
     targetOf(self)?.setCachedAsBitmap(avm1.toBoolean(args[0], version));
+    return undefined;
+  });
+}
+
+/**
+ * A clip's or a button's `tabIndex` on `proto`, of `flags`: the int of what
+ * was set, -2^31 for no number, and none where nothing or -1 was (Flash
+ * Player 32). One `rooted` holds of keeps what is set before it is first
+ * read as a plain value of its own: Flash ties a root to its prototype as
+ * something is first read through it (the corpus's
+ * tab_ordering_properties_tab_index_edge_case).
+ */
+export function tabIndexProperty(
+  realm: avm1.Realm,
+  proto: avm1.Avm1Object,
+  flags: number,
+  targetOf: (self: avm1.Avm1Object) => DisplayObject | null,
+  rooted: (d: DisplayObject) => boolean = () => false,
+): void {
+  const of = (self: avm1.Avm1Object) => {
+    const d = targetOf(self);
+    return d === null ? null : nativeOf(d);
+  };
+  const p = proto.define("tabIndex", undefined, flags);
+  p.get = realm.method((self) => {
+    const native = of(self);
+    if (native === null) {
+      return undefined;
+    }
+
+    native.tabIndexRead = true;
+    return native.tabIndex;
+  });
+  p.set = realm.method((self, args, version) => {
+    const target = targetOf(self);
+    const native = of(self);
+    if (target === null || native === null) {
+      return undefined;
+    }
+
+    if (!native.tabIndexRead && rooted(target)) {
+      self.define("tabIndex", args[0], 0);
+    } else {
+      const none = args[0] === undefined || args[0] === null;
+      const index = none ? -1 : castInt(avm1.toNumber(args[0], version));
+      native.tabIndex = index === -1 ? undefined : index;
+    }
+
     return undefined;
   });
 }
@@ -1384,10 +1411,10 @@ export function movieClipClass(movie: Movie): {
     const face = clip === null ? null : movie.faceOf(clip);
     return face === null ? undefined : transformOf(movie, face, version);
   });
-  transform.set = realm.method((self, args) => {
+  transform.set = realm.method((self, args, version) => {
     const clip = clipOf(self);
     if (clip !== null) {
-      assignTransform(clip, args[0]);
+      assignTransform(clip, args[0], version);
     }
 
     return undefined;
@@ -1402,6 +1429,13 @@ export function movieClipClass(movie: Movie): {
   blendModeProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
   cacheAsBitmapProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
   scrollRectProperty(movie, proto);
+  tabIndexProperty(
+    realm,
+    proto,
+    avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_6,
+    clipOf,
+    (d) => movie.levelOf(d) !== null,
+  );
   // A BitmapData, disposed or not, at a depth; anything else does nothing. pixelSnapping is
   // not read (Ruffle).
   method("attachBitmap", avm1.VERSION_8, (clip, args, version) => {

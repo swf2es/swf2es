@@ -1,6 +1,7 @@
 // flash.display.Graphics' readGraphicsData of drawings with lines
 // (ReadLines.as), as Flash Player 32's debug projector traces it: strokes,
-// where AIR gives their outlines (the player's read-graphics-data case).
+// where AIR gives their outlines (the player's read-graphics-data case); and
+// what it reports of lines (Strokes.as).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -14,6 +15,7 @@ import { Scripting } from "../../../../../../packages/player/dist/scripting.js";
 import { bare } from "../../../../../player/cases.ts";
 import { libraryAbcs } from "../../../../../player/libraries.ts";
 import { compiler } from "../../../../../player/scripts.ts";
+import { as3Traces } from "../../../../as3-traces.ts";
 
 // This file's own out directory: the other test files compile at the same time.
 const out = fileURLToPath(new URL("../../../../out/player-graphics/", import.meta.url));
@@ -116,4 +118,32 @@ test("in AIR readGraphicsData gives a line's outline as a fill", { skip }, async
       "two styles: solid ff 1.00, nonZero 12222 20,0,0,0,0,0.05,20,0.05,20,0, end, solid ff00 1.00, nonZero 1",
     ),
   );
+});
+
+test("a line widens bounds by whole pixels, a hairline by none, and a stroke's fill says which line it sets", {
+  skip,
+}, async () => {
+  assert.deepEqual(await as3Traces(import.meta.url, "Strokes"), [
+    "width NaN 10 40 40 40",
+    "width -1 10 40 40 40",
+    "width 0 10 40 40 40",
+    "width 0.5 10 40 40 40",
+    "width 0.75 9.5 41 41 40",
+    "width 1 9.5 41 41 40",
+    "width 1.5 9 42 42 40",
+    "width 2.5 9 42 42 40",
+    "width 3 8.5 43 43 40",
+    "stroke of null 40,40",
+    "stroke of solid 46,46",
+    "stroke of gradient 46,46",
+    "stroke of end 40,44",
+    "stroke of own 40,44",
+    "no data 0",
+    "color 0",
+    "alpha 0",
+    "ratio 0",
+    "color 1",
+    "alpha 1",
+    "ratio 1",
+  ]);
 });

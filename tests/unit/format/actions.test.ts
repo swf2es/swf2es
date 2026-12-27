@@ -4,6 +4,7 @@ import {
   type ActionBlock,
   ButtonCondition,
   ClipEvent,
+  clipActionsOffset,
   readActions,
   readButton,
   readPlace,
@@ -388,4 +389,25 @@ test("DoInitAction too short for its sprite id, and a tag cut by the file's end"
     list.blocks.map((b) => [b.owner.type, bytesOf(swf, b)]),
     [["frame", [0x96, 0x05, 0x00, 0x00, 0x61, 0x62]]],
   );
+});
+
+test("clipActionsOffset says where a placement's clip actions start, -1 without any", () => {
+  const swf = movie(6, [
+    w.place({ depth: 3, character: 5, name: "a" }),
+    w.place({
+      depth: 4,
+      character: 5,
+      name: "b",
+      clipActions: w.clipActions(6, [{ events: ClipEvent.load, actions: PLAY }]),
+    }),
+    w.showFrame(),
+    w.end(),
+  ]);
+  const places = swf.tags.filter((tag) => tag.code === tags.PlaceObject2);
+  assert.deepEqual(clipActionsOffset(swf.bytes, places[0]), { depth: 3, offset: -1 });
+
+  const { depth, offset } = clipActionsOffset(swf.bytes, places[1]);
+  assert.equal(depth, 4);
+  // CLIPACTIONS begins with a reserved 0, then all its events' flags.
+  assert.deepEqual([...swf.bytes.subarray(offset, offset + 6)], [0, 0, 1, 0, 0, 0]);
 });

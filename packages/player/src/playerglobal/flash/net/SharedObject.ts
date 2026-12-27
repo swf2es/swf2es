@@ -206,6 +206,7 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
     declare $saved: Uint8Array | null;
 
     static getLocal(name: Value, localPath: Value, secure: Value): Value {
+      s.checkNetworking("SharedObject.getLocal");
       if (name === null || name === undefined) {
         throw s.rt.error("TypeError", 2007, "name");
       }

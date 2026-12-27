@@ -35,13 +35,14 @@ import {
   scroll,
   threshold,
 } from "../../bitmap/ops.js";
-import { pixelRect, spanRect } from "../../bitmap/pixel-rect.js";
+import { NAN_EDGE, type PixelRect } from "../../bitmap/pixel-rect.js";
 import type { DisplayObject } from "../../display/display.js";
 import { BLEND_MODES } from "../../display/displayobject.js";
 import { pictureTaken } from "../../display/picture.js";
 import type { Drawer } from "../../hosts.js";
 import { filterRecordOf } from "./filters.js";
-import { colorValues, type GeomHost, makeGeom } from "./geom.js";
+import { colorValues, type GeomHost } from "./geom.js";
+import { makeGeom } from "./geometry.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -54,6 +55,8 @@ export interface BitmapHost extends GeomHost {
   readonly quality: string;
   /** The library's bitmap exported as `name`, as a new store; null where there is none. */
   libraryBitmap(name: string): BitmapStore | null;
+  /** What a path from the code's target names; null for nothing. */
+  resolve(value: Value, version: number): DisplayObject | null;
 }
 
 /** Each BitmapData's store, by its AVM1 object. */
@@ -93,39 +96,62 @@ function sizeValid(w: number, h: number, version: number): boolean {
   return w <= 0x6666666 && h <= 0x6666666 && w * h < 0x20000000;
 }
 
+/** A number's whole part as x87 stores it in an int: its least for NaN and a number past its range. */
+function int32(x: number): number {
+  return Math.abs(x) < 0x80000000 ? Math.trunc(x) : NAN_EDGE;
+}
+
 /**
- * A rectangle's own or inherited x, y, width and height as ints, clipped
- * as Flash clips, a negative size spanning back with `span`; null if one
- * is missing.
+ * `o`'s own `names` as numbers, null if one is not its own. They are read
+ * as stored: a getter is not called, and gives NaN (Flash Player 32).
  */
-function rectOf(o: Value, v: number, span = false, ints = true) {
+function ownNumbers(o: Value, names: readonly string[], v: number): number[] | null {
   if (!(o instanceof avm1.Avm1Object)) {
     return null;
   }
 
-  const names = ["x", "y", "width", "height"];
-  if (names.some((n) => !avm1.has(o, n, v))) {
-    return null;
+  const numbers: number[] = [];
+  for (const name of names) {
+    const p = o.own(name, v);
+    if (p === undefined) {
+      return null;
+    }
+
+    numbers.push(p.get === null ? avm1.toNumber(p.value, v) : Number.NaN);
   }
 
-  const [x, y, w, h] = names.map((n) => {
-    const d = avm1.toNumber(avm1.get(o, n, v), v);
-    return ints ? d | 0 : d;
-  });
-  return (span ? spanRect : pixelRect)(x, y, w, h);
+  return numbers;
 }
 
-/** A point's own x and y as ints, as hitTest takes them; null if either is not its own. */
-function ownPoint(o: Value, v: number): [number, number] | null {
-  if (
-    !(o instanceof avm1.Avm1Object) ||
-    o.own("x", v) === undefined ||
-    o.own("y", v) === undefined
-  ) {
+const POINT = ["x", "y"];
+const SIZE = ["width", "height"];
+const RECT = [...POINT, ...SIZE];
+
+/** The pixels from `at` as far as `size` reaches, `at` and their sum each an int: where from, and how many. */
+function extent(at: number, size: number, span: boolean): [number, number] {
+  const from = int32(at);
+  const to = int32(from + size);
+  return span && to < from ? [to, from - to] : [from, to - from];
+}
+
+/**
+ * A rectangle's own x, y, width and height as pixels, a negative size
+ * spanning back with `span`; null if one is missing.
+ */
+function rectOf(o: Value, v: number, span = false): PixelRect | null {
+  const r = ownNumbers(o, RECT, v);
+  if (r === null) {
     return null;
   }
 
-  return [avm1.toNumber(avm1.get(o, "x", v), v) | 0, avm1.toNumber(avm1.get(o, "y", v), v) | 0];
+  const [x, width] = extent(r[0], r[2], span);
+  const [y, height] = extent(r[1], r[3], span);
+  return { x, y, width, height };
+}
+
+/** An object's own x and y as ints, null if either is missing. */
+function ownPoint(o: Value, v: number): number[] | null {
+  return ownNumbers(o, POINT, v)?.map(int32) ?? null;
 }
 
 /** An alpha threshold: an int clamped to a byte. */
@@ -133,11 +159,9 @@ function threshold8(x: Value, v: number): number {
   return Math.max(0, Math.min(255, avm1.toNumber(x, v) | 0));
 }
 
-/** A point's x and y, truncated to ints. */
-function pointOf(o: Value, v: number): [number, number] {
-  const coord = (n: string) =>
-    Math.trunc(avm1.toNumber(o instanceof avm1.Avm1Object ? avm1.get(o, n, v) : undefined, v)) | 0;
-  return [coord("x"), coord("y")];
+/** A point's own x and y, (0, 0) if either is missing. */
+function pointOf(o: Value, v: number): number[] {
+  return ownPoint(o, v) ?? [0, 0];
 }
 
 /** A matrix's six fields as numbers, the identity's where it is none. */
@@ -339,7 +363,9 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       return 0;
     }
 
-    const d = displayOf(args[0]);
+    // A path names one from the code's target; a String object or a number none (Flash Player 32).
+    const path = args[0];
+    const d = typeof path === "string" && path !== "" ? host.resolve(path, v) : displayOf(path);
     if (d === null) {
       return -2;
     }
@@ -375,7 +401,6 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     scroll(store, avm1.toNumber(args[0], v) | 0, avm1.toNumber(args[1], v) | 0);
     return 0;
   });
-  // A filter's rect is not worked out yet (Ruffle's neither).
   // -1 for no rect, -2 for no filter object (adl).
   method("generateFilterRect", 2, (store, args, v) => {
     const r = rectOf(args[0], v);
@@ -403,9 +428,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       return -3;
     }
 
-    // Its rect's numbers as AS3's are, not as ints: an edge of NaN or of
-    // Infinity is refused as AS3 refuses it (adl).
-    const r = rectOf(args[1], v, false, false);
+    const r = rectOf(args[1], v);
     if (r === null) {
       return -4;
     }
@@ -659,7 +682,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       }
 
       const [sx, sy] = at ?? [0, 0];
-      const a2 = threshold8(args[4], v);
+      const a2 = given(args, 4) ? threshold8(args[4], v) : 1;
       const ox = sx - fx;
       const oy = sy - fy;
       return hitPixels(store, a1, ox, oy, other.width, other.height, other, a2);
@@ -670,13 +693,13 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       return -3;
     }
 
-    const field = (n: string) =>
-      second.own(n, v) === undefined ? null : avm1.toNumber(avm1.get(second, n, v), v) | 0;
-    const [x, y, w, h] = ["x", "y", "width", "height"].map(field);
-    if (x === null || y === null || (w === null) !== (h === null)) {
+    const point = ownPoint(second, v);
+    if (point === null) {
       return -3;
     }
 
+    const [x, y] = point;
+    const [w, h] = ownNumbers(second, SIZE, v)?.map(int32) ?? [null, null];
     const x0 = x - fx;
     const y0 = y - fy;
     return w === null ? hitPoint(store, a1, x0, y0) : hitPixels(store, a1, x0, y0, w, h ?? 1);

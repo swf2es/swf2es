@@ -15,6 +15,7 @@ import {
   readStaticText,
   readSwf,
   readSymbolClass,
+  readVideoFrame,
   readVideoStream,
   scanShape,
   tags,
@@ -219,6 +220,30 @@ test("DefineVideoStream gives the display size in pixels and both video flags", 
     smoothing: true,
     codec: 4,
   });
+});
+
+test("VideoFrame gives its stream, its number and the rest of the tag as the frame", () => {
+  const swf = readSwf(
+    w.swf({
+      width: 10,
+      height: 10,
+      frameCount: 1,
+      tags: [
+        w.videoFrame(512, 258, Uint8Array.of(1, 2, 3)),
+        w.videoFrame(512, 0, new Uint8Array(0)),
+        w.showFrame(),
+        w.end(),
+      ],
+    }),
+  );
+
+  assert.equal(swf.tags[0].code, tags.VideoFrame);
+  assert.deepEqual(readVideoFrame(swf.bytes, swf.tags[0]), {
+    id: 512,
+    frame: 258,
+    data: Uint8Array.of(1, 2, 3),
+  });
+  assert.deepEqual(readVideoFrame(swf.bytes, swf.tags[1]).data, new Uint8Array(0));
 });
 
 test("places, removes, sprites, scaling grids and symbols read as written", () => {

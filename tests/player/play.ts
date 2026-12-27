@@ -3,7 +3,16 @@
 // both: what its scripts are given, the order of a frame's steps and the
 // end of a run. Neither the DOM nor node is used here, so that both can
 // import it.
-import { definesInput, fileAttributes, isAs3, readActions, type Swf, tags } from "@swf2es/format";
+import {
+  definesImports,
+  definesInput,
+  definesSound,
+  fileAttributes,
+  isAs3,
+  readActions,
+  type Swf,
+  tags,
+} from "@swf2es/format";
 import type { Avm1Options, Player, Scripting } from "@swf2es/player";
 
 type ScriptingOptions = NonNullable<ConstructorParameters<typeof Scripting>[1]>;
@@ -51,16 +60,20 @@ async function collect(): Promise<void> {
 /**
  * Whether `swf` is played with a Scripting, as the web element decides: an
  * AS3 SWF with code, or with no code but buttons or fields that need its
- * VM for their input.
+ * VM for their input, or sounds or imports, which a movie plays and loads.
  */
 export function playsAvm2(swf: Swf): boolean {
   const code = swf.tags.some((t) => t.code === tags.DoABC || t.code === tags.DoABC2);
-  return isAs3(swf) && (code || definesInput(swf));
+  return isAs3(swf) && (code || needsMovie(swf));
 }
 
-/** Whether `swf` is played with an Avm1: an AVM1 SWF with actions, or with buttons or fields. */
+/** Whether `swf` is played with an Avm1: an AVM1 SWF with actions, or with what needs its movie. */
 export function playsAvm1(swf: Swf): boolean {
-  return !isAs3(swf) && (readActions(swf).blocks.length > 0 || definesInput(swf));
+  return !isAs3(swf) && (readActions(swf).blocks.length > 0 || needsMovie(swf));
+}
+
+function needsMovie(swf: Swf): boolean {
+  return definesInput(swf) || definesSound(swf) || definesImports(swf);
 }
 
 /**
@@ -68,7 +81,7 @@ export function playsAvm1(swf: Swf): boolean {
  * it: localWithNetwork if its FileAttributes ask for the network, else
  * localWithFile.
  */
-function localSandbox(bytes: Uint8Array): string {
+export function localSandbox(bytes: Uint8Array): string {
   return fileAttributes(bytes) & 0x01 ? "localWithNetwork" : "localWithFile";
 }
 
@@ -151,7 +164,8 @@ export function avm1Options(
  * error nothing caught: a run ends after the frame it came in. A frame
  * whose System.gc asked for a collection (`collections`) has it before
  * the next. The last frame's loads are answered `loadRounds` times over,
- * what the ones before them asked for among them.
+ * what the ones before them asked for among them; with `eachFrame`, for
+ * a run whose frames play recorded input, every frame's are, before it.
  */
 export async function playFrames(
   player: Player,
@@ -161,7 +175,19 @@ export async function playFrames(
   collections: Collections,
   loadRounds: number,
   frameDone: (frame: number) => void,
+  eachFrame = false,
 ): Promise<void> {
+  const answerLoads = async () => {
+    for (let round = 0; scripting && round < loadRounds; round++) {
+      await scripting.settled();
+      for (const end of scripting.loads.completeLoads()) {
+        end();
+      }
+
+      stop();
+    }
+  };
+
   for (let frame = 1; frame <= frames; frame++) {
     if (frame > 1) {
       // What a frame asked to load is linked between frames, as in a browser's.
@@ -182,19 +208,16 @@ export async function playFrames(
       stop();
     }
 
+    if (eachFrame) {
+      await answerLoads();
+    }
+
     frameDone(frame);
   }
 
   // What the last frame asked to load comes after it, as Ruffle's test runner runs a tick's
   // loads before the tick ends; the frames before had theirs as the next began.
-  for (let round = 0; scripting && round < loadRounds; round++) {
-    await scripting.settled();
-    for (const end of scripting.loads.completeLoads()) {
-      end();
-    }
-
-    stop();
-  }
+  await answerLoads();
 
   // An AVM1 movie's last frame had its first answers above.
   for (let round = 1; player.avm1 && round < loadRounds; round++) {

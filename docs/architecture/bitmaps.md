@@ -869,9 +869,9 @@ and leaves the line as it was for arrays that would draw nothing.
 
 ## PNG
 
-`encode` writes a PNG as Flash does: IHDR, one IDAT and IEND, RGBA for a
-transparent bitmap and RGB for an opaque one, each colour divided out of
-alpha as floor(c · 256 / a) up to 255, Flash's encoder's own rule, which
+`encode` writes a PNG as Flash does: IHDR, one IDAT and IEND, RGB where
+every pixel written is opaque and RGBA where one is not, each colour
+divided out of alpha as floor(c · 256 / a) up to 255, Flash's encoder's own rule, which
 adl showed for every alpha and value and which is not `getPixel32`'s.
 Only what the file decodes to is Flash's: `fastCompression` filters no
 row and deflates at level 1, as Flash does; otherwise each row takes the
@@ -880,8 +880,8 @@ filter whose output sums smallest, libpng's heuristic, deflated at level
 about 120) and 520 ms otherwise (Flash 2.7 s), at 1% more bytes than
 level 9. The rect is rounded and clipped as other methods' are, and an
 empty one is ArgumentError 2006; a null rect or compressor is TypeError
-2007, a compressor not an encoder's options ArgumentError 2004; the file
-goes into the ByteArray given, from its position, or a new one. The
+2007 before that, a compressor not an encoder's options ArgumentError
+2004 after it; the file goes into the ByteArray given, from its position, or a new one. The
 `bitmap-encode` case traces the file and each refusal under adl; fast
 compression's file is Flash's byte for byte, as it is deflated
 by zlib itself. `getPixels` and
@@ -938,7 +938,9 @@ the unit tests, the files are within 10 of what Flash drew of its own.
 A Loader takes a JPEG XR file as it takes a PNG, its `contentType`
 "image/jpegxr" (Flash Player 32 and adl alike). No browser decodes one, so
 the player does, with jxrlib (`decodeJpegXr`), whatever decoder the host
-has. 24bppBGR, 24bppRGB (read as BGR's order, as in Flash) and 32bppBGR
+has; a large one on a thread of the host's where it gives one, which
+runs the same code (`jpegxr-file.ts`, `jpegxr-thread.ts`), so the pixels
+are the same ([loading.md](loading.md#large-jpeg-xr-images)). 24bppBGR, 24bppRGB (read as BGR's order, as in Flash) and 32bppBGR
 are opaque bitmaps; 32bppPBGRA's pixels are the store's as they are, and
 32bppBGRA's are premultiplied as a PNG's. A file whose directory is whole
 but whose image is cut short, or of another pixel format, completes its
@@ -982,6 +984,101 @@ bitmap, at least under Wine; the 32-bit adl.exe does not. The
 `bitmap-encode-jpegxr` case traces the files and the refusals under adl,
 and `tests/unit/player/bitmap/jpegxr.test.ts` holds the files to Flash's
 and decodes them through jxrlib's decoder.
+
+## Embedded video
+
+A DefineVideoStream's pictures are VideoFrame tags of the SWF's own
+timeline, and a placed Video shows the one its place's `ratio` names, in
+AS3 and AVM1 alike. Sorenson H.263 (codec 2), VP6 (4) and VP6 with alpha
+(5) are decoded; a stream of another codec shows nothing. FLV files,
+`NetStream` and `StageVideo` are not played.
+
+**Reading.** `readLibrary` keeps each stream's frames by number as it reads
+the SWF (`VideoCharacter.frames`), wherever their tags are. Flash has those
+of a later frame of the root only once the playhead has been there, which a
+SWF whose video plays from the start does not notice.
+
+**Decoding** is `@swf2es/native/video`'s
+([the module](../../packages/native/README.md#video)), loaded with a SWF's
+images before its first frame (`decodeImages`), and only for one that has
+frames to decode. `media/embedded-video.ts` picks what to decode:
+
+- A video on the stage has a decoder of its own (`Playback`), as two of one
+  stream may be at different frames. One that a loop places anew takes over
+  the decoder of the one before it.
+- A frame is decoded as its picture is first asked for, by the renderer, a
+  mask, a hit test or a script, and once: from the last key frame at or
+  before it, or on from the decoder's own. A droppable frame on the way is
+  passed over, as nothing builds on it.
+- A video that plays unseen, hidden or in a page that is not drawn, is
+  decoded a frame for each it goes on once it is 30 behind, unless a key
+  frame is nearer, so that showing it is no long pause.
+- A decoder whose video has been off the stage for 60 frames is closed, and
+  all of the player's are with `destroy()`. Asked again, such a video is
+  decoded again.
+
+It runs on the page's own thread, as the picture a script or a hit test
+reads in a frame must be there in that frame, and a worker would show each a
+frame late. What that costs, in ms a frame with its colours, in node on a
+2023 laptop (i9-13900H, 2026-12-27), one after another / at 30 frames a
+second, between which the CPU clocks down. The VP6 streams' vectors and
+coefficients are random, more work than a film's:
+
+| picture | Sorenson | VP6 | VP6 with alpha |
+| --- | --- | --- | --- |
+| 320 by 240 | 0.8 / 3.5 | 1.1 / 1.3 | 2.8 / 5.8 |
+| 640 by 480 | 2.5 / 8.2 | 4.1 / 10.8 | 6.6 / 15.0 |
+| 1280 by 720 | 6.7 / 15.4 | 13.0 / 16.5 | 19.3 / 20.0 |
+
+In Chrome, at 30 frames a second, a whole frame of a SWF that is a 640 by 480
+Sorenson video takes 6 ms, and of 1280 by 720 15 ms, with none dropped; the upload is
+0.4 ms of the latter.
+
+**Broken streams.** A frame that does not decode leaves the last picture; one
+whose header cannot be read shows nothing, and the next goes on. Flash
+decodes a key frame whose data is damaged as far as it can, where here the
+last picture stays. A frame of more than 4096 pixels either way is refused
+before any memory is taken for it. Should the module trap, its instance is
+gone with every decoder in it: each video starts again from its last key
+frame in a new one, without the frame that trapped, and a stream that traps
+three times keeps the picture it had.
+
+**On the stage** a picture is a texture of its own, uploaded when it changed
+and drawn into the Video's box, whatever its own size. `BitmapData.draw`,
+the CPU's drawer and hit tests take the same premultiplied pixels.
+
+What Flash does, measured in Flash Player 32 and adl, and drawn by the
+`embedded-video` cases:
+
+- The ratio wraps at the stream's frame count. A frame that is missing or
+  empty shows the last one before it; with no key frame at or before it,
+  nothing is decoded and what was shown stays.
+- `videoWidth` and `videoHeight` (AVM1's `width` and `height`) are the
+  picture's size, not the box's.
+- `smoothing` and `deblocking` belong to the stream: set on one Video, all of
+  its videos tell the new value. Deblocking, from 0 to 7, filters the pictures
+  shown after it is set, and never the first one a video shows nor the first
+  after it goes back, which are filtered as the frame itself says. A Video is
+  drawn smoothed, while its stream is, only if it was placed when the
+  stream was or was once set so itself.
+- AS3's `clear()` and `attachCamera(null)` leave a stream's picture; AVM1's
+  `clear()` takes it away until the next frame.
+- A Video put at a fraction of a pixel stays there, where a Bitmap is moved
+  onto whole ones.
+- VP6 is coded in whole blocks of 16 pixels: a picture is cut to the stream's
+  size, from its top left, and that is its `videoWidth` and `videoHeight`. One
+  smaller than its stream is black, or with alpha nothing. The size to display
+  that a VP6 key frame has as well, and the levels of deblocking, change
+  nothing.
+- A Video with alpha is hit, and masks, over the whole of its box.
+
+Unsmoothed and enlarged, Flash samples brightness and colour apart, each of
+its own nearest texel, so that a texel's edges are coloured a pixel off;
+here a picture is sampled whole. With alpha, and in the last column of a VP6
+picture without, Flash limits luma to 16 to 235 and chroma to 16 to 240
+before it converts them, which the decoders do not: some dark pixels of a
+video with alpha are up to 12 of 255 brighter there. AVM1's `attachVideo` with a `NetStream`
+empties a stream's Video in Flash and does nothing here.
 
 ## Pixel Bender
 

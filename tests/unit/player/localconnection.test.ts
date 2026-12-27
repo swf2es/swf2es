@@ -36,23 +36,121 @@ trace(s.send("_copy","send") + " " + s.send("", "take") + " " + s.send(3,"take")
   played.player.destroy();
 });
 
-test("an XML takes a place among a message's references below an object alone, as Flash Player 32's", async () => {
+test("an XML takes a place among a message's references, the last argument written first, and none as it is read", async () => {
   // Flash Player 32, AVM1 to AVM1: an object sent twice after an XML argument arrives as
   // itself; after an XML property, the reference lands one object on, as AVM1's reader counts
   // no XML where the writer did (the corpus's amf0_serde_suite's ref_*_is_exact: false).
+  // A reference to nothing read is undefined, or as an argument what is in the one after it
+  // (its localconnection_xml_reference_slot_behavior).
   const played = await play(
     `var r=new LocalConnection(); var s=new LocalConnection();
 r.top=function(x,a,b) {trace("top " + x.firstChild.nodeName + " " + a.v + " " + b.v + " " + (a==b));};
 r.nest=function(p) {trace("nest " + p.c.v);};
+r.one=function(p) {trace("one " + p.a.firstChild.nodeName + " " + p.b);};
+r.before=function(p,x) {trace("before " + (p.a===p) + " " + x);};
+r.after=function(x,p) {trace("after " + (x===p) + " " + p.a);};
+r.twice=function(x,y) {trace("twice " + x + " " + (x===y));};
 r.connect("_xml");
 var o={v:1}; var o2={v:2};
 trace(s.send("_xml","top",new XML("<root/>"),o,o));
 var p=new Object(); p.x=new XML("<root/>"); p.a=o; p.b=o2; p.c=o;
-s.send("_xml","nest",p);`,
+s.send("_xml","nest",p);
+var x=new XML("<root/>"); var q=new Object(); q.a=x; q.b=x;
+s.send("_xml","one",q); s.send("_xml","before",q,x); s.send("_xml","after",x,q); s.send("_xml","twice",x,x);`,
   );
   assert.deepEqual(take(played), ["true"]);
   await played.deliver();
-  assert.deepEqual(take(played), ["top root 1 1 true", "nest 2"]);
+  assert.deepEqual(take(played), [
+    "top root 1 1 true",
+    "nest 2",
+    "one root undefined",
+    "before true <root />",
+    "after true <root />",
+    "twice <root /> true",
+  ]);
+  played.player.destroy();
+});
+
+test("a message's dates and XML are of the classes _global names, a script's constructors run after the method", async () => {
+  // The corpus's localconnection_deserialize_* and localconnection_xml_unavailable.
+  const send = 's.send("_c","take",{a:new D(1),b:new D(2)},new D(3),x);';
+  const cases: [string, string, string[]][] = [
+    [
+      // One lookup a date, a getter's, the last argument's first.
+      `function S(){n++;this.n=n;trace("new "+this.v+" "+arguments.length);} S.prototype.k="s";
+add.call(_global,"Date",function(){trace("get");return S;},null);`,
+      "o.a.v='a';o.b.v='b';d.v='d';trace(o.a.k+o.a.n+(o.a.getTime==undefined));",
+      ["get", "get", "get", "sundefinedtrue", "new a 0", "new b 0", "new d 0"],
+    ],
+    [
+      // One that throws ends those left, and is told as undefined.
+      'function S(){n++;trace(n);if(n==2){__op("Throw","x");}} _global.Date=S;',
+      "",
+      ["1", "2", "Warning: Uncaught exception, undefined"],
+    ],
+    [
+      'function S(){trace("new");} _global.Date=S;',
+      '__op("Throw","m");',
+      ["Warning: Uncaught exception, m"],
+    ],
+    ["_global.Date={};", "trace(o.a+' '+d);", ["undefined undefined"]],
+    [
+      "_global.Date=S;add.call(_global,'Date',function(){__op('Throw','g');},null);",
+      "trace(o.a+' '+d);",
+      [...new Array(3).fill("Warning: Uncaught exception, g"), "undefined undefined"],
+    ],
+    [
+      "_global.Date=flash.filters.BlurFilter;",
+      "trace(o.a.blurX+' '+D.prototype.getTime.call(d));",
+      ["4 undefined"],
+    ],
+    ["ASSetPropFlags(_global,'Date',0x4000);", "trace(D.prototype.getTime.call(d));", ["3"]],
+    [
+      "_global.XML=undefined;",
+      "trace(typeof y+' '+(y instanceof X)+' '+y.toString+' '+y.firstChild);",
+      ["object false undefined undefined"],
+    ],
+    [
+      "function S(){trace('new');} S.prototype={k:1,__proto__:X.prototype}; _global.XML=S;",
+      "trace(y.k+' '+y);",
+      ["1 <a />"],
+    ],
+  ];
+  for (const [change, body, expected] of cases) {
+    const played = await play(
+      `var D=Date; var X=XML; var x=new XML("<a/>"); var n=0; var add=Object.prototype.addProperty;
+var r=new LocalConnection(); var s=new LocalConnection(); r.connect("_c"); r.take=function(o,d,y){${body}}; ${change} ${send}`,
+      { warnings: true },
+    );
+    take(played);
+    await played.deliver();
+    assert.deepEqual(take(played), expected, change);
+    played.player.destroy();
+  }
+});
+
+test("an XML whose attribute's toString throws is sent whole, no script called after, then the throw goes on", async () => {
+  // The corpus's localconnection_serialize_strict_array_xml_stringification_error, an XMLNode
+  // that is no document undefined (its localconnection_serialize_xml_node).
+  const played = await play(
+    `var r=new LocalConnection(); var s=new LocalConnection(); r.connect("_x");
+r.take=function(a,b,c){trace(a);trace(b);trace(c);};
+var o=new Object(); o.toString=function(){trace("o");return "o";}; var t=new Object(); t.toString=function(){trace("t");__op("Throw","e");};
+var a=new XML("<a/>"); var b=new XML("<b/>");
+a.firstChild.attributes.o=o; a.firstChild.attributes.p=[1,2]; a.firstChild.attributes.q=new Object(); a.firstChild.attributes.r="r";
+b.firstChild.attributes.t=t; b.firstChild.attributes.f=o;
+s.send("_x","take",a,b,new XMLNode(1,"c")); trace("not run");`,
+    { warnings: true },
+  );
+  await played.deliver();
+  assert.deepEqual(take(played), [
+    "o",
+    "t",
+    "Warning: Uncaught exception, e",
+    '<a r="r" q="[object Object]" p="1,2" o="[type Object]" />',
+    '<b f="o" t="[type Object]" />',
+    "undefined",
+  ]);
   played.player.destroy();
 });
 

@@ -286,6 +286,8 @@ export class RenderView implements Drawer {
   moved = new Float64Array(6);
   /** @internal What turns and mirrors stretched lines into place (stretchRow), its row made from it. */
   readonly turn = new Float64Array(6);
+  /** @internal How far from its mesh's texels a gradient is read (pixel-corners.ts, readsElsewhere). */
+  readonly corner = new Float64Array(2);
   /** @internal The line cache's key for a layer's lines (LineCache.take). */
   readonly lineKey = new Float64Array(5);
   /** @internal What a text's items leave out, filled again for each text the walk draws. */

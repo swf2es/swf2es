@@ -3,7 +3,7 @@
 // @swf2es/render's ramps.ts builds from a record of them, on the GPU and
 // the CPU alike (rampRecord, ramp). A pixel takes a linear gradient's entry
 // floor(256 * t), t its place along the gradient at the pixel's top left
-// corner, not its centre: x across the gradient square for a linear one,
+// corner, not its centre (scene/pixel-corners.ts): x across the gradient square for a linear one,
 // the distance out from the focal point to the circle for a radial one,
 // whose entry is rounded instead (radialIndex), the last stop at a focal
 // point off the centre itself. Pad clamps t, repeat wraps it, and reflect

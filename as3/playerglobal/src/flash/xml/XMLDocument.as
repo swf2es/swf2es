@@ -136,11 +136,27 @@ package flash.xml
 			return new XMLNode(XMLNodeType.TEXT_NODE, text);
 		}
 
+		// The document's own name and attributes are not written, and one of no
+		// children is "<>", as Flash Player 32 writes it.
 		override public function toString():String
 		{
-			const declaration:String = xmlDecl != null ? String(xmlDecl) : "";
-			const doctype:String = docTypeDecl != null ? String(docTypeDecl) : "";
-			return declaration + doctype + super.toString();
+			var result:String = xmlDecl != null ? String(xmlDecl) : "";
+			if (docTypeDecl != null)
+			{
+				result += String(docTypeDecl);
+			}
+
+			if (!hasChildNodes())
+			{
+				return result + "<>";
+			}
+
+			for (var child:XMLNode = firstChild; child != null; child = child.nextSibling)
+			{
+				result += child.toString();
+			}
+
+			return result;
 		}
 	}
 }

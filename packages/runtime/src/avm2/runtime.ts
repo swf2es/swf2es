@@ -306,6 +306,8 @@ export class Runtime {
    * Player and AIR do of no version.
    */
   sealsArrays: boolean;
+  /** What AMF names the elements of a Vector.<*>: Flash Player and AIR nothing, so that it reads as an Object's. */
+  anyVectorAlias = "*";
   /** See RuntimeOptions.apiVersion. */
   readonly apiVersion: number;
   /** The versions of a name user code makes from a string (publicQname): the one list, made once. */
@@ -906,7 +908,7 @@ export class Runtime {
   findDef(mn: Multiname): AsObject {
     const script = this.definingScript(mn);
     if (!script) {
-      throw this.error("ReferenceError", 1065, mn.toString());
+      throw this.error("ReferenceError", 1065, mn.errorName);
     }
 
     const g = this.initScript(script);
@@ -1039,7 +1041,7 @@ export class Runtime {
     }
 
     if (strict) {
-      throw this.error("ReferenceError", 1065, mn.toString());
+      throw this.error("ReferenceError", 1065, mn.errorName);
     }
 
     return global;
@@ -1489,7 +1491,7 @@ export class Runtime {
     throw this.error(
       "ReferenceError",
       name === null && nsset ? 1081 : 1069,
-      mn.name ?? "*",
+      mn.errorName,
       traits.errorName,
     );
   }
@@ -1928,10 +1930,10 @@ export class Runtime {
           return o[slot];
         }
 
-        throw this.error("ReferenceError", 1077, mn.name ?? "*", traits.errorName);
+        throw this.error("ReferenceError", 1077, mn.errorName, traits.errorName);
       }
       default:
-        throw this.error("ReferenceError", 1077, mn.name ?? "*", traits.errorName);
+        throw this.error("ReferenceError", 1077, mn.errorName, traits.errorName);
     }
   }
 
@@ -2063,7 +2065,7 @@ export class Runtime {
       switch (b & 7) {
         case BIND_Const:
           if (!init) {
-            throw this.error("ReferenceError", 1074, mn.name ?? "*", traits.errorName);
+            throw this.error("ReferenceError", 1074, mn.errorName, traits.errorName);
           }
           o[slotKey(id)] = this.coerce(v, traits.slotType(id));
           return;
@@ -2075,9 +2077,9 @@ export class Runtime {
           (traits.proto[untypedSetKey(id + 1)] ?? traits.proto[methodKey(id + 1)]).call(o, v);
           return;
         case BIND_Method:
-          throw this.error("ReferenceError", 1037, mn.name ?? "*", traits.errorName);
+          throw this.error("ReferenceError", 1037, mn.errorName, traits.errorName);
         default:
-          throw this.error("ReferenceError", 1074, mn.name ?? "*", traits.errorName);
+          throw this.error("ReferenceError", 1074, mn.errorName, traits.errorName);
       }
     }
 
@@ -2102,7 +2104,7 @@ export class Runtime {
       }
     }
 
-    throw this.error("ReferenceError", 1056, mn.name ?? "*", traits.errorName);
+    throw this.error("ReferenceError", 1056, mn.errorName, traits.errorName);
   }
 
   initProperty(o: Value, mn: Multiname, v: Value): void {
@@ -2121,7 +2123,7 @@ export class Runtime {
 
     // A primitive's property cannot be deleted, as MethodEnv's delproperty has it.
     if (typeof o !== "object" || o instanceof Namespace) {
-      throw this.error("ReferenceError", 1120, mn.name ?? "*", this.traitsOf(o).errorName);
+      throw this.error("ReferenceError", 1120, mn.errorName, this.traitsOf(o).errorName);
     }
 
     // E4X 11.3.1: delete x[list] is a TypeError, as in delete x.a.(b == 1).
@@ -2789,7 +2791,7 @@ export class Runtime {
     }
 
     if (b === 0) {
-      throw this.error("ReferenceError", 1070, mn.name ?? "*", traits.errorName);
+      throw this.error("ReferenceError", 1070, mn.errorName, traits.errorName);
     }
 
     r = this.callValue(this.getBound(o, traits, b, mn), o, args, mn);
@@ -2800,7 +2802,7 @@ export class Runtime {
     const traits: Traits = sup.$it;
     const b = traits.find(mn);
     if (b === 0) {
-      throw this.error("ReferenceError", 1069, mn.name ?? "*", traits.errorName);
+      throw this.error("ReferenceError", 1069, mn.errorName, traits.errorName);
     }
 
     return this.getBound(o, traits, b, mn);
@@ -2819,11 +2821,11 @@ export class Runtime {
         o[slotKey(id)] = this.coerce(v, traits.slotType(id));
         return;
       case BIND_Method:
-        throw this.error("ReferenceError", 1037, mn.name ?? "*", traits.errorName);
+        throw this.error("ReferenceError", 1037, mn.errorName, traits.errorName);
       case 0:
-        throw this.error("ReferenceError", 1056, mn.name ?? "*", traits.errorName);
+        throw this.error("ReferenceError", 1056, mn.errorName, traits.errorName);
       default:
-        throw this.error("ReferenceError", 1074, mn.name ?? "*", traits.errorName);
+        throw this.error("ReferenceError", 1074, mn.errorName, traits.errorName);
     }
   }
 
@@ -3209,7 +3211,7 @@ export class Runtime {
     if (cls === null || cls === undefined || !cls.$it) {
       cls = this.defining.get(ref.ns.uri ? `${ref.ns.uri}::${ref.name}` : ref.name);
       if (!cls) {
-        throw this.error("ReferenceError", 1065, ref.name);
+        throw this.error("ReferenceError", 1065, mn.errorName);
       }
 
       // Not kept: the class is not yet where its name will find it.
@@ -3276,7 +3278,7 @@ export class Runtime {
   private typeNamed(mn: Multiname): Value {
     const script = this.findScript(mn, true);
     if (!script) {
-      throw this.error("ReferenceError", 1065, mn.toString());
+      throw this.error("ReferenceError", 1065, mn.errorName);
     }
 
     return this.getProperty(this.initScript(script), mn);
@@ -3469,7 +3471,7 @@ export class Runtime {
     // The verifier can also see a class of the ABC's own that no script exports.
     const ns = findDefinition(domain, mn, true)?.ns ?? mn.namespaces[0];
     if (!ns || mn.name === null) {
-      throw this.error("ReferenceError", 1065, mn.toString());
+      throw this.error("ReferenceError", 1065, mn.errorName);
     }
 
     return new ClassRef(ns, mn.name, domain);

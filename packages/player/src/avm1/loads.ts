@@ -17,6 +17,7 @@ import { readSwf, type Swf } from "@swf2es/format";
 import type { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, type ImageDecode, imageFormat } from "../bitmap/images.js";
+import type { JpegXrThreads } from "../bitmap/jpegxr.js";
 import { BitmapObject, type DisplayObject, EMPTY_TIMELINE, MovieClip } from "../display/display.js";
 import {
   type BitmapPixels,
@@ -54,6 +55,7 @@ type Arrival =
 async function arrive(
   result: FetchResult,
   decode: ImageDecode | null,
+  jpegXr: JpegXrThreads,
   deviceFonts?: DeviceFontProvider,
 ): Promise<Arrival> {
   const bytes = result.bytes;
@@ -64,7 +66,7 @@ async function arrive(
 
   const format = imageFormat(bytes);
   if (format !== null) {
-    const pixels = await decodeImageFile(bytes, format, decode);
+    const pixels = await decodeImageFile(bytes, format, decode, jpegXr);
     return { type: "image", pixels, size: bytes.length, status };
   }
 
@@ -192,6 +194,7 @@ export class MovieLoads {
   constructor(
     private readonly movie: Avm1,
     private readonly decodeImage: ImageDecode | null,
+    private readonly jpegXr: JpegXrThreads,
   ) {}
 
   /**
@@ -297,7 +300,7 @@ export class MovieLoads {
           load.url = result.url;
         }
 
-        const a = await arrive(result, this.decodeImage, this.movie.deviceFonts);
+        const a = await arrive(result, this.decodeImage, this.jpegXr, this.movie.deviceFonts);
         if (a.type !== "swf") {
           return a;
         }

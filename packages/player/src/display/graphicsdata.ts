@@ -26,6 +26,7 @@ import {
   type Path,
   type ShapeLayer,
   type Winding,
+  wholeWidth,
 } from "./shapes.js";
 import type { BitmapCharacter } from "./timeline.js";
 
@@ -344,13 +345,6 @@ function bent(segments: Segment[]): boolean {
   }
 
   return false;
-}
-
-/** A line's width as Flash reads it back, a whole pixel, half to even: under one a hairline's, 0. */
-function wholeWidth(line: Line): number {
-  const pixels = line.width / TWIPS;
-  const whole = Math.round(pixels);
-  return Math.abs(pixels % 1) === 0.5 && whole % 2 ? whole - 1 : whole;
 }
 
 /** How much wider `m` makes a line that scales both ways. */

@@ -59,9 +59,11 @@ package flash.xml
 			return _children;
 		}
 
+		// By firstChild, as toString() reads the children by their siblings: what a
+		// script does to childNodes' Array changes neither (Flash Player 32).
 		public function hasChildNodes():Boolean
 		{
-			return _children.length > 0;
+			return firstChild != null;
 		}
 
 		public function cloneNode(deep:Boolean):XMLNode
@@ -280,7 +282,7 @@ package flash.xml
 		{
 			if (nodeType != XMLNodeType.ELEMENT_NODE)
 			{
-				return escapeXML(nodeValue);
+				return nodeValue != null ? escapeXML(nodeValue) : "";
 			}
 
 			var result:String = "";
@@ -300,9 +302,9 @@ package flash.xml
 				{
 					result += ">";
 				}
-				for (var j:int = 0; j < childNodes.length; j++)
+				for (var child:XMLNode = firstChild; child != null; child = child.nextSibling)
 				{
-					result += childNodes[j].toString();
+					result += child.toString();
 				}
 				if (nodeName != null)
 				{

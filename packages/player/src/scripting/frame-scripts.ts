@@ -87,6 +87,7 @@ export function runFrameScripts(s: Scripting, root: DisplayObject, settled = -1)
       }
 
       s.lostScripts.length = 0;
+      s.takenScripts.clear();
       s.lateRuns.clear();
       s.lateTotal = 0;
     }
@@ -243,7 +244,8 @@ function runClipScript(s: Scripting, o: MovieClip): void {
  * A script registered for the frame a clip is on: while frame scripts
  * run, it runs after the walk of their round, in the order such scripts
  * were registered, though the clip's frame ran one already (lateScripts);
- * else it runs in the next round, again (`late-scripts`).
+ * else it runs in the next round, again (`late-scripts`). `had`: the frame
+ * had a script already.
  */
 export function frameScriptRegistered(
   s: Scripting,
@@ -265,13 +267,21 @@ export function frameScriptRegistered(
     return;
   }
 
-  // A clip due with no script as the walk began runs none in it.
-  if (!had && clip.scriptedFrame !== frame) {
+  // A clip due with no script as the walk began runs none in it; one a frame script
+  // took the script from since runs the new one.
+  if (!had && clip.scriptedFrame !== frame && s.takenScripts.get(clip) !== frame) {
     clip.scriptHeld = true;
   }
 
   s.lateScripts.push(clip);
   scriptWork.changes++;
+}
+
+/** The script of the frame a clip is on taken away: while frame scripts run, the walk goes by it still. */
+export function frameScriptTaken(s: Scripting, clip: MovieClip): void {
+  if (s.scriptDepth > 0) {
+    s.takenScripts.set(clip, clip.currentFrame);
+  }
 }
 
 /**

@@ -177,7 +177,8 @@ export function setProperty(
   }
 
   if (i >= 0) {
-    cx.host.objectOf?.(target).display?.setProperty(i, value, version);
+    // A SWF 4 reads a number as a SWF 5 does here: text that is none changes nothing (Flash Player 32).
+    cx.host.objectOf?.(target).display?.setProperty(i, value, Math.max(version, 5));
   }
 }
 

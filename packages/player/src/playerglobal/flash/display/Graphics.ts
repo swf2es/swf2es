@@ -2,7 +2,7 @@
 // drawing (display/drawing.ts), and readGraphicsData reads it back
 // (display/graphicsdata.ts). drawCircle and drawEllipse are playerglobal's
 // own, over curveTo.
-import type { Line, Matrix } from "@swf2es/format";
+import type { GradientStop, Line, Matrix } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { BitmapStore } from "../../../bitmap/bitmap.js";
 import type { DisplayObject } from "../../../display/display.js";
@@ -71,6 +71,23 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     const n = Number(v);
     return Number.isNaN(n) ? fallback : n;
   };
+  /** A gradient's type, checked with its colours as Flash checks them: null ones TypeError 2007, then the type 2008. */
+  const gradientType = (type: Value, colors: Value): "linear" | "radial" => {
+    if (type === null || type === undefined) {
+      throw s.rt.error("TypeError", 2007, "type");
+    }
+
+    if (colors === null || colors === undefined) {
+      throw s.rt.error("TypeError", 2007, "colors");
+    }
+
+    const kind = s.rt.toString(type);
+    if (kind !== "linear" && kind !== "radial") {
+      throw s.rt.error("ArgumentError", 2008, "type");
+    }
+
+    return kind;
+  };
   /** A shader as a fill takes it: TypeError 2007 for null, 2171 for no kernel, its inputs set (2164). */
   const shaderOf = (shader: Value, how = COPY) => {
     if (shader === null || shader === undefined) {
@@ -119,15 +136,31 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     interpolationMethod: Value,
     focalPointRatio: Value,
   ): GradientFill | null => {
-    // Null alphas are opaque, and null ratios spread evenly, floor(255 k / (n - 1)), as adl draws them.
+    // Null alphas are opaque, and null ratios spread evenly, floor(255 k / (n - 1)), as adl
+    // draws them. A stop's colour, alpha and ratio become numbers before the next stop's do.
     const array = (v: Value) => ((v as AsObject).$a as Value[] | undefined) ?? [];
     const c = array(colors);
     const a = alphas === null || alphas === undefined ? c.map(() => 1) : array(alphas);
     const r =
       ratios === null || ratios === undefined
         ? c.map((_, k) => (c.length > 1 ? Math.floor((255 * k) / (c.length - 1)) : 0))
-        : array(ratios).map((v) => Math.trunc(s.rt.toNumber(v)));
-    if (a.length !== c.length || r.length !== c.length || r.some((v) => !(v >= 0 && v <= 255))) {
+        : array(ratios);
+    if (a.length !== c.length || r.length !== c.length) {
+      return null;
+    }
+
+    const stops: GradientStop[] = [];
+    let placed = true;
+    for (let i = 0; i < c.length; i++) {
+      const color = argb(s.rt.toNumber(c[i]), s.rt.toNumber(a[i]));
+      const ratio = Math.trunc(s.rt.toNumber(r[i]));
+      placed &&= ratio >= 0 && ratio <= 255;
+      if (i < 16) {
+        stops.push({ ratio, color });
+      }
+    }
+
+    if (!placed) {
       return null;
     }
 
@@ -136,7 +169,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       type: "gradient",
       radial: kind === "radial",
       focal: kind === "radial" ? focalOf(Number(focalPointRatio)) : 0,
-      stops: c.slice(0, 16).map((color, i) => ({ ratio: r[i], color: argb(color, a[i]) })),
+      stops: stops,
       spread: spread === "reflect" ? 1 : spread === "repeat" ? 2 : 0,
       linearRgb: s.rt.toString(interpolationMethod) === "linearRGB",
       matrix: matrixFrom(matrix),
@@ -286,15 +319,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       interpolationMethod: Value = "rgb",
       focalPointRatio: Value = 0,
     ): void {
-      const kind = s.rt.toString(type);
-      if (kind !== "linear" && kind !== "radial") {
-        throw s.rt.error("ArgumentError", 2008, "type");
-      }
-
-      if (colors === null || colors === undefined) {
-        throw s.rt.error("TypeError", 2007, "colors");
-      }
-
+      const kind = gradientType(type, colors);
       const fill = gradientOf(
         kind,
         colors,
@@ -401,15 +426,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       interpolationMethod: Value = "rgb",
       focalPointRatio: Value = 0,
     ): void {
-      if (colors === null || colors === undefined) {
-        throw s.rt.error("TypeError", 2007, "colors");
-      }
-
-      const kind = s.rt.toString(type);
-      if (kind !== "linear" && kind !== "radial") {
-        throw s.rt.error("ArgumentError", 2008, "type");
-      }
-
+      const kind = gradientType(type, colors);
       const gradient = gradientOf(
         kind,
         colors,
@@ -514,8 +531,12 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       drawing(this).cubicCurveTo(num(c1x), num(c1y), num(c2x), num(c2y), num(x), num(y));
     }
 
-    /** As Flash checks: the winding one of its two, and the data's count even when there are commands (ArgumentError #2008, #2004). */
+    /**
+     * As Flash checks: the winding one of its two, null the first, and the
+     * data's count even when there are commands (ArgumentError #2008, #2004).
+     */
     drawPath(commands: Value, data: Value, winding: Value = "evenOdd"): void {
+      winding ??= "evenOdd";
       if (winding !== "evenOdd" && winding !== "nonZero") {
         throw s.rt.error("ArgumentError", 2008, "winding");
       }
@@ -534,7 +555,8 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
     /**
      * As Flash checks: the vertices in pairs, three of them a triangle
      * without indices, indices in threes, and uvtData two or three a vertex,
-     * each ArgumentError #2004; then the culling one of its three, #2008.
+     * each ArgumentError #2004; then the culling one of its three, null
+     * none, #2008.
      * Null vertices draw nothing, and an index past the vertices ends the
      * triangles there, without an error.
      */
@@ -576,6 +598,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("ArgumentError", 2004);
       }
 
+      culling ??= "none";
       const cull =
         typeof culling === "string" && Object.hasOwn(CULLING, culling)
           ? CULLING[culling]

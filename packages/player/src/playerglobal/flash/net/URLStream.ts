@@ -71,6 +71,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
     load(request: Value): void {
       stop(this);
       const source = requestGiven(s.rt, request);
+      s.checkNetworking("URLStream.load");
       const generation = this.$generation as number;
       this.$connected = true;
       const abort = new AbortController();

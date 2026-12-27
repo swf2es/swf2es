@@ -24,7 +24,7 @@ export { floatLibrary } from "./float-library.js";
 export type { ClassHook, NativesProvider } from "./hooks.js";
 export { messages } from "./messages.js";
 export type { HookedMember, MethodHook } from "./method-hooks.js";
-export { publicNs, qname } from "./names.js";
+export { Namespace, publicNs, qname } from "./names.js";
 export { byteArrayHook, setDomainMemory } from "./natives/bytearray.js";
 export { Bytes, bytesOf, GLOBAL_MEMORY_MIN_SIZE } from "./natives/bytes.js";
 export { lowerCase } from "./natives/case.js";

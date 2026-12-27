@@ -21,7 +21,12 @@ package flash.display
 				culling:String = "none"
 			)
 		{
-			this.culling = culling;
+			if (culling != TriangleCulling.NONE && culling != TriangleCulling.POSITIVE && culling != TriangleCulling.NEGATIVE)
+			{
+				Error.throwError(ArgumentError, 2008, "culling");
+			}
+
+			this._culling = culling;
 			this.indices = indices;
 			this.uvtData = uvtData;
 			this.vertices = vertices;

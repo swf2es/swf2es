@@ -1,8 +1,11 @@
 // A page's Flash tags, <object> and <embed>, swapped for <swf2es-player>
 // with what they told Flash: the movie, its FlashVars, how it is shown
 // and scripted, its size, and the id and name the page's scripts find it by.
-import { defineElement, type Swf2esPlayerElement, TAG } from "./element.js";
+import { defineElement, type Swf2esPlayerElement } from "./element.js";
 import { installFlashPlugin } from "./plugin.js";
+import { isFlash, params, TAG, watchTags } from "./tags.js";
+
+export { isFlash } from "./tags.js";
 
 /** What replaceFlash and watchFlash do besides swapping the tags. */
 export interface ReplaceOptions {
@@ -15,13 +18,6 @@ export interface ReplaceOptions {
    */
   plugin?: boolean;
 }
-
-const FLASH_TYPES = new Set([
-  "application/x-shockwave-flash",
-  "application/futuresplash",
-  "application/vnd.adobe.flash.movie",
-]);
-const FLASH_CLASSID = "clsid:d27cdb6e-ae6d-11cf-96b8-444553540000";
 
 /** The parameters the element takes, by their lower-case names in a tag. */
 const CARRIED = [
@@ -42,41 +38,6 @@ const CARRIED = [
 
 /** Attributes the element keeps as they were, for the page's styles and scripts. */
 const KEPT = ["id", "name", "class", "style", "title", "width", "height", "align"];
-
-const isSwfUrl = (url: string | null) => /\.swf$/i.test((url ?? "").replace(/[?#].*$/s, ""));
-
-/** The <param>s directly in an <object>, by lower-case name. */
-function params(object: Element): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const child of object.children) {
-    const name = child.getAttribute("name")?.toLowerCase();
-    if (child.localName === "param" && name && !found.has(name)) {
-      found.set(name, child.getAttribute("value") ?? "");
-    }
-  }
-
-  return found;
-}
-
-/** Whether `element` is a Flash <object> or <embed>: by its type, its ActiveX class, or a .swf for its movie. */
-export function isFlash(element: Element): boolean {
-  const type = element.getAttribute("type")?.toLowerCase().trim() ?? "";
-  if (element.localName === "embed") {
-    return FLASH_TYPES.has(type) || isSwfUrl(element.getAttribute("src"));
-  }
-
-  if (element.localName !== "object") {
-    return false;
-  }
-
-  const p = params(element);
-  return (
-    FLASH_TYPES.has(type) ||
-    element.getAttribute("classid")?.toLowerCase().trim() === FLASH_CLASSID ||
-    isSwfUrl(element.getAttribute("data")) ||
-    isSwfUrl(p.get("movie") ?? p.get("src") ?? null)
-  );
-}
 
 /**
  * What a Flash tag and the Flash tags nested in it as fallbacks tell, the
@@ -170,25 +131,5 @@ export function watchFlash(
   options: ReplaceOptions = {},
 ): () => void {
   replaceFlash(root, { plugin: options.plugin !== false });
-  const observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      // A tag added, or one made Flash after it was added, its src or type set by a script.
-      const added = mutation.type === "attributes" ? [mutation.target] : mutation.addedNodes;
-      for (const node of added) {
-        // A <param>'s tag is its <object>.
-        const tag =
-          node instanceof Element && node.localName === "param" ? node.parentElement : node;
-        if (tag instanceof Element && tag.isConnected) {
-          replaceFlash(tag, { plugin: false });
-        }
-      }
-    }
-  });
-  observer.observe(root, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["src", "type", "data", "classid", "value"],
-  });
-  return () => observer.disconnect();
+  return watchTags(root, (tag) => replaceFlash(tag, { plugin: false }));
 }

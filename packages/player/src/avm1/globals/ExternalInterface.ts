@@ -268,7 +268,7 @@ export function externalInterfaceClass(host: ExternalHost): Obj {
     }
 
     avm1.set(xml, "ignoreWhite", true, v);
-    avm1.invoke(avm1.get(xml, "parseXML", v), xml, [text], v);
+    avm1.callMember(xml, "parseXML", [text], v);
     return avm1.get(xml, "firstChild", v);
   };
 

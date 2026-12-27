@@ -190,3 +190,13 @@ test("Stage.vsyncEnabled and VsyncStateChangeAvailabilityEvent work in AIR and s
     webScripting.destroy();
   }
 });
+
+test("a SWF whose header has no frame rate reads 0 until a script sets one", async () => {
+  const { scripting, get, set } = await stage();
+  scripting.unrated = true;
+  assert.equal(get("frameRate"), 0);
+  set("frameRate", 0);
+  assert.equal(get("frameRate"), 0.01);
+  set("frameRate", 2000);
+  assert.equal(get("frameRate"), 1000);
+});

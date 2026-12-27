@@ -17,7 +17,10 @@ import {
   isSharedBitmap,
   type Library,
 } from "../display/timeline.js";
-import { decodeJpegXr, isJpegXr } from "./jpegxr.js";
+import { loadDecoders, needsDecoders } from "../media/embedded-video.js";
+import { untimed } from "./draw-clock.js";
+import { decodeJpegXr, type JpegXrThreads } from "./jpegxr.js";
+import { isJpegXr, jpegXrArea } from "./jpegxr-file.js";
 
 /**
  * When a SWF's images are decoded: "load", all of them as the SWF loads,
@@ -284,10 +287,10 @@ function isUndecoded(character: Character): character is BitmapCharacter {
   );
 }
 
-/** Whether `library` has an image decodeImages has still to decode. */
+/** Whether `library` has an image decodeImages has still to decode, or video it has to load decoders for. */
 export function hasUndecoded(library: Library): boolean {
   for (const character of library.characters.values()) {
-    if (isUndecoded(character)) {
+    if (isUndecoded(character) || (character.type === "video" && needsDecoders(character))) {
       return true;
     }
   }
@@ -298,7 +301,8 @@ export function hasUndecoded(library: Library): boolean {
 /**
  * Decode every image of `library` not yet decoded, or of `characters` of
  * it alone, all at once; by decodeAtUse, have each ready to be decoded at
- * its first use, once the decoder is loaded.
+ * its first use, once the decoder is loaded. With them the decoders of its
+ * embedded video, if it has any, are loaded.
  */
 export async function decodeImages(
   library: Library,
@@ -306,10 +310,17 @@ export async function decodeImages(
   characters: Iterable<Character> = library.characters.values(),
 ): Promise<void> {
   const undecoded: BitmapCharacter[] = [];
+  let video: Promise<void> | null = null;
   for (const character of characters) {
     if (isUndecoded(character)) {
       undecoded.push(character);
+    } else if (character.type === "video" && needsDecoders(character)) {
+      video = loadDecoders();
     }
+  }
+
+  if (video) {
+    await video;
   }
 
   if (decode === decodeAtUse && undecoded.length > 0) {
@@ -327,28 +338,6 @@ export async function decodeImages(
   }
 
   await Promise.all(undecoded.map((character) => decodeOne(character, decode)));
-}
-
-/** The ms that images decoded at their first use have taken. */
-let decoding = 0;
-
-/**
- * The clock draws are timed by, which stands still while an image is decoded
- * at its first use: that happens once, whichever drawer comes first, so it
- * must not count for or against one (DrawChoice).
- */
-export function drawClock(): number {
-  return performance.now() - decoding;
-}
-
-/** `work` done while drawClock stands still, that within it counted once. */
-function untimed<T>(work: () => T): T {
-  const start = drawClock();
-  try {
-    return work();
-  } finally {
-    decoding += drawClock() - start;
-  }
 }
 
 /**
@@ -495,15 +484,20 @@ export function imageFormat(data: Uint8Array): ImageFileFormat | null {
  * The pixels of an image file a load brought, a JPEG opaque and a PNG's or
  * GIF's alpha its own; null where the decoder cannot read it, or there is
  * none. No browser reads JPEG XR: the player decodes it itself, whatever
- * decoder the host has.
+ * decoder the host has, a large one on the host's `threads` where it has some.
  */
 export async function decodeImageFile(
   data: Uint8Array,
   format: ImageFileFormat,
   decode: ImageDecode | null,
+  threads: JpegXrThreads,
 ): Promise<BitmapPixels | null> {
   if (format === "jpegxr") {
-    return decode === null ? null : decodeJpegXr(data);
+    if (decode === null) {
+      return null;
+    }
+
+    return threads.take(jpegXrArea(data)) ? threads.decode(data) : decodeJpegXr(data);
   }
 
   const image = decode === null ? null : await decode(data, format).catch(() => null);

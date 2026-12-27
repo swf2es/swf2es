@@ -1,5 +1,5 @@
 // BitmapData.encode's PNG: a file of IHDR, one IDAT and IEND, as Flash
-// writes, RGBA for a transparent bitmap and RGB for an opaque one. The
+// writes, RGB where every pixel written is opaque, else RGBA. The
 // colours are divided out of alpha as Flash's encoder does it,
 // floor(c * 256 / a) up to 255 (every alpha and value checked under adl),
 // which is not getPixel32's rounding. The bytes need not be Flash's, only
@@ -50,6 +50,16 @@ export function encodePng(store: BitmapStore, rect: PixelRect, fast: boolean): U
   return encodePngRows(rows, width, height, store.transparent, fast);
 }
 
+function isOpaque(rows: Uint32Array): boolean {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i] < 0xff000000) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /** Whole rows of premultiplied ARGB, from a bitmap or a rendered stage. */
 export function encodePngRows(
   rows: Uint32Array,
@@ -58,7 +68,7 @@ export function encodePngRows(
   transparent: boolean,
   fast: boolean,
 ): Uint8Array {
-  const channels = transparent ? 4 : 3;
+  const channels = transparent && !isOpaque(rows) ? 4 : 3;
   const data = pngEncode(rows, width, height, channels, fast ? 1 : 6, !fast);
   const out = new Uint8Array(8 + 25 + 12 + data.length + 12);
   const view = new DataView(out.buffer);

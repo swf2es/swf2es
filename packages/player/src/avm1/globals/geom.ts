@@ -1,18 +1,24 @@
-// flash.geom's AS2 classes, as Ruffle's (https://github.com/ruffle-rs/ruffle)
-// core/src/avm1/globals/point.rs, rectangle.rs, matrix.rs,
-// color_transform.rs and transform.rs have them: MIT OR Apache-2.0,
-// Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors. Point,
-// Rectangle and Matrix are plain objects, as Flash writes them in
-// ActionScript: their methods read and write their properties by name, so
-// any object with them will do, and their values are kept as given.
-// ColorTransform and Transform hold native state. What a method makes, a
-// Point, a Rectangle, a Matrix, is made by the class `_global.flash.geom`
-// has then, a script's own among them, in doubles where Ruffle works in
-// floats and twips.
+// flash.geom's AS2 classes that hold native state, ColorTransform and
+// Transform, as Ruffle's (https://github.com/ruffle-rs/ruffle)
+// core/src/avm1/globals/color_transform.rs and transform.rs have them: MIT
+// OR Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
+// What a getter makes, a Matrix or a Rectangle, is made by the class
+// `_global.flash.geom` has then, a script's own among them, in doubles
+// where Ruffle works in floats and twips.
+import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { unscrolledOnStage, unscrolledToStage } from "../../display/bounds.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
 import { integer } from "./fills.js";
+import {
+  accessor,
+  described,
+  MATRIX_NAMES,
+  makeGeom,
+  matrixClass,
+  pointClass,
+  rectangleClass,
+} from "./geometry.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -25,520 +31,7 @@ export interface GeomHost {
   stageOf(d: DisplayObject): DisplayObject | null;
 }
 
-const num = (v: Value, version: number) => avm1.toNumber(v, version);
-const read = (o: Value, name: string, version: number): Value =>
-  o instanceof avm1.Avm1Object ? avm1.get(o, name, version) : undefined;
-const field = (o: Value, name: string, version: number) => num(read(o, name, version), version);
-
-/** `_global.flash.geom[name]`, as the realm has it now: undefined where there is none. */
-function geomClass(realm: avm1.Realm, name: string, version: number): Value {
-  const geom = read(read(realm.global, "flash", version), "geom", version);
-  return read(geom, name, version);
-}
-
-/** A new `name` of `args`, by the class `flash.geom` has now; -1 where it has none (Ruffle). */
-export function makeGeom(realm: avm1.Realm, name: string, args: Value[], version: number): Value {
-  const constr = geomClass(realm, name, version);
-  return constr instanceof avm1.Avm1Function ? realm.construct(constr, args, version) : -1;
-}
-
-/** `o.name(...args)`, a method found as code calls it; undefined where there is none. */
-function callMethod(o: Value, name: string, args: Value[], version: number): Value {
-  const method = read(o, name, version);
-  return method instanceof avm1.Avm1Function && o instanceof avm1.Avm1Object
-    ? method.call(o, args, version, 1)
-    : undefined;
-}
-
-/** `(a=1, b=2)`: each value as AVM1 makes it a string. */
-function described(o: Obj, names: string[], version: number, short?: string[]): string {
-  const parts = names.map(
-    (n, i) => `${short?.[i] ?? n}=${avm1.stringOf(avm1.get(o, n, version), version)}`,
-  );
-  return `(${parts.join(", ")})`;
-}
-
-/** A getter, and a setter if given, on `o` as `name`. */
-function accessor(
-  realm: avm1.Realm,
-  o: Obj,
-  name: string,
-  get: avm1.Native,
-  set: avm1.Native | null,
-  flags = 0,
-): void {
-  const p = o.add(name, undefined, flags);
-  p.get = realm.method(get);
-  if (set !== null) {
-    p.set = realm.method(set);
-  }
-}
-
-function pointClass(realm: avm1.Realm): Obj {
-  const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
-    proto,
-    (self, args, v) => {
-      avm1.set(self, "x", args.length === 0 ? 0 : args[0], v);
-      avm1.set(self, "y", args.length === 0 ? 0 : args[1], v);
-      return self;
-    },
-    () => undefined,
-  );
-  const point = (x: number, y: number, v: number) => makeGeom(realm, "Point", [x, y], v);
-  const method = (name: string, f: avm1.Native) => proto.define(name, realm.method(f), 0);
-
-  accessor(
-    realm,
-    proto,
-    "length",
-    (self, _, v) => Math.hypot(field(self, "x", v), field(self, "y", v)),
-    null,
-  );
-  method("add", (self, args, v) =>
-    point(
-      field(self, "x", v) + field(args[0], "x", v),
-      field(self, "y", v) + field(args[0], "y", v),
-      v,
-    ),
-  );
-  method("subtract", (self, args, v) =>
-    point(
-      field(self, "x", v) - field(args[0], "x", v),
-      field(self, "y", v) - field(args[0], "y", v),
-      v,
-    ),
-  );
-  method(
-    "equals",
-    (self, args, v) =>
-      args[0] instanceof avm1.Avm1Object &&
-      read(self, "x", v) === read(args[0], "x", v) &&
-      read(self, "y", v) === read(args[0], "y", v),
-  );
-  method("normalize", (self, args, v) => {
-    // A point of no length stays as it is, as Flash's (the corpus's `point`).
-    const length = Math.hypot(field(self, "x", v), field(self, "y", v));
-    if (Number.isFinite(length) && length !== 0) {
-      const k = num(args[0], v) / length;
-      avm1.set(self, "x", field(self, "x", v) * k, v);
-      avm1.set(self, "y", field(self, "y", v) * k, v);
-    }
-
-    return undefined;
-  });
-  method("offset", (self, args, v) => {
-    avm1.set(self, "x", field(self, "x", v) + num(args[0], v), v);
-    avm1.set(self, "y", field(self, "y", v) + num(args[1], v), v);
-    return undefined;
-  });
-  method("clone", (self, _, v) =>
-    makeGeom(realm, "Point", [read(self, "x", v), read(self, "y", v)], v),
-  );
-  method("toString", (self, _, v) => described(self, ["x", "y"], v));
-
-  const statics = (name: string, f: avm1.Native) => constr.define(name, realm.method(f), 0);
-  statics("distance", (_, args, v) =>
-    args.length < 2 ? Number.NaN : read(callMethod(args[0], "subtract", [args[1]], v), "length", v),
-  );
-  statics("interpolate", (_, args, v) => {
-    if (args.length < 3) {
-      return point(Number.NaN, Number.NaN, v);
-    }
-
-    const [a, b, f] = [args[0], args[1], num(args[2], v)];
-    const bx = field(b, "x", v);
-    const by = field(b, "y", v);
-    return point(bx - (bx - field(a, "x", v)) * f, by - (by - field(a, "y", v)) * f, v);
-  });
-  statics("polar", (_, args, v) => {
-    const length = num(args[0], v);
-    const angle = num(args[1], v);
-    return point(length * Math.cos(angle), length * Math.sin(angle), v);
-  });
-  return constr;
-}
-
-function rectangleClass(realm: avm1.Realm): Obj {
-  const proto = new avm1.Avm1Object(realm.objectProto);
-  const NAMES = ["x", "y", "width", "height"];
-  const constr = realm.classOf(
-    proto,
-    (self, args, v) => {
-      for (const [i, n] of NAMES.entries()) {
-        avm1.set(self, n, args.length === 0 ? 0 : args[i], v);
-      }
-
-      return self;
-    },
-    () => undefined,
-  );
-  const f = (o: Value, n: string, v: number) => field(o, n, v);
-  const put = (o: Obj, n: string, value: Value, v: number) => avm1.set(o, n, value, v);
-  const make = (x: Value, y: Value, w: Value, h: Value, v: number) =>
-    makeGeom(realm, "Rectangle", [x, y, w, h], v);
-  const point = (x: number, y: number, v: number) => makeGeom(realm, "Point", [x, y], v);
-  const method = (name: string, fn: avm1.Native) => proto.define(name, realm.method(fn), 0);
-  const empty = (o: Value, v: number) => !(f(o, "width", v) > 0) || !(f(o, "height", v) > 0);
-
-  accessor(
-    realm,
-    proto,
-    "left",
-    (self, _, v) => read(self, "x", v),
-    (self, args, v) => {
-      put(self, "width", f(self, "width", v) + f(self, "x", v) - num(args[0], v), v);
-      put(self, "x", args[0], v);
-      return undefined;
-    },
-  );
-  accessor(
-    realm,
-    proto,
-    "top",
-    (self, _, v) => read(self, "y", v),
-    (self, args, v) => {
-      put(self, "height", f(self, "height", v) + f(self, "y", v) - num(args[0], v), v);
-      put(self, "y", args[0], v);
-      return undefined;
-    },
-  );
-  accessor(
-    realm,
-    proto,
-    "right",
-    (self, _, v) => f(self, "x", v) + f(self, "width", v),
-    (self, args, v) => {
-      put(self, "width", num(args[0], v) - f(self, "x", v), v);
-      return undefined;
-    },
-  );
-  accessor(
-    realm,
-    proto,
-    "bottom",
-    (self, _, v) => f(self, "y", v) + f(self, "height", v),
-    (self, args, v) => {
-      put(self, "height", num(args[0], v) - f(self, "y", v), v);
-      return undefined;
-    },
-  );
-  accessor(
-    realm,
-    proto,
-    "topLeft",
-    // Points of the values as they are, not numbers (the corpus's `rectangle`).
-    (self, _, v) => makeGeom(realm, "Point", [read(self, "x", v), read(self, "y", v)], v),
-    (self, args, v) => {
-      put(self, "width", f(self, "width", v) + f(self, "x", v) - f(args[0], "x", v), v);
-      put(self, "height", f(self, "height", v) + f(self, "y", v) - f(args[0], "y", v), v);
-      put(self, "x", read(args[0], "x", v), v);
-      put(self, "y", read(args[0], "y", v), v);
-      return undefined;
-    },
-  );
-  accessor(
-    realm,
-    proto,
-    "bottomRight",
-    (self, _, v) =>
-      point(f(self, "x", v) + f(self, "width", v), f(self, "y", v) + f(self, "height", v), v),
-    (self, args, v) => {
-      put(self, "width", f(args[0], "x", v) - f(self, "x", v), v);
-      put(self, "height", f(args[0], "y", v) - f(self, "y", v), v);
-      return undefined;
-    },
-  );
-  accessor(
-    realm,
-    proto,
-    "size",
-    (self, _, v) => makeGeom(realm, "Point", [read(self, "width", v), read(self, "height", v)], v),
-    (self, args, v) => {
-      put(self, "width", read(args[0], "x", v), v);
-      put(self, "height", read(args[0], "y", v), v);
-      return undefined;
-    },
-  );
-
-  method("clone", (self, _, v) =>
-    make(
-      read(self, "x", v),
-      read(self, "y", v),
-      read(self, "width", v),
-      read(self, "height", v),
-      v,
-    ),
-  );
-  method("isEmpty", (self, _, v) => empty(self, v));
-  method("setEmpty", (self, _, v) => {
-    for (const n of NAMES) {
-      put(self, n, 0, v);
-    }
-
-    return undefined;
-  });
-  const inflate = (self: Obj, dx: number, dy: number, v: number) => {
-    put(self, "x", f(self, "x", v) - dx, v);
-    put(self, "width", f(self, "width", v) + 2 * dx, v);
-    put(self, "y", f(self, "y", v) - dy, v);
-    put(self, "height", f(self, "height", v) + 2 * dy, v);
-    return undefined;
-  };
-  method("inflate", (self, args, v) => inflate(self, num(args[0], v), num(args[1], v), v));
-  method("inflatePoint", (self, args, v) =>
-    inflate(self, f(args[0], "x", v), f(args[0], "y", v), v),
-  );
-  const offset = (self: Obj, dx: number, dy: number, v: number) => {
-    put(self, "x", f(self, "x", v) + dx, v);
-    put(self, "y", f(self, "y", v) + dy, v);
-    return undefined;
-  };
-  method("offset", (self, args, v) => offset(self, num(args[0], v), num(args[1], v), v));
-  method("offsetPoint", (self, args, v) => offset(self, f(args[0], "x", v), f(args[0], "y", v), v));
-
-  // A NaN anywhere makes it undefined, neither in nor out (Ruffle).
-  const contains = (self: Obj, x: number, y: number, v: number): Value => {
-    const [rx, ry, w, h] = NAMES.map((n) => f(self, n, v));
-    if ([x, y, rx, ry, w, h].some(Number.isNaN)) {
-      return undefined;
-    }
-
-    return x >= rx && x < rx + w && y >= ry && y < ry + h;
-  };
-  method("contains", (self, args, v) => contains(self, num(args[0], v), num(args[1], v), v));
-  method("containsPoint", (self, args, v) =>
-    contains(self, f(args[0], "x", v), f(args[0], "y", v), v),
-  );
-  method("containsRectangle", (self, args, v) => {
-    const [rx, ry, w, h] = NAMES.map((n) => f(self, n, v));
-    const [ox, oy, ow, oh] = NAMES.map((n) => f(args[0], n, v));
-    if ([rx, ry, w, h, ox, oy, ow, oh].some(Number.isNaN)) {
-      return undefined;
-    }
-
-    return ox >= rx && oy >= ry && ox + ow <= rx + w && oy + oh <= ry + h;
-  });
-  const overlap = (self: Obj, other: Value, v: number) => {
-    const [ax, ay, aw, ah] = NAMES.map((n) => f(self, n, v));
-    const [bx, by, bw, bh] = NAMES.map((n) => f(other, n, v));
-    const left = Math.max(ax, bx);
-    const top = Math.max(ay, by);
-    const right = Math.min(ax + aw, bx + bw);
-    const bottom = Math.min(ay + ah, by + bh);
-    return { left, top, right, bottom };
-  };
-  method("intersects", (self, args, v) => {
-    const o = overlap(self, args[0], v);
-    return o.right > o.left && o.bottom > o.top;
-  });
-  method("intersection", (self, args, v) => {
-    const o = overlap(self, args[0], v);
-    return o.right > o.left && o.bottom > o.top
-      ? make(o.left, o.top, o.right - o.left, o.bottom - o.top, v)
-      : make(0, 0, 0, 0, v);
-  });
-  method("union", (self, args, v) => {
-    // Empty here by a size not above 0: one of NaNs is not, and its NaNs go into the union.
-    const other = args[0];
-    const none = (o: Value) => f(o, "width", v) <= 0 || f(o, "height", v) <= 0;
-    if (none(self)) {
-      return callMethod(other, "clone", [], v);
-    }
-
-    if (none(other)) {
-      return callMethod(self, "clone", [], v);
-    }
-
-    const [ax, ay, aw, ah] = NAMES.map((n) => f(self, n, v));
-    const [bx, by, bw, bh] = NAMES.map((n) => f(other, n, v));
-    const left = Math.min(ax, bx);
-    const top = Math.min(ay, by);
-    return make(left, top, Math.max(ax + aw, bx + bw) - left, Math.max(ay + ah, by + bh) - top, v);
-  });
-  method("equals", (self, args, v) => {
-    const other = args[0];
-    const constr = geomClass(realm, "Rectangle", v);
-    const prototype = read(constr, "prototype", v);
-    let p = other instanceof avm1.Avm1Object ? read(other, "__proto__", v) : undefined;
-    let isRectangle = false;
-    for (let depth = 0; p instanceof avm1.Avm1Object && depth < 256; depth++) {
-      if (p === prototype) {
-        isRectangle = true;
-        break;
-      }
-
-      p = read(p, "__proto__", v);
-    }
-
-    return isRectangle && NAMES.every((n) => read(self, n, v) === read(other, n, v));
-  });
-  method("toString", (self, _, v) => described(self, NAMES, v, ["x", "y", "w", "h"]));
-  return constr;
-}
-
-/** A matrix's six fields by name, as numbers. */
-function matrixOf(o: Value, v: number): [number, number, number, number, number, number] {
-  return [
-    field(o, "a", v),
-    field(o, "b", v),
-    field(o, "c", v),
-    field(o, "d", v),
-    field(o, "tx", v),
-    field(o, "ty", v),
-  ];
-}
-
-const MATRIX_NAMES = ["a", "b", "c", "d", "tx", "ty"];
-
-function setMatrix(o: Obj, m: readonly number[], v: number): undefined {
-  for (const [i, n] of MATRIX_NAMES.entries()) {
-    avm1.set(o, n, m[i], v);
-  }
-
-  return undefined;
-}
-
-function matrixClass(realm: avm1.Realm): Obj {
-  const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.classOf(
-    proto,
-    (self, args, v) => {
-      if (args.length === 0) {
-        setMatrix(self, [1, 0, 0, 1, 0, 0], v);
-      } else {
-        for (const [i, n] of MATRIX_NAMES.entries()) {
-          avm1.set(self, n, args[i], v);
-        }
-      }
-
-      return self;
-    },
-    () => undefined,
-  );
-  const method = (name: string, fn: avm1.Native) => proto.define(name, realm.method(fn), 0);
-  const point = (x: number, y: number, v: number) => makeGeom(realm, "Point", [x, y], v);
-
-  method("identity", (self, _, v) => setMatrix(self, [1, 0, 0, 1, 0, 0], v));
-  method("translate", (self, args, v) => {
-    const [a, b, c, d, tx, ty] = matrixOf(self, v);
-    return setMatrix(self, [a, b, c, d, tx + num(args[0], v), ty + num(args[1], v)], v);
-  });
-  method("scale", (self, args, v) => {
-    const [a, b, c, d, tx, ty] = matrixOf(self, v);
-    const sx = num(args[0], v);
-    const sy = num(args[1], v);
-    return setMatrix(self, [a * sx, b * sy, c * sx, d * sy, tx * sx, ty * sy], v);
-  });
-  method("rotate", (self, args, v) => {
-    const [a, b, c, d, tx, ty] = matrixOf(self, v);
-    const q = num(args[0], v);
-    const cos = Math.cos(q);
-    const sin = Math.sin(q);
-    return setMatrix(
-      self,
-      [
-        a * cos - b * sin,
-        a * sin + b * cos,
-        c * cos - d * sin,
-        c * sin + d * cos,
-        tx * cos - ty * sin,
-        tx * sin + ty * cos,
-      ],
-      v,
-    );
-  });
-  method("concat", (self, args, v) => {
-    const [a, b, c, d, tx, ty] = matrixOf(self, v);
-    const [ma, mb, mc, md, mtx, mty] = matrixOf(args[0], v);
-    return setMatrix(
-      self,
-      [
-        a * ma + b * mc,
-        a * mb + b * md,
-        c * ma + d * mc,
-        c * mb + d * md,
-        tx * ma + ty * mc + mtx,
-        tx * mb + ty * md + mty,
-      ],
-      v,
-    );
-  });
-  method("invert", (self, _, v) => {
-    const [a, b, c, d, tx, ty] = matrixOf(self, v);
-    // Without a turn or skew each axis is inverted alone, and one flattened to 0 leaves the other be.
-    if (b === 0 && c === 0) {
-      const ia = 1 / a;
-      const id = 1 / d;
-      return setMatrix(self, [ia, 0, 0, id, -tx * ia, -ty * id], v);
-    }
-
-    const det = a * d - b * c;
-    if (det === 0) {
-      return setMatrix(self, [1, 0, 0, 1, 0, 0], v);
-    }
-
-    return setMatrix(
-      self,
-      [d / det, -b / det, -c / det, a / det, (c * ty - d * tx) / det, (b * tx - a * ty) / det],
-      v,
-    );
-  });
-  // A rotation not given is NaN, as Flash's; a translation not given is 0.
-  const box = (sx: number, sy: number, q: number, tx: number, ty: number): number[] => {
-    const cos = Math.cos(q);
-    const sin = Math.sin(q);
-    return [sx * cos, sy * sin, -sx * sin, sy * cos, tx, ty];
-  };
-  const arg = (args: Value[], i: number, fallback: number, v: number) =>
-    i < args.length ? num(args[i], v) : fallback;
-  method("createBox", (self, args, v) =>
-    setMatrix(
-      self,
-      box(
-        num(args[0], v),
-        num(args[1], v),
-        arg(args, 2, Number.NaN, v),
-        arg(args, 3, 0, v),
-        arg(args, 4, 0, v),
-      ),
-      v,
-    ),
-  );
-  method("createGradientBox", (self, args, v) => {
-    const w = num(args[0], v);
-    const h = num(args[1], v);
-    const x = arg(args, 3, 0, v);
-    const y = arg(args, 4, 0, v);
-    return setMatrix(
-      self,
-      box(w / 1638.4, h / 1638.4, arg(args, 2, 0, v), x + w / 2, y + h / 2),
-      v,
-    );
-  });
-  method("transformPoint", (self, args, v) => {
-    const [a, b, c, d, tx, ty] = matrixOf(self, v);
-    const x = field(args[0], "x", v);
-    const y = field(args[0], "y", v);
-    return point(a * x + c * y + tx, b * x + d * y + ty, v);
-  });
-  method("deltaTransformPoint", (self, args, v) => {
-    const [a, b, c, d] = matrixOf(self, v);
-    const x = field(args[0], "x", v);
-    const y = field(args[0], "y", v);
-    return point(a * x + c * y, b * x + d * y, v);
-  });
-  method("clone", (self, _, v) =>
-    makeGeom(
-      realm,
-      "Matrix",
-      MATRIX_NAMES.map((n) => read(self, n, v)),
-      v,
-    ),
-  );
-  method("toString", (self, _, v) => described(self, MATRIX_NAMES, v));
-  return constr;
-}
+const num = avm1.toNumber;
 
 /** A ColorTransform's eight values: the multipliers, red, green, blue, alpha, then the offsets. */
 const colors = new WeakMap<Obj, Float64Array>();
@@ -574,7 +67,11 @@ function colorTransformClass(realm: avm1.Realm): Obj {
         }
       }
 
-      colors.set(self, values);
+      // A second super() leaves it as the first made it.
+      if (!colors.has(self)) {
+        colors.set(self, values);
+      }
+
       return self;
     },
     () => undefined,
@@ -700,6 +197,15 @@ function colorArgs(d: DisplayObject): number[] {
 /** A place in pixels as a clip keeps it, in whole twips cut toward zero, as `_x` is set. */
 const inTwips = (n: number) => integer(n * 20) / 20;
 
+/** `m` set on `d`: up to SWF 8 past its scales and rotation, which stay as they were. */
+function placeMatrix(d: DisplayObject, m: Matrix, v: number): void {
+  if (v > 8) {
+    d.assignMatrix(m);
+  } else {
+    d.replaceMatrix(m);
+  }
+}
+
 /**
  * `matrix` set on `d` where it has all six fields of its own, as Flash
  * keeps them: the translation in twips, the rest in single precision.
@@ -712,15 +218,19 @@ function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
     return;
   }
 
-  const [a, b, c, dd, tx, ty] = matrixOf(matrix, v);
-  d.setMatrix({
-    a: Math.fround(a),
-    b: Math.fround(b),
-    c: Math.fround(c),
-    d: Math.fround(dd),
-    tx: inTwips(tx),
-    ty: inTwips(ty),
-  });
+  const [a, b, c, dd, tx, ty] = MATRIX_NAMES.map((n) => num(avm1.get(matrix, n, v), v));
+  placeMatrix(
+    d,
+    {
+      a: Math.fround(a),
+      b: Math.fround(b),
+      c: Math.fround(c),
+      d: Math.fround(dd),
+      tx: inTwips(tx),
+      ty: inTwips(ty),
+    },
+    v,
+  );
   d.touch();
   d.invalidate(TRANSFORM);
 }
@@ -875,14 +385,14 @@ export function transformOf(host: GeomHost, face: Obj, v: number): Value {
 }
 
 /** `clip.transform = t`: the matrix and colour transform of the clip `t` is a Transform of. */
-export function assignTransform(d: DisplayObject, t: Value): void {
+export function assignTransform(d: DisplayObject, t: Value, v: number): void {
   const from = t instanceof avm1.Avm1Object && transforms.has(t) ? displayOf(t) : null;
   if (from === null) {
     return;
   }
 
   const m = from.matrix;
-  d.setMatrix({ a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx, ty: m.ty });
+  placeMatrix(d, m, v);
   d.colorTransform = from.colorTransform ? { ...from.colorTransform } : null;
   d.touch();
   d.invalidate(TRANSFORM);

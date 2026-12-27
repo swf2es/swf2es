@@ -249,30 +249,39 @@ let made = 0;
 
 const DEGREES = 180 / Math.PI;
 
-/** A scale in the whole 65536ths Flash's matrices take, cut towards 0: none for a NaN, the least one past either end. */
-function fixedScale(scale: number): number {
-  const n = Math.trunc(scale * 65536);
+/** A scale or an angle in the whole 65536ths Flash's matrices take, cut towards 0: none for a NaN, the least one past either end. */
+function fixed(v: number): number {
+  const n = Math.trunc(v * 65536);
   return n >= -0x80000000 && n < 0x80000000 ? n : Number.isNaN(n) ? 0 : -0x80000000;
 }
 
-/** A matrix term of a scale in 65536ths, by a sine or cosine: to the nearest 65536th, a half up, never -0. */
+/** A scale in 65536ths by a sine or cosine: to the nearest 65536th, a half up. */
 function term(scale: number, sine: number): number {
-  return Math.round(scale * sine) / 65536 + 0;
+  return Math.round(scale * sine);
+}
+
+/** A matrix's entry of a term, which wraps as an int does, in the single float Flash keeps, never -0. */
+function entry(v: number): number {
+  return Math.fround((v | 0) / 65536);
 }
 
 /** Flash's angles are whole 65536ths of a degree: a quarter turn, and a step of its sine table. */
 const QUARTER_TURN = 90 * 65536;
 const SINE_STEP = 65536 / 4;
 
-/** The sines of each quarter of a degree up to 90, and one past it, in 65536ths. */
-const SINES = Float64Array.from({ length: 362 }, (_, i) => Math.sin(i / 4 / DEGREES) * 65536);
+/** The sines of each quarter of a degree up to 90, and one past it, cut to 2^-31. */
+const SINES = Float64Array.from({ length: 362 }, (_, i) =>
+  Math.floor(Math.sin((i / 4) * (Math.PI / 180)) * 2 ** 31),
+);
 
 /**
  * The sine of an angle in 65536ths of a degree, as Flash makes a rotation's:
  * from a table of quarter degrees, between whose entries it goes only a
  * quarter of the way to the next, as it takes the rest in degrees for the
  * rest in steps. So 33.1 degrees has the sine 35717/65536, not 35789, and
- * a whole or quarter degree the nearest 65536th to its own.
+ * a whole or quarter degree the nearest 65536th to its own. The way is
+ * rounded to 2^-31 too (Flash Player 32 on 30,000 angles, a thousand of
+ * them within 2^-30 of a half).
  */
 function tableSine(angle: number): number {
   const turn = 4 * QUARTER_TURN;
@@ -288,20 +297,30 @@ function tableSine(angle: number): number {
 
   const i = Math.floor(a / SINE_STEP);
   const rest = (a - i * SINE_STEP) / 65536;
-  const sine = Math.round(SINES[i] + (SINES[i + 1] - SINES[i]) * rest) / 65536;
+  const way = Math.round((SINES[i + 1] - SINES[i]) * rest);
+  const sine = Math.round((SINES[i] + way) / 32768) / 65536;
   return negative ? 0 - sine : sine;
 }
 
 /** The sine and cosine Flash turns a matrix by `degrees` with (tableSine). */
 export function sinCos(degrees: number): [number, number] {
-  const angle = Math.trunc(degrees * 65536);
+  return sinCosOf(fixed(degrees));
+}
+
+/** sinCos of an angle in 65536ths of a degree. */
+function sinCosOf(angle: number): [number, number] {
   return [tableSine(angle), tableSine(angle + QUARTER_TURN)];
 }
 
-/** The last rotation a matrix was made with, and its sine and cosine: a turned clip is scaled more often than it is turned. */
-let lastRotation = 0;
+/** The last angle a matrix was made with, and its sine and cosine: a turned clip is scaled more often than it is turned. */
+let lastAngle = 0;
 let lastSine = 0;
 let lastCosine = 1;
+
+/** The turn of a matrix's column, in degrees: 90 for one of no length. */
+function columnTurn(sine: number, cosine: number): number {
+  return sine === 0 && cosine === 0 ? 90 : (Math.atan2(sine, cosine) * 180) / Math.PI;
+}
 
 /** Degrees into Flash's range, -180 to 180 with both ends kept as given; a NaN stays NaN. */
 export function normalizeDegrees(degrees: number): number {
@@ -478,10 +497,13 @@ export class DisplayObject {
 
   private _scaleX = 1;
   private _scaleY = 1;
+  /** As it was set, not brought within half a turn: the matrix is made by it (`remake`). */
   private _rotation = 0;
   private _skew = 0;
   /** Whether `_scaleX`, `_scaleY`, `_rotation` and `_skew` match `matrix`; cleared by `adoptMatrix`. */
   private decomposed = true;
+  /** Whether that matrix is one a script set, which is taken apart by another rule than a place's. */
+  private assigned = false;
   /**
    * Whether the matrix is not the one the scales, rotation and skew make:
    * the identity matrix3D set to null leaves, which a scale set then makes
@@ -867,13 +889,13 @@ export class DisplayObject {
     return this._scaleY;
   }
 
-  /** In degrees, -180 to 180, as Flash reports it. */
+  /** In degrees, -180 to 180, as Flash reports it; in 3D as it was set. */
   get rotation(): number {
     if (!this.decomposed) {
       this.decompose();
     }
 
-    return this._rotation;
+    return this.space ? this._rotation : normalizeDegrees(this._rotation);
   }
 
   /** The second column's turn beyond the first's, in degrees: 0 but for a matrix that skews. */
@@ -885,14 +907,31 @@ export class DisplayObject {
     return this._skew;
   }
 
-  /** Take the adopted 2D matrix apart into scales, rotation and skew on first need. */
+  /**
+   * Take the adopted 2D matrix apart into scales, rotation and skew on first
+   * need. One a script `assigned` that mirrors has a scaleY below 0, where a
+   * place's has a skew of half a turn; and it is its `a` and `d` that scale
+   * where one of them is 1 and it neither turns nor skews. A column of no
+   * length counts as turned by 90 degrees, which the rotation of a script's
+   * does not tell.
+   */
   private decompose(): void {
     const m = this[LOCAL_MATRIX];
-    this._scaleX = Math.hypot(m.a, m.b);
-    this._scaleY = Math.hypot(m.c, m.d);
-    this._rotation = Math.atan2(m.b, m.a) * DEGREES;
-    this._skew = normalizeDegrees(Math.atan2(-m.c, m.d) * DEGREES - this._rotation);
     this.decomposed = true;
+    if (this.assigned && m.b === 0 && m.c === 0 && (m.a === 1 || m.d === 1)) {
+      this._scaleX = m.a;
+      this._scaleY = m.d;
+      this._rotation = 0;
+      this._skew = 0;
+      return;
+    }
+
+    const side = this.assigned && m.a * m.d < m.b * m.c ? -1 : 1;
+    this._scaleX = Math.sqrt(m.a * m.a + m.b * m.b);
+    this._scaleY = side * Math.sqrt(m.c * m.c + m.d * m.d);
+    const turn = columnTurn(m.b, m.a);
+    this._rotation = this.assigned && this._scaleX === 0 ? 0 : turn;
+    this._skew = normalizeDegrees(columnTurn(-side * m.c, side * m.d) - turn);
   }
 
   /**
@@ -924,6 +963,26 @@ export class DisplayObject {
     this.adoptMatrix({ ...m }, false);
   }
 
+  /** The matrix set by transform.matrix in AS3, and in AVM1 from SWF 9, which is taken apart with the side it mirrors to (`decompose`). */
+  assignMatrix(m: Matrix): void {
+    this.adoptMatrix({ ...m }, false);
+    this.assigned = true;
+  }
+
+  /**
+   * The matrix set by AVM1's transform.matrix in SWF 8, past the scales, the
+   * rotation and the skew, which stay as they were: a clip at `_xscale` 50 reads 50
+   * whatever the matrix, and set to 50 again it keeps the matrix.
+   */
+  replaceMatrix(m: Matrix): void {
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    this.adoptMatrix({ ...m }, false);
+    this.decomposed = true;
+  }
+
   /** Keep a matrix by reference. Timeline placements can share it until a setter replaces it. */
   private adoptMatrix(m: Readonly<Matrix>, shared: boolean): void {
     const from = this[LOCAL_MATRIX];
@@ -951,6 +1010,7 @@ export class DisplayObject {
     }
 
     this.decomposed = false;
+    this.assigned = false;
     this.invalidate(flat ? TRANSFORM | MATRIX : TRANSFORM, move);
   }
 
@@ -958,8 +1018,7 @@ export class DisplayObject {
    * A scale or rotation set makes the whole matrix anew from the scales, the
    * rotation and the skew, as Flash does (`remake`); set to what it is, it
    * leaves the matrix as it was. A NaN is reported back as set, as Flash
-   * reports it: a NaN scale zeroes its column, a NaN rotation leaves the
-   * matrix as it was and counts as none from then on.
+   * reports it: a NaN scale zeroes its column, a NaN rotation counts as none.
    */
   setScaleX(v: number): void {
     if (this.space) {
@@ -985,18 +1044,28 @@ export class DisplayObject {
     }
   }
 
+  /** Both scales of a 2D object set, its matrix made once. */
+  setScales(x: number, y: number): void {
+    if (x !== this.scaleX || y !== this.scaleY || this.unmade) {
+      this._scaleX = x;
+      this._scaleY = y;
+      this.remake();
+    }
+  }
+
   setRotation(degrees: number): void {
     if (this.space) {
       this.set3D("rotationZ", degrees);
       return;
     }
 
-    const rotation = normalizeDegrees(degrees);
-    if (rotation !== this.rotation || this.unmade) {
-      this._rotation = rotation;
-      if (!Number.isNaN(degrees)) {
-        this.remake();
-      }
+    if (!this.decomposed) {
+      this.decompose();
+    }
+
+    if (degrees !== this._rotation || this.unmade) {
+      this._rotation = degrees;
+      this.remake();
     }
   }
 
@@ -1008,12 +1077,12 @@ export class DisplayObject {
   private remake(): void {
     this.moving();
     this.unmade = false;
-    const x = fixedScale(this._scaleX);
-    const y = fixedScale(this._scaleY);
-    const rotation = this._rotation || 0;
-    if (rotation !== lastRotation) {
-      [lastSine, lastCosine] = sinCos(rotation);
-      lastRotation = rotation;
+    const x = fixed(this._scaleX);
+    const y = fixed(this._scaleY);
+    const angle = fixed(this._rotation);
+    if (angle !== lastAngle) {
+      [lastSine, lastCosine] = sinCosOf(angle);
+      lastAngle = angle;
     }
 
     const sinR = lastSine;
@@ -1021,14 +1090,15 @@ export class DisplayObject {
     let sinQ = sinR;
     let cosQ = cosR;
     if (this._skew !== 0) {
-      [sinQ, cosQ] = sinCos(rotation + this._skew);
+      // The sum wraps past 32768 degrees.
+      [sinQ, cosQ] = sinCosOf((angle + fixed(this._skew)) | 0);
     }
 
     this.matrix = {
-      a: term(x, cosR),
-      b: term(x, sinR),
-      c: 0 - term(y, sinQ),
-      d: term(y, cosQ),
+      a: entry(term(x, cosR)),
+      b: entry(term(x, sinR)),
+      c: entry(-term(y, sinQ)),
+      d: entry(term(y, cosQ)),
       tx: this[LOCAL_MATRIX].tx,
       ty: this[LOCAL_MATRIX].ty,
     };

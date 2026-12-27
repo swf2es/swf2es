@@ -341,24 +341,23 @@ test("the page's listeners are heard on clips with no handler, and once they sto
   assert.deepEqual(heard, []);
 });
 
-test("a cycle of prototypes ends, whatever is set on it", async () => {
-  // Flash Player is said to walk one for good (ruffle-rs/ruffle#25815).
+test("a cycle of prototypes ends in the walk for a clip's handlers", async () => {
+  // Any other lookup up one disables the movie's actions, a set's among them, as in Flash Player 32.
   const p = await stepped(
     [
       `c = r.attachMovie("square", "c", 1); r.a = {}; r.b = {__proto__: r.a};`,
-      "",
+      "r.b.onPress = 1;",
       "r.a.__proto__ = r.b;",
       "c.__proto__ = r.a;",
-      "r.b.onPress = 1; r.a.__proto__ = r.b;",
       "",
     ],
     8,
   );
-  const got = Array.from({ length: 6 }, () => {
+  const got = Array.from({ length: 5 }, () => {
     p.player.tick();
     return isButton(p);
   });
-  assert.deepEqual(got, [false, false, false, false, true, true]);
+  assert.deepEqual(got, [false, false, false, true, true]);
 });
 
 test("a frame dispatches nothing to clips without handlers, however many", async () => {

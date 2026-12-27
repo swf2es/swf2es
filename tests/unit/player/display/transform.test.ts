@@ -38,7 +38,7 @@ test("a negative scale keeps its sign, a matrix set whole reads as a turn, and r
   assert.equal(normalizeDegrees(180), 180);
   assert.equal(normalizeDegrees(-180), -180);
 
-  // A NaN scale zeroes its column and reads back as NaN; a NaN rotation leaves the matrix.
+  // A NaN scale zeroes its column and reads back as NaN; a NaN rotation counts as none.
   const g = new DisplayObject();
   g.setMatrix({ a: 2, b: 0, c: 4, d: 0, tx: 5, ty: 6 });
   g.setScaleX(Number.NaN);
@@ -282,4 +282,33 @@ test("an infinite scale of either sign draws at -32768, and a finite one after i
     d.setRotation(0);
     assert.deepEqual(terms(d), [65536, 0, 0, 65536]);
   }
+});
+
+test("a placed matrix's column of no length counts as turned by 90 degrees", () => {
+  // Flash Player 32, AS3 and AVM1 alike.
+  const scaled = (a: number, b: number, c: number, d: number) => {
+    const o = new DisplayObject();
+    o.setMatrix({ a, b, c, d, tx: 0, ty: 0 });
+    const read = [o.rotation, o.scaleX, o.scaleY];
+    o.setScaleX(0.5);
+    o.setScaleY(0.5);
+    return [read, [o.matrix.a, o.matrix.b, o.matrix.c, o.matrix.d]];
+  };
+
+  assert.deepEqual(scaled(0, 0, 0, 1), [
+    [90, 0, 1],
+    [0, 0.5, 0, 0.5],
+  ]);
+  assert.deepEqual(scaled(1, 0, 0, 0), [
+    [0, 1, 0],
+    [0.5, 0, -0.5, 0],
+  ]);
+  assert.deepEqual(scaled(0, 0, 0, 0), [
+    [90, 0, 0],
+    [0, 0.5, -0.5, 0],
+  ]);
+  assert.deepEqual(scaled(-2, 0, 0, 1), [
+    [180, 2, 1],
+    [-0.5, 0, 0, 0.5],
+  ]);
 });

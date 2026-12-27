@@ -33,6 +33,7 @@ import {
   get,
   invoke,
   keys,
+  methodDepth,
   nameOf,
   READ_ONLY,
   removeOwn,
@@ -636,7 +637,7 @@ function operations(version: number): Operations {
     argumentsOf: (cx, args) => argumentsOf(cx, args, version),
     superOf: (cx, self) => superOf(cx, self, version),
     root: (cx) => cx.host.root?.(cx.base),
-    parentOf: (cx) => cx.host.parent?.(cx.clip),
+    parentOf: (cx) => cx.host.parent?.(cx.clip, version),
     with: (cx, object, from, to) => enterWith(cx, object, from, to, version),
     try: enterTry,
     throw(value) {
@@ -777,11 +778,8 @@ function callMethod(cx: Activation, version: number): boolean {
     const method = cx.realm.primitiveMember(object as Primitive, key, version);
     st.push(invoke(method, object, args, version, 1, null));
   } else {
-    // A method found on the object itself is called as if found on its
-    // prototype; up to SWF 6 wherever it was found (adl).
     const method = get(object, key, version);
-    const depth = version < 7 ? 1 : Math.max(foundDepth, 1);
-    st.push(invoke(method, object, args, version, depth, object));
+    st.push(invoke(method, object, args, version, methodDepth(version), object));
     if (method instanceof ScriptFunction) {
       cx.host.returned?.();
     }
@@ -1153,16 +1151,16 @@ export class Runtime {
    * for a property the player reads for itself, as Flash Player 32's
    * debug projector warns of none a hitArea's getter throws.
    */
-  call(cx: Activation, body: () => void, tell = true): void {
+  call(cx: Activation, body: () => void, tell = true): boolean {
     if (this.disabled) {
-      return;
+      return false;
     }
 
     // The block is a level of the limit itself: a depth of 1 or 0 runs nothing (adl).
     const realm = this.realm;
     if (realm.maxCalls <= 1) {
       this.disabled = true;
-      return;
+      return false;
     }
 
     const outer = realm.current;
@@ -1171,6 +1169,7 @@ export class Runtime {
     try {
       try {
         body();
+        return true;
       } catch (error) {
         if (!(error instanceof Avm1Throw) || !tell) {
           throw error;
@@ -1180,7 +1179,7 @@ export class Runtime {
       }
     } catch (error) {
       if (error instanceof Avm1Throw || error === BASE_REMOVED) {
-        return;
+        return false;
       }
 
       if (!(error instanceof Disabled || stackOverflow(error))) {
@@ -1193,6 +1192,8 @@ export class Runtime {
       realm.current = outer;
       realm.calls = calls;
     }
+
+    return false;
   }
 
   /**
@@ -1238,10 +1239,10 @@ export class Runtime {
     version: number,
     accept?: (method: Value) => boolean,
     event = object.display !== null,
-  ): void {
-    this.call(cx, () => {
+  ): boolean {
+    return this.call(cx, () => {
       const method = get(object, name, version, object, false);
-      const depth = Math.max(foundDepth, 1);
+      const depth = methodDepth(version);
       if ((!accept || accept(method)) && method instanceof Avm1Function) {
         // Its `this` is a reference a script gets, whatever object the method was found on.
         if (object.display !== null) {

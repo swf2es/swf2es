@@ -453,6 +453,26 @@ test("a background worker that terminates itself is terminated on the primordial
   assert.equal(held(scripting), 0);
 });
 
+test("a worker of no bytes runs until it is terminated, as in Flash Player 32", {
+  skip,
+}, async () => {
+  const { lines, uncaught } = await play(
+    "EmptyWorker",
+    `      w = WorkerDomain.current.createWorker(new ByteArray());
+      w.addEventListener(Event.WORKER_STATE, function(e:Event):void {
+        trace(w.state);
+        if (w.state == WorkerState.RUNNING) {
+          trace(w.terminate());
+        }
+      });
+      w.start();`,
+    "",
+  );
+
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(lines, ["running", "true", "terminated"]);
+});
+
 test("a channel's queue is seen at once at both ends, and receive(true) blocks for a message", {
   skip,
 }, async () => {

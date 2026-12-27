@@ -70,6 +70,7 @@ export {
   zlibUncompress,
 } from "./compression.js";
 export {
+  clipActionsOffset,
   type Place,
   readBinaryData,
   readDefinedId,
@@ -84,8 +85,10 @@ export {
   readSprite,
   readString,
   readSymbolClass,
+  readVideoFrame,
   readVideoStream,
   type SceneData,
+  type VideoFrame,
   type VideoStream,
 } from "./display.js";
 export { type FilterColor, readFilters, type SwfFilter } from "./filters.js";

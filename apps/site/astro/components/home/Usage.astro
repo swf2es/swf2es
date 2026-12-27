@@ -22,14 +22,9 @@ const snippets = [
     note: "Play the object and embed tags a page already has, SWFObject's included.",
     lang: "html" as const,
     guide: `${base}docs/replace-the-flash-tags-on-an-existing-page/`,
-    code: `<script src="${cdn}/dist/plugin.js" crossorigin></script>
-<script src="swfobject.js"></script>
-
-<script type="module">
-  import { watchFlash } from "${cdn}";
-
-  watchFlash();
-</script>`,
+    code: `<!-- first in the head, before the page's own scripts -->
+<script src="${cdn}/dist/polyfill.js"></script>
+<script src="swfobject.js"></script>`,
   },
   {
     id: "aot",

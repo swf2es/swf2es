@@ -5,9 +5,10 @@ with the Tamarin acceptance suite (`oracle/avmplus/test/acceptance`),
 and how much of Flash's behaviour the player matches, measured with
 Ruffle's test corpus. The site's
 [compatibility page](https://swf2es.dev/compatibility/)
-shows both, and how much of the `flash.*` API is implemented, worked out
-from the baselines as it builds ([site.md](architecture/site.md)); the
-figures below are dated.
+has the figures of both, and how much of the `flash.*` API is
+implemented, worked out from the baselines as it builds
+([site.md](architecture/site.md)). This file says how they are measured,
+and what the tests that differ come down to.
 
 ## Tamarin
 
@@ -42,32 +43,19 @@ does not compare their counts, so they are left out of the score against
 avmshell; swf2es' own counts, under its fixed clock, are still compared
 with `swf2es-baseline.json`.
 
-### Results
+### What differs
 
-Counted 2026-11-15 from `dev`'s baselines (0.1.23), unchanged since
-2026-10-29 (#668), scored as `swf2es.ts` scores a run: of the 2,578
-tests avmshell compiled, the 2,566 whose counts are
-compared and whose result does not vary. Checks passed are left out: a
-test may pass more checks in swf2es than avmshell runs, so their sum over
-a directory overstates.
-
-| | Tests | Match avmshell |
-|---|---|---|
-| **All** | 2566 | **2530 (98.6%)** |
-| ecma3 | 918 | 912 (99%) |
-| spidermonkey | 519 | 510 (98%) |
-| as3 | 849 | 830 (98%) |
-| e4x | 173 | 173 (100%) |
-| regress | 61 | 60 (98%) |
-| misc, mmgc, mops, recursion, versioning | 46 | 45 |
-
-What stops a test, or makes it differ:
+Of the 2,578 tests avmshell compiled, 2,566 are scored: those whose
+counts are compared and whose result does not vary. Checks passed are
+left out of the score: a test may pass more checks in swf2es than
+avmshell runs, so their sum over a directory overstates. 32 of the
+2,566 differed on 2026-12-27:
 
 | Tests | Reason |
 |---|---|
 | 11 | avmshell's sampler (`flash.sampler`, `as3/sampling`), which a SWF in the player does not use |
-| 10 | The same checks passed, but others failed |
 | 7 | Fewer checks passed than in avmshell |
+| 6 | The same checks passed, but others failed |
 | 4 | Ended otherwise: 2 ran to their end where avmshell ended with an AS3 exception nothing caught (`Array/insertremove`, `Vector/insertremove`), 2 where avmshell itself died (exit code 128): `regress-303213`, which swf2es runs to its end, and `regress-157652`, where swf2es times out (124) |
 | 4 | The host's limits: a string, an array or the stack too large |
 
@@ -87,15 +75,12 @@ What stops a test, or makes it differ:
 
 ### Natives
 
-As of 2026-10-08: 381 of the 585 native methods builtin.abc and
-shell_toplevel.abc declare are implemented. About 140 of the rest are
-avmshell's shell API (`ShellPosix`, `File`, `System`, the sampler,
-`Trace`, `Worker`, `Mutex`, `Condition`), which SWF content cannot
-reach; the shell's workers, Mutex and Condition have been built since
-([workers.md](workers.md)). Of the others:
-- `IExternalizable` in AMF: 35 (`ObjectInput`, `ObjectOutput`);
-- `describeTypeJSON`, `Proxy`'s `isAttribute`, `DynamicPropertyOutput`,
-  `Domain#loadBytes`/`getClass`, the atomics: 8.
+The natives `builtin.abc` and `shell_toplevel.abc` declare that swf2es
+leaves out are mostly avmshell's shell API (`ShellPosix`, `File`,
+`System`, the sampler, `Trace`), which SWF content cannot reach. The
+player's own list, by why each is missing, is
+`tests/unit/player/playerglobal/unimplemented-natives.json`, which the
+unit tests hold to what is registered.
 
 ## Ruffle's corpus
 
@@ -112,18 +97,9 @@ matched, no more were traced, and nothing stopped it. A change may not
 lower a test's standing; one that raises it is kept with
 `--update-baseline`.
 
-Counted 2026-12-13 from `baseline.json` at `63eb22e50` with the site's
-compatibility report.
-
-| | Tests | Pass | Lines matched |
-|---|---|---|---|
-| **All** | 1987 | **1631 (82.1%)** | 214,323 of 287,681 (74.5%) |
-| avm1 | 715 | 623 (87.1%) | 107,208 of 131,812 |
-| avm2 | 1252 | 988 (78.9%) | 106,730 of 155,484 |
-| import_assets | 3 | 3 | 14 of 14 |
-| timeline | 17 | 17 | 371 of 371 |
-
-Two tests stop at unimplemented `NetStream` natives. `pnpm corpus --diff`
-shows the first difference for each test. The site counts API members
-separately. For example, [Flash Text Engine](architecture/text.md#flash-text-engine)
-covers all 216 members, though some layouts still differ from Flash.
+`pnpm corpus --diff`
+shows the first difference for each test that does not pass, and
+`--distance` ranks them by how many lines they differ on. The site counts
+API members apart from these: every member of the
+[Flash Text Engine](architecture/text.md#flash-text-engine) is there, for
+one, though some layouts still differ from Flash.

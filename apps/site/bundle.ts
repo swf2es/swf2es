@@ -85,7 +85,7 @@ export async function bundlePlayground(
       output: { path: out, filename: "[name].js", publicPath: "" },
       plugins: [
         new rspack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
-        new rspack.IgnorePlugin({ resourceRegExp: /thread\/player-hosts\/web-worker\.js$/ }),
+        new rspack.IgnorePlugin({ resourceRegExp: /thread\/player-hosts\/web-[a-z-]+\.js$/ }),
       ],
       devtool: false,
       performance: { hints: false },

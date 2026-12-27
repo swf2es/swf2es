@@ -8,11 +8,46 @@ each with its own format, and a default format, Flash's Times New Roman
 12 for a new field and the tag's for a timeline's (its font's name from
 the DefineFont2 or 3 it names, its height, colour, alignment, margins,
 indent and leading; the indent is signed, as Flash reads it, though the
-specification has it unsigned). `text` and `htmlText` set the text in
-the default format; `appendText` and `replaceText` put theirs in the
-format of the character before; `getTextFormat` of a range gives null
+specification has it unsigned). `getTextFormat` of a range gives null
 for what its characters differ in, and `setTextFormat` sets what a
 TextFormat sets.
+
+`text` sets the text in the default format. The text a field has already,
+set again, keeps its formats, unless a script has set the default since
+or the field's caret is past its start. A script's edits write in, and
+leave, a default of their own (Flash Player 32's, in
+`default-formats.test.ts` and AVM1's `TextField.test.ts`):
+
+- `replaceText` writes in the format of the character after what it
+  replaces, else the default. With nothing replaced, AS3 takes the
+  character before, as `appendText` does, and AVM1 the one after. The
+  first character's format is then the default, unless the edit was at
+  the text's start.
+- `setSelection` in a focused field makes the default what typing there
+  would write, which `replaceSelectedText` and `replaceSel` write in. In
+  a field without the focus they go to a caret of its own, at first at
+  the start, which `setSelection` moves from SWF 11 alone, setting the
+  default as in one with it. From SWF 15 `replaceSelectedText` replaces
+  the field's selection there too, and leaves it where it is.
+- An AS3 field with the focus, of type input or not, keeps its selection
+  through `text`, `htmlText`, `replaceText` and `appendText`, the default
+  after the last two what typing over it would write. Another's caret
+  goes to the start for `text`, and after the new text for the rest.
+- In AVM1 the default keeps its alignment, margins and bullet through
+  all of these.
+
+Flash also does this as a field loses the focus and as the user moves the
+caret; the player does not.
+
+AS3's `htmlText` reads HTML in the default a script set, whatever its
+edits have made of the default since, and goes back to it. This is adl's;
+Flash Player 32 goes back to the format the field was made with. A placed
+field's HTML has its tag's font, size and color, and the tag's layout
+where it has one, whatever a script set.
+The format at the end of a field's HTML is its default from then on, in
+AVM1 too: a tag left open tells the text after it, and the next HTML
+where that does not go back to the tag's (adl and Flash Player 32). Only
+its link ends with any HTML set, the same as before or not.
 AVM1 reads authored HTML with the tag's font, size and color. The HTML
 supplies bold and italic. Before SWF 8 the default alignment resets to left.
 From SWF 8 a tag with layout restores its alignment and margins, while a
@@ -28,13 +63,23 @@ reads it, a paragraph's end and a `BR` a line only in a multiline field.
 The break at a paragraph's end keeps its paragraph attributes and the
 character format of the last closed font, span or matching styled block.
 A list item's end and a BR use their current format.
+Reading passes over tags and declarations it does not know and ends at
+one that is incomplete: a tag whose attribute has no quoted value is
+(`<font size=20>`, Flash Player 32).
 A TextFormat keeps each value as Flash converts it, null for one it does
-not set: whole numbers rounded, a half away from zero, NaN and the
-infinities -2147483648 as x86 converts them, `align` one of Flash's or
+not set: whole numbers rounded, a half away from zero, what no int holds,
+NaN and the infinities too, -2147483648 as x86 converts them, the first
+64 characters of `font`, `align` one of Flash's or
 ArgumentError 2008, an unknown `display` null. The `text-fields` case
 traces all of this, defaults, HTML and refusals, against adl.
-An `IMG` is dropped, as adl drops it, by class name or URL, and
-`getImageReference` gives null for every id (`text-field-queries`).
+From SWF 7 an `IMG` with a `SRC` is one space of size 2, whose format
+keeps the tag's attributes: `htmlText` writes the tag before the space,
+inside its link from SWF 8, and text put in after it goes on in its
+format (Flash Player 32). Its width, height and margins are whole
+numbers, and one without a `SRC` is dropped, as all are before SWF 7 and
+in AIR's application sandbox. The player does not load images: the
+space alone is laid out, no IOErrorEvent tells of a missing one, and
+`getImageReference` gives null for every id, where Flash gives a Loader.
 `TextField.isFontCompatible` asks the fonts `enumerateFonts` lists, the
 SWF's own before any is registered: the name in any case, no CFF font,
 and the style "bold", "italic" or "boldItalic" as written, any other
@@ -49,8 +94,8 @@ read as Flash reads it (`text/css.ts`, Ruffle's CssStream: selectors
 lower-cased, property names camel-cased, and on any of the few errors
 Flash finds the whole sheet ignored), a colour is `#` and at most six hex
 digits or 0, and the generic font families are Flash's device fonts. A
-field with a sheet reads `text` as HTML too, refuses `replaceText` and
-`replaceSelectedText` with #2009, gives `htmlText` back as it
+field with a sheet reads `text` as HTML too, refuses `appendText`,
+`replaceText` and `replaceSelectedText` with #2009, gives `htmlText` back as it
 was set, and does not read the same HTML again; each tag takes its tag's
 style, a link `a:link`'s, then its class's. A tag of the sheet's own is a
 block, ending its line when closed by its name, unless its style makes it

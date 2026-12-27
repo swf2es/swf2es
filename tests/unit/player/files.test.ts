@@ -261,11 +261,11 @@ test("an AIR upload tells its response before it completes or fails, with the re
     "ioError",
   ]);
 
-  // No response came: nothing to tell.
+  // No server took it: nothing was sent, nor a response to tell.
   h.services.fetch = async () => ({ bytes: null, status: 0, headers: [] });
   reference.upload(request, null);
   await h.frame();
-  assert.deepEqual(told, ["open", "progress", "ioError"]);
+  assert.deepEqual(told, ["open", "ioError"]);
 });
 
 test("testUpload probes with an empty body only for files over 10 KB", async () => {

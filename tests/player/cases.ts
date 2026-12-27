@@ -15,6 +15,7 @@ import { shapeCases } from "./cases/shapes.ts";
 import { textCases } from "./cases/text.ts";
 import { threeDCases } from "./cases/three-d.ts";
 import { timelineCases } from "./cases/timeline.ts";
+import { videoCases } from "./cases/videos.ts";
 
 export {
   bare,
@@ -35,6 +36,7 @@ export const cases: PlayerCase[] = [
   ...filterCases,
   ...timelineCases,
   ...mediaCases,
+  ...videoCases,
   ...avm1Cases,
   ...blendCases,
   ...threeDCases,

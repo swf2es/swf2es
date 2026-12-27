@@ -64,7 +64,9 @@ npm install @swf2es/player-hosts
   reaches, as the desktop app and `NodeNetwork` rank them.
 - `@swf2es/player-hosts/workers`: `webWorkerHost()`, flash.system.Worker
   on Web Workers, which run `@swf2es/player-hosts/web-worker`
-  (`node-worker` is node's).
+  (`node-worker` is node's); and `webJpegXrDecode()`, large JPEG XR images
+  decoded on Web Workers that run `@swf2es/player-hosts/web-jpegxr-thread`,
+  for `new Scripting(codegen, { decodeJpegXr })`.
 - `@swf2es/player-hosts/stage3d`: `stage3DCanvasHost()`, Stage3D's canvas
   layers in a page.
 

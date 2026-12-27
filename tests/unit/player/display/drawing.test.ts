@@ -334,7 +334,7 @@ test("drawTriangles' triangles are a layer of fills of their own, the line aroun
   ]);
   assert.equal(triangles.strokes[0].triangles, true);
   // The bounds count the culled one, the line's width too.
-  assert.deepEqual(triangles.extent, [0, 0, 40, 40, 1]);
+  assert.deepEqual(triangles.extent, [0, 0, 40, 40]);
   // On from the pen, closing to where the contour began.
   assert.deepEqual(after.fills[0].contours, [[MOVE, 0, 0, LINE, 50, 20, LINE, 50, 50]]);
   assert.deepEqual(after.strokes[0].paths, [[MOVE, 50, 20, LINE, 50, 50]]);

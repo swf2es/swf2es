@@ -448,6 +448,9 @@ export function globalFunctions(realm: Realm, define: (name: string, native: Nat
     100,
     (i) => [escapeFn, unescapeFn, parseIntFn, parseFloatFn, traceFn][i] ?? none,
   );
+  // Whether a `new` called the function that calls it, whatever the index: no `super()` (Flash Player 32).
+  const constructs: Native = () => realm.calls > 0 && realm.calls === realm.constructing;
+  realm.natives.set(2, () => constructs);
   realm.natives.set(4, (i) => [setNativeFn, setAccessorFn][i] ?? none);
 
   define("ASSetNative", setNativeFn);

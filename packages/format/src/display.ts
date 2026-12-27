@@ -384,7 +384,7 @@ export function readSprite(
   return { id, frameCount, tags: readTags(bytes, r.pos, tag.offset + tag.length).tags };
 }
 
-/** DefineVideoStream's display box, in pixels, and stream settings. */
+/** DefineVideoStream's display box, in pixels, its settings and how many frames it has. */
 export interface VideoStream {
   id: number;
   frameCount: number;
@@ -411,6 +411,19 @@ export function readVideoStream(bytes: Uint8Array, tag: Tag): VideoStream {
     smoothing: (flags & 1) !== 0,
     codec: r.u8(),
   };
+}
+
+/** VideoFrame: a frame of the stream `id`, by its number from 0, as the stream's codec has it. */
+export interface VideoFrame {
+  id: number;
+  frame: number;
+  data: Uint8Array;
+}
+
+export function readVideoFrame(bytes: Uint8Array, tag: Tag): VideoFrame {
+  const end = tag.offset + tag.length;
+  const r = new SwfReader(bytes, tag.offset, end);
+  return { id: r.u16(), frame: r.u16(), data: bytes.subarray(r.pos, end) };
 }
 
 /** DefineScalingGrid: the sprite or button it is for, and its grid, in twips, in the character's space. */

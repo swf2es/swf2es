@@ -6,6 +6,7 @@ export {
   broadcastMessage,
   broadcastVersion,
   initializeBroadcaster,
+  ownListeners,
 } from "./globals/broadcaster.js";
 export { DateCell } from "./globals/date.js";
 export {
@@ -24,23 +25,25 @@ export {
   type Timeline,
   type UrlForm,
 } from "./host.js";
+export { instanceOf } from "./inheritance.js";
 export { numberToString, parseFloatAvm1, stringToNumber } from "./numbers.js";
 export {
   Avm1Function,
   Avm1Object,
   allowed,
+  callMember,
   caseSensitive,
   DONT_DELETE,
   DONT_ENUM,
   elementIndex,
   find,
   fold,
-  foundDepth,
   get,
   handlersOf,
   has,
   invoke,
   keys,
+  methodDepth,
   type Native,
   nativeObjects,
   Property,
@@ -52,6 +55,7 @@ export {
   VERSION_8,
   VERSION_10,
 } from "./objects.js";
+export { add2, lessThan, looselyEquals } from "./operators.js";
 export { Realm } from "./realm.js";
 export {
   Activation,

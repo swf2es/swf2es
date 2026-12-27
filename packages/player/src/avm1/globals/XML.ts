@@ -7,7 +7,16 @@
 // and sendAndLoad go as LoadVars' do.
 import { avm1 } from "@swf2es/runtime";
 import { bytesFor, type NetRequest } from "../net.js";
-import { addRequestHeader, headersOf, type LoadHost, postRequest, startLoad } from "./LoadVars.js";
+import { fillPrototype } from "../prototypes.js";
+import { integer } from "./fills.js";
+import {
+  addRequestHeader,
+  FORM,
+  headersOf,
+  type LoadHost,
+  postRequest,
+  startLoad,
+} from "./LoadVars.js";
 import {
   ELEMENT_NODE,
   serialize,
@@ -101,9 +110,9 @@ interface Parsed {
  * `ignoreWhite`, though not CDATA nor entities of it. Empty CDATA makes a
  * node of no text (Flash 32). Any other `<?` is malformed, and any other
  * `<!` an element whose name starts with `!`. Attributes need no space between
- * them, and a name's first value is kept. An end tag of an element further
- * up closes those within it as unmatched starts; one of none is an error.
- * It stops at the first error, what it read before kept. `id` gets each
+ * them, and a name's first value is kept. An end tag that is not the open
+ * element's is an error, of an unmatched start where it is the one's
+ * around it. It stops at the first error, what it read before kept. `id` gets each
  * element with an `id` attribute.
  */
 function parseXml(
@@ -209,20 +218,12 @@ function parseXml(
       }
 
       const name = text.slice(i + 2, end).replace(/[ \t\n\r]+$/, "");
-      let at = open.length - 1;
-      while (at > 0 && open[at].value !== name) {
-        at--;
+      if (top().value !== name || open.length === 1) {
+        // Of the element around the open one, it is that one's end tag that is missing.
+        return fail(open.at(-2)?.value === name ? MISMATCHED_START : MISMATCHED_END);
       }
 
-      if (at === 0) {
-        return fail(MISMATCHED_END);
-      }
-
-      if (at < open.length - 1) {
-        parsed.status = MISMATCHED_START;
-      }
-
-      open.length = at;
+      open.pop();
       i = end + 1;
       continue;
     }
@@ -322,11 +323,18 @@ function parseXml(
   return open.length > 1 ? fail(MISMATCHED_START) : parsed;
 }
 
-/** The document of an XML object; its root keeps the declarations. */
+/**
+ * The document of an XML object, whose root keeps the declarations: each
+ * value of the kind its property is, whatever a script sets (Flash Player
+ * 32).
+ */
 interface Document {
   root: XmlNode;
-  idMap: Obj;
-  status: Value;
+  status: number;
+  ignoreWhite: boolean;
+  contentType: string;
+  /** Undefined until a load or a script sets it. */
+  loaded: boolean | undefined;
 }
 
 /** What XML needs of the movie. */
@@ -338,14 +346,29 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
   const documents = new WeakMap<Obj, Document>();
   const proto = new avm1.Avm1Object(nodes.proto);
 
+  /**
+   * An element of `id` read from code of SWF 8 on: on `self`'s idMap, an
+   * object made for the first, or whatever object a script put there
+   * (Flash Player 32).
+   */
+  const identified = (self: Obj, id: string, node: XmlNode, v: number) => {
+    if (v < 8) {
+      return;
+    }
+
+    const own = self.own("idMap", v) ?? self.define("idMap", new avm1.Avm1Object(), 0);
+    if (own.value instanceof avm1.Avm1Object) {
+      own.value.define(id, nodes.objectOf(node, v), 0);
+    }
+  };
+
   /** `text` read into the document of `self`, by its ignoreWhite. */
   const parse = (self: Obj, doc: Document, text: string, v: number) => {
-    const ignoreWhite = avm1.toBoolean(avm1.get(self, "ignoreWhite", v), v);
     const parsed = parseXml(
       text,
       doc.root,
-      ignoreWhite,
-      (value, node) => doc.idMap.define(value, nodes.objectOf(node, v), 0),
+      doc.ignoreWhite,
+      (id, node) => identified(self, id, node, v),
       v,
     );
     doc.status = parsed.status;
@@ -358,13 +381,88 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
     }
   };
 
+  /** The properties a new document's prototype gets, in Flash's order, which for..in reverses. */
+  const properties = (o: Obj) => {
+    /** `o[name]` given a getter and a setter over the value stored there, which new documents read. */
+    const property = (
+      name: string,
+      get: (doc: Document) => Value,
+      set: (doc: Document, value: Value, v: number) => void,
+    ) => {
+      const p = o.exact(name) ?? o.add(name, undefined, 0);
+      p.flags = 0;
+      p.get = realm.method((self) => {
+        const doc = documents.get(self);
+        return doc === undefined ? undefined : get(doc);
+      });
+      p.set = realm.method((self, args, v) => {
+        const doc = documents.get(self);
+        // Set to undefined, each stays as it is.
+        if (doc !== undefined && args[0] !== undefined) {
+          set(doc, args[0], v);
+        }
+
+        return undefined;
+      });
+    };
+
+    property(
+      "contentType",
+      (doc) => doc.contentType,
+      (doc, value, v) => {
+        doc.contentType = avm1.stringOf(value, v);
+      },
+    );
+    property(
+      "docTypeDecl",
+      (doc) => doc.root.docTypeDecl ?? undefined,
+      (doc, value, v) => {
+        doc.root.docTypeDecl = avm1.stringOf(value, v);
+      },
+    );
+    property(
+      "ignoreWhite",
+      (doc) => doc.ignoreWhite,
+      (doc, value, v) => {
+        doc.ignoreWhite = avm1.toBoolean(value, v);
+      },
+    );
+    property(
+      "loaded",
+      (doc) => doc.loaded,
+      (doc, value, v) => {
+        doc.loaded = avm1.toBoolean(value, v);
+      },
+    );
+    property(
+      "status",
+      (doc) => doc.status,
+      (doc, value, v) => {
+        doc.status = integer(avm1.toNumber(value, v));
+      },
+    );
+    property(
+      "xmlDecl",
+      (doc) => doc.root.xmlDecl ?? undefined,
+      (doc, value, v) => {
+        doc.root.xmlDecl = avm1.stringOf(value, v);
+      },
+    );
+  };
+
   const constr = realm.classOf(
     proto,
     (self, args, v) => {
+      // First, as the two are read as scripts stored them, no getter asked: that is still
+      // there under the property on this prototype, and hidden by it on one further up.
+      fillPrototype(self.proto, properties);
+      const contentType = avm1.find(self, "contentType", v)?.value;
       const doc: Document = {
         root: new XmlNode(ELEMENT_NODE, null),
-        idMap: new avm1.Avm1Object(),
         status: OK,
+        ignoreWhite: avm1.toBoolean(avm1.find(self, "ignoreWhite", v)?.value, v),
+        contentType: contentType === undefined ? FORM : avm1.stringOf(contentType, v),
+        loaded: undefined,
       };
       nodes.bind(self, doc.root);
       nodes.documents.add(self);
@@ -381,32 +479,6 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
 
   // In Flash's order, which for..in lists reversed (adl).
   const method = (name: string, fn: avm1.Native) => proto.define(name, realm.method(fn), 0);
-  const property = (
-    name: string,
-    get: (doc: Document) => Value,
-    set: ((doc: Document, value: Value, v: number) => void) | null,
-    flags = 0,
-  ) => {
-    const p = proto.add(name, undefined, flags);
-    p.get = realm.method((self) => {
-      const doc = documents.get(self);
-      return doc === undefined ? undefined : get(doc);
-    });
-    if (set !== null) {
-      p.set = realm.method((self, args, v) => {
-        const doc = documents.get(self);
-        if (doc !== undefined) {
-          set(doc, args[0], v);
-        }
-
-        return undefined;
-      });
-    }
-  };
-  /** A declaration as set: none for undefined or null. */
-  const declaration = (value: Value, v: number) =>
-    value === undefined || value === null ? null : avm1.stringOf(value, v);
-
   method("createElement", (self, args, v) => {
     if (!documents.has(self) || args.length === 0) {
       return undefined;
@@ -451,7 +523,9 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
       return false;
     }
 
-    return host.net.send(postOf(self, args[0], doc.root, v));
+    // True whatever becomes of it, as sendAndLoad's is (the corpus's allow_networking).
+    host.net.send(postOf(self, args[0], doc.root, v));
+    return true;
   });
   method("sendAndLoad", (self, args, v) => {
     const doc = documents.get(self);
@@ -461,7 +535,7 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
     }
 
     startLoad(host, target, postOf(self, args[0], doc.root, v), v);
-    return undefined;
+    return true;
   });
   method("onLoad", () => undefined);
   method("onData", (self, args, v) => {
@@ -469,7 +543,7 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
     if (src === undefined) {
       realm.callHandler(self, "onLoad", [false], v);
     } else {
-      call(self, "parseXML", [avm1.stringOf(src, v)], v);
+      avm1.callMember(self, "parseXML", [avm1.stringOf(src, v)], v);
       avm1.set(self, "loaded", true, v);
       realm.callHandler(self, "onLoad", [true], v);
     }
@@ -479,31 +553,6 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
   method("getBytesLoaded", (self, _, v) => avm1.get(self, "_bytesLoaded", v));
   method("getBytesTotal", (self, _, v) => avm1.get(self, "_bytesTotal", v));
   method("addRequestHeader", (self, args, v) => addRequestHeader(self, args, v));
-  proto.define("contentType", "application/x-www-form-urlencoded", 0);
-  property(
-    "docTypeDecl",
-    (doc) => doc.root.docTypeDecl ?? undefined,
-    (doc, value, v) => {
-      doc.root.docTypeDecl = declaration(value, v);
-    },
-  );
-  proto.define("ignoreWhite", false, 0);
-  proto.define("loaded", undefined, 0);
-  property(
-    "status",
-    (doc) => doc.status,
-    (doc, value) => {
-      doc.status = value;
-    },
-  );
-  property(
-    "xmlDecl",
-    (doc) => doc.root.xmlDecl ?? undefined,
-    (doc, value, v) => {
-      doc.root.xmlDecl = declaration(value, v);
-    },
-  );
-  property("idMap", (doc) => doc.idMap, null, avm1.DONT_ENUM | avm1.DONT_DELETE);
 
   /** `self`'s document posted to `url` as its contentType, with its request headers. */
   const postOf = (self: Obj, url: Value, root: XmlNode, v: number): NetRequest => {
@@ -516,9 +565,4 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
   };
 
   return constr;
-}
-
-/** `self[name](...args)` where it is a function. */
-function call(self: Obj, name: string, args: Value[], v: number): Value {
-  return avm1.invoke(avm1.get(self, name, v), self, args, v);
 }

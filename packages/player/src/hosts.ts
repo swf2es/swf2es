@@ -8,6 +8,7 @@ import type { BitmapStore } from "./bitmap/bitmap.js";
 import type { ColorTransformValues } from "./bitmap/composite.js";
 import type { Certificate } from "./certificates.js";
 import type { DisplayObject } from "./display/display.js";
+import type { BitmapPixels } from "./display/timeline.js";
 import type { VideoPicture } from "./media/video.js";
 import type { FromWorker, ToWorker, WorkerInit } from "./workers/protocol.js";
 
@@ -21,6 +22,14 @@ type Value = avm2.Value;
  * for a new window, as Flash's does when no window is given.
  */
 export type Navigate = (request: FetchRequest, window: string | null) => void;
+
+/**
+ * What an embedding lets a SWF reach, as Flash's allowNetworking had it:
+ * "all"; "internal", which refuses it the page, navigateToURL, getURL and
+ * fscommand among it; or "none", which refuses it the network too, its
+ * SharedObjects and LocalConnection.
+ */
+export type AllowNetworking = "all" | "internal" | "none";
 
 /** Targets that would replace the player's own page or a frame around it. */
 const IN_PLACE = new Set(["_self", "_parent", "_top", ""]);
@@ -1030,6 +1039,16 @@ export interface WorkerHost {
   /** The player that used it is gone: what the host keeps for its threads may go too. */
   release?(): void;
 }
+
+/**
+ * Decodes a JPEG XR file on a thread other than the player's
+ * (@swf2es/player-hosts' webJpegXrDecode, on Web Workers): its pixels as
+ * `@swf2es/player/jpegxr-thread` reads them, null for a file it could not
+ * read, which the player then tries itself. `file` stays the caller's. A
+ * rejection says that no thread took it, or that the one that did failed:
+ * the player then decodes it, and every one after it.
+ */
+export type JpegXrDecode = (file: Uint8Array) => Promise<BitmapPixels | null>;
 
 /**
  * A capture device's stable host identifier and display name. A host may

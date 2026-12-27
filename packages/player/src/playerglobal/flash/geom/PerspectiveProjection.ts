@@ -106,7 +106,7 @@ export function perspectiveProjectionNatives(s: Scripting): avm2.Natives {
 
     set projectionCenter(v: Value) {
       if (v === null || v === undefined) {
-        throw s.rt.error("TypeError", 2007, "projectionCenter");
+        throw s.rt.error("TypeError", 2007, "point");
       }
 
       const point = v as As3<"flash.geom::Point">;

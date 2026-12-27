@@ -27,7 +27,7 @@ export {
   type SocketProxy,
   type WindowFullScreen,
 } from "./config.js";
-export { defineElement, Swf2esPlayerElement, type SwfSource, scripting, TAG } from "./element.js";
+export { defineElement, Swf2esPlayerElement, type SwfSource, scripting } from "./element.js";
 export { ExternalInterfaceError, type PageValue } from "./external.js";
 export { type Placement, place, type ScaleMode, scaleMode } from "./layout.js";
 export type { LoadingScreen, LoadingScreenFactory } from "./loading-screen.js";
@@ -51,5 +51,6 @@ export type {
   ScriptedMovie,
 } from "./scripting.js";
 export type { Stage3DSurfaceFactory, Stage3DSurfaceLoader } from "./stage3d.js";
+export { TAG } from "./tags.js";
 
 defineElement();

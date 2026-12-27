@@ -2,8 +2,9 @@
  * Floats a row: an object's transform on the stage and its colour
  * transform, four texels of a float texture. The linear part; the
  * translation, then the line its draws read their texture on (line), or 0,
- * and a radial gradient's focal point (radial), or 0; the multipliers; the
- * offsets, over 255.
+ * and a radial gradient's focal point (radial), or 0, both of which a
+ * gradient drawn enlarged says more in (lineFrom, radialFrom); the
+ * multipliers; the offsets, over 255.
  */
 export const ROW_FLOATS = 16;
 /**
@@ -150,6 +151,36 @@ export class Rows {
    */
   radial(row: number, focal: number, least = 0): void {
     this.data[row * ROW_FLOATS + 7] = focal + RADIAL + least * RADIAL_LEAST_STEP;
+  }
+
+  /**
+   * As `line`, for a linear gradient read `by[0]` texels on from where its
+   * vertices say: by the line's sign, that where a radial gradient has its
+   * focal point.
+   */
+  lineFrom(row: number, line: number, by: Float64Array): void {
+    const at = row * ROW_FLOATS;
+    this.data[at + 6] = -(line + 0.5);
+    this.data[at + 7] = by[0];
+  }
+
+  /**
+   * The last row's draws, a radial gradient's (radial), are read `by` on
+   * from where their vertices say, x and y in its square's place: by the
+   * focal point's sign, the two in a row taken here, after its own. The row
+   * is taken where they are read there too, `by` null, so that the rows
+   * after it keep their numbers as an object moves on and off the places
+   * its gradient is read at: the table of a run's rows then stands.
+   */
+  radialFrom(by: Float64Array | null): void {
+    const focal = (this.count - 1) * ROW_FLOATS + 7;
+    const at = this.next() * ROW_FLOATS;
+    this.data.fill(0, at, at + ROW_FLOATS);
+    if (by) {
+      this.data[focal] = -this.data[focal];
+      this.data[at] = by[0];
+      this.data[at + 1] = by[1];
+    }
   }
 
   /** A row taken, the store grown for it: its index. */

@@ -4,7 +4,7 @@
 // the automatic drawer chooses between, and read back as ARGB.
 import { type Backend, DRAW } from "@swf2es/render";
 import { argbOf } from "../bitmap/bitmap.js";
-import { drawClock } from "../bitmap/images.js";
+import { drawClock } from "../bitmap/draw-clock.js";
 import type { BitmapOutput } from "../bitmap/output.js";
 import { type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";

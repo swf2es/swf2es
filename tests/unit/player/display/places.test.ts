@@ -818,7 +818,7 @@ test("every place of the corpus's SWFs reads back", { skip: !existsSync(corpus) 
   for (const path of swfsUnder(corpus)) {
     let swf: Swf;
     try {
-      swf = readSwf(readFileSync(path));
+      swf = readSwf(new Uint8Array(readFileSync(path)));
     } catch {
       continue;
     }

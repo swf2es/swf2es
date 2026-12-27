@@ -242,7 +242,9 @@ function rootClip(cx: Activation): Target | null {
 /**
  * The clip a target names: what a clip's object reaches now, none for any
  * other object, else its path from the target, the empty one of a clip that
- * is gone the target itself (Flash Player 32).
+ * is gone the target itself, and none where the target is gone too or
+ * SetTarget found none: a clip that removes itself and then unloads itself
+ * leaves the movie as it is (Flash Player 32).
  */
 function clipOf(cx: Activation, value: Value, version: number): Target | null {
   if (value instanceof Avm1Object) {
@@ -252,5 +254,10 @@ function clipOf(cx: Activation, value: Value, version: number): Target | null {
     }
   }
 
-  return pathTarget(cx, targetOrRoot(cx), stringOf(value, version), version);
+  const path = stringOf(value, version);
+  if (path === "" && (cx.target === null || cx.host.removed?.(cx.target))) {
+    return null;
+  }
+
+  return pathTarget(cx, targetOrRoot(cx), path, version);
 }

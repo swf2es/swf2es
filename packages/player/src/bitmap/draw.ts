@@ -12,7 +12,7 @@ import type { Drawer } from "../hosts.js";
 import { filtersPadding, needsBitmapEdges } from "../scene/filters.js";
 import { BitmapStore, noticesRead } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
-import { drawClock } from "./images.js";
+import { drawClock } from "./draw-clock.js";
 import type { PixelRect } from "./pixel-rect.js";
 
 /** Samples a side on Flash's stage grid, also used by AVM1's BitmapData.draw. */
@@ -211,7 +211,7 @@ function drawDisplayObjectNow(
   samples: number,
 ): void {
   if (d instanceof VideoObject && !videoNeedsRenderer(d)) {
-    drawVideo(store, d, m, c, blend, r, d.smoothing);
+    drawVideo(store, d, m, c, blend, r, d.smoothed);
     return;
   }
 

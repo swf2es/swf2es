@@ -12,6 +12,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { AMF3_KEY, type SharedObjectStorage, sharedObjectPath } from "../../hosts.js";
 import { put, Reader, Writer } from "../amf.js";
+import type { Thrown } from "./XMLNode.js";
 
 const encoder = new TextEncoder();
 
@@ -28,12 +29,14 @@ export interface SharedObjectHost {
   /** The sandbox the host placed the main SWF in, to separate localWithNetwork saves. */
   readonly sandboxType: string;
   readonly storage: SharedObjectStorage;
+  /** Whether the movie reaches nothing, not its saves either (allowNetworking "none"). */
+  readonly net: { readonly offline: boolean };
   /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
   registeredName(constr: Value): string | null;
   /** The class Object.registerClass bound to `name`, which a typed object is read back as; null for none. */
   registeredClass(name: string, version: number): avm1.Avm1Function | null;
-  /** An XML document's text, which a .sol file writes it as; null for anything else. */
-  xmlDocumentText(o: Obj): string | null;
+  /** An XML document's text, which a .sol file writes it as, what a script throws kept in `thrown`; null or undefined for anything else. */
+  xmlText(o: Obj, thrown: Thrown): string | null | undefined;
   /** An XML document of `text`, of Flash's own XML class, as a .sol file's is read back. */
   xmlDocument(text: string, version: number): Value;
 }
@@ -41,14 +44,24 @@ export interface SharedObjectHost {
 /** What a name may not hold, white space included: getLocal then gives null (Flash Player 32 allows %, as AS3's). */
 const BAD_NAME = /[~&\\;:"',<>?#\s]/;
 
-/** The .sol file of `data` under `name`: empty for no properties, as Flash writes none. */
-function serialize(host: SharedObjectHost, name: string, data: Value, version: number): Uint8Array {
+/**
+ * The .sol file of `data` under `name`: empty for no properties, as Flash
+ * writes none. What a script's toString throws as an XML's text is made is
+ * kept in `thrown`, the file whole all the same.
+ */
+function serialize(
+  host: SharedObjectHost,
+  name: string,
+  data: Value,
+  version: number,
+  thrown: Thrown = { error: null },
+): Uint8Array {
   if (!(data instanceof avm1.Avm1Object)) {
     return new Uint8Array(0);
   }
 
   const typedName = (c: Value) => host.registeredName(c);
-  const xmlText = (o: Obj) => host.xmlDocumentText(o);
+  const xmlText = (o: Obj) => host.xmlText(o, thrown) ?? null;
   const body = new Writer(typedName, version, data, null, Infinity, xmlText);
   // Each property a name, a value and a 0, the object's own references shared across them.
   const entry = new Writer(typedName, version, data, null, Infinity, xmlText);
@@ -82,6 +95,36 @@ function serialize(host: SharedObjectHost, name: string, data: Value, version: n
   return file;
 }
 
+/** Thrown to refuse a file of dates, a script's function in the place of `_global.Date`. */
+const SCRIPT_DATE = Symbol("a script's Date");
+
+/**
+ * What makes a file's dates: the class `_global.Date` gives, looked up once and by a file
+ * with a date alone. It is Flash's own of the time, or another native class's made of
+ * nothing; undefined where it is no function or is hidden from the SWF; and the whole file
+ * is refused, SCRIPT_DATE thrown, for a script's (the corpus's shared_object_deserialize_*).
+ */
+function datesOf(realm: avm1.Realm, version: number): (time: number) => Value {
+  let constr: Value;
+  let found = false;
+  return (time) => {
+    if (!found) {
+      constr = avm1.get(realm.global, "Date", version);
+      found = true;
+    }
+
+    if (constr === realm.Date.constr) {
+      return realm.construct(constr, [time], version);
+    }
+
+    if (constr instanceof avm1.Avm1Function && constr.construct === null) {
+      throw SCRIPT_DATE;
+    }
+
+    return realm.construct(constr, [], version);
+  };
+}
+
 /**
  * The data a .sol file holds, its typed objects' constructors not yet run (the reader's
  * construct()), or null for one that is not AMF0's or whose bytes cannot be read.
@@ -96,15 +139,11 @@ function deserialize(
   }
 
   const realm = host.realm;
-  const reader = new Reader(
-    bytes,
-    realm,
-    version,
-    true,
-    Infinity,
-    (text) => host.xmlDocument(text, version),
-    (name) => host.registeredClass(name, version),
-  );
+  const reader = new Reader(bytes, realm, version, true, Infinity, {
+    date: datesOf(realm, version),
+    xml: (text) => host.xmlDocument(text, version),
+    typed: (name) => host.registeredClass(name, version),
+  });
   const data = realm.newObject(version);
   try {
     reader.at = 16;
@@ -161,6 +200,8 @@ interface Entry {
    * what the save is, or that there is none.
    */
   unread: (() => Uint8Array | null) | null;
+  /** Whether its save's dates could not be made (SCRIPT_DATE), which getLocal then gives undefined for. */
+  refused: boolean;
 }
 
 /** `_global.SharedObject`, and what writes its objects changed since read or written, as a player goes. */
@@ -213,7 +254,19 @@ export function sharedObjectClass(host: SharedObjectHost): {
     }
 
     // Bytes that are no save, Flash writes over.
-    const read = stored && deserialize(host, stored, v);
+    let read: ReturnType<typeof deserialize>;
+    try {
+      read = stored && deserialize(host, stored, v);
+      entry.refused = false;
+    } catch (error) {
+      if (error === SCRIPT_DATE) {
+        entry.refused = true;
+        return false;
+      }
+
+      throw error;
+    }
+
     if (read && changed(entry, v)) {
       return false;
     }
@@ -238,14 +291,45 @@ export function sharedObjectClass(host: SharedObjectHost): {
     return true;
   };
 
-  const method = (name: string, f: avm1.Native) => proto.define(name, realm.method(f), FIXED);
+  /** `file` kept as `entry`'s save, false where it cannot be; `known`, whether the one there was read. */
+  const write = (entry: Entry, file: Uint8Array, known: boolean): boolean => {
+    if (file.length === 0) {
+      return true;
+    }
+
+    // Flash says true here, having written a file beside the one it cannot replace.
+    if (!known) {
+      return false;
+    }
+
+    for (const [key, e] of open) {
+      if (e === entry) {
+        try {
+          host.storage.set(key, file);
+        } catch {
+          return false;
+        }
+
+        dropAmf3(host.storage, key);
+        if (e.migrates) {
+          markMigrated(host.storage, key);
+        }
+      }
+    }
+
+    entry.saved = file;
+    return true;
+  };
+
+  const method = (name: string, f: avm1.Native) =>
+    proto.define(name, realm.method(f), FIXED | avm1.VERSION_6);
   const stub = () => undefined;
 
   constr.define(
     "getLocal",
     realm.method((_, args, v) => {
       const name = avm1.stringOf(args[0], v);
-      if (name === "" || BAD_NAME.test(name)) {
+      if (name === "" || BAD_NAME.test(name) || host.net.offline) {
         return null;
       }
 
@@ -257,7 +341,8 @@ export function sharedObjectClass(host: SharedObjectHost): {
         return null;
       }
 
-      const secure = args.length > 2 && avm1.toBoolean(args[2], v);
+      // `true` alone: Flash converts nothing else to it (the corpus's shared_object_secure).
+      const secure = args[2] === true;
       if (secure && url.protocol !== "https:") {
         return null;
       }
@@ -283,10 +368,20 @@ export function sharedObjectClass(host: SharedObjectHost): {
         return null;
       }
 
+      const read = (entry: Entry): Value => {
+        readSave(entry, v);
+        if (!entry.refused) {
+          return entry.o;
+        }
+
+        // Not kept: the next call reads the save again.
+        open.delete(key);
+        return undefined;
+      };
+
       const known = open.get(key);
       if (known && (explicitPath || !known.byPath)) {
-        readSave(known, v);
-        return known.o;
+        return read(known);
       }
 
       // Only a same-origin child's own save can fall back to its loader's key now. Whether
@@ -382,8 +477,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
           known.unread = find;
         }
 
-        readSave(known, v);
-        return known.o;
+        return read(known);
       }
 
       const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
@@ -399,15 +493,29 @@ export function sharedObjectClass(host: SharedObjectHost): {
         migrates: mainUrl !== null,
         byPath: explicitPath,
         unread: find,
+        refused: false,
       };
       // Open before its save is read, whose typed objects' constructors may ask for it.
       open.set(key, entry);
-      readSave(entry, v);
+      return read(entry);
+    }),
+    0,
+  );
+  // An object that never connects, no server's here.
+  constr.define(
+    "getRemote",
+    realm.method((_, _args, v) => {
+      if (host.net.offline) {
+        return null;
+      }
+
+      const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
+      avm1.nativeObjects.add(o);
+      o.define("data", realm.newObject(v), avm1.DONT_DELETE | avm1.READ_ONLY);
       return o;
     }),
     0,
   );
-  constr.define("getRemote", realm.method(stub), 0);
   constr.define("deleteAll", realm.method(stub), avm1.DONT_ENUM);
   constr.define("getDiskUsage", realm.method(stub), avm1.DONT_ENUM);
 
@@ -421,39 +529,21 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
     const known = readSave(entry, v);
     // Data nested too deep to write fails as a refused write does.
+    const thrown: Thrown = { error: null };
     let file: Uint8Array;
     try {
-      file = serialize(host, entry.name, avm1.get(self, "data", v), v);
+      file = serialize(host, entry.name, avm1.get(self, "data", v), v, thrown);
     } catch {
       return false;
     }
 
-    if (file.length === 0) {
-      return true;
+    // What a script threw meanwhile is thrown once the file is written.
+    const written = write(entry, file, known);
+    if (thrown.error !== null) {
+      throw thrown.error;
     }
 
-    // Flash says true here, having written a file beside the one it cannot replace.
-    if (!known) {
-      return false;
-    }
-
-    for (const [key, e] of open) {
-      if (e === entry) {
-        try {
-          host.storage.set(key, file);
-        } catch {
-          return false;
-        }
-
-        dropAmf3(host.storage, key);
-        if (e.migrates) {
-          markMigrated(host.storage, key);
-        }
-      }
-    }
-
-    entry.saved = file;
-    return true;
+    return written;
   });
   // The file's size, header and all; 0 for none.
   method("getSize", (self, _, v) => {
@@ -502,7 +592,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
     return undefined;
   });
-  for (const name of ["connect", "send", "close", "setFps", "onStatus", "onSync"]) {
+  for (const name of ["connect", "send", "close", "setFps"]) {
     method(name, stub);
   }
 

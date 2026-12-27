@@ -39,8 +39,11 @@ It needs Node 22.18 or later; the first run downloads Electron, about
 - **Gamepads and printing.** ActionScript 3's `GameInput` reads controllers
   exposed by the browser. Both AVM1 and AVM2 can open the system print
   dialog from a user gesture in the browser or desktop app.
-- **Not yet:** video streams and Pixel Bender's shader lines.
-  Compatibility is incomplete.
+- **Embedded video.** Sorenson H.263 and VP6 video in a SWF's own timeline
+  plays, with its alpha, in AVM1 and AVM2.
+- **Not yet:** streamed video, and Pixel Bender's shader lines.
+  Compatibility is incomplete: a SWF that plays otherwise than in Flash
+  is worth [a report](#report-a-problem).
 
 ## Quick start
 
@@ -78,16 +81,19 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.73"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.74"></script>
 ```
 
-Or turn an existing page's Flash tags into players:
+A page that already has Flash needs one line at the top of its `<head>`.
+Its scripts then find Flash Player, and each Flash `<object>` and `<embed>`
+becomes a player:
 
-```js
-import { watchFlash } from "@swf2es/web";
-
-watchFlash(); // each <object>/<embed> becomes a <swf2es-player>, those the page adds later too
+```html
+<script src="https://unpkg.com/swf2es@0.1.74/dist/polyfill.js"></script>
 ```
+
+With a bundler, `watchFlash()` from `@swf2es/web` does the same for the
+tags.
 
 Compile ahead of time with the `swf2es` command (`npm install -g
 @swf2es/cli`; in a checkout, `node packages/cli/dist/main.js`), so the page

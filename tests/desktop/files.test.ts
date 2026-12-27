@@ -57,7 +57,9 @@ for (const failure of ["network", "http", "write"] as const) {
         }
       }
 
-      assert.deepEqual(events, ["select", "open", "ioError"]);
+      // Opened once an answer comes, as Flash has it.
+      const opened = failure === "network" ? [] : ["open"];
+      assert.deepEqual(events, ["select", ...opened, "ioError"]);
       assert.deepEqual(released, [1]);
       reference.cancel();
       lifetime.abort();
@@ -125,15 +127,7 @@ test("failure cleanup preserves a retry started by the ioError handler", async (
       }
     }
 
-    assert.deepEqual(events, [
-      "select",
-      "open",
-      "ioError",
-      "select",
-      "open",
-      "progress",
-      "complete",
-    ]);
+    assert.deepEqual(events, ["select", "ioError", "select", "open", "progress", "complete"]);
     assert.deepEqual(writes, [2]);
     assert.deepEqual(released, [1, 2]);
   } finally {

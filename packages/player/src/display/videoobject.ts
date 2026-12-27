@@ -1,13 +1,39 @@
-import type { VideoPicture, VideoSource } from "../media/video.js";
+import { embeddedVideo, framesPlayed } from "../media/embedded-video.js";
+import type { VideoSource } from "../media/video.js";
 import { CONTENT, DisplayObject, PIXELS } from "./displayobject.js";
+import type { Places } from "./places.js";
+import type { VideoCharacter } from "./timeline.js";
 
 /** Video's display box is independent of the attached frame's dimensions. */
 export class VideoObject extends DisplayObject {
   boxWidth = 320;
   boxHeight = 240;
   private smooth = false;
-  private attached: VideoSource | null = null;
+  private camera: VideoSource | null = null;
   private clearedVersion = -1;
+  /** The stream whose frames its places pick, by their ratio; null for a box without any. */
+  private stream: VideoCharacter | null = null;
+  /** The stream's frame it is at; -1 before the timeline placed it. */
+  frame = -1;
+  /** What its frame is deblocked by, of the stream's own `deblocking` as it went there (goTo). */
+  frameDeblocking = 0;
+  /** Whether its stream was smoothed as it was made, or a script smoothed this very video since. */
+  private smoothable = false;
+  /** framesPlayed as it was placed, or went back to an earlier frame. */
+  private startedAt = 0;
+  /** Whether an AVM1 script cleared it, until its next frame. */
+  private blank = false;
+
+  /** A timeline's video, of the stream `character`, whose size is its box. */
+  show(character: VideoCharacter): void {
+    this.character = character;
+    this.boxWidth = character.width;
+    this.boxHeight = character.height;
+    this.smoothable = character.smoothing;
+    if (character.frames.length > 0) {
+      this.stream = character;
+    }
+  }
 
   get smoothing(): boolean {
     return this.character?.type === "video" ? this.character.smoothing : this.smooth;
@@ -20,11 +46,17 @@ export class VideoObject extends DisplayObject {
       return;
     }
 
+    if (this.stream && value && !this.smoothable) {
+      this.smoothable = true;
+      this.pixelsChanged(false);
+    }
+
     if (stream.smoothing === value) {
       return;
     }
 
     stream.smoothing = value;
+    stream.embedded?.redraw();
     for (const ref of stream.views) {
       const video = ref.deref();
       if (video) {
@@ -35,13 +67,28 @@ export class VideoObject extends DisplayObject {
     }
   }
 
+  /**
+   * Whether its picture is drawn smoothed. All of a stream's videos tell
+   * scripts the value last set on one of them, but of those that show its
+   * frames one is smoothed by it only if it was made or once set so itself.
+   */
+  get smoothed(): boolean {
+    return this.smoothing && (this.smoothable || !this.stream || this.camera !== null);
+  }
+
+  /** The camera's picture a script attached, live or the last one kept; null for none. */
+  get attached(): VideoSource | null {
+    return this.camera;
+  }
+
+  /** What it shows: what is attached, else its stream's frame, decoded as it is asked for. */
   get source(): VideoSource | null {
-    return this.attached;
+    return this.camera ?? (this.stream && embeddedVideo(this.stream).sourceOf(this));
   }
 
   set source(source: VideoSource | null) {
-    this.attached?.views.delete(this.ref);
-    this.attached = source;
+    this.camera?.views.delete(this.ref);
+    this.camera = source;
     source?.views.add(this.ref);
 
     // Only placements with an image can need redrawing when another sets smoothing.
@@ -57,9 +104,38 @@ export class VideoObject extends DisplayObject {
     this.invalidate(CONTENT);
   }
 
-  get picture(): VideoPicture | null {
-    const source = this.attached;
-    return source && source.version !== this.clearedVersion ? source.picture : null;
+  get picture(): VideoSource["picture"] {
+    if (this.camera) {
+      return this.camera.version !== this.clearedVersion ? this.camera.picture : null;
+    }
+
+    return this.blank ? null : (this.source?.picture ?? null);
+  }
+
+  /** Its place's ratio picks the frame of its stream. */
+  override applyPlace(places: Places, i: number): void {
+    super.applyPlace(places, i);
+    if (this.stream) {
+      const frame = this.ratio % this.stream.frames.length;
+      if (frame !== this.frame) {
+        this.goTo(this.stream, frame);
+      }
+    }
+  }
+
+  private goTo(stream: VideoCharacter, frame: number): void {
+    // Flash filters the first picture it shows, and the first after it went back, as the
+    // frame says, whatever the stream does.
+    const played = framesPlayed();
+    if (frame < this.frame || this.frame < 0) {
+      this.startedAt = played;
+    }
+
+    this.frameDeblocking = this.startedAt === played ? 0 : stream.deblocking;
+    this.frame = frame;
+    this.blank = false;
+    this.pixelsChanged(false);
+    embeddedVideo(stream).follow(this);
   }
 
   override pixelsChanged(disposed: boolean): void {
@@ -87,9 +163,18 @@ export class VideoObject extends DisplayObject {
     }
   }
 
-  /** Adobe documents clear as clearing the image, not stopping the stream. */
-  clear(): void {
-    this.clearedVersion = this.attached?.version ?? -1;
+  /**
+   * Adobe documents clear as clearing the image, not stopping the stream.
+   * AS3's leaves a stream's frame as it is; AVM1's, `frames` too, takes it
+   * away until the next one.
+   */
+  clear(frames = false): void {
+    if (this.camera) {
+      this.clearedVersion = this.camera.version;
+    } else {
+      this.blank = frames && this.stream !== null;
+    }
+
     this.invalidate(CONTENT);
   }
 }

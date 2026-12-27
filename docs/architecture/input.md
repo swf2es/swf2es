@@ -312,18 +312,22 @@ is new each frame, a pick after a tick takes 0.2 to 0.3 ms, against 0.7.
 Over a still list of 800 rows of buttons (`tests/player/walk-bench.ts
 --list 800`), a tick takes 0.16 ms where it took 2.1, its buttons' bounds
 kept as a container's are.
-`DisplayObject.mouseX` and `mouseY` follow the last pointer position.
+`DisplayObject.mouseX` and `mouseY` follow the last pointer position,
+measured from the object's corner on a whole pixel of the screen and in
+whole twips, as `_xmouse` is ([avm1](../avm1.md)): 96 for a pointer at
+106 on an object at 10.35 (Flash Player 32).
 The pick follows Flash's order, as Ruffle's `mouse_pick_avm2` has it:
 interactive children before artwork, and a hit on what takes no pointer
 goes up only once nothing else under the point has taken it, to the
 nearest ancestor whose `mouseEnabled` is true, past any number that are
-false. The main SWF's root is never the target, as Flash Player 32
-traced it (the `MouseGaps` probe of the same test file): its own art, a
-hit passed up to it, and all of it with its `mouseChildren` false go to
-the stage, while it stays over as an ancestor; a sprite a script puts on
-the stage beside it takes its hits as any other; a loaded SWF's root a
-script puts on the stage itself is taken for the main root, which no
-probe has measured. What a
+false. A SWF's root is never the target, as Flash Player 32 traced it
+(the `MouseGaps` probe of the same test file, and the corpus's
+`loader_try_click_root`): its own art, a hit passed up to it, and all of
+it with its `mouseChildren` false go on to what holds it, the stage for
+the main one, the Loader or what a script moved it to for a loaded one,
+whatever its `mouseEnabled` and `buttonMode`; it stays over as an
+ancestor of what is hit in it. A sprite a script puts on the stage beside
+the main root takes its hits as any other. What a
 mask, a scroll rect or a timeline's mask layer hides takes no pointer
 (`mouse_pick_masking`): a list scrolled under a mask layer is clicked
 only where it shows. `hitTestPoint` asks no mask layer above the object
@@ -337,7 +341,8 @@ headless one or a fast mouse more, and each picks from the whole list.
 A pointer that crosses a small object between two frames so sends it no
 `mouseOver`. A path's polygon, flattened for hit tests, is kept with it.
 A sprite with a `hitArea` is hit where the area draws, wherever the area
-is on the display list and shown or not, and not by its own drawing; its
+is on the display list, it and what is in it shown or not (as in a
+button's hit test state), and not by its own drawing; its
 interactive children still pick unless its `mouseChildren` is false, and
 an area off the list hits nothing. Ruffle stores AVM2's `hitArea` and
 picks without it. adl leaves the area's own `mouseEnabled` as it was
@@ -801,10 +806,11 @@ built-in actions remain unimplemented. The model is renderer-independent.
 
 AVM1's `ContextMenu` and `ContextMenuItem` (`avm1/globals/ContextMenu.ts`)
 are adl's: a menu's `onSelect`, its `builtInItems`, which `hideBuiltInItems`
-turns all false and a copy shares, and its `customItems`, which a copy
-copies one by one with each item's `copy`; an item's caption and
-`onSelect` kept as given, its `separatorBefore`, `enabled` and `visible`
-made booleans; their methods SWF 7's. A right click on an AVM1 movie,
+replaces by ones all false and a copy shares, and its `customItems`, which a copy
+copies one by one with each item's `copy`, menus and items made by what
+the globals of their names are by then; an item keeps all it is given as
+it is, null and undefined `separatorBefore`, `enabled` and `visible` the
+defaults; their methods are SWF 7's. A right click on an AVM1 movie,
 played alone or loaded by AS3, shows the menu of the nearest of the clip
 whose own drawing is under it and that clip's parents whose `menu` is an
 object, a ContextMenu or not, a child clip named `menu` too, which shows

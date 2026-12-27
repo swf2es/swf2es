@@ -1,6 +1,6 @@
-// Writes dist/thread/: the modules a Web Worker running web-worker.js or
-// web-raster-thread.js loads, from this package and those it imports, with every bare
-// specifier made a relative path into the same tree. A worker sees no
+// Writes dist/thread/: the modules a Web Worker running web-worker.js,
+// web-raster-thread.js or web-jpegxr-thread.js loads, from this package and those it imports,
+// with every bare specifier made a relative path into the same tree. A worker sees no
 // import map, so a page that loads the packages unbundled, under an
 // import map or from a CDN, gives its workers this tree, which resolves
 // wherever it is served (workers.ts's default script). Run by `pnpm
@@ -14,8 +14,10 @@ import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const out = join(here, "dist/thread");
-/** The Web Workers' scripts: flash.system.Worker's, and the CPU drawer's threads'. */
-const entries = [join(here, "dist/web-worker.js"), join(here, "dist/web-raster-thread.js")];
+/** The Web Workers' scripts: flash.system.Worker's, the CPU drawer's threads' and JPEG XR's. */
+const entries = ["web-worker.js", "web-raster-thread.js", "web-jpegxr-thread.js"].map((script) =>
+  join(here, "dist", script),
+);
 
 /** An import's or export's specifier, static or dynamic, as tsc writes them. */
 const SPECIFIER = /(\bfrom\s*|\bimport\s*\(?\s*)"([^"]+)"/g;

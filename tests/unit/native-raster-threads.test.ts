@@ -1340,8 +1340,8 @@ test("the last 16 bytes of space can depend on where the geometry lies", () => {
   // At these two limits only a short or a tall band fits, respectively.
   // Both need the geometry to use the space after the four texture bytes.
   for (const [count, bytes] of [
-    [1367, 1_132_864],
-    [3999, 2_057_536],
+    [1367, 1_132_896],
+    [3999, 2_057_568],
   ] as const) {
     const fill = slivers(target, count, {}, white);
     const expected = drawScene(new RasterKernel(), target, [fill, fill]);

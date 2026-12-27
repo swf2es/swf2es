@@ -93,6 +93,7 @@ export function loaderNatives(s: Scripting): avm2.Natives {
       parameters: Value,
     ): void {
       const source = requestGiven(s.rt, request);
+      s.checkNetworking("Loader.load");
       const given = contextParameters(s, parameters);
       s.loads.requestLoadUrl(this, source, s.loads.loadDomain(applicationDomain), given);
     }

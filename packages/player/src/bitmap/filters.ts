@@ -12,6 +12,7 @@ import type { Filter } from "../display/filters.js";
 import { ramp } from "../display/gradients.js";
 import { type BitmapStore, over } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
+import { histogram } from "./ops.js";
 import { EDGE_LIMIT, NAN_EDGE, nearest, type PixelRect } from "./pixel-rect.js";
 
 /** The filters with a glow, a shadow or a bevel, which an opaque destination refuses. */
@@ -75,11 +76,8 @@ function reach(f: Filter, onScreen: boolean): [number, number] {
       return [f.matrixX >> 1, f.matrixY >> 1];
     case "colorMatrix":
       return [0, 0];
-    // A displacement map's reach, by its scale, as adl reckons it: a quarter of it, whole; none with no map.
     case "displacementMap":
-      return f.mapBitmap
-        ? [Math.floor(Math.abs(f.scaleX) / 4) || 0, Math.floor(Math.abs(f.scaleY) / 4) || 0]
-        : [0, 0];
+      return f.mapBitmap ? displacementGrowth(f) : [0, 0];
   }
 
   return [
@@ -172,8 +170,9 @@ export function filterRect(rect: PixelRect, f: Filter, onScreen = false): PixelR
  * the rect within the bitmap first, an edge of it a rect of no width, and
  * grown by the filter; one apart from it Flash makes 2^27 - 1 on each side,
  * of no size, grown as any other but an inner filter's, which stays where
- * it is. A displacement map's result is within the bitmap too, and an
- * inner filter's, which draws within what it filters.
+ * it is. An inner filter's result is within the bitmap too, as it draws
+ * within what it filters, and a displacement map's but in colour mode; that
+ * reaches as far as the map's pixels move any other (displacementReach).
  */
 export function generatedRect(
   width: number,
@@ -187,11 +186,11 @@ export function generatedRect(
   const y1 = Math.min(height, given.y + given.height);
   if (x1 < x0 || y1 < y0) {
     const apart = { x: 0x7ffffff, y: 0x7ffffff, width: 0, height: 0 };
-    return isInner(f) ? apart : filterRect(apart, f);
+    return isInner(f) ? apart : generatedFrom(apart, f);
   }
 
-  const r = filterRect({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, f);
-  if (f.kind !== "displacementMap" && !isInner(f)) {
+  const r = generatedFrom({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, f);
+  if (f.kind === "displacementMap" ? f.mode === "color" : !isInner(f)) {
     return r;
   }
 
@@ -202,6 +201,42 @@ export function generatedRect(
   return rx1 > rx0 && ry1 > ry0
     ? { x: rx0, y: ry0, width: rx1 - rx0, height: ry1 - ry0 }
     : { x: 0, y: 0, width: 0, height: 0 };
+}
+
+/** `rect` grown by `f` as generateFilterRect grows it. */
+function generatedFrom(rect: PixelRect, f: Filter): PixelRect {
+  if (f.kind !== "displacementMap") {
+    return filterRect(rect, f);
+  }
+
+  const x = displacementReach(f, f.componentX, f.scaleX);
+  const y = displacementReach(f, f.componentY, f.scaleY);
+  return { x: rect.x - x, y: rect.y - y, width: rect.width + 2 * x, height: rect.height + 2 * y };
+}
+
+/** The most a displacement's scale counts for, either way. */
+const MAX_SCALE = 65535;
+
+/**
+ * How far generateFilterRect takes a displacement to reach on an axis: as
+ * far as the pixel of the map farthest from 128 in the axis's channel moves
+ * another by `scale`, whole, wherever the map lies; 0 for no one channel
+ * and for no map (the corpus's `bitmapdata_generatefilterrect`; adl alike).
+ */
+function displacementReach(f: Filter, channel: number, scale: number): number {
+  const map = (f.mapBitmap as { $store?: BitmapStore } | null)?.$store;
+  const at = [1, 2, 4, 8].indexOf(channel);
+  if (!map || map.disposed || at < 0 || Number.isNaN(scale)) {
+    return 0;
+  }
+
+  const counts = histogram(map, { x: 0, y: 0, width: map.width, height: map.height })[at];
+  let most = 128;
+  while (most > 0 && !counts[128 - most] && !counts[128 + most]) {
+    most--;
+  }
+
+  return Math.floor((most * Math.min(Math.abs(scale), MAX_SCALE)) / 256);
 }
 
 /** The filters adl refuses a rect for whose left or top edge lies as far as an edge can. */

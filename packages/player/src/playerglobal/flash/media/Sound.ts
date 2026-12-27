@@ -430,6 +430,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
       }
 
       const source = requestGiven(s.rt, request);
+      s.checkNetworking("Sound.load");
       if (sound.used) {
         throw s.rt.error("Error", 2037);
       }

@@ -25,6 +25,7 @@
 //   readExternal when it is read. A ByteArray, a Vector, a Dictionary, a
 //   class, a Sprite: all are objects so.
 // - A function is undefined, and left out where it is a property.
+// - A Namespace is unsupported (0x0d), and takes no place among references.
 //
 // Reading, an unknown marker (0x04, 0x09, 0x0d, 0x0e, 0x11 and on) is
 // undefined and takes its byte alone: AMF3 after 0x11 is not read. An XML
@@ -51,6 +52,7 @@ const OBJECT_END = 0x09;
 const STRICT_ARRAY = 0x0a;
 const DATE = 0x0b;
 const LONG_STRING = 0x0c;
+const UNSUPPORTED = 0x0d;
 const XML_DOCUMENT = 0x0f;
 const TYPED_OBJECT = 0x10;
 
@@ -154,6 +156,11 @@ export class Writer {
 
     if (v === null) {
       this.u8(NULL);
+      return;
+    }
+
+    if (v instanceof avm2.Namespace) {
+      this.u8(UNSUPPORTED);
       return;
     }
 

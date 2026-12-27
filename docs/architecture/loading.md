@@ -23,7 +23,9 @@ installs in frame 1 sees only `init` and `complete`.
 PNG, JPEG and GIF files use the same Loader queue, sniffed from their bytes
 and decoded through the host's image decoder (the browser's, or Wuffs' where
 there is none, as `bitmaps.md` says), as they arrive whatever
-`imageDecoding` says of the images in a SWF's tags. The content is a
+`imageDecoding` says of the images in a SWF's tags. JPEG XR files the player
+decodes itself, large ones on the page's Web Workers
+([below](#large-jpeg-xr-images)). The content is a
 `Bitmap` with its own `loaderInfo` and `root`; image dimensions and MIME type become available
 after progress and before `INIT`. SWF-only metadata throws Error #2098 for an
 image, and dimensions throw #2099 before any content is ready. Alpha capability
@@ -46,8 +48,8 @@ query (Ruffle passes that on). A `LoaderContext`'s `parameters` take the place o
 query from the call on, and a value in them that is not a String, null
 included, is refused at the call with `IllegalOperationError` #2196. An
 unload leaves none (the `loader-parameters` case and the node tests).
-The player's AVM1 has no variables yet, so an AVM1 root's `_root`
-variables get no flashvars.
+An AVM1 movie's `_root` has its URL's query as variables, but not a
+`LoaderContext`'s `parameters`.
 
 The order is Flash's, traced by adl (the `loads` case; the Flash Player
 traces in Ruffle's corpus agree where they overlap). `loadBytes` tells
@@ -63,7 +65,8 @@ made the `Loader`'s child, `ADDED` again and `ADDED_TO_STAGE` if the
 loader is on the stage. Its first frame's script runs in the frame's
 script phase, after its parents', and `INIT` and `COMPLETE` follow
 `EXIT_FRAME`, before `RENDER`. The content's timeline advances from the
-next frame on, with the stage's frame rate. `unload` takes the content
+next frame on, with the stage's frame rate, which reads 0 where the main
+SWF's header has none, until a script sets one. `unload` takes the content
 out at once and keeps the `Loader`; a frame script the content had queued
 still runs. The URL of content loaded from bytes is the loading SWF's
 with `/[[DYNAMIC]]/n` appended, and `ApplicationDomain.currentDomain` is
@@ -93,7 +96,46 @@ until the held frame has played, its content made and `INIT` and
 lasts ten seconds at most, so that a load that never ends does not stop
 the player. Several loads from bytes asked in one frame all come in the
 next, here in the order asked; adl completes them in an order of its
-own, neither that order nor its reverse. `SymbolClass` bindings are the
+own, neither that order nor its reverse.
+
+### Large JPEG XR images
+
+A JPEG XR takes some 25 ms a million pixels here, 95 ms for one of 2048 by
+2048, and a game's texture packs hold dozens. Flash Player 32's projector
+and adl alike do one of two things with an image from bytes, PNG or JPEG XR,
+as the `LoaderContext`'s `imageDecodingPolicy` says:
+
+- `ON_DEMAND`, the default: the content comes in the next frame whatever the
+  image's size, the file's header alone read, and is decoded on the movie's
+  thread as it is first needed: as a script reads its pixels, or as the
+  frame that shows it is drawn. At 30 frames a second, a 2048 by 2048 JPEG XR
+  read in `COMPLETE`, or only shown, made the next frame 90 to 130 ms late,
+  and the frames missed were dropped;
+- `ON_LOAD`: the image is decoded on another thread as the movie plays on at
+  its full rate, and `INIT` and `COMPLETE` come once it is, between frames:
+  one of 1024 by 1024 before the second frame, one of 2048 by 2048 after four.
+  Of several, a small one comes first, whatever the order asked.
+
+A host that gives the player threads for it (`Scripting`'s `decodeJpegXr`,
+`webJpegXrDecode` in a page) has large images from bytes come as under
+`ON_LOAD`, whatever the policy: `Loads.requestImage` keeps them out of the
+queue, no frame waits for them, nor they or the loads after them for one
+another, and each comes in the frame after its pixels do, at the place in it
+other loads come. The default's order, content in the next frame and pixels
+at their first use, would put the decoding back on the movie's thread, as
+content reads or uploads them in `COMPLETE`. Content that takes such an
+image from its `Loader` in the next frame without awaiting `COMPLETE`, which
+works in Flash by default, does not find it here.
+
+Small images cost no frame its time, so they come in the next frame, which
+waits for them, as SWFs and PNG, JPEG and GIF files from bytes do: up to
+2¹⁸ pixels, 512 by 512, of all asked for since the last frame, some 6 ms
+(`OWN_PIXELS`); those past it go to the threads. An image from a URL keeps
+its place in the queue, decoded on a thread where it is large. Where the
+host's threads fail, the player decodes the image, and from then on every
+other, as without them.
+
+`SymbolClass` bindings are the
 library's, since character ids collide across SWFs. The player package
 has no I/O: `load` of a URL asks the host for the bytes through a
 function the `Scripting` is given, with a resolved URL, method, headers,

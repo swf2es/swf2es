@@ -20,6 +20,9 @@
 import type { WorkerHost } from "@swf2es/player";
 import type { RasterThreadHost } from "@swf2es/player/cpu";
 import type { ThreadStart } from "@swf2es/player/worker";
+import { startWorker } from "./start-worker.js";
+
+export { type WebJpegXrOptions, webJpegXrDecode } from "./jpegxr.js";
 
 export interface WebWorkerHostOptions {
   /** codegen.wasm compiled, as the player's own codegen was made from. */
@@ -113,35 +116,11 @@ function release(url: string | URL): void {
   }, IDLE);
 }
 
-/** The page's own modules that import a worker script from another origin, by its URL. */
-const importers = new Map<string, string>();
-
 function spawn(url: string | URL): Worker {
-  const worker = construct(url);
+  const worker = startWorker(url);
   // Answered with "ready" once the page's messages reach the worker.
   worker.postMessage({ type: "ping" });
   return worker;
-}
-
-function construct(url: string | URL): Worker {
-  try {
-    return new Worker(url, { type: "module" });
-  } catch (error) {
-    // A browser starts a worker only on a script of the page's origin.
-    if (!(error instanceof DOMException && error.name === "SecurityError")) {
-      throw error;
-    }
-
-    const href = new URL(url, globalThis.location?.href).href;
-    let importer = importers.get(href);
-    if (importer === undefined) {
-      const source = `import ${JSON.stringify(href)};`;
-      importer = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-      importers.set(href, importer);
-    }
-
-    return new Worker(importer, { type: "module" });
-  }
 }
 
 /** Keep `count` workers started ahead for `url`; where the page cannot start one, fewer. */
@@ -282,7 +261,7 @@ export function webRasterThreads(options: WebRasterThreadsOptions = {}): RasterT
     threads,
     minSamples: options.minSamples,
     start(receive, failed) {
-      const worker = construct(url);
+      const worker = startWorker(url);
       worker.onmessage = (event) => receive(event.data);
       worker.onerror = (event) => {
         event.preventDefault();

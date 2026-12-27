@@ -35,6 +35,7 @@ export function socketNatives(s: Scripting, sockets: SocketConnections): avm2.Na
     }
 
     "flash.net:Socket::internalConnect"(host: Value, port: Value): void {
+      s.checkNetworking("Socket.connect");
       const hostname = host === null ? "localhost" : s.rt.toString(host);
       const targetPort = s.rt.toInt(port);
       const transport = s.socket;

@@ -1349,6 +1349,44 @@ test("a radial gradient's fill reads its ramp at each sample's place about its f
   assert.deepEqual(drawn(RASTER_RADIAL, gradientRow(3, 0)), new Array(8).fill(255));
 });
 
+test("a gradient is read elsewhere than at its texels as its row and the next say", () => {
+  const kernel = new RasterKernel();
+  const ramp = entriesRamp(1);
+  const drawn = (flags: number, rows: Float32Array, texels: number[]) =>
+    entriesOf(
+      draw(kernel, target(4, 1), [{ ...textured(ramp, 0, 0, 4, 1, flags, texels), row: rows }]),
+    );
+  const along = [10, 0, 14, 0, 14, 0, 10, 0];
+  const linear = gradientRow(0);
+  linear[6] = -linear[6];
+  linear[7] = -3;
+  assert.deepEqual(drawn(0, linear, along), [7, 8, 9, 10]);
+  assert.deepEqual(drawn(RASTER_RADIAL, linear, along), [7, 8, 9, 10]);
+
+  const radial = new Float32Array(32);
+  radial.set(gradientRow(0, 0));
+  radial.set([0.375, 0.5], 16);
+  const centre = new Array(8).fill(0);
+  assert.deepEqual(drawn(RASTER_RADIAL, radial, centre), [0, 0, 0, 0], "not said by its row");
+  radial[7] = -radial[7];
+  assert.deepEqual(drawn(RASTER_RADIAL, radial, centre), [160, 160, 160, 160]);
+
+  // The row after it is no row of the caller's: refused, not read past.
+  const fill = textured(ramp, 0, 0, 4, 1, RASTER_RADIAL, centre);
+  kernel.begin(target(4, 1));
+  kernel.fill(
+    fill.positions,
+    new Uint32Array(4).fill(WHITE),
+    fill.indices,
+    radial.slice(0, 16),
+    0,
+    RASTER_RADIAL,
+    fill.texels ?? null,
+    ramp,
+  );
+  assert.ok(!kernel.finish(new Uint32Array(4)));
+});
+
 test("a fill's flags past the kernel's are refused, and rows and places of no numbers are drawn", () => {
   const kernel = new RasterKernel();
   const ramp = entriesRamp(1);

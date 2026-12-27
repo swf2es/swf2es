@@ -4,7 +4,8 @@
 // each size; a glyph's fill. A drawing drawn again lets go of the parts
 // of the layers it no longer draws (dropUndrawn). A layer slow to tessellate
 // keeps its triangles past its geometries' expiry, to add them again
-// (kept-parts.ts).
+// (kept-parts.ts). A layer or a glyph drawn enlarged past its curves' chords
+// is made again with more (fineness.ts), for everything that draws it.
 import type { Glyph } from "@swf2es/format";
 import { type Geometries, type GeometryHandle, RELEASE_FRAMES } from "@swf2es/render";
 import type { DisplayObject } from "../display/displayobject.js";
@@ -12,6 +13,7 @@ import { SLICES_KEPT } from "../display/scale9.js";
 import { type ShapeLayer, shapeLayers } from "../display/shapes.js";
 import { moveLast } from "../display/value-lists.js";
 import { type FillTessellator, fillsApart, type PartArea, partArea } from "./fills.js";
+import { stepOf } from "./fineness.js";
 import { Grown, maskedApart } from "./grown-fills.js";
 import { type KeptEntry, type KeptParts, keptParts } from "./kept-parts.js";
 import type { LineCache } from "./lines.js";
@@ -50,6 +52,8 @@ export interface MadePart extends PartPaint {
   area: PartArea | null;
   /** Found flat (markFlat): kept triangles added again are flat too, their arrays' flag unset. */
   flat: boolean;
+  /** The step its curves were flattened at (fineness.ts). */
+  step: number;
 }
 
 /** A layer's parts as made, for its version, as a drawing changes its last layer in place. */
@@ -57,6 +61,14 @@ export interface Made {
   parts: MadePart[];
   version: number;
   checkedAt: number;
+  /** The step they are fine enough for (fineness.ts), and the one they were made at (stepOf). */
+  fine: number;
+  step: number;
+  /**
+   * Its parts of the steps before, which the frame may name still: left to
+   * expire, or let go of with its own.
+   */
+  coarser: MadePart[];
   /**
    * Its parts' geometries, where they were slow to make (SLOW_PARTS_MS)
    * and are among those kept (kept-parts.ts): added again when theirs
@@ -83,6 +95,13 @@ interface DrawnLayers {
   variants: ShapeLayer[][] | null;
 }
 
+/** A glyph's fill, and its steps (Made). */
+interface MadeGlyph {
+  handle: GeometryHandle;
+  fine: number;
+  step: number;
+}
+
 /** A mirrored list and the recent slices of each facing. */
 const VARIANTS = 1 + 2 * SLICES_KEPT;
 
@@ -101,7 +120,7 @@ export class Parts {
   /** Quads made since the last were let go of, which past QUAD_KEYS looks for those gone. */
   private quadsMade = 0;
   /** Each glyph's fill, made once for every text drawn in it; null for an empty glyph. */
-  private readonly glyphs = new WeakMap<Glyph, GeometryHandle | null>();
+  private readonly glyphs = new WeakMap<Glyph, MadeGlyph | null>();
 
   constructor(
     private readonly geometries: Geometries,
@@ -205,6 +224,7 @@ export class Parts {
       }
     } else {
       this.removeAll(made.parts);
+      this.removeAll(made.coarser);
     }
 
     this.kept.forget(made);
@@ -222,14 +242,17 @@ export class Parts {
 
   /**
    * `layer`'s parts, made if they were not, or one was let go of, or it
-   * changed since; a drawing used as a mask's apart, filled non-zero.
+   * changed since; a drawing used as a mask's apart, filled non-zero. Their
+   * curves are as step `fine` has them at least (finenessOf): made again
+   * where they were coarser, never where they are finer, as another
+   * instance may be the larger, and one shrinking would be made anew too.
    */
-  partsOf(layer: ShapeLayer, masking = false): Made["parts"] {
+  partsOf(layer: ShapeLayer, masking = false, fine = 0): Made["parts"] {
     const version = layer.version ?? 0;
     const cache = masking ? this.maskMade : this.made;
     const made = cache.get(layer);
     // Additions and frame advances cannot invalidate handles; removals can, even mid-frame.
-    if (made && made.version === version) {
+    if (made && made.version === version && this.fineEnough(layer, made, fine)) {
       const removalVersion = this.geometries.removalVersion;
       if (made.checkedAt === removalVersion) {
         return made.parts;
@@ -249,16 +272,19 @@ export class Parts {
 
     const apart = made?.version === version ? made.apart : (made?.grown?.layers(layer) ?? null);
     if (made && apart) {
-      return this.partsApart(cache, made, apart, version, masking);
+      return this.partsApart(cache, made, apart, version, masking, fine);
     }
 
+    // The same drawing enlarged past the chords it has.
+    const enlarged = made !== undefined && made.version === version && made.fine < fine;
     if (made?.apart) {
       this.dropParts(cache, layer);
-    } else {
-      this.removeAll(made?.parts ?? []);
+    } else if (made && !enlarged) {
+      this.removeAll(made.parts);
+      this.removeAll(made.coarser);
     }
 
-    if (made?.kept && made.version === version) {
+    if (made?.kept && made.version === version && !enlarged) {
       const kept = made.kept.geometries;
       const madeAt = this.geometries.frame;
       // Looked into or not (markFlat) as they were, and standing again from now before a look.
@@ -282,24 +308,38 @@ export class Parts {
     const outcome = { refused: false };
     const started = this.kept.now();
     const filled = masking ? maskedApart(layer) : layer;
-    const fresh = layerParts(filled, this.tessellator, masking, outcome);
+    const step = stepOf(layer, fine);
+    const fresh = layerParts(filled, this.tessellator, masking, outcome, step);
     const ms = this.kept.now() - started;
+    // What was found of its fills holds however fine their curves (markFlat).
+    const before = enlarged && made.parts.length === fresh.length ? made.parts : null;
     // The layer can outlive its handle. Let the registry release the tessellated buffers on expiry,
     // unless they were slow to make.
-    const parts = fresh.map(({ geometry, paint, mesh, fillsFrom = 0, fillsTo = 0 }) => ({
-      handle: this.geometries.add(geometry),
-      paint,
-      mesh,
-      madeAt: this.geometries.frame,
-      fillsFrom,
-      fillsTo,
-      area: null,
-      flat: false,
-    }));
+    const parts = fresh.map(({ geometry, paint, mesh, fillsFrom = 0, fillsTo = 0 }, i) => {
+      const flat = before?.[i].flat ?? false;
+      if (flat) {
+        geometry.flat = true;
+      }
+
+      return {
+        handle: this.geometries.add(geometry),
+        paint,
+        mesh,
+        madeAt: this.geometries.frame,
+        fillsFrom,
+        fillsTo: before?.[i].fillsTo ?? fillsTo,
+        area: null,
+        flat,
+        step,
+      };
+    });
     const entry: Made = {
       parts,
       version,
       checkedAt: this.geometries.removalVersion,
+      fine,
+      step,
+      coarser: enlarged ? made.coarser.concat(made.parts) : [],
       kept: null,
       // A layer that never changes never grows.
       grown: layer.version === undefined ? null : Grown.of(layer, masking),
@@ -320,6 +360,15 @@ export class Parts {
     return parts;
   }
 
+  /** Whether `made`, of `layer` as it is, has the chords step `fine` would give it. */
+  private fineEnough(layer: ShapeLayer, made: Made, fine: number): boolean {
+    if (made.fine < fine && !made.apart && stepOf(layer, fine) <= made.step) {
+      made.fine = fine;
+    }
+
+    return made.fine >= fine;
+  }
+
   /**
    * The parts of a layer, `made` in `cache` for a version of it before,
    * whose last fill grew since: those of the layers it is now drawn as,
@@ -331,9 +380,12 @@ export class Parts {
     apart: ShapeLayer[],
     version: number,
     masking: boolean,
+    fine: number,
   ): MadePart[] {
     if (!made.apart) {
       this.removeAll(made.parts);
+      this.removeAll(made.coarser);
+      made.coarser = [];
       this.kept.forget(made);
       made.kept = null;
     } else if (made.apart !== apart) {
@@ -345,9 +397,10 @@ export class Parts {
       }
     }
 
-    made.parts = apart.flatMap((own) => this.partsOf(own, masking));
+    made.parts = apart.flatMap((own) => this.partsOf(own, masking, fine));
     made.apart = apart;
     made.version = version;
+    made.fine = fine;
     made.checkedAt = this.geometries.removalVersion;
     return made.parts;
   }
@@ -388,7 +441,7 @@ export class Parts {
     if (
       area &&
       this.geometries.alive(part.handle) &&
-      fillsApart(layer, fillsFrom, fillsTo, area, this.tessellator)
+      fillsApart(layer, fillsFrom, fillsTo, area, this.tessellator, part.step)
     ) {
       part.flat = true;
       this.geometries.markFlat(part.handle.id);
@@ -411,24 +464,42 @@ export class Parts {
       return partArea(kept.positions, kept.indices);
     }
 
-    const again = layerParts(layer, this.tessellator).find(
+    const again = layerParts(layer, this.tessellator, false, undefined, part.step).find(
       (p) => p.fillsFrom === part.fillsFrom && (p.fillsTo ?? 0) > (p.fillsFrom ?? 0),
     );
     return again ? partArea(again.geometry.positions, again.geometry.indices) : null;
   }
 
-  /** A glyph's outline as a white fill, in the font's units over 20, as shapeLayers takes twips. */
-  glyphGeometry(glyph: Glyph): GeometryHandle | null {
+  /**
+   * A glyph's outline as a white fill, in the font's units over 20, as
+   * shapeLayers takes twips, its curves as step `fine` has them at least
+   * (partsOf).
+   */
+  glyphGeometry(glyph: Glyph, fine = 0): GeometryHandle | null {
     const known = this.glyphs.get(glyph);
-    if (known === null || (known && this.geometries.alive(known))) {
-      return known;
+    if (known === null) {
+      return null;
+    }
+
+    const alive = known !== undefined && this.geometries.alive(known.handle);
+    if (alive && known.fine >= fine) {
+      return known.handle;
     }
 
     const layers = shapeLayers(glyphShape(glyph));
-    const part = layers.length > 0 ? layerParts(layers[0], this.tessellator)[0] : undefined;
-    const handle = part ? this.geometries.add(part.geometry) : null;
-    this.glyphs.set(glyph, handle);
-    return handle;
+    const step = layers.length > 0 ? stepOf(layers[0], fine) : 0;
+    if (alive && step <= known.step) {
+      known.fine = fine;
+      return known.handle;
+    }
+
+    const part =
+      layers.length > 0
+        ? layerParts(layers[0], this.tessellator, false, undefined, step)[0]
+        : undefined;
+    const made = part ? { handle: this.geometries.add(part.geometry), fine, step } : null;
+    this.glyphs.set(glyph, made);
+    return made ? made.handle : null;
   }
 
   /** A white square of a pixel, for a row to scale to a rectangle. */

@@ -124,6 +124,18 @@ class ClipDrawing extends Drawing {
     return this.plainResult;
   }
 
+  /** Another as this one is, its pen, line and open fill included, which goes on by itself. */
+  duplicate(): ClipDrawing {
+    const copy = new ClipDrawing(this.versionOfSwf);
+    copy.goOnFrom(this);
+    copy.penX = this.penX;
+    copy.penY = this.penY;
+    copy.pad = this.pad;
+    copy.plain = this.plain && { ...this.plain };
+    copy.outlined = this.outlined && { ...this.outlined };
+    return copy;
+  }
+
   private remember(xMin: number, yMin: number, xMax: number, yMax: number): void {
     if (this.plain && this.outlined) {
       this.plain.xMin = Math.min(this.plain.xMin, xMin);
@@ -144,6 +156,11 @@ class ClipDrawing extends Drawing {
       };
     }
   }
+}
+
+/** What a script drew in `clip`, for a duplicate of it; null for nothing. */
+export function duplicateDrawing(clip: MovieClip): Drawing | null {
+  return clip.drawing instanceof ClipDrawing ? clip.drawing.duplicate() : null;
 }
 
 /** MovieClip's drawing API, visible from SWF 6, bitmap fills and gradient lines from SWF 8. */

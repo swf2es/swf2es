@@ -1,6 +1,7 @@
 // AS2's flash.net file references use the same dialogs and transfers as AS3's.
 import { avm1 } from "@swf2es/runtime";
 import { FileReference, type FileServices, type SelectedFile } from "../../files.js";
+import type { FetchRequest } from "../../hosts.js";
 import type { Avm1 } from "../avm1.js";
 
 type Obj = avm1.Avm1Object;
@@ -34,6 +35,7 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
   const state = (self: Obj): FileReference => {
     let ref = states.get(self);
     if (!ref) {
+      let refused: number | null = null;
       ref = new FileReference(services, (type, loaded, total, text) => {
         switch (type) {
           case "select":
@@ -49,13 +51,21 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
             notify(self, "onProgress", [loaded, total]);
             break;
           case "httpStatus":
-            notify(self, "onHTTPError", [loaded]);
+            // Told in place of onIOError, not before it as in AS3 (Flash Player 32).
+            refused = loaded ?? 0;
             break;
           case "complete":
             notify(self, "onComplete");
             break;
           case "ioError":
-            notify(self, "onIOError");
+            if (refused === null) {
+              notify(self, "onIOError");
+            } else {
+              const status = refused;
+              refused = null;
+              notify(self, "onHTTPError", [status]);
+            }
+
             break;
           case "uploadCompleteData":
             notify(self, "onUploadCompleteData", [text]);
@@ -67,13 +77,25 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
 
     return ref;
   };
-  const proto = new avm1.Avm1Object(realm.objectProto);
-  const construct = (self: Obj) => {
-    state(self);
-    avm1.initializeBroadcaster(self, realm, version);
+  // Broadcasters by their prototypes, each object with listeners of its own, a plain property.
+  const broadcaster = () => {
+    const proto = new avm1.Avm1Object(realm.objectProto);
+    avm1.initializeBroadcaster(proto, realm, version);
+    return proto;
+  };
+  const listening = (self: Obj, v: number) => {
+    self.define("_listeners", realm.newArray([], v), 0);
     return self;
   };
-  const reference = realm.nativeClassOf(proto, construct, () => undefined);
+  const proto = broadcaster();
+  const reference = realm.nativeClassOf(
+    proto,
+    (self, _, v) => {
+      state(self);
+      return listening(self, v);
+    },
+    () => undefined,
+  );
   const hidden = avm1.DONT_ENUM | avm1.DONT_DELETE;
   const method = (name: string, fn: avm1.Native) => proto.define(name, realm.method(fn), hidden);
   const metadata = (name: string, read: (file: SelectedFile) => avm1.Value) => {
@@ -97,6 +119,29 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
   metadata("modificationDate", (file) =>
     realm.construct(realm.Date.constr, [file.modificationDate], version),
   );
+  // What a download or an upload sends: a string, which null and an empty one leave as it is.
+  const posted = new WeakMap<Obj, string>();
+  const postData = proto.define("postData", undefined, hidden);
+  postData.get = realm.method((self) => posted.get(self as Obj));
+  postData.set = realm.method((self, args, v) => {
+    const text = args[0] === null ? "" : avm1.stringOf(args[0], v);
+    if (text !== "") {
+      posted.set(self as Obj, text);
+    }
+
+    return undefined;
+  });
+  /** A request for `url` with the reference's postData as a form's. */
+  const requestOf = (self: Obj, url: string, method: "GET" | "POST"): FetchRequest => {
+    const data = posted.get(self);
+    return {
+      url: movie.net.resolve(url),
+      method: data === undefined ? method : "POST",
+      headers: data === undefined ? [] : [["Content-Type", "application/x-www-form-urlencoded"]],
+      body: data === undefined ? null : new TextEncoder().encode(data),
+      purpose: "data",
+    };
+  };
   const filters = (args: avm1.Value[]) => {
     if (args.length === 0) {
       return [];
@@ -175,14 +220,14 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
       args.length > 1
         ? avm1.stringOf(args[1], version)
         : url.split(/[?#]/, 1)[0].split("/").pop() || "download";
+    // From a server alone, not from beside a SWF on a disk (Flash Player 32).
+    const request = requestOf(self as Obj, url, "GET");
+    if (!/^https?:/i.test(request.url)) {
+      return false;
+    }
+
     try {
-      state(self as Obj).save(name, {
-        url: movie.net.resolve(url),
-        method: "GET",
-        headers: [],
-        body: null,
-        purpose: "data",
-      });
+      state(self as Obj).save(name, request);
       return true;
     } catch {
       return false;
@@ -195,13 +240,7 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
 
     try {
       state(self as Obj).upload(
-        {
-          url: movie.net.resolve(avm1.stringOf(args[0], version)),
-          method: "POST",
-          headers: [],
-          body: null,
-          purpose: "data",
-        },
+        requestOf(self as Obj, avm1.stringOf(args[0], version), "POST"),
         args.length > 1 ? avm1.stringOf(args[1], version) : "Filedata",
         avm1.toBoolean(args[2], version),
       );
@@ -210,13 +249,10 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
       return false;
     }
   });
-  const listProto = new avm1.Avm1Object(realm.objectProto);
+  const listProto = broadcaster();
   const list = realm.classOf(
     listProto,
-    (self) => {
-      avm1.initializeBroadcaster(self, realm, version);
-      return self;
-    },
+    (self, _, v) => listening(self, v),
     () => undefined,
   );
   listProto.define(

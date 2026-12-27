@@ -40,17 +40,19 @@ import { cachedChain, severalFills, soleChild } from "./blend-chains.js";
 import { type DisplayBitmaps, type Shown, texelsOf } from "./display-bitmaps.js";
 import type { KeptOutput } from "./filter-layers.js";
 import { undrawnFilter } from "./filters.js";
+import { finenessOf } from "./fineness.js";
 import { syncHidden } from "./hidden.js";
 import type { LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
 import { paintSampler } from "./paints.js";
+import { readsElsewhere } from "./pixel-corners.js";
 import { drawPlane } from "./plane-pass.js";
 import { type PartPaint, unsupported } from "./shapes.js";
 import { contextAt, movableLayer, STANDING, spanBegun, spanContext, TAKEN } from "./span-walk.js";
 import { clearOmissions, deviceTextResolution, fieldItems, staticItems } from "./text.js";
 import { placedRowAt } from "./text-items.js";
 import type { RenderView } from "./view.js";
-import { wholePixels, wholeTexels } from "./whole-pixels.js";
+import { onWholePixels, wholePixels, wholeTexels } from "./whole-pixels.js";
 
 /**
  * `o` and what is in it, under its parent's transform on the stage (a b
@@ -405,6 +407,7 @@ export function walkObject(
     const opaque = !color || color.aMul + color.aAdd / 255 >= 1;
     // Read once for the object, not for each textured part.
     const smoothing = view.smoothing;
+    const fine = finenessOf(a, b, c, d, least);
     // A layer of a part of several fills alone, its own or an ancestor's that holds it alone,
     // drawn without the layer where they do not overlap (WebGLBackend.blendDirect): looked into
     // only then, as it tessellates them again.
@@ -419,7 +422,7 @@ export function walkObject(
       layers[0].strokes.length === 0;
 
     for (let i = 0; i < layers.length; i++) {
-      const parts = view.parts.partsOf(layers[i]);
+      const parts = view.parts.partsOf(layers[i], false, fine);
       // A CPU stage capture must keep the same rounding when repeated.
       // Promoting a part to a direct blend after its first frame would
       // skip the intermediate layer's rounding to bytes.
@@ -453,12 +456,11 @@ export function walkObject(
         }
 
         // A gradient's ramp, by a row of its own (rampRow).
-        const line = texture ? view.textures.lineOf(texture.id) : -1;
-        const radial = radialOf(part);
+        const gradient = texture ? gradientOf(part) : null;
         let drawRow: number;
-        if (line >= 0 || radial) {
+        if (gradient && texture) {
           drawRow = view.rows.addPlaced(view.places, at + 6, stopColor ? null : color);
-          rampRow(view, drawRow, line, radial);
+          rampRow(view, drawRow, texture.id, gradient, at + 6);
         } else if (stopColor) {
           if (plainRow < 0) {
             plainRow = view.rows.addPlaced(view.places, at + 6, null);
@@ -482,7 +484,7 @@ export function walkObject(
           drawRow,
           NORMAL,
           texture?.id ?? -1,
-          texture ? paintSampler(part, smoothing) | (radial ? RADIAL_FILL : 0) : 0,
+          texture ? paintSampler(part, smoothing) | (gradient?.radial ? RADIAL_FILL : 0) : 0,
         );
       }
 
@@ -588,15 +590,14 @@ export function walkObject(
           continue;
         }
 
-        const line = texture ? view.textures.lineOf(texture.id) : -1;
-        const radial = radialOf(part);
+        const gradient = texture ? gradientOf(part) : null;
         let drawRow = placed;
-        if (line >= 0 || radial) {
+        if (gradient && texture) {
           const own = stopColor ? null : color;
           drawRow = by
             ? view.rows.addPlaced(view.turn, 0, own)
             : view.rows.addTranslated(view.places, at + 6, own);
-          rampRow(view, drawRow, line, radial);
+          rampRow(view, drawRow, texture.id, gradient, at + 6);
         } else if (stopColor && by) {
           if (plainStretchRow < 0) {
             plainStretchRow = view.rows.addPlaced(view.turn, 0, null);
@@ -630,7 +631,7 @@ export function walkObject(
           drawRow,
           NORMAL,
           texture?.id ?? -1,
-          texture ? paintSampler(part, smoothing) | (radial ? RADIAL_FILL : 0) : 0,
+          texture ? paintSampler(part, smoothing) | (gradient?.radial ? RADIAL_FILL : 0) : 0,
         );
         if (through) {
           view.masks.popMask(view.scene);
@@ -748,15 +749,14 @@ export function walkObject(
       const sx = o.boxWidth / picture.width;
       const sy = o.boxHeight / picture.height;
       const videoRow = view.rows.add(a * sx, b * sx, c * sy, d * sy, tx, ty, color);
+      const unit = view.target.scale / view.target.pixel;
+      const smooth =
+        o.smoothed &&
+        view.smoothing &&
+        !onWholePixels(a * sx, b * sx, c * sy, d * sy, tx, ty, unit);
 
       view.geometries.use(quad.id);
-      view.scene.draw(
-        quad.id,
-        videoRow,
-        NORMAL,
-        texture.id,
-        (o.smoothing && view.smoothing ? SMOOTH : 0) | CLAMP,
-      );
+      view.scene.draw(quad.id, videoRow, NORMAL, texture.id, (smooth ? SMOOTH : 0) | CLAMP);
     }
   }
 
@@ -1014,17 +1014,34 @@ function stopColorOf(part: PartPaint, color: ColorTransform | null): ColorTransf
 }
 
 /**
- * Row `row` of a gradient's draw: on its ramp's line where the ramp is a
- * line texture (Rows.line), and for a radial gradient its focal point,
- * from which the fill program finds each fragment's place (Rows.radial).
+ * Row `row`, the last, of a draw of `gradient` through texture `id`, by an
+ * object placed by `view.places[at]`: on its ramp's line where the ramp is a
+ * line texture (Rows.line), and for a radial gradient its focal point, from
+ * which the fill program finds each fragment's place (Rows.radial); read
+ * where its pixels' corners are (pixel-corners.ts).
  */
-function rampRow(view: RenderView, row: number, line: number, radial: GradientFill | null): void {
+function rampRow(
+  view: RenderView,
+  row: number,
+  id: number,
+  gradient: GradientFill,
+  at: number,
+): void {
+  const line = view.textures.lineOf(id);
+  const elsewhere = readsElsewhere(view, gradient, at);
+  if (elsewhere && !gradient.radial) {
+    // A ramp that is a texture of its own has one line, its first.
+    view.rows.lineFrom(row, Math.max(line, 0), view.corner);
+    return;
+  }
+
   if (line >= 0) {
     view.rows.line(row, line);
   }
 
-  if (radial) {
-    view.rows.radial(row, drawnFocal(radial.focal), leastEntry(radial));
+  if (gradient.radial) {
+    view.rows.radial(row, drawnFocal(gradient.focal), leastEntry(gradient));
+    view.rows.radialFrom(elsewhere ? view.corner : null);
   }
 }
 
@@ -1057,10 +1074,10 @@ function shownAtDisplay(view: RenderView, store: BitmapStore, at: number): Shown
   return display.texture(store);
 }
 
-/** A part's paint where it is a radial gradient, else null. */
-function radialOf(part: PartPaint): GradientFill | null {
+/** A part's paint where it is a gradient, else null. */
+function gradientOf(part: PartPaint): GradientFill | null {
   const paint = part.paint;
-  return paint?.type === "gradient" && paint.radial ? paint : null;
+  return paint?.type === "gradient" ? paint : null;
 }
 
 /** Count what `o` asks of the renderer that it does not draw yet (shapes.ts, unsupported). */

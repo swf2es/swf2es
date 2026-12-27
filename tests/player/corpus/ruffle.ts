@@ -5,9 +5,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readSwf } from "../../../packages/format/dist/index.js";
 
 /** The corpus's commit: its tests and expected outputs as of it. */
-export const RUFFLE_COMMIT = "4b7edd6ade87b05115ceccfdeee57c70b7af64c2";
+export const RUFFLE_COMMIT = "9a3d56da9e3eedc37b02083102d157d4ecad9bda";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -26,17 +27,32 @@ export interface ImageCheck {
   knownFailure: boolean;
 }
 
-/** A SharedObject's file to compare, byte for byte, with the one Flash wrote. */
-export interface SolCheck {
+/** A SharedObject a test starts from, or leaves, or both. */
+export interface SolFile {
   /** Its key as Ruffle's storage has it: "localhost/<path>/<name>". */
   key: string;
-  /** The .sol file Flash wrote for it. */
-  expected: string;
+  /** The .sol file there before the test runs, or null for none. */
+  load: string | null;
+  /**
+   * The .sol file Flash wrote for it, which the player's must be byte for
+   * byte; null where the test compares none, or has Ruffle's alone, as
+   * Flash's differs from run to run (`nondeterministic`).
+   */
+  expected: string | null;
 }
 
+/** What Flash's allowNetworking lets a SWF reach. */
+export type AllowNetworking = "all" | "internal" | "none";
+
 export interface RuffleTest {
-  /** Its directory, relative to the corpus: "avm2/add", "timeline/..." */
+  /**
+   * Its directory, relative to the corpus: "avm2/add", "timeline/...". One
+   * SWF played several ways has a test for each, the way's name after a #:
+   * "avm1/allow_networking#none".
+   */
   path: string;
+  /** Its directory on disk, with what its SWF loads by relative URL. */
+  dir: string;
   swf: string;
   /** How many frames it runs. */
   frames: number;
@@ -65,28 +81,9 @@ export interface RuffleTest {
   socket: string | null;
   /** Whether Ruffle plays it as AIR does, its traces adl's (`runtime = "AIR"`). */
   air: boolean;
-  /**
-   * What Flash traced when the test was played a second time, its
-   * SharedObjects kept from the first, for a test Ruffle plays twice; null
-   * for one played once.
-   */
-  output2: string | null;
-  /** The SharedObjects whose files, after the (first) run, must be Flash's. */
-  sharedObjects: SolCheck[];
+  allowNetworking: AllowNetworking;
+  sharedObjects: SolFile[];
 }
-
-/**
- * The tests Ruffle plays twice (its tests/tests/shared_object/mod.rs), which
- * have no test.toml: a frame each, the storage kept between them, each
- * run's trace against output1.txt and output2.txt, and the .sol file of the
- * SharedObject named here, after the first, against the one beside it.
- * Flash Player 32 writes those files byte for byte, in UTC.
- */
-const TWO_RUNS: Record<string, string> = {
-  "avm1/shared_object": "RuffleTest",
-  "avm1/shared_object_self_ref": "RuffleTestRef",
-  "avm2/shared_object": "RuffleTest",
-};
 
 /**
  * The tests played a frame more than their test.toml says, as Flash Player
@@ -150,32 +147,75 @@ function unquote(key: string): string {
     .join(".");
 }
 
+/** A string value without its quotes. */
+function text(v: string | undefined): string | null {
+  return v === undefined ? null : v.replace(/^"|"$/g, "");
+}
+
 function number(v: string | undefined, fallback: number): number {
   return v === undefined ? fallback : Number(v);
 }
 
-function test(path: string): RuffleTest | null {
+/**
+ * The tests of a directory: one, or one for each of its test.toml's
+ * subtests, whose own values stand in for the common ones; null where it
+ * holds none.
+ */
+function testsOf(path: string): RuffleTest[] | null {
   const dir = join(corpus, path);
   const toml = join(dir, "test.toml");
-  if (!existsSync(join(dir, "test.swf"))) {
+  if (!existsSync(join(dir, "test.swf")) || !existsSync(toml)) {
     return null;
   }
 
-  if (!existsSync(toml)) {
-    return path in TWO_RUNS ? twoRuns(path) : null;
+  const common = new Map<string, string>();
+  const subtests = new Map<string, Map<string, string>>();
+  for (const [key, value] of readToml(readFileSync(toml, "utf8"))) {
+    const m = /^subtests\.([^.]+)\.(.+)$/.exec(key);
+    if (!m) {
+      common.set(key, value);
+      continue;
+    }
+
+    const own = subtests.get(m[1]) ?? new Map<string, string>();
+    own.set(m[2], value);
+    subtests.set(m[1], own);
   }
 
-  const values = readToml(readFileSync(toml, "utf8"));
-  const frames =
-    number(values.get("num_frames") ?? values.get("num_ticks"), 1) + (FRAME_MORE.has(path) ? 1 : 0);
-  const outputPath = (values.get("output_path") ?? '"output.txt"').replace(/^"|"$/g, "");
+  if (subtests.size === 0) {
+    return [test(path, dir, common)];
+  }
+
+  return [...subtests].map(([name, own]) =>
+    test(`${path}#${name}`, dir, new Map([...common, ...own])),
+  );
+}
+
+/**
+ * How many frames `ticks` of `rate` ms come to: a tick is a frame, but
+ * where a test gives its ticks a length of their own.
+ */
+function framesOf(swf: string, ticks: number, rate: string | undefined): number {
+  if (rate === undefined) {
+    return ticks;
+  }
+
+  const { frameRate } = readSwf(new Uint8Array(readFileSync(swf)));
+  return Math.ceil((ticks * Number(rate) * frameRate) / 1000);
+}
+
+function test(path: string, dir: string, values: Map<string, string>): RuffleTest {
+  const swf = join(dir, "test.swf");
+  const ticks = number(values.get("num_frames") ?? values.get("num_ticks"), 1);
+  const frames = framesOf(swf, ticks, values.get("tick_rate")) + (FRAME_MORE.has(path) ? 1 : 0);
+  const outputPath = text(values.get("output_path")) ?? "output.txt";
   const output = existsSync(join(dir, outputPath))
     ? readFileSync(join(dir, outputPath), "utf8")
     : null;
 
   const names = new Set<string>();
   for (const key of values.keys()) {
-    const m = /^image_comparisons\.([^.]+)\./.exec(key);
+    const m = /^image_comparisons\.(.+?)\.(?:\w+|checks\.\d+\.\w+)$/.exec(key);
     if (m) {
       names.add(m[1]);
     }
@@ -214,12 +254,21 @@ function test(path: string): RuffleTest | null {
   }
 
   // [shared_objects."localhost/test.swf/name"], whose name may hold dots.
-  const sharedObjects: SolCheck[] = [];
-  for (const [key, value] of values) {
-    const m = /^shared_objects\.(.+)\.expected$/.exec(key);
-    if (m) {
-      sharedObjects.push({ key: m[1], expected: join(dir, `${value.replace(/^"|"$/g, "")}.sol`) });
+  const sharedObjects: SolFile[] = [];
+  for (const key of new Set(
+    [...values.keys()].map((k) => /^shared_objects\.(.+)\.\w+$/.exec(k)?.[1]),
+  )) {
+    if (key === undefined) {
+      continue;
     }
+
+    const get = (k: string) => values.get(`shared_objects.${key}.${k}`);
+    const file = (name: string | null) => (name === null ? null : join(dir, `${name}.sol`));
+    sharedObjects.push({
+      key,
+      load: file(text(get("load"))),
+      expected: get("nondeterministic") === "true" ? null : file(text(get("expected"))),
+    });
   }
 
   const needs = ["with_audio", "with_video", "with_default_font"].some(
@@ -237,7 +286,8 @@ function test(path: string): RuffleTest | null {
   );
   return {
     path,
-    swf: join(dir, "test.swf"),
+    dir,
+    swf,
     frames,
     output,
     images,
@@ -256,34 +306,10 @@ function test(path: string): RuffleTest | null {
     maxDuration: seconds ? Number(seconds[1]) * 1000 : null,
     logFetch: values.get("log_fetch") === "true",
     socket: existsSync(socket) ? socket : null,
-    air: values.get("player_options.runtime") === '"AIR"',
-    output2: null,
+    air: text(values.get("player_options.runtime")) === "AIR",
+    allowNetworking: (text(values.get("player_options.allow_networking")) ??
+      "all") as AllowNetworking,
     sharedObjects,
-  };
-}
-
-function twoRuns(path: string): RuffleTest {
-  const dir = join(corpus, path);
-  const read = (name: string) =>
-    existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null;
-  const name = TWO_RUNS[path];
-  return {
-    path,
-    swf: join(dir, "test.swf"),
-    frames: 1,
-    output: read("output1.txt"),
-    images: [],
-    knownFailure: false,
-    quality: "high",
-    ignore: false,
-    input: null,
-    viewport: null,
-    maxDuration: null,
-    logFetch: false,
-    socket: null,
-    air: false,
-    output2: read("output2.txt") ?? "",
-    sharedObjects: [{ key: `localhost//${name}`, expected: join(dir, `${name}.sol`) }],
   };
 }
 
@@ -291,9 +317,9 @@ function twoRuns(path: string): RuffleTest {
 export function collectRuffle(prefixes: string[] = []): RuffleTest[] {
   const tests: RuffleTest[] = [];
   const walk = (path: string) => {
-    const t = test(path);
-    if (t) {
-      tests.push(t);
+    const found = testsOf(path);
+    if (found) {
+      tests.push(...found);
       return;
     }
 

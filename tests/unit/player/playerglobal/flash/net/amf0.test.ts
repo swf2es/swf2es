@@ -80,3 +80,17 @@ test("a typed object's property AMF0 cannot set is said on the console, and the 
   assert.match(lines[1], /^ReferenceError: Error #1056\b/);
   assert.equal(lines[2], "5 true");
 });
+
+test("a Namespace is unsupported in AMF0, as Flash Player 32 writes it, and its array goes on", {
+  skip,
+}, async () => {
+  const lines = await run(`
+      var b:ByteArray = new ByteArray();
+      b.objectEncoding = 0;
+      b.writeObject([new Namespace("a"), 1]);
+      var bytes:Array = [];
+      for (var i:int = 0; i < b.length; i++) bytes.push(b[i].toString(16));
+      trace(bytes.join(" "));
+  `);
+  assert.deepEqual(lines, ["8 0 0 0 2 0 1 30 d 0 1 31 0 3f f0 0 0 0 0 0 0 0 0 9"]);
+});

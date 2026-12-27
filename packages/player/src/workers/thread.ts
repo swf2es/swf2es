@@ -23,6 +23,17 @@ export interface ThreadPort {
   listen(receive: (message: ThreadStart | ToWorker) => void): void;
 }
 
+/**
+ * What a worker given no bytes plays: Flash runs it, waiting for a SWF that
+ * never comes. An AS3 SWF of one empty frame, at 24 frames a second.
+ */
+const NOTHING = Uint8Array.of(
+  // FWS, version 10, 23 bytes; no size, 24 frames a second, one frame.
+  ...[0x46, 0x57, 0x53, 10, 23, 0, 0, 0, 0, 0, 24, 1, 0],
+  // FileAttributes with ActionScript 3, ShowFrame and End.
+  ...[0x44, 0x11, 8, 0, 0, 0, 0x40, 0, 0, 0],
+);
+
 /** Run the worker the parent posts, on this thread, until the parent terminates it. */
 export function runWorkerThread(port: ThreadPort): void {
   let scripting: Scripting | null = null;
@@ -111,7 +122,7 @@ export function runWorkerThread(port: ThreadPort): void {
     });
     await s.loadLibraries(init.libraries);
     s.imports.give(init.imports);
-    player = new Player(init.swf, s);
+    player = new Player(init.swf.length > 0 ? init.swf : NOTHING, s);
     const playing = player;
     scripting = s;
     applied++;

@@ -155,6 +155,8 @@ export class Avm1Net {
     readonly base: string,
     /** Whether a send without a window goes, as allowNetworking "internal" or "none" has it not. */
     private readonly sends = true,
+    /** Whether the movie reaches nothing, as allowNetworking "none" has it. */
+    readonly offline = false,
   ) {}
 
   /** `url` as the request goes out: against the base, as a load's URL resolves in AS3. */
@@ -186,7 +188,7 @@ export class Avm1Net {
     signal?: AbortSignal,
     pieces?: Pieces,
   ): Promise<FetchResult> {
-    const fetch = this.fetchHost;
+    const fetch = this.offline ? null : this.fetchHost;
     if (this.destroyed) {
       return Promise.resolve(FAILED);
     }
@@ -235,12 +237,11 @@ export class Avm1Net {
 
   /**
    * `request` sent and its answer dropped, as a send without a window is,
-   * as AS3's sendToURL is: whether it went, which allowNetworking
-   * "internal" refuses as it refuses sendToURL.
+   * unless the embedding refuses it.
    */
-  send(request: NetRequest): boolean {
+  send(request: NetRequest): void {
     if (!this.sends || this.destroyed) {
-      return false;
+      return;
     }
 
     const fetch = this.fetchHost;
@@ -252,8 +253,6 @@ export class Avm1Net {
         this.stopped.signal,
       ).catch(() => {});
     }
-
-    return true;
   }
 
   /**

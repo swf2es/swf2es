@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const tree = fileURLToPath(new URL("../../../packages/player-hosts/dist/thread/", import.meta.url));
 
+/** An import's or export's specifier: statements alone, as a comment may quote a "from". */
+const STATEMENT = /^(?:import|export|})[^"\n]*\bfrom\s*"([^"]+)"/gm;
+
 function modules(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory()
@@ -24,13 +27,11 @@ test("the worker script's modules import one another by relative paths within th
   const files = modules(tree);
   assert.ok(files.some((f) => f.endsWith("player/workers/thread.js")));
   assert.ok(files.some((f) => f.endsWith("player-hosts/web-raster-thread.js")));
+  assert.ok(files.some((f) => f.endsWith("player-hosts/web-jpegxr-thread.js")));
 
   for (const file of files) {
     const source = readFileSync(file, "utf8");
-    // Statements alone: a comment may quote a "from".
-    for (const [, specifier] of source.matchAll(
-      /^(?:import|export|})[^"\n]*\bfrom\s*"([^"]+)"/gm,
-    )) {
+    for (const [, specifier] of source.matchAll(STATEMENT)) {
       assert.match(specifier, /^\.\.?\//, `${file} imports ${specifier}`);
       const target = resolve(dirname(file), specifier);
       assert.ok(target.startsWith(tree), `${file} imports ${specifier}, outside the tree`);
@@ -39,6 +40,32 @@ test("the worker script's modules import one another by relative paths within th
 
     assert.doesNotMatch(source, /sourceMappingURL/, file);
   }
+});
+
+test("the JPEG XR worker's script is its decoder alone", () => {
+  const seen = new Set<string>();
+  const pending = [join(tree, "player-hosts/web-jpegxr-thread.js")];
+  for (let file = pending.pop(); file; file = pending.pop()) {
+    if (seen.has(file)) {
+      continue;
+    }
+
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+    for (const [, specifier] of source.matchAll(STATEMENT)) {
+      pending.push(resolve(dirname(file), specifier));
+    }
+  }
+
+  // No player, renderer or runtime comes with it into a page's workers.
+  const outside = [...seen]
+    .map((file) => file.slice(tree.length))
+    .filter((file) => !file.startsWith("native/"));
+  assert.deepEqual(outside.sort(), [
+    "player-hosts/web-jpegxr-thread.js",
+    "player/bitmap/jpegxr-file.js",
+    "player/jpegxr-thread.js",
+  ]);
 });
 
 // The CPU drawer's raster threads import the native kernel alone.

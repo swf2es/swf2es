@@ -29,12 +29,14 @@ export interface FillTessellate {
    * which the tessellator's next call of any kind overwrites: for a caller
    * that reads them at once, as the player does for a drawing made again
    * every frame, which the two buffers a layer otherwise takes cost more
-   * than the copy does.
+   * than the copy does. `flatness` is how far a curve's chords may stray
+   * from it, FLATNESS where it is left out.
    */
   layer(
     fills: readonly (readonly (readonly number[])[])[],
     nonZero: readonly boolean[],
     borrowed?: boolean,
+    flatness?: number,
   ): (FillGeometry | null)[] | null;
   /** A layer's lines in one call, their outlines filled by the same libtess2 (LineBuilder). */
   lines: LineBuilder;
@@ -44,13 +46,16 @@ export interface FillTessellate {
  * The commands of a contour layer() takes, each followed by its
  * coordinates: MOVE x y and LINE x y; CURVE cx cy x y, a quadratic from
  * the pen; CUBIC c1x c1y c2x c2y x y. The pen starts each contour at 0, 0.
- * Curves are flattened to within 0.02 of the curve, in at most 256 chords;
+ * Curves are flattened to within the call's flatness, in at most 256 chords;
  * repeated points are dropped, and contours of fewer than three points left out.
  */
 export const PATH_MOVE = 1;
 export const PATH_LINE = 2;
 export const PATH_CURVE = 3;
 export const PATH_CUBIC = 4;
+
+/** How far a curve's chords stray from it at most, in its own units, unless a layer asks for another. */
+export const FLATNESS = 0.02;
 
 interface NativeExports {
   memory: WebAssembly.Memory;
@@ -65,6 +70,7 @@ interface NativeExports {
     fills: number,
     rules: number,
     count: number,
+    flatness: number,
   ): number;
   vertices(): number;
   indices(): number;
@@ -135,6 +141,8 @@ export class Tessellator {
   private readonly keep: number;
   private readonly fillers: Fillers;
   private readonly lines: LineBuilder;
+  /** The flatness of the layer being made, by every filler that tries it. */
+  private flatness = FLATNESS;
 
   constructor(options: TessellatorOptions = {}) {
     this.limit = options.memoryLimit ?? 128 << 20;
@@ -321,7 +329,11 @@ export class Tessellator {
     fills: readonly (readonly (readonly number[])[])[],
     nonZero: readonly boolean[],
     borrowed = false,
-  ): (FillGeometry | null)[] | null => this.layerBy(fills, nonZero, this.fillers, borrowed);
+    flatness = FLATNESS,
+  ): (FillGeometry | null)[] | null => {
+    this.flatness = flatness;
+    return this.layerBy(fills, nonZero, this.fillers, borrowed);
+  };
 
   /** The layer by `fillers`: a fill they fail at alone, and by the next where they fail again (after). */
   private layerBy(
@@ -382,7 +394,16 @@ export class Tessellator {
         ends[(fillsAt >> 2) + i] = contour;
       }
 
-      const head = x.layer(commandAt, length, endsAt, contours, fillsAt, rulesAt, fills.length);
+      const head = x.layer(
+        commandAt,
+        length,
+        endsAt,
+        contours,
+        fillsAt,
+        rulesAt,
+        fills.length,
+        this.flatness,
+      );
       if (head === 0) {
         // The layer's own output did not fit: a call a fill.
         return fills.length === 1

@@ -33,6 +33,8 @@ export const threeDCases: PlayerCase[] = [
   {
     name: "three-d",
     swf: (abc) => bare(abc, 1, "ThreeD"),
+    // AIR's interpolate keeps the scale, which Flash Player's drops.
+    air: true,
     script: "ThreeD",
     frames: 1,
     capture: [],
@@ -205,6 +207,8 @@ export const threeDCases: PlayerCase[] = [
   {
     name: "point-at",
     swf: (abc) => bare(abc, 1, "PointAt"),
+    // AIR's interpolate keeps the scale, which Flash Player's drops.
+    air: true,
     script: "PointAt",
     frames: 1,
     capture: [],

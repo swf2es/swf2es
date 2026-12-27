@@ -24,14 +24,15 @@
 // those the collector ignores (input, audio, video, fonts). Traces compare, and the .sol
 // files of the SharedObjects a test names, after its run, byte for byte, a difference its
 // error; the frames are the Flash oracle's business (check-references.ts). Each test's
-// SharedObjects start empty, kept apart from every other test's; a test Ruffle plays
-// twice is played twice, the second run finding what the first saved, its trace the
-// two runs' one after the other.
+// SharedObjects are kept apart from every other test's, and start with the files it names
+// to load; a test Ruffle plays several ways, its subtests, is a test for each.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type PlayerJob, type PlayerResult, runPlayer } from "../chrome.ts";
 import { libraryAbcs } from "../libraries.ts";
-import { collectRuffle, corpus, type RuffleTest, type SolCheck } from "./ruffle.ts";
+import { localSandbox } from "../play.ts";
+import { collectRuffle, corpus, type RuffleTest, type SolFile } from "./ruffle.ts";
 import { passed, type Standing } from "./standing.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -72,17 +73,14 @@ libraryAbcs();
 console.log(`${tests.length} tests`);
 const started = performance.now();
 let done = 0;
-// Each test's runs: one, or two for a test Ruffle plays twice, the second just after the first.
-const jobs: PlayerJob[] = [];
-const firstJob: number[] = [];
-for (const t of tests) {
-  firstJob.push(jobs.length);
-  const job: PlayerJob = {
-    swf: new Uint8Array(readFileSync(t.swf)),
+const jobs = tests.map((t): PlayerJob => {
+  const swf = new Uint8Array(readFileSync(t.swf));
+  return {
+    swf,
     frames: Math.min(t.frames, MAX_FRAMES),
     capture: [],
     // Served from its directory, so that what a test loads by relative URL is there.
-    url: `/corpus/${t.path}/test.swf`,
+    url: `/corpus/${relative(corpus, t.dir)}/test.swf`,
     input: t.input ? JSON.parse(readFileSync(t.input, "utf8")) : undefined,
     viewport: t.viewport ?? undefined,
     timeout: Math.max(TIMEOUT, Math.min(t.maxDuration ?? 0, LONGEST)),
@@ -91,7 +89,8 @@ for (const t of tests) {
     air: t.air,
     // Flash recorded each test as its own root, at its own SWF version's API version.
     apiVersion: "root",
-    storage: {},
+    storage: storedFiles(t.sharedObjects, swf),
+    allowNetworking: t.allowNetworking,
     // Flash's .sol files write a date's zone, and these were written in UTC.
     timezone: t.sharedObjects.length ? "UTC" : ZONES[t.path],
     // Recorded from Flash Player's debug projector's log.
@@ -100,11 +99,7 @@ for (const t of tests) {
     stage3D: true,
     corpusHost: true,
   };
-  jobs.push(job);
-  if (t.output2 !== null) {
-    jobs.push({ ...job, storage: "previous" });
-  }
-}
+});
 
 const played = await runPlayer(jobs, {
   timeout: TIMEOUT,
@@ -119,27 +114,51 @@ const played = await runPlayer(jobs, {
   },
 });
 
-// A test's result: its runs' traces one after the other, the first error, else the first
-// SharedObject whose file is not Flash's.
-const results: PlayerResult[] = tests.map((t, i) => {
-  const first = played[firstJob[i]];
-  const second = t.output2 !== null ? played[firstJob[i] + 1] : null;
-  return {
-    ...first,
-    trace: second ? [...first.trace, ...second.trace] : first.trace,
-    error: first.error ?? second?.error ?? solError(t.sharedObjects, first.storage ?? {}),
-  };
-});
+// A test's result: its error, else the first SharedObject whose file is not Flash's.
+const results: PlayerResult[] = tests.map((t, i) => ({
+  ...played[i],
+  error: played[i].error ?? solError(t.sharedObjects, played[i].storage ?? {}),
+}));
+
+/**
+ * The files a test's SharedObjects start from, by the player's keys: no
+ * host for a local SWF's, #localWithNet for one in that sandbox, and #amf3
+ * after an AMF3 file's, which the last byte of its header tells.
+ */
+function storedFiles(objects: SolFile[], swf: Uint8Array): Record<string, Uint8Array> {
+  const files: Record<string, Uint8Array> = {};
+  const host = localSandbox(swf) === "localWithNetwork" ? "#localWithNet" : "";
+  for (const { key, load } of objects) {
+    if (load === null) {
+      continue;
+    }
+
+    const bytes = new Uint8Array(readFileSync(load));
+    const nameLength = (bytes[16] << 8) | bytes[17];
+    const amf3 = bytes[18 + nameLength + 3] === 3;
+    files[key.replace(/^localhost(?=\/)/, host) + (amf3 ? "#amf3" : "")] = bytes;
+  }
+
+  return files;
+}
 
 /**
  * How the first SharedObject of `checks` whose file is not Flash's differs, or null for none.
  * Ruffle's keys have localhost where a local SWF's are kept, the player's none, or
- * #localWithNet for one in that sandbox, as Flash keeps them; an AMF3 file's key ends in
- * #amf3.
+ * #localWithNet for one in that sandbox, as Flash keeps them, and #localhost, Flash's
+ * directory, where the player has the host and port of a server on this machine; an AMF3
+ * file's key ends in #amf3.
  */
-function solError(checks: SolCheck[], files: Record<string, Uint8Array>): string | null {
-  const local = (key: string) => key.replace(/^(localhost|#localWithNet)(?=\/)/, "");
+function solError(checks: SolFile[], files: Record<string, Uint8Array>): string | null {
+  const local = (key: string) =>
+    key
+      .replace(/^(localhost|#localWithNet)(?=\/)/, "")
+      .replace(/^localhost:\d+(?=\/)/, "#localhost");
   for (const check of checks) {
+    if (check.expected === null) {
+      continue;
+    }
+
     if (!existsSync(check.expected)) {
       return `SharedObject ${check.key}: no ${check.expected}`;
     }
@@ -195,14 +214,10 @@ function showDiff(t: RuffleTest, r: PlayerResult, s: Standing, named = false): v
   }
 }
 
-/** What Flash traced, its second run's after its first's for a test played twice. */
+/** What Flash traced. */
 function expectedLines(t: RuffleTest): string[] {
-  const lines = (output: string) => {
-    const text = output.replace(/\r\n/g, "\n").replace(/\n$/, "");
-    return text === "" ? [] : text.split("\n");
-  };
-
-  return [...lines(t.output as string), ...(t.output2 === null ? [] : lines(t.output2))];
+  const text = (t.output as string).replace(/\r\n/g, "\n").replace(/\n$/, "");
+  return text === "" ? [] : text.split("\n");
 }
 
 function standing(t: RuffleTest, r: PlayerResult): Standing {

@@ -2,9 +2,9 @@
 
 ActionScript 1 and 2 in swf2es: what AVM1 bytecode is compiled to,
 where each piece lives, and how the runtime and the player run it. The
-player passes 592 of the 715 `avm1/` tests of Ruffle's corpus
-([coverage.md](coverage.md#ruffles-corpus)); what it leaves out is under
-"Known gaps". [architecture.md](architecture.md) describes the rest of
+[compatibility page](https://swf2es.dev/compatibility/) says how many of
+Ruffle's `avm1/` tests pass ([coverage.md](coverage.md#ruffles-corpus));
+what the player leaves out is under "Known gaps". [architecture.md](architecture.md) describes the rest of
 the player.
 
 AVM1 is compiled, not interpreted. The same `codegen.wasm` that compiles
@@ -392,11 +392,23 @@ cases), where it is not what Ruffle does:
   chain of three classes calls each level once. That is from SWF 7, a
   method a getter gives counting as found where the getter was; up to
   SWF 6 a method's `super` is the prototype above `this`'s wherever the
-  method was found, and `super.m()`'s one above that.
+  method was found, and `super.m()`'s one above that. A method the player
+  or a native class calls by name has the same (`callMember`): a
+  conversion's `toString` and `valueOf`, a listener's and a timer's, an
+  XML's `parseXML` and `onLoad`, what flash.geom's methods call of each
+  other's. `__resolve`'s and a watcher's `super` is the prototype above
+  the object's in every version.
 - `new` gives the object it made, whatever the constructor returns;
   `Function.call` and `apply` take null or undefined as the global
   object, a primitive boxed, and `apply` an array or anything with a
   `length`; `Function()` of nothing is an object without a prototype.
+  Flash's classes written in ActionScript (Error, Color, ContextMenu,
+  ContextMenuItem and `flash.geom`'s Point, Rectangle and Matrix) do to
+  `this` what they do to a new object when they are called as functions,
+  as one that is an object's method is, and return nothing. A second `super()` leaves a
+  ColorTransform, a TextFormat, a filter, a Number and an Array as the
+  first made it. FileReference, FileReferenceList and NetConnection
+  called as functions still differ from Flash's.
 - A SWF up to 6 runs no getter, setter or watcher of a property inside
   another of the same property: the getter gives the stored value, the
   setter and watcher are skipped. From SWF 7, 65 run one inside another,
@@ -577,8 +589,11 @@ hand for the walks up its chain. A walk takes `__proto__` only where its
 version sees it: a function's `__proto__` has the bit that hides it from
 SWF 5, so a SWF 5 finds nothing on a function's prototype, not even
 `toString` (adl: `Object.toString()` is undefined in a SWF 5, and
-`trace(Object)` writes `[type Function]`). A walk stops after 255
-prototypes, as Ruffle's does.
+`trace(Object)` writes `[type Function]`). A lookup goes up 256
+prototypes; where there is one more, as on a chain that comes back to
+itself, it disables the movie's actions, as too deep a recursion does: a
+read, a set, `for..in`, `instanceof`, a conversion's `valueOf`, but no
+`delete` (Flash Player 32).
 
 `get` takes the first property the version sees along the chain, calling
 its getter with the receiver as `this`; where none has it, the first
@@ -871,13 +886,19 @@ TypeScript as adl runs it: `addListener` calls the object's
 comes last (Ruffle keeps its place); `removeListener` splices out the
 first listener equal to it by `==`; `broadcastMessage` calls each
 listener's method of the name, or the listener itself for an empty name,
-with the listener as `this`, and gives true, or undefined without
-listeners or a name. From SWF 7 it calls the listeners as they were when
+with the listener as `this`, a string or a number as an object of its
+class, and gives true, or undefined without a name or a listener that is
+not null. From SWF 7 it calls the listeners as they were when
 it was called; up to SWF 6 the array as it is by then, so that a
 listener another removes is not called (Ruffle: by index, a removed
 one's place skipped). `initialize` sets a new `broadcastMessage` each
-time and AsBroadcaster's own `addListener` and `removeListener` on the
-object, and a new `_listeners`, each hidden from SWF 5 but there: the
+time and the `addListener` and `removeListener` that
+`_global.AsBroadcaster` has by then on the
+object, and a new `_listeners`, each hidden from SWF 5 but there. The
+prototypes of TextField, MovieClipLoader, FileReference and
+FileReferenceList are initialized so, and their constructors give each
+object only a `_listeners` of its own, a TextField and a MovieClipLoader
+first in theirs (Flash Player 32). The
 player's Key, Mouse, Selection, Stage and `System.IME`, made for a SWF 5
 main movie, have them for the SWF 6 movies it loads, and for a SWF 5
 script that clears their flags; what the player sends, Key's and
@@ -915,10 +936,13 @@ which adl agrees with, `parseFloat` the conversions' own; `isNaN` and
 call: 4 ASSetNative and ASSetNativeAccessor, 100 escape, unescape,
 parseInt, parseFloat and trace, 101 Object's methods, 103 Date's, 200
 Math's, 250 the timers', 252 Array's. An index past a table's natives
-gives a function of none, returning undefined (Math's NaN), and so does
-any index of Flash's other categories (1 to 5, 9, 11 to 15, 102 to 107,
-110 to 113, 251, 253, the display, text, sound and I/O classes' up to
-2401, as adl has them); any other category gives undefined.
+gives a function of none, returning undefined (Math's NaN). Category 2's
+tells the function that calls it whether `new` called that one, whatever
+the index, and not for a `super()` (Flash Player 32). Any index of
+Flash's other categories gives a function of none too (1, 3, 5, 9, 11 to
+15, 102 to 107, 110 to 113, 251, 253, the display, text, sound and I/O
+classes' up to 2401, as adl has them); any other category gives
+undefined.
 `ASSetNative` and `ASSetNativeAccessor` set methods and accessors from it
 as Ruffle has them, a version before a name hiding it from earlier SWFs.
 
@@ -1013,7 +1037,10 @@ properties are undefined while nothing is there, as `BitmapData.draw` of
 it gives -2; for GetProperty and the actions beside it, and those of
 `loadMovie`, `unloadMovie` and `loadVariables`, its path is then the
 empty one, the target's: a `loadMovie` of a reference to nothing
-replaces the movie its code is on. `loadClip` and `unloadClip` of one
+replaces the movie its code is on. Where the target is gone too, or
+`tellTarget` found none, the empty path is nothing's: a clip's handler
+that removes the clip and then calls `unloadMovie(this)` leaves the
+movie as it is. `loadClip` and `unloadClip` of one
 that is gone give true and do nothing.
 
 A container whose clips are so asked for keeps how many of its children
@@ -1033,6 +1060,26 @@ variable's value, or gives it its text where the variable has none; one
 whose path names no object yet waits, tried again as each display object
 is made, and the fields bound to a clip that is unloaded wait again.
 
+### The prototypes native classes fill
+
+`TextField`, `TextFormat`, `Button` (`tabIndex` alone), `XML`,
+`NetStream`, `PrintJob` and `Video` start without their properties.
+Flash gives them to the prototype an object gets as the object is made,
+by `new`, by `super()` in a subclass or by a timeline or a script placing
+it: over what is there, and once to each prototype object, whichever of
+the classes comes first and whatever a script deletes since. A primitive
+in the prototype's place gets none (`avm1/prototypes.ts`; the corpus's
+`*_prototype_lazy`, Flash Player 32). An XML takes `ignoreWhite` and
+`contentType` as scripts stored them on its own prototype, so that
+`XML.prototype.ignoreWhite = true` holds for every XML and for none of a
+subclass; from then on they are its own, as `loaded`, `status` and
+the declarations are, each kept as the type it has and left by undefined.
+`idMap` is its own from SWF 8, once it has read an `id`.
+
+A new clip, button or field gets `_global.MovieClip.prototype`,
+`Button`'s or `TextField`'s as it is then. `getTextExtent` is each
+TextFormat's own.
+
 ### Text fields
 
 `TextField.prototype` (after Ruffle's `text_field.rs`) has accessors that
@@ -1043,7 +1090,10 @@ undefined. Each field is a broadcaster that hears itself first.
 of range -2^31, before it wrapped. `createTextField` makes a field in
 whole pixels, which only a SWF 8 gets back; `_width` and `_height` set a
 field's own size in whole twips, whatever its scale. Setting the text or
-HTML a field already has changes nothing, its formats included.
+HTML a field already has changes nothing, its formats included, unless
+`setNewTextFormat` came between. The default format after `replaceText`,
+`replaceSel` and a selection is in
+[text.md](architecture/text.md).
 `TextField.StyleSheet` keeps each style copied in `_css` and its
 TextFormat in `_styles`; a field with a sheet reads its text as HTML
 styled by it and gives back the HTML as set, and a new sheet styles that
@@ -1170,7 +1220,8 @@ in `tests/unit/player/avm1/avm1.test.ts`, the levels' in `loads.test.ts`.
 `System` has `capabilities`, the values AS3's `Capabilities` reports, as
 plain, enumerable, writable values; `security`, whose `allowDomain`
 and, from SWF 7, `allowInsecureDomain` return true and grant nothing
-more, `loadPolicyFile` doing nothing, and `sandboxType` the host's
+more, `loadPolicyFile` returning true and doing nothing, and
+`sandboxType` the host's
 (`Avm1`'s `sandboxType` option, "remote" by default; "remote" for an
 AVM1 SWF an AS3 one loaded from the network), which reports and gates
 nothing;
@@ -1224,8 +1275,14 @@ the corpus, where it is not what Ruffle does:
   (GetProperty, SetProperty, tellTarget, Delete2) writes `Parameters of
   primitive types are no longer coerced into the required type -
   Object.` to the log from SWF 5.
-- A SWF 4's GetVariable gives no clip, undefined in its place, as Ruffle
-  has it, and a SWF 4's functions run as a SWF 5's (`V5`).
+- A SWF 4's variables are apart from what a clip is: `_x`, `_quality` or a
+  child's name as a variable is undefined until it is set, and then what it
+  was set to, where GetProperty and SetProperty take the property. A
+  string SetProperty is given is a number as SWF 5 reads one, and changes
+  nothing where it is none. A SWF 4's functions run as a SWF 5's (`V5`).
+- Up to SWF 5 a button or a text field, by its name, a path or a clip's
+  `_parent`, is the clip it is in, whose properties are then read and set
+  (both Flash Player 32).
 - A clip compares as NaN with anything, Less2 and Greater giving
   undefined, and a clip as `__resolve` is skipped as a primitive is.
   Equals2 and StrictEquals compare two references to clips, buttons or
@@ -1360,7 +1417,7 @@ and no clip actions with a test of a bit. What a page listens for is
 asked only of the clips it listens to. Differences:
 
 - Flash Player is said to walk a cycle of prototypes for good as it
-  looks for handlers; here a walk ends after 255, as any lookup's.
+  looks for handlers; here that walk ends after 256.
 - A press whose `onMouseDown` makes a clip a button above the one under
   the pointer still presses that one in Flash; here it presses neither.
 
@@ -1483,8 +1540,14 @@ whose object has or inherits one of the seven button methods (`onPress`,
 `onDragOut`), as it is remembered to ("Remembered handlers"). Levels are
 searched from the top: in a button, what its state shows, then its hit
 test state; a clip in button mode takes the pointer itself, its buttons
-with it, where its `hitArea` or it is drawn;
-other clips' children are searched topmost first. A hidden button that
+and text fields with it, where its `hitArea` or it is drawn, what is
+hidden in the clip left out and in the area not (Flash Player 32); an area
+removed since counts for nothing, but where another stands at its path.
+Other clips' children are searched topmost first.
+A text field in the clip, in its `hitArea` or in a button's hit test
+state counts by its whole box, with text there or not (Flash Player 32's
+mouse), so a list's rows may be buttons of a field alone; in the state a
+button shows, a selectable one takes the press from the button. A hidden button that
 is up gets no button event, one not up all of them, and a hidden clip
 only those of the pointer leaving it, `rollOut`, `dragOut` and
 `releaseOutside`, as Flash Player 32 sent them to clips hidden from
@@ -1507,12 +1570,14 @@ matrix from the clip's twips to the screen's pixels (`Avm1.pixelRatio` a
 stage pixel), whose translation a matrix keeps in whole screen pixels,
 and back to whole twips, each rounded half to even; where that matrix
 cannot be inverted, as for a clip scaled to nothing, the screen pixels
-are taken as its twips (the corpus's `mouse_pos*`). As it moves, a
-dragged clip's `_droptarget` becomes the slash path of what is under the
-pointer, the clip left out (`""` for nothing), picked as the pointer
-picks but where a clip's own drawing counts too, the topmost of what is
-in it deciding, and a clip in button mode by its drawing, not its
-`hitArea` (the corpus's `drag_drop`).
+are taken as its twips (the corpus's `mouse_pos*`). After a move's
+handlers and after each frame's scripts, not as `startDrag` or `stopDrag`
+is called, a dragged clip's `_droptarget` becomes the slash path of what
+is under the pointer, the clip left out (`""` for nothing), picked as the pointer
+picks but where a clip's own drawing and any text field count too, the
+topmost deciding, and in a clip in button mode what is in it, not the
+clip nor its `hitArea` (the corpus's `drag_drop`; Flash Player 32 names
+`/button/inner` and `/button/field`).
 
 A button's condition blocks run on the transition their flags name,
 with the button's parent as target: `rollOver` idle to over up,
@@ -1574,6 +1639,20 @@ nothing, or by a press, it stays there. A focused object
 removed, or hidden by its own `_visible`, loses the focus, and so does a
 clip hidden while the focus is on its way to it, though not a field (all as
 Flash Player 32).
+
+What the pointer is over goes with the focus: `setFocus` of a clip or a
+button, the one that has it too, rolls out what the pointer was over and
+rolls that one over, once the script has run; of a field or of nothing it
+only rolls out, and Tab does so before the focus's own events. The
+pointer is over what is under it again as it next moves, not as a frame
+ends. With the button down, the pressed one is dragged out and gets
+`onReleaseOutside`, and what is under the pointer after the input's
+events is dragged or rolled over, up to five times where each of them
+moves the focus again. A field focused in the press of something else
+loses the focus after it. A press where `onMouseDown` moved the focus
+presses no clip (all Flash Player 32 under a real mouse and keyboard).
+In a movie an AS3 Loader holds the focus moves no hover.
+
 `setSelection` takes two arguments and does nothing with any other number
 of them. The highlight
 shows as the focus moves where the object draws something and its
@@ -1596,8 +1675,8 @@ is walked as the list is drawn, each object before what is in it,
 leaving out what is hidden or in a clip whose `tabChildren` is false: a
 button or an input text field unless its `tabEnabled` is false, a clip
 whose `tabEnabled` is true or, not set, one in button mode or with a
-`tabIndex`. Once any has a `tabIndex` (an int; -1 none; a value but a
-number or boolean the least), the order is by it, equal ones as walked,
+`tabIndex`. Once any has a `tabIndex` (an int, -1 none; a clip and a
+button take the least for what is no number, a field 0), the order is by it, equal ones as walked,
 those without one left out; else by place, 6 × y + x of the top left
 corner on the stage in twips (a button's hit area's), the first walked
 at a place alone kept. A field given the focus has all its text selected
@@ -1736,7 +1815,13 @@ BitmapData, a filter, an XMLNode that is no document, a String, Number or
 Boolean object and the like, which the runtime's `nativeObjects` holds)
 unsupported, outside them; a typed object read back as the class
 Object.registerClass gave its name, its properties set, then its
-constructor called with no arguments once the save is read and open.
+constructor called with no arguments once the save is read and open. A
+save's dates are of the class `_global.Date` gives, asked once and by a
+save with a date alone; where that is a script's, `getLocal` gives
+undefined, and reads the save again the next time. A secure save is one
+asked for with `true` itself, and what the toString of an XML's attribute
+throws goes on from `flush` once the file is written (the corpus's
+`shared_object_*`).
 
 ### Sounds loaded by URL
 
@@ -1794,6 +1879,13 @@ as Flash writes them in ActionScript: their methods read and write `x`,
 `width`, `a`... by name, so any object with them will do, a constructor
 keeps its arguments as given, NaN and `{}` among them, and what a method
 makes is made by the class `flash.geom` has then, -1 where it has none.
+Methods call each other, the accessors and `Math` by name too, so a
+script's replacements are used, in the order Flash Player 32 calls them;
+and where Flash adds with `+`, a string is joined: the `right` of a
+rectangle from "1", "3" wide, is "13". Where a matrix or a rectangle holds
+plain numbers and nothing it calls is replaced, `rotate`, `scale`,
+`createBox`, `concat`, `intersects`, `intersection` and `union` work on the
+numbers without those calls, which nothing could see.
 In doubles where Ruffle works in floats: `rotate`,
 `scale` and `translate` apply after the matrix, `concat` applies its
 argument after; `invert` takes each axis alone where neither `b` nor `c`
@@ -1802,7 +1894,8 @@ is, while a singular matrix with either set is the identity;
 `createBox` without a rotation is NaN; `createGradientBox` scales by
 1/1638.4. A rectangle's `topLeft` and `size` are points of its values as
 they are; `contains*` of a NaN is undefined; `union` treats a size not
-above 0 as empty, so NaNs go into it; `equals` asks for a Rectangle.
+above 0 as empty, so NaNs go into it; `equals` asks for an object of the
+class and compares by `==`.
 `normalize` leaves a point of no length as it is.
 
 `ColorTransform` keeps its eight values as given, its accessors defined
@@ -1839,11 +1932,17 @@ under 8192 a side and 2^24 pixels; then up to 0x6666666 a side and under
 undefined is false or 0, one not given true or 0xFFFFFFFF. `width`,
 `height`, `transparent` and `rectangle` are -1 once disposed.
 
+A rectangle and a point are read as their own fields, as stored and as
+ints: an inherited field is none, a getter is not called and gives NaN,
+and NaN and a number past an int's range are int's least, which covers
+and copies nothing. A rectangle's right edge is the whole of its whole x
+and its width as given, so a width of -1.5 from 3 ends at 1 (Flash
+Player 32). A point short of a field is (0, 0).
+
 `getPixel` and `getPixel32` are signed; `setPixel`, `setPixel32`,
-`fillRect` (a rectangle's fields, own or inherited, as ints) and
-`copyPixels` (an alpha bitmap counts only with its point given, and
-mergeAlpha is false unless given) give 0; `draw` takes a BitmapData or a
-clip or button, drawn by the host's renderer at the stage's quality
+`fillRect` and `copyPixels` (an alpha bitmap counts only with its point given, and
+mergeAlpha is false unless given) give 0; `draw` takes a BitmapData, a
+clip or button or a path to one from the code's target, drawn by the host's renderer at the stage's quality
 (`Avm1.drawer`), and a blend mode by BlendMode's name or PlaceObject3's
 number, anything else normal (adl); `clone` keeps the prototype;
 `floodFill` gives 0 for a point off the bitmap or its own colour,
@@ -1861,7 +1960,8 @@ negative count a uint's; a seed past the generator's states steps down
 as any state, and one a count of 0 or a rect it cannot dissolve leaves
 unused comes back, 0 as the tap), `getColorBoundsRect` and `hitTest`
 (its errors -2 to -4; a point needs an alpha above 0, a rect not at
-threshold 0). `threshold` and `getColorBoundsRect` compare the pixels as
+threshold 0; another bitmap's threshold is 1 left out, 0 given as
+undefined). `threshold` and `getColorBoundsRect` compare the pixels as
 they are kept, premultiplied, unlike AS3's, and threshold writes its
 colour premultiplied by its own alpha. Flash leaves the alpha it writes
 into an opaque bitmap, which its getPixel32 reads back; here an opaque
@@ -1871,8 +1971,7 @@ differs. `compare` gives -1 for no argument, -2 for no live bitmap, -3
 and -4 for other sizes, 0 for the same pixels, else a bitmap of the
 differences. `applyFilter` gives -4 for no rect, -5 for no filter
 object, -6 for a glow, shadow or bevel into an opaque bitmap or a rect or
-filter AS3 refuses (its rect's numbers taken as AS3's, not as ints), and
-0 done, a point that is none (0, 0); `generateFilterRect` -1 for no
+filter AS3 refuses, and 0 done; `generateFilterRect` -1 for no
 rect, -2 for no filter object (adl). A clip's `attachBitmap` shows a
 BitmapData at a depth, with no AVM1 object of its own, its later changes
 showing: real content caches its art so, a level's tiles drawn from its
@@ -2106,8 +2205,17 @@ with `onConnect(false)`, never an error. Answers are delivered between
 frames, in the root's activation, as Flash's network callbacks come,
 each inside a call of its own, so a setter, watcher or timeout it sets
 off ends that one alone; a SWF stopped for good has its loads aborted
-and its connections closed. `XML.send`, which sends without a window, is
-refused under allowNetworking "internal", as AS3's sendToURL is.
+and its connections closed. LoadVars' `send` and `sendAndLoad` read
+their variables whether or not they go anywhere, as Flash does, and
+`send` and `sendAndLoad` give true whatever becomes of what they sent.
+
+`Avm1`'s `allowNetworking` is the page's of that name. Under "internal"
+`getURL`, `fscommand` and the two `send`s do nothing; under "none" loads
+fail as a missing file does, `XMLSocket.connect`,
+`NetConnection.connect` to a URL and LocalConnection's `connect` and
+`send` give false, and `SharedObject.getLocal` and `getRemote` null.
+AVM1 throws for none of them (the corpus's `allow_networking`, Flash
+Player's). `getRemote` otherwise gives an object that never connects.
 `XMLSocket` refuses a port outside 0 to 65535 as AS3's Socket does,
 fails a connection not open by its `timeout` with `onConnect(false)`, and
 closes one whose message passes 16 MB without its zero byte. The tree
@@ -2116,8 +2224,8 @@ builds, prints and clones in loops, however deep.
 XML and XMLNode follow Ruffle's `xml.rs`, `xml_node.rs` and `tree.rs`,
 and adl where they part (cases written to a SharedObject, adl tracing no
 AVM1): the parser's statuses are Flash 8's list (an unclosed element -9,
-an end tag of an element further up -9 and closes those within it, an
-unquoted value -6, an unterminated one -8, any `<?` but the declaration
+an end tag of the element around the open one -9 and any other wrong one
+-10, both ending the document there, an unquoted value -6, an unterminated one -8, any `<?` but the declaration
 -6); `<!x>` is an element; attributes need no space between them and
 keep a name's first value; `&nbsp;` decodes, and `&#0;` ends its text;
 `ignoreWhite` drops text written as whitespace, not CDATA or `&#32;`; the
@@ -2163,13 +2271,24 @@ headers (`addHeader`, one of a name, its case aside); an answer's
 failed request tells nothing. The values are AMF0 as a .sol file's, but
 a call's arguments share one table of references, the arguments' array
 its first and a header's value its own first (adl, through a server it
-POSTed to), an array of indices alone is a strict array, an XML node its
-text, which takes a place among the references below an object alone,
-not as an argument or in an array of them (Flash Player 32, for
-LocalConnection's messages too, whose AVM1 reader counts none, so that a
-reference after an XML property lands an object on, as in Flash), a
+POSTed to), an array of indices alone is a strict array, an XML document
+its text, which takes a place among the references below an object alone,
+not as an argument or in an array of them, any other XMLNode unsupported,
+a function in an array undefined, a
 date's zone 0, and a typed object goes by the name
-Object.registerClass last gave its constructor. A value writes at most
+Object.registerClass last gave its constructor. What the toString of an
+XML's attribute throws is thrown once the call is queued: its text is
+then `[type Object]`, as is that of each attribute after it whose
+toString is a script's, which is not called.
+
+The dates and XML documents of an answer, and of a LocalConnection's
+message, are of the classes `_global` names (`avm1/amf-classes.ts`, the
+corpus's `netconnection_deserialize_amf0` and
+`localconnection_deserialize_*`). Each date looks `_global.Date` up: a
+script's class is not called at once but after the method that takes the
+message has returned, without a throw, the last date read first; another
+native class makes its object of nothing, and what is no function gives
+undefined. An XML is Flash's own, of the `prototype` `_global.XML` has. A value writes at most
 2^20 values and cuts nesting at the reader's depth limit of 1,024, so a
 script's length of 2^31 - 1 or a long chain cannot hang the page.
 
@@ -2436,7 +2555,11 @@ Loader.
 `LocalConnection` carries messages from AVM1 to AVM1 and between AVM1
 and AVM2 within a player. Names are case-insensitive; a leading
 underscore opts out of the domain prefix. `send` copies its arguments
-into AMF0, keeping references and cycles, and queues the delivery;
+into AMF0, the last first as Flash does, keeping references and cycles,
+and queues the delivery; every XML takes a place among the references,
+which AVM1's reader does not count, so that a reference after one lands an
+object on, and one to nothing read is undefined, or as an argument what
+is in the argument after it (Flash Player 32);
 arguments over 40 KiB give false. An array goes by what for..in lists of
 it and its length, as Flash writes every one (a full one is written as a
 strict array here, which reads back the same), so its holes, hidden
@@ -2485,7 +2608,8 @@ without moving the playhead or running scripts. The print area is in
 pixels relative to the registration point after scaling. A failed
 `addPage` stops further pages but `send` still prints the earlier ones.
 
-The first job adds the measures to the prototype. They read 0 before
+A job's prototype gets the measures as it is made ("The prototypes native
+classes fill"). They read 0 before
 a successful start, and undefined on anything but a job. The methods
 are SWF 7's. Up to SWF 6 the prototype inherits nothing (adl).
 Without a renderer, a print dialog or a user gesture, `start` returns
@@ -2516,10 +2640,10 @@ without devices. `isActive` is false, and the IME is disabled in
 the `UNKNOWN` mode with each function failing.
 
 A stream plays nothing,
-and its buffer properties read undefined. The first made on a connection
+and its buffer properties read undefined. One made on a connection
 that `connect` took and that has not failed (local, remoting, RTMP before
-its failure, or any other) gives `NetStream.prototype` enumerable getters
-of a stream's state from SWF 6, over whatever a script set there, which a
+its failure, or any other), without `new` too, gives its prototype
+enumerable getters of a stream's state from SWF 6, which a
 stream made on such a connection reads as one that found nothing to play:
 numbers 0 but its buffer's time, which `setBufferTime` sets, audio codec
 128, video codec 2048 and `checkPolicyFile` false; a stream made without
@@ -2604,9 +2728,6 @@ AVM1, so nothing is expected from it.
   #2014, as they do in Flash Player 32. See
   [loading AVM1 into AS3](architecture/loading.md). An AS3 SWF
   that AS2 loads runs none of its code.
-- **Modules.** The player compiles AVM1 itself: the IndexedDB module
-  cache and precompiled modules do not take AVM1 modules, though
-  `swf2es compile` writes them.
 - **The compiler.** No structured output, registers for stack slots,
   local variables as `let`s (in a function that names all its variables
   with constants and has no `eval`, `with` or nested function), or
@@ -2640,8 +2761,7 @@ AVM1, so nothing is expected from it.
   has taken the children without a handler of their own by then; a
   reference from before a clip was emptied or filled finds nothing in
   Flash once that clip is renamed, be it before or after, and the clip
-  here; `onLoadProgress` while a SWF streams in, and
-  "LoadNeverCompleted", which a fetch of all or nothing never gives;
+  here; "LoadNeverCompleted", which a load that breaks off gives in Flash;
   `System.useCodepage`'s guess of a file's encoding; and a frame that
   imports, past the first: Flash halts there until the SWF has come (the
   projector), which here comes before the first frame. attachMovie of a
@@ -2666,30 +2786,26 @@ AVM1, so nothing is expected from it.
   plain value of the name sets it on that object, where Flash (adl and
   Flash Player 32) goes on to the next scope, as `DefineLocal` on a
   timeline does here: `with (clip) { enabled = false; }` sets the
-  timeline's `enabled` there. XML's `ignoreWhite` and `contentType`, which
-  an XML takes itself in Flash, are plain values here.
+  timeline's `enabled` there.
 - **Classes and natives.** `System` has no `setClipboard`,
   `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
-  nothing. `Accessibility` is a stub. Embedded video, `NetStream` playback
-  and publishing to a media server are missing. ASnative's display,
+  nothing. `Accessibility` is a stub. `NetStream` playback and publishing
+  to a media server are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
-  `ASconstructor` is left out. Button's prototype has only `enabled`,
-  `useHandCursor`, `getDepth` and, from SWF 8, `filters`, `blendMode`
-  and `cacheAsBitmap`.
-- **Display.** `duplicateMovieClip` copies no drawing a script made and
-  no text field's properties. AVM1 does not expose `Stage.displayState`,
-  nor MovieClip's undocumented `beginMeshFill`. What a clip reads of a
-  matrix it got whole differs in small ways: the angle Flash works out
-  is up to 0.0004 degrees from the true one, which is what is read here;
-  a main movie up to SWF 7 rounds the scales to 65536ths, in the clips
-  of its own SWF and of loaded ones up to 7 (Flash Player 32); and a
-  column of no length reads as turned by 90 degrees in a clip a timeline
-  placed. In a SWF 8, setting `transform.matrix` leaves `_xscale`,
-  `_yscale` and `_rotation` as they were, and the next of them set makes
-  the matrix from those; here, as in Flash from SWF 9, they are read from
-  the new matrix.
-  Scale mode, alignment and resize events are shared with the host for
-  AVM1 movies loaded by AS3.
+  `ASconstructor` is left out. Button's prototype has no `scale9Grid`. A
+  class a script puts in place of `_global.TextField`, `Button` or
+  `MovieClip` gives a placed object its prototype, but its constructor is
+  not called for it, as Flash Player 32 calls it. SWFs of 6 and of 7 on,
+  which have classes of their own each in Flash, share them here.
+- **Display.** `duplicateMovieClip` copies no text field's properties.
+  AVM1 does not expose `Stage.displayState`, nor MovieClip's
+  undocumented `beginMeshFill`. What a clip reads of a matrix it got
+  whole differs in small ways: the angle Flash works out is up to 0.0004
+  degrees from the true one, which is what is read here; and a main
+  movie up to SWF 7 rounds the scales to 65536ths, in the clips of its
+  own SWF and of loaded ones up to 7 (Flash Player 32). Scale mode,
+  alignment and resize events are shared with the host for AVM1 movies
+  loaded by AS3.
 - **Input and text.** Touches reach only an AS3 movie's pointer.
   `asfunction:` links and HTML parsing for SWF 6 and 7 fields still
   differ from Flash. So does `textWidth` in device fonts, whose widths are
@@ -2697,8 +2813,8 @@ AVM1, so nothing is expected from it.
   are Flash's in the fonts measured ([text.md](architecture/text.md),
   "Device fonts' line heights") and the browser's in others, but for a
   scaled field's, and in SWF 7 `textHeight` counts the last line's leading.
-- **The corpus.** `mixed_avm/` (12 tests, AS3 loading AS2 and the
-  reverse) and `from_gnash/` (404, Gnash's test suite for each class at
-  SWF 5 to 8, many of them Ruffle's known failures) are not run, and the
+- **The corpus.** `from_gnash/` (404 tests, Gnash's test suite for each
+  class at SWF 5 to 8, many of them Ruffle's known failures) is not run,
+  and the
   16 tests with `[approximations]` compare exactly, their tolerance
   unread.

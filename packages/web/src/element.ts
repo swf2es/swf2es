@@ -14,6 +14,7 @@ import {
 } from "@swf2es/format";
 import {
   type AirApplication,
+  type AllowNetworking,
   Avm1,
   type ExternalInterfaceHost,
   type FileSystemHost,
@@ -44,6 +45,7 @@ import {
   captureHost,
   codegenForPlayer,
   configuration,
+  jpegXrDecode,
   moduleCacheOptions,
   playerLibraries,
   socketHost,
@@ -67,11 +69,10 @@ import {
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import type { Stage3DSession } from "./stage3d.js";
+import { TAG } from "./tags.js";
 import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
 import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
-
-export const TAG = "swf2es-player";
 
 /** What `load` takes: a URL, relative to the page, or the SWF's bytes. */
 export type SwfSource = string | URL | ArrayBuffer | Uint8Array;
@@ -920,7 +921,10 @@ export class Swf2esPlayerElement extends ElementBase {
         // fscommand, getURL and ExternalInterface reach the page as an AS3
         // SWF's do: "quit" goes to the page, as a plug-in's did, and stops
         // nothing.
-        const { internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
+        const { networking, internal, offline, allows, objectID } = this.#access(
+          pageUrl,
+          opaqueUrl,
+        );
         avm1 = new Avm1(codegen, {
           capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
           url,
@@ -930,7 +934,7 @@ export class Swf2esPlayerElement extends ElementBase {
           // XML, LoadVars and XMLSocket reach the network as an AS3 SWF's loads and sockets do.
           fetch: fetchFor(session, offline),
           socket: offline ? undefined : socketHost(logWarningOnce),
-          sendToUrl: !internal,
+          allowNetworking: networking,
           onUncaught: (error) => this.#report(session, error),
           print: (line) => log("info", line),
           // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
@@ -942,6 +946,7 @@ export class Swf2esPlayerElement extends ElementBase {
           navigate: internal ? null : undefined,
           fileHost: configuration().fileHost,
           imageDecoding: configuration().imageDecoding,
+          decodeJpegXr: jpegXrDecode(logWarningOnce),
           externalInterface: this.#externalInterface(session, objectID, allows),
           storage: configuration().storage ?? undefined,
           sandboxType: session.air ? "application" : configuration().sandboxType,
@@ -1144,7 +1149,7 @@ export class Swf2esPlayerElement extends ElementBase {
     workerHost: WorkerHost | null,
     swfVersion: number,
   ): Scripting {
-    const { internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
+    const { networking, internal, offline, allows, objectID } = this.#access(pageUrl, opaqueUrl);
     const scripting = new Scripting(codegen, {
       url,
       base: base ?? undefined,
@@ -1165,7 +1170,8 @@ export class Swf2esPlayerElement extends ElementBase {
       navigate: internal ? null : undefined,
       fileHost: configuration().fileHost,
       imageDecoding: configuration().imageDecoding,
-      sendToUrl: !internal,
+      decodeJpegXr: jpegXrDecode(logWarningOnce),
+      allowNetworking: networking,
       externalInterface: this.#externalInterface(session, objectID, allows),
       fsCommand: (command, args, callers) => {
         if (callers.every(allows)) {
@@ -1365,6 +1371,7 @@ export class Swf2esPlayerElement extends ElementBase {
     pageUrl: string,
     opaqueUrl: string | null,
   ): {
+    networking: AllowNetworking;
     internal: boolean;
     offline: boolean;
     allows: (swfUrl: string) => boolean;
@@ -1373,9 +1380,11 @@ export class Swf2esPlayerElement extends ElementBase {
     const access = attribute(this, "allowscriptaccess");
     // Flash's allowNetworking: "internal" takes the page's scripting and
     // navigation away, "none" every network access besides.
-    const networking = (attribute(this, "allownetworking") ?? "all").toLowerCase();
-    const internal = networking === "internal" || networking === "none";
+    const given = attribute(this, "allownetworking")?.toLowerCase();
+    const networking = given === "internal" || given === "none" ? given : "all";
+    const internal = networking !== "all";
     return {
+      networking,
       internal,
       offline: networking === "none",
       // Asked of the calling SWF, as Flash asked: a child from another origin is not the main SWF.

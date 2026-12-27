@@ -181,7 +181,11 @@ past the last shows what follows the last ShowFrame and leaves the clip on
 that frame (`MovieClip.past`): `prevFrame` goes to the one before it, a
 goto to it does nothing, its script runs only where one was due already,
 and `currentLabel` may be that of a label after it. A clip of no ShowFrame
-is on frame 0 and runs no script (`past-last-frame-9`). From
+is on frame 0 and runs no script (`past-last-frame-9`). Frame 0, which
+`gotoAndStop(0)`, a first frame's `prevFrame` and, before SWF 11, a label
+that is not there ask for, is the first frame, but in the clip's own frame
+script no goto at all: it calls off the one asked for before it, and the
+clip plays or stays stopped as it was. From
 the last it loops to its first frame where an End tag ends it and it ended
 more than one, and else stays, the root as well, still playing to
 `isPlaying`, as adl shows (`end-tags`, the corpus's
@@ -281,9 +285,9 @@ the frame its clip is on while frame scripts run is not the walk's: the
 clip waits for the walk to end, and its script runs then, with the others
 registered so, in the order they were registered, those they register
 after them. It runs though its frame ran a script already, or the walk
-would have run the one it replaced, which then runs twice; each call
-counts once, however many of its pairs name the frame, and two calls
-twice. A clip made with `new` in a frame script runs its first frame's
+would have run the one it replaced, or one a script took away before it,
+which then runs twice; each call counts once, however many of its pairs
+name the frame, and two calls twice. A clip made with `new` in a frame script runs its first frame's
 this way, after the script, in that order: the timeline children its
 `super()` made register theirs before it does, and run them first. One
 registered outside them, in a constructor or a listener, makes its frame

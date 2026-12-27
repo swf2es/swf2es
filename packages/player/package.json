@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player",
-  "version": "0.1.73",
+  "version": "0.1.74",
   "description": "Browser SWF player: display list, timeline, playerglobal and renderer adapters",
   "keywords": [
     "swf",
@@ -43,6 +43,10 @@
     "./cpu-thread": {
       "types": "./dist/raster-thread.d.ts",
       "default": "./dist/raster-thread.js"
+    },
+    "./jpegxr-thread": {
+      "types": "./dist/jpegxr-thread.d.ts",
+      "default": "./dist/jpegxr-thread.js"
     },
     "./libraries": {
       "types": "./dist/playerglobal/libraries.d.ts",

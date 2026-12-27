@@ -96,7 +96,8 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
    * "2.1", null and NaN "null" and "NaN". A scene of that name must exist
    * (2108), and a label in it (2109). Only in a timeline's one unnamed
    * scene, which a nested clip's is, does code of a SWF before 11 go to
-   * the first frame for a label that is not there: the version of the SWF
+   * frame 0 for a label that is not there, which is the first or, in the
+   * clip's own frame script, no goto (gotoFrame): the version of the SWF
    * whose code calls, not the clip's nor the root's. From 11 it throws
    * there too, the label told as the scene's name. All measured in adl and
    * Flash Player 32's debug projector.
@@ -129,7 +130,7 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
 
     const unnamed = scenes.length === 1 && scenes[i].name === "";
     if (unnamed && s.code.runsBefore(11)) {
-      return first;
+      return 0;
     }
 
     throw s.rt.error("ArgumentError", 2109, frame, unnamed ? frame : scenes[i].name);
@@ -165,6 +166,8 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
       // One call registers once, however many of its pairs name the frame (adl).
       if (current) {
         s.frameScriptRegistered(clip, clip.currentFrame, had);
+      } else if (had && !clip.frameScripts.has(clip.currentFrame)) {
+        s.frameScriptTaken(clip);
       }
     }
 

@@ -9,18 +9,18 @@ modules that loads from a CDN, with nothing to install or build. A page
 that has a bundler installs `@swf2es/web` instead.
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.73"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.74"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
 
-jsDelivr serves it too, at `https://cdn.jsdelivr.net/npm/swf2es@0.1.73`.
+jsDelivr serves it too, at `https://cdn.jsdelivr.net/npm/swf2es@0.1.74`.
 The module exports what `@swf2es/web` does. To call it, import it from the
 same URL, so that the page has one copy:
 
 ```html
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.73";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.74";
 
   // Optional: compiled modules are kept in IndexedDB for the next visit in
   // 64 MiB by default; a large game may want more, and `cache: false` keeps none.
@@ -40,17 +40,40 @@ database for it, while the page's other players keep theirs.
 <swf2es-player src="movie.swf" width="800" height="600" cache="false"></swf2es-player>
 ```
 
-`watchFlash` also lists Flash Player's plug-in in `navigator.plugins`,
-for the page's scripts that look for Flash before they write its tags
-(`watchFlash(document, { plugin: false })` leaves it out; the
-[guide](https://swf2es.dev/docs/replace-the-flash-tags-on-an-existing-page/)
-says when to). A module runs only once the page has been read, after
-such a script that looks as it loads, as swfobject does; for that one,
-load `dist/plugin.js`, a classic script that lists the plug-in,
-before it in each frame that checks for Flash:
+## Replace a page's Flash
+
+A page that has Flash tags needs one line, at the top of its `<head>`,
+before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.73/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.74/dist/polyfill.js"></script>
+```
+
+The page's scripts then find Flash Player installed, and each Flash
+`<object>` and `<embed>` becomes a player, in the page and in its frames of
+the same origin. `swf2es.js` is loaded only once there is Flash to play.
+Options go in `swf2esConfig`, before that line: `configure`'s, and
+`plugin: false` to not list Flash's plug-in.
+
+```html
+<script>
+  swf2esConfig = { cache: { maxBytes: 256 * 1024 * 1024 } };
+</script>
+<script src="https://unpkg.com/swf2es@0.1.74/dist/polyfill.js"></script>
+```
+
+It is a classic script: no `type="module"`, `async` or `defer`. The
+[guide](https://swf2es.dev/docs/replace-the-flash-tags-on-an-existing-page/)
+says what it does in frames, and when to leave the plug-in out.
+
+For more control, call `watchFlash` from a module as above. It lists the
+plug-in too, but a module runs only once the page has been read, after a
+script that looks for Flash as it loads, as swfobject does. For that one,
+load `dist/plugin.js`, a classic script that only lists the plug-in,
+before it, in each frame that checks for Flash:
+
+```html
+<script src="https://unpkg.com/swf2es@0.1.74/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 ```
 
@@ -71,18 +94,22 @@ Name a version in the URL. Until 1.0, a minor release (0.2) may change
 what a page sees, so pin at least the minor version: unpkg's
 `swf2es@0.1` takes 0.1's fixes as they are released, and redirects to the
 exact version, whose files the page then loads together. On jsDelivr, pin
-the exact version (`swf2es@0.1.73`): it serves a range without
+the exact version (`swf2es@0.1.74`): it serves a range without
 redirecting, so the files the main one loads later would come from
 whatever version the range names by then.
 
 ## What it loads
 
+`polyfill.js` is 5 KB, and loads `swf2es.js` for a page that has Flash.
 `swf2es.js` defines the element. The first player loads the compiler
 (`codegen.wasm`), rendering modules and the worker host. A SWF that
-starts a worker loads `worker.js`. Stage3D's WebGL 2 backend is a chunk
+starts a worker loads `worker.js`, and one that loads large JPEG XR images
+`jpegxr-worker.js`, 208 KB, which decodes them while it plays on. Stage3D's WebGL 2 backend is a chunk
 of this build, loaded only once a SWF first calls `requestContext3D`. With
 `configure({ imageDecoding: "first-use" })`, so are the image decoders,
-250 KB, loaded with the first SWF that has an image.
+250 KB, loaded with the first SWF that has an image. The decoders of the
+video a SWF holds in its timeline are another, 292 KB, loaded with the first
+SWF that has some.
 
 ## Content-Security-Policy
 
@@ -98,7 +125,9 @@ A page with a CSP needs, in `script-src`:
 and, for Flash Workers, `worker-src` with the CDN's origin and `blob:`: a
 browser starts a worker only on a script of the page's origin, so swf2es
 starts it on a `blob:` module of the page's that imports `worker.js`, and
-a module worker's imports are held to `worker-src` too. If the policy sets
+a module worker's imports are held to `worker-src` too. Large JPEG XR
+images want the same; without it the page's own thread decodes them, and the
+SWF waits meanwhile. If the policy sets
 `connect-src` or `default-src`, the CDN's origin goes there as well, for
 `codegen.wasm`, and so do the origins of the SWFs and what they load; if
 it sets `style-src`, that needs `'unsafe-inline'`, for the element's

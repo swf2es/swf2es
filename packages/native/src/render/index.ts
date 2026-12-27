@@ -68,6 +68,7 @@ export { type RasterThreadPort, serveRasterThread } from "./raster-thread.js";
 export {
   type FillGeometry,
   type FillTessellate,
+  FLATNESS,
   PATH_CUBIC,
   PATH_CURVE,
   PATH_LINE,

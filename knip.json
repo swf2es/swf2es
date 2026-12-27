@@ -28,7 +28,7 @@
       "entry": ["stamp.ts"]
     },
     "packages/swf2es": {
-      "entry": ["src/swf2es.ts", "src/worker.ts", "src/plugin.ts"]
+      "entry": ["src/swf2es.ts", "src/worker.ts", "src/plugin.ts", "src/polyfill.ts"]
     },
     "tests/bench": {
       "entry": ["**/*.ts"]

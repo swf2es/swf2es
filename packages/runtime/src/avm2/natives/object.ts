@@ -215,7 +215,8 @@ export function qualifiedClassName(rt: Runtime, v: Value): string {
         return "null";
       }
 
-      return formatClassName(v.$it ? v.$it.name : rt.traitsOf(v).name);
+      // A class by its statics' name, whose $ goes: an instance of a class Base$ loses its own.
+      return formatClassName(v.$it ? `${v.$it.name}$` : rt.traitsOf(v).name);
   }
 }
 

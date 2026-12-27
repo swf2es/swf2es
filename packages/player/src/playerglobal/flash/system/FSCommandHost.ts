@@ -11,6 +11,10 @@ export function fsCommandNatives(s: Scripting): avm2.Natives {
 
   class FSCommandHostNatives {
     static _fscommand(command: Value, args: Value): void {
+      if (s.allowNetworking !== "all") {
+        throw s.rt.error("SecurityError", 2149, s.url, "", "always");
+      }
+
       // With the calling SWF's URL, or every loaded SWF's where the caller
       // cannot be told, for a host that lets some SWFs command it and not
       // others; 1 counts this native as the player's frame (Code.callerUrl).

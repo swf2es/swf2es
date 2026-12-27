@@ -296,6 +296,45 @@ test("a library's sounds, data and images are copied out of its SWF where they a
   assert.equal(viewed[3], views(library)[3]);
 });
 
+test("a stream has its frames by number, the last given twice, and none for an empty or a missing one", () => {
+  const frame = (at: number, ...bytes: number[]) => w.videoFrame(1, at, Uint8Array.from(bytes));
+  for (const as3 of [true, false]) {
+    const library = readLibrary(
+      readSwf(
+        w.swf({
+          width: 100,
+          height: 100,
+          frameCount: 1,
+          tags: [
+            w.fileAttributes(as3),
+            // Its stream comes after it, and another's never does.
+            frame(0, 9),
+            w.videoFrame(7, 0, Uint8Array.of(9)),
+            w.videoStream(1, 80, 48, 0, 2, 5),
+            w.videoStream(2, 80, 48, 0, 2, 5),
+            frame(1, 1),
+            frame(2),
+            frame(3, 3),
+            frame(3, 4),
+            frame(5, 5),
+            w.showFrame(),
+            frame(4, 6),
+            w.showFrame(),
+            w.end(),
+          ],
+        }),
+      ),
+    );
+    const [stream, empty] = [1, 2].map((id) => library.characters.get(id));
+    assert.ok(stream?.type === "video" && empty?.type === "video");
+    assert.deepEqual(
+      stream.frames.map((data) => data && [...data]),
+      [null, [1], null, [4], [6]],
+    );
+    assert.deepEqual(empty.frames, []);
+  }
+});
+
 test("an image too large to share, or read with its SWF's tables, lets go of the SWF once decoded", async () => {
   setFlagsFromString("--expose-gc");
   const gc: () => void = runInNewContext("gc");

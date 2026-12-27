@@ -26,6 +26,8 @@ export interface CharFormat {
   bullet: boolean;
   tabStops: number[];
   display: string;
+  /** The IMG whose space this formats, as htmlText writes it. No TextFormat reads or sets it. */
+  image?: string;
 }
 
 /** A TextFormat's values: null where it sets nothing, or where a range's characters differ. */
@@ -57,6 +59,12 @@ export const DEFAULT_FORMAT: CharFormat = {
 const NON_HTML_SPACE = /[^ \t\n\r]/;
 const LEADING_HTML_SPACE = /^[ \t\n\r]+/;
 const HTML_SPACE_RUN = /[ \t\n\r]{2,}|[\t\n\r]/g;
+// As Flash Player 32 reads them: each attribute has a quoted value, or the tag is
+// incomplete, and a name goes on to white space, an attribute's to its "=" too.
+const HTML_TAG =
+  /<(\/?)([^ \t\n\r/>]+(?:\/(?!>)[^ \t\n\r/>]*)*)(?=[ \t\n\r/>])((?:[ \t\n\r]*[^ \t\n\r=<>]+[ \t\n\r]*=[ \t\n\r]*(?:"[^"<]*"|'[^'<]*'))*)[ \t\n\r]*\/?>/y;
+const HTML_ATTRIBUTE = /([^ \t\n\r=]+)[ \t\n\r]*=[ \t\n\r]*(?:"([^"]*)"|'([^']*)')/g;
+const HTML_DECLARATION = /<(?:!(?:[^>"']|"[^"]*"|'[^']*')*|\?[^>]*\?)>/y;
 const HTML_TAGS = new Set(["p", "font", "b", "i", "u", "a", "textformat", "li", "span"]);
 
 const FORMAT_KEYS = Object.keys(DEFAULT_FORMAT) as (keyof CharFormat)[];
@@ -114,7 +122,7 @@ function same(a: CharFormat, b: CharFormat): boolean {
   }
 
   // Most neighboring runs already differ in one of these font attributes.
-  if (a.font !== b.font || a.size !== b.size || a.color !== b.color) {
+  if (a.font !== b.font || a.size !== b.size || a.color !== b.color || a.image !== b.image) {
     return false;
   }
 
@@ -125,8 +133,8 @@ function same(a: CharFormat, b: CharFormat): boolean {
   );
 }
 
-/** A paragraph break carries its paragraph's layout and the last FONT, SPAN or styled block's character format. */
-function paragraphEnd(font: CharFormat, paragraph: CharFormat): CharFormat {
+/** The character format `font` with the layout of `paragraph`. */
+export function inParagraph(font: CharFormat, paragraph: CharFormat): CharFormat {
   if (
     font.align === paragraph.align &&
     font.leftMargin === paragraph.leftMargin &&
@@ -163,6 +171,8 @@ function normalize(text: string): string {
 
 export class TextModel {
   condenseWhite = false;
+  /** Whether HTML keeps its images: AIR's application sandbox drops them. */
+  images = true;
 
   constructor(
     private readonly swfVersion = 8,
@@ -173,6 +183,10 @@ export class TextModel {
   // For HTML and scripted replacements a literal CR occupies a layout index
   // but is absent from the text getter. Keep the source only when it contains one.
   private literalReturns: { source: string; visible?: string } | null = null;
+
+  private get takesImages(): boolean {
+    return this.images && this.swfVersion >= 7;
+  }
 
   samePlainText(text: string): boolean {
     return this.literalReturns === null && this.text === text;
@@ -241,12 +255,27 @@ export class TextModel {
     this.changed?.();
   }
 
+  /** The default without the link an HTML left open, as any HTML set next has it, the same one too. */
+  unlinkDefault(): void {
+    if (this.fallback.url) {
+      this.defaultFormat = { ...this.fallback, url: "", target: "" };
+    }
+  }
+
+  /** The default `format`, kept where it is the same, for a layout to stay current. */
+  adoptDefault(format: CharFormat): void {
+    if (!same(format, this.fallback)) {
+      this.defaultFormat = format;
+    }
+  }
+
   /**
-   * `text` in place of [begin, end), as replaceText and appendText put it:
-   * in the format of the character before, else of the one it replaces,
-   * else the default.
+   * `text` in place of [begin, end), as typed: in the format of the
+   * character before, else of the one it replaces, else the default; or, a
+   * script's, in `given`.
    */
-  replace(begin: number, end: number, text: string, scripted = false): void {
+  replace(begin: number, end: number, text: string, given: CharFormat | null = null): void {
+    const scripted = given !== null;
     this.revision++;
     const inserted = normalize(text);
     if (this.literalReturns || (scripted && text.includes("\r"))) {
@@ -258,7 +287,7 @@ export class TextModel {
       this.literalReturns = source.includes("\r") ? { source } : null;
     }
 
-    const format = this.formats[begin - 1] ?? this.formats[begin] ?? this.defaultFormat;
+    const format = given ?? this.formats[begin - 1] ?? this.formats[begin] ?? this.defaultFormat;
     this.mayHaveLinks ||= !!format.url;
     this.text = this.text.slice(0, begin) + inserted + this.text.slice(end);
     // Not splice with the formats spread: a long text would be more arguments than a call takes.
@@ -422,11 +451,17 @@ export class TextModel {
           run = `<B>${run}</B>`;
         }
 
+        // From SWF 8 an image is inside its link.
+        const image = format.image ?? "";
+        if (this.swfVersion >= 8) {
+          run = image + run;
+        }
+
         if (format.url) {
           run = `<A HREF="${escapeHtml(format.url)}" TARGET="${escapeHtml(format.target)}">${run}</A>`;
         }
 
-        block.push(run);
+        block.push(this.swfVersion < 8 ? image + run : run);
       }
 
       block.push("</FONT>".repeat(fonts?.stack.length ?? 1));
@@ -445,7 +480,9 @@ export class TextModel {
    * htmlText set: tags read as Flash reads them, each run in the format
    * its tags give over the default; a paragraph's end and a BR end a line
    * only in a multiline field. With `styles`, a style sheet's, each tag
-   * takes its tag's and class's styles.
+   * takes its tag's and class's styles. From SWF 7 an IMG with a SRC is a
+   * space of size 2 that keeps its attributes. The format at the HTML's
+   * end, which tags left open still tell, is the default from then on.
    */
   setHtml(
     html: string,
@@ -455,6 +492,7 @@ export class TextModel {
     legacyFontCap: boolean | (() => boolean) = this.legacyHtmlFontCap,
   ): void {
     this.revision++;
+    this.unlinkDefault();
     let text = "";
     const condense = this.condenseWhite;
     const legacy = this.swfVersion < 8;
@@ -492,7 +530,6 @@ export class TextModel {
     const open: (string | StyledTag)[] = [];
     let hidden = 0;
 
-    const tag = /<(\/?)([^\t\n\r />]+)((?:[\t\n\r /](?:[^<>"']|"[^"<]*"|'[^'<]*')*)?)>/y;
     let at = 0;
     while (at < html.length) {
       const start = html.indexOf("<", at);
@@ -532,19 +569,38 @@ export class TextModel {
         continue;
       }
 
-      // Flash consumes unknown elements, but stops reading at an incomplete tag.
-      tag.lastIndex = start;
-      const m = tag.exec(html);
+      if (html[start + 1] === "!" || html[start + 1] === "?") {
+        HTML_DECLARATION.lastIndex = start;
+        if (!HTML_DECLARATION.test(html)) {
+          break;
+        }
+
+        at = HTML_DECLARATION.lastIndex;
+        continue;
+      }
+
+      // Flash passes over unknown elements, but stops reading at an incomplete tag.
+      HTML_TAG.lastIndex = start;
+      const m = HTML_TAG.exec(html);
       if (!m) {
         break;
       }
 
-      at = tag.lastIndex;
+      at = HTML_TAG.lastIndex;
       const closing = m[1] === "/";
       const name = m[2].toLowerCase();
       if (name === "br") {
         if (!closing) {
           line();
+        }
+
+        continue;
+      }
+
+      if (name === "img") {
+        const image = closing || hidden || !this.takesImages ? null : imageOf(attributesOf(m[3]));
+        if (image) {
+          add(" ", { ...top(), size: 2, image });
         }
 
         continue;
@@ -571,7 +627,9 @@ export class TextModel {
           }
 
           if (multiline || !matches) {
-            const end = paragraphEnd(lastFont, top());
+            // A paragraph break carries its paragraph's layout and the last FONT, SPAN
+            // or styled block's character format.
+            const end = inParagraph(lastFont, top());
             if (multiline) {
               add("\n", end);
             }
@@ -746,6 +804,7 @@ export class TextModel {
     this.text = normalize(text);
     this.formats = formats;
     this.mayHaveLinks = links;
+    this.adoptDefault(top());
     this.changed?.();
   }
 }
@@ -759,6 +818,7 @@ type FontField =
   | "bold"
   | "italic"
   | "underline"
+  | "image"
   | "url"
   | "target";
 type FontValue = CharFormat[FontField];
@@ -787,7 +847,7 @@ function fontDifference(a: CharFormat, b: CharFormat): FontField | null {
 }
 
 function styleDifference(a: CharFormat, b: CharFormat): FontField | null {
-  for (const key of ["bold", "italic", "underline", "url", "target"] as const) {
+  for (const key of ["bold", "italic", "underline", "url", "target", "image"] as const) {
     if (a[key] !== b[key]) {
       return key;
     }
@@ -797,7 +857,7 @@ function styleDifference(a: CharFormat, b: CharFormat): FontField | null {
 }
 
 /** Each index splits open FONTs by one differing attribute. Even a paragraph
- * with thousands of distinct styles takes at most ten lookups per transition. */
+ * with thousands of distinct styles takes at most eleven lookups per transition. */
 interface FontIndex {
   key: FontField;
   entries: Map<FontValue, number | FontIndex>;
@@ -812,7 +872,7 @@ class OpenFonts {
     this.root = { key, entries: new Map([[first[key], 0]]) };
   }
 
-  /** Reuse an ancestor opened with this font, style and link, or push a new FONT. */
+  /** Reuse an ancestor opened with this font, style, link and image, or push a new FONT. */
   enter(format: CharFormat): number {
     let node = this.root;
     for (;;) {
@@ -1000,12 +1060,51 @@ function unescapeHtml(text: string): string {
   });
 }
 
-/** A tag's attributes by lower-case name, quoted with either quote or not. */
+/**
+ * An IMG as Flash writes it, or null without a SRC, which drops the tag:
+ * the attributes in this order, nothing in them escaped, and each number
+ * the whole one its attribute begins with.
+ */
+function imageOf(attributes: Record<string, string>): string | null {
+  const { src, id, align } = attributes;
+  if (src === undefined) {
+    return null;
+  }
+
+  const out = [`<IMG SRC="${src}"`];
+  const number = (name: string) => {
+    const value = Number.parseInt(attributes[name.toLowerCase()] ?? "", 10);
+    if (!Number.isNaN(value)) {
+      out.push(`${name}="${value | 0}"`);
+    }
+  };
+  number("WIDTH");
+  number("HEIGHT");
+  if (id !== undefined) {
+    out.push(`ID="${id}"`);
+  }
+
+  if (align !== undefined) {
+    out.push(`ALIGN="${align === "right" ? "right" : "left"}"`);
+  }
+
+  number("VSPACE");
+  number("HSPACE");
+  if (attributes.checkpolicyfile?.toLowerCase() === "true") {
+    out.push('CHECKPOLICYFILE="true"');
+  }
+
+  return `${out.join(" ")}>`;
+}
+
+/** A tag's attributes by lower-case name, the last of each. */
 function attributesOf(source: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const attribute = /([a-zA-Z]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/g;
-  for (let m = attribute.exec(source); m; m = attribute.exec(source)) {
-    out[m[1].toLowerCase()] = unescapeHtml(m[3] ?? m[4] ?? m[5] ?? "");
+  if (source.length) {
+    HTML_ATTRIBUTE.lastIndex = 0;
+    for (let m = HTML_ATTRIBUTE.exec(source); m; m = HTML_ATTRIBUTE.exec(source)) {
+      out[m[1].toLowerCase()] = unescapeHtml(m[2] ?? m[3]);
+    }
   }
 
   return out;

@@ -15,7 +15,14 @@
 import type { AsObject, TypeRef, Value } from "./descriptors.js";
 import { FloatValue } from "./float.js";
 import type { PropertyHook } from "./hooks.js";
-import { NS_PackageInternal, NS_Public, namespace, publicQname, qname } from "./names.js";
+import {
+  Namespace,
+  NS_PackageInternal,
+  NS_Public,
+  namespace,
+  publicQname,
+  qname,
+} from "./names.js";
 import { type Bytes, bytesOf } from "./natives/bytes.js";
 import { xmlToXMLString } from "./natives/xml/strings.js";
 import type { Runtime } from "./runtime.js";
@@ -377,7 +384,8 @@ function classInfoOf(rt: Runtime, traits: Traits): ClassInfo {
   return {
     name: rt.aliasOf(traits),
     sealed: sealedReadersOf(rt, traits),
-    dynamic: traits.dynamic,
+    // An XMLList is dynamic, but has no table of properties for avmplus to write.
+    dynamic: traits.dynamic && traits.name !== "XMLList",
     externalizable: false,
   };
 }
@@ -533,6 +541,11 @@ export class Writer implements ExternalStream {
     if (v.$f) {
       this.u8(kUndefined);
       return;
+    }
+
+    // The one kind of value AMF3 refuses, its marker not written.
+    if (v instanceof Namespace) {
+      throw rt.error("ArgumentError", 2004);
     }
 
     const traits: Traits = rt.traitsOf(v);
@@ -695,7 +708,7 @@ export class Writer implements ExternalStream {
       }
     } else {
       const param = v.$traits.cls.$param;
-      this.string(param ? this.rt.aliasOf(this.rt.classOf(param).$it) : "*");
+      this.string(param ? this.rt.aliasOf(this.rt.classOf(param).$it) : this.rt.anyVectorAlias);
       for (const e of elements) {
         this.value(e);
       }

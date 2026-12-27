@@ -2,7 +2,13 @@
 // and a matrix turned part of the way to face a point.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import { interpolate3D, pointAt3D, transform3D, translation3D } from "../../../display/matrix3d.js";
+import {
+  interpolate3D,
+  interpolateAir3D,
+  pointAt3D,
+  transform3D,
+  translation3D,
+} from "../../../display/matrix3d.js";
 import type { Scripting } from "../../../scripting.js";
 
 type AsObject = avm2.AsObject;
@@ -74,7 +80,7 @@ export function utils3DNatives(s: Scripting): avm2.Natives {
       }
 
       const p = Math.max(0, Math.min(1, s.rt.toNumber(percent)));
-      raw.set(interpolate3D(from, turned, p));
+      raw.set((s.air ? interpolateAir3D : interpolate3D)(from, turned, p));
       for (let i = 0; i < 3; i++) {
         raw[12 + i] = from[12 + i] + (position[12 + i] - from[12 + i]) * p;
       }

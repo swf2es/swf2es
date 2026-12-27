@@ -38,6 +38,7 @@ import {
   readSprite,
   readStartSound,
   readStaticText,
+  readVideoFrame,
   readVideoStream,
   type SceneData,
   type Sound,
@@ -54,6 +55,7 @@ import {
 } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
 import type { BitmapStore } from "../bitmap/bitmap.js";
+import type { EmbeddedVideo } from "../media/embedded-video.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { FontSet } from "../text/fonts.js";
 import type { DisplayObject, MovieClip } from "./display.js";
@@ -316,7 +318,12 @@ export interface SoundCharacter {
 /** Placements of a stream share smoothing and deblocking, including later placements. */
 export interface VideoCharacter extends VideoStream {
   type: "video";
+  /** Its videos that show a camera. */
   views: Set<WeakRef<VideoObject>>;
+  /** VideoFrame's frames by number, null for one the SWF has none of; empty for a stream without any. */
+  frames: (Uint8Array | null)[];
+  /** What decodes them, made as one is first shown (media/embedded-video.ts). */
+  embedded: EmbeddedVideo | null;
 }
 
 export type Character =
@@ -723,6 +730,7 @@ function viewsSwf(code: number): boolean {
     case tags.DefineBitsJPEG3:
     case tags.DefineBitsJPEG4:
     case tags.SoundStreamBlock:
+    case tags.VideoFrame:
       return true;
     default:
       return false;
@@ -1072,10 +1080,26 @@ function timelineOf(
         break;
       }
       case tags.DefineVideoStream: {
-        // AVM1 places a box for a live camera. Embedded VideoFrame tags are not decoded.
-        if (avm1) {
-          const definition = readVideoStream(bytes, t);
-          library.set(definition.id, { type: "video", ...definition, views: new Set() });
+        const definition = readVideoStream(bytes, t);
+        library.set(definition.id, {
+          type: "video",
+          ...definition,
+          views: new Set(),
+          frames: [],
+          embedded: null,
+        });
+        break;
+      }
+      case tags.VideoFrame: {
+        const { id, frame, data } = readTag(readVideoFrame, bytes, t, into.copied);
+        const stream = library.get(id);
+        if (stream?.type === "video" && frame < stream.frameCount) {
+          if (stream.frames.length === 0) {
+            stream.frames = new Array(stream.frameCount).fill(null);
+          }
+
+          // Flash takes an empty one for none, and the last of two.
+          stream.frames[frame] = data.length > 0 ? data : null;
         }
         break;
       }

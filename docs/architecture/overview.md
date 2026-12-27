@@ -247,8 +247,8 @@ surface `destroy` hook releases the browser context after resources and
 listeners are gone, including after an attachment failure.
 Web teardown disposes the display-list scene before the renderer so cached font
 measurements cannot retain the scene through text style listeners.
-A page that configures no factory still reports unavailable Context3D. The
-desktop configures one by default; its View menu turns Stage3D off and on,
+A page that turns Stage3D off reports Context3D unavailable. The
+desktop configures its own factory; its View menu turns Stage3D off and on,
 saved as `stage3DChoice` in settings.json only once chosen (the opt-in's old
 `stage3D` key was saved with every setting, so its `false` is ignored).
 Changing it reloads the page and current movie. The desktop configures a

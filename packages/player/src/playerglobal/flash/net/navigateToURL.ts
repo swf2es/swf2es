@@ -12,11 +12,14 @@ export function navigateNatives(s: Scripting): avm2.Natives {
   return {
     "flash.net::navigateToURL": (rt) => (request: Value, window: Value) => {
       const page = requestGiven(rt, request);
+      s.checkNetworking("navigateToURL", true);
       const name = window === null || window === undefined ? null : rt.toString(window);
       s.loads.navigateTo(page, name === null ? null : target(name));
     },
     "flash.net::sendToURL": (rt) => (request: Value) => {
-      s.loads.sendTo(requestGiven(rt, request));
+      const sent = requestGiven(rt, request);
+      s.checkNetworking("sendToURL");
+      s.loads.sendTo(sent);
     },
   };
 }

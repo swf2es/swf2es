@@ -116,6 +116,10 @@ SWF2ES_FUZZ_STEPS=60000 SWF2ES_FUZZ_SEED=3 node --test tests/unit/player/text/la
 node tests/fuzz/image.ts [cases, 2000] [seed, 1]   # malformed PNGs, JPEGs and GIFs: Wuffs'
                               # decoders never trap nor throw, refuse with null, decode the same
                               # bytes alike, and a valid image decodes right after
+node tests/fuzz/video.ts [cases, 2000] [seed, 1]   # malformed video streams: the decoders never
+                              # trap nor throw, decode the same frames alike, and a valid stream
+                              # right after; and random timelines over such streams show what
+                              # decoding every frame from the last key frame gives
 node tests/fuzz/tessellate.ts [cases, 2000] [seed, 1]   # native fills match independent point
                               # coverage under both winding rules, including crossing contours
 node tests/fuzz/raster.ts [cases, 2000] [seed, 1]   # the raster kernel's triangles: meshes cover
@@ -152,9 +156,10 @@ node tests/player/leak.ts [--loads N] [--snapshots DIR] [--gpu] [mode...]   # lo
                               # Chrome, unloaded or, as a game's gear, dropped (dropped, shared,
                               # churn), or bitmaps shown at the display's resolution dropped
                               # (bitmaps), or rooms of bitmaps drawn into on the GPU left for others
-                              # (rooms: no framebuffer may hold a deleted texture); the heap after a
-                              # full collection must stay bounded, and codegen's memory must not
-                              # grow (part of pnpm test)
+                              # (rooms: no framebuffer may hold a deleted texture), or large JPEG
+                              # XR images decoded on Web Workers dropped (images), or SWFs that play
+                              # video of their own (videos); the heap after a full collection must
+                              # stay bounded, and codegen's memory must not grow (part of pnpm test)
 node tests/player/leak-node.ts [weak|vectors|kept...]   # the same headless in node: weak frame
                               # listeners' objects, SWFs naming Vectors, and what each SWF loaded
                               # into one kept domain adds (part of pnpm test)
@@ -262,6 +267,9 @@ node packages/swf2es/build.ts       # the browser build, swf2es: @swf2es/web bun
 node tests/web/cdn.ts               # that folder served as a CDN serves it, from another origin, and
                               # pages that load it by one <script> tag under a CSP: AS3, AVM1 and
                               # Flash Workers on an isolated page in Chrome (part of pnpm test)
+node tests/web/jpegxr.ts            # large JPEG XR images decoded on Web Workers as the SWF plays on,
+                              # and by the page where a policy refuses them or they fail, in Chrome
+                              # (part of pnpm test)
 pnpm --filter @swf2es/desktop fetch-electron   # Electron's binary, once; pnpm install skips it
 pnpm --filter @swf2es/desktop start [--trace] [file.swf]   # the desktop app (apps/desktop), which
                               # npm has as @swf2es/desktop (npx @swf2es/desktop file.swf);

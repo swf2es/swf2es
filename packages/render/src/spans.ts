@@ -31,7 +31,7 @@ const ROW_NAMES = [
   "tx",
   "ty",
   "line",
-  "pad 7",
+  "focal or along",
   "rMul",
   "gMul",
   "bMul",

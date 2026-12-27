@@ -210,10 +210,12 @@ export class FocusTracker implements TabHost {
    * last meanwhile, telling all again: so a field that takes it back in its
    * onKillFocus keeps it, and of two that both do, the one that had it. Not
    * where the focus went to a clip or a button, nor after a press, which
-   * keeps it where it was made (Flash Player 32).
+   * keeps it where it was made (Flash Player 32). What the pointer is over
+   * goes with it, though it is there already.
    */
-  ask(d: DisplayObject): void {
+  ask(d: DisplayObject, byTab = false): void {
     this.asked = d;
+    this.over(d instanceof TextObject ? null : d, byTab);
     this.focus(d);
     const { asked } = this;
     if (
@@ -227,9 +229,17 @@ export class FocusTracker implements TabHost {
     }
   }
 
+  /** The pointer's hover moved with the focus, in a movie of its own; an AS3 host's pointer is the host's. */
+  private over(d: DisplayObject | null, now = false): void {
+    if (this.movie.focusHost === null) {
+      this.movie.pointer?.focusMoved(d, now);
+    }
+  }
+
   /** Selection.setFocus(null). */
   clear(): void {
     this.asked = null;
+    this.over(null);
     this.focus(null);
     this.cleared = true;
   }
@@ -434,7 +444,7 @@ export class FocusTracker implements TabHost {
     const at = this.focusedObject === null ? -1 : order.indexOf(this.focusedObject);
     const step = reverse ? order.length - 1 : 1;
     const next = at < 0 ? (reverse ? order.length - 1 : 0) : (at + step) % order.length;
-    this.ask(order[next]);
+    this.ask(order[next], true);
     return true;
   }
 

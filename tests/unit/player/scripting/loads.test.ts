@@ -12,8 +12,11 @@ import { JXR_444, jxrEncode } from "@swf2es/native/atf";
 import { avm2 } from "@swf2es/runtime";
 import { containerEngine, runOracle } from "../../../../oracle/oracle.ts";
 import type { DecodedImage } from "../../../../packages/player/dist/bitmap/images.js";
+import { decodeJpegXr } from "../../../../packages/player/dist/bitmap/jpegxr.js";
+import { readJpegXr } from "../../../../packages/player/dist/bitmap/jpegxr-file.js";
 import { cpuDrawer } from "../../../../packages/player/dist/cpu/index.js";
 import type { Container, MovieClip } from "../../../../packages/player/dist/display/display.js";
+import type { BitmapPixels } from "../../../../packages/player/dist/display/timeline.js";
 import type {
   FetchProgress,
   FetchRequest,
@@ -1802,13 +1805,14 @@ class ChildOnly {}`,
  * arm(ms) trace "timeout <ms>" after `ms` and every(ms) "tick" each `ms`, its loads' links held until `release`
  * is called; `step` moves the clock by a 60 Hz display's interval and advances.
  */
-async function heldLoading() {
+async function heldLoading(options: Partial<ConstructorParameters<typeof Scripting>[1]> = {}) {
   const compile = compiler(out);
   const lines: string[] = [];
   let now = 0;
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
     realTime: () => now,
+    ...options,
   });
   await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
   const root = compile(
@@ -2098,6 +2102,226 @@ test("a loaded JPEG XR is the player's own to decode, not the host's", { skip },
   );
   assert.equal(s.rt.callProperty(data, s.rt.publicName("getPixel32"), 1, 0) >>> 0, 0xff336699);
   assert.deepEqual(errors, []);
+});
+
+/** An opaque or transparent picture as a JPEG XR file. */
+function jpegXrFile(width: number, height: number, alpha = true): Uint8Array {
+  const pixels = new Uint32Array(width * height);
+  for (let i = 0; i < pixels.length; i++) {
+    const a = alpha ? (i >> 4) & 0xff : 0xff;
+    pixels[i] = ((a << 24) | ((a >> 1) << 16) | ((a >> 2) << 8) | (i % (a + 1))) >>> 0;
+  }
+
+  const subsampling = JXR_444;
+  return jxrEncode(pixels, width, height, {
+    alpha,
+    quantization: 60,
+    subsampling,
+    trimFlexBits: 0,
+  });
+}
+
+/**
+ * heldLoading with a host that decodes JPEG XR: the files it is given, in
+ * `asked`, and how each is answered.
+ */
+async function imageThreads() {
+  const asked: {
+    file: Uint8Array;
+    done(pixels: BitmapPixels | null): void;
+    fail(error: Error): void;
+  }[] = [];
+  const held = await heldLoading({
+    decodeJpegXr: (file) => new Promise((done, fail) => asked.push({ file, done, fail })),
+  });
+  const { scripting: s } = held;
+  const load = (file: Uint8Array) => {
+    const made = loaderOf(s);
+    s.loads.requestLoad(made.loader, file);
+    const width = () => {
+      const content = made.get(made.loader, "content");
+      return content && made.get(made.get(content, "bitmapData"), "width");
+    };
+    return { ...made, width };
+  };
+  /** What a promise answered does, done. */
+  const turn = () => new Promise((done) => setImmediate(done));
+  const answer = async (i: number) => {
+    asked[i].done(readJpegXr(asked[i].file));
+    await turn();
+  };
+  return { ...held, s, asked, load, answer, turn };
+}
+
+test("the movie plays on while a host's thread decodes a large JPEG XR from bytes, which comes in the frame after", {
+  skip,
+}, async (t) => {
+  const page = await imageThreads();
+  t.after(() => page.s.destroy());
+  const file = jpegXrFile(640, 480);
+  const kept = file.slice();
+  const image = page.load(file);
+  assert.equal(page.asked.length, 1);
+  page.step(120);
+  // 24 frames a second, at 60 refreshes: no frame of the two seconds is missing.
+  assert.ok(page.lines.filter((line) => line === "frame").length >= 47, page.lines.join(" | "));
+  assert.equal(image.width(), null);
+  assert.ok(!image.events.includes("complete"));
+
+  await page.answer(0);
+  assert.equal(image.width(), null, "no script sees it come between frames");
+  page.step(3);
+  assert.equal(image.width(), 640);
+  assert.deepEqual(image.events.slice(-2), ["init", "complete"]);
+  assert.equal(image.get(image.info, "contentType"), "image/jpegxr");
+  // The pixels are the player's own decoder's, and the bytes still the SWF's.
+  const data = image.get(image.get(image.loader, "content"), "bitmapData");
+  assert.deepEqual(data.$store.pixels, decodeJpegXr(kept).pixels);
+  assert.deepEqual(file, kept);
+});
+
+test("small JPEG XR images from bytes hold the frame and come in it, up to a frame's worth", {
+  skip,
+}, async (t) => {
+  const page = await imageThreads();
+  t.after(() => page.s.destroy());
+  const small = jpegXrFile(256, 256);
+  const images = [1, 2, 3, 4].map(() => page.load(small));
+  assert.equal(page.asked.length, 0);
+  page.step(30);
+  assert.equal(page.lines.length, 0, "the frame waits for them");
+  await page.s.settled();
+  page.step();
+  assert.equal(page.lines[0], "frame");
+  assert.deepEqual(
+    images.map((image) => image.width()),
+    [256, 256, 256, 256],
+  );
+
+  // The fifth of a frame is more than the page's thread is to take in it: the host's.
+  page.lines.length = 0;
+  const more = [1, 2, 3, 4, 5].map(() => page.load(small));
+  assert.equal(page.asked.length, 1);
+  await page.turn();
+  page.step(6);
+  assert.ok(page.lines.includes("frame"));
+  assert.deepEqual(
+    more.map((image) => image.width()),
+    [256, 256, 256, 256, null],
+  );
+  await page.answer(0);
+  page.step(3);
+  assert.equal(more[4].width(), 256);
+});
+
+test("an image on a host's thread holds up no other load, nor another image", {
+  skip,
+}, async (t) => {
+  const page = await imageThreads();
+  t.after(() => page.s.destroy());
+  const first = page.load(jpegXrFile(640, 480));
+  const second = page.load(jpegXrFile(800, 600));
+  page.s.loads.requestLoad(page.loader, innerSwf(compiler(out)("Inner"), 1));
+  page.release();
+  await page.turn();
+  while (page.content() === null) {
+    await page.turn();
+    page.step();
+  }
+
+  assert.deepEqual([first.width(), second.width()], [null, null]);
+  await page.answer(1);
+  page.step(3);
+  assert.deepEqual([first.width(), second.width()], [null, 800]);
+  await page.answer(0);
+  page.step(3);
+  assert.deepEqual([first.width(), second.width()], [640, 800]);
+});
+
+test("an image closed, unloaded or replaced while a host's thread decodes it never comes", {
+  skip,
+}, async (t) => {
+  const page = await imageThreads();
+  t.after(() => page.s.destroy());
+  const file = jpegXrFile(640, 480);
+  const closed = page.load(file);
+  const unloaded = page.load(file);
+  const replaced = page.load(file);
+  page.s.loads.closeLoad(closed.loader);
+  page.s.loads.unload(unloaded.loader);
+  page.s.loads.requestLoad(replaced.loader, jpegXrFile(800, 600));
+  for (let i = 0; i < 4; i++) {
+    await page.answer(i);
+    page.step(3);
+  }
+
+  assert.deepEqual([closed.width(), unloaded.width(), replaced.width()], [null, null, 800]);
+  assert.ok(!closed.events.includes("complete"));
+  assert.equal(replaced.events.filter((type) => type === "complete").length, 1);
+});
+
+test("where a host's threads fail, the player decodes its images, those under way and those after", {
+  skip,
+}, async (t) => {
+  const page = await imageThreads();
+  t.after(() => page.s.destroy());
+  const file = jpegXrFile(640, 480);
+  const images = [page.load(file), page.load(file)];
+  page.asked[0].fail(new Error("refused"));
+  page.asked[1].fail(new Error("refused"));
+  await page.turn();
+  page.step(3);
+  assert.deepEqual(
+    images.map((image) => image.width()),
+    [640, 640],
+  );
+
+  // As where there were none: the frame waits for the next.
+  const after = page.load(file);
+  assert.equal(page.asked.length, 2);
+  page.lines.length = 0;
+  page.step(30);
+  assert.equal(page.lines.length, 0, page.lines.join(" | "));
+  await page.s.settled();
+  page.step();
+  assert.equal(after.width(), 640);
+
+  // A file a thread gives no pixels of is the player's to try: one cut short completes with
+  // Flash's invalid pixels, and a whole one, whose thread could not decode, with its own.
+  const other = await imageThreads();
+  t.after(() => other.s.destroy());
+  const cut = other.load(file.subarray(0, 400));
+  const whole = other.load(file);
+  other.asked[0].done(null);
+  other.asked[1].done(null);
+  await other.turn();
+  other.step(3);
+  assert.ok(cut.events.includes("complete"), `${cut.events}`);
+  assert.equal(whole.width(), 640);
+});
+
+test("a large JPEG XR of a URL is a host's thread's too, in the order asked", {
+  skip,
+}, async (t) => {
+  const file = jpegXrFile(640, 480);
+  const asked: Uint8Array[] = [];
+  const s = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    url: "https://example.test/main.swf",
+    fetch: async () => ({ bytes: file, status: 200, headers: [] }),
+    decodeJpegXr: async (data) => {
+      asked.push(data);
+      return readJpegXr(data);
+    },
+  });
+  t.after(() => s.destroy());
+  await s.loadLibraries(libraryAbcs());
+  const { loader, get, events } = loaderOf(s);
+  s.loads.requestLoadUrl(loader, "pack.jxr");
+  await deliver(s);
+  assert.equal(asked.length, 1);
+  assert.ok(events.includes("complete"));
+  assert.equal(get(get(get(loader, "content"), "bitmapData"), "width"), 640);
 });
 
 test("in node, a loaded PNG, JPEG or GIF decodes with the default decoder, Wuffs'", {

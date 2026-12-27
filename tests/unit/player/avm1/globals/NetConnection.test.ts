@@ -87,6 +87,64 @@ trace("called");`,
   assert.deepEqual(take(played), ["status bad", "result 42"]);
 });
 
+/** What `source` traces once its call is answered with `value`, AMF0 bytes, and the calls' bodies. */
+async function answered(source: string, value: number[]) {
+  const bodies: string[] = [];
+  const head = [...h("00 00 00 00 00 01"), ...utf("/1/onResult"), ...utf("null")];
+  const bytes = Uint8Array.from([...head, ...h("00 00 00 00"), ...value]);
+  const played = await play(
+    `var nc = new NetConnection(); nc.connect("http://example.test/gateway"); var r = {}; ${source}`,
+    {
+      warnings: true,
+      fetch: async (request) => {
+        bodies.push(hex(request.body as Uint8Array));
+        return { bytes, status: 200, headers: [] };
+      },
+    },
+  );
+  take(played);
+  await played.deliver();
+  return { lines: take(played), bodies };
+}
+
+test("an answer's dates and XML are of the classes _global names, a script's constructor run after onResult", async () => {
+  // {d: a date of 1, x: an XML}, as the corpus's netconnection_deserialize_amf0 has them.
+  const date = [...h("00 01 64 0b 3f f0 00 00 00 00 00 00 00 00")];
+  const xml = [...h("00 01 78 0f 00 00 00 04"), ...ascii("<a/>")];
+  const value = [3, ...date, ...xml, ...h("00 00 09")];
+  const result = "r.onResult = function (o) { trace(o.d.k + ' ' + o.d.getTime() + ' ' + o.x); };";
+  const script = "function D() { trace('new'); } D.prototype.k = 'k'; _global.Date = D;";
+
+  assert.deepEqual((await answered(`${result} nc.call("m", r);`, value)).lines, [
+    "undefined 1 <a />",
+  ]);
+  assert.deepEqual((await answered(`${result} ${script} nc.call("m", r);`, value)).lines, [
+    "k undefined <a />",
+    "new",
+  ]);
+  const throwing = 'r.onResult = function () { __op("Throw", "x"); };';
+  assert.deepEqual((await answered(`${throwing} ${script} nc.call("m", r);`, value)).lines, [
+    "Warning: Uncaught exception, x",
+  ]);
+});
+
+test("a call writes a function as undefined, an XMLNode unsupported, and what an XML's toString throws once queued", async () => {
+  // The corpus's netconnection_serialize_arrays, _xml_node and _argument_order.
+  const nodes = 'nc.call("m", r, [function () {}, 1], new XMLNode(1, "a"));';
+  assert.equal(
+    (await answered(nodes, [5])).bodies[0].split("2f 31 ")[1],
+    "00 00 00 15 0a 00 00 00 02 0a 00 00 00 02 06 00 3f f0 00 00 00 00 00 00 0d",
+  );
+
+  const source = `var t = new Object(); t.toString = function () { __op("Throw", "e"); };
+var x = new XML("<a/>"); x.firstChild.attributes.b = t; nc.call("m", r, x); trace("not run");`;
+  const { bodies } = await answered(source, [5]);
+  assert.equal(
+    bodies[0].split("2f 31 ")[1],
+    `00 00 00 21 0a 00 00 00 01 0f 00 00 00 17 ${hex(Uint8Array.from(ascii('<a b="[type Object]" />')))}`,
+  );
+});
+
 test("a call whose request fails tells the connection's onStatus nothing", async () => {
   const played = await play(
     `var nc = new NetConnection();

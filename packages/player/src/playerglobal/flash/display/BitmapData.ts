@@ -57,6 +57,9 @@ const MAX_SIDE = 107374182;
 /** The most pixels adl makes a BitmapData of, whatever its shape: 2146500576 bytes. */
 const MAX_PIXELS = 536625144;
 
+/** The longest side Flash encodes as a JPEG, libjpeg's. */
+const JPEG_SIDE = 65500;
+
 type Value = avm2.Value;
 type AsObject = avm2.AsObject;
 
@@ -78,11 +81,11 @@ function writeWords(store: BitmapStore, rect: PixelRect, bytes: avm2.Bytes): voi
  * A flash.geom.Rectangle as pixels (bitmap.ts pixelRect), NaN and Infinity
  * as adl takes them; with `span`, a negative size spanning back, as merge,
  * copyChannel, paletteMap, threshold and pixelDissolve take it (spanRect).
- * TypeError 2007 for null.
+ * TypeError 2007 for null, by the parameter's name.
  */
-function rectOf(s: Scripting, v: Value, span = false): PixelRect {
+function rectOf(s: Scripting, v: Value, span = false, name = "rect"): PixelRect {
   if (v === null || v === undefined) {
-    throw s.rt.error("TypeError", 2007, "rect");
+    throw s.rt.error("TypeError", 2007, name);
   }
 
   // The fields' slots, read straight where they hold numbers, as a Rectangle's always do.
@@ -135,13 +138,19 @@ function pointEdge(v: number): number {
   return t >= -0x80000000 && t <= 0x7fffffff ? t + 0 : -0x80000000;
 }
 
-/** A source BitmapData's store; TypeError 2007 for null. */
-function sourceOf(s: Scripting, v: Value): BitmapStore {
-  if (v === null || v === undefined) {
+/**
+ * What an operation copies: a BitmapData's store, a rect of it (rectOf)
+ * and where it goes. Each is refused as null, TypeError 2007, before the
+ * source is as disposed.
+ */
+function copyOf(s: Scripting, source: Value, rect: Value, dest: Value, span = true) {
+  if (source === null || source === undefined) {
     throw s.rt.error("TypeError", 2007, "sourceBitmapData");
   }
 
-  return storeOf(s, v as AsObject);
+  const r = rectOf(s, rect, span, "sourceRect");
+  const [dx, dy] = pointOf(s, dest, "destPoint");
+  return { src: storeOf(s, source as AsObject), r, dx, dy };
 }
 
 /**
@@ -163,14 +172,14 @@ function drawInto(
   quality: Value = null,
 ): void {
   if (source === null || source === undefined) {
-    throw s.rt.error("ArgumentError", 2005, 0);
+    throw s.rt.error("ArgumentError", 2005, 0, "IBitmapDrawable");
   }
 
   const o = source as AsObject;
   const data: AsObject | null =
     o.$store !== undefined ? o : o.$display?.store !== undefined ? (o.$bitmapData ?? null) : null;
   if ((data === null && o.$display === undefined) || o.$store?.disposed) {
-    throw s.rt.error("ArgumentError", 2005, 0);
+    throw s.rt.error("ArgumentError", 2005, 0, "BitmapData");
   }
 
   // adl checks these names even on an empty Bitmap, after checking the source.
@@ -289,7 +298,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
   const filterOf = (v: Value): Filter => {
     const kind = v && typeof v === "object" ? filterKindOf(s.rt, v as AsObject) : null;
     if (!kind) {
-      throw s.rt.error("TypeError", 2007, "filter");
+      throw s.rt.error("TypeError", 2007, "filterObject");
     }
 
     return recordOf(v as AsObject, kind);
@@ -412,13 +421,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       mergeAlpha: Value,
     ): void {
       const store = storeOf(s, this);
-      if (source === null || source === undefined) {
-        throw s.rt.error("TypeError", 2007, "sourceBitmapData");
-      }
-
-      const from = storeOf(s, source as AsObject);
-      const r = rectOf(s, rect);
-      const [dx, dy] = pointOf(s, dest, "destPoint");
+      const { src, r, dx, dy } = copyOf(s, source, rect, dest, false);
       const alpha =
         alphaBitmap === null || alphaBitmap === undefined
           ? null
@@ -427,15 +430,13 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         alphaPoint === null || alphaPoint === undefined
           ? [0, 0]
           : pointOf(s, alphaPoint, "alphaPoint");
-      store.copyPixels(from, r, dx, dy, !!mergeAlpha, alpha, ax, ay);
+      store.copyPixels(src, r, dx, dy, !!mergeAlpha, alpha, ax, ay);
     }
 
     /** `sourceRect` of the source filtered into this at `destPoint`, its filter's rect written whole (bitmap/filters.ts). */
     applyFilter(source: Value, sourceRect: Value, destPoint: Value, filter: Value): void {
       const store = storeOf(s, this);
-      const from = sourceOf(s, source);
-      const r = rectOf(s, sourceRect);
-      const [dx, dy] = pointOf(s, destPoint, "destPoint");
+      const { src, r, dx, dy } = copyOf(s, source, sourceRect, destPoint, false);
       const f = filterOf(filter);
       if (f.kind === "shader") {
         if (!kernelOfShader(f.shader)) {
@@ -444,7 +445,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
 
         // Its inputs read as they are, as a job reads them: run now, not drawn later.
         const use = shaderUse(s, f.shader, 1, READ);
-        shaderFilter(store, from, r, dx, dy, f.extensions, use, programOf(use.kernel));
+        shaderFilter(store, src, r, dx, dy, f.extensions, use, programOf(use.kernel));
         return;
       }
 
@@ -453,7 +454,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("flash.errors::IllegalOperationError", 2077);
       }
 
-      switch (filterRefusal(r, f, { x: 0, y: 0, width: from.width, height: from.height })) {
+      switch (filterRefusal(r, f, { x: 0, y: 0, width: src.width, height: src.height })) {
         case 2015:
           throw s.rt.error("ArgumentError", 2015);
         case 2077:
@@ -467,17 +468,17 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       // A displacement map's map as it is now, not as it was when set.
       const map =
         f.kind === "displacementMap" && f.mapBitmap ? storeOf(s, f.mapBitmap as AsObject) : null;
-      if (!applyFilter(store, from, r, dx, dy, f, map)) {
+      if (!applyFilter(store, src, r, dx, dy, f, map)) {
         throw s.rt.unsupported(`BitmapData.applyFilter with a ${f.kind} filter`);
       }
     }
 
     generateFilterRect(sourceRect: Value, filter: Value): Value {
       const store = storeOf(s, this);
+      const given = rectOf(s, sourceRect, false, "sourceRect");
       const f = filterOf(filter);
       if (f.kind === "shader") {
         // This bitmap's rect grown by the extensions, whatever the rect given, as adl gives it.
-        rectOf(s, sourceRect);
         const [left, top, right, bottom] = f.extensions;
         return s.rt.construct(
           s.rt.classNamed("flash.geom::Rectangle"),
@@ -492,7 +493,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         throw s.rt.unsupported(`BitmapData.generateFilterRect with a ${f.kind} filter`);
       }
 
-      const r = generatedRect(store.width, store.height, rectOf(s, sourceRect), f);
+      const r = generatedRect(store.width, store.height, given, f);
       return s.rt.construct(s.rt.classNamed("flash.geom::Rectangle"), r.x, r.y, r.width, r.height);
     }
 
@@ -526,6 +527,11 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("TypeError", 2007, "compressor");
       }
 
+      const area = store.clip(rectOf(s, rect));
+      if (!area) {
+        throw s.rt.error("ArgumentError", 2006);
+      }
+
       const options = compressor as AsObject;
       const is = (name: string) => s.rt.isInstance(options, s.rt.classNamed(name));
       const xr = options as As3<"flash.display::JPEGXREncoderOptions">;
@@ -533,11 +539,6 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       const jpegXr = !jpeg && is("flash.display::JPEGXREncoderOptions");
       if (!jpeg && !jpegXr && !is("flash.display::PNGEncoderOptions")) {
         throw s.rt.error("ArgumentError", 2004);
-      }
-
-      const area = store.clip(rectOf(s, rect));
-      if (!area) {
-        throw s.rt.error("ArgumentError", 2006);
       }
 
       // The options are checked once the rect has passed. A JPEG's quality and a JPEG XR's
@@ -575,6 +576,10 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
 
         file = encodeJpegXr(store, area, quality, colorSpace, store.transparent ? 0 : trim);
       } else if (jpeg) {
+        if (area.width > JPEG_SIDE || area.height > JPEG_SIDE) {
+          throw s.rt.error("Error", 3699);
+        }
+
         // Quality 0 is 1.
         file = encodeJpeg(store, area, quality);
       } else {
@@ -655,9 +660,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
 
     copyChannel(source: Value, rect: Value, dest: Value, from: Value, to: Value): void {
       const store = storeOf(s, this);
-      const src = sourceOf(s, source);
-      const r = rectOf(s, rect, true);
-      const [dx, dy] = pointOf(s, dest, "destPoint");
+      const { src, r, dx, dy } = copyOf(s, source, rect, dest);
       copyChannel(store, src, r, dx, dy, s.rt.toUint(from), s.rt.toUint(to));
     }
 
@@ -708,20 +711,20 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       alpha: Value = null,
     ): void {
       const store = storeOf(s, this);
-      const src = sourceOf(s, source);
-      if (rect === null || rect === undefined) {
-        throw s.rt.error("TypeError", 2007, "sourceRect");
-      }
+      const { src, r, dx, dy } = copyOf(s, source, rect, dest);
+      // A channel's table, or itself where none is given: an Array's entries, 0 past its length
+      // as it is before any of them is converted.
+      const table = (v: Value, shift: number): Uint32Array => {
+        const entries = v === undefined ? null : (v as AsObject | null);
+        const length = (entries?.$a as Value[] | undefined)?.length ?? 0;
+        return Uint32Array.from({ length: 256 }, (_, i) => {
+          if (entries === null) {
+            return i << shift;
+          }
 
-      const r = rectOf(s, rect, true);
-      const [dx, dy] = pointOf(s, dest, "destPoint");
-      // A channel's table, or itself where none is given.
-      const table = (v: Value, shift: number): Uint32Array =>
-        Uint32Array.from({ length: 256 }, (_, i) =>
-          v === null || v === undefined
-            ? i << shift
-            : s.rt.toUint(s.rt.getProperty(v as AsObject, s.rt.publicName(i))),
-        );
+          return i < length ? s.rt.toUint(s.rt.getProperty(entries, s.rt.publicName(i))) : 0;
+        });
+      };
       paletteMap(store, src, r, dx, dy, [
         table(red, 16),
         table(green, 8),
@@ -790,9 +793,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       aMul: Value,
     ): void {
       const store = storeOf(s, this);
-      const src = sourceOf(s, source);
-      const r = rectOf(s, rect, true);
-      const [dx, dy] = pointOf(s, dest, "destPoint");
+      const { src, r, dx, dy } = copyOf(s, source, rect, dest);
       merge(
         store,
         src,
@@ -818,17 +819,15 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       copySource: Value,
     ): number {
       const store = storeOf(s, this);
-      const src = sourceOf(s, source);
-      const r = rectOf(s, rect, true);
-      const [dx, dy] = pointOf(s, dest, "destPoint");
+      const { src, r, dx, dy } = copyOf(s, source, rect, dest);
       // A String parameter: undefined is null, refused with 2007 before the value is looked at.
       if (op === null || op === undefined) {
-        throw s.rt.error("TypeError", 2007, "operation");
+        throw s.rt.error("TypeError", 2007, "operationStr");
       }
 
       const operation = s.rt.toString(op);
       if (!isThresholdOperation(operation)) {
-        throw s.rt.error("ArgumentError", 2005, 3);
+        throw s.rt.error("ArgumentError", 2005, 0, "Operation");
       }
 
       return threshold(
@@ -895,7 +894,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       const a1 = Math.min(255, s.rt.toUint(firstAlpha));
       const other = second as AsObject;
       if (other === null || other === undefined) {
-        throw s.rt.error("ArgumentError", 2005, 2);
+        throw s.rt.error("ArgumentError", 2005, 0, "BitmapData");
       }
 
       const name = s.rt.traitsOf(other).name;
@@ -932,7 +931,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
         return hitPixels(store, a1, ox, oy, second.width, second.height, second, a2);
       }
 
-      throw s.rt.error("ArgumentError", 2005, 2);
+      throw s.rt.error("ArgumentError", 2005, 0, "BitmapData");
     }
 
     pixelDissolve(
@@ -944,18 +943,7 @@ export function bitmapDataNatives(s: Scripting): avm2.Natives {
       fill: Value,
     ): number {
       const store = storeOf(s, this);
-      // Anything but a BitmapData is refused as null, as Flash words it.
-      if (source === null || source === undefined || (source as AsObject).$store === undefined) {
-        throw s.rt.error("TypeError", 2007, "sourceBitmapData");
-      }
-
-      const src = storeOf(s, source as AsObject);
-      if (rect === null || rect === undefined) {
-        throw s.rt.error("TypeError", 2007, "sourceRect");
-      }
-
-      const r = rectOf(s, rect, true);
-      const [dx, dy] = pointOf(s, dest, "destPoint");
+      const { src, r, dx, dy } = copyOf(s, source, rect, dest);
       const n = count === undefined ? 0 : s.rt.toInt(count);
       if (n < 0) {
         throw s.rt.error("RangeError", 2027, "numPixels", n);

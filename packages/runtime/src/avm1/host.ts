@@ -128,8 +128,8 @@ export interface Host {
    * and names"), each a clip's AVM1 object: the `_root` of the code whose
    * clip is `base` (its level, or the clip below it that locks the root),
    * `_levelN`, a clip's parent, and a clip's child by its instance name,
-   * found in its case from SWF 7. A host without a display list leaves
-   * them out.
+   * found in its case from SWF 7. Up to SWF 5 a button or a text field is
+   * the clip it is in. A host without a display list leaves them out.
    */
   root?(base: Target): Value;
   /**
@@ -142,8 +142,8 @@ export interface Host {
   /** Level 0's clip, or the movie's root where it has no levels: the target where SetTarget found none. */
   main?(): Value;
   level?(level: number): Value;
-  parent?(clip: object): Value;
-  child?(clip: object, name: string, caseSensitive: boolean): Value;
+  parent?(clip: object, version: number): Value;
+  child?(clip: object, name: string, version: number): Value;
   /** The display object whose AVM1 object `object` is, where it is one's. */
   clipOf?(object: object): Target | undefined;
   /** The AVM1 object of `target`. */

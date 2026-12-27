@@ -448,6 +448,22 @@ needs a cross-origin isolated page, which the demo site and the desktop
 app are (see [docs/workers.md](../workers.md)); elsewhere workers pass
 messages, and sharing memory with one throws the error that says so.
 
+JPEG XR images have Web Workers of their own (`player-hosts/jpegxr.ts`),
+whether or not the SWF may have workers: decoding needs no shared memory and
+none of the player, so their script, `web-jpegxr-thread.js` of the same tree,
+loads three modules and jxrlib's (208 KB as the browser build bundles it,
+`jpegxr-worker.js`). The first large image a page's SWFs load starts one, a
+second starts where one comes while the first is at work, and there are never
+more, one alone on a machine of two cores; the players share them. An image
+goes to the one with less to do, its file copied, as the SWF keeps its own,
+and its pixels moved back. Both end ten seconds after the last image.
+`jpegXrWorkerUrl` names another script, started as `workerUrl`'s, or, null,
+none. Where a worker does not start, as under a policy that refuses it, does
+not say within ten seconds that it runs, or stops with images under way, its
+images go back to the page's thread to decode, a line on the console says so,
+and that player asks for no other; none is started again on a page where one
+did not start. `tests/web/jpegxr.ts` plays each of these.
+
 ## ExternalInterface in the page
 
 ExternalInterface (`external.ts`) speaks Flash's protocol, but takes
@@ -488,9 +504,12 @@ origin (including `blob:`, `data:` and `load(bytes)` without an explicit
 its fscommand dropped, `available` false and a call throwing #2067, as
 Ruffle has it, where Flash's plug-in threw a SecurityError.
 `allownetworking` is `all`, `internal`, which takes ExternalInterface,
-fscommand, navigateToURL and sendToURL away (Scripting's `sendToUrl`), or
-`none`, which takes every fetch, socket and WebSocket too; Flash threw SecurityErrors for them, where
-here they fail as networks do. `objectID` is the element's id, else its
+fscommand and navigateToURL away, or `none`, which takes sendToURL and
+every fetch, socket, WebSocket, LocalConnection and SharedObject too. It
+is Scripting's and Avm1's `allowNetworking`: AS3 calls throw Flash's
+SecurityErrors, #2146 and fscommand's #2149, and AVM1's fail without one
+([avm1.md](../avm1.md)). Under `none` the hosts reach nothing either,
+whatever calls them. `objectID` is the element's id, else its
 name, as the plug-in's was the `<object>`'s id or the `<embed>`'s name.
 
 ## Replacing Flash tags
@@ -507,6 +526,39 @@ or makes Flash later by setting its src, type, data, classid or a
 `<param>`'s value, until it is stopped. Where there is no
 `customElements` registry, as in an extension's isolated world, where
 it is null, the element is not defined and replaceFlash replaces
+nothing.
+
+What a Flash tag is, and hearing of new ones, is `tags.ts`, and the
+plug-in listed for a page's detection scripts `plugin.ts`. Neither imports
+anything, for the browser build's `dist/polyfill.js`
+(`packages/swf2es/src/polyfill.ts`), the one classic script a page with
+Flash needs. It lists the plug-in as the page reads it, and imports
+`swf2es.js` beside it once the page has a Flash tag or a
+`<swf2es-player>`, to call `watchFlash`. `window.swf2esConfig` reaches
+`configure` before `@swf2es/web` defines the element (`given.ts`), as
+defining it starts the players in the markup.
+
+The script also sees to the frames of the page's origin, from the page: a
+script put into a frame would load only after the frame's own had run.
+
+- As a frame is added it holds an empty document. The browser keeps that
+  document's window for the first page the frame loads, so the plug-in
+  listed in it is there for that page's first script.
+- A later page has a new window. A message posted from the old one's
+  `pagehide` arrives after the new window is made and before its first
+  script runs, in Chrome 159 and in Firefox 159: neither was late once in
+  840 navigations (to new, cached, reloaded, large, `srcdoc` and `blob:`
+  pages, the page idle and busy). A timer was, now and then, in Firefox.
+- Otherwise the frame's `load` event tells of the new page, which is after
+  its scripts: for a frame a script writes as it makes it, and one back
+  from another origin, whose `pagehide` cannot be heard.
+
+Once a frame has a Flash tag the script puts a copy of itself into it, as
+its player runs in the frame's own window. Where a navigation brought the
+page it waits for DOMContentLoaded: if a module of the frame's own has
+defined the element by then, it leaves the frame alone. A symbol on each
+document names the window whose copy of the script has it, so that a frame
+with the tag in its own markup takes itself over and a second tag does
 nothing.
 
 ## Letting go
@@ -543,8 +595,7 @@ An AS3 SWF's scripts see the element's `scale` and `salign` as Stage's
 scaleMode and align, and what they set there places the stage again; in
 noScale the stage is the box's size, and Event.RESIZE follows it.
 
-Not done yet: AVM1 custom context menus are not implemented; a
-`javascript:` URL from navigateToURL never runs, allowed or not; and
+Not done: a `javascript:` URL from navigateToURL never runs, allowed or not; and
 `document[name]`, which found an `<embed>` by its name, does not find
 the element. Nor can a page give the element modules compiled ahead of
 time yet: its only cache is `cache`'s IndexedDB.

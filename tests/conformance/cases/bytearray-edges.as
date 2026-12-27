@@ -298,3 +298,18 @@ w = seq(3000);
 w.position = 2000;
 w.writeBytes(w);
 trace("self realloc", w.length, w[2000], w[4999], w[2999], w.position);
+// readBytes into itself with nothing left to read: its length is set to where
+// the bytes would end, and a position past that moves there.
+for each (var into:Array in [[8, 10, 9], [8, 10, 8], [8, 10, 7], [0, 2, 0], [0, 2, 1], [0, 5, 3], [8, 3, 6]])
+{
+	w = seq(into[0]);
+	w.position = into[1];
+	w.readBytes(w, into[2]);
+	trace("self read", into, w.position, w.length);
+	var target:ByteArray = seq(into[0]);
+	target.position = into[1];
+	w = seq(2);
+	w.position = 5;
+	w.readBytes(target, into[2]);
+	trace("other read", into, target.position, target.length, w.position);
+}

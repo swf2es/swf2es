@@ -232,9 +232,10 @@ export class ScriptFunction extends Avm1Function {
     version: number,
     on: Avm1Object | null = null,
   ): void {
-    this.call(self, args, version, 1, on);
+    this.callConstructor(self, args, version, 1, on);
   }
 
+  /** `depth` is 1 for `new` and a registered class, more for `super()`, which is a call like any other to ASnative(2, i). */
   override callConstructor(
     self: Avm1Object,
     args: Value[],
@@ -242,7 +243,18 @@ export class ScriptFunction extends Avm1Function {
     depth: number,
     on: Avm1Object | null = null,
   ): Value {
-    return this.call(self, args, version, depth, on);
+    if (depth > 1) {
+      return this.call(self, args, version, depth, on);
+    }
+
+    const realm = this.world;
+    const outer = realm.constructing;
+    realm.constructing = realm.calls + 1;
+    try {
+      return this.call(self, args, version, depth, on);
+    } finally {
+      realm.constructing = outer;
+    }
   }
 }
 

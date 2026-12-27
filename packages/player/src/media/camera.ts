@@ -370,7 +370,7 @@ export function attachSource(video: VideoObject, state?: CameraState): void {
 /** A placement leaving the timeline no longer needs even a still frame. */
 export function removePreview(video: VideoObject): void {
   attached.get(video)?.detach(false);
-  if (video.source) {
+  if (video.attached) {
     video.source = null;
   }
 }

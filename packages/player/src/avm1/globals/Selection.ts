@@ -99,7 +99,7 @@ export function selectionObject(
           stateOf(f).selected = true;
         }
 
-        f.select(begin, end);
+        f.selectByScript(begin, end);
       }
 
       return undefined;
