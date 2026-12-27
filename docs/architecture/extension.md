@@ -68,8 +68,8 @@ then pointed the frame at a document of its own, was handed the port, and
 with it other sites' saves and files. `attachInternals` refuses a `<div>`,
 and the port goes only to the frame's first document. A test has a page try.
 
-A page's rules may name the tag that is gone. Homestar Runner's lay
-`ruffle-embed` over a cover that otherwise hides it. So the `<div>` takes the
+A page's rules may name the tag that is gone: one that lays `ruffle-embed`,
+by that name, over a cover, which otherwise hides it. So the `<div>` takes the
 layout the element had as computed (`computedStyleMap`, percentages kept),
 and its `id`, `class`, `style` and size, which are followed as scripts
 change them.
@@ -110,8 +110,8 @@ it.
   player in one security domain, and a request does not say which SWF asked.
   So once a SWF of another site has loaded, the player no longer gets the
   page's cookies, and reads only what every site its SWFs came from may
-  read. A game spread over two domains whose policy files do not name both
-  breaks on this. Were the player to give the asking SWF's URL with a
+  read. SWFs spread over two domains whose policy files do not name both
+  break on this. Were the player to give the asking SWF's URL with a
   request, each could be judged by itself.
 - **A redirect is judged where it ends**, before the answer is handed over,
   and a request the worker has sent is never sent again by the page.

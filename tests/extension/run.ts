@@ -232,13 +232,13 @@ if (group === "flash") {
     await plays("embed");
     assert.equal(await size(), "400x300");
     assert.equal(
-      await page.evaluate(() => document.getElementById("game")?.hasAttribute("data-swf2es")),
+      await page.evaluate(() => document.getElementById("movie")?.hasAttribute("data-swf2es")),
       true,
     );
     assert.equal(childRequest()?.path, "/child.swf", "resolved against the page");
     assert.equal(childRequest()?.cookie, "session=secret");
   });
-  await test("a saved game is there on the next visit", async () => {
+  await test("a save is there on the next visit", async () => {
     const before = await until("a save", async () => (await saves())[0]);
     assert.match(before[0], new RegExp(`^save:page.test:${PORT}\\|`));
     await plays("embed");

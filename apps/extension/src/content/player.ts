@@ -82,7 +82,7 @@ function forFrame(attributes: Attributes): Record<string, string> {
   return given;
 }
 
-/** Whose saved games a movie from `url` has; null for a data: one, which is no site's. */
+/** Whose saves a movie from `url` has; null for a data: one, which is no site's. */
 function savesHost(url: string): string | null {
   const { protocol, host } = new URL(url);
   // blob: is what the page itself gave.
@@ -141,7 +141,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         }
 
         writeSave(host, data.key, data.bytes).catch((error) =>
-          console.warn("swf2es: the game could not be saved:", error),
+          console.warn("swf2es: a save could not be kept:", error),
         );
         break;
       case "failed":

@@ -100,7 +100,7 @@ function receive({ data }: MessageEvent<Told>): void {
     return;
   }
 
-  // With the movie come its site's saved games.
+  // With the movie come its site's saves.
   for (const [key, bytes] of data.saves ?? []) {
     saves.set(key, bytes);
   }

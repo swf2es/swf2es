@@ -22,7 +22,8 @@ plays what the page has until you leave it, and changes no switch.
 
 With Flash on, a site's Flash tags are played by swf2es even where the site
 has Ruffle, which leaves them alone once it finds a Flash plug-in. A change
-applies to pages loaded after it. Games save as they did in Flash.
+applies to pages loaded after it. What a SWF saves, a saved game above all, is
+kept as Flash kept it.
 
 ## Install
 
@@ -77,6 +78,6 @@ How it holds together, and what each part may be trusted with, is in
 ## Releasing
 
 Nothing packs or publishes it yet: a release is a zip of `dist/extension`.
-An extension's storage, the saved games in it, goes with its id: an unpacked
+An extension's storage, what SWFs saved in it, goes with its id: an unpacked
 copy's comes from its folder's path, and the Chrome Web Store gives an item
 one of its own.

@@ -1,4 +1,4 @@
-// Saved games (Flash's local SharedObjects) in chrome.storage, by the host the SWF came from, as
+// Saves (Flash's local SharedObjects) in chrome.storage, by the host the SWF came from, as
 // Flash kept them. The player wants its answers at once and chrome.storage gives them later, so
 // a host's saves are read before its SWF starts.
 export type Saves = [key: string, bytes: Uint8Array][];

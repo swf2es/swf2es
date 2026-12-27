@@ -46,7 +46,7 @@ const pages = ({
   closed,
   local,
 }: ReturnType<typeof sites>): Record<string, Page> => ({
-  embed: [embed("/media/movie.swf", 'id="game"')],
+  embed: [embed("/media/movie.swf", 'id="movie"')],
   object: [
     `<object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000" width="400" height="300">
       <param name="movie" value="/media/movie.swf"><param name="base" value=".">
@@ -140,7 +140,7 @@ const pages = ({
     <object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000" width="400" height="300">
       <param name="movie" value="/media/movie.swf">${embed("/media/movie.swf")}</object>`,
   ],
-  // As Homestar Runner has it: the site's rules name Ruffle's tag, and lay it over a cover.
+  // The site's rules name Ruffle's tag, and lay it over a cover.
   "ruffle-styled": [
     `<style>#box { position: relative; width: 400px; height: 300px; }
       #cover { position: absolute; inset: 0; background: #000; z-index: 1; }
