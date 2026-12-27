@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { detection } from "../web/detection.ts";
 import { child, loader, main, poster, reader } from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
@@ -65,7 +66,8 @@ const pages = ({
     }, 300)</script>`,
   ],
   detect: [
-    `<script>document.write(navigator.plugins["Shockwave Flash"] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
+    `<script>${detection}
+      document.write(flashVersion()[0] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
   ],
   "other-site": [embed(`${closed}/media/movie.swf`)],
   "other-site-cors": [embed(`${local}/cors/movie.swf`)],

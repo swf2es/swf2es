@@ -4,12 +4,17 @@
 // SWF2ES_RUFFLE names a folder with a self-hosted build of Ruffle's to run the group "ruffle" on
 // in place of the stand-in (ruffle.ts), to hold that to it.
 // Each group has a browser and ports of its own; as many run at once as half the processors.
+//
+// The other tests' tests/player/chrome.ts drives a page of its own over the DevTools protocol.
+// Here Playwright drives Chrome itself, as it takes a profile with an extension in it and reaches
+// the extension's worker, its popup and the frame of another process that a player is in.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { decodePng } from "../player/image.ts";
 import { type Seen, serve } from "./server.ts";
 
 const GROUPS: readonly string[] = ["flash", "forms", "sites", "off", "ruffle"];
@@ -118,22 +123,11 @@ async function shot(name: string): Promise<void> {
   }
 }
 
-/** Whether the movie's orange square is on the page, in a picture of it. */
+/** Whether the SWF's orange square is on the page, in a picture of it. */
 async function drawn(): Promise<boolean> {
-  const picture = (await page.screenshot()).toString("base64");
-  return worker.evaluate(async (data) => {
-    const bitmap = await createImageBitmap(
-      await (await fetch(`data:image/png;base64,${data}`)).blob(),
-    );
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-    if (!context) {
-      return false;
-    }
-
-    context.drawImage(bitmap, 0, 0);
-    const [r, g, b] = context.getImageData(40, 40, 1, 1).data;
-    return r > 240 && Math.abs(g - 102) < 15 && b < 15;
-  }, picture);
+  const { width, data } = decodePng(await page.screenshot());
+  const [r, g, b] = data.subarray((40 * width + 40) * 4);
+  return r > 240 && Math.abs(g - 102) < 15 && b < 15;
 }
 
 async function plays(name: string): Promise<void> {
