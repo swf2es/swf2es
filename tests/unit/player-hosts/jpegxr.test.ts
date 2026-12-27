@@ -69,7 +69,8 @@ class FakeWorker {
   }
 }
 
-(globalThis as { Worker?: unknown }).Worker = FakeWorker;
+// A page of the scripts' own origin.
+Object.assign(globalThis, { Worker: FakeWorker, origin: "https://test.invalid" });
 // More cores than one, whatever the machine's: two workers.
 Object.defineProperty(globalThis, "navigator", { value: { hardwareConcurrency: 8 } });
 
