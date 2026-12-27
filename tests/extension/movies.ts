@@ -106,11 +106,13 @@ export const opener = movie(
   ...orange,
 );
 
-/** Opens a page at each press by posting a variable to it. */
+/** Opens a page at each press by posting variables to it, two of them named as a form's methods. */
 export const postOpener = movie(
   `onMouseDown = function() {
     var sent = new LoadVars();
     sent.a = "b c";
+    sent.append = "d";
+    sent.submit = "e";
     sent.send("/opened", "_blank", "POST");
   };`,
   ...orange,

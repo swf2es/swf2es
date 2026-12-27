@@ -360,7 +360,8 @@ if (group === "flash") {
       const opened = requests.find((r) => r.path === "/opened");
       assert.equal(opened?.method, method);
       assert.equal(opened?.cookie, "session=secret", name);
-      assert.match(opened?.body ?? "", method === "POST" ? /(^|&)a=b\+c(&|$)/ : /^$/);
+      const sent = method === "POST" ? ["a=b+c", "append=d", "submit=e"] : [""];
+      assert.deepEqual((opened?.body ?? "").split("&").sort(), sent);
     }
 
     await context.clearCookies({ name: "strict" });
