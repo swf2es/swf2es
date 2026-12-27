@@ -318,6 +318,14 @@ if (group === "flash") {
   });
   await test("a page that looks for Flash first", () => plays("detect"));
   await test("a page without Flash loads no player", () => untouched("none"));
+  await test("what a player was loading ends with it, where the page takes it away", async () => {
+    await open("read-endless");
+    const load = await until("the load", () => requests.find((r) => r.path === "/slow/endless"));
+    await sleep(500);
+    assert.equal(load.isCutOff, false);
+    await page.evaluate(() => document.querySelector("[data-swf2es]")?.remove());
+    await until("its end", () => load.isCutOff, 5000);
+  });
   await test("Ruffle's own players are left alone", () => untouched("ruffle-api"));
 } else if (group === "attributes") {
   await test("each attribute the player takes reaches it, but for two", async () => {
