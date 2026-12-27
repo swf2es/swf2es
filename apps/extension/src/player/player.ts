@@ -9,13 +9,10 @@ import { configure, type Swf2esPlayerElement } from "../swf2es/swf2es.js";
 type Config = Parameters<typeof configure>[0];
 type LoadFile = NonNullable<Config["fetch"]>;
 type Loaded = Awaited<ReturnType<LoadFile>>;
-type SocketHost = NonNullable<Config["sockets"]>;
-type SocketEvents = Parameters<SocketHost["connect"]>[2];
 
 /** What the content script says (src/content/player.ts). */
 type Told =
   | { kind: "start"; attributes: Record<string, string> }
-  | { kind: "socket"; id: number; event: string; bytes?: Uint8Array }
   | {
       kind?: undefined;
       id: number;
@@ -66,48 +63,7 @@ const storage: NonNullable<Config["storage"]> = {
   },
 };
 
-/** flash.net.Socket and XMLSocket, by a relay beyond the port; what it tells, by the socket's id. */
-const connections = new Map<number, SocketEvents>();
-const sockets: SocketHost = {
-  connect(host, number, events) {
-    const id = nextId++;
-    connections.set(id, events);
-    tell({ kind: "socket-connect", id, host, port: number });
-    return {
-      send: (bytes) => tell({ kind: "socket-send", id, bytes: bytes.slice() }),
-      close() {
-        if (connections.delete(id)) {
-          tell({ kind: "socket-close", id });
-        }
-      },
-    };
-  },
-};
-
-function socketEvent({ id, event, bytes }: Extract<Told, { kind: "socket" }>): void {
-  const events = connections.get(id);
-  switch (event) {
-    case "open":
-      events?.open();
-      break;
-    case "data":
-      if (bytes) {
-        events?.data(bytes, true);
-      }
-
-      break;
-    case "error":
-      events?.error("Error #2031: Socket Error.");
-      break;
-    case "close":
-      connections.delete(id);
-      events?.close();
-      break;
-  }
-}
-
 configure({
-  sockets,
   cache: false,
   storage,
   fetch: load,
@@ -139,11 +95,6 @@ async function start(attributes: Record<string, string>): Promise<void> {
 function receive({ data }: MessageEvent<Told>): void {
   if (data.kind === "start") {
     void start(data.attributes);
-    return;
-  }
-
-  if (data.kind === "socket") {
-    socketEvent(data);
     return;
   }
 

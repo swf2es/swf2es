@@ -165,7 +165,7 @@ const customHeaders = (request: CrossSiteRequest) =>
 const movieKey = (sender: chrome.runtime.MessageSender, player: number) =>
   `movie:${sender.tab?.id}:${sender.documentId}:${player}`;
 
-export async function movieOrigin(
+async function movieOrigin(
   sender: chrome.runtime.MessageSender,
   request: Asker,
 ): Promise<string | null> {

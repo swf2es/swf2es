@@ -1,9 +1,8 @@
-// Loads what movies ask of other sites (cross-site.ts), relays their sockets (sockets.ts), and keeps the scripts that run among the page's own registered only while their switch is on, so
-// that a page is told Flash is there only when we will play it.
-
+// Loads what movies ask of other sites (cross-site.ts), and keeps the scripts that run among the
+// page's own registered only while their switch is on, so that a page is told Flash is there only
+// when we will play it.
 import { onSettingsChanged, readSettings } from "../shared/settings";
 import { serveCrossSite } from "./cross-site";
-import { serveSockets } from "./sockets";
 
 const PAGE_SCRIPTS = {
   /** Lists Flash's plug-in in navigator, for pages that look before they write a tag. */
@@ -45,4 +44,3 @@ chrome.runtime.onInstalled.addListener(sync);
 chrome.runtime.onStartup.addListener(sync);
 onSettingsChanged(sync);
 serveCrossSite();
-serveSockets();

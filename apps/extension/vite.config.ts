@@ -37,11 +37,7 @@ export default defineConfig({
   resolve: {
     alias: { "node:net": fileURLToPath(new URL("./src/background/node-net.ts", import.meta.url)) },
   },
-  // Opened by the worker, so the manifest does not name it.
-  build: {
-    outDir: "dist/extension",
-    rollupOptions: { input: { prompt: "src/prompt/index.html" } },
-  },
+  build: { outDir: "dist/extension" },
   plugins: [crx({ manifest }), sandboxedPlayer],
   server: {
     port: 5188,

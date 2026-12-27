@@ -2092,7 +2092,7 @@ The Chrome extension plays the Flash on websites that still have it: their
 old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
 play with Ruffle. It is in no store yet;
 [its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
-how to build it, load it into Chrome, and play online games with it.
+how to build it and load it into Chrome.
 
 ## Desktop playback and settings
 

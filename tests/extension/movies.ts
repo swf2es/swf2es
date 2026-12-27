@@ -96,37 +96,6 @@ export const reader = movieOf(
   [tag(12, [...push("ok"), GET, 0x12, ...action(0x9d, u16(ask.length)), ...ask, 0])],
   [tag(12, [...action(0x81, u16(1)), 6, 0])], // back to the second frame, and play
 );
-const answered = [...push("/got.swf?", "d"), GET, 0x21, ...push("_level2"), ...load(0)];
-/** Sends "ping" by an XMLSocket to its FlashVars' `host` and `port`, and asks for a movie named by what comes back. */
-export const socket = movie(
-  tag(12, [
-    ...push("x", 0, "XMLSocket"),
-    0x40,
-    SET,
-    ...push("x"),
-    GET,
-    ...push("onData"),
-    ...action(0x9b, [...text(""), ...u16(1), ...text("d"), ...u16(answered.length)]),
-    ...answered,
-    SET_MEMBER,
-    ...push("port"),
-    GET,
-    ...push("host"),
-    GET,
-    ...push(2, "x"),
-    GET,
-    ...push("connect"),
-    CALL,
-    POP,
-    ...push("ping", 1, "x"),
-    GET,
-    ...push("send"),
-    CALL,
-    POP,
-    7,
-    0,
-  ]),
-);
 /** An orange square on blue that counts its plays in a SharedObject and loads child.swf. */
 export const main = movie(
   tag(2, square),

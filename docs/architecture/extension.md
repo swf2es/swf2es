@@ -21,7 +21,7 @@ what a part is told by a less trusted one is checked again.
   (`'unsafe-eval'`) where the extension's other pages may not and whatever
   the page's Content-Security-Policy says.
 - **The background worker** (`src/background`) makes the requests to other
-  sites and the sockets, by its host permissions, after judging each.
+  sites, by its host permissions, after judging each.
 - **Page scripts**, among the page's own (`world: "MAIN"`): the browser
   build's `plugin.js`, which lists the Flash plug-in, and
   `src/page/ruffle.ts`, which notes what Ruffle is asked to play. The worker
@@ -29,10 +29,10 @@ what a part is told by a less trusted one is checked again.
   is there only when it will be played.
 
 The frame talks to the content script over one MessagePort, and the content
-script to the worker over a `chrome.runtime` port for each request or socket,
-closed with it. The frame passes what the player asks: a load, a save, a
-socket. It never names who it is; the content script knows which movie it
-made the frame for, and Chrome tells the worker which page a port is from.
+script to the worker over a `chrome.runtime` port for each request, closed
+with it. The frame passes what the player asks: a load, a save. It never
+names who it is; the content script knows which movie it made the frame for,
+and Chrome tells the worker which page a port is from.
 
 ## Taking a tag's place
 
@@ -99,35 +99,14 @@ before it starts. A `data:` movie, which is no site's, has none.
 
 ## Sockets
 
-`flash.net.Socket` and `XMLSocket` go through a WebSocket relay
-([the guide](../guide.md#tcp-over-websocket-relays)). The worker opens it, so
-the page neither sees the relay's address nor needs to allow it in its
-policy. The address may hold a password, so it is in the extension's own
-IndexedDB, which content scripts cannot open.
-
-Where the user set no relay, the worker looks for one on 127.0.0.1:8390 and
-uses it if `GET /` answers `{"relay":"swf2es"}`. That relay connects wherever
-it is told, so **the worker asks the user** before a game first reaches a
-server:
-
-- in a window of its own, which no page can cover or click, whose Allow
-  wakes 0.7 s after it opens, so that a click meant for the game does not
-  land on it;
-- the answer holds for the page's origin, the origins its SWFs came from and
-  the server's host, any port. A SWF from somewhere new asks again;
-- after a No, a page asks nothing more until it is loaded again.
-
-Hosts that are local need a rule that names them, ports below 1024 that
-belong to mail, shells and the like are refused, and a page without an
-origin of its own (a sandboxed frame) gets no sockets, since all of them
-share the name `null`.
+There are none yet: an extension has no raw TCP, and `flash.net.Socket` and
+`XMLSocket` fail as in the web player without a relay.
 
 Chrome stops an extension's worker 30 seconds after its last event, a slow
-server or a quiet game or not. While a request or a socket is open the
-worker calls a cheap API every 20 seconds. A debugger attached to the worker
-hides this, and Playwright attaches one, so the tests do not show it; it was
-checked without one, with a server that took 38 seconds to answer and a
-socket quiet for 43.
+server or not. While a request is open the worker calls a cheap API every 20
+seconds. A debugger attached to the worker hides this, and Playwright attaches
+one, so the tests do not show it; it was checked without one, with a server
+that took 38 seconds to answer.
 
 ## Known limits
 
@@ -150,5 +129,4 @@ manifest once CRXJS is done with it.
 `tests/extension` plays pages in the forms sites have in the pinned Chrome,
 as several sites: `*.test` names this machine, and
 `--ip-address-space-overrides` has Chrome take some of its ports for public
-ones. Its SWFs are written byte by byte (`movies.ts`), and the relay and game
-server are its own.
+ones. Its SWFs are written byte by byte (`movies.ts`).

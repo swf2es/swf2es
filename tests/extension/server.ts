@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
-import { child, loader, main, poster, reader, socket } from "./movies.ts";
+import { child, loader, main, poster, reader } from "./movies.ts";
 
 const RUFFLE = fileURLToPath(new URL("./node_modules/@ruffle-rs/ruffle/", import.meta.url));
 const FLASH = "application/x-shockwave-flash";
@@ -89,9 +89,6 @@ const pages = ({
     ),
   ],
   "movie-redirected": [embed(`${granting}/movie-closed`)],
-  "socket-game": [embed("/media/socket.swf", 'flashvars="host=game.test&port=8340"')],
-  "socket-other": [embed("/media/socket.swf", 'flashvars="host=other.test&port=8340"')],
-  "socket-local": [embed("/media/socket.swf", 'flashvars="host=127.0.0.1&port=8340"')],
   // A page that lies in wait for the player's channel, by the frame's old name and by its element.
   hostile: [
     `<script>
@@ -151,7 +148,6 @@ export function serve(
     "media/reader.swf": reader,
     "media/loader.swf": loader,
     "media/poster.swf": poster,
-    "media/socket.swf": socket,
   };
   const listener = (request: IncomingMessage, response: ServerResponse) => {
     const { pathname } = new URL(request.url ?? "", "http://localhost");

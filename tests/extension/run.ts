@@ -5,14 +5,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { connect, createServer, type Socket } from "node:net";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { type Peer, webSocketServer } from "../desktop/websocket-server.ts";
 import { type Seen, serve } from "./server.ts";
 
-const GROUPS: readonly string[] = ["flash", "forms", "sites", "off", "ruffle", "sockets"];
+const GROUPS: readonly string[] = ["flash", "forms", "sites", "off", "ruffle"];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
   const left = asked.length > 0 ? asked : [...GROUPS];
@@ -45,8 +43,7 @@ const context = await chromium.launchPersistentContext("", {
     `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`,
     // Every *.test is this machine; of its ports, Chrome is to take the last for local alone.
-    // The relay the extension looks for by itself is ours too, not one the developer runs.
-    "--host-resolver-rules=MAP *.test 127.0.0.1, MAP 127.0.0.1:8390 127.0.0.1:8342",
+    "--host-resolver-rules=MAP *.test 127.0.0.1",
     `--ip-address-space-overrides=127.0.0.1:${PORT}=public,127.0.0.1:${PORT + 1}=public`,
     // WebGL 2 without a graphics card.
     "--use-angle=swiftshader",
@@ -344,181 +341,6 @@ if (group === "flash") {
     await plays("embed");
     await plays("ruffle-tag");
     await plays("ruffle-api");
-  });
-} else if (group === "sockets") {
-  // A game server, by TCP: "pong" for a "ping".
-  const RELAY = 8341;
-  const clients = new Set<Socket>();
-  const received: string[] = [];
-  createServer((client) => {
-    clients.add(client);
-    client.on("error", () => {}).on("close", () => clients.delete(client));
-    client.on("data", (bytes) => {
-      received.push(bytes.toString("latin1"));
-      client.write("pong\0");
-    });
-  }).listen(8340, "127.0.0.1");
-  /** A relay as apps/relay's, for the game server's two names alone. */
-  const relayAt = async (port: number) => {
-    const games = new Map<Peer, Socket>();
-    const relay = await webSocketServer(
-      {
-        refuse: ({ url }) =>
-          /^\/(game\.test|127\.0\.0\.1)\/8340$/.test(url ?? "") ? undefined : 403,
-        open(peer) {
-          const game = connect(8340, "127.0.0.1");
-          games.set(peer, game);
-          game.on("error", () => {}).on("data", (bytes) => peer.send(new Uint8Array(bytes)));
-        },
-        message: (peer, data) => games.get(peer)?.write(data),
-        close: (peer) => games.get(peer)?.destroy(),
-      },
-      undefined,
-      { port },
-    );
-    relay.server.removeAllListeners("request");
-    relay.server.on("request", (_request, response) => response.end('{"relay":"swf2es"}'));
-    return relay;
-  };
-  await relayAt(RELAY);
-
-  const template = `ws://localhost:${RELAY}/{host}/{port}`;
-  const prompts = async () => context.pages().filter((p) => p.url().includes("/src/prompt/"));
-  const answer = async (button: string) => {
-    const prompt = await until("the question", async () => (await prompts())[0]);
-    const shown = await prompt.locator("dl").innerText();
-    await prompt.waitForSelector(`${button}:enabled`);
-    await prompt.click(button).catch(() => {}); // it closes under the click
-    await until("the question to close", async () => (await prompts()).length === 0);
-    return shown;
-  };
-  const got = () => requests.some((r) => r.path === "/got.swf");
-  const nothing = async () => {
-    await sleep(2000);
-    assert.equal((await prompts()).length, 0, "it asked");
-    assert.equal(clients.size, 0, "it connected");
-    assert.equal(got(), false);
-  };
-  /** Fills in the popup's form, presses `button` and gives what it says. */
-  const settings = async (values: Record<string, string>, button: string) => {
-    const popup = await context.newPage();
-    await popup.goto(`chrome-extension://${id}/src/popup/index.html`);
-    await sleep(200);
-    await popup.evaluate(() => {
-      for (const details of document.querySelectorAll("details")) {
-        details.open = true;
-      }
-    });
-    for (const [name, value] of Object.entries(values)) {
-      await popup.locator(`[name=${name}]`).fill(value);
-    }
-
-    await popup.click(button);
-    const said = await until("an answer", () =>
-      popup.locator("output").evaluate((o) => (o.textContent === "Trying…" ? "" : o.textContent)),
-    );
-    if (process.env.SHOTS) {
-      await popup.setViewportSize({ width: 320, height: 640 });
-      await popup.screenshot({ path: `${process.env.SHOTS}/popup-relay.png` });
-    }
-
-    await popup.close();
-    await page.bringToFront();
-    return said;
-  };
-
-  await test("no relay: no socket, and no question", async () => {
-    await open("socket-game");
-    await until("the movie", state);
-    await nothing();
-  });
-  await test("the user's own relay is found, without any setting", async () => {
-    const own = await relayAt(8342);
-    await open("socket-game");
-    await answer("#allow");
-    await until("the server's answer in the game", got);
-    assert.match(await settings({ server: "game.test:8340" }, "#test"), /took the connection/);
-    await open("none");
-    await until("the connections to end", () => clients.size === 0);
-    await own.close();
-    assert.match(await settings({ server: "game.test:8340" }, "#test"), /No relay is running/);
-    const popup = await context.newPage();
-    await popup.goto(`chrome-extension://${id}/src/popup/index.html`);
-    await popup.click("summary");
-    await popup.waitForSelector("li button");
-    await until("the relay's state", () =>
-      popup.locator("#own").evaluate((o) => o.textContent?.includes("not running")),
-    );
-    if (process.env.SHOTS) {
-      await popup.setViewportSize({ width: 352, height: 420 });
-      await popup.screenshot({ path: `${process.env.SHOTS}/popup-own.png` });
-    }
-
-    await popup.click("li button"); // Forget
-    await popup.waitForFunction(() => document.querySelector("section")?.hidden);
-    await popup.close();
-    await page.bringToFront();
-  });
-  await test("the popup refuses a relay that would not do", async () => {
-    const save = (relay: string, rules = "") => settings({ relay, rules }, "[type=submit]");
-    assert.match(await save("http://a.example/{host}/{port}"), /starts with wss/);
-    assert.match(await save("ws://a.example/{host}/{port}"), /not encrypted/);
-    assert.match(await save("wss://a.example/"), /Put \{host\}/);
-    assert.match(await save("wss://{host}/{port}"), /after the relay/);
-    assert.match(await save("", "game.test"), /write the game server/);
-  });
-  await test("the popup tries a relay", async () => {
-    const tried = (server: string) => settings({ relay: template, server }, "#test");
-    assert.match(await tried("game.test:8340"), /took the connection/);
-    assert.match(await tried("other.test:8340"), /refused this server/);
-    await until("its connection to end", () => clients.size === 0);
-  });
-  await test("saves a relay", async () =>
-    assert.match(await settings({ relay: template }, "[type=submit]"), /^Saved/));
-  await test("a game asks, then talks to its server", async () => {
-    received.length = 0;
-    await open("socket-game");
-    const prompt = await until("the question", async () => (await prompts())[0]);
-    await prompt.waitForSelector("#allow:enabled");
-    if (process.env.SHOTS) {
-      await prompt.screenshot({ path: `${process.env.SHOTS}/prompt.png` });
-    }
-
-    assert.equal(clients.size, 0, "it connected before the answer");
-    const shown = await answer("#allow");
-    assert.ok(
-      shown.includes(`http://page.test:${PORT}`) && shown.includes("game.test:8340"),
-      shown,
-    );
-    await until("the server's answer in the game", got);
-    assert.deepEqual(received, ["ping\0"]);
-  });
-  await test("its socket closes with its page", async () => {
-    assert.equal(clients.size, 1);
-    await open("none");
-    await until("the connection to end", () => clients.size === 0);
-  });
-  await test("it is not asked again", async () => {
-    await open("socket-game");
-    await until("the server's answer in the game", got);
-    assert.equal((await prompts()).length, 0);
-    await open("none");
-    await until("the connection to end", () => clients.size === 0);
-  });
-  await test("a server the user blocks is not reached, then or later", async () => {
-    await open("socket-other");
-    await answer("#block");
-    await nothing();
-    await open("socket-other");
-    await nothing();
-  });
-  await test("a local server needs a rule that names it", async () => {
-    await open("socket-local");
-    await nothing();
-    await settings({ relay: template, rules: `127.0.0.1 ${template}` }, "[type=submit]");
-    await open("socket-local");
-    await answer("#allow");
-    await until("the server's answer in the game", got);
   });
 }
 

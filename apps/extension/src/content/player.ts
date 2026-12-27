@@ -1,11 +1,9 @@
 // Puts the sandboxed player frame in an element's place and serves what the frame asks for.
 import { Loader, type LoadRequest } from "./loader";
 import { readSaves, type Saves, writeSave } from "./saves";
-import { type SocketMessage, Sockets } from "./sockets";
 import { type Attributes, KEPT } from "./tags";
 
 type FrameMessage =
-  | SocketMessage
   | { kind: "load"; id: number; request: LoadRequest }
   | { kind: "abort"; id: number }
   | { kind: "policy"; url: string }
@@ -107,13 +105,8 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   let host: string | null = null;
   let hasMovie = false;
 
-  const sockets = new Sockets(
-    () => loader.asker,
-    (event) => port.postMessage(event),
-  );
   // The frame is gone, its page or its element with it.
   port.addEventListener("close", () => {
-    sockets.close();
     for (const abort of loads.values()) {
       abort.abort();
     }
@@ -147,11 +140,6 @@ function serve(port: MessagePort, given: Record<string, string>): void {
       }
       case "abort":
         loads.get(data.id)?.abort();
-        break;
-      case "socket-connect":
-      case "socket-send":
-      case "socket-close":
-        sockets.receive(data);
         break;
       case "policy":
         loader.policyFiles.push(data.url);

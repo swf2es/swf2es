@@ -1,6 +1,5 @@
 import { find } from "../shared/dom";
 import { readSettings, type Settings, writeSettings } from "../shared/settings";
-import { showRelay } from "./relay";
 
 const reload = find<HTMLButtonElement>("#reload");
 const settings = await readSettings();
@@ -18,5 +17,3 @@ reload.addEventListener("click", async () => {
   await chrome.tabs.reload();
   window.close();
 });
-
-await showRelay();

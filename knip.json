@@ -21,8 +21,7 @@
         "src/content/main.ts",
         "src/page/ruffle.ts",
         "src/player/player.ts",
-        "src/popup/main.ts",
-        "src/prompt/main.ts"
+        "src/popup/main.ts"
       ],
       "ignoreDependencies": ["@swf2es/web", "swf2es"],
       "ignoreUnresolved": ["../swf2es/swf2es.js"]
