@@ -5,23 +5,11 @@ export type Saves = [key: string, bytes: Uint8Array][];
 
 const prefix = (host: string) => `save:${host}|`;
 
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  return btoa(binary);
-}
-
 export async function readSaves(host: string): Promise<Saves> {
   const start = prefix(host);
   const keys = (await chrome.storage.local.getKeys()).filter((key) => key.startsWith(start));
   const stored = await chrome.storage.local.get<Record<string, string>>(keys);
-  return keys.map((key) => [
-    key.slice(start.length),
-    Uint8Array.from(atob(stored[key]), (char) => char.charCodeAt(0)),
-  ]);
+  return keys.map((key) => [key.slice(start.length), Uint8Array.fromBase64(stored[key])]);
 }
 
 /** Writes a save, or removes it where `bytes` is null. */
@@ -31,7 +19,7 @@ export async function writeSave(
   bytes: Uint8Array | null,
 ): Promise<void> {
   if (bytes) {
-    await chrome.storage.local.set({ [prefix(host) + key]: toBase64(bytes) });
+    await chrome.storage.local.set({ [prefix(host) + key]: bytes.toBase64() });
   } else {
     await chrome.storage.local.remove(prefix(host) + key);
   }

@@ -15,6 +15,7 @@ import {
   parsePorts,
   policyContentType,
   type Requester,
+  requesterOf,
   type SocketPolicy,
   sitePolicies,
   socketPoliciesAllow,
@@ -428,4 +429,18 @@ test("a socket server's master policy is asked first, then the named ports' and 
     false,
   );
   assert.deepEqual(asked, [[843, true]]);
+});
+
+test("who a SWF is to a policy, by its URL", () => {
+  assert.deepEqual(requesterOf(new URL("https://Swf.example:8443/a.swf")), {
+    host: "swf.example",
+    scheme: "https",
+  });
+  assert.deepEqual(requesterOf(new URL("http://[2001:DB8::1]/")), {
+    host: "2001:db8::1",
+    scheme: "http",
+  });
+  for (const none of [null, new URL("file:///a.swf"), new URL("data:,")]) {
+    assert.deepEqual(requesterOf(none), { host: null, scheme: null });
+  }
 });

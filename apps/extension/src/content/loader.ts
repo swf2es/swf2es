@@ -1,5 +1,6 @@
 // Loads files for the player, whose sandboxed frame has no origin of its own: the page's own site
 // from here, as the page itself could, and any other through the background worker, by Flash's rules.
+import type { FetchRequest, FetchResult } from "@swf2es/player";
 import {
   type Asker,
   CROSS_SITE_PORT,
@@ -7,19 +8,9 @@ import {
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
 
-export interface LoadRequest {
+/** What the player's host answers, as the port takes it, and always with the address it came from. */
+export interface LoadResult extends FetchResult {
   url: string;
-  method: string;
-  headers: [string, string][];
-  body: Uint8Array<ArrayBuffer> | null;
-  errorBody?: boolean;
-  purpose?: CrossSiteRequest["purpose"];
-}
-
-export interface LoadResult {
-  url: string;
-  status: number;
-  headers: [string, string][];
   bytes: Uint8Array<ArrayBuffer> | null;
 }
 
@@ -67,13 +58,13 @@ export class Loader {
     return this.#movieOrigin === location.origin && this.#otherOrigins.size === 0;
   }
 
-  async load(asked: LoadRequest, signal: AbortSignal): Promise<LoadResult> {
+  async load(asked: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
     const { protocol, origin, href } = new URL(asked.url);
     // The movie once, and only the one the tag named: nothing in the frame may choose another to
     // be judged by.
     const isMovie = asked.purpose === "movie" && href === this.#src;
     const purpose = asked.purpose === "movie" && !isMovie ? "data" : asked.purpose;
-    const request: LoadRequest = { ...asked, purpose };
+    const request: FetchRequest = { ...asked, purpose };
     if (isMovie) {
       this.#src = null;
     }
@@ -90,7 +81,7 @@ export class Loader {
   }
 
   async #load(
-    request: LoadRequest,
+    request: FetchRequest,
     protocol: string,
     origin: string,
     signal: AbortSignal,
@@ -108,7 +99,7 @@ export class Loader {
     return this.#route(request, origin === location.origin, signal);
   }
 
-  async #route(request: LoadRequest, toPage: boolean, signal: AbortSignal): Promise<LoadResult> {
+  async #route(request: FetchRequest, toPage: boolean, signal: AbortSignal): Promise<LoadResult> {
     // A movie of another site, as a forum's users may embed, must not read this one as the
     // signed-in user: to it the page's site is another, like any.
     const asPage = request.purpose === "movie" || this.#ownSite;
@@ -140,14 +131,14 @@ export class Loader {
   }
 
   async #fetch(
-    request: LoadRequest,
+    request: FetchRequest,
     credentials: RequestCredentials,
     signal: AbortSignal,
   ): Promise<LoadResult> {
     const response = await fetch(request.url, {
       method: request.method,
-      headers: request.headers,
-      body: request.body,
+      headers: request.headers.map(([name, value]) => [name, value]),
+      body: request.body as Uint8Array<ArrayBuffer> | null,
       credentials,
       ...(credentials === "omit" && { referrerPolicy: "no-referrer" as const }),
       signal,
@@ -161,7 +152,7 @@ export class Loader {
     };
   }
 
-  #crossSite(request: LoadRequest, signal: AbortSignal): Promise<LoadResult> {
+  #crossSite(request: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
     return new Promise((resolve, reject) => {
       const port = chrome.runtime.connect({ name: CROSS_SITE_PORT });
       const abort = () => {
@@ -195,7 +186,7 @@ export class Loader {
         purpose: request.purpose ?? "data",
         url: request.url,
         method: request.method,
-        headers: request.headers,
+        headers: request.headers.map(([name, value]) => [name, value]),
         body: request.body?.toBase64() ?? null,
         policyFiles: this.policyFiles,
       } satisfies CrossSiteRequest);

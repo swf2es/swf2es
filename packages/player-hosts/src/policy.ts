@@ -49,6 +49,16 @@ export interface Requester {
   scheme: string | null;
 }
 
+/** Whoever the SWF at `url` is to a policy: nobody but one that "*" names where that is no site's. */
+export function requesterOf(url: URL | null): Requester {
+  return url && /^https?:$/.test(url.protocol)
+    ? {
+        host: url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase(),
+        scheme: url.protocol.slice(0, -1),
+      }
+    : { host: null, scheme: null };
+}
+
 /** A URL policy file as it came: whence, its Content-Type and X-Permitted-Cross-Domain-Policies. */
 export interface UrlPolicy {
   policy: Policy;

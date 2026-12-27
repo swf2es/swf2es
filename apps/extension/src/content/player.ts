@@ -1,11 +1,12 @@
 // Puts the sandboxed player frame in an element's place and serves what the frame asks for.
+import type { FetchRequest } from "@swf2es/player";
 import { cssLength, KEPT } from "@swf2es/web/tags";
-import { Loader, type LoadRequest } from "./loader.ts";
+import { Loader } from "./loader.ts";
 import { readSaves, type Saves, writeSave } from "./saves.ts";
 import type { Attributes } from "./tags.ts";
 
 type FrameMessage =
-  | { kind: "load"; id: number; request: LoadRequest }
+  | { kind: "load"; id: number; request: FetchRequest }
   | { kind: "abort"; id: number }
   | { kind: "policy"; url: string }
   | { kind: "save"; key: string; bytes: Uint8Array | null }

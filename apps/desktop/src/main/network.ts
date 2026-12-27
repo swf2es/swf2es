@@ -22,6 +22,7 @@ import {
   forbiddenHeader,
   namedPolicyFile,
   type Requester,
+  requesterOf,
   type SocketPolicy,
   sitePolicies,
   socketPoliciesAllow,
@@ -588,7 +589,7 @@ export class Network {
       if (response.bytes) {
         session.origin = {
           url,
-          requester: { host: bare(url.hostname).toLowerCase(), scheme: url.protocol.slice(0, -1) },
+          requester: requesterOf(url),
           // A SWF from a name the proxy resolves stands for the internet: its place was not judged.
           rank: byName(target) ? RANK.public : target.rank,
         };
@@ -613,12 +614,12 @@ export class Network {
     let origin: string | null;
     const application = session.movie.kind === "application";
     if (application) {
-      requester = { host: null, scheme: null };
+      requester = requesterOf(null);
       // Nothing is more private than an application: it reaches its own machine too.
       rank = Number.POSITIVE_INFINITY;
       origin = null;
     } else if (session.movie.kind === "local") {
-      requester = { host: null, scheme: null };
+      requester = requesterOf(null);
       // A local SWF stands for nothing on the network: it reaches no private address of itself.
       rank = RANK.public;
       origin = null;

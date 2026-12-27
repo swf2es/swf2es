@@ -11,7 +11,7 @@ import {
   allowsHeaders,
   forbiddenHeader,
   namedPolicyFile,
-  type Requester,
+  requesterOf,
   sitePolicies,
   type UrlPolicy,
   urlPolicyOf,
@@ -114,14 +114,6 @@ function policyAt(url: URL): Promise<UrlPolicy | null> {
   return policy;
 }
 
-/** Whose movie asks: null for one of no origin, which only a grant to everyone reaches. */
-function requesterOf(origin: string | null): Requester {
-  const url = origin === null ? null : URL.parse(origin);
-  return url && /^https?:$/.test(url.protocol)
-    ? { host: url.hostname.replace(/^\[(.*)\]$/, "$1"), scheme: url.protocol.slice(0, -1) }
-    : { host: null, scheme: null };
-}
-
 /** Throws unless SWFs from each of `origins` may do with `url` what `request` asks. */
 async function judge(
   url: URL,
@@ -143,7 +135,8 @@ async function judgeOne(url: URL, origin: string | null, request: CrossSiteReque
     return;
   }
 
-  const requester = requesterOf(origin);
+  // One of no origin is reached by a grant to everyone alone.
+  const requester = requesterOf(origin === null ? null : URL.parse(origin));
   const named = request.policyFiles
     .slice(0, MAX_POLICY_FILES)
     .map(namedPolicyFile)

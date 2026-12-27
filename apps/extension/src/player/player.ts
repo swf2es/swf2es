@@ -4,11 +4,8 @@
 // is given: keep it so.
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
+import type { FetchHost, FetchResult, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
-
-type Config = Parameters<typeof configure>[0];
-type LoadFile = NonNullable<Config["fetch"]>;
-type Loaded = Awaited<ReturnType<LoadFile>>;
 
 /** What the content script says (src/content/player.ts). */
 type Told =
@@ -17,40 +14,35 @@ type Told =
       kind?: undefined;
       id: number;
       error?: string;
-      result?: Loaded;
+      result?: FetchResult;
       saves?: [string, Uint8Array][];
     };
 
 let port: MessagePort | null = null;
 let nextId = 0;
-const waiting = new Map<number, { resolve(result: Loaded): void; reject(reason: unknown): void }>();
+const waiting = new Map<
+  number,
+  { resolve(result: FetchResult): void; reject(reason: unknown): void }
+>();
 const saves = new Map<string, Uint8Array>();
 
 const tell = (message: object) => port?.postMessage(message);
 
 /** What the player calls for the SWF and for all that the SWF loads. */
-const load: LoadFile = ({ url, method, headers, body, errorBody, purpose }, signal) =>
+const load: FetchHost = (request, signal) =>
   new Promise((resolve, reject) => {
     const id = nextId++;
     waiting.set(id, { resolve, reject });
-    signal?.addEventListener("abort", () => {
+    signal.addEventListener("abort", () => {
       if (waiting.delete(id)) {
         tell({ kind: "abort", id });
         reject(signal.reason);
       }
     });
-    const request = {
-      url,
-      method,
-      headers: headers.map((header) => [...header]),
-      body,
-      errorBody,
-      purpose,
-    };
     tell({ kind: "load", id, request });
   });
 
-const storage: NonNullable<Config["storage"]> = {
+const storage: SharedObjectStorage = {
   get: (key) => saves.get(key) ?? null,
   set(key, bytes) {
     const copy = bytes.slice();

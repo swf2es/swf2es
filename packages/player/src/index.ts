@@ -53,6 +53,7 @@ export type {
   ExternalInterfaceHost,
   FetchHost,
   FetchProgress,
+  FetchPurpose,
   FetchRequest,
   FetchResult,
   FileStat,

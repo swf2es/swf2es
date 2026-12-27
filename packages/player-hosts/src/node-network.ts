@@ -26,6 +26,7 @@ import {
   namedPolicyFile,
   parsePolicy,
   type Requester,
+  requesterOf,
   type SocketPolicy,
   sitePolicies,
   socketPoliciesAllow,
@@ -224,7 +225,7 @@ export class NodeNetwork {
     this.swf = options.swf ? new URL(options.swf) : null;
     const remote = this.swf?.protocol === "http:" || this.swf?.protocol === "https:";
     this.sandboxType = options.sandboxType ?? (remote ? "remote" : "localWithNetwork");
-    this.requester = this.requesterOf(this.swf);
+    this.requester = requesterOf(this.sandboxType === "remote" ? this.swf : null);
     const ignore = options.ignorePolicyFiles ?? false;
     this.ignore = typeof ignore === "boolean" ? ignore : new Set(ignore.map(bare));
     this.socketPolicyPort = options.socketPolicyPort ?? 843;
@@ -307,7 +308,7 @@ export class NodeNetwork {
       }
 
       this.swf = url;
-      this.requester = this.requesterOf(url);
+      this.requester = requesterOf(this.sandboxType === "remote" ? url : null);
       this.originRank = pinned.rank;
       return { bytes: response.bytes, url };
     }
@@ -504,12 +505,6 @@ export class NodeNetwork {
 
   private describe(): string {
     return this.requester.host === null ? 'a local SWF (domain="*")' : this.requester.host;
-  }
-
-  private requesterOf(url: URL | null): Requester {
-    return this.sandboxType === "remote" && url
-      ? { host: bare(url.hostname), scheme: url.protocol.slice(0, -1) }
-      : { host: null, scheme: null };
   }
 
   /** `host` resolved once, to the first address it has, and that address's place. */
