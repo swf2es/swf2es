@@ -18,7 +18,10 @@
       "entry": [
         "src/background/main.ts",
         "src/content/main.ts",
+        "src/content/ruffle-tags.ts",
         "src/page/ruffle.ts",
+        "src/player/frame.ts",
+        "src/player/open.ts",
         "src/player/player.ts",
         "src/popup/main.ts"
       ],
