@@ -23,14 +23,13 @@ import {
   type CrossSiteRequest,
   MAX_POLICY_FILES,
 } from "../shared/cross-site.ts";
+import { joined, read, withDeadline } from "../shared/limits.ts";
 import { NOBODY, originOf } from "../shared/served.ts";
 import { publicUrl, Refused } from "./addresses.ts";
 
-const MAX_RESPONSE = 128 * 1024 * 1024;
 const MAX_POLICY = 1024 * 1024;
 /** How many sites' policy files are kept. */
 const MAX_POLICIES = 512;
-const DEADLINE = 300_000;
 const POLICY_DEADLINE = 10_000;
 const POLICY_KEPT = 300_000;
 /** Bytes to a message; a multiple of 3, though each is decoded by itself. */
@@ -60,26 +59,6 @@ function fetchPublic(url: URL, options: RequestInit): Promise<Response> {
   } as RequestInit);
 }
 
-/** Gives the body to `take` as it comes, up to `max` bytes. */
-async function read(response: Response, max: number, take: (bytes: Uint8Array) => void) {
-  let size = 0;
-  const reader = response.body?.getReader();
-  for (;;) {
-    const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
-    if (done) {
-      return;
-    }
-
-    size += value.length;
-    if (size > max) {
-      await reader?.cancel();
-      throw new Error(`more than ${max} bytes`);
-    }
-
-    take(value);
-  }
-}
-
 const policies = new Map<string, { until: number; policy: Promise<UrlPolicy | null> }>();
 
 async function fetchPolicy(url: URL): Promise<UrlPolicy | null> {
@@ -89,9 +68,8 @@ async function fetchPolicy(url: URL): Promise<UrlPolicy | null> {
       signal: AbortSignal.timeout(POLICY_DEADLINE),
     });
     const parts: Uint8Array<ArrayBuffer>[] = [];
-    await read(response, MAX_POLICY, (bytes) => parts.push(new Uint8Array(bytes)));
-    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
-    return urlPolicyOf(url, response.status, [...response.headers], bytes);
+    await read(response, (bytes) => parts.push(bytes), MAX_POLICY);
+    return urlPolicyOf(url, response.status, [...response.headers], await joined(parts));
   } catch {
     // Not reached: none for this request, and the next asks again.
     policies.delete(url.href);
@@ -244,7 +222,7 @@ async function serve(
 
   const wanted = response.ok && request.purpose !== "send";
   if (wanted) {
-    await read(response, MAX_RESPONSE, (bytes) => {
+    await read(response, (bytes) => {
       for (let at = 0; at < bytes.length; at += CHUNK) {
         answer({ kind: "chunk", bytes: bytes.subarray(at, at + CHUNK).toBase64() });
       }
@@ -288,7 +266,7 @@ export function serveCrossSite(): void {
       }
 
       asked = true;
-      const signal = AbortSignal.any([closed.signal, AbortSignal.timeout(DEADLINE)]);
+      const signal = withDeadline(closed.signal);
       // Chrome stops a worker 30 s after its last event or call, a slow server's answer or not.
       const awake = setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
       let sent = false;

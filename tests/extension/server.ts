@@ -125,6 +125,7 @@ const pages = ({
   "other-site-cors": [embed(`${local}/cors/movie.swf`)],
   "other-site-local": [embed(`${local}/media/movie.swf`)],
   "read-own": read("/media/reader.swf", "/vars.txt"),
+  "read-own-redirected": read("/media/reader.swf", "/to-closed"),
   "read-granted": read("/media/reader.swf", `${granting}/vars.txt`),
   "read-closed": read("/media/reader.swf", `${closed}/vars.txt`),
   "read-redirected": read("/media/reader.swf", `${granting}/to-closed`),
@@ -278,6 +279,14 @@ export function serve(
     } else if (name === "again-closed" || name === "movie-closed") {
       const to = name === "again-closed" ? "/vars.txt" : "/media/movie.swf";
       response.writeHead(307, { location: sites(port).closed + to }).end();
+    } else if (name === "endless") {
+      response.writeHead(200, { "access-control-allow-origin": "*" });
+      const more = Buffer.alloc(4 * 1024 * 1024);
+      const go = () => {
+        while (!response.destroyed && response.write(more)) {}
+      };
+      response.on("drain", go);
+      go();
     } else if (name === "vars.txt") {
       send("text/plain", "next=/got.swf&ok=1");
     } else if (name === "got.swf") {

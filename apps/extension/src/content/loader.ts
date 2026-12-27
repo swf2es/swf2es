@@ -7,6 +7,7 @@ import {
   type CrossSiteAnswer,
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
+import { joined, read, withDeadline } from "../shared/limits.ts";
 import { NOBODY, originOf } from "../shared/served.ts";
 
 /** What the player's host answers, as the port takes it, and always with the address it came from. */
@@ -26,6 +27,9 @@ class CrossSiteError extends Error {
     this.sent = sent;
   }
 }
+
+/** The page's own request got no answer that the browser would let it see. */
+class NoAnswer extends Error {}
 
 /**
  * How another site is asked from the page: without the user's cookies or the page's address, and
@@ -147,8 +151,11 @@ export class Loader {
       try {
         return await this.#fetch(request, { credentials: "same-origin" }, signal);
       } catch (error) {
-        // It may have been sent on to another site.
-        if (request.method !== "GET" || signal.aborted) {
+        // The site may have sent us on to another, which the browser does not tell but the worker
+        // may follow. Asked for once more so is only what is to be shown: a script's own request
+        // may do something each time.
+        const isShown = request.purpose === "movie" || request.purpose === "content";
+        if (!(error instanceof NoAnswer) || request.method !== "GET" || !isShown) {
           throw error;
         }
 
@@ -160,9 +167,9 @@ export class Loader {
       return await this.#crossSite(request, signal);
     } catch (error) {
       // What Flash's rules refuse, a site may still allow this page by CORS, which the browser
-      // checks. That is the page's to use: not another site's SWF's.
-      const again = request.method === "GET" || (error instanceof CrossSiteError && !error.sent);
-      if (!asPage || toPage || !again || signal.aborted) {
+      // checks. That is the page's to use: not another site's SWF's. Nothing is asked for twice.
+      const isSent = !(error instanceof CrossSiteError) || error.sent;
+      if (!asPage || toPage || isSent || signal.aborted) {
         throw error;
       }
 
@@ -176,16 +183,25 @@ export class Loader {
       method: request.method,
       headers: request.headers.map(([name, value]) => [name, value]),
       body: request.body as Uint8Array<ArrayBuffer> | null,
-      signal,
+      signal: withDeadline(signal),
+    }).catch((error) => {
+      throw signal.aborted ? error : new NoAnswer(String(error));
     });
     const wanted = response.ok || request.errorBody;
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    if (wanted) {
+      await read(response, (bytes) => parts.push(bytes));
+    } else {
+      await response.body?.cancel();
+    }
+
     const url = response.url || request.url;
     const headers = [...response.headers];
     return {
       url,
       status: response.status,
       headers,
-      bytes: wanted ? new Uint8Array(await response.arrayBuffer()) : null,
+      bytes: wanted ? await joined(parts) : null,
       // Another site's headers by CORS lack those that tell. Nor would the worker believe it.
       origin: response.type === "cors" ? NOBODY : originOf(url, headers),
     };
@@ -213,8 +229,8 @@ export class Loader {
           return;
         }
 
-        const { url, status, headers, read } = answer;
-        const bytes = read ? new Uint8Array(await new Blob(parts).arrayBuffer()) : null;
+        const { url, status, headers } = answer;
+        const bytes = answer.read ? await joined(parts) : null;
         resolve({ url, status, headers, bytes, origin: originOf(url, headers) });
       });
       port.onDisconnect.addListener(() =>

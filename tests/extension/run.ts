@@ -519,6 +519,10 @@ if (group === "flash") {
     await reads("read-its-own-json", false);
     assert.deepEqual(askedOf("closed.test", "/vars.txt"), []);
   });
+  await test("a request that its own site sends elsewhere is not sent again", async () => {
+    await reads("read-own-redirected", false);
+    assert.equal(askedOf("page.test", "/to-closed").length, 1);
+  });
   await test("a POST refused after a redirect is not sent again", async () => {
     await open("post-redirected");
     await until("the POST", () => askedOf("closed.test", "/vars.txt").length > 0);
@@ -776,6 +780,16 @@ if (group === "flash") {
     assert.equal((await ask({ url: `${here}/media/movie.swf`, purpose: "movie" })).read, true);
     assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "movie" })).read, false);
     assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "data" })).read, false);
+  });
+  await test("and reads an answer without an end up to its limit, and asks for it once", async () => {
+    await takeOver("embed");
+    await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    for (const site of [here, there]) {
+      const answer = await ask({ url: `${site}/endless`, purpose: "content" });
+      assert.match(answer.error ?? "", /more than \d+ bytes/, site);
+    }
+
+    assert.equal(requests.filter((r) => r.path === "/endless").length, 2);
   });
   await test("and asks the page's own site by GET and POST alone", async () => {
     await takeOver("embed");
