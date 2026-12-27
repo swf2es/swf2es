@@ -23,7 +23,8 @@ plays what the page has until you leave it, and changes no switch.
 With Flash on, a site's Flash tags are played by swf2es even where the site
 has Ruffle, which leaves them alone once it finds a Flash plug-in. A change
 applies to pages loaded after it. What a SWF saves, a saved game above all, is
-kept as Flash kept it, up to a megabyte for a site.
+kept as Flash kept it, up to a megabyte for a site; in an incognito window,
+where Chrome lets extensions in if you say so, until that window is closed.
 
 ## Install
 
@@ -45,6 +46,10 @@ reload the extension there.
   open by itself: a SWF is told its connection failed.
 - The camera and the microphone, which the player's frame is not given.
 - A SWF on another machine of a local network than the page's own.
+- SWFs of two sites in one movie, where the first has read its saves or data
+  of yours and its site has no policy file for the other: the second is not
+  loaded ([why](../../docs/architecture/extension.md#swfs-of-two-sites)).
+- Deleting a site's saves from the popup.
 - Firefox.
 
 ## Develop
@@ -65,8 +70,8 @@ starts and when that changes: `pnpm build` makes it.
 | | |
 | --- | --- |
 | `src/content` | finds Flash, puts the frame in its place, loads and saves for it |
-| `src/player` | in the sandboxed frame: the player and nothing else |
-| `src/background` | loads from other sites, registers the page scripts |
+| `src/player` | in the frame: the player, sandboxed, and what stands around it |
+| `src/background` | loads from other sites, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
 | `src/popup` | the popup |
 | `static` | copied as it is: the manifest, the icon, the pages and their styles |
