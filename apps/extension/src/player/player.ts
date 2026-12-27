@@ -85,6 +85,12 @@ async function start(attributes: Record<string, string>): Promise<void> {
   player.setAttribute("allowscriptaccess", "never");
   player.setAttribute("allowcapture", "false");
   document.body.append(player);
+  // A script of the page that focuses its movie, to give it the keys, gets as far as this window.
+  addEventListener("focus", () => {
+    if (document.activeElement === document.body) {
+      player.focus();
+    }
+  });
   try {
     await player.load(src);
     document.documentElement.dataset.state = "playing";

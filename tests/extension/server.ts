@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detection } from "../web/detection.ts";
-import { child, hoarder, loader, main, opener, poster, reader } from "./movies.ts";
+import { child, hoarder, loader, main, opener, poster, reader, sound } from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
 /** A folder with a self-hosted build of Ruffle's, in place of ours (ruffle.ts). */
@@ -83,6 +83,10 @@ const pages = ({
       allowfullscreeninteractive="true" quality="low" bgcolor="#123456" menu="false"`,
     ),
   ],
+  keys: [`<p><input id="before"></p>${embed("/media/movie.swf", 'id="movie"')}`],
+  full: [embed("/media/movie.swf", 'flashvars="act=full" allowfullscreen="true"')],
+  copy: [embed("/media/movie.swf", 'flashvars="act=copy"')],
+  sound: [embed("/media/sound.swf")],
   hoarder: [embed("/media/hoarder.swf")],
   "networking-all": [embed("/media/opener.swf", 'allownetworking="all"')],
   "networking-internal": [embed("/media/opener.swf", 'allowNetworking="internal"')],
@@ -196,6 +200,7 @@ export function serve(
   const movies: Record<string, Buffer> = {
     "media/reader.swf": reader,
     "media/loader.swf": loader,
+    "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
     "media/poster.swf": poster,
     "media/opener.swf": opener,

@@ -1,6 +1,9 @@
-// The SWFs the tests play, in ActionScript 1. What one does is told by what it then asks of the
-// test server.
+// The SWFs the tests play, in ActionScript 1 but for one. What one does is told by what it then
+// asks of the test server.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { as1, square } from "../player/cases/common.ts";
+import { compileScripts } from "../player/scripts.ts";
 import * as w from "../swf-writer.ts";
 
 /** 200 by 150, blue where nothing is drawn. */
@@ -43,6 +46,14 @@ export const hoarder = movie(
   ...orange,
 );
 
+/** Plays four seconds of silence at 5.5 kHz as it starts. */
+export const sound = movie(
+  "",
+  ...orange,
+  w.defineSound(2, { rate: 0, samples: 22050 }, new Uint8Array(22050).fill(128)),
+  w.startSound(2),
+);
+
 /** Loads the SWF its FlashVars' `child` names. */
 export const loader = movie("loadMovieNum(child, 1);");
 
@@ -65,3 +76,28 @@ export const poster = movie(
   sent.a = "1";
   sent.sendAndLoad(vars, new LoadVars(), "POST");`,
 );
+
+/**
+ * scripts/Input.as, which does what AVM1 here cannot yet, full screen and the clipboard. Compiled
+ * when asked for, as two groups at once would be in each other's way.
+ */
+export function input(): Buffer {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const source = readFileSync(`${here}scripts/Input.as`, "utf8");
+  const abc = compileScripts([{ name: "Input", source }], `${here}out`).get("Input") as Uint8Array;
+  return Buffer.from(
+    w.swf({
+      width: 200,
+      height: 150,
+      frameCount: 1,
+      tags: [
+        w.fileAttributes(true),
+        w.backgroundColor(0x0033cc),
+        w.doAbc(abc),
+        w.symbolClass([[0, "Input"]]),
+        w.showFrame(),
+        w.end(),
+      ],
+    }),
+  );
+}

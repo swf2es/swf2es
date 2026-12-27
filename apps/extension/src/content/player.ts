@@ -211,10 +211,12 @@ export function replace(element: Element, attributes: Attributes): boolean {
 
   // Closed, so that the page can neither reach the frame nor put its own in it, to be given the
   // port and with it another site's saves.
-  const root = host.attachShadow({ mode: "closed" });
+  // A page's focus() on the element is the frame's.
+  const root = host.attachShadow({ mode: "closed", delegatesFocus: true });
   root.adoptedStyleSheets = [sheet];
   const frame = document.createElement("iframe");
-  frame.allow = "autoplay; fullscreen; gamepad; clipboard-write";
+  // To any origin: the frame is sandboxed, so its own is one that no list names.
+  frame.allow = "autoplay *; fullscreen *; gamepad *";
   let served: Window | null = null;
   frame.addEventListener("load", () => {
     const view = frame.contentWindow;

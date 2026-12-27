@@ -16,12 +16,14 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
+import { input } from "./movies.ts";
 import { type Seen, serve } from "./server.ts";
 
 const GROUPS: readonly string[] = [
   "flash",
   "forms",
   "attributes",
+  "input",
   "sites",
   "guard",
   "off",
@@ -51,7 +53,10 @@ const PORT = 8310 + 3 * GROUPS.indexOf(group);
 const extension = fileURLToPath(new URL("../../apps/extension/dist/extension", import.meta.url));
 assert.ok(existsSync(extension), "build it first: pnpm --filter @swf2es/extension build");
 const requests: Seen[] = [];
-const close = serve(PORT, { seen: (request) => requests.push(request) });
+const close = serve(PORT, {
+  movie: group === "input" ? input() : undefined,
+  seen: (request) => requests.push(request),
+});
 const context = await chromium.launchPersistentContext("", {
   executablePath: process.env.SWF2ES_CHROME ?? chromium.executablePath(),
   headless: true,
@@ -63,6 +68,8 @@ const context = await chromium.launchPersistentContext("", {
     `--ip-address-space-overrides=127.0.0.1:${PORT}=public,127.0.0.1:${PORT + 1}=public`,
     // As if over https, whose pages may ask the user for the local network.
     `--unsafely-treat-insecure-origin-as-secure=http://secure.test:${PORT}`,
+    // As a Chrome with a window has it; one without lets every page sound.
+    "--autoplay-policy=document-user-activation-required",
     // WebGL 2 without a graphics card.
     "--use-angle=swiftshader",
     "--enable-unsafe-swiftshader",
@@ -305,6 +312,91 @@ if (group === "flash") {
     assert.deepEqual(await pressed("networking-internal"), { opened: false, loaded: true }));
   await test("neither, with none", async () =>
     assert.deepEqual(await pressed("networking-none"), { opened: false, loaded: false }));
+} else if (group === "input") {
+  const key = async (name: string) => {
+    requests.length = 0;
+    await page.keyboard.press(name);
+    return (await until(`${name}'s request`, childRequest)).query;
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.id);
+  const plays = async (name: string, site?: string) => {
+    await open(name, site);
+    assert.equal(await until(`${name} to play`, state), "playing");
+  };
+  const press = () => page.locator("[data-swf2es]").click();
+
+  await test("its keys, once it is pressed", async () => {
+    await plays("keys");
+    await press();
+    assert.equal(await key("a"), "?key=65");
+    assert.equal(await key("ArrowLeft"), "?key=37");
+  });
+  await test("its keys, by Tab from the page", async () => {
+    await plays("keys");
+    await page.locator("#before").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await key("b"), "?key=66");
+  });
+  await test("its keys, as a script of the page gives it the focus", async () => {
+    await plays("keys");
+    await page.evaluate(() => document.getElementById("movie")?.focus());
+    assert.equal(await focused(), "movie");
+    // It comes to the frame, another process, a little later.
+    await until("the focus", () => playerFrame()?.evaluate(() => document.hasFocus()));
+    assert.equal(await key("c"), "?key=67");
+    await page.locator("#before").focus();
+    assert.equal(await focused(), "before");
+  });
+  await test("fills the screen at a press", async () => {
+    await plays("full");
+    await press();
+    await until("the full screen", () => page.evaluate(() => !!document.fullscreenElement));
+    await playerFrame()?.evaluate(() => document.exitFullscreen());
+    await until("the page again", () => page.evaluate(() => !document.fullscreenElement));
+  });
+  await test("copies a text at a press, on a secure page and another", async () => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const reader = await context.newPage();
+    await reader.goto(`http://secure.test:${PORT}/none`);
+    for (const site of ["secure.test", "page.test"]) {
+      await plays("copy", `${site}:${PORT}`);
+      await page.bringToFront();
+      await until("the focus", async () => {
+        await press();
+        return playerFrame()?.evaluate(() => document.hasFocus());
+      });
+      await press();
+      await reader.bringToFront();
+      const text = await until(`${site}'s text`, () =>
+        reader.evaluate(() => navigator.clipboard.readText()),
+      );
+      assert.equal(text, "copied by the SWF");
+      await reader.evaluate(() => navigator.clipboard.writeText(""));
+    }
+
+    await reader.close();
+  });
+  await test("sounds after a press, and not before", async () => {
+    // What evaluate() runs is a press to Chrome, so until ours the frame tells how it is itself.
+    await page.addInitScript(() => {
+      window.AudioContext = class extends AudioContext {
+        constructor(options?: AudioContextOptions) {
+          super(options);
+          const tell = () => console.log(`sound: ${this.state}`);
+          setTimeout(tell, 1000);
+          this.addEventListener("statechange", tell);
+        }
+      };
+    });
+    const told: string[] = [];
+    page.on("console", (message) => told.push(message.text()));
+    const sound = () => told.filter((text) => text.startsWith("sound: "));
+    await open("sound", `quiet.test:${PORT}`);
+    await until("the sound", () => sound().length > 0);
+    assert.deepEqual(sound(), ["sound: suspended"]);
+    await press();
+    await until("the sound to start", () => sound().includes("sound: running"));
+  });
 } else if (group === "sites") {
   const askedOf = (host: string, path: string) =>
     requests.filter((r) => r.host === host && r.path === path);
