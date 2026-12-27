@@ -56,7 +56,12 @@ const compiler = rspack([
   {
     ...common,
     // Modules of the extension's own pages.
-    entry: { "player/player": "./src/player/player.ts", "popup/popup": "./src/popup/main.ts" },
+    entry: {
+      "player/frame": "./src/player/frame.ts",
+      "player/open": "./src/player/open.ts",
+      "player/player": "./src/player/player.ts",
+      "popup/popup": "./src/popup/main.ts",
+    },
     output: { path: dist, filename: "[name].js", module: true, chunkFormat: "module" },
     // The player is the browser build's, whose files find one another beside it.
     externals: { "@swf2es/web": "module ../swf2es/swf2es.js" },

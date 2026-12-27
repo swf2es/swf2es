@@ -1,12 +1,12 @@
-// Runs in the sandboxed frame, which has no extension API, no storage and an origin of its own:
-// what the player loads and saves goes through the content script, over the one port it gives.
-// Any page may open this file in a frame of its own. That is harmless while it only plays what it
-// is given: keep it so.
+// Runs in the sandboxed frame, which has no extension API, no storage, an origin of its own and no
+// way to the network: what the player loads and saves goes through the content script, over the
+// one port it gives.
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type { FetchHost, FetchResult, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import { SAVES_QUOTA } from "../shared/quota.ts";
+import type { Opened } from "./open.ts";
 
 /** What the content script says (src/content/player.ts). */
 type Told =
@@ -22,6 +22,24 @@ type Told =
 // Chrome refuses a sandboxed frame its Clipboard API, whatever it is allowed. The player copies by
 // the copy command where there is none.
 Object.defineProperty(navigator, "clipboard", { value: undefined });
+
+// Nor may the frame open a window or send a form: the one around it does both (frame.ts), for the
+// two ways in which the player opens a page.
+const open = (opened: Opened) => parent.postMessage(opened, location.origin);
+globalThis.open = (url) => {
+  open({ url: String(url) });
+  return null;
+};
+HTMLFormElement.prototype.submit = function () {
+  const form = [...new FormData(this)].map(([name, value]): [string, string] => [name, `${value}`]);
+  open({ url: this.getAttribute("action") ?? "", form });
+};
+
+// The one way to the network that no Content-Security-Policy closes and a script can: gone before
+// any SWF is here, as no other realm is within reach to take it from.
+for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+  Reflect.deleteProperty(globalThis, name);
+}
 
 let port: MessagePort | null = null;
 let nextId = 0;

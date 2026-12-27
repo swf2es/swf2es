@@ -70,6 +70,16 @@ export const opener = movie(
   ...orange,
 );
 
+/** Opens a page at each press by posting a variable to it. */
+export const postOpener = movie(
+  `onMouseDown = function() {
+    var sent = new LoadVars();
+    sent.a = "b c";
+    sent.send("/opened", "_blank", "POST");
+  };`,
+  ...orange,
+);
+
 /** Posts a variable to its FlashVars' `vars`. */
 export const poster = movie(
   `var sent = new LoadVars();

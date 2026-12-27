@@ -13,6 +13,9 @@ type FrameMessage =
   | { kind: "save"; key: string; bytes: Uint8Array | null }
   | { kind: "failed"; error: string };
 
+const EXTENSION = new URL(chrome.runtime.getURL("")).origin;
+const PLAYER = chrome.runtime.getURL("player/player.html");
+
 /** What places an element among others. The page's rules may name the tag, which ours is not. */
 const LAYOUT = [
   "position",
@@ -208,21 +211,17 @@ export function replace(element: Element, attributes: Attributes): boolean {
   const root = host.attachShadow({ mode: "closed", delegatesFocus: true });
   root.adoptedStyleSheets = [sheet];
   const frame = document.createElement("iframe");
-  // To any origin: the frame is sandboxed, so its own is one that no list names.
   frame.allow = "autoplay *; fullscreen *; gamepad *";
-  let served: Window | null = null;
+  // Again where the page moves the element, which loads the frame anew.
   frame.addEventListener("load", () => {
-    const view = frame.contentWindow;
-    // The page may move the element, which loads the frame anew in a new window. The same window
-    // loading again is a movie that sent it to another address, which gets no port.
-    if (view && view !== served) {
-      served = view;
-      const { port1, port2 } = new MessageChannel();
-      view.postMessage("swf2es", "*", [port2]);
-      serve(port1, given);
-    }
+    const { port1, port2 } = new MessageChannel();
+    // To the extension's own page (src/player/frame.ts), and to no other that may stand there. In
+    // a page whose sandbox took its origin away, that one has none to name either.
+    const target = self.origin === "null" ? "*" : EXTENSION;
+    frame.contentWindow?.postMessage({ player: PLAYER }, target, [port2]);
+    serve(port1, given);
   });
-  frame.src = chrome.runtime.getURL("player/player.html");
+  frame.src = chrome.runtime.getURL("player/frame.html");
   root.append(frame);
   element.replaceWith(host);
   return true;

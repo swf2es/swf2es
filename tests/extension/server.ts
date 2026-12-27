@@ -5,7 +5,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detection } from "../web/detection.ts";
-import { child, hoarder, loader, main, opener, poster, reader, sound } from "./movies.ts";
+import {
+  child,
+  hoarder,
+  loader,
+  main,
+  opener,
+  poster,
+  postOpener,
+  reader,
+  sound,
+} from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
 /** A folder with a self-hosted build of Ruffle's, in place of ours (ruffle.ts). */
@@ -23,6 +33,7 @@ export interface Seen {
   host: string;
   method: string;
   cookie: string;
+  body: string;
 }
 
 /** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
@@ -103,6 +114,7 @@ const pages = ({
   sound: [embed("/media/sound.swf")],
   hoarder: [embed("/media/hoarder.swf")],
   "networking-all": [embed("/media/opener.swf", 'allownetworking="all"')],
+  "opens-post": [embed("/media/post-opener.swf")],
   "networking-internal": [embed("/media/opener.swf", 'allowNetworking="internal"')],
   "networking-none": [
     `<object type="${FLASH}" data="/media/opener.swf" width="400" height="300">
@@ -219,17 +231,27 @@ export function serve(
     "media/hoarder.swf": hoarder,
     "media/poster.swf": poster,
     "media/opener.swf": opener,
+    "media/post-opener.swf": postOpener,
   };
-  const listener = (request: IncomingMessage, response: ServerResponse) => {
+  /** Tells of a request, whose body comes a little later. */
+  const see = (request: IncomingMessage): Seen => {
     const { pathname, search } = new URL(request.url ?? "", "http://localhost");
-    const host = (request.headers.host ?? "").replace(/:.*/, "");
-    seen({
+    const told: Seen = {
       path: pathname,
       query: search,
-      host,
+      host: (request.headers.host ?? "").replace(/:.*/, ""),
       method: request.method ?? "",
       cookie: request.headers.cookie ?? "",
+      body: "",
+    };
+    request.on("data", (part) => {
+      told.body += part;
     });
+    seen(told);
+    return told;
+  };
+  const listener = (request: IncomingMessage, response: ServerResponse) => {
+    const { path: pathname, host } = see(request);
     const name = pathname.slice(1);
     const send = (type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
       response.writeHead(200, { "content-type": type, ...headers });
@@ -292,11 +314,15 @@ export function serve(
       response.writeHead(404).end();
     }
   };
-  const servers = [
-    createServer(listener).listen(port),
-    createServer(listener).listen(port + 1),
-    createServer(listener).listen(port + 2),
-  ];
+  const servers = [port, port + 1, port + 2].map((port) =>
+    createServer(listener)
+      // A WebSocket's, which no page here is to open.
+      .on("upgrade", (request, socket) => {
+        see(request);
+        socket.destroy();
+      })
+      .listen(port),
+  );
   return () => {
     for (const server of servers) {
       server.closeAllConnections();

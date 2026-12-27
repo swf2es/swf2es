@@ -50,6 +50,7 @@ if (asked.length !== 1) {
 const [group] = asked;
 assert.ok(GROUPS.includes(group), `no group ${group}`);
 const PORT = 8310 + 3 * GROUPS.indexOf(group);
+const here = `http://page.test:${PORT}`;
 const extension = fileURLToPath(new URL("../../apps/extension/dist/extension", import.meta.url));
 assert.ok(existsSync(extension), "build it first: pnpm --filter @swf2es/extension build");
 const requests: Seen[] = [];
@@ -212,6 +213,8 @@ const saves = () =>
     const all = await chrome.storage.local.get(null);
     return Object.entries(all).filter(([key]) => key.startsWith("save:")) as [string, string][];
   });
+/** Clears every save. */
+const forget = () => worker.evaluate(() => chrome.storage.local.clear());
 /** Presses in the middle of a page's SWF, once it plays. */
 async function press(name: string): Promise<void> {
   await open(name);
@@ -308,6 +311,22 @@ if (group === "flash") {
   });
   await test("allowNetworking: a page opened and a SWF loaded, with all", async () =>
     assert.deepEqual(await pressed("networking-all"), { opened: true, loaded: true }));
+  await test("the page opened gets the cookies that another site's link brings, no more", async () => {
+    const strict = { name: "strict", value: "1", sameSite: "Strict", url: here } as const;
+    await context.addCookies([strict]);
+    for (const [name, method] of [
+      ["networking-all", "GET"],
+      ["opens-post", "POST"],
+    ]) {
+      await pressed(name);
+      const opened = requests.find((r) => r.path === "/opened");
+      assert.equal(opened?.method, method);
+      assert.equal(opened?.cookie, "session=secret", name);
+      assert.match(opened?.body ?? "", method === "POST" ? /(^|&)a=b\+c(&|$)/ : /^$/);
+    }
+
+    await context.clearCookies({ name: "strict" });
+  });
   await test("a SWF loaded alone, with internal", async () =>
     assert.deepEqual(await pressed("networking-internal"), { opened: false, loaded: true }));
   await test("neither, with none", async () =>
@@ -489,7 +508,7 @@ if (group === "flash") {
     assert.equal(askedOf("closed.test", "/vars.txt").length, 1);
   });
   await test("saves are the site's the movie came from, whatever led to it", async () => {
-    await worker.evaluate(() => chrome.storage.local.clear());
+    await forget();
     await plays("movie-redirected");
     const [key] = await until("a save", async () => (await saves())[0]);
     assert.match(key, /^save:closed\.test:/);
@@ -502,6 +521,7 @@ if (group === "flash") {
     );
   });
 } else if (group === "guard") {
+  const local = `http://local.test:${PORT + 2}`;
   await test("a page's CORS does not reach a local address either", async () => {
     // The page may, as the user let it; the SWFs on it are not asked about.
     await context.grantPermissions(["local-network-access"]);
@@ -521,7 +541,7 @@ if (group === "flash") {
     const [key] = await until("the first save", async () => (await saves())[0]);
     assert.match(key, /little$/);
     assert.equal((await saves()).length, 1);
-    await worker.evaluate(() => chrome.storage.local.clear());
+    await forget();
   });
 
   await test("nobody's SWF has no saves", async () => {
@@ -529,7 +549,7 @@ if (group === "flash") {
     const [key] = await until("the page's save", async () => (await saves())[0]);
     // By the page, so that the next visit finds it: the bytes' own address is another each time.
     assert.match(key, new RegExp(`^save:page.test:${PORT}\\|page.test:${PORT}/blob/`));
-    await worker.evaluate(() => chrome.storage.local.clear());
+    await forget();
     for (const name of ["blob-sandboxed", "download"]) {
       await open(name);
       assert.equal(await until(`${name} to play`, state), "playing");
@@ -539,6 +559,86 @@ if (group === "flash") {
     }
   });
 
+  await test("a player's frame reaches no address by itself", async () => {
+    await plays("embed");
+    const frame = playerFrame();
+    requests.length = 0;
+    const run = <T>(what: (urls: string[]) => T) =>
+      frame?.evaluate(what, [here, `http://closed.test:${PORT + 1}`, local]);
+    // What evaluate() runs is a user's press to Chrome, so a window may open too.
+    const errors = await run(async (urls) => {
+      const failed: string[] = [];
+      const tried = (what: string, run: () => unknown) =>
+        Promise.resolve()
+          .then(run)
+          .then(
+            () => {},
+            () => failed.push(what),
+          );
+      const inWorker = (url: string) =>
+        new Promise((done, fail) => {
+          const code = `fetch("${url}", { mode: "no-cors" }).then(() => postMessage(true), () => postMessage(false))`;
+          const worker = new Worker(URL.createObjectURL(new Blob([code])));
+          worker.onmessage = ({ data }) => (data ? done(data) : fail());
+          worker.onerror = fail;
+        });
+      for (const url of urls) {
+        await tried("fetch", () => fetch(url, { mode: "no-cors" }));
+        await tried("worker", () => inWorker(url));
+        new WebSocket(url.replace("http", "ws"));
+        new EventSource(url);
+        navigator.sendBeacon(url);
+        new Image().src = url;
+        const html = `<link rel="stylesheet" href="${url}"><link rel="icon" href="${url}">
+          <link rel="prefetch" href="${url}"><style>@import url("${url}");</style>
+          <video src="${url}"></video><iframe src="${url}"></iframe><object data="${url}"></object>
+          <a href="#here" ping="${url}"></a>`;
+        document.body.insertAdjacentHTML("beforeend", html);
+        document.querySelector<HTMLElement>("body > a:last-of-type")?.click();
+        const own = document.createElement("form");
+        own.action = url;
+        document.body.append(own);
+        own.requestSubmit();
+        await tried("parent", () => {
+          parent.location.href = url;
+        });
+      }
+
+      return failed;
+    });
+    assert.deepEqual(new Set(errors), new Set(["fetch", "worker", "parent"]));
+    assert.equal(errors?.length, 9);
+    // WebRTC knows no Content-Security-Policy, and no frame in this one's reach has it to lend.
+    const lent = await run(() => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      const names = Object.getOwnPropertyNames(window).filter((n) =>
+        /RTCPeer.*Connection$/.test(n),
+      );
+      try {
+        return [...names, typeof (frame.contentWindow as typeof window).RTCPeerConnection];
+      } catch {
+        return names;
+      }
+    });
+    assert.deepEqual(lent, []);
+    // Held by the frame itself too, so that no page it may come to is without it.
+    const around = page.frames().find((frame) => frame.url().endsWith("/player/frame.html"));
+    assert.equal(
+      await around?.evaluate(() => document.querySelector("iframe")?.sandbox.value),
+      "allow-scripts allow-pointer-lock",
+    );
+    await run(([url]) => {
+      location.href = url;
+    });
+    await sleep(1500);
+    assert.deepEqual(
+      requests.map((r) => `${r.host}${r.path}`),
+      [],
+    );
+    assert.match(frame?.url() ?? "", /^chrome-error:/);
+    await forget();
+  });
   // From here on a player's frame is as if its SWF had taken it over: the test speaks in the
   // player's place, on the port it is given.
   await page.addInitScript(() => {
@@ -602,7 +702,6 @@ if (group === "flash") {
   };
   const tell = (message: object) =>
     playerFrame()?.evaluate((message) => (window as unknown as Taken).tell(message), message);
-  const here = `http://page.test:${PORT}`;
   const there = `http://closed.test:${PORT + 1}`;
   const save = (host: string) => `save:${host}|a`;
 
@@ -622,7 +721,7 @@ if (group === "flash") {
     assert.equal((await saves()).length, 2);
     const movie = await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
     assert.deepEqual(movie.saves, ["a"]);
-    await worker.evaluate(() => chrome.storage.local.clear());
+    await forget();
   });
   await test("and has no more room for them than an honest one", async () => {
     await takeOver("embed");
@@ -649,7 +748,7 @@ if (group === "flash") {
       ["|a", 800_000],
       ["|b", 133_336],
     ]);
-    await worker.evaluate(() => chrome.storage.local.clear());
+    await forget();
   });
   await test("and one movie, the one its tag names", async () => {
     await takeOver("embed");

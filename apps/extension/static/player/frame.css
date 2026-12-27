@@ -1,0 +1,11 @@
+/* See-through, as a SWF may be: the frame of the player is all there is. */
+html,
+body,
+iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+}

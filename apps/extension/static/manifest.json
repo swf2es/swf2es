@@ -15,11 +15,16 @@
   ],
   "permissions": ["storage", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
-  "sandbox": { "pages": ["player/player.html"] },
+  "sandbox": { "pages": ["player/player.html", "player/open.html"] },
   "content_security_policy": {
-    "sandbox": "sandbox allow-scripts allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-forms; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:"
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src http: https:; frame-src 'self'",
+    "sandbox": "sandbox allow-scripts allow-pointer-lock allow-forms; default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src blob: data:; media-src blob: data:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'"
   },
   "web_accessible_resources": [
-    { "resources": ["player/*", "swf2es/*"], "matches": ["http://*/*", "https://*/*"] }
+    {
+      "resources": ["player/*", "swf2es/*"],
+      "matches": ["http://*/*", "https://*/*"],
+      "use_dynamic_url": true
+    }
   ]
 }
