@@ -11,6 +11,7 @@ import {
 } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
+import { ShapeMask } from "../../../../packages/player/dist/display/mask-shapes.js";
 import { StaleCache } from "../../../../packages/player/dist/display/shapeobject.js";
 import type { Paint } from "../../../../packages/player/dist/display/shapes.js";
 import { TextLineObject } from "../../../../packages/player/dist/display/textline.js";
@@ -18,6 +19,9 @@ import { SnapshotCache } from "../../../../packages/player/dist/scene/snapshot-c
 
 const m = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 const bounds = { xMin: 0, yMin: 0, xMax: 80, yMax: 60 };
+
+/** Of a shape that never masks. */
+const unmasked = new ShapeMask({ read: () => assert.fail("read as a mask"), used: () => {} });
 
 function icon(fill: Paint = { type: "solid", color: 0xffec5011 }) {
   const root = new Container();
@@ -32,6 +36,7 @@ function icon(fill: Paint = { type: "solid", color: 0xffec5011 }) {
         strokes: [],
       },
     ],
+    mask: unmasked,
   });
   root.addChildAt(art, 0);
   art.addChildAt(leaf, 0);

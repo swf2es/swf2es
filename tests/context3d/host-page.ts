@@ -188,7 +188,7 @@ function factory(slot: number) {
 
 /**
  * How a test configures Stage3D: true, the page's own factory; "loader", that factory behind
- * a loader; "builtin", `stage3D: true`, the element's own backend; false, none.
+ * a loader; "builtin", nothing, which is the element's own backend; false, none.
  */
 type Stage3DMode = boolean | "loader" | "builtin";
 
@@ -207,7 +207,7 @@ export async function open(
     },
     stage3D:
       enabled === "builtin"
-        ? true
+        ? undefined
         : enabled === "loader"
           ? { load: async () => factory }
           : enabled
@@ -436,7 +436,7 @@ export function look() {
 }
 
 /**
- * Whether the page fetched the element's built-in Stage3D backend, `stage3D: true`'s. The page's
+ * Whether the page fetched the element's built-in Stage3D backend, the default. The page's
  * own factory imports @swf2es/context3d/webgl with the page, so the element's module is the one
  * that tells.
  */

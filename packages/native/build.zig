@@ -291,7 +291,7 @@ fn atf(b: *std.Build, target: std.Build.ResolvedTarget) void {
     const glue = [_][]const u8{ "JXRGlue.c", "JXRGlueJxr.c", "JXRMeta.c" };
     const exports = [_][]const u8{
         "reset",      "alloc",       "decodeImage", "resultPointer", "resultWidth", "resultHeight",
-        "resultSize", "encodeBegin", "encodeRows",  "encodeEnd",
+        "resultSize", "resultAlpha", "encodeBegin", "encodeRows",    "encodeEnd",
     };
 
     const jxrlib = b.path(vendor ++ "jxrlib");

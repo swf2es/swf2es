@@ -1008,8 +1008,15 @@ export class Loads {
       }
     }
 
+    // A POST with nothing to send goes out of Flash Player as a GET, without the request's
+    // headers where its data is null; AIR posts it (measured in Flash Player 32 and adl).
+    // A page to open, whose method navigateTo gives, keeps it: the host's window sends it.
+    const asGet = post && !this.s.air && !body?.length && options.method === undefined;
     const headers: [string, string][] = [];
-    if ((post || options.requestHeaders === "all") && options.requestHeaders !== false) {
+    if (
+      ((post && !(asGet && body === null)) || options.requestHeaders === "all") &&
+      options.requestHeaders !== false
+    ) {
       for (const header of request?.$headers?.$a ?? []) {
         headers.push([
           this.s.rt.toString(this.s.rt.getProperty(header, this.s.rt.publicName("name"))),
@@ -1025,7 +1032,12 @@ export class Loads {
       ]);
     }
 
-    return { url: resolve(this.s.base ?? base, url), method, headers, body };
+    return {
+      url: resolve(this.s.base ?? base, url),
+      method: asGet ? "GET" : method,
+      headers,
+      body: asGet ? null : body,
+    };
   }
 
   /** The text a failed stream reports, using Flash Player's message and the resolved URL. */

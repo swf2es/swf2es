@@ -18,6 +18,7 @@ import type {
   MovieClip,
   TextObject,
 } from "../../../packages/player/dist/display/display.js";
+import { scriptWork } from "../../../packages/player/dist/display/display.js";
 import { readLibrary } from "../../../packages/player/dist/display/timeline.js";
 import type {
   AirApplication,
@@ -1361,6 +1362,67 @@ for (const version of [9, 10]) {
     assert.deepEqual(lines, version < 10 ? ["a 2", "b 2", "c 3"] : ["a 2", "c 3", "b 2"]);
   });
 }
+
+test("a round of frame scripts passes by the clips of a SWF of version 9 that have none due", {
+  skip: skip || (process.env.SWF2ES_CHECKED ? "the checked build walks them all" : false),
+}, async () => {
+  const count = 50;
+  const places: Uint8Array[] = [];
+  for (let depth = 1; depth <= count; depth++) {
+    places.push(w.place({ depth, character: 2 }));
+  }
+
+  const swf = w.swf({
+    version: 9,
+    width: 20,
+    height: 20,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(2, 2, [w.showFrame(), w.showFrame(), w.end()]),
+      ...places,
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const scripting = new Scripting(await createCodegen(wasm), { print: () => {} });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(swf, scripting);
+  await player.start();
+
+  const clips = player.root.children as MovieClip[];
+  for (const clip of clips) {
+    clip.stop();
+  }
+
+  // The first round after their scripts ran takes their marks off.
+  scriptWork.changes++;
+  scripting.runFrameScripts(player.stage);
+  let reads = 0;
+  for (const clip of clips) {
+    let frame = clip.scriptedFrame;
+    Object.defineProperty(clip, "scriptedFrame", {
+      get: () => {
+        reads++;
+        return frame;
+      },
+      set: (scripted: number) => {
+        frame = scripted;
+      },
+    });
+  }
+
+  assert.equal(clips.length, count);
+  // Something changed that a round reads, so that one walks; then a clip is due, which it finds.
+  scriptWork.changes++;
+  scripting.runFrameScripts(player.stage);
+  assert.equal(reads, 0);
+
+  clips[7].gotoFrame(2);
+  scripting.runFrameScripts(player.stage);
+  assert.equal(clips[7].scriptedFrame, 2);
+  assert.ok(reads < 20, `${reads} reads for one clip due`);
+});
 
 test("a goto has a clip of version 9 under one of version 10 run its script after the walk", {
   skip,

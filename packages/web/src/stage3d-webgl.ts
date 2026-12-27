@@ -1,5 +1,5 @@
-// The Stage3D backend `configure({ stage3D: true })` loads as a SWF first asks
-// for a context: @swf2es/context3d's WebGL 2 Context3D, each on a canvas of
+// The built-in Stage3D backend, loaded as a SWF first asks for a context:
+// @swf2es/context3d's WebGL 2 Context3D, each on a canvas of
 // its own. Imported only from stage3d.ts, and only then, so that a page and a
 // SWF that never ask for a context load none of it (a chunk of its own in the
 // browser build).

@@ -58,8 +58,9 @@ export interface Configuration {
   codegen?: string;
   /**
    * Where flash.net.Socket connects: a function from the host and port it
-   * asks for to a WebSocket relay's URL, null for none, or a list. A
-   * socket with no relay fails as one refused (IOErrorEvent #2031).
+   * asks for to a WebSocket relay's URL, null for none, or a list, whose
+   * entry for localhost serves for 127.0.0.1 too, and the other way round.
+   * A socket with no relay fails as one refused (IOErrorEvent #2031).
    */
   socketProxy?: ((host: string, port: number) => string | null) | SocketProxy[];
   /**
@@ -152,10 +153,11 @@ export interface Configuration {
    */
   apiVersion?: ApiVersionOption;
   /**
-   * Whether SWFs get Stage3D's Context3D: true for the built-in WebGL 2
-   * backend, or a surface factory of the page's own, or a loader of one;
-   * false, null or absent, none, as Flash with no GPU, its requestContext3D
-   * dispatching ErrorEvent #3702 (as does a loader that fails). Dormant till
+   * Whether SWFs get Stage3D's Context3D: true, the default, for the
+   * built-in WebGL 2 backend, or a surface factory of the page's own, or a
+   * loader of one; false or null, none, as Flash with no GPU, its
+   * requestContext3D dispatching ErrorEvent #3702 (as does a loader that
+   * fails). Dormant till
    * a SWF first calls requestContext3D: the backend is loaded then (the
    * built-in one from the same build), and the stage moves onto a
    * transparent canvas above the context's layers; a SWF that never asks
@@ -368,20 +370,43 @@ function libraries(): Promise<Uint8Array[]> {
   return libraryBytes;
 }
 
-/** A socketProxy or secureSocketProxy as a function, null where no relay serves. */
+/** This machine's names: a list's entry for one of them serves for the others. */
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * A socketProxy or secureSocketProxy, `name`, as a function, null where no
+ * relay serves. A host and port a list has nothing for go to `warn`, as the
+ * SWF is told only that its connection failed; a function's null is its choice.
+ */
 function relayUrls(
   proxy: NonNullable<Configuration["socketProxy"]>,
+  name: "socketProxy" | "secureSocketProxy",
+  warn: (message: string) => void,
 ): (host: string, port: number) => string | null {
   if (typeof proxy === "function") {
     // Any falsy answer, as an embedder's undefined or "", is no relay.
     return (host, port) => proxy(host, port) || null;
   }
 
-  return (host, port) => proxy.find((p) => p.host === host && p.port === port)?.proxyUrl || null;
+  return (host, port) => {
+    const asked = host.toLowerCase();
+    const entries = proxy.filter((p) => p.port === port);
+    const entry =
+      entries.find((p) => p.host.toLowerCase() === asked) ??
+      (LOOPBACK.has(asked) ? entries.find((p) => LOOPBACK.has(p.host.toLowerCase())) : undefined);
+    if (!entry) {
+      warn(`swf2es: ${name} has no entry for ${host}:${port}, so the SWF cannot connect to it`);
+    }
+
+    return entry?.proxyUrl || null;
+  };
 }
 
-/** flash.net.Socket's host: the embedder's, through the configured relays, or none. */
-export function socketHost(): SocketHost | undefined {
+/**
+ * flash.net.Socket's host: the embedder's, through the configured relays, or
+ * none. `warn` is told of what a list of relays has no entry for.
+ */
+export function socketHost(warn: (message: string) => void = () => {}): SocketHost | undefined {
   if (config.sockets) {
     return config.sockets;
   }
@@ -392,10 +417,12 @@ export function socketHost(): SocketHost | undefined {
     return undefined;
   }
 
-  const urlFor = plain ? relayUrls(plain) : () => null;
+  const urlFor = plain ? relayUrls(plain, "socketProxy", warn) : () => null;
   const relay = webSocketSocketHost((host, port) => urlFor(host, port) ?? "");
   return {
-    secure: secure ? webSocketSecureSocketHost(relayUrls(secure)) : undefined,
+    secure: secure
+      ? webSocketSecureSocketHost(relayUrls(secure, "secureSocketProxy", warn))
+      : undefined,
     connect(host, port, events) {
       if (urlFor(host, port) === null) {
         // Refused, as Flash reports a connection no server took.

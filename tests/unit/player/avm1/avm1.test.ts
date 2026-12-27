@@ -209,6 +209,62 @@ trace($version != child.$version);
   played.player.destroy();
 });
 
+test("a tellTarget in or right after a with is the target from there on", async () => {
+  // As Flash Player 32's projector traced it, at SWF 6 and at SWF 8.
+  for (const version of [6, 8]) {
+    const played = await playNet(
+      `num = "own";
+createEmptyMovieClip("b", 1);
+b.num = "b";
+b.createEmptyMovieClip("d", 1);
+b.d.num = "d";
+createEmptyMovieClip("c", 2);
+c.num = "c";
+with (b) {
+  var y = num;
+}
+tellTarget("c") {
+  trace("after " + num);
+  made = "on c";
+}
+trace("back " + num + " " + c.made);
+function f() {
+  with (b) {
+    var z = 1;
+  }
+  tellTarget("c") {
+    trace("in f " + num);
+  }
+  trace("back in f " + num);
+}
+f();
+tellTarget("c") {
+  with (_parent.b) {
+    tellTarget("b.d") {
+      trace("the with's " + num);
+      deep = "on d";
+    }
+    trace("still " + num);
+  }
+  trace("told out of c " + num);
+}
+trace(b.d.deep);`,
+      {},
+      version,
+    );
+    assert.deepEqual(take(played), [
+      "after c",
+      "back own on c",
+      "in f c",
+      "back in f own",
+      "the with's b",
+      "still b",
+      "told out of c own",
+      "on d",
+    ]);
+  }
+});
+
 test("each frame's blocks run in order as the root enters it, and the root loops", async () => {
   const swf = movie(6, [[traced("1a"), traced("1b")], [], [traced("3")]]);
   const { lines, errors } = await play(swf, 5);

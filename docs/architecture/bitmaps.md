@@ -935,6 +935,18 @@ the unit tests, the files are within 10 of what Flash drew of its own.
 
 ## JPEG XR
 
+A Loader takes a JPEG XR file as it takes a PNG, its `contentType`
+"image/jpegxr" (Flash Player 32 and adl alike). No browser decodes one, so
+the player does, with jxrlib (`decodeJpegXr`), whatever decoder the host
+has. 24bppBGR, 24bppRGB (read as BGR's order, as in Flash) and 32bppBGR
+are opaque bitmaps; 32bppPBGRA's pixels are the store's as they are, and
+32bppBGRA's are premultiplied as a PNG's. A file whose directory is whole
+but whose image is cut short, or of another pixel format, completes its
+load with a bitmap Flash cannot read; one cut before the directory's end
+is a file of no known type, error 2124. Pixels are Flash's to the bit in
+files BitmapData.encode writes; in lossy ones of another encoder, a few in
+a hundred have an alpha one higher than Flash's.
+
 `encode` with `JPEGXREncoderOptions` writes the file Flash writes, byte
 for byte; every choice below was read from the files adl writes. The
 codestream is jxrlib's encoder's (`jxr.c` in `@swf2es/native`), set as
@@ -956,7 +968,7 @@ always 16 bits a side, where jxrlib writes 32 past 255 macroblocks; the
 codestream is padded to an even length and the file has one byte past it;
 and the container is Flash's own, five tags (the pixel format, width,
 height, the codestream's offset and length) and the GUID, no resolution
-or metadata. Flash Player loads no JPEG XR, so nothing is drawn. A 4800 by 2475
+or metadata. A 4800 by 2475
 picture encodes in about 150 ms at the default quantization, twice
 JPEG's time, and 235 ms lossless.
 

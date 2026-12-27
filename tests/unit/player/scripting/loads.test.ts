@@ -8,6 +8,7 @@ import { relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type Codegen, createCodegen } from "@swf2es/codegen";
+import { JXR_444, jxrEncode } from "@swf2es/native/atf";
 import { avm2 } from "@swf2es/runtime";
 import { containerEngine, runOracle } from "../../../../oracle/oracle.ts";
 import type { DecodedImage } from "../../../../packages/player/dist/bitmap/images.js";
@@ -570,6 +571,57 @@ test("URLRequest data reaches the host as a query or a copied body", { skip }, a
   await scripting.settled();
 });
 
+test("a POST with nothing to send is a GET in Flash Player, and a POST in AIR", {
+  skip,
+}, async () => {
+  const codegen = await createCodegen(wasm);
+  const libraries = libraryAbcs(`${out}libraries/`);
+  const asked = async (air: boolean) => {
+    const requests: string[] = [];
+    const scripting = new Scripting(codegen, {
+      print: () => {},
+      url: "http://example.test/outer.swf",
+      air,
+      fetch: async ({ method, headers, body }) => {
+        const names = headers.map(([name]) => name).join();
+        requests.push(`${method} ${names || "-"} ${body === null ? "none" : body.length}`);
+        return { bytes: new Uint8Array(0), status: 200, headers: [] };
+      },
+    });
+    await scripting.loadLibraries(libraries);
+    const rt = scripting.rt;
+    const make = (name: string, ...args: string[]) => rt.construct(rt.classNamed(name), ...args);
+    const post = make("flash.net::URLRequest", "/api") as avm2.AsObject;
+    const set = (name: string, value: unknown) =>
+      rt.setProperty(post, rt.publicName(name), value as avm2.Value);
+    set("method", "POST");
+    set("requestHeaders", rt.array([make("flash.net::URLRequestHeader", "X-Test", "one")]));
+    const none = [null, "", make("flash.utils::ByteArray"), make("flash.net::URLVariables")];
+    for (const data of [...none, "a=1"]) {
+      set("data", data);
+      scripting.loads.requestBytes(post, new AbortController().signal, () => {});
+    }
+
+    await scripting.settled();
+    return requests;
+  };
+
+  assert.deepEqual(await asked(false), [
+    "GET - none",
+    "GET X-Test,Content-Type none",
+    "GET X-Test,Content-Type none",
+    "GET X-Test,Content-Type none",
+    "POST X-Test,Content-Type 3",
+  ]);
+  assert.deepEqual(await asked(true), [
+    "POST X-Test none",
+    "POST X-Test,Content-Type 0",
+    "POST X-Test,Content-Type 0",
+    "POST X-Test,Content-Type 0",
+    "POST X-Test,Content-Type 3",
+  ]);
+});
+
 test("a base resolves every relative URL a SWF asks for, as a page's base parameter does", {
   skip,
 }, async () => {
@@ -1078,8 +1130,12 @@ function avm1Movie(source: string): Uint8Array {
   });
 }
 
-/** What scripts/LoadedAvm1Root.as and HOSTED_ROOT trace in 16 frames under a root of `version`. */
-async function hostedRoot(version: number): Promise<string[]> {
+/** What scripts/LoadedAvm1Root.as and `root`, its movie, trace in 16 frames under a root of `version`. */
+async function hostedRoot(
+  version: number,
+  root = HOSTED_ROOT,
+  child = 'trace("child " + _root + " " + _parent);',
+): Promise<string[]> {
   const lines: string[] = [];
   const scripting = new Scripting(await createCodegen(wasm), {
     print: (line) => lines.push(line),
@@ -1093,9 +1149,9 @@ async function hostedRoot(version: number): Promise<string[]> {
       }
 
       const source = url.endsWith("root.swf")
-        ? HOSTED_ROOT
+        ? root
         : url.endsWith("child.swf")
-          ? 'trace("child " + _root + " " + _parent);'
+          ? child
           : 'trace("level " + this);';
       return { bytes: avm1Movie(source), status: 200, headers: [] };
     },
@@ -1139,6 +1195,67 @@ test("a loaded AVM1 movie's root is _root, with no levels, as Flash names them",
     // looked at (also the corpus's mixed_avm/avm2_loads_avm1_v10).
     "as3:addChild error 2180, error 2180 1 1",
   ]);
+});
+
+test("a step _root of a path in a movie an AS3 Loader holds is the movie's root, whatever clip locks it", {
+  skip,
+}, async () => {
+  // As Flash Player 32's projector traced it: `_root` alone, a `/` first and
+  // what comes after a `this` are the locked root.
+  const lines = await hostedRoot(
+    10,
+    `num = "real";
+createEmptyMovieClip("c", 3);
+c.w = "real";
+c._x = 10;
+createEmptyMovieClip("g", 5);
+g.num = "lock";
+g.createEmptyMovieClip("c", 3);
+g.c.w = "lock";
+g.c._x = 20;
+g.createEmptyMovieClip("load", 1);
+g._lockroot = true;
+g.load.loadMovie("child.swf");`,
+    `this.num = "own";
+createEmptyMovieClip("b", 1);
+b.num = "b";
+function all(names) {
+  var s = "";
+  for (var i = 0; i < names.length; i++) {
+    s += " " + eval(names[i]);
+  }
+  return s;
+}
+trace("root " + _root + " " + _root.num + " " + this._root.num + " " + b._root.num + all(["_root", "this._root", "b._root"]));
+trace("dots" + all(["_root.num", "_root:num", "_root.c.w", "_root.c", "_root._root.num", "b._root.num", "_parent._root.num", "_root.g.load.b.num"]));
+trace("slashes" + all(["_root/c:w", "_root/c", "../_root:num", "/_root:num"]));
+trace("locked" + all(["/:num", "/c:w", "/c", "this._root.num", "this/_root:num", "this.b._root.num"]));
+trace("found again " + eval(String(b) + ".num") + " " + eval(targetPath(b) + ".num") + " " + eval(b._target + ":num"));
+trace("properties " + getProperty("_root.c", _x) + " " + getProperty("_root/c", _x) + " " + getProperty("/c", _x) + " " + getProperty("b._root", _x));
+set("_root.set", "dots");
+set("/:set", "slash");
+trace("set " + eval("_root.set") + " " + _root.set);
+tellTarget("_root.c") {
+  told = w;
+}
+tellTarget("/c") {
+  told = w;
+}
+trace("told " + eval("_root.c.told") + " " + _root.c.told);`,
+  );
+  assert.deepEqual(
+    lines.filter((line) => !line.startsWith("as3:")),
+    [
+      "root _root.g lock lock lock _root.g _root.g _root.g",
+      "dots real real real _root.c real real real b",
+      "slashes real _root.c real real",
+      "locked lock lock _root.g.c lock lock lock",
+      "found again b b b",
+      "properties 10 10 20 0",
+      "set dots slash",
+      "told real lock",
+    ],
+  );
 });
 
 test("a root of SWF 9 moves a loaded AVM1 movie out of its Loader", { skip }, async () => {
@@ -1950,6 +2067,36 @@ test("image URL loads sniff bytes and publish Bitmap metadata after progress", {
   }
 
   assert.deepEqual(formats, ["png", "jpeg", "gif"]);
+  assert.deepEqual(errors, []);
+});
+
+test("a loaded JPEG XR is the player's own to decode, not the host's", { skip }, async (t) => {
+  const errors: unknown[] = [];
+  const s = new Scripting(await createCodegen(wasm), {
+    print: () => {},
+    onUncaught: (error) => errors.push(error),
+    decodeImage: async () => assert.fail("the host's decoder was asked"),
+  });
+  t.after(() => s.destroy());
+  await s.loadLibraries(libraryAbcs());
+
+  const file = jxrEncode(Uint32Array.of(0x80402010, 0xff336699), 2, 1, {
+    alpha: true,
+    quantization: 0,
+    subsampling: JXR_444,
+    trimFlexBits: 0,
+  });
+  const { loader, info, get, events } = loaderOf(s);
+  s.loads.requestLoad(loader, file);
+  await deliver(s);
+  assert.ok(events.includes("complete"), `${events}`);
+  assert.equal(get(info, "contentType"), "image/jpegxr");
+  const data = get(get(loader, "content"), "bitmapData");
+  assert.deepEqual(
+    [get(data, "width"), get(data, "height"), get(data, "transparent")],
+    [2, 1, true],
+  );
+  assert.equal(s.rt.callProperty(data, s.rt.publicName("getPixel32"), 1, 0) >>> 0, 0xff336699);
   assert.deepEqual(errors, []);
 });
 

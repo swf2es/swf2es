@@ -39,6 +39,7 @@ const wasm = await WebAssembly.compile(
 const TONE = 5512;
 const BEEP = 551;
 const BLOCK = 230;
+const MUSIC = 5000;
 const silence = (n: number) => new Uint8Array(n).fill(128);
 
 /**
@@ -140,6 +141,7 @@ async function played(
   import flash.display.*;
   import flash.events.*;
   import flash.media.*;
+  import flash.utils.*;
   public dynamic class Main extends MovieClip {
     private var n:int = 0;
     public function Main() {
@@ -179,7 +181,9 @@ async function played(
         ? "tone"
         : sound.sampleCount === BEEP
           ? "beep"
-          : `stream ${sound.sampleCount}`;
+          : sound.sampleCount === MUSIC
+            ? "music"
+            : `stream ${sound.sampleCount}`;
   const audio: AudioHost = {
     async decode(sound) {
       const label = name(sound);
@@ -394,6 +398,53 @@ test("a clip a script takes off plays its stream on; one the timeline takes off 
     [9, "play", 5, "stream 920", 0, 1, 1, shape],
     [10, "stop", 5],
   ]);
+});
+
+test("music in a Loader kept off the stage loops on, and in one let go of, until unloadAndStop", {
+  skip,
+}, async () => {
+  // As in Flash, where a sound that plays holds its content, and unload() or the next load leaves
+  // it playing: past the 120 frames an orphan with nothing else to keep it plays.
+  const music = w.swf({
+    width: 20,
+    height: 20,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.defineSound(1, { rate: 0, samples: MUSIC }, silence(MUSIC)),
+      w.startSound(1, { loops: 32767 }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const bound = compileScripts(
+    [
+      {
+        name: "Music",
+        source: "package { import flash.utils.ByteArray; public class Music extends ByteArray {} }",
+      },
+    ],
+    out,
+  ).get("Music") as Uint8Array;
+  const log = await played(
+    `var music:Class = getDefinitionByName("Music") as Class;
+      if (n == 1) { this.kept = new Loader(); this.kept.loadBytes(new music()); }
+      if (n == 11) { new Loader().loadBytes(new music()); }
+      if (n == 21) { this.other = new Loader(); this.other.loadBytes(new music()); }
+      if (n == 31) { this.other.unload(); }
+      if (n == 399) { this.kept.unloadAndStop(); }`,
+    420,
+    { extra: [w.binaryData(20, music), w.doAbc(bound, "Music"), w.symbolClass([[20, "Music"]])] },
+  );
+  const plays = log.filter((e) => e[1] === "play" && e[3] === "music");
+  assert.equal(plays.length, 3);
+  assert.deepEqual(plays[0].slice(3), ["music", 0, 32767, 1, {}]);
+  const ids = plays.map((e) => e[2]);
+  assert.deepEqual(
+    log.filter((e) => e[1] === "stop" && ids.includes(e[2])),
+    [[400, "stop", ids[0]]],
+  );
 });
 
 test("ADPCM decodes as adl does, the header's sample first, and a stream's blocks join into one sound", () => {

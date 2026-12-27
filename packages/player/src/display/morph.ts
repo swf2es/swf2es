@@ -11,6 +11,7 @@ import type {
   Shape,
   ShapeRecord,
 } from "@swf2es/format";
+import { ShapeMask } from "./mask-shapes.js";
 import { boundsOf, shapeLayers } from "./shapes.js";
 import type { MorphCharacter, ShapeCharacter } from "./timeline.js";
 
@@ -49,12 +50,19 @@ export function morphAt(character: MorphCharacter, ratio: number): ShapeCharacte
     history.evicted.clear();
   }
 
-  const blended = blend(character.morph, ratio / 65535);
+  const at = () => blend(character.morph, ratio / 65535);
+  const blended = at();
+  let mask: ShapeMask | null = null;
   shape = {
     type: "shape",
     id: character.id,
     shape: boundsOf(blended),
     layers: shapeLayers(blended, character.bitmap),
+    // Blended anew if it masks, as the records are not kept, and let go of with the blend.
+    get mask() {
+      mask ??= new ShapeMask({ read: at, used: () => {} });
+      return mask;
+    },
   };
   blends.set(ratio, shape);
   const limit = history?.limit ?? KEPT_BLENDS;

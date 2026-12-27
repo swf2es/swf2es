@@ -9,7 +9,9 @@ export const TRUNCATE = "floor(c * 255.0 + 0.001) / 255.0";
 /**
  * One run of the box one way: `uWidth` texels wide, its end texels weighted
  * by their part; `uDirection` a texel's step in the input's pixels, which
- * uInputSize gives the coordinates in.
+ * uInputSize gives the coordinates in. Truncated, or where `uUp` rounded up:
+ * an inner glow's is a blur of 255 less the alpha, truncated, which is 255
+ * less the alpha's rounded up, and clear past the frame as any other.
  */
 export const BOX = `in vec2 vTextureCoord;
 out vec4 finalColor;
@@ -18,6 +20,7 @@ uniform sampler2D uTexture;
 uniform highp vec4 uInputSize;
 uniform vec2 uDirection;
 uniform float uWidth;
+uniform float uUp;
 void main(void) {
   float half_ = uWidth * 0.5;
   int reach = int(ceil(half_));
@@ -30,7 +33,7 @@ void main(void) {
     sum += texture(uTexture, vTextureCoord + uDirection * uInputSize.zw * f) * weight;
   }
   vec4 c = sum / uWidth;
-  finalColor = ${TRUNCATE};
+  finalColor = uUp > 0.5 ? ceil(c * 255.0 - 0.001) / 255.0 : ${TRUNCATE};
 }`;
 
 // The mean of the uFactor.x by uFactor.y texels of the input that a texel of the output covers,
@@ -126,14 +129,13 @@ void main(void) {
   // offset falls between texels. A shrunk blur read back between its texels stands for the full
   // blur's value there, which truncating would take a further half level off on average.
   vec2 at = (vTextureCoord - uOffset * uInputSize.zw) * uBlurredScale;
-  float a = texture(uBlurred, at).a * 255.0;
-  if (uBlurredScale == vec2(1.0)) {
-    a = floor(a + 0.001);
-  }
+  // An inner one's blur is of 255 less the alpha, which its runs rounded up for (BOX).
   bool inner = uInner > 0.5;
-  // An inner one takes 255 less the blur of the alpha, where blur.zig blurs 255 less the alpha:
-  // each run of the box truncates the other way, so it may be a level higher for each.
+  float a = texture(uBlurred, at).a * 255.0;
   float v = inner ? 255.0 - a : a;
+  if (uBlurredScale == vec2(1.0)) {
+    v = floor(v + 0.001);
+  }
   int raw = int(floor(min(255.0, floor(v * uStrength + 0.001)) * uAlpha + 0.5));
   ivec3 color = bytesOf(vec4(uColor, 0.0)).rgb;
   ivec4 o;

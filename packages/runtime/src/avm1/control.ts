@@ -23,7 +23,7 @@
 import type { Activation } from "./activation.js";
 import { Avm1Throw } from "./errors.js";
 import { Avm1Object } from "./objects.js";
-import { MAX_SCOPES, SCOPE_With, Scope } from "./scope.js";
+import { MAX_SCOPES, retarget, SCOPE_With, Scope } from "./scope.js";
 import type { Value } from "./values.js";
 
 /** A With's object, or a catch's variable, on the scope chain. */
@@ -64,8 +64,8 @@ class ScopeHeld extends Held {
   constructor(
     from: number,
     to: number,
-    readonly chain: Scope,
-    readonly below: Scope,
+    public chain: Scope,
+    public below: Scope,
   ) {
     super(HELD_Scope, from, to);
   }
@@ -106,6 +106,26 @@ function pushScope(cx: Activation, object: Avm1Object, from: number, to: number)
   const below = cx.scope;
   cx.scope = new Scope(below, SCOPE_With, object);
   heldOf(cx).push(new ScopeHeld(from, to, cx.scope, below));
+}
+
+/**
+ * The scopes held, on `clip` as SetTarget makes it the target: what comes
+ * off later gives back a chain of the target there is then, whether it was
+ * set in a With's body or as the first action past one (Flash Player 32).
+ */
+export function retargetHeld(cx: Activation, clip: Avm1Object): void {
+  const held = cx.held;
+  if (held === null) {
+    return;
+  }
+
+  for (let i = 0; i < held.length; i++) {
+    const h = held[i];
+    if (h instanceof ScopeHeld) {
+      h.chain = retarget(h.chain, clip);
+      h.below = retarget(h.below, clip);
+    }
+  }
 }
 
 /**

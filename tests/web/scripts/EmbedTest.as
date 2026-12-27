@@ -50,6 +50,8 @@ package
 				var inline:* = ExternalInterface.call("function (a) { return a * 2; }", 21);
 				var href:* = ExternalInterface.call("function(){return window.location.href;}");
 				var sum:* = ExternalInterface.call("function(a,b){return a+b;}", 2, 3);
+				// Quotes, < and && as SWFAddress and others send them.
+				var quoted:* = ExternalInterface.call("function(a) { return typeof noSuchName == \"undefined\" && a < 3 && 'it\\'s'; }", 2);
 				var params:Object = loaderInfo.parameters;
 				ExternalInterface.call("report", {
 							objectID: ExternalInterface.objectID,
@@ -57,6 +59,7 @@ package
 							inline: inline,
 							href: href,
 							sum: sum,
+							quoted: quoted,
 							greeting: params.greeting,
 							n: params.n
 						});

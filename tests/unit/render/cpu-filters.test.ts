@@ -1,6 +1,6 @@
 // Frame records at one unit per pixel, translated and run over a display
 // layer. The JS references take the filters directly, before planFilters.
-// A layer and BitmapData.applyFilter use different blur passes, rounding
+// A layer and BitmapData.applyFilter use different rounding, offsets
 // and colour matrices. Check each against its reference, and the shared
 // convolution and displacement kernels against applyFilter in their box.
 // A gradient layer draws nothing beyond its region, where applyFilter
@@ -31,7 +31,7 @@ const SEED = Number(process.env.SWF2ES_FUZZ_SEED ?? 4103);
 const pick = <T>(r: () => number, values: readonly T[]): T =>
   values[Math.floor(r() * values.length)];
 
-const BLURS = [0, 0.5, 1, 2, 3.5, 4, 5.25, 8, 13];
+const BLURS = [0, 0.5, 1, 2, 3.3, 3.5, 4, 5.25, 8, 13];
 const STRENGTHS = [0, 0.5, 1, 1.25, 2, 3.5, 10, 300];
 const ALPHAS = [0, 0.25, 0.5, 0.75, 1];
 const DISTANCES = [0, 1, 2, 3, 4.5, 6, -2];

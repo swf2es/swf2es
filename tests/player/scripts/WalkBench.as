@@ -92,6 +92,29 @@ package
 			_button.upState = _state;
 		}
 
+		private const _steps:Array = [];
+
+		/** `count` clips on the stage for `send`, as a crowd's avatars. */
+		public function steps(count:int):void
+		{
+			for (var i:int = 0; i < count; i++)
+			{
+				const step:WalkStep = new WalkStep();
+				addChild(step);
+				_steps.push(step);
+			}
+		}
+
+		/** Each of those clips sent to `frame`, as one message starts an animation on many avatars. */
+		public function send(frame:int):void
+		{
+			for (var i:int = 0; i < _steps.length; i++)
+			{
+				const step:MovieClip = _steps[i];
+				step.gotoAndStop(frame);
+			}
+		}
+
 		private var _list:Sprite = null;
 		private var _spinner:Shape = null;
 		private var _moving:Array = [];

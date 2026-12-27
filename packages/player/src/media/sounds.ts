@@ -735,6 +735,30 @@ function within(inner: DisplayObject | null, outer: DisplayObject): boolean {
   return false;
 }
 
+/**
+ * Whether a sound of a timeline at or under `display` plays, by the player's
+ * clock, or will once it is decoded: Flash holds a clip by its sound, and
+ * with the clip all it is in, for as long as that plays (Lifecycle.afterScripts).
+ */
+export function soundsUnder(s: Scripting, display: DisplayObject): boolean {
+  const active = timelineSounds.get(soundHostOf(s));
+  if (active === undefined) {
+    return false;
+  }
+
+  for (const sound of active) {
+    if (
+      sound.endedAt === null &&
+      (sound.decoding || sound.playing !== null) &&
+      within(sound.owner, display)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /** unloadAndStop: the sounds of the timelines under `display` stop, its event sounds too. */
 export function stopTimelineSoundsUnder(s: Scripting, display: DisplayObject): void {
   stopSoundsUnder(soundHostOf(s), display, () => true);

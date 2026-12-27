@@ -1,7 +1,8 @@
-// Decodes one JPEG XR image, an ATF block, through jxrlib's glue, in the
-// pixel format the block must have: a block of another format, or one
-// jxrlib refuses, is an error, never a conversion. Encodes one, from
-// BitmapData.encode, through jxrlib's encoder (below).
+// Decodes one JPEG XR image through jxrlib's glue: an ATF block, in the
+// pixel format the block must have, or a file a SWF loads, in any format
+// Flash shows. An image of another format, or one jxrlib refuses, is an
+// error, never a conversion. Encodes one, from BitmapData.encode, through
+// jxrlib's encoder (below).
 #include <stddef.h>
 #include <stdint.h>
 
@@ -14,7 +15,14 @@ enum {
   FORMAT_BGRA = 1,   // RGBA8888's: 32bppBGRA, straight alpha
   FORMAT_RGB565 = 2, // DXT colour endpoints: 16bppRGB565
   FORMAT_GRAY = 3,   // DXT5 alpha endpoints: 8bppGray
+  FORMAT_FILE = 4,   // a file's: 24bppBGR, 24bppRGB, 32bppBGR, 32bppBGRA or 32bppPBGRA
 };
+
+// What the fourth byte of an image's pixels is, as root.zig numbers it.
+enum { ALPHA_NONE = 0, ALPHA_STRAIGHT = 1, ALPHA_PREMULTIPLIED = 2 };
+
+// The most pixels an image has: 1 GiB of BGRA.
+#define MAX_PIXELS (1u << 28)
 
 // Statuses, as root.zig's.
 enum { DONE = 0, CORRUPT = -1, NO_MEMORY = -3, FORMAT = -5, SIZE = -6 };
@@ -38,12 +46,37 @@ static const PKPixelFormatGUID *expected(int format, unsigned *bytes) {
   }
 }
 
+// The one of FORMAT_FILE's pixel formats that `guid` is, its bytes and alpha; NULL for none.
+static const PKPixelFormatGUID *shown(const PKPixelFormatGUID *guid, unsigned *bytes, int *alpha) {
+  static const struct {
+    const PKPixelFormatGUID *guid;
+    unsigned bytes;
+    int alpha;
+  } formats[] = {
+      {&GUID_PKPixelFormat24bppBGR, 3, ALPHA_NONE},
+      {&GUID_PKPixelFormat24bppRGB, 3, ALPHA_NONE},
+      {&GUID_PKPixelFormat32bppBGR, 4, ALPHA_NONE},
+      {&GUID_PKPixelFormat32bppBGRA, 4, ALPHA_STRAIGHT},
+      {&GUID_PKPixelFormat32bppPBGRA, 4, ALPHA_PREMULTIPLIED},
+  };
+  for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+    if (IsEqualGUID(guid, formats[i].guid)) {
+      *bytes = formats[i].bytes;
+      *alpha = formats[i].alpha;
+      return formats[i].guid;
+    }
+  }
+
+  return NULL;
+}
+
 // Decodes `size` bytes at `data`, a JPEG XR file of `format` at most
 // `limit` pixels a side, into `*out`, top-down rows of the format's bytes
 // with no padding, allocated by malloc. 24-bit pixels come out as BGRA,
-// opaque, whichever order of R and B the file names.
+// opaque, whichever order of R and B the file names. `*alpha` is what a
+// file's fourth byte is.
 int swf2es_jxr_decode(const uint8_t *data, size_t size, int format, unsigned limit,
-                      uint8_t **out, unsigned *width, unsigned *height) {
+                      uint8_t **out, unsigned *width, unsigned *height, int *alpha) {
   unsigned bytes = 0;
   const PKPixelFormatGUID *guid = expected(format, &bytes);
   struct WMPStream *stream = NULL;
@@ -56,7 +89,8 @@ int swf2es_jxr_decode(const uint8_t *data, size_t size, int format, unsigned lim
   size_t n;
   int rgb;
 
-  if (guid == NULL) {
+  *alpha = ALPHA_NONE;
+  if (guid == NULL && format != FORMAT_FILE) {
     return FORMAT;
   }
 
@@ -72,8 +106,15 @@ int swf2es_jxr_decode(const uint8_t *data, size_t size, int format, unsigned lim
     return CORRUPT;
   }
 
+  if (format == FORMAT_FILE) {
+    guid = shown(&decoder->guidPixFormat, &bytes, alpha);
+    if (guid == NULL) {
+      return FORMAT;
+    }
+  }
+
   // ATF's specification names 24bppRGB, which Adobe's tools write as 24bppBGR.
-  rgb = format == FORMAT_BGR && IsEqualGUID(&decoder->guidPixFormat, &GUID_PKPixelFormat24bppRGB);
+  rgb = bytes == 3 && IsEqualGUID(&decoder->guidPixFormat, &GUID_PKPixelFormat24bppRGB);
   if (!rgb && !IsEqualGUID(&decoder->guidPixFormat, guid)) {
     return FORMAT;
   }
@@ -101,13 +142,15 @@ int swf2es_jxr_decode(const uint8_t *data, size_t size, int format, unsigned lim
   decoder->WMP.wmiSCP.uAlphaMode = (info.grBit & PK_pixfmtHasAlpha) ? 2 : 0;
 
   decoder->GetSize(decoder, &w, &h);
-  if (w <= 0 || h <= 0 || (unsigned)w > limit || (unsigned)h > limit) {
+  // The pixels' size must fit a size_t, 32 bits in wasm.
+  if (w <= 0 || h <= 0 || (unsigned)w > limit || (unsigned)h > limit ||
+      (uint64_t)w * (uint64_t)h > MAX_PIXELS) {
     return SIZE;
   }
 
   n = (size_t)w * (size_t)h * bytes;
   // Room for a 24-bit image's alpha, which it gains in place.
-  pixels = malloc(format == FORMAT_BGR ? n / 3 * 4 : n);
+  pixels = malloc(bytes == 3 ? n / 3 * 4 : n);
   if (pixels == NULL) {
     return NO_MEMORY;
   }
@@ -121,7 +164,7 @@ int swf2es_jxr_decode(const uint8_t *data, size_t size, int format, unsigned lim
   }
 
   // From the last pixel back, so that no pixel is overwritten before it is read.
-  for (size_t i = n; format == FORMAT_BGR && i > 0; i -= 3) {
+  for (size_t i = n; bytes == 3 && i > 0; i -= 3) {
     size_t o = i / 3 * 4;
     uint8_t first = pixels[i - 3];
     uint8_t second = pixels[i - 2];
@@ -130,6 +173,11 @@ int swf2es_jxr_decode(const uint8_t *data, size_t size, int format, unsigned lim
     pixels[o - 3] = second;
     pixels[o - 2] = rgb ? first : third;
     pixels[o - 1] = 255;
+  }
+
+  // 32bppBGR's fourth byte is nothing.
+  for (size_t i = 3; format == FORMAT_FILE && *alpha == ALPHA_NONE && bytes == 4 && i < n; i += 4) {
+    pixels[i] = 255;
   }
 
   *out = pixels;

@@ -196,8 +196,9 @@ it is on leaves it be, as Ruffle's `goto_frame_now` does), and on the
 single frame of a clip of one. When the timeline takes the clip off it
 stops too, and the clip plays its removal frame but starts no stream
 there: the player's choice, as the clip plays no more; Ruffle's AS3 clip
-keeps its stream, and adl cannot show Flash's. A clip a script takes off
-plays on as an orphan and keeps its stream, as in Ruffle. `unloadAndStop`
+keeps its stream, and Flash plays it on to its end. A clip a script takes off
+plays on as an orphan and keeps its stream, as in Ruffle, and for as long
+as it sounds, as in Flash (player.md, "Orphans"). `unloadAndStop`
 stops the timeline sounds of all under the content, event sounds too, and
 `stopAll` every one, a stream starting again at the next block its clip
 plays on to. A stream counts the time its clip advances, using the stage
@@ -244,7 +245,8 @@ start, nor queue on a device that is not running, and `Sound.play` gives
 null, as Flash's and Ruffle's do; a channel of a sound still loading
 holds no channel until it can start. adl cannot
 show what a timeline plays (its `computeSpectrum` reads nothing of an
-event sound or a stream), so the node tests (`media/timeline-sounds.test.ts`)
+event sound or a stream; a recording of its container's null sink, with
+`pw-record`, has them), so the node tests (`media/timeline-sounds.test.ts`)
 check, through a device that logs, what starts and stops, when, how far
 in, and with which mix; the `timeline-sounds` case checks that the frames
 go on as in Flash.

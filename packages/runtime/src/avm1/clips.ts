@@ -10,11 +10,12 @@
 // What needs the display list the player gives through the host: a
 // target's AVM1 object and timeline, and each clip's DisplayNative.
 import type { Activation } from "./activation.js";
+import { retargetHeld } from "./control.js";
 import type { Target, Timeline } from "./host.js";
 import { PRIMITIVE } from "./inheritance.js";
 import { Avm1Object } from "./objects.js";
 import { toInt32 } from "./operators.js";
-import { SCOPE_Target, Scope, stoppedAtPrimitive, targetPath } from "./scope.js";
+import { retarget, type Scope, stoppedAtPrimitive, targetPath } from "./scope.js";
 import { stringOf, toBoolean, toNumber, type Value } from "./values.js";
 
 /**
@@ -35,17 +36,6 @@ export function targetOrRoot(cx: Activation): Target {
 const timelineOf = (cx: Activation, target: Target | null): Timeline | null =>
   target === null ? null : (cx.host.timeline?.(target) ?? null);
 
-/** `scope` with its timeline's scope, a clip's, now `object`'s, as tellTarget makes it. */
-export function retarget(scope: Scope, object: Avm1Object): Scope {
-  if (scope.kind === SCOPE_Target) {
-    return new Scope(scope.parent, SCOPE_Target, object, scope.depth);
-  }
-
-  return scope.parent === null
-    ? scope
-    : new Scope(retarget(scope.parent, object), scope.kind, scope.object, scope.depth);
-}
-
 /** The target `target` from here on: names resolve on its clip, or level 0's where there is none. */
 function setTargetClip(cx: Activation, target: Target | null): void {
   cx.target = target !== null && cx.host.removed?.(target) ? null : target;
@@ -53,6 +43,7 @@ function setTargetClip(cx: Activation, target: Target | null): void {
   if (clip !== undefined) {
     cx.clip = clip;
     cx.scope = retarget(cx.scope, clip);
+    retargetHeld(cx, clip);
   }
 }
 
@@ -108,6 +99,7 @@ export function setTarget2(cx: Activation, value: Value, version: number): void 
       if (clip !== undefined) {
         cx.clip = cx.host.objectOf?.(targetOrRoot(cx)) ?? clip;
         cx.scope = retarget(cx.scope, clip);
+        retargetHeld(cx, clip);
       }
     } else {
       setTargetClip(cx, cx.base);

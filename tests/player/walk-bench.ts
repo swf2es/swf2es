@@ -18,8 +18,12 @@
 // dropped and played till it is no orphan, --reps times after two to warm up.
 //
 // --old N loads a SWF of version 9 of N rigs onto the stage, as a game
-// loads its older asset SWFs: clips whose gotos run no cycle, which every
-// round of frame scripts lists, due or not.
+// loads its older asset SWFs: clips whose gotos run no cycle.
+//
+// --gotos N times a script that sends N clips on the stage to another frame
+// one after the other, each goto running a round of frame scripts over the
+// whole stage, as a message that starts an animation on many avatars does:
+// with --old, on a stage of older asset SWFs.
 //
 // --playing N places N clips of 8 frames that play on, each moving a shape
 // every frame, beside the rigs, whose clips have one frame: with --orphans,
@@ -44,7 +48,7 @@
 // them there already, then each from its third, whose script then runs.
 //
 //   node --expose-gc tests/player/walk-bench.ts [--rigs N] [--frames N] [--reps N]
-//     [--orphans N] [--menu K] [--old N] [--playing N] [--churn N]
+//     [--orphans N] [--menu K] [--old N] [--gotos N] [--playing N] [--churn N]
 //     [--list N [--moving K] [--scroll]] [--state N]
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -68,6 +72,7 @@ const reps = option("reps", 5);
 const orphans = option("orphans", 0);
 const menu = option("menu", 0);
 const old = option("old", 0);
+const gotos = option("gotos", 0);
 const playing = option("playing", 0);
 const churn = option("churn", 0);
 const list = option("list", 0);
@@ -354,6 +359,18 @@ if (menu > 0) {
   }
 
   console.log(`  menu of ${menu} rows, ${orphans} orphan panels  ${show(builds)}`);
+}
+
+if (gotos > 0) {
+  call("steps", gotos);
+  player.tick();
+  let frame = 1;
+  const sends = await time(() => {
+    // Its first and last frames have a script to run.
+    frame = 4 - frame;
+    call("send", frame);
+  });
+  console.log(`  ${gotos} gotos, ${old} rigs of version 9  ${show(sends)}`);
 }
 
 if (state > 0) {

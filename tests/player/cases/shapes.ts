@@ -2,6 +2,7 @@ import { deflateSync } from "node:zlib";
 // The player's shape cases (cases.ts): fills, lines, morphs, scale9,
 // the drawing API and the stage's quality.
 import { zlibCompress } from "../../../packages/format/dist/index.js";
+import { shapeMaskSwf } from "../../shape-masks.ts";
 import * as w from "../../swf-writer.ts";
 import {
   bare,
@@ -739,7 +740,10 @@ function collapsedGradients(): Uint8Array {
   return w.swf({ width: 500, height: 200, frameRate: 24, frameCount: 1, tags });
 }
 
-/** Static shape masks keep their authored winding, unlike Graphics drawings used as masks. */
+/**
+ * A shape a timeline places as a mask layer by itself is filled by its authored rule, unlike
+ * Graphics drawings used as masks and shapes that mask from within a sprite (shape-masks).
+ */
 function staticMaskWinding(): Uint8Array {
   return w.swf({
     width: 220,
@@ -1691,6 +1695,31 @@ export const shapeCases: PlayerCase[] = [
     swf: staticMaskWinding(),
     frames: 1,
     capture: [1],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
+    // A SWF's shapes drawn and as masks, whose edges Flash sums whatever their fills and sides
+    // (tests/shape-masks.ts), and where each is hit.
+    name: "shape-masks",
+    swf: shapeMaskSwf,
+    script: "ShapeMasks",
+    traced: true,
+    frames: 2,
+    capture: [1],
+    tolerance: 0,
+    // The corners of the drawn square's line.
+    maxOutliers: 12,
+  },
+  {
+    // Two objects set to mask each other, one itself, and a mask set on another
+    // (scripts/MaskPairs.as): each is in one pair at a time.
+    name: "mask-pairs",
+    swf: (abc) => bare(abc, 1, "MaskPairs"),
+    script: "MaskPairs",
+    traced: true,
+    frames: 1,
+    capture: [],
     tolerance: 0,
     maxOutliers: 0,
   },

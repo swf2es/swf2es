@@ -689,7 +689,11 @@ at its start; the host gives what needs the display list (`root`,
 code runs, a function's the one that defined it, gives its level, or the
 first clip up from it whose `_lockroot` is set (Ruffle's `avm1_root`). A
 name with a `/` and no variable, from SWF 5, is the object the path
-names. A name without a path is read from the first scope object that
+names. In a movie an AS3 Loader holds, whose clips' own paths begin
+`_root`, a step `_root` of a clip's is the movie's root whatever clip
+locks the code's, but after a `this`, whose steps are read as members
+are; `_root` alone, a member `_root` and a leading `/` are the locked
+root (Flash Player 32). A name without a path is read from the first scope object that
 has it on its chain; a name none has is `_root`, `_parent`, `_global`
 (from SWF 6) or `_levelN`, else undefined: a variable is never resolved
 by `__resolve`.
@@ -942,7 +946,12 @@ object has no property of its own of the name; for..in lists its
 children last, the highest depth first. `typeof` a clip is `movieclip`, a
 button's or a text field's `object`; any of them converts to its path
 from its level, `_level0.a.b`, and `_target` is its slash path, `/a/b`,
-`_level1/a` below another level and `/` for any level itself. A clip, a
+`_level1/a` below another level and `/` for any level itself. Under a
+clip whose `_lockroot` is set `_target` is from that clip, itself `/`,
+where it is of a SWF 8 or later or a SWF was loaded into it, else from
+the level; `_droptarget` is from the level (Flash Player 32), in a movie
+an AS3 Loader holds too, where Flash's goes through the Loader's own
+parents and so finds nothing. A clip, a
 button, a text field and a video get one as they are made; a shape, a
 morph, a bitmap or static text has none, and its name finds its
 parent's. A clip, a button or a text field without a name is named
@@ -1196,6 +1205,8 @@ the corpus, where it is not what Ruffle does:
   1, a later one's null on a clip.
 - SetTarget and SetTarget2 resolve their path from the code's own clip,
   not from the target, so a tellTarget inside another names from there;
+  the target set, in a With's body or as the first action past one, stays
+  as the With's object comes off;
   one that finds nothing leaves no target. Names, `_root` among them, then
   resolve on level 0's clip, whatever level or `_lockroot` clip the code
   is loaded into, and so do the paths of GetProperty, SetProperty,
@@ -2314,7 +2325,8 @@ asked. Its `_parent` is none, `_root` in its SWF's code is itself, its
 timeline a clip is in; MovieClipLoader's `getProgress` gives the size
 as it came, compressed. `_lockroot`, any value as a boolean, makes a
 clip `_root` for the code in it, a SWF loaded into it among it, and
-stays across a load.
+stays across a load; on a clip of a SWF up to 6 it counts only where a
+SWF was loaded into that clip (Flash Player 32).
 
 `unloadMovie` and `unloadClip` do nothing at the call: once the frame's
 actions have run, the clip's unload events run, its variables still

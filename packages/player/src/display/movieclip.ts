@@ -215,14 +215,6 @@ export class MovieClip extends Container {
    * lost, as adl has it (`button-frame-order`); 0 for none.
    */
   scriptLost = 0;
-  /**
-   * Whether every round of frame scripts lists it, due or not, its mark
-   * (scriptsDue) never taken off: a clip of a SWF before version 10 with an
-   * AS3 object, whose gotos run no cycle, so that it may become due in a
-   * round after the round listed what was due, and must be in its place in
-   * the round's order then (scripting/frame-scripts.ts' pruning).
-   */
-  listedAlways = false;
   /** Whether a frame script of its own is running, those of the gotos in it included. */
   scriptRuns = false;
   /** A goto asked for as its frame script ran, taken when that returns, as Flash defers it; null for none. */

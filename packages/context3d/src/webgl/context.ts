@@ -414,6 +414,10 @@ export class WebGLContext3D implements Context3D {
       gl.clearStencil(Math.min(stencil >>> 0, 255));
       bits |= gl.STENCIL_BUFFER_BIT;
     }
+    if (bits === 0) {
+      // Chrome warns of each clear of nothing, and stops reporting anything after 256.
+      return;
+    }
 
     // Flash clear writes depth even while draw-time depth writes are masked.
     const overrideDepth = hasDepth && (mask & 2) !== 0 && !this.depthWrite;

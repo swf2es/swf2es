@@ -12,7 +12,7 @@
 // local variables, its parameters without a register among them, and
 // `arguments` and `super`, made only if the code asks for them.
 import { Activation, PENDING_Arguments, PENDING_Super, type Region } from "./activation.js";
-import { retarget, targetOrRoot } from "./clips.js";
+import { targetOrRoot } from "./clips.js";
 import { BASE_REMOVED, Disabled } from "./errors.js";
 import { hear, NOBODY } from "./handlers.js";
 import type { Target } from "./host.js";
@@ -25,7 +25,7 @@ import {
   type Property,
 } from "./objects.js";
 import type { Realm } from "./realm.js";
-import { SCOPE_Local, SCOPE_Target, Scope } from "./scope.js";
+import { retarget, SCOPE_Local, SCOPE_Target, Scope } from "./scope.js";
 import { isPrimitive, type Value } from "./values.js";
 
 // DefineFunction2's flags (the SWF's FunctionFlags).

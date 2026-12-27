@@ -86,16 +86,35 @@ number has a bound, not its crossings (`rows.zig`, `dear-fills`). A fill
 refused even so, as of coordinates not finite, is left out and counted
 (`scene/shapes.ts`, `unsupported.fills`). The module is required: there is no JS path for fills,
 lines or BitmapData's convolution. No overlapping paint is needed, including for translucent fills,
-gradients, bitmaps and masks (`crossing-fills`, `crossing-cones`). A
-Graphics drawing used as a stencil mask fills non-zero regardless of
-`drawPath`'s winding, while static shapes keep their authored winding
-(`static-mask-winding`); its mask's geometry is made apart. As in Flash,
-the drawing is one fill there (`scene/mask-fills.ts`): two of its fills
+gradients, bitmaps and masks (`crossing-fills`, `crossing-cones`).
+
+A stencil mask is filled by another rule, and its geometry made apart. As
+in Flash, a Graphics drawing is one non-zero fill there, regardless of
+`drawPath`'s winding (`scene/mask-fills.ts`): two of its fills
 wound opposite ways cancel where they overlap, and the lines `drawPath` and
 `drawTriangles` drew count, as outlines wound counter-clockwise on the
 screen, which leave a hole over a fill wound clockwise. No other line does
-(`mask-windings`). Flash's sum goes on through all of a mask's children;
-here each drawing covers on its own.
+(`mask-windings`). A SWF's shape is one sum too (`display/mask-shapes.ts`,
+`shape-masks`): each of its edges with a fill beside it counts once, in the
+direction its records draw it, whichever side the fill is on, whichever
+fill it is and in whichever set of styles, and what the sum is not 0 for is
+covered. So a hole drawn the same way round as its outline is covered, one
+drawn the other way is not, and a contour with one fill on both sides,
+which draws nothing, covers. Flash sums along the screen's lines from the
+left: edges that do not join into contours, as those of two fills that share
+a side drawn once, cover on to the right without end, however the shape is
+turned. They are closed there far off the screen, made anew as the shape
+turns, but not as it moves or grows. A shape a timeline places as a mask
+layer by itself, in no sprite, is filled as it is drawn, but its fills as
+one (`static-mask-winding`). These contours are read from the tag, or blended
+of the morph, as a shape first masks, and let go of with its paths; a shape
+that never masks pays nothing.
+
+Flash's sum goes on through all of a mask's children: two wound opposite
+ways, or one of them mirrored, cancel where they overlap. Here each shape,
+drawing, glyph and bitmap covers on its own, though hit tests take the whole
+sum. Nor is a mask layer that a script draws into, with no child, covered
+as Flash has it, by its last fill alone and, with any line, not at all.
 
 Only what may cancel is filled together, as a script may add to a mask on
 every frame, a brush revealing a picture, and libtess2 takes seconds over

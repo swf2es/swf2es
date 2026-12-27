@@ -62,6 +62,7 @@ export function pushMask(view: RenderView, mask: DisplayObject, w: Matrix): void
     w.tx,
     w.ty,
     true,
+    false,
   );
   view.masks.maskUse(view.scene, first);
 }

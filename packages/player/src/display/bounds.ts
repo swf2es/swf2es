@@ -2,7 +2,7 @@
 // and hit tests"): a SWF shape's recorded rectangles, a drawing's true
 // extent, a container's children's through their matrices.
 import type { Line, Matrix } from "@swf2es/format";
-import { hitsGlyph } from "../text/static.js";
+import { glyphTurns, hitsGlyph } from "../text/static.js";
 import {
   BitmapObject,
   Clips,
@@ -48,10 +48,10 @@ import { sliceFor, sliceLayers } from "./scale9.js";
 import {
   facing,
   flatten,
-  inside,
   type Path,
   pointsOf,
   type ShapeLayer,
+  type Stroke,
   windingAt,
 } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
@@ -628,7 +628,7 @@ export function hitsPoint(
   if (pointer) {
     const probe = probeAt(x, y, root, quality);
     const [lx, ly] = apply(toLocal, probe.x, probe.y);
-    return drawnAt(d, lx, ly, probe, false) && !clippedAbove(d, probe);
+    return drawnAt(d, lx, ly, probe) && !clippedAbove(d, probe);
   }
 
   ask(halfEven(x), halfEven(y), root, quality);
@@ -701,7 +701,7 @@ export function hitsOwnLocal(d: DisplayObject, lx: number, ly: number, probe: Pr
   const hit =
     d instanceof TextObject
       ? inField(d, lx, ly) && (!d.mask || inMask(d.mask, probe))
-      : drawnAt(d, lx, ly, probe, false, false);
+      : drawnAt(d, lx, ly, probe, false);
 
   // What clips it is asked only of a hit: a pick tests every object under its
   // containers, and finding the mask layers over one walks its siblings.
@@ -733,7 +733,7 @@ function clippedAbove(d: DisplayObject, probe: Probe): boolean {
 /** Whether a mask or a scroll on `first` or above it leaves the probe out. */
 function clippedFrom(first: DisplayObject | null, probe: Probe): boolean {
   for (let p = first; p; p = p.parent) {
-    if (p.mask && !p.maskOf && !p.mask.encloses(p) && !inMask(p.mask, probe)) {
+    if (p.mask && !p.mask.encloses(p) && !inMask(p.mask, probe)) {
       return true;
     }
 
@@ -856,7 +856,7 @@ function answer(
   let hit: boolean;
   if (still && alone && d.mask === null && d.scroll === null && ownUnchanged(d)) {
     // The most asked of all, one thing where it was drawn, comes to the one question.
-    hit = ownAt(d, nx, ny, now, false);
+    hit = ownAt(d, nx, ny, now);
     if (hit) {
       pictureUnshown(d, sincePicture(d));
       hit = !clippedAbove(d, now);
@@ -917,9 +917,13 @@ function intoPicture(probe: Probe): boolean {
 
 /** `probe` in `d`'s own space, as `d` was drawn for one into the picture; null where there is no way there. */
 function locally(d: DisplayObject, probe: Probe): [number, number] | null {
-  const { root } = probe;
-  const toLocal = invert(intoPicture(probe) ? drawnToStage(d, root) : toStage(d, root));
+  const toLocal = invert(toProbed(d, probe));
   return toLocal && apply(toLocal, probe.x, probe.y);
+}
+
+/** Where `d` is in the space `probe` is in, as it was drawn for one into the picture. */
+function toProbed(d: DisplayObject, probe: Probe): Matrix {
+  return intoPicture(probe) ? drawnToStage(d, probe.root) : toStage(d, probe.root);
 }
 
 /**
@@ -957,7 +961,7 @@ function askedAt(
     return false;
   }
 
-  if (d.mask && !d.maskOf && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
+  if (d.mask && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
     return false;
   }
 
@@ -1045,7 +1049,7 @@ function ownAskedAt(
   const { drawn, now } = asked;
   // Flash finds a Bitmap and a TextLine where they are.
   if (d instanceof BitmapObject || (drawing === null && d instanceof TextLineObject)) {
-    return ownAt(d, nx, ny, now, false);
+    return ownAt(d, nx, ny, now);
   }
 
   const shape = drawing === null && d instanceof ShapeObject ? d : null;
@@ -1063,7 +1067,7 @@ function ownAskedAt(
   }
 
   if (state !== MOVED && state !== NEW) {
-    const hit = ownAt(d, x, y, drawn, false);
+    const hit = ownAt(d, x, y, drawn);
     if (hit) {
       pictureUnshown(d, state);
     }
@@ -1075,7 +1079,7 @@ function ownAskedAt(
   const boxed = r !== null && contains(r, nx, ny);
   const first = d.firstTest;
   if (state === MOVED) {
-    if (ownAt(d, x, y, drawn, false)) {
+    if (ownAt(d, x, y, drawn)) {
       return inBox(d);
     }
 
@@ -1093,7 +1097,7 @@ function ownAskedAt(
 
     const { x: px, y: py, root } = now;
     const [sx, sy] = root === null ? [px, py] : apply(toStage(root, null), px, py);
-    return ownAt(d, ...apply(back, sx, sy), now, false, first.shape) && inBox(d);
+    return ownAt(d, ...apply(back, sx, sy), now, first.shape) && inBox(d);
   }
 
   if (!boxed) {
@@ -1110,7 +1114,7 @@ function ownAskedAt(
     };
   }
 
-  return ownAt(d, nx, ny, now, false);
+  return ownAt(d, nx, ny, now);
 }
 
 /** Whether what `d` itself draws is what was last drawn; never of a text field, which is met by its box. */
@@ -1255,7 +1259,11 @@ function testedShape(d: DisplayObject, probe: Probe): ShapeCharacter | null {
   return d.blending ? d.shape : d.drawn();
 }
 
-/** Whether the probe is on `mask`'s fills, where it is: its lines clip nothing; a 3D mask's, all of it. */
+/**
+ * Whether the probe is in what `mask` covers, where it is, as Flash finds
+ * it: by how often the edges of all in the mask run around it, summed. A 3D
+ * mask covers all.
+ */
 function inMask(mask: DisplayObject, probe: Probe): boolean {
   // A 3D mask clips nothing, as Flash draws it.
   if (mask.space) {
@@ -1264,8 +1272,113 @@ function inMask(mask: DisplayObject, probe: Probe): boolean {
 
   // A script's, the mask as it was drawn too, whatever is in its box by now.
   const from = probeFor(mask, probe);
-  const at = locally(mask, from);
-  return at !== null && drawnAt(mask, ...at, from, true);
+  const m = toProbed(mask, from);
+  const toLocal = invert(m);
+  if (toLocal === null) {
+    return false;
+  }
+
+  const [x, y] = apply(toLocal, from.x, from.y);
+  return turnsIn(mask, x, y, from, flips(m) ? -1 : 1) !== 0;
+}
+
+/** Whether `m` turns what it is applied to over. */
+function flips(m: Matrix): boolean {
+  return m.a * m.d - m.b * m.c < 0;
+}
+
+/**
+ * How often the edges of all in a mask, `d` and what is in it, run around
+ * (x, y) in `d`'s space, one way on the screen against one the other
+ * (display/mask-shapes.ts); `way` is -1 where `d` is turned over there.
+ * What of it is hidden, masks or is scrolled out counts as the rest does.
+ */
+function turnsIn(d: DisplayObject, x: number, y: number, probe: Probe, way: number): number {
+  let turns = ownTurns(d, x, y, probe, way);
+  if (d instanceof Container) {
+    const pictured = intoPicture(probe);
+    for (const child of d.children) {
+      const place = pictured ? drawnPlace(child) : child.placed;
+      const toChild = invert(place);
+      if (toChild && !(child.space && hidden3D(child))) {
+        const [cx, cy] = apply(toChild, x, y);
+        turns += turnsIn(child, cx, cy, probe, flips(place) ? -way : way);
+      }
+    }
+  }
+
+  return turns;
+}
+
+/** turnsIn's, of what `d` itself draws. */
+function ownTurns(d: DisplayObject, x: number, y: number, probe: Probe, way: number): number {
+  if (d instanceof BitmapObject) {
+    return ownAt(d, x, y, probe) ? way : 0;
+  }
+
+  if (d instanceof StaticTextObject) {
+    return way * glyphTurns(d.definition, d.glyphs.glyphs, x, y);
+  }
+
+  const { drawing } = d;
+  if (!drawing) {
+    const shape = testedShape(d, probe);
+    // Paths let go of are read again only for a point near them (ownAt).
+    if (!shape || (shape instanceof TagShape && shape.mask.bounded && shape.outside(x, y))) {
+      return 0;
+    }
+
+    const contours = shape.mask.hits(() => toProbed(d, probe));
+    return way * turnsOf(contours, x, y);
+  }
+
+  const culled = drawing.culled && turnedOver(d, intoPicture(probe));
+  let turns = 0;
+  let lines = 0;
+  for (const layer of facing(drawing.layers, culled, drawing.version)) {
+    for (const { contours } of layer.fills) {
+      turns += turnsOf(contours, x, y);
+    }
+
+    for (const mesh of layer.meshes ?? []) {
+      turns += meshTurns(mesh.positions, x, y);
+    }
+
+    // drawPath's and drawTriangles' alone cover, wound one way on the screen however they are drawn.
+    for (const stroke of layer.strokes) {
+      if ((stroke.path || stroke.triangles) && onStroke(stroke, x, y)) {
+        lines++;
+      }
+    }
+  }
+
+  return way * turns - lines;
+}
+
+/** How often `contours` run around (x, y), summed. */
+function turnsOf(contours: readonly Path[], x: number, y: number): number {
+  let turns = 0;
+  for (const contour of contours) {
+    const box = boxOf(contour);
+    if (near(box, x, y, 0)) {
+      turns += windingAt(flatOf(contour, box).points, x, y);
+    }
+  }
+
+  return turns;
+}
+
+/** Whether (x, y) is on the line as `stroke` draws it. */
+function onStroke({ line, paths }: Stroke, x: number, y: number): boolean {
+  const half = Math.max(line.width / TWIPS, 1) / 2;
+  for (const path of paths) {
+    const box = boxOf(path);
+    if (near(box, x, y, half) && nearPolyline(flatOf(path, box).points, x, y, half, line)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /** Under no SWF's root, or a mask or in one: no shape test meets it. */
@@ -1314,28 +1427,19 @@ function underRoot(d: DisplayObject): boolean {
 
 /**
  * Whether (x, y), in `d`'s space, is on a fill or a line of `d` or of a
- * child, within the scroll and the masks that clip it. As a mask (`mask`)
- * its lines count for nothing and its own mask is not asked, so that two
- * masks of each other end.
+ * child, within the scroll and the masks that clip it.
  */
-function drawnAt(
-  d: DisplayObject,
-  x: number,
-  y: number,
-  probe: Probe,
-  mask: boolean,
-  children = true,
-): boolean {
+function drawnAt(d: DisplayObject, x: number, y: number, probe: Probe, children = true): boolean {
   const scroll = d.scroll;
   if (scroll && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
     return false;
   }
 
-  if (!mask && d.mask && !d.maskOf && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
+  if (d.mask && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
     return false;
   }
 
-  if (ownAt(d, x, y, probe, mask)) {
+  if (ownAt(d, x, y, probe)) {
     return true;
   }
 
@@ -1359,8 +1463,8 @@ function drawnAt(
       if (
         toChild &&
         !(child.space && hidden3D(child)) &&
-        !(clips && !mask && outsideLayers(clips, n, probe)) &&
-        drawnAt(child, ...apply(toChild, x, y), probe, mask)
+        !(clips && outsideLayers(clips, n, probe)) &&
+        drawnAt(child, ...apply(toChild, x, y), probe)
       ) {
         return true;
       }
@@ -1379,7 +1483,6 @@ function ownAt(
   x: number,
   y: number,
   probe: Probe,
-  mask: boolean,
   shape = testedShape(d, probe),
 ): boolean {
   // A Bitmap is hit, and masks, over its whole rectangle, transparent pixels and all.
@@ -1389,11 +1492,10 @@ function ownAt(
   }
 
   if (d instanceof StaticTextObject) {
-    return hitsGlyph(d.definition, d.glyphs.glyphs, x, y, mask);
+    return hitsGlyph(d.definition, d.glyphs.glyphs, x, y);
   }
 
-  // Device text contributes no stencil coverage. Its children can still mask.
-  if (!mask && d instanceof TextLineObject && contains(d.line.bounds, x, y)) {
+  if (d instanceof TextLineObject && contains(d.line.bounds, x, y)) {
     return true;
   }
 
@@ -1405,11 +1507,9 @@ function ownAt(
     : (shape?.layers ?? []);
   // A 9-slice is hit where it is drawn, its layers as the renderer moves them, and only within
   // its own bounds as drawn unsliced: adl misses an owner's fill that a wider child stretched
-  // past them. A mask is not sliced.
+  // past them.
   const own =
-    layers.length > 0 && !mask && (d.scale9Grid || d.parent?.scale9Grid)
-      ? sliceFor(d, pictured)
-      : null;
+    layers.length > 0 && (d.scale9Grid || d.parent?.scale9Grid) ? sliceFor(d, pictured) : null;
   if (own) {
     const r = ownBounds(d, true);
     layers =
@@ -1426,36 +1526,19 @@ function ownAt(
     for (const { contours, winding } of layer.fills) {
       // Inside by the fill's rule: its contours' turns around the point sum to
       // an odd number for even-odd, to other than 0 for non-zero.
-      let turns = 0;
-      for (const contour of contours) {
-        const box = boxOf(contour);
-        if (!near(box, x, y, 0)) {
-          continue;
-        }
-
-        turns += windingAt(flatOf(contour, box).points, x, y);
-      }
-
+      const turns = turnsOf(contours, x, y);
       if (winding === "nonZero" ? turns !== 0 : turns % 2 !== 0) {
         return true;
       }
     }
 
-    if (layer.meshes?.some((mesh) => inMesh(mesh.positions, x, y))) {
+    if (layer.meshes?.some((mesh) => meshTurns(mesh.positions, x, y, true) !== 0)) {
       return true;
     }
 
-    if (mask) {
-      continue;
-    }
-
-    for (const { line, paths } of layer.strokes) {
-      const half = Math.max(line.width / TWIPS, 1) / 2;
-      for (const path of paths) {
-        const box = boxOf(path);
-        if (near(box, x, y, half) && nearPolyline(flatOf(path, box).points, x, y, half, line)) {
-          return true;
-        }
+    for (const stroke of layer.strokes) {
+      if (onStroke(stroke, x, y)) {
+        return true;
       }
     }
   }
@@ -1480,20 +1563,25 @@ function turnedOver(d: DisplayObject, drawn: boolean): boolean {
   return turned;
 }
 
-/** Whether (x, y) is in any of the triangles, three points of `positions` each. */
-function inMesh(positions: Float32Array, x: number, y: number): boolean {
+/**
+ * How often the triangles, three points of `positions` each, run around
+ * (x, y), summed; with `any` those of the first that does.
+ */
+function meshTurns(positions: Float32Array, x: number, y: number, any = false): number {
+  let turns = 0;
   const triangle = [0, 0, 0, 0, 0, 0];
   for (let i = 0; i < positions.length; i += 6) {
     for (let k = 0; k < 6; k++) {
       triangle[k] = positions[i + k];
     }
 
-    if (inside(triangle, x, y)) {
-      return true;
+    turns += windingAt(triangle, x, y);
+    if (any && turns !== 0) {
+      break;
     }
   }
 
-  return false;
+  return turns;
 }
 
 /** Whether `d` or a 3D object above it has a corner behind the eye, so that none of `d` is drawn. */

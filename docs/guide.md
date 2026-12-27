@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.72"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.73"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.72";
+import { configure } from "https://unpkg.com/swf2es@0.1.73";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -101,38 +101,41 @@ and call `load()` after configuration, as in the
 use `cache="false"` on the element.
 
 See [page-wide configuration](#page-wide-configuration) for more options,
-and [Stage3D](#stage3d) to give SWFs a Context3D.
+and [Stage3D](#stage3d) to turn it off or give it a backend of your own.
 
 ### Replace existing Flash embeds
 
-For a page with Flash `<object>` or `<embed>` tags, use this in
-`player.js` instead of creating a player yourself:
+For a page with Flash `<object>` or `<embed>` tags, or one that writes
+them with swfobject, add this at the top of its `<head>`, before the
+page's own scripts:
 
-```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.72";
+```html title="index.html"
+<!-- Makes the page find Flash Player installed -->
+<script src="https://unpkg.com/swf2es@0.1.73/dist/plugin.js" crossorigin></script>
 
-configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
+<script type="module">
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.73";
 
-// Replace Flash tags now and as the page adds more.
-const stop = watchFlash();
+  configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
+
+  // Replace Flash tags now and as the page adds more.
+  watchFlash();
+</script>
 ```
 
-Call `stop()` to stop watching for changes. `replaceFlash()` replaces
-only the Flash tags already on the page. See
-[replacing Flash tags](#replace-the-flash-tags-on-an-existing-page) for
-plug-in detection and other options.
+See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
+for iframes, sockets and other options.
 
 ### Pin the version
 
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.72`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.73`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
-workers, and Stage3D's code only on a page that configures it, its backend
-only once a SWF asks for a context.
+workers, and Stage3D's backend once a SWF asks for a context.
 
 ### Content-Security-Policy
 
@@ -696,33 +699,35 @@ movie.frameListener = (stats) => {
 ```
 
 `movie.wasmMemory` reports compiler/native Wasm memory, and `movie.gl`
-exposes the rendering context. With Stage3D on, a SWF's first context moves
+exposes the rendering context. A SWF's first Stage3D context moves
 the stage onto a new canvas and context, so read `movie.gl` again rather
 than keep it. See the [web embedding reference](architecture/web.md#frame-statistics)
 for timing and memory accounting details.
 
 ### Stage3D
 
-SWFs get no Context3D unless the page turns Stage3D on: without it,
-`requestContext3D` reports ErrorEvent #3702, as Flash did without a GPU.
+SWFs that ask for a Context3D get one, on the built-in WebGL 2 backend.
+Up to 0.1.73 a page had to turn Stage3D on, with
+`configure({ stage3D: true })`.
 
-#### Turn it on
-
-```js
-import { configure } from "https://unpkg.com/swf2es@0.1.72";
-
-configure({ stage3D: true });
-```
-
-`true` uses the built-in WebGL 2 backend, and loads no backend until a SWF
-asks for one: the backend loads at the SWF's first `requestContext3D`, from
-the same build and version as the element (a chunk of the browser build, or
-a dynamic import of `@swf2es/context3d` for a bundled `@swf2es/web`), and a
-SWF that never asks plays exactly as with Stage3D off. `false` or `null`
-turns it off again for the SWFs loaded after.
+The backend loads at a SWF's first `requestContext3D`, from the same build
+and version as the element (a chunk of the browser build, or a dynamic
+import of `@swf2es/context3d` for a bundled `@swf2es/web`). A SWF that
+never asks plays exactly as with Stage3D off.
 
 Stage3D needs WebGL 2. A backend that fails to load leaves Stage3D
 unavailable for that movie.
+
+#### Turn it off
+
+```js
+import { configure } from "https://unpkg.com/swf2es@0.1.73";
+
+configure({ stage3D: false });
+```
+
+`requestContext3D` then reports ErrorEvent #3702, as Flash did without a
+GPU, and a SWF that can also draw without Stage3D does so.
 
 #### Create the WebGL2 backend
 
@@ -730,7 +735,7 @@ To configure the canvases or the backend yourself, give `stage3D` a
 surface factory instead. It supplies a canvas and Context3D backend for
 each context; the player releases it on disposal or stop. A bundled page
 that writes its own factory installs the backend alongside the web package
-(`stage3D: true` needs only `@swf2es/web`, which depends on it):
+(the built-in backend needs only `@swf2es/web`, which depends on it):
 
 ```sh
 npm install @swf2es/web @swf2es/context3d
@@ -768,7 +773,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.72/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.73/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -881,8 +886,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.72`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.72 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.73`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.73 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -920,57 +925,57 @@ pass messages, and sharing throws an error that says so
 
 ## Replace the Flash tags on an existing page
 
-```js
-import { configure, watchFlash } from "@swf2es/web";
-
-// Each Flash <object>/<embed> becomes a <swf2es-player> with its params, now and as the
-// page adds more, until stop(). replaceFlash() does it once, for the tags there now.
-const stop = watchFlash();
-```
-
-Many old pages look for Flash before they write a Flash tag, swfobject
-among them, and write "Flash Player required" in its place when they find
-none. So `watchFlash` also lists Flash Player's plug-in in
-`navigator.plugins`, after the browser's own: "Shockwave Flash" with the
-description "Shockwave Flash 32.0 r0", the version `Capabilities.version`
-reports, and its MIME types `application/x-shockwave-flash` and
-`application/futuresplash` in `navigator.mimeTypes`. It does by default,
-as it swaps the tags such a page writes later;
-`watchFlash(document, { plugin: false })` leaves it out. `replaceFlash`
-does not by default, as it swaps only the tags there now, and a page that
-looked later would write tags nothing swaps;
-`replaceFlash(document, { plugin: true })` lists it.
-`installFlashPlugin()` lists it alone. Where a browser will not have
-`navigator.plugins` replaced, the plug-in is named on its own listing
-(`navigator.plugins["Shockwave Flash"]`, `namedItem`), which is what
-detection scripts ask, but not counted in its `length`, as the browser
-will not index it. There is no `ActiveXObject`: old scripts take a page
-that has one for Internet Explorer's, which no page now is, and every
-detection script asks `navigator` first.
-
-A page's script that looks as it loads runs before any module does, so
-before `watchFlash`. On such a page, load the browser build's
-`dist/plugin.js`, a classic script that only lists the plug-in, before
-the page's scripts (`crossorigin` lets it load on a cross-origin isolated
-page whose policy is `require-corp`, too):
+Add this at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.72/dist/plugin.js" crossorigin></script>
-<script src="swfobject.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.73/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.72";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.73";
 
+  configure({
+    // Only for a SWF that opens sockets: your own WebSocket relay.
+    socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
+  });
   watchFlash();
 </script>
 ```
 
-A bundler's output, where that is a classic script loaded before the
-page's, can call `installFlashPlugin` from `@swf2es/web/plugin`, which
-imports nothing else. Each frame has a `navigator` of its own: detection
-in an `<iframe>` needs `plugin.js` loaded in that frame.
+| | What it does |
+| --- | --- |
+| `dist/plugin.js` | The page finds Flash Player 32 installed. Without it, a page that checks for Flash as it loads, as swfobject does, shows "Flash Player required" and writes no Flash tag. |
+| `watchFlash()` | Each Flash `<object>` and `<embed>` becomes a `<swf2es-player>` with its parameters, `id`, `name` and `class`, now and as the page adds more. Returns a function that stops it. It lists the plug-in too, for checks made later. |
+| `replaceFlash()` | The same once, for the tags there now. Returns the players made. Lists the plug-in only with `replaceFlash(document, { plugin: true })`. |
+| `installFlashPlugin()` | Lists the plug-in alone, as `plugin.js` does. |
 
-Pass `plugin: false` where a page's scripts would do worse for finding
-Flash:
+- **`plugin.js` comes first.** It is a classic script, so it runs before
+  the scripts after it. A module runs only once the page has been read,
+  which is too late for such a check.
+- **Each iframe needs both scripts** in its own page. `watchFlash` does not
+  look into frames, and each has a `navigator` of its own.
+- **`configure` comes before `watchFlash`.** See
+  [page-wide configuration](#page-wide-configuration) for its options.
+- **Find a player by its `id`** when the page's scripts need it, as
+  `document.getElementById("game")`. What swfobject's callback gives as
+  `ref` is the tag it wrote, which is no longer in the page.
+- With a bundler, import from `@swf2es/web`, and call `installFlashPlugin`
+  from `@swf2es/web/plugin`, which imports nothing else, in a classic
+  script loaded before the page's.
+
+The plug-in listed is "Shockwave Flash" with the description "Shockwave
+Flash 32.0 r0", the version `Capabilities.version` reports, after the
+browser's own in `navigator.plugins`, and its MIME types
+`application/x-shockwave-flash` and `application/futuresplash` in
+`navigator.mimeTypes`. Where a browser will not have `navigator.plugins`
+replaced, the plug-in is named on its own listing
+(`navigator.plugins["Shockwave Flash"]`, `namedItem`), which is what
+detection scripts ask, but not counted in its `length`, as the browser
+will not index it. There is no `ActiveXObject`: old scripts take a page
+that has one for Internet Explorer's, which no page now is, and every
+detection script asks `navigator` first. `crossorigin` lets `plugin.js`
+load on a cross-origin isolated page whose policy is `require-corp`, too.
+
+Leave `plugin.js` out and call `watchFlash(document, { plugin: false })`
+where a page's scripts would do worse for finding Flash:
 
 - libraries that prefer Flash where they detect it pick their SWF over
   the HTML5 path that works: SoundManager 2 with `preferFlash`, the Flash
@@ -2399,6 +2404,11 @@ configure({
   // or a function: (host, port) => `wss://relay.example/${host}/${port}`, null to refuse
 });
 ```
+
+An entry of a list is used for exactly its host and port, except that
+`localhost` and `127.0.0.1` stand for each other. A socket that the list
+has no entry for is refused, and the console says which host and port it
+asked for.
 
 A player you set up yourself takes `socket:` from
 `webSocketSocketHost(urlFor)` (`@swf2es/player-hosts/websocket`). In node,

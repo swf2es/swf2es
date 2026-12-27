@@ -2,9 +2,9 @@
 // frame's filter records (../filters.ts), which the player writes for the
 // WebGL backend's passes, translated into the parameters of native's
 // kernels, one texel per output pixel. The records keep the floats the GPU reads.
-// A layer keeps that precision for a colour matrix and alternates blur
-// axes between passes. BitmapData.applyFilter uses different rounding
-// and pass order, even when both filters see the same pixels.
+// A layer keeps that precision for a colour matrix and an offset, where
+// BitmapData.applyFilter rounds otherwise, even when both filters see the
+// same pixels. Their blurs run alike, all passes across before any down.
 import type { BitmapKernel, BitmapRect, BitmapSource, LayerFilter } from "@swf2es/native/render";
 import {
   BEVEL,

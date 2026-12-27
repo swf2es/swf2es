@@ -1,8 +1,8 @@
-//! BitmapData and display filters on the CPU. Both truncate after each
-//! blur pass. BitmapData groups the passes by axis, samples offsets with
-//! fixed weights and masks premultiplied colours. Display filters keep
-//! the stage's pass order and layer blend (glowReference). The filters
-//! share the running sums, with integer reciprocals only where exact.
+//! BitmapData and display filters on the CPU. Both run all passes across
+//! before any down and truncate after each. BitmapData samples offsets
+//! with fixed weights and masks premultiplied colours. Display filters
+//! keep the stage's layer blend (glowReference). The filters share the
+//! running sums, with integer reciprocals only where exact.
 const std = @import("std");
 const color = @import("color.zig");
 const blend = @import("pixels.zig");
@@ -36,7 +36,7 @@ pub const Flags = packed struct(u32) {
     type_outer: bool = false,
     /// The reads blur 255 less the alpha, as an inner glow blurs what the source leaves.
     invert: bool = false,
-    /// BitmapData.applyFilter's runs and colour mask. The stage uses
+    /// BitmapData.applyFilter's offsets and colour mask. The stage uses
     /// the layer blend matched against the display renderer.
     bitmap: bool = false,
     unused: u25 = 0,
@@ -283,8 +283,9 @@ fn runY(plane: []u8, pending: []u8, w: usize, h: usize, box: Box, sums: []i32) v
     @memcpy(tail[pending.len - split ..], pending[0..split]);
 }
 
-/// Truncation after each pass makes grouping observable at quality two and up.
-fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32, grouped: bool) Error!void {
+/// Truncation after each pass makes grouping observable at quality two and up:
+/// all of one axis first, as Flash has it.
+fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, blur_y: f64, quality: u32) Error!void {
     const bx = Box.of(blur_x);
     const by = Box.of(blur_y);
     if (quality == 0 or w == 0 or h == 0 or (bx == null and by == null)) return;
@@ -300,19 +301,12 @@ fn blur(gpa: std.mem.Allocator, plane: []u8, w: usize, h: usize, blur_x: f64, bl
     const sums = scratch[columns..sums_end];
     const pending = std.mem.sliceAsBytes(scratch[sums_end..])[0..bytes];
 
-    if (grouped) {
-        if (bx) |b| {
-            for (0..quality) |_| runX(plane, w, h, b, line);
-        }
-        if (by) |b| {
-            for (0..quality) |_| runY(plane, pending, w, h, b, sums);
-        }
-        return;
+    if (bx) |b| {
+        for (0..quality) |_| runX(plane, w, h, b, line);
     }
 
-    for (0..quality) |_| {
-        if (bx) |b| runX(plane, w, h, b, line);
-        if (by) |b| runY(plane, pending, w, h, b, sums);
+    if (by) |b| {
+        for (0..quality) |_| runY(plane, pending, w, h, b, sums);
     }
 }
 
@@ -412,10 +406,11 @@ fn axis(pixels: []u32, w: usize, h: usize, b: Box, quality: u32, clamp: bool, sc
     }
 }
 
-pub const BlurMode = enum(u32) { stage, expanded, clamped, _ };
+/// What the runs read past the pixels: nothing, or their edges again.
+pub const BlurMode = enum(u32) { expanded, clamped, _ };
 
-/// The display filter alternates its axes. BitmapData.applyFilter does
-/// all horizontal runs first, truncating between runs even on one axis.
+/// All horizontal runs before any vertical one, truncating between runs
+/// even on one axis.
 pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams, mode: BlurMode) Error!void {
     const bx = Box.of(p.blur_x);
     const by = Box.of(p.blur_y);
@@ -424,12 +419,8 @@ pub fn blurPixels(gpa: std.mem.Allocator, pixels: []u32, p: *const BlurParams, m
     const ny = if (by) |b| p.h + 2 * (b.full + 1) else 0;
     const scratch = try gpa.alloc(u32, 2 * @max(nx, ny));
     defer gpa.free(scratch);
-    const groups = if (mode == .stage) p.quality else 1;
-    const runs = if (mode == .stage) 1 else p.quality;
-    for (0..groups) |_| {
-        if (bx) |b| axis(pixels, p.w, p.h, b, runs, mode == .clamped, scratch, true);
-        if (by) |b| axis(pixels, p.w, p.h, b, runs, mode == .clamped, scratch, false);
-    }
+    if (bx) |b| axis(pixels, p.w, p.h, b, p.quality, mode == .clamped, scratch, true);
+    if (by) |b| axis(pixels, p.w, p.h, b, p.quality, mode == .clamped, scratch, false);
 }
 
 /// BitmapData truncates three of the four products to 8.8 and uses the
@@ -877,7 +868,7 @@ pub fn layer(gpa: std.mem.Allocator, pixels: []u32, reads: []const []u8, p: *con
         }
 
         const r = p.read[k];
-        try blur(gpa, plane, r.rw, r.rh, p.blur_x, p.blur_y, p.quality, p.flags.bitmap);
+        try blur(gpa, plane, r.rw, r.rh, p.blur_x, p.blur_y, p.quality);
     }
 
     var moved: [2][]u8 = .{ &.{}, &.{} };
@@ -924,7 +915,7 @@ test "runs along y give what runs along x give the plane turned" {
     for (0..7) |y| for (0..5) |x| try std.testing.expectEqual(rows[y * 5 + x], turned[x * 7 + y]);
 }
 
-test "stage blur retains the alternating single-channel runs" {
+test "a pixel's channels blur together as each does alone" {
     const allocator = std.testing.allocator;
     const w = 23;
     const h = 29;
@@ -935,11 +926,11 @@ test "stage blur retains the alternating single-channel runs" {
     for ([_]f64{ 1.09375, 1.3, 2.4, 3.125, 4, 9, 16.125, 64, 254.5 }) |size| {
         var pixels = input;
         const params: BlurParams = .{ .w = w, .h = h, .quality = 3, .pixels = 0, .blur_x = size, .blur_y = 5.5 };
-        try blurPixels(allocator, &pixels, &params, .stage);
+        try blurPixels(allocator, &pixels, &params, .expanded);
         var plane: [w * h]u8 = undefined;
         inline for (.{ 24, 16, 8, 0 }) |shift| {
             for (&plane, input) |*value, px| value.* = @truncate(px >> shift);
-            try blur(allocator, &plane, w, h, size, params.blur_y, params.quality, false);
+            try blur(allocator, &plane, w, h, size, params.blur_y, params.quality);
             for (plane, pixels) |value, px| try std.testing.expectEqual(value, @as(u8, @truncate(px >> shift)));
         }
     }
@@ -962,7 +953,7 @@ test "a bitmap blur needs two lines of scratch" {
     const params: BlurParams = .{ .w = 64, .h = 128, .quality = 3, .pixels = 0, .blur_x = 4, .blur_y = 8 };
     var space: [2 * (128 + 8) * 4]u8 align(4) = undefined;
     var buffer = std.heap.FixedBufferAllocator.init(&space);
-    try blurPixels(buffer.allocator(), &pixels, &params, .stage);
+    try blurPixels(buffer.allocator(), &pixels, &params, .expanded);
     try std.testing.expectEqual(@as(u32, 0xff224488), pixels[64 * 64 + 32]);
 }
 

@@ -17,6 +17,7 @@ import {
   isSharedBitmap,
   type Library,
 } from "../display/timeline.js";
+import { decodeJpegXr, isJpegXr } from "./jpegxr.js";
 
 /**
  * When a SWF's images are decoded: "load", all of them as the SWF loads,
@@ -470,8 +471,11 @@ function dropTag(definition: TagImage): void {
   }
 }
 
+/** The formats of an image file Flash loads, as its contentType has them after "image/". */
+export type ImageFileFormat = "jpeg" | "png" | "gif" | "jpegxr";
+
 /** An image file's format by its signature, as Flash sniffs a load's: null for none it shows. */
-export function imageFormat(data: Uint8Array): "jpeg" | "png" | "gif" | null {
+export function imageFormat(data: Uint8Array): ImageFileFormat | null {
   if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
     return "jpeg";
   }
@@ -480,21 +484,28 @@ export function imageFormat(data: Uint8Array): "jpeg" | "png" | "gif" | null {
     return "png";
   }
 
-  return data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x38
-    ? "gif"
-    : null;
+  if (data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x38) {
+    return "gif";
+  }
+
+  return isJpegXr(data) ? "jpegxr" : null;
 }
 
 /**
  * The pixels of an image file a load brought, a JPEG opaque and a PNG's or
  * GIF's alpha its own; null where the decoder cannot read it, or there is
- * none.
+ * none. No browser reads JPEG XR: the player decodes it itself, whatever
+ * decoder the host has.
  */
 export async function decodeImageFile(
   data: Uint8Array,
-  format: "jpeg" | "png" | "gif",
+  format: ImageFileFormat,
   decode: ImageDecode | null,
 ): Promise<BitmapPixels | null> {
+  if (format === "jpegxr") {
+    return decode === null ? null : decodeJpegXr(data);
+  }
+
   const image = decode === null ? null : await decode(data, format).catch(() => null);
   if (image === null || image.width === 0 || image.height === 0) {
     return null;

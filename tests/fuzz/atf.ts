@@ -10,8 +10,12 @@
 //     need, within the texture's levels and faces;
 //   - leave the module working: a fixture decodes right after.
 //
+// A Loader takes whatever JPEG XR file it is given, too: malformed ones,
+// cut short, bytes changed in their directory or codestream, or of another
+// pixel format or size, are refused or decode to their size's bytes.
+//
 // The seeds are tests/context3d/atf's fixtures, and the same with the old
-// header. The generator is seeded, so a run repeats exactly:
+// header, and files jxrEncode writes. The generator is seeded, so a run repeats exactly:
 //
 //   node tests/fuzz/atf.ts [cases, 2000] [seed, 1]
 import { readdirSync, readFileSync } from "node:fs";
@@ -19,6 +23,10 @@ import {
   AtfError,
   atfEncoding,
   decodeAtf,
+  decodeJxrFile,
+  JXR_420,
+  JXR_444,
+  jxrEncode,
   jxrTraps,
   readAtfHeader,
 } from "../../packages/native/dist/atf/index.js";
@@ -202,12 +210,51 @@ for (let n = 0; n < caseCount; n++) {
   }
 }
 
+const files = [false, true].flatMap((alpha) =>
+  [0, 40].map((quantization) =>
+    jxrEncode(
+      Uint32Array.from({ length: 40 * 24 }, (_, i) => (alpha ? (i % 256) << 24 : 0xff000000) | i),
+      40,
+      24,
+      { alpha, quantization, subsampling: alpha ? JXR_444 : JXR_420, trimFlexBits: 0 },
+    ),
+  ),
+);
+let filesDecoded = 0;
+const fileCases = caseCount >> 1;
+for (let n = 0; n < fileCases; n++) {
+  let file = files[below(files.length)].slice();
+  // The directory and the pixel format's GUID are the first 90 bytes, the codestream's headers follow.
+  const from = [0, 74, 90, 90][below(4)];
+  const to = [90, 90, 140, file.length][below(4)];
+  for (let i = below(4); i >= 0; i--) {
+    file[Math.min(from + below(Math.max(1, to - from)), file.length - 1)] = below(256);
+  }
+
+  if (below(4) === 0) {
+    file = file.slice(0, below(file.length));
+  }
+
+  const image = decodeJxrFile(file);
+  if (image !== null) {
+    filesDecoded++;
+    if (image.pixels.length !== image.width * image.height * 4) {
+      failures.push(`file ${n}: ${image.width} by ${image.height} of ${image.pixels.length} bytes`);
+    }
+  }
+
+  if (n % 50 === 0 && decodeJxrFile(files[below(files.length)])?.width !== 40) {
+    failures.push(`file ${n}: a file no longer decodes`);
+  }
+}
+
 if (jxrTraps() !== 0) {
   failures.push(`${jxrTraps()} JPEG XR decodes trapped`);
 }
 
 console.log(
-  `atf fuzz: ${caseCount} cases from seed ${seed}, ${decoded} decoded, ${refused} refused`,
+  `atf fuzz: ${caseCount} cases from seed ${seed}, ${decoded} decoded, ${refused} refused; ` +
+    `${fileCases} JPEG XR files, ${filesDecoded} decoded`,
 );
 if (failures.length) {
   console.log(failures.slice(0, 20).join("\n"));

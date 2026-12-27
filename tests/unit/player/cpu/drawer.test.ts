@@ -1257,6 +1257,49 @@ b.draw(this); trace(px(b, 15, 10));`);
   drawer.destroy();
 });
 
+test("a filtered clip's draw reads back the pixels applyFilter gives, as Flash's does", async () => {
+  // Flash Player's alphas at (4, 8), (5, 8) and (8, 8), whether (4, 8) is hit at a threshold of 1,
+  // and the bounds of all that is not clear. Two passes across and down in turn, not all across
+  // first, left 2 (a blur 1) at (4, 8).
+  const flash = {
+    glow: ["0,0,126 false 7,1,18,14", "0,12,126 false 5,0,22,16", "10,26,126 true 3,0,26,16"],
+    blur: ["0,0,63 false 7,1,18,14", "0,6,63 false 5,0,22,16", "5,13,63 true 3,0,26,16"],
+  };
+  const { lines, drawer, player } = await avm1Play(`
+this.createEmptyMovieClip("art", 30);
+art.beginFill(0x228844, 100);
+art.moveTo(10, 4); art.lineTo(22, 4); art.lineTo(22, 12); art.lineTo(10, 12); art.endFill();
+var plain = new flash.display.BitmapData(32, 16, true, 0);
+plain.draw(art);
+function show(b) {
+  var r = b.getColorBoundsRect(0xff000000, 0, false);
+  var alphas = [b.getPixel32(4, 8) >>> 24, b.getPixel32(5, 8) >>> 24, b.getPixel32(8, 8) >>> 24];
+  var hit = b.hitTest(new flash.geom.Point(0, 0), 1, new flash.geom.Point(4, 8));
+  trace(alphas.join(",") + " " + hit + " " + [r.x, r.y, r.width, r.height].join(","));
+}
+function both(filter) {
+  var drawn = new flash.display.BitmapData(32, 16, true, 0);
+  art.filters = [filter];
+  drawn.draw(art);
+  show(drawn);
+  var applied = new flash.display.BitmapData(32, 16, true, 0);
+  applied.applyFilter(plain, plain.rectangle, new flash.geom.Point(0, 0), filter);
+  show(applied);
+}
+for (var quality = 1; quality <= 3; quality++) {
+  both(new flash.filters.GlowFilter(0x00ff00, 1, 6, 6, 2, quality, false, false));
+  both(new flash.filters.BlurFilter(6, 6, quality));
+}`);
+  assert.deepEqual(
+    lines,
+    [0, 1, 2].flatMap((k) => [flash.glow[k], flash.glow[k], flash.blur[k], flash.blur[k]]),
+  );
+  assert.equal(drawer.unsupported, 0);
+  assert.equal(drawer.refused, 0);
+  player.destroy();
+  drawer.destroy();
+});
+
 test("a mask keeps AVM1's draw to the pixels it covers", async () => {
   const { lines, drawer, player } = await avm1Play(`${px}this.createEmptyMovieClip("m", 9);
 m.beginFill(0); m.moveTo(12, 7); m.lineTo(20, 7); m.lineTo(20, 15); m.lineTo(12, 15); m.endFill();

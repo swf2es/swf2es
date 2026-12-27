@@ -8,7 +8,14 @@ import {
   paddingCap,
 } from "../../../../packages/player/dist/display/filters.js";
 import { needsBitmapEdges, planFilters } from "../../../../packages/player/dist/scene/filters.js";
-import { BLUR, COLOR_MATRIX, CONVOLUTION, GLOW } from "../../../../packages/render/dist/index.js";
+import {
+  BEVEL,
+  BLUR,
+  COLOR_MATRIX,
+  CONVOLUTION,
+  GLOW,
+  GRADIENT,
+} from "../../../../packages/render/dist/index.js";
 
 test("filters pad by their reach at the units a stage pixel, each inset by those after it", () => {
   const blur = { ...filterDefaults("blur"), blurX: 8, blurY: 4, quality: 2 };
@@ -60,6 +67,20 @@ test("blurs drawn outside the object pad as far as adl's bitmap of them on the s
   assert.deepEqual(padding("glow", { blurX: 4, blurY: 4, inner: true }), [2, false]);
   assert.deepEqual(padding("bevel", {}), [6, false]);
   assert.deepEqual(padding("colorMatrix", {}), [0, true]);
+});
+
+test("a filter's box is as wide as applyFilter's, its ends in whole parts of a pixel", () => {
+  const widths = (kind: FilterKind, blurX: number, blurY: number) => {
+    const plan = planFilters([{ ...filterDefaults(kind), blurX, blurY }], 1);
+    assert.ok(plan);
+    return [plan.passes[0].kind, ...plan.passes[0].values.slice(0, 2)];
+  };
+
+  // Ends in 64ths under 2, in 32nds under 4, and so on to whole pixels from 64, as Flash draws.
+  assert.deepEqual(widths("blur", 3.3, 17.3), [BLUR, 3.25, 17]);
+  assert.deepEqual(widths("glow", 6, 64), [GLOW, 6, 63]);
+  assert.deepEqual(widths("bevel", 1.5, 40.5), [BEVEL, 1.5, 40]);
+  assert.deepEqual(widths("gradientGlow", 1, 255), [GRADIENT, 0, 255]);
 });
 
 test("a colour matrix maps the object grown by the filters before it, as far in from the layer's sides", () => {

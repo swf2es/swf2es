@@ -382,7 +382,7 @@ function blurFilter(
   const down = blurShrink(blurY, quality, 1, texels);
   if (across === 1 && down === 1) {
     const out = plan.slot(width, height);
-    boxRuns(plan, input, width, height, out, blurX, blurY, quality, texels, texels);
+    boxRuns(plan, input, width, height, out, blurX, blurY, quality, texels, texels, false);
     return out;
   }
 
@@ -397,6 +397,7 @@ function blurFilter(
     texels,
     across,
     down,
+    false,
   );
   const out = plan.slot(width, height);
   readBlurred(plan.pass(READ_BACK_PASS, input, width, height, out, width, height), blurred);
@@ -430,6 +431,7 @@ function glow(
     texels,
     across,
     down,
+    v[at + 11] > 0.5,
   );
   const out = plan.slot(width, height);
   readBlurred(plan.pass(GLOW_PASS, input, width, height, out, width, height), blurred);
@@ -453,7 +455,19 @@ function bevel(
   height: number,
 ): number {
   const texels = plan.resolution * v[at + 3];
-  const blurred = blurredOf(plan, input, width, height, v[at], v[at + 1], v[at + 2], texels, 1, 1);
+  const blurred = blurredOf(
+    plan,
+    input,
+    width,
+    height,
+    v[at],
+    v[at + 1],
+    v[at + 2],
+    texels,
+    1,
+    1,
+    false,
+  );
   const out = plan.slot(width, height);
   readBlurred(plan.pass(BEVEL_PASS, input, width, height, out, width, height), blurred);
   plan.uniformFrom("uHighlight", FLOATS, v, at + 4, 3);
@@ -479,7 +493,19 @@ function gradient(
 ): number {
   const units = v[at + 3];
   const texels = plan.resolution * units;
-  const blurred = blurredOf(plan, input, width, height, v[at], v[at + 1], v[at + 2], texels, 1, 1);
+  const blurred = blurredOf(
+    plan,
+    input,
+    width,
+    height,
+    v[at],
+    v[at + 1],
+    v[at + 2],
+    texels,
+    1,
+    1,
+    false,
+  );
   const out = plan.slot(width, height);
   const pass = plan.pass(GRADIENT_PASS, input, width, height, out, width, height);
   readBlurred(pass, blurred);
@@ -732,8 +758,8 @@ function readBlurred(pass: FilterPass, blurred: Blurred | null): void {
 
 /**
  * The box's runs over `input`'s frame into a new slot, `across` times
- * narrower and `down` times lower (blurShrink); null where no run would
- * change it.
+ * narrower and `down` times lower (blurShrink), rounded up where `up`;
+ * null where no run would change it.
  */
 function blurredOf(
   plan: FilterPlan,
@@ -746,6 +772,7 @@ function blurredOf(
   texels: number,
   across: number,
   down: number,
+  up: boolean,
 ): Blurred | null {
   if (!(quality > 0 && (blurX > 1 || blurY > 1))) {
     return null;
@@ -763,7 +790,7 @@ function blurredOf(
   }
 
   const out = plan.slot(w, h);
-  boxRuns(plan, source, w, h, out, blurX, blurY, quality, texels / across, texels / down);
+  boxRuns(plan, source, w, h, out, blurX, blurY, quality, texels / across, texels / down, up);
   blurredScratch.slot = out;
   blurredScratch.across = across;
   blurredScratch.down = down;
@@ -774,10 +801,12 @@ function blurredOf(
 const blurredScratch: Blurred = { slot: 0, across: 1, down: 1 };
 
 /**
- * The box's runs over slot `input`'s frame into slot `output`'s, through
- * slots between them, the second only where a third run needs one:
+ * The box's runs over slot `input`'s frame into slot `output`'s, all across
+ * before any down, as Flash runs them on the stage and in a draw as in
+ * applyFilter: each is truncated to bytes, so another order gives other
+ * pixels. Through slots between them, the second only where a third run needs one:
  * `texelsX` and `texelsY` to a stage pixel each way, which the blur is in,
- * each step a texel of the input.
+ * each step a texel of the input. Rounded up rather than truncated where `up`.
  */
 function boxRuns(
   plan: FilterPlan,
@@ -790,6 +819,7 @@ function boxRuns(
   quality: number,
   texelsX: number,
   texelsY: number,
+  up: boolean,
 ): void {
   const step = 1 / plan.resolution;
   const across = blurX > 1;
@@ -799,6 +829,7 @@ function boxRuns(
     plan.pass(BOX_PASS, input, width, height, output, width, height);
     plan.uniform("uDirection", 2, 1, 0);
     plan.uniform("uWidth", 1, 1);
+    plan.uniform("uUp", 1, up ? 1 : 0);
     return;
   }
 
@@ -808,13 +839,15 @@ function boxRuns(
   for (let k = 0; k < runs; k++) {
     const to = k === runs - 1 ? output : k % 2 === 0 ? first : second;
     plan.pass(BOX_PASS, from, width, height, to, width, height);
-    if (across && (!down || k % 2 === 0)) {
+    if (across && (!down || k < quality)) {
       plan.uniform("uDirection", 2, step, 0);
       plan.uniform("uWidth", 1, blurX * texelsX);
     } else {
       plan.uniform("uDirection", 2, 0, step);
       plan.uniform("uWidth", 1, blurY * texelsY);
     }
+
+    plan.uniform("uUp", 1, up ? 1 : 0);
 
     from = to;
   }

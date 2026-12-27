@@ -1,0 +1,9 @@
+a by b: a-b b-a c- ...aaacccccccc..
+b by a, masked by it: a-b b-a c- ...bbbcccccccc..
+a by itself: a-b b-a c- ...bbbcccccccc..
+b by none: a- b- c- aaabbbcccccccc..
+a's mask by none: a- b- c- aaabbbcccccccc..
+c by b, masked by a: a- b-c c-b aaaaaaccccc.....
+a by b, masking c: a-b b-a c- ...aaacccccccc..
+b by c, masking a: a- b-c c-b aaaaaabbbbb.....
+a by c, masking b: a-c b- c-a ...bbbbbbbb.....

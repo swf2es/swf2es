@@ -637,6 +637,19 @@ export const filterCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // Blurs and glows of one to three passes, on the stage and read back from a draw: all passes
+    // across run before those down, each truncated to bytes, as applyFilter runs them, and a box
+    // 3.3 wide is 3.25. An inner glow blurs 255 less the alpha so.
+    name: "filtered-draws",
+    swf: (abc) => bare(abc, 1, "FilteredDraws", 966, 168),
+    script: "FilteredDraws",
+    traced: true,
+    frames: 1,
+    capture: [1],
+    tolerance: 0,
+    maxOutliers: 0,
+  },
+  {
     // Filtered objects drawn into bitmaps at low, medium and high quality, at 1, 2 and 4 samples
     // a pixel each way (scripts/FiltersDrawQuality.as): adl filters them at the bitmap's pixels
     // at each, as the renderer does, halving a filtered layer to them before its chain runs.

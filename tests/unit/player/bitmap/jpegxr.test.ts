@@ -1,13 +1,25 @@
-// BitmapData.encode's JPEG XR: the files Flash writes, byte for byte, for
+// The JPEG XR files a Loader takes, their pixels as Flash Player 32 and adl
+// have them; and BitmapData.encode's: the files Flash writes, byte for byte, for
 // pictures and flat bitmaps, opaque and transparent, at the quantizations,
 // colour spaces and trims Flash's steps turn on (adl's files, summed); and
 // what the files decode to through jxrlib's decoder, the one ATF's
 // textures take.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeJxr, JXR_BGR, JXR_BGRA } from "../../../../packages/native/dist/atf/jxr.js";
+import {
+  decodeJxr,
+  JXR_444,
+  JXR_BGR,
+  JXR_BGRA,
+  jxrEncode,
+} from "../../../../packages/native/dist/atf/jxr.js";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
-import { encodeJpegXr } from "../../../../packages/player/dist/bitmap/jpegxr.js";
+import {
+  decodeJpegXr,
+  encodeJpegXr,
+  isJpegXr,
+} from "../../../../packages/player/dist/bitmap/jpegxr.js";
+import { INVALID_PIXELS } from "../../../../packages/player/dist/display/timeline.js";
 
 /** Fletcher's sum of the bytes, as the player case traces it. */
 function sum(bytes: Uint8Array): string {
@@ -225,4 +237,67 @@ test("lossy files decode near the picture, nearer as the quantization falls", ()
     // 4:2:0's floor is its chroma's, a quarter as many samples on edges between colours.
     assert.ok(previous < (space === "4:4:4" ? 0.5 : 8), errors.join(", "));
   }
+});
+
+/** A 24 by 20 file of colours by place, its alpha 11 a column where `alpha`, premultiplied. */
+function file(alpha: boolean, quantization = 0): Uint8Array {
+  const pixels = new Uint32Array(24 * 20);
+  for (let y = 0; y < 20; y++) {
+    for (let x = 0; x < 24; x++) {
+      const a = alpha ? x * 11 : 255;
+      const [r, g, b] = [x * 10, y * 12, (x * y) % 256].map((v) => Math.round((v * a) / 255));
+      pixels[y * 24 + x] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+    }
+  }
+
+  return jxrEncode(pixels, 24, 20, { alpha, quantization, subsampling: JXR_444, trimFlexBits: 0 });
+}
+
+/** `data` with another of the pixel formats whose GUIDs differ in their last byte alone. */
+function named(data: Uint8Array, last: number): Uint8Array {
+  const out = data.slice();
+  out[89] = last;
+  return out;
+}
+
+/** What getPixel32 reads of every pixel, as the script run in Flash sums it. */
+function read(data: Uint8Array): string {
+  const image = decodeJpegXr(data);
+  const store = BitmapStore.of(image);
+  let h = 17;
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      h = (h * 31 + (store.getPixel32(x, y) >>> 0)) >>> 0;
+    }
+  }
+
+  return `${image.width}x${image.height} ${image.transparent} ${h.toString(16)}`;
+}
+
+test("a loaded file's pixels are Flash's in each pixel format", () => {
+  // Flash Player 32's and adl's.
+  assert.equal(read(file(false)), "24x20 false 9eb4af9");
+  assert.equal(read(named(file(false), 0x0d)), "24x20 false 9eb4af9", "24bppRGB");
+  assert.equal(read(named(file(false), 0x0e)), "24x20 false 9eb4af9", "32bppBGR");
+  assert.equal(read(file(true)), "24x20 true d4275a70");
+  assert.equal(read(named(file(true), 0x0f)), "24x20 true 946b0b0", "32bppBGRA, straight");
+  assert.equal(read(file(true, 30)), "24x20 true cff8ab63", "lossy");
+});
+
+test("a file of another format or cut short is unreadable, and one without its directory no file", () => {
+  const whole = file(true);
+  assert.equal(decodeJpegXr(named(whole, 0x08)), INVALID_PIXELS);
+  for (const length of [whole.length >> 1, whole.length - 40]) {
+    const cut = whole.slice(0, length);
+    assert.ok(isJpegXr(cut), `${length} bytes`);
+    assert.equal(decodeJpegXr(cut), INVALID_PIXELS, `${length} bytes`);
+  }
+
+  assert.ok(isJpegXr(whole));
+  for (const length of [0, 4, 8, 40]) {
+    assert.ok(!isJpegXr(whole.slice(0, length)), `${length} bytes`);
+  }
+
+  // The next image decodes whatever a corrupt one did.
+  assert.equal(read(whole), "24x20 true d4275a70");
 });

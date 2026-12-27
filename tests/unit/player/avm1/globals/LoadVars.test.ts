@@ -107,6 +107,38 @@ out.sendAndLoad("get.php", back, "get");`,
   );
 });
 
+test("a POST with nothing to send is a GET", async () => {
+  // Flash Player 32's methods. The headers are LoadVars' and XML's alone there.
+  const asked: string[] = [];
+  await play(
+    `var none = new LoadVars(); none.addRequestHeader("X-One", "1"); none.sendAndLoad("none", new LoadVars(), "POST");
+var one = new LoadVars(); one.q = 1; one.sendAndLoad("one", new LoadVars(), "POST");
+var empty = new XML(); empty.addRequestHeader("X-One", "1"); empty.sendAndLoad("empty", new XML());
+var xml = new XML("<a/>"); xml.sendAndLoad("xml", new XML());
+_root.createEmptyMovieClip("c", 1).loadVariables("vars", "POST");
+_root.createEmptyMovieClip("d", 2).loadMovie("movie", "POST");
+var e = _root.createEmptyMovieClip("e", 3); e.q = 1; e.loadVariables("var", "POST");`,
+    {
+      url: "http://example.test/t.swf",
+      fetch: async ({ url, method, headers, body }) => {
+        const names = headers.map(([name]) => name).join();
+        asked.push(`${url.split("/").pop()} ${method} ${names || "-"} ${body?.length ?? "none"}`);
+        return { bytes: null, status: 404, headers: [] };
+      },
+    },
+  );
+
+  assert.deepEqual(asked.sort(), [
+    "empty GET X-One,Content-Type none",
+    "movie GET - none",
+    "none GET X-One,Content-Type none",
+    "one POST Content-Type 3",
+    "var POST Content-Type 3",
+    "vars GET - none",
+    "xml POST Content-Type 5",
+  ]);
+});
+
 test("a load without the host's fetch fails as a missing file does", async () => {
   const played = await play(`var lv = new LoadVars();
 lv.onHTTPStatus = function (s) { trace("status " + s); };

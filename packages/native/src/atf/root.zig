@@ -1,4 +1,4 @@
-//! JPEG XR for ATF textures and BitmapData.encode: jxrlib's decoder, its
+//! JPEG XR for ATF textures, loaded images and BitmapData.encode: jxrlib's decoder, its
 //! glue and its encoder, compiled unchanged beside jxr.c, behind the few
 //! calls index.ts and jxr.ts make.
 //! Each call works in a bump arena that the host resets first; jxrlib's
@@ -20,8 +20,9 @@ var result: usize = 0;
 var result_width: u32 = 0;
 var result_height: u32 = 0;
 var result_size: usize = 0;
+var result_alpha: c_int = 0;
 
-extern fn swf2es_jxr_decode(data: [*]const u8, size: usize, format: c_int, limit: c_uint, out: *[*]u8, width: *c_uint, height: *c_uint) c_int;
+extern fn swf2es_jxr_decode(data: [*]const u8, size: usize, format: c_int, limit: c_uint, out: *[*]u8, width: *c_uint, height: *c_uint, alpha: *c_int) c_int;
 extern fn swf2es_jxr_encode_begin(width: c_uint, height: c_uint, alpha: c_int, quantization: c_uint, subsampling: c_int, trim: c_uint) c_int;
 extern fn swf2es_jxr_encode_rows(pixels: [*]const u8, lines: c_uint) c_int;
 extern fn swf2es_jxr_encode_end(out: *[*]u8, size: *usize) c_int;
@@ -129,6 +130,12 @@ export fn resultSize() usize {
     return result_size;
 }
 
+/// What the fourth byte of a file's pixels is: jxr.c's ALPHA_NONE, ALPHA_STRAIGHT or
+/// ALPHA_PREMULTIPLIED.
+export fn resultAlpha() c_int {
+    return result_alpha;
+}
+
 /// Decode the JPEG XR file of `length` bytes at `input`, which must be of
 /// `format` (jxr.c's) and at most `limit` pixels a side: its pixels at
 /// resultPointer(), top-down rows with no padding.
@@ -136,7 +143,7 @@ export fn decodeImage(input: usize, length: usize, format: c_int, limit: c_uint)
     var out: [*]u8 = undefined;
     var width: c_uint = 0;
     var height: c_uint = 0;
-    const status = swf2es_jxr_decode(@ptrFromInt(input), length, format, limit, &out, &width, &height);
+    const status = swf2es_jxr_decode(@ptrFromInt(input), length, format, limit, &out, &width, &height, &result_alpha);
     if (status != DONE) {
         return status;
     }

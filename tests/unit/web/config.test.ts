@@ -85,6 +85,54 @@ test("both proxies serve their own sockets, and an embedder's sockets take the p
   configure({ sockets: undefined, socketProxy: undefined, secureSocketProxy: undefined });
 });
 
+test("a list's entry for this machine serves whichever name a SWF calls it", () => {
+  const opened: string[] = [];
+  const real = globalThis.WebSocket;
+  globalThis.WebSocket = class {
+    constructor(url: string) {
+      opened.push(url);
+    }
+    addEventListener() {}
+  } as unknown as typeof WebSocket;
+  const warnings: string[] = [];
+  try {
+    configure({
+      socketProxy: [
+        { host: "127.0.0.1", port: 1, proxyUrl: "ws://relay.invalid/ip" },
+        { host: "localhost", port: 2, proxyUrl: "ws://relay.invalid/name" },
+        { host: "127.0.0.1", port: 3, proxyUrl: "ws://relay.invalid/other" },
+        { host: "localhost", port: 3, proxyUrl: "ws://relay.invalid/exact" },
+        { host: "game.example", port: 4, proxyUrl: "ws://relay.invalid/game" },
+      ],
+    });
+    const host = socketHost((message) => warnings.push(message));
+    host?.connect("localhost", 1, events);
+    host?.connect("127.0.0.1", 2, events);
+    // Its own entry before another name's, wherever it stands in the list.
+    host?.connect("localhost", 3, events);
+    host?.connect("Game.example", 4, events);
+    assert.deepEqual(opened.splice(0), [
+      "ws://relay.invalid/ip",
+      "ws://relay.invalid/name",
+      "ws://relay.invalid/exact",
+      "ws://relay.invalid/game",
+    ]);
+    assert.deepEqual(warnings, []);
+
+    // Another port, or another machine, is not this one's.
+    host?.connect("localhost", 4, events);
+    host?.connect("other.example", 1, events);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(warnings, [
+      "swf2es: socketProxy has no entry for localhost:4, so the SWF cannot connect to it",
+      "swf2es: socketProxy has no entry for other.example:1, so the SWF cannot connect to it",
+    ]);
+  } finally {
+    globalThis.WebSocket = real;
+    configure({ socketProxy: undefined });
+  }
+});
+
 /** A fresh copy of config.js, whose module cache is made once a page. */
 async function freshConfig(
   copy: string,

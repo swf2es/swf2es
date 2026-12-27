@@ -19,6 +19,7 @@ interface Exports {
   resultWidth(): number;
   resultHeight(): number;
   resultSize(): number;
+  resultAlpha(): number;
   encodeBegin(
     width: number,
     height: number,
@@ -36,13 +37,25 @@ export const JXR_BGR = 0;
 export const JXR_BGRA = 1;
 export const JXR_RGB565 = 2;
 export const JXR_GRAY = 3;
-const BYTES = [4, 4, 2, 1];
+/** Any of the formats of a file Flash shows, BGRA out: decodeJxrFile's. */
+const JXR_FILE = 4;
+const BYTES = [4, 4, 2, 1, 4];
+
+/** What the alpha of a file's pixels is, as jxr.c numbers it. */
+export const JXR_OPAQUE = 0;
+export const JXR_STRAIGHT = 1;
+export const JXR_PREMULTIPLIED = 2;
 
 /** An image's pixels: top-down rows of its format's bytes, unpadded. */
 export interface JxrImage {
   width: number;
   height: number;
   pixels: Uint8Array;
+}
+
+/** A file's pixels, BGRA, and what their alpha is: JXR_OPAQUE, JXR_STRAIGHT or JXR_PREMULTIPLIED. */
+export interface JxrFile extends JxrImage {
+  alpha: number;
 }
 
 const kept = new KeptInstance<Exports>(binary);
@@ -54,6 +67,19 @@ let traps = 0;
  * memory it needs, and so where the module cannot be instantiated.
  */
 export function decodeJxr(data: Uint8Array, format: number, limit: number): JxrImage | null {
+  return decode(data, format, limit);
+}
+
+/**
+ * The JPEG XR file `data`, of a pixel format Flash shows: 24bppBGR,
+ * 24bppRGB, 32bppBGR, 32bppBGRA or 32bppPBGRA; null for another, or where
+ * decodeJxr gives null.
+ */
+export function decodeJxrFile(data: Uint8Array): JxrFile | null {
+  return decode(data, JXR_FILE, 0xffff);
+}
+
+function decode(data: Uint8Array, format: number, limit: number): JxrFile | null {
   try {
     return kept.call((x) => {
       x.reset();
@@ -74,6 +100,7 @@ export function decodeJxr(data: Uint8Array, format: number, limit: number): JxrI
       return {
         width,
         height,
+        alpha: x.resultAlpha(),
         pixels: new Uint8Array(x.memory.buffer, x.resultPointer(), n).slice(),
       };
     });

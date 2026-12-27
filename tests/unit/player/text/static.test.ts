@@ -6,7 +6,7 @@ import type {
   Character,
   StaticTextCharacter,
 } from "../../../../packages/player/dist/display/timeline.js";
-import { placeGlyphs } from "../../../../packages/player/dist/text/static.js";
+import { hitsGlyph, placeGlyphs } from "../../../../packages/player/dist/text/static.js";
 import { probeFont } from "../../../player/cases.ts";
 import * as w from "../../../swf-writer.ts";
 
@@ -153,5 +153,68 @@ test("a text that sets no colour is transparent, and a glyph past its font moves
       ["a", 0, 0],
       ["b", 300, 0],
     ],
+  );
+});
+
+test("a glyph is hit by the non-zero rule, a contour in another of its direction leaving no hole", () => {
+  const box = (at: number, size: number): [number, number][] => [
+    [at, -at],
+    [at + size, -at],
+    [at + size, -at - size],
+    [at, -at - size],
+  ];
+  const glyph = (char: string, inner: [number, number][]) => ({
+    char,
+    advance: 1024,
+    boxes: [],
+    contours: [box(0, 1024), inner],
+  });
+  const swf = readSwf(
+    w.swf({
+      width: 40,
+      height: 20,
+      frameCount: 1,
+      tags: [
+        w.staticText({
+          id: 1,
+          bounds: [0, 800, 0, 400],
+          records: [
+            {
+              font: 5,
+              height: 400,
+              color: 0,
+              x: 0,
+              y: 400,
+              glyphs: [
+                [0, 400],
+                [1, 400],
+              ],
+            },
+          ],
+        }),
+        w.font3({
+          id: 5,
+          name: "Wound",
+          ascent: 1024,
+          descent: 0,
+          glyphs: [glyph("a", box(256, 512)), glyph("b", box(256, 512).reverse())],
+        }),
+      ],
+    }),
+  );
+  const text: StaticTextCharacter = {
+    type: "static",
+    id: 1,
+    definition: readStaticText(swf.bytes, swf.tags[0]),
+  };
+  const font = readFont(swf.bytes, swf.tags[1]);
+  const { glyphs } = placeGlyphs(
+    text,
+    new Map([[5, { type: "font", id: 5, name: "Wound", bold: false, italic: false, font }]]),
+  );
+  // In the first glyph's ring and middle, then in the second's.
+  assert.deepEqual(
+    [2, 10, 22, 30].map((x) => hitsGlyph(text, glyphs, x, 10)),
+    [true, true, true, false],
   );
 });

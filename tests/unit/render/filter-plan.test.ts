@@ -40,7 +40,7 @@ function planned(add: (filters: Filters) => void, hasTexture = (_: number) => tr
   return plan;
 }
 
-test("a blur of quality 2 both ways is four runs in turn, through two slots between", () => {
+test("a blur of quality 2 both ways is two runs across, then two down, through two slots between", () => {
   const plan = planned((f) => f.add(BLUR, [4, 4, 2, 1]));
   assert.deepEqual(passes(plan), [
     [BOX_PASS, 0, 2, NO_BLUR],
@@ -49,15 +49,15 @@ test("a blur of quality 2 both ways is four runs in turn, through two slots betw
     [BOX_PASS, 2, 1, NO_BLUR],
   ]);
   assert.equal(plan.result, 1);
-  // Across, then down, each run as wide as the blur.
+  // As Flash orders them, which shows: each is truncated to bytes.
   const direction = (k: number) => {
     const at = plan.uniformAt[plan.passes[k].first];
     return [plan.values[at], plan.values[at + 1]];
   };
   assert.deepEqual([0, 1, 2, 3].map(direction), [
     [1, 0],
-    [0, 1],
     [1, 0],
+    [0, 1],
     [0, 1],
   ]);
 });
@@ -87,6 +87,21 @@ test("a wide glow blurs its input coarser and reads it back in its pass, its col
   ]);
   // Shrunk into a slot of the coarser frame.
   assert.equal(plan.slotWidth[list[0][2]], Math.ceil(40 / glow.across));
+});
+
+test("an inner glow's runs round up, as those of 255 less the alpha truncate", () => {
+  const up = (kind: number, values: number[]) => {
+    const plan = planned((f) => f.add(kind, values));
+    return plan.passes.slice(0, plan.count).flatMap((pass) => {
+      const at = plan.uniformName.indexOf("uUp", pass.first);
+      return at >= 0 && at < pass.end ? [plan.values[plan.uniformAt[at]]] : [];
+    });
+  };
+
+  const glow = (inner: number) => [4, 4, 2, 1, 1, 0, 0, 1, 1, 0, 0, inner, 0, 0];
+  assert.deepEqual(up(GLOW, glow(1)), [1, 1, 1, 1]);
+  assert.deepEqual(up(GLOW, glow(0)), [0, 0, 0, 0]);
+  assert.deepEqual(up(BLUR, [4, 4, 1, 1]), [0, 0]);
 });
 
 test("a glow that blurs nothing reads its input as its blur", () => {
@@ -191,7 +206,7 @@ test("a draw's layer of 4 samples a pixel is halved to its pixels, filtered ther
   // The blur as wide in the bitmap's pixels as its filter says, a texel a step.
   const blur = plan.passes[2];
   const names = plan.uniformName.slice(blur.first, blur.end);
-  assert.deepEqual(names, ["uDirection", "uWidth"]);
+  assert.deepEqual(names, ["uDirection", "uWidth", "uUp"]);
   assert.equal(plan.values[plan.uniformAt[blur.first + 1]], 4);
   // Drawn back by a pass of its own, which is told nothing: its sizes say how many times over.
   const back = plan.passes[5];

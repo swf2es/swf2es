@@ -163,7 +163,7 @@ export function walkObject(
   // its pass, not its quad on the stage.
   const plane = !hidden && !root && o.space !== null;
   if (!hidden && !plane && o.mask) {
-    const mask = !o.maskOf && !o.mask.encloses(o) && !o.mask.space ? o.mask : null;
+    const mask = !o.mask.encloses(o) && !o.mask.space ? o.mask : null;
     if (mask?.parent && !view.inAlphaMask && cached(o) && cached(mask)) {
       alphaMask = mask;
     } else if (mask) {
@@ -891,6 +891,7 @@ export function walkObject(
           tx,
           ty,
           false,
+          true,
         );
         view.masks.maskUse(view.scene, first);
         open++;

@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
-import { as1, bare, cornerFont, type PlayerCase, probeFont, stemFont } from "./common.ts";
+import { as1, bare, cornerFont, type PlayerCase, probeFont, rectPath, stemFont } from "./common.ts";
 
 function loadedFont(compile: Compile): Uint8Array {
   const inner = w.swf({
@@ -1153,6 +1153,106 @@ function textFinalNewline(abc: Uint8Array): Uint8Array {
   });
 }
 
+/**
+ * Glyphs of two contours, one in the other and one across the other, wound one way and wound
+ * against each other: as static text and in a field, masking a square, and asked for hits.
+ */
+function windingText(): Uint8Array {
+  const box = (x: number, y: number, size: number, back = false): [number, number][] => {
+    const [x0, y0, x1, y1] = [x, y, x + size, y + size].map((v) => v * 32);
+    const points: [number, number][] = [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ];
+    return back ? points.reverse() : points;
+  };
+  const glyph = (char: string, ...contours: [number, number][][]) => ({
+    char,
+    advance: 1024,
+    boxes: [] as [number, number, number, number][],
+    contours,
+  });
+  const cell = (character: number, x: number, y: number, depth: number, name: string) =>
+    w.place({ depth, character, name, matrix: { tx: x * 20, ty: y * 20 } });
+  const asked = [4, 12, 20].flatMap((x) => [0, 32, 64, 96].map((left) => left + x));
+  return w.swf({
+    version: 8,
+    width: 280,
+    height: 80,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(false),
+      w.backgroundColor(0xffffff),
+      w.font3({
+        id: 1,
+        name: "Wound",
+        ascent: 1024,
+        descent: 0,
+        glyphs: [
+          glyph("a", box(2, -26, 24), box(8, -20, 12)),
+          glyph("b", box(2, -26, 24), box(8, -20, 12, true)),
+          glyph("c", box(2, -26, 16), box(8, -20, 16)),
+          glyph("d", box(2, -26, 16), box(8, -20, 16, true)),
+        ],
+      }),
+      w.staticText({
+        id: 2,
+        bounds: [0, 2560, 0, 640],
+        records: [
+          {
+            font: 1,
+            height: 640,
+            color: 0x204080,
+            x: 0,
+            y: 640,
+            glyphs: [0, 1, 2, 3].map((index) => [index, 640]),
+          },
+        ],
+      }),
+      w.sprite(3, 1, [w.place({ depth: 1, character: 2 }), w.showFrame(), w.end()]),
+      w.editText(4, "abcd", 2700, 720, 0, {
+        font: 1,
+        fontHeight: 640,
+        color: 0x804020,
+        useOutlines: true,
+        readOnly: true,
+      }),
+      w.shape({
+        id: 5,
+        bounds: [0, 2560, 0, 640],
+        fills: [0x208040],
+        paths: [{ fill1: 1, commands: rectPath(0, 0, 128, 32) }],
+      }),
+      w.sprite(6, 1, [w.place({ depth: 1, character: 5 }), w.showFrame(), w.end()]),
+      cell(3, 4, 4, 1, "still"),
+      cell(4, 140, 2, 2, "field"),
+      cell(6, 4, 42, 3, "shown"),
+      cell(3, 4, 42, 4, "cover"),
+      w.place({ depth: 5, character: 2, clipDepth: 6, matrix: { tx: 2840, ty: 840 } }),
+      cell(5, 142, 42, 6, "layered"),
+      as1(
+        `shown.setMask(cover);
+        _root.onEnterFrame = function () {
+          delete _root.onEnterFrame;
+          ${asked
+            .map(
+              (x) =>
+                `trace("${x} " + still.hitTest(${4 + x}, 18, true) + " " + shown.hitTest(${4 + x}, 56, true));`,
+            )
+            .join("\n")}
+        };`,
+        8,
+      ),
+      w.showFrame(),
+      as1("stop();", 8),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
 export const textCases: PlayerCase[] = [
   {
     name: "legacy-static-text",
@@ -1523,6 +1623,16 @@ export const textCases: PlayerCase[] = [
     capture: [1],
     // Normal glyph edges can differ by one of the four subpixel samples.
     tolerance: 64,
+    maxOutliers: 0,
+  },
+  {
+    // A glyph's outline is filled non-zero, drawn, as a mask and in hit tests.
+    name: "text-winding",
+    swf: windingText,
+    traced: true,
+    frames: 2,
+    capture: [2],
+    tolerance: 0,
     maxOutliers: 0,
   },
   {

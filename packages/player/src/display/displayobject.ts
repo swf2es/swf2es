@@ -794,37 +794,45 @@ export class DisplayObject {
   }
 
   /**
-   * Clip this to `mask`'s fills, or to nothing for null. A mask clips one
-   * object: set on another it leaves the one before, as Flash's does.
+   * Clip this to `mask`'s fills, or to nothing for null. Flash links the two
+   * as a pair, and an object is in one pair at a time, masked or a mask:
+   * linked to another, it leaves the one before, so that of two set to mask
+   * each other the last set is masked. Itself it cannot mask, and keeps the
+   * pair it is in.
    */
   setMask(mask: DisplayObject | null): void {
-    if (this.mask === mask) {
+    if (mask === this || (mask !== null && this.mask === mask)) {
       return;
     }
 
-    if (this.mask) {
-      this.mask.maskOf = null;
-      this.mask.invalidate(TRANSFORM);
-    }
-
-    if (mask?.maskOf) {
-      mask.maskOf.mask = null;
-      mask.maskOf.invalidate(TRANSFORM);
-    }
-
-    this.mask = mask;
+    this.unpair();
     if (mask) {
+      mask.unpair();
+      this.mask = mask;
       mask.maskOf = this;
       mask.invalidate(TRANSFORM);
+      this.invalidate(TRANSFORM);
+    }
+  }
+
+  /** Neither masked nor the mask of an object any more. */
+  private unpair(): void {
+    const other = this.mask ?? this.maskOf;
+    if (!other) {
+      return;
     }
 
+    this.mask = null;
+    this.maskOf = null;
+    other.mask = null;
+    other.maskOf = null;
+    other.invalidate(TRANSFORM);
     this.invalidate(TRANSFORM);
   }
 
   /** Neither masked nor a mask any more, of an object or of a timeline's layers. */
   unmask(): void {
     this.setMask(null);
-    this.maskOf?.setMask(null);
     if (this.clipDepth > 0) {
       this.clipDepth = 0;
       this.invalidate(TRANSFORM);

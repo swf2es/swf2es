@@ -974,9 +974,9 @@ The CPU backend translates the frame's filter records (`render/src/filters.ts`:
 colours in 255ths, values with the target's units) into the kernels'
 parameters (`LayerFilter`, `ConvolutionFilter`, a matrix), taking the
 player's clamps on the blur, strength and number of passes. Display layers
-alternate horizontal and vertical passes. They keep floating-point matrix
-coefficients and interpolate the offset samples before truncation.
-`BitmapData.applyFilter` groups its passes by axis, usually uses fixed-point
+run their passes across, then those down, as `BitmapData.applyFilter` does.
+They keep floating-point matrix coefficients and interpolate the offset
+samples before truncation. `BitmapData.applyFilter` usually uses fixed-point
 matrices and quantizes the interpolation weights. The translation test
 checks both sets of pixels on the same random inputs. It uses JS references
 for those differences and compares the shared convolution and displacement
@@ -1708,17 +1708,17 @@ round differently. Two comparisons keep these differences visible.
 
 `tests/player/raster-filters.ts` separately exercises random chains of
 one to three filters, including nested filtered layers. These are the
-600 draws on SwiftShader with the current filter boxes. None was
+600 draws on SwiftShader with the current filters. None was
 refused. The rate is the highest number of channels past 3 per 1,000
 filtered **pixels** in a single draw. The maximum difference can
 come from a different draw.
 
 | Chain | Draws | Filtered pixels | Channels past 3 | Highest rate | Maximum difference |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| No straight colour, ordinary blend | 217 | 297,629 | 188 | 31.703 | 35 |
-| Straight colour read by the first filter alone | 122 | 100,410 | 85 | 33.462 | 254 |
-| Straight colour read after a filter | 198 | 240,673 | 223 | 46.951 | 65 |
-| No straight colour, `ALPHA` or `ERASE` blend | 63 | 73,815 | 28 | 7.168 | 254 |
+| No straight colour, ordinary blend | 217 | 297,629 | 62 | 27.594 | 35 |
+| Straight colour read by the first filter alone | 122 | 100,410 | 31 | 9.404 | 254 |
+| Straight colour read after a filter | 198 | 240,673 | 237 | 46.341 | 65 |
+| No straight colour, `ALPHA` or `ERASE` blend | 63 | 73,815 | 48 | 11.429 | 254 |
 
 In the first group a strong shadow can amplify a one-level difference
 between a floating-point blur and integer steps. A gradient filter
@@ -1778,6 +1778,10 @@ clamped bias cases on both sides of the target.
   object grown by the filters before it: fixed by the box above, in both
   drawers. This and the one before went to `dev` too, in a pull request
   of their own, with `filter-chain-edges`.
+- An inner glow blurs 255 less the alpha, each run truncated. The GPU
+  blurred the alpha, truncated, which left it up to 9 levels off Flash's
+  and the kernels'. Its runs now round up, which comes to the same and
+  leaves what lies past the layer clear.
 - The inner glow's, the bevel's and the gradient filters' formulas are
   floats, where adl steps in ints: up to 3 a channel off adl's integer
   kernels, which the CPU follows, even with both at whole pixels.

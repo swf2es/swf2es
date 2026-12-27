@@ -268,6 +268,10 @@ and a `Sound`'s `length` stays 0 until `COMPLETE`.
 status and headers. A `URLRequest`'s GET string or URLVariables data is appended to the query;
 GET ByteArray data is currently left out and has not been checked against Flash;
 other methods send its string, URLVariables or ByteArray data as the body.
+A POST with nothing to send, its data null or empty, goes as a GET, as Flash
+Player 32 sends it, without the request's headers where the data is null; an
+AIR application's stays a POST, as in adl. A page navigateToURL opens keeps its
+method, which has not been checked against Flash.
 Only POST forwards custom headers in the browser player, as Flash Player does;
 the host's fetch decides which requests its environment permits. Each
 request says what it is for (`purpose`), as Flash's security model told

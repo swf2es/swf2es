@@ -51,12 +51,11 @@ interface Measure {
 /**
  * Channels past FILTERED_TOLERANCE per filtered pixel, and maximum
  * channel difference, for the plain group. The original 600 draws
- * reached 33.1 per 1,000 pixels. With the current filter boxes they
- * reach 31.7. A shadow's strength can amplify the blur's rounding,
+ * reached 33.1 per 1,000 pixels. They reach 27.6 now. A shadow's strength can amplify the blur's rounding,
  * and a gradient glow can jump to a different colour when two stops
  * are close (case 61, a difference of 35).
  */
-const PLAIN_OUTLIERS = 34 / 1000;
+const PLAIN_OUTLIERS = 29 / 1000;
 const PLAIN_FURTHEST = 35;
 
 /** The tolerances the share of outliers is measured at, besides FILTERED_TOLERANCE. */

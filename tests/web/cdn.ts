@@ -8,8 +8,8 @@
 // Web Workers start on the CDN's worker.js through a blob: module of the
 // page's. An old page's Flash detection, run as its script loads, finds
 // the plug-in that the bundle's classic plugin.js lists, and the <object>
-// it writes plays. With configure({ stage3D: true }), a SWF that asks for
-// a context gets one from the build's own backend chunk, which a SWF that
+// it writes plays. On a page that configures nothing, a SWF that asks for
+// a Stage3D context gets one from the build's own backend chunk, which a SWF that
 // does not ask never fetches; and with imageDecoding: "first-use", the
 // decoders a SWF's images are decoded by come from a chunk that no page
 // without the option fetches, nor one with it whose SWF has no image.
@@ -224,8 +224,8 @@ if (!captureAbc) {
 writeFileSync(`${site}capture.swf`, bare(captureAbc, 1, "CaptureCdn"));
 writeFileSync(`${site}capture.html`, page(`${origin}/${VERSION}`, ["capture.swf"]));
 
-// A SWF that asks for a context and clears it, and the pages that turn Stage3D on by its simple
-// form: one plays only it, the other only a SWF that never asks.
+// A SWF that asks for a context and clears it, and the pages that configure nothing: one plays
+// only it, the other only a SWF that never asks.
 const stage3DLine = "stage3d from the cdn";
 const stage3DAbc = compileScripts(
   [
@@ -258,10 +258,7 @@ if (!stage3DAbc) {
   throw new Error("missing Stage3D ABC");
 }
 writeFileSync(`${site}stage3d.swf`, bare(stage3DAbc, 1, "Stage3DCdn"));
-writeFileSync(
-  `${site}stage3d.js`,
-  `import { configure } from "${origin}/${VERSION}/dist/swf2es.js";\nconfigure({ stage3D: true });\n`,
-);
+writeFileSync(`${site}stage3d.js`, `import "${origin}/${VERSION}/dist/swf2es.js";\n`);
 writeFileSync(`${site}stage3d.html`, page("stage3d.js", ["stage3d.swf"]));
 writeFileSync(`${site}stage3d-unasked.html`, page("stage3d.js", ["as3.swf"]));
 

@@ -5,7 +5,7 @@
 //   SWF2ES_FUZZ_STEPS=100000 SWF2ES_FUZZ_SEED=3 node --test tests/unit/player/display/test-bounds.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readSwf } from "@swf2es/format";
+import { readSwf, type Shape } from "@swf2es/format";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { hitsPoint, toStage } from "../../../../packages/player/dist/display/bounds.js";
 import {
@@ -19,6 +19,7 @@ import {
 } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { apply } from "../../../../packages/player/dist/display/geometry.js";
+import { ShapeMask } from "../../../../packages/player/dist/display/mask-shapes.js";
 import {
   pictureDrawn,
   picturesFlushed,
@@ -139,7 +140,13 @@ test("a shape test passes over no container in which it would find anything", ()
 
     const [xMin, yMin] = [below(2000), below(2000)];
     const bounds = { xMin, yMin, xMax: xMin + 400, yMax: yMin + 400 };
-    return { type: "shape", id: 9, shape: { bounds, edgeBounds: null }, layers: drawing.layers };
+    return {
+      type: "shape",
+      id: 9,
+      shape: { bounds, edgeBounds: null },
+      layers: drawing.layers,
+      mask: squareMask(x, y, 30),
+    };
   };
   const blends = new Map(Array.from({ length: 4 }, (_, ratio) => [ratio, shaped()] as const));
   const morphs = [0, 1].map(
@@ -348,7 +355,36 @@ function square(x: number, y: number, size: number, recorded = x): ShapeCharacte
     xMax: (recorded + size) * 20,
     yMax: (y + size) * 20,
   };
-  return { type: "shape", id: 9, shape: { bounds, edgeBounds: null }, layers: drawing.layers };
+  return {
+    type: "shape",
+    id: 9,
+    shape: { bounds, edgeBounds: null },
+    layers: drawing.layers,
+    mask: squareMask(x, y, size),
+  };
+}
+
+/** A mask that covers a square of `size` at (x, y). */
+function squareMask(x: number, y: number, size: number): ShapeMask {
+  const line = (dx: number, dy: number) => ({ type: "line" as const, dx: dx * 20, dy: dy * 20 });
+  const moveTo = { x: x * 20, y: y * 20 };
+  const shape: Shape = {
+    id: 9,
+    bounds: { xMin: 0, yMin: 0, xMax: 0, yMax: 0 },
+    edgeBounds: null,
+    fills: [{ type: "solid", color: 0xff112233 }],
+    lines: [],
+    records: [
+      { type: "style", moveTo, fill0: null, fill1: 1, line: null, styles: null },
+      line(size, 0),
+      line(0, size),
+      line(-size, 0),
+      line(0, -size),
+    ],
+    nonZero: false,
+    truncated: false,
+  };
+  return new ShapeMask({ read: () => shape, used: () => {} });
 }
 
 /** A stage with a root in it, and in that `child`. */

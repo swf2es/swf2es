@@ -305,9 +305,9 @@ export function blurMisses(
  * AIR truncates the outer tap in 64ths for a width in [1, 2), 32nds
  * for [2, 4), and so on. From 64 on, only whole taps remain, e.g.
  * widths 63 and 64 both use 63 pixels. The filter rect uses the
- * requested width throughout.
+ * requested width throughout. A display object's filters blur alike.
  */
-function blurBox(width: number): number {
+export function blurBox(width: number): number {
   if (!(width > 1)) {
     return 0;
   }

@@ -24,6 +24,7 @@ import {
   sharedLoaded,
   sharedNames,
 } from "../../avm1-shared-libraries.ts";
+import { shapeMaskSwf } from "../../shape-masks.ts";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
 import {
@@ -5655,6 +5656,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
+  },
+  {
+    // shape-masks in AVM1: setMask and hitTest.
+    name: "avm1-shape-masks",
+    swf: shapeMaskSwf(null),
+    traced: true,
+    frames: 2,
+    capture: [2],
+    tolerance: 0,
+    // The corners of the drawn square's line.
+    maxOutliers: 12,
   },
   {
     name: "avm1-script-masks",

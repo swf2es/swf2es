@@ -66,6 +66,8 @@ export interface Movie extends GeomHost {
    * `_lockroot` is set.
    */
   rootOf(d: DisplayObject): MovieClip;
+  /** `d`'s path by slashes, from its level or the clip that locks its root, as `_target` has it. */
+  slashPath(d: DisplayObject): string;
   /** The level `d` is, null for none. */
   levelOf(d: DisplayObject): number | null;
   /** Level `n`'s clip, null where there is none. */
@@ -372,7 +374,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
       },
     },
   ],
-  ["_target", { get: (f) => slashPathOf(f.target, (d) => f.movie.levelOf(d)), set: null }],
+  ["_target", { get: (f) => f.movie.slashPath(f.target), set: null }],
   [
     "_framesloaded",
     {
@@ -408,7 +410,8 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_droptarget",
     {
-      // The slash path of what it was last dragged over; "" for nothing, in every version (adl;
+      // The slash path of what it was last dragged over, from its level whatever clip locks the
+      // root, as `_target`'s is not (Flash Player 32); "" for nothing, in every version (adl;
       // Ruffle: undefined up to SWF 5).
       get: (f) => {
         const over = f.movie.dropTargetOf(f.target);

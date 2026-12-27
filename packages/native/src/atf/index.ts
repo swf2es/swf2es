@@ -21,10 +21,15 @@ import {
 } from "./parse.js";
 
 export {
+  decodeJxrFile,
   JXR_420,
   JXR_422,
   JXR_444,
+  JXR_OPAQUE,
+  JXR_PREMULTIPLIED,
+  JXR_STRAIGHT,
   type JxrEncodeOptions,
+  type JxrFile,
   jxrEncode,
   jxrMemoryInUse,
   jxrTraps,

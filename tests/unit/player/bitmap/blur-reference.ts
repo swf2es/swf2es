@@ -2,7 +2,7 @@
 // (blur.zig) took it, kept as the kernels' reference: applyFilter for a
 // blur, a glow, a drop shadow, a bevel and a gradient glow or bevel, as adl
 // computes them, which native-blur.test.ts holds the kernels to, bit for
-// bit. A display layer keeps the alternate pass order, offset sampling
+// bit. A display layer keeps the offset sampling
 // and ink rounding checked by cpu-filters.test.ts. What it shares with the player (the filter's rect, its offset's
 // rect, the gradient's colours) it takes from there.
 import {
@@ -421,8 +421,7 @@ function alphasFrom(
     }
   }
 
-  const passes = mode === "stage" ? stageBlur : blur;
-  passes([plane], read.width, read.height, f);
+  blur([plane], read.width, read.height, f);
   return moves.map(([dx, dy], i) =>
     shifted(
       plane,
@@ -732,14 +731,6 @@ function write(
   dest.changed();
 }
 
-/** On a display layer each pass goes both ways before the next starts. */
-function stageBlur(planes: Int32Array[], w: number, h: number, f: Filter): void {
-  for (let q = 0; q < f.quality; q++) {
-    run(planes, w, h, f.blurX, true);
-    run(planes, w, h, f.blurY, false);
-  }
-}
-
 /** The layer at one unit per pixel, directly from the filter, independent of the frame records. */
 export function layerReference(dest: BitmapStore, source: BitmapStore, f: Filter): void {
   const { width, height } = source;
@@ -749,7 +740,7 @@ export function layerReference(dest: BitmapStore, source: BitmapStore, f: Filter
     const w = width + 2 * hx;
     const h = height + 2 * hy;
     const planes = channelsOf(source, { x: -hx, y: -hy, width: w, height: h });
-    stageBlur(planes, w, h, f);
+    blur(planes, w, h, f);
     const [a, r, g, b] = planes;
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {

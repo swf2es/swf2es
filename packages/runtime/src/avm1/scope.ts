@@ -327,6 +327,17 @@ function inLocalScope(cx: Variables): boolean {
 /** Whether a name has a `:` or a `.`, a path, in every version. */
 const isPath = (name: string) => lastSeparator(name, 5) >= 0;
 
+/** `scope` with its timeline's scope, a clip's, now `object`'s, as tellTarget makes it. */
+export function retarget(scope: Scope, object: Avm1Object): Scope {
+  if (scope.kind === SCOPE_Target) {
+    return new Scope(scope.parent, SCOPE_Target, object, scope.depth);
+  }
+
+  return scope.parent === null
+    ? scope
+    : new Scope(retarget(scope.parent, object), scope.kind, scope.object, scope.depth);
+}
+
 /** The scope under the `with`s and catches the code runs in: a function's activation object, or the timeline's clip. */
 function frameScope(cx: Variables): Scope {
   let s = cx.scope;
@@ -434,8 +445,9 @@ export function deleteVariable(cx: Variables, name: string, version: number): bo
 /**
  * The object a target path names from `start`: names separated by `.`,
  * `:` or `/`, `..` the parent, a leading `/` the root, `this`, `_root` and
- * `_levelN` first; each name a clip's child, else a property. Null where a
- * step is no object.
+ * `_levelN` first; each name a clip's child, else a property, a clip's
+ * `_root` the movie's where an AS3 Loader holds it (Host.heldRoot). Null
+ * where a step is no object.
  */
 export function targetPath(
   cx: Variables,
@@ -456,6 +468,8 @@ export function targetPath(
   let i = 0;
   /** The delimiter that ended the last step, 0 for none. */
   let prev = 0;
+  /** Whether a `this` was a step: what comes after it is read as members are, `_root` too (Flash Player 32). */
+  let ofThis = false;
   if (path.charCodeAt(0) === 0x2f) {
     i = 1;
     prev = 0x2f;
@@ -527,8 +541,9 @@ export function targetPath(
         value = object;
       } else if (swf5 && handleThis && sameName(name, "this", version)) {
         value = live(cx.self);
+        ofThis = true;
       } else if (swf5 && firstElement && sameName(name, "_root", version)) {
-        value = cx.host.root?.(cx.base);
+        value = cx.host.heldRoot?.() ?? cx.host.root?.(cx.base);
       } else if (version >= 6 && firstElement && sameName(name, "_global", version)) {
         value = cx.global;
       } else if (firstElement && isLevel(name, version)) {
@@ -536,6 +551,10 @@ export function targetPath(
       } else {
         const o = object as Avm1Object;
         value = cx.host.child?.(o, name, version > 6);
+        if (value === undefined && name.length === 5 && swf5 && !ofThis && o.display !== null) {
+          value = sameName(name, "_root", version) ? cx.host.heldRoot?.() : undefined;
+        }
+
         if (value === undefined) {
           value = live(get(o, name, version));
         }

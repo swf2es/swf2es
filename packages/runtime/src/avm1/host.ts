@@ -132,6 +132,13 @@ export interface Host {
    * them out.
    */
   root?(base: Target): Value;
+  /**
+   * The clip `_root` is as a step of a path, whatever clip locks the root
+   * of the code: the movie's root, where an AS3 Loader holds the movie,
+   * whose clips' own paths begin with it; undefined in a movie of its own,
+   * whose paths take the code's `_root`.
+   */
+  heldRoot?(): Value;
   /** Level 0's clip, or the movie's root where it has no levels: the target where SetTarget found none. */
   main?(): Value;
   level?(level: number): Value;

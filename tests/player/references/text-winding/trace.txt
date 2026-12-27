@@ -1,0 +1,12 @@
+4 true true
+36 true true
+68 true true
+100 true true
+12 true true
+44 false false
+76 true true
+108 false false
+20 true true
+52 false false
+84 true true
+116 true true

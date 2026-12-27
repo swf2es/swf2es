@@ -9,8 +9,7 @@ filters are computed in WebAssembly: Zig, with libtess2 for the fills.
 
 **Try it** at https://swf2es.dev/play/: open or drop a SWF (it
 is read in your browser, never uploaded), or play a demo. The site has the
-[guide](https://swf2es.dev/docs/) too. For Stage3D SWFs,
-select **Enable Stage3D** in the player controls.
+[guide](https://swf2es.dev/docs/) too.
 
 **On your desktop**, the app plays a local SWF or one by its URL, and AIR
 applications from their descriptor, with Stage3D on:
@@ -36,8 +35,7 @@ It needs Node 22.18 or later; the first run downloads Electron, about
   text, bitmaps, filters, blend modes, sound, input, loading, sockets,
   workers, ExternalInterface and Pixel Bender (`ShaderJob`, shader
   filters, blends and fills), each checked against Flash under AIR's
-  `adl`. Stage3D covers every profile and AGAL 1 to 3: on in the desktop
-  app, an opt-in on a page.
+  `adl`. Stage3D covers every profile and AGAL 1 to 3.
 - **Gamepads and printing.** ActionScript 3's `GameInput` reads controllers
   exposed by the browser. Both AVM1 and AVM2 can open the system print
   dialog from a user gesture in the browser or desktop app.
@@ -80,7 +78,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.72"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.73"></script>
 ```
 
 Or turn an existing page's Flash tags into players:

@@ -8,6 +8,7 @@
 // stroked lines by them, and a shape drawn on and on without its paths
 // read, its geometry kept, must not be tessellated again.
 import { readShape } from "@swf2es/format";
+import { ShapeMask } from "./mask-shapes.js";
 import {
   type LinePaint,
   type Paint,
@@ -144,6 +145,7 @@ export class TagShape implements ShapeCharacter {
   /** Each fill's contours and each line's paths, in the order of the layers' fills and lines. */
   private paths: Path[][] | null = null;
   private ref: WeakRef<TagShape> | null = null;
+  private masked: ShapeMask | null = null;
 
   constructor(
     readonly id: number,
@@ -199,6 +201,18 @@ export class TagShape implements ShapeCharacter {
     return this.extent ?? extentOf(layers);
   }
 
+  /** What it covers as a mask, made when first asked for as few shapes ever mask. */
+  get mask(): ShapeMask {
+    this.masked ??= new ShapeMask({
+      read: () => this.read(),
+      used: () => {
+        this.readAt = now;
+        holding.add(this.weak);
+      },
+    });
+    return this.masked;
+  }
+
   /** A weak reference to it, one for every holder that wants one. */
   get weak(): WeakRef<TagShape> {
     this.ref ??= new WeakRef(this);
@@ -237,6 +251,7 @@ export class TagShape implements ShapeCharacter {
   /** Its paths let go of, read again when next asked for. */
   release(): void {
     this.paths = null;
+    this.masked?.release();
   }
 
   private read() {

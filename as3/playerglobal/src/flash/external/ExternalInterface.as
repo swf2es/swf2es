@@ -57,7 +57,8 @@ package flash.external
 			var result:String = _evalJS(source);
 			if (result == null)
 			{
-				result = _callOut("<invoke name=\"" + escapeXML(functionName) + "\" returntype=\"xml\">" + _argumentsToXML(arguments) + "</invoke>");
+				// The name as it is, as Flash sends it: it may be an inline function's source.
+				result = _callOut("<invoke name=\"" + functionName + "\" returntype=\"xml\">" + _argumentsToXML(arguments) + "</invoke>");
 			}
 
 			if (result == null)

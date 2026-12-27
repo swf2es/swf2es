@@ -417,6 +417,47 @@ createEmptyMovieClip("b", 2).loadMovie("as3.swf");`,
   assert.deepEqual(take(played), ["_level0.a true _level0"]);
 });
 
+// What a lock on a clip does to `_root` and `_target`, from the SWF whose
+// clip it is and whether a SWF was loaded into it, as Flash Player 32's
+// projector traced it. The clip `g` is of the main SWF of version 8.
+for (const [version, own] of [
+  [6, "_level0.g /g/load/b/d /load"],
+  [7, "_level0.g.load.b /g/load/b/d /load"],
+  [8, "_level0.g.load.b /d /load"],
+] as [number, string][]) {
+  test(`SWF ${version}: _target is from the clip that locks the root, as _root is that clip`, async () => {
+    const child = movie(
+      `createEmptyMovieClip("b", 1);
+b.createEmptyMovieClip("d", 1);
+function show(p) { trace(p + " " + b.d._root + " " + b.d._target + " " + this._target); }
+show("outside");
+trace("found " + eval(b.d._target) + " " + _root._target);
+b._lockroot = true;
+show("its clip");
+b._lockroot = false;
+this._lockroot = true;
+show("itself");`,
+      version,
+    );
+    const played = await play(
+      `createEmptyMovieClip("g", 5);
+g.createEmptyMovieClip("load", 1);
+g._lockroot = true;
+g.load.loadMovie("child.swf");`,
+      { fetch: files({ "child.swf": child }) },
+    );
+    await played.deliver();
+    played.player.tick();
+
+    assert.deepEqual(take(played), [
+      "outside _level0.g /load/b/d /load",
+      "found _level0.g.load.b.d /",
+      `its clip ${own}`,
+      "itself _level0.g.load /b/d /",
+    ]);
+  });
+}
+
 test("a load into one clip arrives without waiting for one into another whose answer has not come", async () => {
   const child = movie(`trace("fast ran");`);
   const played = await play(

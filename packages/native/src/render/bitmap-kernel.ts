@@ -813,10 +813,10 @@ export class BitmapKernel {
   };
 
   /**
-   * The blur filter over `area` of the source, 0 past the bitmap. The
-   * stage alternates axes. BitmapData runs each axis to completion and
-   * either takes its input beyond the area or repeats its edges. Returns
-   * caller-owned pixels, or null for invalid inputs or insufficient space.
+   * The blur filter over `area` of the source, 0 past the bitmap, all runs
+   * across before any down. They either take their input beyond the area
+   * or repeat its edges (`mode`). Returns caller-owned pixels, or null for
+   * invalid inputs or insufficient space.
    * Large rects are filtered in tiles, each read as far round as the blur
    * reaches. A trap is made again in a new instance once. Never writes to
    * the source.
@@ -827,7 +827,7 @@ export class BitmapKernel {
     blurX: number,
     blurY: number,
     quality: number,
-    mode: "stage" | "expanded" | "clamped" = "stage",
+    mode: "expanded" | "clamped" = "expanded",
     input?: BlurInput,
   ): Uint32Array | null => {
     if (
@@ -888,7 +888,7 @@ export class BitmapKernel {
         ]);
         new Float64Array(wasm.memory.buffer, pointer + 16, 2).set([blurX, blurY]);
         copy(source, block, new Uint32Array(wasm.memory.buffer, pointer + 32, n), input);
-        const out = wasm.blurFilter(pointer, mode === "stage" ? 0 : mode === "expanded" ? 1 : 2);
+        const out = wasm.blurFilter(pointer, mode === "clamped" ? 1 : 0);
         if (!out) {
           return null;
         }

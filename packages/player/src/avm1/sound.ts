@@ -86,18 +86,8 @@ export class Avm1Sounds implements SoundClassHost {
       return null;
     }
 
-    // In a movie an AS3 Loader holds, `_root` is the movie's root, which a clip's path there
-    // begins with, whatever `_root` the code sees: a string's under a `_lockroot` clip too, by
-    // dots or slashes (adl). A movie of its own honours `_lockroot` in a string's `_root` (Flash
-    // Player 32's projector), so that goes as any path from the code's target.
-    const movie = this.movie;
-    if (movie.hosted && /^_root(?:$|[./])/.test(path)) {
-      const root = movie.atPath("_root");
-      const rest = path.slice("_root.".length);
-      return root === null || rest === "" ? root : targetOf(movie, root, rest, version);
-    }
-
     // `_levelN` from that level; the rest as any target path is, a variable too.
+    const movie = this.movie;
     const dot = path.indexOf(".");
     const level = movie.atPath(dot < 0 ? path : path.slice(0, dot));
     if (level === null) {

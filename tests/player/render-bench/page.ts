@@ -5,6 +5,7 @@ import { Container } from "../../../packages/player/dist/display/container.js";
 import { CONTENT, TRANSFORM } from "../../../packages/player/dist/display/displayobject.js";
 import { Drawing } from "../../../packages/player/dist/display/drawing.js";
 import { filterDefaults } from "../../../packages/player/dist/display/filters.js";
+import { ShapeMask } from "../../../packages/player/dist/display/mask-shapes.js";
 import { ShapeObject } from "../../../packages/player/dist/display/shapeobject.js";
 import { RenderView } from "../../../packages/player/dist/scene/view.js";
 import { TargetPool } from "../../../packages/render/dist/webgl/targets.js";
@@ -123,6 +124,14 @@ export function scene(name: string, options: Options): Result {
   }
 }
 
+/** Of icon's shapes, which mask nothing. */
+const unmasked = new ShapeMask({
+  read: () => {
+    throw new Error("An icon's shape read as a mask");
+  },
+  used: () => {},
+});
+
 // Integer-aligned vector fills keep the pixels identical on both backends
 // even when the automatic drawer switches during a run.
 function icon(index: number, background = 0): Container {
@@ -161,6 +170,7 @@ function icon(index: number, background = 0): Container {
         edgeBounds: null,
       },
       layers: drawing.layers,
+      mask: unmasked,
     });
     art.addChildAt(shape, i);
   }

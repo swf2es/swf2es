@@ -18,7 +18,6 @@ import {
   type DisplayObject,
   fieldOffset,
   MovieClip,
-  markScriptsDue,
   rootOf,
   scriptWork,
   TextObject,
@@ -196,16 +195,6 @@ export function displayObjectHooks(s: Scripting): Record<string, avm2.ClassHook>
         display.object = o;
         // A clip alive now has its frame scripts to run (Scripting.runFrameScripts).
         scriptWork.changes++;
-        // Its gotos run no cycle, so every round lists it (MovieClip.listedAlways); an AVM1
-        // movie's root has none, nor any round.
-        if (
-          display instanceof MovieClip &&
-          !display.avm1Root &&
-          (display.library.version ?? 10) < 10
-        ) {
-          display.listedAlways = true;
-          markScriptsDue(display);
-        }
         // Only a MovieClip plays its timeline: a sprite bound to a class that
         // extends Sprite alone stays on its first frame, as fl.controls'
         // components do, whose second frame holds their skins. An AVM1
@@ -722,16 +711,13 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       this.$display.invalidate(TRANSFORM);
     }
 
+    // Of a mask, what it masks, as Flash gives the other of the two either way.
     get mask(): Value {
-      return this.$display.mask?.object ?? null;
+      return (this.$display.mask ?? this.$display.maskOf)?.object ?? null;
     }
 
     set mask(v: Value) {
-      const mask = (v as AsObject | null)?.$display ?? null;
-      // Its own mask it cannot be, and keeps the one it has.
-      if (mask !== this.$display) {
-        this.$display.setMask(mask);
-      }
+      this.$display.setMask((v as AsObject | null)?.$display ?? null);
     }
 
     get metaData(): Value {

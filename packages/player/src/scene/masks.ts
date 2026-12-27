@@ -33,6 +33,8 @@ export class Masks {
   private readonly stack: number[] = [];
   /** A rectangle's place in its object, rewritten for each (rectMask). */
   private readonly rectPlace = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  /** What a shape is seen through, rewritten for each (walkMask). */
+  private readonly seen = { a: 1, b: 0, c: 0, d: 1 };
 
   constructor(
     private readonly geometries: Geometries,
@@ -101,8 +103,10 @@ export class Masks {
    * glyphs and bitmaps' rectangles, whatever their visibility, as Flash
    * masks by them. `least` is a pixel of the screen, the least a line is
    * wide. `own` says (a b c d tx ty) is already `o`'s own place, as a mask
-   * elsewhere on the list is found; else its own matrix is applied. Flags
-   * are cleared as the walk clears them.
+   * elsewhere on the list is found; else its own matrix is applied. `alone`
+   * says it is a timeline's mask layer, whose shape, where it is one and no
+   * sprite, Flash fills by another rule (mask-shapes.ts). Flags are cleared
+   * as the walk clears them.
    */
   walkMask(
     scene: SceneList,
@@ -117,6 +121,7 @@ export class Masks {
     ptx: number,
     pty: number,
     own: boolean,
+    alone: boolean,
   ): void {
     const m = own ? IDENTITY : o.flatPlaced;
     // What would clip a mask's own coverage needs a stencil within the stencil: drawn whole, and counted.
@@ -130,22 +135,34 @@ export class Masks {
     const d = pb * m.c + pd * m.d;
     const tx = pa * m.tx + pc * m.ty + ptx;
     const ty = pb * m.tx + pd * m.ty + pty;
-    const shape = o instanceof ShapeObject ? o.drawn() : null;
-    const version = o.drawing ? o.drawing.version : 0;
-    const layers = o.drawing
-      ? maskLayers(facing(o.drawing.layers, a * d - b * c < 0, version), version, a, b, c, d, least)
-      : (shape?.layers ?? null);
-    // A mask's drawing drawn again lets go of its old layers too.
-    if (o.drawing && layers) {
-      this.parts.dropUndrawn(o, layers, version);
-    }
-
     // Its row made as its first draw needs it, in place: a closure here kept every number it took
     // in a context made on each call, boxed, as the walk's did.
     let row = -1;
-    if (layers) {
+    const mask = o.drawing === null && o instanceof ShapeObject ? o.drawn()?.mask : null;
+    if (mask) {
+      this.seen.a = a;
+      this.seen.b = b;
+      this.seen.c = c;
+      this.seen.d = d;
+      const layer = alone ? mask.alone() : mask.summed(this.seen);
+      for (const part of this.parts.partsOf(layer, !alone)) {
+        this.geometries.use(part.handle.id);
+        if (row < 0) {
+          row = rows.add(a, b, c, d, tx, ty, null);
+        }
+
+        scene.draw(part.handle.id, row, NORMAL);
+      }
+    }
+
+    if (o.drawing) {
+      const { version } = o.drawing;
+      const drawn = facing(o.drawing.layers, a * d - b * c < 0, version);
+      const layers = maskLayers(drawn, version, a, b, c, d, least);
+      // A mask's drawing drawn again lets go of its old layers too.
+      this.parts.dropUndrawn(o, layers, version);
       for (let i = 0; i < layers.length; i++) {
-        for (const part of this.parts.partsOf(layers[i], o.drawing !== null)) {
+        for (const part of this.parts.partsOf(layers[i], true)) {
           // A mesh of a bitmap disposed of draws nothing, as it is drawn, and so masks nothing.
           if (part.mesh?.image.disposed) {
             continue;
@@ -193,7 +210,7 @@ export class Masks {
 
     if (o instanceof Container) {
       for (const child of o.children) {
-        this.walkMask(scene, rows, snapshotting, least, child, a, b, c, d, tx, ty, false);
+        this.walkMask(scene, rows, snapshotting, least, child, a, b, c, d, tx, ty, false, false);
       }
 
       if (!snapshotting) {

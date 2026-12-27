@@ -83,6 +83,12 @@ leave empty. The ink is measured a character at a time and taken a pixel
 larger; embedded glyphs, shaped runs, underlines in that row and lines too
 wide are clipped by the line's box as before.
 
+A glyph's outline is filled non-zero, in static text and in fields, drawn,
+masking and hit, though a shape's fills are even-odd (`text-winding`): two
+contours of one direction that overlap leave no hole. Advanced text's are
+still filled even-odd here, where adl and Flash Player fill them and draw the
+edges inside too.
+
 A field whose `antiAliasType` is advanced has its embedded glyphs drawn
 as Flash's Saffron draws them (`scene/advanced.ts`, `text/saffron.ts`
 and the renderer's glyph program), all of a field's as one geometry of

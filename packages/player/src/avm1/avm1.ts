@@ -134,7 +134,7 @@ import { type Avm1Imported, Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
-import { asciiLower, atPath, childByName, pathOf, under } from "./paths.js";
+import { asciiLower, atPath, childByName, pathOf, slashPathOf, under } from "./paths.js";
 import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
   ActionQueue,
@@ -652,6 +652,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         this.halted = true;
       },
       root: (base) => face(this.rootOf(base as DisplayObject)),
+      heldRoot: () => (this.hosted ? face(this.movieRoot) : undefined),
       main: () => face(this.movieRoot),
       level: (level) => face(this.namedLevel(level) ?? undefined),
       parent: (object) => {
@@ -1459,16 +1460,40 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /**
    * `_root` for code of `d`'s: the first clip from it up whose `_lockroot`
    * is set, else its level (Ruffle's avm1_root); level 0 for one off the
-   * display list.
+   * display list. A SWF's lock on a clip of its own counts from SWF 7,
+   * on one a SWF was loaded into in any (Flash Player 32).
    */
   rootOf(d: DisplayObject): MovieClip {
     for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
-      if (o instanceof MovieClip && (this.levelNumbers.has(o) || nativeOf(o)?.lockroot)) {
+      if (
+        o instanceof MovieClip &&
+        (this.levelNumbers.has(o) || (nativeOf(o)?.lockroot && this.locksFrom(o, 7)))
+      ) {
         return this.removed(o) ? this.root : o;
       }
     }
 
     return this.root;
+  }
+
+  /** Whether a SWF was loaded into `clip`, or it is of one of `version` or later. */
+  private locksFrom(clip: MovieClip, version: number): boolean {
+    return this.contents.has(clip) || this.swfOf(clip).version >= version;
+  }
+
+  /**
+   * `_target`'s path of `d`: from the first clip up whose `_lockroot` is
+   * set, itself `/`, where that clip is of a SWF 8 or later or one was
+   * loaded into it, else from its level (Flash Player 32).
+   */
+  slashPath(d: DisplayObject): string {
+    let locked: DisplayObject | null = d;
+    while (locked !== null && !this.levelNumbers.has(locked) && !nativeOf(locked)?.lockroot) {
+      locked = locked.parent;
+    }
+
+    const from = locked instanceof MovieClip && this.locksFrom(locked, 8) ? locked : null;
+    return slashPathOf(d, (o) => (o === from ? 0 : this.levelOf(o)));
   }
 
   /** What timeline actions do to `clip`. */

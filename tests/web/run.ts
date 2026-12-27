@@ -1497,6 +1497,7 @@ check(
         inline: 42,
         href: ei.calls.reports[0]?.href,
         sum: 5,
+        quoted: "it's",
         greeting: "hello there",
         n: "7",
       },

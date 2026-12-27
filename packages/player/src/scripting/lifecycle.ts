@@ -16,7 +16,7 @@ import {
 } from "../display/display.js";
 import { stopCameras } from "../media/camera.js";
 import { stopMicrophones } from "../media/microphone.js";
-import { stopTimelineSoundsUnder } from "../media/sounds.js";
+import { soundsUnder, stopTimelineSoundsUnder } from "../media/sounds.js";
 import type { Scripting } from "../scripting.js";
 import { dispatchEvent, heard } from "./events.js";
 
@@ -56,7 +56,8 @@ export class Lifecycle {
   /**
    * Clips taken off the display list, which play on as Flash's do: held
    * weakly, as Ruffle holds them, so one nothing refers to stops as Flash's
-   * does once collected, and for ORPHAN_FRAMES at most. One the timeline
+   * does once collected, and for ORPHAN_FRAMES at most, but for one that
+   * sounds or listens for a frame's events (afterScripts). One the timeline
    * took is kept for its frame only.
    *
    * In the order they were orphaned, as a Map's insertion order would be,
@@ -352,9 +353,9 @@ export class Lifecycle {
 
   /**
    * Whether an orphan has nothing to play: no clip or button at or under
-   * it, whose frames the walks of the orphans run, whose sounds stop as it
-   * does, and nothing that listens for a frame's events, which it plays on
-   * by. It has some only once it, or a child of it, is given a child
+   * it, whose frames the walks of the orphans run and whose sounds it plays
+   * on by, and nothing that listens for a frame's events, which it plays on
+   * by too. It has some only once it, or a child of it, is given a child
    * (Container) or a listener (EventDispatcher), which tell its entry
    * (`orphanGains`). A few children are looked at; one of many is not
    * worth the look, nor one with a child that has children.
@@ -606,7 +607,8 @@ export class Lifecycle {
   afterScripts(): void {
     // What the timeline took off this frame has had its frame; it stops here. So
     // does one that has played ORPHAN_FRAMES off the list, but for one that
-    // listens for a frame's events, which a strong listener holds it by in Flash too.
+    // listens for a frame's events, which a strong listener holds it by in Flash too,
+    // and one that sounds, whose sound holds it in Flash until it has ended.
     // One orphaned meanwhile is pushed onto the end and visited too, as Map.forEach would.
     this.ends++;
     this.endedFrame = this.s.frames;
@@ -629,15 +631,19 @@ export class Lifecycle {
         }
 
         const display = orphan.ref?.deref();
-        if (display && this.hearsFrames(display)) {
-          orphan.since = this.s.frames;
-          continue;
+        if (display) {
+          // Asked again the next frame, not in ORPHAN_FRAMES: it stops as its sounds end.
+          if (soundsUnder(this.s, display)) {
+            continue;
+          }
+
+          if (this.hearsFrames(display)) {
+            orphan.since = this.s.frames;
+            continue;
+          }
         }
 
         this.dropOrphan(orphan);
-        if (display) {
-          stopTimelineSoundsUnder(this.s, display);
-        }
       }
     } finally {
       this.walkingOrphans = false;
@@ -669,7 +675,9 @@ export class Lifecycle {
  * player cannot see what a script holds, so one held stops too, unlike
  * Flash's, and plays on from there if put back; one that listens for a
  * frame's events plays on: a strong listener holds it in Flash as well,
- * and one with weak listeners only plays until it is collected.
+ * and one with weak listeners only plays until it is collected. One that
+ * sounds plays on until it is silent, dropped or held, as Flash's does: no
+ * more of them than sounds play at once (MAX_SOUNDS).
  */
 const ORPHAN_FRAMES = 120;
 

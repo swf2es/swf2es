@@ -150,6 +150,20 @@ export function formVars(o: Obj, version: number): [string, string][] {
 }
 
 /**
+ * `body` posted to `url`. With nothing in it Flash Player 32 sends a GET,
+ * with the headers of a LoadVars or an XML.
+ */
+export function postRequest(
+  url: string,
+  headers: [string, string][],
+  body: Uint8Array,
+): NetRequest {
+  return body.length === 0
+    ? { url, method: "GET", headers, body: null }
+    : { url, method: "POST", headers, body };
+}
+
+/**
  * A request for `url` with `vars`: in the query for a GET, after a `&`
  * where the URL has a query already, or in a POST's body as a form's.
  */
@@ -157,8 +171,7 @@ export function formRequest(
   url: string,
   method: "GET" | "POST",
   vars: [string, string][],
-  contentType = FORM,
-  headers: [string, string][] = [],
+  headers: [string, string][] | null = null,
 ): NetRequest {
   const query = new URLSearchParams(vars).toString();
   if (method === "GET") {
@@ -170,12 +183,9 @@ export function formRequest(
     };
   }
 
-  return {
-    url,
-    method,
-    headers: [...headers, ["Content-Type", contentType]],
-    body: textEncoder.encode(query),
-  };
+  // loadVariables and loadMovie have none of their own, and send no type with nothing to send.
+  const typed = headers ?? (query === "" ? [] : [["Content-Type", FORM]]);
+  return postRequest(url, typed, textEncoder.encode(query));
 }
 
 /** A method's name, "GET" in any case for a GET; anything else a POST. */
@@ -261,13 +271,10 @@ export function loadVarsClass(host: LoadHost): avm1.Avm1Function {
       return false;
     }
 
-    const request = formRequest(
-      url,
-      methodOf(args[2], v),
-      formVars(self, v),
-      contentType(self, v),
-      headersOf(self),
-    );
+    const request = formRequest(url, methodOf(args[2], v), formVars(self, v), [
+      ...headersOf(self),
+      ["Content-Type", contentType(self, v)],
+    ]);
     startLoad(host, target, request, v);
     return true;
   });

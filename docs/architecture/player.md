@@ -356,14 +356,12 @@ mark on what it walks only where a clip due is at or under it, as one
 whose script is yet to run must be found by a round inside its own. Its
 queue is the whole walk's but for the clips not due as it walks, which
 would run nothing there unless a script made them due before their turn:
-a goto does, but from version 10 its cycle runs their script at once. A
-clip of a SWF before version 10, whose gotos run no cycle, is listed by
-every round, due or not, as the whole walk lists it (`listedAlways`): it
-is marked as it is made alive, and its mark stays, so a game that loads
-older asset SWFs walks those clips and what leads to them, not
-everything: with `walk-bench.ts --old 50` (650 such clips) a menu of
-`--orphans 300 --menu 50` went from 58 to 3.5 ms, and with `--old 200`
-(2,600) from 65 to 11 ms. After an overflow and without a stage, rounds
+a goto does, but from version 10 its cycle runs their script at once, and
+before it the script runs after the walk, which passes the clip by
+(`lateGoto`). So a game that loads older asset SWFs pays for the clips that
+have something to run, not for all it shows: with `walk-bench.ts --rigs 50
+--old 160 --gotos 50` (2,080 such clips, none of them due) 50 gotos went
+from 8.7 to 0.1 ms. After an overflow and without a stage, rounds
 walk everything. What is made for a button's states, and the button as
 the clips of the one it shows play again, may be on no list: each round
 visits it after the lists (`Scripting.unstated`), by marks too, so that
@@ -792,13 +790,24 @@ a SWF's `System.gc`, before the next frame (`collectGarbage`). Flash frees an or
 reference counting, where the browser's collector may wait minutes, and
 a game's removed characters would play on by the thousand; so an orphan
 plays for 120 frames at most, then stops on a frame whose script has
-run, its timeline sounds stopped, and carries on from there if a script
+run, and carries on from there if a script
 puts it back. The player cannot see what a script holds, so one held
 stops too, where Flash's plays on; one whose subtree listens for a
 frame's events plays on: a strong listener holds it in Flash as well,
 and with weak ones only, a held orphan plays on as Flash's does, and one
 held by nothing until it is collected (the orphan's entry refers to it
-weakly). An orphan with nothing to play, no clip or button in it and no
+weakly). One in which a timeline sounds, or a button, plays on as well,
+held or not, and stops with the first frame after its 120 in which
+nothing in it does (`soundsUnder`, `media/sounds.ts`). In Flash Player 32
+and adl a sound that plays holds its clip: a clip or a `Loader` nothing
+else refers to, through a `System.gc` every frame, stays as long as an
+event sound or a stream in it plays, its other children's timelines
+playing on with it, and is collected once the last has ended. One whose
+sound loops for good, as music does, so plays for good, after an `unload`
+or another load into its `Loader` too, which stop no sound, until
+`SoundMixer.stopAll` or `unloadAndStop`. The 32 sounds that may play at
+once bound them: of forty such clips let go of, Flash keeps 32, and so
+does the player. An orphan with nothing to play, no clip or button in it and no
 listener for a frame's events, is left out of the frame's walks, as the
 sprites and bitmaps a game removes by the thousand are; it joins them,
 with the frames it has left, once it or a child of it is given a child or

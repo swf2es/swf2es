@@ -17,6 +17,7 @@ import {
 } from "@swf2es/render";
 import { type BitmapStore, rgbaOf } from "../bitmap/bitmap.js";
 import {
+  blurBox,
   channelWeights,
   displacementAlpha,
   displacementGrowth,
@@ -503,7 +504,7 @@ function passOf(
     images: [],
     ints: NO_INTS,
   };
-  const blur = [f.blurX || 0, f.blurY || 0, f.quality, units];
+  const blur = [blurBox(f.blurX), blurBox(f.blurY), f.quality, units];
   switch (p.kind) {
     case BLUR:
       pass.values = Float32Array.from(blur);

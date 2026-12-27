@@ -667,6 +667,40 @@ test("a timeline mask clips the children after it until one placed deeper, and t
   ]);
 });
 
+test("an object is in one pair of a mask and what it masks at a time", () => {
+  const [a, b, c] = [new Shape(), new Shape(), new Shape()];
+  const pairs = () =>
+    [a, b, c].map((o) =>
+      [o.mask, o.maskOf].map((x) => (x === a ? "a" : x === b ? "b" : x === c ? "c" : "-")),
+    );
+  a.setMask(b);
+  b.setMask(a);
+  assert.deepEqual(pairs(), [
+    ["-", "b"],
+    ["a", "-"],
+    ["-", "-"],
+  ]);
+  b.setMask(b);
+  assert.deepEqual(pairs(), [
+    ["-", "b"],
+    ["a", "-"],
+    ["-", "-"],
+  ]);
+  c.setMask(b);
+  assert.deepEqual(pairs(), [
+    ["-", "-"],
+    ["-", "c"],
+    ["b", "-"],
+  ]);
+  // Cleared from the mask's side too.
+  b.setMask(null);
+  assert.deepEqual(pairs(), [
+    ["-", "-"],
+    ["-", "-"],
+    ["-", "-"],
+  ]);
+});
+
 test("a mask clips one object: set on a second, it leaves the first", () => {
   const [first, second, mask] = [new Shape(), new Shape(), new Shape()];
   first.setMask(mask);

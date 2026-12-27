@@ -76,22 +76,6 @@ export function flatten(path: Path): number[] {
   return points;
 }
 
-/** Whether (px, py) is inside the polygon, by the even-odd rule. */
-export function inside(points: number[], px: number, py: number): boolean {
-  let hit = false;
-  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
-    const xi = points[i];
-    const yi = points[i + 1];
-    const xj = points[j];
-    const yj = points[j + 1];
-    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      hit = !hit;
-    }
-  }
-
-  return hit;
-}
-
 /**
  * How often the polygon runs around (px, py), a turn one way against one the
  * other: not 0 is inside by the non-zero winding rule, odd by even-odd.
@@ -657,16 +641,11 @@ export function shapeLayers(
     const p = line.fill ? paint(line.fill) : null;
     return p?.type === "gradient" || p?.type === "image" ? p : undefined;
   };
-  let fills = shape.fills.map(paint);
-  let lines = shape.lines;
-  let linePaints = lines.map(linePaint);
-  let fillEdges: Edge[][] = fills.map(() => []);
-  let strokes: Path[][] = lines.map(() => []);
-  let fill0 = 0;
-  let fill1 = 0;
-  let line = 0;
-  let x = 0;
-  let y = 0;
+  let fills: Paint[] = [];
+  let lines: Line[] = [];
+  let linePaints: (LinePaint | undefined)[] = [];
+  let fillEdges: Edge[][] = [];
+  let strokes: Path[][] = [];
   // The stroke being extended, and where it ends.
   let stroke: Path | null = null;
   let strokeX = Number.NaN;
@@ -694,47 +673,88 @@ export function shapeLayers(
     }
   };
 
+  walkEdges(shape, {
+    styles(newFills, newLines) {
+      // New styles: what came before is a layer of its own, drawn first.
+      flush();
+      fills = newFills.map(paint);
+      lines = newLines;
+      linePaints = lines.map(linePaint);
+      fillEdges = fills.map(() => []);
+      strokes = lines.map(() => []);
+    },
+    change() {
+      stroke = null;
+    },
+    edge(e, fill0, fill1, line) {
+      // An edge with one fill on both sides is inside it and bounds nothing.
+      // Given to it both ways, it would join its fill's contours across that
+      // fill, into contours that cross and that the containment tree misfills.
+      if (fill0 !== fill1 && fill1 > 0) {
+        fillEdges[fill1 - 1].push(e);
+      }
+
+      if (fill0 !== fill1 && fill0 > 0) {
+        // Even-odd asks only that a contour's edges join. Non-zero counts each the way it is drawn
+        // in Flash, whichever side its fill is on (the avm1-shape-winding cases).
+        fillEdges[fill0 - 1].push(shape.nonZero ? e : reversed(e));
+      }
+
+      if (line > 0) {
+        if (!stroke || strokeX !== e.x0 || strokeY !== e.y0) {
+          stroke = [MOVE, e.x0 / TWIPS, e.y0 / TWIPS];
+          strokes[line - 1].push(stroke);
+        }
+
+        if (Number.isNaN(e.cx)) {
+          stroke.push(LINE, e.x1 / TWIPS, e.y1 / TWIPS);
+        } else {
+          stroke.push(CURVE, e.cx / TWIPS, e.cy / TWIPS, e.x1 / TWIPS, e.y1 / TWIPS);
+        }
+
+        strokeX = e.x1;
+        strokeY = e.y1;
+      }
+    },
+  });
+  flush();
+  return layers;
+}
+
+/** What takes a shape's records, an edge at a time (walkEdges). */
+interface EdgeTaker {
+  /** The styles the edges after it are drawn in: the shape's, before any, and each set within it. */
+  styles(fills: Fill[], lines: Line[]): void;
+  /** A style change or a move, from which a line starts anew. */
+  change(): void;
+  /** An edge, in twips, the fills on its sides and its line, each numbered from 1; 0 is none. */
+  edge(e: Edge, fill0: number, fill1: number, line: number): void;
+}
+
+/** `shape`'s records read in order, `taker` given what they draw. */
+function walkEdges(shape: Shape, taker: EdgeTaker): void {
+  let fillCount = shape.fills.length;
+  let lineCount = shape.lines.length;
+  let fill0 = 0;
+  let fill1 = 0;
+  let line = 0;
+  let x = 0;
+  let y = 0;
+  // A number past its styles is none.
+  const known = (index: number, count: number) => (index > 0 && index <= count ? index : 0);
   const edge = (e: Edge) => {
-    // An edge with one fill on both sides is inside it and bounds nothing.
-    // Given to it both ways, it would join its fill's contours across that
-    // fill, into contours that cross and that the containment tree misfills.
-    if (fill0 !== fill1 && fill1 > 0 && fill1 <= fills.length) {
-      fillEdges[fill1 - 1].push(e);
-    }
-
-    if (fill0 !== fill1 && fill0 > 0 && fill0 <= fills.length) {
-      // Even-odd asks only that a contour's edges join. Non-zero counts each the way it is drawn
-      // in Flash, whichever side its fill is on (the avm1-shape-winding cases).
-      fillEdges[fill0 - 1].push(shape.nonZero ? e : reversed(e));
-    }
-
-    if (line > 0 && line <= lines.length) {
-      if (!stroke || strokeX !== e.x0 || strokeY !== e.y0) {
-        stroke = [MOVE, e.x0 / TWIPS, e.y0 / TWIPS];
-        strokes[line - 1].push(stroke);
-      }
-
-      if (Number.isNaN(e.cx)) {
-        stroke.push(LINE, e.x1 / TWIPS, e.y1 / TWIPS);
-      } else {
-        stroke.push(CURVE, e.cx / TWIPS, e.cy / TWIPS, e.x1 / TWIPS, e.y1 / TWIPS);
-      }
-
-      strokeX = e.x1;
-      strokeY = e.y1;
-    }
+    x = e.x1;
+    y = e.y1;
+    taker.edge(e, known(fill0, fillCount), known(fill1, fillCount), known(line, lineCount));
   };
 
+  taker.styles(shape.fills, shape.lines);
   for (const r of shape.records) {
     if (r.type === "style") {
       if (r.styles) {
-        // New styles: what came before is a layer of its own, drawn first.
-        flush();
-        fills = r.styles.fills.map(paint);
-        lines = r.styles.lines;
-        linePaints = lines.map(linePaint);
-        fillEdges = fills.map(() => []);
-        strokes = lines.map(() => []);
+        taker.styles(r.styles.fills, r.styles.lines);
+        fillCount = r.styles.fills.length;
+        lineCount = r.styles.lines.length;
         fill0 = 0;
         fill1 = 0;
         line = 0;
@@ -757,25 +777,39 @@ export function shapeLayers(
         line = r.line;
       }
 
-      // A style change or a move starts a new stroke.
-      stroke = null;
+      taker.change();
     } else if (r.type === "line") {
-      const e = { x0: x, y0: y, cx: Number.NaN, cy: Number.NaN, x1: x + r.dx, y1: y + r.dy };
-      x = e.x1;
-      y = e.y1;
-      edge(e);
+      edge({ x0: x, y0: y, cx: Number.NaN, cy: Number.NaN, x1: x + r.dx, y1: y + r.dy });
     } else {
       const cx = x + r.cx;
       const cy = y + r.cy;
-      const e = { x0: x, y0: y, cx, cy, x1: cx + r.ax, y1: cy + r.ay };
-      x = e.x1;
-      y = e.y1;
-      edge(e);
+      edge({ x0: x, y0: y, cx, cy, x1: cx + r.ax, y1: cy + r.ay });
     }
   }
+}
 
-  flush();
-  return layers;
+/** Which of a shape's edges, and which way each, maskContours joins. */
+export type MaskEdges =
+  /** Every edge with a fill beside it, one or two, once and as drawn. */
+  | "filled"
+  /** Those with a fill on one side alone, as drawn. */
+  | "bounding"
+  /** Those too, each with its fill on the one side, as shapeLayers turns them. */
+  | "outline";
+
+/** The contours Flash takes a mask of `shape` by, its fills and sets of styles as one (mask-shapes.ts). */
+export function maskContours(shape: Shape, edges: MaskEdges): Path[] {
+  const taken: Edge[] = [];
+  walkEdges(shape, {
+    styles() {},
+    change() {},
+    edge(e, fill0, fill1) {
+      if (edges === "filled" ? fill0 > 0 || fill1 > 0 : fill0 > 0 !== fill1 > 0) {
+        taken.push(edges === "outline" && fill0 > 0 && !shape.nonZero ? reversed(e) : e);
+      }
+    },
+  });
+  return taken.length > 0 ? contours(taken) : [];
 }
 
 /** What a shape keeps of its DefineShape once drawn into layers. */

@@ -1376,7 +1376,7 @@
   "avm2/loader_loadbytes_invalid_png": {"matched":0,"lines":4,"traced":0,"error":null},
   "avm2/loader_loadbytes_url": {"matched":12,"lines":12,"traced":12,"error":null},
   "avm2/loader_loaderurl": {"matched":6,"lines":6,"traced":6,"error":null},
-  "avm2/loader_method": {"matched":14,"lines":85,"traced":93,"error":null},
+  "avm2/loader_method": {"matched":85,"lines":85,"traced":85,"error":null},
   "avm2/loader_noninteractive_try_click_root": {"matched":0,"lines":5,"traced":5,"error":null},
   "avm2/loader_reuse": {"matched":38,"lines":38,"traced":38,"error":null},
   "avm2/loader_try_click_root": {"matched":1,"lines":16,"traced":16,"error":null},

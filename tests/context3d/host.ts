@@ -122,11 +122,11 @@ await withPage(
       readFileSync(`${here}composition-reference.json`, "utf8"),
     );
     const viewport: Viewport = JSON.parse(readFileSync(`${here}viewport-reference.json`, "utf8"));
-    // Configured, Stage3D is dormant till a SWF asks for a context: a SWF that never asks plays
+    // Stage3D is dormant till a SWF asks for a context: a SWF that never asks plays
     // as with it off, its canvas opaque, nothing added to the box, the same pixels, and the
     // element's backend not fetched. Asked mid-play, the stage moves onto a canvas that keeps
     // alpha above the context's layer, its pixels, a bitmap drawn on the GPU's among them, as
-    // they were: through `stage3D: true`, first, a factory and a loader.
+    // they were: with nothing configured, first, a factory and a loader.
     const screen = async (name: string) => {
       const shot = await send<{ data: string }>("Page.captureScreenshot", {
         format: "png",

@@ -253,7 +253,11 @@ on the destination.
   2077 in AS3 or a return of −6 in AVM1. Touching an edge succeeds.
 
 Either way, the blurred words keep their alpha on an opaque bitmap.
-The stage's own blur still alternates its axes. The native bitmap
+Flash runs a display object's blur in the same order, on the stage and
+in `BitmapData.draw`: with three passes or two, each truncated, going
+across and down in turn leaves other bytes, so a draw's faintest pixels
+and its `hitTest` differed (`filtered-draws`). Its box is as wide too
+(`blurBox`). The native bitmap
 kernel (`blur.zig`) keeps two lines of scratch and sums the four
 channels in parallel. For small integer divisors, multiplying by a
 rounded-up reciprocal gives exactly the truncated quotient. Other
@@ -382,8 +386,8 @@ view works out each filter's values, padding and insets
 them as passes (`filters.ts`, its shaders in `filter-shaders.ts`, run by
 `webgl/filters.ts`). A blur is
 a box blurX by blurY pixels wide, the pixels at its ends weighted by how
-much of them it covers, run `quality` times each way and truncated to 8
-bits each time, so that blur 2.5 weighs 0.3, 0.4 and 0.3, and the filter
+much of them it covers, run `quality` times across, then as many down,
+and truncated to 8 bits each time, so that blur 2.5 weighs 0.3, 0.4 and 0.3, and the filter
 reaches quality × blur / 2 pixels out. A glow is the object's alpha so
 blurred, times strength (clamped to 1) and alpha, in its colour, drawn
 behind the object, or, inner, one less that inside it over the object,
@@ -576,19 +580,31 @@ them where nothing deeper ends the range, is clipped with them. Removing
 the mask ends the range. `mask` set on an object makes the
 other object its mask: not drawn, wherever it is. On the display list it
 clips through its own place there. Off the list it clips through its own
-matrix, taken in the stage's space. One mask clips one object, so
-setting it on a second takes it off the first, whose `mask` is then
-null. Neither kind changes bounds or `width`, and a shape hit test
-follows `mask` but not a timeline's masks; a mask, a script's or a
+matrix, taken in the stage's space. The two are a pair, and an object
+is in one pair at a time, masked or a mask, as Flash has it
+(`DisplayObject.setMask`, `mask-pairs`): linked to another it leaves the
+pair before, whose other object is then neither, so that of two set to mask
+each other the one set last is masked by the other. An object set to mask
+itself keeps the pair it is in, and AS3's `mask` gives the other of the two
+from either side. Neither kind changes bounds or `width`, and a shape hit test
+follows both; a mask, a script's or a
 timeline's, is never hit by a shape test, nor is what is in it (the
 `scale9-hits` case), and a Bitmap, masking or not, is hit over its whole
-rectangle. The view writes each mask
+rectangle. Such a test goes by a sum of its own (`display/bounds.ts`,
+`turnsIn`): how often the edges of all in the mask run around the point,
+of a SWF's shape those with a fill on one side alone, one way on the screen
+against one the other. So it finds nothing under a contour with its fill on
+both sides, though that covers, and what is in the hole of a mask layer
+placed by itself, though that covers nothing (`shape-masks`). Edges that do
+not join are hit on to the left. In a mask by alpha it is the same sum. The view writes each mask
 into the scene list as a stencil: its drawing between a push and its
 use, then what it masks, then a pop (`scene/masks.ts`, `walkMask`), a
 timeline's range so clipped by its clip-depth child, and a mask's lines
 left out. A text field as a mask is still to come. What would clip a
 mask's own coverage (its own mask, scroll rectangle or a field's gutter)
-is drawn without, and counted (`unsupported.masks`).
+is drawn without, and counted (`unsupported.masks`). Flash leaves the first
+two out as well, and does not move the mask by its scroll rectangle, which
+is done here.
 
 A filtered object's own mask, a script's, clips the object before its
 filters run, as its scroll rectangle does, as adl draws it (the

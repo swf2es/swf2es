@@ -175,7 +175,7 @@ function frameScriptRound(
   }
 
   if (walkChecks.on) {
-    checkedRound(s, queue, root, own);
+    checkedRound(s, queue, root, own, stopped);
     return runLateScripts(s, stopped) || ran;
   }
 
@@ -378,9 +378,10 @@ function lateRun(s: Scripting, o: MovieClip): boolean {
  * walks, which would run nothing where it stays so till its turn. One
  * that a script sends elsewhere meanwhile is due then, but a goto runs
  * its cycle, whose round runs its script at once, on the stage, while
- * gotos have not overflowed; a clip of a SWF before version 10, whose
- * gotos run none, is listed anyway (MovieClip.listedAlways). Else the
- * round walks them all, as the queue they make is the order those run in.
+ * gotos have not overflowed; that of a clip of a SWF before version 10,
+ * whose gotos run none, runs after the walk, which passes the clip by
+ * (lateGoto). Else the round walks them all, as the queue they make is the
+ * order those run in.
  */
 function pruning(s: Scripting): boolean {
   return !s.overflowed && s.stage !== null;
@@ -444,12 +445,11 @@ function queueAll(
 }
 
 /**
- * The clips of queueAll's order that are due as it walks or listed
- * always (MovieClip.listedAlways): what is marked alone walked
- * (DisplayObject.scriptsDue), a clip not marked passed by with all it
- * holds. What it walks keeps its mark only with such a clip at or under
- * it, as their scripts are yet to run, and a round inside this one's must
- * find them. `peeked` as queueAll's.
+ * The clips of queueAll's order that are due as it walks: what is marked
+ * alone walked (DisplayObject.scriptsDue), a clip not marked passed by
+ * with all it holds. What it walks keeps its mark only with such a clip at
+ * or under it, as their scripts are yet to run, and a round inside this
+ * one's must find them. `peeked` as queueAll's.
  */
 function queueDue(
   s: Scripting,
@@ -458,10 +458,9 @@ function queueDue(
   peeked: Set<DisplayObject> | null,
 ): number {
   let count = 0;
-  // A clip's own, before what it holds, as queueAll has them: whether it is due, or listed
-  // always, which keeps its mark too.
+  // A clip's own, before what it holds, as queueAll has them: whether it is due.
   const clip = (o: MovieClip) => {
-    const due = o.scriptedFrame !== o.currentFrame || o.listedAlways;
+    const due = o.scriptedFrame !== o.currentFrame;
     if (due && o.object) {
       queue[count++] = o;
     }
@@ -539,17 +538,18 @@ function queueDue(
 
 /**
  * The checked build's round: queueDue's queue, which must be queueAll's
- * but for the clips not due as they walk and not listed always
- * (MovieClip.listedAlways), and queueAll's run, each of
- * those left out shown to run nothing, so that the round is the one a
- * walk of all would be. queueDue walks first, settling the marks as
- * the unchecked round does, before queueAll's walk, which reads none.
+ * but for the clips not due as they walk, and that queue run, each of
+ * those left out shown to have no script to run in its turn, so that the
+ * round is the one a walk of all would be. queueDue walks first, settling
+ * the marks as the unchecked round does, before queueAll's walk, which
+ * reads none.
  */
 function checkedRound(
   s: Scripting,
   queue: (MovieClip | null)[],
   root: DisplayObject,
   own: (o: MovieClip) => void,
+  stopped: () => boolean,
 ): void {
   const firstDue = new Set<DisplayObject>();
   const count = queueDue(s, queue, root, firstDue);
@@ -568,7 +568,7 @@ function checkedRound(
   let j = 0;
   for (let i = 0; i < total; i++) {
     const o = all[i] as MovieClip;
-    kept[i] = o.listedAlways || o.scriptedFrame !== o.currentFrame;
+    kept[i] = o.scriptedFrame !== o.currentFrame;
     if (kept[i] && queue[j++] !== o) {
       throw new Error(`a round of frame scripts walked out of order at ${j - 1}`);
     }
@@ -581,9 +581,15 @@ function checkedRound(
   queue.fill(null, 0, count);
   for (let i = 0; i < total; i++) {
     const o = all[i] as MovieClip;
-    const marked = s.framesMarked;
-    own(o);
-    if (!kept[i] && s.framesMarked !== marked) {
+    if (kept[i]) {
+      own(o);
+    } else if (
+      // One a script sent meanwhile to a frame without a script is due, with none to run.
+      o.scriptedFrame !== o.currentFrame &&
+      !o.scriptHeld &&
+      o.frameScripts.has(o.currentFrame) &&
+      !stopped()
+    ) {
       throw new Error("a clip a round of frame scripts left out had a script due");
     }
   }

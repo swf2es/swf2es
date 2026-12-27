@@ -7,7 +7,7 @@
 // and sendAndLoad go as LoadVars' do.
 import { avm1 } from "@swf2es/runtime";
 import { bytesFor, type NetRequest } from "../net.js";
-import { addRequestHeader, headersOf, type LoadHost, startLoad } from "./LoadVars.js";
+import { addRequestHeader, headersOf, type LoadHost, postRequest, startLoad } from "./LoadVars.js";
 import {
   ELEMENT_NODE,
   serialize,
@@ -508,12 +508,11 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
   /** `self`'s document posted to `url` as its contentType, with its request headers. */
   const postOf = (self: Obj, url: Value, root: XmlNode, v: number): NetRequest => {
     const type = avm1.stringOf(avm1.get(self, "contentType", v), v);
-    return {
-      url: avm1.stringOf(url, v),
-      method: "POST",
-      headers: [...headersOf(self), ["Content-Type", type]],
-      body: bytesFor(serialize(root, v), v),
-    };
+    return postRequest(
+      avm1.stringOf(url, v),
+      [...headersOf(self), ["Content-Type", type]],
+      bytesFor(serialize(root, v), v),
+    );
   };
 
   return constr;

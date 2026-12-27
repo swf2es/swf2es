@@ -12,8 +12,9 @@ export interface Stage3DSurfaceLoader {
 }
 
 /**
- * The built-in WebGL 2 backend, `configure({ stage3D: true })`'s: imported
- * as a SWF first asks for a context, from the same build as the element.
+ * The built-in WebGL 2 backend, a page's unless it configures another or
+ * none: imported as a SWF first asks for a context, from the same build as
+ * the element.
  */
 export const builtInStage3D: Stage3DSurfaceLoader = {
   load: async () => (await import("./stage3d-webgl.js")).webglStage3D,

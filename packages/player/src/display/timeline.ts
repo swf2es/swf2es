@@ -58,6 +58,7 @@ import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { FontSet } from "../text/fonts.js";
 import type { DisplayObject, MovieClip } from "./display.js";
 import type { Rect } from "./geometry.js";
+import type { ShapeMask } from "./mask-shapes.js";
 import { ACTIONS, PLACE, type Places, REMOVE, TimelineStore } from "./places.js";
 import type { ShapeBounds, ShapeLayer } from "./shapes.js";
 import { TagShape } from "./tag-shapes.js";
@@ -187,6 +188,8 @@ export interface ShapeCharacter {
   /** The DefineShape's bounds: its records, read once into `layers`, are not kept. */
   shape: ShapeBounds;
   layers: ShapeLayer[];
+  /** What it covers as a mask. */
+  readonly mask: ShapeMask;
   /** Its bitmap fills' bitmaps, by id, null for one its SWF lacks; none without such fills. */
   bitmaps?: ReadonlyMap<number, BitmapCharacter | null>;
 }

@@ -102,6 +102,17 @@ export function log(level: LogLineLevel, message: string): void {
   }
 }
 
+/** What logWarningOnce has written. */
+const written = new Set<string>();
+
+/** A warning written once a page, as one a SWF would bring again with each try. */
+export function logWarningOnce(message: string): void {
+  if (!written.has(message)) {
+    written.add(message);
+    log("warn", message);
+  }
+}
+
 /** What the page's code gives back, an error it throws reported as uncaught without unwinding the player. */
 export function guarded<T>(call: () => T): T | undefined {
   try {

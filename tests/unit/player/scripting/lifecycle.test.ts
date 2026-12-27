@@ -17,6 +17,13 @@ import {
   orphanGains,
 } from "../../../../packages/player/dist/display/display.js";
 import type { AdvanceWatch } from "../../../../packages/player/dist/display/displayobject.js";
+import type { Library } from "../../../../packages/player/dist/display/timeline.js";
+import {
+  finishTimelineSounds,
+  soundHostOf,
+  stopTimelineSounds,
+  timelineSoundsOf,
+} from "../../../../packages/player/dist/media/sounds.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { BroadcastTargets } from "../../../../packages/player/dist/scripting/events.js";
 import { Lifecycle } from "../../../../packages/player/dist/scripting/lifecycle.js";
@@ -219,6 +226,90 @@ test("an orphan that plays nothing starts to once it, or a child of it, is given
     "childListening 149",
     "again 70",
   ]);
+});
+
+test("an orphan plays on while anything in it sounds, and stops once it is silent", async () => {
+  // As Flash's does, held by nothing but its sound (measured in Flash Player 32 and adl).
+  const stops: number[] = [];
+  let plays = 0;
+  const clip = {
+    durationMs: 1000,
+    play: () => {
+      const id = plays++;
+      return { stop: () => stops.push(id), setMix() {} };
+    },
+  };
+  const scripting = {
+    frames: 0,
+    air: false,
+    stage: new Container(),
+    broadcastSets: [],
+    audio: {},
+    timers: { now: 0 },
+    symbols: { soundClip: () => Promise.resolve(clip) },
+    loads: { avm1SoundHosts: () => [] },
+  };
+  const s = scripting as unknown as Scripting;
+  const lifecycle = new Lifecycle(s);
+  const host = soundHostOf(s);
+  const definition = { sampleCount: 11025, sampleRate: 11025 };
+  const library = {
+    characters: new Map([[1, { type: "sound", definition }]]),
+  } as unknown as Library;
+  const start = (owner: DisplayObject, loops: number) =>
+    timelineSoundsOf(host).start(owner, library, 1, {
+      stop: false,
+      noMultiple: false,
+      inPoint: null,
+      outPoint: null,
+      loops,
+      envelope: null,
+    });
+
+  // A second at 24 frames each: one that loops for good, one that ends in frame 192, one silent.
+  const [looping, ending, silent] = [made(2), made(2), made(2)];
+  start(looping.children[1], 32767);
+  start(ending.children[1], 8);
+  await Promise.resolve();
+  for (const d of [looping, ending, silent]) {
+    lifecycle.orphan(d);
+  }
+
+  const until = (frame: number) => {
+    while (scripting.frames < frame) {
+      scripting.frames++;
+      scripting.timers.now = (scripting.frames * 1000) / 24;
+      finishTimelineSounds(host);
+      lifecycle.afterScripts();
+    }
+
+    const found: DisplayObject[] = [];
+    lifecycle.eachOrphanRoot((d) => found.push(d));
+    return found;
+  };
+  assert.deepEqual(until(119), [silent, ending, looping]);
+  assert.deepEqual(until(120), [ending, looping]);
+  assert.deepEqual(until(191), [ending, looping]);
+  // It stops as the clock has its sound end, and what the device still has of that is not cut.
+  assert.deepEqual(until(192), [looping]);
+  assert.deepEqual(stops, []);
+  assert.deepEqual(until(3000), [looping]);
+  assert.deepEqual(stops, [1], "the one that ended, done with, and not the one that loops");
+
+  // SoundMixer.stopAll: silent, it has had its time.
+  stopTimelineSounds(host);
+  assert.deepEqual(until(3001), []);
+
+  // The 32 sounds that play at once bound them: Flash keeps as many of those let go of.
+  const many = Array.from({ length: 40 }, () => made(1));
+  for (const d of many) {
+    start(d.children[0], 32767);
+    lifecycle.orphan(d);
+  }
+
+  await Promise.resolve();
+  assert.equal(until(3001 + 119).length, 40);
+  assert.deepEqual(until(6000), many.slice(0, 32).reverse());
 });
 
 test("a child removed again from a listener of its own removal throws by who removes it, the outer first", () => {

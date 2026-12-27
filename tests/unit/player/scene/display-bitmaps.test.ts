@@ -12,6 +12,7 @@ import {
   ShapeObject,
 } from "../../../../packages/player/dist/display/display.js";
 import { filterDefaults } from "../../../../packages/player/dist/display/filters.js";
+import { ShapeMask } from "../../../../packages/player/dist/display/mask-shapes.js";
 import { StaleCache } from "../../../../packages/player/dist/display/shapeobject.js";
 import type { ShapeCharacter } from "../../../../packages/player/dist/display/timeline.js";
 import {
@@ -253,6 +254,7 @@ test("a stale cached shape keeps the artwork in the bitmap even after a stage fr
     id: 1,
     shape: { bounds: { xMin: 0, xMax: 400, yMin: 0, yMax: 400 }, edgeBounds: null },
     layers: [],
+    mask: new ShapeMask({ read: () => assert.fail("read as a mask"), used: () => {} }),
   };
   const replacement = { ...old, id: 2 };
   const shape = new ShapeObject(replacement);
