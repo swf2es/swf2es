@@ -909,7 +909,7 @@ SWFs play without workers (the console says why). The
 workers load `@swf2es/player-hosts`' `dist/thread/`, which needs no import
 map, from wherever the package is served (a CDN's needs CORS, and under a
 Content-Security-Policy, `worker-src` with the CDN's origin and `blob:`:
-the worker starts on a `blob:` module of the page's that imports the
+the worker starts on a `blob:` script of the page's that imports the
 script, and a module worker's imports are held to `worker-src` too);
 `configure({ workerUrl })` names another script, such as a bundler's.
 Sharing memory between workers (a shareable ByteArray, Mutex, Condition)

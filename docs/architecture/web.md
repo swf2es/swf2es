@@ -437,10 +437,11 @@ page's import map, from a CDN or from the desktop app as it serves the
 packages, at the cost of its 3.9 MB loaded again by
 the workers; `webWorkerHost` finds it beside its own module.
 `workerUrl` names another script, a bundler's. A browser starts a
-worker only on a script of the page's origin, and throws SecurityError
-for another's, so a script from another origin starts through a `blob:`
-module of the page's whose one line imports it: the script needs CORS,
-as a CDN serves it, and a Content-Security-Policy that names
+worker only on a script of the page's origin, so one from another origin
+starts through a `blob:` script of the page's that imports it, and hands
+it what was posted meanwhile. So does every script for a page in a
+sandboxed frame without `allow-same-origin`, which has no origin. The script
+needs CORS, as a CDN serves it, and a Content-Security-Policy that names
 `worker-src` (or `script-src`) must allow `blob:`; where it does not,
 the worker never runs, and the player reports its thread's failure
 (where the browser refuses at once, `Worker.start` throws 3807). Shared memory

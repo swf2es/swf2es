@@ -31,7 +31,8 @@ class FakeWorker {
   }
 }
 
-(globalThis as { Worker?: unknown }).Worker = FakeWorker;
+// A page of the scripts' own origin.
+Object.assign(globalThis, { Worker: FakeWorker, origin: "https://test.invalid" });
 const codegen = {} as WebAssembly.Module;
 const settles = (promise: Promise<void>) =>
   Promise.race([
