@@ -4,6 +4,9 @@ import type { FetchPurpose } from "@swf2es/player";
 
 export const CROSS_SITE_PORT = "cross-site";
 
+/** How many files named with Security.loadPolicyFile are asked for one movie. */
+export const MAX_POLICY_FILES = 64;
+
 /** Whose SWFs ask for something. */
 export interface Asker {
   /** Which of the document's players asks. */

@@ -52,6 +52,20 @@ const pages = ({
       <param name="movie" value="/media/movie.swf"><param name="base" value=".">
       ${embed("/media/movie.swf")}</object>`,
   ],
+  // The page's own bytes, and the same in a frame whose sandbox takes the site's origin away.
+  blob: [
+    `<script>
+      fetch("/cors/movie.swf").then((response) => response.blob()).then((movie) => {
+        const tag = document.createElement("embed");
+        tag.type = "${FLASH}";
+        tag.src = URL.createObjectURL(movie);
+        tag.width = 400;
+        tag.height = 300;
+        document.body.append(tag);
+      });
+    </script>`,
+  ],
+  "blob-sandboxed": [`<iframe sandbox="allow-scripts" src="/blob"></iframe>`],
   strict: [
     embed("/media/movie.swf"),
     "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'",
@@ -104,6 +118,7 @@ const pages = ({
   "read-redirected-local": read("/media/reader.swf", `${granting}/to-local`),
   "read-local": read("/media/reader.swf", `${local}/vars.txt`),
   // One the site serves to be downloaded, as it does its visitors' uploads.
+  download: [embed("/download/movie.swf")],
   "read-own-download": read("/download/reader.swf", "/vars.txt"),
   "read-own-download-child": loads(
     `/download/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`,
@@ -220,15 +235,16 @@ export function serve(
       response.writeHead(200, { "content-type": type, ...headers });
       response.end(body);
     };
-    if (pathname.endsWith("/movie.swf") || pathname.endsWith("/child.swf")) {
+    const download = { "content-disposition": 'attachment; filename="a.swf"' };
+    if (name === "download/reader.swf" || name === "download/movie.swf") {
+      send(FLASH, name.endsWith("/movie.swf") ? movie : reader, download);
+    } else if (pathname.endsWith("/movie.swf") || pathname.endsWith("/child.swf")) {
       const cors: Record<string, string> = pathname.startsWith("/cors/")
         ? { "access-control-allow-origin": "*" }
         : {};
       send(FLASH, pathname.endsWith("/movie.swf") ? movie : child, cors);
     } else if (Object.hasOwn(movies, name)) {
       send(FLASH, movies[name]);
-    } else if (name === "download/reader.swf") {
-      send(FLASH, reader, { "content-disposition": 'attachment; filename="a.swf"' });
     } else if (name === "again-closed" || name === "movie-closed") {
       const to = name === "again-closed" ? "/vars.txt" : "/media/movie.swf";
       response.writeHead(307, { location: sites(port).closed + to }).end();

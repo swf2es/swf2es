@@ -21,12 +21,14 @@ import {
   CROSS_SITE_PORT,
   type CrossSiteAnswer,
   type CrossSiteRequest,
+  MAX_POLICY_FILES,
 } from "../shared/cross-site.ts";
 import { publicUrl, Refused } from "./addresses.ts";
 
 const MAX_RESPONSE = 128 * 1024 * 1024;
 const MAX_POLICY = 1024 * 1024;
-const MAX_POLICY_FILES = 64;
+/** How many sites' policy files are kept. */
+const MAX_POLICIES = 512;
 const DEADLINE = 300_000;
 const POLICY_DEADLINE = 10_000;
 const POLICY_KEPT = 300_000;
@@ -107,6 +109,15 @@ function policyAt(url: URL): Promise<UrlPolicy | null> {
   const kept = policies.get(url.href);
   if (kept) {
     return kept.policy;
+  }
+
+  // The oldest goes: a movie may ask for any number.
+  for (const oldest of policies.keys()) {
+    if (policies.size < MAX_POLICIES) {
+      break;
+    }
+
+    policies.delete(oldest);
   }
 
   const policy = fetchPolicy(url);

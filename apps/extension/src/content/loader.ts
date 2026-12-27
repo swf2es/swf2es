@@ -57,23 +57,34 @@ function originOf(result: LoadResult): string {
 /** An origin of no site, as a data: URL's is told. */
 const NOBODY = "null";
 
+/** The page's origin: nobody's in a frame whose sandbox took it away, which its address still names. */
+const PAGE = self.origin;
+
 let players = 0;
 
 export class Loader {
   /** What the movie named with Security.loadPolicyFile. */
-  readonly policyFiles: string[] = [];
+  readonly policyFiles = new Set<string>();
   readonly #player = players++;
   /** The movie, once it is here. */
   movie: LoadResult | null = null;
+  /** The host whose saves the movie has; null for a movie of no site. */
+  savesHost: string | null = null;
   /** Where the movie came from; null for none, as one a page gave as bytes. */
   #movieOrigin: string | null = null;
   /** Where else SWFs it loaded came from: any of them may be the one that asks. */
   readonly #otherOrigins = new Set<string>();
-  /** The movie's address until it is asked for. */
-  #src: string | null;
+  /**
+   * The movie's address for the player. Bytes a page gave are at the page's, without a query,
+   * which would be FlashVars: saves are found by it, and a blob: URL is another at each visit.
+   */
+  readonly src: string;
+  /** Where the movie is, until it is asked for. */
+  #at: string | null;
 
-  constructor(src: string) {
-    this.#src = src;
+  constructor(at: string) {
+    this.#at = at;
+    this.src = at.startsWith("blob:") ? new URL(location.pathname, location.href).href : at;
   }
 
   get asker(): Asker {
@@ -86,18 +97,20 @@ export class Loader {
 
   /** Whether all that plays is the page's own site's, and may ask as the page would. */
   get #ownSite(): boolean {
-    return this.#movieOrigin === location.origin && this.#otherOrigins.size === 0;
+    return this.#movieOrigin === PAGE && this.#otherOrigins.size === 0;
   }
 
   async load(asked: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
-    const { protocol, origin, href } = new URL(asked.url);
     // The movie once, and only the one the tag named: nothing in the frame may choose another to
     // be judged by.
-    const isMovie = asked.purpose === "movie" && href === this.#src;
+    const at = asked.purpose === "movie" && asked.url === this.src ? this.#at : null;
+    const isMovie = at !== null;
     const purpose = asked.purpose === "movie" && !isMovie ? "data" : asked.purpose;
-    const request: FetchRequest = { ...asked, purpose };
+    const url = at ?? asked.url;
+    const { protocol, origin } = new URL(url);
+    const request: FetchRequest = { ...asked, url, purpose };
     if (isMovie) {
-      this.#src = null;
+      this.#at = null;
     }
 
     const result = await this.#load(request, protocol, origin, signal);
@@ -105,6 +118,11 @@ export class Loader {
     if (isMovie) {
       this.movie = result;
       this.#movieOrigin = from === NOBODY ? null : from;
+      this.savesHost = URL.parse(from)?.host ?? null;
+      if (protocol === "blob:") {
+        result.url = this.src;
+        this.savesHost = URL.parse(PAGE)?.host ?? null;
+      }
     } else if (from !== this.#movieOrigin && isSwf(result.bytes)) {
       this.#otherOrigins.add(from);
     }
@@ -133,7 +151,7 @@ export class Loader {
       throw new Error(`no ${request.method} request is sent for a movie`);
     }
 
-    return this.#route(request, origin === location.origin, signal);
+    return this.#route(request, origin === PAGE, signal);
   }
 
   async #route(request: FetchRequest, toPage: boolean, signal: AbortSignal): Promise<LoadResult> {
@@ -220,7 +238,7 @@ export class Loader {
         method: request.method,
         headers: request.headers.map(([name, value]) => [name, value]),
         body: request.body?.toBase64() ?? null,
-        policyFiles: this.policyFiles,
+        policyFiles: [...this.policyFiles],
       } satisfies CrossSiteRequest);
     });
   }

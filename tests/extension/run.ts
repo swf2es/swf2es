@@ -351,6 +351,7 @@ if (group === "flash") {
     await plays("full");
     await press();
     await until("the full screen", () => page.evaluate(() => !!document.fullscreenElement));
+    await until("the frame's", () => playerFrame()?.evaluate(() => !!document.fullscreenElement));
     await playerFrame()?.evaluate(() => document.exitFullscreen());
     await until("the page again", () => page.evaluate(() => !document.fullscreenElement));
   });
@@ -521,6 +522,21 @@ if (group === "flash") {
     assert.match(key, /little$/);
     assert.equal((await saves()).length, 1);
     await worker.evaluate(() => chrome.storage.local.clear());
+  });
+
+  await test("nobody's SWF has no saves", async () => {
+    await plays("blob");
+    const [key] = await until("the page's save", async () => (await saves())[0]);
+    // By the page, so that the next visit finds it: the bytes' own address is another each time.
+    assert.match(key, new RegExp(`^save:page.test:${PORT}\\|page.test:${PORT}/blob/`));
+    await worker.evaluate(() => chrome.storage.local.clear());
+    for (const name of ["blob-sandboxed", "download"]) {
+      await open(name);
+      assert.equal(await until(`${name} to play`, state), "playing");
+      await until("the SWF it loads", childRequest);
+      await sleep(500);
+      assert.deepEqual(await saves(), [], name);
+    }
   });
 
   // From here on a player's frame is as if its SWF had taken it over: the test speaks in the

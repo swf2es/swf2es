@@ -141,7 +141,10 @@ it.
 Local SharedObjects are in `chrome.storage.local`, by the host the movie
 came from after redirects. The player wants them at once and
 `chrome.storage` answers later, so they go to the frame with the movie,
-before it starts. A `data:` movie, which is no site's, has none.
+before it starts. Bytes a page gave Ruffle, or as a `blob:`, are at the
+page's address to the SWF, and save with its site. A movie of no site has no
+saves: a `data:` one, a download, or one given as bytes in a frame whose
+sandbox took its origin away.
 
 A site's saves take a megabyte at most. `chrome.storage` has ten for every
 site and the popup's switches together, which one SWF could fill and so keep
@@ -164,6 +167,9 @@ that took 38 seconds to answer.
 - Behind an HTTP proxy Chrome may not learn the address a name has. The
   worker still refuses names and addresses that are plainly local. Not
   tested.
+- The player says whether it asks for something to show, which may come from
+  anywhere, or for data. A SWF that took its frame over could so read any
+  public file, as somebody without cookies would.
 - Content scripts read `chrome.storage.local`, so a page that took over its
   own renderer process could read every site's saves.
 

@@ -1,6 +1,7 @@
 // Puts the sandboxed player frame in an element's place and serves what the frame asks for.
 import type { FetchRequest } from "@swf2es/player";
 import { cssLength, KEPT } from "@swf2es/web/tags";
+import { MAX_POLICY_FILES } from "../shared/cross-site.ts";
 import { Loader } from "./loader.ts";
 import { readSaves, type Saves, writeSave } from "./saves.ts";
 import type { Attributes } from "./tags.ts";
@@ -83,18 +84,9 @@ function forFrame(attributes: Attributes): Record<string, string> {
   return given;
 }
 
-/** Whose saves a movie from `url` has; null for a data: one, which is no site's. */
-function savesHost(url: string): string | null {
-  const { protocol, host } = new URL(url);
-  // blob: is what the page itself gave.
-  return protocol === "data:" ? null : host || location.host;
-}
-
 function serve(port: MessagePort, given: Record<string, string>): void {
   const loader = new Loader(given.src);
   const loads = new Map<number, AbortController>();
-  /** Known once the movie is here: a redirect may have led to another site's. */
-  let host: string | null = null;
 
   // The frame is gone, its page or its element with it.
   port.addEventListener("close", () => {
@@ -112,7 +104,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
           const result = await loader.load(data.request, abort.signal);
           let saves: Saves | undefined;
           if (result === loader.movie) {
-            host = savesHost(result.url);
+            const host = loader.savesHost;
             saves = host === null ? [] : await readSaves(host).catch(() => []);
           }
 
@@ -132,16 +124,17 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         loads.get(data.id)?.abort();
         break;
       case "policy":
-        loader.policyFiles.push(data.url);
+        // As many as the worker reads.
+        if (loader.policyFiles.size < MAX_POLICY_FILES) {
+          loader.policyFiles.add(data.url);
+        }
         break;
       case "save":
-        if (host === null) {
-          break;
+        if (loader.savesHost !== null) {
+          writeSave(loader.savesHost, data.key, data.bytes).catch((error) =>
+            console.warn("swf2es: a save could not be kept:", error),
+          );
         }
-
-        writeSave(host, data.key, data.bytes).catch((error) =>
-          console.warn("swf2es: a save could not be kept:", error),
-        );
         break;
       case "failed":
         console.warn(`swf2es: ${given.src}: ${data.error}`);
@@ -149,7 +142,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
     }
   };
 
-  port.postMessage({ kind: "start", attributes: given });
+  port.postMessage({ kind: "start", attributes: { ...given, src: loader.src } });
 }
 
 /** Swaps `element` for a player of what `attributes` tell, if they name an address. */
