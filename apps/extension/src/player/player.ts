@@ -3,10 +3,9 @@
 // one port it gives.
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
-import type { FetchHost, FetchResult, SharedObjectStorage } from "@swf2es/player";
+import type { FetchHost, FetchResult, OpenPage, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
-import type { Opened } from "./open.ts";
 
 /** What the content script says (src/content/player.ts). */
 type Told =
@@ -24,17 +23,8 @@ type Told =
 // the copy command where there is none.
 Object.defineProperty(navigator, "clipboard", { value: undefined });
 
-// Nor may the frame open a window or send a form: the one around it does both (frame.ts), for the
-// two ways in which the player opens a page.
-const open = (opened: Opened) => parent.postMessage(opened, location.origin);
-globalThis.open = (url) => {
-  open({ url: String(url) });
-  return null;
-};
-HTMLFormElement.prototype.submit = function () {
-  const form = [...new FormData(this)].map(([name, value]): [string, string] => [name, `${value}`]);
-  open({ url: this.getAttribute("action") ?? "", form });
-};
+/** Nor may the frame open a window or send a form: the one around it does both (frame.ts). */
+const openPage: OpenPage = (page) => parent.postMessage(page, location.origin);
 
 // The one way to the network that no Content-Security-Policy closes and a script can: gone before
 // any SWF is here, as no other realm is within reach to take it from.
@@ -112,6 +102,7 @@ configure({
   storage,
   fetch: load,
   loadPolicyFile: (url) => tell({ kind: "policy", url: String(url) }),
+  openPage,
 });
 
 async function start(attributes: Record<string, string>): Promise<void> {

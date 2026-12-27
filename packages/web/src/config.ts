@@ -16,6 +16,7 @@ import {
   type JpegXrDecode,
   type MemoryUsage,
   type ModuleCache,
+  type OpenPage,
   playerglobalLibrary,
   type SharedObjectStorage,
   type SocketHost,
@@ -108,6 +109,13 @@ export interface Configuration {
   fetch?: FetchHost;
   /** Takes the policy files a SWF names with Security.loadPolicyFile, for such a fetch. */
   loadPolicyFile?: (url: string) => void;
+  /**
+   * Opens the pages SWFs ask for (navigateToURL, getURL) and the context
+   * menu's About, in place of a new window of the browser's: for a page
+   * that may not open one, as in a sandboxed frame. It gets http and https
+   * addresses alone, none that a SWF wanted in the page's own frames.
+   */
+  openPage?: OpenPage;
   /**
    * What flash.system.System reports of memory: none by default, where it
    * reports 0, as before. `browserMemory()` (@swf2es/player) reads

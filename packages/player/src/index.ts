@@ -66,6 +66,8 @@ export type {
   MicrophoneMode,
   ModuleCache,
   Navigate,
+  OpenedPage,
+  OpenPage,
   PlatformCapabilities,
   ScreenCapabilities,
   SecureSocketEvents,

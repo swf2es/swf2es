@@ -60,6 +60,7 @@ import {
   type ModuleCache,
   memoryStore,
   type Navigate,
+  type OpenPage,
   type PlatformCapabilities,
   platformCapabilities,
   type ScreenCapabilities,
@@ -556,6 +557,8 @@ export class Scripting {
       /** Device text measurement and rendering. The browser uses its canvas by default. */
       deviceFonts?: DeviceFontProvider;
       navigate?: Navigate | null;
+      /** Opens the browser's default navigate's pages, in place of window.open. */
+      openPage?: OpenPage;
       fileHost?: FileHost | null;
       /** Where scripts' writes to the clipboard go outside a copy event: the browser's by default, null for none. */
       clipboard?: ClipboardHost | null;
@@ -701,7 +704,8 @@ export class Scripting {
     this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
-    this.navigate = options.navigate === undefined ? browserNavigate() : options.navigate;
+    this.navigate =
+      options.navigate === undefined ? browserNavigate(options.openPage) : options.navigate;
     this.clipboard = new Clipboard(
       options.clipboard === undefined ? browserClipboard() : options.clipboard,
     );

@@ -16,6 +16,7 @@ import { pictureDrawn, stageMade } from "./display/picture.js";
 import { framePassed } from "./display/shapeobject.js";
 import { settleFits } from "./display/textobjects.js";
 import { type Library, readLibrary } from "./display/timeline.js";
+import type { OpenPage } from "./hosts.js";
 import { customContextMenu, type MenuItem } from "./input/context-menu.js";
 import { type FocusHighlight, Highlights } from "./input/focus-highlight.js";
 import { highlighted, type Keyboard, KeyboardInput } from "./input/keyboard.js";
@@ -108,6 +109,8 @@ export class Player {
    * after the SWF's and Flash's, just above About.
    */
   hostMenu: (() => MenuItem[]) | null = null;
+  /** Opens About's page, in place of window.open. */
+  openPage: OpenPage | null = null;
 
   private defaultContextMenu = true;
 

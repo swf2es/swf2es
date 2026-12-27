@@ -5,7 +5,7 @@
 //    address of the network, and what it knows with it;
 //  - it opens what the SWF opens in a new window, which the player's sandbox may not do itself.
 // It has the extension's rights, so it does no more than this with what either side tells it.
-import type { Opened } from "./open.ts";
+import type { OpenedPage } from "@swf2es/player";
 
 // The manifest gives the player's own page the same sandbox, but no other that it may go to. No
 // list names its origin, so what it is allowed, any origin is, as far as this frame is itself.
@@ -14,12 +14,15 @@ player.sandbox.value = "allow-scripts allow-pointer-lock";
 player.allow = "autoplay *; fullscreen *; gamepad *";
 
 /** Opens a page at a press or a key alone, and only one of the web's. */
-function open({ url, form }: Opened): void {
+function open({ url, form }: OpenedPage): void {
   if (navigator.userActivation.isActive && /^https?:$/.test(URL.parse(url)?.protocol ?? "")) {
-    const opened: Opened = { url, form };
     // Not from here: as the extension has the right to every site, Chrome would send even the
     // cookies that a site keeps from others (SameSite).
-    window.open(`open.html#${encodeURIComponent(JSON.stringify(opened))}`, "_blank", "noopener");
+    window.open(
+      `open.html#${encodeURIComponent(JSON.stringify({ url, form }))}`,
+      "_blank",
+      "noopener",
+    );
   }
 }
 

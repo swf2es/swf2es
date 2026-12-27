@@ -846,6 +846,7 @@ interface Configuration {
   fileHost?: FileHost | null;
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
+  openPage?: (page: OpenedPage) => void;
   memory?: (() => MemoryUsage) | null;
   storage?: SharedObjectStorage | null;
   sandboxType?: string;

@@ -943,6 +943,7 @@ export class Swf2esPlayerElement extends ElementBase {
             }
           },
           navigate: internal ? null : undefined,
+          openPage: configuration().openPage,
           fileHost: configuration().fileHost,
           imageDecoding: configuration().imageDecoding,
           decodeJpegXr: jpegXrDecode(logWarningOnce),
@@ -982,6 +983,7 @@ export class Swf2esPlayerElement extends ElementBase {
       session.player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
       session.player.build = configuration().build ?? null;
       session.player.hostMenu = () => this.#meterMenu();
+      session.player.openPage = configuration().openPage ?? null;
       const playback = await Playback.create(
         this.#box,
         session.player,
@@ -1167,6 +1169,7 @@ export class Swf2esPlayerElement extends ElementBase {
       webSocket: this.#webSocket(session, offline),
       capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
       navigate: internal ? null : undefined,
+      openPage: configuration().openPage,
       fileHost: configuration().fileHost,
       imageDecoding: configuration().imageDecoding,
       decodeJpegXr: jpegXrDecode(logWarningOnce),

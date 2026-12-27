@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserNavigate, type FetchRequest } from "../../../packages/player/dist/hosts.js";
+import {
+  browserNavigate,
+  type FetchRequest,
+  type OpenedPage,
+} from "../../../packages/player/dist/hosts.js";
 
 /** A window and document that record what the browser's default would open and submit. */
 function stubBrowser(t: { after: (fn: () => void) => void }) {
@@ -165,4 +169,36 @@ test("the browser's default posts any body as form data, and nothing before the 
   document.body = null;
   assert.doesNotThrow(() => navigate(request("https://other.test/form", "POST", "a=1"), "_blank"));
   assert.equal(submitted.length, 2);
+});
+
+test("a host opens the default's pages itself, under the same rules, with no window either", () => {
+  const opened: OpenedPage[] = [];
+  const navigate = browserNavigate((page) => opened.push(page));
+  assert.ok(navigate);
+
+  navigate(request("https://other.test/a?b"), null);
+  navigate(request("http://other.test/", "POST", "submit=1&b=x%20y&b=2"), "main");
+  navigate(request("https://other.test/", "POST"), "_blank");
+  for (const [url, target] of [
+    ["https://other.test/", "_top"],
+    ["https://other.test/", ""],
+    ["javascript:alert(1)", "_blank"],
+    ["no address", "_blank"],
+  ]) {
+    navigate(request(url), target);
+    navigate(request(url, "POST", "a=1"), target);
+  }
+
+  assert.deepEqual(opened, [
+    { url: "https://other.test/a?b", form: null },
+    {
+      url: "http://other.test/",
+      form: [
+        ["submit", "1"],
+        ["b", "x y"],
+        ["b", "2"],
+      ],
+    },
+    { url: "https://other.test/", form: null },
+  ]);
 });

@@ -366,6 +366,18 @@ if (group === "flash") {
 
     await context.clearCookies({ name: "strict" });
   });
+  await test("About, in the player's menu, opens swf2es's site", async () => {
+    const site = "https://swf2es.dev/";
+    await context.route(site, (route) => route.fulfill({ body: "swf2es's site" }));
+    await open("networking-none");
+    assert.equal(await until("the SWF to play", state), "playing");
+    await page.locator("[data-swf2es]").click({ button: "right" });
+    const tab = context.waitForEvent("page");
+    await playerFrame()?.getByRole("menuitem", { name: "About swf2es" }).click();
+    await (await tab).waitForURL(site);
+    await (await tab).close();
+    await context.unroute(site);
+  });
   await test("a SWF loaded alone, with internal", async () =>
     assert.deepEqual(await pressed("networking-internal"), { opened: false, loaded: true }));
   await test("neither, with none", async () =>

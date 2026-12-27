@@ -31,6 +31,15 @@ export type Navigate = (request: FetchRequest, window: string | null) => void;
  */
 export type AllowNetworking = "all" | "internal" | "none";
 
+/** A page for a new window, its address http or https: got, or with `form`, those variables posted. */
+export interface OpenedPage {
+  url: string;
+  form: [name: string, value: string][] | null;
+}
+
+/** Opens a page in a new window that has no way back to this one. */
+export type OpenPage = (page: OpenedPage) => void;
+
 /** Targets that would replace the player's own page or a frame around it. */
 const IN_PLACE = new Set(["_self", "_parent", "_top", ""]);
 
@@ -44,11 +53,14 @@ const IN_PLACE = new Set(["_self", "_parent", "_top", ""]);
  * noopener or not, so a SWF cannot reuse a window it named. A GET opens in
  * window.open without an opener; a POST is a form submitted to a new
  * window, the only way a browser posts into one, its body read as form
- * data. A host that trusts its SWFs further gives a navigate of its own.
- * Null where there is no window to open, as in node.
+ * data. A host that trusts its SWFs further gives a navigate of its own;
+ * one whose page may not open a window, an `openPage`, which gets only what
+ * these rules let through. Null where there is neither, as in node.
  */
-export function browserNavigate(): Navigate | null {
-  if (typeof globalThis.open !== "function" || typeof document === "undefined") {
+export function browserNavigate(openPage?: OpenPage): Navigate | null {
+  const hasWindow = typeof globalThis.open === "function" && typeof document !== "undefined";
+  const opens = openPage ?? (hasWindow ? openWindow : null);
+  if (!opens) {
     return null;
   }
 
@@ -68,35 +80,41 @@ export function browserNavigate(): Navigate | null {
       return;
     }
 
-    if (request.method.toUpperCase() !== "POST" || !request.body) {
-      globalThis.open(url.href, "_blank", "noopener");
-      return;
-    }
-
-    if (!document.body) {
-      return;
-    }
-
-    const form = document.createElement("form");
-    // Taken first: a field of one of their names stands in its place on the form.
-    const { append, submit, remove } = form;
-    form.method = "POST";
-    form.action = url.href;
-    form.target = "_blank";
-    form.rel = "noopener";
-    form.style.display = "none";
-    for (const [name, value] of new URLSearchParams(textDecoder.decode(request.body))) {
-      const input = document.createElement("input");
-      input.type = "hidden";
-      input.name = name;
-      input.value = value;
-      append.call(form, input);
-    }
-
-    document.body.append(form);
-    submit.call(form);
-    remove.call(form);
+    const posted = request.method.toUpperCase() === "POST" ? request.body : null;
+    const form = posted && [...new URLSearchParams(textDecoder.decode(posted))];
+    opens({ url: url.href, form });
   };
+}
+
+function openWindow({ url, form }: OpenedPage): void {
+  if (!form) {
+    globalThis.open(url, "_blank", "noopener");
+    return;
+  }
+
+  if (!document.body) {
+    return;
+  }
+
+  const element = document.createElement("form");
+  // Taken first: a field of one of their names stands in its place on the form.
+  const { append, submit, remove } = element;
+  element.method = "POST";
+  element.action = url;
+  element.target = "_blank";
+  element.rel = "noopener";
+  element.style.display = "none";
+  for (const [name, value] of form) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    append.call(element, input);
+  }
+
+  document.body.append(element);
+  submit.call(element);
+  remove.call(element);
 }
 
 /**
