@@ -10,6 +10,7 @@
     "dev": "node build.ts --watch"
   },
   "dependencies": {
+    "@swf2es/format": "workspace:*",
     "@swf2es/player": "workspace:*",
     "@swf2es/player-hosts": "workspace:*",
     "@swf2es/web": "workspace:*",

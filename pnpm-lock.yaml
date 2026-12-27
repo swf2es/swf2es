@@ -56,6 +56,9 @@ importers:
 
   apps/extension:
     dependencies:
+      '@swf2es/format':
+        specifier: workspace:*
+        version: link:../../packages/format
       '@swf2es/player':
         specifier: workspace:*
         version: link:../../packages/player

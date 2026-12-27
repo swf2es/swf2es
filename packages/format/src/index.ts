@@ -167,6 +167,7 @@ export {
   definesSound,
   fileAttributes,
   isAs3,
+  isSwf,
   type Rect,
   readSwf,
   readSwfHeader,

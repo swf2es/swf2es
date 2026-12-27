@@ -1,5 +1,6 @@
 // Loads files for the player, whose sandboxed frame has no origin of its own: the page's own site
 // from here, as the page itself could, and any other through the background worker, by Flash's rules.
+import { isSwf } from "@swf2es/format";
 import type { FetchRequest, FetchResult } from "@swf2es/player";
 import {
   type Asker,
@@ -9,7 +10,7 @@ import {
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
 import { askWorker } from "../shared/messages.ts";
-import { isSwf, NOBODY, originOf } from "../shared/served.ts";
+import { NOBODY, originOf } from "../shared/served.ts";
 
 /** What the player's host answers, as the port takes it, and always with the address it came from. */
 export interface LoadResult extends FetchResult {

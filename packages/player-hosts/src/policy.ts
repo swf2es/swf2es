@@ -6,6 +6,11 @@
 // Pure, so that the desktop's network (apps/desktop) and node's (node-network.ts) share
 // it, and node tests it (tests/unit/player-hosts/policy.test.ts).
 
+/** The largest policy file read, URL or socket. */
+export const MAX_POLICY = 1024 * 1024;
+/** How many of the policy files a SWF names (Security.loadPolicyFile) are kept. */
+export const MAX_NAMED = 64;
+
 export type MetaPolicy = "none" | "master-only" | "by-content-type" | "by-ftp-filename" | "all";
 
 const META_POLICIES = new Set<string>([
@@ -521,6 +526,46 @@ export function allowsHeaders(
   return names.every((name) =>
     rules.some((rule) => headerAllowed(rule.headers, name.toLowerCase())),
   );
+}
+
+/** The headers among `names` that another site must grant a SWF: all it sets but Content-Type. */
+export const customHeaders = (names: readonly string[]): string[] =>
+  names.filter((name) => name.toLowerCase() !== "content-type");
+
+/** What of a request the policy files of the site it goes to must grant. */
+export interface Needs {
+  /** To read the answer. */
+  access: boolean;
+  /** To send these headers. */
+  headers: string[];
+}
+
+/**
+ * What a request for `purpose` with headers named `headers` needs: nothing
+ * of the SWF's own site (`same`); of another, access where its data is
+ * read, not where it is shown or its answer dropped, and the headers the
+ * SWF sets, whatever it is for.
+ */
+export function needsOf(same: boolean, purpose: string, headers: readonly string[]): Needs {
+  return same
+    ? { access: false, headers: [] }
+    : { access: purpose === "data", headers: customHeaders(headers) };
+}
+
+/** The first of `needs` that the usable `policies` of `target`'s site do not grant; null for none. */
+export function notGranted(
+  policies: readonly UrlPolicy[],
+  requester: Requester,
+  target: URL,
+  needs: Needs,
+): keyof Needs | null {
+  if (needs.access && !allowsAccess(policies, requester, target)) {
+    return "access";
+  }
+
+  return needs.headers.length > 0 && !allowsHeaders(policies, requester, target, needs.headers)
+    ? "headers"
+    : null;
 }
 
 /**

@@ -6,11 +6,16 @@
 //  - goes to public addresses only. Chrome holds each connection to that, a redirect's and a
 //    name's that resolves to a local address among them (targetAddressSpace);
 //  - is judged by where this worker loaded the movie from, not by what the page's process says.
+import { isSwf } from "@swf2es/format";
 import {
   allowsAccess,
-  allowsHeaders,
+  customHeaders,
   forbiddenHeader,
+  MAX_NAMED,
+  MAX_POLICY,
   namedPolicyFile,
+  needsOf,
+  notGranted,
   requesterOf,
   sitePolicies,
   type UrlPolicy,
@@ -20,14 +25,12 @@ import {
   CROSS_SITE_PORT,
   type CrossSiteAnswer,
   type CrossSiteRequest,
-  MAX_POLICY_FILES,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
-import { isSwf, NOBODY, originOf } from "../shared/served.ts";
+import { NOBODY, originOf } from "../shared/served.ts";
 import { publicUrl, Refused } from "./addresses.ts";
 import { hasMovie, movieOrigin, noteMovie } from "./movies.ts";
 
-const MAX_POLICY = 1024 * 1024;
 /** How many sites' policy files are kept. */
 const MAX_POLICIES = 512;
 const POLICY_DEADLINE = 10_000;
@@ -116,33 +119,29 @@ async function judge(
 }
 
 async function judgeOne(url: URL, origin: string | null, request: CrossSiteRequest): Promise<void> {
-  if (url.origin === origin || request.purpose === "movie") {
-    return;
-  }
-
-  const custom = customHeaders(request);
-  if (request.purpose !== "data" && custom.length === 0) {
+  const needs = needsOf(url.origin === origin, request.purpose, namesOf(request));
+  if (!needs.access && needs.headers.length === 0) {
     return;
   }
 
   // One of no origin is reached by a grant to everyone alone.
   const requester = requesterOf(origin === null ? null : URL.parse(origin));
   const named = request.policyFiles
-    .slice(0, MAX_POLICY_FILES)
+    .slice(0, MAX_NAMED)
     .map(namedPolicyFile)
     .flatMap((file) => (file?.kind === "url" ? [file.url] : []));
   const granted = await sitePolicies(url, named, policyAt);
-  if (request.purpose === "data" && !allowsAccess(granted, requester, url)) {
-    throw new Refused(`no policy file on ${url.origin} lets a movie from ${origin} read it`);
-  }
-
-  if (custom.length > 0 && !allowsHeaders(granted, requester, url, custom)) {
-    throw new Refused(`no policy file on ${url.origin} lets a movie from ${origin} send ${custom}`);
+  switch (notGranted(granted, requester, url, needs)) {
+    case "access":
+      throw new Refused(`no policy file on ${url.origin} lets a movie from ${origin} read it`);
+    case "headers":
+      throw new Refused(
+        `no policy file on ${url.origin} lets a movie from ${origin} send ${needs.headers.join(", ")}`,
+      );
   }
 }
 
-const customHeaders = (request: CrossSiteRequest) =>
-  request.headers.map(([name]) => name.toLowerCase()).filter((name) => name !== "content-type");
+const namesOf = (request: CrossSiteRequest) => request.headers.map(([name]) => name);
 
 /** Whether SWFs from `to` may read all of the site at `origin`, by its crossdomain.xml. */
 export async function grants(origin: string | null, to: string): Promise<boolean> {
@@ -192,7 +191,7 @@ async function serve(
     headers: request.headers,
     body: request.method === "POST" && request.body ? Uint8Array.fromBase64(request.body) : null,
     // A header was granted by this site, not by one it sends us on to.
-    redirect: customHeaders(request).length > 0 ? "error" : "follow",
+    redirect: customHeaders(namesOf(request)).length > 0 ? "error" : "follow",
     signal,
   });
   let from: URL;

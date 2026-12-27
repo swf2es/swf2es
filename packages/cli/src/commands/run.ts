@@ -4,7 +4,7 @@ import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { API_VERSION, createCodegen } from "@swf2es/codegen";
-import { apiVersionOf } from "@swf2es/format";
+import { apiVersionOf, isSwf } from "@swf2es/format";
 import { builtinLibrary, createRuntime, type ShellFiles } from "@swf2es/runtime/avm2";
 import { InputError, RejectedError, readInput } from "../aot.js";
 import { apiVersionArgument, COMMON_OPTIONS, COMMON_USAGE, type Command, parse } from "../args.js";
@@ -47,8 +47,6 @@ const SHELL_LIBRARIES = [
   { name: "builtin", abc: builtinLibrary },
   { name: "shell_toplevel", abc: shellToplevelLibrary },
 ];
-
-const SWF_SIGNATURES = new Set(["FWS", "CWS", "ZWS"]);
 
 const OPTIONS = {
   lib: { type: "string", multiple: true },
@@ -103,7 +101,7 @@ export const run: Command = {
     const abcs: { name: string; abc: Uint8Array }[] = [];
     for (const file of positionals) {
       const abc = await read(file, "input");
-      if (SWF_SIGNATURES.has(String.fromCharCode(...abc.subarray(0, 3)))) {
+      if (isSwf(abc)) {
         fail(`${file}: a SWF; run takes ABCs, as a SWF's code needs the player's playerglobal`);
       }
 

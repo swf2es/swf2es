@@ -5,7 +5,7 @@
 import { statSync } from "node:fs";
 import { open as openFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileAttributes } from "@swf2es/format";
+import { fileAttributes, isSwf } from "@swf2es/format";
 import { app, dialog, safeStorage } from "electron";
 import type { OpenedMovie } from "../shared/api.js";
 import { type AirCommand, airLaunch, EncryptedItems } from "./air.ts";
@@ -217,8 +217,7 @@ export async function openAir(command: AirCommand, cwd: string): Promise<void> {
   }
 
   const head = await readStart(opened.content, START);
-  const signature = head ? String.fromCharCode(...head.subarray(0, 3)) : "";
-  if (!head || (signature !== "FWS" && signature !== "CWS" && signature !== "ZWS")) {
+  if (!head || !isSwf(head)) {
     refuse(`${name}'s content is not a SWF.`, opened.content);
     return;
   }
@@ -362,8 +361,7 @@ async function open(
   // Its start alone: the main process never decompresses a SWF whole, whose
   // header may name 4 GB. FileAttributes, the first tag, lies in it.
   const head = await readStart(path, START);
-  const signature = head ? String.fromCharCode(...head.subarray(0, 3)) : "";
-  if (!head || (signature !== "FWS" && signature !== "CWS" && signature !== "ZWS")) {
+  if (!head || !isSwf(head)) {
     refuse(`${name} is not a SWF.`, path);
     return;
   }

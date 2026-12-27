@@ -1,7 +1,7 @@
 // Puts the sandboxed player frame in an element's place and serves what the frame asks for.
 import type { FetchRequest } from "@swf2es/player";
+import { MAX_NAMED } from "@swf2es/player-hosts/policy";
 import { cssLength, KEPT } from "@swf2es/web/tags";
-import { MAX_POLICY_FILES } from "../shared/cross-site.ts";
 import { askWorker } from "../shared/messages.ts";
 import { Loader } from "./loader.ts";
 import type { Attributes } from "./tags.ts";
@@ -135,7 +135,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         break;
       case "policy":
         // As many as the worker reads.
-        if (loader.policyFiles.size < MAX_POLICY_FILES) {
+        if (loader.policyFiles.size < MAX_NAMED) {
           loader.policyFiles.add(data.url);
         }
         break;
