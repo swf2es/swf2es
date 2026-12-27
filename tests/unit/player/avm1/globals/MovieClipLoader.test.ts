@@ -3,6 +3,11 @@
 // listeners hear, in Flash's order.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type {
+  FetchProgress,
+  FetchRequest,
+  FetchResult,
+} from "../../../../../packages/player/dist/hosts.js";
 import { flashAssembler, script } from "../../../../avm1-script.ts";
 import * as w from "../../../../swf-writer.ts";
 import { files, movie, play, take } from "../network.ts";
@@ -145,7 +150,7 @@ onEnterFrame = function () { n++; trace("frame " + n + " mc " + holder.mc._curre
   ]);
 });
 
-test("unloadClip of a load under way cancels it: it starts as it arrives, and no more", async () => {
+test("unloadClip of a file's load under way cancels it: it starts as it arrives, and no more", async () => {
   const played = await play(
     `var mcl = new MovieClipLoader();
 var mc = createEmptyMovieClip("mc", 1);
@@ -223,4 +228,146 @@ mcl.loadClip("child.swf", mc);`,
   played.player.tick();
   played.player.tick();
   assert.deepEqual(take(played), ["start", "progress"]);
+});
+
+test("loadClip of an empty URL unloads the clip, makes no level and tells nothing", async () => {
+  // As Flash Player 32's projector traced it, asking its server for nothing.
+  const asked: FetchRequest[] = [];
+  const played = await play(
+    `var mcl = new MovieClipLoader();
+var o = {};
+o.onLoadStart = function (t) { trace("told " + t); };
+o.onLoadProgress = o.onLoadStart; o.onLoadComplete = o.onLoadStart; o.onLoadInit = o.onLoadStart; o.onLoadError = o.onLoadStart;
+mcl.addListener(o);
+mc.x = 1;
+trace(mcl.loadClip("", mc) + " " + mcl.loadClip("", 5) + " " + mc._totalframes);
+onEnterFrame = function () { trace(mc._totalframes + " " + mc.x + " " + _level5); };`,
+    { fetch: files({}, asked) },
+    8,
+    [w.sprite(1, 1, [w.showFrame(), w.end()]), w.place({ depth: 1, character: 1, name: "mc" })],
+  );
+
+  await played.deliver();
+  played.player.tick();
+  assert.deepEqual(take(played), ["true true 1", "0 undefined undefined"]);
+  assert.deepEqual(asked, []);
+});
+
+/**
+ * What a script does to a load's clip in the listener of the event named, in
+ * the loaded movie's first frame or right after loadClip, and what is told
+ * after where all of the answer came at once, or its start alone and the
+ * rest frames later.
+ */
+const phases: [at: string, script: string, whole: string, split: string][] = [
+  ...["mc.unloadMovie();", "mcl.unloadClip(mc);"].flatMap((script) =>
+    [
+      [
+        "asked",
+        "did start progress complete frame init:A end:A",
+        "did start progress progress complete frame init:A end:A",
+      ],
+      [
+        "start",
+        "start did progress complete frame init:A end:undefined",
+        "start did progress end:undefined",
+      ],
+      [
+        "progress",
+        "start progress did complete frame init:A end:undefined",
+        "start progress did end:undefined",
+      ],
+      [
+        "complete",
+        "start progress complete did frame init:A end:undefined",
+        "start progress progress complete did frame init:A end:undefined",
+      ],
+      [
+        "frame",
+        "start progress complete frame did init:A end:undefined",
+        "start progress progress complete frame did init:A end:undefined",
+      ],
+    ].map(([at, whole, split]) => [at, script, whole, split] as [string, string, string, string]),
+  ),
+  [
+    "frame",
+    "mc.removeMovieClip();",
+    "start progress complete frame did end:undefined",
+    "start progress progress complete frame did end:undefined",
+  ],
+  [
+    "frame",
+    `mc.removeMovieClip(); createEmptyMovieClip("mc", 1).mark = "B";`,
+    "start progress complete frame did end:B",
+    "start progress progress complete frame did end:B",
+  ],
+  [
+    "frame",
+    `mc.onUnload = function () { s += "unload "; }; mc.removeMovieClip();`,
+    "start progress complete frame did unload end:undefined",
+    "start progress progress complete frame did unload end:undefined",
+  ],
+];
+
+test("over HTTP an unload ends a load only as the frame's actions end, and a clip removed by its first frame has no onLoadInit", async () => {
+  // As Flash Player 32's projector traced each, the bytes at once and 400 ms apart.
+  const child = movie(`mark = "A"; _root.did("frame"); stop();`);
+  for (const [at, script, whole, split] of phases) {
+    for (const parted of [false, true]) {
+      const steps: (() => void)[] = [];
+      const inParts = (progress: FetchProgress | undefined) =>
+        new Promise<FetchResult>((done) => {
+          const head = { status: 200, headers: [] };
+          steps.push(
+            () => {
+              progress?.open(head, child.length);
+              progress?.data(child.slice(0, 30));
+            },
+            () => {
+              progress?.data(child.slice(30));
+              done({ ...head, bytes: child });
+            },
+          );
+        });
+      const played = await play(
+        `var s = "";
+var n = 0;
+var mcl = new MovieClipLoader();
+createEmptyMovieClip("mc", 1);
+did = function (event) {
+  if (event != "asked") { s += event + (event == "init" ? ":" + mc.mark : "") + " "; }
+  if (event == "${at}") { s += "did "; act(); }
+};
+act = function () { ${script} };
+mcl.onLoadStart = function () { did("start"); };
+var told = false;
+mcl.onLoadProgress = function () { s += told ? "progress " : ""; if (!told) { told = true; did("progress"); } };
+mcl.onLoadComplete = function () { did("complete"); };
+mcl.onLoadInit = function () { did("init"); };
+mcl.loadClip("child.swf", mc);
+did("asked");
+onEnterFrame = function () { n++; if (n == 6) { trace(s + "end:" + mc.mark); } };`,
+        {
+          url: "http://h.test/main.swf",
+          fetch: parted
+            ? (_request, _signal, progress) => inParts(progress)
+            : files({ "child.swf": child }),
+        },
+      );
+      for (let i = 0; i < 6; i++) {
+        if (i < 2 && parted) {
+          steps.shift()?.();
+          await new Promise((next) => setTimeout(next, 0));
+          played.avm1.network();
+        } else {
+          await played.deliver();
+        }
+
+        played.player.tick();
+      }
+
+      assert.deepEqual(take(played), [parted ? split : whole], `${at}: ${script}`);
+      played.player.destroy();
+    }
+  }
 });

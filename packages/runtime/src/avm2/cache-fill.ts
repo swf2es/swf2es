@@ -3,6 +3,7 @@
 
 import type { Method, TypeRef, Value } from "./descriptors.js";
 import { hookedBinding } from "./hooks.js";
+import type { CountedMethod } from "./method-factories.js";
 import { arrayIndex, type Multiname } from "./names.js";
 import {
   entryFor,
@@ -12,8 +13,10 @@ import {
   IC_Get,
   IC_GetSet,
   IC_Method,
+  IC_Native,
   IC_Set,
   IC_Slot,
+  IC_Var,
   PropertyCache,
   UNFILLED,
 } from "./property-cache.js";
@@ -75,14 +78,14 @@ export function fillCache(
     const hooked = hook !== null && hookedBinding(b, mn, hook);
     switch (b & 7) {
       case BIND_Method:
-        kind = hooked ? IC_Call : IC_Method;
-        get = traits.proto[methodKey(id)];
+        get = traits.proto[methodKey(id)] as CountedMethod;
+        kind = hooked ? IC_Call : (get as CountedMethod).$min === undefined ? IC_Method : IC_Native;
         break;
       case BIND_Var:
       case BIND_Const:
-        kind = (b & 7) === BIND_Var ? IC_Slot : IC_Const;
         key = slotKey(id);
         type = traits.slotType(id);
+        kind = (b & 7) === BIND_Const ? IC_Const : type === null ? IC_Var : IC_Slot;
         break;
       case BIND_Get:
         kind = IC_Get;

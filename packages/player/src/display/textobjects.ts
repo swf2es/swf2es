@@ -475,6 +475,8 @@ export class TextObject extends DisplayObject {
     if (this.autoSize !== "none" && !this.fitPending) {
       this.fitPending = true;
       pendingFits.add(this);
+      // What kept its bounds is to ask again, though the fit itself comes later.
+      this.invalidate(CONTENT);
     }
   }
 

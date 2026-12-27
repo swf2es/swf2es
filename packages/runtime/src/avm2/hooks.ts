@@ -43,8 +43,8 @@ export interface PropertyHook {
   equals(rt: Runtime, a: Value, b: Value): boolean | undefined;
   /** +, when both sides are an instance or another hooked class's, or undefined. */
   add(rt: Runtime, a: Value, b: Value): Value;
-  /** An instance's string, as its primitive value. */
-  toString(rt: Runtime, o: AsObject): string;
+  /** An instance's string, its primitive value; null where valueOf and toString give it, as any object's. */
+  toString: ((rt: Runtime, o: AsObject) => string) | null;
   /** An instance as XML text, as esc_xelem writes it. */
   toXMLString(rt: Runtime, o: AsObject): string;
 }

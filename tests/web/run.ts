@@ -1711,6 +1711,10 @@ check(
       r.heard.some((s) => s.drew),
       "no call drew",
     );
+    assert.ok(
+      r.heard.some((s) => s.shown && s.frames > 0 && !s.drew),
+      "every frame of a still stage was told as drawn",
+    );
     // Unset, nothing is told, and the loop has no hook to measure for.
     assert.equal(r.after, 0);
     assert.deepEqual([r.off, r.on], [false, true]);

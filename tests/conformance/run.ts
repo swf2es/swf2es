@@ -20,14 +20,21 @@ const apiVersions = readFileSync(`${root}oracle/avmplus/core/api-versions.h`, "u
 
 /**
  * avmshell's arguments for a case, from a line `// avmshell: -api AIR_1_5`
- * at its top, and the API version its -api names, which swf2es runs it at.
+ * at its top, and the API version its -api names and the SWF version of
+ * its -swfversion, which swf2es runs it at.
  */
-function shellArgsOf(source: string): { args: string[]; apiVersion?: number } {
+function shellArgsOf(source: string): {
+  args: string[];
+  apiVersion?: number;
+  swfVersion?: number;
+} {
   const line = /^\/\/ avmshell: (.*)$/m.exec(readFileSync(source, "utf8"));
   const args = line ? line[1].trim().split(/\s+/) : [];
+  const swf = args.indexOf("-swfversion");
+  const swfVersion = swf < 0 ? undefined : Number(args[swf + 1]);
   const api = args.indexOf("-api");
   if (api < 0) {
-    return { args };
+    return { args, swfVersion };
   }
 
   const number = new RegExp(`kApiVersion_${args[api + 1]} = (\\d+)`).exec(apiVersions);
@@ -35,7 +42,7 @@ function shellArgsOf(source: string): { args: string[]; apiVersion?: number } {
     throw new Error(`${source}: no API version ${args[api + 1]}`);
   }
 
-  return { args, apiVersion: Number(number[1]) };
+  return { args, apiVersion: Number(number[1]), swfVersion };
 }
 
 // Each case's, read once.
@@ -101,7 +108,8 @@ for (const r of results) {
     const expected = r.output.replace(/\n$/, "").split("\n");
     let actual: string[];
     try {
-      actual = await runSwf2es(builtins, abcOf(r), shellArgs.get(`${root}${r.file}`)?.apiVersion);
+      const at = shellArgs.get(`${root}${r.file}`);
+      actual = await runSwf2es(builtins, abcOf(r), at?.apiVersion, at?.swfVersion);
     } catch (e) {
       // The first frames, with each module's data URL shortened.
       const stack = (e instanceof Error ? (e.stack ?? e.message) : String(e))

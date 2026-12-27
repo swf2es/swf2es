@@ -135,7 +135,7 @@ test("an unknown label takes a clip of no scene to frame 1 from code of SWF 10, 
     public class Labels extends Sprite {
       public function Labels() {
         var clip:Object = new (getDefinitionByName("Bar") as Class)();
-        var cases:Array = [2.5, "nolabel", "3abc", "", null, NaN, "-1", " 3 ", "+3", 99, 3000000000];
+        var cases:Array = [2.5, "nolabel", "3abc", "", null, NaN, "-1", " 3 ", "+3", 99, 3000000000, -2147483647, -2147483648, "-9999999999"];
         for (var i:int = 0; i < cases.length; i++) {
           clip.gotoAndStop(5);
           try {
@@ -148,7 +148,9 @@ test("an unknown label takes a clip of no scene to frame 1 from code of SWF 10, 
       }
     }
   }`;
-  const numbers = ["-1: 1", " 3 : 3", "+3: 3", "99: 8", "3000000000: 8"];
+  // The least int's frame before it, and before any less, goes round to the last.
+  const round = ["-2147483647: 1", "-2147483648: 8", "-9999999999: 8"];
+  const numbers = ["-1: 1", " 3 : 3", "+3: 3", "99: 8", "3000000000: 8", ...round];
   const missing = ["2.5", "nolabel", "3abc", "", "null", "NaN"];
 
   // As adl and Flash Player 32's debug projector trace it, 9 as 10 and 15 as 11.

@@ -74,44 +74,87 @@ const hexValue = (c: number): number =>
         ? c - 0x57
         : -1;
 
-/**
- * unescape: %XX the byte XX, + a space; a % before what is no hex digit
- * drops that character. The bytes are a SWF 5's string, and from SWF 6
- * read as its strings' UTF-8 is (decodeLenient).
- */
-export function unescapeAvm1(s: string, version: number): string {
-  const bytes = bytesOf(s, version);
-  const out: number[] = [];
-  let remain = 0;
-  let digits = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i];
-    if (b === 0x25) {
-      remain = 2;
-      digits = 0;
-      continue;
-    }
+const PERCENT = 0x25;
+const ZERO = 0x30;
 
-    if (remain > 0) {
-      const v = hexValue(b);
-      if (v < 0) {
-        remain = 0;
+/**
+ * URL-encoded text read byte by byte as Flash reads it: whole by unescape,
+ * and up to its delimiters where it is a form's variables, `a=1&b=2`.
+ */
+export class EncodedReader {
+  private readonly bytes: ArrayLike<number>;
+  private at = 0;
+  /** The delimiter the last read stopped at and passed; "" at the end of the text. */
+  end = "";
+
+  constructor(
+    text: string,
+    private readonly version: number,
+  ) {
+    this.bytes = bytesOf(text, version);
+  }
+
+  get done(): boolean {
+    return this.at >= this.bytes.length;
+  }
+
+  private next(): number {
+    return this.done ? 0 : this.bytes[this.at++];
+  }
+
+  /**
+   * The text up to one of `ends`: %XX the byte XX, + a space, and the
+   * bytes a SWF 5's string, from SWF 6 read as its strings' UTF-8 is
+   * (decodeLenient). A % takes the byte after it, and the next one too
+   * where that is a hex digit, whatever they are, so a delimiter or a %
+   * among them is none; where they are not two digits all are dropped.
+   * %00 ends a string up to SWF 8, though not the reading of it, and
+   * stays as written from SWF 9. Null where no byte came of it.
+   */
+  read(ends: string): string | null {
+    const out: number[] = [];
+    let ended = false;
+    this.end = "";
+    while (!this.done) {
+      const b = this.next();
+      if (b !== PERCENT) {
+        const c = String.fromCharCode(b);
+        if (ends.includes(c)) {
+          this.end = c;
+          break;
+        }
+
+        if (!ended) {
+          out.push(b === 0x2b ? 0x20 : b);
+        }
+
         continue;
       }
 
-      digits = (digits << 4) | v;
-      remain--;
-      if (remain === 0) {
-        out.push(digits);
+      const high = hexValue(this.next());
+      const low = high < 0 ? -1 : hexValue(this.next());
+      if (low < 0 || ended) {
+        continue;
       }
 
-      continue;
+      const byte = (high << 4) | low;
+      if (byte !== 0) {
+        out.push(byte);
+      } else if (this.version >= 9) {
+        out.push(PERCENT, ZERO, ZERO);
+      } else {
+        ended = true;
+      }
     }
 
-    out.push(b === 0x2b ? 0x20 : b);
-  }
+    if (out.length === 0) {
+      return ended ? "" : null;
+    }
 
-  if (version < 6) {
+    if (this.version >= 6) {
+      return decodeLenient(out);
+    }
+
     let text = "";
     for (const b of out) {
       text += String.fromCharCode(b);
@@ -119,8 +162,11 @@ export function unescapeAvm1(s: string, version: number): string {
 
     return text;
   }
+}
 
-  return decodeLenient(out);
+/** unescape: null where nothing comes of `s`, which a SWF 5 is given as undefined. */
+export function unescapeAvm1(s: string, version: number): string | null {
+  return new EncodedReader(s, version).read("");
 }
 
 /** What ConvertUTF.c subtracts from the sum of a sequence of 1 to 6 bytes. */
@@ -363,6 +409,7 @@ function setNative(realm: Realm, args: Value[], version: number, accessor: boole
       p.get = getter;
       p.set = setter instanceof Avm1Function ? setter : null;
       p.flags |= flags;
+      object.wasSet(p, name);
     }
   }
 
@@ -371,10 +418,16 @@ function setNative(realm: Realm, args: Value[], version: number, accessor: boole
 
 /** The global functions, defined on `_global` in Flash's order by `define`. */
 export function globalFunctions(realm: Realm, define: (name: string, native: Native) => void) {
+  // Where they write nothing a SWF 5 gets undefined (Flash Player 32).
+  const nothing = (version: number) => (version < 6 ? undefined : "");
   const escapeFn: Native = (_, args, version) =>
-    args.length > 0 ? escapeAvm1(stringOf(args[0], version), version) : undefined;
+    args.length > 0
+      ? escapeAvm1(stringOf(args[0], version), version) || nothing(version)
+      : undefined;
   const unescapeFn: Native = (_, args, version) =>
-    args.length > 0 ? unescapeAvm1(stringOf(args[0], version), version) : undefined;
+    args.length > 0
+      ? (unescapeAvm1(stringOf(args[0], version), version) ?? nothing(version))
+      : undefined;
   const parseIntFn: Native = (_, args, version) =>
     args.length > 0
       ? parseIntAvm1(stringOf(args[0], version), args[1], args.length > 1, version)

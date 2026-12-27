@@ -3,14 +3,26 @@
 // at hand as Flash's does. The host may give a decoder; the browser's
 // serves otherwise, and where there is no browser's (node, Deno, Bun),
 // Wuffs' in @swf2es/native/image. A host that gives null decodes none,
-// and every image is then one Flash cannot read.
+// and every image is then one Flash cannot read. Where the host asks for
+// it (ImageDecoding), each is decoded at its first use instead, always by
+// Wuffs, which answers at once (LateImage).
+import { imageAlpha, imageFile, type TagImage } from "@swf2es/format";
 import {
   type BitmapCharacter,
   type BitmapPixels,
+  type BitmapShape,
   type Character,
+  type DeferredImage,
   INVALID_PIXELS,
+  isSharedBitmap,
   type Library,
 } from "../display/timeline.js";
+
+/**
+ * When a SWF's images are decoded: "load", all of them as the SWF loads,
+ * or "first-use", each as something first needs its pixels.
+ */
+export type ImageDecoding = "load" | "first-use";
 
 /** A decoded image: straight (not premultiplied) RGBA, row by row. */
 export interface DecodedImage {
@@ -85,6 +97,32 @@ export function decodeImage(
   return hasCanvas2d() ? decodeInBrowser(data, format) : decodeNatively(data, format);
 }
 
+/**
+ * The decoder of a player whose SWFs' images wait for their first use
+ * (decodeImages). An image file of its own, which a load brings to be
+ * shown, is decoded as it comes, as by decodeImage.
+ */
+export const decodeAtUse: ImageDecode = (data, format) => decodeImage(data, format);
+
+/**
+ * The decoder a player's options ask for: the host's own, or null for
+ * none, whatever `imageDecoding` says, as its answer comes too late for a
+ * first use; else the player's.
+ */
+export function imageDecoder(options: {
+  decodeImage?: ImageDecode | null;
+  imageDecoding?: ImageDecoding;
+}): ImageDecode | null {
+  if (options.decodeImage !== undefined) {
+    return options.decodeImage;
+  }
+
+  return options.imageDecoding === "first-use" ? decodeAtUse : decodeImage;
+}
+
+/** Whether `decode` is the player's own, whose pixels nothing else holds. */
+const isOwn = (decode: ImageDecode): boolean => decode === decodeImage || decode === decodeAtUse;
+
 let canvas2d: boolean | null = null;
 
 /**
@@ -108,27 +146,24 @@ function hasCanvas2d(): boolean {
 
 type NativeImage = typeof import("@swf2es/native/image");
 
-// A specifier in a variable, which no bundler follows, and comments that
-// tell Rspack, webpack and Vite to leave the import as it is, so that a
-// browser build carries none of the module's 250 KB.
-const NATIVE_IMAGE = "@swf2es/native/image";
-
 let native: Promise<NativeImage | null> | null = null;
 
 /**
- * Wuffs' decoder, from @swf2es/native/image, which is loaded the first
- * time it is asked for: never in a browser. Null where the module cannot be
- * loaded or read the image.
+ * Wuffs' decoders, loaded the first time they are asked for, as their
+ * module is 250 KB: in a browser only for images that wait for their first
+ * use, a chunk of its own in a bundle. Null where it cannot be loaded.
  */
+function nativeImage(): Promise<NativeImage | null> {
+  native ??= import("@swf2es/native/image").catch(() => null);
+  return native;
+}
+
+/** Wuffs' decoder; null where it cannot be loaded or read the image. */
 async function decodeNatively(
   data: Uint8Array,
   format: "jpeg" | "png" | "gif",
 ): Promise<DecodedImage | null> {
-  native ??= (
-    import(/* webpackIgnore: true */ /* @vite-ignore */ NATIVE_IMAGE) as Promise<NativeImage>
-  ).catch(() => null);
-  const module = await native;
-  return module ? module.decodeImage(data, format) : null;
+  return (await nativeImage())?.decodeImage(data, format) ?? null;
 }
 
 /** An image's first frame, for the caller to close. */
@@ -235,11 +270,23 @@ async function decodeFrame(
   }
 }
 
+/**
+ * Whether decodeImages has still to see to `character`: never a lossless
+ * bitmap, whose pixels are inflated when asked for.
+ */
+function isUndecoded(character: Character): character is BitmapCharacter {
+  return (
+    character.type === "bitmap" &&
+    character.definition.type === "image" &&
+    !character.pixels &&
+    !character.late
+  );
+}
+
 /** Whether `library` has an image decodeImages has still to decode. */
 export function hasUndecoded(library: Library): boolean {
   for (const character of library.characters.values()) {
-    // A lossless bitmap's pixels are inflated when asked for: never here.
-    if (character.type === "bitmap" && character.definition.type === "image" && !character.pixels) {
+    if (isUndecoded(character)) {
       return true;
     }
   }
@@ -247,21 +294,121 @@ export function hasUndecoded(library: Library): boolean {
   return false;
 }
 
-/** Decode every image of `library` not yet decoded, or of `characters` of it alone, all at once. */
+/**
+ * Decode every image of `library` not yet decoded, or of `characters` of
+ * it alone, all at once; by decodeAtUse, have each ready to be decoded at
+ * its first use, once the decoder is loaded.
+ */
 export async function decodeImages(
   library: Library,
   decode: ImageDecode | null,
   characters: Iterable<Character> = library.characters.values(),
 ): Promise<void> {
-  const pending: Promise<void>[] = [];
+  const undecoded: BitmapCharacter[] = [];
   for (const character of characters) {
-    // A lossless bitmap's pixels are inflated when asked for: never here.
-    if (character.type === "bitmap" && character.definition.type === "image" && !character.pixels) {
-      pending.push(decodeOne(character, decode));
+    if (isUndecoded(character)) {
+      undecoded.push(character);
     }
   }
 
-  await Promise.all(pending);
+  if (decode === decodeAtUse && undecoded.length > 0) {
+    const decoders = await nativeImage();
+    if (decoders) {
+      for (const character of undecoded) {
+        character.late = lateImage(character.definition as TagImage, decoders);
+      }
+
+      return;
+    }
+
+    // Without it they are decoded now, as they would be unasked.
+    console.warn("swf2es: @swf2es/native/image did not load: images are decoded as a SWF loads");
+  }
+
+  await Promise.all(undecoded.map((character) => decodeOne(character, decode)));
+}
+
+/** The ms that images decoded at their first use have taken. */
+let decoding = 0;
+
+/**
+ * The clock draws are timed by, which stands still while an image is decoded
+ * at its first use: that happens once, whichever drawer comes first, so it
+ * must not count for or against one (DrawChoice).
+ */
+export function drawClock(): number {
+  return performance.now() - decoding;
+}
+
+/** `work` done while drawClock stands still, that within it counted once. */
+function untimed<T>(work: () => T): T {
+  const start = drawClock();
+  try {
+    return work();
+  } finally {
+    decoding += drawClock() - start;
+  }
+}
+
+/**
+ * An image decoded at its first use. Its pixels are kept, as those of an
+ * image decoded up front are.
+ */
+class LateImage implements DeferredImage {
+  made: BitmapPixels | null = null;
+  private told: BitmapShape | null = null;
+
+  constructor(
+    private definition: TagImage | null,
+    private readonly decoders: NativeImage,
+  ) {}
+
+  get shape(): BitmapShape {
+    // What its file does not tell, decoding it does.
+    this.told ??= this.made ?? untimed(() => this.shapeInFile()) ?? this.pixels;
+    return this.told;
+  }
+
+  get pixels(): BitmapPixels {
+    this.made ??= untimed(() => this.decode());
+    return this.made;
+  }
+
+  private decode(): BitmapPixels {
+    const definition = this.definition as TagImage;
+    const file = imageFile(definition);
+    const pixels = madeOf(definition, file, this.decoders.decodeImage(file, definition.format));
+    // Damage that decoding alone finds, as in a PNG's codes, leaves the image empty at the size
+    // its file tells, which may have been told already and which Flash gives it too.
+    const told = pixels === INVALID_PIXELS ? (this.told ?? this.shapeInFile()) : null;
+    this.definition = null;
+    dropTag(definition);
+    return told ? { ...told, pixels: new Uint32Array(told.width * told.height) } : pixels;
+  }
+
+  /** The shape its file's headers tell; null where only decoding tells. */
+  private shapeInFile(): BitmapShape | null {
+    const definition = this.definition as TagImage;
+    const file = imageFile(definition);
+    const size = this.decoders.imageSize(file, definition.format);
+    const alpha = size && alphaOf(definition, size.width * size.height);
+    return size && alpha !== undefined
+      ? { ...size, transparent: isTransparent(definition, file, alpha) }
+      : null;
+  }
+}
+
+/** Each definition's image left to its first use, which the SWFs that define it alike share. */
+const lateImages = new WeakMap<TagImage, LateImage>();
+
+function lateImage(definition: TagImage, decoders: NativeImage): LateImage {
+  let late = lateImages.get(definition);
+  if (!late) {
+    late = new LateImage(definition, decoders);
+    lateImages.set(definition, late);
+  }
+
+  return late;
 }
 
 /**
@@ -270,15 +417,13 @@ export async function decodeImages(
  * sharedBitmaps): decoded once for them all, and held as long as the
  * definition is. A host's own decoder decodes for itself.
  */
-const decoded = new WeakMap<
-  ImageDecode,
-  WeakMap<BitmapCharacter["definition"], Promise<BitmapPixels>>
->();
+const decoded = new WeakMap<ImageDecode, WeakMap<TagImage, Promise<BitmapPixels>>>();
 
 async function decodeOne(character: BitmapCharacter, decode: ImageDecode | null): Promise<void> {
-  const definition = character.definition;
-  if (definition.type !== "image" || !decode) {
+  const definition = character.definition as TagImage;
+  if (!decode) {
     character.pixels = INVALID_PIXELS;
+    dropTag(definition);
     return;
   }
 
@@ -291,11 +436,13 @@ async function decodeOne(character: BitmapCharacter, decode: ImageDecode | null)
   let pixels = byDefinition.get(definition);
   if (!pixels) {
     const cache = byDefinition;
-    pixels = decode(definition.data, definition.format).then(
-      (image) =>
-        image && image.width > 0 && image.height > 0
-          ? pixelsOf(definition, image, decode === decodeImage)
-          : INVALID_PIXELS,
+    const file = imageFile(definition);
+    pixels = decode(file, definition.format).then(
+      (image) => {
+        const made = madeOf(definition, file, image, isOwn(decode));
+        dropTag(definition);
+        return made;
+      },
       // A decoder that failed is asked again by the next load, as before it was shared.
       (error) => {
         cache.delete(definition);
@@ -306,6 +453,21 @@ async function decodeOne(character: BitmapCharacter, decode: ImageDecode | null)
   }
 
   character.pixels = await pixels;
+}
+
+const NONE = new Uint8Array(0);
+
+/**
+ * Let go of the tag of an image now decoded, a view that would keep all of
+ * its SWF for as long as a domain its classes went into. A shared one stays
+ * with its definition, which another decoder may be given for another SWF.
+ */
+function dropTag(definition: TagImage): void {
+  if (!isSharedBitmap(definition)) {
+    definition.data = NONE;
+    definition.tables = null;
+    definition.alphaData = null;
+  }
 }
 
 /** An image file's format by its signature, as Flash sniffs a load's: null for none it shows. */
@@ -338,11 +500,54 @@ export async function decodeImageFile(
     return null;
   }
 
-  return pixelsOf(
-    { id: 0, type: "image", format, data, alpha: null, opaque: false },
-    image,
-    decode === decodeImage,
-  );
+  const definition: TagImage = {
+    id: 0,
+    type: "image",
+    format,
+    data,
+    tables: null,
+    alphaData: null,
+    opaque: false,
+  };
+  return pixelsOf(definition, data, null, image, decode !== null && isOwn(decode));
+}
+
+/** The pixels Flash makes of `image`, `definition`'s `file` decoded; none for null or a corrupt alpha. */
+function madeOf(
+  definition: TagImage,
+  file: Uint8Array,
+  image: DecodedImage | null,
+  owned = true,
+): BitmapPixels {
+  if (!image || image.width <= 0 || image.height <= 0) {
+    return INVALID_PIXELS;
+  }
+
+  const alpha = alphaOf(definition, image.width * image.height);
+  return alpha === undefined ? INVALID_PIXELS : pixelsOf(definition, file, alpha, image, owned);
+}
+
+/**
+ * DefineBitsJPEG3's alpha for a JPEG of `count` pixels: null for none, as
+ * one of the wrong size is, and undefined for a corrupt one, whose bitmap
+ * Flash cannot read.
+ */
+function alphaOf(definition: TagImage, count: number): Uint8Array | null | undefined {
+  try {
+    const alpha = imageAlpha(definition);
+    return alpha && alpha.length >= count ? alpha : null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a bitmap reports itself transparent: a JPEG by its tag, another image by its file. */
+function isTransparent(
+  { format, opaque }: TagImage,
+  file: Uint8Array,
+  alpha: Uint8Array | null,
+): boolean {
+  return format === "jpeg" ? alpha !== null || opaque : hasAlpha(file, format);
 }
 
 /** Alpha capability comes from the file, even when every decoded pixel is opaque. */
@@ -403,13 +608,15 @@ function hasAlpha(data: Uint8Array, format: "png" | "gif"): boolean {
 }
 
 /**
- * The pixels Flash makes of a decoded image, as adl shows them. An image
- * the player's own decoder gave (`owned`), which nothing else holds, has
- * its buffer reused: each pixel's four bytes are read before its word is
- * written over them.
+ * The pixels Flash makes of a decoded image and its tag's alpha (alphaOf),
+ * as adl shows them. An image the player's own decoder gave (`owned`),
+ * which nothing else holds, has its buffer reused: each pixel's four bytes
+ * are read before its word is written over them.
  */
 function pixelsOf(
-  definition: Extract<BitmapCharacter["definition"], { type: "image" }>,
+  definition: TagImage,
+  file: Uint8Array,
+  alpha: Uint8Array | null,
   image: DecodedImage,
   owned: boolean,
 ): BitmapPixels {
@@ -422,6 +629,7 @@ function pixelsOf(
     rgba.buffer.byteLength === count * 4 &&
     rgba.buffer instanceof ArrayBuffer;
   const pixels = whole ? new Uint32Array(rgba.buffer) : new Uint32Array(count);
+  const transparent = isTransparent(definition, file, alpha);
   if (definition.format !== "jpeg") {
     // Flash uses an 8-bit shift for partial alpha, and preserves opaque channels.
     for (let i = 0; i < count; i++) {
@@ -437,14 +645,13 @@ function pixelsOf(
             0;
     }
 
-    return { width, height, transparent: hasAlpha(definition.data, definition.format), pixels };
+    return { width, height, transparent, pixels };
   }
 
   // DefineBitsJPEG3's colours are taken as premultiplied by its alpha
   // already, not premultiplied again; a colour above its alpha reads back
   // as 255, as it does from a colour clamped to the alpha, which keeps the
-  // store a valid premultiplied one. Alpha of the wrong size is none.
-  const alpha = definition.alpha && definition.alpha.length >= count ? definition.alpha : null;
+  // store a valid premultiplied one.
   for (let i = 0; i < count; i++) {
     const p = i * 4;
     const a = alpha ? alpha[i] : 255;
@@ -456,5 +663,5 @@ function pixelsOf(
       0;
   }
 
-  return { width, height, transparent: alpha !== null || definition.opaque, pixels };
+  return { width, height, transparent, pixels };
 }

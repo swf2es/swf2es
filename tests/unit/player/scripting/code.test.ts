@@ -7,6 +7,10 @@
 // And how Code gives the compiler's compaction its time (compactSoon): an
 // idle callback's deadline, one short slice on its timeout, which is short
 // while a move is under way, and without idle callbacks a timer as often.
+// And runsBefore, by which avmplus' and Flash's bugs are kept for the SWF
+// whose code calls: with SWFs from before a fix and after it loaded, it is
+// read from the stack, tens of microseconds a time, so only by what may
+// differ, and never to copy a Vector.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -493,6 +497,9 @@ test("a call is a SWF's only when its code made it directly, or by name through 
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "Object.$m8 (object.js:99:19)"],
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "Runtime.callProperty (rt.js:1145:21)"],
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "eachElement (define.js:77:30)"],
+    // A method and a getter found by name in a loop.
+    ["Runtime.callMethod (rt.js:1034:21)"],
+    ["Runtime.getBy (rt.js:1006:21)"],
     [...named, "invoke (events.js:27:18)"],
     // The chain one site off: another build's, or another call.
     ["rt.js:888:39", "Runtime.callValue (rt.js:1188:29)", "Runtime.call (rt.js:1183:22)"],
@@ -717,4 +724,160 @@ test("the deadline compactStep gets goes below 0, though an idle callback's stop
   (made as unknown as { compactSoon(): void }).compactSoon();
   asked.shift()?.run({ timeRemaining: () => Math.max(0, 20 - now), didTimeout: false });
   assert.deepEqual(seen, [20, -50]);
+});
+
+/**
+ * What a SWF of version 9 and one of 30 that it loads each get of an
+ * expression, once both are loaded, and whether the stack is read for it.
+ */
+type Told = [expression: string, nine: string, thirty: string, reads: "read" | "unread"];
+
+/** An expression both get the same of, and no stack is read for. */
+const alike = (expression: string, value: string): Told => [expression, value, value, "unread"];
+
+const EXPRESSIONS: Told[] = [
+  // A copy, of each kind of Vector. All as Flash Player 32's debug projector traces them.
+  alike("ints.concat()", "1,2"),
+  alike("uints.concat()", "3"),
+  alike("numbers.concat()", "1.5"),
+  alike("strings.concat()", "a"),
+  alike("objects.concat()", "7,b"),
+  alike("new Vector.<int>().concat()", ""),
+  // One Vector more, called in every way there is.
+  alike("ints.concat(more)", "1,2,3,4"),
+  alike("uints.concat(uints)", "3,3"),
+  alike("numbers.concat(numbers)", "1.5,1.5"),
+  alike("strings.concat(strings)", "a,a"),
+  alike("objects.concat(strings)", "7,b,a"),
+  alike("any.concat(more)", "1,2,3,4"),
+  alike("any['concat'](more)", "1,2,3,4"),
+  alike("ints.concat.apply(ints, [more])", "1,2,3,4"),
+  alike("ints.concat.call(null, more)", "Error 1034"),
+  alike("Object(ints).constructor.prototype.concat.call(ints, more)", "1,2,3,4"),
+  // What is no such Vector is refused.
+  alike("any.concat(1)", "Error 1034"),
+  alike("any.concat(strings)", "Error 1034"),
+  alike("any.concat([3])", "Error 1034"),
+  alike("any.concat(null)", "Error 1009"),
+  alike("sprites.concat(objects)", "Error 1034"),
+  // Two: SWF 10 and earlier add them last first.
+  ["ints.concat(more, ints)", "1,2,1,2,3,4", "1,2,3,4,1,2", "read"],
+  ["any.concat(more, ints)", "1,2,1,2,3,4", "1,2,3,4,1,2", "read"],
+  ["ints.concat.apply(ints, [more, ints])", "1,2,1,2,3,4", "1,2,3,4,1,2", "read"],
+  ["any.concat(more, 1)", "Error 1034", "Error 1034", "read"],
+
+  alike("<a/>.appendChild(<b/>).children().length()", "1"),
+  alike("(1.5).toFixed(0)", "2"),
+  alike("(0.25).toFixed(2)", "0.25"),
+  ["(0.5).toFixed(0)", "1.", "0", "read"],
+];
+
+/** Strings put into XML, which SWF 9's code parses while the main SWF is one of 9 too: even plain text shows it. */
+const PARSED: Told[] = [
+  ["<a/>.appendChild('<b/>').children()[0].nodeKind()", "element", "text", "read"],
+  ["<a/>.appendChild('&lt;').children()[0].toString()", "<", "&lt;", "read"],
+  ["<a/>.appendChild(' b ').children()[0].toString()", "b", " b ", "read"],
+  ["<a><c/></a>.appendChild('b').children()[1].nodeKind()", "text", "element", "read"],
+];
+
+const expressionsIn = (main: number): Told[] => [
+  ...EXPRESSIONS,
+  ...(main === 9 ? PARSED : PARSED.map(([expression, , text]) => alike(expression, text))),
+];
+
+/** The document class `name`: `tell` traces what it gets of each expression; it loads `inner`, if any, and has both tell. */
+const source = (name: string, inner: string) => `package {
+  import flash.display.*;
+  import flash.events.Event;
+  import flash.utils.ByteArray;
+  public class ${name} extends Sprite {
+    private var ints:Vector.<int> = Vector.<int>([1, 2]);
+    private var more:Vector.<int> = Vector.<int>([3, 4]);
+    private var uints:Vector.<uint> = Vector.<uint>([3]);
+    private var numbers:Vector.<Number> = Vector.<Number>([1.5]);
+    private var strings:Vector.<String> = Vector.<String>(["a"]);
+    private var objects:Vector.<Object> = Vector.<Object>([7, "b"]);
+    private var sprites:Vector.<Sprite> = new Vector.<Sprite>();
+    private var any:Object = ints;
+    private var loader:Loader = new Loader();
+
+    public function ${name}() {
+      var hex:String = "${inner}";
+      if (hex.length > 0) {
+        var bytes:ByteArray = new ByteArray();
+        for (var i:int = 0; i < hex.length; i += 2) { bytes.writeByte(parseInt(hex.substr(i, 2), 16)); }
+        loader.contentLoaderInfo.addEventListener(Event.COMPLETE, function (e:Event):void {
+          tell();
+          Object(loader.content).tell();
+        });
+        loader.loadBytes(bytes);
+      }
+    }
+
+    private function one(f:Function):void {
+      trace("?");
+      try { trace(f()); } catch (e:Error) { trace("Error " + e.errorID); }
+    }
+
+    public function tell():void {
+      ${expressionsIn(9)
+        .map(([expression]) => `one(function():* { return ${expression}; });`)
+        .join("\n      ")}
+    }
+  }
+}`;
+
+/** What the outer of the two SWFs, then the inner, traces of each expression, and the stacks read for it. */
+async function told(outer: number, inner: number): Promise<{ value: string; reads: number }[]> {
+  const compile = compiler(out);
+  const swf = (name: string, version: number, hex: string) =>
+    bare(compile(name, source(name, hex)), 1, name, 100, 50, version);
+  const loaded = Buffer.from(swf(`Inner${outer}`, inner, "")).toString("hex");
+
+  const list: { value: string; reads: number }[] = [];
+  let reads = 0;
+  const scripting = new Scripting(await createCodegen(wasm), {
+    print: (line) => {
+      if (line !== "?") {
+        list.push({ value: line, reads });
+      }
+
+      reads = 0;
+    },
+    realTime: null,
+  });
+  const code = scripting.code as unknown as { runningOrigin(): unknown };
+  const { runningOrigin } = code;
+  code.runningOrigin = function () {
+    reads++;
+    return runningOrigin.call(this);
+  };
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const player = new Player(swf(`Outer${outer}`, outer, loaded), scripting);
+  await player.start();
+  await scripting.settled();
+  player.tick();
+  player.destroy();
+  return list;
+}
+
+test("no stack is read to copy a Vector, with SWFs of both sides of a fix loaded", {
+  skip,
+}, async () => {
+  for (const [main, inner] of [
+    [9, 30],
+    [30, 9],
+  ]) {
+    const asked = expressionsIn(main);
+    const got = await told(main, inner);
+    const want = [main, inner].flatMap((version) =>
+      asked.map(([, nine, thirty, reads]) => ({
+        value: version === 9 ? nine : thirty,
+        reads: reads === "read" ? 1 : 0,
+      })),
+    );
+    const lines = (all: typeof got) =>
+      all.map((x, i) => `${asked[i % asked.length][0]} = ${x.value}, ${x.reads} read`);
+    assert.deepEqual(lines(got), lines(want), `SWF ${inner} in ${main}`);
+  }
 });

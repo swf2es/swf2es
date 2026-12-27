@@ -184,7 +184,7 @@ test("a BitmapData of a bitmap symbol reads its pixels after they were let go of
   assert.deepEqual([...symbolStore(character).readable], expected);
 
   // AVM1's loadBitmap reports it transparent whatever it is, and lets go alike.
-  const loaded = symbolStore(character, character.pixels, true);
+  const loaded = symbolStore(character, true);
   assert.equal(loaded.transparent, true);
   paints.storeTexture(loaded);
   upload(textures);

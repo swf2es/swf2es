@@ -119,6 +119,68 @@ var keys = []; for (var k2 in new XMLSocket()) { keys.push(k2); } trace(keys.len
   ]);
 });
 
+test("the default namespace is the one xmlns declares, or a name Flash takes for it, never a prefix's", async () => {
+  // Flash 32's, SWF 5 to 15 alike: the URI for no prefix, for p, and the prefix of the URI u.
+  const cases: [string, string][] = [
+    ["xmlns:p='prefixed'", "null prefixed null"],
+    ["xmlns:p='prefixed' xmlns='plain'", "plain prefixed null"],
+    ["xmlns:p='u' xmlns='plain'", "plain u p"],
+    ["xmlns='u' xmlns:p='u'", "u u "],
+    // As far as the shorter of the name and xmlns goes, the first written of them.
+    ["x='u'", "u null "],
+    ["xmln='u'", "u null "],
+    ["xmlnsx='a' xmlns='u'", "a null "],
+    ["xmlns_p='u'", "u null "],
+    ["xmlns1:p='u'", "u null "],
+    ["xmlns:='u'", "u null "],
+    ["xmlnz='u'", "null null null"],
+    ["xml:lang='u'", "null null null"],
+    ["XMLNS='u' xmln:p='u' axmlns:p='u'", "null null null"],
+    ["xmlns:p:p='u' xmlns:P='u' xmlns:pp='u'", "null null p:p"],
+    // An empty one is none, and hides the outer.
+    ["xmlns='' xmlns:p=''", "null null null"],
+  ];
+  const played = await play(`
+function asked(n) { return n.getNamespaceForPrefix("") + " " + n.getNamespaceForPrefix("p") + " " + n.getPrefixForNamespace("u"); }
+${cases.map(([attributes]) => `trace(asked(new XML("<a><b ${attributes}><c/></b></a>").firstChild.firstChild.firstChild));`).join("\n")}
+var inner = new XML("<a xmlns='outer' xmlns:p='P'><b xmlns='' xmlns:p=''/></a>").firstChild.firstChild; trace(asked(inner) + " " + (inner.getPrefixForNamespace("") === "") + " " + inner.getPrefixForNamespace("outer"));
+trace(inner.getNamespaceForPrefix() + " " + inner.getPrefixForNamespace() + " " + inner.getNamespaceForPrefix(undefined));
+inner.attributes.xmlns = 5; trace(inner.getNamespaceForPrefix("") === "5");`);
+
+  assert.deepEqual(take(played), [
+    ...cases.map(([, expected]) => expected),
+    "null null null true ",
+    "null null null",
+    "true",
+  ]);
+});
+
+test("a node keeps its namespaceURI from the first read until it is renamed", async () => {
+  const played = await play(`
+var a = new XML("<a xmlns='one' xmlns:p='P'><b/><c/></a>").firstChild; var b = a.firstChild;
+trace(b.namespaceURI);
+a.attributes.xmlns = "two"; trace(b.namespaceURI + " " + b.getNamespaceForPrefix("") + " " + a.lastChild.namespaceURI + " " + b.cloneNode(true).namespaceURI + "]");
+b.removeNode(); trace(b.namespaceURI);
+b.nodeName = "b"; trace(b.namespaceURI + "]");
+a.appendChild(b); trace(b.namespaceURI + "]");
+b.nodeName = "p:b"; trace(b.namespaceURI);
+var none = new XML("<p:x xmlns='d'/>").firstChild; trace(none.namespaceURI === "");
+none.attributes["xmlns:p"] = "late"; trace(none.namespaceURI === "");
+trace(new XML("<x xmlns='d'>t</x>").firstChild.firstChild.namespaceURI);`);
+
+  assert.deepEqual(take(played), [
+    "one",
+    "one two two ]",
+    "one",
+    "]",
+    "]",
+    "P",
+    "true",
+    "true",
+    "null",
+  ]);
+});
+
 test("load fetches the URL against the SWF's, then onData parses it and onLoad says so", async () => {
   const asked: string[] = [];
   const played = await play(

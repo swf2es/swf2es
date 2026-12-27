@@ -135,6 +135,12 @@ export class FocusTracker implements TabHost {
    * and Enter and Space press it while it is visible.
    */
   highlight: "inactive" | "visible" | "hidden" = "inactive";
+  /** Where the focus goes while what has it hears onKillFocus; undefined at any other time. */
+  private going: DisplayObject | null | undefined = undefined;
+  /** Whether the last a script did with the focus was to take it away, setFocus(null). */
+  private cleared = false;
+  /** What a script last asked the focus for, null once it took it away. */
+  private asked: DisplayObject | null = null;
 
   constructor(private readonly movie: Avm1) {}
 
@@ -149,6 +155,12 @@ export class FocusTracker implements TabHost {
    * highlight shows where `d` may show it. A press's focus selects all
    * without scrolling, as the press then puts the caret where it was. In a
    * movie an AS3 host loaded, the host's one focus moves (input/avm1.ts).
+   *
+   * What had the focus has it still as it hears onKillFocus, a field without
+   * its selection (Flash Player 32). A move its handler makes is made whole,
+   * onKillFocus again too, and then this one goes on, from what had the focus
+   * to `d`: but to nothing where the handler took the focus away last, or
+   * removed `d`.
    */
   focus(d: DisplayObject | null, byPointer = false): void {
     const host = this.movie.focusHost;
@@ -157,24 +169,88 @@ export class FocusTracker implements TabHost {
       return;
     }
 
-    const old = this.assign(d);
+    const old = this.focusedObject;
+    this.cleared = false;
     if (d === old) {
+      this.assign(d);
       this.selectFocused(byPointer);
       return;
     }
 
-    const oldFace = old && give(old);
-    const newFace = d && give(d);
+    let next = d;
     if (old !== null) {
-      this.killed(old, newFace);
+      const outer = this.going;
+      this.going = d;
+      this.deselect(old);
+      try {
+        this.killed(old, d && give(d));
+      } finally {
+        this.going = outer;
+      }
+
+      if (this.cleared || (d !== null && this.movie.removed(d))) {
+        next = null;
+      }
     }
 
-    if (d !== null) {
-      this.given(d, oldFace);
+    this.assign(next);
+    // Null once a handler has removed it.
+    const oldFace = () => (old === null || this.movie.removed(old) ? null : give(old));
+    if (next !== null) {
+      this.given(next, oldFace());
     }
 
-    this.moved(oldFace, newFace);
+    this.moved(oldFace(), next && give(next));
     this.selectFocused(byPointer);
+  }
+
+  /**
+   * Selection.setFocus(d), or Tab's move to it. Once a field has the focus
+   * and all have heard of it, the focus goes on to what a handler asked for
+   * last meanwhile, telling all again: so a field that takes it back in its
+   * onKillFocus keeps it, and of two that both do, the one that had it. Not
+   * where the focus went to a clip or a button, nor after a press, which
+   * keeps it where it was made (Flash Player 32).
+   */
+  ask(d: DisplayObject): void {
+    this.asked = d;
+    this.focus(d);
+    const { asked } = this;
+    if (
+      this.movie.focusHost === null &&
+      d instanceof TextObject &&
+      asked !== null &&
+      asked !== d &&
+      !this.movie.removed(asked)
+    ) {
+      this.focus(asked);
+    }
+  }
+
+  /** Selection.setFocus(null). */
+  clear(): void {
+    this.asked = null;
+    this.focus(null);
+    this.cleared = true;
+  }
+
+  /** `d` hidden: the focus goes where it has it, or where it is on its way to it, but to a field (Flash Player 32). */
+  hidden(d: DisplayObject): void {
+    const { going } = this;
+    if (
+      going === undefined ? this.focusedObject === d : going === d && !(d instanceof TextObject)
+    ) {
+      this.focus(null);
+    }
+  }
+
+  /** A field losing the focus, its selection gone. */
+  private deselect(old: DisplayObject): void {
+    if (old instanceof TextObject) {
+      old.focused = false;
+      stateOf(old).selected = false;
+      old.invalidate(CONTENT);
+    }
   }
 
   /**
@@ -194,10 +270,8 @@ export class FocusTracker implements TabHost {
       return old;
     }
 
-    if (old instanceof TextObject) {
-      old.focused = false;
-      stateOf(old).selected = false;
-      old.invalidate(CONTENT);
+    if (old !== null) {
+      this.deselect(old);
     }
 
     if (d instanceof TextObject) {
@@ -360,28 +434,41 @@ export class FocusTracker implements TabHost {
     const at = this.focusedObject === null ? -1 : order.indexOf(this.focusedObject);
     const step = reverse ? order.length - 1 : 1;
     const next = at < 0 ? (reverse ? order.length - 1 : 0) : (at + step) % order.length;
-    this.focus(order[next]);
+    this.ask(order[next]);
     return true;
   }
 
   /**
    * Enter or Space on what has the focus, where the highlight shows: a press
    * and a release of it. Whether it was pressed, the key then the SWF's.
+   * The key's own handlers run first, and the press's before the release:
+   * each may give the object the handler the next event calls, disable it or
+   * move the focus.
    */
   activate(): boolean {
+    this.movie.queue.run();
     const d = this.focusedObject;
-    if (
-      this.highlight !== "visible" ||
-      d === null ||
-      this.movie.removed(d) ||
-      !this.movie.input.flag(d, "enabled")
-    ) {
+    if (d === null || !this.pressable(d)) {
       return false;
     }
 
     this.movie.input.buttonDispatch(d, ClipEvent.press);
-    this.movie.input.buttonDispatch(d, ClipEvent.release);
+    this.movie.queue.run();
+    if (this.pressable(d)) {
+      this.movie.input.buttonDispatch(d, ClipEvent.release);
+    }
+
     return true;
+  }
+
+  /** Whether Enter and Space press `d`: it has the focus and the highlight, and is enabled. */
+  private pressable(d: DisplayObject): boolean {
+    return (
+      this.focusedObject === d &&
+      this.highlight === "visible" &&
+      !this.movie.removed(d) &&
+      this.movie.input.flag(d, "enabled")
+    );
   }
 
   /**

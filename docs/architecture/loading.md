@@ -22,8 +22,9 @@ installs in frame 1 sees only `init` and `complete`.
 
 PNG, JPEG and GIF files use the same Loader queue, sniffed from their bytes
 and decoded through the host's image decoder (the browser's, or Wuffs' where
-there is none, as `bitmaps.md` says). The content is a `Bitmap` with
-its own `loaderInfo` and `root`; image dimensions and MIME type become available
+there is none, as `bitmaps.md` says), as they arrive whatever
+`imageDecoding` says of the images in a SWF's tags. The content is a
+`Bitmap` with its own `loaderInfo` and `root`; image dimensions and MIME type become available
 after progress and before `INIT`. SWF-only metadata throws Error #2098 for an
 image, and dimensions throw #2099 before any content is ready. Alpha capability
 comes from the file's format and transparency metadata, including unused

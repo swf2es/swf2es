@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { readShape, readSwf, zlibCompress } from "@swf2es/format";
 import { Tessellator } from "@swf2es/native/render";
+import {
+  decodeAtUse,
+  decodeImage,
+  decodeImages,
+} from "../../../../packages/player/dist/bitmap/images.js";
 import { morphAt } from "../../../../packages/player/dist/display/morph.js";
 import type { ShapeLayer } from "../../../../packages/player/dist/display/shapes.js";
 import { shapeLayers } from "../../../../packages/player/dist/display/shapes.js";
@@ -234,6 +240,7 @@ test("a library's sounds, data and images are copied out of its SWF where they a
   const cff = [5, 6, 7];
   const png = [0x89, 0x50, 0x4e, 0x47, 10];
   const data = [8, 9];
+  const jpeg = [0xff, 0xd8, 0xff, 0xda, 0, 2, 11, 0xff, 0xd9];
   // As much of what nothing reads, a tag of its own, as `padding`.
   const movie = (padding: number) =>
     w.swf({
@@ -248,17 +255,21 @@ test("a library's sounds, data and images are copied out of its SWF where they a
         w.binaryData(2, new Uint8Array(data)),
         w.tag(91, new Uint8Array([...u16(3), 4, 65, 0, ...cff]), true),
         w.tag(21, new Uint8Array([...u16(4), ...png]), true),
+        w.tag(8, new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), true),
+        w.tag(6, new Uint8Array([...u16(5), ...jpeg]), true),
         w.showFrame(),
         w.end(),
       ],
     });
   const views = (library: ReturnType<typeof readLibrary>) => {
-    const [a, b, c, d] = [1, 2, 3, 4].map((id) => library.characters.get(id));
+    const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((id) => library.characters.get(id));
     assert.ok(a?.type === "sound" && b?.type === "binary" && c?.type === "fontCff");
     assert.ok(d?.type === "bitmap" && d.definition.type === "image");
-    return [a.definition.data, b.data, c.font.data as Uint8Array, d.definition.data];
+    assert.ok(e?.type === "bitmap" && e.definition.type === "image");
+    const font = c.font.data as Uint8Array;
+    return [a.definition.data, b.data, font, d.definition.data, e.definition.data];
   };
-  const contents = [sound, data, cff, png];
+  const contents = [sound, data, cff, png, jpeg];
 
   const bytes = movie(1000);
   const load = () => {
@@ -275,14 +286,82 @@ test("a library's sounds, data and images are copied out of its SWF where they a
   );
 
   // Most of its SWF, they are views of it, so that no large one is held twice; but for the
-  // image, the first load's, which holds one alike.
+  // image that needs no tables, the first load's, which holds one alike.
   const most = readSwf(movie(0));
   const viewed = views(readLibrary(most));
   assert.deepEqual(
     viewed.map((view) => view.buffer === most.bytes.buffer),
-    [true, true, true, false],
+    [true, true, true, false, true],
   );
   assert.equal(viewed[3], views(library)[3]);
+});
+
+test("an image too large to share, or read with its SWF's tables, lets go of the SWF once decoded", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc: () => void = runInNewContext("gc");
+  const jpeg = readFileSync(new URL("../../native-image/baseline-420.jpg", import.meta.url));
+  // Comments of a megabyte and more, which keep it from being shared.
+  const comment = Buffer.alloc(0x10001);
+  comment.set([0xff, 0xfe, 0xff, 0xff]);
+  const large = Buffer.concat([
+    jpeg.subarray(0, 2),
+    ...Array.from({ length: 17 }, () => comment),
+    jpeg.subarray(2),
+  ]);
+  const alpha = zlibCompress(new Uint8Array(37 * 23).fill(128));
+  const size = [0, 8, 16, 24].map((shift) => (large.length >>> shift) & 0xff);
+  const movie = (as3: boolean) =>
+    w.swf({
+      version: 10,
+      width: 100,
+      height: 100,
+      frameCount: 1,
+      tags: [
+        w.fileAttributes(as3),
+        w.tag(8, Uint8Array.of(0xff, 0xd8, 0xff, 0xd9), true),
+        w.tag(6, Buffer.concat([Uint8Array.of(1, 0), jpeg]), true),
+        w.tag(6, Buffer.concat([Uint8Array.of(2, 0), large]), true),
+        w.tag(21, Buffer.concat([Uint8Array.of(3, 0), large]), true),
+        w.tag(35, Buffer.concat([Uint8Array.from([4, 0, ...size]), large, alpha]), true),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+
+  // Views of the SWF while it is loaded, so that it is not held twice.
+  const viewed = readSwf(movie(true));
+  for (const id of [1, 2, 3, 4]) {
+    const image = readLibrary(viewed).characters.get(id);
+    assert.ok(image?.type === "bitmap" && image.definition.type === "image");
+    assert.equal(image.definition.data.buffer === viewed.bytes.buffer, true);
+  }
+
+  // The tables and the tags alike, of a Buffer too, whose slice() is a view, and of an AVM1
+  // SWF, whose symbols a clip attached elsewhere keeps.
+  for (const as3 of [true, false]) {
+    for (const buffer of [true, false]) {
+      for (const decode of [decodeImage, decodeAtUse, null]) {
+        const load = () => {
+          const bytes = movie(as3);
+          const source = buffer ? Buffer.from(bytes.slice().buffer) : bytes.slice();
+          return { source: new WeakRef(source.buffer), library: readLibrary(readSwf(source)) };
+        };
+        const { source, library } = load();
+        await decodeImages(library, decode);
+        const widths = [1, 2, 3, 4].map((id) => {
+          const image = library.characters.get(id);
+          assert.ok(image?.type === "bitmap");
+          return (image.late?.pixels ?? image.pixels)?.width;
+        });
+        assert.deepEqual(widths, decode ? [37, 37, 37, 37] : [0, 0, 0, 0]);
+        await setImmediate();
+        gc();
+        const name = `${as3 ? "AS3" : "AVM1"}, ${buffer ? "Buffer" : "Uint8Array"}, ${decode?.name}`;
+        assert.equal(source.deref() === undefined, true, name);
+        assert.equal(library.characters.size, 4);
+      }
+    }
+  }
 });
 
 test("a shape filled with a bitmap keeps to its SWF", () => {

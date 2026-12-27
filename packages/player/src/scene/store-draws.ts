@@ -5,6 +5,7 @@
 import { ALPHA, BLEND_NAMES, ERASE, NORMAL, type Tint, tintFits } from "@swf2es/render";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import type { ColorTransformValues } from "../bitmap/composite.js";
+import { drawClock } from "../bitmap/images.js";
 import { drawKept, drawsKeptQuickly } from "../bitmap/kept.js";
 import { type DisplayObject, pickWork } from "../display/displayobject.js";
 import { drawAlone, snapshotOnCpu } from "./snapshots.js";
@@ -41,7 +42,7 @@ export function drawStore(
   let area = 0;
   let keep: Uint32Array | null = null;
   const epoch = pickWork.changes;
-  const start = timed ? performance.now() : 0;
+  const start = timed ? drawClock() : 0;
   if (choice) {
     choice.into = store;
   }
@@ -80,7 +81,7 @@ export function drawStore(
       );
       if (pixels) {
         output.complete(pixels, width, height, ct);
-        if (keepPlain || (ct && timed && performance.now() - start >= 1)) {
+        if (keepPlain || (ct && timed && drawClock() - start >= 1)) {
           keep = pixels;
         }
 
@@ -126,7 +127,7 @@ export function drawStore(
     view.paints.drawn(store);
   }
 
-  choice?.wrote(o, store, cpu, start ? area : 0, start ? performance.now() - start : 0);
+  choice?.wrote(o, store, cpu, start ? area : 0, start ? drawClock() - start : 0);
   if (keep && choice) {
     choice.cache.save(o, m, width, samples, view.stageQuality, epoch, keep);
   }
@@ -182,7 +183,7 @@ export function blendStore(
   }
 
   let entries = 0;
-  const start = choice ? performance.now() : 0;
+  const start = choice ? drawClock() : 0;
   const handle = view.paints.storeTexture(store);
   const drawn = drawAlone(view, o, m, width, height, samples, (n) => {
     entries = view.scene.length;
@@ -221,7 +222,7 @@ export function blendStore(
   }
 
   view.paints.drawn(store);
-  choice?.wroteBlended(o, store, width * height, area, mode, entries, performance.now() - start);
+  choice?.wroteBlended(o, store, width * height, area, mode, entries, drawClock() - start);
   return true;
 }
 

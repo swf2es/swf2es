@@ -174,19 +174,29 @@ its timeline: the `create` hook stops a symbol of more than one frame whose
 class extends Sprite but not MovieClip, the root's included, on its first
 frame, as Flash does, where fl.controls' components keep their skins on a
 second frame (the `sprite-frames` case). A timeline has as many frames as
-its header says, but plays only as far as its ShowFrame tags end: from
-there it loops to its first frame where an End tag ends it and it ended
+its ShowFrame tags end, whatever its header says: it plays and goes to
+those, and the header's count is only what `totalFrames` and `framesLoaded`
+give and what `isPlaying` asks to be more than one (`frame-counts`). A goto
+past the last shows what follows the last ShowFrame and leaves the clip on
+that frame (`MovieClip.past`): `prevFrame` goes to the one before it, a
+goto to it does nothing, its script runs only where one was due already,
+and `currentLabel` may be that of a label after it. A clip of no ShowFrame
+is on frame 0 and runs no script (`past-last-frame-9`). From
+the last it loops to its first frame where an End tag ends it and it ended
 more than one, and else stays, the root as well, still playing to
 `isPlaying`, as adl shows (`end-tags`, the corpus's
 `missing_frame_scripts`); its stream sound stops there, as a stopped
-clip's does, which adl's harness, without sound, cannot show. A frame played on
-places its new children at once, but makes their AS3 objects only after
+clip's does, which adl's harness, without sound, cannot show. A frame
+played on places its new children at once, but makes their AS3 objects only after
 `ENTER_FRAME`, in a construct phase before `frameConstructed`: until then
 a script counts them in `numChildren` and `getChildAt` gives null. Their
 classes are ready as the frame plays, their scripts run, and one taken off
 before the phase is never made (`delayed_symbolclass`). A goto makes what
-it places at once, but before version 10 one a frame script asks for of
-another clip, which makes it once that script returns (`late-scripts-9`).
+it places at once from version 10. Before it, a goto makes nothing itself,
+whoever asks for it: what it places waits with what frames placed, for the
+construct phase, this frame's or the next's, or for the next frame script
+to return, which makes it in the order of the gotos (`goto-later-9`,
+`late-scripts-9`).
 `EventDispatcher()` calls its private native
 `ctor`, and `InteractiveObject()` calls `addEventListener`, so event
 dispatch is part of the first slice: listeners by type and phase on the
@@ -224,7 +234,8 @@ child's `ADDED` and `ADDED_TO_STAGE` are told, so their listeners do not
 find it yet, and to null as the timeline takes the child off, whatever a
 script gave it since, but one it deleted. An AS3 child keeps the name it was
 made with: a tag that moves it, or a loop's place that keeps it, names it
-anew to no effect (`playhead-events`).
+anew to no effect (`playhead-events`), before it is made alive too
+(`child-names-9`).
 
 ## The frame
 
@@ -252,7 +263,9 @@ display list or not, in the order the objects first listened, with no
 capture or bubble phase. And `SymbolClass` binds its classes after an eager
 `DoABC` has run its initializer, so an instance that initializer makes of a
 bound class has no timeline children, and one the constructor makes has
-(`init`). A goto a frame script asks for waits until the script returns:
+(`init`). A goto asked for while the clip's own frame script runs, by the script
+or by another clip's that a goto in it runs, waits until the script
+returns, the last asked for alone (`goto-nested`):
 `currentFrame` and the children read as before it through the rest of the
 script, then the jump happens and the frame it lands on has its script run
 in the same phase (`gotos`), before the script of any child the jump placed,
@@ -281,8 +294,9 @@ and a button's early frame, take those registered before them, due in
 their own walk, which runs them in its order, and run those registered
 in it after it, before their `EXIT_FRAME`. Before version 10, a goto
 that a script asks for, to another frame with a script, puts the clip
-among them too, once for each goto: the frame a frame script's own goto
-lands on has its script run after the walk, not at once, and so has the
+among them too as it happens, once for each goto, of which a frame
+script's own is but the last it asked for (`goto-twice-9`): the frame that
+one lands on has its script run after the walk, not at once, and so has the
 frame another frame script sends a clip to, whose children the jump
 placed are made once that script returns, and run theirs after it. The
 walk runs the landing script as well only where the clip's frame had a
@@ -419,7 +433,9 @@ clip's own SWF's, which the case does not try across a loaded SWF.
 
 From version 10 a goto, once it happens, runs a frame of its own: what it
 placed is made alive, and anything frames placed that is still waiting to
-be, then `FRAME_CONSTRUCTED` is broadcast, the frame scripts due anywhere
+be, the rest of what another goto placed among them, where one of its
+children's constructors or listeners asks for this one, all in the
+display list's order (`goto-while-made`), then `FRAME_CONSTRUCTED` is broadcast, the frame scripts due anywhere
 on the display list run, the goto's new frame's among them, and
 `EXIT_FRAME` is broadcast, all before the goto returns to a listener that
 asked for it, or before the frame script that asked for it is left behind
@@ -430,8 +446,14 @@ cycle runs inside it. Two scripts that send their clip to each other's
 frame nest cycles without end; Flash gives up some 1400 deep, and the
 player throws AS3's stack overflow, #1023, at 256, after which no goto
 cycle runs for the rest of the frame, so scripts that catch it cannot
-start it over. A frame script that asks for a goto and then throws still
-has its goto, and the scripts after it still run, as adl has it. What a
+start it over. A frame script that throws stops its clip there, as
+`stop()` does, before the error is told of; the scripts after it still
+run, and so does a goto it asked for first, which plays the clip on if it
+was to. Flash Player 32 and 11, its debugger, and adl have it alike; an
+error of a listener's stops nothing. A frame script is not called of its
+clip: a method has its own, and a plain function's `this`, as a
+listener's, is builtin's global object (`Runtime.toplevelGlobal`), no
+script's own (`script-errors`). What a
 goto's cycle runs throws no error into the goto's caller: an error a
 script, listener or constructor in the cycle throws is reported as
 uncaught, and the cycle and its caller go on, as in Flash and Ruffle.
@@ -718,7 +740,10 @@ A clip a script takes off the display list plays on in Flash, an
 orphan, and so does one a script makes with `new` and never adds: its
 timeline advances and its frame scripts run each frame, with `parent`
 and `stage` null, until it is put back, where it carries on from the
-frame it reached, or until it is collected (the `orphans` case; Ruffle
+frame it reached. One a timeline placed is an orphan as well where it
+takes itself off in its constructor or as it hears `ADDED`; it hears that
+all the same, of no parent, after the constructor (`self-removed`). An
+orphan plays until it is collected (the `orphans` case; Ruffle
 keeps them by weak reference, and so does the player
 (`scripting/lifecycle.ts`), with `WeakRef`, so
 an orphan nothing refers to stops as Flash's does, and a test that wants

@@ -1,0 +1,100 @@
+made: c:own
+: yes c:own
+own deleted: no
+: no
+a plain name set: no
+a handler deleted: no
+a class registered: no
+a plain clip: no
+a handler set to nothing: yes c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+in another case: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+again: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+in a literal: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by a getter: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by a path: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by a watched set: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by data decoded: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by new LoadVars: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by a prototype: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by new: c:class
+: yes c:class
+made: c:own
+: yes c:own
+own deleted: no
+: no
+by a clip of a class: k:class c:class
+: yes k:class c:class
+a prototype's deleted: yes
+and looked at again: yes
+: yes
+a new clip of the class: no
+another prototype: yes
+: yes
+its own given and deleted: no
+: no
+a child so named: no
+: no
+unloaded: yes
+: yes
+: yes
+a clip's prototype: yes
+: yes
+given in the round: c:own
+deleted, given:
+back: c:own
+another's place: c:other
+a prototype's in the place of its own: c:prototype
+: no c:prototype
+getter: c:own
+: no c:own
+done 100

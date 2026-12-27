@@ -2355,7 +2355,9 @@ look("asked", loaded);`,
  * few events after `n` is gone or 0: before a load into the clip, after it
  * failed, once the clip is unloaded, and after a load of what is no SWF;
  * and what a function made there does. A SWF 5's handler runs on a failed
- * clip as SWF 4 code.
+ * clip as SWF 4 code; its clip is not unloaded, as a SWF 5 that is the main
+ * movie, as here, asks for the directory then, and one adl's harness loads
+ * does not.
  */
 function avm1FailedLoad(version: number): Uint8Array {
   const handler = `
@@ -2368,7 +2370,7 @@ if (n == 3) {
   frames[0] = `mark = "mark";`;
   frames[5] = `loadMovie("missing.swf", "placed");`;
   frames[11] = `placed.n = 0;`;
-  frames[16] = `trace(placed._currentframe + "/" + placed._totalframes); unloadMovie("placed");`;
+  frames[16] = `trace(placed._currentframe + "/" + placed._totalframes);${version > 5 ? ` unloadMovie("placed");` : ""}`;
   frames[23] = `trace(placed._currentframe + "/" + placed._totalframes); loadMovie("text.txt", "placed");`;
   frames[29] = `placed.n = 0;`;
   frames[35] = `trace(placed._currentframe + "/" + placed._totalframes); stop();`;
@@ -3200,6 +3202,17 @@ _root.onEnterFrame = function () { trace("root onEnterFrame " + _currentframe); 
       [w.remove(2), as1(`trace("root 4 " + typeof a + " " + typeof b);`, version)],
       [as1(`trace("root 5"); delete _root.onEnterFrame; stop();`, version)],
     ],
+  );
+}
+
+// Which event handlers clips are remembered to have, in a SWF of
+// `version`: avm1/handlers.as, a step a frame.
+function avm1Handlers(version: number): Uint8Array {
+  const source = readFileSync(new URL("../avm1/handlers.as", import.meta.url), "utf8");
+  return avm1Swf(
+    version,
+    [avm1Sprite(2, [[]]), w.exportAssets([[2, "classed"]])],
+    [[as1(source, version)]],
   );
 }
 
@@ -6028,6 +6041,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       swf: avm1Events(version),
       traced: true,
       frames: 6,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[6, 7, 8].map(
+    (version): PlayerCase => ({
+      name: `avm1-handlers-swf${version}`,
+      swf: avm1Handlers(version),
+      traced: true,
+      frames: 130,
       capture: [],
       tolerance: 0,
       maxOutliers: 0,

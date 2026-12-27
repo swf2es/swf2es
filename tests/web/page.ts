@@ -367,8 +367,13 @@ async function frameStats() {
     last = stats;
     heard.push({ ...stats });
   };
-  await new Promise((done) => setTimeout(done, 1000));
+  await new Promise((done) => setTimeout(done, 500));
+  // Its stage is still: only what the page changes draws it.
+  const width = movie.style.width;
+  movie.style.width = `${movie.clientWidth - 10}px`;
+  await new Promise((done) => setTimeout(done, 500));
   movie.frameListener = null;
+  movie.style.width = width;
   const told = heard.length;
   await frames(5);
   const after = heard.length - told;

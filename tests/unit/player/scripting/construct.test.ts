@@ -402,3 +402,84 @@ test("a script that throws as the SWF loads leaves its other code to play", { sk
     `[class After] 2: ${CLIP},${CLIP},${CLIP}`,
   ]);
 });
+
+const ORPHANS = `package {
+  import flash.display.MovieClip;
+  public dynamic class Kid extends MovieClip {
+    public function Kid() { trace("made in", parent.name); }
+  }
+  public dynamic class Holder extends MovieClip {
+    public function Holder() { stop(); }
+  }
+  public dynamic class Orphans extends MovieClip {
+    private var kept:Array = [];
+    public function Orphans() {
+      make("a", "b", "c", "d");
+      addChild(kept[2]);
+      send(0, 1, 2, 3);
+      addFrameScript(1, function():void {
+        send(0, 1, 2, 3);
+        make("x", "y", "z");
+        send(6, 4, 5);
+        trace("sent");
+      }, 2, stop);
+    }
+    private function make(... names):void {
+      for each (var name:String in names) {
+        var holder:Holder = new Holder();
+        holder.name = name;
+        kept.push(holder);
+      }
+    }
+    private function send(... which):void {
+      for each (var i:int in which) {
+        kept[i].gotoAndStop(kept[i].currentFrame == 1 ? 2 : 1);
+      }
+    }
+  }
+}`;
+
+test("before version 10 gotos off the list have what they place made in their order, after the list's", {
+  skip,
+}, async () => {
+  // Flash Player 32 makes one loop's in its order, and one in reverse in that. Among some
+  // made at other times its order follows neither, and adl's differs.
+  const lines: string[] = [];
+  const scripting = new Scripting(await createCodegen(wasm), { print: (line) => lines.push(line) });
+  await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const swf = w.swf({
+    version: 9,
+    width: 20,
+    height: 20,
+    frameCount: 3,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.sprite(2, 2, [
+        w.showFrame(),
+        w.place({ depth: 1, character: 1, name: "kid" }),
+        w.showFrame(),
+        w.end(),
+      ]),
+      w.doAbc(compiler(out)("Orphans", ORPHANS)),
+      w.symbolClass([
+        [0, "Orphans"],
+        [1, "Kid"],
+        [2, "Holder"],
+      ]),
+      w.showFrame(),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const player = new Player(swf, scripting);
+  await player.start();
+  const first = lines.splice(0);
+  player.tick();
+  player.tick();
+  player.destroy();
+
+  assert.deepEqual(first, ["made in c", "made in a", "made in b", "made in d"]);
+  assert.deepEqual(lines, ["sent", "made in z", "made in x", "made in y"]);
+});

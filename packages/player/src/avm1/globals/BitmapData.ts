@@ -706,8 +706,8 @@ export function bitmapDataClass(host: BitmapHost): Obj {
   return constr;
 }
 
-/** What a clip's or button's AVM1 object is the face of; null for anything else. */
+/** What a clip's or button's AVM1 object reaches now; null for one that is gone and for anything else. */
 function displayOf(o: Value): DisplayObject | null {
-  const target = o instanceof avm1.Avm1Object ? o.display?.target : undefined;
+  const target = o instanceof avm1.Avm1Object ? o.display?.live()?.display?.target : undefined;
   return target === undefined ? null : (target as DisplayObject);
 }

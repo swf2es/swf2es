@@ -14,6 +14,7 @@
 import { Activation, PENDING_Arguments, PENDING_Super, type Region } from "./activation.js";
 import { retarget, targetOrRoot } from "./clips.js";
 import { BASE_REMOVED, Disabled } from "./errors.js";
+import { hear, NOBODY } from "./handlers.js";
 import type { Target } from "./host.js";
 import {
   Avm1Function,
@@ -271,7 +272,15 @@ export class Avm1Super extends Avm1Object {
     readonly depth: number,
     version: number,
   ) {
-    super(superProto(self, depth, version));
+    super();
+    const proto = superProto(self, depth, version);
+    if (proto !== undefined) {
+      // A class's handlers are no news to its clips each time its method says `super`
+      // (Flash Player 32).
+      const before = hear(NOBODY);
+      this.define("__proto__", proto, DONT_ENUM | DONT_DELETE);
+      hear(before);
+    }
   }
 }
 

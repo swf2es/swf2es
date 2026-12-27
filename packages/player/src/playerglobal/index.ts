@@ -184,7 +184,7 @@ export function playerNatives(s: Scripting): avm2.Natives {
     ...systemNatives(s),
     ...workerNatives(s),
     ...telemetryNatives(),
-    ...interactiveObjectNatives(),
+    ...interactiveObjectNatives(s),
     ...fileFilterNatives(s),
     ...socketNatives(s, sockets),
     ...secureSocketNatives(s, sockets),

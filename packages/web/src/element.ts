@@ -941,13 +941,20 @@ export class Swf2esPlayerElement extends ElementBase {
           },
           navigate: internal ? null : undefined,
           fileHost: configuration().fileHost,
+          imageDecoding: configuration().imageDecoding,
           externalInterface: this.#externalInterface(session, objectID, allows),
           storage: configuration().storage ?? undefined,
           sandboxType: session.air ? "application" : configuration().sandboxType,
         });
       }
 
-      session.player = new Player(bytes, session.scripting, avm1);
+      session.player = new Player(
+        bytes,
+        session.scripting,
+        avm1,
+        undefined,
+        configuration().imageDecoding,
+      );
       const audio = session.player.audio;
       if (audio) {
         audio.onBlocked = (blocked) => this.#audioBlocked(session, blocked);
@@ -1157,6 +1164,7 @@ export class Swf2esPlayerElement extends ElementBase {
       capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
       navigate: internal ? null : undefined,
       fileHost: configuration().fileHost,
+      imageDecoding: configuration().imageDecoding,
       sendToUrl: !internal,
       externalInterface: this.#externalInterface(session, objectID, allows),
       fsCommand: (command, args, callers) => {

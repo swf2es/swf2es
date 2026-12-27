@@ -4,9 +4,10 @@
 // (each bit pattern repeated), 16-bit samples their high byte, a
 // palette's entries with tRNS's alphas, and a grey or RGB pixel equal to
 // tRNS's colour, compared at full depth, transparent black (Chrome keeps
-// its colour, which the player's premultiplied pixels drop). For
-// native-image.test.ts and tests/player/native-images.ts.
-import { deflateSync } from "node:zlib";
+// its colour, which the player's premultiplied pixels drop); and the same
+// PNGs with their data changed. For native-image.test.ts,
+// tests/player/native-images.ts and tests/fuzz/image.ts.
+import { deflateSync, inflateSync } from "node:zlib";
 
 export interface PngCase {
   name: string;
@@ -44,6 +45,9 @@ const PASSES = [
   [1, 0, 2, 2],
   [0, 1, 1, 2],
 ] as const;
+
+/** The one pass of an image that is not interlaced. */
+const PLAIN = [[0, 0, 1, 1]] as const;
 
 /** Every colour type at each of its depths, plain and interlaced, with tRNS and without, at odd sizes. */
 export function pngCases(): PngCase[] {
@@ -183,8 +187,11 @@ function packRow(samples: number[], depth: number): number[] {
   return out;
 }
 
-/** The case's PNG, from samples seeded by `seed`, and the RGBA a browser decodes from it. */
-export function writePng(c: PngCase, seed = 1): WrittenPng {
+/**
+ * The case's PNG, from samples seeded by `seed`, its rows filtered with the
+ * filters in turn from `filter`, and the RGBA a browser decodes from it.
+ */
+export function writePng(c: PngCase, seed = 1, filter = 0): WrittenPng {
   const { width, height, colorType, depth, interlaced, transparency } = c;
   const random = generator(seed);
   const channels = CHANNELS[colorType];
@@ -240,8 +247,8 @@ export function writePng(c: PngCase, seed = 1): WrittenPng {
   const bitsPerPixel = channels * depth;
   const bpp = Math.max(1, bitsPerPixel >> 3);
   const parts: Uint8Array[] = [];
-  const passes = interlaced ? PASSES : ([[0, 0, 1, 1]] as const);
-  let first = 0;
+  const passes = interlaced ? PASSES : PLAIN;
+  let first = filter;
   for (const [x0, y0, dx, dy] of passes) {
     const xs: number[] = [];
     for (let x = x0; x < width; x += dx) {
@@ -298,4 +305,47 @@ export function writePng(c: PngCase, seed = 1): WrittenPng {
   }
 
   return { png, rgba };
+}
+
+/** The case's rows as its data has them, pass after pass: where each ends there, and its pixels. */
+export function dataRows(c: PngCase): { end: number; pixels: number[] }[] {
+  const out: { end: number; pixels: number[] }[] = [];
+  let end = 0;
+  for (const [x0, y0, dx, dy] of c.interlaced ? PASSES : PLAIN) {
+    for (let y = y0; y < c.height && x0 < c.width; y += dy) {
+      const pixels: number[] = [];
+      for (let x = x0; x < c.width; x += dx) {
+        pixels.push(y * c.width + x);
+      }
+
+      end += 1 + Math.ceil((pixels.length * CHANNELS[c.colorType] * c.depth) / 8);
+      out.push({ end, pixels });
+    }
+  }
+
+  return out;
+}
+
+/** `png` with its data's rows as `change` makes them, compressed again and then as `cut` makes that. */
+export function withRows(
+  png: Uint8Array,
+  change: (rows: Buffer) => Uint8Array,
+  cut = (codes: Buffer): Uint8Array => codes,
+): Uint8Array {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const idats: Uint8Array[] = [];
+  let first = -1;
+  let after = -1;
+  for (let at = 8; at < png.length; at += 12 + view.getUint32(at)) {
+    if (String.fromCharCode(...png.subarray(at + 4, at + 8)) === "IDAT") {
+      first = first < 0 ? at : first;
+      after = at + 12 + view.getUint32(at);
+      idats.push(png.subarray(at + 8, after - 4));
+    }
+  }
+
+  const codes = cut(deflateSync(change(inflateSync(Buffer.concat(idats)))));
+  return new Uint8Array(
+    Buffer.concat([png.subarray(0, first), chunk("IDAT", codes), png.subarray(after)]),
+  );
 }

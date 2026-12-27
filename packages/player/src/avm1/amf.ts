@@ -45,6 +45,13 @@ export interface RemotingWays {
   xmlText(o: Obj): string | null;
   /** The place the first object written takes among the references: 1 in a call, 0 in a header (adl). */
   readonly first: number;
+  /**
+   * Whether it is a LocalConnection's message, whose arrays keep what they
+   * lack: Flash writes the properties for..in lists, so a hole, a hidden
+   * element or a function is none to the receiver, where a packet writes
+   * it undefined. A property's stored value is written, not its getter's.
+   */
+  readonly local?: boolean;
 }
 
 /** AMF0 written into one growing buffer, so primitive values allocate no chunks. */
@@ -77,8 +84,9 @@ export class Writer {
     /**
      * A remoting packet's ways, where they part from a .sol file's: an XML
      * node as its text, a date's zone as 0, an array of indices alone as a
-     * strict array (the corpus's netconnection_serialize_arrays), a getter
-     * or an element that throws undefined, its values bounded.
+     * strict array (the corpus's netconnection_serialize_arrays), a full
+     * one alone in a LocalConnection's message, a getter or an element
+     * that throws undefined, its values bounded.
      */
     private readonly remoting: RemotingWays | null = null,
     private readonly maxBytes = Infinity,
@@ -309,7 +317,7 @@ export class Writer {
     }
 
     this.references.set(o, this.nextReference++);
-    if (o.array && this.remoting !== null && this.dense(o)) {
+    if (o.array && this.remoting !== null && (this.remoting.local ? this.full(o) : this.dense(o))) {
       return;
     }
 
@@ -391,6 +399,36 @@ export class Writer {
     return true;
   }
 
+  /**
+   * An array with every element, each a plain value and added after the
+   * one before it, and nothing else for for..in to list, written as a
+   * strict array: Flash writes any array by its properties, which reads
+   * back the same, but this is shorter. False, nothing written, for others.
+   */
+  private full(o: Obj): boolean {
+    const elems = o.elems;
+    if (elems === null || elems.length !== avm1.toNumber(this.read(o, "length"), this.version)) {
+      return false;
+    }
+
+    let last = -1;
+    for (let i = 0; i < elems.length; i++) {
+      const p = elems[i];
+      if (p.flags !== 0 || p.get !== null || p.seq < last || p.value instanceof avm1.Avm1Function) {
+        return false;
+      }
+
+      last = p.seq;
+    }
+
+    if (avm1.keys(o, this.version).length !== elems.length) {
+      return false;
+    }
+
+    this.array(elems.length, (i) => elems[i].value);
+    return true;
+  }
+
   /** An array's elements, shortened where nested values spend the remaining budget. */
   private array(length: number, read: (index: number) => Value): void {
     // No more than the values left to write, which also keeps it a u32.
@@ -411,7 +449,8 @@ export class Writer {
   /**
    * `o`'s properties as for..in lists them, reversed, as Flash writes them:
    * a function left out, a getter, own or inherited, never called but
-   * written undefined (adl).
+   * written undefined (adl), or in a LocalConnection's message as the
+   * value it was put over (Flash Player 32).
    */
   properties(o: Obj): void {
     for (const key of avm1.keys(o, this.version).reverse()) {
@@ -419,13 +458,8 @@ export class Writer {
         break;
       }
 
-      if (avm1.find(o, key, this.version)?.get) {
-        this.name(key);
-        this.value(undefined);
-        continue;
-      }
-
-      const v = this.read(o, key);
+      const p = avm1.find(o, key, this.version);
+      const v = p?.get ? (this.remoting?.local ? p.value : undefined) : this.read(o, key);
       if (v instanceof avm1.Avm1Function) {
         continue;
       }
@@ -554,12 +588,16 @@ export class Reader {
         return this.object(this.typed?.(alias) ?? null);
       }
       case ECMA_ARRAY: {
-        // Its length, which holes at its end leave longer than its entries (adl: new Array(5)).
-        const length = this.u32();
+        // Its length, an int, which holes at its end leave longer than its entries (adl: new
+        // Array(5)), and a script may have made negative, which empties it (Flash Player 32).
+        const length = this.u32() | 0;
         const a = this.realm.newArray([], this.version);
         this.references.push(a);
         this.entries(a);
-        if (length > avm1.toNumber(avm1.get(a, "length", this.version), this.version)) {
+        if (
+          length < 0 ||
+          length > avm1.toNumber(avm1.get(a, "length", this.version), this.version)
+        ) {
           avm1.set(a, "length", length, this.version);
         }
 

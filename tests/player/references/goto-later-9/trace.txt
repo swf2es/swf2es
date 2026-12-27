@@ -1,0 +1,139 @@
+from the root's constructor
+  sent a to 2 [null,null]
+  made one [one,null]
+  made two [one,two]
+  frameConstructed [one,two] [] []
+  script of one
+  script of two
+  exitFrame [one,two] [] []
+  frameConstructed [one,two] [] []
+  exitFrame [one,two] [] []
+from enterFrame
+  sent b to 2 [null]
+  sent a to 2 [one,two]
+  made other [other]
+  frameConstructed [one,two] [other] []
+  script of other
+  exitFrame [one,two] [other] []
+  frameConstructed [one,two] [other] []
+  exitFrame [one,two] [other] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from frameConstructed
+  frameConstructed [] [] []
+  sent b to 2 [null]
+  sent a to 2 [null,null]
+  exitFrame [null,null] [null] []
+  made one [one,null]
+  made two [one,two]
+  made other [other]
+  frameConstructed [one,two] [other] []
+  script of one
+  script of two
+  script of other
+  exitFrame [one,two] [other] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from exitFrame
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  sent b to 2 [null]
+  sent a to 2 [null,null]
+  made one [one,null]
+  made two [one,two]
+  made other [other]
+  frameConstructed [one,two] [other] []
+  script of one
+  script of two
+  script of other
+  exitFrame [one,two] [other] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from own
+  sent b to 2 [null]
+  sent a to 2 [null,null]
+  made one [one,null]
+  made two [one,two]
+  made other [other]
+  frameConstructed [one,two] [other] []
+  script of one
+  script of two
+  script of other
+  exitFrame [one,two] [other] []
+  frameConstructed [one,two] [other] []
+  exitFrame [one,two] [other] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from frame script
+  made other [other]
+  frameConstructed [] [other] []
+  sent b to 3 [other]
+  sent a to 2 [null,null]
+  made one [one,null]
+  made two [one,two]
+  script of other
+  script of one
+  script of two
+  exitFrame [one,two] [other] []
+  frameConstructed [one,two] [other] []
+  exitFrame [one,two] [other] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from kid
+  sent a to 2 [null,null]
+  made one [one,null]
+  sent a to 3 [one,null,null]
+  one asked, [one,null,null]
+  made two [one,two,null]
+  made three [one,two,three]
+  frameConstructed [one,two,three] [] []
+  script of one
+  script of two
+  script of three
+  exitFrame [one,two,three] [] []
+  frameConstructed [one,two,three] [] []
+  exitFrame [one,two,three] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from lower
+  sent a to 2 [null,null]
+  made one [one,null]
+  sent low to 2 [null]
+  one asked, [one,null]
+  made two [one,two]
+  made under [under]
+  frameConstructed [one,two] [] [under]
+  script of under
+  script of one
+  script of two
+  exitFrame [one,two] [] [under]
+  frameConstructed [one,two] [] [under]
+  exitFrame [one,two] [] [under]
+  frameConstructed [] [] []
+  exitFrame [] [] []
+from there and back
+  sent a to 2 [null,null]
+  sent a to 1 []
+  sent a to 2 [null,null]
+  made one [one,null]
+  made two [one,two]
+  frameConstructed [one,two] [] []
+  script of one
+  script of two
+  exitFrame [one,two] [] []
+  frameConstructed [one,two] [] []
+  exitFrame [one,two] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []
+  frameConstructed [] [] []
+  exitFrame [] [] []

@@ -59,6 +59,8 @@ export interface ShellOptions {
    * the run's: Flash Player's latest, 50, by default.
    */
   apiVersion?: number;
+  /** The SWF version whose bugs the run keeps, as avmshell's -swfversion (RuntimeOptions.swfVersion). */
+  swfVersion?: number;
 }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -169,6 +171,7 @@ export async function runShell(
   const rt = options.createRuntime({
     print,
     apiVersion,
+    swfVersion: options.swfVersion,
     // Domain.loadBytes runs the ABC at once, so its module is evaluated, not imported.
     compileAbc: (bytes, unit) => domain.compileAbc(bytes, unit),
     ...(options.files ? { files: options.files } : {}),

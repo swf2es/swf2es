@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
+import type { ImageDecoding } from "../../../../packages/player/dist/bitmap/images.js";
 import type { WorkerHost } from "../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { Scripting } from "../../../../packages/player/dist/scripting.js";
@@ -123,7 +124,13 @@ async function play(
   name: string,
   primordial: string,
   background: string,
-  options: { frames?: number; workerHost?: WorkerHost; blocking?: boolean; base?: string } = {},
+  options: {
+    frames?: number;
+    workerHost?: WorkerHost;
+    blocking?: boolean;
+    base?: string;
+    imageDecoding?: ImageDecoding;
+  } = {},
 ): Promise<{ lines: string[]; uncaught: string[]; warned: string[]; scripting: Scripting }> {
   const lines: string[] = [];
   const uncaught: string[] = [];
@@ -137,6 +144,7 @@ async function play(
       uncaught.push(error instanceof Error ? error.message : scripting.rt.toString(error as never)),
     workerHost: options.workerHost ?? nodeWorkerHost({ codegen: wasm }),
     base: options.base,
+    imageDecoding: options.imageDecoding,
   });
   try {
     await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
@@ -317,10 +325,10 @@ test("a host that cannot start a thread fails start with 3807, and the worker is
   assert.equal(held(scripting), 0);
 });
 
-test("a background worker is given the primordial's base, where its relative URLs resolve", {
+test("a background worker is given the primordial's base, for its relative URLs, and its imageDecoding", {
   skip,
 }, async () => {
-  const bases: (string | null)[] = [];
+  const given: [string | null, string][] = [];
   const { uncaught } = await play(
     "WorkerBase",
     `      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
@@ -332,9 +340,10 @@ test("a background worker is given the primordial's base, where its relative URL
     {
       frames: 2,
       base: "http://example.test/page/index.html",
+      imageDecoding: "first-use",
       workerHost: {
         start(init) {
-          bases.push(init.base);
+          given.push([init.base, init.imageDecoding]);
           throw new Error("only its init was wanted");
         },
       },
@@ -342,7 +351,7 @@ test("a background worker is given the primordial's base, where its relative URL
   );
 
   assert.deepEqual(uncaught, []);
-  assert.deepEqual(bases, ["http://example.test/page/index.html"]);
+  assert.deepEqual(given, [["http://example.test/page/index.html", "first-use"]]);
 });
 
 test("a terminated worker is let go, its channels' undelivered messages with it", {

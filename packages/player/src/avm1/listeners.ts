@@ -6,9 +6,8 @@
 // itself in the place of the calls it hears, on this movie's own runtime,
 // so that a movie no page listens to runs none of this.
 import { avm1 } from "@swf2es/runtime";
-import { MovieClip } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
-import { BUTTON_METHODS } from "./input.js";
+import { ClipNative } from "./globals/MovieClip.js";
 
 type Value = avm1.Value;
 
@@ -41,7 +40,6 @@ export function stopper(entry: { call: unknown; stopped?(): void }): () => void 
 export class PageListeners {
   /** By object, weakly: a listener goes with a clip nothing else holds. */
   private readonly entries = new WeakMap<avm1.Avm1Object, readonly Entry[]>();
-  private delays = false;
 
   constructor(private readonly movie: Avm1) {
     const { rt, realm } = movie;
@@ -63,13 +61,9 @@ export class PageListeners {
     const live = this.entries.get(object)?.filter((e) => e.call !== null) ?? [];
     this.entries.set(object, [...live, entry]);
 
-    if (this.same(name, "onUnload")) {
-      this.delayRemovals();
-    }
-
-    // Avm1Input.buttonMode asks only marked objects, as one given such a handler is.
-    if (BUTTON_METHODS.some((method) => this.same(name, method))) {
-      object.marked = true;
+    // Only the clips listened to are looked up here as what they have is asked.
+    if (object.display instanceof ClipNative) {
+      object.display.listened = true;
     }
 
     return stopper(entry);
@@ -96,20 +90,6 @@ export class PageListeners {
         entry.call(object, args);
       }
     }
-  }
-
-  /** A removed clip listened to for onUnload stays its frame, as one with the handler does. */
-  private delayRemovals(): void {
-    if (this.delays) {
-      return;
-    }
-
-    this.delays = true;
-    const { movie } = this;
-    const delays = movie.delays;
-    movie.delays = (d) =>
-      delays.call(movie, d) ||
-      (d instanceof MovieClip && d.avm1 !== null && this.hears(d.avm1, ["onUnload"]));
   }
 
   /** Whether two names are one for the movie, whose case counts from SWF 7. */

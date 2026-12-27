@@ -197,9 +197,11 @@ export class MovieLoads {
   /**
    * loadMovie and loadMovieNum: the SWF or image at `url` into a clip, or
    * into a level, which the load makes where there is none; an empty URL
-   * unloads what is there. A movie an AS3 Loader holds has no levels, and
-   * Flash Player 32 loads nothing into one there, nor into its root, nor
-   * unloads it.
+   * unloads what is there, but for a clip where the main movie is up to
+   * SWF 5, which loads the URL's directory as any relative URL (Flash Player
+   * 32, whatever the asking SWF's version). A movie an AS3 Loader holds has
+   * no levels, and Flash Player 32 loads nothing into one there, nor into
+   * its root, nor unloads it.
    */
   loadMovie(into: DisplayObject | number, url: string, form: avm1.UrlForm | null): void {
     if (this.movie.hosted && (typeof into === "number" || into === this.movie.root)) {
@@ -214,7 +216,8 @@ export class MovieLoads {
         this.unloadMovie(level);
       }
     } else if (into instanceof MovieClip) {
-      if (url !== "") {
+      const directory = this.movie.version < 6 && this.movie.levelOf(into) === null;
+      if (url !== "" || directory) {
         this.startLoad(into, url, form, null);
       } else {
         this.unloadMovie(into);
@@ -224,11 +227,17 @@ export class MovieLoads {
 
   /**
    * MovieClipLoader.loadClip: the SWF or image at `url` into `target`,
-   * `loader`'s listeners told of it; false for a target that is no clip.
+   * `loader`'s listeners told of it; false for a target that is no clip. An
+   * empty URL unloads it, which tells them nothing (Flash Player 32).
    */
   loadClip(loader: avm1.Avm1Object, target: DisplayObject, url: string): boolean {
     if (!(target instanceof MovieClip)) {
       return false;
+    }
+
+    if (url === "") {
+      this.unloadMovie(target);
+      return true;
     }
 
     this.startLoad(target, url, null, loader);
@@ -616,7 +625,9 @@ export class MovieLoads {
    * Each load that has arrived done with: one that loaded has its
    * loader's onLoadInit queued, once the frame's actions of what it
    * loaded have run, with those their gotos queued, the latest load's
-   * first (Ruffle's movie_clip_on_load).
+   * first (Ruffle's movie_clip_on_load); none where those have removed its
+   * clip, one kept for its unload handler too, whatever they made in its
+   * place (Flash Player 32).
    */
   loadsInitialized(): void {
     for (let i = this.movieLoads.length - 1; i >= 0; i--) {
@@ -626,12 +637,14 @@ export class MovieLoads {
       }
 
       this.movieLoads.splice(i, 1);
-      if (load.status === "loaded" && load.loader !== null) {
+      const { target } = load;
+      const gone = this.movie.removed(target) || nativeOf(target)?.pending;
+      if (load.status === "loaded" && load.loader !== null && !gone) {
         this.movie.queue.enqueue(
           NORMAL,
           new Queued(CALL, this.movie.root, null, 0, 0, false, "broadcastMessage", load.loader, [
             "onLoadInit",
-            load.target.avm1 ?? undefined,
+            target.avm1 ?? undefined,
           ]),
         );
       }
@@ -643,8 +656,12 @@ export class MovieLoads {
    * one a timer, a key or a listener asks for between frames, as the next
    * frame's do or the pointer's next button event's, if that is first
    * (Flash Player 32): the code after it still finds all there. What goes
-   * then is what is at `d`'s path of now, `d` or another. A load into `d`
-   * under way is cancelled: it tells of its start as it arrives, and no more.
+   * then is what is at `d`'s path of now, `d` or another, and a load into it
+   * whose answer began by then (`unloaded`): what came of it until then is
+   * told, all of it where it came at once, onLoadInit too. One still waiting
+   * for its answer goes on, but a file's answer begins as it is asked for:
+   * that load tells of its start as it arrives, and no more (Flash Player 32
+   * from HTTP and from a file).
    */
   unloadMovie(d: DisplayObject): void {
     if (!(d instanceof MovieClip)) {
@@ -652,12 +669,14 @@ export class MovieLoads {
     }
 
     const path = this.pathOf(d);
-    // One under way tells of its start as it arrives; one arrived has no onLoadInit.
     for (const load of this.movieLoads) {
-      if (load.status === "pending" && this.into(load, d, path)) {
+      if (
+        load.status === "pending" &&
+        !load.started &&
+        !/^https?:/i.test(load.url) &&
+        this.into(load, d, path)
+      ) {
         load.status = "cancelled";
-      } else if (load.target === d && load.status === "loaded") {
-        load.status = "done";
       }
     }
 
@@ -700,6 +719,12 @@ export class MovieLoads {
     // A movie an AS3 Loader holds keeps its root, as Flash Player 32 keeps it.
     if (this.movie.removed(d) || (this.movie.hosted && d === this.movie.root)) {
       return;
+    }
+
+    for (const load of this.movieLoads) {
+      if (load.status === "pending" && load.started && load.target === d) {
+        load.status = "done";
+      }
     }
 
     const parent = this.movie.levelOf(d) !== null ? null : d.parent;

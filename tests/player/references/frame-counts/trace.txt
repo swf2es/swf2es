@@ -1,0 +1,38 @@
+made: 1/1, 1 loaded, 4 in it; few 1/2, 2 loaded, 1 in it; zero 1/0, 0 loaded, 1 in it; many 1/6, 6 loaded, 1 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 1
+1: 2/1, 1 loaded, 5 in it; few 2/2, 2 loaded, 2 in it; zero 2/0, 0 loaded, 2 in it; many 2/6, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 2
+2: 3/1, 1 loaded, 6 in it; few 3/2, 2 loaded, 3 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 3
+3: 1/1, 1 loaded, 4 in it; few 4/2, 2 loaded, 4 in it; zero 1/0, 0 loaded, 1 in it; many 1/6, 6 loaded, 1 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 1
+4: 2/1, 1 loaded, 5 in it; few 1/2, 2 loaded, 1 in it; zero 2/0, 0 loaded, 2 in it; many 2/6, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 2
+5: 3/1, 1 loaded, 6 in it; few 2/2, 2 loaded, 2 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 3
+6: 1/1, 1 loaded, 4 in it; few 3/2, 2 loaded, 3 in it; zero 1/0, 0 loaded, 1 in it; many 1/6, 6 loaded, 1 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 1
+7: 2/1, 1 loaded, 5 in it; few 4/2, 2 loaded, 4 in it; zero 2/0, 0 loaded, 2 in it; many 2/6, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 2
+8: 3/1, 1 loaded, 6 in it; few 1/2, 2 loaded, 1 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 3
+gotoAndStop(3); few 3/2, 2 loaded, 3 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+9: 1/1, 1 loaded, 4 in it; few 3/2, 2 loaded, 3 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 1
+gotoAndStop(9); few 4/2, 2 loaded, 4 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+10: 2/1, 1 loaded, 5 in it; few 4/2, 2 loaded, 4 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 2
+nextFrame; few 4/2, 2 loaded, 4 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+11: 3/1, 1 loaded, 6 in it; few 4/2, 2 loaded, 4 in it; zero 3/0, 0 loaded, 3 in it; many 3/6, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 3
+gotoAndPlay(2); few 2/2 plays, 2 loaded, 2 in it; zero 2/0, 0 loaded, 2 in it; many 2/6 plays, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+12: 1/1, 1 loaded, 4 in it; few 3/2 plays, 2 loaded, 3 in it; zero 3/0, 0 loaded, 3 in it; many 3/6 plays, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 1
+13: 2/1, 1 loaded, 5 in it; few 4/2 plays, 2 loaded, 4 in it; zero 1/0, 0 loaded, 1 in it; many 1/6 plays, 6 loaded, 1 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 2
+14: 3/1, 1 loaded, 6 in it; few 1/2 plays, 2 loaded, 1 in it; zero 2/0, 0 loaded, 2 in it; many 2/6 plays, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+stop; few 1/2, 2 loaded, 1 in it; zero 2/0, 0 loaded, 2 in it; many 2/6, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+  root's script on 3
+15: 3/1, 1 loaded, 6 in it; few 1/2, 2 loaded, 1 in it; zero 2/0, 0 loaded, 2 in it; many 2/6, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+play; few 1/2 plays, 2 loaded, 1 in it; zero 2/0, 0 loaded, 2 in it; many 2/6 plays, 6 loaded, 2 in it; bare 0/0, 0 loaded, 1 in it
+16: 3/1, 1 loaded, 6 in it; few 2/2 plays, 2 loaded, 2 in it; zero 3/0, 0 loaded, 3 in it; many 3/6 plays, 6 loaded, 3 in it; bare 0/0, 0 loaded, 1 in it

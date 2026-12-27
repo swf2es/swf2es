@@ -178,7 +178,8 @@ export function newPrefixedNamespace(rt: Runtime, prefix: Value, uri: Value): Na
     return prefix === undefined || rt.toString(prefix) === "" ? publicNs : null;
   }
 
-  if (prefix === undefined) {
+  // Null is no XML name, though its string is one.
+  if (prefix === undefined || prefix === null) {
     return namespace(NS_Public, u);
   }
 

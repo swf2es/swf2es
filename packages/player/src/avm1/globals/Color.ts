@@ -7,6 +7,7 @@
 // each, wrapped.
 import { avm1 } from "@swf2es/runtime";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
+import { integer } from "./fills.js";
 import { int16 } from "./geom.js";
 import { IDENTITY_COLOR as IDENTITY } from "./MovieClip.js";
 
@@ -113,7 +114,7 @@ export function colorClass(host: ColorHost): avm1.Avm1Object {
     };
     const mul = (name: string, old: number) => {
       const n = field(name);
-      return n === null ? old : int16(n * 2.56) / 256;
+      return n === null ? old : int16(integer(n * 2.56)) / 256;
     };
     const add = (name: string, old: number) => {
       const n = field(name);

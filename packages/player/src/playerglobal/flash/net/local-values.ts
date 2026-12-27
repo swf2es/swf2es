@@ -15,7 +15,9 @@ const decoder = new TextDecoder();
  * arguments, and Flash Remoting's in AMF0. `limit` bounds strings and
  * arrays (LocalConnection's message size); `next` is the reference the
  * first object takes: 1 where the strict array of arguments is itself the
- * first, as LocalConnection numbers them, 0 for remoting's (adl).
+ * first, as LocalConnection numbers them, 0 for remoting's (adl). `holes`,
+ * whether an array's are left out, as LocalConnection does (Flash Player
+ * 32), or written undefined.
  */
 export class Amf0Writer {
   readonly out = new A.Writer(() => null, 8, null, null);
@@ -26,6 +28,7 @@ export class Amf0Writer {
     private readonly limit = LOCAL_MESSAGE_LIMIT,
     private next = 1,
     private readonly what = "LocalConnection",
+    private readonly holes = true,
   ) {}
 
   value(value: Value, depth = 0): void {
@@ -85,14 +88,14 @@ export class Amf0Writer {
     if (value.$a) {
       const array = value.$a as Value[];
       const properties = value.$d;
-      if (properties?.size) {
+      if (properties?.size || (this.holes && hasHole(array))) {
         out.bytes(A.ECMA_ARRAY);
         out.u32(array.length);
         for (const key of Object.keys(array)) {
           out.name(key);
           this.value(array[Number(key)], depth + 1);
         }
-        for (const [key, field] of properties) {
+        for (const [key, field] of properties ?? []) {
           out.name(key);
           this.value(field, depth + 1);
         }
@@ -147,6 +150,16 @@ export class Amf0Writer {
     }
     out.bytes(0, 0, A.OBJECT_END);
   }
+}
+
+function hasHole(array: Value[]): boolean {
+  for (let i = 0; i < array.length; i++) {
+    if (array[i] === undefined && !(i in array)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function writeLocalValues(rt: avm2.Runtime, args: Value[]): Uint8Array {

@@ -530,6 +530,84 @@ test("a child's ExternalInterface.call that the main runs through the player is 
   assert.deepEqual(result.uncaught, ["Error: Error #2067", "Error: Error #2067"]);
 });
 
+test("a child's class whose members the main uses by name in a loop is not the main's to use", {
+  skip,
+}, async () => {
+  // In a loop the main's code looks the name up itself (Runtime.entry), and
+  // must still call through the runtime, whose frame tells such a call.
+  const compile = compiler(out);
+  const main = (name: string) =>
+    bare(
+      compile(
+        name,
+        `package {
+  import flash.display.Loader;
+  import flash.display.Sprite;
+  import flash.events.Event;
+  import flash.net.URLRequest;
+  public dynamic class ${name} extends Sprite {
+    public function ${name}() {
+      var loader:Loader = new Loader();
+      loader.load(new URLRequest("http://other.test/child.swf"));
+      addChild(loader);
+      addEventListener(Event.ENTER_FRAME, frame);
+    }
+
+    private function once(handed:*):void {
+      try {
+        trace("once", handed.available, handed.call("hello", "once"));
+      } catch (error:Error) {
+        trace("once", error.errorID);
+      }
+    }
+
+    private function frame(e:Event):void {
+      var self:Object = this;
+      if (!self.handed) {
+        return;
+      }
+
+      removeEventListener(Event.ENTER_FRAME, frame);
+      once(self.handed);
+      for (var i:int = 0; i < 4; i++) {
+        var handed:* = self.handed;
+        trace("available", handed.available);
+        try {
+          handed.call("hello", "loop");
+        } catch (error:Error) {
+          trace("loop", error.errorID);
+        }
+      }
+    }
+  }
+}`,
+      ),
+      1,
+      name,
+    );
+  const child = bare(
+    compile(
+      "EiClassChild",
+      sprite(
+        "EiClassChild",
+        `addEventListener(Event.ADDED_TO_STAGE, function (e:Event):void {
+          Object(parent.parent).handed = ExternalInterface;
+        });`,
+      ),
+    ),
+    1,
+    "EiClassChild",
+  );
+  const result = await play(main("EiClassMain"), { "http://other.test/child.swf": child }, 8);
+  assert.deepEqual(result.evaluated, []);
+  assert.deepEqual(result.uncaught, []);
+  assert.deepEqual(result.lines, [
+    ...Array(4).fill("available false"),
+    ...Array(4).fill("loop 2067"),
+    "once 2067",
+  ]);
+});
+
 test("the same hand-overs pass where every SWF loaded is the page's own", { skip }, async () => {
   const compile = compiler(out);
   const { main, child } = handOver(compile, "http://page.test/child.swf");

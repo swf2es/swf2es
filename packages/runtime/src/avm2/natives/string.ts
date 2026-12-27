@@ -18,6 +18,64 @@ function substr(s: string, start: number, length: number): string {
   return end < 0 ? s.slice(at, end) : "";
 }
 
+/** What a pattern has that may match nothing, or be empty itself; one without always takes a character. */
+const MAYBE_EMPTY = /[*?{|^$]|\\[bB]|\(\)|^$/;
+
+/**
+ * As RegExpObject::split: a pattern's first empty match ends it, with the
+ * rest of the string as the last part, where JavaScript goes on a
+ * character further. Only one of no source at all takes the string apart,
+ * into its characters, a surrogate pair one of them. The limit is looked
+ * at after a match's groups, so where they reach it one part more follows.
+ */
+function splitByRegExp(s: string, re: RegExp, source: string, limit: number): Value[] {
+  if (limit === 0) {
+    return [];
+  }
+
+  if (source === "") {
+    return [...s].slice(0, limit);
+  }
+
+  // JavaScript's own is twice as fast, and the same where nothing of the above can be.
+  if (!MAYBE_EMPTY.test(re.source) && (limit === 0xffffffff || !re.source.includes("("))) {
+    return s.split(re, limit);
+  }
+
+  const every = re.global ? re : new RegExp(re.source, `${re.flags}g`);
+  const lastIndex = every.lastIndex;
+  const parts: Value[] = [];
+  let at = 0;
+  for (;;) {
+    every.lastIndex = at;
+    const match = every.exec(s);
+    if (match === null || match[0] === "") {
+      break;
+    }
+
+    parts.push(s.slice(at, match.index));
+    if (parts.length >= limit) {
+      break;
+    }
+
+    for (let i = 1; i < match.length; i++) {
+      parts.push(match[i]);
+      if (parts.length >= limit) {
+        break;
+      }
+    }
+
+    at = match.index + match[0].length;
+  }
+
+  every.lastIndex = lastIndex;
+  if (parts.length < limit) {
+    parts.push(s.slice(at));
+  }
+
+  return parts;
+}
+
 export const stringNatives: Natives = {
   "String#get:length": plain(function (this: string) {
     return this.length;
@@ -37,13 +95,14 @@ export const stringNatives: Natives = {
     },
   [`String#${AS3}::indexOf`]: (rt) =>
     function (this: string, s: Value = "undefined", i: Value = 0) {
-      return this.indexOf(rt.toString(s), rt.toNumber(i));
+      const at = rt.toNumber(i);
+      return s === null ? -1 : this.indexOf(rt.toString(s), at);
     },
   [`String#${AS3}::lastIndexOf`]: (rt) =>
     function (this: string, s: Value = "undefined", i: Value = 0x7fffffff) {
       // As String::lastIndexOf, from INTCLAMP: from before the start nothing matches.
       const at = rt.toNumber(i);
-      return at <= -1 ? -1 : this.lastIndexOf(rt.toString(s), at);
+      return at <= -1 || s === null ? -1 : this.lastIndexOf(rt.toString(s), at);
     },
   [`String#${AS3}::localeCompare`]: (rt) =>
     function (this: string, other: Value) {
@@ -78,11 +137,12 @@ export const stringNatives: Natives = {
   [`String#${AS3}::toUpperCase`]: plain(function (this: string) {
     return upperCase(this);
   }),
-  "String#String::_indexOf": plain(function (this: string, s: string, i = 0) {
-    return this.indexOf(s, i);
+  // null is no "null" here, but no string at all, in no other.
+  "String#String::_indexOf": plain(function (this: string, s: string | null, i = 0) {
+    return s === null ? -1 : this.indexOf(s, i);
   }),
-  "String#String::_lastIndexOf": plain(function (this: string, s: string, i = 0x7fffffff) {
-    return i < 0 ? -1 : this.lastIndexOf(s, i);
+  "String#String::_lastIndexOf": plain(function (this: string, s: string | null, i = 0x7fffffff) {
+    return i < 0 || s === null ? -1 : this.lastIndexOf(s, i);
   }),
   "String#String::_slice": plain(function (this: string, start = 0, end = 0x7fffffff) {
     return this.slice(start, end);
@@ -173,7 +233,7 @@ export const stringNatives: Natives = {
     }
 
     if (delimiter?.$re instanceof RegExp) {
-      return rt.array(s.split(delimiter.$re, limit >= 0 ? limit : undefined));
+      return rt.array(splitByRegExp(s, delimiter.$re, delimiter.$source, limit));
     }
 
     const parts = s.split(rt.toString(delimiter));

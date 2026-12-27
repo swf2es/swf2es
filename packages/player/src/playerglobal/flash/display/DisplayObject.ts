@@ -6,12 +6,12 @@ import type { As3 } from "../../../as3/types.js";
 import {
   boundsIn,
   cutToTwips,
-  hitsObject,
   hitsPoint,
   placedRect,
   reportedBounds,
   toStage,
 } from "../../../display/bounds.js";
+import { type Edges, hitsBox, hitsObject } from "../../../display/box-hits.js";
 import {
   ButtonObject,
   CONTENT,
@@ -284,6 +284,14 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
   // How the natives are written: each runs with the AS3 object as `this`,
   // whose $display is the player's display object (registerNativeClass).
+  const edges: Edges = {
+    whole(d) {
+      const before = s.code.objectBefore(d, 11);
+      return before === null ? null : !before;
+    },
+    running: () => !s.code.runsBefore(11),
+  };
+
   class DisplayObjectNatives {
     declare $display: DisplayObject;
     declare $transform: AsObject | undefined;
@@ -613,14 +621,19 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
       other: Value,
     ): boolean {
       if (point) {
-        const px = cutToTwips(Number(x));
-        const py = cutToTwips(Number(y));
-        return hitsPoint(this.$display, px, py, !!shape, s.root, s.quality);
+        const px = Number(x);
+        const py = Number(y);
+        const d = this.$display;
+        if (shape) {
+          return hitsPoint(d, cutToTwips(px), cutToTwips(py), true, s.root, s.quality);
+        }
+
+        return hitsBox(d, px, py, s.root, s.stage, edges);
       }
 
       given(s, other, "hitTestObject");
       const o = (other as AsObject).$display;
-      return o ? hitsObject(this.$display, o, s.stage) : false;
+      return o ? hitsObject(this.$display, o, s.stage, edges) : false;
     }
 
     get blendMode(): string {

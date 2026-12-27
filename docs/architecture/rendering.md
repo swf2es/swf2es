@@ -515,10 +515,58 @@ that what a script puts on the stage itself has the stage for its
 `root` and takes the pointer's hits, as a window over the whole movie
 does in Flash (the `stage-hits` case). The stage's own shape test still
 hits nothing, as adl's does, though its bounds test hits its children.
-`hitTestObject` asks whether two objects' bounds in the stage's space
-overlap. The corpus's `displayobject_getrect`, `_hittestpoint`,
-`_hittestpoint_root` and `_hittestobject` are the reference, with the
-`draws` case.
+The test by bounds is of the upright box on the stage around all the
+object holds, its edges in it, the point taken there by the main root:
+each Shape's, drawing's, bitmap's or text's own corners through its whole
+matrix, all joined (`display/box-hits.ts`). So a square turned 45° in a
+Sprite turned 45° is tested as the upright square it is again, where the
+box of the Sprite's bounds, turned once more, would be twice as large. An
+object with a `scrollRect` counts as the scroll's size at its own origin,
+a 3D one as what its plane shows. `hitTestObject` asks whether two
+objects' such boxes touch. From SWF 11 on, Flash takes the box from its
+renderer's matrices, and so in whole pixels: the place of the object's
+parent on the stage is rounded to a quarter of a pixel, then its own in
+that, and so on down to the corners, and each edge of the whole box is cut
+to a pixel toward 0 (`toStageQuartersInto`; measured to the twip in Flash
+Player 32's projector for AS3 and AVM1 alike, on random trees of moved,
+scaled and turned objects). So a box from 100.85 to 110.15 hits from 100
+to 110, and one from 100.9 from 101. A Bitmap asked itself goes by whole
+pixels at any version, so that one of no pixels is hit at one point; what
+holds it goes by its own.
+
+The version is that of the SWF the object is of, not of the one asking:
+in AVM1 the SWF whose clip it is in; in AS3 the one whose timeline or
+symbol made it, or whose code did, which the player takes from the nearest
+object of a timeline above it (`Code.objectBefore`), so that a sprite one
+SWF's code puts in another's clip counts as the other's. One with none
+above it, off the list, goes by the code running. Where SWFs of both sides
+of 11 are loaded, only the stack tells whose that is, and reading it costs
+a hundred times the test: both answers are worked out, and the stack read
+where they differ. On a stage shown larger, Flash rounds to the screen's
+pixels; the player rounds to the stage's.
+
+Scripts ask for the same few objects many times between two moves, so each
+object keeps its box (`StageBox`) until it or something above it moves or
+changes, something in it does, or anything is put elsewhere on the list. A
+container's is made in two steps, as most tests miss: from a loose box of
+all it holds, kept in its own space until something in it changes, and
+only for a test that lands in that one, from every leaf. The loose box is
+widened by the most that rounding on the way down can add (`roughly`
+says why it is): half a twip, or half a quarter of a pixel, for each
+matrix, and the single floats' error on the largest coordinate met.
+`testChecks` compares every box kept with one made anew (the player's
+cases in node, `pnpm test:checked`), and
+`tests/bench/hit-boxes/run.ts` times the tests.
+
+Not reproduced: what a scaled object with a `scrollRect` shows is moved in
+Flash by whole pixels of the stage, so what is in one is up to a pixel
+off; a line under a pixel wide, which Flash's AS3 bounds take as of no
+width, counts with half a pixel around it; and what is in a 3D object is
+hit in Flash at the stage's origin alone. `width`, `height` and
+`getBounds` still box a turned child's box again, where Flash joins the
+corners for them too. The corpus's `displayobject_getrect`,
+`_hittestpoint`, `_hittestpoint_root` and `_hittestobject` are the
+reference, with the `draws` case.
 
 A MorphShape (a shape tween) is drawn at its ratio, but what scripts are
 told of its bounds is its start's, the rectangles DefineMorphShape

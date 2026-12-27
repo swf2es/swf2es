@@ -14,6 +14,10 @@
 //   - give the same for the same bytes twice, and the same again from a
 //     module of its own whose free memory is first filled with 0x00 and
 //     then with 0xa5, so that no pixel is what an earlier image left;
+//   - tell a size, by imageSize, that is the image's, where it gives one, and
+//     none for a JPEG or a GIF where it gives none;
+//   - give a PNG damaged only in its data's length, its Adler-32 or a row's
+//     filter the undamaged image's pixels in each row that comes before;
 //   - leave the module working: a valid image decodes exactly right after.
 //
 // The seeds are tests/unit/native-image/'s PNG cases and its JPEG and GIF
@@ -22,10 +26,10 @@
 //   node tests/fuzz/image.ts [cases, 2000] [seed, 1]
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { deflateSync, inflateSync } from "node:zlib";
+import { constants, inflateSync } from "node:zlib";
 import { binary } from "../../packages/native/dist/image/binary.js";
-import { decodeImage, imageTraps } from "../../packages/native/dist/image/index.js";
-import { crc32, pngCases, writePng } from "../unit/native-image/png.ts";
+import { decodeImage, imageSize, imageTraps } from "../../packages/native/dist/image/index.js";
+import { crc32, dataRows, pngCases, withRows, writePng } from "../unit/native-image/png.ts";
 
 const caseCount = Number(process.argv[2] ?? 2000);
 const seed = Number(process.argv[3] ?? 1);
@@ -49,8 +53,9 @@ const below = (n: number) => Math.floor(random() * n);
 
 type Format = "png" | "jpeg" | "gif";
 const fixtures = new URL("../unit/native-image/", import.meta.url);
+const layouts = pngCases();
 const seeds: { data: Uint8Array; format: Format }[] = [
-  ...pngCases().map((c, i) => ({ data: writePng(c, i + 1).png, format: "png" as const })),
+  ...layouts.map((c, i) => ({ data: writePng(c, i + 1).png, format: "png" as const })),
   ...readdirSync(fixtures)
     .filter((f) => /\.(jpg|gif)$/.test(f))
     .sort()
@@ -59,7 +64,7 @@ const seeds: { data: Uint8Array; format: Format }[] = [
       format: f.endsWith(".gif") ? ("gif" as const) : ("jpeg" as const),
     })),
 ];
-const valid = writePng(pngCases()[3], 99);
+const valid = writePng(layouts[3], 99);
 
 /** One mutation of `data`. */
 function mutate(data: Uint8Array): Uint8Array {
@@ -147,35 +152,54 @@ function withCrcs(png: Uint8Array): Uint8Array {
 }
 
 /**
- * `png`, a seed whose chunks are whole, with its IDATs' inflated scanlines
- * mutated (filter bytes, pixels, rows cut short or too long) and deflated
- * again into one IDAT, its CRCs right: corrupt data that zlib's Adler-32,
- * which the decoder checks, lets through to the filters.
+ * A PNG of any layout and size, its rows' filters in turn from any, whose
+ * data alone is damaged: with bytes after its rows or too few of them, its
+ * codes cut short, or a row of an unknown filter. `came` are the pixels of
+ * the rows whole before the damage, which `rgba`, the undamaged image, has.
  */
-function withScanlines(png: Uint8Array): Uint8Array {
-  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
-  const parts: Uint8Array[] = [];
-  let first = -1;
-  let after = -1;
-  for (let at = 8; at + 12 <= png.length; at += 12 + view.getUint32(at)) {
-    if (String.fromCharCode(...png.subarray(at + 4, at + 8)) === "IDAT") {
-      first = first < 0 ? at : first;
-      after = at + 12 + view.getUint32(at);
-      parts.push(png.subarray(at + 8, at + 8 + view.getUint32(at)));
+function damagedPng(): { data: Uint8Array; rgba: Uint8Array; came: number[] } {
+  const c = {
+    ...layouts[below(layouts.length)],
+    width: 1 + below(40),
+    height: 1 + below(40),
+  };
+  const { png, rgba } = writePng(c, below(1 << 30), below(5));
+  const rows = dataRows(c);
+  let whole = rows[rows.length - 1].end;
+  let data: Uint8Array;
+  switch (below(4)) {
+    case 0: {
+      const extra = Uint8Array.from({ length: 1 + below(200) }, () => below(256));
+      data = withRows(png, (all) => Buffer.concat([all, extra]));
+      break;
+    }
+    case 1:
+      // At a row's end half the time, a pass's among them.
+      whole = below(2) === 0 ? rows[below(rows.length)].end : below(whole);
+      data = withRows(png, (all) => all.subarray(0, whole));
+      break;
+    case 2:
+      data = withRows(
+        png,
+        (all) => all,
+        (codes) => {
+          const cut = codes.subarray(0, codes.length - 1 - below(codes.length - 2));
+          whole = inflateSync(cut, { finishFlush: constants.Z_SYNC_FLUSH }).length;
+          return cut;
+        },
+      );
+      break;
+    default: {
+      const row = below(rows.length);
+      whole = row > 0 ? rows[row - 1].end : 0;
+      data = withRows(png, (all) => {
+        all[whole] = 5 + below(251);
+        return all;
+      });
     }
   }
 
-  const raw = mutate(new Uint8Array(inflateSync(Buffer.concat(parts))));
-  const z = deflateSync(raw);
-  const idat = new Uint8Array(12 + z.length);
-  new DataView(idat.buffer).setUint32(0, z.length);
-  idat.set([0x49, 0x44, 0x41, 0x54], 4);
-  idat.set(z, 8);
-  const out = new Uint8Array(first + idat.length + png.length - after);
-  out.set(png.subarray(0, first));
-  out.set(idat, first);
-  out.set(png.subarray(after), first + idat.length);
-  return withCrcs(out);
+  return { data, rgba, came: rows.filter(({ end }) => end <= whole).flatMap((r) => r.pixels) };
 }
 
 interface Exports {
@@ -193,11 +217,14 @@ const poisoned = (
 ).exports as unknown as Exports;
 const FORMATS = { png: 0, jpeg: 1, gif: 2 } as const;
 
+/** The bytes the module wants after a file, as src/image/index.ts leaves them. */
+const PAD = 8;
+
 /** Where `poisoned`'s arena ends after decoding `data`, input and all. */
 function arenaEnd(data: Uint8Array, format: Format): number {
   const x = poisoned;
   x.reset();
-  const at = x.alloc(data.length);
+  const at = x.alloc(data.length + PAD);
   new Uint8Array(x.memory.buffer, at, data.length).set(data);
   x.decodeImage(at, data.length, FORMATS[format], LIMIT);
   return x.alloc(1);
@@ -207,7 +234,7 @@ function arenaEnd(data: Uint8Array, format: Format): number {
 function decodePoisoned(data: Uint8Array, format: Format, fill: number, end: number) {
   const x = poisoned;
   x.reset();
-  const at = x.alloc(data.length);
+  const at = x.alloc(data.length + PAD);
   new Uint8Array(x.memory.buffer).fill(fill, at + data.length, end);
   new Uint8Array(x.memory.buffer, at, data.length).set(data);
   if (x.decodeImage(at, data.length, FORMATS[format], LIMIT) !== 0) {
@@ -223,13 +250,23 @@ function decodePoisoned(data: Uint8Array, format: Format, fill: number, end: num
   };
 }
 
+for (const { data, format } of seeds) {
+  const size = imageSize(data, format, LIMIT);
+  const image = decodeImage(data, format, LIMIT);
+  if (!size || size.width !== image?.width || size.height !== image.height) {
+    throw new Error(`a valid ${format}'s size is ${size && `${size.width}x${size.height}`}`);
+  }
+}
+
 let decoded = 0;
+/** PNGs whose size is told though their pixels do not decode, as nothing before them is wrong. */
+let sizedAlone = 0;
 const started = performance.now();
 for (let i = 0; i < caseCount; i++) {
   const picked = seeds[below(seeds.length)];
   let data = picked.data;
   if (picked.format === "png" && below(3) === 0) {
-    data = withScanlines(data);
+    data = withRows(data, (rows) => mutate(new Uint8Array(rows)));
   } else {
     for (let n = 1 + below(3); n > 0; n--) {
       data = mutate(data);
@@ -240,9 +277,15 @@ for (let i = 0; i < caseCount; i++) {
     }
   }
 
+  const damaged = below(6) === 0 ? damagedPng() : null;
+  data = damaged?.data ?? data;
+
   // A file is sometimes named as another format, as a SWF's tag or a load's sniffing may.
-  const format: Format =
-    below(10) === 0 ? (["png", "jpeg", "gif"] as const)[below(3)] : picked.format;
+  const format: Format = damaged
+    ? "png"
+    : below(10) === 0
+      ? (["png", "jpeg", "gif"] as const)[below(3)]
+      : picked.format;
   const image = decodeImage(data, format, LIMIT);
   const again = decodeImage(data, format, LIMIT);
   const digest = (x: typeof image) =>
@@ -263,6 +306,29 @@ for (let i = 0; i < caseCount; i++) {
     throw new Error(`case ${i}: the pixels depend on what memory held before`);
   }
 
+  const size = imageSize(data, format, LIMIT);
+  if (
+    image ? size?.width !== image.width || size.height !== image.height : size && format !== "png"
+  ) {
+    throw new Error(
+      `case ${i}: ${size?.width}x${size?.height} told, ${image?.width}x${image?.height} decoded`,
+    );
+  } else if (size && !image) {
+    sizedAlone++;
+  }
+
+  if (damaged) {
+    const { rgba, came } = damaged;
+    const wrong = came.find((at) =>
+      [0, 1, 2, 3].some((k) => image?.rgba[at * 4 + k] !== rgba[at * 4 + k]),
+    );
+    if (!image || wrong !== undefined) {
+      throw new Error(
+        `case ${i}: a PNG damaged in its data ${image ? `is wrong at pixel ${wrong}` : "is refused"}`,
+      );
+    }
+  }
+
   if (image) {
     decoded++;
     const { width, height, rgba } = image;
@@ -280,6 +346,7 @@ for (let i = 0; i < caseCount; i++) {
 }
 
 console.log(
-  `${caseCount} malformed images: ${decoded} decoded, ${caseCount - decoded} refused, no trap ` +
+  `${caseCount} malformed images: ${decoded} decoded, ${caseCount - decoded} refused, ` +
+    `${sizedAlone} of them only once their size was told, no trap ` +
     `(${Math.round(performance.now() - started)} ms)`,
 );

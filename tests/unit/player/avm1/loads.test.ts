@@ -15,7 +15,7 @@ import {
 import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
-import { files, movie, play, take } from "./network.ts";
+import { actions, files, frames, movie, play, playSwf, take } from "./network.ts";
 
 test("the main SWF's URL query and flashvars are its root's variables before its first frame, the flashvars' names winning", async () => {
   const played = await play(
@@ -59,6 +59,34 @@ trace(mc.v + " " + mc._url);`,
   assert.deepEqual(take(played), [
     "child _level0.holder http://example.test/t/child.swf?q=a+b _level0 5 undefined a b",
   ]);
+});
+
+test("a load into the reference of a removed clip goes into the clip at its path by now, or by loadVariables into the target, by loadClip nowhere", async () => {
+  // Flash Player 32, SWF 8, over HTTP.
+  const played = await play(
+    `var into = createEmptyMovieClip("slot", 1); var dead = createEmptyMovieClip("gone", 2);
+var told = createEmptyMovieClip("told", 3); var loader = new MovieClipLoader();
+into.removeMovieClip(); dead.removeMovieClip(); told.removeMovieClip();
+createEmptyMovieClip("slot", 4); createEmptyMovieClip("told", 5);
+loadVariables("vars.txt", into); loadVariables("vars.txt", dead);
+trace(loader.loadClip("child.swf", told) + " " + loader.loadClip("child.swf", dead));
+this.onEnterFrame = function () { this.n++; if (this.n == 3) { trace(_root.slot.x + " " + _root.x); } };
+this.n = 0;`,
+    {
+      url: "http://example.test/t/test.swf",
+      fetch: files({
+        "vars.txt": new TextEncoder().encode("x=5"),
+        "child.swf": movie(`trace("child " + this);`, 8),
+      }),
+    },
+  );
+
+  for (let i = 0; i < 4; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), ["true true", "child _level0.told", "5 5"]);
 });
 
 test("a loaded SWF's class keeps working after its clip is removed, its methods' calls returning", async () => {
@@ -1113,8 +1141,8 @@ tick = function () {
     "waits 0 1 level",
     "unload 5",
     "unload 5",
-    "_level1 runs",
     "_level0.placed runs",
+    "_level1 runs",
     "came 1 1 undefined",
   ]);
 });
@@ -1191,4 +1219,194 @@ this.onEnterFrame = function () {
     );
     played.player.destroy();
   }
+});
+
+for (const [version, where, load] of [
+  [5, "a level", `loadMovieNum("child.swf", 1);`],
+  [8, "a level", `loadMovieNum("child.swf", 1);`],
+  [5, "a clip", `loadMovie("child.swf", "mine");`],
+  [8, "a clip of _lockroot", `mine._lockroot = true; loadMovie("child.swf", "mine");`],
+] as [number, string, string][]) {
+  test(`SWF ${version}: a SetTarget of nothing in a movie loaded into ${where} leaves its code on level 0`, async () => {
+    // As Flash Player 32's projector traced each.
+    const mine = (x: number) =>
+      w.place({ depth: 2, character: 1, name: "mine", matrix: { tx: x * 20 } });
+    const movieOf = (name: string, x: number, source: string) =>
+      frames(version, [
+        [w.sprite(1, 1, [w.showFrame(), w.end()]), mine(x), actions(`stop(); ${source}`, version)],
+        [actions(`trace("${name} on 2"); stop();`, version)],
+        [actions(`trace("${name} on 3"); stop();`, version)],
+      ]);
+    const child = movieOf(
+      "child",
+      10,
+      `x = "child";
+n = 3;
+tellTarget ("_root.absent") {
+  trace(x + " " + _root + " " + getProperty("mine", _x));
+  setProperty("mine", _x, 30);
+  gotoAndStop(3);
+  nextFrame();
+  gotoAndStop(n);
+}
+trace(x + " " + mine._x + " " + _level0.mine._x);`,
+    );
+    const main = movieOf("main", 5, `x = "main"; n = 2; ${load}`);
+    const played = await playSwf(main, { fetch: files({ "child.swf": child }) });
+    for (let i = 0; i < 4; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
+
+    assert.deepEqual(take(played), ["main _level0 5", "child 10 30", "main on 2"]);
+  });
+}
+
+test("an empty URL loads the directory into a clip of a main movie up to SWF 5, whatever the asking SWF's version", async () => {
+  // What Flash Player 32's projector asked an HTTP server for.
+  const ask = `loadMovie("", "a");
+b.loadMovie("");
+c.unloadMovie();
+loadVariables("", "d");
+loadMovieNum("", 0);
+loadVariablesNum("", 0);`;
+  const clips = [
+    w.sprite(1, 1, [w.showFrame(), w.end()]),
+    ...["a", "b", "c", "d", "kid"].map((name, i) => w.place({ depth: i + 1, character: 1, name })),
+  ];
+  for (const [main, child, directories] of [
+    [5, 5, 5],
+    [5, 8, 5],
+    [6, 5, 1],
+    [8, 5, 1],
+    [8, 8, 1],
+  ]) {
+    const asked: FetchRequest[] = [];
+    const swf = frames(child, [[...clips, actions(ask, child)]]);
+    const played = await play(
+      `loadMovie("child.swf", "kid");`,
+      { url: "http://h.test/p/main.swf?q=1", fetch: files({ "child.swf": swf }, asked) },
+      main,
+      clips,
+    );
+    await played.deliver();
+    played.player.tick();
+    await played.deliver();
+    assert.deepEqual(
+      asked.map(({ url }) => url),
+      ["http://h.test/p/child.swf", ...Array(directories).fill("http://h.test/p/")],
+      `SWF ${child} in ${main}`,
+    );
+    played.player.destroy();
+  }
+});
+
+const scriptBytes = (source: string, version: number) => [
+  ...script(source, version)(flashAssembler()).end().bytes(),
+];
+
+/** Clips a, b, c and one the newest, `last`, which ends each frame's line of the events they tell. */
+const telling = (version: number, first: string, each: string) => {
+  const events = (name: string) =>
+    w.clipActions(version, [
+      { events: ClipEvent.load, actions: scriptBytes(`_root.s += "${name}l ";`, version) },
+      {
+        events: ClipEvent.enterFrame,
+        actions: scriptBytes(
+          `_root.s += "${name}" + _currentframe + "/" + _totalframes + " ";`,
+          version,
+        ),
+      },
+    ]);
+  const placed = ["a", "b", "c"].map((name, i) =>
+    w.place({ depth: i + 1, character: 1, name, clipActions: events(name) }),
+  );
+  const last = w.clipActions(version, [
+    {
+      events: ClipEvent.enterFrame,
+      actions: scriptBytes(`with (_root) { n++; ${each} trace(n + ": " + s); s = ""; }`, version),
+    },
+  ]);
+  return frames(version, [
+    [
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      actions(`n = 0; s = ""; ${first}`, version),
+      ...placed,
+      w.place({ depth: 9, character: 1, name: "last", clipActions: last }),
+    ],
+  ]);
+};
+
+test("a loaded movie's first frame comes with its clip's load and enterFrame events, before what it runs", async () => {
+  // As Flash Player 32's projector traces them, SWF 5 to 9.
+  for (const version of [5, 6, 8]) {
+    const child = (stops: string) =>
+      frames(
+        version,
+        [1, 2, 3].map((n) => [actions(`_level0.s += "[${n}] "; ${n === 1 ? stops : ""}`, version)]),
+      );
+    const played = await playSwf(
+      telling(
+        version,
+        "",
+        `if (n == 2) { loadMovie("plays.swf", "_root.a"); loadMovie("stops.swf", "_root.b"); }`,
+      ),
+      { fetch: files({ "plays.swf": child(""), "stops.swf": child("stop();") }) },
+    );
+    for (let i = 0; i < 7; i++) {
+      if (i > 2) {
+        await played.deliver();
+      }
+
+      played.player.tick();
+    }
+
+    assert.deepEqual(
+      take(played),
+      [
+        "1: al bl cl ",
+        "2: c1/1 b1/1 a1/1 ",
+        // Emptied to wait for their loads, each now plays before `last`.
+        "3: c1/1 b1/1 a1/1 b0/0 a0/0 ",
+        "4: c1/1 al bl b1/3 [1] a1/3 [1] ",
+        "5: c1/1 b1/3 a2/3 [2] ",
+        "6: c1/1 b1/3 a3/3 [3] ",
+        "7: c1/1 b1/3 a1/3 [1] ",
+      ],
+      `SWF ${version}`,
+    );
+    played.player.destroy();
+  }
+});
+
+test("a clip that is loaded into or unloaded plays before those there, a level loaded again in its place", async () => {
+  // As Flash Player 32's projector orders them, SWF 6 and 8.
+  const child = movie(`onEnterFrame = function () { _level0.s += "[" + this + "] "; }; stop();`);
+  const played = await playSwf(
+    telling(
+      8,
+      `loadMovieNum("child.swf", 1);`,
+      `if (n == 3) { loadMovie("child.swf", a); }
+if (n == 5) { loadMovieNum("child.swf", 1); }
+if (n == 7) { unloadMovie(b); loadMovieNum("child.swf", 2); }`,
+    ),
+    { fetch: files({ "child.swf": child }) },
+  );
+  for (let i = 0; i < 10; i++) {
+    await played.deliver();
+    played.player.tick();
+  }
+
+  assert.deepEqual(take(played), [
+    "1: al bl cl ",
+    "2: c1/1 b1/1 a1/1 [_level1] ",
+    "3: c1/1 b1/1 a1/1 [_level1] ",
+    "4: c1/1 b1/1 a1/1 al a1/1 [_level1] ",
+    "5: c1/1 b1/1 a1/1 [_level0.a] [_level1] ",
+    "6: c1/1 b1/1 a1/1 [_level0.a] ",
+    "7: c1/1 b1/1 a1/1 [_level0.a] [_level1] ",
+    "8: c1/1 b1/1 b0/0 a1/1 [_level0.a] [_level1] ",
+    "9: c1/1 [_level2] b0/0 a1/1 [_level0.a] [_level1] ",
+    "10: c1/1 [_level2] b0/0 a1/1 [_level0.a] [_level1] ",
+  ]);
 });

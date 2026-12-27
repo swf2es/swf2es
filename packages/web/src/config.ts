@@ -12,6 +12,7 @@ import {
   type FetchHost,
   type FileHost,
   type FileSystemHost,
+  type ImageDecoding,
   type MemoryUsage,
   type ModuleCache,
   playerglobalLibrary,
@@ -201,6 +202,16 @@ export interface Configuration {
    * experiment; RenderViewOptions' `bitmapResolution`).
    */
   bitmapResolution?: "stage" | "display";
+  /**
+   * When the JPEG, PNG and GIF images in a SWF's tags are decoded: "load",
+   * all of them as the SWF loads, before its first frame (the default), or
+   * "first-use", each as something first draws it or reads its pixels, so
+   * that a SWF of many large images starts sooner and holds only those it
+   * used. The frame of a first use then waits for its decoding, by the
+   * player's own decoders, some 250 KB that a page fetches only with this,
+   * for its first SWF of an image. Read as each SWF loads.
+   */
+  imageDecoding?: ImageDecoding;
   /** Choose between GPU and CPU for BitmapData draws by default. Set "gpu" to force WebGL. */
   drawer?: "gpu" | "auto";
   /**

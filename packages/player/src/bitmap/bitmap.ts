@@ -6,6 +6,11 @@
 // opaque bitmap can hold lower alphas too (BitmapStore.holdsAlpha).
 import {
   type BitmapSource,
+  COPY_MOVE,
+  COPY_OVER,
+  COPY_REPLACE,
+  CopySheet,
+  type CopyTarget,
   over,
   transferRows,
   WORDS_PLAIN,
@@ -15,10 +20,11 @@ import {
 } from "@swf2es/native/render";
 import {
   type BitmapCharacter,
-  type BitmapPixels,
+  type BitmapShape,
   INVALID_PIXELS,
   losslessPixels,
 } from "../display/timeline.js";
+import { copyFrames, copyTargetFor } from "./copy-targets.js";
 import { bitmapKernel } from "./kernel.js";
 import type { PixelRect } from "./pixel-rect.js";
 
@@ -66,6 +72,29 @@ const NO_GAPS: readonly PixelRect[] = [];
 /** The fewest pixels copyPixels blends in the native module rather than here. */
 const NATIVE_OVER = 2048;
 const OVER = { op: "over" } as const;
+/**
+ * The least that copyPixels wrote into a store in the frames before, in
+ * pixels, for its own to move into a native memory (copyTargetFor) at a
+ * frame's first copy, and at least twice the store's: the move costs an
+ * instance and a copy of the store.
+ */
+const COPIED_LEAST = 1 << 20;
+/**
+ * The frames after which what was copied counts for nothing, and less each
+ * frame till then: some 30 sprites of 32 by 32 a frame reach COPIED_LEAST.
+ */
+const COPIED_FRAMES = 32;
+/**
+ * The least within one frame, and at least COPIED_STORES times the store's.
+ * A bitmap made and filled in a frame is often done with then, so its pixels
+ * move only where that costs a twentieth of the copies it took, or less.
+ */
+const COPIED_AT_ONCE = 1 << 22;
+const COPIED_STORES = 8;
+/** What a call to copyPixels counts as beside its pixels, which cost a small copy less than the call. */
+const COPY_CALL = 64;
+/** Pixels moved as they are count for an eighth, as native memory saves them that much less than a blend. */
+const MOVED_SHIFT = 3;
 
 /**
  * The round of change notices: a store tells the Bitmaps showing it of its
@@ -413,11 +442,14 @@ export class BitmapStore {
    * them at once and the same each time (a lossless one, inflated from its
    * tag): the store lets go of them once a texture holds them (`uploaded`),
    * so a bitmap shown is held by the GPU alone, and takes them again when
-   * they are read. Null for any other.
+   * they are read. For an image decoded at its first use, where they come
+   * from once, and are kept from then on (`once`). Null for any other.
    */
   private source: ((keep: boolean) => Uint32Array) | null = null;
-  /** Whether the shared pixels were let go of, to be taken from `source` when next read. */
+  /** Whether the shared pixels are let go of or not made yet, `source` giving them as next read. */
   private released = false;
+  /** Whether `source` is asked once alone, as it holds what it makes. */
+  private once = false;
   /** The renderers' copies of the store, one each, for `dispose` to free. */
   readonly copies = new Set<GpuCopy>();
   /** The copy a draw wrote last, which reading `pixels` brings back while it is newer; null for none. */
@@ -476,6 +508,18 @@ export class BitmapStore {
    * stores and some draws also read stored alpha (composite.ts).
    */
   holdsAlpha = false;
+  /**
+   * The native memory of its own the store's pixels lie in, while `cpu` is
+   * its `pixels`: copyPixels blends into them there. Null until copies come
+   * often (movesPixels), and once they stop.
+   */
+  private placed: CopyTarget | null = null;
+  /** What copyPixels wrote since the pixels last moved, the less the longer ago (movesPixels). */
+  private copied = 0;
+  /** The frame (copyFrames) it last wrote in. */
+  private copiedIn = -1;
+  /** Where copies into other stores keep this one's pixels, made at the first. */
+  private sheet: CopySheet | null = null;
   /** `drawable`'s pixels and the version they are of, while the store holds alpha. */
   private opaqueCopy: Uint32Array | null = null;
   private opaqueVersion = -1;
@@ -491,21 +535,23 @@ export class BitmapStore {
 
   /**
    * `shared`, where given, is the pixels it holds, its own until written,
-   * and `source` what makes them again: see `of`.
+   * and `source` what makes them again, or for the first time where they
+   * are null: see `of`.
    */
   constructor(
     readonly width: number,
     readonly height: number,
     readonly transparent: boolean,
     fill: number,
-    shared?: Uint32Array,
+    shared?: Uint32Array | null,
     source?: (keep: boolean) => Uint32Array,
   ) {
-    if (shared) {
+    if (shared !== undefined) {
       this.exposed = true;
-      this.cpu = shared;
+      this.cpu = shared ?? NO_PIXELS;
       this.shared = true;
       this.source = source ?? null;
+      this.once = this.released = shared === null;
       return;
     }
 
@@ -743,6 +789,9 @@ export class BitmapStore {
     } else if (this.released && this.source !== null) {
       this.cpu = this.source(keep);
       this.released = false;
+      if (this.once) {
+        this.source = null;
+      }
     }
 
     this.gpuNewer = false;
@@ -790,7 +839,7 @@ export class BitmapStore {
     }
   }
 
-  /** Whether the store holds no pixels now, having let go of shared ones `source` makes again. */
+  /** Whether the store holds no pixels now, but `source`, which makes them as they are read. */
   get releasedPixels(): boolean {
     return this.released;
   }
@@ -861,15 +910,11 @@ export class BitmapStore {
    * A store of its own holding `pixels`, premultiplied already, which are
    * never written: the store shares them until it is. `source`, where
    * given, makes the same pixels again at once, so the store may let go of
-   * them while a texture holds them.
+   * them while a texture holds them; where they are null, it makes them the
+   * first time they are read.
    */
   static of(
-    pixels: {
-      width: number;
-      height: number;
-      transparent: boolean;
-      pixels: Uint32Array;
-    },
+    pixels: BitmapShape & { pixels: Uint32Array | null },
     source?: (keep: boolean) => Uint32Array,
   ): BitmapStore {
     return new BitmapStore(
@@ -1059,6 +1104,16 @@ export class BitmapStore {
       alpha = null;
     }
 
+    // Neither is written by the copy, so the order of its pixels does not matter.
+    const apart = source !== this && alpha !== this;
+    if (
+      apart &&
+      this.placed !== null &&
+      this.copyPlaced(source, rect, dx, dy, mergeAlpha, alpha, ax, ay)
+    ) {
+      return;
+    }
+
     // A tile stamped through its own alpha needs one read per pixel. A
     // whole tile inside the destination also needs no clipping or scratch.
     if (
@@ -1082,6 +1137,13 @@ export class BitmapStore {
       const to = { x: dx, y: dy, width: rect.width, height: rect.height };
       const into = this.pixelsIn(to);
       const pixels = source.readable;
+      if (
+        this.movesPixels(into, rect.width * rect.height) &&
+        this.copyPlaced(source, rect, dx, dy, mergeAlpha, alpha, ax, ay)
+      ) {
+        return;
+      }
+
       let i = 0;
       for (let y = 0; y < rect.height; y++) {
         let at = (dy + y) * this.width + dx;
@@ -1165,6 +1227,15 @@ export class BitmapStore {
     const mask = alpha?.readable ?? null;
     const maskWidth = alpha?.width ?? 0;
     const maskHeight = alpha?.height ?? 0;
+
+    const area = d.width * d.height;
+    if (
+      apart &&
+      this.movesPixels(into, replaces ? area >> MOVED_SHIFT : area) &&
+      this.copyPlaced(source, rect, gx, gy, mergeAlpha, alpha, gax, gay)
+    ) {
+      return;
+    }
 
     if (replaces && !smears) {
       const to = d.y * this.width + d.x;
@@ -1323,6 +1394,171 @@ export class BitmapStore {
 
     this.fillGaps(gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
     this.changed(d);
+  }
+
+  /**
+   * Whether the pixels, `into`, moved into a native memory of their own
+   * before a copy that counts for `count` of them: at a frame's first copy,
+   * where the frames before copied more than the move costs, or within a
+   * frame that copies far more; and again where they were replaced since,
+   * as by those read back from the GPU. Where not, `into` stays the store's.
+   */
+  private movesPixels(into: Uint32Array, count: number): boolean {
+    if (this.placed !== null && this.placed.pixels === into) {
+      return false;
+    }
+
+    let often = false;
+    if (this.copiedIn !== copyFrames) {
+      const since = Math.min(copyFrames - this.copiedIn, COPIED_FRAMES);
+      this.copied -= Math.ceil((this.copied * since) / COPIED_FRAMES);
+      this.copiedIn = copyFrames;
+      often = this.copied >= COPIED_LEAST && this.copied >= 2 * into.length;
+    }
+
+    this.copied += count + COPY_CALL;
+    if (!often && (this.copied < COPIED_AT_ONCE || this.copied < COPIED_STORES * into.length)) {
+      return false;
+    }
+
+    return this.movePixels(into);
+  }
+
+  private movePixels(into: Uint32Array): boolean {
+    // An input in the middle of a write writes into the array it was given.
+    if (this.writers) {
+      return false;
+    }
+
+    this.copied = 0;
+    if (this.placed !== null) {
+      this.placed.pixels.set(into);
+    } else if (bitmapKernel()) {
+      this.placed = copyTargetFor(this, into, this.width);
+    }
+
+    if (this.placed === null) {
+      return false;
+    }
+
+    this.cpu = this.placed.pixels;
+    return true;
+  }
+
+  /**
+   * copyPixels where the store's pixels lie in a native memory of their
+   * own, from a source and through a mask that are other stores: false,
+   * with nothing done, where they do not lie there now, or the module
+   * takes no row so wide. Pixels that do were taken to be written, so that
+   * they are neither shared with a clone nor behind a fill of the whole.
+   */
+  private copyPlaced(
+    source: BitmapStore,
+    rect: PixelRect,
+    dx: number,
+    dy: number,
+    mergeAlpha: boolean,
+    alpha: BitmapStore | null,
+    ax: number,
+    ay: number,
+  ): boolean {
+    const target = this.placed;
+    if (target === null || this.cpu !== target.pixels || this.gpuNewer) {
+      return false;
+    }
+
+    // What of the rect lies within the source, the store and the mask: beyond the mask, the
+    // destination is left as it was.
+    let left = Math.max(0, -rect.x, -dx);
+    let top = Math.max(0, -rect.y, -dy);
+    let right = Math.min(rect.width, source.width - rect.x, this.width - dx);
+    let bottom = Math.min(rect.height, source.height - rect.y, this.height - dy);
+    if (alpha !== null) {
+      left = Math.max(left, -ax);
+      top = Math.max(top, -ay);
+      right = Math.min(right, alpha.width - ax);
+      bottom = Math.min(bottom, alpha.height - ay);
+    }
+
+    const width = right - left;
+    const height = bottom - top;
+    if (width <= 0 || height <= 0) {
+      return true;
+    }
+
+    let kind = COPY_OVER;
+    let pixels: Uint32Array;
+    if (alpha === null && (!source.transparent || (this.transparent && !mergeAlpha))) {
+      // As they are, an opaque store's own alphas into another among them.
+      kind = COPY_MOVE;
+      if (!source.holdsAlpha) {
+        this.lastTaken = this.version;
+        pixels = source.readable;
+      } else {
+        void this.current;
+        pixels = this.transparent ? source.drawable : source.readable;
+        this.holdsAlpha ||= !this.transparent;
+      }
+    } else {
+      void this.current;
+      pixels = source.drawable;
+      if (this.transparent && !mergeAlpha) {
+        kind = COPY_REPLACE;
+      }
+    }
+
+    const x = dx + left;
+    const y = dy + top;
+    const copied = target.copy(
+      kind,
+      x,
+      y,
+      width,
+      height,
+      pixels,
+      source.width,
+      rect.x + left,
+      rect.y + top,
+      source.copySheet(),
+      alpha === null ? null : alpha.readable,
+      alpha === null ? 0 : alpha.width,
+      ax + left,
+      ay + top,
+      alpha === null ? null : alpha.copySheet(),
+    );
+    if (!copied) {
+      return false;
+    }
+
+    this.mark(x, y, width, height);
+    this.counted();
+    return true;
+  }
+
+  /** The store's sheet as it is now, for a copy from it; null where its pixels are not to be kept. */
+  private copySheet(): CopySheet | null {
+    // Read two ways, or half written, a version does not name them.
+    if (this.holdsAlpha || this.writers) {
+      return null;
+    }
+
+    this.sheet ??= new CopySheet();
+    this.sheet.version = this.version;
+    return this.sheet;
+  }
+
+  /**
+   * The pixels back in an array of the engine's, and their target let go
+   * of. Throws, with nothing changed, where it has no memory for one.
+   */
+  leaveCopyTarget(): void {
+    // An input in the middle of a write has the array: it stays the store's.
+    if (this.placed !== null && this.cpu === this.placed.pixels && !this.writers) {
+      this.cpu = this.cpu.slice();
+    }
+
+    this.placed = null;
+    this.copied = 0;
   }
 
   /**
@@ -1497,8 +1733,9 @@ export class BitmapStore {
       return this.setValues(this.writable, c, values);
     } finally {
       this.writers--;
-      // Again, as a texture may have been made of them partway through (writers).
-      this.mark(c.x, c.y, c.width, c.height);
+      // Also where a value throws, as those before it are written; and marked again, as a
+      // texture may have been made of them partway through (writers).
+      this.changed(c);
     }
   }
 
@@ -1532,7 +1769,6 @@ export class BitmapStore {
       setRunOf(pixels, row + done, values, k + done, n - done, this.transparent);
     }
 
-    this.changed(c);
     return count;
   }
 
@@ -1559,6 +1795,7 @@ export class BitmapStore {
       this.setBytes(this.writable, c, bytes, at, count, littleEndian);
     } finally {
       this.writers--;
+      this.changed(c);
     }
   }
 
@@ -1617,8 +1854,6 @@ export class BitmapStore {
         this.holdsAlpha = true;
       }
     }
-
-    this.changed(c);
   }
 
   clone(): BitmapStore {
@@ -1658,6 +1893,8 @@ export class BitmapStore {
     }
 
     this.pixels = new Uint32Array(0);
+    this.placed = null;
+    this.sheet = null;
     this.opaqueCopy = null;
     for (const copy of this.copies) {
       copy.destroy();
@@ -1808,7 +2045,8 @@ const fillStores = new WeakMap<object, BitmapStore>();
 /**
  * The store a SWF bitmap's fills draw from, one for all its shapes and for
  * every SWF that defines it alike, so one texture; null until its image is
- * decoded. Nothing writes it.
+ * decoded, which it is now where its player left it to its first use, as a
+ * draw asks. Nothing writes it.
  */
 export function characterStore(character: BitmapCharacter): BitmapStore | null {
   if (character.store) {
@@ -1817,7 +2055,8 @@ export function characterStore(character: BitmapCharacter): BitmapStore | null {
 
   // A lossless bitmap's store is found by its definition, so another SWF's inflates nothing.
   const definition = character.definition;
-  const key = definition.type === "lossless" ? definition : character.pixels;
+  const key =
+    definition.type === "lossless" ? definition : (character.late?.pixels ?? character.pixels);
   if (!key) {
     return null;
   }
@@ -1833,17 +2072,24 @@ export function characterStore(character: BitmapCharacter): BitmapStore | null {
 }
 
 /**
- * A store of a SWF bitmap's pixels, `pixels` where they are at hand: one
- * that lets go of them while a texture holds them where the bitmap is
- * lossless, to inflate them again when they are read; `transparent` as the
+ * A store of a SWF bitmap's pixels: one that lets go of them while a
+ * texture holds them where the bitmap is lossless, to inflate them again
+ * when they are read, and one that decodes them as they are first read
+ * where the bitmap is an image left to its first use; `transparent` as the
  * store reports itself, where that is not as the bitmap is.
  */
-export function symbolStore(
-  character: BitmapCharacter,
-  pixels: BitmapPixels | null = character.pixels,
-  transparent?: boolean,
-): BitmapStore {
-  const made = pixels ?? INVALID_PIXELS;
+export function symbolStore(character: BitmapCharacter, transparent?: boolean): BitmapStore {
+  const late = character.late;
+  // Asked first, as it decodes an image whose file does not tell.
+  const waiting = late?.shape;
+  if (late && waiting && !late.made) {
+    return BitmapStore.of(
+      { ...waiting, transparent: transparent ?? waiting.transparent, pixels: null },
+      () => late.pixels.pixels,
+    );
+  }
+
+  const made = late?.made ?? character.pixels ?? INVALID_PIXELS;
   const definition = character.definition;
   const shape = transparent === undefined ? made : { ...made, transparent };
   // What Flash cannot read is 0 by 0, nothing to let go of.

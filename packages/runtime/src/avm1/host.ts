@@ -30,6 +30,11 @@ export interface DisplayNative {
    */
   given: boolean;
   /**
+   * The handlers its movie found on it or its prototypes when it last
+   * looked, by their bits (handlers.ts), less those deleted from it since.
+   */
+  remembered: number;
+  /**
    * `_root`, `_parent`, `_global` and `_levelN`, in the version's case; a
    * child by its instance name; a display property (`_x`...), in any case;
    * ABSENT for none of them.
@@ -59,6 +64,14 @@ export interface DisplayNative {
    * is none.
    */
   live(): Avm1Object | null;
+  /**
+   * The AVM1 object at the path of the one a reference reaches now, null for
+   * none: another where a sibling before it has its name, or one before a
+   * clip around it. The natives and actions that take a clip by its path,
+   * the clip a method is called on too, act on this one, while its
+   * properties and its other methods stay its own (Flash Player 32).
+   */
+  found(): Avm1Object | null;
   /** Whether `other`'s path is this one's, character for character: `==` of the two (Flash 32). */
   samePath(other: DisplayNative): boolean;
   /** GetProperty's property `index` (0 `_x` to 21 `_ymouse`), undefined for none. */
@@ -119,6 +132,8 @@ export interface Host {
    * them out.
    */
   root?(base: Target): Value;
+  /** Level 0's clip, or the movie's root where it has no levels: the target where SetTarget found none. */
+  main?(): Value;
   level?(level: number): Value;
   parent?(clip: object): Value;
   child?(clip: object, name: string, caseSensitive: boolean): Value;

@@ -18,6 +18,11 @@ export const objectNatives: Natives = {
       return true;
     }
 
+    // A Proxy is asked, and XML looks among its nodes.
+    if (traits.properties) {
+      return traits.properties.has(rt, o as AsObject, publicQname(name, rt.userVersions));
+    }
+
     // An index of a class with its own elements, a Vector's: in range or not, no RangeError.
     if (traits.hasIndex && /^(?:0|[1-9]\d*)$/.test(name) && Number(name) < 0xffffffff) {
       return traits.hasIndex(o, Number(name));

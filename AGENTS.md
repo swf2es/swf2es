@@ -417,8 +417,13 @@ node tests/bench/untyped/run.ts [<dir A> <dir B>] [runs]   # untyped property ac
                               # runtime's lookup, output vs avmshell; two ab.ts snapshots interleaved
 node tests/bench/native-collections/run.ts [<dir A> <dir B>] [runs]   # the natives that walk Arrays
                               # and Vectors (map, filter, sort, conversion), as the one above
-node tests/bench/bitmap-draws.ts <checkout A> <checkout B> [cases] [seed] [--big]   # random
+node tests/bench/bitmap-draws.ts <checkout A> <checkout B> [cases] [seed] [--big | --copies]   # random
                               # BitmapData draws and copies in two built checkouts, every pixel compared
+                              # (--copies: copyPixels between bitmaps copied into often)
+node tests/bench/copy-pixels.ts [<checkout A> <checkout B>] [runs] [--sizes 8,64] [--ms N] [mode...] [kind...]
+                              # BitmapData.copyPixels a call and a pixel in node, by the tile's size, its
+                              # clear, solid and other pixels and what the call does with them; two
+                              # checkouts interleaved, whether their pixels are equal
 node tests/bench/filters.ts [<checkout A> <checkout B>] [runs] [--calls N] [--size N] [case...]
                               # applyFilter's glows and drop shadows on a half-transparent bitmap
                               # in node, two checkouts interleaved, whether their pixels are equal
@@ -427,6 +432,9 @@ node tests/bench/enumeration/run.ts [<dir A> <dir B>] [runs]   # for-in and for 
 node tests/bench/avm1-names.ts [<checkout A> <checkout B>] [runs]   # AVM1 names on clips of many
                               # children: the pointer moved over a thousand clips, each asked for
                               # onPress and the rest, and a script's member reads, two checkouts
+node tests/bench/avm1-handlers.ts [<checkout A> <checkout B>] [runs] [scene...]   # frames of
+                              # thousands of AVM1 clips without event handlers, with one each, or
+                              # looked at again every frame, and scripts' property sets, two checkouts
 node --expose-gc tests/bench/codegen-session.ts [--loads N] [--checkout DIR] [--cache] [--grows]
                               [--testing [--report]]
                               # codegen's memory over a long session played by the player in node:
@@ -449,6 +457,10 @@ node tests/bench/hooks/run.ts [--runs N] [--before DIR]   # a method called in a
                               # runtime's alone, then removed, with another class's untyped calls
                               # and method closures read and made; DIR, a built checkout, in turn
                               # with this one (one without hooks runs the same phases unhooked)
+node tests/bench/hit-boxes/run.ts [--runs N, 5] [--before DIR] [--version 15]   # hit tests by
+                              # bounds, AS3's hitTestPoint and hitTestObject and AVM1's hitTest, that
+                              # miss and that hit: objects alone, deep, turned, of 20 children, with
+                              # one of them moving and moved themselves; DIR, a built checkout, in turn
 node tests/bench/avm1-hooks.ts [runs, 7] [--before DIR]   # AVM1 calls, `new` and members while
                               # another function of the same object is hooked from the page, against
                               # none hooked and the hook removed, and the hooked one's own calls;

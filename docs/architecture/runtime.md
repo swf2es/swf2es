@@ -30,8 +30,9 @@ list, taken again, and searched (what takes, drops and steps by them
 stays in `enumeration.ts`, beside the step that calls it: called from
 another module, they made the step's functions larger, as the engine
 counts them for inlining, and holey walks 4–7% slower);
-`property-cache.ts`, the inline caches, and `cache-fill.ts`, what a full
-lookup leaves in one; `method-hooks.ts`, the hooks a host puts on a
+`property-cache.ts`, the inline caches, whose entries compiled code reads
+itself in loops (`Runtime.entry`, `getBy`, `setBy` and `callMethod`), and
+`cache-fill.ts`, what a full lookup leaves in one; `method-hooks.ts`, the hooks a host puts on a
 class's compiled methods (`Runtime.hookMethod`, the scripting API's
 `hook`), which replace the method's entries on its class's prototypes and
 the copies subclasses keep as interface aliases (which `newClass` notes,
@@ -265,9 +266,11 @@ the difference that a method the traits bind stays the method where XML
 hides the methods of its names behind its children (`hidesMethods`):
 every unbound name goes to the `flash_proxy` methods as ProxyObject
 sends it, a written name as a QName in its namespace, the empty URI for
-a set of several, an index as its string, `in` with the string, and an
-unbound call, `hasOwnProperty` or `toString` included, to
-`callProperty`; for-in walks `nextNameIndex`, `nextName` and `nextValue`.
+a set of several, an index as its string, `in` with the string, as
+Object's `hasOwnProperty` does, and an unbound call, `hasOwnProperty`
+included, to `callProperty`, where a conversion's `valueOf` and
+`toString` go too; for-in walks `nextNameIndex`, `nextName` and
+`nextValue`.
 
 ## The standard library
 
@@ -294,6 +297,26 @@ them as any ABC, or takes their
 modules from a module cache, as the swf2es command writes them with
 `--emit-libraries`. builtin.abc's AS3 sources are MPL-2.0, and so are its
 compiled modules.
+
+avmplus keeps a bug it fixed for the SWFs of the versions before the fix
+(BugCompatibility), by the version of the SWF whose code calls, and so do
+the natives (`Runtime.runsBefore`): code of SWF 9 has a string given as an
+XML's child parsed, where the main SWF is of 9 too, code of SWF 10 and
+earlier has XML end at a NUL and `Vector.concat`'s vectors added in
+reverse, code of SWF 14 and earlier has `toFixed`'s numbers below 1 rounded
+otherwise and a point left after them with no digits ("0." and "1."), and
+code of SWF 20 and earlier leaves an XML node in its old tree as it puts it
+in another. The player finds the caller on the stack, which takes some tens
+of microseconds, so `anyBefore` is asked first: where no SWF loaded is of
+an earlier version, or all are, nothing is looked for. Nor is it for a
+`Vector.concat` of fewer than two vectors, which have no order: avmplus'
+asks before it looks at them, so a wrapper of it does so instead
+(`askConcatOrder`), and a copy costs what it did. avmshell also gives a
+sealed subclass of Array elements before SWF 13, which Flash Player and AIR
+do at no version (`Runtime.sealsArrays`). Not kept: SWF 10's
+`parseFloat` of several points and its numeric sort of large ints, and SWF
+12's sorts by the whole part of what their function gives, whose order
+follows Flash's quicksort.
 
 The playerglobal (`flash.*`) the player loads is its own,
 `playerglobalLibrary`, compiled from `as3/playerglobal/src` by ASC 1 in

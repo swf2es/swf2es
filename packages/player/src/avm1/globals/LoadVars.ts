@@ -106,19 +106,20 @@ export function startLoad(
 
 /**
  * URL-encoded variables, `a=1&b=2`, as name and value pairs in order,
- * empty parts left out, each unescaped as unescape does (adl: `%zz` is `z`).
+ * empty parts left out. Each is unescaped as it is read, not once split
+ * off, so an escape cut short takes the `=` or `&` after it (Flash Player
+ * 32: `a=%&b=1` is one variable, `b=1`).
  */
 export function parseForm(text: string, version: number): [string, string][] {
   const pairs: [string, string][] = [];
-  for (const part of text.split("&")) {
-    if (part === "") {
-      continue;
+  const reader = new avm1.EncodedReader(text, version);
+  while (!reader.done) {
+    const name = reader.read("=&");
+    if (reader.end === "=") {
+      pairs.push([name ?? "", reader.read("&") ?? ""]);
+    } else if (name !== null) {
+      pairs.push([name, ""]);
     }
-
-    const eq = part.indexOf("=");
-    const name = eq < 0 ? part : part.slice(0, eq);
-    const value = eq < 0 ? "" : part.slice(eq + 1);
-    pairs.push([avm1.unescapeAvm1(name, version), avm1.unescapeAvm1(value, version)]);
   }
 
   return pairs;

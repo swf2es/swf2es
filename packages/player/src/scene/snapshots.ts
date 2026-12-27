@@ -4,6 +4,7 @@
 // the automatic drawer chooses between, and read back as ARGB.
 import { type Backend, DRAW } from "@swf2es/render";
 import { argbOf } from "../bitmap/bitmap.js";
+import { drawClock } from "../bitmap/images.js";
 import type { BitmapOutput } from "../bitmap/output.js";
 import { type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
@@ -47,13 +48,13 @@ export function takeSnapshot(
   const pixels = drawAlone(view, o, m, width, height, samples, (n) => {
     const area = width * height * n * n;
     const entries = view.scene.length;
-    const start = timed ? performance.now() : 0;
+    const start = timed ? drawClock() : 0;
     const companion = !choice || choice.prefersSnapshot(o, area, entries) ? view.companion : null;
     if (companion) {
       const cpu = snapshotOnCpu(view, companion, o, width, height, n);
       if (cpu) {
         if (timed) {
-          const ms = performance.now() - start;
+          const ms = drawClock() - start;
           choice.snapshotTime(o, area, entries, true, ms, blended);
           // One drawn just so before is likely to be again.
           keep = ms >= 1 || (blended && choice.stamps.repeated);
@@ -70,7 +71,7 @@ export function takeSnapshot(
     const gpu = snapshotOnBackend(view, width, height, n);
     if (timed && !view.backend.lost && !view.backend.stale) {
       if (!companion) {
-        choice.snapshotTime(o, area, entries, false, performance.now() - start, blended);
+        choice.snapshotTime(o, area, entries, false, drawClock() - start, blended);
       }
 
       // A changed source can move to WebGL and then settle again. A

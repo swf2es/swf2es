@@ -1050,6 +1050,74 @@ test("a null check is made where the instruction it checks for reads the value f
   assert.match(emit(script([GETLOCAL1, CONVERT_O, RETURNVALUE])), /\nl1 \?\? nn\(l1\);\n/);
 });
 
+test("a loop reads a name's cache at the site, and only a loop does", { skip }, () => {
+  const GETPROPERTY = 0x66;
+  const SETPROPERTY = 0x61;
+  const CALLPROPERTY = 0x46;
+  const CALLPROPVOID = 0x4f;
+  const INITPROPERTY = 0x68;
+  // l2 = l1.x; l1.x = l2; l3 = l1.x(l2); l1.x(l2);
+  const uses = [
+    ...[GETLOCAL1, GETPROPERTY, 1, SETLOCAL2],
+    ...[GETLOCAL1, GETLOCAL2, SETPROPERTY, 1],
+    ...[GETLOCAL1, GETLOCAL2, CALLPROPERTY, 1, 1, SETLOCAL3],
+    ...[GETLOCAL1, GETLOCAL2, CALLPROPVOID, 1, 1],
+    ...[GETLOCAL1, GETLOCAL2, INITPROPERTY, 1],
+  ];
+  // do { uses } while (l3); uses; return l3
+  const looped = [LABEL, ...uses, GETLOCAL3, IFTRUE, ...s24(-(uses.length + 6))];
+  const js = emit(script([...looped, ...uses, GETLOCAL3, RETURNVALUE]));
+  const end = js.indexOf("break L0;");
+  const loop = js.slice(js.indexOf("for (;;)"), end).split("\n").slice(1, 6);
+  assert.deepEqual(loop, [
+    "l2 = ($e = rt.entry((l1 ?? nn(l1)).$traits, M[1])).kind < 4 ? l1[$e.key] : rt.getBy($e, l1, M[1]);",
+    "if (($e = rt.entry(l1.$traits, M[1])).kind === 1) l1[$e.key] = l2; else rt.setBy($e, l1, M[1], l2);",
+    "l3 = ($e = rt.entry(l1.$traits, M[1])).kind > 8 ? rt.callMethod($e, l1, l2) : rt.callProperty(l1, M[1], l2);",
+    "($e = rt.entry(l1.$traits, M[1])).kind > 8 ? rt.callMethod($e, l1, l2) : rt.callProperty(l1, M[1], l2);",
+    "rt.initProperty(l1, M[1], l2);",
+  ]);
+  assert.match(js, /\nvar \$e;\n/);
+  // After the loop, and in a method without one, the runtime looks it up.
+  assert.doesNotMatch(js.slice(end), /\$e/);
+  for (const at of ["getProperty(l1", "setProperty(l1", "callProperty(l1"]) {
+    assert.ok(js.slice(end).includes(`rt.${at}`), at);
+  }
+
+  assert.doesNotMatch(emit(script([...uses, GETLOCAL3, RETURNVALUE])), /\$e/);
+});
+
+test("the dispatcher of an irreducible loop reads names' caches at the site too", { skip }, () => {
+  const GETPROPERTY = 0x66;
+  // As "an irreducible loop keeps the dispatcher", l2 = l1.x in its A.
+  const code = [
+    ...[PUSHTRUE, IFTRUE, ...s24(9)],
+    ...[LABEL, GETLOCAL1, GETPROPERTY, 1, SETLOCAL2, JUMP, ...s24(0)],
+    ...[GETLOCAL2, IFTRUE, ...s24(-14)],
+    ...[GETLOCAL2, RETURNVALUE],
+  ];
+  const js = emit(script(code));
+  assert.match(js, /switch \(b\)/);
+  assert.match(js, /l2 = \(\$e = rt\.entry\(\(l1 \?\? nn\(l1\)\)\.\$traits, M\[1\]\)\)\.kind < 4/);
+});
+
+test("a long argument of a call in a loop is written once, not in both branches", { skip }, () => {
+  const CALLPROPERTY = 0x46;
+  const MULTIPLY_I = 0xc7;
+  // Two ints, then do { l3 = l1.x((l2 * 7 + l2 * 5) * (l2 * 3)) } while (l3); return l3
+  const times = (n: number) => [GETLOCAL2, PUSHBYTE, n, MULTIPLY_I];
+  const call = [
+    ...[GETLOCAL1, ...times(7), ...times(5), ADD_I, ...times(3), MULTIPLY_I],
+    ...[CALLPROPERTY, 1, 1, SETLOCAL3],
+  ];
+  const code = [
+    ...[PUSHBYTE, 2, SETLOCAL2, LABEL, ...call, GETLOCAL3, IFTRUE, ...s24(-(call.length + 6))],
+    ...[GETLOCAL3, RETURNVALUE],
+  ];
+  const js = emit(script(code, { maxStack: 6 }));
+  assert.equal(js.split("Math.imul(l2, 7)").length, 2, js);
+  assert.match(js, /rt\.callMethod\(\$e, l1, s1\) : rt\.callProperty\(l1, M\[1\], s1\)/);
+});
+
 test("undefined is written void 0, and a return of it a bare return", { skip }, () => {
   const PUSHUNDEFINED = 0x21;
   const KILL = 0x08;

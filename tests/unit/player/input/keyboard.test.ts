@@ -5,6 +5,8 @@ import { test } from "node:test";
 import {
   Container,
   type DisplayObject,
+  EMPTY_TIMELINE,
+  MovieClip,
   TextObject,
 } from "../../../../packages/player/dist/display/display.js";
 import { Places } from "../../../../packages/player/dist/display/places.js";
@@ -376,6 +378,35 @@ test("tab moves by tabIndex where any has one, else by place, after a keyFocusCh
   });
   tab();
   equal(scripting.focus, a);
+});
+
+// As Flash Player 32's projector goes, keys sent to it.
+test("tab visits a clip a script put on the stage, not the root, and one of what has nothing in it, last", () => {
+  const { stage, fields, scripting, keyboard } = setUp("a", "b");
+  const clip = (at: number, y: number) => {
+    const made = new MovieClip(EMPTY_TIMELINE, {} as MovieClip["library"], "script");
+    made.object = { $display: made, $tabEnabled: true } as never;
+    made.matrix.ty = y;
+    stage.addChildAt(made, at);
+    return made;
+  };
+  const visited = (...expected: DisplayObject[]) => {
+    for (const d of expected) {
+      keyboard.handle("down", { keyCode: 9, charCode: 9 });
+      equal(scripting.focus, d);
+    }
+  };
+  const [a, b] = fields;
+  scripting.root = clip(0, 0);
+  const empty = clip(1, 5);
+  clip(4, 2);
+
+  visited(a, b, empty, a);
+
+  // What it holds gives a clip its place.
+  const field = new TextObject(null);
+  empty.addChildAt(field, 0);
+  visited(empty, b);
 });
 
 test("Tab and a script show the focus's rectangle; a press, a field, the root and focusRect false do not", () => {

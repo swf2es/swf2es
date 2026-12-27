@@ -41,8 +41,11 @@ export {
   type Bitmap,
   type BitmapPixelData,
   decodeLossless,
+  imageAlpha,
+  imageFile,
   isBitmapTag,
   readBitmap,
+  type TagImage,
 } from "./bitmap.js";
 export {
   BUTTON_DOWN,

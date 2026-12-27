@@ -85,6 +85,8 @@ test("the runtime calls a SWF's functions, and its own that do, in no tail posit
     /return\s+(?:\(?[\w$.[\]\s]*?(?:\)\s*)?\.(?:apply|call)|(?:this|rt)\.(?:call\w*|enter))\(/;
   const proto = avm2.Runtime.prototype as unknown as Record<string, () => unknown>;
   for (const name of [
+    "getBy",
+    "callMethod",
     "getProperty",
     "getBound",
     "methodClosure",

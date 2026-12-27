@@ -17,7 +17,7 @@ import type { Codegen } from "@swf2es/codegen";
 import type { Swf } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "./as3/types.js";
-import { decodeImage, type ImageDecode } from "./bitmap/images.js";
+import { type ImageDecode, type ImageDecoding, imageDecoder } from "./bitmap/images.js";
 import { walkChecks } from "./display/advance.js";
 import {
   type ButtonObject,
@@ -253,11 +253,6 @@ export class Scripting {
     character: DisplayCharacter;
     library: Library;
   }[] = [];
-  /** @internal What gotos placed before version 10 as a frame script ran, made alive once it returns. */
-  readonly scriptPlaced: {
-    placed: { display: DisplayObject; character: DisplayCharacter }[];
-    library: Library;
-  }[] = [];
   /**
    * What a round of frame scripts visits after all lists, as none of them
    * may have it: the characters made for the states of a button being
@@ -405,7 +400,7 @@ export class Scripting {
    * delivers them, before the timers that fall between frames.
    */
   readonly afterExitFrame: (() => void)[] = [];
-  /** The clip whose frame script is running, while one is: a goto it asks for waits for it to return. */
+  /** The clip whose frame script is running, the innermost, while one is. */
   inFrameScript: MovieClip | null = null;
   /** The display objects listening for each frame event, in the order they first listened; a broadcast reaches these. */
   readonly broadcasts = new Map<string, BroadcastTargets>();
@@ -568,6 +563,15 @@ export class Scripting {
       /** Where to keep compiled modules across page loads: none by default (see ModuleCache). */
       moduleCache?: ModuleCache | null;
       decodeImage?: ImageDecode | null;
+      /**
+       * When the images in its SWFs' JPEG tags are decoded: "load", the
+       * default, all of them before a SWF's scripts run; or "first-use",
+       * each as something first needs its pixels, by Wuffs
+       * (@swf2es/native/image, loaded for it), as a browser's decoder
+       * answers too late. The use then waits for the decoding. With a
+       * `decodeImage` of the host's own it means nothing.
+       */
+      imageDecoding?: ImageDecoding;
       screenCapabilities?: Partial<ScreenCapabilities>;
       /**
        * The host's full screen, which Stage.displayState asks for; none by
@@ -621,7 +625,7 @@ export class Scripting {
     this.fullScreen = new FullScreen(this, options.fullScreen ?? null);
     this.trimTrailingHtmlBreak = options.trimTrailingHtmlBreak ?? false;
     this.timers = new Timers(this, options);
-    this.decodeImage = options.decodeImage === undefined ? decodeImage : options.decodeImage;
+    this.decodeImage = imageDecoder(options);
     this.externalInterface = options.externalInterface ?? null;
     const socket = options.socket;
     const secure = socket?.secure;
@@ -707,6 +711,10 @@ export class Scripting {
         apiVersion,
       },
     );
+    this.rt.runsBefore = (version) => this.code.runsBefore(version);
+    this.rt.anyBefore = (version) => this.code.anyBefore(version);
+    // At any version (`swf-version-10-in-30`).
+    this.rt.sealsArrays = true;
     this.mainDomain = this.rt.childDomain(this.rt.root);
     this.codegen.reset(this.rt.apiVersion);
   }

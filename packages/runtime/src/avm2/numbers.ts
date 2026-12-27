@@ -282,13 +282,14 @@ const ZERO = 0x30;
 const DOT = 0x2e;
 
 /**
- * As MathUtils::convertDoubleToString, with the bug compatibility of SWF 15
- * and later (bugzilla 513039, toFixed(0)), as avmshell runs.
+ * As MathUtils::convertDoubleToString: with `bugzilla513039`, of toFixed's
+ * numbers below 1, as SWF 15 and later have it, and avmshell.
  */
 export function convertDoubleToString(
   input: number,
   mode = DTOSTR_NORMAL,
   precisionIn = 15,
+  bugzilla513039 = true,
 ): string {
   if (input === Number.POSITIVE_INFINITY) {
     return "Infinity";
@@ -315,7 +316,6 @@ export function convertDoubleToString(
   const negative = value < 0;
   const zero = value === 0;
   const noFraction = precision === 0;
-  const bugzilla513039 = true;
   let round = true;
   let s = 0;
   if (negative) {

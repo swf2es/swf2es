@@ -11,7 +11,10 @@ import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { MAX_VALUES } from "../../../../../packages/player/dist/avm1/amf.js";
 import { Avm1 } from "../../../../../packages/player/dist/avm1/avm1.js";
-import { defaultStorage } from "../../../../../packages/player/dist/hosts.js";
+import {
+  defaultStorage,
+  type SharedObjectStorage,
+} from "../../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../../packages/player/dist/player.js";
 import { flashAssembler, script } from "../../../../avm1-script.ts";
 import * as w from "../../../../swf-writer.ts";
@@ -909,39 +912,47 @@ test("loaded AVM1 child SWF keys SharedObject by its own URL and only migrates s
   assert.deepEqual(freshReopen, ["reopen=undefined"]);
 });
 
+/** `mainUrl`'s movie loading `childUrl`'s, which runs `childSource`: what the two trace. */
+async function playLoaded(
+  storage: SharedObjectStorage,
+  mainUrl: string,
+  childUrl: string,
+  childSource: string,
+): Promise<string[]> {
+  const childBytes = swfOf(childSource);
+  const out: string[] = [];
+  const p = new Player(
+    swfOf(`
+      this.createEmptyMovieClip("box", 1);
+      box.loadMovie("${childUrl}");
+    `),
+    null,
+    new Avm1(codegen, {
+      print: (l) => out.push(l),
+      url: mainUrl,
+      storage,
+      fetch: async ({ url }) => {
+        if (url === childUrl) {
+          return { bytes: childBytes, status: 200, headers: [], url };
+        }
+
+        throw new Error(`unexpected fetch ${url}`);
+      },
+    }),
+  );
+  await p.start();
+  for (let i = 0; i < 4; i++) {
+    p.tick();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  return out;
+}
+
 test("a child's clear sticks when a same-origin loader opens it later, though a cross-origin one cleared it", async () => {
   const { stored, storage } = memory();
-  /** `mainUrl`'s movie loading `childUrl`'s, which runs `childSource`: what the two trace. */
-  const playChild = async (mainUrl: string, childUrl: string, childSource: string) => {
-    const childBytes = swfOf(childSource);
-    const out: string[] = [];
-    const p = new Player(
-      swfOf(`
-        this.createEmptyMovieClip("box", 1);
-        box.loadMovie("${childUrl}");
-      `),
-      null,
-      new Avm1(codegen, {
-        print: (l) => out.push(l),
-        url: mainUrl,
-        storage,
-        fetch: async ({ url }) => {
-          if (url === childUrl) {
-            return { bytes: childBytes, status: 200, headers: [], url };
-          }
-
-          throw new Error(`unexpected fetch ${url}`);
-        },
-      }),
-    );
-    await p.start();
-    for (let i = 0; i < 4; i++) {
-      p.tick();
-      await new Promise((r) => setTimeout(r, 0));
-    }
-
-    return out;
-  };
+  const playChild = (mainUrl: string, childUrl: string, childSource: string) =>
+    playLoaded(storage, mainUrl, childUrl, childSource);
 
   // Loaded cross-origin, the child writes its default save and clears it. A flush alone marks
   // nothing for a child that cannot fall back; the clear does.
@@ -983,6 +994,75 @@ test("a child's clear sticks when a same-origin loader opens it later, though a 
     ["reopened undefined"],
   );
   assert.ok(stored.has("o.test/app/loader.swf/s"));
+});
+
+test("a child's own save is one whichever way it is asked for first, by default or by the child's path", async () => {
+  const MAIN = "https://h.test/main.swf";
+  const CHILD = "https://h.test/child.swf";
+  const LOOKUPS = {
+    d: `var d = SharedObject.getLocal("slot");`,
+    e: `var e = SharedObject.getLocal("slot", "/child.swf");`,
+  };
+  const save = (value: number) =>
+    `var so = SharedObject.getLocal("slot"); so.data.value = ${value}; so.flush();`;
+  const read = `trace(SharedObject.getLocal("slot").data.value);`;
+
+  for (const order of ["de", "ed"]) {
+    const both = `${LOOKUPS[order[0] as "d"]} ${LOOKUPS[order[1] as "e"]} trace(d == e);`;
+
+    // Cleared through either, the child's save does not come back as its loader's.
+    for (const cleared of ["d", "e"]) {
+      const { stored, storage } = memory();
+      await play(save(9), storage, MAIN);
+      await play(save(7), storage, CHILD);
+      const lines = await playLoaded(
+        storage,
+        MAIN,
+        CHILD,
+        `${both} trace(d.data.value); ${cleared}.clear(); trace(d.data.value);`,
+      );
+      assert.deepEqual(lines, ["true", "7", "undefined"], order);
+      assert.ok(stored.has("h.test/child.swf/slot#migrated"), order);
+      assert.deepEqual(await playLoaded(storage, MAIN, CHILD, read), ["undefined"], order);
+      assert.ok(stored.has("h.test/main.swf/slot"), order);
+    }
+
+    // With no save of its own yet, the default lookup finds its loader's, first or second.
+    const { storage } = memory();
+    await play(save(9), storage, MAIN);
+    const found = await playLoaded(storage, MAIN, CHILD, `${both} trace(e.data.value);`);
+    assert.deepEqual(found, ["true", "9"], order);
+  }
+
+  // The path alone finds the child's key alone, and its clear is the child's: a default lookup
+  // finds nothing after it, then or when the child is opened again.
+  const { storage } = memory();
+  await play(save(9), storage, MAIN);
+  assert.deepEqual(
+    await playLoaded(
+      storage,
+      MAIN,
+      CHILD,
+      `${LOOKUPS.e} trace(e.data.value); e.clear(); ${LOOKUPS.d} trace(d.data.value);`,
+    ),
+    ["undefined", "undefined"],
+  );
+  assert.deepEqual(await playLoaded(storage, MAIN, CHILD, read), ["undefined"]);
+});
+
+test("a default lookup after one by path leaves what the script put in the object since", async () => {
+  const { storage } = memory();
+  const seed = `var so = SharedObject.getLocal("slot"); so.data.value = 9; so.flush();`;
+  await play(seed, storage, "https://h.test/main.swf");
+  const run = (source: string) =>
+    playLoaded(storage, "https://h.test/main.swf", "https://h.test/child.swf", source);
+
+  assert.deepEqual(
+    await run(`var e = SharedObject.getLocal("slot", "/child.swf"); e.data.value = 1;
+      var d = SharedObject.getLocal("slot"); trace(d.data.value + " " + d.flush());`),
+    ["1 true"],
+  );
+  assert.deepEqual(await run(`trace(SharedObject.getLocal("slot").data.value);`), ["1"]);
 });
 
 test("AVM1 localWithNetwork saves live under #localWithNet, skip http URLs, and migrate only own-path keys", async () => {

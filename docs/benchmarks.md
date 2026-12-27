@@ -53,8 +53,8 @@ Wine on Xwayland, which may move the display benchmarks);
 - `draw-path`: a path of 25 commands, its points moved, cleared and drawn
   again by Graphics.drawPath 40,000 times (`draw-path/DrawPath.as`);
 - `primitives`, `typed`, `untyped`, `native-collections`, `display`,
-  `display-readd`, `display-frames`, `as3pb` and `lz4`: see "AVM2 against
-  Flash" below;
+  `display-names`, `display-readd`, `display-frames`, `as3pb` and `lz4`:
+  see "AVM2 against Flash" below;
 - `avm1-*`: see "AVM1 against Flash";
 - `stage3d` and `stage3d-read`: see "Stage3D against AIR", in neither
   group, as they need a GPU and AIR a window.
@@ -203,9 +203,19 @@ native calls.
   [--runs 3]`: the renderer's fixtures in two checkouts, A/B then B/A,
   with pixel hashes compared ([renderer.md](renderer.md#measuring)).
 - `node tests/bench/bitmap-draws.ts <checkout A> <checkout B> [cases,
-  6000] [seed, 1] [--big]`: random BitmapData draws and copies in every
-  blend mode, each pixel compared, for a change to `drawBitmap` or
-  `copyPixels` that must draw what it drew before, faster.
+  6000] [seed, 1] [--big | --copies]`: random BitmapData draws and copies
+  in every blend mode, each pixel compared, for a change to `drawBitmap`
+  or `copyPixels` that must draw what it drew before, faster. `--copies`
+  makes copies alone, between bitmaps copied into so often that their
+  pixels lie in native memory
+  ([bitmaps](architecture/bitmaps.md#copies-into-one-bitmap)).
+- `node tests/bench/copy-pixels.ts [<checkout A> <checkout B>] [runs, 7]
+  [--sizes 8,16,32,64,128,256] [--ms 5] [mode...] [kind...]`:
+  `BitmapData.copyPixels` in node, in ns a call and a pixel, by the tile's
+  size, by its clear, solid and other pixels, and by what the call does:
+  merged, through an alpha bitmap, moved, from many bitmaps, from one that
+  changes, into one made anew, in a game's frame. Two checkouts run in
+  turn, and it says whether their pixels are equal.
 - `node tests/bench/filters.ts [<checkout A> <checkout B>] [runs, 7]
   [--calls 120] [--size 200] [case...]`: `BitmapData.applyFilter` with an
   inner glow, a glow, a drop shadow, an inner one and a knocked-out
@@ -327,6 +337,21 @@ times AVM1's name lookups on clips with many children, two built
 checkouts interleaved: the pointer moved over a thousand clips, each
 asked whether it takes the pointer as a button (`onPress` and the rest),
 and a script reading members a clip does not have, then a child by name.
+
+`node tests/bench/avm1-handlers.ts [<checkout A> <checkout B>] [runs, 5]
+[scene...]` times what event handlers cost (docs/avm1.md, "Remembered
+handlers"), two built checkouts interleaved: a frame of 5,000 clips
+without any (`bare`, and `classed` of a registered class), of 2,000 with
+an `onEnterFrame` (`handled`), and of 5,000 looked at again because a
+handler was given in the frame before (`given`); and a script's 200,000
+rounds of property sets, each of which may give one: of plain names
+(`plain`), others beginning with "on" (`on`), handlers' (`handler`), a
+clip's variables (`variable`), and new objects' (`added`). `paths`,
+`pathsMade` and `pathsFew` ask each of 1,000 or 100 siblings, their names
+all their own, for a hit, its place on the stage and its bounds, natives
+that find a clip by its path, while nothing comes or goes or as clips do.
+`sorted` gives each of 300 siblings another depth every frame, mostly
+swapping two, as a game sorts by depth, and asks it for a hit.
 
 Against Flash, AVM1 is timed by `players.ts`: see "AVM1 against Flash"
 below.
@@ -511,6 +536,12 @@ display-frames.
   removed by name; and 300 kept Sprites moved by `addChildAt`,
   `swapChildrenAt` and `setChildIndex`. 200 rounds each after 20 to warm
   up, as avm1/Bench.as runs its own.
+- **display-names** (`display/Names.as`): names on 20 MovieClips typed
+  `*`, as timeline code uses them: `x`, `y`, `alpha` and `visible`
+  (position), a child by its name (child), dynamic properties (dynamic),
+  names no clip has (missing), `gotoAndStop` and `currentFrame` (goto),
+  and a function called for each clip as an ENTER_FRAME listener is
+  (handler). 10,000 rounds each after 1,000. Its times are under "Untyped names through the runtime".
 - **display-readd** (`display/Readd.as`): 300 kept Sprites added to a
   layer and removed (readd), beside 300 Sprites made, added and removed
   (fresh), four pairs in one frame, 600 rounds each after 60: each readd
@@ -712,13 +743,42 @@ but LZ4's were up to twice them under the profiler) points at:
   and fills a hole within the length unseen by the runtime, so a cache
   could miss an index; a guard on that store, or a backing store that
   is not a plain array, would cost other code (tried 2026-11-16).
-- **Untyped names through the runtime.** Every get, set and call on a
-  value typed `*` is a call of `rt.getProperty` (17% of untyped's
-  display), `setProperty` or `callProperty`, which looks the name up in
-  the receiver traits' cache (`receiverTraits`, 7.5%) and dispatches on
-  the entry's kind: a getter by `e.get.call(o)`, a dynamic property by
-  a Map's `get` and then `has`. The site keeps nothing of what it found,
-  where Flash's JIT caches it at the call site.
+- **Untyped names through the runtime.** A get, set or call on a value
+  typed `*` looks the name up in the cache its name keeps, by the
+  receiver's traits. All of it done in `rt.getProperty` and the rest,
+  untyped's display spent 23% there, 13% on reading the receiver's traits
+  and 37% in its own loop, where V8 had inlined some of the same: the
+  runtime's lookup sees every class of the program, so that each of its
+  loads is one V8 cannot predict. A loop's code now reads the cache itself
+  (2026-12-26, docs/architecture/compiler.md, "Untyped names in loops"),
+  medians of 5 runs before and after:
+
+  | Section | Before | After | Flash |
+  |---|---|---|---|
+  | untyped display | 157 | 91 | 83 |
+  | untyped data | 72 | 59 | 62 |
+  | untyped poly | 76 | 49 | 133 |
+  | untyped handles | 40 | 27 | 43 |
+  | untyped many | 91 | 40 | 99 |
+  | untyped total | 1,191 | 993 | 1,357 |
+  | display-names position | 98 | 82 | 66 |
+  | display-names child | 79 | 69 | 69 |
+  | display-names dynamic | 29 | 23 | 29 |
+  | display-names missing | 116 | 45 | 38 |
+  | display-names goto | 222 | 206 | 133 |
+  | display-names handler | 55 | 54 | 53 |
+
+  (display-names before: medians of 3; missing: of 6 before and after.) What display still loses to is the
+  runtime's frame around each getter, setter and method: calling them from
+  the site itself took another 12 ms off in node (73 → 61), but that frame
+  is what a security check knows a call by name by (`callingScript`).
+  Sites outside loops, as handler's, are as before. Each site in place is
+  67 bytes longer: over 1,447 modules of SWFs, in loops alone they add
+  0.4%, and everywhere they would add 2.7%, 31% to the module with the
+  most for its size. They also cost what runs a few times: 400 functions
+  of five sites in a loop of 10 rounds took 45 µs more each over their
+  first 100 calls, and 39–48% less from there on. Of goto, most is
+  `gotoAndStop` itself.
 - **Domain memory by `rt.view`, ruled out.** Crossbridge's loads and
   stores are `rt.view.getInt32(address, true)` and the like, the DataView
   read from the runtime at every access. Holding the view in a local for
@@ -1329,6 +1389,18 @@ setPixel-shown and setPixel-locked write to `BitmapData` attached to a
 | scroll | 4 | 3 | 28 | 0.75× |
 | copyChannel | 95 | 152 | 176 | 1.60× |
 | floodFill | 15 | 21 | 113 | 1.40× |
+
+Since that table a bitmap copied into often has its pixels in the native
+module's memory ([bitmaps](architecture/bitmaps.md#copies-into-one-bitmap)).
+On 2026-12-26, over 21 runs in turn with the build before it, that put
+copyPixels-merge at 59 → 23 ms, copyPixels-alphaBitmap at 42 → 21 and
+copyPixels-opaque at 55 → 53, beside Flash's 19, 31 and 39. The script runs
+in one frame, within which a bitmap moves only after eight times its pixels
+were copied: three of the merged section's 50 rounds pass before it, six of
+the alphaBitmap one's 20, and more of the opaque one's, whose pixels count
+for less. fillRect-small, which follows them, took 38 → 41 for want of the
+code that they had warmed up for it; run later in the script, both builds
+take 37 to 38.
 
 The 0.1.55 measurements on 2026-12-11 showed the effect of #1472
 against #1470 in the same Chrome build. They put scroll at 236 → 4 ms, by a `copyWithin` a row;

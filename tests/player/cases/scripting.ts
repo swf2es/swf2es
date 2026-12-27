@@ -531,6 +531,30 @@ function versionedLoads(compile: Compile, version: number, innerVersion: number)
   return bare(abc, 4, "VersionedLoads", 100, 50, version);
 }
 
+/**
+ * A root of SWF `version` loading a SWF of `innerVersion`, both of
+ * scripts/SwfVersionsMixed.as.template: the bugs kept for each one's code.
+ */
+function swfVersionsMixed(compile: Compile, version: number, innerVersion: number): Uint8Array {
+  const template = readFileSync(
+    new URL("../scripts/SwfVersionsMixed.as.template", import.meta.url),
+    "utf8",
+  );
+  const of = (version: number, inner: string) =>
+    bare(
+      compile(
+        "SwfVersionsMixed",
+        template.replaceAll("@@INNER@@", inner).replaceAll("@@VERSION@@", `${version}`),
+      ),
+      4,
+      "SwfVersionsMixed",
+      100,
+      50,
+      version,
+    );
+  return of(version, Buffer.from(of(innerVersion, "")).toString("base64"));
+}
+
 function loadsInit(compile: Compile): Uint8Array {
   return loading(compile, "LoadsInit", 1);
 }
@@ -1414,4 +1438,31 @@ export const scriptingCases: PlayerCase[] = [
     tolerance: 0,
     maxOutliers: 0,
   },
+  {
+    name: "swf-version-10",
+    swf: (abc) => bare(abc, 2, "SwfVersion10", 100, 50, 10),
+    script: "SwfVersion10",
+    frames: 2,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  ...(
+    [
+      [10, 30],
+      [30, 10],
+      [9, 12],
+    ] as const
+  ).map(
+    ([version, inner]): PlayerCase => ({
+      name: `swf-version-${inner}-in-${version}`,
+      build: (compile) => swfVersionsMixed(compile, version, inner),
+      frames: 4,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
 ];

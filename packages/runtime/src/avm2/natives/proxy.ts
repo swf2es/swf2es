@@ -14,7 +14,6 @@ import {
   NS_Public,
   namespace,
   publicNs,
-  publicQname,
   qname,
 } from "../names.js";
 import type { Runtime } from "../runtime.js";
@@ -95,11 +94,9 @@ const proxyHook: PropertyHook = {
   nextValue: (rt, o, index) => call(rt, o, "nextValue", index),
   equals: () => undefined,
   add: () => undefined,
-  // toString is a call like any other the traits do not bind: callProperty answers it.
-  toString: (rt, o) =>
-    rt.toString(call(rt, o, "callProperty", nameFor(rt, publicQname("toString", rt.userVersions)))),
-  toXMLString: (rt, o) =>
-    rt.toString(call(rt, o, "callProperty", nameFor(rt, publicQname("toString", rt.userVersions)))),
+  // valueOf and toString are calls like any other the traits do not bind: callProperty answers.
+  toString: null,
+  toXMLString: (rt, o) => rt.toString(o),
 };
 
 export const proxyHooks: Record<string, ClassHook> = {

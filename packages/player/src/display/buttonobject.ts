@@ -325,6 +325,7 @@ export class ButtonObject extends Container {
       current.listed = true;
       countBlends(this, current.blendsWithin);
       this.puts++;
+      this.names?.put(current);
       advancing.watch?.parent(current, current.parent);
       current.parent = this;
       parentage.changes++;

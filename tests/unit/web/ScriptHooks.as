@@ -296,6 +296,21 @@ package hooks
 			return b.hp;
 		}
 
+		// Each round calls between(i), then the method and the accessor from
+		// sites whose lookups the rounds before left in place.
+		public static function looped(b:*, rounds:int, between:Function):String
+		{
+			var seen:Array = [];
+			for (var i:int = 0; i < rounds; i++)
+			{
+				between(i);
+				b.level = i;
+				seen.push(b.score(i), b.level, b.hp);
+			}
+
+			return seen.join(" ");
+		}
+
 		public static function make(n:int):int
 		{
 			return Base.make(n);

@@ -1,0 +1,15 @@
+a string is text <r><a/><b/><b>&lt;c&gt;1&lt;/c&gt;</b></r>
+a child put last <r><a/><b/><a/></r>
+put first <r><b/><a/><b/><a/></r>
+put after <r><b/><a/><b/><b/><a/></r>
+put elsewhere <r><b/><a/><b/><b/><a/></r> <s><a/></s> true
+concat 1,5,4,2,3
+toFixed 0 0. 0.0 0.00 0.
+toFixed 0.3 0. 0.3 0.30 -0.
+toFixed 0.5 1. 0.5 0.50 -1.
+toFixed 0.95 1. 0.9 0.95 -1.
+toFixed 0.06 1. 0.1 0.06 -1.
+toFixed 0.006 1. 0.1 0.01 -1.
+toFixed 0.0006 1. 0.1 0.01 -1.
+toFixed 1.5 2 1.5 1.50 -2
+toFixed 12.345 12 12.3 12.35 -12

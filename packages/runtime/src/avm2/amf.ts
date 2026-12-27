@@ -14,6 +14,7 @@
 
 import type { AsObject, TypeRef, Value } from "./descriptors.js";
 import { FloatValue } from "./float.js";
+import type { PropertyHook } from "./hooks.js";
 import { NS_PackageInternal, NS_Public, namespace, publicQname, qname } from "./names.js";
 import { type Bytes, bytesOf } from "./natives/bytes.js";
 import { xmlToXMLString } from "./natives/xml/strings.js";
@@ -748,6 +749,8 @@ export class Writer implements ExternalStream {
       const writer = this.rt.dynamicPropertyWriter;
       if (writer) {
         this.dynamicProperties(writer, o);
+      } else if (traits.properties !== null) {
+        this.listedProperties(o, traits.properties);
       } else {
         const own: Map<string, Value> | null = o.$d;
         if (own !== null && own.size > 0 && o.$a === undefined) {
@@ -774,6 +777,18 @@ export class Writer implements ExternalStream {
       }
 
       this.string("");
+    }
+  }
+
+  /** What a Proxy lists as its properties, one asked for after the other is written. */
+  private listedProperties(o: AsObject, hook: PropertyHook): void {
+    const rt = this.rt;
+    for (let i = hook.nextIndex(rt, o, 0); i !== 0; i = hook.nextIndex(rt, o, i)) {
+      const name = rt.toString(hook.nextName(rt, o, i));
+      const value = hook.nextValue(rt, o, i);
+      if (!value?.$f && name.length > 0) {
+        this.dynamicProperty(name, value);
+      }
     }
   }
 

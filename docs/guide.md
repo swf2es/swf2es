@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.71"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.72"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.71";
+import { configure } from "https://unpkg.com/swf2es@0.1.72";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -109,7 +109,7 @@ For a page with Flash `<object>` or `<embed>` tags, use this in
 `player.js` instead of creating a player yourself:
 
 ```js title="player.js"
-import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.71";
+import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.72";
 
 configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
 
@@ -127,7 +127,7 @@ plug-in detection and other options.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.71`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.72`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -418,6 +418,40 @@ differ at edges on hardware GPUs. Even with software WebGL, filters
 can amplify rounding differences in nearly transparent pixels. See the
 [readback measurements](benchmarks.md#bitmap-draws-followed-by-a-read).
 
+### Large images
+
+The player decodes every JPEG, PNG and GIF a SWF holds as the SWF loads,
+so that its scripts find their pixels at once. A project of many large
+images that shows few of them at first can decode each when it is first
+needed:
+
+```js
+configure({ imageDecoding: "first-use" });
+```
+
+The SWF then starts without waiting for its images, and holds the
+pixels only of those it has used. An image is decoded when it is first
+drawn or when a script reads or changes its pixels; making a
+`BitmapData` of it or asking its size does not decode it. Once decoded
+it stays decoded.
+
+The price is a pause in the frame that first needs an image, as the
+player decodes it at once: for a 2048 by 2048 image, a PNG or a JPEG, 65
+to 80 ms in Chrome on a desktop computer, two frames at 30 fps. Several first shown together add up, and a slower device waits
+longer. The default, `"load"`, has the browser decode them all before
+the first frame instead. A page that sets `"first-use"` also fetches the
+player's own image decoders (250 KB, 100 KB compressed) the first time a
+SWF has an image in its tags. They are a module that the player imports
+only then, so a bundler makes them a file of their own. A bundle made as
+one file, without code splitting, has all such modules in it, these too
+whether the page sets the option or not.
+
+It covers the images in the tags of every SWF a player started
+afterwards runs, in ActionScript 1 to 3, those it imports or loads
+among them. Image files that a SWF loads by themselves are decoded as
+they arrive either way. See [how a SWF's bitmaps are
+held](architecture/bitmaps.md#a-swfs-bitmaps).
+
 ### Loading and lifecycle
 
 `load(url | bytes)` starts or replaces a movie. `ready` waits for the
@@ -631,13 +665,16 @@ persistence keys and measurement details.
 Set `movie.frameListener` to receive a reused `FrameStats` object for each
 frame update. Copy values you keep, and set the listener to `null` to
 stop. Use `drew` to detect drawing; a coarse clock can report zero time.
+To copy the picture, as for a shader of your own, copy `movie.gl.canvas`
+in the listener when `drew` is true: the browser may clear the canvas once
+it has shown it.
 
 | Field | Meaning |
 | --- | --- |
 | `time` | Timestamp from `performance.now()`. |
 | `frames`, `frameRate` | Frames advanced and the SWF's target frame rate. |
 | `play`, `draw` | CPU time in milliseconds. |
-| `drew` | Whether the stage was drawn. |
+| `drew` | Whether the stage was drawn. False when a frame changed nothing visible. |
 | `shown` | False for background timer frames. |
 | `extraFrame` | True when a smoothed move reaches its destination between SWF frames. |
 
@@ -672,7 +709,7 @@ SWFs get no Context3D unless the page turns Stage3D on: without it,
 #### Turn it on
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.71";
+import { configure } from "https://unpkg.com/swf2es@0.1.72";
 
 configure({ stage3D: true });
 ```
@@ -731,7 +768,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.71/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.72/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -824,6 +861,7 @@ interface Configuration {
   performanceMeter?: boolean;
   interpolate?: boolean;
   bitmapResolution?: "stage" | "display";
+  imageDecoding?: "load" | "first-use";
   drawer?: "gpu" | "auto";
   loadingScreen?: boolean | LoadingScreenFactory;
   logLevel?: LogLevel | readonly LogLineLevel[];
@@ -843,8 +881,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.71`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.71 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.72`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.72 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -854,6 +892,11 @@ with WebAssembly SIMD, and under a CSP with `'wasm-unsafe-eval'`. Include
 that entry in the import map: the player loads it with itself, so a
 page without it has no player. Where it cannot compile, the SWF does not
 play, and the element says why.
+
+Map `@swf2es/native/image` as well if the page sets
+[`imageDecoding: "first-use"`](#large-images). Nothing else in a browser
+loads it; where it does not load, images are decoded as a SWF loads, and
+the console says so.
 
 ## Workers
 
@@ -912,10 +955,10 @@ the page's scripts (`crossorigin` lets it load on a cross-origin isolated
 page whose policy is `require-corp`, too):
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.71/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.72/dist/plugin.js" crossorigin></script>
 <script src="swfobject.js"></script>
 <script type="module">
-  import { watchFlash } from "https://unpkg.com/swf2es@0.1.71";
+  import { watchFlash } from "https://unpkg.com/swf2es@0.1.72";
 
   watchFlash();
 </script>

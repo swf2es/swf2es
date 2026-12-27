@@ -11,6 +11,7 @@ import {
 } from "../../../packages/runtime/dist/avm1/globals/global.js";
 import { toRadix } from "../../../packages/runtime/dist/avm1/globals/number.js";
 import {
+  type Avm1Function,
   type Avm1Object,
   type Host,
   Runtime,
@@ -56,6 +57,63 @@ test("escape and unescape go by bytes, unescape's read as a SWF 6's strings are"
   assert.equal(escapeAvm1("a b+é", 6), "a%20b%2B%C3%A9");
   assert.equal(unescapeAvm1("a%20b+c%2Bd%e9%C3%A9%u00e9%zz", 6), "a b c+dꃩ00e9z");
   assert.equal(unescapeAvm1("%e9", 5), "é");
+});
+
+test("unescape drops the characters an escape cut short took, and %00 by the version", () => {
+  // Flash Player 32's, alike from SWF 5 to 15 but where a third string gives them from SWF 9.
+  const cases: [string, string, string?][] = [
+    ["A%42%43", "ABC"],
+    ["A%", "A"],
+    ["A%4", "A"],
+    ["A%4G1", "A1"],
+    ["A%G41", "A41"],
+    ["A%G%B", "A"],
+    ["A%4%42", "A42"],
+    ["A%%20B", "A20B"],
+    ["A%0%30B", "A30B"],
+    ["%%%41", "A"],
+    ["%4%4", "4"],
+    ["A%4+B", "AB"],
+    ["A%+41", "A41"],
+    ["%1-%2500", "%00"],
+    ["%%00", "00"],
+    ["A%0", "A"],
+    ["A%00B", "A", "A%00B"],
+    ["%00%41", "", "%00A"],
+    ["A%000%42", "A", "A%000B"],
+  ];
+  for (const [text, early, late = early] of cases) {
+    for (const version of [5, 6, 8]) {
+      assert.equal(unescapeAvm1(text, version), early, `${text} in SWF ${version}`);
+    }
+
+    for (const version of [9, 15]) {
+      assert.equal(unescapeAvm1(text, version), late, `${text} in SWF ${version}`);
+    }
+  }
+
+  // Within a UTF-8 sequence: cut short with the string, or taken into it.
+  assert.equal(unescapeAvm1("%C3%00B", 5), "Ã");
+  assert.equal(unescapeAvm1("%C3%00B", 8), "");
+  assert.equal(unescapeAvm1("%C3%00B", 9), "e00B");
+});
+
+test("escape and unescape give a SWF 5 undefined where they write nothing", () => {
+  const global = (name: string, arg: string, version: number) => {
+    const f = rt.realm.global.own(name, version)?.value as Avm1Function;
+    return f.call(undefined, [arg], version);
+  };
+  for (const [name, arg] of [
+    ["escape", ""],
+    ["unescape", ""],
+    ["unescape", "%"],
+    ["unescape", "%4G"],
+  ]) {
+    assert.equal(global(name, arg, 5), undefined);
+    assert.equal(global(name, arg, 6), "");
+  }
+
+  assert.equal(global("unescape", "%00", 5), "");
 });
 
 test("parseInt's prefixes, as Ruffle has them and adl agrees", () => {

@@ -7,7 +7,7 @@ import { backgroundColor, definesImports, readSwf, type Swf } from "@swf2es/form
 import type { Avm1 } from "./avm1/avm1.js";
 import { Avm1Keyboard } from "./avm1/keyboard.js";
 import { Avm1Pointer } from "./avm1/pointer.js";
-import { decodeImage, decodeImages } from "./bitmap/images.js";
+import { decodeAtUse, decodeImage, decodeImages, type ImageDecoding } from "./bitmap/images.js";
 import { drawKernelFrame, drawKernelLetGo, drawKernelUsed } from "./bitmap/kernel.js";
 import { AdvanceWalk, walkChecks } from "./display/advance.js";
 import { Container, type DisplayObject, MovieClip, unloads } from "./display/display.js";
@@ -131,10 +131,10 @@ export class Player {
 
   /**
    * Without scripts the player is ready at once, but for the images of
-   * its bitmap fills, which `start` decodes; with them, `start` loads the
-   * SWF's code and constructs the root, which is asynchronous. An AVM1
-   * SWF's actions run with `avm1`, which `start` compiles them for; an
-   * ActionScript 3 SWF's never do.
+   * its bitmap fills, which `start` decodes, or readies for their first
+   * use; with them, `start` loads the SWF's code and constructs the root,
+   * which is asynchronous. An AVM1 SWF's actions run with `avm1`, which
+   * `start` compiles them for; an ActionScript 3 SWF's never do.
    */
   constructor(
     readonly bytes: Uint8Array,
@@ -142,6 +142,8 @@ export class Player {
     readonly avm1: Avm1 | null = null,
     /** For a player without scripts. With scripts the VM supplies the fonts. */
     deviceFonts?: DeviceFontProvider,
+    /** For a player without scripts too: when its images are decoded, as the VMs' options say. */
+    private readonly imageDecoding: ImageDecoding = "load",
   ) {
     this.swf = readSwf(bytes);
     this.library = readLibrary(
@@ -196,7 +198,8 @@ export class Player {
     const s = this.scripting;
     if (!s) {
       // Its bitmap fills' images, which a SWF with scripts decodes as it links.
-      await decodeImages(this.library, decodeImage);
+      const atUse = this.avm1 ? this.avm1.imagesAtUse : this.imageDecoding === "first-use";
+      await decodeImages(this.library, atUse ? decodeAtUse : decodeImage);
       if (this.avm1 && definesImports(this.swf)) {
         await this.avm1.importAssets(this.swf, this.library, this.avm1.url, this.root);
         this.root.enterFirstFrame();
@@ -520,7 +523,7 @@ export class Player {
       return 0;
     }
 
-    drawKernelFrame();
+    drawKernelFrame(performance.now());
 
     // The pointer's and the touches' last moves, so the frame's scripts see where they are now.
     this.pointer?.flush();

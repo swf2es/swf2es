@@ -116,6 +116,56 @@ A trapped band gets one retry in a fresh instance. For `copyPixels` and
 of threshold matches includes only committed bands. Other operations
 leave the unprocessed bands as they were if the retry fails.
 
+### Copies into one bitmap
+
+A game that draws its sprites into one bitmap calls `copyPixels`
+hundreds of times a frame. Copying a 64 × 64 tile's rows of the
+destination and the source into the module, and the result out, took two
+thirds of such a call, and a smaller tile was blended in JS for that
+reason. So a store that is copied into often keeps its pixels in the
+module: `CopyTarget` (`packages/native/src/render/copy-target.ts`) is an
+instance of the render module whose memory is one store's own, and the
+store's array is a view of it. Behind the pixels it keeps up to 1,048,576
+pixels of whole sources, each at the version it was taken at, so that a
+copy from a tile sheet or a sprite is one call into the module and moves
+no rows in or out. A source is kept once as many of its pixels were staged
+as it holds, so one that changes before every copy costs no more than the
+rows it gives, and pixels moved as they are from such a source are copied
+straight into the view.
+
+A store moves there at a frame's first copy, once the frames before copied
+1,048,576 pixels into it, or twice its own if that is more
+(`BitmapStore.movesPixels`). Each call counts for 64 more, pixels moved as
+they are for an eighth, since they gain less, and what was copied counts for
+a 32nd less with each frame that passes. Frames are counted at 30 ms apart or
+more, as one of any player begins, so that neither the display's rate nor
+other players on the page change what moves. So a bitmap made, filled and
+disposed in one frame never moves, nor does one copied into now and then.
+Within a single frame it takes 4,194,304 pixels and eight times the store's,
+where the move costs a twentieth of the copies before it at most: a script
+that does all its copies in one frame still gains.
+
+`bitmap/copy-targets.ts` keeps count of them. There are at most eight, those
+not yet collected among them, because a browser lets a page reserve only
+some 128 wasm memories. A memory refused is not asked for again until the
+last player ends, because V8 collects all garbage before each refusal, which
+takes 100 ms and more. After 120 of those frames without a copy the store takes its
+pixels back into an array of its own; where there is no memory for one, it
+stays as it is for good. The last player's end takes nothing back: the
+memory goes with the store, which is held weakly, and a page that holds on
+to one reads it there. A store whose pixels are replaced, as by a readback
+from the GPU, moves again after as many more copies. Everything else reads
+and writes the view like any other array. The memory never grows, so the
+view is never detached, but code must not hold on to a store's `pixels` from
+one call to the next, since they may move in between.
+
+In place, or with the destination as the mask, copies keep to the loops
+above. The kernel (`copyPlaced`) gives the same pixels as they do. It looks
+for runs of sixteen clear or solid pixels, which sprites mostly are, and
+skips or moves them.
+
+### Reads and writes of many pixels
+
 `setPixels`, `setVector`, `getPixels`, `copyPixelsToByteArray` and
 `getVector` process a full-width rectangle as one run and a narrower
 rectangle as a run per row. The ByteArray path works on its buffer
@@ -567,9 +617,17 @@ or a new store wants again after a collection took its pixels is kept
 from then on, being wanted again and again; a texture made again does not
 keep it, as one lost context would keep every bitmap shown. A store a
 script wrote is its own and never let go of. An image is decoded once, as
-the SWF is linked (below), and kept: the browser decodes only
-asynchronously, and a script may read a bitmap's pixels at any time.
-Format 3 holds a
+the SWF is linked (below) or, where the host asks for it, at its first
+use, and kept: the browser decodes only asynchronously, and a script may
+read a bitmap's pixels at any time. Until then its tag's bytes alone are
+held, viewed in the SWF's where copies would be much of it: a JPEG is put
+in order, and `DefineBitsJPEG3`'s alpha inflated, as the decoder asks for
+them, and neither is kept. Once decoded an image lets go of its tag, which
+would keep all of an unloaded SWF's bytes for as long as the domain its
+classes went into; one of up to 1 MB keeps it, as SWFs that define a
+bitmap alike share its definition by those bytes. An image left to its
+first use and not used yet keeps its SWF's bytes as a large SWF's sounds
+and data do. Format 3 holds a
 palette of RGB, or RGBA with the 2 tag, and rows of indices padded to 4
 bytes; format 4 15-bit RGB, each 5-bit channel v widened
 to v · 8 + 7 and 0 kept at 0; format 5 xRGB, or with the 2 tag ARGB
@@ -606,13 +664,32 @@ chunk's wrong CRC and a wrong Adler-32; and it refuses a JPEG without a
 scan, as Flash does (the package's README has the rest).
 Flash ignores a JPEG's EXIF orientation, as Wuffs does, while the browser
 path turns such a JPEG, as `createImageBitmap` does whatever its
-`imageOrientation`. Flash is laxer with what is cut short: it decodes a
-JPEG without its EOI, one whose baseline scan stops early and a GIF whose
-LZW data stops early at their full size, where both paths refuse them,
-and refuses only a progressive JPEG cut short; it decodes in part a PNG
-whose IDATs stop halfway before IEND or whose last IDAT's CRC is wrong,
-the rest transparent, and shows one with a second IHDR or an unknown
-critical chunk, all of which Wuffs refuses. Flash's JPEG decoding matches
+`imageOrientation`.
+
+What is cut short or damaged Flash Player 32 draws as far as it goes,
+whether a tag or a `Loader` brings it, and Wuffs' path does too: a JPEG,
+progressive ones included, from its first scan on, without its EOI or
+with a DNL after the scan, what the scans do not reach grey; a GIF from
+its first frame's data on; and a PNG of more or fewer rows than it says
+or an unknown filter, its missing rows black, or transparent if it has
+alpha or a tRNS chunk. Chrome draws the JPEGs that are missing their end
+too, but none of a progressive one cut in its scans, nor most GIFs cut
+short, nor a PNG of too few rows. Some things still differ from Flash
+there: a damaged GIF's rest is transparent, not of its first colour, as
+that of a screen its frame does not cover is; a PNG's missing rows are
+in Flash of samples of 0, so of its palette's first colour, with that
+one's alpha, or opaque black in a grey or RGB one with a tRNS key; a
+PNG's rows from an unknown filter on are missing, where Flash takes that
+row as unfiltered and goes on; and a progressive JPEG with a damaged
+table between its scans, or cut inside a DHT or SOS segment there, keeps
+what the scans before drew, where Flash gives the first a bitmap of its
+size without pixels and refuses the second. A PNG with a wrong CRC, a
+wrong Adler-32 or wrong codes is such a bitmap in Flash too, and 0 × 0
+here. Flash also shows, and Wuffs refuses, a PNG whose last IDAT's CRC
+is wrong as far as the IDATs before it go, and one with a second IHDR or
+an unknown critical chunk.
+
+Flash's JPEG decoding matches
 Chrome's to within 2 a channel at 4:4:4, but at 4:2:0 Flash's chroma is
 neither repeated nor interpolated as libjpeg-turbo's is: it is smoother
 than both, as IJG libjpeg 7's scaled inverse DCT upsamples it, which a
@@ -620,10 +697,71 @@ decoder that gives only pixels or planes cannot reproduce; such a JPEG
 differs by some 6 a channel on average and up to 40 at sharp colour
 edges, and `DefineBitsJPEG4`'s deblocking is not applied. A decoder of
 swf2es's own would close both.
+
+### Images decoded at their first use
+
+A host may leave the images to their first use, with `imageDecoding:
+"first-use"` in `Scripting`'s and `Avm1`'s options, `playInNode`'s or the
+page's `configure()` (`"load"` is the default, and changes nothing). It
+covers every SWF's images in both VMs, a main SWF's, an import's, a
+loaded one's and a worker's: each of them brings its library through
+`decodeImages`, which then gives each image character a `LateImage`
+(`images.ts`) in place of its pixels. Nothing there is AVM1's own, so an
+option for AVM1's imports alone would have been the same code and a
+condition more. An image file a `Loader` or `loadMovie` brings by itself
+is decoded as it comes all the same, on its way to be shown and with
+nothing waiting for it.
+
+A first use cannot wait for the browser's decoder, so the decoder is
+Wuffs' in every host. `decodeImages` waits for its module, before the
+SWF's scripts run; in a browser it is loaded for this alone, by the only
+`import()` of `@swf2es/native/image`, a chunk of its own in a bundle, and
+only once a SWF has an image. A host that gives a `decodeImage` of its
+own, or null, keeps it, and the option means nothing: its answer comes
+in a promise. So where Wuffs and the browser differ (above), the option
+gives Wuffs' answer, which is Flash's for a turned JPEG and a PNG's
+checksums.
+
+A store made of such an image (`symbolStore`) starts as a lossless
+bitmap's that let go of its pixels does, released, with a `source` that
+makes them, so whatever reads or draws it decodes it, and a fill over
+the whole of it does not. Unlike a lossless one's it asks `source` once:
+the `LateImage` keeps the pixels, which every store of the image shares
+till written. A bitmap fill's store (`characterStore`) is asked for only
+as it is drawn, and decodes then. SWFs that define an image alike share
+one `LateImage`, as they share its pixels up front.
+
+The automatic drawer learns from what draws take (`DrawChoice`), and a
+draw may be the first use of an image, which says nothing of the CPU
+against WebGL. `drawClock`, which times those draws, stands still while an
+image is decoded.
+
+Its size, and whether it is transparent, come from the file
+(`imageSize` in `@swf2es/native/image`, `hasAlpha`, the JPEG tag's
+alpha, inflated to see that it is whole) with the checks decoding begins
+with: a PNG's CRCs, and the headers and tables before a JPEG's first scan
+or a GIF's first frame. Past those a JPEG or a GIF is always drawn, so
+that its size before its use is its size after it, and one that fails
+them is 0 × 0 before as after. What they cannot see is a PNG's codes that
+are wrong though its CRCs are right: such an image is transparent black
+at its full size, as in Flash a bitmap of its size without pixels, where
+it is 0 × 0 when decoded up front.
+
+Wuffs' limit is 2^25 pixels, twice what a `BitmapData` a script makes may
+have; a larger image, which a browser may decode, is 0 × 0, as in node.
+
+The use waits for all of the decoding: 60 to 80 ms on a desktop CPU, in
+Chrome and in node, for a photograph of 2048 by 2048 as a JPEG or a PNG.
+Four of them, two of each, that an import exports
+and nothing shows took 170 ms of its start and 64 MB, and take 7 ms and
+no pixels held. Decoded images are not let go of.
+
+### What Flash makes of them
+
 What Flash cannot decode is a bitmap of
 0 × 0, not transparent, whose size and `rect` read and which `dispose`
-takes, while every other method throws ArgumentError 2015: a corrupt
-image, a `DefineBits` without `JPEGTables`, and a lossless tag written
+takes, while every other method throws ArgumentError 2015: an image
+corrupt before its pixels begin, a `DefineBits` without `JPEGTables`, and a lossless tag written
 with the short tag header, which Flash refuses whatever its data (the
 long header, as Flash Pro writes, takes the same bytes). A class
 SymbolClass binds to a bitmap and that extends `BitmapData` is

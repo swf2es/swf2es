@@ -19,7 +19,7 @@ import {
   walkList,
 } from "../display/display.js";
 import type { Scripting } from "../scripting.js";
-import { constructScriptPlaced } from "./construct.js";
+import { constructWaiting } from "./construct.js";
 import { landGoto } from "./frame.js";
 
 /**
@@ -154,9 +154,10 @@ function frameScriptRound(
       }
 
       ran = true;
-      // Before version 10, the frame a goto of its own lands it on has
-      // its script run after the walk, as one registered then would.
-      if (runClipScript(s, o) && (o.library.version ?? 10) < 10) {
+      runClipScript(s, o);
+      // Before version 10, the frame a goto lands it on has its script run
+      // after the walk, as one registered then would (lateGoto).
+      if ((o.library.version ?? 10) < 10) {
         return;
       }
     }
@@ -191,26 +192,32 @@ function frameScriptRound(
 /**
  * Run `o`'s script for its frame, which it has, and then the goto the
  * script asked for, now that it has returned, or thrown: from version 10
- * the goto's own cycle runs the frame it lands on. Whether it went.
+ * the goto's own cycle runs the frame it lands on.
  */
-function runClipScript(s: Scripting, o: MovieClip): boolean {
+function runClipScript(s: Scripting, o: MovieClip): void {
   const script = o.frameScripts.get(o.currentFrame);
   // The clip whose script runs, the one before it again after: a goto's
   // cycle runs scripts inside another's (`goto-cycle-nested`).
   const outer = s.inFrameScript;
-  const placed = s.scriptPlaced.length;
+  const own = o.scriptRuns;
   s.inFrameScript = o;
+  o.scriptRuns = true;
   try {
-    s.rt.call(script, o.object);
+    // Not of the clip: a method closure has its own, and a function's `this` is no script's.
+    s.rt.call(script, s.rt.toplevelGlobal);
   } catch (error) {
+    // Flash stops the clip as stop() would, before anyone hears of the error; a goto the script
+    // asked for still happens, and may play it on (`script-errors`).
+    o.stop();
     s.reportUncaught(error, script);
   } finally {
     s.inFrameScript = outer;
+    o.scriptRuns = own;
   }
 
-  constructScriptPlaced(s, placed);
-  if (o.queuedGoto === null) {
-    return false;
+  constructWaiting(s);
+  if (o.queuedGoto === null || own) {
+    return;
   }
 
   const frame = o.queuedGoto;
@@ -224,14 +231,12 @@ function runClipScript(s: Scripting, o: MovieClip): boolean {
   landGoto(s, o, frame);
   // A goto of its own happens once its script returned: what it places
   // is made at once, though another clip's script is running around it.
-  constructScriptPlaced(s, placed);
+  constructWaiting(s);
   try {
     s.gotoCycle(o);
   } catch (error) {
     s.reportUncaught(error);
   }
-
-  return true;
 }
 
 /**
@@ -246,7 +251,8 @@ export function frameScriptRegistered(
   frame: number,
   had: boolean,
 ): void {
-  if (frame !== clip.currentFrame || !clip.object) {
+  // One of no ShowFrame is on no frame.
+  if (frame !== clip.currentFrame || clip.lastPlayed === 0 || !clip.object) {
     return;
   }
 
@@ -269,16 +275,23 @@ export function frameScriptRegistered(
 }
 
 /**
- * A goto before version 10, asked for as frame scripts run, to another
- * frame with a script: that script runs after the walk, with those
- * registered as scripts ran, before those of the children it places. The
- * walk runs it too where the clip's frame had a script due as it began,
- * not yet run; else, its script run or its frame without one, it passes
- * the clip by, as adl has it.
+ * A goto before version 10, as frame scripts run, to another frame with a
+ * script: that script runs after the walk, with those registered as
+ * scripts ran, before those of the children it places. The walk runs it
+ * too where the clip's frame had a script due as it began, not yet run;
+ * else, its script run or its frame without one, it passes the clip by,
+ * as adl has it. Each goto that happens has it run, each of several to one
+ * frame too; of those the clip's own script asks for only the last does,
+ * once that returned (`goto-twice-9`).
  */
 export function lateGoto(s: Scripting, clip: MovieClip, frame: number): void {
-  const target = Math.max(1, Math.min(frame, clip.totalFrames));
-  if (s.scriptDepth === 0 || target === clip.currentFrame || !clip.frameScripts.has(target)) {
+  const target = Math.max(1, frame);
+  if (
+    s.scriptDepth === 0 ||
+    target === clip.currentFrame ||
+    target > clip.lastPlayed ||
+    !clip.frameScripts.has(target)
+  ) {
     return;
   }
 

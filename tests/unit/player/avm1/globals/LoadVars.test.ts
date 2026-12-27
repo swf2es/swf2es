@@ -7,7 +7,7 @@ import { ClipEvent } from "@swf2es/format";
 import type { FetchRequest } from "../../../../../packages/player/dist/hosts.js";
 import { flashAssembler, script } from "../../../../avm1-script.ts";
 import * as w from "../../../../swf-writer.ts";
-import { play, take } from "../network.ts";
+import { files, play, take } from "../network.ts";
 
 test("toString encodes the variables newest first, and decode unescapes as unescape does", async () => {
   const played = await play(`var lv = new LoadVars(); lv.a = "x y"; lv.b = "1&2";
@@ -17,6 +17,45 @@ trace(lv.c + "#" + lv.d + "#" + lv.f + "#" + lv.g);
 var keys = []; for (var k in new LoadVars()) { keys.push(k); } trace(keys.length);`);
 
   assert.deepEqual(take(played), ["b=1%262&a=x%20y", "A B##z#ä", "0"]);
+});
+
+test("an escape cut short takes the = or & after it from decode, load and loadVariables", async () => {
+  // Flash Player 32's, each form's variables newest first.
+  const cases: [string, string][] = [
+    ["key=A%4%42&tail=1", "tail=[1] key=[A42]"],
+    ["key=A%G%B&tail=1", "key=[Atail=1]"],
+    ["key=%&tail=1", "key=[tail=1]"],
+    ["key=%4&tail=1", "key=[tail=1]"],
+    ["key=%G&tail=1", "tail=[1] key=[]"],
+    ["key=a%&&tail=1", "tail=[1] key=[a]"],
+    ["key=a%&%tail=1", "key=[aail=1]"],
+    ["key%=v&tail=1", "tail=[1] keyv=[]"],
+    ["key%&=v&tail=1", "tail=[1] key=[v]"],
+    ["key=a%2=b&tail=1", "tail=[1] key=[ab]"],
+    ["a%3Db=c%26d=e&&tail", "tail=[] a=b=[c&d=e]"],
+    // What follows a %00 is passed over, not read as another variable.
+    ["key%00a=1%00b&tail=1", "tail=[1] key=[1]"],
+    ["key=1%00%&tail=1", "key=[1]"],
+  ];
+  const played = await play(
+    `function list(o) { var r = []; for (var k in o) { if (typeof o[k] == "string") { r.push(k + "=[" + o[k] + "]"); } } return r.join(" "); }
+${cases.map(([form], i) => `var v${i} = new LoadVars(); v${i}.decode(${JSON.stringify(form)}); trace(list(v${i}));`).join("\n")}
+var clip = _root.createEmptyMovieClip("clip", 1); clip.onData = function () { trace("clip " + list(this)); };
+loadVariables("vars.txt", clip);
+var loaded = new LoadVars(); loaded.onLoad = function () { trace("loaded " + list(this)); }; loaded.load("vars.txt");`,
+    { fetch: files({ "vars.txt": new TextEncoder().encode("key=A%G%B&x=1&tail=1&k%=w&n=%&m=3") }) },
+  );
+
+  assert.deepEqual(
+    take(played),
+    cases.map(([, expected]) => expected),
+  );
+  await played.deliver();
+  played.player.tick();
+  assert.deepEqual(take(played).sort(), [
+    "clip n=[m=3] kw=[] tail=[1] key=[Ax=1]",
+    "loaded n=[m=3] kw=[] tail=[1] key=[Ax=1]",
+  ]);
 });
 
 test("load and sendAndLoad call onHTTPStatus, then onData, whose default decodes and calls onLoad", async () => {

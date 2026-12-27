@@ -15,22 +15,20 @@ import {
 import { advancing } from "../display/displayobject.js";
 import { finishSounds } from "../media/sounds.js";
 import type { Scripting } from "../scripting.js";
-import { constructGoto, constructPending } from "./construct.js";
+import { constructPending, takePlacing } from "./construct.js";
 
 /**
  * A script's jump to `frame`, playing or stopped: at once, or when the
- * frame script asking returns, as Flash defers a goto from one. The clip
+ * clip's own frame script returns, as Flash defers a goto while one runs,
+ * whatever asks for it: the script, or another clip's a goto in it runs
+ * (`goto-nested`). The last asked for happens. The clip
  * plays or stops as the goto happens, before the landing frame's script
  * runs, so a stop() or play() there has the last word, and one the asking
  * script calls after a deferred goto has none (`goto-stops`). Whether it
  * has happened, and its cycle is to run.
  */
 export function gotoFrame(s: Scripting, clip: MovieClip, frame: number, play: boolean): boolean {
-  if ((clip.library.version ?? 10) <= 9) {
-    s.lateGoto(clip, frame);
-  }
-
-  if (s.inFrameScript === clip) {
+  if (clip.scriptRuns) {
     clip.queuedGoto = frame;
     clip.queuedPlay = play;
     return false;
@@ -53,10 +51,13 @@ export function gotoFrame(s: Scripting, clip: MovieClip, frame: number, play: bo
  * them; not one a script puts under it later (`sent-then-added-v9`).
  */
 export function landGoto(s: Scripting, clip: MovieClip, frame: number): void {
-  clip.gotoFrame(frame);
   if ((clip.library.version ?? 10) > 9) {
+    clip.gotoFrame(frame);
     return;
   }
+
+  s.lateGoto(clip, frame);
+  clip.gotoFrame(frame);
 
   // One a script has just made sits out this frame in its own one's stead, and so does each
   // under it (`fresh-clips-v9`).
@@ -117,14 +118,10 @@ export function cycle(s: Scripting, button: ButtonObject | null = null, settled 
   s.cycles++;
   let ended = -1;
   try {
-    // What frames placed and has yet to be made alive is made first.
+    // What frames placed and has yet to be made alive is made first, the rest of what the gotos
+    // under way placed too.
+    takePlacing(s);
     constructPending(s);
-    if (button !== null) {
-      // The children of the gotos under way too, which their parents' listeners look for.
-      for (const goto of [...s.placing]) {
-        constructGoto(s, goto);
-      }
-    }
 
     s.broadcast("frameConstructed");
     const root = s.stage ?? button;

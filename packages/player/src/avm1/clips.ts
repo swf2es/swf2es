@@ -20,6 +20,7 @@ import {
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
 import { ClipNative, DEPTH_BIAS, give, MAX_DEPTH, nativeOf } from "./globals/MovieClip.js";
+import { ON_CONSTRUCT, ON_LOAD } from "./handlers.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
 import { NO_HANDLERS } from "./swf.js";
 
@@ -121,7 +122,7 @@ export class ScriptClips {
 
   /**
    * duplicateMovieClip and CloneSprite: a new one of `d`'s character, or an
-   * empty clip for a script's, beside it at timeline depth `depth` as
+   * empty clip or field for a script's, beside it at timeline depth `depth` as
    * `name`, with its matrix, colour and clip actions; null where `d` has
    * no clip for a parent or the depth is out of range.
    */
@@ -142,6 +143,13 @@ export class ScriptClips {
       child = displayFor(character, parent.library, false, "script");
     } else if (d instanceof MovieClip) {
       child = new MovieClip(EMPTY_TIMELINE, parent.library, "script");
+    } else if (d instanceof TextObject) {
+      // Of a script's field, whose size and all else are its own, an empty one (Flash Player 32).
+      const field = new TextObject(null, true, parent.library);
+      field.type = "input";
+      field.width = 0;
+      field.height = 0;
+      child = field;
     } else {
       return null;
     }
@@ -278,7 +286,8 @@ export class ScriptClips {
 
     // From MovieClip's prototype or its class's, what it throws caught there (adl, and
     // the corpus's movieclip_onconstruct); a SWF 5 has none.
-    const cx = version > 5 ? movie.activationOf(clip) : null;
+    const cx =
+      version > 5 && movie.handlers.has(clip, ON_CONSTRUCT) ? movie.activationOf(clip) : null;
     if (cx !== null) {
       movie.rt.callMethod(cx, face, "onConstruct", NO_ARGS, version);
     }
@@ -294,7 +303,7 @@ export class ScriptClips {
     try {
       this.construct(clip, face, constr);
     } finally {
-      if (!native.acts && avm1.find(face, "onLoad", version) !== undefined) {
+      if (!native.acts && movie.handlers.has(clip, ON_LOAD)) {
         movie.method(clip, ClipEvent.load, false);
       }
     }

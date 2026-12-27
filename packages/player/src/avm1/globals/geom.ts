@@ -12,6 +12,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { unscrolledOnStage, unscrolledToStage } from "../../display/bounds.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
+import { integer } from "./fills.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -465,6 +466,13 @@ function matrixClass(realm: avm1.Realm): Obj {
   });
   method("invert", (self, _, v) => {
     const [a, b, c, d, tx, ty] = matrixOf(self, v);
+    // Without a turn or skew each axis is inverted alone, and one flattened to 0 leaves the other be.
+    if (b === 0 && c === 0) {
+      const ia = 1 / a;
+      const id = 1 / d;
+      return setMatrix(self, [ia, 0, 0, id, -tx * ia, -ty * id], v);
+    }
+
     const det = a * d - b * c;
     if (det === 0) {
       return setMatrix(self, [1, 0, 0, 1, 0, 0], v);
@@ -597,7 +605,8 @@ function colorTransformClass(realm: avm1.Realm): Obj {
     "rgb",
     (self) => {
       const c = colors.get(self);
-      return c ? (((c[4] | 0) << 16) + ((c[5] | 0) << 8) + (c[6] | 0)) >>> 0 : undefined;
+      // Signed, and each offset over the ones above it, as Color's getRGB gives a clip's.
+      return c ? (integer(c[4]) << 16) | (integer(c[5]) << 8) | integer(c[6]) : undefined;
     },
     (self, args, v) => {
       const c = colors.get(self);
@@ -639,10 +648,14 @@ function colorTransformClass(realm: avm1.Realm): Obj {
 /** A Transform's clip, by its AVM1 object, read again as it is used, as Ruffle's MovieClipReference is. */
 const transforms = new WeakMap<Obj, Obj>();
 
-/** What a clip's AVM1 object, or a Transform's, is the face of; null for anything else. */
+/**
+ * What a clip's AVM1 object, or a Transform's, reaches now: itself, or what
+ * is at its path once it is gone, as its members do (Flash Player 32); null
+ * for nothing there and for anything else.
+ */
 function displayOf(o: Value): DisplayObject | null {
   const face = o instanceof avm1.Avm1Object ? (transforms.get(o) ?? o) : null;
-  const target = face?.display?.target;
+  const target = face?.display?.live()?.display?.target;
   return target === undefined ? null : (target as DisplayObject);
 }
 
@@ -659,14 +672,22 @@ function colorObject(host: GeomHost, c: avm1.Value[] | null, v: number): Value {
   return makeGeom(host.realm, "ColorTransform", c ?? [1, 1, 1, 1, 0, 0, 0, 0], v);
 }
 
-/** A 16-bit integer, wrapped, as a clip's colour transform keeps each value. */
-export const int16 = (n: number) => ((n | 0) << 16) >> 16;
+/** The low 16 bits of an int, signed, as a clip's colour transform keeps each value. */
+export const int16 = (n: number) => (n << 16) >> 16;
 
-/** A multiplier as a clip keeps it, in 8.8 fixed point, 16 bits. */
-const fixed8 = (n: number) => int16(Math.trunc(n * 256)) / 256;
+/** A multiplier as a clip keeps it, 256ths cut toward zero, in 16 bits. */
+const fixed8 = (n: number) => int16(integer(n * 256)) / 256;
 
-/** An offset as a clip keeps it: whole, 16 bits (-66682.5 is -1147). */
-const offset16 = (n: number) => int16(Math.floor(n));
+/** An offset as a clip keeps it, cut toward zero, in 16 bits: -66682.5 is -1146. */
+const offset16 = (n: number) => int16(integer(n));
+
+/**
+ * One colour transform's multiplier by that above it, and an offset through
+ * the two above it: products of whole 256ths shifted down, so toward the
+ * lower number where setting one cuts toward zero.
+ */
+const mulThrough = (mul: number, by: number) => int16(Math.floor(mul * by * 256)) / 256;
+const addThrough = (add: number, by: number, plus: number) => int16(Math.floor(add * by) + plus);
 
 /** A display object's colour transform as ColorTransform's eight values. */
 function colorArgs(d: DisplayObject): number[] {
@@ -676,7 +697,13 @@ function colorArgs(d: DisplayObject): number[] {
     : [1, 1, 1, 1, 0, 0, 0, 0];
 }
 
-/** `matrix` set on `d` where it has all six fields of its own: whole twips, as Flash keeps the translation. */
+/** A place in pixels as a clip keeps it, in whole twips cut toward zero, as `_x` is set. */
+const inTwips = (n: number) => integer(n * 20) / 20;
+
+/**
+ * `matrix` set on `d` where it has all six fields of its own, as Flash
+ * keeps them: the translation in twips, the rest in single precision.
+ */
 function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
   if (
     !(matrix instanceof avm1.Avm1Object) ||
@@ -686,7 +713,14 @@ function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
   }
 
   const [a, b, c, dd, tx, ty] = matrixOf(matrix, v);
-  d.setMatrix({ a, b, c, d: dd, tx: Math.round(tx * 20) / 20, ty: Math.round(ty * 20) / 20 });
+  d.setMatrix({
+    a: Math.fround(a),
+    b: Math.fround(b),
+    c: Math.fround(c),
+    d: Math.fround(dd),
+    tx: inTwips(tx),
+    ty: inTwips(ty),
+  });
   d.touch();
   d.invalidate(TRANSFORM);
 }
@@ -694,7 +728,7 @@ function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
 /**
  * A native ColorTransform's values set as `d`'s colour transform, as a
  * clip keeps them: the multipliers in 8.8 fixed point, the offsets whole,
- * each 16 bits, wrapped (the corpus's `transform`: -66682.5 is -1147).
+ * each 16 bits, wrapped.
  */
 function setDisplayColor(d: DisplayObject, color: Value): void {
   const c = colorValues(color);
@@ -722,12 +756,13 @@ function transformClass(host: GeomHost): Obj {
   const constr = realm.nativeClassOf(
     proto,
     (self, args) => {
-      // Of exactly one clip; otherwise `new` gives undefined.
-      if (args.length !== 1 || displayOf(args[0]) === null || transforms.has(args[0] as Obj)) {
+      // Of exactly one clip, one that is gone too; otherwise `new` gives undefined.
+      const face = args.length === 1 && args[0] instanceof avm1.Avm1Object ? args[0] : null;
+      if (face === null || face.display === null) {
         return undefined;
       }
 
-      transforms.set(self, args[0] as Obj);
+      transforms.set(self, face);
       return self;
     },
     () => undefined,
@@ -788,20 +823,26 @@ function transformClass(host: GeomHost): Obj {
         return undefined;
       }
 
-      // Each ancestor's applied after what is in it, each product kept as a clip keeps a
-      // colour transform (the corpus's `transform`).
-      let c = colorArgs(d);
-      for (let p = d.parent; p !== null; p = p.parent) {
-        const o = colorArgs(p);
+      // From the root down, as Flash multiplies them: each product is cut to a clip's 16 bits
+      // (the corpus's `transform`: -523 through 127.5 is -1147), so from three on the order tells.
+      const path: DisplayObject[] = [];
+      for (let p: DisplayObject | null = d; p !== null; p = p.parent) {
+        path.push(p);
+      }
+
+      let c = colorArgs(path[path.length - 1]);
+      for (let i = path.length - 2; i >= 0; i--) {
+        const o = c;
+        const own = colorArgs(path[i]);
         c = [
-          fixed8(c[0] * o[0]),
-          fixed8(c[1] * o[1]),
-          fixed8(c[2] * o[2]),
-          fixed8(c[3] * o[3]),
-          offset16(c[4] * o[0] + o[4]),
-          offset16(c[5] * o[1] + o[5]),
-          offset16(c[6] * o[2] + o[6]),
-          offset16(c[7] * o[3] + o[7]),
+          mulThrough(own[0], o[0]),
+          mulThrough(own[1], o[1]),
+          mulThrough(own[2], o[2]),
+          mulThrough(own[3], o[3]),
+          addThrough(own[4], o[0], o[4]),
+          addThrough(own[5], o[1], o[5]),
+          addThrough(own[6], o[2], o[6]),
+          addThrough(own[7], o[3], o[7]),
         ];
       }
 

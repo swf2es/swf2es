@@ -22,6 +22,7 @@
 // order of its adding, which for..in lists in, elements among the rest.
 import { lowerCase } from "./case.js";
 import { Avm1Throw } from "./errors.js";
+import { given, handlerBit, known } from "./handlers.js";
 import { ABSENT, type DisplayNative } from "./host.js";
 import { stringOf, toNumber, type Value } from "./values.js";
 
@@ -105,33 +106,8 @@ let resolvers = false;
 /** The sequence number the next property added takes. */
 let added = 0;
 
-/**
- * Names, folded, whose adding marks an object (Avm1Object.marked), as a
- * host asks (markNames), and their first characters in either case, which
- * most names added fail before they are folded.
- */
-const markedNames = new Set<string>();
-const markedFirsts = new Set<number>();
-
-/**
- * Mark from now on each object a property named `names` is added to, in
- * any case: so that a host that asks every object of a chain for those
- * names, as the pointer asks each clip for onPress and the rest, passes
- * by those never given one.
- */
-export function markNames(names: readonly string[]): void {
-  for (const name of names) {
-    const first = name.charCodeAt(0);
-    // Folding a first character outside ASCII can make one of another, which this would not see.
-    if (!(first < 0x80)) {
-      throw new Error(`markNames: ${name} does not begin in ASCII`);
-    }
-
-    markedNames.add(fold(name));
-    markedFirsts.add(fold(name[0]).charCodeAt(0));
-    markedFirsts.add(name[0].toUpperCase().charCodeAt(0));
-  }
-}
+/** Property.handler of an object's prototype, whose handlers its object has too. */
+const PROTO = -1;
 
 /** A property: a value, or a getter and maybe a setter (addProperty), and its attributes. */
 export class Property {
@@ -141,6 +117,8 @@ export class Property {
   calls = 0;
   /** When it was added: for..in lists an object's properties in this order, reversed. */
   seq = added++;
+  /** The bit of the handler its name names (handlers.ts), PROTO for its object's prototype, or 0. */
+  handler = 0;
 
   constructor(
     /** As it was first set, which for..in lists. */
@@ -270,8 +248,8 @@ export class Avm1Object {
   interfaces: Avm1Object[] | null = null;
   /** A display object's side, where it is a clip's, a button's or a text field's AVM1 object (host.ts). */
   display: DisplayNative | null = null;
-  /** Whether it has ever had a property named as markNames asks, in any case: it may have one still. */
-  marked = false;
+  /** The event handlers it was given and not had deleted, by their bits (handlers.ts). */
+  handlers = 0;
 
   /** An object whose `__proto__` is `proto`, or without one. */
   constructor(proto?: Value) {
@@ -352,6 +330,7 @@ export class Avm1Object {
       p.flags = flags;
       p.get = null;
       p.set = null;
+      this.wasSet(p, name);
       return p;
     }
 
@@ -377,12 +356,16 @@ export class Avm1Object {
     this.props.set(name, p);
     if (proto) {
       this.protoProp = p;
-    } else if (name.length === 9 && !resolvers && fold(name) === "__resolve") {
-      resolvers = true;
+      p.handler = PROTO;
+    } else {
+      p.handler = handlerBit(name);
+      if (name.length === 9 && !resolvers && fold(name) === "__resolve") {
+        resolvers = true;
+      }
     }
 
-    if (!this.marked && markedFirsts.has(name.charCodeAt(0)) && markedNames.has(fold(name))) {
-      this.marked = true;
+    if (p.handler !== 0) {
+      this.wasSet(p, name);
     }
 
     const folded = this.folded;
@@ -400,6 +383,28 @@ export class Avm1Object {
     }
 
     return p;
+  }
+
+  /**
+   * Its own property `p` was set, as `name`: a handler, or its prototype,
+   * whose handlers count as given now, as Flash looks for one there.
+   */
+  wasSet(p: Property, name: string): void {
+    const bit = name === p.name ? p.handler : handlerBit(name);
+    if (bit > 0) {
+      this.give(bit);
+    } else if (p.handler === PROTO && !known()) {
+      const proto = p.value;
+      if (proto instanceof Avm1Object && proto.display === null && handlersOf(proto) !== 0) {
+        given();
+      }
+    }
+  }
+
+  /** It was given the handler of `bit`. */
+  give(bit: number): void {
+    this.handlers |= bit;
+    given();
   }
 
   remove(p: Property): void {
@@ -602,6 +607,22 @@ export function invoke(
   on?: Avm1Object | null,
 ): Value {
   return fn instanceof Avm1Function ? fn.call(self, args, version, depth, on) : undefined;
+}
+
+/**
+ * The handlers `o` has, its own or a prototype's, by their bits, whether or
+ * not a SWF's version hides them or `__proto__`. A clip's reference, a
+ * button's or a field's is no prototype to Flash, and ends the chain.
+ */
+export function handlersOf(o: Avm1Object): number {
+  let bits = o.handlers;
+  let p = o.proto;
+  for (let depth = 1; p instanceof Avm1Object && p.display === null && depth < DEPTH; depth++) {
+    bits |= p.handlers;
+    p = p.proto;
+  }
+
+  return bits;
 }
 
 /** How far up its object's prototypes `get` found what it gave last, a getter's value too: 0 its own. */
@@ -867,10 +888,7 @@ function store(o: Avm1Object, name: string, value: Value, version: number, early
   if (own === undefined) {
     const v = virtual(o, name, version);
     if (v !== undefined) {
-      if (v.set !== null) {
-        callSetter(v, v.set, o, value, version);
-      }
-
+      setBy(v, o, name, value, version);
       return;
     }
   }
@@ -885,14 +903,37 @@ function store(o: Avm1Object, name: string, value: Value, version: number, early
     return;
   }
 
-  if (own.set !== null) {
-    callSetter(own, own.set, o, value, version);
+  if (own.get !== null) {
+    setBy(own, o, name, value, version);
   }
 
   // A value set over a builtin's shows it to every version; but adl's SWF 6 keeps bit 0x400.
   if ((own.flags & READ_ONLY) === 0) {
     own.value = value;
     own.flags &= version === 6 ? ~VERSION_BITS | 0x400 : ~VERSION_BITS;
+    // Most sets give no handler, nor a prototype, which this tells without reading the name; up to
+    // SWF 6 a set may spell it otherwise than its property.
+    if (own.handler !== 0 || (version < 7 && own.name !== name)) {
+      o.wasSet(own, name);
+    }
+  }
+}
+
+/**
+ * A set of `name` on `o` that is the getter's `p`: its setter called, if it
+ * has one. The handler counts as given, once the setter has run or thrown,
+ * though nothing is stored (Flash Player 32).
+ */
+function setBy(p: Property, o: Avm1Object, name: string, value: Value, version: number): void {
+  try {
+    if (p.set !== null) {
+      callSetter(p, p.set, o, value, version);
+    }
+  } finally {
+    const bit = handlerBit(name);
+    if (bit !== 0) {
+      o.give(bit);
+    }
   }
 }
 
@@ -1082,6 +1123,16 @@ export function removeOwn(o: Avm1Object, name: string, version: number): boolean
   }
 
   o.remove(own);
+  // By the name that deleted it: up to SWF 6 `delete o.OnPress` leaves the handler counted, and
+  // a clip remembering it. A prototype's no longer counts for a clip whose own is deleted.
+  const bit = handlerBit(name);
+  if (bit !== 0) {
+    o.handlers &= ~bit;
+    if (o.display !== null) {
+      o.display.remembered &= ~bit;
+    }
+  }
+
   o.watchers?.changed?.(name);
   return true;
 }

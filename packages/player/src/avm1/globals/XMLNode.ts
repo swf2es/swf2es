@@ -26,6 +26,8 @@ export class XmlNode {
    * and what makes a child's object for it.
    */
   childNodes: { array: Obj; objectOf: (node: XmlNode, version: number) => Obj } | null = null;
+  /** Its `namespaceURI` once a script has read it, which Flash keeps until the node is renamed. */
+  namespaceURI: string | null = null;
   /** A document's root's XML declaration and DOCTYPE, which its toString writes first. */
   xmlDecl: string | null = null;
   docTypeDecl: string | null = null;
@@ -201,25 +203,34 @@ export class XmlNode {
   }
 
   /**
-   * The URI an `xmlns` attribute of it or an ancestor gives `prefix`, the
-   * nearest first; the empty prefix takes any `xmlns` attribute.
+   * The URI it or an ancestor declares for `prefix`, the nearest one's
+   * first; an empty one, which hides those further out, is null as none is.
    */
-  namespaceOf(prefix: string, version: number): Value | null {
+  namespaceOf(prefix: string, version: number): string | null {
     for (const node of this.ancestors()) {
-      for (const key of node.attributeNames(version)) {
-        if (!key.startsWith("xmlns")) {
-          continue;
-        }
-
-        const rest = key.slice(5);
-        if (prefix === "" || (rest.startsWith(":") && rest.slice(1) === prefix)) {
-          return avm1.get(node.attributes, key, version);
+      for (const name of node.attributeNames(version)) {
+        if (declaredPrefix(name) === prefix) {
+          return avm1.stringOf(avm1.get(node.attributes, name, version), version) || null;
         }
       }
     }
 
     return null;
   }
+}
+
+/**
+ * The prefix an attribute of this name declares a namespace for, "" for
+ * the default namespace, null for an attribute that declares none. Flash
+ * compares a name with `xmlns` as far as the shorter of them goes, so
+ * `xml`, `xmlnsx` and `xmlns:` declare the default one too.
+ */
+function declaredPrefix(name: string): string | null {
+  if (name.length > 6 && name.startsWith("xmlns:")) {
+    return name.slice(6);
+  }
+
+  return name !== "" && (name.startsWith("xmlns") || "xmlns".startsWith(name)) ? "" : null;
 }
 
 /** `from`'s attributes on `to`, in the same for..in order. */
@@ -423,25 +434,28 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
   });
   method("getNamespaceForPrefix", (self, args, v) => {
     const node = nodes.get(self);
-    if (node === undefined || args.length === 0) {
+    if (node === undefined) {
       return undefined;
     }
 
-    return node.namespaceOf(avm1.stringOf(args[0], v), v);
+    return args[0] === undefined ? null : node.namespaceOf(avm1.stringOf(args[0], v), v);
   });
   method("getPrefixForNamespace", (self, args, v) => {
     const node = nodes.get(self);
-    if (node === undefined || args.length === 0) {
+    if (node === undefined) {
       return undefined;
+    }
+
+    if (args[0] === undefined) {
+      return null;
     }
 
     const uri = avm1.stringOf(args[0], v);
     for (const ancestor of node.ancestors()) {
-      for (const key of ancestor.attributeNames(v)) {
-        const value = avm1.stringOf(avm1.get(ancestor.attributes, key, v), v);
-        if (value === uri && key.startsWith("xmlns")) {
-          const rest = key.slice(5);
-          return rest.startsWith(":") ? rest.slice(1) : "";
+      for (const name of ancestor.attributeNames(v)) {
+        const prefix = declaredPrefix(name);
+        if (prefix !== null && avm1.stringOf(avm1.get(ancestor.attributes, name, v), v) === uri) {
+          return prefix;
         }
       }
     }
@@ -465,6 +479,7 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
   const setValue = (node: XmlNode, value: Value, v: number) => {
     if (value !== undefined) {
       node.value = avm1.stringOf(value, v);
+      node.namespaceURI = null;
     }
   };
   property("nodeName", (node) => (node.type === ELEMENT_NODE ? node.value : null), setValue);
@@ -498,7 +513,8 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
 
     const colon = name.indexOf(":");
     const prefix = colon >= 0 && colon + 1 < name.length ? name.slice(0, colon) : "";
-    return node.namespaceOf(prefix, v) ?? "";
+    node.namespaceURI ??= node.namespaceOf(prefix, v) ?? "";
+    return node.namespaceURI;
   });
 
   return { constr, proto, nodeOf, objectOf, bind, documents: new WeakSet() };

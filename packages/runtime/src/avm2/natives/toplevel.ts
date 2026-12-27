@@ -6,7 +6,7 @@ import type { ClassHook } from "../hooks.js";
 import { formatClassName } from "../names.js";
 import { errorMessages } from "../player-messages.js";
 import type { Runtime } from "../runtime.js";
-import { type Natives, plain } from "./define.js";
+import type { Natives } from "./define.js";
 import { qualifiedClassName } from "./object.js";
 
 /** A String argument as avmplus has it: null, as undefined coerced to String is, as "null". */
@@ -104,9 +104,10 @@ export const toplevelNatives: Natives = {
     return base ? formatClassName(base.$it.name) : null;
   },
 
-  // As Toplevel::bugzilla: the bug fixes the builtins' AS3 asks about, all
-  // in effect at the latest SWF version, as avmshell runs.
-  bugzilla: plain((n: number) => n === 504525 || n === 574600 || n === 661330),
+  // As Toplevel::bugzilla, the fixes the builtins' AS3 asks about: SWF 10's Vector.concat adds
+  // its vectors in reverse, while Flash's Vector.map answers at any version.
+  bugzilla: (rt) => (n: number) =>
+    n === 504525 ? !rt.reversesConcat : n === 574600 || n === 661330,
 
   // Error
   // Error.throwError fills in the template's %n: in debugger mode it has some.
@@ -143,6 +144,14 @@ const constructs: ClassHook = { call: (rt, cls, args) => rt.constructClass(cls, 
  */
 const errorClass: ClassHook = {
   ...constructs,
+  // Error.prototype is an Error: its name and message are slots, which no subclass's prototype
+  // inherits and no for-in finds. Without its JavaScript error, whose stack would keep alive,
+  // for good, whatever ran as the class was first used.
+  prototype: (_rt, cls) => {
+    const prototype = cls.$it.instance();
+    delete prototype.$jsError;
+    return prototype;
+  },
   create: (traits, rt) => {
     const o = Object.create(traits.proto);
     // V8 keeps 10 frames, and the runtime's own take most of those before the first AS3 one.
@@ -151,7 +160,7 @@ const errorClass: ClassHook = {
     const engine = Error as ErrorConstructor & { stackTraceLimit?: number };
     const limit = engine.stackTraceLimit;
     engine.stackTraceLimit = rt.debugger ? 192 : 48;
-    Object.defineProperty(o, "$jsError", { value: new Error() });
+    Object.defineProperty(o, "$jsError", { value: new Error(), configurable: true });
     engine.stackTraceLimit = limit;
     return o;
   },

@@ -177,6 +177,7 @@ function clipsOf(
   clips: [id: number, className: string | null, frames: Uint8Array[][]][],
   frames: Uint8Array[][],
   version = 30,
+  characters: Uint8Array[] = [],
 ): Uint8Array {
   const shown = (list: Uint8Array[][]) => list.flatMap((tags) => [...tags, w.showFrame()]);
   return w.swf({
@@ -187,6 +188,7 @@ function clipsOf(
     frameCount: frames.length,
     tags: [
       w.fileAttributes(true),
+      ...characters,
       ...clips.map(([id, , list]) => w.sprite(id, list.length, [...shown(list), w.end()])),
       w.doAbc(abc),
       w.symbolClass([
@@ -201,6 +203,41 @@ function clipsOf(
 
 const named = (depth: number, character: number, name: string) =>
   w.place({ depth, character, name });
+
+/** Clips with tags after their last ShowFrame, without, and of no ShowFrame, on a root's second frame (PastLastFrame.as). */
+function pastLastFrame(abc: Uint8Array, version: number): Uint8Array {
+  const shown = (count: number) =>
+    Array.from({ length: count }, (_, i) => [
+      w.frameLabel(`on${i + 1}`),
+      w.place({ depth: i + 1, character: 1 }),
+      w.showFrame(),
+    ]).flat();
+  const label = w.frameLabel("past");
+  const place = w.place({ depth: 9, character: 1 });
+  const classes = ["Ended", "Trailing", "Labelled", "One", "None"];
+  return w.swf({
+    version,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 2,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.sprite(2, 3, [...shown(3), w.end()]),
+      w.sprite(3, 3, [...shown(3), label, place, w.end()]),
+      w.sprite(4, 3, [...shown(3), label, w.end()]),
+      w.sprite(5, 1, [...shown(1), label, place, w.end()]),
+      w.sprite(6, 3, [label, place, w.end()]),
+      w.doAbc(abc),
+      w.symbolClass([[0, "Main"], ...classes.map((name, i): [number, string] => [i + 2, name])]),
+      w.showFrame(),
+      ...classes.map((_, i) => w.place({ depth: i + 1, character: i + 2 })),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
 
 // Three holders of a child each that goes elsewhere as it is told it is on the stage, one on
 // their first frame, the last of its children, and one on their third.
@@ -310,6 +347,173 @@ function childErrors(abc: Uint8Array): Uint8Array {
         named(7, 8, "sent"),
         named(8, 2, "last"),
       ],
+    ],
+  );
+}
+
+/** Clips of four frames, named after what their second frame's script does as it throws (ScriptErrors.as). */
+function scriptErrors(abc: Uint8Array): Uint8Array {
+  const names = ["throws", "plays", "goes", "lands", "calls", "heard", "idle"];
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Thrower", [[], [], [], []]],
+    ],
+    [names.map((name, i) => named(i + 1, 2, name)), []],
+  );
+}
+
+/** Two clips of five frames, one with a third like them on its later frames (GotoNested.as). */
+function gotoNested(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, "Traced", [[], [], [], [], []]],
+      [2, "Traced", [[], [named(1, 1, "inside")], [], [], []]],
+    ],
+    [[named(1, 2, "a"), named(2, 1, "b")]],
+  );
+}
+
+/** Clips whose second frames place others, one of three and more on its third, one below it (GotoWhileMade.as). */
+function gotoWhileMade(abc: Uint8Array): Uint8Array {
+  const three = [named(1, 1, "one"), named(2, 1, "two"), named(3, 1, "three")];
+  return clipsOf(
+    abc,
+    [
+      [1, "Kid", [[]]],
+      [2, null, [[], three, [named(4, 1, "four")]]],
+      [3, null, [[], [named(1, 1, "other")]]],
+    ],
+    [[named(1, 3, "low"), named(2, 2, "a"), named(3, 3, "b")]],
+  );
+}
+
+/** Three clips whose later frames place others, in a SWF of version 9 (GotoLater.as). */
+function gotoLater(abc: Uint8Array): Uint8Array {
+  const two = [named(1, 1, "one"), named(2, 1, "two")];
+  return clipsOf(
+    abc,
+    [
+      [1, "Kid", [[]]],
+      [2, null, [[], two, [named(3, 1, "three")]]],
+      [3, null, [[], [named(1, 1, "other")], []]],
+      [4, null, [[], [named(1, 1, "under")]]],
+    ],
+    [[named(1, 4, "low"), named(2, 2, "a"), named(3, 3, "b")]],
+    9,
+  );
+}
+
+/** A clip whose places and moves name its children (ChildNames.as). */
+function childNames(abc: Uint8Array, version: number): Uint8Array {
+  const move = (name: string, character?: number) =>
+    w.place({ depth: 1, move: true, name, character });
+  const off = w.remove(1);
+  return clipsOf(
+    abc,
+    [
+      [2, "Kid", [[]]],
+      [3, null, [[]]],
+      [
+        4,
+        null,
+        [
+          [],
+          [named(1, 2, "a")],
+          [move("b")],
+          [off, named(1, 2, "c")],
+          [off],
+          [named(1, 2, "d")],
+          [off, named(1, 1, "e")],
+          [move("f")],
+          [off, named(1, 2, "g")],
+          [move("h", 3)],
+          [off, w.place({ depth: 1, character: 2 })],
+          [move("i")],
+        ],
+      ],
+    ],
+    [[named(1, 4, "clip")]],
+    version,
+    [
+      w.shape({
+        id: 1,
+        bounds: [0, 200, 0, 200],
+        fills: [0xffff0000],
+        paths: [
+          {
+            fill1: 1,
+            commands: [
+              { move: [0, 0] },
+              { line: [200, 0] },
+              { line: [200, 200] },
+              { line: [0, 0] },
+            ],
+          },
+        ],
+      }),
+    ],
+  );
+}
+
+/** A root of three frames whose header says one, and clips whose headers are wrong too (FrameCounts.as). */
+function frameCounts(abc: Uint8Array): Uint8Array {
+  const shown = (count: number) =>
+    Array.from({ length: count }, (_, i) => [
+      w.place({ depth: i + 1, character: 1 }),
+      w.showFrame(),
+    ]).flat();
+  return w.swf({
+    version: 30,
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.sprite(1, 1, [w.showFrame(), w.end()]),
+      w.sprite(2, 2, [...shown(4), w.end()]),
+      w.sprite(3, 0, [...shown(3), w.end()]),
+      w.sprite(4, 6, [...shown(3), w.end()]),
+      w.sprite(5, 0, [w.place({ depth: 1, character: 1 }), w.end()]),
+      w.doAbc(abc),
+      w.symbolClass([[0, "Main"]]),
+      named(1, 2, "few"),
+      named(2, 3, "zero"),
+      named(3, 4, "many"),
+      named(4, 5, "bare"),
+      w.showFrame(),
+      named(5, 1, "second"),
+      w.showFrame(),
+      named(6, 1, "third"),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** Clips that leave the display list as they are put there, on the first frame and later ones (SelfRemoved.as). */
+function selfRemoved(abc: Uint8Array): Uint8Array {
+  return clipsOf(
+    abc,
+    [
+      [1, null, [[]]],
+      [2, "Leaver", [[], [named(1, 1, "inside")], []]],
+    ],
+    [
+      [named(1, 2, "made1")],
+      [],
+      [],
+      [named(2, 2, "made2")],
+      [],
+      [],
+      [named(3, 2, "added")],
+      [],
+      [],
+      [named(4, 2, "addedToStage")],
+      ...Array.from({ length: 12 }, () => []),
     ],
   );
 }
@@ -2612,6 +2816,105 @@ export const timelineCases: PlayerCase[] = [
     swf: childErrors,
     script: "ChildErrors",
     frames: 10,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "script-errors",
+    swf: scriptErrors,
+    script: "ScriptErrors",
+    // Flash's harness counts the EXIT_FRAMEs of the gotos' frames.
+    frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "goto-nested",
+    swf: gotoNested,
+    script: "GotoNested",
+    frames: 30,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "goto-while-made",
+    swf: gotoWhileMade,
+    script: "GotoWhileMade",
+    frames: 40,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "frame-counts",
+    swf: frameCounts,
+    script: "FrameCounts",
+    // The goto cycles' EXIT_FRAMEs count as frames to Flash's harness.
+    frames: 50,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "goto-later-9",
+    swf: gotoLater,
+    script: "GotoLater",
+    frames: 32,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `child-names-${version}`,
+      swf: (abc) => childNames(abc, version),
+      script: "ChildNames",
+      // Flash's harness counts the EXIT_FRAMEs of the gotos, which version 9 has none of.
+      frames: version === 9 ? 14 : 28,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  ...[9, 30].map(
+    (version): PlayerCase => ({
+      name: `past-last-frame-${version}`,
+      swf: (abc) => pastLastFrame(abc, version),
+      script: "PastLastFrame",
+      // Flash's harness counts the EXIT_FRAMEs of the gotos, which version 9 has none of.
+      frames: version === 9 ? 20 : 110,
+      capture: [],
+      tolerance: 0,
+      maxOutliers: 0,
+      root: true,
+    }),
+  ),
+  {
+    name: "goto-twice-9",
+    swf: (abc) =>
+      clipsOf(abc, [[1, null, [[], [], []]]], [[named(1, 1, "a"), named(2, 1, "b")]], 9),
+    script: "GotoTwice",
+    frames: 20,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    name: "self-removed",
+    swf: selfRemoved,
+    script: "SelfRemoved",
+    frames: 16,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

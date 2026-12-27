@@ -174,6 +174,10 @@ pub const MethodEmitter = struct {
     /// Whether the method reads or writes a ByteArray's bytes in place, in
     /// the temporaries `$y`, `$p`, `$q` and `$v`.
     bytesInPlace: bool = false,
+    /// Whether the method reads a name's cache at a site, its entry in the temporary `$e`.
+    readsEntries: bool = false,
+    /// How many loops the code being written is in; the dispatcher is one.
+    loops: u32 = 0,
     /// The method's entry for bound calls, if it has one.
     bound: BoundEntry = .none,
     /// The functions the method creates, in pairs with their scope chains' indices.
@@ -377,6 +381,8 @@ pub const MethodEmitter = struct {
         self.usesSup = false;
         self.constructsInPlace = false;
         self.bytesInPlace = false;
+        self.readsEntries = false;
+        self.loops = 0;
         try self.prologue(m, global, flags);
         // A method that sets the default XML namespace gives its caller's
         // back when it returns or throws.
@@ -425,6 +431,7 @@ pub const MethodEmitter = struct {
             self.map.truncate(marks);
         }
 
+        self.loops = 1;
         if (handled) {
             try out.text("let b = 0, t = 0;\nfor (;;) try { switch (b) {\n");
         } else {
@@ -476,14 +483,15 @@ pub const MethodEmitter = struct {
 
     /// The checks on entry, written first in the method once its code shows
     /// which it needs (method.ts tells which), and before them the
-    /// temporaries of the classes it constructs in place, and of the
-    /// ByteArrays it reads and writes in place.
+    /// temporaries of the classes it constructs in place, of the ByteArrays
+    /// it reads and writes in place, and of the names it looks up in loops.
     pub fn checkEntry(self: *MethodEmitter) Error!void {
         const temporaries: []const u8 = if (self.constructsInPlace) "var $c, $o;\n" else "";
         const bytes: []const u8 = if (self.bytesInPlace) "var $y, $p, $q, $v;\n" else "";
+        const cached: []const u8 = if (self.readsEntries) "var $e;\n" else "";
         // A method with an entry for bound calls leaves the count to that entry.
         const entry = try self.entryCheck(if (self.bound != .none) "" else self.argsTest);
-        const check = try std.mem.concat(self.gpa, u8, &.{ temporaries, bytes, entry });
+        const check = try std.mem.concat(self.gpa, u8, &.{ temporaries, bytes, cached, entry });
         if (check.len == 0) {
             return;
         }

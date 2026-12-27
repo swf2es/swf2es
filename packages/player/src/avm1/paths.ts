@@ -95,6 +95,19 @@ export function childByName(
     return null;
   }
 
+  if (accept === undefined && d.names?.caseSensitive === caseSensitive) {
+    return d.names.find(name);
+  }
+
+  return search(d, name, caseSensitive, accept);
+}
+
+function search(
+  d: Container,
+  name: string,
+  caseSensitive: boolean,
+  accept?: (d: DisplayObject) => boolean,
+): DisplayObject | null {
   // An object without a name, a shape's, has none to find it by. Folding
   // keeps a name's length, so a name of another length is passed by
   // unfolded: `_x` read on a clip asks each of its children.
@@ -114,10 +127,138 @@ export function childByName(
   return null;
 }
 
+/** How many children have a name, and the first of them in render order; null until it is looked for. */
+interface Named {
+  count: number;
+  first: DisplayObject | null;
+  /** Whether a path that ends in it does not read it as one name, for a `.`, `/` or `:` in it. */
+  readonly parted: boolean;
+}
+
+/**
+ * The names a container's children have, kept from when AVM1 first asks
+ * (Container.names) and told of each child put, taken, moved and renamed:
+ * whether a clip is the one its name finds is asked at each call that takes
+ * it by its path, and a search each time would be a list's length long.
+ * Mostly each child has a name of its own, and which is first then never
+ * changes, however a game sorts them by depth.
+ */
+export class ChildNames {
+  /** By name as written and, up to SWF 6, as folded: names that differ only in case share an entry. */
+  private readonly named = new Map<string, Named>();
+  /** How many names more than one child has. */
+  private shared = 0;
+  /** The entries at which those of no child are dropped, as names come and go. */
+  private limit: number;
+
+  constructor(
+    private readonly parent: Container,
+    readonly caseSensitive: boolean,
+  ) {
+    const { children } = parent;
+    this.limit = 2 * children.length + 64;
+    for (let i = 0; i < children.length; i++) {
+      this.put(children[i]);
+    }
+  }
+
+  /** `child` is on the list, or on it by another name. */
+  put(child: DisplayObject): void {
+    if (child.name === "") {
+      return;
+    }
+
+    const named = this.named.get(child.name) ?? this.enter(child.name);
+    named.count++;
+    named.first = named.count === 1 ? child : null;
+    if (named.count === 2) {
+      this.shared++;
+    }
+  }
+
+  /** `child` is off the list, or about to have another name. */
+  take(child: DisplayObject): void {
+    const named = this.named.get(child.name);
+    if (named === undefined) {
+      return;
+    }
+
+    named.count--;
+    named.first = null;
+    if (named.count === 1) {
+      this.shared--;
+    }
+  }
+
+  /** `child` is at another place in the list. Whether its name may find another child by now. */
+  moved(child: DisplayObject): boolean {
+    if (this.shared === 0) {
+      return false;
+    }
+
+    const named = this.named.get(child.name);
+    if (named === undefined || named.count === 1) {
+      return false;
+    }
+
+    named.first = null;
+    return true;
+  }
+
+  /** The child `name` finds, as childByName; null for none. */
+  find(name: string): DisplayObject | null {
+    const named =
+      this.named.get(name) ?? (this.caseSensitive ? undefined : this.named.get(avm1.fold(name)));
+    if (named === undefined || named.count === 0) {
+      return null;
+    }
+
+    named.first ??= search(this.parent, name, this.caseSensitive);
+    return named.first;
+  }
+
+  /** The child that the path of `child`, one of them, finds; null where that takes reading the path. */
+  at(child: DisplayObject): DisplayObject | null {
+    const named = this.named.get(child.name);
+    if (named === undefined || named.parted) {
+      return null;
+    }
+
+    named.first ??= search(this.parent, child.name, this.caseSensitive);
+    return named.first;
+  }
+
+  private enter(name: string): Named {
+    if (this.named.size >= this.limit) {
+      for (const [key, { count }] of this.named) {
+        if (count === 0) {
+          this.named.delete(key);
+        }
+      }
+
+      this.limit = 2 * this.named.size + 64;
+    }
+
+    const key = this.caseSensitive ? name : avm1.fold(name);
+    let named = this.named.get(key);
+    if (named === undefined) {
+      named = { count: 0, first: null, parted: /[./:]/.test(name) };
+      this.named.set(key, named);
+    }
+
+    if (key !== name) {
+      this.named.set(name, named);
+    }
+
+    return named;
+  }
+}
+
 /**
  * The display object at a dot path, `_level0.a.b`, as a clip's reference
  * finds it again: names from the level, each a child, or from `_root` in
- * a `hosted` movie (pathOf). Null where none is.
+ * a `hosted` movie (pathOf). Null where none is. Two dots or more after a
+ * name are that name's, with all that comes after them (Flash Player 32).
  */
 export function atPath(
   path: string,
@@ -125,7 +266,10 @@ export function atPath(
   caseSensitive: boolean,
   hosted = false,
 ): DisplayObject | null {
-  const parts = path.split(".");
+  const dots = /[^.]\.\./.exec(path);
+  const last = dots === null ? -1 : path.lastIndexOf(".", dots.index);
+  const parts =
+    last < 0 ? path.split(".") : [...path.slice(0, last).split("."), path.slice(last + 1)];
   const match = hosted ? /^_root$/.exec(parts[0]) : /^_level(-?\d+)$/.exec(parts[0]);
   if (match === null) {
     return null;

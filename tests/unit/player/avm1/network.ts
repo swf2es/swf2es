@@ -35,18 +35,25 @@ export async function play(
   version = 8,
   placed: Uint8Array[] = [],
 ): Promise<Played> {
-  const swf = w.swf({
+  return playSwf(frames(version, [[...placed, actions(source, version)]]), options);
+}
+
+/** `source` as a DoAction tag of a SWF of `version`. */
+export const actions = (source: string, version: number): Uint8Array =>
+  w.doAction([...script(source, version)(flashAssembler()).end().bytes()]);
+
+/** A SWF of `version` of these frames, each its tags. */
+export const frames = (version: number, tags: Uint8Array[][]): Uint8Array =>
+  w.swf({
     version,
     width: 10,
     height: 10,
-    frameCount: 1,
-    tags: [
-      ...placed,
-      w.doAction([...script(source, version)(flashAssembler()).end().bytes()]),
-      w.showFrame(),
-      w.end(),
-    ],
+    frameCount: tags.length,
+    tags: [...tags.flatMap((f) => [...f, w.showFrame()]), w.end()],
   });
+
+/** A SWF played as `play` plays its script's. */
+export async function playSwf(swf: Uint8Array, options: Avm1Options = {}): Promise<Played> {
   const lines: string[] = [];
   const errors: unknown[] = [];
   const avm1 = new Avm1(codegen, {

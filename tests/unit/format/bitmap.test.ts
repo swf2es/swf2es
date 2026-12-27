@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
   type Bitmap,
   decodeLossless,
+  imageAlpha,
+  imageFile,
   readBitmap,
   readSwf,
   zlibCompress,
@@ -168,7 +170,7 @@ test("a JPEG reaches the decoder whole: stray markers dropped, tables spliced in
   const whole = [0xff, 0xd8, ...dqt, ...sos];
   for (const b of [prefixed, spliced]) {
     assert.equal(b.type, "image");
-    assert.deepEqual(b.type === "image" && [b.format, [...b.data]], ["jpeg", whole]);
+    assert.deepEqual(b.type === "image" && [b.format, [...imageFile(b)]], ["jpeg", whole]);
   }
 });
 
@@ -186,14 +188,38 @@ test("DefineBitsJPEG3's alpha is a JPEG's alone; JPEG4's is none", () => {
     ),
     w.tag(21, Uint8Array.from([...u16(4), 0x47, 0x49, 0x46, 0x38, 0x39, 0x61]), true),
   );
-  assert.deepEqual(j3.type === "image" && [j3.format, [...(j3.alpha ?? [])], j3.opaque], [
+  assert.deepEqual(j3.type === "image" && [j3.format, [...(imageAlpha(j3) ?? [])], j3.opaque], [
     "jpeg",
     [1, 2, 3],
     false,
   ]);
-  assert.deepEqual(p3.type === "image" && [p3.format, p3.alpha, [...p3.data]], ["png", null, png]);
-  assert.deepEqual(j4.type === "image" && [j4.alpha, j4.opaque], [null, true]);
+  assert.deepEqual(p3.type === "image" && [p3.format, imageAlpha(p3), [...imageFile(p3)]], [
+    "png",
+    null,
+    png,
+  ]);
+  assert.deepEqual(j4.type === "image" && [imageAlpha(j4), j4.opaque], [null, true]);
   assert.equal(gif.type === "image" && gif.format, "gif");
+});
+
+test("an image is its tag's bytes alone, its file and its alpha made as they are asked for", () => {
+  const jpeg = [0xff, 0xd8, 0xff, 0xda, 0, 2, 9, 0xff, 0xd9];
+  const alphas = [zlib([1, 2, 3]), [1, 2, 3, 4, 5]];
+  const [good, corrupt] = bitmaps(
+    ...alphas.map((alpha, i) =>
+      w.tag(35, Uint8Array.from([...u16(i), ...u32(jpeg.length), ...jpeg, ...alpha]), true),
+    ),
+  );
+  assert.ok(good.type === "image" && corrupt.type === "image");
+  assert.deepEqual([[...good.data], [...(good.alphaData ?? [])]], [jpeg, alphas[0]]);
+  assert.equal(good.data.buffer, good.alphaData?.buffer, "views of the SWF");
+  assert.deepEqual([...imageFile(good)], jpeg);
+  assert.deepEqual([...(imageAlpha(good) ?? [])], [1, 2, 3]);
+
+  // Corrupt, the alpha throws where it is asked for, for who decodes the image to take it for
+  // one Flash cannot read; copying the definition throws nothing.
+  assert.deepEqual([...imageFile(structuredClone(corrupt))], jpeg);
+  assert.throws(() => imageAlpha(corrupt));
 });
 
 test("DefineBitsJPEG3 PNG/GIF and DefineBitsJPEG4 ignore corrupt or missing alpha streams", () => {
@@ -212,24 +238,26 @@ test("DefineBitsJPEG3 PNG/GIF and DefineBitsJPEG4 ignore corrupt or missing alph
     ),
     w.tag(90, Uint8Array.from([...u16(5), ...u32(jpeg.length), ...u16(0x100), ...jpeg]), true),
   );
-  assert.deepEqual(pngGarbage.type === "image" && [pngGarbage.format, pngGarbage.alpha], [
+  assert.deepEqual(pngGarbage.type === "image" && [pngGarbage.format, imageAlpha(pngGarbage)], [
     "png",
     null,
   ]);
-  assert.deepEqual(pngEmpty.type === "image" && [pngEmpty.format, pngEmpty.alpha], ["png", null]);
-  assert.deepEqual(gifGarbage.type === "image" && [gifGarbage.format, gifGarbage.alpha], [
+  assert.deepEqual(pngEmpty.type === "image" && [pngEmpty.format, imageAlpha(pngEmpty)], [
+    "png",
+    null,
+  ]);
+  assert.deepEqual(gifGarbage.type === "image" && [gifGarbage.format, imageAlpha(gifGarbage)], [
     "gif",
     null,
   ]);
   assert.deepEqual(
-    j4Garbage.type === "image" && [j4Garbage.format, j4Garbage.alpha, j4Garbage.opaque],
+    j4Garbage.type === "image" && [j4Garbage.format, imageAlpha(j4Garbage), j4Garbage.opaque],
     ["jpeg", null, true],
   );
-  assert.deepEqual(j4Empty.type === "image" && [j4Empty.format, j4Empty.alpha, j4Empty.opaque], [
-    "jpeg",
-    null,
-    true,
-  ]);
+  assert.deepEqual(
+    j4Empty.type === "image" && [j4Empty.format, imageAlpha(j4Empty), j4Empty.opaque],
+    ["jpeg", null, true],
+  );
 });
 
 test("lossless bitmaps cap output at 1 GiB and stop inflating at maxBytes", () => {

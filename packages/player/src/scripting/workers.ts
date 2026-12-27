@@ -13,6 +13,7 @@
 // shared properties and of a channel's queue, and what one side sets or
 // sends reaches the other between its frames.
 import { avm2 } from "@swf2es/runtime";
+import { decodeAtUse } from "../bitmap/images.js";
 import type { WorkerHost, WorkerThread } from "../hosts.js";
 import type { Scripting } from "../scripting.js";
 import type {
@@ -274,6 +275,7 @@ export class Workers {
           base: this.s.base,
           sandboxType: backgroundSandbox(this.s.sandboxType),
           air: this.s.air,
+          imageDecoding: this.s.decodeImage === decodeAtUse ? "first-use" : "load",
           libraries: this.libraries,
           imports: this.s.imports.handed(),
           shared,

@@ -575,8 +575,9 @@ function boundsInThrough(
 }
 
 /**
- * Whether the point (x, y) is within `d`'s bounds, or, for `shape`, on what
- * it or its children draw. The point is in the main root's space, as Flash
+ * Whether the point (x, y) is within `d`'s own bounds, or, for `shape`, on
+ * what it or its children draw; a script's test by bounds is hitsBox. The
+ * point is in the main root's space, as Flash
  * has it (the corpus's `displayobject_hittestpoint_root`): moving the root
  * moves nothing under the point, moving a loaded SWF's root does. The
  * shape test asks for a root above `d`, the bounds test does not, and
@@ -1653,19 +1654,4 @@ function nearPolyline(points: number[], px: number, py: number, half: number, li
  */
 export function shownBounds(d: DisplayObject): Rect | null {
   return d.scroll ?? reportedBounds(d, true);
-}
-
-/** Whether the two objects' bounds in the stage's space overlap. */
-export function hitsObject(
-  a: DisplayObject,
-  b: DisplayObject,
-  stage: DisplayObject | null,
-): boolean {
-  const ra = shownBounds(a);
-  const rb = shownBounds(b);
-  if (!ra || !rb) {
-    return false;
-  }
-
-  return overlaps(transformRect(ra, toStage(a, stage)), transformRect(rb, toStage(b, stage)));
 }

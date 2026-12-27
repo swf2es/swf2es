@@ -147,10 +147,15 @@ interface Entry {
   name: string;
   /** What it was last read or written as. */
   saved: Uint8Array;
-  /** Whether it is a loaded child's default save. */
-  childDefault: boolean;
-  /** Whether it may fall back to its loader's save now. */
+  /** Whether it is a loaded child's own save, asked for by default or by the child's path. */
+  childOwn: boolean;
+  /** Whether that save may fall back to its loader's now. */
   migrates: boolean;
+  /**
+   * Whether it was asked for by a path alone and not cleared since: a default
+   * lookup, which knows of older keys, may still find what that one did not.
+   */
+  byPath: boolean;
   /**
    * Finds its save, throwing where storage does; null once storage has told
    * what the save is, or that there is none.
@@ -279,20 +284,18 @@ export function sharedObjectClass(host: SharedObjectHost): {
       }
 
       const known = open.get(key);
-      if (known) {
+      if (known && (explicitPath || !known.byPath)) {
         readSave(known, v);
         return known.o;
       }
 
-      const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
-      avm1.nativeObjects.add(o);
-      // Only a same-origin child's default save can fall back to its loader's key now. Whether
+      // Only a same-origin child's own save can fall back to its loader's key now. Whether
       // a child is same-origin is its loader's to decide, so any child's clear marks its key
       // (a same-origin loader may open it later), but only one that may fall back marks it
-      // as it writes.
-      const childDefault = !explicitPath && currentUrl !== host.url;
+      // as it writes. The key is the child's however the script named it.
+      const childOwn = path === own && currentUrl !== host.url;
       let mainUrl: URL | null = null;
-      if (childDefault) {
+      if (childOwn) {
         try {
           const main = new URL(host.url, "file:///");
           mainUrl = sameOrigin(main, url) ? main : null;
@@ -327,8 +330,13 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
         // Same-origin child SWFs loaded via loadMovie previously wrote default saves under
         // the main SWF's path; read that own-path save as a fallback until the child writes
-        // or clears its own key, never "/" or directories.
-        if (stored === null && mainUrl !== null && host.storage.get(key + MIGRATED_KEY) === null) {
+        // or clears its own key, never "/" or directories, nor for the child's path given.
+        if (
+          stored === null &&
+          !explicitPath &&
+          mainUrl !== null &&
+          host.storage.get(key + MIGRATED_KEY) === null
+        ) {
           const mainOwn = mainUrl.pathname.endsWith("/")
             ? `${mainUrl.pathname}[swf]`
             : mainUrl.pathname;
@@ -367,6 +375,19 @@ export function sharedObjectClass(host: SharedObjectHost): {
         return stored;
       };
 
+      // Asked for by its path before, and now by default for the first time.
+      if (known) {
+        known.byPath = false;
+        if (known.unread !== null || (known.saved.length === 0 && !changed(known, v))) {
+          known.unread = find;
+        }
+
+        readSave(known, v);
+        return known.o;
+      }
+
+      const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
+      avm1.nativeObjects.add(o);
       const data = realm.newObject(v);
       // Read-only, as Flash's: a script that sets it leaves the data as it was.
       o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
@@ -374,8 +395,9 @@ export function sharedObjectClass(host: SharedObjectHost): {
         o,
         name,
         saved: serialize(host, name, data, v),
-        childDefault,
+        childOwn,
         migrates: mainUrl !== null,
+        byPath: explicitPath,
         unread: find,
       };
       // Open before its save is read, whose typed objects' constructors may ask for it.
@@ -460,6 +482,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
     for (const [key, e] of open) {
       if (e === entry) {
         e.saved = new Uint8Array(0);
+        e.byPath = false;
         if (e.unread !== null) {
           continue;
         }
@@ -471,7 +494,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
         }
 
         dropAmf3(host.storage, key);
-        if (e.childDefault) {
+        if (e.childOwn) {
           markMigrated(host.storage, key);
         }
       }

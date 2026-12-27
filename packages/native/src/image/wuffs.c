@@ -1,9 +1,10 @@
 // Decodes one PNG, JPEG or GIF through Wuffs, unchanged, into straight
 // (not premultiplied) RGBA: a GIF's first frame on its logical screen,
-// transparent where the frame does not reach. Wuffs is memory safe, so a
-// corrupt image is an error, never a stray read or write; it allocates
-// nothing itself, and the decoder, its work buffer and the pixels come
-// from root.zig's arena.
+// transparent where the frame does not reach. An image cut short or damaged
+// once its pixels have begun is drawn as far as it goes, as Flash draws it.
+// Wuffs is memory safe, so a corrupt image is an error, never a stray read
+// or write; it allocates nothing itself, and the decoder, its work buffer
+// and the pixels come from root.zig's arena.
 #include <stddef.h>
 #include <stdint.h>
 
@@ -110,12 +111,39 @@ static bool png_chunks(const uint8_t *data, size_t size) {
   return idat && at < size;
 }
 
-// Whether a JPEG has a scan, its SOS before its EOI, walking the markers
-// as Wuffs walks them: Wuffs decodes a JPEG of none without an error and
-// without writing a pixel, which Flash refuses (IOError 2124).
-static bool jpeg_scan(const uint8_t *data, size_t size) {
+// Wuffs' filter for a PNG's Paeth rows, chosen by their pixels' size.
+static wuffs_base__empty_struct (*paeth)(wuffs_png__decoder *, wuffs_base__slice_u8,
+                                         wuffs_base__slice_u8);
+
+// The same for a pass's first row too, which has none above it: Paeth comes
+// to the Sub filter there, where Wuffs' does nothing. Wuffs makes that row a
+// Sub one as a pass ends well, but not as it filters what came of one that
+// an error stopped.
+static wuffs_base__empty_struct png_paeth(wuffs_png__decoder *self, wuffs_base__slice_u8 row,
+                                          wuffs_base__slice_u8 above) {
+  return above.len ? paeth(self, row, above) : wuffs_png__decoder__filter_1(self, row);
+}
+
+// Zeros put after a JPEG's last scan, over what follows it, or in the bytes
+// index.ts leaves after a file for a scan that ends with it. Wuffs reads up
+// to 7 bytes ahead of the bits it wants: with these a scan that is whole
+// decodes to its last block, and one that is not decodes at most a block or
+// so of zeros before the rest is left grey.
+enum { JPEG_PAD = 8 };
+
+// Where the data of a JPEG's first scan starts, after its SOS, walking the
+// markers as Wuffs walks them, and in *end where its last scan's stops: at
+// a marker, of whatever kind, or with the file. 0 for a JPEG without a scan
+// before its EOI: Wuffs decodes one without an error and without writing a
+// pixel, which Flash refuses (IOError 2124). An image begun within a scan
+// ends the first, whose rest is grey. A DNL, which gives the height
+// again after the first scan and which Wuffs stops at, is made a comment.
+static size_t jpeg_scans(uint8_t *data, size_t size, size_t *end) {
+  size_t first = 0;
+  bool scanning = false;
   size_t at = 2;
   while (at < size) {
+    size_t mark = at;
     if (data[at++] != 0xff) {
       continue;
     }
@@ -124,81 +152,155 @@ static bool jpeg_scan(const uint8_t *data, size_t size) {
       at++;
     }
 
-    if (at >= size) {
-      return false;
-    }
-
-    uint8_t marker = data[at++];
-    if (marker == 0xda) {
-      return true;
-    } else if (marker == 0xd9) {
-      return false;
-    } else if (marker == 0 || (marker >= 0xd0 && marker <= 0xd8)) {
+    uint8_t marker = at < size ? data[at++] : 0xd9;
+    if (marker == 0 || (marker >= 0xd0 && marker <= 0xd7) || (marker == 0xd8 && !scanning)) {
       continue;
     }
 
-    if (size - at < 2) {
-      return false;
+    if (scanning) {
+      *end = mark;
+      scanning = false;
+    }
+
+    if (marker == 0xd8 || marker == 0xd9 || size - at < 2) {
+      break;
+    } else if (marker == 0xdc) {
+      data[at - 1] = 0xfe;
     }
 
     uint32_t length = wuffs_base__peek_u16be__no_bounds_check(data + at);
     if (length < 2 || length > size - at) {
-      return false;
+      break;
     }
 
     at += length;
+    if (marker == 0xda) {
+      first = first ? first : at;
+      scanning = true;
+      *end = size;
+    }
   }
 
-  return false;
+  return first;
 }
 
-int swf2es_image_decode(const uint8_t *data, size_t size, int format, uint64_t limit,
-                        uint8_t **out, uint32_t *width, uint32_t *height) {
-  wuffs_base__image_decoder *d = decoder(format);
-  if (!d) {
+// Where the data of a GIF's first frame starts, after its literal width; 0
+// for one that does not go on to it.
+static size_t gif_data(const uint8_t *data, size_t size) {
+  if (size < 13) {
+    return 0;
+  }
+
+  size_t at = 13 + (data[10] & 0x80 ? (size_t)6 << (data[10] & 7) : 0);
+  while (at < size) {
+    uint8_t block = data[at++];
+    if (block == 0x2c) {
+      if (size - at < 10) {
+        return 0;
+      }
+
+      at += 10 + (data[at + 8] & 0x80 ? (size_t)6 << (data[at + 8] & 7) : 0);
+      return at <= size ? at : 0;
+    } else if (block != 0x21) {
+      return 0;
+    }
+
+    // An extension: its label, then blocks to an empty one.
+    at++;
+    while (at < size && data[at] != 0) {
+      at += (size_t)data[at] + 1;
+    }
+
+    at++;
+  }
+
+  return 0;
+}
+
+typedef struct {
+  int format;
+  wuffs_base__image_decoder *decoder;
+  wuffs_base__io_buffer src;
+  // Where src ends once its frame has begun.
+  size_t end;
+  wuffs_base__image_config config;
+  uint32_t width;
+  uint32_t height;
+  wuffs_base__pixel_buffer pixels;
+  wuffs_base__slice_u8 work;
+} image;
+
+// Read as far as an image's size, which must be of at most `limit` pixels.
+static int image_size(image *self, uint8_t *data, size_t size, int format, uint64_t limit) {
+  self->format = format;
+  self->decoder = decoder(format);
+  if (!self->decoder) {
     return format < FORMAT_PNG || format > FORMAT_GIF ? FORMAT : NO_MEMORY;
   }
 
-  if ((format == FORMAT_PNG && !png_chunks(data, size)) ||
-      (format == FORMAT_JPEG && !jpeg_scan(data, size))) {
+  // The input is what comes before the frame's data, for image_frame to go on from.
+  size_t start = size;
+  self->end = size;
+  if (format == FORMAT_PNG) {
+    start = png_chunks(data, size) ? size : 0;
+  } else if (format == FORMAT_GIF) {
+    start = gif_data(data, size);
+  } else if ((start = jpeg_scans(data, size, &self->end))) {
+    memset(data + self->end, 0, JPEG_PAD);
+    self->end += JPEG_PAD;
+  }
+
+  if (!start) {
     return CORRUPT;
   }
 
-  // The whole file, its end the input's. Checksums are checked, zlib's
-  // Adler-32 too, which Chrome ignores but Flash does not.
-  wuffs_base__io_buffer src = wuffs_base__ptr_u8__reader((uint8_t *)data, size, true);
-  wuffs_base__image_config config = {0};
-  if (wuffs_base__image_decoder__decode_image_config(d, &config, &src).repr) {
+  // Checksums are checked, zlib's Adler-32 too, which Chrome ignores but Flash does not.
+  self->src = wuffs_base__ptr_u8__reader(data, self->end, false);
+  self->src.meta.wi = start;
+  self->config = (wuffs_base__image_config){0};
+  if (wuffs_base__image_decoder__decode_image_config(self->decoder, &self->config, &self->src)
+          .repr) {
     return CORRUPT;
   }
 
-  uint32_t w = wuffs_base__pixel_config__width(&config.pixcfg);
-  uint32_t h = wuffs_base__pixel_config__height(&config.pixcfg);
-  if (w == 0 || h == 0 || (uint64_t)w * h > limit) {
+  if (format == FORMAT_PNG) {
+    wuffs_png__decoder *png = (wuffs_png__decoder *)self->decoder;
+    paeth = png->private_impl.choosy_filter_4;
+    png->private_impl.choosy_filter_4 = png_paeth;
+  }
+
+  self->width = wuffs_base__pixel_config__width(&self->config.pixcfg);
+  self->height = wuffs_base__pixel_config__height(&self->config.pixcfg);
+  if (self->width == 0 || self->height == 0 || (uint64_t)self->width * self->height > limit) {
     return SIZE;
   }
 
-  wuffs_base__pixel_config__set(&config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
-                                WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
-  size_t bytes = (size_t)w * h * 4;
-  uint8_t *pixels = swf2es_image_alloc(bytes);
-  if (!pixels) {
-    return NO_MEMORY;
-  }
+  return DONE;
+}
 
-  // Transparent black where a GIF's first frame leaves the screen
-  // uncovered, and wherever else a decoder writes no pixel, so that no
-  // image shows what the arena held before.
-  memset(pixels, 0, bytes);
+// Decode what src has of the frame: NULL once whole, or why it stopped.
+static const char *frame_decode(image *self) {
+  return wuffs_base__image_decoder__decode_frame(self->decoder, &self->pixels, &self->src,
+                                                 WUFFS_BASE__PIXEL_BLEND__SRC, self->work, NULL)
+      .repr;
+}
 
-  wuffs_base__pixel_buffer buffer;
-  if (wuffs_base__pixel_buffer__set_from_slice(&buffer, &config.pixcfg,
-                                               wuffs_base__make_slice_u8(pixels, bytes))
+// Begin an image's frame, whose pixels go to `pixels`, of `width` by
+// `height`: a JPEG's or a GIF's tables and headers are read as far as its
+// data. What is wrong with them is all that refuses one: whatever is wrong
+// after leaves it drawn as far as it goes, as Flash draws it.
+static int image_frame(image *self, uint8_t *pixels, uint32_t width, uint32_t height) {
+  wuffs_base__pixel_config config = {0};
+  wuffs_base__pixel_config__set(&config, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
+                                WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, width, height);
+  if (wuffs_base__pixel_buffer__set_from_slice(
+          &self->pixels, &config,
+          wuffs_base__make_slice_u8(pixels, (size_t)width * height * 4))
           .repr) {
     return NO_MEMORY;
   }
 
-  uint64_t work_size = wuffs_base__image_decoder__workbuf_len(d).max_incl;
+  uint64_t work_size = wuffs_base__image_decoder__workbuf_len(self->decoder).max_incl;
   if (work_size > SIZE_MAX) {
     return NO_MEMORY;
   }
@@ -208,15 +310,86 @@ int swf2es_image_decode(const uint8_t *data, size_t size, int format, uint64_t l
     return NO_MEMORY;
   }
 
-  if (wuffs_base__image_decoder__decode_frame(d, &buffer, &src, WUFFS_BASE__PIXEL_BLEND__SRC,
-                                              wuffs_base__make_slice_u8(work, (size_t)work_size),
-                                              NULL)
-          .repr) {
+  self->work = wuffs_base__make_slice_u8(work, (size_t)work_size);
+  if (self->format != FORMAT_PNG && frame_decode(self) != wuffs_base__suspension__short_read) {
     return CORRUPT;
   }
 
+  self->src.meta.wi = self->end;
+  self->src.meta.closed = true;
+  return DONE;
+}
+
+// The size swf2es_image_decode gives, its pixels not decoded.
+int swf2es_image_size(uint8_t *data, size_t size, int format, uint64_t limit, uint32_t *width,
+                      uint32_t *height) {
+  image self;
+  uint8_t pixel[4];
+  int status = image_size(&self, data, size, format, limit);
+  if (status == DONE && format != FORMAT_PNG) {
+    status = image_frame(&self, pixel, 1, 1);
+  }
+
+  if (status == DONE) {
+    *width = self.width;
+    *height = self.height;
+  }
+
+  return status;
+}
+
+// Whether a PNG that decoding stopped at is shown as far as it goes, as
+// Flash shows one with more or less data than its rows want or an unknown
+// filter. One with a wrong Adler-32 or bad codes it refuses. A bad checksum
+// is no chunk's, as png_chunks checked those: an interlaced PNG whose data
+// ends with a pass has Wuffs look past its last IDAT for the next.
+static bool png_shown(const char *error) {
+  return error == wuffs_base__error__too_much_data ||
+         error == wuffs_base__error__not_enough_data || error == wuffs_png__error__bad_filter ||
+         error == wuffs_png__error__bad_chunk || error == wuffs_png__error__bad_checksum ||
+         error == wuffs_png__error__truncated_input;
+}
+
+int swf2es_image_decode(uint8_t *data, size_t size, int format, uint64_t limit, uint8_t **out,
+                        uint32_t *width, uint32_t *height) {
+  image self;
+  int status = image_size(&self, data, size, format, limit);
+  if (status != DONE) {
+    return status;
+  }
+
+  size_t count = (size_t)self.width * self.height;
+  uint8_t *pixels = swf2es_image_alloc(count * 4);
+  if (!pixels) {
+    return NO_MEMORY;
+  }
+
+  // Transparent black where a GIF's first frame leaves the screen
+  // uncovered, and wherever else a decoder writes no pixel, so that no
+  // image shows what the arena held before. A JPEG's are all written, grey
+  // where its data does not reach.
+  memset(pixels, 0, count * 4);
+  status = image_frame(&self, pixels, self.width, self.height);
+  if (status != DONE) {
+    return status;
+  }
+
+  const char *error = frame_decode(&self);
+  if (error && format == FORMAT_PNG) {
+    if (!png_shown(error)) {
+      return CORRUPT;
+    }
+
+    // Its missing rows are of zeros, black where it has no alpha.
+    if (wuffs_base__image_config__first_frame_is_opaque(&self.config)) {
+      for (size_t i = 0; i < count; i++) {
+        pixels[i * 4 + 3] = 255;
+      }
+    }
+  }
+
   *out = pixels;
-  *width = w;
-  *height = h;
+  *width = self.width;
+  *height = self.height;
   return DONE;
 }

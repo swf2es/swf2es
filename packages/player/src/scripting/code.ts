@@ -7,6 +7,7 @@ import { readDoAbc, type Swf, tags } from "@swf2es/format";
 import { prepareMp3 } from "@swf2es/native/mp3";
 import { avm2 } from "@swf2es/runtime";
 import { decodeImages } from "../bitmap/images.js";
+import { Container, type DisplayObject, MovieClip } from "../display/display.js";
 import type { Library } from "../display/timeline.js";
 import type { CachedModule, ModuleCache } from "../hosts.js";
 import { namesCapture } from "../media/capture-names.js";
@@ -1113,12 +1114,20 @@ export class Code {
 
   /**
    * The SWF whose code is running, the innermost on the stack, as
-   * codeLibrary; null when only the player's is. More frames are asked of
-   * the engine than it keeps by default: the runtime's own, between a
-   * native and the method that called it, take most of those.
+   * codeLibrary; null when only the player's is.
    */
   runningLibrary(): Library | null {
-    return this.codeOrigin(avm2.captureStack(48))?.library ?? null;
+    return this.runningOrigin()?.library ?? null;
+  }
+
+  /**
+   * Where the code running came from. More frames are asked of the engine
+   * than it keeps by default: the runtime's own, between a native and the
+   * method that called it, take most of those. But each costs, a microsecond
+   * or more, and the first few nearly always have it.
+   */
+  private runningOrigin(): { url: string; library: Library } | undefined {
+    return this.codeOrigin(avm2.captureStack(16)) ?? this.codeOrigin(avm2.captureStack(48));
   }
 
   /**
@@ -1132,7 +1141,7 @@ export class Code {
       return true;
     }
 
-    if (this.oldestSwf >= version) {
+    if (!this.anyBefore(version)) {
       return false;
     }
 
@@ -1144,6 +1153,37 @@ export class Code {
     return this.newestSwf < version;
   }
 
+  /** Whether any SWF loaded is. */
+  anyBefore(version: number): boolean {
+    return this.oldestSwf < version;
+  }
+
+  /**
+   * Whether `d` is of a SWF of a version before `version`, for what Flash
+   * Player 32 does by the object rather than by who asks: what a timeline
+   * placed or a symbol made is of its own SWF, anything else of the one
+   * whose code made it. The player notes no maker, as it would read the
+   * stack for every `new Sprite()`: such an object goes with the nearest
+   * one of a timeline above it. With none, it goes with the code running,
+   * which runsBefore tells: null where that would have to read the stack.
+   * All above are asked first, as a SWF of no code is not among those
+   * anyBefore knows.
+   */
+  objectBefore(d: DisplayObject, version: number): boolean | null {
+    for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
+      let library = o === this.s.stage ? this.s.library : null;
+      if (o instanceof Container && !(o instanceof MovieClip && o.plain)) {
+        library ??= o.library;
+      }
+
+      if (library !== null) {
+        return (library.version ?? 0) < version;
+      }
+    }
+
+    return this.allBefore(version) ? true : this.anyBefore(version) ? null : false;
+  }
+
   private sawVersion(library: Library): void {
     const version = library.version ?? 0;
     this.oldestSwf = Math.min(this.oldestSwf, version);
@@ -1152,7 +1192,7 @@ export class Code {
 
   /** The URL of the SWF whose code is running, as runningLibrary finds it; null when only the player's is. */
   runningUrl(): string | null {
-    return this.codeOrigin(avm2.captureStack(48))?.url ?? null;
+    return this.runningOrigin()?.url ?? null;
   }
 
   /**

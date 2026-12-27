@@ -1,0 +1,14 @@
+code of SWF 30
+concat 1,2,3,4
+toFixed 0 0 0.9 0.0 0.3 2
+moved in 3 0 3
+a string put in 0 1
+past a NUL TypeError 1085
+a sealed Array ReferenceError 1056
+code of SWF 10
+concat 1,4,2,3
+toFixed 0. 1. 0.9 0.1 0.3 2
+moved in 5 3 5
+a string put in 0 1
+past a NUL <a/>
+a sealed Array ReferenceError 1056

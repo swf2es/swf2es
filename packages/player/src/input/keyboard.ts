@@ -12,7 +12,6 @@ import {
   CONTENT,
   Container,
   type DisplayObject,
-  MovieClip,
   TextObject,
 } from "../display/display.js";
 import { apply } from "../display/geometry.js";
@@ -65,9 +64,9 @@ const tabEnabled = (d: DisplayObject): boolean => fieldsOf(d).$tabEnabled ?? tab
 const isInteractive = (d: DisplayObject): boolean =>
   d instanceof ButtonObject || d instanceof TextObject || "children" in d;
 
-/** Whether Tab visits `d`: a field only where it takes typing, a root clip never. */
-function tabbable(d: DisplayObject, stage: Container): boolean {
-  if (!d.object || !isInteractive(d)) {
+/** Whether Tab visits `d`: a field only where it takes typing, the root never. */
+function tabbable(d: DisplayObject, root: DisplayObject | null): boolean {
+  if (!d.object || d === root || !isInteractive(d)) {
     return false;
   }
 
@@ -75,7 +74,7 @@ function tabbable(d: DisplayObject, stage: Container): boolean {
     return d.type === "input" && tabEnabled(d);
   }
 
-  return !(d instanceof MovieClip && d.parent === stage) && tabEnabled(d);
+  return tabEnabled(d);
 }
 
 /** Whether a click focuses `d`: any text field, any object Tab may focus. */
@@ -225,8 +224,7 @@ function highlightable(s: Scripting, d: DisplayObject): boolean {
     return false;
   }
 
-  const own = (d.object as { $focusRect?: unknown } | null)?.$focusRect;
-  return own === null || own === undefined ? s.stageFocusRect : s.rt.toBoolean(own);
+  return (d.object as { $focusRect?: boolean | null } | null)?.$focusRect ?? s.stageFocusRect;
 }
 
 /** A FocusEvent on `target`, naming `related`: whether a listener cancelled it. */
@@ -655,11 +653,12 @@ export class KeyboardInput implements Keyboard {
    * Tab: the next object Tab visits, or with Shift the one before, after a
    * cancelable keyFocusChange: by tabIndex where any has one, only those
    * then, else by where their bounds start on the stage, 6y + x in twips,
-   * one of each place, as Flash orders them. The objects of the AVM1 movies
-   * the host's Loaders hold are in the same order, each as its movie has
-   * it (avm1/focus.ts), as Flash Player 32 tabs between them; a move from
-   * one of them, or from nothing to one, sends no keyFocusChange, and a
-   * move to one names nothing.
+   * one of each place, as Flash orders them, those with nothing in them of
+   * one place, the last. The objects of the AVM1 movies the host's Loaders
+   * hold are in the same order, each as its movie has it (avm1/focus.ts),
+   * as Flash Player 32 tabs between them; a move from one of them, or from
+   * nothing to one, sends no keyFocusChange, and a move to one names
+   * nothing.
    * A field it focuses has all its text selected.
    */
   private tab(back: boolean): boolean {
@@ -683,7 +682,7 @@ export class KeyboardInput implements Keyboard {
           continue;
         }
 
-        if (tabbable(child, this.stage)) {
+        if (tabbable(child, s.root)) {
           const index = fieldsOf(child).$tabIndex ?? -1;
           found.push({ d: child, index: index >= 0 ? index : undefined, movie: null });
         }
@@ -746,10 +745,17 @@ export class KeyboardInput implements Keyboard {
   }
 }
 
-/** Where `d`'s bounds start on the stage, as Flash orders Tab: 6y + x, in twips. */
+/**
+ * Where `d`'s bounds start on the stage, as Flash orders Tab: 6y + x, in
+ * twips. Objects with nothing in them share one place, after the others.
+ */
 function placeKey(d: DisplayObject, stage: Container): number {
   const r = bounds(d, true);
-  const [x, y] = r ? apply(toStage(d, stage), r.xMin, r.yMin) : [0, 0];
+  if (r === null) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+
+  const [x, y] = apply(toStage(d, stage), r.xMin, r.yMin);
   return Math.round(y * 20) * 6 + Math.round(x * 20);
 }
 

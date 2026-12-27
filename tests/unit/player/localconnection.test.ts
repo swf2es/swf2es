@@ -56,6 +56,112 @@ s.send("_xml","nest",p);`,
   played.player.destroy();
 });
 
+test("an array arrives with its holes, its order and its length, as Flash Player 32's", async () => {
+  // Each array as made, and as for..in lists it on the other side.
+  const cases: [string, string][] = [
+    ["var a=[1,2,3];", "3: 2=3 1=2 0=1"],
+    ["var a=[];", "0:"],
+    ["var a=[];a[3]='s';", "4: 3=s"],
+    ["var a=[undefined,undefined,'s'];", "3: 2=s 1=undefined 0=undefined"],
+    ["var a=new Array(5);", "5:"],
+    ["var a=[1,2];a.length=4;", "4: 1=2 0=1"],
+    ["var a=[1,2,3];delete a[1];", "3: 2=3 0=1"],
+    ["var a=[1,2,3];delete a[2];", "3: 1=2 0=1"],
+    ["var a=[];a[1]='b';a[0]='a';", "2: 0=a 1=b"],
+    ["var a=['a','b'];a[0]='c';", "2: 1=b 0=c"],
+    ["var a=[1,function(){},3];", "3: 2=3 0=1"],
+    ["var a=[1,2];a.x=function(){};", "2: 1=2 0=1"],
+    ["var a=[1,2,3];ASSetPropFlags(a,'1',1);", "3: 2=3 0=1"],
+    ["var a=[];a[2]=1;a.meta='ok';", "3: meta=ok 2=1"],
+    // What a getter was put over, never what it gives.
+    ["var a=['a','b'];a.addProperty('1',function(){return 'got';},null);", "2: 1=b 0=a"],
+    ["var a=['a'];a.addProperty('1',function(){return 'got';},null);", "2: 1=undefined 0=a"],
+    ["var a={x:1,length:0};a.addProperty('x',function(){return 'got';},null);", "0: x=1 length=0"],
+    ["var a=[1,2];a.length=-1;", "-1:"],
+    ["var a=[];a[2]=1;a=[a,a];a=(a[0]===a[1])?a[1]:null;", "3: 2=1"],
+  ];
+  const played = await play(
+    `var r=new LocalConnection(); var s=new LocalConnection(); r.connect("_holes");
+r.take=function(a){var t=a.length + ":"; for(var k in a){t+=" " + k + "=" + a[k];} trace(t);};
+r.same=function(o,a){trace((a[0]===a[1]) + " " + (o.a===a[0]) + " " + a[0].length + " " + a[0].hasOwnProperty("0"));};
+${cases.map(([made]) => `${made} s.send("_holes","take",a);`).join("\n")}
+var a=[];a[1]=1; s.send("_holes","same",{a:a},[a,a]);`,
+  );
+  await played.deliver();
+  for (let i = 0; i < cases.length; i++) {
+    played.player.tick();
+    await played.deliver();
+  }
+
+  assert.deepEqual(take(played), [...cases.map(([, expected]) => expected), "true true 2 false"]);
+  played.player.destroy();
+});
+
+test("an array crosses between AVM1 and AS3 with its holes", async () => {
+  const registry = new LocalConnections();
+  const s = new Scripting(await createCodegen(wasm), {
+    url: "file:///t/main.swf",
+    localConnections: registry,
+    audio: null,
+    realTime: null,
+  });
+  await s.loadLibraries(libraryAbcs(`${out}libraries/`));
+  const host = new Player(movie("", 15, true), s);
+  await host.start();
+  const rt = s.rt;
+  const connection = () => rt.construct(rt.classNamed("flash.net::LocalConnection"));
+  const taken: unknown[] = [];
+  const receiver = connection();
+  const client = rt.newObject([
+    "take",
+    rt.newFunctionObject((a: avm2.AsObject) => {
+      const array = a.$a as unknown[];
+      taken.push([array.length, Object.entries(array)]);
+    }, null),
+  ]);
+  rt.setProperty(receiver, rt.publicName("client"), client);
+  rt.callProperty(receiver, rt.publicName("connect"), "_as3holes");
+  const played = await play(
+    `var r=new LocalConnection(); r.connect("_avm1holes");
+r.take=function(a){var t=a.length + ":"; for(var k in a){t+=" " + k + "=" + a[k];} trace(t);};
+var s=new LocalConnection(); var a=[];a[3]="s"; s.send("_as3holes","take",a);
+s.send("_as3holes","take",[undefined,"s"]); s.send("_as3holes","take",[1,function(){},3]); s.send("_as3holes","take",new Array(5));`,
+    { localConnections: registry },
+  );
+  await played.deliver();
+  assert.deepEqual(taken, [
+    [4, [["3", "s"]]],
+    [
+      2,
+      [
+        ["0", undefined],
+        ["1", "s"],
+      ],
+    ],
+    [
+      3,
+      [
+        ["0", 1],
+        ["2", 3],
+      ],
+    ],
+    [5, []],
+  ]);
+
+  const sender = connection();
+  const send = (array: unknown[]) =>
+    rt.callProperty(sender, rt.publicName("send"), "_avm1holes", "take", rt.newArray(array));
+  const holes: unknown[] = [1, 2, 3];
+  delete holes[1];
+  send(holes);
+  send([undefined, "s"]);
+  send([1, 2]);
+  host.tick();
+  assert.deepEqual(take(played), ["3: 2=3 0=1", "2: 1=s 0=undefined", "2: 1=2 0=1"]);
+  played.player.destroy();
+  host.destroy();
+});
+
 test("a receiver must exist at send and delivery, and a replacement receives the queued message", async () => {
   const played = await play(
     `var s=new LocalConnection();s.onStatus=function(i){trace(i.level);};
@@ -119,13 +225,24 @@ r.take=function(value){trace("take " + value.length);};
 r.onStatus=function(info){trace(info.level);};
 var huge="x";for(var i=0;i<16;i++){huge+=huge;}
 var utf="\u20ac";for(var j=0;j<14;j++){utf+=utf;}
+var full=[];for(var k=0;k<50000;k++){full.push(1);}
 trace(r.send("_limit","take",huge));
 trace(r.send("_limit","take",utf));
+trace(r.send("_limit","take",full));
+trace(r.send("_limit","take",huge.substr(0,10000)));
 trace(r.send("_limit","take",new Array(50000)));
-trace(r.send("_limit","take",huge.substr(0,10000)));`);
-  assert.deepEqual(take(played), ["false", "false", "false", "true"]);
+full=[];full[2000000]=1;trace(r.send("_limit","take",full));`);
+  // An array is no larger than what is in it (Flash Player 32).
+  assert.deepEqual(take(played), ["false", "false", "false", "true", "true", "true"]);
   await played.deliver();
-  assert.deepEqual(take(played), ["status", "take 10000"]);
+  assert.deepEqual(take(played), [
+    "status",
+    "take 10000",
+    "status",
+    "take 50000",
+    "status",
+    "take 2000001",
+  ]);
   played.player.destroy();
 });
 

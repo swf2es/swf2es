@@ -49,7 +49,9 @@ import {
  */
 function parse(rt: Runtime, text: string, defaultNs: Namespace): XMLNode {
   const e = e4x(rt);
-  const parser = new P.XMLParser(text);
+  // SWF 10 and earlier read no further than a NUL (bugzilla 526662).
+  const nul = rt.anyBefore(11) ? text.indexOf("\0") : -1;
+  const parser = new P.XMLParser(nul >= 0 && rt.runsBefore(11) ? text.slice(0, nul) : text);
   parser.parse(e.ignoreWhitespace);
   parser.setCondenseWhite(true);
 

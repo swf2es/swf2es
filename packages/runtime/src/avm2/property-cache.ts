@@ -21,17 +21,28 @@ import type { AsObject, Method, TypeRef } from "./descriptors.js";
 import type { Multiname } from "./names.js";
 import type { Traits } from "./traits.js";
 
-/** What an entry does for its name on its traits; get, set and call take what each can. */
-export const IC_Slot = 1;
-export const IC_Const = 2;
-export const IC_Get = 3;
-export const IC_Set = 4;
+// What an entry does for its name on its traits; get, set and call take
+// what each can. Compiled code compares the kinds by number, in a loop
+// (the codegen's emit/objects/properties.zig): it reads those before
+// IC_Get in place, writes an IC_Var in place, and calls those past IC_None
+// by callMethod.
+/** A variable of no type: a set keeps any value as it is. */
+export const IC_Var = 1;
+export const IC_Slot = 2;
+export const IC_Const = 3;
+export const IC_Get = 4;
 export const IC_GetSet = 5;
-export const IC_Method = 6;
-/** A method a property hook resolves the name of for get and set, as XML's: callproperty only. */
-export const IC_Call = 7;
+export const IC_Set = 6;
 /** No binding: a dynamic property, the object's own (a dynamic object's) or else a prototype's, if either has it. */
-export const IC_Dynamic = 8;
+export const IC_Dynamic = 7;
+/** Nothing kept: the full lookup's (NO_ENTRY). */
+export const IC_None = 8;
+/** A method called as it is: a compiled one, which counts and coerces its arguments itself. */
+export const IC_Method = 9;
+/** A native method, whose arguments callBound counts and coerces. */
+export const IC_Native = 10;
+/** A method a property hook resolves the name of for get and set, as XML's: callproperty only. */
+export const IC_Call = 11;
 
 /** Entries a name keeps, for as many traits, before it replaces the oldest. */
 const ENTRIES = 8;
@@ -108,27 +119,32 @@ export const NO_CACHE = new PropertyCache();
 /** The cache of a module's name before its first lookup: filled with an entry of its own. */
 export const UNFILLED = new PropertyCache();
 
-/** The entry of `mn`'s cache for objects with traits `t`, or null. */
-export function cached(t: Traits | undefined, mn: Multiname): PropertyCache | null {
+/** What cached answers for traits a name's cache has no entry for. */
+export const NO_ENTRY = new PropertyCache();
+NO_ENTRY.kind = IC_None;
+
+/**
+ * The entry of `mn`'s cache for objects with traits `t`, or NO_ENTRY. No
+ * epoch is asked: an entry has traits only in the epoch it was filled in,
+ * as invalidate takes them from every entry.
+ */
+export function cached(t: Traits | undefined, mn: Multiname): PropertyCache {
   const head = mn.cache;
-  if (t === undefined || head.epoch !== epoch()) {
-    return null;
+  if (head.traits === t) {
+    return head;
   }
 
-  let e: PropertyCache | null = head;
-  do {
+  for (let e = head.next; e !== null; e = e.next) {
     if (e.traits === t) {
       return e;
     }
-
-    e = e.next;
-  } while (e !== null);
-
-  if (head.replaced === REPLACEMENTS && t.manyTraitsEntries !== null) {
-    return t.manyTraitsEntries.get(mn) ?? null;
   }
 
-  return null;
+  if (head.replaced === REPLACEMENTS && t !== undefined && t.manyTraitsEntries !== null) {
+    return t.manyTraitsEntries.get(mn) ?? NO_ENTRY;
+  }
+
+  return NO_ENTRY;
 }
 
 /**

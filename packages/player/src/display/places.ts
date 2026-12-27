@@ -604,9 +604,10 @@ export class Places {
 
   /**
    * `from`'s record `i` folded into record `j`: what it sets, and the rest
-   * as it was; the depth, move, hasImage, metadata and corrupt stay `j`'s.
+   * as it was; the depth, move, hasImage, metadata and corrupt stay `j`'s,
+   * and its name unless `renames`.
    */
-  merge(j: number, from: Places, i: number): void {
+  merge(j: number, from: Places, i: number, renames = true): void {
     const r = this.rows;
     const s = from.rows;
     const o = j * STRIDE;
@@ -652,7 +653,7 @@ export class Places {
     }
 
     const k = r[o + RARE];
-    this.names[k] = from.name(i) ?? this.names[k];
+    this.names[k] = (renames ? from.name(i) : null) ?? this.names[k];
     this.classNames[k] = from.className(i) ?? this.classNames[k];
     this.filterLists[k] = from.filters(i) ?? this.filterLists[k];
     this.actionLists[k] = from.actions(i) ?? this.actionLists[k];

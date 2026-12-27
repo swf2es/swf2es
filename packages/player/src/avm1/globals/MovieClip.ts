@@ -8,19 +8,14 @@
 // contributors. Where adl parts from Ruffle, adl decides (docs/avm1.md,
 // "Clips and paths").
 
-import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import {
-  cutToTwips,
-  hitsObject,
-  hitsPoint,
-  reportedBounds,
-  shownBounds,
-  toStage,
-} from "../../display/bounds.js";
+import { cutToTwips, hitsPoint, reportedBounds, toStage } from "../../display/bounds.js";
+import { type Edges, hitsBox, hitsObject } from "../../display/box-hits.js";
 import {
   ButtonObject,
+  CONTENT,
+  type Container,
   type DisplayObject,
   EMPTY_TIMELINE,
   fieldOffset,
@@ -30,10 +25,19 @@ import {
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
-import { apply, contains, invert, type Rect, transformRect } from "../../display/geometry.js";
+import { apply, halfEven, invert, type Rect } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
-import { asciiLower, childByName, slashPathOf } from "../paths.js";
+import {
+  concatTwips,
+  invertTwips,
+  rectTwips,
+  type TwipsMatrix,
+  toStageTwips,
+  transformTwips,
+  twipsMatrix,
+} from "../../display/twips.js";
+import { asciiLower, ChildNames, childByName, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
 import { drawingMethods } from "./drawing.js";
@@ -396,7 +400,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
         );
         if (name !== f.target.name) {
           f.movie.renaming(f.target);
-          f.target.name = name;
+          f.target.rename(name);
         }
       },
     },
@@ -535,17 +539,17 @@ function mouse(d: DisplayObject, movie: Movie): [number, number] {
     b: (m.b * ratio) / 20,
     c: (m.c * ratio) / 20,
     d: (m.d * ratio) / 20,
-    tx: roundEven(m.tx * ratio),
-    ty: roundEven(m.ty * ratio),
+    tx: halfEven(m.tx * ratio),
+    ty: halfEven(m.ty * ratio),
   };
   const back = invert(device);
   if (back === null) {
-    return [roundEven(px) / 20, roundEven(py) / 20];
+    return [halfEven(px) / 20, halfEven(py) / 20];
   }
 
-  const x = back.a * px + back.c * py + roundEven(back.tx);
-  const y = back.b * px + back.d * py + roundEven(back.ty);
-  return [roundEven(x) / 20, roundEven(y) / 20];
+  const x = back.a * px + back.c * py + halfEven(back.tx);
+  const y = back.b * px + back.d * py + halfEven(back.ty);
+  return [halfEven(x) / 20, halfEven(y) / 20];
 }
 
 /** Preserve explicit percentages without a divide/multiply round trip; size setters supply factors. */
@@ -582,6 +586,8 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
       d.height = twips(value) / 20;
     }
 
+    // Before the fit, which leaves a field of no autoSize alone.
+    d.invalidate(CONTENT);
     d.fit();
     return;
   }
@@ -599,125 +605,10 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   setScaleY(f, sy);
 }
 
-/** A number rounded to the nearest whole one, a half to the even one, as Rust's round_ties_even. */
-function roundEven(n: number): number {
-  const r = Math.round(n);
-  return Math.abs(n % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
-}
-
-/**
- * A matrix as Flash keeps one: a, b, c and d single floats, the
- * translation in whole twips; Ruffle's render/src/matrix.rs.
- */
-interface TwipsMatrix {
-  a: number;
-  b: number;
-  c: number;
-  d: number;
-  tx: number;
-  ty: number;
-}
-
-const f32 = Math.fround;
-
-/** `m`, in pixels, as Flash keeps it. */
-const twipsMatrix = (m: Matrix): TwipsMatrix => ({
-  a: f32(m.a),
-  b: f32(m.b),
-  c: f32(m.c),
-  d: f32(m.d),
-  tx: Math.round(m.tx * 20),
-  ty: Math.round(m.ty * 20),
-});
-
-/** A single float rounded to an int, a half to the even one, out of range -2^31, NaN 0 (Ruffle's round_to_i32). */
-function roundInt(n: number): number {
-  if (!Number.isFinite(n)) {
-    return 0;
-  }
-
-  return n < 2147483648 ? roundEven(n) | 0 : -2147483648;
-}
-
-/** `m` then `n`, a child's matrix then its parent's, as Flash concatenates them. */
-function concatTwips(n: TwipsMatrix, m: TwipsMatrix): TwipsMatrix {
-  return {
-    a: f32(f32(n.a * m.a) + f32(n.c * m.b)),
-    b: f32(f32(n.b * m.a) + f32(n.d * m.b)),
-    c: f32(f32(n.a * m.c) + f32(n.c * m.d)),
-    d: f32(f32(n.b * m.c) + f32(n.d * m.d)),
-    tx: roundInt(f32(f32(n.a * m.tx) + f32(n.c * m.ty))) + n.tx,
-    ty: roundInt(f32(f32(n.b * m.tx) + f32(n.d * m.ty))) + n.ty,
-  };
-}
-
-/** `d`'s matrix to the stage's space, as Flash's local_to_global_matrix. */
-function toStageTwips(d: DisplayObject, stage: DisplayObject | null): TwipsMatrix {
-  let m = twipsMatrix(d.placed);
-  for (let p = d.parent; p !== null && p !== stage; p = p.parent) {
-    m = concatTwips(twipsMatrix(p.placed), m);
-  }
-
-  return m;
-}
-
-/** The inverse of `m`, null for a singular one (Ruffle's Matrix::inverse). */
-function invertTwips(m: TwipsMatrix): TwipsMatrix | null {
-  const det = f32(f32(m.a * m.d) - f32(m.b * m.c));
-  if (!(Math.abs(det) > 1.1920929e-7)) {
-    return null;
-  }
-
-  return {
-    a: f32(m.d / det),
-    b: f32(m.b / -det),
-    c: f32(m.c / -det),
-    d: f32(m.a / det),
-    tx: roundInt(f32(f32(f32(m.d * m.tx) - f32(m.c * m.ty)) / -det)),
-    ty: roundInt(f32(f32(f32(m.b * m.tx) - f32(m.a * m.ty)) / det)),
-  };
-}
-
-/** A point in twips through `m`, rounded to twips as Flash's matrices do. */
-function transformTwips(m: TwipsMatrix, x: number, y: number): [number, number] {
-  return [
-    roundInt(f32(f32(m.a * x) + f32(m.c * y))) + m.tx,
-    roundInt(f32(f32(m.b * x) + f32(m.d * y))) + m.ty,
-  ];
-}
-
-/**
- * `d`'s bounds in twips, its own (`m` null) or through matrix `m`, each
- * corner rounded to twips; null for an object with nothing in it.
- */
+/** `d`'s bounds in twips, its own (`m` null) or through matrix `m`; null for an object with nothing in it. */
 function twipsBounds(d: DisplayObject, m: TwipsMatrix | null, lines = true): Rect | null {
   const r = reportedBounds(d, lines);
-  if (r === null) {
-    return null;
-  }
-
-  const xMin = Math.round(r.xMin * 20);
-  const yMin = Math.round(r.yMin * 20);
-  const xMax = Math.round(r.xMax * 20);
-  const yMax = Math.round(r.yMax * 20);
-  if (m === null) {
-    return { xMin, yMin, xMax, yMax };
-  }
-
-  const corners = [
-    transformTwips(m, xMin, yMin),
-    transformTwips(m, xMin, yMax),
-    transformTwips(m, xMax, yMin),
-    transformTwips(m, xMax, yMax),
-  ];
-  const xs = corners.map((c) => c[0]);
-  const ys = corners.map((c) => c[1]);
-  return {
-    xMin: Math.min(...xs),
-    yMin: Math.min(...ys),
-    xMax: Math.max(...xs),
-    yMax: Math.max(...ys),
-  };
+  return r === null ? null : rectTwips(r, m);
 }
 
 /** `name` among the path properties: `_root`, `_parent`, `_global` from SWF 6, `_levelN` and `_flashN`. */
@@ -792,6 +683,9 @@ export class ClipNative implements avm1.DisplayNative {
   /** A clip's own `_focusrect` from SWF 6, null for the stage's. */
   focusRect: boolean | null = null;
   given = false;
+  remembered = 0;
+  /** Whether the page has ever listened to it (listeners.ts). */
+  listened = false;
   /**
    * The path its references find a clip at once it is gone: where it was as
    * a script first got it, written as a rename or its removal would lose it.
@@ -808,6 +702,8 @@ export class ClipNative implements avm1.DisplayNative {
    * function of a removed loader's asks at each call (ScriptFunction).
    */
   private missed = -1;
+  /** parentage's count as its path last found itself, -1 before. */
+  private foundAt = -1;
   /** The last rectangle its `scrollRect` was set to, which one cleared comes back to. */
   scrollRect: Rect = NO_SCROLL;
   /** A clip's clip actions, from its place or the clip it duplicates; null for none. */
@@ -920,6 +816,61 @@ export class ClipNative implements avm1.DisplayNative {
     return this.movie.faceOf(d);
   }
 
+  found(): avm1.Avm1Object | null {
+    const { movie, target } = this;
+    if (this.foundAt !== parentage.changes && movie.removed(target)) {
+      return this.live();
+    }
+
+    if (this.atItsPath()) {
+      return movie.faceOf(target);
+    }
+
+    const { parent } = target;
+    if (parent !== null && nativeOf(parent)?.atItsPath()) {
+      const first = this.namesOf(parent).at(target);
+      if (first !== null) {
+        return movie.faceOf(first);
+      }
+    }
+
+    // Flash reads the path again: "" finds what holds it. One with `/` or `:` is not followed.
+    const path = movie.pathOf(target);
+    const at = /[/:]/.test(path) ? null : movie.atPath(path.replace(/(?<!\.)\.$/, ""));
+    return at === null ? null : movie.faceOf(at);
+  }
+
+  /** Whether its path finds itself, its name and those of the clips around it each the first in its parent. */
+  private atItsPath(): boolean {
+    if (this.foundAt === parentage.changes) {
+      return true;
+    }
+
+    // A level's parent is no clip.
+    const { movie, target } = this;
+    const holder = target.parent === null ? null : nativeOf(target.parent);
+    const finds =
+      holder === null
+        ? movie.levelOf(target) !== null
+        : this.namesOf(target.parent as Container).at(target) === target && holder.atItsPath();
+    if (!finds) {
+      return false;
+    }
+
+    this.foundAt = parentage.changes;
+    return true;
+  }
+
+  private namesOf(parent: Container): ChildNames {
+    // Another main movie in level 0 brings its own rule of case.
+    const caseSensitive = this.movie.version > 6;
+    if (parent.names?.caseSensitive !== caseSensitive) {
+      parent.names = new ChildNames(parent, caseSensitive);
+    }
+
+    return parent.names;
+  }
+
   samePath(other: avm1.DisplayNative): boolean {
     let a: DisplayObject | null = this.target;
     let b = other.target as DisplayObject | null;
@@ -980,6 +931,21 @@ function clipOf(self: Value): MovieClip | null {
   const live = self.display.live();
   const d = live?.display?.target;
   return d instanceof MovieClip ? d : null;
+}
+
+/** The clip a method was called on, or the one in its place since: what a path given as text is read from. */
+function calledOn(self: Value): DisplayObject | null {
+  const d = self instanceof avm1.Avm1Object ? self.display?.live()?.display?.target : null;
+  return (d as DisplayObject | undefined) ?? null;
+}
+
+/**
+ * What is at the path of `self`, a clip, a button or a field, which the
+ * methods that take a clip by its path act on (Flash Player 32).
+ */
+function foundOf(self: Value): DisplayObject | null {
+  const d = self instanceof avm1.Avm1Object ? self.display?.found()?.display?.target : null;
+  return (d as DisplayObject | undefined) ?? null;
 }
 
 /**
@@ -1130,7 +1096,7 @@ function rectOf(value: Value, version: number): Rect | null {
   return { xMin: x, yMin: y, xMax: x + width, yMax: y + height };
 }
 
-/** The display object a method's argument names from `start`: a clip's AVM1 object, or a path. */
+/** The display object a method's argument names from `start`: what is at the path of a clip's AVM1 object, or a path. */
 export function targetOf(
   movie: Movie,
   start: DisplayObject,
@@ -1138,7 +1104,7 @@ export function targetOf(
   version: number,
 ): DisplayObject | null {
   if (value instanceof avm1.Avm1Object && value.display !== null) {
-    return value.display.target as DisplayObject;
+    return (value.display.found()?.display?.target as DisplayObject | undefined) ?? null;
   }
 
   const path = avm1.stringOf(value, version);
@@ -1186,20 +1152,28 @@ export function movieClipClass(movie: Movie): {
     () => undefined,
   );
 
-  const method = (
+  type Method<T> = (clip: T, args: Value[], version: number, self: Value) => Value;
+  const define = <T>(
     name: string,
     flags: number,
-    fn: (clip: MovieClip, args: Value[], version: number) => Value,
-  ) => {
+    of: (self: Value) => T | null,
+    none: Value,
+    fn: Method<T>,
+  ) =>
     proto.define(
       name,
       realm.method((self, args, version) => {
-        const clip = clipOf(self);
-        return clip === null ? undefined : fn(clip, args, version);
+        const clip = of(self);
+        return clip === null ? none : fn(clip, args, version, self);
       }),
       avm1.DONT_ENUM | avm1.DONT_DELETE | flags,
     );
-  };
+  const method = (name: string, flags: number, fn: Method<MovieClip>) =>
+    define(name, flags, clipOf, undefined, fn);
+  // One that acts on what is at the path of the clip it is called on (ClipNative.found), and
+  // gives `none` where there is nothing. A path it is given is read from the clip itself.
+  const pathMethod = (name: string, flags: number, none: Value, fn: Method<DisplayObject>) =>
+    define(name, flags, foundOf, none, fn);
 
   proto.define("useHandCursor", true, avm1.DONT_ENUM);
   proto.define("enabled", true, avm1.DONT_ENUM);
@@ -1222,11 +1196,11 @@ export function movieClipClass(movie: Movie): {
     // A SWF 5 gets nothing back, as from duplicateMovieClip (adl).
     return version < 6 || child === null ? undefined : (give(child) ?? undefined);
   });
-  method("swapDepths", 0, (clip, args, version) => {
+  pathMethod("swapDepths", 0, undefined, (clip, args, version) => {
     swapDepths(movie, clip, args[0], version);
     return undefined;
   });
-  method("localToGlobal", 0, (clip, args, version) => {
+  pathMethod("localToGlobal", 0, undefined, (clip, args, version) => {
     const p = pointOf(args[0]);
     if (p !== null) {
       const m = toStageTwips(clip, movie.root.parent);
@@ -1237,7 +1211,7 @@ export function movieClipClass(movie: Movie): {
 
     return undefined;
   });
-  method("globalToLocal", 0, (clip, args, version) => {
+  pathMethod("globalToLocal", 0, undefined, (clip, args, version) => {
     const p = pointOf(args[0]);
     if (p !== null) {
       const m = invertTwips(toStageTwips(clip, movie.root.parent));
@@ -1248,35 +1222,39 @@ export function movieClipClass(movie: Movie): {
 
     return undefined;
   });
-  method("hitTest", 0, (clip, args, version) => {
+  // By the SWF whose clip it is, whichever SWF's code asks (Flash Player 32).
+  const edges: Edges = {
+    whole: (d) => movie.swfOf(d).version >= 11,
+    // Never asked, as every clip is of a SWF.
+    running: () => movie.version >= 11,
+  };
+  pathMethod("hitTest", 0, false, (clip, args, version, self) => {
     if (args.length > 1) {
       const x = avm1.toNumber(args[0], version);
       const y = avm1.toNumber(args[1], version);
       const shape = args.length > 2 && avm1.toBoolean(args[2], version);
-      if (Number.isFinite(x) && Number.isFinite(y)) {
-        // In the root's space, which may have moved; without the shape, in the
-        // box around the clip on the stage (Ruffle's hit_test_bounds).
-        const stage = movie.root.parent;
-        const [sx, sy] = apply(toStage(movie.root, stage), cutToTwips(x), cutToTwips(y));
-        if (shape) {
-          // Under a main movie before SWF 8 a half goes to the pixel after it, whatever the clip's
-          // own SWF; from SWF 8 on to the even one, which hitsPoint does (Flash Player 32).
-          const old = movie.version < 8;
-          const px = old ? Math.round(sx) : sx;
-          const py = old ? Math.round(sy) : sy;
-          return hitsPoint(clip, px, py, true, stage, movie.quality);
-        }
-
-        const r = shownBounds(clip);
-        return r !== null && contains(transformRect(r, toStage(clip, stage)), sx, sy);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return false;
       }
 
-      return false;
+      // In the root's space, which may have moved.
+      const stage = movie.root.parent;
+      if (!shape) {
+        return hitsBox(clip, x, y, movie.root, stage, edges);
+      }
+
+      // Under a main movie before SWF 8 a half goes to the pixel after it, whatever the clip's
+      // own SWF; from SWF 8 on to the even one, which hitsPoint does (Flash Player 32).
+      const [sx, sy] = apply(toStage(movie.root, stage), cutToTwips(x), cutToTwips(y));
+      const old = movie.version < 8;
+      const px = old ? Math.round(sx) : sx;
+      const py = old ? Math.round(sy) : sy;
+      return hitsPoint(clip, px, py, true, stage, movie.quality);
     }
 
     if (args.length === 1) {
-      const other = targetOf(movie, clip, args[0], version);
-      return other !== null && hitsObject(clip, other, movie.root.parent);
+      const other = targetOf(movie, calledOn(self) ?? clip, args[0], version);
+      return other !== null && hitsObject(clip, other, movie.root.parent, edges);
     }
 
     return false;
@@ -1289,8 +1267,9 @@ export function movieClipClass(movie: Movie): {
       version,
     ),
   );
-  method("getBounds", 0, (clip, args, version) => {
-    const target = args.length > 0 ? targetOf(movie, clip, args[0], version) : clip;
+  pathMethod("getBounds", 0, undefined, (clip, args, version, self) => {
+    const target =
+      args.length > 0 ? targetOf(movie, calledOn(self) ?? clip, args[0], version) : clip;
     return target === null ? undefined : boundsObject(movie, clip, target, true, version);
   });
   // A sprite's are its tags', a SWF's root's the SWF's, or a load's as it comes.
@@ -1329,8 +1308,9 @@ export function movieClipClass(movie: Movie): {
     movie.loadMovie(clip, url, form);
     return undefined;
   });
+  // As a load of an empty URL, which a main movie up to SWF 5 asks for (Flash Player 32).
   method("unloadMovie", 0, (clip) => {
-    movie.unloadMovie(clip);
+    movie.loadMovie(clip, "", null);
     return undefined;
   });
   method("play", 0, (clip) => {
@@ -1519,8 +1499,9 @@ export function movieClipClass(movie: Movie): {
     const version = movie.swfOf(clip).version;
     return version > 0 ? version : -1;
   });
-  method("getRect", avm1.VERSION_8, (clip, args, version) => {
-    const target = args.length > 0 ? targetOf(movie, clip, args[0], version) : clip;
+  pathMethod("getRect", avm1.VERSION_8, undefined, (clip, args, version, self) => {
+    const target =
+      args.length > 0 ? targetOf(movie, calledOn(self) ?? clip, args[0], version) : clip;
     return target === null ? undefined : boundsObject(movie, clip, target, false, version);
   });
   method("createEmptyMovieClip", avm1.VERSION_6, (clip, args, version) => {
@@ -1546,7 +1527,7 @@ export function movieClipClass(movie: Movie): {
 }
 
 /** swapDepths: to a depth, or to where a sibling is, swapping with what is there. */
-function swapDepths(movie: Movie, clip: MovieClip, arg: Value, version: number): void {
+function swapDepths(movie: Movie, clip: DisplayObject, arg: Value, version: number): void {
   const parent = clip === movie.root ? null : clip.parent;
   if (movie.removed(clip) || !(parent instanceof MovieClip)) {
     return;
@@ -1571,7 +1552,11 @@ function swapDepths(movie: Movie, clip: MovieClip, arg: Value, version: number):
 
   const other = parent.depths.get(depth);
   if (other !== undefined) {
-    parent.swapChildren(clip, other);
+    if (parent.swapChildren(clip, other)) {
+      // What is at a path may be another object (ClipNative.found).
+      parentage.changes++;
+    }
+
     parent.depths.set(from, other);
     other.depth = from;
     // The clip swapped away is the script's too: the timeline no longer

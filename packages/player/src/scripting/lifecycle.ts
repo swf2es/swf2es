@@ -129,11 +129,13 @@ export class Lifecycle {
    * `display` has a parent now: ADDED to it, bubbling, and, if it is on
    * the display list, ADDED_TO_STAGE to it and each descendant, in tree
    * order, as Flash dispatches them; to it alone where a timeline `placed`
-   * it, as what is in it was told as its constructor made or added it.
+   * it, as what is in it was told as its constructor made or added it. That
+   * constructor may have taken it off again: told of all the same, an orphan
+   * that plays on (`self-removed`).
    */
   added(display: DisplayObject, placed = false): void {
     const entry = display.orphanEntry as Orphan | null;
-    if (entry !== null) {
+    if (entry !== null && display.parent !== null) {
       this.dropOrphan(entry, display);
     }
 

@@ -17,7 +17,11 @@ package flash.utils
 
 		public function Timer(delay:Number, repeatCount:int = 0)
 		{
-			checkDelay(delay);
+			if (!isFinite(delay) || delay < 0)
+			{
+				Error.throwError(RangeError, 2066);
+			}
+
 			_delay = delay;
 			_repeatCount = repeatCount;
 		}
@@ -29,7 +33,11 @@ package flash.utils
 
 		public function set delay(value:Number):void
 		{
-			checkDelay(value);
+			if (!isFinite(value) || value < 0)
+			{
+				Error.throwError(RangeError, 2066);
+			}
+
 			_delay = value;
 			// A running timer starts over with the new delay.
 			if (running)
@@ -74,14 +82,6 @@ package flash.utils
 		}
 
 		public native function stop():void;
-
-		private static function checkDelay(delay:Number):void
-		{
-			if (!isFinite(delay) || delay < 0)
-			{
-				Error.throwError(RangeError, 2066);
-			}
-		}
 
 		// What the player calls each time the timer fires.
 		private function tick():void

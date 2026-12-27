@@ -6,6 +6,7 @@
 // clone shares rather than copies; a Mutex, a Condition and a channel's
 // queue live in the memory every worker is given at its start.
 import type { avm2 } from "@swf2es/runtime";
+import type { ImageDecoding } from "../bitmap/images.js";
 import type { HandedModules } from "../scripting/handover.js";
 
 /**
@@ -50,6 +51,8 @@ export interface WorkerInit {
   sandboxType: string;
   /** Whether it sees AIR's API, as the primordial does. */
   air: boolean;
+  /** When its SWFs' images are decoded, as the primordial's are, whose SWF it mostly runs again. */
+  imageDecoding: ImageDecoding;
   /** builtin and playerglobal, as the primordial loaded them. */
   libraries: Uint8Array[];
   /**

@@ -334,8 +334,30 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
         .callproperty, .callproplex, .callpropvoid, .constructprop => {
             const argc = ir.b[i];
             const parts = ir.srcCount[i] - 1 - argc;
+            const first = src + 1 + @as(i32, @intCast(parts));
+            const here = (op == .callproperty or op == .callpropvoid) and properties.looksUpHere(em, a, src, src + 1);
+            if (here) {
+                try properties.readTwice(em, src);
+                for (0..argc) |k| {
+                    try properties.inBothBranches(em, first + @as(i32, @intCast(k)));
+                }
+            }
+
             if (ir.dst[i] >= 0) {
                 try em.assign(i, false);
+            }
+
+            if (here) {
+                // A method, past the runtime's IC_None.
+                try properties.entryKind(em, a, src, src + 1);
+                try out.text(" > 8 ? rt.callMethod($e, ");
+                try em.read(src);
+                for (0..argc) |k| {
+                    try out.text(", ");
+                    try em.regAgain(first + @as(i32, @intCast(k)));
+                }
+
+                try out.text(") : ");
             }
 
             try out.text(switch (op) {
@@ -346,7 +368,7 @@ pub fn object(em: *MethodEmitter, i: u32, op: IrOp) Error!bool {
             try em.reg(src);
             try out.text(", ");
             try name(em, a, src + 1);
-            try args(em, src + 1 + @as(i32, @intCast(parts)), argc);
+            try args(em, first, argc);
             try out.text(")");
         },
         .callsuper, .callsupervoid, .getsuper, .setsuper => {

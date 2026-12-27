@@ -414,12 +414,20 @@ export const arrayNatives: Natives = {
   // As generic_concat: what is not an Array is left out as the receiver,
   // and is one element as an argument.
   "Array.Array::_concat": (rt) => (o: Value, args: Value) => {
-    const out = arrayElements(rt, o) ? concatElements(rt, o).slice() : [];
+    let out = arrayElements(rt, o) ? concatElements(rt, o).slice() : [];
     for (const a of elements(args)) {
-      if (arrayElements(rt, a)) {
-        out.push(...concatElements(rt, a));
-      } else {
+      if (!arrayElements(rt, a)) {
         out.push(a);
+        continue;
+      }
+
+      // The engine's concat keeps holes, as avmplus does, and takes any number; a few are pushed
+      // in less.
+      const added = concatElements(rt, a);
+      if (added.length > 32 || added.includes(undefined)) {
+        out = out.concat(added);
+      } else {
+        out.push(...added);
       }
     }
 
@@ -622,11 +630,9 @@ export const arrayNatives: Natives = {
 
 export const arrayHooks: Record<string, ClassHook> = {
   Array: {
-    // A subclass that is not dynamic has no elements from SWF 13 (avmplus'
-    // bugzilla 654807); before, it keeps them, as here.
     create: (traits, rt) => {
       const o = withStorage(traits);
-      if (!traits.dynamic && rt.swfVersion >= 13) {
+      if (!traits.dynamic && rt.sealsArrays) {
         o.$a = SEALED_ELEMENTS;
       }
 

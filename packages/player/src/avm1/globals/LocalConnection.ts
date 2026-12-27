@@ -112,6 +112,7 @@ export function localConnectionClass(
         null,
         {
           first: 1,
+          local: true,
           xmlText: (o) => {
             const node = nodes.nodeOf(o);
             return node === null ? null : serialize(node, v);

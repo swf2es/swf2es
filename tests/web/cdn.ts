@@ -10,8 +10,11 @@
 // the plug-in that the bundle's classic plugin.js lists, and the <object>
 // it writes plays. With configure({ stage3D: true }), a SWF that asks for
 // a context gets one from the build's own backend chunk, which a SWF that
-// does not ask never fetches. Nothing is reported as an error, and nothing
-// asked of the CDN is missing. Run after `pnpm build`, which builds the bundle.
+// does not ask never fetches; and with imageDecoding: "first-use", the
+// decoders a SWF's images are decoded by come from a chunk that no page
+// without the option fetches, nor one with it whose SWF has no image.
+// Nothing is reported as an error, and nothing asked of the CDN is missing.
+// Run after `pnpm build`, which builds the bundle.
 //
 //   node tests/web/cdn.ts
 import assert from "node:assert/strict";
@@ -19,6 +22,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { binary } from "../../packages/native/dist/image/binary.js";
+import { decodeImage } from "../../packages/native/dist/image/index.js";
+import { flashAssembler, script } from "../avm1-script.ts";
 import { bare } from "../player/cases.ts";
 import { withPage } from "../player/chrome.ts";
 import { compileScripts } from "../player/scripts.ts";
@@ -258,15 +264,57 @@ writeFileSync(
 );
 writeFileSync(`${site}stage3d.html`, page("stage3d.js", ["stage3d.swf"]));
 writeFileSync(`${site}stage3d-unasked.html`, page("stage3d.js", ["as3.swf"]));
-/** The build's chunk of Stage3D's WebGL backend, by the message only its factory throws. */
-const backendChunk = (() => {
+
+/** The URL of the build's one chunk that holds `marker`. */
+function chunkOf(marker: string): string {
   const chunks = readdirSync(`${dist}chunks/`).filter((file) => file.endsWith(".js"));
   const found = chunks.filter((file) =>
-    readFileSync(`${dist}chunks/${file}`, "utf8").includes("WebGL2 is unavailable"),
+    readFileSync(`${dist}chunks/${file}`, "utf8").includes(marker),
   );
-  assert.equal(found.length, 1, `the backend's chunk among ${chunks.join(" ")}`);
+  assert.equal(found.length, 1, `one chunk among ${chunks.join(" ")}`);
   return `/${VERSION}/dist/chunks/${found[0]}`;
-})();
+}
+
+/** Stage3D's WebGL backend's, by the message only its factory throws. */
+const backendChunk = chunkOf("WebGL2 is unavailable");
+
+// An AVM1 SWF that reads a pixel of a JPEG as its first frame runs, on a page that decodes images
+// at their first use and on one that does not.
+const jpeg = readFileSync(`${here}../unit/native-image/baseline-444.jpg`);
+const reading = script(
+  `var b = flash.display.BitmapData.loadBitmap("jpeg");
+   trace("jpeg " + b.width + " by " + b.height + " " + b.getPixel32(7, 5));`,
+  8,
+);
+writeFileSync(
+  `${site}image.swf`,
+  w.swf({
+    version: 8,
+    width: 100,
+    height: 100,
+    frameCount: 1,
+    tags: [
+      w.tag(21, Uint8Array.from([1, 0, ...jpeg]), true),
+      w.exportAssets([[1, "jpeg"]]),
+      w.doAction([...reading(flashAssembler()).end().bytes()]),
+      w.showFrame(),
+      w.end(),
+    ],
+  }),
+);
+const wuffs = decodeImage(new Uint8Array(jpeg), "jpeg");
+assert.ok(wuffs);
+const [r, g, b] = wuffs.rgba.subarray((5 * wuffs.width + 7) * 4);
+const imageLine = `jpeg 37 by 23 ${(0xff000000 | (r << 16) | (g << 8) | b) >> 0}`;
+writeFileSync(
+  `${site}first-use.js`,
+  `import { configure } from "${origin}/${VERSION}/dist/swf2es.js";\nconfigure({ imageDecoding: "first-use" });\n`,
+);
+writeFileSync(`${site}first-use.html`, page("first-use.js", ["image.swf"]));
+writeFileSync(`${site}first-use-none.html`, page("first-use.js", ["as3.swf"]));
+writeFileSync(`${site}image.html`, page(`${origin}/${VERSION}`, ["image.swf"]));
+/** The decoders' chunk, by a run from the middle of their binary. */
+const decodersChunk = chunkOf(binary.slice(50_000, 50_064));
 
 /**
  * Load the page again, with the console and exceptions listened to from
@@ -496,6 +544,37 @@ await check("stage3D: true gives a SWF that asks a context, from the build's own
     { page: "cdn-test/stage3d.html", mounts, isolated: false },
   ),
 );
+
+for (const [name, file, line, fetched] of [
+  [
+    "imageDecoding: first-use decodes images with the decoders' own chunk",
+    "first-use",
+    imageLine,
+    true,
+  ],
+  [
+    "a page without the option decodes the same and leaves the chunk unfetched",
+    "image",
+    imageLine,
+    false,
+  ],
+  ["nor does a page with it fetch it for a SWF of no image", "first-use-none", as3Line, false],
+] as const) {
+  asked.length = 0;
+  await check(name, () =>
+    withPage(
+      ready,
+      async (_evaluate, send, fresh, listen) => {
+        const { traces, errors } = await play(fresh, listen, send, (t) => t.includes(line));
+        assert.deepEqual(errors, []);
+        assert.deepEqual(traces, [line]);
+        assert.equal(asked.includes(decodersChunk), fetched, asked.join(" "));
+      },
+      false,
+      { page: `cdn-test/${file}.html`, mounts, isolated: false },
+    ),
+  );
+}
 
 cdn.close();
 await check("the CDN had every file asked of it", async () => {

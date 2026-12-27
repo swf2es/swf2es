@@ -1,0 +1,56 @@
+  a listener's this [object global]; Main false, heard 1
+  a listener's this [object global]; Main false, heard 2
+  a function's this [object global], given 0; parseFloat true, Main false, heard 2
+frame 1: throws:2, plays:2, goes:2, lands:2, calls:2, heard:2, idle:2
+  a method's this [object Main]
+  throws's script 2
+  uncaught in throws, stopped true
+  plays's script 2
+  playing true
+  uncaught in plays, stopped true
+  goes's script 2
+  uncaught in goes, stopped true
+  goes's script 4
+  lands's script 2
+  lands's script 4
+  uncaught in lands, stopped true
+  calls's script 2
+  uncaught in throws, stopped true
+  heard's script 2
+  uncaught in heard, stopped true
+  idle's script 2
+frame 2: throws:2, plays:2, goes:1 playing, lands:4, calls:2, heard:3 playing, idle:3
+  a function's this [object global], given 0; parseFloat true, Main false, heard 2
+frame 3: throws:2, plays:2, goes:2 playing, lands:4, calls:2, heard:4 playing, idle:4
+  a method's this [object Main]
+  goes's script 2
+  uncaught in goes, stopped true
+  goes's script 4
+  heard's script 4
+  idle's script 4
+frame 4: throws:2, plays:2, goes:1 playing, lands:4, calls:2, heard:1 playing, idle:1
+  uncaught in a listener
+  a function's this [object global], given 0; parseFloat true, Main false, heard 2
+frame 5: throws:3 playing, plays:2, goes:2 playing, lands:4, calls:2, heard:2 playing, idle:2
+  a method's this [object Main]
+  goes's script 2
+  uncaught in goes, stopped true
+  goes's script 4
+  heard's script 2
+  uncaught in heard, stopped true
+  idle's script 2
+frame 6: throws:4 playing, plays:2, goes:1 playing, lands:4, calls:2, heard:3 playing, idle:3
+  a function's this [object global], given 0; parseFloat true, Main false, heard 2
+  throws's script 4
+frame 7: throws:1 playing, plays:2, goes:2 playing, lands:4, calls:2, heard:4 playing, idle:4
+  a method's this [object Main]
+  goes's script 2
+  uncaught in goes, stopped true
+  goes's script 4
+  heard's script 4
+  idle's script 4
+frame 8: throws:2 playing, plays:2, goes:1 playing, lands:4, calls:2, heard:1 playing, idle:1
+  a function's this [object global], given 0; parseFloat true, Main false, heard 2
+  throws's script 2
+  uncaught in throws, stopped true
+  a method's this [object Main]

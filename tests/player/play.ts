@@ -91,8 +91,7 @@ export function scriptingOptions(
   release = false,
 ): ScriptingOptions {
   return {
-    // A trace of several lines is several lines of Flash's log, which breaks at "\r" as at "\n".
-    print: (line) => trace.push(...line.split(/\r|\n/)),
+    print: (line) => trace.push(...loggedLines(line)),
     // The debugger player, as adl is and as Ruffle's traces were recorded: errors carry their text.
     debugger: !release,
     url: fileUrl,
@@ -113,6 +112,18 @@ export function scriptingOptions(
 }
 
 /**
+ * A trace as Flash's log has it, in UTF-8: several lines are several of
+ * its, which breaks at "\r" as at "\n", NULs are left out, and a surrogate
+ * alone, which has no UTF-8, reads back as U+FFFD.
+ */
+function loggedLines(line: string): string[] {
+  return line
+    .replaceAll("\0", "")
+    .replace(/\p{Surrogate}/gu, "\ufffd")
+    .split(/\r|\n/);
+}
+
+/**
  * What a case's Avm1 is given whoever plays it: as scriptingOptions, its
  * file's name `fileName` if it has one; timers and getTimer go by the
  * frames, as the tests step them.
@@ -124,7 +135,7 @@ export function avm1Options(
   fileName: string | undefined,
 ): Avm1Options {
   return {
-    print: (line) => trace.push(...line.split(/\r|\n/)),
+    print: (line) => trace.push(...loggedLines(line)),
     onUncaught: (error) => uncaught.push(error),
     realTime: null,
     url: fileName === undefined ? undefined : `file:///${fileName}`,

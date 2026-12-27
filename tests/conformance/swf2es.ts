@@ -62,6 +62,7 @@ export async function runSwf2es(
   builtins: Uint8Array[],
   abc: Uint8Array,
   apiVersion?: number,
+  swfVersion?: number,
 ): Promise<string[]> {
   const lines: string[] = [];
   const print = (line: string) => lines.push(line);
@@ -76,6 +77,7 @@ export async function runSwf2es(
       load,
       workers: threads.host,
       apiVersion,
+      swfVersion,
     });
   } finally {
     await threads.close();

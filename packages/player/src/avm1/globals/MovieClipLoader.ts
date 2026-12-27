@@ -77,8 +77,8 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
 
   /**
    * The display object a target names: a path from the code's target, a
-   * level by number (made for a load), a display object's AVM1 object;
-   * null for anything else.
+   * level by number (made for a load), what a display object's AVM1 object
+   * reaches now; null for anything else.
    */
   const targetOf = (value: Value, v: number, load: boolean): DisplayObject | null => {
     if (typeof value === "number") {
@@ -91,12 +91,14 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
       return load ? host.levelToLoad(n) : host.level(n);
     }
 
-    if (typeof value === "string" || value instanceof avm1.Avm1Object) {
-      return host.resolve(value, v);
+    if (value instanceof avm1.Avm1Object) {
+      return (value.display?.live()?.display?.target as DisplayObject | undefined) ?? null;
     }
 
-    return null;
+    return typeof value === "string" ? host.resolve(value, v) : null;
   };
+  /** Whether `value` is a clip's reference, which loadClip and unloadClip take, true, though it is gone. */
+  const isClip = (value: Value) => value instanceof avm1.Avm1Object && value.display !== null;
 
   // The URL must be a string; true where the target names a clip.
   proto.define(
@@ -111,9 +113,10 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
         return false;
       }
 
-      const target = targetOf(args[1], v, true);
+      // An empty URL unloads what is there, and makes no level (Flash Player 32).
+      const target = targetOf(args[1], v, url !== "");
       if (target === null) {
-        return false;
+        return isClip(args[1]) || (url === "" && typeof args[1] === "number" && !host.hosted);
       }
 
       return host.loadClip(self, target, url);
@@ -163,7 +166,7 @@ export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Av
 
       const target = targetOf(args[0], v, false);
       if (target === null) {
-        return false;
+        return isClip(args[0]);
       }
 
       host.unloadMovie(target);

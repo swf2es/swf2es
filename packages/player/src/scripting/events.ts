@@ -211,7 +211,7 @@ function invokeListeners(
     }
 
     try {
-      s.rt.call(fn, null, event);
+      s.rt.call(fn, s.rt.toplevelGlobal, event);
     } catch (error) {
       s.reportUncaught(error, fn);
     }
@@ -399,7 +399,7 @@ export function dispatchToListener(
   event[f.currentTarget] = target;
   event[f.phase] = AT_TARGET;
   try {
-    s.rt.call(fn, null, event);
+    s.rt.call(fn, s.rt.toplevelGlobal, event);
   } catch (error) {
     s.reportUncaught(error, fn);
   }

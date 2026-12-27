@@ -669,7 +669,11 @@ writes or clears its own, `getLocal` reads the loader's in its place, and
 that first write or clear stores `#migrated` after the child's key, so
 that a cleared save stays cleared. Any loaded child's clear stores it,
 one loaded from another origin too, as a loader on the child's origin may
-load it later. Neither ever moves `"/"` or a
+load it later. The key is the child's whether its script gives no path or
+the child's own: both lookups give one object, in either order, whose
+clear stores `#migrated`, but only one without a path finds the loader's
+save, also after one with it found none, where the script has neither
+changed nor cleared the object since. Neither ever moves `"/"` or a
 directory's save. And swf2es 0.1.63 and earlier kept a path named with a
 slash at its end apart from the one without it, which Flash takes as the
 same directory: `getLocal` moves such a save to the path without the

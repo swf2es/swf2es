@@ -1,10 +1,10 @@
 // The Vectors: one implementation, over their element conversions.
 
-import type { AsObject, Value } from "../descriptors.js";
+import type { AsObject, Method, Value } from "../descriptors.js";
 import type { ClassHook } from "../hooks.js";
 import { arrayIndex, NS_Public, namespace, qname } from "../names.js";
 import type { Runtime } from "../runtime.js";
-import { boundKey, methodKey } from "../traits.js";
+import { BIND_Method, boundKey, methodKey, type Traits } from "../traits.js";
 import {
   AS3,
   eachElement,
@@ -321,6 +321,7 @@ for (const [kind, convert, fill, elementsOf, store] of VECTORS) {
       o.$fixed = false;
       return o;
     },
+    created: askConcatOrder,
     // As VectorBaseObject: any name but an index is refused, 1069 or 1056.
     refusesNames: true,
     getIndex: (o, i, rt) => {
@@ -406,6 +407,34 @@ for (const [kind, convert, fill, elementsOf, store] of VECTORS) {
       return o;
     },
   };
+}
+
+/**
+ * Have a Vector class's _concat ask whose code calls only where it shows.
+ * avmplus' asks bugzilla(504525) in which order to add its vectors on every
+ * call, before it looks at them, and the answer may have to be read from
+ * the stack (Runtime.runsBefore), while with fewer than two there is no
+ * order. So it is found here, where their number is known, and kept for
+ * bugzilla to give: nothing but _concat itself runs before it asks.
+ */
+function askConcatOrder(rt: Runtime, cls: AsObject): void {
+  const traits = cls.$it as Traits;
+  const binding = traits.bindings.get("_concat")?.[0].value ?? 0;
+  if ((binding & 7) !== BIND_Method) {
+    return;
+  }
+
+  const d = binding >> 3;
+  const proto = traits.proto;
+  const compiled: Method = proto[boundKey(d)];
+  // Builtin's own concats alone call it, each with an Array of its arguments.
+  const concat = function (this: AsObject, items: AsObject): Value {
+    rt.reversesConcat = items.$a.length > 1 && rt.runsBefore(11);
+    return compiled.call(this, items);
+  };
+  proto[methodKey(d)] = concat;
+  proto[boundKey(d)] = concat;
+  rt.installed(concat, concat, traits, d, false);
 }
 
 /**

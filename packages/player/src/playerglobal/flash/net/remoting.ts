@@ -76,7 +76,7 @@ export function remoteValue(rt: avm2.Runtime, v: Value, encoding: number): Uint8
     return w.finish();
   }
 
-  const w = new Amf0Writer(rt, Number.POSITIVE_INFINITY, 0, "Remoting");
+  const w = new Amf0Writer(rt, Number.POSITIVE_INFINITY, 0, "Remoting", false);
   w.value(v);
   return w.out.finish();
 }
@@ -96,7 +96,7 @@ export function remoteArguments(rt: avm2.Runtime, args: Value[], encoding: numbe
     return w.finish();
   }
 
-  const w = new Amf0Writer(rt, Number.POSITIVE_INFINITY, 0, "Remoting");
+  const w = new Amf0Writer(rt, Number.POSITIVE_INFINITY, 0, "Remoting", false);
   w.out.bytes(A.STRICT_ARRAY);
   w.out.u32(args.length);
   for (const v of args) {

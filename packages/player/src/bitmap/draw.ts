@@ -12,6 +12,7 @@ import type { Drawer } from "../hosts.js";
 import { filtersPadding, needsBitmapEdges } from "../scene/filters.js";
 import { BitmapStore, noticesRead } from "./bitmap.js";
 import { type Affine, type ColorTransformValues, drawBitmap } from "./composite.js";
+import { drawClock } from "./images.js";
 import type { PixelRect } from "./pixel-rect.js";
 
 /** Samples a side on Flash's stage grid, also used by AVM1's BitmapData.draw. */
@@ -122,10 +123,10 @@ function drawObject(
     const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
     // Not where compositing reads back what is below first.
     const timed = drawer.snapshotComposited && blend !== "normal" && !store.newerOnGpu;
-    const start = timed ? performance.now() : 0;
+    const start = timed ? drawClock() : 0;
     drawBitmap(store, drawn, at, transform, blend, r, false, false, "drawing");
     if (timed) {
-      drawer.snapshotComposited?.(width * height, performance.now() - start);
+      drawer.snapshotComposited?.(width * height, drawClock() - start);
     }
   } finally {
     // As the drawer may have marked it (DrawChoice.snapshotBlended).

@@ -252,20 +252,29 @@ const eachElement = (f: (rt: Runtime, x: AsObject, ...args: Value[]) => AsObject
   });
 
 /**
- * As maybeEscapeChild, with the fixes of avmshell's SWF version: a child
- * is added as it is, a string as text, and XML already in a tree is first
- * taken out of it.
+ * As maybeEscapeChild: a child as it is, a string as text, and XML already
+ * in a tree first taken out of it. SWF 20 and earlier leave it there too
+ * (watson 3548918), and SWF 9 parses a string (childOf).
  */
-function adopt(v: Value): Value {
+function adopt(rt: Runtime, child: Value): Value {
+  const v = isXML(child) || isList(child) ? child : childOf(rt, child);
   if (isXML(v)) {
     const node: XMLNode = v.$node;
     const i = node.childIndex();
-    if (node.parent && i !== -1) {
+    if (node.parent && i !== -1 && !rt.runsBefore(21)) {
       node.parent.deleteByIndex(i);
     }
   }
 
   return v;
+}
+
+/**
+ * What a child given as no XML is: its string, as text, which code of SWF 9
+ * parses in a main SWF of 9 (bugzilla 444630, whose fix either brings).
+ */
+function childOf(rt: Runtime, v: Value): Value {
+  return rt.swfVersion < 10 && rt.runsBefore(10) ? toXML(rt, rt.toString(v)) : v;
 }
 
 const NOT_ELEMENT = TEXT | COMMENT | PROCESSING_INSTRUCTION | ATTRIBUTE | CDATA;
@@ -278,7 +287,7 @@ function addNamespace(rt: Runtime, o: AsObject, node: XMLNode, v: Value): AsObje
 }
 
 function appendChild(rt: Runtime, o: AsObject, node: XMLNode, child: Value): AsObject {
-  const c = adopt(child);
+  const c = adopt(rt, child);
   const children = getXML(rt, o, toXMLName(rt, "*"));
   setIndex(rt, children, node.children.length, c);
   return o;
@@ -296,7 +305,7 @@ function insertChild(
     return undefined;
   }
 
-  const c2 = adopt(child2);
+  const c2 = adopt(rt, child2);
   if (child1 === null) {
     insertAt(rt, node, after ? 0 : node.children.length, c2);
     childChanges(rt, node, "nodeAdded", c2);
@@ -430,7 +439,7 @@ function replace(rt: Runtime, o: AsObject, node: XMLNode, name: Value, value: Va
   } else if (isList(value)) {
     c = listDeepCopy(rt, value);
   } else {
-    c = rt.toString(value);
+    c = childOf(rt, rt.toString(value));
   }
 
   const index = parseIndex(rt.toString(name));
@@ -659,7 +668,7 @@ export const xmlNatives: Natives = {
     processingInstructions(rt, o, node, star(name)),
   ),
   [x("prependChild")]: onXML((rt, o, node, v) => {
-    const c = adopt(v);
+    const c = adopt(rt, v);
     insertAt(rt, node, 0, c);
     childChanges(rt, node, "nodeAdded", c);
     return o;
@@ -807,7 +816,7 @@ export const xmlNatives: Natives = {
     namespaceDeclarations(rt, x.$node),
   ),
   [l("prependChild")]: onlyOne("prependChild", (rt, x, v) => {
-    const c = adopt(v);
+    const c = adopt(rt, v);
     insertAt(rt, x.$node, 0, c);
     childChanges(rt, x.$node, "nodeAdded", c);
     return x;

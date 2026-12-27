@@ -4,6 +4,7 @@
 import { type ColorTransform, IDENTITY, type Matrix, readFilters } from "@swf2es/format";
 import type { avm1, avm2 } from "@swf2es/runtime";
 import type { ShaderUse } from "../bitmap/pixel-bender.js";
+import type { StageBox } from "./box-hits.js";
 import type { ButtonObject } from "./buttonobject.js";
 import type { Container } from "./container.js";
 import type { Drawing } from "./drawing.js";
@@ -662,6 +663,8 @@ export class DisplayObject {
    * scene list a view last wrote, which only that view reads; null for none.
    */
   span: object | null = null;
+  /** Its box on the stage as a script's hit tests by bounds last had it (box-hits.ts); null until one asks. */
+  stageBox: StageBox | null = null;
   /** Last change other than visibility, which BitmapData.draw ignores on its source. */
   changedForDrawAt = 0;
   /** Last change other than a pure translation, for a filtered object's mask (FilterLayers). */
@@ -1178,16 +1181,30 @@ export class DisplayObject {
     this.invalidate(TRANSFORM);
   }
 
+  /** Its name set, which a parent that keeps its children's names is told of (Container.names). */
+  rename(name: string): void {
+    const names = this.listed ? (this.parent?.names ?? null) : null;
+    names?.take(this);
+    this.name = name;
+    names?.put(this);
+  }
+
   /**
    * Apply record `i` of `places`: its transform, colour, name and
    * visibility; to one a script transformed, its name and clip depth only.
-   * An AS3 child keeps the name it was made with, whatever name a move or
-   * a loop's place gives it (`playhead-events`).
+   * An AS3 child keeps the name of the place that made it, or none,
+   * whatever name a move, a loop's or a goto's place gives it, made alive
+   * by then or not (`playhead-events`, `child-names-9`).
    */
   applyPlace(places: Places, i: number): void {
     const name = places.name(i);
-    if (name !== null && this.object === null) {
-      this.name = name;
+    if (name !== null && (this.parent === null || this.parent.library?.avm1)) {
+      if (name !== this.name && this.parent !== null) {
+        // What is at a path is another object from now on (avm1/globals/MovieClip.ts).
+        parentage.changes++;
+      }
+
+      this.rename(name);
       this.timelineNamed = true;
     }
 

@@ -1,0 +1,70 @@
+a1 runs
+a1 returns, a on 1
+b1 runs
+b1 returns, b on 1
+each sends the other
+a2 runs
+  inside1 runs
+  inside1 returns, inside on 1
+  b3 runs
+  told: a on 2, b on 3, inside true
+  b3 returns, b on 3
+  b2 runs
+  b2 returns, b on 2
+  told: a on 2, b on 2, inside true
+a2 returns, a on 2
+a5 runs
+a5 returns, a on 5
+  told: a on 5, b on 2, inside true
+inside2 runs
+inside2 returns, inside on 2
+a1 runs
+a1 returns, a on 1
+b1 runs
+b1 returns, b on 1
+sent to play, and stopped
+a2 runs
+  inside1 runs
+  inside1 returns, inside on 1
+  b3 runs
+  told: a on 2, b on 3, inside true
+  b3 returns, b on 3
+  told: a on 2, b on 3, inside true
+a2 returns, a on 2
+a4 runs
+a4 returns, a on 4
+  told: a on 4, b on 3, inside true
+inside2 runs
+inside2 returns, inside on 2
+a1 runs
+a1 returns, a on 1
+b1 runs
+b1 returns, b on 1
+by a child
+a2 runs
+  inside3 runs
+  told: a on 2, b on 1, inside true
+  inside3 returns, inside on 3
+  told: a on 2, b on 1, inside true
+a2 returns, a on 2
+a5 runs
+a5 returns, a on 5
+  told: a on 5, b on 1, inside true
+a1 runs
+a1 returns, a on 1
+nextFrame and prevFrame
+a2 runs
+  inside1 runs
+  inside1 returns, inside on 1
+  b3 runs
+  told: a on 2, b on 3, inside true
+  b3 returns, b on 3
+  b4 runs
+  b4 returns, b on 4
+  told: a on 2, b on 4, inside true
+a2 returns, a on 2
+a1 runs
+a1 returns, a on 1
+  told: a on 1, b on 4, inside false
+b1 runs
+b1 returns, b on 1

@@ -1,0 +1,94 @@
+sent past as they are made
+  script 1 of Ended on 1, on1, 1 in it
+  script 1 of Trailing on 1, on1, 1 in it
+  script 1 of Labelled on 1, on1, 1 in it
+  script 1 of One on 1, on1, 1 in it
+the next, from past
+  Ended on 3, on3, 3 in it
+  Trailing on 3, on3, 3 in it
+  Labelled on 3, on3, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+the last, from past
+  Ended on 3, on3, 3 in it
+  Trailing on 3, on3, 3 in it
+  Labelled on 3, on3, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+  script 3 of Ended on 3, on3, 3 in it
+  script 3 of Trailing on 3, on3, 3 in it
+  script 3 of Labelled on 3, on3, 3 in it
+the one before, from past
+  Ended on 2, on2, 2 in it
+  Trailing on 2, on2, 2 in it
+  Labelled on 2, on2, 2 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+the last
+  Ended on 3, on3, 3 in it
+  Trailing on 3, on3, 3 in it
+  Labelled on 3, on3, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+the next, from the last
+  Ended on 3, on3, 3 in it
+  Trailing on 3, past, 4 in it
+  Labelled on 3, past, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+the one before
+  Ended on 2, on2, 2 in it
+  Trailing on 2, on2, 2 in it
+  Labelled on 2, on2, 2 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+  script 2 of Ended on 2, on2, 2 in it
+  script 2 of Trailing on 2, on2, 2 in it
+  script 2 of Labelled on 2, on2, 2 in it
+the first
+  Ended on 1, on1, 1 in it
+  Trailing on 1, on1, 1 in it
+  Labelled on 1, on1, 1 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+  script 1 of Ended on 1, on1, 1 in it
+  script 1 of Trailing on 1, on1, 1 in it
+  script 1 of Labelled on 1, on1, 1 in it
+past, from the first
+  Ended on 3, on3, 3 in it
+  Trailing on 3, past, 4 in it
+  Labelled on 3, past, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+new scripts
+  Ended on 3, on3, 3 in it
+  Trailing on 3, past, 4 in it
+  Labelled on 3, past, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+  new script of Ended on 3, on3, 3 in it
+  new script of Trailing on 3, past, 4 in it
+  new script of Labelled on 3, past, 3 in it
+playing
+  Ended on 3, on3, 3 in it
+  Trailing on 3, past, 4 in it
+  Labelled on 3, past, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+a frame on
+  Ended on 3, on3, 3 in it
+  Trailing on 3, past, 4 in it
+  Labelled on 3, past, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+  new script of Ended on 3, on3, 3 in it
+  new script of Trailing on 3, past, 4 in it
+  new script of Labelled on 3, past, 3 in it
+the label past the last
+  Ended on 1, on1, 1 in it
+  Trailing on 3, past, 4 in it
+  Labelled on 3, past, 3 in it
+  One on 1, past, 2 in it
+  None on 0, past, 1 in it
+  new script of Trailing on 3, past, 4 in it
+  new script of Labelled on 3, past, 3 in it

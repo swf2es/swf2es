@@ -17,6 +17,7 @@ import {
 import type { Avm1 } from "./avm1.js";
 import type { InputState } from "./globals/Key.js";
 import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
+import { ON_BUTTON } from "./handlers.js";
 import { BLOCK, NO_ARGS, NORMAL, NOTIFY, Queued } from "./queue.js";
 import { handlersOfButton, NO_HANDLERS } from "./swf.js";
 
@@ -30,27 +31,6 @@ const BUTTON_EVENTS =
   ClipEvent.dragOver |
   ClipEvent.dragOut |
   ClipEvent.keyPress;
-
-/** The AS2 methods that make a clip a button where its object, or what it inherits, has one. */
-export const BUTTON_METHODS: readonly string[] = [
-  "onPress",
-  "onRelease",
-  "onReleaseOutside",
-  "onRollOver",
-  "onRollOut",
-  "onDragOver",
-  "onDragOut",
-];
-
-/** BUTTON_METHODS as a SWF from 7 names them, and as one up to 6 does, folded. */
-const BUTTON_NAMES = new Set(BUTTON_METHODS);
-const BUTTON_NAMES_FOLDED = new Set(BUTTON_METHODS.map((name) => avm1.fold(name)));
-
-// Objects never given one of them are passed by (buttonMode).
-avm1.markNames(BUTTON_METHODS);
-
-/** The most prototypes a lookup walks, as the runtime's. */
-const DEPTH = 255;
 
 /** The button transition each of the pointer's events is, by the event's bit (Ruffle's Avm1Button). */
 const CONDITIONS = new Map<number, number>([
@@ -370,65 +350,21 @@ export class Avm1Input implements InputState {
   /**
    * Whether the pointer takes `clip` as a button (Ruffle's is_button_mode):
    * its clip actions have one of the pointer's button events, or, below
-   * the root, its object has one of their AS2 methods, its own or
-   * inherited, a class's among them.
+   * the root and from SWF 6, its object has one of their AS2 methods, its
+   * own or inherited, a class's among them. A clip in it named as one does
+   * not count (Flash Player 32).
    */
   buttonMode(clip: MovieClip): boolean {
-    const native = nativeOf(clip);
-    for (const h of native?.handlers ?? NO_HANDLERS) {
+    for (const h of nativeOf(clip)?.handlers ?? NO_HANDLERS) {
       if (h.events & BUTTON_EVENTS) {
         return true;
       }
     }
 
-    const face = clip.avm1;
-    const version = this.movie.version;
-    if (face === null || clip === this.movie.root || version < 6) {
-      return false;
-    }
-
-    // avm1.has for each name, the pointer asking it of every clip it passes:
-    // the clip's children by name, which its object finds after its own
-    // properties, looked over once for all the names; then along the chain
-    // only the objects ever given one of them, and any with locals it
-    // makes as asked, an activation's, or a display object's own side.
-    const names = version > 6 ? BUTTON_NAMES : BUTTON_NAMES_FOLDED;
-    if (face.display !== null) {
-      for (const child of clip.children) {
-        const name = child.name;
-        if (name !== "" && names.has(version > 6 ? name : avm1.fold(name))) {
-          return true;
-        }
-      }
-    }
-
-    let o: avm1.Value = face;
-    for (let depth = 0; o instanceof avm1.Avm1Object && depth < DEPTH; depth++) {
-      if (o.marked || o.lazy !== null) {
-        for (const name of BUTTON_METHODS) {
-          if (o.own(name, version) !== undefined) {
-            return true;
-          }
-        }
-
-        // A page's listener has it take the pointer as its own handler would.
-        if (depth === 0 && this.movie.external.hears(face, BUTTON_METHODS)) {
-          return true;
-        }
-      }
-
-      if (depth > 0 && o.display !== null) {
-        for (const name of BUTTON_METHODS) {
-          if (o.display.get(name, version) !== avm1.ABSENT) {
-            return true;
-          }
-        }
-      }
-
-      o = o.protoFor(version);
-    }
-
-    return false;
+    const { movie } = this;
+    return (
+      clip !== movie.root && movie.methodVersion(clip) >= 6 && movie.handlers.has(clip, ON_BUTTON)
+    );
   }
 
   /** A button's or clip's AS2 flag, `enabled` or `useHandCursor`: true where it is undefined, as Flash reads it. */

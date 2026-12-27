@@ -19,7 +19,8 @@ var result: usize = 0;
 var result_width: u32 = 0;
 var result_height: u32 = 0;
 
-extern fn swf2es_image_decode(data: [*]const u8, size: usize, format: c_int, limit: u64, out: *[*]u8, width: *u32, height: *u32) c_int;
+extern fn swf2es_image_size(data: [*]u8, size: usize, format: c_int, limit: u64, width: *u32, height: *u32) c_int;
+extern fn swf2es_image_decode(data: [*]u8, size: usize, format: c_int, limit: u64, out: *[*]u8, width: *u32, height: *u32) c_int;
 
 /// Memory up to `end`, grown if need be.
 fn reserve(end: u64) bool {
@@ -80,9 +81,16 @@ export fn resultHeight() u32 {
     return result_height;
 }
 
+/// The size decodeImage would give the image, at resultWidth() and
+/// resultHeight(), from its headers.
+export fn imageSize(input: usize, length: usize, format: c_int, limit: u32) i32 {
+    return swf2es_image_size(@ptrFromInt(input), length, format, limit, &result_width, &result_height);
+}
+
 /// Decode the image file of `length` bytes at `input`, a PNG (0), a JPEG
 /// (1) or a GIF (2), of at most `limit` pixels: its pixels at
-/// resultPointer(), straight RGBA in top-down rows with no padding.
+/// resultPointer(), straight RGBA in top-down rows with no padding. The 8
+/// bytes after the file are for it to write, as a JPEG's own past its data.
 export fn decodeImage(input: usize, length: usize, format: c_int, limit: u32) i32 {
     var out: [*]u8 = undefined;
     var width: u32 = 0;

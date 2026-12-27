@@ -6,6 +6,7 @@
 // GetTime's frame clock follows Ruffle's (https://github.com/ruffle-rs/
 // ruffle): MIT OR Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle
 // contributors.
+import { avm1 } from "@swf2es/runtime";
 import { GRID_SLACK, HostClock, SpinClock } from "../clock.js";
 import type { MovieClip } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
@@ -34,6 +35,8 @@ export class Timers {
   private readonly start: number;
   /** How deep begin() is: only the outermost begin and end start and stop the scripts' clock. */
   private beginDepth = 0;
+  /** What was told of the handlers given before each begin(), another movie's scripts' or none's. */
+  private readonly heard: (avm1.HandlerNews | null)[] = [];
   /** getTimer on the real clock, skipping a spin on it; none on the frame clock. */
   private readonly spin: SpinClock | null;
   /** The time the timers go by with a real clock, an AS3 loader's for a movie it loads; none on the frame clock. */
@@ -151,6 +154,7 @@ export class Timers {
 
   /** Scripts start running: the script timeout counts from now. */
   begin(): void {
+    this.heard.push(avm1.hear(this.movie.handlers.news));
     if (this.beginDepth++ > 0) {
       return;
     }
@@ -160,12 +164,12 @@ export class Timers {
   }
 
   end(): void {
-    if (--this.beginDepth > 0) {
-      return;
+    if (--this.beginDepth === 0) {
+      this.movie.rt.end();
+      this.movie.eventPictured();
     }
 
-    this.movie.rt.end();
-    this.movie.eventPictured();
+    avm1.hear(this.heard.pop() ?? null);
   }
 
   /** A look at the timers with a frame, whose queue runs what they queue: all that are due. */

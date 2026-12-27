@@ -3,17 +3,18 @@
 import { avm2 } from "@swf2es/runtime";
 import { pickWork } from "../../../display/display.js";
 import { tabEnabledDefault } from "../../../input/keyboard.js";
+import type { Scripting } from "../../../scripting.js";
 import { displayOf } from "./DisplayObject.js";
 
 type Value = avm2.Value;
 
-export function interactiveObjectNatives(): avm2.Natives {
+export function interactiveObjectNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
   class InteractiveObjectNatives {
     declare $tabEnabled: boolean | undefined;
     declare $tabIndex: number | undefined;
-    declare $focusRect: Value;
+    declare $focusRect: boolean | null | undefined;
     declare $mouseEnabled: boolean | undefined;
     declare $doubleClickEnabled: boolean | undefined;
     declare $accessibility: Value;
@@ -34,15 +35,22 @@ export function interactiveObjectNatives(): avm2.Natives {
     }
 
     set tabIndex(v: Value) {
-      this.$tabIndex = Number(v) | 0;
+      const index = Number(v) | 0;
+      // -1, none, is no error, whatever the message says (Flash Player 32).
+      if (index < -1) {
+        throw s.rt.error("RangeError", 2027, "tabIndex", index);
+      }
+
+      this.$tabIndex = index;
     }
 
-    get focusRect(): Value {
+    get focusRect(): boolean | null {
       return this.$focusRect ?? null;
     }
 
+    /** Null for the stage's; of anything else, only true is true, not 1 nor "true". */
     set focusRect(v: Value) {
-      this.$focusRect = v;
+      this.$focusRect = v === null || v === undefined ? null : v === true;
     }
 
     get mouseEnabled(): boolean {

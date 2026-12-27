@@ -974,13 +974,14 @@ function enumerate(cx: Activation, object: Value, version: number): void {
  * Whether `error` is the engine's own stack running out: V8's and
  * JavaScriptCore's RangeError, SpiderMonkey's InternalError. Any other
  * RangeError, such as a string grown past the engine's longest, is an
- * error like the rest.
+ * error like the rest. No regular expression: V8 compiles one at its first
+ * use, for which there is no stack left either.
  */
 function stackOverflow(error: unknown): boolean {
   return (
     error instanceof Error &&
     (error.name === "RangeError" || error.name === "InternalError") &&
-    /call stack|recursion/i.test(error.message)
+    (error.message.includes("call stack") || error.message.includes("recursion"))
   );
 }
 

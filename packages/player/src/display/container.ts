@@ -2,6 +2,8 @@
 // is their index in AS3, and apart from it the children the timeline
 // placed, by depth, which is how SWF tags address them; a child the
 // timeline places goes before the first child of a greater depth.
+import type { ChildNames } from "../avm1/paths.js";
+import type { Held } from "./box-hits.js";
 import {
   advancing,
   CHILDREN,
@@ -53,8 +55,12 @@ export class Container extends DisplayObject {
    */
   testBounds: Rect | null = null;
   testBoundsAt = 0;
+  /** What a script's hit tests by bounds keep of all in it (box-hits.ts); null until one asks. */
+  hitHeld: Held | null = null;
   /** Counts the children put on the list, for removeAtDepth to see whether a listener put one back. */
   protected puts = 0;
+  /** Its children's names, told of each child that comes, goes, moves or is renamed; null before AVM1 asks (avm1/paths.ts). */
+  names: ChildNames | null = null;
 
   constructor(source: "timeline" | "script" = "timeline") {
     super(source);
@@ -97,6 +103,7 @@ export class Container extends DisplayObject {
     countBlends(this, child.blendsWithin);
     advancing.watch?.children(this, index, child, null);
     this.puts++;
+    this.names?.put(child);
     if (this.depths === NO_DEPTHS) {
       this.depths = new Map();
     }
@@ -193,11 +200,8 @@ export class Container extends DisplayObject {
     // An AVM1 clip with an unload handler stays, drawn, at a depth below
     // the timeline's until the next frame, as Flash keeps one (avm1/avm1.ts).
     if (this.library?.avm1?.keeps(child)) {
-      const kept = -depth - 1;
       this.depths.delete(depth);
-      this.depths.set(kept, child);
-      child.depth = kept;
-      this.inDepthOrder = false;
+      this.keepBelow(child, -depth - 1);
       return child;
     }
 
@@ -222,6 +226,23 @@ export class Container extends DisplayObject {
     }
 
     return child;
+  }
+
+  /** `child` moved to `depth`, below all the timeline's: the first of its name from then on (Flash Player 32). */
+  private keepBelow(child: DisplayObject, depth: number): void {
+    const from = this.children.indexOf(child);
+    removeAt(this.children, from);
+    advancing.watch?.children(this, from, null, child);
+    const to = this.indexForDepth(depth);
+    child.depth = depth;
+    this.depths.set(depth, child);
+    insertAt(this.children, to, child);
+    advancing.watch?.children(this, to, child, null);
+    this.names?.moved(child);
+    parentage.changes++;
+    this.relist(child);
+    this.invalidate(CHILDREN);
+    scriptWork.changes++;
   }
 
   /**
@@ -252,6 +273,7 @@ export class Container extends DisplayObject {
     removeAt(this.children, index);
     advancing.watch?.children(this, index, null, child);
     child.listed = false;
+    this.names?.take(child);
     countBlends(this, -child.blendsWithin);
     this.relist(child);
     this.invalidate(CHILDREN);
@@ -282,6 +304,7 @@ export class Container extends DisplayObject {
     child.listed = true;
     countBlends(this, child.blendsWithin);
     this.puts++;
+    this.names?.put(child);
     this.relist(child);
     if (this.kind === OTHER) {
       orphanGains(this);
@@ -298,7 +321,8 @@ export class Container extends DisplayObject {
     }
   }
 
-  swapChildren(a: DisplayObject, b: DisplayObject): void {
+  /** Whether the name of one may find another child by now, as far as is known. */
+  swapChildren(a: DisplayObject, b: DisplayObject): boolean {
     const i = this.children.indexOf(a);
     const j = this.children.indexOf(b);
     this.children[i] = b;
@@ -310,6 +334,12 @@ export class Container extends DisplayObject {
     this.relist(b);
     this.invalidate(CHILDREN);
     scriptWork.changes++;
+    if (this.names === null) {
+      return true;
+    }
+
+    const moved = this.names.moved(a);
+    return this.names.moved(b) || moved;
   }
 }
 

@@ -1,0 +1,27 @@
+  [], properties []
+past a place and a move with a name
+  frame 3 [null], properties []
+  made a
+  [a], properties [a]
+back to the place
+  frame 2 [a], properties [a]
+  [a], properties [a]
+past a place, and back to the same one with another name
+  frame 1 [], properties []
+  frame 6 [null], properties []
+  frame 4 [null], properties []
+  made d
+  [d], properties [d]
+a shape, placed and moved
+  frame 1 [], properties []
+  frame 8 [null], properties []
+  [e (shape)], properties [e]
+a place with no name, and a move with one
+  frame 1 [], properties []
+  frame 12 [null], properties []
+  made instance
+  [instance], properties []
+a clip, and another in its place
+  frame 1 [], properties []
+  frame 10 [null], properties []
+  [g], properties [g]

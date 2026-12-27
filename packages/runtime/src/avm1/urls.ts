@@ -239,10 +239,17 @@ function rootClip(cx: Activation): Target | null {
   return root instanceof Avm1Object ? (cx.host.clipOf?.(root) ?? null) : null;
 }
 
-/** The clip a target names: a clip's object itself, none for any other object, else its path from the target. */
+/**
+ * The clip a target names: what a clip's object reaches now, none for any
+ * other object, else its path from the target, the empty one of a clip that
+ * is gone the target itself (Flash Player 32).
+ */
 function clipOf(cx: Activation, value: Value, version: number): Target | null {
   if (value instanceof Avm1Object) {
-    return cx.host.clipOf?.(value) ?? null;
+    const live = value.display === null ? value : value.display.live();
+    if (live !== null) {
+      return cx.host.clipOf?.(live) ?? null;
+    }
   }
 
   return pathTarget(cx, targetOrRoot(cx), stringOf(value, version), version);

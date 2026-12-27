@@ -1,0 +1,111 @@
+// The bugs Flash keeps for the SWFs of older versions, by the SWF whose code
+// calls: a root that tells what it finds, then loads a SWF of another
+// version with this same class, which tells its own and loads none. The
+// inner SWF's bytes are put in as base64 by tests/player/cases.ts.
+package
+{
+	import flash.display.Loader;
+	import flash.display.Sprite;
+	import flash.system.ApplicationDomain;
+	import flash.system.LoaderContext;
+	import flash.utils.ByteArray;
+	import flash.utils.getQualifiedClassName;
+
+	public class SwfVersionsMixed extends Sprite
+	{
+		private static const INNER:String = "@@INNER@@";
+		private static const VERSION:int = @@VERSION@@;
+		private var loader:Loader;
+
+		public function SwfVersionsMixed()
+		{
+			// Nothing escapes: an error before the first frame ends would stop adl with a dialog.
+			try
+			{
+				tell();
+				if (INNER.length > 0)
+				{
+					loader = new Loader();
+					var context:LoaderContext = new LoaderContext(false, new ApplicationDomain(null));
+					if ("allowCodeImport" in context)
+					{
+						context["allowCodeImport"] = true;
+					}
+
+					loader.loadBytes(decode(INNER), context);
+					addChild(loader);
+				}
+			}
+			catch (e:Error)
+			{
+				trace(getQualifiedClassName(e) + " " + e.errorID);
+			}
+		}
+
+		private function tell():void
+		{
+			trace("code of SWF", VERSION);
+			var one:Vector.<int> = Vector.<int>([1]);
+			trace("concat", one.concat(Vector.<int>([2, 3]), Vector.<int>([4])));
+			trace("toFixed", (0).toFixed(0), (0.5).toFixed(0), (0.95).toFixed(1), (0.05).toFixed(1), (0.34).toFixed(1), (1.5).toFixed(0));
+
+			// Moved a node at a time: for ever where each stays in its old tree too.
+			var from:XML = <a><i/><i/><i/></a>;
+			var to:XML = <b/>;
+			for (var moves:int = 0; from.children().length() > 0 && moves < 5; moves++)
+			{
+				to.appendChild(from.children()[0]);
+			}
+
+			trace("moved in", moves, from.children().length(), to.children().length());
+			to = <c/>;
+			to.appendChild("<x/>");
+			trace("a string put in", to.x.length(), to.children().length());
+
+			try
+			{
+				trace("past a NUL", new XML("<a/>\u0000<b>").toXMLString());
+			}
+			catch (e:Error)
+			{
+				trace("past a NUL", getQualifiedClassName(e), e.errorID);
+			}
+
+			try
+			{
+				var sealed:Sealed = new Sealed();
+				sealed.push(1);
+				trace("a sealed Array", sealed.length);
+			}
+			catch (e:Error)
+			{
+				trace("a sealed Array", getQualifiedClassName(e), e.errorID);
+			}
+		}
+
+		private static function decode(s:String):ByteArray
+		{
+			var chars:String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+			var out:ByteArray = new ByteArray();
+			var bits:uint = 0;
+			var count:int = 0;
+			for (var i:int = 0; i < s.length && s.charAt(i) != "="; i++)
+			{
+				bits = (bits << 6) | chars.indexOf(s.charAt(i));
+				count += 6;
+				if (count >= 8)
+				{
+					count -= 8;
+					out.writeByte((bits >> count) & 0xff);
+				}
+			}
+
+			out.position = 0;
+			return out;
+		}
+	}
+}
+
+class Sealed extends Array
+{
+}

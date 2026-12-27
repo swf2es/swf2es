@@ -1,0 +1,94 @@
+  frameConstructed []
+one made: b to 2
+  made one [one,null,null]
+  asked as one is made
+  made two [one,two,null]
+  made three [one,two,three]
+  made other [other]
+  frameConstructed [one,two,three]
+  script of one
+  script of two
+  script of three
+  script of other
+  answered
+  frameConstructed [one,two,three]
+  returned [one,two,three]
+  frameConstructed [one,two,three]
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+one added: b to 2
+  made one [one,null,null]
+  asked as one is added
+  made two [one,two,null]
+  made three [one,two,three]
+  made other [other]
+  frameConstructed [one,two,three]
+  script of one
+  script of two
+  script of three
+  script of other
+  answered
+  frameConstructed [one,two,three]
+  returned [one,two,three]
+  frameConstructed [one,two,three]
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+one addedToStage: low to 2
+  made one [one,null,null]
+  asked as one is addedToStage
+  made other [other]
+  made two [one,two,null]
+  made three [one,two,three]
+  frameConstructed [one,two,three]
+  script of other
+  script of one
+  script of two
+  script of three
+  answered
+  frameConstructed [one,two,three]
+  returned [one,two,three]
+  frameConstructed [one,two,three]
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+one made: a to 2
+  made one [one,null,null]
+  asked as one is made
+  made two [one,two,null]
+  made three [one,two,three]
+  frameConstructed [one,two,three]
+  script of one
+  script of two
+  script of three
+  answered
+  frameConstructed [one,two,three]
+  returned [one,two,three]
+  frameConstructed [one,two,three]
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+two added: a to 3
+  made one [one,null,null]
+  made two [one,two,null]
+  asked as two is added
+  made three [one,two,three,null]
+  made four [one,two,three,four]
+  frameConstructed [one,two,three,four]
+  script of one
+  script of two
+  script of three
+  script of four
+  answered
+  frameConstructed [one,two,three,four]
+  returned [one,two,three,four]
+  frameConstructed [one,two,three,four]
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []
+  frameConstructed []

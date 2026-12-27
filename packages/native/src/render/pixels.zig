@@ -14,6 +14,7 @@
 //! Copyright © 2015 W3C® (MIT, ERCIM, Keio, Beihang), under the W3C software
 //! license.
 const std = @import("std");
+const builtin = @import("builtin");
 const color = @import("color.zig");
 const premultiply = color.premultiply;
 const unmultiply = color.unmultiply;
@@ -304,14 +305,6 @@ pub fn overFour(s: Four, d: Four) Four {
     return @bitCast(under +| top);
 }
 
-/// An alpha bitmap scales every source channel, including alpha, by a / 256
-/// except that a fully opaque mask leaves the pixel intact.
-fn maskedFour(s: Four, mask: Four) Four {
-    const a = alphas(mask);
-    const k = a + ((a + @as(Pairs, @splat(1))) >> @splat(8));
-    return scaleFour(s, k);
-}
-
 fn maskedOne(s: u32, mask: u32) u32 {
     const a = mask >> 24;
     if (a == 255) return s;
@@ -322,25 +315,178 @@ fn maskedOne(s: u32, mask: u32) u32 {
     return out;
 }
 
+/// `v` in every lane, in a local LLVM takes for any value. A loop of
+/// constants V8 makes each time round, by three instructions apiece on one
+/// port, which cost copyPixels' blend as much as its arithmetic.
+inline fn held(comptime v: u32) Four {
+    const lanes: Four = @splat(v);
+    if (comptime !builtin.cpu.arch.isWasm()) return lanes;
+    return asm (
+        \\local.get %[lanes]
+        \\local.set %[out]
+        : [out] "=r" (-> Four),
+        : [lanes] "r" (lanes),
+    );
+}
+
+/// copyPixels' arithmetic four pixels at a time, overOne's and maskedOne's,
+/// with what it computes by held from before its loops.
+const Copy = struct {
+    /// 256, 1, 255 and 255 << 8 in 16-bit lanes.
+    whole: Pairs,
+    ones: Four,
+    low: Pairs,
+    high: Pairs,
+    /// The least solid pixel, and the least that is not clear.
+    solid: Four,
+    clear: Four,
+
+    inline fn init() Copy {
+        return .{
+            .whole = @bitCast(held(0x01000100)),
+            .ones = held(0x00010001),
+            .low = @bitCast(held(0x00ff00ff)),
+            .high = @bitCast(held(0xff00ff00)),
+            .solid = held(0xff000000),
+            .clear = held(0x01000000),
+        };
+    }
+
+    /// Each pixel's alpha in both of its 16-bit lanes.
+    inline fn spread(c: *const Copy, px: Four) Pairs {
+        return @bitCast((px >> @splat(24)) *% c.ones);
+    }
+
+    /// scaleFour.
+    inline fn scale(c: *const Copy, px: Four, k: Pairs) Four {
+        const pairs: Pairs = @bitCast(px);
+        const rb = (pairs & c.low) *% k;
+        const ag = (pairs >> @splat(8)) *% k;
+        return @bitCast((rb >> @splat(8)) | (ag & c.high));
+    }
+
+    /// overFour. Only a clear source's 256 less its alpha is 256.
+    inline fn over(c: *const Copy, s: Four, d: Four) Four {
+        const k = c.whole -% c.spread(s);
+        const under: Channels = @bitCast(c.scale(d, k));
+        const seen = lanes(@as(Signed, @bitCast(c.whole)) > @as(Signed, @bitCast(k)));
+        const top: Channels = @bitCast(@as(Pairs, @bitCast(s)) & seen);
+        return @bitCast(under +| top);
+    }
+
+    /// An alpha bitmap scales every source channel, including alpha, by a / 256
+    /// except that a fully opaque mask leaves the pixel intact.
+    inline fn masked(c: *const Copy, s: Four, mask: Four) Four {
+        const a = c.spread(mask);
+        return c.scale(s, a -% lanes(a == c.low));
+    }
+
+    inline fn lanes(picked: @Vector(8, bool)) Pairs {
+        return @select(u16, picked, @as(Pairs, @splat(0xffff)), @as(Pairs, @splat(0)));
+    }
+};
+
+const Signed = @Vector(8, i16);
+
+/// The first `n` of four pixels, the rest clear, reading no more than them.
+inline fn few(px: [*]const u32, comptime n: usize) Four {
+    return switch (n) {
+        1 => .{ px[0], 0, 0, 0 },
+        2 => .{ px[0], px[1], 0, 0 },
+        3 => .{ px[0], px[1], px[2], 0 },
+        else => px[0..4].*,
+    };
+}
+
 /// Blend the source or, for a masked copy without mergeAlpha onto a
 /// transparent bitmap, replace the destination with the scaled pixels.
 /// In-place copies stay in the player for Flash's read-after-write order.
-pub inline fn over(dst: [*]u32, src: [*]const u32, p: Rows, mask: ?[*]const u32, comptime replace: bool) void {
-    const solid: u32 = if (p.transparent != 0) 0 else 0xff000000;
-    const solids: Four = @splat(solid);
+///
+/// Sprites are mostly clear or solid pixels in runs: sixteen of either
+/// skip the blend, looked for only where the first of them is one, so that
+/// pixels of every alpha pay nearly nothing for it.
+pub inline fn over(dst: [*]u32, src: [*]const u32, p: Rows, mask: ?[*]const u32, mask_stride: usize, comptime replace: bool) void {
+    const c: Copy = .init();
+    if (p.transparent != 0) {
+        overRows(&c, dst, src, p, mask, mask_stride, replace, false);
+    } else {
+        overRows(&c, dst, src, p, mask, mask_stride, replace, true);
+    }
+}
+
+inline fn overRows(c: *const Copy, dst: [*]u32, src: [*]const u32, p: Rows, mask: ?[*]const u32, mask_stride: usize, comptime replace: bool, comptime solid: bool) void {
     for (0..p.h) |row| {
         const d = dst + row * p.dst_stride;
         const s = src + row * p.src_stride;
+        const m: ?[*]const u32 = if (mask) |a| a + row * mask_stride else null;
+        var i: usize = 0;
+        while (!replace and i + 16 <= p.w) : (i += 16) {
+            // The lesser of a pixel and its mask is clear where either is, and solid where both are.
+            const first = if (m) |a| @min(s[i], a[i]) else s[i];
+            if (first >= 0xff000000 or (!solid and first < 0x01000000)) {
+                var all: Four = @splat(0xffffffff);
+                var any: Four = @splat(0);
+                inline for (0..4) |j| {
+                    const px = few(s + i + 4 * j, 4);
+                    const least = if (m) |a| @min(px, few(a + i + 4 * j, 4)) else px;
+                    all &= least;
+                    any |= least;
+                }
+
+                if (first < 0x01000000) {
+                    if (@reduce(.And, any < c.clear)) continue;
+                } else if (@reduce(.And, all >= c.solid)) {
+                    inline for (0..4) |j| d[i + 4 * j ..][0..4].* = few(s + i + 4 * j, 4);
+                    continue;
+                }
+            }
+
+            inline for (0..4) |j| overSome(c, d, s, m, i + 4 * j, 4, replace, solid);
+        }
+
+        while (i + 4 <= p.w) : (i += 4) {
+            overSome(c, d, s, m, i, 4, replace, solid);
+        }
+
+        switch (p.w - i) {
+            0 => {},
+            inline 1, 2, 3 => |n| overSome(c, d, s, m, i, n, replace, solid),
+            else => unreachable,
+        }
+    }
+}
+
+/// `n` pixels from `i` on, four at most.
+inline fn overSome(c: *const Copy, d: [*]u32, s: [*]const u32, m: ?[*]const u32, i: usize, comptime n: usize, comptime replace: bool, comptime solid: bool) void {
+    const px = few(s + i, n);
+    const top = if (m) |a| c.masked(px, few(a + i, n)) else px;
+    const blended = if (replace) top else c.over(top, few(d + i, n));
+    const out = if (!replace and solid) blended | c.solid else blended;
+    if (n == 4) {
+        d[i..][0..4].* = out;
+    } else {
+        inline for (0..n) |k| d[i + k] = out[k];
+    }
+}
+
+/// Rows of whole pixels moved, which must not overlap. V8 calls out of the
+/// module for memory.copy, which costs a short row more than its pixels.
+pub fn move(noalias dst: [*]u32, noalias src: [*]const u32, p: Rows) void {
+    for (0..p.h) |row| {
+        const d = dst + row * p.dst_stride;
+        const s = src + row * p.src_stride;
+        if (p.w > 128) {
+            @memcpy(d[0..p.w], s[0..p.w]);
+            continue;
+        }
+
         var i: usize = 0;
         while (i + 4 <= p.w) : (i += 4) {
-            const px: Four = s[i..][0..4].*;
-            const top = if (mask) |a| maskedFour(px, a[row * p.w + i ..][0..4].*) else px;
-            d[i..][0..4].* = if (replace) top else overFour(top, d[i..][0..4].*) | solids;
+            d[i..][0..4].* = few(s + i, 4);
         }
 
         while (i < p.w) : (i += 1) {
-            const px = if (mask) |a| maskedOne(s[i], a[row * p.w + i]) else s[i];
-            d[i] = if (replace) px else overOne(px, d[i]) | solid;
+            d[i] = s[i];
         }
     }
 }
@@ -1135,7 +1281,7 @@ test "over four pixels at a time is over one at a time, for every alpha and odd 
         }
 
         // 67 pixels a row: sixteen of four and three left over.
-        over(&dst, &src, .{ .w = 67, .h = 4, .dst = 0, .dst_stride = 67, .src = 0, .src_stride = 67, .transparent = transparent }, null, false);
+        over(&dst, &src, .{ .w = 67, .h = 4, .dst = 0, .dst_stride = 67, .src = 0, .src_stride = 67, .transparent = transparent }, null, 0, false);
         try std.testing.expectEqualSlices(u32, &expected, &dst);
     }
 
@@ -1150,7 +1296,7 @@ test "an alpha mask scales all four channels at each opacity" {
         const mask: u32 = @intCast(opacity << 24);
         for (0..256) |c| {
             const px: u32 = @intCast((c << 24) | ((c ^ 128) << 16) | ((255 - c) << 8) | c);
-            const four = maskedFour(@splat(px), @splat(mask));
+            const four = Copy.init().masked(@splat(px), @splat(mask));
             try std.testing.expectEqual(maskedOne(px, mask), four[0]);
         }
     }
@@ -1164,8 +1310,71 @@ test "an alpha mask scales all four channels at each opacity" {
         want[at] = overOne(maskedOne(s, m), want[at]);
     }
 
-    over(&out, &src, .{ .w = 5, .h = 2, .dst = 0, .dst_stride = 6, .src = 0, .src_stride = 5, .transparent = 1 }, &mask, false);
+    over(&out, &src, .{ .w = 5, .h = 2, .dst = 0, .dst_stride = 6, .src = 0, .src_stride = 5, .transparent = 1 }, &mask, 5, false);
     try std.testing.expectEqualSlices(u32, &want, &out);
+}
+
+test "a copy of runs of clear and solid pixels is as one pixel at a time, at every width, through a mask or none" {
+    var prng = std.Random.DefaultPrng.init(23);
+    const random = prng.random();
+    const stride = 71;
+    const height = 3;
+    var src: [stride * height]u32 = undefined;
+    var mask: [stride * height]u32 = undefined;
+    var dst: [stride * height]u32 = undefined;
+    // Runs of 1 to 40 pixels, clear with or without a colour, solid, or of any alpha.
+    const runs = struct {
+        fn fill(r: std.Random, px: []u32) void {
+            var i: usize = 0;
+            while (i < px.len) {
+                const kind = r.uintLessThan(u32, 4);
+                const end = @min(px.len, i + 1 + r.uintLessThan(usize, 40));
+                while (i < end) : (i += 1) {
+                    const v = r.int(u32);
+                    px[i] = switch (kind) {
+                        0 => 0,
+                        1 => v & 0xffffff,
+                        2 => v | 0xff000000,
+                        else => v,
+                    };
+                }
+            }
+        }
+    };
+    for (0..4000) |round| {
+        const w = 1 + round % 67;
+        const at = round % 4;
+        runs.fill(random, &src);
+        runs.fill(random, &mask);
+        const masks = round % 3 != 0;
+        const replaces = round % 3 == 2;
+        const is_opaque = round % 5 == 0;
+        for (&dst) |*d| d.* = random.int(u32) | if (is_opaque) @as(u32, 0xff000000) else 0;
+        var expected = dst;
+        for (0..height) |y| {
+            for (0..w) |x| {
+                const i = y * stride + at + x;
+                const px = if (masks) maskedOne(src[i], mask[i]) else src[i];
+                expected[i] = if (replaces) px else overOne(px, dst[i]);
+            }
+        }
+
+        const p: Rows = .{ .w = @intCast(w), .h = height, .dst = 0, .dst_stride = stride, .src = 0, .src_stride = stride, .transparent = @intFromBool(!is_opaque) };
+        if (!masks) {
+            over(dst[at..].ptr, src[at..].ptr, p, null, 0, false);
+        } else if (replaces) {
+            over(dst[at..].ptr, src[at..].ptr, p, mask[at..].ptr, stride, true);
+        } else {
+            over(dst[at..].ptr, src[at..].ptr, p, mask[at..].ptr, stride, false);
+        }
+
+        try std.testing.expectEqualSlices(u32, &expected, &dst);
+        if (!masks) {
+            for (0..height) |y| @memcpy(expected[y * stride ..][0..w], src[y * stride + at ..][0..w]);
+            move(&dst, src[at..].ptr, p);
+            try std.testing.expectEqualSlices(u32, &expected, &dst);
+        }
+    }
 }
 
 test "premultiplying without a division rounds as the division does, for every alpha and channel" {

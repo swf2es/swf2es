@@ -83,6 +83,12 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
     );
   };
   /**
+   * A goto's frame number counted from 0 as Flash does, in 32 bits: the
+   * least an int holds, and what is less, goes round to the last frame.
+   */
+  const frameIndex = (n: number): number =>
+    (Math.max(-0x80000000, Math.min(n, 0x7fffffff)) - 1) | 0;
+  /**
    * The frame a goto names, on the whole timeline: a whole number, or a
    * string of one's digits, a sign and spaces around them allowed, counts
    * from the scene's first frame, the named scene's or the clip's own, and
@@ -108,12 +114,12 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
 
     const first = sceneFrames(clip, i)[0];
     if (typeof given === "number" && Number.isInteger(given) && Math.abs(given) < 1e21) {
-      return first + given - 1;
+      return first + frameIndex(given);
     }
 
     const frame = s.rt.toString(given ?? null);
     if (/^\s*[+-]?\d+\s*$/.test(frame)) {
-      return first + Number(frame) - 1;
+      return first + frameIndex(Number(frame));
     }
 
     const label = gotoLabelInScene(clip, i, frame);
@@ -162,10 +168,10 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
       }
     }
 
-    /** The frame in its scene, 1 the scene's first; 0 for a clip of no symbol. */
+    /** The frame in its scene, 1 the scene's first; 0 for a clip of no symbol, or of no ShowFrame tag. */
     get currentFrame(): number {
       const clip = this.$display;
-      if (clip.plain) {
+      if (clip.plain || clip.lastPlayed === 0) {
         return 0;
       }
 
@@ -180,12 +186,13 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
       return this.$display.totalFrames;
     }
 
-    /** The nearest label at or before the frame, whatever scene it is in. */
+    /** The nearest label at or before the frame, whatever scene it is in, or past the last (MovieClip.past). */
     get currentLabel(): Value {
       const clip = this.$display;
+      const frame = clip.past ? clip.currentFrame + 1 : clip.currentFrame;
       let label: string | null = null;
       for (const l of clip.timeline.labels) {
-        if (l.frame > clip.currentFrame) {
+        if (l.frame > frame) {
           break;
         }
 
@@ -197,7 +204,9 @@ export function movieClipNatives(s: Scripting): avm2.Natives {
 
     /** A FrameLabel tag on this very frame, which Flash reads even where the scene data has none. */
     get currentFrameLabel(): Value {
-      return this.$display.timeline.frameLabels.get(this.$display.currentFrame) ?? null;
+      const clip = this.$display;
+      const frame = Math.min(clip.currentFrame, clip.lastPlayed);
+      return clip.timeline.frameLabels.get(frame) ?? null;
     }
 
     get scenes(): Value {

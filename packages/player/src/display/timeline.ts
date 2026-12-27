@@ -78,7 +78,13 @@ export interface Timeline {
   store: TimelineStore;
   /** Its first frame's index in the store. */
   first: number;
+  /** How many it has to play or go to, one of an AS3 timeline's tags after its last ShowFrame included. */
   frameCount: number;
+  /**
+   * How many an AS3 timeline's header says, which totalFrames, framesLoaded
+   * and isPlaying go by and nothing else; frameCount where not given.
+   */
+  declared?: number;
   /**
    * The labels scripts read, in frame order: the scene data's where the
    * SWF has it (a root's DefineSceneAndFrameLabelData), even none, its
@@ -102,8 +108,7 @@ export interface Timeline {
   loops: boolean;
   /**
    * The frame it plays to before it loops or stays: the last its ShowFrame
-   * tags end, which an AS3 timeline's header may say is not its last; all
-   * its frames where not given.
+   * tags end, 0 for none; all its frames where not given.
    */
   played?: number;
   /**
@@ -251,12 +256,26 @@ export interface CffFontCharacter extends FontName {
 
 export type AnyFontCharacter = FontCharacter | CffFontCharacter;
 
-/** A bitmap's pixels as every copy of it starts: premultiplied ARGB; 0 by 0 for what Flash cannot read. */
-export interface BitmapPixels {
+/** A bitmap's size, 0 by 0 for what Flash cannot read, and whether it is transparent. */
+export interface BitmapShape {
   width: number;
   height: number;
   transparent: boolean;
+}
+
+/** A bitmap's pixels as every copy of it starts: premultiplied ARGB. */
+export interface BitmapPixels extends BitmapShape {
   pixels: Uint32Array;
+}
+
+/** An image its player decodes at its first use (images.ts' LateImage). */
+export interface DeferredImage {
+  /** Its shape as its pixels have it, which its file tells without decoding them. */
+  readonly shape: BitmapShape;
+  /** Its pixels, decoded the first time they are asked for and kept from then on. */
+  readonly pixels: BitmapPixels;
+  /** Its pixels where they are decoded, else null. */
+  readonly made: BitmapPixels | null;
 }
 
 export interface BitmapCharacter {
@@ -266,9 +285,12 @@ export interface BitmapCharacter {
   /**
    * A lossless bitmap's, inflated from its tag whenever asked for and held
    * only while something else holds them (losslessPixels), so a new object
-   * each time though the same pixels; an image's once decoded, null until then.
+   * each time though the same pixels; an image's once decoded, null until
+   * then, and where `late` has them.
    */
   pixels: BitmapPixels | null;
+  /** What decodes an image at its first use, where its player waits for that. */
+  late?: DeferredImage;
   /** The store bitmap fills draw it from, one for every shape; made when one is first drawn. */
   store?: BitmapStore;
 }
@@ -446,6 +468,14 @@ const bitmapsGone = new FinalizationRegistry<{ hash: number; tag: Uint8Array }>(
  */
 const SHARED_BITMAP_MOST = 1 << 20;
 
+/** The definitions the entries of sharedBitmaps hold. */
+const shared = new WeakSet<Bitmap>();
+
+/** Whether other SWFs that define a bitmap alike may be given `definition`. */
+export function isSharedBitmap(definition: Bitmap): boolean {
+  return shared.has(definition);
+}
+
 /**
  * The bitmap tag `t` defines, the one a SWF read before defined alike where
  * there is one; an image from a copy of its tag if `copied`.
@@ -481,6 +511,7 @@ function sharedBitmap(
     ? readBitmap(kept, { ...t, offset: 0 }, tables)
     : readBitmap(bytes, t, tables);
   share(sharedBitmaps, hash, { tag: kept, definition: new WeakRef(definition) });
+  shared.add(definition);
   bitmapsGone.register(definition, { hash, tag: kept });
   return definition;
 }
@@ -684,6 +715,7 @@ function viewsSwf(code: number): boolean {
     case tags.DefineSound:
     case tags.DefineBinaryData:
     case tags.DefineFont4:
+    case tags.DefineBits:
     case tags.DefineBitsJPEG2:
     case tags.DefineBitsJPEG3:
     case tags.DefineBitsJPEG4:
@@ -703,12 +735,13 @@ const COPIED_PART = 1 / 4;
  * keep all of its bytes for as long as a domain its classes went into, which
  * may outlive it. Only where they are few of them, so that a large SWF
  * loads as fast and takes no more memory; and not an AVM1 one, whose actions
- * are read from its bytes as they run.
+ * are read from its bytes as they run. DefineBits' images are not counted,
+ * as they view it only until they are decoded (images.ts' dropTag).
  */
 function copiesTags(swf: Swf): boolean {
   let size = 0;
   for (const t of swf.tags) {
-    if (viewsSwf(t.code)) {
+    if (viewsSwf(t.code) && t.code !== tags.DefineBits) {
       size += t.length;
     }
   }
@@ -1049,7 +1082,8 @@ function timelineOf(
         break;
       }
       case tags.JPEGTables:
-        jpeg.tables = bytes.slice(t.offset, t.offset + t.length);
+        // Not slice(), which gives a view of a node Buffer.
+        jpeg.tables = new Uint8Array(bytes.subarray(t.offset, t.offset + t.length));
         break;
       default:
         if (isBitmapTag(t.code)) {
@@ -1065,18 +1099,17 @@ function timelineOf(
   // run with the last frame where the timeline loops, and once after it, as
   // the clip stops there, where it does not (`tail`): a timeline of one
   // frame, or without an End tag (adl, and the corpus's `looping_child_*`).
-  // An AS3 one has as many as its header says, but plays only as far as
-  // its ShowFrame tags end, and loops from there only with an End tag, as
-  // the root does too (adl, and the corpus's `missing_frame_scripts`).
+  // So does an AS3 one, which only tells scripts its header's count
+  // (`frame-counts`), and loops only with an End tag, as the root does too
+  // (adl, and the corpus's `missing_frame_scripts`). A goto past its last
+  // places what follows the last ShowFrame.
   const loops = ended;
   // The frames ShowFrame tags end: what follows the last opens one more.
-  let played = list[last]?.code === tags.ShowFrame ? frames.length : frames.length - 1;
+  const played = list[last]?.code === tags.ShowFrame ? frames.length : frames.length - 1;
   let tail: number[] = [];
   if (!avm1) {
-    frames.length = Math.max(1, Math.min(frames.length, frameCount || 1));
-    played = Math.max(1, Math.min(played, frames.length));
-    while (frames.length < (frameCount || 1)) {
-      frames.push([]);
+    if (frames.length > Math.max(1, played) && frames[frames.length - 1].length === 0) {
+      frames.length--;
     }
   } else if (list[last]?.code !== tags.ShowFrame) {
     const after = frames.length > 1 ? frames[frames.length - 1] : [];
@@ -1113,6 +1146,7 @@ function timelineOf(
     store: into.store,
     first: into.store.addFrames(frames),
     frameCount: frames.length,
+    declared: avm1 ? frames.length : frameCount,
     labels: labels.length > 0 ? labels : NO_LABELS,
     gotoLabels: gotoLabels.length > 0 ? gotoLabels : NO_LABELS,
     frameLabels: frameLabels.size > 0 ? frameLabels : NO_FRAME_LABELS,

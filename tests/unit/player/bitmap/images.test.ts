@@ -2,7 +2,11 @@
 // decoder standing in for the browser's.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Bitmap } from "../../../../packages/format/dist/index.js";
+import {
+  type Bitmap,
+  type TagImage,
+  zlibCompress,
+} from "../../../../packages/format/dist/index.js";
 import {
   type DecodedImage,
   decodeImage,
@@ -35,12 +39,13 @@ const image = (
   format: "jpeg" | "png" | "gif",
   alpha: number[] | null = null,
   opaque = false,
-): Bitmap => ({
+): TagImage => ({
   id,
   type: "image",
   format,
   data: Uint8Array.of(id),
-  alpha: alpha && Uint8Array.from(alpha),
+  tables: null,
+  alphaData: alpha && zlibCompress(Uint8Array.from(alpha)),
   opaque,
 });
 
@@ -83,6 +88,11 @@ test("an image no decoder can read is a bitmap of 0 by 0", async () => {
   for (const c of characters) {
     assert.deepEqual([c.pixels?.width, c.pixels?.height, c.pixels?.transparent], [0, 0, false]);
   }
+
+  // Nor one whose JPEG decodes and whose alpha is corrupt.
+  const corrupt = library([{ ...image(4, "jpeg"), alphaData: Uint8Array.of(1, 2, 3) }]);
+  await decodeImages(corrupt.library, async () => decoded);
+  assert.equal(corrupt.characters[0].pixels?.width, 0);
 
   const none = library([image(3, "gif")]);
   await decodeImages(none.library, null);
@@ -209,7 +219,15 @@ test("without a browser's canvas, the default decoder is Wuffs' (@swf2es/native/
   assert.deepEqual(image && [image.width, image.height, image.rgba], [c.width, c.height, rgba]);
 
   const { library: lib, characters } = library([
-    { id: 1, type: "image", format: "png", data: png, alpha: null, opaque: false },
+    {
+      id: 1,
+      type: "image",
+      format: "png",
+      data: png,
+      tables: null,
+      alphaData: null,
+      opaque: false,
+    },
   ]);
   await decodeImages(lib, decodeImage);
   assert.deepEqual(
@@ -222,20 +240,14 @@ test("without a browser's canvas, the default decoder is Wuffs' (@swf2es/native/
 test("the default decoder's buffers become the pixels, and a host's are left as they were", async () => {
   const cases = pngCases().filter((c) => c.width * c.height > 0);
   const definitions = cases.map(
-    (c, i): Bitmap => ({
-      id: i + 1,
-      type: "image",
-      format: "png",
-      data: writePng(c).png,
-      alpha: null,
-      opaque: false,
-    }),
+    (c, i): Bitmap => ({ ...image(i + 1, "png"), data: writePng(c).png }),
   );
   const own = library(definitions);
+  // Definitions of its own, as decoding lets go of what they hold.
+  const host = library(definitions.map((d) => ({ ...d })));
   await decodeImages(own.library, decodeImage);
 
   const given: DecodedImage[] = [];
-  const host = library(definitions.map((d) => ({ ...d })));
   await decodeImages(host.library, async (data, format) => {
     const image = await decodeImage(data, format);
     if (image) {

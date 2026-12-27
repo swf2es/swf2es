@@ -1,0 +1,38 @@
+  script 1 of a on 1
+  script 1 of b on 1
+  script 3 of a on 3
+own, twice
+  asks
+  asked
+  script 2 of a on 2
+  a on 2, b on 1
+  script 3 of a on 3
+own, to and fro
+  asks
+  asked
+  script 3 of a on 3
+  a on 3, b on 1
+own, and back to its frame
+  asks
+  asked
+  a on 1, b on 1
+  script 3 of a on 3
+own, and past the last
+  asks
+  asked
+  a on 3, b on 1
+own, then the other's
+  asks
+  asked
+  script 2 of b on 2
+  script 2 of a on 2
+  a on 2, b on 2
+  script 3 of a on 3
+  script 1 of b on 1
+the other's, to and fro
+  asks
+  asked
+  script 2 of b on 2
+  script 2 of b on 2
+  script 2 of b on 2
+  a on 1, b on 2

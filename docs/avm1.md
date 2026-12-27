@@ -892,9 +892,18 @@ movie's listeners under a SWF 5 or 6 one (`movieclip-loader.as`).
 
 `escape` writes each byte but a letter or digit as `%XX`, of a SWF 5's
 string its bytes, of a later one's its UTF-8; `unescape` reads them back,
-`+` a space, a `%` before what is no hex digit dropping that character,
-and a SWF 6's bytes as its strings' UTF-8 is read (leniently: `%e9%C3%A9`
-is U+A0E9; Ruffle replaces what is not UTF-8). `parseInt` is Ruffle's,
+`+` a space, and a SWF 6's bytes as its strings' UTF-8 is read
+(leniently: `%e9%C3%A9` is U+A0E9; Ruffle replaces what is not UTF-8). A
+`%` takes the character after it, and the next one too if that is a hex
+digit, and drops what it took where they are not two digits, another `%`
+among them (`A%4%42` is `A42`). The text's last character goes too, as in
+the corpus's `unescape`, where the projectors of Flash Player 11 and 32
+and adl keep one that is no hex digit (`100%!` is `100!`). `%00` ends the
+string up to SWF 8 and stays `%00` from SWF 9. Where they write nothing, both give a SWF 5
+undefined. A form's variables (`LoadVars.decode`, `loadVariables`) are
+read by the same rule before they are split, so a `%` cut short takes the
+`=` or `&` after it: `a=%&b=1` is `a` alone, `b=1` (Flash Player 32).
+`parseInt` is Ruffle's,
 which adl agrees with, `parseFloat` the conversions' own; `isNaN` and
 `isFinite` convert by version.
 
@@ -956,6 +965,54 @@ removal those of the rest; an action taking the object of a removed clip
 as a value reaches what is at that path now, or nothing, as Ruffle's
 `MovieClipReference` does. Its `typeof` is of what it reaches, and
 `movieclip` where that is nothing.
+
+Where another object answers to the path of a clip still there, a sibling
+of the same name below it, or one below a clip around it, the natives that
+take a clip by its path act on that other, a button or a text field too,
+found again at each call, and the rest on the clip itself (Flash Player
+32, SWF 6 to 8; `DisplayNative.found` against `live`):
+
+- By the path: `localToGlobal`, `globalToLocal`, `getBounds`, `getRect`,
+  `hitTest` and `swapDepths`, of the clip they are called on and of one
+  given them, though a path given `hitTest`, `getBounds` or `getRect` as
+  text is read from the clip itself; the mask given to `setMask`; `Color`, at each use;
+  `Selection.setFocus`; GetProperty, SetProperty, CloneSprite,
+  RemoveSprite and StartDrag; and what takes a string anyway, `tellTarget`,
+  `loadMovie`, `unloadMovie`, `loadVariables` and `Sound`.
+- The clip itself: its members and display properties, its other methods
+  (`gotoAndStop`, `attachMovie`, `getDepth`, the drawing API,
+  `duplicateMovieClip`, `removeMovieClip`, `setMask`'s own clip), `with`,
+  its `transform` and a `Transform` of it, `BitmapData.draw` and
+  `MovieClipLoader.getProgress`. `startDrag` as a method is taken for one
+  of these, not measured.
+
+A field so copied by CloneSprite is as its tag has it, and a script's an
+empty input field of no size, each with the matrix and colour of the one
+copied (Flash Player 32).
+
+A path that finds nothing, a clip's inside a hidden one whose namesake
+has none of its name, makes the first do nothing: undefined, false from
+`hitTest`, `setMask` and `setFocus`, the point as it was. The path is
+read again as text: a `.` in a name parts it, so that "a.b" finds the
+`b` in `a`, but two or more after a name are part of it, with all that
+follows them, and a clip named "" stands for the one that holds it. A
+`/` or `:` parts a name in Flash too, where here nothing is found. A
+clip kept for its `onUnload` goes below depth -32768 and is the first of
+its name till it goes, by its path and by its name. One removed is at
+the path it had for them all, a `Transform` made before included, whose
+properties are undefined while nothing is there, as `BitmapData.draw` of
+it gives -2; for GetProperty and the actions beside it, and those of
+`loadMovie`, `unloadMovie` and `loadVariables`, its path is then the
+empty one, the target's: a `loadMovie` of a reference to nothing
+replaces the movie its code is on. `loadClip` and `unloadClip` of one
+that is gone give true and do nothing.
+
+A container whose clips are so asked for keeps how many of its children
+have each name, and which is the first (`ChildNames`), told of each child
+that comes, goes, moves or is renamed: mostly every clip has a name of its
+own, and is then the first of it without a search, however a game sorts
+them by depth. One found since the display list last changed is not looked
+for at all.
 
 A text field with a variable name (DefineEditText's `VariableName`, or
 `variable` set) shows a variable on the clip its path names, resolved
@@ -1139,10 +1196,14 @@ the corpus, where it is not what Ruffle does:
   1, a later one's null on a clip.
 - SetTarget and SetTarget2 resolve their path from the code's own clip,
   not from the target, so a tellTarget inside another names from there;
-  one that finds nothing leaves no target, and names then resolve on the
-  root. SetTarget2 of undefined is the code's own clip up to SWF 6 and no
-  target from 7. GetProperty and SetProperty name from the target, or
-  from the code's own clip where there is none, the index truncated.
+  one that finds nothing leaves no target. Names, `_root` among them, then
+  resolve on level 0's clip, whatever level or `_lockroot` clip the code
+  is loaded into, and so do the paths of GetProperty, SetProperty,
+  CloneSprite and the like, while GotoFrame2 and CallFrame move or run it;
+  the other timeline actions do nothing (Flash Player 32, SWF 5 to 9). In
+  a movie an AS3 Loader holds that clip is the movie's root. SetTarget2 of
+  undefined is the code's own clip up to SWF 6 and no target from 7.
+  GetProperty and SetProperty truncate their index.
 - A path's empty step names nothing first or after a slash (`//a`, `.a`)
   or at the end after a colon (`a::`), and is no step at all after a dot
   or a colon (`a..`, `a:/`); `..` of a level is the level, but where a
@@ -1189,8 +1250,12 @@ the corpus, where it is not what Ruffle does:
   defines is of the clip that is gone too. In a movie an AS3 Loader
   holds, whose level 0 is the AS3 movie's, the AVM1 root is taken for
   it.
-- `hitTest(x, y)` is in the root's space against the clip's bounds on the
-  stage, `hitTest(x, y, true)` against a sample of what it draws, as AS3's
+- `hitTest(x, y)` is in the root's space against the box on the stage
+  around all the clip holds, each thing's corners through its whole
+  matrix, and `hitTest(clip)` against the other's, to the twip up to SWF
+  10 and in whole pixels for a clip of a SWF from 11 on
+  ([rendering](architecture/rendering.md#bounds-and-hit-tests)),
+  `hitTest(x, y, true)` against a sample of what it draws, as AS3's
   `hitTestPoint`, by the picture last drawn
   ([rendering](architecture/rendering.md#the-picture-a-script-tests)),
   `localToGlobal` and `globalToLocal` work in twips, rounding as
@@ -1199,7 +1264,8 @@ the corpus, where it is not what Ruffle does:
   code under a root of SWF 8, has called `getBounds` or `getRect`. What
   either gives has no prototype, so no `valueOf`, and is `==` to null.
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
-  off by a few twips.
+  off by a few twips, and so are the bounds of a clip turned by a script
+  of a SWF 6 or 7.
 
 adl's harness loads a SWF as an `AVM1Movie`, whose root traces as
 `_root`, with a name and a parent of the harness's, where a main
@@ -1214,22 +1280,78 @@ A place's clip actions are registered on its clip by event: `load`,
 the button-like `press`, `release`, `releaseOutside`, `rollOver`,
 `rollOut`, `dragOver`, `dragOut`. From SWF 5 each runs its block with the
 clip as target and `this`, and from SWF 6 the methods of the same names
-(`onLoad`, `onPress`...), looked up as the queue reaches them, without
-`__resolve`, run after it; `initialize`, `keyPress` and `data` have
-none, and `construct` has `onConstruct`. A clip with clip actions gets
+(`onLoad`, `onPress`...), without `__resolve`, run after it; `initialize`
+and `keyPress` have none, `construct` has `onConstruct`, and `onData`
+follows the variables a clip loads. A clip with clip actions gets
 its `load` as it enters its first frame, before its tags run, and every
 clip its `enterFrame` each frame after, before it
 plays, whether it plays or not, and while it is empty of frames too,
-unloaded or its load failed (the `avm1-emptied-frames-swf*` cases). An
-`onEnterFrame` comes only where there is one, the clip's or a
-prototype's, as the frame's events are queued: one that a timer or a
-script of that frame sets first runs in the next, while one put in
-another's place runs at once (Flash Player 32 at SWF 6, 8 and 15). Two
-cases differ in Flash and are known gaps: once a clip of a registered class
-has had its own `onEnterFrame` deleted, the class prototype's does not come
-back, as it does here; and after `MovieClip.prototype` has had one that was
-deleted, a getter for it on a clip runs in the frame that adds it, where
-here it runs from the next.
+unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
+
+A method is called only where its clip has one as the event comes, by
+what it is remembered to have (below); the function is looked up as the
+queue reaches it. One that a timer, a script or an earlier clip gives the
+clip meanwhile first runs at the next event; one put in another's place
+runs at once, and so does a prototype's where the clip's own is deleted. The `onLoad` of the root, of a loaded movie and of a clip
+with clip actions is only looked up as it runs, up to SWF 6 in any case.
+
+#### Remembered handlers
+
+Flash Player remembers which event methods each clip and button has, and
+looks again only once a handler may have been given to one: a finding of
+Randomno's (ruffle-rs/ruffle#25815), who has it from Flash Player 8 on.
+What follows was measured in Flash Player 32's debug projector with SWFs
+of version 6, 7, 8 and 10 (some of it at 6 and 8 alone, the names and what
+counts as giving one at 9 and 15 too), all alike but where it says; the
+`avm1-handlers-swf*` cases trace most of it in adl.
+
+- The names are `onPress`, `onRelease`, `onReleaseOutside`,
+  `onRollOver`, `onRollOut`, `onDragOver`, `onDragOut`, `onLoad`,
+  `onUnload`, `onEnterFrame`, `onMouseMove`, `onMouseDown`, `onMouseUp`,
+  `onKeyDown`, `onKeyUp`, `onData`, `onConstruct` and `onInitialize`:
+  the first two letters small, the rest in any case, in every version. So
+  from SWF 7 a clip with an `onpress` is a button nothing is called on,
+  and up to SWF 6 one with an `OnPress` is none, though `onPress` finds
+  it. The other `on` names, those of listeners and loads, are not among
+  them, and nor is `__resolve` asked or a child so named.
+- An object has the handlers it was given, by the names they were set
+  as and whatever their value, until a `delete` by such a name removes a
+  property of its own. A clip has its own and its prototypes', as far as
+  the first prototype that is a clip, a button or a text field.
+- Any set of one of the names, on any object, is news to every clip: in a
+  literal, by `addProperty` or an inherited getter, through a path, by a
+  native (`LoadVars.decode`), by a SWF 5. So is a prototype that has one, as
+  `__proto__` is set to it, or `new`, `extends` or a clip made of its
+  class links to it. A read, a delete, `ASSetPropFlags`, `watch`, a
+  set of a read-only property and `F.prototype =` are not.
+- As a frame begins with news, before its timers and what the network
+  answered, every clip and button is looked at, and remembers the
+  handlers it has now besides those it did. Until the next frame begins
+  with news a clip has those alone; between a handler given and the
+  look, those it has as it is asked too.
+- A clip forgets a handler as its own is deleted, and all of them as a
+  load or an unload empties it. So once a clip of a registered class has
+  had its own `onEnterFrame` deleted, the class's does not come back until
+  a handler is given to anything; while one deleted from the class's
+  prototype still counts for the clips that remember it, which stay
+  buttons that take the pointer, and call nothing.
+
+What a clip has so decides whether its methods are called, whether it is a
+button to the pointer, the hand cursor and the focus, and whether its
+removal waits for its `onUnload`. `onSetFocus`, `onKillFocus` and what
+`Mouse`, `Key` and `Stage` send their listeners are looked up each time.
+
+`Avm1Object.handlers` has an object's own as bits
+(`packages/runtime/src/avm1/handlers.ts`), `ClipNative.remembered` a
+clip's, and the player's `ClipHandlers` (`avm1/handlers.ts`) looks at them
+as a frame begins, so that a frame passes by a clip with no `onEnterFrame`
+and no clip actions with a test of a bit. What a page listens for is
+asked only of the clips it listens to. Differences:
+
+- Flash Player is said to walk a cycle of prototypes for good as it
+  looks for handlers; here a walk ends after 255, as any lookup's.
+- A press whose `onMouseDown` makes a clip a button above the one under
+  the pointer still presses that one in Flash; here it presses neither.
 
 What adl traces of them at SWF 5 to 8 (the `avm1-events-swf*`,
 `avm1-construct-swf*`, `avm1-depths-swf*` and `avm1-initclip` cases), and
@@ -1300,8 +1422,8 @@ the corpus, where it is not what Ruffle does:
   wrapped (Flash 32). CloneSprite takes its depth as it is,
   which Flash's compiler biases.
 - A clip removed with an `unload` handler, a clip event's or, from SWF 6,
-  an `onUnload` anywhere on its object, or with such a clip in it, gets its
-  `unload` now, the children's first, and stays, found by its name, at a
+  an `onUnload` it is remembered to have, or with such a clip in it, gets
+  its `unload` now, the children's first, and stays, found by its name, at a
   depth below the timeline's until the frame's actions have run: it is gone
   for the picture of the frame and for the timers after it (Flash Player
   32, adl; the `avm1-timer-queue-swf*` cases), where Ruffle keeps it to the
@@ -1347,9 +1469,10 @@ Only a button, or a clip in button mode, takes the pointer: one whose
 clip actions have a button event, or, below the root and from SWF 6,
 whose object has or inherits one of the seven button methods (`onPress`,
 `onRelease`, `onReleaseOutside`, `onRollOver`, `onRollOut`, `onDragOver`,
-`onDragOut`). Levels are searched from the top: in a button, what its
-state shows, then its hit test state; a clip in button mode takes the
-pointer itself, its buttons with it, where its `hitArea` or it is drawn;
+`onDragOut`), as it is remembered to ("Remembered handlers"). Levels are
+searched from the top: in a button, what its state shows, then its hit
+test state; a clip in button mode takes the pointer itself, its buttons
+with it, where its `hitArea` or it is drawn;
 other clips' children are searched topmost first. A hidden button that
 is up gets no button event, one not up all of them, and a hidden clip
 only those of the pointer leaving it, `rollOut`, `dragOut` and
@@ -1425,8 +1548,23 @@ the code's target focuses it where it may be and gives true, else false;
 `getFocus` gives the target path, or null. As the focus changes, at once
 and not queued, the object that had it hears `onKillFocus(new)`, the one
 that has it `onSetFocus(old)`, then Selection's listeners
-`onSetFocus(old, new)`; focusing it again tells none. A focused object
-removed, or hidden by its own `_visible`, loses the focus. The highlight
+`onSetFocus(old, new)`; focusing it again tells none. What had the focus
+has it still in its `onKillFocus`, by `getFocus` too, a field without its
+selection. A move made there is made whole, that `onKillFocus` again
+included, and then the first goes on, from what had the focus to where it
+was going: to nothing where the handler took the focus away last
+(`setFocus(null)`) or removed what it was going to. Where it went to a
+text field, by `setFocus` or Tab, the focus then goes on to what a handler
+asked for last, if that is another object, and all hear of that move too:
+so a field that takes the focus back in its `onKillFocus` has it in the
+end, the usual check of a form, and of two fields that both do, the one
+that had it, with no third round. Where it went to a clip, a button or
+nothing, or by a press, it stays there. A focused object
+removed, or hidden by its own `_visible`, loses the focus, and so does a
+clip hidden while the focus is on its way to it, though not a field (all as
+Flash Player 32).
+`setSelection` takes two arguments and does nothing with any other number
+of them. The highlight
 shows as the focus moves where the object draws something and its
 `_focusrect` (from SWF 6 its own where set, else the stage's; in SWF 5
 any clip's sets the stage's) is true, a later change leaving it as it is;
@@ -1436,7 +1574,10 @@ yellow rectangle around the object, as AS3's (docs/architecture/input.md),
 all measured in Flash Player 32's projector at SWF 5, 6 and 8. While it is not inactive the focused
 object hears `onKeyDown` and `onKeyUp` (from SWF 6), after its keyDown
 clip actions; while it shows, Enter and Space that no keyPress took
-press and release it, if enabled.
+press and release it, if enabled. The
+key's own handlers run before the press, and the press's before the release,
+so each may give the object the handler that comes next, disable it or move
+the focus: one disabled, or that lost the focus, hears no more.
 
 Tab, and Shift+Tab, that no keyPress took moves the focus through the
 tab order, after what the key queued runs, round past the end. The order
@@ -1644,7 +1785,9 @@ keeps its arguments as given, NaN and `{}` among them, and what a method
 makes is made by the class `flash.geom` has then, -1 where it has none.
 In doubles where Ruffle works in floats: `rotate`,
 `scale` and `translate` apply after the matrix, `concat` applies its
-argument after; `invert` of a singular matrix is the identity;
+argument after; `invert` takes each axis alone where neither `b` nor `c`
+is set, so that one scaled to 0 comes out infinite and the other as it
+is, while a singular matrix with either set is the identity;
 `createBox` without a rotation is NaN; `createGradientBox` scales by
 1/1638.4. A rectangle's `topLeft` and `size` are points of its values as
 they are; `contains*` of a NaN is undefined; `union` treats a size not
@@ -1652,17 +1795,25 @@ above 0 as empty, so NaNs go into it; `equals` asks for a Rectangle.
 `normalize` leaves a point of no length as it is.
 
 `ColorTransform` keeps its eight values as given, its accessors defined
-alpha first, as for..in lists them backwards; `rgb` gives and sets the
-offsets, zeroing the multipliers. `Transform` holds a clip's AVM1 object,
-read again as it is used, so it follows the clip: `matrix` a new Matrix
-in pixels, set where all six fields are its own, the translation to
-whole twips; `colorTransform` set as a clip keeps one, the multipliers in
-8.8 fixed point and the offsets whole, 16 bits each and wrapped, which
-the concatenation up the parents keeps at each step too
-(`concatenatedColorTransform`: -523 × 127.5 is -1147);
-`concatenatedMatrix` to the stage; `pixelBounds` the box on the stage. A
-clip's `transform` is a new Transform of it each read, and one assigned
-gives it the matrix and colour transform of the Transform's clip.
+alpha first, as for..in lists them backwards; `rgb` gives the offsets as
+Color's `getRGB` does, signed, each cast to an int and one over 255 or
+below 0 reaching into the bits above it (offsets of 0, -1, 0 are -256),
+and sets them, zeroing the multipliers. `Transform` holds a clip's AVM1
+object, read again as it is used, so it follows the clip, and the one at
+its path once it is gone: `matrix` a new Matrix in pixels, set where all
+six fields are its own, the translation cut to whole twips as `_x` is,
+toward zero, one that does not fit, NaN among them, to -107374182.4, and
+the rest in single precision (`0.1` reads 0.100000001490116);
+`colorTransform` set as a clip keeps one, the multipliers in 8.8 fixed
+point and the offsets whole, each cut toward zero to an int of which 16
+bits are kept (32768 is -32768, what fits no int 0), as Color's
+`setTransform` cuts its multipliers. The concatenation of the parents'
+rounds each product down instead, in 16 bits at each step
+(`concatenatedColorTransform`: -523 × 127.5 is -1147), from the root
+down, which tells from three in a row on; `concatenatedMatrix` to the
+stage; `pixelBounds` the box on the stage. A clip's `transform` is a new
+Transform of it each read, and one assigned gives it the matrix and
+colour transform of the Transform's clip.
 
 ### BitmapData
 
@@ -1868,15 +2019,14 @@ the player calls the handler of its name:
   object and then for the broadcaster, and the natives that call a handler
   themselves (`LoadVars`' and `XML`'s `onData`) through `callHandler`. No
   other code calls it, member reads, calls and frames among them.
-- `Avm1.delays`, whether a removed clip stays a frame for its `onUnload`,
-  replaced by the first listener for one.
 
-Where the player asks whether an object has a handler, a listener counts as
-one. `buttonMode` asks along the prototypes only of objects marked as ever
-given a button handler, so listening for one marks the clip, and only a
-marked clip without a handler of its own is looked up among the listeners.
-The hand, Tab and `Selection.setFocus` follow, as in adl, where a clip can
-be focused with an `onRelease`, even an undefined one, and not once it is
+Where the player asks whether a clip has a handler (`ClipHandlers.has`,
+"Remembered handlers"), a listener counts as one while it is there: listening
+to a clip marks it, and only a marked clip that has no such handler itself
+is looked up among the listeners. So a listener has a clip called each
+frame, makes it a button, or keeps it a frame for its `onUnload`. The
+hand, Tab and `Selection.setFocus` follow, as in adl, where a clip can be
+focused with an `onRelease`, even an undefined one, and not once it is
 deleted. The wheel asks of `Mouse`, and a camera of `onActivity` and
 `onStatus`, only as they come.
 
@@ -1963,7 +2113,13 @@ keep a name's first value; `&nbsp;` decodes, and `&#0;` ends its text;
 declaration and DOCTYPE are found in any case and toString writes them
 first; `new XML(undefined)` parses nothing; an `XMLNode` without a type
 and a value is no node; and the prototypes' properties are in Flash's
-for..in order, XMLSocket's hidden.
+for..in order, XMLSocket's hidden. An attribute declares a prefix as
+`xmlns:` and the prefix, and the default namespace where its name and
+`xmlns` are the same as far as the shorter goes (`xml` and `xmlnsx` do),
+the first written of them; an empty URI hides an outer one and is null to
+`getNamespaceForPrefix`, as no declaration is; `namespaceURI` is worked
+out as it is first read and kept until the node is renamed (Flash
+Player 32).
 
 The text `XML`, `LoadVars`, `StyleSheet` and `loadVariables` load is read
 by one rule (`loadedText`, `avm1/net.ts`; the `avm1-loaded-text-swf*`
@@ -2045,6 +2201,16 @@ goes nowhere. Each load asked unloads the clip once more, as each
 `unloadMovie` does. A level, though, shows what it did until the answer
 begins.
 
+An empty URL, which `unloadMovie` compiles to, unloads the clip and asks
+for nothing where the main movie is SWF 6 or later, whatever the version
+of the SWF that asks; where the main movie is up to SWF 5 it is a relative
+URL as any other, and the player asks for the directory it names and
+loads what comes, by GetURL2, `loadMovie` and `unloadMovie` alike. A
+level is always unloaded, and `loadClip` of an empty URL, true, tells its
+listeners nothing. `loadVariables` of an empty URL asks for the directory
+into a clip up to SWF 5 alone, but into a level at every version, as the
+`load` of LoadVars and XML does (Flash Player 32, over HTTP).
+
 As a load arrives:
 
 - its clip is emptied again, of all that scripts gave it as it waited or
@@ -2063,7 +2229,7 @@ As a load arrives:
 - a SWF, sniffed by its bytes and not its name, takes the clip's place
   as Flash keeps the clip: its name, depth, transform, clip actions and
   `_lockroot` stay, its timeline becomes the SWF's root's, entered as the
-  next frame plays; the URL's query becomes its variables, and the
+  next frame plays (below); the URL's query becomes its variables, and the
   listeners hear onLoadProgress and onLoadComplete(clip, status);
 - a JPEG, PNG or GIF shows as a bitmap at depth 1 of the emptied clip, a
   movie of no version (`getSWFVersion()` -1);
@@ -2071,6 +2237,17 @@ As a load arrives:
   `_framesloaded` -1, -1 bytes in all, no version; onLoadProgress(0, 0)
   and onLoadComplete; a missing file leaves it so too, with
   onLoadError(clip, "URLNotFound", status) and no more.
+
+As the next frame plays, the load events of the clips loaded since come
+first, in the order they came, and then each has its enterFrame, where it
+has a handler by then, before the children its first frame places and that
+frame's actions: `_currentframe` is 1 in both events, and so a counter in
+`onClipEvent (enterFrame)` sees each frame of the loaded movie. A clip
+plays as the newest from then on, before those there, as it does from an
+unload, one asked by a load too; a level loaded again keeps its place, and
+a new one takes it as its answer begins (Flash Player 32, SWF 5 to 9). A
+SWF 5's clip actions have another load event there as their clip is
+emptied, which the player leaves out.
 
 Each load that loaded has its loader's onLoadInit queued after the next
 frame's clips have played, after the loaded movie's first frame's
@@ -2089,10 +2266,24 @@ into it in one go, though the holder's name still finds the old clip for
 that frame where that has an `onUnload`. Nothing there as the actions
 that asked end, a frame's or a button event's, and the load is lost,
 whatever is made there later. `loadVariables` into a clip goes the same
-way. Once its answer has begun, a load keeps to its clip. One unloaded
-before its load arrives tells onLoadStart as it arrives, and no more
-(adl's `load_cancel_*`, which Ruffle fails); one whose listener removes
-or unloads it is told no more after that listener.
+way. Once its answer has begun, a load keeps to its clip, and one whose
+clip is removed is told no more.
+
+An unload cancels nothing as it is asked: it goes as the frame's actions
+end, or the next frame's for one asked in a listener between frames, and
+ends the load whose answer has begun by then. So over HTTP a clip
+unloaded right after its `loadClip`, or while the load waits, is loaded
+all the same, and one unloaded in onLoadStart is told what came until the
+frame's end: progress alone where more is to come, and all of it where
+the answer came at once, onLoadComplete, its first frame's actions and
+onLoadInit, before it is emptied. A file's answer begins as it is asked
+for, and one unloaded in the same frame tells onLoadStart as it arrives,
+and no more (the corpus's `load_cancel_*`, which Flash Player 32 follows
+from a file alone, and Ruffle fails). An onLoadInit waits for the frame's
+actions, so one asked to unload its clip in that frame or in
+onLoadComplete is told of it still, while a clip its first frame's
+actions removed is not, whatever they made in its place, nor one still
+there for its `onUnload` (Flash Player 32).
 
 A clip's clip actions are the blocks of the SWF whose timeline placed it,
 and run by its version: an imported clip's are the importer's, or the
@@ -2234,7 +2425,14 @@ Loader.
 and AVM2 within a player. Names are case-insensitive; a leading
 underscore opts out of the domain prefix. `send` copies its arguments
 into AMF0, keeping references and cycles, and queues the delivery;
-arguments over 40 KiB give false. Under an AS3 host, AS3's and its
+arguments over 40 KiB give false. An array goes by what for..in lists of
+it and its length, as Flash writes every one (a full one is written as a
+strict array here, which reads back the same), so its holes, hidden
+elements and functions are missing on the other side, which `NetConnection`
+writes undefined, and one filled out of order keeps its order; a property
+with a getter goes as the value it was put over, the getter never called
+(Flash Player 32). An AS3 `new Array(5)` arrives at an AVM1 movie without
+its length, which AMF3 does not carry. Under an AS3 host, AS3's and its
 movies' deliveries share one queue, which delivers up to 16 a frame, so
 that a message a handler sends arrives in the same frame unless a chain
 keeps sending (`Loads.deferLocal`): Flash delivers as it polls, in real

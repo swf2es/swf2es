@@ -589,6 +589,7 @@ export class Realm implements Boxer {
 
       p.get = getter;
       p.set = setter;
+      self.wasSet(p, name);
       // An index's property lengthens an array as its element would (adl).
       if (self.array && p.get !== null && fold(name) !== "length") {
         arraySet(self, name, undefined, version);

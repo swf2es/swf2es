@@ -17,13 +17,17 @@ import { toInt32 } from "./operators.js";
 import { SCOPE_Target, Scope, stoppedAtPrimitive, targetPath } from "./scope.js";
 import { stringOf, toBoolean, toNumber, type Value } from "./values.js";
 
-/** The target, or where SetTarget found none, the root: where GotoFrame2 and a function's `this` go. */
+/**
+ * The target, or where SetTarget found none, level 0's clip, whatever movie
+ * and level the code is in: where GotoFrame2 and a function's `this` go
+ * (Flash Player 32).
+ */
 export function targetOrRoot(cx: Activation): Target {
   if (cx.target !== null) {
     return cx.target;
   }
 
-  const root = cx.host.root?.(cx.base);
+  const root = cx.host.main?.();
   return (root instanceof Avm1Object ? cx.host.clipOf?.(root) : undefined) ?? cx.base;
 }
 
@@ -42,7 +46,7 @@ export function retarget(scope: Scope, object: Avm1Object): Scope {
     : new Scope(retarget(scope.parent, object), scope.kind, scope.object, scope.depth);
 }
 
-/** The target `target` from here on: names resolve on its clip, or the root's where there is none. */
+/** The target `target` from here on: names resolve on its clip, or level 0's where there is none. */
 function setTargetClip(cx: Activation, target: Target | null): void {
   cx.target = target !== null && cx.host.removed?.(target) ? null : target;
   const clip = cx.host.objectOf?.(targetOrRoot(cx));
@@ -116,9 +120,10 @@ export function setTarget2(cx: Activation, value: Value, version: number): void 
 }
 
 /**
- * The display object a GetProperty or SetProperty names: a clip's AVM1
- * object itself, else the path it converts to, from `start`; the empty
- * path is `start` where `empty`, else none.
+ * The display object an action's operand names: for a clip's AVM1 object
+ * what is at its path (DisplayNative.found), else the path it converts to,
+ * from `start`; the empty path, a clip's that is gone too, is `start` where
+ * `empty`, else none.
  */
 function displayOf(
   cx: Activation,
@@ -128,7 +133,10 @@ function displayOf(
   version: number,
 ): Target | null {
   if (value instanceof Avm1Object && value.display !== null) {
-    return value.display.target;
+    const found = value.display.found();
+    if (found !== null || value.display.live() !== null) {
+      return found?.display?.target ?? null;
+    }
   }
 
   const path = stringOf(value, version);
@@ -139,11 +147,9 @@ function displayOf(
   return pathTarget(cx, start, path, version);
 }
 
-/** What GetProperty and SetProperty act on: from the target, or from the code's clip where there is none. */
+/** What GetProperty and SetProperty act on: from the target, or from level 0's clip, itself unnamed, where there is none. */
 const propertyTarget = (cx: Activation, path: Value, version: number): Target | null =>
-  cx.target !== null
-    ? displayOf(cx, cx.target, path, true, version)
-    : displayOf(cx, cx.base, path, false, version);
+  displayOf(cx, targetOrRoot(cx), path, cx.target !== null, version);
 
 /** A property's index: the number truncated, none for NaN, an infinity or -1 and below. */
 function indexOf(index: Value, version: number): number {
@@ -218,7 +224,7 @@ export function gotoLabel(cx: Activation, label: string): void {
   }
 }
 
-/** GotoFrame2: as `goto` on the target, or the root where there is none, `bias` frames on. */
+/** GotoFrame2: as `goto` on the target, or level 0's clip where there is none, `bias` frames on. */
 export function gotoFrame2(
   cx: Activation,
   frame: Value,
@@ -366,7 +372,7 @@ export function targetPathOf(value: Value): Value {
   return live?.display?.path() ?? undefined;
 }
 
-/** CallFrame: the actions of the frame the value names, on the target or the root, run now. */
+/** CallFrame: the actions of the frame the value names, on the target or level 0's clip, run now. */
 export function callFrame(cx: Activation, value: Value, version: number): void {
   const target = targetOrRoot(cx);
   const found =
@@ -379,8 +385,8 @@ export function callFrame(cx: Activation, value: Value, version: number): void {
 }
 
 /**
- * CloneSprite: the display object `source` names from the target, or the
- * root's where there is none, duplicated as `name` at timeline depth
+ * CloneSprite: the display object `source` names from the target, or level
+ * 0's clip where there is none, duplicated as `name` at timeline depth
  * `depth`, which compilers bias as duplicateMovieClip's own depth is.
  */
 export function cloneSprite(
@@ -402,7 +408,7 @@ export function cloneSprite(
  * StartDrag, its operands on the stack: the target, whether to lock the
  * centre, whether to constrain, and if so the bounds' right-to-left
  * bottom, right, top and left. The display object the target names, from
- * the code's target or the root, is dragged; an empty one is that target.
+ * the code's target or level 0's clip, is dragged; an empty one is that target.
  */
 export function startDrag(cx: Activation, version: number): void {
   const st = cx.st;
@@ -424,8 +430,8 @@ export function startDrag(cx: Activation, version: number): void {
 }
 
 /**
- * RemoveSprite: the display object `value` names from the target, or the
- * root's, removed; a target it removes gives way to the code's own clip.
+ * RemoveSprite: the display object `value` names from the target, or level
+ * 0's clip, removed; a target it removes gives way to the code's own clip.
  */
 export function removeSprite(cx: Activation, value: Value, version: number): void {
   const target = displayOf(cx, targetOrRoot(cx), value, true, version);
