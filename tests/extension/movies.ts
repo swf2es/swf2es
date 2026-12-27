@@ -38,6 +38,12 @@ export const reader = movie(
   read.load(vars);`,
 );
 
+/** Opens a page and loads child.swf at each press. */
+export const opener = movie(
+  `onMouseDown = function() { this.getURL("/opened", "_blank"); loadMovieNum("child.swf", 1); };`,
+  ...orange,
+);
+
 /** Posts a variable to its FlashVars' `vars`. */
 export const poster = movie(
   `var sent = new LoadVars();

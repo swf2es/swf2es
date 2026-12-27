@@ -14,10 +14,11 @@ import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
 import { type Seen, serve } from "./server.ts";
 
-const GROUPS: readonly string[] = ["flash", "forms", "sites", "off", "ruffle"];
+const GROUPS: readonly string[] = ["flash", "forms", "attributes", "sites", "off", "ruffle"];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
   const left = asked.length > 0 ? asked : [...GROUPS];
@@ -160,6 +161,26 @@ const saves = () =>
     const all = await chrome.storage.local.get(null);
     return Object.entries(all).filter(([key]) => key.startsWith("save:"));
   });
+/** Presses in the middle of a page's SWF, once it plays. */
+async function press(name: string): Promise<void> {
+  await open(name);
+  assert.equal(await until(`${name} to play`, state), "playing");
+  await page.locator("[data-swf2es]").click();
+}
+
+/** What a press in opener.swf comes to: a page opened, and a SWF loaded. */
+async function pressed(name: string): Promise<{ opened: boolean; loaded: boolean }> {
+  const before = context.pages().length;
+  await press(name);
+  await sleep(1500);
+  const opened = context.pages().slice(before);
+  for (const other of opened) {
+    await other.close();
+  }
+
+  return { opened: opened.length > 0, loaded: childRequest() !== undefined };
+}
+
 const childRequest = () => requests.find((r) => r.path.endsWith("/child.swf"));
 
 let failed = 0;
@@ -206,6 +227,36 @@ if (group === "flash") {
   await test("a page that looks for Flash first", () => plays("detect"));
   await test("a page without Flash loads no player", () => untouched("none"));
   await test("Ruffle's own players are left alone", () => untouched("ruffle-api"));
+} else if (group === "attributes") {
+  await test("each attribute the player takes reaches it, but for two", async () => {
+    await plays("attributes");
+    const told = await playerFrame()?.evaluate((names) => {
+      const player = document.querySelector("swf2es-player");
+      return Object.fromEntries(names.map((name) => [name, player?.getAttribute(name)]));
+    }, CARRIED);
+    // One that the player comes to take beside these is to be tried here too.
+    assert.deepEqual(told, {
+      flashvars: "a=1&b=2",
+      wmode: "opaque",
+      scale: "noborder",
+      salign: "tl",
+      base: `http://page.test:${PORT}/media/`,
+      allowscriptaccess: "never",
+      allownetworking: "all",
+      allowcapture: "false",
+      allowfullscreen: "true",
+      allowfullscreeninteractive: "true",
+      quality: "low",
+      bgcolor: "#123456",
+      menu: "false",
+    });
+  });
+  await test("allowNetworking: a page opened and a SWF loaded, with all", async () =>
+    assert.deepEqual(await pressed("networking-all"), { opened: true, loaded: true }));
+  await test("a SWF loaded alone, with internal", async () =>
+    assert.deepEqual(await pressed("networking-internal"), { opened: false, loaded: true }));
+  await test("neither, with none", async () =>
+    assert.deepEqual(await pressed("networking-none"), { opened: false, loaded: false }));
 } else if (group === "sites") {
   const askedOf = (host: string, path: string) =>
     requests.filter((r) => r.host === host && r.path === path);
@@ -342,6 +393,9 @@ if (group === "flash") {
     await plays("ruffle-api-v1");
     noRuffleLoads();
   });
+
+  await test("Ruffle only: player.load()'s allowNetworking", async () =>
+    assert.deepEqual(await pressed("ruffle-networking"), { opened: false, loaded: false }));
 
   await choose(true, true);
   await test("both on: Flash tags and Ruffle", async () => {

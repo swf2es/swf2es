@@ -49,6 +49,15 @@ layout the element had as computed (`computedStyleMap`, percentages kept),
 and its `id`, `class`, `style` and size, which are followed as scripts
 change them.
 
+What the tag told goes to the player whole, by the reading that
+`replaceFlash` has (`@swf2es/web/tags`, which imports nothing): FlashVars,
+`base`, `wmode`, `scale` and the rest, and `allowNetworking`, by which a page
+keeps a SWF from opening pages (`internal`) or from the network altogether
+(`none`). Two are the extension's to say. `allowScriptAccess` is `never`, as
+the page is out of the frame's reach, so that a SWF is told there is no
+`ExternalInterface` rather than calling into nothing; and `allowCapture` is
+`false`, as the frame has no camera or microphone to give.
+
 A page that calls `player.load({ url })` names its SWF nowhere in the
 document. `src/page/ruffle.ts` wraps the `load` of Ruffle's elements as they
 are defined, notes the options in an attribute, and leaves Ruffle idle; if

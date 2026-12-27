@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detection } from "../web/detection.ts";
-import { child, loader, main, poster, reader } from "./movies.ts";
+import { child, loader, main, opener, poster, reader } from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
 /** A folder with a self-hosted build of Ruffle's, in place of ours (ruffle.ts). */
@@ -68,6 +68,21 @@ const pages = ({
   detect: [
     `<script>${detection}
       document.write(flashVersion()[0] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
+  ],
+  // Every attribute the player takes, none of them as it is by itself.
+  attributes: [
+    embed(
+      "/media/movie.swf",
+      `flashvars="a=1&amp;b=2" wmode="opaque" scale="noborder" salign="tl" base="/media/"
+      allowscriptaccess="always" allownetworking="all" allowcapture="true" allowfullscreen="true"
+      allowfullscreeninteractive="true" quality="low" bgcolor="#123456" menu="false"`,
+    ),
+  ],
+  "networking-all": [embed("/media/opener.swf", 'allownetworking="all"')],
+  "networking-internal": [embed("/media/opener.swf", 'allowNetworking="internal"')],
+  "networking-none": [
+    `<object type="${FLASH}" data="/media/opener.swf" width="400" height="300">
+      <param name="allowNetworking" value="none"></object>`,
   ],
   "other-site": [embed(`${closed}/media/movie.swf`)],
   "other-site-cors": [embed(`${local}/cors/movie.swf`)],
@@ -148,6 +163,13 @@ const pages = ({
       player.ruffle().load("/media/movie.swf");
     </script>`,
   ],
+  "ruffle-networking": [
+    `<script src="/ruffle/ruffle.js"></script><script>
+      const player = window.RufflePlayer.newest().createPlayer();
+      document.body.append(player);
+      player.load({ url: "/media/opener.swf", allowNetworking: "none" });
+    </script>`,
+  ],
   none: ["<p>No Flash here.</p>"],
 });
 
@@ -164,6 +186,7 @@ export function serve(
     "media/reader.swf": reader,
     "media/loader.swf": loader,
     "media/poster.swf": poster,
+    "media/opener.swf": opener,
   };
   const listener = (request: IncomingMessage, response: ServerResponse) => {
     const { pathname } = new URL(request.url ?? "", "http://localhost");

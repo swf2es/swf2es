@@ -46,6 +46,8 @@
         vars &&
         (typeof vars === "string" ? vars.replace(/^\?/, "") : `${new URLSearchParams(vars)}`),
       base: options.base,
+      allownetworking: options.allowNetworking,
+      allowfullscreen: options.allowFullscreen,
       scale: options.scale,
       salign: options.salign,
       wmode: options.wmode,

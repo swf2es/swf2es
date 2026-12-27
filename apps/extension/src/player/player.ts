@@ -77,8 +77,10 @@ async function start(attributes: Record<string, string>): Promise<void> {
     player.setAttribute(name, value);
   }
 
-  // The page is out of reach from here, so ExternalInterface must not say it is there.
+  // Two are ours to say, whatever the page's tag does: the page is out of reach from here, so
+  // ExternalInterface must not say it is there, and the frame has no camera or microphone to give.
   player.setAttribute("allowscriptaccess", "never");
+  player.setAttribute("allowcapture", "false");
   document.body.append(player);
   try {
     await player.load(src);
