@@ -16,15 +16,13 @@
     },
     "apps/extension": {
       "entry": [
-        "build.ts",
         "src/background/main.ts",
         "src/content/main.ts",
         "src/page/ruffle.ts",
         "src/player/player.ts",
         "src/popup/main.ts"
       ],
-      "ignoreDependencies": ["@swf2es/web", "swf2es"],
-      "ignoreUnresolved": ["../swf2es/swf2es.js"]
+      "ignoreDependencies": ["swf2es"]
     },
     "apps/site": {
       "entry": [
