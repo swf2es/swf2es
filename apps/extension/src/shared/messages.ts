@@ -1,4 +1,37 @@
+// What the extension's parts say with chrome.runtime's messages; a request to another site has a
+// port of its own (cross-site.ts). They carry JSON, so bytes are base64.
+import type { Settings } from "./settings.ts";
+
 /** The popup to every frame of a page: play what is here, whatever the switches say, until it is left. */
 export const PLAY_ONCE = "play-once";
-/** A frame to the worker, and that to the page's top frame: whether PLAY_ONCE was sent. */
+/** The worker to a page's top frame, for another of its frames: whether PLAY_ONCE was sent. */
 export const ASK_ONCE = "ask-once";
+/** The worker to every frame: the switches are not as they were. */
+export const SETTINGS_CHANGED = "settings-changed";
+
+/** What is to be played. */
+export type Wanted = Pick<Settings, "flash" | "ruffle">;
+
+/** A content script to the worker, which knows itself what page and what movie it is about. */
+export type Question =
+  /** What to play in its frame: a Wanted. */
+  | { kind: "wanted" }
+  /** The saves of the site of the movie that one of its players has: [key, bytes][]. */
+  | { kind: "saves"; player: number }
+  /** To keep one of those, or none where `bytes` is null: null, or why it was not. */
+  | { kind: "save"; player: number; key: string; bytes: string | null };
+
+export interface Answers {
+  wanted: Wanted;
+  saves: [key: string, bytes: string][];
+  save: string | null;
+}
+
+export async function askWorker<T extends Question>(question: T): Promise<Answers[T["kind"]]> {
+  const { value, error } = await chrome.runtime.sendMessage(question);
+  if (error) {
+    throw new Error(error);
+  }
+
+  return value;
+}

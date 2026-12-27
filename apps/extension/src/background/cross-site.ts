@@ -17,15 +17,15 @@ import {
   urlPolicyOf,
 } from "@swf2es/player-hosts/policy";
 import {
-  type Asker,
   CROSS_SITE_PORT,
   type CrossSiteAnswer,
   type CrossSiteRequest,
   MAX_POLICY_FILES,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
-import { NOBODY, originOf } from "../shared/served.ts";
+import { isSwf, NOBODY, originOf } from "../shared/served.ts";
 import { publicUrl, Refused } from "./addresses.ts";
+import { hasMovie, movieOrigin, noteMovie } from "./movies.ts";
 
 const MAX_POLICY = 1024 * 1024;
 /** How many sites' policy files are kept. */
@@ -144,25 +144,6 @@ async function judgeOne(url: URL, origin: string | null, request: CrossSiteReque
 const customHeaders = (request: CrossSiteRequest) =>
   request.headers.map(([name]) => name.toLowerCase()).filter((name) => name !== "content-type");
 
-/** Where this worker loaded each player's movie from, kept while the browser runs: a worker does not. */
-const movieKey = (sender: chrome.runtime.MessageSender, player: number) =>
-  `movie:${sender.tab?.id}:${sender.documentId}:${player}`;
-
-async function movieOrigin(
-  sender: chrome.runtime.MessageSender,
-  request: Asker,
-): Promise<string | null> {
-  if (request.movieOrigin === null) {
-    return null;
-  }
-
-  const key = movieKey(sender, request.player);
-  const loaded = (await chrome.storage.session.get<Record<string, string>>(key))[key];
-  // A movie the page's process loaded elsewhere by itself is of no origin we know.
-  const origin = loaded ?? (request.movieOrigin === sender.origin ? sender.origin : NOBODY);
-  return origin === NOBODY ? null : origin;
-}
-
 async function serve(
   request: CrossSiteRequest,
   sender: chrome.runtime.MessageSender,
@@ -182,16 +163,18 @@ async function serve(
   }
 
   const isMovie = request.purpose === "movie";
-  const key = movieKey(sender, request.player);
+  const { player } = request;
   if (isMovie) {
-    // A player has one movie, whose origin all it asks later is judged by.
     const plain = request.method === "GET" && request.headers.length === 0;
-    if (!plain || key in (await chrome.storage.session.get(key))) {
+    if (!plain || (await hasMovie(sender, player))) {
       throw new Refused("not a request for a player's movie");
     }
+
+    await noteMovie(sender, player, NOBODY);
   }
 
-  const origins = isMovie ? [] : [await movieOrigin(sender, request), ...request.otherOrigins];
+  const movie = isMovie || request.isNobodys ? null : await movieOrigin(sender, player);
+  const origins = isMovie ? [] : [movie, ...request.otherOrigins];
   await judge(url, origins, request);
   signal.throwIfAborted();
   sending();
@@ -216,18 +199,20 @@ async function serve(
     throw error;
   }
 
-  if (isMovie) {
-    const headers = [...response.headers];
-    await chrome.storage.session.set({ [key]: originOf(response.url, headers) });
-  }
-
+  const headers = [...response.headers];
   const wanted = response.ok && request.purpose !== "send";
   if (wanted) {
+    const start: number[] = [];
     await read(response, (bytes) => {
+      start.push(...bytes.subarray(0, 3 - start.length));
       for (let at = 0; at < bytes.length; at += CHUNK) {
         answer({ kind: "chunk", bytes: bytes.subarray(at, at + CHUNK).toBase64() });
       }
     });
+    // Else a page's process could be any site that serves a text, by having it asked for as a movie.
+    if (isMovie && isSwf(start)) {
+      await noteMovie(sender, player, originOf(response.url, headers));
+    }
   } else {
     await response.body?.cancel();
   }
@@ -236,7 +221,7 @@ async function serve(
     kind: "end",
     url: response.url,
     status: response.status,
-    headers: [...response.headers],
+    headers,
     read: wanted,
   });
 }
@@ -282,10 +267,5 @@ export function serveCrossSite(): void {
         clearInterval(awake);
       }
     });
-  });
-
-  chrome.tabs.onRemoved.addListener(async (tab) => {
-    const keys = await chrome.storage.session.getKeys();
-    await chrome.storage.session.remove(keys.filter((key) => key.startsWith(`movie:${tab}:`)));
   });
 }

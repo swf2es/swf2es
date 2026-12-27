@@ -5,7 +5,7 @@
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type { FetchHost, FetchResult, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
-import { SAVES_QUOTA } from "../shared/quota.ts";
+import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 import type { Opened } from "./open.ts";
 
 /** What the content script says (src/content/player.ts). */
@@ -47,7 +47,8 @@ const waiting = new Map<
   number,
   { resolve(result: FetchResult): void; reject(reason: unknown): void }
 >();
-const saves = new Map<string, Uint8Array>();
+/** The movie's saves; null where it has none. */
+let saves: Map<string, Uint8Array> | null = null;
 
 const tell = (message: object) => port?.postMessage(message);
 
@@ -65,16 +66,26 @@ const load: FetchHost = (request, signal) =>
     tell({ kind: "load", id, request });
   });
 
+/** The saves, for a SWF that is about to read or change them. */
+function opened(): Map<string, Uint8Array> {
+  if (!saves) {
+    throw new Error("no saves are kept for this SWF");
+  }
+
+  return saves;
+}
+
 const storage: SharedObjectStorage = {
-  get: (key) => saves.get(key) ?? null,
+  get: (key) => opened().get(key) ?? null,
   set(key, bytes) {
-    // About what the content script counts: SharedObject.flush() is to say so to the SWF now.
-    let size = bytes.length;
+    const saves = opened();
+    // As the worker counts: SharedObject.flush() is to say so to the SWF now.
+    let size = sizeOf(key, bytes);
     for (const [other, kept] of saves) {
-      size += other === key ? 0 : kept.length;
+      size += other === key ? 0 : sizeOf(other, kept);
     }
 
-    if ((size * 4) / 3 > SAVES_QUOTA) {
+    if (size > SITE_QUOTA) {
       throw new Error("no room left for this site's saves");
     }
 
@@ -83,7 +94,7 @@ const storage: SharedObjectStorage = {
     tell({ kind: "save", key, bytes: copy });
   },
   remove(key) {
-    saves.delete(key);
+    opened().delete(key);
     tell({ kind: "save", key, bytes: null });
   },
 };
@@ -136,8 +147,8 @@ function receive({ data }: MessageEvent<Told>): void {
   }
 
   // With the movie come its site's saves.
-  for (const [key, bytes] of data.saves ?? []) {
-    saves.set(key, bytes);
+  if (data.saves) {
+    saves = new Map(data.saves);
   }
 
   const request = waiting.get(data.id);

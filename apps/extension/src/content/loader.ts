@@ -8,7 +8,7 @@ import {
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
-import { NOBODY, originOf } from "../shared/served.ts";
+import { isSwf, NOBODY, originOf } from "../shared/served.ts";
 
 /** What the player's host answers, as the port takes it, and always with the address it came from. */
 export interface LoadResult extends FetchResult {
@@ -42,10 +42,6 @@ const AS_ANYONE: RequestInit & { targetAddressSpace: string } = {
   targetAddressSpace: "public",
 };
 
-/** Whether `bytes` are a SWF's, by its first three: FWS, CWS or ZWS. */
-const isSwf = (bytes: Uint8Array | null) =>
-  bytes !== null && /^[FCZ]WS$/.test(String.fromCharCode(...bytes.subarray(0, 3)));
-
 /** The page's origin: nobody's in a frame whose sandbox took it away, which its address still names. */
 const PAGE = self.origin;
 
@@ -54,13 +50,14 @@ let players = 0;
 export class Loader {
   /** What the movie named with Security.loadPolicyFile. */
   readonly policyFiles = new Set<string>();
-  readonly #player = players++;
+  /** Which of the page's players it is. */
+  readonly player = players++;
   /** The movie, once it is here. */
   movie: LoadResult | null = null;
-  /** The host whose saves the movie has; null for a movie of no site. */
-  savesHost: string | null = null;
-  /** Where the movie came from; null for none, as one a page gave as bytes. */
+  /** Where the movie came from; null for nobody's. */
   #movieOrigin: string | null = null;
+  /** Whose saves the movie has: its origin's, or the page's own for bytes that the page gave it. */
+  #site: string | null = null;
   /** Where else SWFs it loaded came from: any of them may be the one that asks. */
   readonly #otherOrigins = new Set<string>();
   /**
@@ -78,14 +75,19 @@ export class Loader {
 
   get asker(): Asker {
     return {
-      player: this.#player,
-      movieOrigin: this.#movieOrigin,
+      player: this.player,
+      isNobodys: this.#movieOrigin === null,
       otherOrigins: [...this.#otherOrigins],
     };
   }
 
+  /** Whether the movie may read and keep saves. A page that is sandboxed leaves it no storage. */
+  get hasSaves(): boolean {
+    return this.#site !== null && PAGE !== NOBODY;
+  }
+
   /** Whether all that plays is the page's own site's, and may ask as the page would. */
-  get #ownSite(): boolean {
+  get #asUser(): boolean {
     return this.#movieOrigin === PAGE && this.#otherOrigins.size === 0;
   }
 
@@ -107,12 +109,12 @@ export class Loader {
     if (isMovie) {
       this.movie = result;
       this.#movieOrigin = from === NOBODY ? null : from;
-      this.savesHost = URL.parse(from)?.host ?? null;
+      this.#site = this.#movieOrigin;
       if (protocol === "blob:") {
         result.url = this.src;
-        this.savesHost = URL.parse(PAGE)?.host ?? null;
+        this.#site = PAGE;
       }
-    } else if (from !== this.#movieOrigin && isSwf(result.bytes)) {
+    } else if (from !== this.#movieOrigin && isSwf(result.bytes ?? [])) {
       this.#otherOrigins.add(from);
     }
 
@@ -146,7 +148,7 @@ export class Loader {
   async #route(request: FetchRequest, toPage: boolean, signal: AbortSignal): Promise<LoadResult> {
     // A movie of another site, as a forum's users may embed, must not read this one as the
     // signed-in user: to it the page's site is another, like any.
-    const asPage = request.purpose === "movie" || this.#ownSite;
+    const asPage = request.purpose === "movie" || this.#asUser;
     if (toPage && asPage) {
       try {
         return await this.#fetch(request, { credentials: "same-origin" }, signal);

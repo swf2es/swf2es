@@ -101,9 +101,29 @@ const registered = () =>
   worker.evaluate(async () =>
     (await chrome.scripting.getRegisteredContentScripts())
       .map((s) => s.id)
+      .filter((id) => id !== "ruffle-tags")
       .sort()
       .join(),
   );
+
+declare function done<T>(request: IDBRequest<T>): Promise<T>;
+declare function database(): Promise<IDBDatabase>;
+await worker.evaluate(() => {
+  const done = (request: IDBRequest) =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  const database = () => {
+    const request = indexedDB.open("saves", 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("saves");
+      request.result.createObjectStore("sizes");
+    };
+    return done(request);
+  };
+  Object.assign(globalThis, { done, database });
+});
 
 const page = await context.newPage();
 
@@ -208,13 +228,31 @@ const size = () =>
     const box = document.querySelector("[data-swf2es]")?.getBoundingClientRect();
     return `${box?.width}x${box?.height}`;
   });
+/** Every save that the extension's worker keeps: "origin|key", and its bytes as text. */
 const saves = () =>
   worker.evaluate(async () => {
-    const all = await chrome.storage.local.get(null);
-    return Object.entries(all).filter(([key]) => key.startsWith("save:")) as [string, string][];
+    const store = (await database()).transaction("saves").objectStore("saves");
+    const [keys, all] = await Promise.all([done(store.getAllKeys()), done(store.getAll())]);
+    return keys.map((key, i): [string, string] => [(key as string[]).join("|"), all[i].toBase64()]);
   });
+/** Writes a row of the saves' database as it is: a save, or how much a site is said to have. */
+const put = (store: "saves" | "sizes", key: string[] | string, value: number[] | number) =>
+  worker.evaluate(
+    async ([store, key, value]) => {
+      const to = (await database()).transaction(store, "readwrite").objectStore(store);
+      await done(to.put(typeof value === "number" ? value : new Uint8Array(value), key));
+    },
+    [store, key, value] as const,
+  );
 /** Clears every save. */
-const forget = () => worker.evaluate(() => chrome.storage.local.clear());
+const forget = () =>
+  worker.evaluate(async () => {
+    const all = (await database()).transaction(["saves", "sizes"], "readwrite");
+    await Promise.all([
+      done(all.objectStore("saves").clear()),
+      done(all.objectStore("sizes").clear()),
+    ]);
+  });
 /** Presses in the middle of a page's SWF, once it plays. */
 async function press(name: string): Promise<void> {
   await open(name);
@@ -263,7 +301,7 @@ if (group === "flash") {
   });
   await test("a save is there on the next visit", async () => {
     const before = await until("a save", async () => (await saves())[0]);
-    assert.match(before[0], new RegExp(`^save:page.test:${PORT}\\|`));
+    assert.ok(before[0].startsWith(`${here}|`), before[0]);
     await plays("embed");
     await until("another count", async () => (await saves())[0][1] !== before[1]);
   });
@@ -338,6 +376,9 @@ if (group === "flash") {
     return (await until(`${name}'s request`, childRequest)).query;
   };
   const focused = () => page.evaluate(() => document.activeElement?.id);
+  /** Waits for the frame to have it: another process, it is told a little later. */
+  const hasFocus = () =>
+    until("the focus", () => playerFrame()?.evaluate(() => document.hasFocus()));
   const plays = async (name: string, site?: string) => {
     await open(name, site);
     assert.equal(await until(`${name} to play`, state), "playing");
@@ -354,14 +395,14 @@ if (group === "flash") {
     await plays("keys");
     await page.locator("#before").focus();
     await page.keyboard.press("Tab");
+    await hasFocus();
     assert.equal(await key("b"), "?key=66");
   });
   await test("its keys, as a script of the page gives it the focus", async () => {
     await plays("keys");
     await page.evaluate(() => document.getElementById("movie")?.focus());
     assert.equal(await focused(), "movie");
-    // It comes to the frame, another process, a little later.
-    await until("the focus", () => playerFrame()?.evaluate(() => document.hasFocus()));
+    await hasFocus();
     assert.equal(await key("c"), "?key=67");
     await page.locator("#before").focus();
     assert.equal(await focused(), "before");
@@ -534,7 +575,7 @@ if (group === "flash") {
     await forget();
     await plays("movie-redirected");
     const [key] = await until("a save", async () => (await saves())[0]);
-    assert.match(key, /^save:closed\.test:/);
+    assert.match(key, /^http:\/\/closed\.test:\d+\|/);
   });
   await test("a page cannot reach the player's frame", async () => {
     await plays("hostile");
@@ -571,7 +612,7 @@ if (group === "flash") {
     await plays("blob");
     const [key] = await until("the page's save", async () => (await saves())[0]);
     // By the page, so that the next visit finds it: the bytes' own address is another each time.
-    assert.match(key, new RegExp(`^save:page.test:${PORT}\\|page.test:${PORT}/blob/`));
+    assert.ok(key.startsWith(`${here}|page.test:${PORT}/blob/`), key);
     await forget();
     for (const name of ["blob-sandboxed", "download"]) {
       await open(name);
@@ -662,6 +703,67 @@ if (group === "flash") {
     assert.match(frame?.url() ?? "", /^chrome-error:/);
     await forget();
   });
+  await test("a page's process, taken over, has its own site's saves and none of the switches", async () => {
+    await put("saves", [here, "a"], [1, 2, 3]);
+    await put("saves", [`http://closed.test:${PORT + 1}`, "a"], [1, 2, 3]);
+    await open("none");
+    const session = await context.newCDPSession(page);
+    const worlds: { id: number; origin: string }[] = [];
+    session.on("Runtime.executionContextCreated", ({ context }) => worlds.push(context));
+    await session.send("Runtime.enable");
+    const ours = await until("our script's world", () =>
+      worlds.find(({ origin }) => origin.startsWith("chrome-extension://")),
+    );
+    const run = async (code: string) => {
+      const { result } = await session.send("Runtime.evaluate", {
+        expression: `(async () => JSON.stringify(await (${code}).catch(String)))()`,
+        contextId: ours.id,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      return JSON.parse(result.value);
+    };
+    for (const area of ["local", "session"]) {
+      assert.match(await run(`chrome.storage.${area}.get(null)`), /not allowed/);
+      assert.match(await run(`chrome.storage.${area}.set({ off: [] })`), /not allowed/);
+    }
+
+    const askFor = (question: object) =>
+      run(`chrome.runtime.sendMessage(${JSON.stringify(question)})`);
+    assert.deepEqual(await askFor({ kind: "saves", player: 7 }), { value: [["a", "AQID"]] });
+    await askFor({ kind: "save", player: 7, key: "a", bytes: null });
+    assert.deepEqual(
+      (await saves()).map(([key]) => key),
+      [`http://closed.test:${PORT + 1}|a`],
+    );
+    // Nor can it be another site by calling what that serves a movie.
+    const loads = async (player: number, path: string) => {
+      const request = {
+        player,
+        isNobodys: false,
+        otherOrigins: [],
+        purpose: "movie",
+        url: `http://closed.test:${PORT + 1}${path}`,
+        method: "GET",
+        headers: [],
+        body: null,
+        policyFiles: [],
+      };
+      const kind = await run(`new Promise((done) => {
+        const port = chrome.runtime.connect({ name: "cross-site" });
+        port.onMessage.addListener((answer) => answer.kind !== "chunk" && done(answer.kind));
+        port.postMessage(${JSON.stringify(request)});
+      })`);
+      assert.equal(kind, "end");
+      return (await askFor({ kind: "saves", player })).value;
+    };
+    assert.deepEqual(await loads(8, "/vars.txt"), []);
+    // What it can: any site's saves that has a SWF to ask for.
+    assert.deepEqual(await loads(9, "/media/movie.swf"), [["a", "AQID"]]);
+    await session.detach();
+    await forget();
+  });
+
   // From here on a player's frame is as if its SWF had taken it over: the test speaks in the
   // player's place, on the port it is given.
   await page.addInitScript(() => {
@@ -726,14 +828,10 @@ if (group === "flash") {
   const tell = (message: object) =>
     playerFrame()?.evaluate((message) => (window as unknown as Taken).tell(message), message);
   const there = `http://closed.test:${PORT + 1}`;
-  const save = (host: string) => `save:${host}|a`;
 
   await test("a taken-over frame gets the saves of its SWF's site alone", async () => {
-    const [mine, theirs] = [`page.test:${PORT}`, `closed.test:${PORT + 1}`];
-    await worker.evaluate((keys) => chrome.storage.local.set(keys), {
-      [save(mine)]: "AQID",
-      [save(theirs)]: "AQID",
-    });
+    await put("saves", [here, "a"], [1, 2, 3]);
+    await put("saves", [there, "a"], [1, 2, 3]);
     await takeOver("embed");
     // An image may come from anywhere: it says nothing of whose SWF this is.
     const image = await ask({ url: `${there}/media/child.swf`, purpose: "content" });
@@ -749,28 +847,36 @@ if (group === "flash") {
   await test("and has no more room for them than an honest one", async () => {
     await takeOver("embed");
     await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
-    for (const [key, size] of [
-      ["a", 500_000],
-      ["much", 500_000],
-      ["b", 100_000],
-      ["a", 600_000],
-    ] as const) {
-      await playerFrame()?.evaluate(
+    const keep = (key: string, size: number) =>
+      playerFrame()?.evaluate(
         ([key, size]) =>
           (window as unknown as Taken).tell({ kind: "save", key, bytes: new Uint8Array(size) }),
         [key, size] as const,
       );
-    }
-
-    // "much" was one too many beside the first, and the last "a" stands in that one's place.
-    const end = (key: string) => key.slice(-2);
-    await until("the saves", async () => (await saves()).some(([key]) => end(key) === "|b"));
-    await sleep(300);
-    const sizes = (await saves()).map(([key, text]) => [end(key), text.length]);
-    assert.deepEqual(sizes.sort(), [
-      ["|a", 800_000],
-      ["|b", 133_336],
+    const kept = async () =>
+      (await saves()).map(([key, text]) => [key.split("|")[1], (text.length * 3) / 4]);
+    // "much" is one too many beside the first, and the last "a" stands in that one's place.
+    await keep("a", 600_000);
+    await keep("much", 600_000);
+    await keep("b", 300_000);
+    await keep("a", 720_000);
+    await until("the saves", async () => (await kept()).flat().includes(720_000));
+    assert.deepEqual(await kept(), [
+      ["a", 720_000],
+      ["b", 300_000],
     ]);
+
+    // Nor can sites fill the disk, or be rid of another's by it: what is new is refused.
+    await put("sizes", "http://many.test", 512 * 1024 * 1024 - 1_100_000);
+    await keep("b", 390_000);
+    await keep("a", 3);
+    await until("the small one", async () => (await kept()).flat().includes(3));
+    assert.deepEqual(await kept(), [
+      ["a", 3],
+      ["b", 300_000],
+    ]);
+    await choose(true, true);
+    await choose(true, false);
     await forget();
   });
   await test("and one movie, the one its tag names", async () => {
@@ -835,10 +941,13 @@ if (group === "flash") {
     await plays("embed", other);
     await plays("detect", other);
   });
-  await test("its pages' frames go with it, those of another site too", async () => {
-    await open("framed");
-    await sleep(1500);
-    assert.equal(await players(), 0);
+  await test("its pages' frames go with it, those of another site too, told of it or not", async () => {
+    for (const name of ["framed", "framed-hidden"]) {
+      await open(name);
+      assert.equal(page.frames().length, 2);
+      await sleep(1500);
+      assert.equal(await players(), 0, name);
+    }
   });
   await test("Play plays the page once, and the frames that come later", async () => {
     await open("embed");

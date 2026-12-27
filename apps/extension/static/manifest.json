@@ -13,7 +13,7 @@
       "all_frames": true
     }
   ],
-  "permissions": ["storage", "scripting"],
+  "permissions": ["storage", "unlimitedStorage", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "sandbox": { "pages": ["player/player.html", "player/open.html"] },
   "content_security_policy": {

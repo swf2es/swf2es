@@ -49,6 +49,7 @@ const compiler = rspack([
     entry: {
       background: "./src/background/main.ts",
       content: "./src/content/main.ts",
+      "ruffle-tags": "./src/content/ruffle-tags.ts",
       "page/ruffle": "./src/page/ruffle.ts",
     },
     output: { path: dist, filename: "[name].js", iife: true },

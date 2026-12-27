@@ -1,29 +1,42 @@
 // Runs beside every page, where its scripts cannot reach: finds Flash, now and as the page
 // changes, and puts our player in its place. It stays small: only a player's frame loads swf2es.
 import { watchTags } from "@swf2es/web/tags";
-import { ASK_ONCE, PLAY_ONCE } from "../shared/messages.ts";
-import { onSettingsChanged, readSettings, type Settings, siteOf } from "../shared/settings.ts";
+import {
+  ASK_ONCE,
+  askWorker,
+  PLAY_ONCE,
+  SETTINGS_CHANGED,
+  type Wanted,
+} from "../shared/messages.ts";
 import { replace } from "./player.ts";
 import { flashTag, RUFFLE_MARK, rufflePlayer } from "./tags.ts";
 
-/** What to look for. */
-type Wanted = Pick<Settings, "flash" | "ruffle">;
-
-const isTop = window === top;
-// A page's frames go with the page in the address bar, which is their outermost ancestor. One of
-// another site is left alone where its own is off too.
-const sites = [location.href, [...location.ancestorOrigins].at(-1) ?? ""].map(siteOf);
-
-let wanted: Wanted = { flash: false, ruffle: false };
+/** What to look for. The switches say, and those the worker tells once there is something to play. */
+let wanted: Wanted = { flash: true, ruffle: false };
+let isAsked = false;
+let isTold = false;
 /** Whether the popup's Play button was pressed on this page: it holds until the page is left. */
 let once = false;
 let unwatch = () => {};
 
-/** Whether `element` had something to play, and is now a player. */
+/** Whether `element` had something to play, and is now a player or may soon be. */
 function visit(element: Element): boolean {
   const attributes =
     (wanted.flash ? flashTag(element) : null) ?? (wanted.ruffle ? rufflePlayer(element) : null);
-  return element.isConnected && !!attributes?.get("src") && replace(element, attributes);
+  if (!element.isConnected || !attributes?.get("src")) {
+    return false;
+  }
+
+  if (isTold) {
+    return replace(element, attributes);
+  }
+
+  if (!isAsked) {
+    isAsked = true;
+    update();
+  }
+
+  return true;
 }
 
 /** Whether anything under `root` was. */
@@ -38,10 +51,14 @@ function scan(root: ParentNode): boolean {
 }
 
 /** Plays what is here and what comes. */
-function play(what: Wanted): boolean {
-  wanted = what;
+function play(): boolean {
   unwatch();
   unwatch = () => {};
+  if (once) {
+    isTold = true;
+    wanted = { flash: true, ruffle: true };
+  }
+
   if (!wanted.flash && !wanted.ruffle) {
     return false;
   }
@@ -51,44 +68,43 @@ function play(what: Wanted): boolean {
   return found;
 }
 
-const playOnce = () => play({ flash: true, ruffle: true });
-
-async function update(): Promise<void> {
-  const { flash, ruffle, off } = await readSettings();
-  const isOff = sites.some((site) => site !== null && off.includes(site));
-  // The page may have been let play before this frame of it came.
-  if ((isOff || !flash) && !once && !isTop && document.querySelector("object, embed")) {
-    once ||= await chrome.runtime.sendMessage(ASK_ONCE);
-  }
-
-  if (once) {
-    playOnce();
-  } else {
-    play(isOff ? { flash: false, ruffle: false } : { flash, ruffle });
-  }
+/** Goes by the switches as they are now. */
+function update(): void {
+  askWorker({ kind: "wanted" }).then(
+    (told) => {
+      wanted = told;
+      isTold = true;
+      play();
+    },
+    // The extension was taken away or updated: another is with the next page.
+    () => unwatch(),
+  );
 }
 
-// Not before the page is read: until then an <object> may still lack its <param>s.
-const isRead = () => document.readyState !== "loading";
-if (isRead()) {
-  void update();
-} else {
-  document.addEventListener("DOMContentLoaded", () => void update(), { once: true });
-}
-
-onSettingsChanged(() => {
-  if (isRead()) {
-    void update();
+// Not before the page is read, as until then an <object> may still lack its <param>s; nor before
+// it is shown, where Chrome loaded it ahead, beside a page that is not its own.
+const isRead = () =>
+  document.readyState !== "loading" &&
+  !(document as Document & { prerendering?: boolean }).prerendering;
+const start = () => {
+  if (isRead() && !isTold) {
+    wanted.ruffle = "swf2esRuffle" in globalThis;
+    play();
   }
-});
+};
+start();
+document.addEventListener("DOMContentLoaded", start);
+document.addEventListener("prerenderingchange", start);
 
 chrome.runtime.onMessage.addListener((message, _sender, answer) => {
   if (message === ASK_ONCE) {
     answer(once);
+  } else if (message === SETTINGS_CHANGED && isRead()) {
+    update();
   } else if (message === PLAY_ONCE) {
     once = true;
     // Only a frame that has something answers, as the first answer is the page's.
-    if (!isRead() || playOnce()) {
+    if (!isRead() || play()) {
       answer(true);
     }
   }

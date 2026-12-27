@@ -8,6 +8,10 @@ export const NOBODY = "null";
 /** What a server sends for a file that it does not know: Flash played those, and so did browsers. */
 const UNKNOWN_TYPES = ["", "application/octet-stream", "text/plain"];
 
+/** Whether `bytes` begin as a SWF's do: FWS, CWS or ZWS. */
+export const isSwf = (bytes: ArrayLike<number>) =>
+  /^[FCZ]WS$/.test(String.fromCharCode(bytes[0], bytes[1], bytes[2]));
+
 /**
  * The site it came from, which then has it read and save as that site; or nobody's, which plays
  * but has no site's rights. The first bytes make no SWF of a site's: what an endpoint repeats, or

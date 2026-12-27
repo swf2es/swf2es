@@ -95,6 +95,8 @@ const pages = ({
       document.write(flashVersion()[0] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
   ],
   framed: [`${embed("/media/movie.swf")}<iframe src="${closed}/embed"></iframe>`],
+  // It takes its own origin away, and with it what its frames are told of it.
+  "framed-hidden": [`<iframe src="${closed}/embed"></iframe>`, "sandbox allow-scripts"],
   transparent: [
     `<style>:root { color-scheme: dark; background: #008000; }</style>
     ${embed("/media/movie.swf", 'wmode="transparent"')}`,

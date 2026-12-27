@@ -2,8 +2,8 @@
 import type { FetchRequest } from "@swf2es/player";
 import { cssLength, KEPT } from "@swf2es/web/tags";
 import { MAX_POLICY_FILES } from "../shared/cross-site.ts";
+import { askWorker } from "../shared/messages.ts";
 import { Loader } from "./loader.ts";
-import { readSaves, type Saves, writeSave } from "./saves.ts";
 import type { Attributes } from "./tags.ts";
 
 type FrameMessage =
@@ -89,6 +89,7 @@ function forFrame(attributes: Attributes): Record<string, string> {
 
 function serve(port: MessagePort, given: Record<string, string>): void {
   const loader = new Loader(given.src);
+  const { player } = loader;
   const loads = new Map<number, AbortController>();
 
   // The frame is gone, its page or its element with it.
@@ -105,10 +106,11 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         loads.set(data.id, abort);
         try {
           const result = await loader.load(data.request, abort.signal);
-          let saves: Saves | undefined;
-          if (result === loader.movie) {
-            const host = loader.savesHost;
-            saves = host === null ? [] : await readSaves(host).catch(() => []);
+          let saves: [key: string, bytes: Uint8Array][] | undefined;
+          // Before its SWF starts, as the player wants an answer at once.
+          if (result === loader.movie && loader.hasSaves) {
+            const stored = await askWorker({ kind: "saves", player });
+            saves = stored.map(([key, bytes]) => [key, Uint8Array.fromBase64(bytes)]);
           }
 
           port.postMessage(
@@ -133,10 +135,11 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         }
         break;
       case "save":
-        if (loader.savesHost !== null) {
-          writeSave(loader.savesHost, data.key, data.bytes).catch((error) =>
-            console.warn("swf2es: a save could not be kept:", error),
-          );
+        if (loader.hasSaves) {
+          const { kind, key, bytes } = data;
+          askWorker({ kind, player, key, bytes: bytes?.toBase64() ?? null })
+            .catch(String)
+            .then((why) => why && console.warn("swf2es: a save could not be kept:", why));
         }
         break;
       case "failed":

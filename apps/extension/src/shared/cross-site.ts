@@ -11,11 +11,8 @@ export const MAX_POLICY_FILES = 64;
 export interface Asker {
   /** Which of the document's players asks. */
   player: number;
-  /**
-   * Where the content script has its movie from. Believed only where it is the page's own origin,
-   * or what the worker itself loaded; null for a movie of no origin, as one given as bytes.
-   */
-  movieOrigin: string | null;
+  /** Whether its movie is nobody's (served.ts). Else the worker knows itself whose it is (movies.ts). */
+  isNobodys: boolean;
   /**
    * Where else the SWFs it loaded came from. The player does not tell which of them asks, so all
    * must be allowed what one asks.
