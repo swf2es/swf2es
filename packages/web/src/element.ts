@@ -32,7 +32,6 @@ import { type AirFiles, airFiles } from "./air-files.js";
 import { type AirItems, airItems } from "./air-items.js";
 import {
   apiVersion,
-  cssLength,
   parseColor,
   parseFlashVars,
   quality,
@@ -69,7 +68,7 @@ import {
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import type { Stage3DSession } from "./stage3d.js";
-import { TAG } from "./tags.js";
+import { cssLength, TAG } from "./tags.js";
 import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
 import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";

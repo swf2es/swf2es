@@ -1,7 +1,8 @@
 // Puts the sandboxed player frame in an element's place and serves what the frame asks for.
+import { cssLength, KEPT } from "@swf2es/web/tags";
 import { Loader, type LoadRequest } from "./loader.ts";
 import { readSaves, type Saves, writeSave } from "./saves.ts";
-import { type Attributes, KEPT } from "./tags.ts";
+import type { Attributes } from "./tags.ts";
 
 type FrameMessage =
   | { kind: "load"; id: number; request: LoadRequest }
@@ -60,16 +61,6 @@ function layoutOf(element: Element): Map<string, string> {
   }
 
   return layout;
-}
-
-/** "550" is pixels, as in a tag's width; "100%" is itself; null for anything else. */
-function length(value: string | null): string | null {
-  const trimmed = value?.trim() ?? "";
-  if (/^\d+(\.\d+)?(px)?$/.test(trimmed)) {
-    return `${Number.parseFloat(trimmed)}px`;
-  }
-
-  return /^\d+(\.\d+)?%$/.test(trimmed) ? trimmed : null;
 }
 
 /** The attributes for the frame, whose own address is no use to resolve anything against. */
@@ -182,7 +173,7 @@ export function replace(element: Element, attributes: Attributes): void {
   const resized = new Set<string>();
   /** As the page's rules had it, until a script gives the attribute another value. */
   const side = (name: "width" | "height", fallback: string) => {
-    const given = length(host.getAttribute(name));
+    const given = cssLength(host.getAttribute(name));
     const computed = layout.get(name);
     return !resized.has(name) && computed && computed !== "auto" ? computed : (given ?? fallback);
   };

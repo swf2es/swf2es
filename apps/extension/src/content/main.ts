@@ -1,5 +1,6 @@
 // Runs beside every page, where its scripts cannot reach: finds Flash, now and as the page
 // changes, and puts our player in its place. It stays small: only a player's frame loads swf2es.
+import { watchTags } from "@swf2es/web/tags";
 import { onSettingsChanged, readSettings, type Settings } from "../shared/settings.ts";
 import { replace } from "./player.ts";
 import { flashTag, RUFFLE_MARK, rufflePlayer } from "./tags.ts";
@@ -19,47 +20,20 @@ function scan(root: ParentNode): void {
     visit(root);
   }
 
-  for (const element of root.querySelectorAll("*")) {
-    if (/^(object|embed|ruffle-.*)$/.test(element.localName)) {
-      visit(element);
-    }
+  // Ruffle's names may end in a number, which no selector finds.
+  for (const element of root.querySelectorAll(settings.ruffle ? "*" : "object, embed")) {
+    visit(element);
   }
 }
 
-const observer = new MutationObserver((mutations) => {
-  for (const mutation of mutations) {
-    if (mutation.type === "attributes") {
-      visitChanged(mutation.target as Element);
-    } else {
-      for (const node of mutation.addedNodes) {
-        if (node instanceof Element) {
-          // A <param> added late may be what names its <object>'s movie.
-          visitChanged(node);
-          scan(node);
-        }
-      }
-    }
-  }
-});
-
-function visitChanged(element: Element): void {
-  const tag = element.localName === "param" ? element.parentElement : element;
-  if (tag) {
-    visit(tag);
-  }
-}
+let unwatch = () => {};
 
 async function update(): Promise<void> {
   settings = await readSettings();
-  observer.disconnect();
+  unwatch();
   if (settings.flash || settings.ruffle) {
     scan(document);
-    observer.observe(document, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["src", "type", "data", "classid", "value", RUFFLE_MARK],
-    });
+    unwatch = watchTags(document, scan, [RUFFLE_MARK]);
   }
 }
 
