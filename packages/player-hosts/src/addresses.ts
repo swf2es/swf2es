@@ -5,13 +5,43 @@
 // came from only as that place's own policy file allows, as Chromium's
 // Private Network Access asks a server there before a public page may.
 // Some addresses no request may reach. Shared by both, so that they place
-// every address alike (tests/unit/player-hosts/addresses.test.ts).
-import { isIPv4, isIPv6 } from "node:net";
+// every address alike (tests/unit/player-hosts/addresses.test.ts). It imports
+// nothing, so that the browser extension's worker places them alike too.
 
 export type AddressClass = "public" | "private" | "loopback";
 
 /** How private a class is: a request to a higher rank than its SWF's needs the target's word. */
 export const RANK: Record<AddressClass, number> = { public: 0, private: 1, loopback: 2 };
+
+/** Whether `text` is an IPv4 address, exactly as node:net's isIPv4 has it: four numbers, no leading zeros. */
+export function isIPv4(text: string): boolean {
+  const parts = text.split(".");
+  return parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) < 256);
+}
+
+/**
+ * Whether `text` is an IPv6 address, exactly as node:net's isIPv6 has it: a
+ * zone after it or not, no brackets, "::" for one group or more, and a
+ * dotted IPv4 address for the last two.
+ */
+export function isIPv6(text: string): boolean {
+  let address = text.replace(/%[0-9A-Za-z.:-]+$/, "");
+  const tail = address.slice(address.lastIndexOf(":") + 1);
+  if (tail.includes(".")) {
+    if (!isIPv4(tail)) {
+      return false;
+    }
+
+    address = `${address.slice(0, -tail.length)}0:0`;
+  }
+
+  const halves = address.split("::");
+  const groups = halves.flatMap((half) => (half === "" ? [] : half.split(":")));
+  return (
+    groups.every((group) => /^[0-9A-Fa-f]{1,4}$/.test(group)) &&
+    (halves.length === 1 ? groups.length === 8 : halves.length === 2 && groups.length < 8)
+  );
+}
 
 /** An IPv4 address as a number, or null. */
 function ipv4(text: string): number | null {

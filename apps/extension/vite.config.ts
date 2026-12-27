@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { type CrxPlugin, crx } from "@crxjs/vite-plugin";
 import { defineConfig } from "vite";
 import manifest from "./manifest.config.ts";
@@ -34,9 +33,6 @@ const sandboxedPlayer: CrxPlugin = {
 
 export default defineConfig({
   publicDir: prepare(),
-  resolve: {
-    alias: { "node:net": fileURLToPath(new URL("./src/background/node-net.ts", import.meta.url)) },
-  },
   build: { outDir: "dist/extension" },
   plugins: [crx({ manifest }), sandboxedPlayer],
   server: {
