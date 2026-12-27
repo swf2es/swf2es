@@ -78,6 +78,8 @@ export function browserNavigate(): Navigate | null {
     }
 
     const form = document.createElement("form");
+    // Taken first: a field of one of their names stands in its place on the form.
+    const { append, submit, remove } = form;
     form.method = "POST";
     form.action = url.href;
     form.target = "_blank";
@@ -88,12 +90,12 @@ export function browserNavigate(): Navigate | null {
       input.type = "hidden";
       input.name = name;
       input.value = value;
-      form.append(input);
+      append.call(form, input);
     }
 
     document.body.append(form);
-    form.submit();
-    form.remove();
+    submit.call(form);
+    remove.call(form);
   };
 }
 
