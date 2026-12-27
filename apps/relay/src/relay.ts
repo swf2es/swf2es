@@ -18,6 +18,9 @@ export const PORT = 8390;
 /** Connections at a time: far more than a game's, few enough that a runaway one ends. */
 const MOST = 256;
 
+/** How long a server may take none of what a game sent it before it closed, in ms. */
+const LINGER = 30_000;
+
 export interface RelayOptions {
   /** 0 for one the system picks. */
   port: number;
@@ -83,10 +86,6 @@ export function startRelay({
       throw new Refusal(403, "not an allowed server");
     }
 
-    if (open >= MOST) {
-      throw new Refusal(503, "too many connections");
-    }
-
     // The address judged is the one connected to: a name may give another the next time.
     const address = await lookup(host);
     if (!named && !isPublic(address)) {
@@ -119,6 +118,9 @@ export function startRelay({
       }
 
       to = await target(url, request.headers.origin);
+      if (open >= MOST) {
+        throw new Refusal(503, "too many connections");
+      }
     } catch (error) {
       if (error instanceof Refusal) {
         refuse(error.status, error.message);
@@ -137,18 +139,26 @@ export function startRelay({
     open++;
     const tcp = connect({ host: to.address, port: to.port, noDelay: true });
     const failed = (error: Error) => refuse(502, error.message);
+    const gone = () => tcp.destroy();
     tcp.once("close", () => open--);
     tcp.once("error", failed);
-    client.once("close", () => tcp.destroy());
+    client.once("close", gone);
     tcp.once("connect", () => {
       tcp.off("error", failed);
       tcp.on("error", () => {});
       sockets.handleUpgrade(request, client, head, (socket) => {
+        client.off("close", gone);
         log(`open    ${to.host}:${to.port}`);
         const stream = createWebSocketStream(socket);
-        stream.on("error", () => tcp.destroy());
-        stream.on("close", () => tcp.destroy());
-        tcp.on("close", () => socket.close());
+        stream.on("error", gone);
+        // The game has closed: the server still gets what it sent, and nothing goes back.
+        stream.on("end", () => {
+          tcp.unpipe(stream);
+          tcp.setTimeout(LINGER, gone);
+          tcp.destroySoon();
+        });
+        // A connection that broke off does not end the stream as one that the server closed does.
+        tcp.on("close", () => stream.end());
         stream.pipe(tcp).pipe(stream);
       });
     });

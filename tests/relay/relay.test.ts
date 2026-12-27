@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
-import { type AddressInfo, createServer, type Socket } from "node:net";
+import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { addressClass } from "@swf2es/player-hosts/addresses";
@@ -44,7 +44,12 @@ async function relay(t: TestContext, options: Partial<RelayOptions> = {}) {
 }
 
 /** The status a WebSocket handshake for `path` is answered with, 101 if it is taken. */
-function handshake(port: number, path: string, origin: string | null = ORIGIN): Promise<number> {
+function handshake(
+  port: number,
+  path: string,
+  origin: string | null = ORIGIN,
+  key = "dGhlIHNhbXBsZSBub25jZQ==",
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const request = httpRequest({
       port,
@@ -54,7 +59,7 @@ function handshake(port: number, path: string, origin: string | null = ORIGIN): 
         connection: "Upgrade",
         upgrade: "websocket",
         "sec-websocket-version": "13",
-        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        "sec-websocket-key": key,
         ...(origin !== null && { origin }),
       },
     });
@@ -109,6 +114,48 @@ test("bytes go both ways as they are, and each end's close reaches the other", a
   }
 
   await closed;
+});
+
+test("what one end sent before it closed reaches the other whole, however slowly it reads", async (t) => {
+  const sent = Buffer.alloc(
+    12 * 1024 * 1024,
+    Uint8Array.from({ length: 251 }, (_, i) => i),
+  );
+  const same = (got: Uint8Array[]) => Buffer.concat(got).equals(sent);
+  const open = async (server: Server) => {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    const { port } = await relay(t, { allow: ["game.test"] });
+    const path = `/game.test/${(server.address() as AddressInfo).port}`;
+    const options = { headers: { origin: ORIGIN } } as unknown as string[];
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, options);
+    socket.binaryType = "arraybuffer";
+    return socket;
+  };
+
+  const atServer: Buffer[] = [];
+  let ended = false;
+  const slow = createServer({ pauseOnConnect: true }, (client) => {
+    client.on("error", () => {}).on("data", (bytes) => atServer.push(bytes));
+    client.on("close", () => {
+      ended = true;
+    });
+    setTimeout(() => client.resume(), 500);
+  });
+  const sender = await open(slow);
+  await once(sender, "open");
+  // In one message, which the relay holds whole as the game is gone.
+  sender.send(sent);
+  sender.close();
+  await until("the server's end to close", () => ended);
+  assert.equal(same(atServer), true, `${Buffer.concat(atServer).length} of ${sent.length} bytes`);
+
+  const atGame: Uint8Array[] = [];
+  const receiver = await open(createServer((client) => client.on("error", () => {}).end(sent)));
+  receiver.onmessage = ({ data }) => atGame.push(new Uint8Array(data as ArrayBuffer));
+  await once(receiver, "close");
+  assert.equal(same(atGame), true, `${Buffer.concat(atGame).length} of ${sent.length} bytes`);
 });
 
 test("only the extension is answered", async (t) => {
@@ -185,6 +232,14 @@ test("addresses that are none, a server that is not there, and the token", async
   assert.equal(await handshake(secret.port, `/game.test/${game.port}`), 403);
   assert.equal(await handshake(secret.port, `/game.test/${game.port}?token=s3cret`), 101);
   assert.ok(!secret.lines.join().includes("s3cret"), "the token is not logged");
+});
+
+test("a handshake that is none leaves no connection to the server", async (t) => {
+  const game = await echo(t);
+  const { port } = await relay(t, { allow: ["game.test"] });
+  const path = `/game.test/${game.port}`;
+  assert.equal(await handshake(port, path, ORIGIN, "no key"), 400);
+  await until("the server's end to close", () => game.clients.size === 0);
 });
 
 test("it tells the extension that it is the relay", async (t) => {
