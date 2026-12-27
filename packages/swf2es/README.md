@@ -124,7 +124,7 @@ A page with a CSP needs, in `script-src`:
 
 and, for Flash Workers, `worker-src` with the CDN's origin and `blob:`: a
 browser starts a worker only on a script of the page's origin, so swf2es
-starts it on a `blob:` module of the page's that imports `worker.js`, and
+starts it on a `blob:` script of the page's that imports `worker.js`, and
 a module worker's imports are held to `worker-src` too. Large JPEG XR
 images want the same; without it the page's own thread decodes them, and the
 SWF waits meanwhile. If the policy sets
