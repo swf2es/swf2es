@@ -14,6 +14,19 @@
       "entry": ["src/renderer/index.ts", "src/renderer/open-url.ts"],
       "ignoreDependencies": ["@swf2es/codegen"]
     },
+    "apps/extension": {
+      "entry": [
+        "manifest.config.ts",
+        "src/background/main.ts",
+        "src/content/main.ts",
+        "src/page/ruffle.ts",
+        "src/player/player.ts",
+        "src/popup/main.ts",
+        "src/prompt/main.ts"
+      ],
+      "ignoreDependencies": ["@swf2es/web", "swf2es"],
+      "ignoreUnresolved": ["../swf2es/swf2es.js"]
+    },
     "apps/site": {
       "entry": [
         "src/main.ts",
@@ -42,6 +55,10 @@
     "tests/desktop": {
       "entry": ["*.test.ts", "*-bench.ts"],
       "ignoreDependencies": ["@swf2es/desktop"]
+    },
+    "tests/extension": {
+      "entry": ["*.ts"],
+      "ignoreDependencies": ["@swf2es/extension"]
     },
     "tests/player": {
       "entry": ["*.ts", "corpus/*.ts", "render-bench/*.ts"]

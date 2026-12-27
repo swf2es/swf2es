@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>swf2es</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <h1>swf2es</h1>
+    <label>
+      <span>
+        <b>Replace Flash objects</b>
+        <small>The original &lt;object&gt; and &lt;embed&gt; tags</small>
+      </span>
+      <input type="checkbox" name="flash" />
+    </label>
+    <label>
+      <span>
+        <b>Replace Ruffle</b>
+        <small>Play with swf2es where a site uses Ruffle</small>
+      </span>
+      <input type="checkbox" name="ruffle" />
+    </label>
+    <button type="button" id="reload" hidden>Reload page to apply</button>
+    <details>
+      <summary>Online games</summary>
+      <p>
+        These need a small relay, as browsers cannot reach game servers themselves. Run this in
+        a checkout of swf2es and leave it open while you play:
+      </p>
+      <code>pnpm --filter @swf2es/relay start</code>
+      <strong id="own"></strong>
+      <details>
+      <summary>Use another relay</summary>
+      <p>Whoever runs it can see what the game sends, passwords too.</p>
+      <form>
+        <label class="field">
+          Relay, instead of your own
+          <input name="relay" spellcheck="false" autocomplete="off" placeholder="wss://relay.example/{host}/{port}" />
+        </label>
+        <label class="field">
+          Relays for single games, one a line
+          <textarea name="rules" rows="3" spellcheck="false" placeholder="*.game.example wss://other.example/{host}/{port}"></textarea>
+        </label>
+        <button type="submit">Save</button>
+        <label class="field">
+          Try it with a game server
+          <span class="row">
+            <input name="server" spellcheck="false" autocomplete="off" placeholder="game.example:5588" />
+            <button type="button" id="test">Test</button>
+          </span>
+        </label>
+        <output></output>
+      </form>
+      </details>
+      <section hidden>
+        <h2>Games you were asked about</h2>
+        <ul></ul>
+      </section>
+    </details>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

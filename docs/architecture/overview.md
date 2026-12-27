@@ -337,8 +337,8 @@ ActionScript 3 SWF's never run.
 
 Apps, in `apps/`, are what people run rather than import: `desktop`, the
 Electron app (see [The desktop app](desktop.md#the-desktop-app)), `site`, the demo
-site on GitHub Pages (see [The demo site](site.md#the-demo-site)), and later a
-browser extension. An app may use any package, and no package may use an app. An
+site on GitHub Pages (see [The demo site](site.md#the-demo-site)), and `extension`, a
+[browser extension](extension.md) that plays the Flash on websites. An app may use any package, and no package may use an app. An
 app is private, never published, but for the desktop app, which npm has as
 `@swf2es/desktop` so that `npx` runs it (`PUBLIC_APPS` in `tools/notices.ts`):
 it is run, not imported, there as here. The boundaries test checks all three.

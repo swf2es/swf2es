@@ -24,6 +24,10 @@ It needs Node 22.18 or later; the first run downloads Electron, about
 100 MB. Open, drop or reopen recent SWFs from its window; its
 [README](apps/desktop/README.md) has the rest.
 
+**In Chrome**, the [extension](apps/extension/README.md) plays the Flash on
+other people's websites, in place of dead Flash tags or of Ruffle. It is in
+no store yet: build it from a checkout.
+
 **Status:**
 - **ActionScript 3** is tested against avmshell with the Tamarin
   acceptance suite. The [compatibility page](https://swf2es.dev/compatibility/)
@@ -141,6 +145,7 @@ packages/
   context3d/     Stage3D's Context3D on WebGL 2
   cli/           the swf2es command: ahead-of-time compiler, avmshell-style runner
 apps/
+  extension/     a Chrome extension that plays the Flash on websites
   site/          the demo site on GitHub Pages
   desktop/       an Electron app that plays local SWFs (npm's @swf2es/desktop)
 ```

@@ -1,0 +1,22 @@
+{
+  "name": "@swf2es/extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plays the Flash on websites with swf2es, in place of dead Flash tags or of Ruffle",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@swf2es/player-hosts": "workspace:*",
+    "@swf2es/web": "workspace:*",
+    "swf2es": "workspace:*"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "2.7.1",
+    "@types/chrome": "0.1.43",
+    "vite": "8.4.6"
+  }
+}

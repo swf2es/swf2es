@@ -1,0 +1,241 @@
+// Test pages with Flash in the forms sites have it, for run.ts, or to look at with the extension:
+//   node tests/extension/server.ts [movie.swf]
+import { readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import { child, loader, main, poster, reader, socket } from "./movies.ts";
+
+const RUFFLE = fileURLToPath(new URL("./node_modules/@ruffle-rs/ruffle/", import.meta.url));
+const FLASH = "application/x-shockwave-flash";
+const embed = (src: string, more = "") =>
+  `<embed type="${FLASH}" src="${src}" width="400" height="300" ${more}>`;
+
+/** A page's body, and its Content-Security-Policy if it has one. */
+type Page = [body: string, policy?: string];
+
+export interface Seen {
+  path: string;
+  host: string;
+  method: string;
+  cookie: string;
+  mode: string;
+}
+
+/** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
+const sites = (port: number) => ({
+  page: `http://page.test:${port}`,
+  granting: `http://granting.test:${port + 1}`,
+  closed: `http://closed.test:${port + 1}`,
+  local: `http://local.test:${port + 2}`,
+});
+const read = (movie: string, vars: string): Page => [
+  embed(movie, `flashvars="vars=${encodeURIComponent(vars)}"`),
+];
+
+const loads = (child: string): Page => [
+  embed("/media/loader.swf", `flashvars="child=${encodeURIComponent(child)}"`),
+];
+
+const pages = ({
+  page,
+  granting,
+  closed,
+  local,
+}: ReturnType<typeof sites>): Record<string, Page> => ({
+  embed: [embed("/media/movie.swf", 'id="game"')],
+  object: [
+    `<object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000" width="400" height="300">
+      <param name="movie" value="/media/movie.swf"><param name="base" value=".">
+      ${embed("/media/movie.swf")}</object>`,
+  ],
+  strict: [
+    embed("/media/movie.swf"),
+    "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'",
+  ],
+  strictest: [embed("/media/movie.swf"), "default-src 'none'; frame-ancestors 'none'"],
+  late: [
+    `<script>setTimeout(() => {
+      const tag = document.createElement("embed");
+      tag.type = "${FLASH}"; tag.src = "/media/movie.swf"; tag.width = 400; tag.height = 300;
+      document.body.append(tag);
+      setTimeout(() => { tag.width = 320; }, 300);
+    }, 300)</script>`,
+  ],
+  detect: [
+    `<script>document.write(navigator.plugins["Shockwave Flash"] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
+  ],
+  "other-site": [embed(`${closed}/media/movie.swf`)],
+  "other-site-cors": [embed(`${local}/cors/movie.swf`)],
+  "other-site-local": [embed(`${local}/media/movie.swf`)],
+  "read-own": read("/media/reader.swf", "/vars.txt"),
+  "read-granted": read("/media/reader.swf", `${granting}/vars.txt`),
+  "read-closed": read("/media/reader.swf", `${closed}/vars.txt`),
+  "read-redirected": read("/media/reader.swf", `${granting}/to-closed`),
+  "read-redirected-local": read("/media/reader.swf", `${granting}/to-local`),
+  "read-local": read("/media/reader.swf", `${local}/vars.txt`),
+  // A movie of another site is that site's, wherever it is shown.
+  "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
+  "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
+  "read-its-own": read(`${closed}/media/reader.swf`, `${closed}/vars.txt`),
+  // SWFs the page's own movie loads: one of the page's site, one of another.
+  "read-own-child": loads(`/media/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`),
+  "read-other-child": loads(
+    `${closed}/media/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`,
+  ),
+  "post-redirected": [
+    embed(
+      "/media/poster.swf",
+      `flashvars="vars=${encodeURIComponent(`${granting}/again-closed`)}"`,
+    ),
+  ],
+  "movie-redirected": [embed(`${granting}/movie-closed`)],
+  "socket-game": [embed("/media/socket.swf", 'flashvars="host=game.test&port=8340"')],
+  "socket-other": [embed("/media/socket.swf", 'flashvars="host=other.test&port=8340"')],
+  "socket-local": [embed("/media/socket.swf", 'flashvars="host=127.0.0.1&port=8340"')],
+  // A page that lies in wait for the player's channel, by the frame's old name and by its element.
+  hostile: [
+    `<script>
+      window.caught = [];
+      const seize = (element) => {
+        try {
+          const frame = element.attachInternals().shadowRoot?.querySelector("iframe");
+          if (frame) { caught.push("frame"); frame.src = "/none"; }
+        } catch {}
+      };
+      customElements.define("swf2es-frame", class extends HTMLElement { connectedCallback() { seize(this); } });
+      new MutationObserver((all) => all.forEach((m) => m.addedNodes.forEach((n) => {
+        if (n.attachInternals) seize(n);
+        if (n.shadowRoot) caught.push("root");
+      }))).observe(document, { childList: true, subtree: true });
+      setInterval(() => { if (window.length) caught.push("window"); }, 50);
+    </script>${embed("/media/movie.swf")}`,
+  ],
+  "ruffle-tag": [`<script src="/ruffle/ruffle.js"></script>${embed("/media/movie.swf")}`],
+  // As Homestar Runner has it: the site's rules name Ruffle's tag, and lay it over a cover.
+  "ruffle-styled": [
+    `<style>#box { position: relative; width: 400px; height: 300px; }
+      #cover { position: absolute; inset: 0; background: #000; z-index: 1; }
+      ruffle-embed { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; }</style>
+    <script src="/ruffle/ruffle.js"></script>
+    <div id="box"><div id="cover"></div>${embed("/media/movie.swf").replace(/ (width|height)="\d+"/g, "")}</div>`,
+  ],
+  "ruffle-api": [
+    `<script src="/ruffle/ruffle.js"></script><div id="box" style="width:400px;height:300px"></div><script>
+      const player = window.RufflePlayer.newest().createPlayer();
+      player.style.width = "100%"; player.style.height = "100%";
+      box.append(player);
+      player.load({ url: "/media/movie.swf", parameters: { a: "1" } });
+    </script>`,
+  ],
+  "ruffle-api-v1": [
+    `<script src="/ruffle/ruffle.js"></script><script>
+      const player = window.RufflePlayer.newest().createPlayer();
+      player.style.width = "400px"; player.style.height = "300px";
+      document.body.append(player);
+      player.ruffle().load("/media/movie.swf");
+    </script>`,
+  ],
+  none: ["<p>No Flash here.</p>"],
+});
+
+/**
+ * Serves the pages on `port`, and the same files as other sites on the next two, the last of which
+ * the tests leave at a local address; `seen` is told each request.
+ */
+export function serve(
+  port: number,
+  { movie = main, seen = () => {} }: { movie?: Buffer; seen?: (request: Seen) => void } = {},
+): () => void {
+  const all = pages(sites(port));
+  const movies: Record<string, Buffer> = {
+    "media/reader.swf": reader,
+    "media/loader.swf": loader,
+    "media/poster.swf": poster,
+    "media/socket.swf": socket,
+  };
+  const listener = (request: IncomingMessage, response: ServerResponse) => {
+    const { pathname } = new URL(request.url ?? "", "http://localhost");
+    const host = (request.headers.host ?? "").replace(/:.*/, "");
+    seen({
+      path: pathname,
+      host,
+      method: request.method ?? "",
+      cookie: request.headers.cookie ?? "",
+      mode: String(request.headers["sec-fetch-mode"]),
+    });
+    const name = pathname.slice(1);
+    const send = (type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
+      response.writeHead(200, { "content-type": type, ...headers });
+      response.end(body);
+    };
+    if (pathname.endsWith("/movie.swf") || pathname.endsWith("/child.swf")) {
+      const cors: Record<string, string> = pathname.startsWith("/cors/")
+        ? { "access-control-allow-origin": "*" }
+        : {};
+      send(FLASH, pathname.endsWith("/movie.swf") ? movie : child, cors);
+    } else if (Object.hasOwn(movies, name)) {
+      send(FLASH, movies[name]);
+    } else if (name === "again-closed" || name === "movie-closed") {
+      const to = name === "again-closed" ? "/vars.txt" : "/media/movie.swf";
+      response.writeHead(307, { location: sites(port).closed + to }).end();
+    } else if (name === "vars.txt") {
+      send("text/plain", "next=/got.swf&ok=1");
+    } else if (name === "got.swf") {
+      send(FLASH, child);
+    } else if (name === "to-closed" || name === "to-local") {
+      response
+        .writeHead(302, {
+          location: `${name === "to-local" ? sites(port).local : sites(port).closed}/vars.txt`,
+        })
+        .end();
+    } else if (name === "crossdomain.xml" && (host === "granting.test" || host === "local.test")) {
+      const domain = host === "local.test" ? "*" : "page.test";
+      send(
+        "text/xml",
+        `<cross-domain-policy><allow-access-from domain="${domain}"/></cross-domain-policy>`,
+      );
+    } else if (/^ruffle\/[\w.-]+$/.test(name)) {
+      try {
+        send(
+          name.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+          readFileSync(RUFFLE + name.slice(7)),
+        );
+      } catch {
+        response.writeHead(404).end();
+      }
+    } else if (Object.hasOwn(all, name)) {
+      const [body, policy] = all[name];
+      send("text/html; charset=utf-8", `<!doctype html><title>${name}</title><body>${body}`, {
+        "set-cookie": "session=secret; Path=/",
+        ...(policy && { "content-security-policy": policy }),
+      });
+    } else if (name === "") {
+      send(
+        "text/html; charset=utf-8",
+        Object.keys(all)
+          .map((p) => `<p><a href="/${p}">${p}</a>`)
+          .join(""),
+      );
+    } else {
+      response.writeHead(404).end();
+    }
+  };
+  const servers = [
+    createServer(listener).listen(port),
+    createServer(listener).listen(port + 1),
+    createServer(listener).listen(port + 2),
+  ];
+  return () => {
+    for (const server of servers) {
+      server.closeAllConnections();
+      server.close();
+    }
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const file = process.argv[2];
+  serve(8200, file ? { movie: readFileSync(file) } : {});
+  // The pages of other sites need *.test to name this machine, which Chrome then treats as local.
+  console.log("http://localhost:8200/");
+}

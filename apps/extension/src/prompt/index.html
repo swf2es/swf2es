@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>swf2es: allow a connection?</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <h1>Let this game connect?</h1>
+    <dl>
+      <dt>Game on</dt>
+      <dd id="page"></dd>
+      <dt>Files from</dt>
+      <dd id="movies"></dd>
+      <dt>Wants to reach</dt>
+      <dd id="server"></dd>
+    </dl>
+    <p>It may then use any port of that server, through your relay. If the game gives up waiting meanwhile, reload its page.</p>
+    <div>
+      <button type="button" id="block">Block</button>
+      <button type="button" id="allow" disabled>Allow</button>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

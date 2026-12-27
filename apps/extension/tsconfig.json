@@ -1,0 +1,23 @@
+{
+  // Vite bundles the extension, so this only checks it. Its background, page and frame scripts
+  // are checked together: they share the DOM's types but for a few.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "target": "ES2023",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["node", "chrome", "vite/client", "@crxjs/vite-plugin/client"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src", "*.ts"],
+  "references": [{ "path": "../../packages/player-hosts" }, { "path": "../../packages/web" }]
+}

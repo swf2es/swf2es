@@ -1,0 +1,204 @@
+// Loads files for the player, whose sandboxed frame has no origin of its own: the page's own site
+// from here, as the page itself could, and any other through the background worker, by Flash's rules.
+import {
+  type Asker,
+  CROSS_SITE_PORT,
+  type CrossSiteAnswer,
+  type CrossSiteRequest,
+} from "../shared/cross-site";
+
+export interface LoadRequest {
+  url: string;
+  method: string;
+  headers: [string, string][];
+  body: Uint8Array<ArrayBuffer> | null;
+  errorBody?: boolean;
+  purpose?: CrossSiteRequest["purpose"];
+}
+
+export interface LoadResult {
+  url: string;
+  status: number;
+  headers: [string, string][];
+  bytes: Uint8Array<ArrayBuffer> | null;
+}
+
+class CrossSiteError extends Error {
+  /** Whether the request may have reached the site. */
+  readonly sent: boolean;
+
+  constructor(message: string, sent: boolean) {
+    super(message);
+    this.sent = sent;
+  }
+}
+
+/** Whether `bytes` are a SWF's, by its first three: FWS, CWS or ZWS. */
+const isSwf = (bytes: Uint8Array | null) =>
+  bytes !== null && /^[FCZ]WS$/.test(String.fromCharCode(...bytes.subarray(0, 3)));
+
+let players = 0;
+
+export class Loader {
+  /** What the movie named with Security.loadPolicyFile. */
+  readonly policyFiles: string[] = [];
+  readonly #player = players++;
+  /** Where the movie came from; null for none, as one a page gave as bytes. */
+  #movieOrigin: string | null = null;
+  /** Where else SWFs it loaded came from: any of them may be the one that asks. */
+  readonly #otherOrigins = new Set<string>();
+  /** The movie's address until it is asked for. */
+  #src: string | null;
+
+  constructor(src: string) {
+    this.#src = src;
+  }
+
+  get asker(): Asker {
+    return {
+      player: this.#player,
+      movieOrigin: this.#movieOrigin,
+      otherOrigins: [...this.#otherOrigins],
+    };
+  }
+
+  /** Whether all that plays is the page's own site's, and may ask as the page would. */
+  get #ownSite(): boolean {
+    return this.#movieOrigin === location.origin && this.#otherOrigins.size === 0;
+  }
+
+  async load(asked: LoadRequest, signal: AbortSignal): Promise<LoadResult> {
+    const { protocol, origin, href } = new URL(asked.url);
+    // The movie once, and only the one the tag named: nothing in the frame may choose another to
+    // be judged by.
+    const isMovie = asked.purpose === "movie" && href === this.#src;
+    const purpose = asked.purpose === "movie" && !isMovie ? "data" : asked.purpose;
+    const request: LoadRequest = { ...asked, purpose };
+    if (isMovie) {
+      this.#src = null;
+    }
+
+    const result = await this.#load(request, protocol, origin, signal);
+    const from = new URL(result.url).origin;
+    if (isMovie) {
+      this.#movieOrigin = protocol === "blob:" || protocol === "data:" ? null : from;
+    } else if (from !== this.#movieOrigin && isSwf(result.bytes)) {
+      this.#otherOrigins.add(from);
+    }
+
+    return result;
+  }
+
+  async #load(
+    request: LoadRequest,
+    protocol: string,
+    origin: string,
+    signal: AbortSignal,
+  ): Promise<LoadResult> {
+    const isMovie = request.purpose === "movie";
+    // blob: is for the movie alone, which a page may hand to Ruffle as bytes.
+    if (protocol === "data:" || (isMovie && protocol === "blob:")) {
+      return this.#fetch(request, "omit", signal);
+    }
+
+    if (!/^https?:$/.test(protocol)) {
+      throw new Error(`${protocol} addresses are not loaded`);
+    }
+
+    return this.#route(request, origin === location.origin, signal);
+  }
+
+  async #route(request: LoadRequest, toPage: boolean, signal: AbortSignal): Promise<LoadResult> {
+    // A movie of another site, as a forum's users may embed, must not read this one as the
+    // signed-in user: to it the page's site is another, like any.
+    const asPage = request.purpose === "movie" || this.#ownSite;
+    if (toPage && asPage) {
+      try {
+        return await this.#fetch(request, "same-origin", signal);
+      } catch (error) {
+        // It may have been sent on to another site.
+        if (request.method !== "GET" || signal.aborted) {
+          throw error;
+        }
+
+        return this.#crossSite(request, signal).catch(() => Promise.reject(error));
+      }
+    }
+
+    try {
+      return await this.#crossSite(request, signal);
+    } catch (error) {
+      // What Flash's rules refuse, a site may still allow this page by CORS, which the browser
+      // checks. That is the page's to use: not another site's SWF's.
+      const again = request.method === "GET" || (error instanceof CrossSiteError && !error.sent);
+      if (!asPage || toPage || !again || signal.aborted) {
+        throw error;
+      }
+
+      return this.#fetch(request, "omit", signal).catch(() => Promise.reject(error));
+    }
+  }
+
+  async #fetch(
+    request: LoadRequest,
+    credentials: RequestCredentials,
+    signal: AbortSignal,
+  ): Promise<LoadResult> {
+    const response = await fetch(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      credentials,
+      ...(credentials === "omit" && { referrerPolicy: "no-referrer" as const }),
+      signal,
+    });
+    const wanted = response.ok || request.errorBody;
+    return {
+      url: response.url || request.url,
+      status: response.status,
+      headers: [...response.headers],
+      bytes: wanted ? new Uint8Array(await response.arrayBuffer()) : null,
+    };
+  }
+
+  #crossSite(request: LoadRequest, signal: AbortSignal): Promise<LoadResult> {
+    return new Promise((resolve, reject) => {
+      const port = chrome.runtime.connect({ name: CROSS_SITE_PORT });
+      const abort = () => {
+        port.disconnect();
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      port.onMessage.addListener(async (answer: CrossSiteAnswer) => {
+        if (answer.kind === "chunk") {
+          parts.push(Uint8Array.fromBase64(answer.bytes));
+          return;
+        }
+
+        signal.removeEventListener("abort", abort);
+        port.disconnect();
+        if (answer.kind === "error") {
+          reject(new CrossSiteError(answer.error, answer.sent));
+          return;
+        }
+
+        const { url, status, headers, read } = answer;
+        const bytes = read ? new Uint8Array(await new Blob(parts).arrayBuffer()) : null;
+        resolve({ url, status, headers, bytes });
+      });
+      port.onDisconnect.addListener(() =>
+        reject(new CrossSiteError("the extension's worker stopped", true)),
+      );
+      port.postMessage({
+        ...this.asker,
+        purpose: request.purpose ?? "data",
+        url: request.url,
+        method: request.method,
+        headers: request.headers,
+        body: request.body?.toBase64() ?? null,
+        policyFiles: this.policyFiles,
+      } satisfies CrossSiteRequest);
+    });
+  }
+}

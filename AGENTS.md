@@ -286,6 +286,12 @@ node tests/site/run.ts [--serve]   # the built site in Chrome under SITE_BASE (/
                               # SITE_BASE=/swf2es/ for a site under a path): the player's
                               # checks, and every page and link of the guide; or served to look
                               # at (part of pnpm test)
+pnpm --filter @swf2es/extension build | dev   # the Chrome extension (apps/extension) into its
+                              # dist/extension, to load unpacked; dev reloads it as its sources
+                              # change (after pnpm build)
+node tests/extension/run.ts [group...]   # the built extension in Chrome on pages with Flash tags,
+                              # with Ruffle, across sites and with sockets (part of pnpm test,
+                              # which builds it first)
 node tests/desktop/smoke.ts         # the desktop app in headless Electron: plays, draws, loads, a
                               # socket, a drop (part of pnpm test; skipped without Electron's binary)
 node tests/desktop/raster-threads.ts   # its threads for draws into bitmaps (--raster-threads):

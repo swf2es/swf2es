@@ -1,0 +1,15 @@
+{
+  "name": "@swf2es/tests-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "pnpm --filter @swf2es/extension build && node run.ts"
+  },
+  "dependencies": {
+    "@swf2es/extension": "workspace:*"
+  },
+  "devDependencies": {
+    "@ruffle-rs/ruffle": "0.8.0",
+    "@types/chrome": "0.1.43"
+  }
+}

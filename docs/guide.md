@@ -2086,6 +2086,14 @@ Continue with [playback and settings](#desktop-playback-and-settings),
 [command-line options](#desktop-command-line-options), or
 [troubleshooting](#desktop-troubleshooting).
 
+## Play the Flash on websites
+
+The Chrome extension plays the Flash on websites that still have it: their
+old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
+play with Ruffle. It is in no store yet;
+[its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
+how to build it, load it into Chrome, and play online games with it.
+
 ## Desktop playback and settings
 
 The View menu controls how the player looks and draws. Menu choices such
