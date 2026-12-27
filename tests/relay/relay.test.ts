@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { addressClass } from "@swf2es/player-hosts/addresses";
-import { isPublic } from "../../apps/relay/src/addresses.ts";
-import { EXTENSION, type RelayOptions, startRelay } from "../../apps/relay/src/relay.ts";
+import { type RelayOptions, startRelay } from "../../apps/relay/src/relay.ts";
 
+/** The relay as apps/relay/build.ts makes it. */
+const BUILT = fileURLToPath(new URL("../../apps/relay/dist/cli.js", import.meta.url));
+const EXTENSION = "abcdefghijklmnopabcdefghijklmnop";
 const ORIGIN = `chrome-extension://${EXTENSION}`;
 
 /** A TCP server that sends back what it gets, and who is connected to it. */
@@ -34,13 +38,14 @@ async function relay(t: TestContext, options: Partial<RelayOptions> = {}) {
   const lines: string[] = [];
   const { server, stop } = startRelay({
     port: 0,
+    extensions: [EXTENSION],
     lookup: async () => "127.0.0.1",
     log: (line) => lines.push(line),
     ...options,
   });
   await once(server, "listening");
   t.after(stop);
-  return { port: (server.address() as AddressInfo).port, lines };
+  return { port: (server.address() as AddressInfo).port, lines, server, stop };
 }
 
 /** The status a WebSocket handshake for `path` is answered with, 101 if it is taken. */
@@ -249,38 +254,34 @@ test("it tells the extension that it is the relay", async (t) => {
   assert.equal(response.headers.get("access-control-allow-origin"), null);
 });
 
-test("it knows local addresses as player-hosts does", () => {
-  for (let a = 0; a < 256; a++) {
-    for (let b = 0; b < 256; b++) {
-      for (const c of [0, 2, 99, 100, 113, 200]) {
-        const address = `${a}.${b}.${c}.7`;
-        assert.equal(isPublic(address), addressClass(address) === "public", address);
-      }
-    }
-  }
+test("the built file relays by itself, with nothing beside it", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "swf2es-relay-"));
+  t.after(() => rm(folder, { recursive: true }));
+  await copyFile(BUILT, join(folder, "relay.mjs"));
+  const game = await echo(t);
+  // A port that was free a moment ago.
+  const free = await relay(t);
+  free.stop();
+  await once(free.server, "close");
+  const args = ["--extension", EXTENSION, "--allow", "localhost", "--port", String(free.port)];
+  const child = spawn(process.execPath, [join(folder, "relay.mjs"), ...args], { cwd: folder });
+  t.after(() => child.kill());
+  await once(child.stdout, "data");
 
-  for (const address of [
-    "::1",
-    "::",
-    "fe80::1",
-    "fc00::1",
-    "ff02::1",
-    "64:ff9b::7f00:1",
-    "::ffff:127.0.0.1",
-    "2001::1",
-    "2001:db8::1",
-    "2002:7f00:1::",
-    "2606:4700::1111",
-    "2001:4860:4860::8888",
-  ]) {
-    assert.equal(isPublic(address), addressClass(address) === "public", address);
-  }
+  const options = { headers: { origin: ORIGIN } } as unknown as string[];
+  const socket = new WebSocket(`ws://127.0.0.1:${free.port}/localhost/${game.port}`, options);
+  socket.binaryType = "arraybuffer";
+  await once(socket, "open");
+  const sent = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
+  socket.send(sent);
+  const [{ data }] = await once(socket, "message");
+  assert.deepEqual(new Uint8Array(data), sent);
+  socket.close();
 });
 
 test("the command says when its port is taken, and what it does not know", async (t) => {
   const run = async (...args: string[]) => {
-    const cli = fileURLToPath(new URL("../../apps/relay/src/cli.ts", import.meta.url));
-    const child = spawn(process.execPath, [cli, ...args]);
+    const child = spawn(process.execPath, [BUILT, ...args]);
     t.after(() => child.kill());
     let output = "";
     child.stdout.on("data", (text) => {
@@ -293,10 +294,12 @@ test("the command says when its port is taken, and what it does not know", async
     return { code, output };
   };
   const { port } = await relay(t);
-  const [taken, unknown, noPort, help] = await Promise.all([
-    run("--port", String(port)),
+  const [taken, unknown, noPort, noExtension, badExtension, help] = await Promise.all([
+    run("--extension", EXTENSION, "--port", String(port)),
     run("--what"),
-    run("--port", "x"),
+    run("--extension", EXTENSION, "--port", "x"),
+    run(),
+    run("--extension", "swf2es"),
     run("--help"),
   ]);
   assert.equal(taken.code, 1);
@@ -304,5 +307,10 @@ test("the command says when its port is taken, and what it does not know", async
   assert.equal(unknown.code, 1);
   assert.match(unknown.output, /--allow <host>/);
   assert.equal(noPort.code, 1);
+  assert.match(noPort.output, /"x" is not a port/);
+  assert.equal(noExtension.code, 1);
+  assert.match(noExtension.output, /Which extension/);
+  assert.equal(badExtension.code, 1);
+  assert.match(badExtension.output, /"swf2es" is not an extension's id/);
   assert.equal(help.code, 0);
 });

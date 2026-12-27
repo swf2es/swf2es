@@ -12,9 +12,14 @@
     "swf2es-relay": "./dist/cli.js"
   },
   "scripts": {
+    "build": "node build.ts",
     "start": "node src/cli.ts"
   },
   "dependencies": {
+    "@swf2es/player-hosts": "workspace:*",
     "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@rspack/core": "2.3.1"
   }
 }

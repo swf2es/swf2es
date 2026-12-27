@@ -1,16 +1,13 @@
 // A relay for games' TCP sockets: one WebSocket a connection, at ws://localhost:8390/<host>/<port>,
 // its binary messages the bytes both ways. Any web page and any browser extension may open a
-// WebSocket to localhost, so it listens on this machine alone and answers the swf2es extension
-// alone, which asks its user about each server first.
+// WebSocket to localhost, so it listens on this machine alone and answers the extensions it is told
+// of alone: swf2es's asks its user about each server first.
 import { lookup as resolve } from "node:dns/promises";
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
+import { addressClass } from "@swf2es/player-hosts/addresses";
 import { createWebSocketStream, WebSocketServer } from "ws";
-import { isPublic } from "./addresses.ts";
-
-/** The extension's id, which follows from `key` in its manifest (apps/extension). */
-export const EXTENSION = "mhenbkiadbcdkcnjceeebcmmdoalhpbh";
 
 /** Where the extension looks for it. */
 export const PORT = 8390;
@@ -27,7 +24,7 @@ export interface RelayOptions {
   /** The only servers to reach, each a name or "*.example.com"; none for any public one. */
   allow?: string[];
   /** The ids of the extensions to answer. */
-  extensions?: string[];
+  extensions: readonly string[];
   /** What `?token=` in the address must be, if anything. */
   token?: string;
   /** The address of a host. */
@@ -51,7 +48,7 @@ const covers = (pattern: string, host: string) =>
 export function startRelay({
   port,
   allow = [],
-  extensions = [EXTENSION],
+  extensions,
   token,
   lookup = async (host) => (await resolve(host, { order: "ipv4first" })).address,
   log = console.log,
@@ -88,7 +85,7 @@ export function startRelay({
 
     // The address judged is the one connected to: a name may give another the next time.
     const address = await lookup(host);
-    if (!named && !isPublic(address)) {
+    if (!named && addressClass(address) !== "public") {
       throw new Refusal(403, `${address} is a local address`);
     }
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { EXTENSION, PORT, startRelay } from "./relay.ts";
+import { PORT, startRelay } from "./relay.ts";
 
 const HELP = `swf2es-relay: lets online Flash games in the swf2es extension reach their servers.
 
+  --extension <id>   answer this extension; chrome://extensions shows its id
   --allow <host>     reach only this server, or "*.example.com"; repeat for more
   --port <port>      listen here instead of ${PORT}
-  --extension <id>   answer this extension too
   --token <secret>   ask for ?token=<secret> after the address
   --help             show this`;
 
@@ -42,10 +42,19 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   fail(`"${values.port}" is not a port`);
 }
 
+if (values.extension.length === 0) {
+  fail(`Which extension is it for? Give its id with --extension.\n\n${HELP}`);
+}
+
+const noId = values.extension.find((id) => !/^[a-p]{32}$/.test(id));
+if (noId !== undefined) {
+  fail(`"${noId}" is not an extension's id: 32 letters from a to p`);
+}
+
 const { server } = startRelay({
   port,
   allow: values.allow,
-  extensions: [EXTENSION, ...values.extension],
+  extensions: values.extension,
   token: values.token,
 });
 

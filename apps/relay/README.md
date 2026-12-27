@@ -4,29 +4,26 @@ Online Flash games talk to their servers over TCP, which a browser cannot
 open. This small relay runs on the player's own computer and does it for
 the swf2es browser extension: one WebSocket is one TCP connection.
 
+After `pnpm install` and `pnpm build`, with the id that `chrome://extensions`
+shows for the extension:
+
 ```sh
-pnpm install
-pnpm --filter @swf2es/relay start
+pnpm --filter @swf2es/relay start --extension <id>
 ```
 
-Leave it running while you play. It needs Node 22.18 or later and no build:
-node runs its TypeScript as it is. The extension finds it at
-`127.0.0.1:8390` by itself, with nothing to set up, and asks before a game
-reaches a server it has not reached before.
+Leave it running while you play. It listens on `127.0.0.1:8390`.
 
-It is not on npm yet. `package.json` is private, and its `bin`,
-`swf2es-relay`, is there for when it is; see [Publishing](#publishing).
+`pnpm --filter @swf2es/relay build` makes one file of it, `dist/cli.js`, some
+50 KB, which `node dist/cli.js` (22.18 or later) runs anywhere, with nothing
+installed. It is not on npm yet: `package.json` is private.
 
 ## Options
 
-They go after the command, as in
-`pnpm --filter @swf2es/relay start --allow "*.example.com"`.
-
 | Option | |
 | --- | --- |
+| `--extension <id>` | Answer this extension; needed once, and may be repeated. |
 | `--allow <host>` | Reach only this server, or `*.example.com` for a name and all under it. Repeat it for more. A server on the local network must be named so, in full. |
 | `--port <port>` | Listen on another port. The extension then needs `ws://localhost:<port>/{host}/{port}` as its relay. |
-| `--extension <id>` | Answer this extension too, such as a build with another id. |
 | `--token <secret>` | Ask for `?token=<secret>` at the end of the address. |
 
 ## Protocol
@@ -36,7 +33,8 @@ They go after the command, as in
   for an address that is none, 403 for one it may not reach, 502 for a
   server that did not answer, 503 for too many connections (256).
 - Binary messages are the bytes, in both directions. Their boundaries mean
-  nothing, as TCP has none. Either side closing closes the other.
+  nothing, as TCP has none. Either side closing closes the other, which
+  still gets what was sent before.
 - `GET /` answers `{"relay":"swf2es"}`, by which the extension knows it from
   another program on that port.
 
@@ -49,14 +47,15 @@ Any web page, and any other extension, may open a WebSocket to `localhost`.
 A relay that answered them would let them reach whatever this computer can.
 
 - **It listens on 127.0.0.1**, so nothing else on the network reaches it.
-- **It answers one origin**, `chrome-extension://<the extension's id>`.
-  Browsers set `Origin` themselves; a page cannot forge it. Another program
-  on the computer can, but such a program can open TCP connections anyway.
-  The id is `EXTENSION` in `src/relay.ts` and follows from `key` in the
-  extension's manifest: the two must agree.
+- **It answers the extensions it was told of**, by their origin,
+  `chrome-extension://<id>`. Browsers set `Origin` themselves; a page cannot
+  forge it. Another program on the computer can, but such a program can open
+  TCP connections anyway. An unpacked extension's id follows from its folder,
+  so there is none to go by until the extension is in a store.
 - **It does not reach local addresses**, so that a game cannot probe a
-  router. It resolves the name itself, judges the address and connects to
-  that very address, so a name cannot give another one in between.
+  router: by `@swf2es/player-hosts/addresses`, as the desktop app and the
+  extension have it. It resolves the name itself, judges the address and
+  connects to that very address, so a name cannot give another one in between.
   `--allow` with a full name lifts this for that name; a pattern does not,
   since whoever owns a domain decides where its names point.
 - **The extension asks its user** about each server, once for each game.
@@ -70,15 +69,12 @@ The log has the host and port of each connection, and why one was refused.
 pnpm --filter ./tests/relay test
 ```
 
-They need `@swf2es/player-hosts` built (`pnpm build`), to hold the relay's
-idea of a local address to the one the other apps use. The relay does not
-import that package: it brings the player with it, some 7 MB, for one
-function.
+They need `@swf2es/player-hosts` built (`pnpm build`), and build the relay.
 
 ## Publishing
 
 For `npx` to run it: remove `private`, add it to `PUBLIC_APPS` in
 `tools/notices.ts`, and give `package.json` the `files`, `repository` and
-version the desktop app's has. `src/cli.ts` compiles to `dist/cli.js`, which
-`bin` names. Then the extension's popup (`apps/extension`) can say `npx`
-instead of the command above.
+version the desktop app's has. `bin` names `dist/cli.js`, which has all it
+needs in it, so its dependencies become `devDependencies`, and ws's licence
+goes beside it.
