@@ -2368,6 +2368,18 @@ As a load arrives:
   and onLoadComplete; a missing file leaves it so too, with
   onLoadError(clip, "URLNotFound", status) and no more.
 
+While a SWF comes, its clip's `getBytesTotal` is the length its header
+tells, the SWF compressed or not and its response telling a length or
+not, and `getBytesLoaded` never reaches it before the movie is there.
+Flash reads the frames as the bytes come and plays those it has, so all
+the bytes and all the frames are there at once (Flash Player 32, over
+HTTP), and a game may go by the bytes alone: one asks for the next file
+only where the frames are there too, but goes on either way. Here the
+movie is read once all of it came and its images take frames to decode,
+so the last of the bytes is told with it. Until then the clip has no
+frames, where Flash's plays its first ones. An image is the same; where
+its response told no length, `getBytesTotal` is -1 until it is there.
+
 As the next frame plays, the load events of the clips loaded since come
 first, in the order they came, and then each has its enterFrame, where it
 has a handler by then, before the children its first frame places and that
@@ -2441,11 +2453,13 @@ level that is not there makes it empty at once, of the SWF whose code
 asked. Its `_parent` is none, `_root` in its SWF's code is itself, its
 `getDepth()` its number less 16384. `_url`, `getSWFVersion`,
 `getBytesLoaded` and `getBytesTotal` are those of the SWF whose
-timeline a clip is in; MovieClipLoader's `getProgress` gives the size
-as it came, compressed. `_lockroot`, any value as a boolean, makes a
-clip `_root` for the code in it, a SWF loaded into it among it, and
-stays across a load; on a clip of a SWF up to 6 it counts only where a
-SWF was loaded into that clip (Flash Player 32).
+timeline a clip is in, decompressed; MovieClipLoader's `getProgress`
+gives the size as it came, compressed, once a movie is there, as the
+corpus's `mcl_getprogress` has it, where Flash Player 32 and 11 give the
+decompressed length for that very SWF. `_lockroot`, any value as a
+boolean, makes a clip `_root` for the code in it, a SWF loaded into it
+among it, and stays across a load; on a clip of a SWF up to 6 it counts
+only where a SWF was loaded into that clip (Flash Player 32).
 
 `unloadMovie` and `unloadClip` do nothing at the call: once the frame's
 actions have run, the clip's unload events run, its variables still

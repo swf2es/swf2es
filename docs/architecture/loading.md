@@ -294,12 +294,14 @@ that a preloader waiting for them to meet finishes, as it did before
 progress was told as it came. AVM1's
 `MovieClipLoader` empties its target and tells `onLoadStart` at the head,
 then `onLoadProgress` at each read, the target's `getBytesLoaded` and
-`getBytesTotal` those bytes and an uncompressed SWF's length as its header
-gives it (adl), ending with all that came of all, for the first load into a
-clip and by a loader; those after it arrive told all at once, in their
-order. Flash told a compressed SWF's bytes decompressed against its
-header's length (adl and the projector), where here they are told as they
-came. A `LoadVars`' or `XML`'s `getBytesLoaded` grows the same way. A host
+`getBytesTotal` those bytes and the SWF's length as its header gives it
+(adl), for the first load into a clip and by a loader; those after it
+arrive told all at once, in their order. Flash told a compressed SWF's
+bytes as they decompress (adl and the projector); here they are the same
+share of its header's length as came of the response's. All of all is told
+only as the movie takes its clip, as in Flash, where a clip with all its
+bytes has all its frames ([avm1.md](../avm1.md), "Loading movies"). A
+`LoadVars`' or `XML`'s `getBytesLoaded` grows the same way. A host
 that tells none of this has the body told as come at once, `OPEN` and the
 two `PROGRESS` together. What arrives is still compiled and played only
 once all of it has: a `Loader`'s content, which Flash would start from its
