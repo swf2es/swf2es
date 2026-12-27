@@ -382,6 +382,7 @@ function squareMask(x: number, y: number, size: number): ShapeMask {
       line(0, -size),
     ],
     nonZero: false,
+    strokes: null,
     truncated: false,
   };
   return new ShapeMask({ read: () => shape, used: () => {} });

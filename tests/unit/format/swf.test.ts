@@ -159,6 +159,29 @@ test("a DefineShape4 asks for the non-zero winding rule from SWF 10, and never b
   assert.equal(nonZero(false, 10), false);
 });
 
+test("a DefineShape4 tells which strokes it says it has, an older shape nothing", () => {
+  const strokes = (version: 3 | 4, line: boolean, nonScalingStrokes: boolean) => {
+    const tag = w.shape({
+      id: 1,
+      bounds: [0, 400, 0, 400],
+      fills: [0xffff0000],
+      lines: line ? [{ width: 20, color: 0xff000000 }] : [],
+      paths: [{ fill1: 1, commands: [{ move: [0, 0] }, { line: [400, 0] }, { line: [0, 0] }] }],
+      version,
+      nonZero: true,
+      nonScalingStrokes,
+    });
+    const swf = readSwf(w.swf({ width: 20, height: 20, frameCount: 0, tags: [tag, w.end()] }));
+    const t = swf.tags[0];
+    return readShape(swf.bytes, t.code, t.offset, t.length).strokes;
+  };
+
+  assert.deepEqual(strokes(4, true, false), { scaling: true, nonScaling: false });
+  assert.deepEqual(strokes(4, false, true), { scaling: false, nonScaling: true });
+  assert.deepEqual(strokes(4, false, false), { scaling: false, nonScaling: false });
+  assert.equal(strokes(3, true, false), null);
+});
+
 test("a DefineShape's styles may come in its records, as Flash reads them", () => {
   const tag = w.shape({
     id: 1,

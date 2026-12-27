@@ -109,6 +109,11 @@ export interface Shape {
   records: ShapeRecord[];
   /** DefineShape4's flag, from SWF 10: its fills take the non-zero winding rule, not even-odd. */
   nonZero: boolean;
+  /**
+   * DefineShape4's word on whether it has lines that scale with it and lines that do not. Flash
+   * goes by the lines' own styles: these are for a tool that writes the tag again.
+   */
+  strokes: { scaling: boolean; nonScaling: boolean } | null;
   /** Whether the records ran past the tag's end. */
   truncated: boolean;
 }
@@ -496,6 +501,8 @@ function scanRecords(r: SwfReader, version: number, onBitmap: (id: number) => vo
 
 /** DefineShape4's UsesFillWindingRule, among its flags. */
 const WINDING_FLAG = 4;
+const NON_SCALING_FLAG = 2;
+const SCALING_FLAG = 1;
 /** The first SWF version in which Flash heeds DefineShape4's winding flag (`avm1-shape-winding-swf9`). */
 const WINDING_VERSION = 10;
 
@@ -620,9 +627,15 @@ export function readShape(
 
   let edgeBounds: Rect | null = null;
   let nonZero = false;
+  let strokes: Shape["strokes"] = null;
   if (version === 4) {
     edgeBounds = r.rect();
-    nonZero = (r.u8() & WINDING_FLAG) !== 0 && swfVersion >= WINDING_VERSION;
+    const flags = r.u8();
+    nonZero = (flags & WINDING_FLAG) !== 0 && swfVersion >= WINDING_VERSION;
+    strokes = {
+      scaling: (flags & SCALING_FLAG) !== 0,
+      nonScaling: (flags & NON_SCALING_FLAG) !== 0,
+    };
   }
 
   const fills = readFills(r, version);
@@ -638,7 +651,7 @@ export function readShape(
     }
   }
 
-  return { id, bounds, edgeBounds, fills, lines, records, nonZero, truncated };
+  return { id, bounds, edgeBounds, fills, lines, records, nonZero, strokes, truncated };
 }
 
 /**
