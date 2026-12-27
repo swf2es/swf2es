@@ -109,10 +109,13 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         try {
           const result = await loader.load(data.request, abort.signal);
           let saves: [key: string, bytes: Uint8Array][] | undefined;
-          // Before its SWF starts, as the player wants an answer at once.
+          // Before its SWF starts, as the player wants an answer at once. Where they cannot be read
+          // it has none, rather than an empty lot to write over them.
           if (result === loader.movie && loader.hasSaves) {
-            const stored = await askWorker({ kind: "saves", player });
-            saves = stored.map(([key, bytes]) => [key, Uint8Array.fromBase64(bytes)]);
+            const stored = await askWorker({ kind: "saves", player }).catch((error) =>
+              console.warn("swf2es: saves could not be read:", error),
+            );
+            saves = stored?.map(([key, bytes]) => [key, Uint8Array.fromBase64(bytes)]);
           }
 
           port.postMessage(
