@@ -180,7 +180,7 @@ export function replace(element: Element, attributes: Attributes): boolean {
   const size = () =>
     sheet.replaceSync(`
       :host { ${placed} width: ${side("width", "550px")}; height: ${side("height", "400px")}; }
-      iframe { display: block; width: 100%; height: 100%; border: 0; }
+      iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: light; }
     `);
   for (const name of KEPT) {
     const value = attributes.get(name);

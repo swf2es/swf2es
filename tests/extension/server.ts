@@ -70,6 +70,10 @@ const pages = ({
       document.write(flashVersion()[0] ? '${embed("/media/movie.swf")}' : "no Flash")</script>`,
   ],
   framed: [`${embed("/media/movie.swf")}<iframe src="${closed}/embed"></iframe>`],
+  transparent: [
+    `<style>:root { color-scheme: dark; background: #008000; }</style>
+    ${embed("/media/movie.swf", 'wmode="transparent"')}`,
+  ],
   // Every attribute the player takes, none of them as it is by itself.
   attributes: [
     embed(

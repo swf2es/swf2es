@@ -150,12 +150,15 @@ async function shot(name: string): Promise<void> {
   }
 }
 
-/** Whether the SWF's orange square is on the page, in a picture of it. */
-async function drawn(): Promise<boolean> {
+/** Whether the page shows the colour at (x, y), in a picture of it. */
+async function shows(x: number, y: number, colour: number[]): Promise<boolean> {
   const { width, data } = decodePng(await page.screenshot());
-  const [r, g, b] = data.subarray((40 * width + 40) * 4);
-  return r > 240 && Math.abs(g - 102) < 15 && b < 15;
+  const at = (y * width + x) * 4;
+  return colour.every((value, i) => Math.abs(value - data[at + i]) < 15);
 }
+
+/** Whether the SWF's orange square is on the page. */
+const drawn = () => shows(40, 40, [255, 102, 0]);
 
 async function plays(name: string, site?: string): Promise<void> {
   await open(name, site);
@@ -281,6 +284,10 @@ if (group === "flash") {
       bgcolor: "#123456",
       menu: "false",
     });
+  });
+  await test("wmode=transparent shows the page, a dark one too", async () => {
+    await plays("transparent");
+    await until("the page through the SWF", () => shows(350, 100, [0, 128, 0]));
   });
   await test("allowNetworking: a page opened and a SWF loaded, with all", async () =>
     assert.deepEqual(await pressed("networking-all"), { opened: true, loaded: true }));
