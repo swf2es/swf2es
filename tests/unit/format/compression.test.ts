@@ -11,6 +11,7 @@ import {
   lzmaByteArrayUncompress,
   readSwfHeader,
   readZip,
+  readZlib,
   ZipError,
   zlibCompress,
   zlibUncompress,
@@ -247,6 +248,21 @@ test("zlib stops at its stream's end, as zlib does, and refuses what is corrupt"
   assert.throws(() => zlibUncompress(bad), /incorrect data check/);
   assert.throws(() => zlibUncompress(new Uint8Array([1, 2, 3])), /incorrect header check/);
   assert.deepEqual(zlibUncompress(deflateCompress(body), true), body);
+});
+
+test("a stream tells how many bytes it takes of what it begins", () => {
+  for (const [stream, raw] of [
+    [zlibCompress(body), false],
+    [zlibCompress(new Uint8Array(0)), false],
+    [zlibCompress(body, 0), false],
+    [deflateCompress(body), true],
+  ] as const) {
+    const { bytes, used } = readZlib(stream, raw);
+    assert.equal(used, stream.length);
+    // What follows is no part of it, another stream neither.
+    const followed = readZlib(new Uint8Array([...stream, ...stream, 9]), raw);
+    assert.deepEqual(followed, { bytes, used });
+  }
 });
 
 test("compressing twice gives the same bytes: nothing of one call is left for the next", () => {
