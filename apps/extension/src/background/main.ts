@@ -104,6 +104,8 @@ async function answerTo(
   switch (question.kind) {
     case "wanted":
       return wantedIn(sender);
+    case "smooth":
+      return (await readSettings()).smooth;
     case "grants":
       return grants(await movieOrigin(sender, question.player), question.to);
     case "saves": {

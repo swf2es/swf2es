@@ -4,11 +4,13 @@ export interface Settings {
   flash: boolean;
   /** Take over the players a page's Ruffle, or the Ruffle extension, makes. */
   ruffle: boolean;
+  /** Show small moves at up to twice the SWF's frame rate (@swf2es/web's `interpolate`). */
+  smooth: boolean;
   /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
   off: string[];
 }
 
-const DEFAULTS: Settings = { flash: true, ruffle: false, off: [] };
+const DEFAULTS: Settings = { flash: true, ruffle: false, smooth: false, off: [] };
 
 export async function readSettings(): Promise<Settings> {
   return chrome.storage.local.get<Settings>(DEFAULTS);

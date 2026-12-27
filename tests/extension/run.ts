@@ -305,6 +305,28 @@ if (group === "flash") {
     await plays("embed");
     await until("another count", async () => (await saves())[0][1] !== before[1]);
   });
+  await test("Smooth Animation, off at first, takes effect in a player that runs", async () => {
+    await plays("embed");
+    /** What @swf2es/web goes by in the player's own page. */
+    const isSmooth = () =>
+      playerFrame()?.evaluate(async () => {
+        const { configuration } = await import(new URL("../swf2es/swf2es.js", location.href).href);
+        return configuration().interpolate === true;
+      });
+    const popup = await openPopup();
+    const box = popup.locator("input[name=smooth]");
+    assert.equal(await box.isChecked(), false);
+    assert.equal(await isSmooth(), false);
+    await box.setChecked(true);
+    await until("it to be on", isSmooth);
+    assert.equal(await popup.locator("#reload").isVisible(), false);
+    // And in one that starts.
+    await plays("embed");
+    await until("it to be on again", isSmooth);
+    await box.setChecked(false);
+    await until("it to be off", async () => (await isSmooth()) === false);
+    await popup.close();
+  });
 } else if (group === "forms") {
   await test("an <object> around an <embed>, base='.'", async () => {
     await plays("object");

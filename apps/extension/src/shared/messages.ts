@@ -16,6 +16,8 @@ export type Wanted = Pick<Settings, "flash" | "ruffle">;
 export type Question =
   /** What to play in its frame: a Wanted. */
   | { kind: "wanted" }
+  /** Whether its players are to smooth animations. */
+  | { kind: "smooth" }
   /** The saves of the site of the movie that one of its players has: [key, bytes][]. */
   | { kind: "saves"; player: number }
   /** To keep one of those, or none where `bytes` is null: null, or why it was not. */
@@ -25,6 +27,7 @@ export type Question =
 
 export interface Answers {
   wanted: Wanted;
+  smooth: boolean;
   saves: [key: string, bytes: string][];
   save: string | null;
   grants: boolean;
