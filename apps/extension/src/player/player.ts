@@ -6,6 +6,7 @@
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type { FetchHost, FetchResult, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
+import { SAVES_QUOTA } from "../shared/quota.ts";
 
 /** What the content script says (src/content/player.ts). */
 type Told =
@@ -45,6 +46,16 @@ const load: FetchHost = (request, signal) =>
 const storage: SharedObjectStorage = {
   get: (key) => saves.get(key) ?? null,
   set(key, bytes) {
+    // About what the content script counts: SharedObject.flush() is to say so to the SWF now.
+    let size = bytes.length;
+    for (const [other, kept] of saves) {
+      size += other === key ? 0 : kept.length;
+    }
+
+    if ((size * 4) / 3 > SAVES_QUOTA) {
+      throw new Error("no room left for this site's saves");
+    }
+
     const copy = bytes.slice();
     saves.set(key, copy);
     tell({ kind: "save", key, bytes: copy });

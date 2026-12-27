@@ -28,6 +28,21 @@ export const main = movie(
 
 export const child = movie("");
 
+/** Saves 100 KB, then 2 MB, which are too much, and loads child.swf?saved=true,false as told. */
+export const hoarder = movie(
+  `var text = "0123456789";
+  while (text.length < 100000) { text += text; }
+  var little = SharedObject.getLocal("little");
+  little.data.text = text;
+  var first = little.flush();
+  while (text.length < 2000000) { text += text; }
+  var much = SharedObject.getLocal("much");
+  much.data.text = text;
+  var second = much.flush();
+  loadMovieNum("child.swf?saved=" + first + "," + second, 1);`,
+  ...orange,
+);
+
 /** Loads the SWF its FlashVars' `child` names. */
 export const loader = movie("loadMovieNum(child, 1);");
 

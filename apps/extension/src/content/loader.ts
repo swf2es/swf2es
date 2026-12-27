@@ -45,6 +45,8 @@ export class Loader {
   /** What the movie named with Security.loadPolicyFile. */
   readonly policyFiles: string[] = [];
   readonly #player = players++;
+  /** The movie, once it is here. */
+  movie: LoadResult | null = null;
   /** Where the movie came from; null for none, as one a page gave as bytes. */
   #movieOrigin: string | null = null;
   /** Where else SWFs it loaded came from: any of them may be the one that asks. */
@@ -83,6 +85,7 @@ export class Loader {
     const result = await this.#load(request, protocol, origin, signal);
     const from = new URL(result.url).origin;
     if (isMovie) {
+      this.movie = result;
       this.#movieOrigin = protocol === "blob:" || protocol === "data:" ? null : from;
     } else if (from !== this.#movieOrigin && isSwf(result.bytes)) {
       this.#otherOrigins.add(from);
@@ -105,6 +108,11 @@ export class Loader {
 
     if (!/^https?:$/.test(protocol)) {
       throw new Error(`${protocol} addresses are not loaded`);
+    }
+
+    // The page's own site is asked with the user's cookies.
+    if (request.method !== "GET" && request.method !== "POST") {
+      throw new Error(`no ${request.method} request is sent for a movie`);
     }
 
     return this.#route(request, origin === location.origin, signal);

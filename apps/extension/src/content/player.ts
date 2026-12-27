@@ -95,7 +95,6 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   const loads = new Map<number, AbortController>();
   /** Known once the movie is here: a redirect may have led to another site's. */
   let host: string | null = null;
-  let hasMovie = false;
 
   // The frame is gone, its page or its element with it.
   port.addEventListener("close", () => {
@@ -112,9 +111,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         try {
           const result = await loader.load(data.request, abort.signal);
           let saves: Saves | undefined;
-          if (!hasMovie) {
-            // The player asks for nothing else before its movie.
-            hasMovie = true;
+          if (result === loader.movie) {
             host = savesHost(result.url);
             saves = host === null ? [] : await readSaves(host).catch(() => []);
           }
@@ -124,7 +121,8 @@ function serve(port: MessagePort, given: Record<string, string>): void {
             result.bytes ? [result.bytes.buffer] : [],
           );
         } catch (error) {
-          port.postMessage({ id: data.id, error: String(error) });
+          const message = error instanceof Error ? error.message : String(error);
+          port.postMessage({ id: data.id, error: message });
         } finally {
           loads.delete(data.id);
         }

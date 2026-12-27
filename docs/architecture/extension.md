@@ -32,7 +32,10 @@ The frame talks to the content script over one MessagePort, and the content
 script to the worker over a `chrome.runtime` port for each request, closed
 with it. The frame passes what the player asks: a load, a save. It never
 names who it is; the content script knows which movie it made the frame for,
-and Chrome tells the worker which page a port is from.
+and Chrome tells the worker which page a port is from. A SWF that found a way
+out of the player would have the port, and so tests speak on it in the
+player's place: such a frame plays the one movie its tag names, has that
+one's saves and room, and asks the page's site by GET and POST alone.
 
 ## Which pages
 
@@ -134,6 +137,11 @@ Local SharedObjects are in `chrome.storage.local`, by the host the movie
 came from after redirects. The player wants them at once and
 `chrome.storage` answers later, so they go to the frame with the movie,
 before it starts. A `data:` movie, which is no site's, has none.
+
+A site's saves take a megabyte at most. `chrome.storage` has ten for every
+site and the popup's switches together, which one SWF could fill and so keep
+all others from saving. The player refuses more with the error Flash gave a
+SWF whose user allowed no more, and the content script holds to it.
 
 ## Sockets
 

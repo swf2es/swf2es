@@ -203,7 +203,7 @@ const size = () =>
 const saves = () =>
   worker.evaluate(async () => {
     const all = await chrome.storage.local.get(null);
-    return Object.entries(all).filter(([key]) => key.startsWith("save:"));
+    return Object.entries(all).filter(([key]) => key.startsWith("save:")) as [string, string][];
   });
 /** Presses in the middle of a page's SWF, once it plays. */
 async function press(name: string): Promise<void> {
@@ -412,6 +412,143 @@ if (group === "flash") {
         [],
       );
     }
+  });
+  await test("a site's SWFs save no more than its share, and are told so", async () => {
+    await open("hoarder");
+    const { query } = await until("what it was told", childRequest);
+    assert.equal(query, "?saved=true,false");
+    const [key] = await until("the first save", async () => (await saves())[0]);
+    assert.match(key, /little$/);
+    assert.equal((await saves()).length, 1);
+    await worker.evaluate(() => chrome.storage.local.clear());
+  });
+
+  // From here on a player's frame is as if its SWF had taken it over: the test speaks in the
+  // player's place, on the port it is given.
+  await page.addInitScript(() => {
+    if (!location.pathname.endsWith("/player/player.html")) {
+      return;
+    }
+
+    addEventListener(
+      "message",
+      (event) => {
+        const [port] = event.ports;
+        const waiting = new Map<number, (answer: unknown) => void>();
+        event.stopImmediatePropagation();
+        port.onmessage = ({ data }) => {
+          if (data.kind === "start") {
+            document.documentElement.dataset.state = "playing";
+          } else {
+            waiting.get(data.id)?.({
+              error: data.error,
+              status: data.result?.status,
+              read: data.result?.bytes?.length > 0,
+              saves: data.saves?.map(([key]: [string]) => key),
+            });
+          }
+        };
+        Object.assign(window, {
+          tell: (message: object) => port.postMessage(message),
+          ask: (request: object) =>
+            new Promise((done) => {
+              const id = waiting.size;
+              waiting.set(id, done);
+              port.postMessage({
+                kind: "load",
+                id,
+                request: { method: "GET", headers: [], body: null, ...request },
+              });
+            }),
+        });
+      },
+      { capture: true, once: true },
+    );
+  });
+  interface Answer {
+    error?: string;
+    status?: number;
+    read: boolean;
+    saves?: string[];
+  }
+  type Taken = { ask(request: object): Promise<Answer>; tell(message: object): void };
+  const takeOver = async (name: string) => {
+    await open(name);
+    await until(name, state);
+  };
+  const ask = async (request: object) => {
+    const answer = await playerFrame()?.evaluate(
+      (request) => (window as unknown as Taken).ask(request),
+      request,
+    );
+    assert.ok(answer);
+    return answer;
+  };
+  const tell = (message: object) =>
+    playerFrame()?.evaluate((message) => (window as unknown as Taken).tell(message), message);
+  const here = `http://page.test:${PORT}`;
+  const there = `http://closed.test:${PORT + 1}`;
+  const save = (host: string) => `save:${host}|a`;
+
+  await test("a taken-over frame gets the saves of its SWF's site alone", async () => {
+    const [mine, theirs] = [`page.test:${PORT}`, `closed.test:${PORT + 1}`];
+    await worker.evaluate((keys) => chrome.storage.local.set(keys), {
+      [save(mine)]: "AQID",
+      [save(theirs)]: "AQID",
+    });
+    await takeOver("embed");
+    // An image may come from anywhere: it says nothing of whose SWF this is.
+    const image = await ask({ url: `${there}/media/child.swf`, purpose: "content" });
+    assert.equal(image.read, true);
+    assert.equal(image.saves, undefined);
+    await tell({ kind: "save", key: "b", bytes: new Uint8Array(3) });
+    await sleep(300);
+    assert.equal((await saves()).length, 2);
+    const movie = await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    assert.deepEqual(movie.saves, ["a"]);
+    await worker.evaluate(() => chrome.storage.local.clear());
+  });
+  await test("and has no more room for them than an honest one", async () => {
+    await takeOver("embed");
+    await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    for (const [key, size] of [
+      ["a", 500_000],
+      ["much", 500_000],
+      ["b", 100_000],
+      ["a", 600_000],
+    ] as const) {
+      await playerFrame()?.evaluate(
+        ([key, size]) =>
+          (window as unknown as Taken).tell({ kind: "save", key, bytes: new Uint8Array(size) }),
+        [key, size] as const,
+      );
+    }
+
+    // "much" was one too many beside the first, and the last "a" stands in that one's place.
+    const end = (key: string) => key.slice(-2);
+    await until("the saves", async () => (await saves()).some(([key]) => end(key) === "|b"));
+    await sleep(300);
+    const sizes = (await saves()).map(([key, text]) => [end(key), text.length]);
+    assert.deepEqual(sizes.sort(), [
+      ["|a", 800_000],
+      ["|b", 133_336],
+    ]);
+    await worker.evaluate(() => chrome.storage.local.clear());
+  });
+  await test("and one movie, the one its tag names", async () => {
+    await takeOver("embed");
+    // Not its movie: judged as what a script reads, and refused.
+    assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "movie" })).read, false);
+    assert.equal((await ask({ url: `${here}/media/movie.swf`, purpose: "movie" })).read, true);
+    assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "movie" })).read, false);
+    assert.equal((await ask({ url: `${there}/vars.txt`, purpose: "data" })).read, false);
+  });
+  await test("and asks the page's own site by GET and POST alone", async () => {
+    await takeOver("embed");
+    await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    const answer = await ask({ url: `${here}/vars.txt`, method: "DELETE", purpose: "data" });
+    assert.match(answer.error ?? "", /DELETE/);
+    assert.equal(requests.filter((r) => r.method === "DELETE").length, 0);
   });
 } else if (group === "off") {
   const other = `closed.test:${PORT + 1}`;
