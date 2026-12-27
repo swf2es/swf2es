@@ -51,6 +51,10 @@ type Arrival =
   /** Bytes that are neither, which leave the clip empty, as Flash's error state. */
   | { type: "unknown"; status: number };
 
+/** Whether a file's first three bytes, `signature`, are a SWF's. */
+const isSwf = (signature: string) =>
+  signature === "FWS" || signature === "CWS" || signature === "ZWS";
+
 /** What `result`'s bytes are, read and decoded as far as a frame needs them. */
 async function arrive(
   result: FetchResult,
@@ -70,8 +74,7 @@ async function arrive(
     return { type: "image", pixels, size: bytes.length, status };
   }
 
-  const signature = String.fromCharCode(bytes[0], bytes[1], bytes[2]);
-  if (signature !== "FWS" && signature !== "CWS" && signature !== "ZWS") {
+  if (!isSwf(String.fromCharCode(bytes[0], bytes[1], bytes[2]))) {
     return { type: "unknown", status };
   }
 
@@ -135,7 +138,7 @@ interface MovieLoad {
   status: "pending" | "cancelled" | "loaded" | "done";
   /** Whether its target was emptied for it and onLoadStart told, as its answer began to come. */
   started: boolean;
-  /** The bytes onLoadProgress has told of as they came. */
+  /** The bytes told of as they came: onLoadProgress' and the target's getBytesLoaded. */
   told: number;
 }
 
@@ -340,19 +343,22 @@ export class MovieLoads {
    * piece every 100 ms: onLoadStart as the answer begins, onLoadProgress
    * at each piece of 2 or 4 KB with the bytes so far and the SWF's length
    * as its header tells it, then onLoadComplete once all came, onLoadInit
-   * the frame after). The last piece tells all that came of all, as the
-   * last does where the length was not known. A compressed SWF's pieces
-   * are told as they come, compressed, against the length the headers
-   * told, where Flash told its bytes decompressed against its header's
-   * length (adl and the projector alike). Only the first load into its
-   * clip and by its loader is told as it comes: those after it arrive in
-   * their order, told all at once.
+   * the frame after). A compressed SWF's bytes are those of what it
+   * decompresses to (Flash Player 32), told here in proportion, as it is
+   * decompressed once all came. The end is not told here but as the movie
+   * takes its clip (arrived): Flash reads a movie's frames as its bytes
+   * come, so that a clip of all its bytes has all its frames, and a
+   * preloader may count on it, while here they are read and its images
+   * decoded frames later. Only the first load into its clip and by its
+   * loader is told as it comes: those after it arrive in their order, told
+   * all at once.
    */
   private piecesFor(load: MovieLoad): Pieces {
-    // An uncompressed SWF tells its length in its header, which Flash gives as the total; the
-    // last piece tells all that came, whatever was told before.
+    // A SWF tells its length, decompressed, in its header, which Flash gives as the total,
+    // whether the response told one or not.
     const header = new Uint8Array(8);
     let length = 0;
+    let compressed = false;
     return {
       open: () => {
         if (this.first(load) && this.aim(load)) {
@@ -363,17 +369,19 @@ export class MovieLoads {
         const before = loaded - chunk.length;
         if (before < header.length) {
           header.set(chunk.subarray(0, header.length - before), before);
-          if (loaded >= header.length && String.fromCharCode(...header.subarray(0, 3)) === "FWS") {
+          const signature = String.fromCharCode(...header.subarray(0, 3));
+          if (loaded >= header.length && isSwf(signature)) {
             length = new DataView(header.buffer).getUint32(4, true);
+            compressed = signature !== "FWS";
           }
         }
 
-        // The last word only where the last read did not tell all of all, by the header.
-        if (last && load.told === loaded && length === loaded) {
+        if (last) {
           return;
         }
 
-        this.progressed(load, loaded, last ? loaded : length || total);
+        const read = compressed && total > 0 ? Math.floor((loaded / total) * length) : loaded;
+        this.progressed(load, read, length || total);
       },
     };
   }
@@ -439,15 +447,23 @@ export class MovieLoads {
     return false;
   }
 
-  /** More of a load's bytes came, `loaded` of `total`: the target's bytes, and onLoadProgress. */
+  /**
+   * More of a load's bytes came, `loaded` of `total`, 0 for a total not
+   * known: the target's bytes, and onLoadProgress. All of them is not told
+   * until the movie is there.
+   */
   private progressed(load: MovieLoad, loaded: number, total: number): void {
     const target = load.target;
     if (!load.started || load.status !== "pending" || this.movie.removed(target)) {
       return;
     }
 
+    if (loaded <= load.told || (total > 0 && loaded >= total)) {
+      return;
+    }
+
     const swf = this.movie.swfOf(target);
-    swf.loading = { loaded, total };
+    swf.loading = { loaded, total: total || -1 };
     load.told = loaded;
     this.tell(load, "onLoadProgress", [target.avm1 ?? undefined, loaded, total]);
   }
@@ -500,10 +516,10 @@ export class MovieLoads {
   /**
    * A load's bytes arrived, between frames: begun, where it was not as
    * they came (begin); then the SWF or image takes its place, or an empty
-   * one where the bytes are neither, with onLoadProgress, where the last
-   * piece did not tell it, and onLoadComplete, or onLoadError alone where
-   * nothing came. A clip removed meanwhile takes nothing, and nothing is
-   * told; one a listener removes or unloads is told no more.
+   * one where the bytes are neither, with onLoadProgress of all its bytes
+   * and onLoadComplete, or onLoadError alone where nothing came. A clip
+   * removed meanwhile takes nothing, and nothing is told; one a listener
+   * removes or unloads is told no more.
    */
   private arrived(load: MovieLoad, arrived: Arrived): void {
     if (!load.started && !this.aim(load)) {
@@ -558,18 +574,18 @@ export class MovieLoads {
           target.placeAtDepth(new BitmapObject(BitmapStore.of(arrived.pixels)), 1);
         }
 
-        going =
-          load.told === arrived.size || told("onLoadProgress", [face, arrived.size, arrived.size]);
+        going = told("onLoadProgress", [face, arrived.size, arrived.size]);
         break;
       }
       case "swf": {
         const { swf: file, library, size } = arrived;
+        const length = file.header.fileLength;
         const swf = new Avm1Swf(
           library,
           library.actions ?? null,
           file.header.version,
           load.url,
-          file.header.fileLength,
+          length,
           size,
         );
         swf.blocks = arrived.blocks;
@@ -591,11 +607,12 @@ export class MovieLoads {
           }
         }
 
-        // Ruffle tells a load into level 0 twice; its last piece told it where it came so.
+        // Ruffle tells a load into level 0 twice, which none of its pieces told of.
         going =
-          load.told === size ||
-          ((target !== this.movie.root || told("onLoadProgress", [face, size, size])) &&
-            told("onLoadProgress", [face, size, size]));
+          (target !== this.movie.root ||
+            load.told > 0 ||
+            told("onLoadProgress", [face, length, length])) &&
+          told("onLoadProgress", [face, length, length]);
         break;
       }
     }
