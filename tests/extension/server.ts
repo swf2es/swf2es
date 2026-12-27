@@ -22,7 +22,6 @@ export interface Seen {
   host: string;
   method: string;
   cookie: string;
-  mode: string;
 }
 
 /** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
@@ -201,7 +200,6 @@ export function serve(
       host,
       method: request.method ?? "",
       cookie: request.headers.cookie ?? "",
-      mode: String(request.headers["sec-fetch-mode"]),
     });
     const name = pathname.slice(1);
     const send = (type: string, body: string | Buffer, headers: Record<string, string> = {}) => {

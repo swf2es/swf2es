@@ -120,6 +120,10 @@ it.
   `targetAddressSpace: "public"`, which has Chrome refuse a private address
   before it connects, a redirect's and a rebinding name's included. That
   came with Chrome 142, and the worker makes no request where it is missing.
+  What the content script asks of another site, by CORS, it asks so too: the
+  user may have let the page itself reach the local network, which says
+  nothing of a SWF on it. A page that is on that network plays its own site's
+  SWFs, but none of another machine there.
 - **A movie's origin is kept by the worker** (`chrome.storage.session`),
   from the answer it fetched itself. The content script's word is taken only
   where it names the page Chrome says it is on.

@@ -18,7 +18,15 @@ import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
 import { type Seen, serve } from "./server.ts";
 
-const GROUPS: readonly string[] = ["flash", "forms", "attributes", "sites", "off", "ruffle"];
+const GROUPS: readonly string[] = [
+  "flash",
+  "forms",
+  "attributes",
+  "sites",
+  "guard",
+  "off",
+  "ruffle",
+];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
   const left = asked.length > 0 ? asked : [...GROUPS];
@@ -53,6 +61,8 @@ const context = await chromium.launchPersistentContext("", {
     // Every *.test is this machine; of its ports, Chrome is to take the last for local alone.
     "--host-resolver-rules=MAP *.test 127.0.0.1",
     `--ip-address-space-overrides=127.0.0.1:${PORT}=public,127.0.0.1:${PORT + 1}=public`,
+    // As if over https, whose pages may ask the user for the local network.
+    `--unsafely-treat-insecure-origin-as-secure=http://secure.test:${PORT}`,
     // WebGL 2 without a graphics card.
     "--use-angle=swiftshader",
     "--enable-unsafe-swiftshader",
@@ -327,10 +337,7 @@ if (group === "flash") {
       ];
     });
     assert.deepEqual(told, ["swf2es could not play this SWF", "rgb(246, 247, 250)"]);
-    assert.equal(
-      askedOf("local.test", "/media/movie.swf").filter((r) => r.mode !== "cors").length,
-      0,
-    );
+    assert.deepEqual(askedOf("local.test", "/media/movie.swf"), []);
   });
   await test("reads its own site, with cookies", async () => {
     await reads("read-own", true);
@@ -392,6 +399,19 @@ if (group === "flash") {
       await page.evaluate(() => (window as unknown as { caught: string[] }).caught),
       [],
     );
+  });
+} else if (group === "guard") {
+  await test("a page's CORS does not reach a local address either", async () => {
+    // The page may, as the user let it; the SWFs on it are not asked about.
+    await context.grantPermissions(["local-network-access"]);
+    for (const site of [`secure.test:${PORT}`, `page.test:${PORT}`]) {
+      await open("other-site-cors", site);
+      assert.equal(await until("an answer", state), "failed", site);
+      assert.deepEqual(
+        requests.filter((r) => r.host === "local.test"),
+        [],
+      );
+    }
   });
 } else if (group === "off") {
   const other = `closed.test:${PORT + 1}`;

@@ -24,6 +24,17 @@ class CrossSiteError extends Error {
   }
 }
 
+/**
+ * How another site is asked from the page: without the user's cookies or the page's address, and
+ * as the worker does, at public addresses alone, whether or not the user lets the page itself
+ * reach the local network.
+ */
+const AS_ANYONE: RequestInit & { targetAddressSpace: string } = {
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+  targetAddressSpace: "public",
+};
+
 /** Whether `bytes` are a SWF's, by its first three: FWS, CWS or ZWS. */
 const isSwf = (bytes: Uint8Array | null) =>
   bytes !== null && /^[FCZ]WS$/.test(String.fromCharCode(...bytes.subarray(0, 3)));
@@ -89,7 +100,7 @@ export class Loader {
     const isMovie = request.purpose === "movie";
     // blob: is for the movie alone, which a page may hand to Ruffle as bytes.
     if (protocol === "data:" || (isMovie && protocol === "blob:")) {
-      return this.#fetch(request, "omit", signal);
+      return this.#fetch(request, { credentials: "omit" }, signal);
     }
 
     if (!/^https?:$/.test(protocol)) {
@@ -105,7 +116,7 @@ export class Loader {
     const asPage = request.purpose === "movie" || this.#ownSite;
     if (toPage && asPage) {
       try {
-        return await this.#fetch(request, "same-origin", signal);
+        return await this.#fetch(request, { credentials: "same-origin" }, signal);
       } catch (error) {
         // It may have been sent on to another site.
         if (request.method !== "GET" || signal.aborted) {
@@ -126,21 +137,16 @@ export class Loader {
         throw error;
       }
 
-      return this.#fetch(request, "omit", signal).catch(() => Promise.reject(error));
+      return this.#fetch(request, AS_ANYONE, signal).catch(() => Promise.reject(error));
     }
   }
 
-  async #fetch(
-    request: FetchRequest,
-    credentials: RequestCredentials,
-    signal: AbortSignal,
-  ): Promise<LoadResult> {
+  async #fetch(request: FetchRequest, how: RequestInit, signal: AbortSignal): Promise<LoadResult> {
     const response = await fetch(request.url, {
+      ...how,
       method: request.method,
       headers: request.headers.map(([name, value]) => [name, value]),
       body: request.body as Uint8Array<ArrayBuffer> | null,
-      credentials,
-      ...(credentials === "omit" && { referrerPolicy: "no-referrer" as const }),
       signal,
     });
     const wanted = response.ok || request.errorBody;
