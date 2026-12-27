@@ -981,15 +981,34 @@ export interface ClipboardHost {
   write(data: ClipboardText): void;
 }
 
+/** The copy command, which older pages have: the event it fires takes the data. */
+function copyByCommand({ text, html }: ClipboardText): void {
+  const fill = (event: ClipboardEvent) => {
+    // Ahead of the player's own handler, which would answer it as the user's Ctrl+C.
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    event.clipboardData?.setData("text/plain", text);
+    if (html !== undefined) {
+      event.clipboardData?.setData("text/html", html);
+    }
+  };
+  addEventListener("copy", fill, { capture: true });
+  document.execCommand("copy");
+  removeEventListener("copy", fill, { capture: true });
+}
+
 /**
  * The browser's async Clipboard API, which writes during a user's gesture
  * without asking; HTML only where ClipboardItem takes it, else the text
- * alone. Null where there is none, as in node.
+ * alone. A page over http has none, and a sandboxed frame is refused, where
+ * the copy command still copies. Null where there is neither, as in node.
  */
 export function browserClipboard(): ClipboardHost | null {
-  const clipboard = (globalThis as { navigator?: { clipboard?: Clipboard } }).navigator?.clipboard;
-  if (!clipboard || typeof clipboard.writeText !== "function") {
-    return null;
+  const { navigator, document } = globalThis as { navigator?: Navigator; document?: Document };
+  const clipboard = navigator?.clipboard;
+  const hasCommand = typeof document?.execCommand === "function";
+  if (typeof clipboard?.writeText !== "function") {
+    return hasCommand ? { write: copyByCommand } : null;
   }
 
   const Item = (globalThis as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
@@ -1004,7 +1023,11 @@ export function browserClipboard(): ClipboardHost | null {
               }),
             ])
           : clipboard.writeText(text);
-      written.catch(() => {});
+      written.catch(() => {
+        if (hasCommand) {
+          copyByCommand({ text, html });
+        }
+      });
     },
   };
 }

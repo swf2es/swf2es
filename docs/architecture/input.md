@@ -894,7 +894,9 @@ copy's data set on the event and the paste's read from it, which needs
 no permission. A script's write in any other gesture, a click's
 `System.setClipboard` say, goes to the host's `ClipboardHost`, by
 default the async Clipboard API's `writeText`, or `write` with HTML,
-which a browser allows during a user's activation; null in node, where
+which a browser allows during a user's activation, and, on a page over
+http, which has no such API, or in a sandboxed frame, which is refused it,
+the older `document.execCommand("copy")`; null in node, where
 the clipboard is the player's memory alone and a paste without the
 host's data pastes what the SWF last copied. Nothing reads the system's
 clipboard but a paste, as in Flash. The context menu's built-in Cut,
