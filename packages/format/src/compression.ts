@@ -63,16 +63,19 @@ export function compressionFailure(result: Decoded): CompressedDataError {
   }
 }
 
+/** A compressed stream as read: what it holds, and how many bytes it takes of the data it begins. */
+export interface ZlibStream {
+  bytes: Uint8Array<ArrayBuffer>;
+  used: number;
+}
+
 /**
- * The bytes of a zlib stream (or, `raw`, of a raw deflate stream), up to its
- * end: anything after is left, as zlib's inflate leaves it. The header is
- * checked here, so that every way it can be wrong reads as avmplus' does.
+ * The zlib stream (or, `raw`, the raw deflate stream) that `data` begins
+ * with: anything after its end is left, as zlib's inflate leaves it. The
+ * header is checked here, so that every way it can be wrong reads as
+ * avmplus' does.
  */
-export function zlibUncompress(
-  data: Uint8Array,
-  raw = false,
-  limit = MAX_INFLATE,
-): Uint8Array<ArrayBuffer> {
+export function readZlib(data: Uint8Array, raw = false, limit = MAX_INFLATE): ZlibStream {
   if (!raw) {
     if (data.length < 2) {
       throw new CompressedDataError("truncated");
@@ -94,7 +97,16 @@ export function zlibUncompress(
     throw compressionFailure(result);
   }
 
-  return result.bytes;
+  return { bytes: result.bytes, used: result.used };
+}
+
+/** The bytes of the stream that `data` begins with, as readZlib reads it. */
+export function zlibUncompress(
+  data: Uint8Array,
+  raw = false,
+  limit = MAX_INFLATE,
+): Uint8Array<ArrayBuffer> {
+  return readZlib(data, raw, limit).bytes;
 }
 
 /** The size of an LZMA header: its 5 property bytes and the 8-byte length of what it holds. */
