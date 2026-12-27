@@ -1882,7 +1882,10 @@ makes is made by the class `flash.geom` has then, -1 where it has none.
 Methods call each other, the accessors and `Math` by name too, so a
 script's replacements are used, in the order Flash Player 32 calls them;
 and where Flash adds with `+`, a string is joined: the `right` of a
-rectangle from "1", "3" wide, is "13".
+rectangle from "1", "3" wide, is "13". Where a matrix or a rectangle holds
+plain numbers and nothing it calls is replaced, `rotate`, `scale`,
+`createBox`, `concat`, `intersects`, `intersection` and `union` work on the
+numbers without those calls, which nothing could see.
 In doubles where Ruffle works in floats: `rotate`,
 `scale` and `translate` apply after the matrix, `concat` applies its
 argument after; `invert` takes each axis alone where neither `b` nor `c`

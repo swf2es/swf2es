@@ -357,3 +357,87 @@ new Rectangle(0, 0, 2, 2).intersection(new Rectangle(1, 1, 2, 2));`);
     "max(0,1)",
   ]);
 });
+
+// A matrix or rectangle of plain numbers takes a shortcut past the calls Flash's ActionScript
+// makes; a watched one makes them all.
+test("Matrix and Rectangle come to the same by their shortcut as by every call", async () => {
+  const played = await play(`
+var Rectangle = flash.geom.Rectangle, Matrix = flash.geom.Matrix;
+var odd = [0, 1, -1, 0.1, 2.5, -7.25, 1e10, 1e-9, 0 / 0, 1 / 0, -1 / 0, 3, 100, -0.3], whole = [0, 1, 2, 3, 4, 5, 6, 7];
+var seed = 7, wrong = 0, met = 0;
+function pick(from) { seed = (seed * 48271) % 2147483647; return from[seed % from.length]; }
+function keep(name, old, value) { return value; }
+function order(o) { var s = ""; for (var n in o) { s += n + ","; } return s; }
+function check(what, p, q, names) {
+  for (var i = 0; i < names.length; i++) {
+    var a = p[names[i]], b = q[names[i]];
+    if (a !== b || 1 / a != 1 / b) { wrong++; trace(what + " " + names[i] + ": " + p + " for " + q); }
+  }
+  if (order(p) != order(q)) { wrong++; trace(what + " in order " + order(p) + " for " + order(q)); }
+}
+var m = ["a", "b", "c", "d", "tx", "ty"], r = ["x", "y", "width", "height"];
+for (var i = 0; i < 120; i++) {
+  var from = i % 2 ? whole : odd, v = [], w = [];
+  for (var j = 0; j < 6; j++) { v.push(pick(from)); w.push(pick(from)); }
+  var p = new Matrix(v[0], v[1], v[2], v[3], v[4], v[5]), q = p.clone(), by = new Matrix(w[0], w[1], w[2], w[3], w[4], w[5]);
+  q.watch("a", keep);
+  p.rotate(w[0]); q.rotate(w[0]); check("rotate", p, q, m);
+  p.scale(w[1], w[2]); q.scale(w[1], w[2]); check("scale", p, q, m);
+  p.concat(by); q.concat(by); check("concat", p, q, m);
+  p.concat(p); q.concat(q); check("concat of itself", p, q, m);
+  p.createBox(w[0], w[1], w[2], w[3], w[4]); q.createBox(w[0], w[1], w[2], w[3], w[4]); check("createBox", p, q, m);
+  p.createGradientBox(w[0], w[1], w[2]); q.createGradientBox(w[0], w[1], w[2]); check("createGradientBox", p, q, m);
+  p.createBox(2, 3, 0, "7", null); q.createBox(2, 3, 0, "7", null); check("createBox of a string", p, q, m);
+  var s = new Rectangle(v[0], v[1], v[2], v[3]), t = s.clone(), o = new Rectangle(w[0], w[1], w[2], w[3]);
+  t.watch("x", keep);
+  check("intersection", s.intersection(o), t.intersection(o), r);
+  check("union", s.union(o), t.union(o), r);
+  if (s.intersects(o) !== t.intersects(o)) { wrong++; trace("intersects " + s + " " + o); }
+  met += s.intersects(o) ? 1 : 0;
+}
+trace(wrong + " wrong, " + (met > 10 && met < 110));`);
+  assert.deepEqual(take(played), ["0 wrong, true"]);
+});
+
+// As Flash Player 32 traced it.
+test("Matrix and Rectangle call what a script put in the place of theirs", async () => {
+  const played = await play(`
+var Rectangle = flash.geom.Rectangle, Matrix = flash.geom.Matrix;
+var wide = new Rectangle(0, 0, 4, 4), high = new Rectangle(1, 1, 4, 4), one = new Matrix(1, 2, 3, 4, 5, 6);
+flash.geom.Rectangle = function () { trace("a Rectangle"); };
+trace(typeof high.intersection(wide)); flash.geom.Rectangle = Rectangle;
+flash.geom.Matrix = function (a) { trace("a Matrix of " + a); };
+one.scale(3, 3); flash.geom.Matrix = Matrix;
+one.concat = function (m) { trace("concat " + m); };
+one.scale(2, 3); one.createBox(1, 1, 0); trace(one);
+var got = new Matrix(1, 0, 0, 1, 0, 0);
+got.addProperty("a", function () { return 9; }, function (x) { trace("a = " + x); });
+got.scale(2, 2); trace(got);
+var first = new Matrix(1, 0, 0, 1, 3, 4);
+Matrix.prototype.addProperty("tx", function () { return this.kept; }, function (x) { trace("tx = " + x); this.kept = x; });
+first.scale(2, 2); trace(first);
+wide.isEmpty = function () { trace("asked"); return true; };
+trace(wide.intersects(high) + " " + high.intersection(wide));
+Rectangle.prototype.isEmpty = function () { trace("its class asked"); return false; };
+trace(new Rectangle(0, 0, 4, 4).intersects(high));`);
+  assert.deepEqual(take(played), [
+    "a Rectangle",
+    "object",
+    "a Matrix of 3",
+    "concat (a=2, b=0, c=0, d=3, tx=0, ty=0)",
+    "concat (a=1, b=0, c=0, d=1, tx=0, ty=0)",
+    "concat (a=1, b=0, c=0, d=1, tx=0, ty=0)",
+    "(a=1, b=0, c=0, d=1, tx=0, ty=0)",
+    "a = 18",
+    "(a=9, b=0, c=0, d=2, tx=0, ty=0)",
+    "tx = 0",
+    "(a=2, b=0, c=0, d=2, tx=6, ty=8)",
+    "asked",
+    "asked",
+    "false (x=0, y=0, w=0, h=0)",
+    "its class asked",
+    "its class asked",
+    "its class asked",
+    "true",
+  ]);
+});
