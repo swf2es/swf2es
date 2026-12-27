@@ -130,6 +130,8 @@ const NO_LABELS: readonly FrameName[] = Object.freeze([]);
 const NO_FRAME_LABELS: ReadonlyMap<number, string> = new Map();
 const NO_SOUNDS: ReadonlyMap<number, readonly StartSound[]> = new Map();
 const NO_TAIL: readonly number[] = Object.freeze([]);
+/** The version of the root SWF from which Flash Player reads places' opaque backgrounds, its own and those of all it loads. */
+const BACKGROUND_VERSION = 11;
 /** The scenes of a timeline without scene data. */
 const UNNAMED_SCENE: readonly FrameName[] = Object.freeze([Object.freeze({ name: "", frame: 1 })]);
 
@@ -426,6 +428,8 @@ export interface Library {
   domain?: avm2.Domain;
   /** The SWF's version, which some behaviour of what it places follows. */
   version?: number;
+  /** The version of the root SWF, which loaded it or is it, which some of what it places follows. */
+  rootVersion?: number;
   /** Plays its timelines' and buttons' sounds; null where nothing does. */
   sounds?: TimelineSounds | null;
 }
@@ -717,6 +721,8 @@ interface Into {
   strings: Map<string, string>;
   /** Whether what would view the SWF's bytes reads copies of its tags (copiesTags). */
   copied: boolean;
+  /** Whether its places give opaque backgrounds (BACKGROUND_VERSION). */
+  backgrounds: boolean;
 }
 
 /** Whether a tag's character, or a timeline's stream, holds a view of its data, not what is read of it. */
@@ -878,12 +884,15 @@ function timelineOf(
       case tags.PlaceObject:
       case tags.PlaceObject2:
       case tags.PlaceObject3:
-      case tags.PlaceObject4:
-        frame.push(
-          PLACE,
-          into.store.places.add(readPlace(bytes, t, actions ?? undefined), into.strings),
-        );
+      case tags.PlaceObject4: {
+        const place = readPlace(bytes, t, actions ?? undefined);
+        if (!into.backgrounds) {
+          place.opaqueBackground = null;
+        }
+
+        frame.push(PLACE, into.store.places.add(place, into.strings));
         break;
+      }
       case tags.RemoveObject:
       case tags.RemoveObject2:
         frame.push(REMOVE, readRemove(bytes, t));
@@ -1187,8 +1196,12 @@ function timelineOf(
   };
 }
 
-/** The characters a SWF defines, and its root timeline. */
-export function readLibrary(swf: Swf, deviceFonts?: DeviceFontProvider): Library {
+/** The characters a SWF defines, and its root timeline; `rootVersion` is that of the SWF that loaded it (Library). */
+export function readLibrary(
+  swf: Swf,
+  deviceFonts?: DeviceFontProvider,
+  rootVersion = swf.header.version,
+): Library {
   const characters = new Map<number, Character>();
   // An AVM1 SWF's action blocks, which its places' clip actions are among.
   const actions = isAs3(swf) ? null : readActions(swf);
@@ -1196,6 +1209,7 @@ export function readLibrary(swf: Swf, deviceFonts?: DeviceFontProvider): Library
     store: new TimelineStore(),
     strings: new Map<string, string>(),
     copied: actions === null && copiesTags(swf),
+    backgrounds: rootVersion >= BACKGROUND_VERSION,
   };
   const root = timelineOf(
     swf.bytes,
@@ -1226,6 +1240,7 @@ export function readLibrary(swf: Swf, deviceFonts?: DeviceFontProvider): Library
     removing: null,
     fonts,
     version: swf.header.version,
+    rootVersion,
     sounds: null,
     actions,
   };

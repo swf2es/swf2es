@@ -41,8 +41,9 @@ const CACHE = 1 << 7;
 const VISIBLE_SET = 1 << 8;
 const VISIBLE = 1 << 9;
 const HAS_FILTERS = 1 << 10;
+const HAS_BACKGROUND = 1 << 11;
 /** What applyPlace hands to its rare half. */
-const RARE_FLAGS = HAS_CLIP | HAS_BLEND | CACHE_SET | HAS_FILTERS;
+const RARE_FLAGS = HAS_CLIP | HAS_BLEND | CACHE_SET | HAS_FILTERS | HAS_BACKGROUND;
 
 /** An empty FILTERLIST, which a rewind's place puts back where it set none. */
 const NO_FILTER_BYTES = new Uint8Array([0]);
@@ -251,6 +252,10 @@ export class Places {
 
     if (place.filters !== null) {
       flags |= HAS_FILTERS;
+    }
+
+    if (place.opaqueBackground !== null) {
+      flags |= HAS_BACKGROUND;
     }
 
     const i = this.count++;
@@ -504,6 +509,7 @@ export class Places {
     return k < 0 ? 0 : this.corrupts[k];
   }
 
+  /** Place.opaqueBackground. */
   opaqueBackground(i: number): number | null {
     const k = this.rows[i * STRIDE + RARE];
     return k < 0 ? null : this.opaques[k];
@@ -640,7 +646,8 @@ export class Places {
       flags = (flags & ~VISIBLE) | (next & (VISIBLE_SET | VISIBLE));
     }
 
-    flags |= next & (HAS_CHARACTER | HAS_RATIO | HAS_CLIP | HAS_BLEND | HAS_FILTERS);
+    flags |=
+      next & (HAS_CHARACTER | HAS_RATIO | HAS_CLIP | HAS_BLEND | HAS_FILTERS | HAS_BACKGROUND);
     r[o] = (r[o] & 0xffff) | (flags << 16);
     r[o + 1] = w1;
     r[o + 2] = w2;
@@ -677,7 +684,7 @@ export class Places {
       r[o + 2] &= 0xffff;
     }
 
-    flags |= HAS_RATIO | HAS_BLEND | HAS_FILTERS | CACHE_SET;
+    flags |= HAS_RATIO | HAS_BLEND | HAS_FILTERS | CACHE_SET | HAS_BACKGROUND;
     r[o] = (r[o] & 0xffff) | (flags << 16);
     if (r[o + MATRIX] < 0) {
       r[o + MATRIX] = 0;
@@ -689,6 +696,7 @@ export class Places {
 
     const k = r[o + RARE];
     this.filterLists[k] ??= NO_FILTER_BYTES;
+    this.opaques[k] ??= 0;
   }
 
   /** Record `j` without its name. */

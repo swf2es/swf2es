@@ -2015,6 +2015,13 @@ it, and takes what the script asks for, as Ruffle has it; with
 `setMask`, both cached make an alpha mask
 ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)).
 
+A clip's `opaqueBackground`, from SWF 8 (buttons and text fields have
+none), takes the last 24 bits of a number and is `undefined` for none, as
+anything but a number makes it, a string of digits too. Setting it keeps
+the timeline from moving the clip from SWF 9 on only
+(`avm1-opaque-background-swf8`). It draws as AS3's
+([architecture/compositing.md](architecture/compositing.md#opaque-backgrounds)).
+
 A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
 a new `flash.geom.Rectangle` each time, undefined where it has none.
 Undefined and null take it off. Any other value gives the clip one, but

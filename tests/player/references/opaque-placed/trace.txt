@@ -1,0 +1,6 @@
+1 c1:ff00 c2:ff00 c3:none c4:ff00 c5:ff00 c6:ff00 c7:ff00 c8:ff00 c9:ff00 c10:ff00 c11:ff00 c12:ff00 c13:ff00 c14:ff00 c15:ff00 c16:ff00 c17:ff00 c18:ff c19:ff00 c20:ff c21:ff00 c22:none c23:ff00 c24:ff00 c25:ff00
+2 c1:ff00 c2:ff00 c3:none c4:ff00 c5:ff00 c6:ff00 c7:ff00 c8:ff00 c9:ff00 c10:ff00 c11:ff00 c12:ff00 c13:ff00 c14:ff00 c15:ff00 c16:ff00 c17:ff00 c18:ff c19:ff00 c20:ff c21:ff c22:ff00 c23:ff00 c24:ff00 c25:none
+3 c1:ff00 c2:ff00 c3:none c4:ff00 c5:ff00 c6:ff00 c7:ff00 c8:ff00 c9:ff00 c10:ff00 c11:ff00 c12:ff00 c13:ff00 c14:ff00 c15:ff00 c16:ff00 c17:ff00 c18:ff c19:ff00 c20:ff c21:none c22:ff00 c23:ff00 c24:ff00 c25:ff
+2 c1:ff00 c2:ff00 c3:none c4:ff00 c5:ff00 c6:ff00 c7:ff00 c8:ff00 c9:ff00 c10:ff00 c11:ff00 c12:ff00 c13:ff00 c14:ff00 c15:ff00 c16:ff00 c17:ff00 c18:ff c19:ff00 c20:ff c21:ff c22:ff00 c23:ff00 c24:ff00 c25:none
+3 c1:ff00 c2:ff00 c3:none c4:ff00 c5:ff00 c6:ff00 c7:ff00 c8:ff00 c9:ff00 c10:ff00 c11:ff00 c12:ff00 c13:ff00 c14:ff00 c15:ff00 c16:ff00 c17:ff00 c18:ff c19:ff00 c20:ff c21:none c22:ff00 c23:ff00 c24:ff00 c25:ff
+2 c1:ff00 c2:ff00 c3:none c4:ff00 c5:ff00 c6:ff00 c7:ff00 c8:ff00 c9:ff00 c10:ff00 c11:ff00 c12:ff00 c13:ff00 c14:ff00 c15:ff00 c16:ff00 c17:ff00 c18:ff c19:ff00 c20:ff c21:ff c22:ff00 c23:ff00 c24:ff00 c25:none

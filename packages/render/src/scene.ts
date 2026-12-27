@@ -279,6 +279,7 @@ export class SceneList {
     this.open.length = 0;
   }
 
+  /** A draw over what is there, NORMAL, or, in ERASE, of what it takes away from its layer. */
   draw(geometry: number, row: number, blend: number, texture = -1, sampler = 0): void {
     this.push(DRAW, geometry, row, blend, texture, sampler);
   }

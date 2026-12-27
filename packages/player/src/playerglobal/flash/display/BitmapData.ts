@@ -5,7 +5,11 @@ import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import { BitmapStore, symbolStore } from "../../../bitmap/bitmap.js";
 import { type Affine, type BitmapQuality, drawBitmap } from "../../../bitmap/composite.js";
-import { drawDisplayObject, videoNeedsRenderer } from "../../../bitmap/draw.js";
+import {
+  drawBitmapBackground,
+  drawDisplayObject,
+  videoNeedsRenderer,
+} from "../../../bitmap/draw.js";
 import {
   applyFilter,
   blurMisses,
@@ -201,13 +205,13 @@ function drawInto(
       : matrixOf(s, matrix as AsObject);
   const c = ct === null || ct === undefined ? null : colorOf(s, ct as AsObject);
   const r = clip === null || clip === undefined ? null : rectOf(s, clip);
+  const samples = typeof sampling === "string" ? 4 : Math.min(4, sampling);
   if (data === null) {
     // Any other display object, through the renderer, then composited as a bitmap is.
     if (!s.drawer && !(o.$display instanceof VideoObject && !videoNeedsRenderer(o.$display))) {
       throw s.rt.unsupported("BitmapData#draw of a display object without a renderer");
     }
 
-    const samples = typeof sampling === "string" ? 4 : Math.min(4, sampling);
     drawDisplayObject(s.drawer, store, o.$display, m, c, blend, r, samples);
     return;
   }
@@ -216,6 +220,10 @@ function drawInto(
   // layer for erase and alpha. When drawn into its own data it can
   // also read ahead by a different number of pixels.
   const bitmap = o.$store === undefined ? (o.$display as BitmapObject) : null;
+  if (bitmap) {
+    drawBitmapBackground(s.drawer, store, bitmap, m, r, samples);
+  }
+
   drawBitmap(
     store,
     storeOf(s, data),

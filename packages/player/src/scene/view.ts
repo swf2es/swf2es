@@ -24,7 +24,7 @@ import { type BitmapStore, noticesRead } from "../bitmap/bitmap.js";
 import type { ColorTransformValues } from "../bitmap/composite.js";
 import type { BitmapOutput } from "../bitmap/output.js";
 import { Container } from "../display/container.js";
-import { CLEAN, type DisplayObject } from "../display/displayobject.js";
+import { backgrounds, CLEAN, type DisplayObject } from "../display/displayobject.js";
 import type { Slice } from "../display/scale9.js";
 import { framePassed } from "../display/shapeobject.js";
 import type { Linear } from "../display/stretch.js";
@@ -46,6 +46,7 @@ import { FilterLayers } from "./filter-layers.js";
 import { drawHighlight } from "./highlight.js";
 import { LineCache } from "./lines.js";
 import { Masks } from "./masks.js";
+import { Boxes, drawBackgroundsAlone } from "./opaque.js";
 import { Paints } from "./paints.js";
 import { Parts } from "./parts.js";
 import { UNIT_PLACE } from "./plane-pass.js";
@@ -167,6 +168,8 @@ interface PassState {
   walkDepth: number;
   sliceOwner: DisplayObject | null;
   ownerSlice: Slice | null;
+  blended: DisplayObject | null;
+  blendedFrom: number;
 }
 
 /**
@@ -312,6 +315,16 @@ export class RenderView implements Drawer {
    * @internal
    */
   soleBlended: DisplayObject | null = null;
+  /**
+   * @internal The object whose layer the walk is in, where it is one for its
+   * blend alone, below which the opaque backgrounds in it are drawn
+   * (opaque.ts), and the entry from which the layer holds what is drawn.
+   */
+  blended: DisplayObject | null = null;
+  /** @internal */
+  blendedFrom = 0;
+  /** @internal The boxes opaque backgrounds fill. */
+  readonly boxes = new Boxes();
   /** @internal The outputs kept: filtered objects' (FilterLayers) and 3D objects' bitmaps (Planes). */
   readonly keeps = new Keeps();
   /** @internal Moves on as what every kept output was made at changes: the scale, the stage's quality. */
@@ -1011,7 +1024,16 @@ export class RenderView implements Drawer {
     this.scene.reset();
     this.rows.reset();
     this.filters.reset();
-    this.walkFrom(o);
+    if (backgrounds.part === "backgrounds") {
+      this.walkDepth = 0;
+      this.places.set(UNIT_PLACE);
+      drawBackgroundsAlone(this, o);
+    } else {
+      this.blended = backgrounds.part === "rest" ? o : null;
+      this.blendedFrom = 0;
+      this.walkFrom(o);
+    }
+
     measureLayers(this.scene, this.rows, this.geometries, this.target);
     plan(this.scene, 0, this.commands);
   }
@@ -1184,6 +1206,8 @@ export class RenderView implements Drawer {
       walkDepth: this.walkDepth,
       sliceOwner: this.sliceOwner,
       ownerSlice: this.ownerSlice,
+      blended: this.blended,
+      blendedFrom: this.blendedFrom,
     };
   }
 
@@ -1204,6 +1228,8 @@ export class RenderView implements Drawer {
     this.walkDepth = s.walkDepth;
     this.sliceOwner = s.sliceOwner;
     this.ownerSlice = s.ownerSlice;
+    this.blended = s.blended;
+    this.blendedFrom = s.blendedFrom;
   }
 
   /**

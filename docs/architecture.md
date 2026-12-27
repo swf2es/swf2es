@@ -35,7 +35,7 @@ topic each:
 - [Text](architecture/text.md).
 - [Colour, blends, filters and masks](architecture/compositing.md):
   colour transforms, blend modes, filters and the native CPU filters,
-  masks and scroll rectangles.
+  masks and scroll rectangles, opaque backgrounds.
 - [Sound](architecture/sound.md): sound state, timeline sounds.
 - [The web embedding](architecture/web.md): showing a player, the page's
   configuration, workers and ExternalInterface in the page, replacing

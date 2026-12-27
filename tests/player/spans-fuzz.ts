@@ -3,9 +3,9 @@
 // (line-pieces.ts), made as the player makes them, flags and all:
 // moves, shapes drawn anew, added, removed and moved to another parent,
 // containers moved to another parent or place, hidden and shown, coloured,
-// masked and unmasked, cached as bitmaps, blended, drawn by BitmapData.draw,
-// and the view's scale and viewport changed. Each frame, the view that keeps
-// spans must
+// masked and unmasked, cached as bitmaps, blended, given opaque backgrounds,
+// drawn by BitmapData.draw, and the view's scale and viewport changed. Each
+// frame, the view that keeps spans must
 //
 //   - not throw, which with the checked mode (odd seeds) means each span it
 //     took matched a walk of its object;
@@ -291,6 +291,16 @@ const { value, exception } = await withPage(
                 log.push(f + ' snapshot ' + c.name);
               }
               break;
+            case 19: {
+              const whole = rnd(2) === 0;
+              const o = whole ? c : s;
+              if (o.opaqueBackground !== null || rnd(2) === 0) {
+                const color = o.opaqueBackground === null ? rnd(0xffffff) : null;
+                both((t) => (whole ? t.containers[ci] : t.shapes[si]).setOpaqueBackground(color));
+                log.push(f + ' background ' + o.name + ' ' + color);
+              }
+              break;
+            }
           }
         }
 

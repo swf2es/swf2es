@@ -44,6 +44,7 @@ import { finenessOf } from "./fineness.js";
 import { syncHidden } from "./hidden.js";
 import type { LinePiece } from "./lines.js";
 import { drawAlphaMask, placedMask, pushMask } from "./mask-walk.js";
+import { drawBackground, drawBackgroundsBelow } from "./opaque.js";
 import { paintSampler } from "./paints.js";
 import { readsElsewhere } from "./pixel-corners.js";
 import { drawPlane } from "./plane-pass.js";
@@ -253,6 +254,8 @@ export function walkObject(
       : WHOLE_SMOOTH;
   let layerRow = -1;
   let layer = -1;
+  let blendedFrom = 0;
+  let blended: DisplayObject | null = null;
   // A blend over what Flash keeps a bitmap of, it or the chain of only children it holds, where
   // that is fills that meet: Flash blends the bitmap as one picture, which the fills drawn
   // straight onto what is below would not be, each blended by what it covers
@@ -325,6 +328,11 @@ export function walkObject(
       view.keeps.use(k.id);
       hidden = true;
     } else {
+      // A blend's layer has the opaque backgrounds in it drawn below it, but not that of a bitmap.
+      const blendOnly =
+        !filtering && !alphaMask && !isolated && !plane && (!o.cachedAsBitmap || mode === LAYER);
+      const below = blendOnly && drawBackgroundsBelow(view, o, at + 6);
+
       // Over the rectangle of what is drawn in it, which measureLayers finds; its padding is set
       // once its filters are fitted to that.
       drawnFrom = view.scene.length;
@@ -341,6 +349,11 @@ export function walkObject(
       } else if (wrapped) {
         view.scene.layerBegin();
       }
+
+      blendedFrom = view.blendedFrom;
+      blended = view.blended;
+      view.blendedFrom = view.scene.length;
+      view.blended = below ? o : null;
     }
   }
 
@@ -352,6 +365,11 @@ export function walkObject(
   const passed = plane && drawPlane(view, o, full, pa, pb, pc, pd, ptx, pty);
   view.soleBlended = sole;
   hidden ||= plane;
+
+  // Under all it draws, over all that is below it.
+  if (o.opaqueBackground !== null && !hidden) {
+    drawBackground(view, o, at + 6);
+  }
 
   // Its scroll's rectangle clips what it draws, inside its layer.
   const r = hidden ? null : o.scroll;
@@ -916,6 +934,11 @@ export function walkObject(
 
   if (r) {
     view.masks.popMask(view.scene);
+  }
+
+  if (layer >= 0) {
+    view.blendedFrom = blendedFrom;
+    view.blended = blended;
   }
 
   // A mask inside the filters' layer ends before they run.

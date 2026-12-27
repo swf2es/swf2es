@@ -1,0 +1,27 @@
+unset undefined undefined
+root undefined undefined
+button undefined undefined
+text undefined undefined
+own false proto true
+listed ''
+green 65280 number
+0x1200ff00 65280 number
+-1 16777215 number
+null undefined undefined
+undefined undefined undefined
+'0x00ff00' undefined undefined
+'abc' undefined undefined
+NaN 0 number
+true undefined undefined
+1.9 1 number
+{} undefined undefined
+'' undefined undefined
+2^32 65280 number
+Infinity 0 number
+0 0 number
+deleted 65280 number
+empty 255 number
+button 65280 number
+text 65280 number
+hit false true true
+cached false

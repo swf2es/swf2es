@@ -677,3 +677,64 @@ takes the rectangle where it is shown, not its size at (0, 0), and
 `pixelBounds` is all the object holds, as if it had no rectangle, but
 for those above and in it (the `scroll-hits` case). AVM1's differs in
 what it takes ([avm1.md](../avm1.md)).
+
+## Opaque backgrounds
+
+An object's `opaqueBackground` fills its box, all it holds included,
+under what it draws (`scene/opaque.ts`, the `opaque-backgrounds` case).
+The rules are Flash Player 32's, measured in its projector and in adl,
+which draw it alike but for one case below. The value is 24 bits, whatever
+is set, and null for none. `cacheAsBitmap` stays as it was, bounds and hit
+tests do not see the fill, and the pointer goes through it to what is
+below (`opaque-values`). A place gives one too (PlaceObject3's
+colour, red first, its alpha last): opaque whatever its alpha, but none
+where that is 0, and only where the root SWF is of version 11 or later,
+whatever the version of the SWF it is in (`opaque-placed-swf10`,
+`opaque-loaded`).
+
+**What it covers.** The fill replaces all that is below it, in its colour
+as it is: no alpha, colour transform or blend mode of its object, nor of
+one around it, changes it. What the object draws is then blended onto the
+fill. So the fills in a blend's layer are drawn before the layer, onto what
+it is composited onto (`drawBackgroundsBelow`), and where each stood in the
+layer, what is below it there is erased (a draw in `ERASE`,
+[renderer.md](../renderer.md#the-scene-list)). A bitmap Flash makes of an
+object keeps the fills in it, which then change with it: one with filters,
+one in 3D, one cached that is blended, and, in a blend's layer, any cached
+object. A hidden object has none, nor has a mask, and masks and scroll
+rectangles around it cut the fill.
+
+**The box** (`display/opaque-box.ts`, `opaque-boxes`). It is measured in
+the units Flash draws in, a quarter of a pixel at high quality, half of one
+at medium and a whole one at low, and filled out to whole pixels where the
+object is upright; where it is turned or skewed, it is the box in the
+object's own space, turned with it, its edges smooth. The object's place is
+rounded to a unit in each parent, a half to the even one. In it are:
+
+- hidden, clear and flattened children, paths that are not painted, and a
+  Bitmap of nothing as a point; not masks, nor an empty Sprite;
+- a masked child as far as its mask, unless that masks by its alpha;
+- a child's filters, as far as they reach in pixels of the screen, not the
+  object's own;
+- a scrolled object, itself or a child, as its rectangle's size at the
+  object's place;
+- a Shape's half a pixel further right and down (a unit, at medium and
+  low), a text field's a pixel more on every side;
+- lines, by half the width of a layer's widest on every side, further where
+  a corner is mitered: as far along an axis as its tip lies, so no further
+  for a rectangle's. In a turned Sprite each line counts by its own width, or
+  all as they are drawn where one is mitered.
+
+A 3D object's fill is two pixels larger on every side, in its own space,
+and so is a 3D child's box in its parent's.
+
+**In `BitmapData.draw`** the same holds (`opaque-draws`), and neither the
+draw's colour transform nor its blend mode changes a fill: the fills are
+drawn first and the rest is drawn over them, where a draw has either. The
+draw's matrix places the box down to a quarter pixel, not to the nearest.
+
+Not reproduced: in a turned parent, Flash fills a scrolled child's box
+where nothing of it is; a line of no scaling in an object scaled
+unevenly may count a pixel short; an object in the mode `erase` or `alpha`
+in a layer shows its content over its fill, as in adl, where Flash Player 32
+shows the fill alone; a fill in what masks by its alpha is not drawn.

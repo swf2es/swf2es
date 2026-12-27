@@ -12,6 +12,7 @@ import { fillKernel, kernelImagesFit } from "../kernel-shaders.js";
 import {
   CLAMP,
   DRAW,
+  ERASE,
   MESH,
   MIRROR,
   NORMAL,
@@ -694,12 +695,15 @@ export class Draws {
     return this.radial;
   }
 
-  /** Entries `first` up to `end` drawn as fills, where the masks pushed pass. */
-  drawRun(scene: SceneList, first: number, end: number, command: number): void {
+  /**
+   * Entries `first` up to `end` drawn as fills, where the masks pushed pass:
+   * over what is there, or, in `mode` ERASE, taking away what they cover.
+   */
+  drawRun(scene: SceneList, first: number, end: number, command: number, mode: number): void {
     const gl = this.gl;
     // Premultiplied, as every blend mode will be.
     this.useFill();
-    this.state.setBlend(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.state.setBlend(mode === ERASE ? gl.ZERO : gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.drawEntries(scene, first, end, false, command);
   }
 

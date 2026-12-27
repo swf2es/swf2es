@@ -483,6 +483,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** Whether destroy has run: a menu still open calls nothing. */
   private destroyed = false;
   private swfVersion = 0;
+  /** The version of the root SWF, this movie's own or that of the AS3 one it plays in (Library.rootVersion). */
+  rootVersion = 0;
   private swfLength = 0;
   private rate = 24;
   private readonly host: avm1.Host;
@@ -636,6 +638,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.capture.session,
       this.deviceFonts,
       (bytes, list) => this.findModule(bytes, list),
+      () => this.rootVersion,
     );
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
     this.media = new Avm1Sounds(this, this.audio, options.mixer ?? null);
@@ -778,6 +781,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.movieRoot = root;
     this.standalone = standalone;
     this.swfVersion = swf.header.version;
+    this.rootVersion = library.rootVersion ?? swf.header.version;
     this.swfLength = swf.header.fileLength;
     this.rate = frameRate;
     this.levels.set(0, root);

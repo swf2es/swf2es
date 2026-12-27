@@ -673,7 +673,7 @@ export class WebGLBackend implements Backend {
         }
 
         case RUN:
-          this.draws.drawRun(scene, ops[at + 1], ops[at + 1] + ops[at + 2], k);
+          this.draws.drawRun(scene, ops[at + 1], ops[at + 1] + ops[at + 2], k, ops[at + 3]);
           break;
         case STENCIL_PUSH:
         case STENCIL_POP:
