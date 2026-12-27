@@ -101,10 +101,10 @@ function resetLine(s: Scripting, line: Value, block: Value, data: ComposedLine):
   }
 
   line.$mouseEnabled = line.$mouseChildren = true;
-  line.$opaqueBackground = null;
   display.setMask(null);
   display.setVisible(true);
   display.setBlendMode("normal");
+  display.setOpaqueBackground(null);
   if (display.cachedAsBitmap) {
     display.setCachedAsBitmap(false);
   }

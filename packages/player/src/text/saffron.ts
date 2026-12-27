@@ -154,6 +154,7 @@ export function chordsOf(glyph: Glyph, tolerance: number): number[] {
     lines: [],
     records: glyph.records,
     nonZero: false,
+    strokes: null,
     truncated: false,
   };
   const layers = shapeLayers(shape);

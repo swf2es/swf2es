@@ -1,0 +1,6 @@
+1 c1:none c2:none c3:none c4:none c5:none c6:none c7:none c8:none c9:none c10:none c11:none c12:none c13:none c14:none c15:none c16:none c17:none c18:none c19:none c20:none c21:none c22:none c23:none c24:none c25:none
+2 c1:none c2:none c3:none c4:none c5:none c6:none c7:none c8:none c9:none c10:none c11:none c12:none c13:none c14:none c15:none c16:none c17:none c18:none c19:none c20:none c21:none c22:none c23:none c24:none c25:none
+3 c1:none c2:none c3:none c4:none c5:none c6:none c7:none c8:none c9:none c10:none c11:none c12:none c13:none c14:none c15:none c16:none c17:none c18:none c19:none c20:none c21:none c22:none c23:none c24:none c25:none
+2 c1:none c2:none c3:none c4:none c5:none c6:none c7:none c8:none c9:none c10:none c11:none c12:none c13:none c14:none c15:none c16:none c17:none c18:none c19:none c20:none c21:none c22:none c23:none c24:none c25:none
+3 c1:none c2:none c3:none c4:none c5:none c6:none c7:none c8:none c9:none c10:none c11:none c12:none c13:none c14:none c15:none c16:none c17:none c18:none c19:none c20:none c21:none c22:none c23:none c24:none c25:none
+2 c1:none c2:none c3:none c4:none c5:none c6:none c7:none c8:none c9:none c10:none c11:none c12:none c13:none c14:none c15:none c16:none c17:none c18:none c19:none c20:none c21:none c22:none c23:none c24:none c25:none

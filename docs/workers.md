@@ -180,7 +180,7 @@ module it imports, from the packages under it too, with their bare
 specifiers made relative paths inside the tree, which therefore loads
 wherever the package is served. A script from another origin, as a
 CDN's, which a browser refuses to start a worker on, starts through a
-`blob:` module of the page's that imports it (see
+`blob:` script of the page's that imports it (see
 [The embeddings](#the-embeddings)). The player tests' page still gives
 its own: its server serves every file again under `/worker/` with its
 bare specifiers resolved (`tests/player/serve.ts`). A player made

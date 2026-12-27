@@ -351,7 +351,6 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     declare $transform: AsObject | undefined;
     declare $cacheAsBitmapMatrix: Value;
     declare $metaData: Value;
-    declare $opaqueBackground: Value;
     declare $accessibilityProperties: Value;
 
     /** The stage has no name in Flash: null (the corpus's `focus_events_mixed_key_mouse`). */
@@ -756,12 +755,14 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     get opaqueBackground(): Value {
-      return this.$opaqueBackground ?? null;
+      return this.$display.opaqueBackground;
     }
 
     set opaqueBackground(v: Value) {
       this.$display.touch();
-      this.$opaqueBackground = v === null || v === undefined ? null : s.rt.toUint(v);
+      this.$display.setOpaqueBackground(
+        v === null || v === undefined ? null : s.rt.toUint(v) & 0xffffff,
+      );
     }
 
     /** Whole pixels, each of x, y, width and height cut toward 0, as adl reports a grid. */

@@ -211,6 +211,35 @@ test("a stage frame is taken once and never left over after failure or resize", 
   assert.deepEqual(first, Uint32Array.of(RED, RED));
 });
 
+test("a draw that erases takes away what is below it in its own layer, its alpha of it, within masks", () => {
+  const f = frame();
+  const erase = (x0: number, x1: number, alpha = 1) => {
+    const id = f.geometries.add(rectangle(x0, 0, x1, 1)).id;
+    const ct = { rMul: 1, gMul: 1, bMul: 1, aMul: alpha, rAdd: 0, gAdd: 0, bAdd: 0, aAdd: 0 };
+    f.scene.draw(id, f.rows.add(1, 0, 0, 1, 0, 0, ct), ERASE);
+  };
+  fill(f, rectangle(0, 0, 4, 1, 0xff0000ff));
+  const layer = f.scene.layerBegin();
+  f.scene.layerRect(layer, 0, 0, 4, 1);
+  fill(f, rectangle(0, 0, 4, 1, 0xffff0000));
+  erase(1, 2);
+  erase(2, 3, 0.5);
+  f.scene.marker(MASK_BEGIN);
+  fill(f, rectangle(0, 0, 1, 1));
+  f.scene.marker(MASK_USE, 5, 1);
+  erase(3, 4);
+  f.scene.marker(MASK_POP, 5, 1);
+  f.scene.layerEnd(NORMAL, -1);
+  assert.ok(supports(f));
+  const drawn = draw(f, 4, 1);
+  // The last pixel's is masked away.
+  assert.deepEqual([drawn[0], drawn[1], drawn[3]], [BLUE, RED, BLUE]);
+  // Half of the blue taken away, the red showing through that half.
+  assert.equal((drawn[2] >>> 16) & 0xff, 127);
+  assert.equal(drawn[2] & 0xff, 128);
+  f.backend.destroy();
+});
+
 test("a moved filter keeps its pixels beside new filters until removal, failure or release", () => {
   const f = frame();
   const { backend, keeps, scene } = f;

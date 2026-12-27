@@ -6,7 +6,7 @@ import { type Backend, DRAW } from "@swf2es/render";
 import { argbOf } from "../bitmap/bitmap.js";
 import { drawClock } from "../bitmap/draw-clock.js";
 import type { BitmapOutput } from "../bitmap/output.js";
-import { type DisplayObject, pickWork } from "../display/displayobject.js";
+import { backgrounds, type DisplayObject, pickWork } from "../display/displayobject.js";
 import { shifted } from "../display/geometry.js";
 import { allowResets, MOST, resetSegments, store as saffronStore } from "../text/saffron.js";
 import type { RenderView } from "./view.js";
@@ -33,7 +33,8 @@ export function takeSnapshot(
   samples: number,
 ): Uint32Array {
   const choice = view.paints.choice;
-  const timed = choice && !view.checked;
+  // A part of the object is no picture of it to keep.
+  const timed = choice && !view.checked && backgrounds.part === "all";
   const epoch = pickWork.changes;
   const blended = choice?.startSnapshot() ?? false;
   if (timed && !view.backend.lost && !view.backend.stale) {

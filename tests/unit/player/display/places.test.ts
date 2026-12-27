@@ -255,7 +255,8 @@ function framesOfTags(swf: Swf, list: Tag[]): unknown[][] {
 
 test("a timeline's frames run their places, removals and actions in tag order", () => {
   const swf = readSwf(everyField());
-  const library = readLibrary(swf);
+  // As a root of version 11 loads it, whose places give opaque backgrounds.
+  const library = readLibrary(swf, undefined, 11);
   assert.deepEqual(framesOf(library.root), framesOfTags(swf, swf.tags));
 
   const sprite = library.characters.get(2);
@@ -265,6 +266,31 @@ test("a timeline's frames run their places, removals and actions in tag order", 
     // Both timelines share the store, and its names: one string for each.
     assert.equal(sprite.timeline.store, library.root.store);
   }
+});
+
+test("places give opaque backgrounds under a root of version 11 or later, whatever their SWF's", () => {
+  const given = (version: number, rootVersion?: number) => {
+    const swf = readSwf(
+      w.swf({
+        version,
+        width: 1,
+        height: 1,
+        frameRate: 1,
+        frameCount: 1,
+        tags: [
+          w.place({ depth: 1, character: 1, opaqueBackground: 0xff00ff00 }),
+          w.showFrame(),
+          w.end(),
+        ],
+      }),
+    );
+    const { root } = readLibrary(swf, undefined, rootVersion);
+    return root.store.places.opaqueBackground(0);
+  };
+  assert.equal(given(11), 0xff00ff00);
+  assert.equal(given(10), null);
+  assert.equal(given(10, 11), 0xff00ff00);
+  assert.equal(given(32, 10), null);
 });
 
 // What movieclip.ts folded places with before they were packed.
@@ -280,6 +306,8 @@ function asFirstPlaced(place: Place): Place {
     blendMode: place.blendMode ?? 0,
     filters: place.filters ?? new Uint8Array([0]),
     cacheAsBitmap: place.cacheAsBitmap ?? false,
+    // One of no alpha, which is none.
+    opaqueBackground: place.opaqueBackground ?? 0,
   };
 }
 

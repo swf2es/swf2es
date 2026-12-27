@@ -677,12 +677,13 @@ export class Loads {
       this.s.captureSession,
       undefined,
       (bytes, list) => findActions(this.s.codegen, this.s.moduleCache, bytes, list),
+      () => this.s.rt.swfVersion,
     ).gather(swf, url);
   }
 
   /** An AVM1 SWF's library: its timelines play by themselves, with no AS3 objects but the root's. */
   private avm1Library(swf: Swf, domain: avm2.Domain): Library {
-    const library = readLibrary(swf, this.s.deviceFonts);
+    const library = readLibrary(swf, this.s.deviceFonts, this.s.rt.swfVersion);
     library.domain = domain;
     warmAudioFor(this.s.audio, library);
     return library;
@@ -1299,7 +1300,7 @@ export class Loads {
       return () => this.complete(load, swf, library, null, null, imports);
     }
 
-    const library = readLibrary(swf, this.s.deviceFonts);
+    const library = readLibrary(swf, this.s.deviceFonts, this.s.rt.swfVersion);
     library.domain = load.domain;
     // Its sounds' device opens as it arrives, before the frame that shows it.
     warmAudioFor(this.s.audio, library);

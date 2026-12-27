@@ -4,6 +4,7 @@
 // an ActionScript 3 SWF plays with none of its code.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { deflateSync } from "node:zlib";
 import { ClipEvent } from "@swf2es/format";
 import type { Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
 import {
@@ -647,6 +648,39 @@ test("a relative URL resolves as a browser resolves it, its characters as they a
   assert.equal(resolve("http://h.test/p/", "a b.swf"), "http://h.test/p/a b.swf");
 });
 
+test("a clip placed with an opaque background has it where the main SWF is of version 11 or later, whatever its own SWF's", async () => {
+  // Flash Player 32's projector, the SWFs beside each other.
+  const placed = [
+    w.sprite(2, 1, [w.showFrame(), w.end()]),
+    w.place({ depth: 1, character: 2, name: "a", opaqueBackground: 0xff00ff00 }),
+  ];
+  for (const [root, seen] of [
+    [10, "undefined undefined undefined"],
+    [11, "65280 65280 65280"],
+  ] as const) {
+    const played = await play(
+      `createEmptyMovieClip("h8", 5).loadMovie("8.swf");
+createEmptyMovieClip("h11", 6).loadMovie("11.swf");
+var n = 0;
+_root.onEnterFrame = function() {
+  n++;
+  if (n == 3) {
+    trace(a.opaqueBackground + " " + h8.a.opaqueBackground + " " + h11.a.opaqueBackground);
+  }
+};`,
+      { fetch: files({ "8.swf": frames(8, [placed]), "11.swf": frames(11, [placed]) }) },
+      root,
+      placed,
+    );
+    for (let i = 0; i < 4; i++) {
+      await played.deliver();
+      played.player.tick();
+    }
+
+    assert.deepEqual(take(played), [seen], `under a root of version ${root}`);
+  }
+});
+
 test("getURL opens what the movie's base names, as its loads load it", async () => {
   const g = globalThis as { open?: unknown; document?: unknown };
   const opened: string[] = [];
@@ -716,11 +750,135 @@ mcl.loadClip("child.swf", createEmptyMovieClip("c", 1));`,
     ["start 0 -1"],
     [`progress ${third} ${n} ${third} ${n} ${third} ${n}`],
     [`progress ${2 * third} ${n} ${2 * third} ${n} ${2 * third} ${n}`],
-    [`progress ${n} ${n} ${n} ${n} ${n} ${n}`],
-    ["complete 200", "child", "init"],
+    // The end is told with the movie there, and not before.
+    [],
+    [`progress ${n} ${n} ${n} ${n} ${n} ${n}`, "complete 200", "child", "init"],
     [],
     [],
   ]);
+});
+
+/** `swf` as a server sends it compressed. */
+function compressed(swf: Uint8Array): Uint8Array {
+  const out = new Uint8Array([
+    ...swf.subarray(0, 8),
+    ...deflateSync(swf.subarray(8), { level: 0 }),
+  ]);
+  out[0] = 0x43;
+  return out;
+}
+
+test("a loading clip never has all its bytes before all its frames, however long its movie takes to read", async () => {
+  // What Flash Player 32's projector gives over HTTP, a server sending a movie 120 KB at a time:
+  // a clip of all its bytes has all its frames, compressed or not, its length told or not. A game
+  // that went on by the bytes alone loaded nothing into the clips of the movie.
+  const child = movie(`var text = "${"a movie of some length ".repeat(4)}";`);
+  const n = child.length;
+  const zipped = compressed(child);
+  assert.ok(zipped.length > n);
+  const plain = Math.ceil(n / 4);
+  const zip = Math.ceil(zipped.length / 4);
+  // A length told too short, which the third piece passes: what is told never goes back.
+  const short = Math.floor(2.2 * zip);
+  const inAll = (loaded: number, told: number) => Math.floor((loaded / told) * n);
+  for (const [name, sent, told, coming] of [
+    ["plain", child, n, [plain, 2 * plain, 3 * plain]],
+    ["plain, no length", child, 0, [plain, 2 * plain, 3 * plain]],
+    [
+      "compressed",
+      zipped,
+      zipped.length,
+      [1, 2, 3].map((pieces) => inAll(pieces * zip, zipped.length)),
+    ],
+    ["compressed, no length", zipped, 0, [zip, 2 * zip, 3 * zip]],
+    [
+      "compressed, too short a length",
+      zipped,
+      short,
+      [inAll(zip, short), inAll(2 * zip, short), inAll(2 * zip, short)],
+    ],
+  ] as const) {
+    const steps: (() => void)[] = [];
+    const played = await play(
+      `this.createEmptyMovieClip("c", 1);
+loadMovie("child.swf", "c");
+this.onEnterFrame = function () {
+  var a = c.getBytesLoaded(), b = c.getBytesTotal();
+  trace(a + " " + b + " " + (a >= b && b > 0 ? "all" : "") + (c._framesloaded >= c._totalframes ? "there" : ""));
+};`,
+      {
+        url: "http://example.test/t/test.swf",
+        fetch: (_request, _signal, progress) =>
+          new Promise((done) => {
+            const head = { status: 200, headers: [] };
+            const quarter = Math.ceil(sent.length / 4);
+            steps.push(() => progress?.open(head, told));
+            for (let at = 0; at < sent.length; at += quarter) {
+              const piece = sent.slice(at, at + quarter);
+              steps.push(() => progress?.data(piece));
+            }
+
+            // Its images take frames to decode, all of its bytes there.
+            steps.push(
+              () => {},
+              () => {},
+              () => done({ ...head, bytes: sent }),
+            );
+          }),
+      },
+    );
+    take(played);
+    const lines: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      steps.shift()?.();
+      await new Promise((next) => setTimeout(next, 0));
+      played.avm1.network();
+      played.player.tick();
+      lines.push(...take(played));
+    }
+
+    const [a, b, c] = coming.map((loaded) => `${loaded} ${n} `);
+    const there = `${n} ${n} allthere`;
+    assert.deepEqual(lines, ["0 -1 ", a, b, c, c, c, c, there, there, there], name);
+  }
+});
+
+test("an image whose length is not told has -1 bytes in all until it is there", async () => {
+  // Flash Player 32's projector, over HTTP; getProgress gives 0 in all then.
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const steps: (() => void)[] = [];
+  const played = await play(
+    `this.createEmptyMovieClip("c", 1);
+loadMovie("image.png", "c");
+var mcl = new MovieClipLoader();
+this.onEnterFrame = function () {
+  var p = mcl.getProgress(c);
+  trace(c.getBytesLoaded() + " " + c.getBytesTotal() + ", " + p.bytesLoaded + " " + p.bytesTotal);
+};`,
+    {
+      url: "http://example.test/t/test.swf",
+      fetch: (_request, _signal, progress) =>
+        new Promise((done) => {
+          const head = { status: 200, headers: [] };
+          steps.push(
+            () => progress?.open(head, 0),
+            () => progress?.data(png.slice(0, 5)),
+            () => done({ ...head, bytes: png }),
+          );
+        }),
+    },
+  );
+  take(played);
+  const lines: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    steps.shift()?.();
+    await new Promise((next) => setTimeout(next, 0));
+    played.avm1.network();
+    played.player.tick();
+    lines.push(...take(played));
+  }
+
+  assert.deepEqual(lines, ["0 -1, 0 0", "5 -1, 5 0", "8 8, 8 8", "8 8, 8 8"]);
 });
 
 test("a LoadVars' bytes are its latest load's as they come, an earlier one's answer heard no more", async () => {

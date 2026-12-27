@@ -1,0 +1,32 @@
+unset null
+number 65280 65280 number
+number 4278255360 65280 number
+number 302055168 65280 number
+number -1 16777215 number
+number 1.9 1 number
+number 4294967551 255 number
+number Infinity 0 number
+number NaN 0 number
+object null null object
+number 0 0 number
+undefined undefined null object
+boolean true 1 number
+boolean false 0 number
+object null null object
+string 0x00ff00 65280 number
+string abc 0 number
+string  0 number
+object [object Object] 0 number
+[object Shape] 255 false
+[object Bitmap] 255 false
+[object TextField] 255 false
+[object SimpleButton] 255 false
+[object MovieClip] 255 false
+[object Loader] 255 false
+bounds (x=0, y=0, w=40, h=40) (x=0, y=0, w=40, h=40) 40 40
+in the box true false true
+under (x=20, y=20) below
+under (x=5, y=5) below,first
+stage null
+2071
+stage null

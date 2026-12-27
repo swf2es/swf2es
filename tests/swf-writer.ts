@@ -181,6 +181,8 @@ export interface ShapeSpec {
   version?: 1 | 2 | 3 | 4;
   /** Whether a DefineShape4's fills take the non-zero winding rule, the flag SWF 10 brought. */
   nonZero?: boolean;
+  /** Whether a DefineShape4 says that it has lines that do not scale with it. */
+  nonScalingStrokes?: boolean;
   /**
    * The styles brought by a style change at the records' start, the
    * shape's own lists empty, as some tools write even a DefineShape though
@@ -228,7 +230,7 @@ export function shape(spec: ShapeSpec): Uint8Array {
   if (version === 4) {
     // Its edges' bounds the shape's, and scaling strokes where there are lines.
     rect(w, ...spec.bounds);
-    w.u8((lines.length ? 1 : 0) | (spec.nonZero ? 4 : 0));
+    w.u8((lines.length ? 1 : 0) | (spec.nonScalingStrokes ? 2 : 0) | (spec.nonZero ? 4 : 0));
   }
 
   const color = (c: number) => {
@@ -541,7 +543,7 @@ export interface PlaceSpec {
   blendMode?: number;
   cacheAsBitmap?: boolean;
   visible?: boolean;
-  /** 0xAARRGGBB. */
+  /** 0xAARRGGBB, written as RGBA. */
   opaqueBackground?: number;
   /** CLIPACTIONS' bytes, as clipActions() writes them. */
   clipActions?: Uint8Array;
@@ -727,10 +729,10 @@ export function place(spec: PlaceSpec): Uint8Array {
 
   if (spec.opaqueBackground !== undefined) {
     const c = spec.opaqueBackground;
-    w.u8(c >>> 24)
-      .u8(c >> 16)
+    w.u8(c >> 16)
       .u8(c >> 8)
-      .u8(c);
+      .u8(c)
+      .u8(c >>> 24);
   }
 
   if (spec.clipActions !== undefined) {

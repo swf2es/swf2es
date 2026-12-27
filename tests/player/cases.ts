@@ -4,6 +4,7 @@
 // cases/, what they share in cases/common.ts.
 
 import { avm1Cases } from "./cases/avm1.ts";
+import { backgroundCases } from "./cases/backgrounds.ts";
 import { bitmapCases } from "./cases/bitmaps.ts";
 import { blendCases } from "./cases/blends.ts";
 import type { PlayerCase } from "./cases/common.ts";
@@ -38,6 +39,7 @@ export const cases: PlayerCase[] = [
   ...mediaCases,
   ...videoCases,
   ...avm1Cases,
+  ...backgroundCases,
   ...blendCases,
   ...threeDCases,
   ...shaderCases,

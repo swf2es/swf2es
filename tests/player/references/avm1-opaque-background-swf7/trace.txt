@@ -1,0 +1,28 @@
+unset undefined undefined
+root undefined undefined
+button undefined undefined
+text undefined undefined
+own false proto true
+listed ''
+green 65280 number
+0x1200ff00 302055168 number
+-1 -1 number
+null null null
+undefined undefined undefined
+'0x00ff00' 0x00ff00 string
+'abc' abc string
+NaN NaN number
+true true boolean
+1.9 1.9 number
+valueOf
+{} 65280 object
+''  string
+2^32 4295032576 number
+Infinity Infinity number
+0 0 number
+deleted undefined undefined
+empty 255 number
+button 65280 number
+text 65280 number
+hit false true true
+cached undefined

@@ -30,29 +30,28 @@ function stubBrowser(t: { after: (fn: () => void) => void }) {
     rel: string;
     action: string;
     target: string;
-    children: { name: string; value: string }[];
   }
-  const body = {
-    append(form: Form) {
-      submitted.push({
-        method: form.method,
-        rel: form.rel,
-        action: form.action,
-        target: form.target,
-        fields: form.children.map(({ name, value }) => [name, value]),
-      });
-    },
-  };
+  const inPage = new Set<unknown>();
+  const body = { append: (form: Form) => inPage.add(form) };
   const document = {
     body: body as typeof body | null,
     createElement: () => {
-      const children: unknown[] = [];
+      const fields: [string, string][] = [];
       return {
         style: {},
-        children,
-        append: (child: unknown) => children.push(child),
-        submit: () => {},
-        remove: () => {},
+        // As a browser's form has each of its fields by name, over its own methods.
+        append(this: object, field: { name: string; value: string }) {
+          fields.push([field.name, field.value]);
+          Object.defineProperty(this, field.name, { value: field, configurable: true });
+        },
+        submit(this: Form) {
+          assert.ok(inPage.has(this), "submitted outside the page");
+          const { method, rel, action, target } = this;
+          submitted.push({ method, rel, action, target, fields });
+        },
+        remove(this: Form) {
+          inPage.delete(this);
+        },
       };
     },
   };
@@ -61,7 +60,7 @@ function stubBrowser(t: { after: (fn: () => void) => void }) {
   define("open", (url: string, target: string) => opened.push([url, target]));
   define("document", document);
   define("location", { href: "https://page.test/player/index.html" });
-  return { opened, submitted, document };
+  return { opened, submitted, inPage, document };
 }
 
 const request = (url: string, method = "GET", body: string | null = null): FetchRequest => ({
@@ -104,6 +103,21 @@ test("the browser's default opens only http and https, and never in the page's o
     ["https://other.test/a", "_blank"],
     ["https://page.test/player/c.html", "_blank"],
   ]);
+});
+
+test("the browser's default posts variables named as a form's own methods", (t) => {
+  const { submitted, inPage } = stubBrowser(t);
+  const navigate = browserNavigate();
+  assert.ok(navigate);
+
+  navigate(request("https://other.test/", "POST", "append=1&submit=2&remove=3&last=4"), null);
+  assert.deepEqual(submitted[0]?.fields, [
+    ["append", "1"],
+    ["submit", "2"],
+    ["remove", "3"],
+    ["last", "4"],
+  ]);
+  assert.equal(inPage.size, 0);
 });
 
 // A name would reach the window or frame of that name, the page's own among them, noopener or not.

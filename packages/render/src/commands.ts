@@ -1,6 +1,6 @@
 /** Clear the target to a colour: params red, green, blue, alpha. */
 export const CLEAR = 1;
-/** Draw the scene list's entries from `a`, `b` of them, under blend mode `c`. */
+/** Draw the scene list's entries from `a`, `b` of them: under blend mode `c`, NORMAL or ERASE. */
 export const RUN = 2;
 /**
  * A mask: entries from `a`, `b` of them, drawn into the stencil, where what

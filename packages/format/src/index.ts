@@ -65,7 +65,9 @@ export {
   LZMA_HEADER,
   lzmaByteArrayCompress,
   lzmaByteArrayUncompress,
+  readZlib,
   type ZlibLevel,
+  type ZlibStream,
   zlibCompress,
   zlibUncompress,
 } from "./compression.js";

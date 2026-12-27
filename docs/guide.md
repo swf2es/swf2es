@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.74"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.75"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.74";
+import { configure } from "https://unpkg.com/swf2es@0.1.75";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -110,7 +110,7 @@ them with swfobject, add this line at the top of its `<head>`, before the
 page's own scripts:
 
 ```html title="index.html"
-<script src="https://unpkg.com/swf2es@0.1.74/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.75/dist/polyfill.js"></script>
 ```
 
 See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
@@ -121,7 +121,7 @@ for its options, iframes, and the scripts to use for more control.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.74`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.75`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -714,7 +714,7 @@ unavailable for that movie.
 #### Turn it off
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.74";
+import { configure } from "https://unpkg.com/swf2es@0.1.75";
 
 configure({ stage3D: false });
 ```
@@ -766,7 +766,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.74/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.75/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -880,8 +880,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.74`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.74 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.75`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.75 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -909,7 +909,7 @@ SWFs play without workers (the console says why). The
 workers load `@swf2es/player-hosts`' `dist/thread/`, which needs no import
 map, from wherever the package is served (a CDN's needs CORS, and under a
 Content-Security-Policy, `worker-src` with the CDN's origin and `blob:`:
-the worker starts on a `blob:` module of the page's that imports the
+the worker starts on a `blob:` script of the page's that imports the
 script, and a module worker's imports are held to `worker-src` too);
 `configure({ workerUrl })` names another script, such as a bundler's.
 Sharing memory between workers (a shareable ByteArray, Mutex, Condition)
@@ -939,7 +939,7 @@ decodes them, the SWF waiting meanwhile, and the console says so.
 Add this line at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.74/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.75/dist/polyfill.js"></script>
 ```
 
 - The page finds Flash Player 32 installed. Without that, a page that
@@ -970,7 +970,7 @@ Set `swf2esConfig` before the script. It takes `configure`'s options
     socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
   };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.74/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.75/dist/polyfill.js"></script>
 ```
 
 `plugin: false` leaves Flash's plug-in out, for a page whose scripts would
@@ -1008,9 +1008,9 @@ alone, add `crossorigin` to the tag. Elsewhere the tag does not need it.
 For more control, use the two scripts that the one above stands for:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.74/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.75/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.74";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.75";
 
   configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
   watchFlash();
