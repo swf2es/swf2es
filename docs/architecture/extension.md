@@ -116,6 +116,11 @@ it.
   read. SWFs spread over two domains whose policy files do not name both
   break on this. Were the player to give the asking SWF's URL with a
   request, each could be judged by itself.
+- **A SWF served to be downloaded is nobody's.** Sites that take uploads give
+  them out with `Content-Disposition: attachment`, so that none runs as
+  theirs, and Flash Player since 10 played no such SWF. Here it plays, as it
+  does in Ruffle, but its site is none: it reads nothing with the page's
+  cookies, and only what a policy file grants everyone.
 - **A redirect is judged where it ends**, before the answer is handed over,
   and a request the worker has sent is never sent again by the page.
 - **Local addresses are refused.** An extension's requests pass Chrome's

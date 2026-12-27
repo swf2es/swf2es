@@ -380,6 +380,14 @@ if (group === "flash") {
     await sleep(1500);
     assert.deepEqual(askedOf("page.test", "/vars.txt"), []);
   });
+  await test("nor does one of its own that it serves to be downloaded", async () => {
+    await reads("read-own-download", false);
+    assert.deepEqual(askedOf("page.test", "/vars.txt"), []);
+    await open("read-own-download-child");
+    await until("the child", () => askedOf("page.test", "/download/reader.swf").length > 0);
+    await sleep(1500);
+    assert.deepEqual(askedOf("page.test", "/vars.txt"), []);
+  });
   await test("a POST refused after a redirect is not sent again", async () => {
     await open("post-redirected");
     await until("the POST", () => askedOf("closed.test", "/vars.txt").length > 0);

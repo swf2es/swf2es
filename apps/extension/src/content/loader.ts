@@ -39,6 +39,24 @@ const AS_ANYONE: RequestInit & { targetAddressSpace: string } = {
 const isSwf = (bytes: Uint8Array | null) =>
   bytes !== null && /^[FCZ]WS$/.test(String.fromCharCode(...bytes.subarray(0, 3)));
 
+/**
+ * Whose SWF an answer is: the site it came from, or nobody's where it is served as a file to
+ * download. Flash Player, since 10, played none of those, as a site serves what its visitors
+ * upload so, and a SWF among it would read the site as whoever looks at it. Ruffle plays them.
+ */
+function originOf(result: LoadResult): string {
+  const { protocol, origin } = new URL(result.url);
+  const isDownload = result.headers.some(
+    ([name, value]) =>
+      name.toLowerCase() === "content-disposition" && /^\s*attachment/i.test(value),
+  );
+  // blob: is of the page's origin, whose bytes may be anyone's.
+  return isDownload || !/^https?:$/.test(protocol) ? NOBODY : origin;
+}
+
+/** An origin of no site, as a data: URL's is told. */
+const NOBODY = "null";
+
 let players = 0;
 
 export class Loader {
@@ -83,10 +101,10 @@ export class Loader {
     }
 
     const result = await this.#load(request, protocol, origin, signal);
-    const from = new URL(result.url).origin;
+    const from = originOf(result);
     if (isMovie) {
       this.movie = result;
-      this.#movieOrigin = protocol === "blob:" || protocol === "data:" ? null : from;
+      this.#movieOrigin = from === NOBODY ? null : from;
     } else if (from !== this.#movieOrigin && isSwf(result.bytes)) {
       this.#otherOrigins.add(from);
     }

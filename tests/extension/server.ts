@@ -99,6 +99,11 @@ const pages = ({
   "read-redirected": read("/media/reader.swf", `${granting}/to-closed`),
   "read-redirected-local": read("/media/reader.swf", `${granting}/to-local`),
   "read-local": read("/media/reader.swf", `${local}/vars.txt`),
+  // One the site serves to be downloaded, as it does its visitors' uploads.
+  "read-own-download": read("/download/reader.swf", "/vars.txt"),
+  "read-own-download-child": loads(
+    `/download/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`,
+  ),
   // A movie of another site is that site's, wherever it is shown.
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
@@ -217,6 +222,8 @@ export function serve(
       send(FLASH, pathname.endsWith("/movie.swf") ? movie : child, cors);
     } else if (Object.hasOwn(movies, name)) {
       send(FLASH, movies[name]);
+    } else if (name === "download/reader.swf") {
+      send(FLASH, reader, { "content-disposition": 'attachment; filename="a.swf"' });
     } else if (name === "again-closed" || name === "movie-closed") {
       const to = name === "again-closed" ? "/vars.txt" : "/media/movie.swf";
       response.writeHead(307, { location: sites(port).closed + to }).end();
