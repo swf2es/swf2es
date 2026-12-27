@@ -175,6 +175,9 @@ function receive({ data }: MessageEvent<Told>): void {
   }
 }
 
+// Chrome tells the content script nothing of a port whose other end is gone.
+addEventListener("pagehide", () => tell({ kind: "gone" }));
+
 addEventListener("message", (event) => {
   if (!port && event.source === parent && event.data === "swf2es" && event.ports[0]) {
     port = event.ports[0];

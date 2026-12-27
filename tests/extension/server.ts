@@ -36,6 +36,8 @@ export interface Seen {
   method: string;
   cookie: string;
   body: string;
+  /** Whether the browser broke off the answer. */
+  isCutOff: boolean;
 }
 
 /** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
@@ -139,6 +141,7 @@ const pages = ({
   "read-redirected": read("/media/reader.swf", `${granting}/to-closed`),
   "read-redirected-local": read("/media/reader.swf", `${granting}/to-local`),
   "read-local": read("/media/reader.swf", `${local}/vars.txt`),
+  "read-endless": read("/media/reader.swf", "/slow/endless"),
   // One the site serves to be downloaded, as it does its visitors' uploads.
   download: [embed("/download/movie.swf")],
   "read-own-download": read("/download/reader.swf", "/vars.txt"),
@@ -268,6 +271,7 @@ export function serve(
       method: request.method ?? "",
       cookie: request.headers.cookie ?? "",
       body: "",
+      isCutOff: false,
     };
     request.on("data", (part) => {
       told.body += part;
@@ -276,7 +280,11 @@ export function serve(
     return told;
   };
   const listener = (request: IncomingMessage, response: ServerResponse) => {
-    const { path: pathname, host } = see(request);
+    const told = see(request);
+    const { path: pathname, host } = told;
+    response.on("close", () => {
+      told.isCutOff = !response.writableFinished;
+    });
     const name = pathname.slice(1);
     const send = (type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
       response.writeHead(200, { "content-type": type, ...headers });
@@ -305,6 +313,8 @@ export function serve(
       };
       response.on("drain", go);
       go();
+    } else if (name === "slow/endless") {
+      response.writeHead(200).write("ok=");
     } else if (name === "slow/vars.txt") {
       setTimeout(() => send("text/plain", "ok=1"), 1500);
     } else if (name === "vars.txt") {

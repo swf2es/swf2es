@@ -13,7 +13,9 @@ type FrameMessage =
   /** Told before the SWF is given the first of its saves. */
   | { kind: "reads-saves" }
   | { kind: "save"; key: string; bytes: Uint8Array | null }
-  | { kind: "failed"; error: string };
+  | { kind: "failed"; error: string }
+  /** The frame goes, with its element or its page. */
+  | { kind: "gone" };
 
 const EXTENSION = new URL(chrome.runtime.getURL("")).origin;
 const PLAYER = chrome.runtime.getURL("player/player.html");
@@ -93,7 +95,7 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   const loader = new Loader(given.src);
   const { player } = loader;
   const loads = new Map<number, AbortController>();
-
+  const gone = new AbortController();
   const smooth = () =>
     askWorker({ kind: "smooth" }).then(
       (on) => port.postMessage({ kind: "smooth", on }),
@@ -107,21 +109,14 @@ function serve(port: MessagePort, given: Record<string, string>): void {
   };
   chrome.runtime.onMessage.addListener(onSettings);
 
-  // The frame is gone, its page or its element with it.
-  port.addEventListener("close", () => {
-    chrome.runtime.onMessage.removeListener(onSettings);
-    for (const abort of loads.values()) {
-      abort.abort();
-    }
-  });
-
   port.onmessage = async ({ data }: MessageEvent<FrameMessage>) => {
     switch (data.kind) {
       case "load": {
         const abort = new AbortController();
         loads.set(data.id, abort);
         try {
-          const result = await loader.load(data.request, abort.signal);
+          const signal = AbortSignal.any([abort.signal, gone.signal]);
+          const result = await loader.load(data.request, signal);
           let saves: [key: string, bytes: Uint8Array][] | undefined;
           // Before its SWF starts, as the player wants an answer at once. Where they cannot be read
           // it has none, rather than an empty lot to write over them.
@@ -166,6 +161,11 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         break;
       case "failed":
         console.warn(`swf2es: ${given.src}: ${data.error}`);
+        break;
+      case "gone":
+        gone.abort();
+        chrome.runtime.onMessage.removeListener(onSettings);
+        port.close();
         break;
     }
   };
