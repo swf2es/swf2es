@@ -30,16 +30,20 @@ links; how much of AS3 and Flash's behaviour it matches, in
 
 ## Next
 
+- **Tests of AVM1 games in Node** (#1776): a movie played from a script,
+  with a fixed clock and seed, its objects read between frames.
+- **NetStream playback:** FLV and MP4 files played into a `Video`, H.264
+  through WebCodecs, Sorenson H.263 and VP6 by the decoders embedded
+  video has.
 - **API documentation** on the site, generated from what the code
   declares: the packages' types, and the classes of `flash.*` the player
   has, with what each is missing.
 - **Crowds:** scenes with a hundred animated characters and more, whose
   frames go to the display list's walk and to draw calls; measured on a
   scene of our own first ([renderer.md](renderer.md#measuring)).
-- **Tests of AVM1 games in Node** (#1776): a movie played from a script,
-  with a fixed clock and seed, its objects read between frames.
-- **Pixel Bender shader lines** (`lineShaderStyle`). Shader filters,
-  blends and fills already run on the GPU.
+- **The rest of Pixel Bender:** shader lines (`lineShaderStyle`), and
+  filters, blends and fills on the CPU rasterizer, where a stage with one
+  is WebGL's in a browser and is not drawn in Node.
 
 ## Parked
 
@@ -50,8 +54,6 @@ Each waits for a profile, a case or a user that asks for it:
 - **A filtered layer's edges:** at 4 or 8 samples, its edge samples
   differ from the stage's, which `tests/player/filter-coverage.ts`
   allows a quarter of a pixel's coverage for.
-- **NetStream playback:** H.264 through WebCodecs, the older codecs by
-  embedded video's decoders.
 - **The compiler's measured candidates,** after its baseline of #30–#33
   ([benchmarks.md](benchmarks.md#what-changed-and-why)):
   verification's IR kept from the first walk, where its second pass is
