@@ -2,10 +2,13 @@
 //   node tests/extension/server.ts [movie.swf]
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { child, loader, main, poster, reader } from "./movies.ts";
+import { ruffleScript } from "./ruffle.ts";
 
-const RUFFLE = fileURLToPath(new URL("./node_modules/@ruffle-rs/ruffle/", import.meta.url));
+/** A folder with a self-hosted build of Ruffle's, in place of ours (ruffle.ts). */
+const RUFFLE = process.env.SWF2ES_RUFFLE;
 const FLASH = "application/x-shockwave-flash";
 const embed = (src: string, more = "") =>
   `<embed type="${FLASH}" src="${src}" width="400" height="300" ${more}>`;
@@ -108,6 +111,17 @@ const pages = ({
     </script>${embed("/media/movie.swf")}`,
   ],
   "ruffle-tag": [`<script src="/ruffle/ruffle.js"></script>${embed("/media/movie.swf")}`],
+  "ruffle-object": [
+    `<script src="/ruffle/ruffle.js"></script>
+    <object type="${FLASH}" data="/media/movie.swf" width="400" height="300">
+      <param name="base" value="."><param name="FlashVars" value="a=1">
+      ${embed("/media/movie.swf")}<p>No Flash.</p></object>`,
+  ],
+  "ruffle-activex": [
+    `<script src="/ruffle/ruffle.js"></script>
+    <object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000" width="400" height="300">
+      <param name="movie" value="/media/movie.swf">${embed("/media/movie.swf")}</object>`,
+  ],
   // As Homestar Runner has it: the site's rules name Ruffle's tag, and lay it over a cover.
   "ruffle-styled": [
     `<style>#box { position: relative; width: 400px; height: 300px; }
@@ -190,11 +204,13 @@ export function serve(
         "text/xml",
         `<cross-domain-policy><allow-access-from domain="${domain}"/></cross-domain-policy>`,
       );
-    } else if (/^ruffle\/[\w.-]+$/.test(name)) {
+    } else if (name === "ruffle/ruffle.js" && !RUFFLE) {
+      send("text/javascript", ruffleScript);
+    } else if (RUFFLE && /^ruffle\/[\w.-]+$/.test(name)) {
       try {
         send(
           name.endsWith(".wasm") ? "application/wasm" : "text/javascript",
-          readFileSync(RUFFLE + name.slice(7)),
+          readFileSync(join(RUFFLE, name.slice(7))),
         );
       } catch {
         response.writeHead(404).end();

@@ -9,7 +9,6 @@
     "@swf2es/extension": "workspace:*"
   },
   "devDependencies": {
-    "@ruffle-rs/ruffle": "0.8.0",
     "@types/chrome": "0.1.43"
   }
 }

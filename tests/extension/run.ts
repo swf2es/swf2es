@@ -1,6 +1,8 @@
 // Loads the extension in the tests' Chrome (playwright-core's pin; SWF2ES_CHROME names another
 // that takes --load-extension) and plays the test pages.
 //   node tests/extension/run.ts [group...]    SHOTS=folder keeps screenshots
+// SWF2ES_RUFFLE names a folder with a self-hosted build of Ruffle's to run the group "ruffle" on
+// in place of the stand-in (ruffle.ts), to hold that to it.
 // Each group has a browser and ports of its own; as many run at once as half the processors.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -314,6 +316,17 @@ if (group === "flash") {
   await test("Ruffle only: original tags stay", () => untouched("embed"));
   await test("Ruffle only: a tag Ruffle swapped", async () => {
     await plays("ruffle-tag");
+    assert.equal(await size(), "400x300");
+    noRuffleLoads();
+  });
+  await test("Ruffle only: an <object> it swapped, its <param>s and base", async () => {
+    await plays("ruffle-object");
+    assert.equal(await size(), "400x300");
+    assert.equal(childRequest()?.path, "/media/child.swf");
+    noRuffleLoads();
+  });
+  await test("Ruffle only: the <embed> it swapped inside an <object>", async () => {
+    await plays("ruffle-activex");
     assert.equal(await size(), "400x300");
     noRuffleLoads();
   });

@@ -244,9 +244,6 @@ importers:
         specifier: workspace:*
         version: link:../../apps/extension
     devDependencies:
-      '@ruffle-rs/ruffle':
-        specifier: 0.8.0
-        version: 0.8.0
       '@types/chrome':
         specifier: 0.1.43
         version: 0.1.43
@@ -1168,9 +1165,6 @@ packages:
         optional: true
       '@swc/helpers':
         optional: true
-
-  '@ruffle-rs/ruffle@0.8.0':
-    resolution: {integrity: sha512-zN3i1HFjSrH0VhdUlz0c5Fd2aVqYz4pgQ4UlmmeJ/GdCcIdgIl4uWOdPwG+LoU/4JuuNAnPecjtoLbgiSTRCCw==}
 
   '@shikijs/core@4.5.0':
     resolution: {integrity: sha512-6CIgwq+bt2JZ3OSjb/nBkkwEf/CfpHcbam+Mg5Pllco7HAGRQ2/EFhZrrJtbyNTgKwknfVS+llsXGygiDGwJWw==}
@@ -3091,8 +3085,6 @@ snapshots:
   '@rspack/core@2.3.1':
     dependencies:
       '@rspack/binding': 2.3.1
-
-  '@ruffle-rs/ruffle@0.8.0': {}
 
   '@shikijs/core@4.5.0':
     dependencies:
