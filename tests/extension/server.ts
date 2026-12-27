@@ -110,6 +110,7 @@ const pages = ({
   ],
   keys: [`<p><input id="before"></p>${embed("/media/movie.swf", 'id="movie"')}`],
   full: [embed("/media/movie.swf", 'flashvars="act=full" allowfullscreen="true"')],
+  "full-interactive": [embed("/media/movie.swf", 'allowfullscreeninteractive="TRUE"')],
   copy: [embed("/media/movie.swf", 'flashvars="act=copy"')],
   sound: [embed("/media/sound.swf")],
   hoarder: [embed("/media/hoarder.swf")],

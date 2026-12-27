@@ -374,6 +374,15 @@ if (group === "flash") {
     await playerFrame()?.evaluate(() => document.exitFullscreen());
     await until("the page again", () => page.evaluate(() => !document.fullscreenElement));
   });
+  await test("a frame has no screen to fill but where its tag gives it", async () => {
+    const has = async (name: string) => {
+      await plays(name);
+      return playerFrame()?.evaluate(() => document.fullscreenEnabled);
+    };
+    assert.equal(await has("full"), true);
+    assert.equal(await has("full-interactive"), true);
+    assert.equal(await has("copy"), false);
+  });
   await test("copies a text at a press, on a secure page and another", async () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const reader = await context.newPage();

@@ -211,7 +211,11 @@ export function replace(element: Element, attributes: Attributes): boolean {
   const root = host.attachShadow({ mode: "closed", delegatesFocus: true });
   root.adoptedStyleSheets = [sheet];
   const frame = document.createElement("iframe");
-  frame.allow = "autoplay *; fullscreen *; gamepad *";
+  // Without either, Flash gave no SWF the screen. The player keeps the two apart.
+  const fullScreen = ["allowfullscreen", "allowfullscreeninteractive"].some(
+    (name) => given[name]?.trim().toLowerCase() === "true",
+  );
+  frame.allow = `autoplay *; gamepad *${fullScreen ? "; fullscreen *" : ""}`;
   // Again where the page moves the element, which loads the frame anew.
   frame.addEventListener("load", () => {
     const { port1, port2 } = new MessageChannel();
