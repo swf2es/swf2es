@@ -24,8 +24,9 @@ const NO_COLORS = new Uint32Array(0);
 
 /**
  * A 3D object's quad written into its geometry's arrays in place: its
- * corners, its texels the bitmap's, `width` by `height`, and each corner's
- * depth its w's inverse. Whether any of it changed, as stored.
+ * corners, its texels those of its part of the bitmap, `width` by `height`,
+ * and each corner's depth its w's inverse. Whether any of it changed, as
+ * stored.
  */
 function planeQuadData(
   data: { positions: Float32Array; texels: Float32Array; depths: Float32Array },
@@ -40,8 +41,10 @@ function planeQuadData(
   }
 
   for (let i = 0; i < 4; i++) {
-    changed = setStored(data.texels, i * 2, i === 1 || i === 2 ? width : 0) || changed;
-    changed = setStored(data.texels, i * 2 + 1, i >= 2 ? height : 0) || changed;
+    const { part } = quad;
+    const u = i === 1 || i === 2 ? part[2] : part[0];
+    changed = setStored(data.texels, i * 2, u * width) || changed;
+    changed = setStored(data.texels, i * 2 + 1, part[i >= 2 ? 3 : 1] * height) || changed;
     changed = setStored(data.depths, i, 1 / quad.ws[i]) || changed;
   }
 
@@ -117,6 +120,7 @@ export class Planes {
     height: 0,
     positions: new Float64Array(8),
     ws: new Float64Array(4),
+    part: new Float64Array(4),
   };
   /** How many 3D objects' passes the walk is in, and each depth's lists, kept for the next. */
   private depth = 0;

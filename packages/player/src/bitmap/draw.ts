@@ -4,8 +4,9 @@
 
 import { paintBounds } from "../display/bounds.js";
 import { Container } from "../display/container.js";
-import { type DisplayObject, pickWork } from "../display/display.js";
-import { transformRect } from "../display/geometry.js";
+import { backgrounds, type DisplayObject, pickWork } from "../display/displayobject.js";
+import { transformRect, union } from "../display/geometry.js";
+import { holdsBackground, ownBox } from "../display/opaque-box.js";
 import { drawnAsStage } from "../display/perspective.js";
 import { VideoObject } from "../display/videoobject.js";
 import type { Drawer } from "../hosts.js";
@@ -29,7 +30,12 @@ export function stageSamples(quality: string): number {
 
 /** Effects keep the existing display-list compositor, including its mask placement. */
 export function videoNeedsRenderer(video: VideoObject): boolean {
-  return video.filters.length > 0 || video.mask !== null || video.scroll !== null;
+  return (
+    video.filters.length > 0 ||
+    video.mask !== null ||
+    video.scroll !== null ||
+    video.opaqueBackground !== null
+  );
 }
 
 /** A plain Video copies its host's CPU frame without rendering or reading back a texture. */
@@ -64,29 +70,13 @@ function drawObject(
   r: PixelRect | null,
   samples: number,
 ): void {
-  // Only the part the object can reach: its bounds through the matrix, a
-  // pixel wider for anti-aliasing and as far as its filters draw past it,
-  // within the clip and the bitmap; the snapshot's cost is then the
-  // object's size, not the bitmap's.
-  const local = paintBounds(d, true);
-  if (!local) {
+  const filled = holdsAny(d);
+  const part = partDrawn(store, d, m, r, filled);
+  if (!part) {
     return;
   }
 
-  const reach = transformRect(local, m);
-  const past = 1 + filtersReach(d);
-  const x0 = Math.max(0, Math.floor(reach.xMin) - past, r ? r.x : 0);
-  const y0 = Math.max(0, Math.floor(reach.yMin) - past, r ? r.y : 0);
-  const x1 = Math.min(store.width, Math.ceil(reach.xMax) + past, r ? r.x + r.width : store.width);
-  const y1 = Math.min(
-    store.height,
-    Math.ceil(reach.yMax) + past,
-    r ? r.y + r.height : store.height,
-  );
-  if (x1 <= x0 || y1 <= y0) {
-    return;
-  }
-
+  const { x: x0, y: y0, width, height } = part;
   const placed = { ...m, tx: m.tx - x0, ty: m.ty - y0 };
   // What the renderer follows of the draw, where it keeps stores at the display's resolution.
   const follows = drawer.displayDraws === true;
@@ -100,14 +90,20 @@ function drawObject(
   // A renderer can composite the draw itself, tinted where it tints: the result then stays
   // where it was drawn, a GPU's read back only if a script reads it.
   const transform = c && !unchanging(c) ? c : null;
-  const width = x1 - x0;
-  const height = y1 - y0;
+  // Neither the transform nor the blend takes an opaque background: those first, as they are.
+  const apart = filled && (blend !== "normal" || transform !== null);
+  if (apart) {
+    drawBackgrounds(drawer, store, d, m, r, samples);
+  }
+
   if (
-    blend !== "normal"
-      ? drawer.drawBlended?.(store, d, placed, x0, y0, width, height, grid, transform, blend)
-      : transform
-        ? drawer.drawTinted?.(store, d, placed, x0, y0, width, height, samples, transform)
-        : drawer.drawInto(store, d, placed, x0, y0, width, height, samples)
+    apart
+      ? false
+      : blend !== "normal"
+        ? drawer.drawBlended?.(store, d, placed, x0, y0, width, height, grid, transform, blend)
+        : transform
+          ? drawer.drawTinted?.(store, d, placed, x0, y0, width, height, samples, transform)
+          : drawer.drawInto(store, d, placed, x0, y0, width, height, samples)
   ) {
     if (follows) {
       const plain = blend === "normal" && !transform;
@@ -119,8 +115,9 @@ function drawObject(
 
   const drawn = new BitmapStore(width, height, true, 0);
   try {
-    drawn.pixels = drawer.snapshot(d, placed, width, height, grid);
     const at = { a: 1, b: 0, c: 0, d: 1, tx: x0, ty: y0 };
+    const take = () => drawer.snapshot(d, placed, width, height, grid);
+    drawn.pixels = apart ? snapshotPart("rest", take) : take();
     // Not where compositing reads back what is below first.
     const timed = drawer.snapshotComposited && blend !== "normal" && !store.newerOnGpu;
     const start = timed ? drawClock() : 0;
@@ -136,6 +133,99 @@ function drawObject(
   if (follows) {
     const plain = blend === "normal" && !transform;
     drawer.drawn?.(store, d, placed, x0, y0, width, height, samples, plain, before, solid);
+  }
+}
+
+/** Whether anything in `d`, or `d`, has an opaque background. */
+const holdsAny = (d: DisplayObject): boolean => backgrounds.given && holdsBackground(d);
+
+/**
+ * The part of `store` that `d` can reach drawn into it through `m`: its
+ * bounds through the matrix, a pixel wider for anti-aliasing and as far as
+ * its filters draw past it, within the clip `r` and the bitmap, so that the
+ * snapshot's cost is the object's size, not the bitmap's; null for none.
+ * `filled` where it holds an opaque background, whose box holds what is not
+ * painted too.
+ */
+function partDrawn(
+  store: BitmapStore,
+  d: DisplayObject,
+  m: Affine,
+  r: PixelRect | null,
+  filled: boolean,
+): PixelRect | null {
+  const painted = paintBounds(d, true);
+  const local = filled ? union(painted, ownBox(d, 0)) : painted;
+  if (!local) {
+    return null;
+  }
+
+  const reach = transformRect(local, m);
+  const past = 1 + filtersReach(d);
+  const x = Math.max(0, Math.floor(reach.xMin) - past, r ? r.x : 0);
+  const y = Math.max(0, Math.floor(reach.yMin) - past, r ? r.y : 0);
+  const right = Math.min(
+    store.width,
+    Math.ceil(reach.xMax) + past,
+    r ? r.x + r.width : store.width,
+  );
+  const bottom = Math.min(
+    store.height,
+    Math.ceil(reach.yMax) + past,
+    r ? r.y + r.height : store.height,
+  );
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+}
+
+/** The opaque backgrounds of `d` and of what it holds alone, drawn into `store` through `m`. */
+function drawBackgrounds(
+  drawer: Drawer,
+  store: BitmapStore,
+  d: DisplayObject,
+  m: Affine,
+  r: PixelRect | null,
+  samples: number,
+): void {
+  const part = partDrawn(store, d, m, r, true);
+  if (part) {
+    const { x, y, width, height } = part;
+    const placed = { ...m, tx: m.tx - x, ty: m.ty - y };
+    const drawn = new BitmapStore(width, height, true, 0);
+    drawn.pixels = snapshotPart("backgrounds", () =>
+      drawer.snapshot(d, placed, width, height, samples),
+    );
+    const at = { a: 1, b: 0, c: 0, d: 1, tx: x, ty: y };
+    drawBitmap(store, drawn, at, null, "normal", r, false, false, "drawing");
+  }
+}
+
+/** A Bitmap's opaque background drawn into `store`, before its bitmap is as any other. */
+export function drawBitmapBackground(
+  drawer: Drawer | null,
+  store: BitmapStore,
+  d: DisplayObject,
+  m: Affine,
+  r: PixelRect | null,
+  samples: number,
+): void {
+  if (d.opaqueBackground === null) {
+    return;
+  }
+
+  if (!drawer) {
+    throw new Error("A renderer is required for this display-object copy");
+  }
+
+  drawBackgrounds(drawer, store, d, m, r, samples);
+}
+
+/** What `take` takes of an object's draw, one part of it alone (backgrounds.part). */
+function snapshotPart(part: "backgrounds" | "rest", take: () => Uint32Array): Uint32Array {
+  backgrounds.part = part;
+  try {
+    return take();
+  } finally {
+    backgrounds.part = "all";
   }
 }
 

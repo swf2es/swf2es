@@ -282,6 +282,7 @@ export function blend(morph: MorphShape, t: number): Shape {
     lines: morph.lines.map((l) => mixLine(l.start, l.end, t)),
     records,
     nonZero: false,
+    strokes: null,
     truncated: morph.truncated,
   };
 }

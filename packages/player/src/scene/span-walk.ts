@@ -50,7 +50,8 @@ export function spanBegun(
 
   // Plain now, as well as when its span was written: a mask walked before its place on the list
   // had its flags cleared there (Masks.walkMask), and becomes no plain object unflagged.
-  if (!plain(o, isContainer, isShape)) {
+  // An opaque background is drawn by more: whether a blend is around it, and what is drawn there.
+  if (!plain(o, isContainer, isShape) || o.opaqueBackground !== null) {
     view.unkept++;
     return 0;
   }
@@ -239,7 +240,11 @@ export function movableLayer(o: DisplayObject, isShape: boolean): boolean {
     return false;
   }
 
-  if ((o.blendMode !== "normal" && o.blendMode !== "add") || !plainPlacement(o)) {
+  if (
+    (o.blendMode !== "normal" && o.blendMode !== "add") ||
+    o.opaqueBackground !== null ||
+    !plainPlacement(o)
+  ) {
     return false;
   }
 

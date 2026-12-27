@@ -74,6 +74,18 @@ export const parentage = { changes: 0 };
  */
 export const unloads = { count: 0 };
 
+/**
+ * Whether any display object was ever given an opaque background: until one
+ * was, nothing looks for one under an object. And which part of an object a
+ * draw into a bitmap takes: "all" of it, or, where the draw has a colour
+ * transform or a blend mode, which Flash gives no opaque background, the
+ * "backgrounds" alone and then the "rest" (bitmap/draw.ts, scene/opaque.ts).
+ */
+export const backgrounds: { given: boolean; part: "all" | "backgrounds" | "rest" } = {
+  given: false,
+  part: "all",
+};
+
 /** DisplayObject.kind's. */
 export const OTHER = 0;
 export const CLIP = 1;
@@ -669,6 +681,11 @@ export class DisplayObject {
    * images then, which "shader" blends it with; kept through other modes.
    */
   blendShader: ShaderUse | null = null;
+  /**
+   * Its opaque background's colour, 0xRRGGBB, which its box is filled with
+   * under all it draws (scene/opaque.ts), or null for none.
+   */
+  opaqueBackground: number | null = null;
   /** Its filters' values, which its `filters` reads copies of. */
   filters: readonly Filter[] = NO_FILTERS;
   /**
@@ -865,6 +882,15 @@ export class DisplayObject {
   setCachedAsBitmap(cached: boolean): void {
     this.cachedAsBitmap = cached;
     this.invalidate(TRANSFORM);
+  }
+
+  setOpaqueBackground(color: number | null): void {
+    if (color !== this.opaqueBackground) {
+      this.opaqueBackground = color;
+      backgrounds.given ||= color !== null;
+      // What it draws changes, in the bitmap Flash keeps of it too.
+      this.invalidate(CONTENT);
+    }
   }
 
   /** A script set a property a place gives (`transformed`), which is also a touch (`scripted`). */
@@ -1326,8 +1352,8 @@ export class DisplayObject {
 
   /**
    * What a place sets that few do: a clip depth, a blend mode, filters,
-   * cacheAsBitmap; to one a script `transformed`, its clip depth and
-   * cacheAsBitmap alone.
+   * cacheAsBitmap, an opaque background; to one a script `transformed`, its
+   * clip depth and cacheAsBitmap alone.
    */
   private applyRare(places: Places, i: number, transformed: boolean): void {
     const cacheAsBitmap = places.cacheAsBitmap(i);
@@ -1351,6 +1377,12 @@ export class DisplayObject {
     const blendMode = transformed ? -1 : places.blendMode(i);
     if (blendMode >= 0) {
       this.setBlendMode(BLEND_MODES[blendMode] ?? "normal");
+    }
+
+    // Opaque whatever its alpha, but none where that is 0.
+    const background = transformed ? null : places.opaqueBackground(i);
+    if (background !== null) {
+      this.setOpaqueBackground(background >>> 24 ? background & 0xffffff : null);
     }
   }
 

@@ -38,6 +38,7 @@
   "line-order": 1,
   "mask-pairs": 9,
   "no-fill-colour": 146,
+  "opaque-draws": 49,
   "scale9-changes": 3,
   "script-collapsed-gradients": 12,
   "scroll-bounds": 4,

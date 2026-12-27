@@ -796,6 +796,11 @@ writeFileSync(
   `${site}margins.swf`,
   bare(abcs.get("MarginsTest") as Uint8Array, 1, "MarginsTest", 100, 100),
 );
+// The same on a stage larger than a canvas may be.
+writeFileSync(
+  `${site}huge.swf`,
+  bare(abcs.get("MarginsTest") as Uint8Array, 1, "MarginsTest", 50_000, 50_000),
+);
 // The same on a frame that starts at (30, 20), not (0, 0).
 writeFileSync(
   `${site}origin.swf`,
@@ -2503,6 +2508,18 @@ check(
       "yellow 30,20 30,20",
       "red -20,70 -20,70",
     ]);
+    await call(evaluate, "marginsDestroy()");
+  },
+);
+
+// A canvas of the whole stage first, resized before anything drew on it, took its memory all the same.
+check(
+  "a canvas is as large as it is shown from the start, whatever the stage",
+  async (evaluate) => {
+    const [width, height] = await call<number[]>(evaluate, 'largestCanvas("/web-test/huge.swf")');
+    const shown = await call<number[]>(evaluate, "marginsCanvas()");
+    assert.deepEqual([width, height], shown);
+    assert.ok(width <= 4096 && height <= 4096, `${width}x${height}`);
     await call(evaluate, "marginsDestroy()");
   },
 );

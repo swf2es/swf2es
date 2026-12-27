@@ -1353,6 +1353,32 @@ async function marginsPlayer(salign: string, src = "/web-test/margins.swf") {
   return [box.left, box.top, ...(element("margins").stageSize() as number[])];
 }
 
+/** The largest width and height a canvas is given from here until `src` plays in the player above. */
+async function largestCanvas(src: string) {
+  const { prototype } = HTMLCanvasElement;
+  const largest = { width: 0, height: 0 };
+  const kept = (["width", "height"] as const).map((side) => {
+    const own = Object.getOwnPropertyDescriptor(prototype, side) as PropertyDescriptor;
+    Object.defineProperty(prototype, side, {
+      ...own,
+      set(value: number) {
+        largest[side] = Math.max(largest[side], value);
+        own.set?.call(this, value);
+      },
+    });
+    return [side, own] as const;
+  });
+  try {
+    await marginsPlayer("", src);
+  } finally {
+    for (const [side, own] of kept) {
+      Object.defineProperty(prototype, side, own);
+    }
+  }
+
+  return [largest.width, largest.height];
+}
+
 /** A player of `src` at the page's top left, over the other elements; where it is. */
 async function scriptFreePlayer(src: string) {
   document.getElementById("script-free")?.remove();
@@ -1640,6 +1666,11 @@ Object.assign(globalThis, {
     return true;
   },
   marginsPlayer,
+  largestCanvas,
+  marginsCanvas: () => {
+    const canvas = element("margins").shadowRoot?.querySelector("canvas");
+    return [canvas?.width, canvas?.height];
+  },
   marginsLog: () => element("margins").takeLog(),
   marginsDestroy: () => {
     element("margins").destroy();

@@ -292,6 +292,21 @@ test("an entry names its texture and sampler, none by default", () => {
   assert.deepEqual([scene.texture[1], scene.sampler[1]], [7, 3]);
 });
 
+test("draws that erase run apart from those over what is there", () => {
+  const scene = new SceneList();
+  const commands = new Commands();
+  for (const mode of [NORMAL, NORMAL, ERASE, ERASE, NORMAL]) {
+    scene.draw(0, 0, mode);
+  }
+
+  plan(scene, 0, commands);
+  assert.deepEqual(ops(commands).slice(1), [
+    [RUN, 0, 2, NORMAL],
+    [RUN, 2, 2, ERASE],
+    [RUN, 4, 1, NORMAL],
+  ]);
+});
+
 test("a mask's own draws go to the stencil, and what it masks runs between its push and pop", () => {
   const scene = new SceneList();
   scene.draw(0, 0, 0);

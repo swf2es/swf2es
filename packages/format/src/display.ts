@@ -62,6 +62,7 @@ export interface Place {
   blendMode: number | null;
   cacheAsBitmap: boolean | null;
   visible: boolean | null;
+  /** 0xAARRGGBB. Flash Player takes any alpha but 0 as opaque, and 0 as no background. */
   opaqueBackground: number | null;
   /** The filter list's bytes, undecoded; null without one. */
   filters: Uint8Array | null;
@@ -243,9 +244,8 @@ function parsePlace(bytes: Uint8Array, tag: Tag): { place: Place; clipActions: n
 
   // The background follows its own flag, not HasVisible as SWF19 lays it out.
   if (flags2 & 0x40) {
-    const a = r.u8();
     const rgb = (r.u8() << 16) | (r.u8() << 8) | r.u8();
-    place.opaqueBackground = ((a << 24) | rgb) >>> 0;
+    place.opaqueBackground = ((r.u8() << 24) | rgb) >>> 0;
   }
 
   const clipActions = flags & 0x80 && r.pos < r.end ? r.pos : -1;
