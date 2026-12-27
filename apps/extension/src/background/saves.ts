@@ -1,5 +1,6 @@
 // Saves (Flash's local SharedObjects) in the extension's own IndexedDB, where no page's process
 // reaches: by the origin of the movie, as a browser keeps a site's own.
+import { database, done, written } from "../shared/database.ts";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 
 /** Of all sites: far more than anyone plays, and what a disk can spare for sites that fill it. */
@@ -9,28 +10,7 @@ const SAVES = "saves";
 /** How much each origin has saved. */
 const SIZES = "sizes";
 
-const done = <T>(request: IDBRequest<T>) =>
-  new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-
-let opened: Promise<IDBDatabase> | null = null;
-
-function open(): Promise<IDBDatabase> {
-  opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("saves", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(SAVES);
-      request.result.createObjectStore(SIZES);
-    };
-    done(request).then(resolve, (error) => {
-      opened = null;
-      reject(error);
-    });
-  });
-  return opened;
-}
+const open = database("saves", [SAVES, SIZES]);
 
 export async function readSaves(origin: string): Promise<[key: string, bytes: Uint8Array][]> {
   const store = (await open()).transaction(SAVES).objectStore(SAVES);
@@ -46,10 +26,7 @@ export async function writeSave(
   bytes: Uint8Array | null,
 ): Promise<void> {
   const transaction = (await open()).transaction([SAVES, SIZES], "readwrite");
-  const written = new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error("no room left"));
-  });
+  const kept = written(transaction);
   const saves = transaction.objectStore(SAVES);
   const sizes = transaction.objectStore(SIZES);
   const at = [origin, key];
@@ -62,7 +39,7 @@ export async function writeSave(
   const total = all.reduce((sum, size) => sum + size, 0);
   if (more > 0 && (used + more > SITE_QUOTA || total + more > QUOTA)) {
     transaction.abort();
-    return written;
+    return kept;
   }
 
   if (bytes) {
@@ -72,5 +49,5 @@ export async function writeSave(
   }
 
   sizes.put(used + more, origin);
-  return written;
+  return kept;
 }

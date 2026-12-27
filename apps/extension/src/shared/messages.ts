@@ -30,6 +30,16 @@ export interface Answers {
   grants: boolean;
 }
 
+/** Bytes to a message, of which Chrome takes 64 MB: a multiple of 3, though each is decoded by itself. */
+const PIECE = 3 * 1024 * 1024;
+
+/** `bytes` as base64, in as many messages as they need. */
+export function* pieces(bytes: Uint8Array): Generator<string> {
+  for (let at = 0; at < bytes.length; at += PIECE) {
+    yield bytes.subarray(at, at + PIECE).toBase64();
+  }
+}
+
 export async function askWorker<T extends Question>(question: T): Promise<Answers[T["kind"]]> {
   const { value, error } = await chrome.runtime.sendMessage(question);
   if (error) {

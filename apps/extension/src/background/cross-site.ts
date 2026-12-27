@@ -27,16 +27,16 @@ import {
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
+import { pieces } from "../shared/messages.ts";
 import { NOBODY, originOf } from "../shared/served.ts";
 import { publicUrl, Refused } from "./addresses.ts";
 import { hasMovie, movieOrigin, noteMovie } from "./movies.ts";
+import { onPort, stayAwake } from "./ports.ts";
 
 /** How many sites' policy files are kept. */
 const MAX_POLICIES = 512;
 const POLICY_DEADLINE = 10_000;
 const POLICY_KEPT = 300_000;
-/** Bytes to a message; a multiple of 3, though each is decoded by itself. */
-const CHUNK = 3 * 1024 * 1024;
 
 /** Whether Chrome knows targetAddressSpace: one that does not would ignore it and reach anywhere. */
 const holdsToPublic = (() => {
@@ -213,8 +213,8 @@ async function serve(
     const start: number[] = [];
     await read(response, (bytes) => {
       start.push(...bytes.subarray(0, 3 - start.length));
-      for (let at = 0; at < bytes.length; at += CHUNK) {
-        answer({ kind: "chunk", bytes: bytes.subarray(at, at + CHUNK).toBase64() });
+      for (const piece of pieces(bytes)) {
+        answer({ kind: "chunk", bytes: piece });
       }
     });
     // Else a page's process could be any site that serves a text, by having it asked for as a movie.
@@ -235,17 +235,7 @@ async function serve(
 }
 
 export function serveCrossSite(): void {
-  chrome.runtime.onConnect.addListener((port) => {
-    const { sender } = port;
-    if (port.name !== CROSS_SITE_PORT) {
-      return;
-    }
-
-    if (sender?.id !== chrome.runtime.id || !sender.tab) {
-      port.disconnect();
-      return;
-    }
-
+  onPort(CROSS_SITE_PORT, (port, sender) => {
     const closed = new AbortController();
     port.onDisconnect.addListener(() => closed.abort());
     const answer = (message: CrossSiteAnswer) => {
@@ -261,8 +251,7 @@ export function serveCrossSite(): void {
 
       asked = true;
       const signal = withDeadline(closed.signal);
-      // Chrome stops a worker 30 s after its last event or call, a slow server's answer or not.
-      const awake = setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
+      const sleep = stayAwake();
       let sent = false;
       try {
         await serve(request, sender, signal, answer, () => {
@@ -272,7 +261,7 @@ export function serveCrossSite(): void {
         const message = error instanceof Refused ? error.message : String(error);
         answer({ kind: "error", error: message, sent });
       } finally {
-        clearInterval(awake);
+        sleep();
       }
     });
   });
