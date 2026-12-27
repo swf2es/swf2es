@@ -144,6 +144,15 @@ async function judgeOne(url: URL, origin: string | null, request: CrossSiteReque
 const customHeaders = (request: CrossSiteRequest) =>
   request.headers.map(([name]) => name.toLowerCase()).filter((name) => name !== "content-type");
 
+/** Whether SWFs from `to` may read all of the site at `origin`, by its crossdomain.xml. */
+export async function grants(origin: string | null, to: string): Promise<boolean> {
+  const site = origin === null ? null : URL.parse(origin);
+  return (
+    site !== null &&
+    allowsAccess(await sitePolicies(site, [], policyAt), requesterOf(URL.parse(to)), site)
+  );
+}
+
 async function serve(
   request: CrossSiteRequest,
   sender: chrome.runtime.MessageSender,

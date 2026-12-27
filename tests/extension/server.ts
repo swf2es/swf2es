@@ -8,6 +8,7 @@ import { detection } from "../web/detection.ts";
 import {
   child,
   hoarder,
+  keeper,
   loader,
   main,
   opener,
@@ -15,6 +16,7 @@ import {
   postOpener,
   reader,
   sound,
+  teller,
 } from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
@@ -49,6 +51,10 @@ const read = (movie: string, vars: string): Page => [
 
 const loads = (child: string): Page => [
   embed("/media/loader.swf", `flashvars="child=${encodeURIComponent(child)}"`),
+];
+
+const keeps = (first: string, child: string): Page => [
+  embed("/media/keeper.swf", `flashvars="first=${first}&amp;child=${encodeURIComponent(child)}"`),
 ];
 
 const pages = ({
@@ -144,6 +150,14 @@ const pages = ({
   "read-own-json": read("/json/reader.swf", "/vars.txt"),
   "read-own-json-child": loads(`/json/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`),
   "read-its-own-json": read(`${closed}/json/reader.swf`, `${closed}/vars.txt`),
+  // The page's movie, which reads its save or its site's data, and one of another site's beside it.
+  ...Object.fromEntries(
+    ["save", "data", "child"].flatMap((first) => [
+      [`keeps-${first}`, keeps(first, `${closed}/media/teller.swf?to=${closed}/told.swf`)],
+      // On granting.test, whose policy file lets page.test read it.
+      [`keeps-${first}-granted`, keeps(first, `${page}/media/teller.swf?to=${page}/told.swf`)],
+    ]),
+  ),
   // A movie of another site is that site's, wherever it is shown.
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
@@ -236,6 +250,8 @@ export function serve(
   const movies: Record<string, Buffer> = {
     "media/reader.swf": reader,
     "media/loader.swf": loader,
+    "media/keeper.swf": keeper,
+    "media/teller.swf": teller,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
     "media/poster.swf": poster,
@@ -289,9 +305,11 @@ export function serve(
       };
       response.on("drain", go);
       go();
+    } else if (name === "slow/vars.txt") {
+      setTimeout(() => send("text/plain", "ok=1"), 1500);
     } else if (name === "vars.txt") {
       send("text/plain", "next=/got.swf&ok=1");
-    } else if (name === "got.swf") {
+    } else if (name === "got.swf" || name === "told.swf") {
       send(FLASH, child);
     } else if (name === "to-closed" || name === "to-local") {
       response

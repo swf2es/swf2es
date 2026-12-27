@@ -64,6 +64,42 @@ export const reader = movie(
   read.load(vars);`,
 );
 
+/**
+ * Reads what its FlashVars' `first` tells, its "save" or its site's "data", then loads the SWF
+ * `child` names. A little later it reads both, and loads child.swf?data=(what it read)&saved=(what
+ * SharedObject.flush() said).
+ */
+export const keeper = movie(
+  `var secret = "";
+  var so;
+  function reads(then) {
+    var got = new LoadVars();
+    got.onLoad = function(ok) { _level0.secret += ok ? got.ok : ""; then(ok); };
+    got.load("/vars.txt");
+  }
+  function save() {
+    so = SharedObject.getLocal("kept");
+    _level0.secret += so.data.n;
+    so.data.n = (so.data.n || 0) + 1;
+    return so.flush();
+  }
+  function next() { loadMovieNum(child, 1); }
+  if (first == "save") { save(); next(); }
+  if (first == "data") { reads(next); }
+  if (first == "child") { next(); }
+  var waited = 0;
+  onEnterFrame = function() {
+    waited = waited + 1;
+    if (waited == 30) {
+      reads(function(ok) { loadMovieNum("child.swf?data=" + ok + "&saved=" + save(), 2); });
+    }
+  };`,
+  ...orange,
+);
+
+/** Tells what the keeper it was loaded by has read, by loading told.swf?(that) from its own site. */
+export const teller = movie(`loadMovieNum(to + "?" + _level0.secret, 3);`);
+
 /** Opens a page and loads child.swf at each press. */
 export const opener = movie(
   `onMouseDown = function() { this.getURL("/opened", "_blank"); loadMovieNum("child.swf", 1); };`,

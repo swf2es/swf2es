@@ -8,6 +8,7 @@ import {
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
+import { askWorker } from "../shared/messages.ts";
 import { isSwf, NOBODY, originOf } from "../shared/served.ts";
 
 /** What the player's host answers, as the port takes it, and always with the address it came from. */
@@ -16,6 +17,8 @@ export interface LoadResult extends FetchResult {
   bytes: Uint8Array<ArrayBuffer> | null;
   /** Whose it is, if it is a SWF: an origin, or NOBODY. */
   origin: string;
+  /** Whether it is a SWF that the movie's saves are to be kept from. */
+  isStrange?: boolean;
 }
 
 class CrossSiteError extends Error {
@@ -60,6 +63,10 @@ export class Loader {
   #site: string | null = null;
   /** Where else SWFs it loaded came from: any of them may be the one that asks. */
   readonly #otherOrigins = new Set<string>();
+  /** Whether the movie has read its saves, or data that was asked for with the user's cookies. */
+  #hasSecrets = false;
+  /** Whether it shares its memory with a SWF that its site does not let read it. */
+  #isShared = false;
   /**
    * The movie's address for the player. Bytes a page gave are at the page's, without a query,
    * which would be FlashVars: saves are found by it, and a blob: URL is another at each visit.
@@ -83,12 +90,17 @@ export class Loader {
 
   /** Whether the movie may read and keep saves. A page that is sandboxed leaves it no storage. */
   get hasSaves(): boolean {
-    return this.#site !== null && PAGE !== NOBODY;
+    return this.#site !== null && PAGE !== NOBODY && !this.#isShared;
   }
 
-  /** Whether all that plays is the page's own site's, and may ask as the page would. */
+  /** Told before the movie is given the first of them. */
+  readSaves(): void {
+    this.#hasSecrets = true;
+  }
+
+  /** Whether all that plays may read the page's own site, and so may ask it with the user's cookies. */
   get #asUser(): boolean {
-    return this.#movieOrigin === PAGE && this.#otherOrigins.size === 0;
+    return this.#movieOrigin === PAGE && !this.#isShared;
   }
 
   async load(asked: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
@@ -104,6 +116,7 @@ export class Loader {
       this.#at = null;
     }
 
+    const isUsersData = purpose === "data" && at === PAGE && this.#asUser;
     const result = await this.#load(request, protocol, at, signal);
     const { origin: from } = result;
     if (isMovie) {
@@ -114,11 +127,46 @@ export class Loader {
         result.url = this.src;
         this.#site = PAGE;
       }
-    } else if (from !== this.#movieOrigin && isSwf(result.bytes ?? [])) {
-      this.#otherOrigins.add(from);
+    } else if (isUsersData) {
+      if (this.#isShared) {
+        throw new Error("another site's SWF came in before it");
+      }
+
+      this.#hasSecrets = true;
+    } else if (purpose === "content" && from !== this.#site && isSwf(result.bytes ?? [])) {
+      await this.#letIn(result);
     }
 
     return result;
+  }
+
+  /**
+   * Lets another site's SWF in with the movie. Flash kept the two apart; here they share one
+   * player's memory, so what the movie's site gives this user alone and such a SWF are not both
+   * let in, whichever comes first, but where that site lets the SWF's read it anyway.
+   */
+  async #letIn(swf: LoadResult): Promise<void> {
+    const isGranted =
+      this.#isShared ||
+      this.#site === null ||
+      (await askWorker({ kind: "grants", player: this.player, to: swf.origin }).catch(() => false));
+    if (!isGranted) {
+      const why = `it is not of ${this.#site}, whose crossdomain.xml does not let it read that site`;
+      if (this.#hasSecrets) {
+        console.warn(
+          `swf2es: ${swf.url} was not loaded: ${why}, and the movie has read its saves or data of the user's`,
+        );
+        throw new Error("a SWF that the movie's site does not let read it");
+      }
+
+      console.warn(
+        `swf2es: ${swf.url}: ${why}, so the movie has no saves and no cookies from here on`,
+      );
+      this.#isShared = true;
+      swf.isStrange = true;
+    }
+
+    this.#otherOrigins.add(swf.origin);
   }
 
   async #load(
@@ -171,7 +219,8 @@ export class Loader {
       // What Flash's rules refuse, a site may still allow this page by CORS, which the browser
       // checks. That is the page's to use: not another site's SWF's. Nothing is asked for twice.
       const isSent = !(error instanceof CrossSiteError) || error.sent;
-      if (!asPage || toPage || isSent || signal.aborted) {
+      const isPages = asPage && this.#otherOrigins.size === 0;
+      if (!isPages || toPage || isSent || signal.aborted) {
         throw error;
       }
 

@@ -15,7 +15,8 @@ type Told =
       kind?: undefined;
       id: number;
       error?: string;
-      result?: FetchResult;
+      /** `isStrange`: a SWF that the movie's saves are to be kept from. */
+      result?: FetchResult & { isStrange?: boolean };
       saves?: [string, Uint8Array][];
     };
 
@@ -47,8 +48,10 @@ const waiting = new Map<
   number,
   { resolve(result: FetchResult): void; reject(reason: unknown): void }
 >();
-/** The movie's saves; null where it has none. */
+/** The movie's saves; null where it has none, or no more. */
 let saves: Map<string, Uint8Array> | null = null;
+/** Whether the SWF was given any of them, or told that there is none. */
+let isRead = false;
 
 const tell = (message: object) => port?.postMessage(message);
 
@@ -70,6 +73,11 @@ const load: FetchHost = (request, signal) =>
 function opened(): Map<string, Uint8Array> {
   if (!saves) {
     throw new Error("no saves are kept for this SWF");
+  }
+
+  if (!isRead) {
+    isRead = true;
+    tell({ kind: "reads-saves" });
   }
 
   return saves;
@@ -153,6 +161,16 @@ function receive({ data }: MessageEvent<Told>): void {
 
   const request = waiting.get(data.id);
   waiting.delete(data.id);
+  if (data.result?.isStrange && isRead) {
+    // The movie read them as this was on its way.
+    request?.reject(new Error("a SWF that the movie's site does not let read it"));
+    return;
+  }
+
+  if (data.result?.isStrange) {
+    saves = null;
+  }
+
   if (data.result) {
     request?.resolve(data.result);
   } else {

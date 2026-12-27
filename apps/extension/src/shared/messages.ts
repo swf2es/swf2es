@@ -19,12 +19,15 @@ export type Question =
   /** The saves of the site of the movie that one of its players has: [key, bytes][]. */
   | { kind: "saves"; player: number }
   /** To keep one of those, or none where `bytes` is null: null, or why it was not. */
-  | { kind: "save"; player: number; key: string; bytes: string | null };
+  | { kind: "save"; player: number; key: string; bytes: string | null }
+  /** Whether that site's crossdomain.xml lets SWFs from `to` read it. */
+  | { kind: "grants"; player: number; to: string };
 
 export interface Answers {
   wanted: Wanted;
   saves: [key: string, bytes: string][];
   save: string | null;
+  grants: boolean;
 }
 
 export async function askWorker<T extends Question>(question: T): Promise<Answers[T["kind"]]> {

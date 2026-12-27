@@ -10,7 +10,7 @@ import {
   type Wanted,
 } from "../shared/messages.ts";
 import { onSettingsChanged, readSettings, siteOf } from "../shared/settings.ts";
-import { serveCrossSite } from "./cross-site.ts";
+import { grants, serveCrossSite } from "./cross-site.ts";
 import { forgetClosedTabs, movieOrigin } from "./movies.ts";
 import { readSaves, writeSave } from "./saves.ts";
 
@@ -104,6 +104,8 @@ async function answerTo(
   switch (question.kind) {
     case "wanted":
       return wantedIn(sender);
+    case "grants":
+      return grants(await movieOrigin(sender, question.player), question.to);
     case "saves": {
       const origin = await savesOf(sender, question.player);
       const saves = origin === null ? [] : await readSaves(origin);

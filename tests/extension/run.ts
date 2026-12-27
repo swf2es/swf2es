@@ -577,6 +577,60 @@ if (group === "flash") {
     const [key] = await until("a save", async () => (await saves())[0]);
     assert.match(key, /^http:\/\/closed\.test:\d+\|/);
   });
+  /** What another site's SWF beside the page's movie told, and what the movie could do after it. */
+  const beside = async (name: string, site?: string) => {
+    await open(name, site);
+    const after = await until("what the movie read at last", childRequest);
+    return {
+      loaded: requests.some((r) => r.path === "/media/teller.swf"),
+      told: requests.find((r) => r.path === "/told.swf")?.query,
+      cookies: requests.filter((r) => r.path === "/vars.txt").map((r) => r.cookie !== ""),
+      after: after.query,
+    };
+  };
+  await test("another site's SWF is not let in with a movie that has read its saves or its site's data", async () => {
+    await forget();
+    const warnings: string[] = [];
+    page.on("console", (message) => warnings.push(message.text()));
+    for (const first of ["save", "data"]) {
+      assert.deepEqual(await beside(`keeps-${first}`), {
+        loaded: true,
+        told: undefined,
+        cookies: first === "save" ? [true] : [true, true],
+        after: "?data=true&saved=true",
+      });
+      await until("the page's console to tell", () =>
+        warnings.some((text) => /teller\.swf.* was not loaded: .*crossdomain\.xml/.test(text)),
+      );
+      warnings.length = 0;
+    }
+  });
+  await test("one that came first leaves the movie without saves and cookies", async () => {
+    await forget();
+    assert.deepEqual(await beside("keeps-child"), {
+      loaded: true,
+      told: "",
+      // Whichever of the two asks, their sites must both be let read what it asks for.
+      cookies: [],
+      after: "?data=false&saved=false",
+    });
+    assert.deepEqual(await saves(), []);
+  });
+  await test("one that the movie's site lets read it is as one of its own", async () => {
+    await forget();
+    for (const [first, told] of [
+      ["save", "?undefined"],
+      ["data", "?1"],
+      ["child", ""],
+    ]) {
+      assert.deepEqual(await beside(`keeps-${first}-granted`, `granting.test:${PORT}`), {
+        loaded: true,
+        told,
+        cookies: first === "data" ? [true, true] : [true],
+        after: "?data=true&saved=true",
+      });
+    }
+  });
   await test("a page cannot reach the player's frame", async () => {
     await plays("hostile");
     assert.deepEqual(
@@ -843,6 +897,29 @@ if (group === "flash") {
     const movie = await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
     assert.deepEqual(movie.saves, ["a"]);
     await forget();
+  });
+  await test("and no SWF of another site once it has read them, nor one with what the user's cookies open", async () => {
+    const strange = { url: `${there}/media/child.swf`, purpose: "content" };
+    const begin = async () => {
+      await takeOver("embed");
+      await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    };
+    await begin();
+    await tell({ kind: "reads-saves" });
+    assert.match((await ask(strange)).error ?? "", /does not let read/);
+    // Data that was asked for with the cookies before it came is withheld after.
+    await begin();
+    const [slow, its] = await Promise.all([
+      ask({ url: `${here}/slow/vars.txt`, purpose: "data" }),
+      ask(strange),
+    ]);
+    assert.equal(its.read, true);
+    assert.equal(requests.find((r) => r.path === "/slow/vars.txt")?.cookie, "session=secret");
+    assert.equal(slow.read, false);
+    assert.match(slow.error ?? "", /came in before it/);
+    await tell({ kind: "save", key: "a", bytes: new Uint8Array(3) });
+    await sleep(300);
+    assert.deepEqual(await saves(), []);
   });
   await test("and has no more room for them than an honest one", async () => {
     await takeOver("embed");

@@ -10,6 +10,8 @@ type FrameMessage =
   | { kind: "load"; id: number; request: FetchRequest }
   | { kind: "abort"; id: number }
   | { kind: "policy"; url: string }
+  /** Told before the SWF is given the first of its saves. */
+  | { kind: "reads-saves" }
   | { kind: "save"; key: string; bytes: Uint8Array | null }
   | { kind: "failed"; error: string };
 
@@ -133,6 +135,9 @@ function serve(port: MessagePort, given: Record<string, string>): void {
         if (loader.policyFiles.size < MAX_POLICY_FILES) {
           loader.policyFiles.add(data.url);
         }
+        break;
+      case "reads-saves":
+        loader.readSaves();
         break;
       case "save":
         if (loader.hasSaves) {
