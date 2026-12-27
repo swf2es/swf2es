@@ -62,8 +62,13 @@ const compiler = rspack([
     externals: { "@swf2es/web": "module ../swf2es/swf2es.js" },
     plugins: [
       new rspack.CopyRspackPlugin({
+        // `minimized` keeps Rspack from making its own of a style sheet or of the browser build.
         patterns: [
-          { from: "static", globOptions: { ignore: ["**/manifest.json"] } },
+          {
+            from: "static",
+            globOptions: { ignore: ["**/manifest.json"] },
+            info: { minimized: true },
+          },
           { from: "static/manifest.json", transform: manifest },
           {
             from: `${browserBuild}dist`,

@@ -88,7 +88,11 @@ async function start(attributes: Record<string, string>): Promise<void> {
   } catch (error) {
     document.documentElement.dataset.state = "failed";
     const message = document.createElement("p");
-    message.textContent = `swf2es could not play ${src}: ${error instanceof Error ? error.message : error}`;
+    const what = document.createElement("b");
+    what.textContent = "swf2es could not play this SWF";
+    const why = document.createElement("small");
+    why.textContent = `${src}: ${error instanceof Error ? error.message : error}`;
+    message.append(what, why);
     player.replaceWith(message);
     tell({ kind: "failed", error: String(error) });
   }

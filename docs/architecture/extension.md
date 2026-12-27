@@ -150,6 +150,14 @@ that took 38 seconds to answer.
 - Content scripts read `chrome.storage.local`, so a page that took over its
   own renderer process could read every site's saves.
 
+## Its looks
+
+The popup, and what a frame says of a SWF that cannot be played, wear the
+website's colours, switches and buttons, light or dark as the browser is,
+in the reader's own Inter or the system's font: `static/player/colors.css`
+has the site's variables, copied, as no app uses another's files, and a unit
+test holds them, the logo and the contrast of text on them.
+
 ## Building it
 
 `apps/extension/build.ts` bundles the scripts by Rspack, as the browser build

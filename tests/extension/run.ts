@@ -319,6 +319,14 @@ if (group === "flash") {
   await test("a movie at a local address is not loaded", async () => {
     await open("other-site-local");
     assert.equal(await until("an answer", state), "failed");
+    const told = await playerFrame()?.evaluate(() => {
+      const message = document.querySelector("p");
+      return [
+        message?.innerText.split("\n")[0],
+        message && getComputedStyle(message).backgroundColor,
+      ];
+    });
+    assert.deepEqual(told, ["swf2es could not play this SWF", "rgb(246, 247, 250)"]);
     assert.equal(
       askedOf("local.test", "/media/movie.swf").filter((r) => r.mode !== "cors").length,
       0,

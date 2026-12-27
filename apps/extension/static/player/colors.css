@@ -1,0 +1,19 @@
+/*
+ * The website's colours, by its names: apps/site/astro/styles/site.css has them, its light theme
+ * first here and its dark one second. They are copied, as an app uses no other app's files;
+ * tests/unit/extension/looks.test.ts holds them to the site's.
+ */
+:root {
+  --swf2es-text: light-dark(#0e1220, #f4f5f7);
+  --swf2es-muted: light-dark(#5a6073, #a3a8b3);
+  --swf2es-line: light-dark(#e7e9ef, #1c1e25);
+  --swf2es-edge: light-dark(#cfd4e0, #2a2d36);
+  --swf2es-bg: light-dark(#fdfdfe, #0d0e12);
+  --swf2es-panel: light-dark(#f6f7fa, #121318);
+  --swf2es-card: light-dark(#fff, #14151a);
+  --swf2es-link: light-dark(#1f5fbf, #6e9bff);
+  --swf2es-button: #1f5fbf;
+  --swf2es-button-hover: #2a6fd6;
+  /* A switch that is on: Starlight's --sl-color-text-accent, the accent by day, its high by night. */
+  --swf2es-on: light-dark(#1f5fbf, #b4cbff);
+}
