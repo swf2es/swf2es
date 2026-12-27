@@ -287,8 +287,8 @@ node tests/site/run.ts [--serve]   # the built site in Chrome under SITE_BASE (/
                               # checks, and every page and link of the guide; or served to look
                               # at (part of pnpm test)
 pnpm --filter @swf2es/extension build | dev   # the Chrome extension (apps/extension) into its
-                              # dist/extension, to load unpacked; dev reloads it as its sources
-                              # change (after pnpm build)
+                              # dist/extension, to load unpacked; dev builds it again as its
+                              # sources change (after pnpm build)
 node tests/extension/run.ts [group...]   # the built extension in Chrome on pages with Flash tags,
                               # with Ruffle and across sites (part of pnpm test, which builds it
                               # first)

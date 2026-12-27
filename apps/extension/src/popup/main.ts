@@ -1,5 +1,5 @@
-import { find } from "../shared/dom";
-import { readSettings, type Settings, writeSettings } from "../shared/settings";
+import { find } from "../shared/dom.ts";
+import { readSettings, type Settings, writeSettings } from "../shared/settings.ts";
 
 const reload = find<HTMLButtonElement>("#reload");
 const settings = await readSettings();

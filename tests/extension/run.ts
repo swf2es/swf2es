@@ -82,7 +82,7 @@ const registered = () =>
 /** Turns the switches in the popup itself. */
 async function choose(flash: boolean, ruffle: boolean): Promise<void> {
   const popup = await context.newPage();
-  await popup.goto(`chrome-extension://${id}/src/popup/index.html`);
+  await popup.goto(`chrome-extension://${id}/popup/index.html`);
   for (const [name, on] of Object.entries({ flash, ruffle })) {
     const box = popup.locator(`input[name=${name}]`);
     await sleep(100);

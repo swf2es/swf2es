@@ -1,8 +1,6 @@
 // Runs among the page's scripts (MAIN world) while "Replace Ruffle" is on. A page that calls
 // player.load(...) names its SWF nowhere in the document, so this notes on the element what Ruffle
 // was asked to play and leaves Ruffle idle; the content script then swaps the element.
-//
-// Not bundled, as it is no module: prepare.ts strips its types. So it neither imports nor exports.
 (() => {
   type Options = Record<string, unknown> & {
     url?: string;

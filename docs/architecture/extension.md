@@ -118,13 +118,16 @@ that took 38 seconds to answer.
 
 ## Building it
 
-Vite and CRXJS bundle the popup, the content script and the worker, and
-reload them in development. CRXJS would serve the frame's page from its dev
-server, which a sandboxed frame cannot reach, and a page script may not be a
-module, so both are plain files: `prepare.ts` strips their types and puts
-them with the browser build of `packages/swf2es` in `dist/public`, which
-Vite copies as it is. `vite.config.ts` adds the sandboxed page to the
-manifest once CRXJS is done with it.
+`apps/extension/build.ts` bundles the scripts by Rspack, as the browser build
+is (`packages/swf2es/build.ts`), into `dist/extension`: the worker, the
+content script and `page/ruffle.js` as classic scripts, as a script run among
+a page's own may not be a module, the popup's and the frame's as modules.
+`static/` is copied as it is, `manifest.json` among it, which is given the
+package's version, and so is the browser build without its source maps, as
+`swf2es/`: Manifest V3 has everything a player may load ship with it.
+`--watch` makes the same build again and again. There is no development build
+with looser settings, a server's address or a wider content security policy
+among them, that could be shipped by mistake.
 
 `tests/extension` plays pages in the forms sites have in the pinned Chrome,
 as several sites: `*.test` names this machine, and

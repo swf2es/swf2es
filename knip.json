@@ -16,7 +16,7 @@
     },
     "apps/extension": {
       "entry": [
-        "manifest.config.ts",
+        "build.ts",
         "src/background/main.ts",
         "src/content/main.ts",
         "src/page/ruffle.ts",

@@ -1,8 +1,8 @@
 // Runs beside every page, where its scripts cannot reach: finds Flash, now and as the page
 // changes, and puts our player in its place. It stays small: only a player's frame loads swf2es.
-import { onSettingsChanged, readSettings, type Settings } from "../shared/settings";
-import { replace } from "./player";
-import { flashTag, RUFFLE_MARK, rufflePlayer } from "./tags";
+import { onSettingsChanged, readSettings, type Settings } from "../shared/settings.ts";
+import { replace } from "./player.ts";
+import { flashTag, RUFFLE_MARK, rufflePlayer } from "./tags.ts";
 
 let settings: Settings = { flash: false, ruffle: false };
 

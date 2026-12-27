@@ -6,17 +6,17 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build"
+    "build": "node build.ts",
+    "dev": "node build.ts --watch"
   },
   "dependencies": {
+    "@swf2es/player": "workspace:*",
     "@swf2es/player-hosts": "workspace:*",
     "@swf2es/web": "workspace:*",
     "swf2es": "workspace:*"
   },
   "devDependencies": {
-    "@crxjs/vite-plugin": "2.7.1",
-    "@types/chrome": "0.1.43",
-    "vite": "8.4.6"
+    "@rspack/core": "2.3.1",
+    "@types/chrome": "0.1.43"
   }
 }

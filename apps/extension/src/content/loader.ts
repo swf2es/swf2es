@@ -5,7 +5,7 @@ import {
   CROSS_SITE_PORT,
   type CrossSiteAnswer,
   type CrossSiteRequest,
-} from "../shared/cross-site";
+} from "../shared/cross-site.ts";
 
 export interface LoadRequest {
   url: string;

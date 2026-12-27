@@ -1,7 +1,7 @@
 // Puts the sandboxed player frame in an element's place and serves what the frame asks for.
-import { Loader, type LoadRequest } from "./loader";
-import { readSaves, type Saves, writeSave } from "./saves";
-import { type Attributes, KEPT } from "./tags";
+import { Loader, type LoadRequest } from "./loader.ts";
+import { readSaves, type Saves, writeSave } from "./saves.ts";
+import { type Attributes, KEPT } from "./tags.ts";
 
 type FrameMessage =
   | { kind: "load"; id: number; request: LoadRequest }

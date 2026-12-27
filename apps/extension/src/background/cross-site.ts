@@ -21,8 +21,8 @@ import {
   CROSS_SITE_PORT,
   type CrossSiteAnswer,
   type CrossSiteRequest,
-} from "../shared/cross-site";
-import { publicUrl, Refused } from "./addresses";
+} from "../shared/cross-site.ts";
+import { publicUrl, Refused } from "./addresses.ts";
 
 const MAX_RESPONSE = 128 * 1024 * 1024;
 const MAX_POLICY = 1024 * 1024;

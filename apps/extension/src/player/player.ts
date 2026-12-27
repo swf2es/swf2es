@@ -3,8 +3,8 @@
 // Any page may open this file in a frame of its own. That is harmless while it only plays what it
 // is given: keep it so.
 //
-// Not bundled: prepare.ts strips its types and puts it beside player.html.
-import { configure, type Swf2esPlayerElement } from "../swf2es/swf2es.js";
+// @swf2es/web is the browser build's here, beside this file's folder (build.ts).
+import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 
 type Config = Parameters<typeof configure>[0];
 type LoadFile = NonNullable<Config["fetch"]>;

@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "swf2es",
+  "minimum_chrome_version": "142",
+  "icons": { "128": "icon.png" },
+  "action": { "default_icon": { "128": "icon.png" }, "default_popup": "popup/index.html" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "js": ["content.js"],
+      "matches": ["http://*/*", "https://*/*"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "sandbox": { "pages": ["player/player.html"] },
+  "content_security_policy": {
+    "sandbox": "sandbox allow-scripts allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-forms; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:"
+  },
+  "web_accessible_resources": [
+    { "resources": ["player/*", "swf2es/*"], "matches": ["http://*/*", "https://*/*"] }
+  ]
+}

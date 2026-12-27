@@ -46,10 +46,11 @@ node tests/extension/run.ts sites       # one group of them, once built
 node tests/extension/server.ts [movie.swf]   # the test pages, to look at yourself
 ```
 
-With `dev` running, the popup, the content script and the background worker
-update as you save (Vite, with CRXJS). `static/`, `src/player` and
-`src/page` are gathered when it starts: restart it after a change there. The
-dev server is on port 5188.
+`dev` builds `dist/extension` again as its sources change, the same as
+`build` does: there is no development build with looser settings. Reload the
+extension at `chrome://extensions` and then the page to see a change. The
+player is the browser build of `packages/swf2es`, copied when the build
+starts and when that changes: `pnpm build` makes it.
 
 | | |
 | --- | --- |
@@ -58,7 +59,8 @@ dev server is on port 5188.
 | `src/background` | loads from other sites, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
 | `src/popup` | the popup |
-| `prepare.ts` | gathers what Vite serves as plain files, the browser build among it |
+| `static` | copied as it is: the manifest, the icon, the pages and their styles |
+| `build.ts` | puts it all together, with the browser build, by Rspack |
 
 How it holds together, and what each part may be trusted with, is in
 [docs/architecture/extension.md](../../docs/architecture/extension.md).
