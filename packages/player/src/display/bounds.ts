@@ -11,6 +11,7 @@ import {
   pickWork,
   ShapeObject,
   StaticTextObject,
+  sinCos,
   TextObject,
   VideoObject,
 } from "./display.js";
@@ -59,6 +60,19 @@ import { TagShape } from "./tag-shapes.js";
 import { misses, testChecks } from "./test-bounds.js";
 import { TextLineObject } from "./textline.js";
 import type { ShapeCharacter } from "./timeline.js";
+import {
+  concatTwipsInto,
+  invertTwips,
+  joinCorners,
+  joinTwips,
+  rectTwips,
+  type TwipsMatrix,
+  throughBoth,
+  toStageTwipsInto,
+  toUnitsInto,
+  twipsInto,
+  twipsMatrix,
+} from "./twips.js";
 
 const TWIPS = 20;
 const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
@@ -73,13 +87,6 @@ export function toStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
   return m;
 }
 
-/** toStage without `d`'s own scroll, which Flash's concatenatedMatrix leaves out, as pixelBounds does. */
-export function unscrolledToStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
-  const m = d.space ? d.placed : d.matrix;
-  const parent = d.parent;
-  return parent && parent !== stage ? concat(m, toStage(parent, stage)) : m;
-}
-
 /**
  * `d`'s bounds in its own space, its children's included: null for an
  * object with nothing in it. A scrolled object's are its scroll's size at
@@ -89,53 +96,271 @@ export function unscrolledToStage(d: DisplayObject, stage: DisplayObject | null)
  * bounds of what is drawn; reportedBounds gives scripts theirs.
  */
 export function bounds(d: DisplayObject, lines: boolean, drawn = false): Rect | null {
-  return measure(d, lines, drawn, "bounds");
+  return measure(d, lines, drawn, false);
+}
+
+/** The size of a scroll's rectangle at the origin: what a scrolled object is measured as, whatever it draws. */
+export const sizeOf = (scroll: Rect): Rect => ({
+  xMin: 0,
+  yMin: 0,
+  xMax: scroll.xMax - scroll.xMin,
+  yMax: scroll.yMax - scroll.yMin,
+});
+
+/** A box with nothing in it, until joinTwips puts something there. */
+export const newBox = (): Rect => ({
+  xMin: Number.POSITIVE_INFINITY,
+  yMin: Number.POSITIVE_INFINITY,
+  xMax: Number.NEGATIVE_INFINITY,
+  yMax: Number.NEGATIVE_INFINITY,
+});
+
+const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
+
+/** The matrices on the way down in joinHeld, one for each level. */
+const places: TwipsMatrix[] = [];
+
+/**
+ * `box`, in twips, made to hold all that `d` does as scripts are told it
+ * (ownBounds' `reported`), `d` itself placed by `m`: each Shape's, drawing's,
+ * bitmap's or text's corners through its whole matrix, not each container's
+ * box boxed again. `d`'s own scroll is left to the caller. `depth` is how
+ * many of the matrices kept for the way down are taken.
+ */
+export function joinHeld(
+  box: Rect,
+  d: DisplayObject,
+  m: TwipsMatrix,
+  lines: boolean,
+  depth = 0,
+): void {
+  const own = ownBounds(d, lines, true);
+  if (own !== null) {
+    joinTwips(box, own, m);
+  }
+
+  if (!(d instanceof Container)) {
+    return;
+  }
+
+  const { children } = d;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.space !== null) {
+      // Measured in `d`'s space, as its plane shows it; one with a corner behind the eye is nowhere.
+      const r = reportedBounds(child, lines, depth);
+      if (r !== null && !behindEye(r, child.placed)) {
+        joinTwips(box, planeBox(child, r), m);
+      }
+
+      continue;
+    }
+
+    if (depth === places.length) {
+      places.push(newMatrix());
+    }
+
+    // A scrolled child counts as its scroll's size, where the child is, not where the scroll
+    // shifts what it draws to (`placed`).
+    const place = places[depth];
+    twipsInto(place, child.matrix);
+    concatTwipsInto(place, m, place);
+    if (child.scroll !== null) {
+      joinTwips(box, sizeOf(child.scroll), place);
+    } else {
+      joinHeld(box, child, place, lines, depth + 1);
+    }
+  }
 }
 
 /**
- * bounds as scripts are told them: each MorphShape in it measured by its
- * start (ownBounds), for getBounds, getRect, width and height and their
- * setters, hit tests by bounds and hitTestObject, and pixelBounds.
+ * placedRect of a 3D object, whose box in its projector's space goes back into
+ * its parent's corner by corner in twips, as getBounds goes into a target's
+ * (the `three-d-bounds` case).
  */
-export function reportedBounds(d: DisplayObject, lines: boolean): Rect | null {
-  return measure(d, lines, false, "reported");
+function planeBox(d: DisplayObject, r: Rect): Rect {
+  if (d.space === null || d.parent === null || d.parent.space !== null) {
+    return placedRect(d, r);
+  }
+
+  const { own, back } = d.planes();
+  const up = back && invert(back);
+  const down = up && invertTwips(twipsMatrix(up));
+  if (!down) {
+    return placedRect(d, r);
+  }
+
+  const box = rectTwips(transformRect(r, own), down);
+  return {
+    xMin: box.xMin / TWIPS,
+    yMin: box.yMin / TWIPS,
+    xMax: box.xMax / TWIPS,
+    yMax: box.yMax / TWIPS,
+  };
+}
+
+const OWN_SPACE = newMatrix();
+
+/**
+ * `d`'s bounds in its own space as scripts are told them, in twips, for
+ * getBounds and getRect: null for an object with nothing in it, its scroll's
+ * size for a scrolled one, unless `scrolled` is false.
+ */
+export function ownTwips(
+  d: DisplayObject,
+  lines: boolean,
+  scrolled = true,
+  depth = 0,
+): Rect | null {
+  if (d.scroll !== null && scrolled) {
+    return rectTwips(sizeOf(d.scroll), null);
+  }
+
+  if (!(d instanceof Container)) {
+    const own = ownBounds(d, lines, true);
+    return own && rectTwips(own, null);
+  }
+
+  const box = newBox();
+  joinHeld(box, d, OWN_SPACE, lines, depth);
+  return box.xMin === Number.POSITIVE_INFINITY ? null : box;
+}
+
+/** ownTwips in pixels. */
+export function reportedBounds(d: DisplayObject, lines: boolean, depth = 0): Rect | null {
+  const r = ownTwips(d, lines, true, depth);
+  return (
+    r && {
+      xMin: r.xMin / TWIPS,
+      yMin: r.yMin / TWIPS,
+      xMax: r.xMax / TWIPS,
+      yMax: r.yMax / TWIPS,
+    }
+  );
 }
 
 /**
- * `d`'s bounds on the stage as pixelBounds has them, null for nothing: all
- * it holds, where it would lie without its own scroll; a scroll above it
- * shifts them, and one in it counts as ever (the `scroll-hits` case).
+ * What Flash has for the bounds of an object with nothing in it, in twips: a
+ * point far off, which goes through matrices as any does, 6710886.4 pixels
+ * each way in the space of another object.
  */
-export function unscrolledOnStage(d: DisplayObject, stage: DisplayObject | null): Rect | null {
-  const r = measure(d, true, false, "reported", false);
-  return r && transformRect(r, unscrolledToStage(d, stage));
+export const NOTHING_TWIPS: Rect = {
+  xMin: 0x7ffffff,
+  yMin: 0x7ffffff,
+  xMax: 0x7ffffff,
+  yMax: 0x7ffffff,
+};
+
+const placing = newMatrix();
+
+/**
+ * The box, in twips, around all that a 2D `d` holds, taken through `m`,
+ * whose sides at `d`'s own matrix `width` and `height` are: a square turned
+ * in a Sprite turned back is as wide as itself.
+ */
+export function heldThrough(d: DisplayObject, m: Matrix): Rect | null {
+  twipsInto(placing, m);
+  const box = newBox();
+  if (d.scroll !== null) {
+    joinTwips(box, sizeOf(d.scroll), placing);
+  } else {
+    joinHeld(box, d, placing, true);
+  }
+
+  return box.xMin === Number.POSITIVE_INFINITY ? null : box;
+}
+
+/**
+ * The scales a width or a height set gives `d`: all it holds taken through
+ * its rotation and skew alone (heldThrough), with the sines its matrix has,
+ * is the base; the side set scales to the value over its base, the other to
+ * its size now over its own, both positive, and 0 where the base is.
+ */
+export function scalesForSize(
+  d: DisplayObject,
+  value: number,
+  horizontal: boolean,
+): [number, number] {
+  const rotation = d.rotation || 0;
+  const skew = d.skew;
+  let turn: Matrix = IDENTITY;
+  if (rotation !== 0 || skew !== 0) {
+    const [sinR, cosR] = sinCos(rotation);
+    const [sinQ, cosQ] = skew === 0 ? [sinR, cosR] : sinCos(rotation + skew);
+    turn = { a: cosR, b: sinR, c: -sinQ, d: cosQ, tx: 0, ty: 0 };
+  }
+
+  const base = heldThrough(d, turn);
+  const now = heldThrough(d, d.matrix);
+  if (base === null || now === null) {
+    return [0, 0];
+  }
+
+  const baseWidth = (base.xMax - base.xMin) / TWIPS;
+  const baseHeight = (base.yMax - base.yMin) / TWIPS;
+  const width = horizontal ? value : (now.xMax - now.xMin) / TWIPS;
+  const height = horizontal ? (now.yMax - now.yMin) / TWIPS : value;
+
+  return [baseWidth === 0 ? 0 : width / baseWidth, baseHeight === 0 ? 0 : height / baseHeight];
+}
+
+const units = newMatrix();
+
+/**
+ * pixelBounds of `d`, in units of the renderer (toUnitsInto), `perPixel` of
+ * them a pixel, `alone` with its own matrix only: its own box, where it would
+ * lie without its own scroll (a scroll above shifts it, and one in it counts
+ * as ever: the `scroll-hits` case), its place cut to a whole pixel toward 0,
+ * its sides each out to whole ones; a point for `d` with nothing in it, or
+ * where `point`.
+ */
+export function pixelBox(
+  d: DisplayObject,
+  stage: DisplayObject | null,
+  perPixel: number,
+  alone: boolean,
+  point: boolean,
+): { x: number; y: number; width: number; height: number } {
+  if (alone) {
+    twipsInto(units, d.matrix);
+  } else {
+    toUnitsInto(units, d.matrix, d.parent, stage, perPixel);
+  }
+
+  const own = point ? null : ownTwips(d, true, false);
+  const box = newBox();
+  if (own === null) {
+    joinCorners(box, 0, 0, 0, 0, units);
+  } else {
+    joinCorners(box, own.xMin, own.yMin, own.xMax, own.yMax, units);
+  }
+
+  return {
+    x: Math.trunc(box.xMin / perPixel) + 0,
+    y: Math.trunc(box.yMin / perPixel) + 0,
+    width: Math.ceil((box.xMax - box.xMin) / perPixel),
+    height: Math.ceil((box.yMax - box.yMin) / perPixel),
+  };
 }
 
 /** Extents for an offscreen render, including glyphs painted below a short embedded field. */
 export function paintBounds(d: DisplayObject, lines: boolean, drawn = false): Rect | null {
-  return measure(d, lines, drawn, "paint");
+  return measure(d, lines, drawn, true);
 }
 
-function measure(
-  d: DisplayObject,
-  lines: boolean,
-  drawn: boolean,
-  kind: "bounds" | "reported" | "paint",
-  scrolled = true,
-): Rect | null {
-  const scroll = d.scroll;
-  if (scroll && scrolled) {
-    return { xMin: 0, yMin: 0, xMax: scroll.xMax - scroll.xMin, yMax: scroll.yMax - scroll.yMin };
+function measure(d: DisplayObject, lines: boolean, drawn: boolean, paint: boolean): Rect | null {
+  if (d.scroll) {
+    return sizeOf(d.scroll);
   }
 
-  let r = ownBounds(d, lines, kind === "reported");
-  if (kind === "paint" && r && d instanceof TextObject && d.embedFonts && d.model.text) {
+  let r = ownBounds(d, lines);
+  if (paint && r && d instanceof TextObject && d.embedFonts && d.model.text) {
     r.yMax = Math.max(r.yMax, d.top + d.textClipBottom(d.scrollV - 1));
   }
 
   if (d instanceof Container) {
     for (const child of d.children) {
-      const b = measure(child, lines, drawn, kind);
+      const b = measure(child, lines, drawn, paint);
       // A 3D child with a corner behind the eye is not drawn, and counts for nothing.
       if (b && !(child.space && behindEye(b, child.placed))) {
         // A scrolled child's rectangle lies where the child does, not where its scroll shifts
@@ -172,106 +397,6 @@ export function placedRect(d: DisplayObject, r: Rect, drawn = false): Rect {
   const { own, back } = d.planes();
   const box = transformRect(r, own);
   return back ? boxThrough(box, back) : box;
-}
-
-// Scratch matrices for boundsIn's flat case: getRect and getBounds are asked of every moved
-// sprite, every frame, by some movies, and these leave nothing behind for the collector.
-const scratchUp: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-const scratchDown: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-const scratchBoth: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-
-/** `m` set to `p`'s six numbers. */
-function copyInto(m: Matrix, p: Matrix): void {
-  m.a = p.a;
-  m.b = p.b;
-  m.c = p.c;
-  m.d = p.d;
-  m.tx = p.tx;
-  m.ty = p.ty;
-}
-
-/** `m` then `p` into `out`, as concat multiplies two flat matrices; `out` may be `m`. */
-function concatInto(out: Matrix, m: Matrix, p: Matrix): void {
-  const a = m.a * p.a + m.b * p.c;
-  const b = m.a * p.b + m.b * p.d;
-  const c = m.c * p.a + m.d * p.c;
-  const d = m.c * p.b + m.d * p.d;
-  const tx = m.tx * p.a + m.ty * p.c + p.tx;
-  const ty = m.tx * p.b + m.ty * p.d + p.ty;
-  out.a = a;
-  out.b = b;
-  out.c = c;
-  out.d = d;
-  out.tx = tx;
-  out.ty = ty;
-}
-
-// `placed` of one with a scrollRect, shifted as geometry's shifted shifts it, without a new matrix.
-const scratchPlaced: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-
-/** `d.placed` if flat, into scratchPlaced where a scroll shifts it; null for a projective one. */
-function flatPlaced(d: DisplayObject): Matrix | null {
-  if (d.space) {
-    const m = d.placed;
-    return isProjective(m) ? null : m;
-  }
-
-  const m = d.matrix;
-  if (isProjective(m)) {
-    return null;
-  }
-
-  const r = d.scroll;
-  if (!r) {
-    return m;
-  }
-
-  copyInto(scratchPlaced, m);
-  scratchPlaced.tx = m.tx - m.a * r.xMin - m.c * r.yMin;
-  scratchPlaced.ty = m.ty - m.b * r.xMin - m.d * r.yMin;
-  return scratchPlaced;
-}
-
-/** toStage into `out`, if every matrix on the way is flat; false, `out` spoilt, otherwise. */
-function flatToStage(d: DisplayObject, stage: DisplayObject | null, out: Matrix): boolean {
-  const own = flatPlaced(d);
-  if (!own) {
-    return false;
-  }
-
-  copyInto(out, own);
-  for (let p = d.parent; p && p !== stage; p = p.parent) {
-    const m = flatPlaced(p);
-    if (!m) {
-      return false;
-    }
-
-    concatInto(out, out, m);
-  }
-
-  return true;
-}
-
-/** `m` inverted in place, as invert does; left as it is, as invert's null is, when flat. */
-function invertFlat(m: Matrix): boolean {
-  const det = m.a * m.d - m.b * m.c;
-  if (det === 0) {
-    return false;
-  }
-
-  const a = m.d / det;
-  const b = -m.b / det;
-  const c = -m.c / det;
-  const d = m.a / det;
-  const tx = (m.c * m.ty - m.d * m.tx) / det;
-  const ty = (m.b * m.tx - m.a * m.ty) / det;
-  m.a = a;
-  m.b = b;
-  m.c = c;
-  m.d = d;
-  m.tx = tx;
-  m.ty = ty;
-  return true;
 }
 
 /**
@@ -503,50 +628,63 @@ function gatherEdges(
   }
 }
 
-/** `d`'s bounds in `target`'s space (its own for null), through the stage; `reported`, as scripts are told them. */
-export function boundsIn(
+const upward = newMatrix();
+const downward = newMatrix();
+
+/**
+ * `own`, a box in twips of `d`'s space, in `target`'s: as Flash takes it,
+ * the box's corners to the stage, each to a twip, and from there each into
+ * the target's space, to a twip again, even where the target is `d`'s
+ * parent. So getBounds of a turned object is the box of a box, but of one
+ * alone, however deep it is. The stage, or null, is a target like another, and
+ * one scaled to nothing leaves the corners on the stage.
+ */
+export function boxIn(
+  own: Rect,
   d: DisplayObject,
   target: DisplayObject | null,
   stage: DisplayObject | null,
-  lines: boolean,
-  reported: boolean,
 ): Rect {
-  const own = (reported ? reportedBounds(d, lines) : bounds(d, lines)) ?? {
-    xMin: 0,
-    yMin: 0,
-    xMax: 0,
-    yMax: 0,
-  };
-  if (!target || target === d) {
-    return own;
+  if (projects(d, stage) || projects(target, stage)) {
+    const r = {
+      xMin: own.xMin / TWIPS,
+      yMin: own.yMin / TWIPS,
+      xMax: own.xMax / TWIPS,
+      yMax: own.yMax / TWIPS,
+    };
+    return rectTwips(boundsInThrough(d, target, stage, r), null);
   }
 
-  // Flat all the way, the common case, the same arithmetic as below's in scratch matrices.
-  if (flatToStage(d, stage, scratchUp)) {
-    if (target === stage) {
-      copyInto(scratchDown, IDENTITY);
-    } else if (!flatToStage(target, stage, scratchDown)) {
-      return boundsInThrough(d, target, stage, own);
-    } else if (!invertFlat(scratchDown)) {
-      copyInto(scratchDown, IDENTITY);
-    }
-
-    concatInto(scratchBoth, scratchUp, scratchDown);
-    return transformRect(own, scratchBoth);
+  toStageTwipsInto(upward, d.placed, d.parent, stage);
+  if (target === null || target === stage) {
+    return throughBoth(own, upward, OWN_SPACE);
   }
 
-  return boundsInThrough(d, target, stage, own);
+  toStageTwipsInto(downward, target.placed, target.parent, stage);
+  return throughBoth(own, upward, invertTwips(downward) ?? OWN_SPACE);
 }
 
-/** boundsIn where a plane is on the way: up or down through a projective matrix. */
+/** Whether `d` or anything above it up to `stage` is seen in perspective. */
+export function projects(d: DisplayObject | null, stage: DisplayObject | null): boolean {
+  for (let o = d; o !== null && o !== stage; o = o.parent) {
+    if (o.space !== null && isProjective(o.placed)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** boxIn, in pixels, where a plane is on the way: up or down through a projective matrix. */
 function boundsInThrough(
   d: DisplayObject,
-  target: DisplayObject,
+  target: DisplayObject | null,
   stage: DisplayObject | null,
   own: Rect,
 ): Rect {
   const up = toStage(d, stage);
-  const down = target === stage ? IDENTITY : (invert(toStage(target, stage)) ?? IDENTITY);
+  const down =
+    target === null || target === stage ? IDENTITY : (invert(toStage(target, stage)) ?? IDENTITY);
   if (!isProjective(up)) {
     return transformRect(own, concat(up, down));
   }
@@ -559,7 +697,7 @@ function boundsInThrough(
       common = common.parent;
     }
 
-    if (!common || common === stage) {
+    if (target === null || !common || common === stage) {
       return transformRect(own, concat(up, down));
     }
 
@@ -572,7 +710,7 @@ function boundsInThrough(
   // A 3D object's, as Flash measures it: the box on the stage, out to whole pixels, then that
   // box taken into the target's space, a box of a box (the `three-d-bounds` case).
   const box = transformRect(own, up);
-  return target === stage ? box : boxThrough(box, down);
+  return down === IDENTITY ? box : boxThrough(box, down);
 }
 
 /**

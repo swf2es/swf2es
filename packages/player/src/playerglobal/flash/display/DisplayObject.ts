@@ -4,11 +4,16 @@ import type { Matrix } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import {
-  boundsIn,
+  boxIn,
   cutToTwips,
+  heldThrough,
   hitsPoint,
+  NOTHING_TWIPS,
+  ownTwips,
   placedRect,
+  projects,
   reportedBounds,
+  scalesForSize,
   toStage,
 } from "../../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../../display/box-hits.js";
@@ -38,7 +43,6 @@ import {
   invertTwips,
   pointerIn,
   rectTwips,
-  scalesForSize,
   toStageTwips,
   transformTwips,
   twipsMatrix,
@@ -175,6 +179,11 @@ function setSize(d: DisplayObject, value: number, horizontal: boolean): void {
 /** One extent in the parent's space. A flat TextField rounds each transformed corner
  * to a whole twip before measuring between them. */
 function size(d: DisplayObject, horizontal: boolean): number {
+  if (d.space === null && !(d instanceof TextObject)) {
+    const r = heldThrough(d, d.matrix);
+    return r === null ? 0 : (horizontal ? r.xMax - r.xMin : r.yMax - r.yMin) / 20;
+  }
+
   const local = reportedBounds(d, true);
   if (!local) {
     return 0;
@@ -229,6 +238,36 @@ function rectangle(s: Scripting, r: Rect): Value {
     twips(r.xMax - r.xMin),
     twips(r.yMax - r.yMin),
   );
+}
+
+/**
+ * getBounds and getRect: `d`'s bounds in `target`'s space, its own for null,
+ * a Rectangle whose sides are the differences of its edges in pixels, as
+ * Flash's are, 18.349999999999998 for one, but through a plane whole twips
+ * (the `three-d-bounds` case). Nothing in `d` is an empty one at the origin
+ * of its own space.
+ */
+function boundsRectangle(
+  s: Scripting,
+  d: DisplayObject,
+  target: DisplayObject | null,
+  lines: boolean,
+): Value {
+  const own = ownTwips(d, lines);
+  const elsewhere = target !== null && target !== d;
+  const r = elsewhere ? boxIn(own ?? NOTHING_TWIPS, d, target, s.stage) : own;
+  const rectangle = s.rt.classNamed("flash.geom::Rectangle");
+  if (r === null) {
+    return s.rt.construct(rectangle, 0, 0, 0, 0);
+  }
+
+  const x = r.xMin / 20;
+  const y = r.yMin / 20;
+  if (elsewhere && (projects(d, s.stage) || projects(target, s.stage))) {
+    return s.rt.construct(rectangle, x, y, (r.xMax - r.xMin) / 20, (r.yMax - r.yMin) / 20);
+  }
+
+  return s.rt.construct(rectangle, x, y, r.xMax / 20 - x, r.yMax / 20 - y);
 }
 
 /**
@@ -612,22 +651,15 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     getBounds(target: Value): Value {
-      return rectangle(
-        s,
-        boundsIn(this.$display, (target as AsObject | null)?.$display ?? null, s.stage, true, true),
-      );
+      return boundsRectangle(s, this.$display, (target as AsObject | null)?.$display ?? null, true);
     }
 
     getRect(target: Value): Value {
-      return rectangle(
+      return boundsRectangle(
         s,
-        boundsIn(
-          this.$display,
-          (target as AsObject | null)?.$display ?? null,
-          s.stage,
-          false,
-          true,
-        ),
+        this.$display,
+        (target as AsObject | null)?.$display ?? null,
+        false,
       );
     }
 

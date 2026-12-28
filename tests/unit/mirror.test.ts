@@ -29,6 +29,8 @@ const crossCutting: Record<string, string> = {
     "a field's default format and selection through TextField, TextFormat, textobjects.ts and text.ts",
   "playerglobal/flash/display/points.test.ts":
     "globalToLocal and localToGlobal from an AS3 script, apart from DisplayObject.test.ts",
+  "playerglobal/flash/display/boxes.test.ts":
+    "sizes, bounds and pixelBounds of nested turned objects from an AS3 script, apart from DisplayObject.test.ts",
   "playerglobal/flash/display/turns.test.ts":
     "scales, rotations and matrices from an AS3 script, apart from DisplayObject.test.ts",
   "playerglobal/flash/display/bitmaps.test.ts":

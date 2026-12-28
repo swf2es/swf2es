@@ -1260,9 +1260,12 @@ the corpus, where it is not what Ruffle does:
   clip set to 150, 75 and 45 degrees reads 150.00124076489,
   75.0006203824452 and 45, and of one set to -100, 100 and 180 degrees
   (`avm1-duplicate-transform-swf*`); `_width` and `_height`
-  are the bounds through the clip's matrix with each corner rounded to
-  twips, and set over a base, the content's own bounds turned by the
-  clip's rotation with its matrix's sines, unscaled, in whole twips: the
+  are the box around the corners of each drawing in the clip, taken through
+  its whole matrix and the clip's, and `getBounds` in another clip's space
+  the box of the clip's own box, as AS3's
+  ([rendering](architecture/rendering.md#bounds-and-hit-tests)); set, they
+  go over a base, that box by the clip's rotation with its matrix's sines,
+  unscaled, in whole twips: the
   side set scales to the value over its base, the other to its size now
   over its base, both positive (not Ruffle's `set_width`), a negative one
   ignored;
@@ -1350,7 +1353,8 @@ the corpus, where it is not what Ruffle does:
   either gives has no prototype, so no `valueOf`, and is `==` to null.
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
   off by a few twips, and so are the bounds of a clip turned by a script
-  of a SWF 6 or 7.
+  of a SWF 6 or 7, whose matrices are 16.16 fixed point in Flash: by a
+  twip in one of some 20 of a random tree's.
 
 adl's harness loads a SWF as an `AVM1Movie`, whose root traces as
 `_root`, with a name and a parent of the harness's, where a main
@@ -1952,8 +1956,10 @@ bits are kept (32768 is -32768, what fits no int 0), as Color's
 `setTransform` cuts its multipliers. The concatenation of the parents'
 rounds each product down instead, in 16 bits at each step
 (`concatenatedColorTransform`: -523 × 127.5 is -1147), from the root
-down, which tells from three in a row on; `concatenatedMatrix` to the
-stage; `pixelBounds` the box on the stage. A clip's `transform` is a new
+down, which tells from three in a row on; `concatenatedMatrix` and
+`pixelBounds` by the renderer's own matrix, in quarters of a pixel, as
+AS3's ([rendering](architecture/rendering.md#bounds-and-hit-tests)).
+A clip's `transform` is a new
 Transform of it each read, and one assigned gives it the matrix and
 colour transform of the Transform's clip.
 

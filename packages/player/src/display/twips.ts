@@ -3,8 +3,7 @@
 // (https://github.com/ruffle-rs/ruffle), render/src/matrix.rs, MIT OR
 // Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import type { Matrix } from "@swf2es/format";
-import { reportedBounds } from "./bounds.js";
-import { type DisplayObject, sinCos } from "./display.js";
+import type { DisplayObject } from "./display.js";
 import { halfEven, invert, type Rect } from "./geometry.js";
 
 /**
@@ -54,7 +53,14 @@ function roundInt(n: number): number {
   return Number.isNaN(n) ? 0 : -2147483648;
 }
 
-/** `m` then `n`, a child's matrix then its parent's, as Flash concatenates them. */
+/**
+ * `m` then `n`, a child's matrix then its parent's, as Flash concatenates
+ * them, each product and each sum rounded to a single float, here as
+ * everywhere below. That is the 64-bit Flash's arithmetic, AIR's and the
+ * corpus's traces'; Flash Player 32's 32-bit projector rounds a sum of two
+ * products once, a twip's difference in one of some 700 boxes of random deep
+ * trees.
+ */
 export function concatTwips(n: TwipsMatrix, m: TwipsMatrix): TwipsMatrix {
   const out = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
   concatTwipsInto(out, n, m);
@@ -113,6 +119,75 @@ export function toStageTwipsInto(
 /** Whether `m`, in pixels or in twips, leaves everything where it is. */
 export const isIdentity = (m: Matrix): boolean =>
   m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.tx === 0 && m.ty === 0;
+
+/**
+ * The matrix Flash's renderer draws by what is at `m` in `parent`, into
+ * `out`: from its twips to the units the stage's quality draws in, `perPixel`
+ * of them a pixel. It is made from the stage down, and each place on the way
+ * rounded to a whole unit (Flash Player 32, AS3 and AVM1: concatenatedMatrix
+ * and pixelBounds of the random trees).
+ */
+export function toUnitsInto(
+  out: TwipsMatrix,
+  m: Matrix,
+  parent: DisplayObject | null,
+  stage: DisplayObject | null,
+  perPixel: number,
+): void {
+  if (parent === null || parent === stage) {
+    out.a = f32(perPixel / 20);
+    out.b = 0;
+    out.c = 0;
+    out.d = out.a;
+    out.tx = 0;
+    out.ty = 0;
+  } else {
+    toUnitsInto(out, parent.placed, parent.parent, stage, perPixel);
+  }
+
+  twipsInto(above, m);
+  concatTwipsInto(out, out, above);
+}
+
+/**
+ * `d`'s concatenatedMatrix as scripts read it: toUnitsInto's back in pixels,
+ * its scales brought back by a single float's product, its place a whole unit
+ * still. Its own scroll's shift is left out, as Flash's, its parents' in it.
+ */
+export function unitsMatrix(
+  d: DisplayObject,
+  stage: DisplayObject | null,
+  perPixel: number,
+): Matrix {
+  const m = { a: 0.5, b: 0.5, c: 0.5, d: 0.5, tx: 0.5, ty: 0.5 };
+  toUnitsInto(m, d.matrix, d.parent, stage, perPixel);
+  const twips = 20 / perPixel;
+  m.a = f32(m.a * twips);
+  m.b = f32(m.b * twips);
+  m.c = f32(m.c * twips);
+  m.d = f32(m.d * twips);
+  m.tx /= perPixel;
+  m.ty /= perPixel;
+  return m;
+}
+
+/** The units Flash's renderer has to a pixel's side at a stage quality. */
+export function unitsAt(quality: string): number {
+  switch (quality) {
+    case "LOW":
+      return 1;
+    case "MEDIUM":
+      return 2;
+    case "8X8":
+    case "8X8LINEAR":
+      return 8;
+    case "16X16":
+    case "16X16LINEAR":
+      return 16;
+    default:
+      return 4;
+  }
+}
 
 const QUARTERS: TwipsMatrix = { a: f32(0.2), b: 0, c: 0, d: f32(0.2), tx: 0, ty: 0 };
 
@@ -213,39 +288,30 @@ export function rectTwips(r: Rect, m: TwipsMatrix | null): Rect {
 }
 
 /**
- * The scales a width or a height set gives `d`: the bounds of its own
- * content through its rotation and skew alone, with the sines its matrix
- * has, in whole twips, are the base; the side set scales to the value over
- * its base, the other to its size now over its own, both positive, and 0
- * where the base is.
+ * The box around the corners of `r`, in twips, through `up` and each then
+ * through `down`, rounded to twips both times, as getBounds goes to another
+ * object's space by way of the stage.
  */
-export function scalesForSize(
-  d: DisplayObject,
-  value: number,
-  horizontal: boolean,
-): [number, number] {
-  const bounds = reportedBounds(d, true);
-  if (bounds === null) {
-    return [0, 0];
+export function throughBoth(r: Rect, up: TwipsMatrix, down: TwipsMatrix): Rect {
+  let xMin = Number.POSITIVE_INFINITY;
+  let yMin = Number.POSITIVE_INFINITY;
+  let xMax = Number.NEGATIVE_INFINITY;
+  let yMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < 4; i++) {
+    // Singles, which shows only past 2^24: at the far point Flash has for nothing (NOTHING_TWIPS).
+    const x = f32((i & 1) === 0 ? r.xMin : r.xMax);
+    const y = f32((i & 2) === 0 ? r.yMin : r.yMax);
+    const sx = f32(roundInt(f32(f32(up.a * x) + f32(up.c * y))) + up.tx);
+    const sy = f32(roundInt(f32(f32(up.b * x) + f32(up.d * y))) + up.ty);
+    const tx = roundInt(f32(f32(down.a * sx) + f32(down.c * sy))) + down.tx;
+    const ty = roundInt(f32(f32(down.b * sx) + f32(down.d * sy))) + down.ty;
+    xMin = Math.min(xMin, tx);
+    yMin = Math.min(yMin, ty);
+    xMax = Math.max(xMax, tx);
+    yMax = Math.max(yMax, ty);
   }
 
-  const rotation = d.rotation || 0;
-  const skew = d.skew;
-  let turn: TwipsMatrix | null = null;
-  if (rotation !== 0 || skew !== 0) {
-    const [sinR, cosR] = sinCos(rotation);
-    const [sinQ, cosQ] = skew === 0 ? [sinR, cosR] : sinCos(rotation + skew);
-    turn = { a: cosR, b: sinR, c: -sinQ, d: cosQ, tx: 0, ty: 0 };
-  }
-
-  const r = rectTwips(bounds, turn);
-  const baseWidth = (r.xMax - r.xMin) / 20;
-  const baseHeight = (r.yMax - r.yMin) / 20;
-  const now = rectTwips(bounds, twipsMatrix(d.placed));
-  const width = horizontal ? value : (now.xMax - now.xMin) / 20;
-  const height = horizontal ? (now.yMax - now.yMin) / 20 : value;
-
-  return [baseWidth === 0 ? 0 : width / baseWidth, baseHeight === 0 ? 0 : height / baseHeight];
+  return { xMin, yMin, xMax, yMax };
 }
 
 /** `box` made to hold rectTwips(r, m) too. */
@@ -254,8 +320,19 @@ export function joinTwips(box: Rect, r: Rect, m: TwipsMatrix): void {
   const yMin = Math.round(r.yMin * 20);
   const xMax = Math.round(r.xMax * 20);
   const yMax = Math.round(r.yMax * 20);
+  joinCorners(box, xMin, yMin, xMax, yMax, m);
+}
 
-  // transformTwips of the four corners, without its arrays: every hitTest and _width asks.
+/** `box` made to hold the corners of a rectangle of whole twips through `m`. */
+export function joinCorners(
+  box: Rect,
+  xMin: number,
+  yMin: number,
+  xMax: number,
+  yMax: number,
+  m: TwipsMatrix,
+): void {
+  // transformTwips of the four corners, without its arrays: every hitTest and width asks.
   const ax0 = f32(m.a * xMin);
   const ax1 = f32(m.a * xMax);
   const cy0 = f32(m.c * yMin);

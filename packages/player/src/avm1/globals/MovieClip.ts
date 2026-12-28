@@ -10,7 +10,16 @@
 
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import { cutToTwips, hitsPoint, reportedBounds, toStage } from "../../display/bounds.js";
+import {
+  boxIn,
+  cutToTwips,
+  heldThrough,
+  hitsPoint,
+  NOTHING_TWIPS,
+  ownTwips,
+  scalesForSize,
+  toStage,
+} from "../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../display/box-hits.js";
 import {
   ButtonObject,
@@ -27,17 +36,7 @@ import {
 import { apply, type Rect } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
-import {
-  concatTwips,
-  invertTwips,
-  pointerIn,
-  rectTwips,
-  scalesForSize,
-  type TwipsMatrix,
-  toStageTwips,
-  transformTwips,
-  twipsMatrix,
-} from "../../display/twips.js";
+import { invertTwips, pointerIn, toStageTwips, transformTwips } from "../../display/twips.js";
 import { asciiLower, ChildNames, childByName, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
@@ -187,7 +186,7 @@ function numberOf(value: Value, version: number): number | null {
 
 /** An object's width and height in its parent's space, in twips as Flash reports them. */
 function size(d: DisplayObject): [number, number] {
-  const r = twipsBounds(d, twipsMatrix(d.placed));
+  const r = heldThrough(d, d.matrix);
   return r === null ? [0, 0] : [(r.xMax - r.xMin) / 20, (r.yMax - r.yMin) / 20];
 }
 
@@ -572,12 +571,6 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   f.yscale = sy * 100;
 }
 
-/** `d`'s bounds in twips, its own (`m` null) or through matrix `m`; null for an object with nothing in it. */
-function twipsBounds(d: DisplayObject, m: TwipsMatrix | null, lines = true): Rect | null {
-  const r = reportedBounds(d, lines);
-  return r === null ? null : rectTwips(r, m);
-}
-
 /** `name` among the path properties: `_root`, `_parent`, `_global` from SWF 6, `_levelN` and `_flashN`. */
 function pathProperty(face: ClipNative, name: string, version: number): Value | typeof avm1.ABSENT {
   if (version < 5) {
@@ -942,27 +935,21 @@ function boundsObject(
   lines: boolean,
   version: number,
 ): avm1.Avm1Object {
-  let r: Rect | null;
-  if (target === d) {
-    r = twipsBounds(d, null, lines);
-  } else {
-    const stage = movie.root.parent;
-    const up = toStageTwips(d, stage);
-    const down = invertTwips(toStageTwips(target, stage));
-    r = twipsBounds(d, down ? concatTwips(down, up) : up, lines);
-  }
-
   if (!movie.newInvalidBounds && (version >= 8 || movie.version >= 8)) {
     movie.newInvalidBounds = true;
   }
 
-  // Twips of nothing: one more in another clip's space once switched, as Flash.
-  const none = target !== d && movie.newInvalidBounds ? 0x8000000 : 0x7ffffff;
+  const own = ownTwips(d, lines);
+  // The bounds of nothing go through the matrices only once switched, as Flash.
+  const r =
+    target === d || (own === null && !movie.newInvalidBounds)
+      ? (own ?? NOTHING_TWIPS)
+      : boxIn(own ?? NOTHING_TWIPS, d, target, movie.root.parent);
   const o = new avm1.Avm1Object();
-  avm1.set(o, "xMin", (r?.xMin ?? none) / 20, version);
-  avm1.set(o, "xMax", (r?.xMax ?? none) / 20, version);
-  avm1.set(o, "yMin", (r?.yMin ?? none) / 20, version);
-  avm1.set(o, "yMax", (r?.yMax ?? none) / 20, version);
+  avm1.set(o, "xMin", r.xMin / 20, version);
+  avm1.set(o, "xMax", r.xMax / 20, version);
+  avm1.set(o, "yMin", r.yMin / 20, version);
+  avm1.set(o, "yMax", r.yMax / 20, version);
   return o;
 }
 
