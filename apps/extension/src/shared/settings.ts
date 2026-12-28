@@ -6,6 +6,10 @@ export interface Settings {
   ruffle: boolean;
   /** Show small moves at up to twice the SWF's frame rate (@swf2es/web's `interpolate`). */
   smooth: boolean;
+  /** Keep drawn bitmaps at the screen's resolution (its `bitmapResolution`). */
+  sharpBitmaps: boolean;
+  /** What draws into bitmaps (its `drawer`). */
+  drawer: "auto" | "gpu";
   /** Keep compiled code for the next visit (player/compiled.ts). */
   cache: boolean;
   /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
@@ -18,6 +22,8 @@ export const DEFAULTS: Readonly<Settings> = {
   flash: true,
   ruffle: false,
   smooth: false,
+  sharpBitmaps: false,
+  drawer: "auto",
   cache: true,
   off: [],
   ignorePolicy: [],

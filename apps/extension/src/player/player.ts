@@ -13,7 +13,7 @@ import type {
 } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
-import type { FromPlayer, ToPlayer } from "./messages.ts";
+import type { Drawing, FromPlayer, ToPlayer } from "./messages.ts";
 import type { SocketTold } from "./sockets.ts";
 
 // Chrome refuses a sandboxed frame its Clipboard API, whatever it is allowed. The player copies by
@@ -161,7 +161,11 @@ configure({
   openPage,
 });
 
-async function start(attributes: Record<string, string>): Promise<void> {
+async function start(
+  attributes: Record<string, string>,
+  { sharpBitmaps, drawer }: Drawing,
+): Promise<void> {
+  configure({ bitmapResolution: sharpBitmaps ? "display" : "stage", drawer });
   const player = document.createElement("swf2es-player") as Swf2esPlayerElement;
   const { src, ...others } = attributes;
   for (const [name, value] of Object.entries(others)) {
@@ -205,7 +209,7 @@ async function start(attributes: Record<string, string>): Promise<void> {
 function receive({ data }: MessageEvent<ToPlayer>): void {
   switch (data.kind) {
     case "start":
-      void start(data.attributes);
+      void start(data.attributes, data.drawing);
       break;
     case "smooth":
       configure({ interpolate: data.on });

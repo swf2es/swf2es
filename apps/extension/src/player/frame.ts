@@ -149,8 +149,10 @@ function serve(
         break;
     }
   };
-  tell({ kind: "start", attributes });
-  smooth();
+  void settings.then(({ sharpBitmaps, drawer }) => {
+    tell({ kind: "start", attributes, drawing: { sharpBitmaps, drawer } });
+    void smooth();
+  });
 }
 
 /** Plays what a page of `origin` names, by the port of its content script. */
