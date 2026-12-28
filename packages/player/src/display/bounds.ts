@@ -29,7 +29,7 @@ import {
   transformRect,
   union,
 } from "./geometry.js";
-import { ownBounds, shapeBounds } from "./own-bounds.js";
+import { containerBounds, ownBounds, shapeBounds } from "./own-bounds.js";
 import {
   childSincePicture,
   drawnMatrix,
@@ -119,7 +119,7 @@ export const newBox = (): Rect => ({
 
 const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 
-/** The matrices on the way down in joinHeld, two for each container. */
+/** The matrices on the way down in joinHeld, two at most for each container. */
 const places: TwipsMatrix[] = [];
 
 function placeAt(depth: number): TwipsMatrix {
@@ -145,7 +145,8 @@ export function joinHeld(
   depth = 0,
 ): void {
   if (d instanceof Container && d.children.length > 0) {
-    joinMoved(box, heldBox(d, m, lines, depth), m);
+    const before = keptBox(d, m, lines, "all");
+    joinMoved(box, heldBox(d, m, lines, depth, before, -1), m);
     return;
   }
 
@@ -167,9 +168,11 @@ export interface HeldBox extends Rect {
   c: number;
   d: number;
   lines: boolean;
+  /** The changes pickWork had counted when it was made or noted: a part changed since may be turning (gather). */
+  made: number;
   /**
    * When it last was right, on the clock of pictures (DisplayObject.pickChangedAt);
-   * 0 for one that may not be kept.
+   * 0 for one that may not be kept, or has only its matrix noted.
    */
   at: number;
 }
@@ -186,85 +189,166 @@ const KEPT_BOXES = 4;
  */
 type Sides = "across" | "down" | "all";
 
-/** `d`'s box through `m`, kept or made, right at least in `sides`. */
+/**
+ * The box `d` keeps for what is asked: one right in `sides`, or else one
+ * through the same matrix, to be made again; null where it was never asked.
+ */
+function keptBox(d: Container, m: TwipsMatrix, lines: boolean, sides: Sides): HeldBox | null {
+  const kept = d.heldBoxes;
+  if (kept === null) {
+    return null;
+  }
+
+  let same: HeldBox | null = null;
+  for (let i = 0; i < kept.length; i++) {
+    const box = kept[i];
+    if (box.lines !== lines) {
+      continue;
+    }
+
+    const across = box.a === m.a && box.c === m.c;
+    const down = box.b === m.b && box.d === m.d;
+    if (d.pickChangedAt < box.at && (across || sides === "down") && (down || sides === "across")) {
+      return box;
+    }
+
+    if (across && down) {
+      same = box;
+    }
+  }
+
+  return same;
+}
+
+/** How many of them may have only a matrix noted, so that a part that swings between two finds them again. */
+const NOTED_BOXES = 2;
+
+/**
+ * A box of `d`'s with `m` noted on it, not made yet: the first noted of as
+ * many as may be, or else another while there are few, or else the one
+ * longest not asked for.
+ */
+function notedBox(d: Container, m: TwipsMatrix, lines: boolean): HeldBox {
+  d.heldBoxes ??= [];
+  const kept = d.heldBoxes;
+  let notes = 0;
+  let noted: HeldBox | null = null;
+  let oldest: HeldBox | null = null;
+  for (let i = 0; i < kept.length; i++) {
+    const one = kept[i];
+    if (one.at === 0) {
+      notes++;
+      if (noted === null || one.made < noted.made) {
+        noted = one;
+      }
+    } else if (oldest === null || one.at < oldest.at) {
+      oldest = one;
+    }
+  }
+
+  let box = notes < NOTED_BOXES && oldest !== null ? oldest : noted;
+  if (box === null || (notes < NOTED_BOXES && kept.length < KEPT_BOXES)) {
+    // Fractions first, as V8 then has a double in each field from the start.
+    box = { ...newBox(), a: 0.5, b: 0.5, c: 0.5, d: 0.5, lines, made: 0, at: 0 };
+    kept.push(box);
+  }
+
+  box.a = m.a;
+  box.b = m.b;
+  box.c = m.c;
+  box.d = m.d;
+  box.lines = lines;
+  box.made = pickWork.changes;
+  box.at = 0;
+  return box;
+}
+
+/**
+ * `d`'s box through `m`: `before`, keptBox's, right at least in the sides it
+ * was asked for, if it stands, or one made. What is in `d` keeps boxes of its
+ * own only where this one was asked for before: a clip that turns is at a
+ * matrix it may never be at again, and all that is in it with it. `since` is
+ * gather's where it was not: a count from a container above that was, or -1.
+ */
 function heldBox(
   d: Container,
   m: TwipsMatrix,
   lines: boolean,
   depth: number,
-  sides: Sides = "all",
+  before: HeldBox | null,
+  since: number,
 ): HeldBox {
-  d.heldBoxes ??= [];
-  const kept = d.heldBoxes;
-  let held: HeldBox | null = null;
-  let oldest: HeldBox | null = null;
-  for (let i = 0; i < kept.length; i++) {
-    const box = kept[i];
-    if (box.lines === lines) {
-      const across = box.a === m.a && box.c === m.c;
-      const down = box.b === m.b && box.d === m.d;
-      if (
-        d.pickChangedAt < box.at &&
-        (across || sides === "down") &&
-        (down || sides === "across")
-      ) {
-        if (testChecks.on) {
-          checkHeld(box, d);
-        }
-
-        // As good as new, so that what is asked for again outlives the matrices of a set after another.
-        box.at = pictures.clock;
-        return box;
-      }
-
-      if (across && down) {
-        held = box;
-      }
-    }
-
-    if (oldest === null || box.at < oldest.at) {
-      oldest = box;
-    }
-  }
-
-  if (held === null) {
-    if (oldest === null || kept.length < KEPT_BOXES) {
-      // Written below. Fractions first, as V8 then has a double in each field from the start.
-      held = { ...newBox(), a: 0.5, b: 0.5, c: 0.5, d: 0.5, lines, at: 0 };
-      kept.push(held);
-    } else {
-      held = oldest;
-    }
-  }
-
-  held.a = m.a;
-  held.b = m.b;
-  held.c = m.c;
-  held.d = m.d;
-  held.lines = lines;
-  held.at = 0;
-  gather(held, d, lines, depth);
-  return held;
+  // Apart from what makes one, so that V8 puts this into gather's loop: a list has thousands standing.
+  return before !== null && d.pickChangedAt < before.at
+    ? askedAgain(before, d)
+    : madeBox(d, m, lines, depth, before, since);
 }
 
-/** `held` worked out anew for `d`: its own drawing's box through the matrix, and each child's. */
-function gather(held: HeldBox, d: Container, lines: boolean, depth: number): void {
-  const m = placeAt(depth);
-  const place = placeAt(depth + 1);
-  m.a = held.a;
-  m.b = held.b;
-  m.c = held.c;
-  m.d = held.d;
-  m.tx = 0;
-  m.ty = 0;
+/** `box`, right still, as good as new, so that what is asked for again outlives the matrices of a set after another. */
+function askedAgain(box: HeldBox, d: Container): HeldBox {
+  if (testChecks.on) {
+    checkHeld(box, d);
+  }
+
+  box.at = pictures.clock;
+  return box;
+}
+
+function madeBox(
+  d: Container,
+  m: TwipsMatrix,
+  lines: boolean,
+  depth: number,
+  before: HeldBox | null,
+  since: number,
+): HeldBox {
+  const inside = before === null ? since : before.made;
+  const held = before ?? notedBox(d, m, lines);
+  held.made = pickWork.changes;
+  held.at = 0;
   held.xMin = Number.POSITIVE_INFINITY;
   held.yMin = Number.POSITIVE_INFINITY;
   held.xMax = Number.NEGATIVE_INFINITY;
   held.yMax = Number.NEGATIVE_INFINITY;
-  let keep = true;
-  const own = ownBounds(d, lines, true);
+  const unmoved = placeAt(depth);
+  unmoved.a = m.a;
+  unmoved.b = m.b;
+  unmoved.c = m.c;
+  unmoved.d = m.d;
+  unmoved.tx = 0;
+  unmoved.ty = 0;
+  const flat = gather(held, d, unmoved, lines, depth + 1, inside);
+
+  // What changes from here on is marked as of now, and what changed already is to be before it.
+  if (d.pickChangedAt >= pictures.clock) {
+    pictures.clock++;
+  }
+
+  held.at = flat ? pictures.clock : 0;
+  return held;
+}
+
+/**
+ * `box` made to hold all that a container placed by `m` does. The containers
+ * in it keep boxes of their own where `since` is a count of pickWork's, and
+ * none where it is -1. One that changed in more than its place after that
+ * count may be turning, and has its matrix noted alone until it is found at
+ * the same again. False where something in `d` is in 3D, whose plane moves
+ * with what is above, which marks nothing here changed.
+ */
+function gather(
+  box: HeldBox,
+  d: Container,
+  m: TwipsMatrix,
+  lines: boolean,
+  depth: number,
+  since: number,
+): boolean {
+  let flat = true;
+  const place = placeAt(depth);
+  const own = containerBounds(d, lines);
   if (own !== null) {
-    joinTwips(held, own, m);
+    joinTwips(box, own, m);
   }
 
   const { children } = d;
@@ -272,11 +356,10 @@ function gather(held: HeldBox, d: Container, lines: boolean, depth: number): voi
     const child = children[i];
     if (child.space !== null) {
       // Measured in `d`'s space, as its plane shows it; one with a corner behind the eye is nowhere.
-      // The plane moves with what is above `d`, which marks nothing here changed.
-      keep = false;
-      const r = reportedBounds(child, lines, depth + 1);
+      flat = false;
+      const r = reportedBounds(child, lines, depth);
       if (r !== null && !behindEye(r, child.placed)) {
-        joinTwips(held, planeBox(child, r), m);
+        joinTwips(box, planeBox(child, r), m);
       }
 
       continue;
@@ -287,25 +370,30 @@ function gather(held: HeldBox, d: Container, lines: boolean, depth: number): voi
     if (child.scroll === null && child instanceof Container && child.children.length > 0) {
       twipsInto(place, child.matrix);
       concatTwipsInto(place, m, place);
-      const inner = heldBox(child, place, lines, depth + 2);
-      keep &&= inner.at !== 0;
-      joinMoved(held, inner, place);
+      if (since >= 0) {
+        const before = keptBox(child, place, lines, "all");
+        if (before !== null || child.changedInPlaceAt <= since) {
+          const inner = heldBox(child, place, lines, depth + 1, before, since);
+          flat &&= inner.at !== 0;
+          joinMoved(box, inner, place);
+          continue;
+        }
+
+        notedBox(child, place, lines);
+      }
+
+      flat = gather(box, child, place, lines, depth + 1, -1) && flat;
       continue;
     }
 
     // Asked for first, as a text field's size left pending may move it.
     const r = child.scroll === null ? ownBounds(child, lines, true) : sizeOf(child.scroll);
     if (r !== null) {
-      joinPlaced(held, r, m, child.matrix);
+      joinPlaced(box, r, m, child.matrix);
     }
   }
 
-  // What changes from here on is marked as of now, and what changed already is to be before it.
-  if (d.pickChangedAt >= pictures.clock) {
-    pictures.clock++;
-  }
-
-  held.at = keep ? pictures.clock : 0;
+  return flat;
 }
 
 /** `box` made to hold `r` moved by `m`'s place, whole twips, which moves a box as it does each corner. */
@@ -453,7 +541,8 @@ export function extentThrough(d: DisplayObject, m: Matrix, horizontal: boolean):
   let box: Rect | null;
   if (d.scroll === null && d instanceof Container && d.children.length > 0) {
     twipsInto(placing, m);
-    box = heldBox(d, placing, true, 0, horizontal ? "across" : "down");
+    const sides = horizontal ? "across" : "down";
+    box = heldBox(d, placing, true, 0, keptBox(d, placing, true, sides), -1);
   } else {
     box = heldThrough(d, m);
   }

@@ -101,6 +101,7 @@ const library = readLibrary(
   ),
 );
 
+const TWIPS = 20;
 const image = new BitmapStore(4, 4, true, 0xff336699);
 const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
@@ -368,6 +369,69 @@ test("a shape test passes over no container in which it would find anything", ()
   assert.ok(passed > STEPS / 20, `${passed} passed over`);
   assert.ok(hits > STEPS / 100, `${hits} hits`);
   assert.ok(kept > STEPS / 50, `${kept} boxes kept`);
+});
+
+test("what is in a container keeps boxes only where its matrix was asked for before", () => {
+  const leaf = new Container();
+  leaf.addChildAt(new ShapeObject(square(0, 0, 20)), 0);
+  const inner = new Container();
+  inner.addChildAt(leaf, 0);
+  const other = new Container();
+  other.addChildAt(new ShapeObject(square(40, 0, 20)), 0);
+  const outer = new Container();
+  outer.addChildAt(inner, 0);
+  outer.addChildAt(other, 1);
+  const placed = (o: DisplayObject, degrees: number, tx = 0) => {
+    const r = (degrees * Math.PI) / 180;
+    o.setMatrix({ a: Math.cos(r), b: Math.sin(r), c: -Math.sin(r), d: Math.cos(r), tx, ty: 0 });
+    o.invalidate(TRANSFORM);
+  };
+  const width = () => Math.round(extentThrough(outer, outer.matrix, true) / TWIPS);
+  const boxes = () => [outer, inner, leaf, other].map((o) => o.heldBoxes ?? []);
+  // One that has only the matrix noted on it was made at no time.
+  const kept = () => boxes().map((all) => all.filter((box) => box.at > 0).length);
+
+  // Turned before each read, as a matrix that never returns.
+  for (let i = 0; i < 20; i++) {
+    placed(outer, i * 7);
+    width();
+  }
+
+  assert.deepEqual(kept(), [4, 0, 0, 0]);
+  assert.deepEqual(
+    boxes().map((all) => all.length),
+    [4, 0, 0, 0],
+  );
+
+  // Asked for again as a part of it has moved: at every depth, but for the part, until that rests.
+  placed(outer, 0);
+  assert.equal(width(), 60);
+  placed(leaf, 0, -10);
+  assert.equal(width(), 70);
+  assert.deepEqual(kept(), [4, 1, 0, 1]);
+  placed(leaf, 0, -20);
+  assert.equal(width(), 80);
+  assert.deepEqual(kept(), [4, 1, 1, 1]);
+
+  // A part that turns on each time has its last two matrices noted, and no more.
+  for (let i = 0; i < 20; i++) {
+    placed(inner, 1 + i * 7);
+    width();
+  }
+
+  assert.deepEqual(kept(), [4, 1, 1, 1]);
+  assert.deepEqual(
+    boxes().map((all) => all.length),
+    [4, 3, 1, 1],
+  );
+
+  // One that swings between two is found at them again, and what is in it with it.
+  for (let i = 0; i < 4; i++) {
+    placed(inner, i % 2 === 0 ? 5 : -5);
+    width();
+  }
+
+  assert.deepEqual(kept(), [4, 3, 3, 1]);
 });
 
 /** A square of `size` at (x, y) whose SWF recorded its bounds at `recorded` across. */
