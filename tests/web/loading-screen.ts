@@ -9,7 +9,8 @@
 // logLevel, a level and those before it or a list of levels alone, "off"
 // writing nothing, a logger without a level skipping it, a logger that
 // throws stopping no SWF, and a value that is no level warned of once a
-// page, however often it is configured.
+// page, however often it is configured. What an AVM1 SWF throws and nothing
+// catches is written with avm1Warnings alone.
 //
 //   node tests/web/loading-screen.ts
 import assert from "node:assert/strict";
@@ -30,7 +31,8 @@ const bytes = w.swf({
     w.doAction([
       ...script(
         'stop(); trace("hello from the SWF");' +
-          ' flash.external.ExternalInterface.addCallback("destroy", null, function() {});',
+          ' flash.external.ExternalInterface.addCallback("destroy", null, function() {});' +
+          ' __op("Throw", "no way");',
         version,
       )(flashAssembler())
         .end()
@@ -241,6 +243,12 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       configure({ logLevel: ["info"] });
       await play();
       check(lines.length > 0 && lines.every((l) => l.startsWith("log ")), "a list writes its levels alone: " + lines);
+      check(!lines.some((l) => l.includes("no way")), "what AVM1 throws and nothing catches is not told: " + lines);
+      lines.length = 0;
+      configure({ avm1Warnings: true });
+      await play();
+      configure({ avm1Warnings: false });
+      check(lines.includes("log Warning: Uncaught exception, no way"), "but by avm1Warnings: " + lines);
       lines.length = 0;
       configure({ logLevel: ["warn", "debug"] });
       await play();

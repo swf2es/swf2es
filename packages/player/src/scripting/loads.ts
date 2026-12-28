@@ -1583,6 +1583,7 @@ export class Loads {
       const s = this.s;
       const vm = new Avm1(s.codegen, {
         print: s.rt.print,
+        warnings: s.avm1Warnings,
         // AVM1 has no event for it: the host's alone.
         onUncaught: (error) => s.tellHost(error),
         // One from bytes has the URL of the SWF that loaded it, not its LoaderInfo's

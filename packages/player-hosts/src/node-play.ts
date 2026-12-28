@@ -128,6 +128,13 @@ export interface NodePlayOptions
    */
   trace?: ((line: string) => void) | null;
   /**
+   * Whether an exception that an ActionScript 1 or 2 SWF throws and nothing
+   * catches is traced, as Flash Player's debug projector does: "Warning:
+   * Uncaught exception, " and its text. False by default: it ends the script
+   * that threw it and says nothing.
+   */
+  avm1Warnings?: boolean;
+  /**
    * Each error no script caught: on stderr by default, null for nowhere
    * (the "uncaught" event still comes). The SWF plays on, as in Flash.
    */
@@ -581,6 +588,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       loadPolicyFile: (policyUrl: string) => network.loadPolicyFile(policyUrl),
       print,
       onUncaught: (error: unknown) => this.uncaught(error),
+      avm1Warnings: options.avm1Warnings,
       fsCommand,
       externalInterface: options.externalInterface,
       storage: options.storage ?? memoryStorage(),
@@ -620,6 +628,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     } else {
       const avm1 = new Avm1(await createCodegen(codegen), {
         ...shared,
+        warnings: options.avm1Warnings,
         randomSeed,
         startDate,
         loadsInOrder: options.manual,
