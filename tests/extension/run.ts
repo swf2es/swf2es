@@ -2338,9 +2338,9 @@ if (group === "flash") {
     // The popup's own size is set by its window's, which has it stay a small one.
     const browser = await context.newCDPSession(page);
     const { windowId } = await browser.send("Browser.getWindowForTarget");
-    const resize = (width: number, height: number) =>
-      browser.send("Browser.setWindowBounds", { windowId, bounds: { width, height } });
-    await resize(1280, 900);
+    const place = (bounds: { left: number; width?: number; height?: number }) =>
+      browser.send("Browser.setWindowBounds", { windowId, bounds });
+    await place({ left: 10, width: 1280, height: 900 });
     await start([long]);
     await open(`socket?port=${SERVER}&host=${long}&say=ping`, `${long}:${PORT}`);
     const bubble = await asked();
@@ -2360,19 +2360,23 @@ if (group === "flash") {
     assert.ok(inside, "the notice runs out of the player");
     await shot("notice-long");
     await answer("Block");
-    // In a small window it is as high as there is room, and no wider.
-    await resize(320, 480);
+    // Chrome gives it no more than there is of the screen to the left of its button.
+    await place({ left: -40, width: 320, height: 480 });
     await start(["server.test"]);
     await play("host=server.test&say=ping&narrow");
     const narrow = await asked();
-    // It has its size a moment after its page.
-    const isNarrow = "document.documentElement.scrollWidth <= innerWidth";
-    await until("Allow to be in sight", () => narrow.evaluate(isNarrow)).catch(async (error) => {
+    const room = "document.documentElement.scrollWidth <= innerWidth && innerWidth < 300";
+    await until("it to fit in less room", () => narrow.evaluate(room)).catch(async (error) => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: evaluated in the bubble.
       const sizes = "`${document.documentElement.scrollWidth} in ${innerWidth}x${innerHeight}`";
       throw new Error(`${error.message}: ${await narrow.evaluate(sizes)}`);
     });
+    if (process.env.SHOTS) {
+      await narrow.screenshot(`${process.env.SHOTS}/question-narrow.png`);
+    }
+
     await answer("Allow");
+    await place({ left: 10 });
     await start();
   });
   await test("with the box ticked, the user is asked about no more public servers", async () => {
