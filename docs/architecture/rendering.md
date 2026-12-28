@@ -636,7 +636,10 @@ cases in node, `pnpm test:checked`), and
 
 Not reproduced: what a scaled object with a `scrollRect` shows is moved in
 Flash by whole pixels of the stage, so what is in one is up to a pixel
-off; a line under a pixel wide is hit with half a pixel around it, where
+off: the scroll's shift, taken to the stage, is rounded to a quarter of a
+pixel, a half to the even one, and that then up to a whole pixel (`ceil`;
+adl, all 240 shifts of one scrolled object at high quality, turned and
+skewed ones too); a line under a pixel wide is hit with half a pixel around it, where
 Flash tells which pixel it colours; and what is in a 3D object is
 hit in Flash at the stage's origin alone. The corpus's
 `displayobject_getrect`, `_hittestpoint`, `_hittestpoint_root` and
