@@ -1900,8 +1900,8 @@ of a `movie.fn` function if no ActionScript catches it.
 - `step()` rejects with an error of a frame it plays, once that frame has
   ended, and plays none after. An error that comes between two steps rejects
   the next, before it plays a frame.
-- An error after the last step rejects `exited` alone. Await it after
-  `stop()`, as above.
+- An error after the last step rejects `exited`, and goes to `onUncaught`.
+  Await `exited` after `stop()`, as above, or the test passes over it.
 - The first error counts. The others go to `onUncaught` and the `uncaught`
   event.
 - In real time each goes to `onUncaught` at once, and `exited` rejects with
@@ -1919,9 +1919,9 @@ what `getTimer()` gives. Its local time is that of the machine's time zone:
 set the `TZ` environment variable to have one everywhere.
 
 With all three, the SWF's scripts do the same each run, given the same input
-at the same frames, the same files and the same `storage`. Each step waits for what the SWF
-asked to load before it, and the answers come in the order it asked,
-whichever arrived first. What does not repeat:
+at the same frames, the same files and the same `storage`. Each step waits
+for what the SWF asked to load before it, and the answers come in the order
+it asked, whichever arrived first. What does not repeat:
 
 - What a socket brings. When it comes, and in how many pieces, is up to its
   other end and the network. Pass a `socket` host of your own to decide it.
