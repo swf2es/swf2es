@@ -4,13 +4,12 @@ import { badPort } from "@swf2es/player-hosts/addresses";
 import { webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import { pieces } from "../shared/messages.ts";
 import { findRelay, RELAY } from "../shared/relay.ts";
+import { NOBODY } from "../shared/served.ts";
 import { type Asked, readAnswer } from "../shared/servers.ts";
 import { SOCKET_PORT, type SocketAnswer, type SocketRequest } from "../shared/sockets.ts";
 import { isLocal, Refused, socketHost } from "./addresses.ts";
-import { movieOrigin, noteRefusal, wasRefused } from "./movies.ts";
 import { onPort, stayAwake } from "./ports.ts";
 
-type Sender = chrome.runtime.MessageSender;
 type Transport = ReturnType<ReturnType<typeof webSocketSocketHost>["connect"]>;
 
 const relay = webSocketSocketHost(
@@ -40,6 +39,16 @@ async function ask(asked: Asked, port: number): Promise<void> {
   });
 }
 
+/** Where it is noted that the user said no on a visit of a page, as long as its tab is open. */
+const refusalOf = ({ visit }: SocketRequest, tab: number | undefined) => `${tab}:${visit}:refused`;
+
+export function forgetClosedTabs(): void {
+  chrome.tabs.onRemoved.addListener(async (tab) => {
+    const keys = await chrome.storage.session.getKeys();
+    await chrome.storage.session.remove(keys.filter((key) => key.startsWith(`${tab}:`)));
+  });
+}
+
 // One question at a time.
 let asking: Promise<unknown> = Promise.resolve();
 
@@ -47,20 +56,21 @@ let asking: Promise<unknown> = Promise.resolve();
 function isAllowed(
   asked: Asked,
   port: number,
-  sender: Sender,
+  refusal: string,
   signal: AbortSignal,
 ): Promise<boolean> {
   const answer = asking.then(async () => {
     const known = await readAnswer(asked);
     // After a no, a page asks for nothing more until it is loaded again.
-    if (known || signal.aborted || (await wasRefused(sender))) {
+    const wasRefused = refusal in (await chrome.storage.session.get(refusal));
+    if (known || signal.aborted || wasRefused) {
       return known?.isAllowed ?? false;
     }
 
     await ask(asked, port);
     const isAllowed = (await readAnswer(asked))?.isAllowed ?? false;
     if (!isAllowed) {
-      await noteRefusal(sender);
+      await chrome.storage.session.set({ [refusal]: true });
     }
 
     return isAllowed;
@@ -70,9 +80,13 @@ function isAllowed(
 }
 
 /** The host to connect to; throws a Refused unless the relay and the user let these movies reach it. */
-async function judge(request: SocketRequest, sender: Sender, signal: AbortSignal): Promise<string> {
+async function judge(
+  request: SocketRequest,
+  tab: number | undefined,
+  signal: AbortSignal,
+): Promise<string> {
   const host = socketHost(request.host);
-  const { port } = request;
+  const { port, page } = request;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Refused("not a port");
   }
@@ -83,8 +97,7 @@ async function judge(request: SocketRequest, sender: Sender, signal: AbortSignal
   }
 
   // "null" is every sandboxed page's: one's answer would be all the others' too.
-  const page = sender.origin;
-  if (!page || page === "null") {
+  if (page === NOBODY) {
     throw new Refused("a page without an origin of its own has no sockets");
   }
 
@@ -98,10 +111,9 @@ async function judge(request: SocketRequest, sender: Sender, signal: AbortSignal
     throw new Refused(`it is on a local network, and not named to the relay: --allow ${host}`);
   }
 
-  const movie = request.isNobodys ? null : await movieOrigin(sender, request.player);
-  const origins = [movie, ...request.otherOrigins].map((origin) => origin ?? "unknown");
+  const origins = request.askers.map((origin) => (origin === NOBODY ? "unknown" : origin));
   const asked = { page, movies: [...new Set(origins)].sort(), host };
-  if (!(await isAllowed(asked, port, sender, signal))) {
+  if (!(await isAllowed(asked, port, refusalOf(request, tab), signal))) {
     throw new Refused("the user did not allow it");
   }
 
@@ -145,7 +157,7 @@ export function serveSockets(): void {
 
       isAsked = true;
       try {
-        const host = await judge(message, sender, gone.signal);
+        const host = await judge(message, sender.tab?.id, gone.signal);
         gone.signal.throwIfAborted();
         socket = relay.connect(host, message.port, {
           open() {

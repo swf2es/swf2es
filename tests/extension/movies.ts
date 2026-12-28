@@ -1,4 +1,4 @@
-// The SWFs the tests play, in ActionScript 1 but for two. What one does is told by what it then
+// The SWFs the tests play, in ActionScript 1 but for three. What one does is told by what it then
 // asks of the test server.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,14 @@ export const main = movie(
   so.data.n = (so.data.n || 0) + 1;
   so.flush();
   loadMovieNum("child.swf", 1);`,
+  ...orange,
+);
+
+/** The same, but it leaves it to Flash to write the count, and tells it by child.swf?(count). */
+export const unflushed = movie(
+  `var so = SharedObject.getLocal("plays");
+  so.data.n = (so.data.n || 0) + 1;
+  loadMovieNum("child.swf?" + so.data.n, 1);`,
   ...orange,
 );
 
@@ -99,6 +107,50 @@ export const keeper = movie(
 
 /** Tells what the keeper it was loaded by has read, by loading told.swf?(that) from its own site. */
 export const teller = movie(`loadMovieNum(to + "?" + _level0.secret, 3);`);
+
+/**
+ * Counts its plays in a SharedObject that all of its site's movies may have, and then loads the SWF
+ * its FlashVars' `child` names, if any; or the other way round where `late` is not told. At last it
+ * loads child.swf?(what it had, whether flush() wrote it, what another getLocal has, whether the
+ * SWF came).
+ */
+export const counter = movie(
+  `var had;
+  var said;
+  var came = false;
+  function count() {
+    var so = SharedObject.getLocal("plays", "/");
+    had = so.data.n || 0;
+    so.data.n = had + 1;
+    said = so.flush();
+  }
+  function help() {
+    if (child) {
+      var loader = new MovieClipLoader();
+      loader.addListener({ onLoadInit: function() { _level0.came = true; } });
+      loader.loadClip(child, 1);
+    }
+  }
+  var step = 0;
+  function next() {
+    step = step + 1;
+    if (step == 3) {
+      clearInterval(timer);
+      var again = SharedObject.getLocal("plays", "/").data.n;
+      loadMovieNum("child.swf?" + [had, said, again, came], 2);
+    } else if ((step == 1) == (late == "true")) {
+      count();
+    } else {
+      help();
+    }
+  }
+  var timer = setInterval(next, 700);
+  next();`,
+  ...orange,
+);
+
+/** The same in ActionScript 3 (scripts/Counter.as). */
+export const counter3 = () => compiled("Counter");
 
 /** Opens a page and loads child.swf at each press. */
 export const opener = movie(

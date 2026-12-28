@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { detection } from "../web/detection.ts";
 import {
   child,
+  counter,
+  counter3,
   hoarder,
   keeper,
   loader,
@@ -18,6 +20,7 @@ import {
   socket,
   sound,
   teller,
+  unflushed,
 } from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
@@ -58,6 +61,10 @@ const loads = (child: string): Page => [
 
 const keeps = (first: string, child: string): Page => [
   embed("/media/keeper.swf", `flashvars="first=${first}&amp;child=${encodeURIComponent(child)}"`),
+];
+
+const counts = (movie: string, child = "", isLate = false): Page => [
+  embed(movie, `flashvars="late=${isLate}&amp;child=${encodeURIComponent(child)}"`),
 ];
 
 const pages = ({
@@ -125,6 +132,7 @@ const pages = ({
   copy: [embed("/media/movie.swf", 'flashvars="act=copy"')],
   sound: [embed("/media/sound.swf")],
   hoarder: [embed("/media/hoarder.swf")],
+  unflushed: [embed("/media/unflushed.swf")],
   "networking-all": [embed("/media/opener.swf", 'allownetworking="all"')],
   "opens-post": [embed("/media/post-opener.swf")],
   "networking-internal": [embed("/media/opener.swf", 'allowNetworking="internal"')],
@@ -162,10 +170,24 @@ const pages = ({
       [`keeps-${first}-granted`, keeps(first, `${page}/media/teller.swf?to=${page}/told.swf`)],
     ]),
   ),
+  // Movies of the page's that count their plays, by themselves and with a log-in helper of another
+  // site, which comes before the movie counts or after; and one of nobody's.
+  ...Object.fromEntries(
+    ["counter", "counter3"].flatMap((name) => [
+      [name, counts(`/media/${name}.swf`)],
+      [`${name}-other`, counts(`/media/other/${name}.swf`)],
+      [`${name}-helped`, counts(`/media/${name}.swf`, `${closed}/media/child.swf`)],
+      [`${name}-helped-late`, counts(`/media/${name}.swf`, `${closed}/media/child.swf`, true)],
+      [`${name}-nobodys`, counts(`/download/${name}.swf`)],
+    ]),
+  ),
+  "keeps-alone": keeps("save", "/media/child.swf"),
   // A movie of another site is that site's, wherever it is shown.
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
   "read-its-own": read(`${closed}/media/reader.swf`, `${closed}/vars.txt`),
+  // The same in a frame of the site it is of, as portals have theirs.
+  "framed-reading": [`<iframe src="${closed}/read-granted"></iframe>`],
   // SWFs the page's own movie loads: one of the page's site, one of another.
   "read-own-child": loads(`/media/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`),
   "read-other-child": loads(
@@ -248,6 +270,7 @@ const pages = ({
     </script>`,
   ],
   none: ["<p>No Flash here.</p>"],
+  "no-referrer": [`<meta name="referrer" content="no-referrer"><p>No Flash here.</p>`],
 });
 
 /**
@@ -256,17 +279,29 @@ const pages = ({
  */
 export function serve(
   port: number,
-  { movie = main, seen = () => {} }: { movie?: Buffer; seen?: (request: Seen) => void } = {},
+  {
+    movie = main,
+    isCompiled = false,
+    seen = () => {},
+  }: {
+    movie?: Buffer;
+    /** Whether the SWFs that ASC compiles are asked for, which takes its container. */
+    isCompiled?: boolean;
+    seen?: (request: Seen) => void;
+  } = {},
 ): () => void {
   const all = pages(sites(port));
   const movies: Record<string, Buffer> = {
     "media/reader.swf": reader,
     "media/loader.swf": loader,
     "media/keeper.swf": keeper,
+    "media/counter.swf": counter,
+    ...(isCompiled && { "media/counter3.swf": counter3() }),
     "media/teller.swf": teller,
     "media/socket.swf": socket,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
+    "media/unflushed.swf": unflushed,
     "media/poster.swf": poster,
     "media/opener.swf": opener,
     "media/post-opener.swf": postOpener,
@@ -301,7 +336,10 @@ export function serve(
       response.end(body);
     };
     const download = { "content-disposition": 'attachment; filename="a.swf"' };
-    if (name === "download/reader.swf" || name === "download/movie.swf") {
+    const counting = /^(media\/other|download)\/(counter3?\.swf)$/.exec(name);
+    if (counting) {
+      send(FLASH, movies[`media/${counting[2]}`], counting[1] === "download" ? download : {});
+    } else if (name === "download/reader.swf" || name === "download/movie.swf") {
       send(FLASH, name.endsWith("/movie.swf") ? movie : reader, download);
     } else if (name === "json/reader.swf") {
       send("application/json", reader, { "x-content-type-options": "nosniff" });

@@ -21,8 +21,11 @@ what a part is told by a less trusted one is checked again.
   API and no storage, and may compile code (`'unsafe-eval'`) where the
   extension's other pages may not and whatever the page's
   Content-Security-Policy says. The outer, `frame.html`, is of the
-  extension's own origin and does little: it hands the player its port,
-  keeps it from leaving, and opens what it opens in new windows.
+  extension's own origin and runs in the extension's process, which neither
+  the page nor the player has a part in. It loads and saves for the player,
+  and keeps what decides whose saves and whose data that may have: where
+  each SWF came from (`loader.ts`). It also keeps the player from leaving,
+  and opens what it opens in new windows.
 - **The background worker** (`src/background`) makes the requests to other
   sites, by its host permissions, after judging each, and has SWFs' sockets
   relayed. It keeps the saves, and tells the content script what of a page to
@@ -33,14 +36,40 @@ what a part is told by a less trusted one is checked again.
   registers each only while its switch is on, so a page is told that Flash
   is there only when it will be played.
 
-The player talks to the content script over one MessagePort, and the content
-script to the worker by messages, a `chrome.runtime` port for each request
-and each socket among them, closed with it. The frame passes what the player
-asks: a load, a save, a socket. Chrome tells neither end of a MessagePort
-that the other is gone, so each says so itself. The frame never names who it
-is; the content script knows which movie it made the frame for, and Chrome
-tells the worker which page a message is from. What either could do once
-taken over is listed [below](#what-is-left).
+The player talks to the frame over one MessagePort, and one more for each
+socket, and the frame to the worker by messages, a `chrome.runtime` port for
+each request to another site and each socket among them, closed with it. What
+the player says is a load, a save, a socket, and never who it is. The frame talks to the content script over another MessagePort, which
+that gives it with what the tag told, and only to have it fetch what is the
+page's: files of the page's own site, with its cookies, and the bytes a page
+made itself.
+
+The content script runs in the page's process, and a page may take over its
+own. So nothing of another site's goes that way:
+
+- **The worker answers a content script one question**: what of its page is
+  to be played. Saves, sockets, policy files and requests to other sites are for
+  the frame alone. The worker knows it by the address Chrome gives with each
+  message, and Chrome ends a process that names one it cannot have. (Its
+  origin would not do: it has none in a page whose sandbox took its origin
+  away.)
+- **Whose page it is, the frame has from Chrome**: from the window above it
+  (`location.ancestorOrigins`) and from the message that brings the port
+  (`MessageEvent.origin`), which must agree. Both are right whatever the
+  page's `Referrer-Policy`, and in a frame of another site's page,
+  `about:blank` and `srcdoc` among them. In a page without an origin, as in a
+  sandbox or at a `data:` address, both are `null`, and that is nobody's.
+  Chrome holds a process to its site, not to its origin: a page that took
+  over its own could speak for another subdomain of its site, as it could
+  without us.
+- **What the content script fetched is the page's own or nobody's**, whatever
+  address it gives with it. A SWF of another site's comes from the worker, and
+  goes to the frame and the player alone.
+
+In a sandboxed page `frame.html` has no origin, but still the extension's API
+and its process, so a movie plays there by the same way.
+
+What each could do once taken over is listed [below](#what-is-left).
 
 ## Which pages
 
@@ -58,9 +87,12 @@ page can keep its address from its frames. Chrome judges a page script by the
 frame's own address only, so a frame of another site in a page that is off is
 still told of a plug-in.
 
-A third switch, Smooth Animation, is not about pages: each player asks the
-worker for it as it starts and whenever a switch changes, so it takes effect in
-open pages too.
+A third switch, Smooth Animation, is not about pages: each player's frame
+reads it as it starts and whenever a switch changes, so it takes effect in open
+pages too.
+
+A fourth, Ignore policy files, is a list of sites as the first one's is, off at
+first ([below](#loading)).
 
 The switches are in `chrome.storage.local`, which is closed to content
 scripts (`setAccessLevel`): a page that took over its own renderer process
@@ -83,8 +115,9 @@ already tells the popup the tab's address.
 The frame is inside a closed shadow root on a plain `<div>`. It was once a
 custom element of its own name, which a page can define first, and an
 element's class can reach even a closed root (`attachInternals`): the page
-then pointed the frame at a document of its own, was handed the port, and
-with it other sites' saves and files. `attachInternals` refuses a `<div>`,
+then pointed the frame at a document of its own and was handed the port,
+which in those days had other sites' saves and files to give.
+`attachInternals` refuses a `<div>`,
 and the port goes to `frame.html` alone, named by its origin
 (`postMessage`'s target), whatever page may have come to stand there. A test
 has a page try. The extension's pages have an address that changes with each
@@ -127,7 +160,8 @@ root delegates its focus to the frame, and each window in turn passes it on.
 
 ## What leaves the frame
 
-All that a SWF loads is asked for over the port, where it is judged. So that
+All that a SWF loads is asked for over the port, and judged by the frame and
+the worker. So that
 a SWF that got out of the player finds no other way:
 
 - The player's Content-Security-Policy starts from `default-src 'none'` and
@@ -136,13 +170,16 @@ a SWF that got out of the player finds no other way:
 - `frame.html` may frame the extension's pages alone (`frame-src 'self'`),
   so the player cannot take its frame to an address that has what it knows
   in it. The sandbox is on the `<iframe>` too, and holds wherever it goes.
+  Were it to go to `frame.html`, that would wait for a port nobody gives it.
 - WebRTC, which no policy closes in Chrome, is taken away before a SWF is
   there. The frame has no other realm in reach to take it from.
 - It opens no window and sends no form. For `navigateToURL`, `frame.html`
   does, after a press or a key, to `http:` and `https:` addresses, by way of
   a sandboxed page of its own (`open.html`): the extension has the right to
   every site, so what it opened itself would come with even the cookies that
-  a site keeps from others (`SameSite=Strict`).
+  a site keeps from others (`SameSite=Strict`). A press or a key shows that
+  somebody is there, not that they wanted this address, just as with a link on
+  a web page.
 
 ## Loading
 
@@ -175,6 +212,14 @@ it.
   give out uploads, or has no origin (a `sandbox` policy). Any other plays
   too, but is nobody's: it has no saves, reads nothing with the page's
   cookies, and only what a policy file grants everyone.
+- **Policy files can be ignored for a site**, by the popup's switch, as the
+  desktop app has it (`--ignore-policy-files`): many an old Flash app's servers
+  have lost theirs. For SWFs on a page of the site in the address bar, in
+  another site's frame there too, the worker then asks for no `crossdomain.xml`
+  before it hands over data or sends headers that need one. It goes by the
+  switch as it is at each request. All else stays: no cookies, public addresses
+  alone, a redirect's included. Whether another site's SWF counts as one of the
+  movie's own ([below](#swfs-of-two-sites)) is still for the policy file.
 - **A redirect is judged where it ends**, before the answer is handed over,
   and policy files are asked for again wherever it changed the address.
 - **Nothing is sent twice.** The one exception is a picture, a SWF or a sound
@@ -190,9 +235,11 @@ it.
   user may have let the page itself reach the local network, which says
   nothing of a SWF on it. A page that is on that network plays its own site's
   SWFs, but none of another machine there.
-- **A movie's origin is kept by the worker** (`chrome.storage.session`),
-  from the answer it fetched itself. The content script's word is taken only
-  where it names the page Chrome says it is on.
+- **Where each SWF came from is kept by the frame**: what the worker loaded
+  has the address its answer was from, and what the content script fetched is
+  the page's own or nobody's. The worker judges by what the frame tells it.
+  To keep a second record would protect nothing: whoever could have the frame
+  lie would be in the extension's process, with its database.
 
 ## SWFs of two sites
 
@@ -203,41 +250,81 @@ network rights are cut to what both may read (above), but not what it has
 read already. So the extension keeps from another site's SWF what the movie's
 site gives this user alone, by going by which came first:
 
-- Once the movie has read its saves, or data that was asked for with the
-  user's cookies, such a SWF is not loaded, and the page's console says why.
-- Once such a SWF is in, there are no saves and no cookies any more, and
-  what was asked for with cookies and is still on its way is not delivered.
+- Once the movie was given a save that its site had, or data that was asked for
+  with the user's cookies, such a SWF is not loaded, and the page's console
+  says why.
+- Once such a SWF is in, there are no cookies any more, and what was asked for
+  with cookies and is still on its way is not delivered. Nor are the site's
+  saves there any more: the movie has a box of its own.
 - A SWF whose site the movie's lets read it, by its `crossdomain.xml`, is as
   one of the movie's own. So is one it loads as bytes and hands to
   `loadBytes`, which Flash ran as the movie's too.
 
-Reading saves is when the SWF first asks for one, which the frame says before
-it goes on: a movie that keeps none loses nothing. A picture or a sound is no
-code, and loads as before.
+A picture or a sound is no code, and loads as before.
 
-This is a stopgap, and coarse. A movie that reads its save and then loads a
-SWF from a second host of its own, where Flash let the two run apart, needs a
-policy file here. And what is not data to the player is not counted: a
+**The box** is there because so many movies load a SWF of another site's, to log
+in, to count visits or for advertisements, and would otherwise have no saves
+that last. It is one movie's, by the site and the path it came from: no other
+movie of the site reads it, and that one reads none of the site's other saves.
+It takes of the site's room as they do.
+
+Which of the two comes first, the other site's SWF or the movie's look for its
+saves, changes from visit to visit, and what was saved must not seem to come and
+go with it. So where a movie's saves are is settled once, and noted with them:
+
+- A movie that has a box is given that from the start, and never its site's
+  saves, so no SWF is kept from it for their sake.
+- A movie that was given a save its site had, its own of an earlier visit or
+  another movie's, keeps to its site's, and such SWFs stay out.
+- One that looked for a save and found none was told nothing. A SWF that then
+  comes is let in, and what the movie saved on this visit goes to the box.
+  Nothing else of the site's ever does.
+
+The frame has the player let go of the site's saves before it lets the SWF in,
+and hears before that if the movie was given one meanwhile.
+
+What this gives away: **another site's SWF that a movie loads can read all that
+is in that movie's box**, what it kept on earlier visits too, and write it. Flash
+kept that from it. And a movie whose first visit went by without the other
+site's SWF, as where its server was down, has saves of its site's, and the SWF is
+kept from it from then on.
+
+This is a stopgap, and coarse. A movie that has its site's saves and loads a SWF
+from a second host of its own, where Flash let the two run apart, needs a policy
+file here. And what is not data to the player is not counted: a
 picture or a SWF of the page's own site was asked for with cookies as well,
 and another site's SWF may look at what the movie shows of them. The real
-answer is a security domain for each SWF in the player.
+answer is a security domain for each SWF in the player. The box goes with that.
 
 ## Saves
 
 Local SharedObjects are in the worker's IndexedDB, by the origin the movie
-came from after redirects, its scheme and port included, as a browser keeps a
-site's storage. The worker goes by the origin it knows: where it loaded the
-movie from, if that was a SWF, or the origin Chrome says the page is of. The
-player wants the saves at once and the worker answers later, so they go to
-the frame with the movie, before it starts. Bytes a page gave Ruffle, or as a
-`blob:`, are at the page's address to the SWF, and save with its site.
-Nobody's movie has no saves, nor has any in a page whose sandbox took its
-origin away.
+came from after redirects, its scheme and port included, as a browser keeps
+a site's storage. The frame asks the worker for those of the movie's origin
+as it knows it (above), if the movie is a SWF. The player wants the saves at
+once and the worker answers later, so they go to it with the movie, before
+it starts. Bytes a page gave Ruffle, or as a `blob:`, are at the page's
+address to the SWF, and save with its site. Nobody's movie has none that are
+kept, nor has any in a page whose sandbox took its origin away.
 
-A site's saves take a megabyte at most, past which the player gives the error
-Flash gave a SWF whose user allowed no more. All sites' together take half a
-gigabyte, so that one that has many names cannot fill the disk; past that no
-new save is kept, and none is dropped to make room. The worker holds to both.
+Where none are kept, `SharedObject` works all the same, from an empty start and
+to the same limit, and what is saved is gone with the player: a SWF takes a
+save for granted, and one that got an error for it stopped there.
+
+What a SWF changed and did not flush, Flash wrote as the SWF closed. The
+player does so too, but by then its frame may be gone, and with it the way to
+the worker. So it does so as Chrome asks whether the page may be left
+(`beforeunload`), and every five seconds, as a script that takes the player
+away gives no notice.
+
+A movie that shares its player with another site's SWF has them in
+[a box of its own](#swfs-of-two-sites), under the same origin.
+
+A site's saves take a megabyte at most, its movies' boxes included, past
+which the player gives the error Flash gave a SWF whose user allowed no
+more. All sites' together take half a gigabyte, so that one that has many
+names cannot fill the disk; past that no new save is kept, and none is
+dropped to make room. The worker holds to both.
 
 A window in incognito has a worker of its own (`"incognito": "split"`), whose
 IndexedDB is in memory: its saves are apart from the others' and gone with
@@ -278,7 +365,10 @@ extension's own, which no page can cover, and where Allow works only after a
 moment, as a click or a key meant for the movie may land there. Flash Player
 asked the server instead, for a policy file: here the user's answer stands in
 its place. One question is shown at a time; after a no, or a window closed,
-the page asks no more until it is loaded again. That window writes the answer
+the page asks no more until it is loaded again. Whose page it is, the frame
+has from Chrome ([above](#the-parts)); where the SWFs came from, it saw as they
+loaded. Both only say who asks: they limit no server, so an app may use one of
+any domain, or an address without a name. That window writes the answer
 itself, into an IndexedDB of the extension's own, where the popup lists it to
 be forgotten: the worker may have been stopped, and a movie may have given up,
 as an XMLSocket does after 20 seconds, but the next visit finds it. An
@@ -295,7 +385,12 @@ that took 38 seconds to answer.
 
 ## What is left
 
-What a SWF could do that found a way out of the player, with the frame's
+**Before the extension is published**, the player needs a security domain for
+each SWF. Until then SWFs of two sites share one memory, and pictures and SWFs
+that were asked for with the user's cookies are not counted among what is kept
+from another site's ([above](#swfs-of-two-sites)).
+
+What a SWF could do that found a way out of the player, with its frame's
 process or its port. Tests speak on the port in the player's place, and try
 the ways out of the frame:
 
@@ -314,12 +409,12 @@ the ways out of the frame:
   neither's answer can be read.
 
 What a page could do that took over its own renderer process, where its
-content script runs: read and write its own origin's saves, which are no
-secret to it; use the sockets that the user allowed a movie on it; and be any
-site that serves a SWF, by having the worker load
-that one as a movie. It then has that site's saves, and reads what policy files
-grant that site, without cookies. What would close this is a way from the
-worker to the frame that does not lead through the page's process.
+content script runs: be its own content script. It can have any SWF played, as
+with a tag, and say what its own site's files are, which is its site's to say:
+so it can use the servers that the user let such SWFs reach.
+It is told neither saves nor other sites' files, and a movie of another site's
+in it has its saves without the page's process seeing them. Tests ask in its
+place all that the worker and the frame know to answer.
 
 Behind an HTTP proxy Chrome may not learn the address a name has. The worker
 still refuses names and addresses that are plainly local. Not tested.

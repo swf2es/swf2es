@@ -1,9 +1,10 @@
-// The chrome.runtime ports that content scripts open to this worker, each for one thing and closed
+// The chrome.runtime ports that players' frames open to this worker, each for one thing and closed
 // with it.
+import { isPlayersFrame } from "./senders.ts";
 
 type Port = chrome.runtime.Port;
 
-/** Has `serve` answer each port that a content script opens by `name`. */
+/** Has `serve` answer each port that a player's frame opens by `name`. */
 export function onPort(
   name: string,
   serve: (port: Port, sender: chrome.runtime.MessageSender) => void,
@@ -14,7 +15,7 @@ export function onPort(
       return;
     }
 
-    if (sender?.id !== chrome.runtime.id || !sender.tab) {
+    if (!sender || !isPlayersFrame(sender)) {
       port.disconnect();
       return;
     }

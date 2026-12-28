@@ -1,27 +1,10 @@
-// Puts the sandboxed player frame in an element's place and serves what the frame asks for.
-import type { FetchRequest } from "@swf2es/player";
-import { MAX_NAMED } from "@swf2es/player-hosts/policy";
+// Puts a player's frame in an element's place, and tells it what the element was to play.
 import { cssLength, KEPT } from "@swf2es/web/tags";
-import { askWorker, SETTINGS_CHANGED } from "../shared/messages.ts";
-import { Loader } from "./loader.ts";
-import { carry } from "./sockets.ts";
+import type { Start } from "../shared/page.ts";
+import { serve } from "./fetch.ts";
 import type { Attributes } from "./tags.ts";
 
-type FrameMessage =
-  | { kind: "load"; id: number; request: FetchRequest }
-  | { kind: "abort"; id: number }
-  | { kind: "policy"; url: string }
-  /** A SWF's socket, which the port that comes with this is for. */
-  | { kind: "socket"; host: string; port: number }
-  /** Told before the SWF is given the first of its saves. */
-  | { kind: "reads-saves" }
-  | { kind: "save"; key: string; bytes: Uint8Array | null }
-  | { kind: "failed"; error: string }
-  /** The frame goes, with its element or its page. */
-  | { kind: "gone" };
-
 const EXTENSION = new URL(chrome.runtime.getURL("")).origin;
-const PLAYER = chrome.runtime.getURL("player/player.html");
 
 /** What places an element among others. The page's rules may name the tag, which ours is not. */
 const LAYOUT = [
@@ -94,92 +77,6 @@ function forFrame(attributes: Attributes): Record<string, string> {
   return given;
 }
 
-function serve(port: MessagePort, given: Record<string, string>): void {
-  const loader = new Loader(given.src);
-  const { player } = loader;
-  const loads = new Map<number, AbortController>();
-  const gone = new AbortController();
-  const smooth = () =>
-    askWorker({ kind: "smooth" }).then(
-      (on) => port.postMessage({ kind: "smooth", on }),
-      // The extension was taken away or updated: it stays as it was.
-      () => {},
-    );
-  const onSettings = (message: unknown) => {
-    if (message === SETTINGS_CHANGED) {
-      smooth();
-    }
-  };
-  chrome.runtime.onMessage.addListener(onSettings);
-
-  port.onmessage = async ({ data, ports }: MessageEvent<FrameMessage>) => {
-    switch (data.kind) {
-      case "load": {
-        const abort = new AbortController();
-        loads.set(data.id, abort);
-        try {
-          const signal = AbortSignal.any([abort.signal, gone.signal]);
-          const result = await loader.load(data.request, signal);
-          let saves: [key: string, bytes: Uint8Array][] | undefined;
-          // Before its SWF starts, as the player wants an answer at once. Where they cannot be read
-          // it has none, rather than an empty lot to write over them.
-          if (result === loader.movie && loader.hasSaves) {
-            const stored = await askWorker({ kind: "saves", player }).catch((error) =>
-              console.warn("swf2es: saves could not be read:", error),
-            );
-            saves = stored?.map(([key, bytes]) => [key, Uint8Array.fromBase64(bytes)]);
-          }
-
-          port.postMessage(
-            { id: data.id, result, saves },
-            result.bytes ? [result.bytes.buffer] : [],
-          );
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          port.postMessage({ id: data.id, error: message });
-        } finally {
-          loads.delete(data.id);
-        }
-        break;
-      }
-      case "abort":
-        loads.get(data.id)?.abort();
-        break;
-      case "socket":
-        carry(ports[0], { ...loader.asker, host: data.host, port: data.port }, gone.signal);
-        break;
-      case "policy":
-        // As many as the worker reads.
-        if (loader.policyFiles.size < MAX_NAMED) {
-          loader.policyFiles.add(data.url);
-        }
-        break;
-      case "reads-saves":
-        loader.readSaves();
-        break;
-      case "save":
-        if (loader.hasSaves) {
-          const { kind, key, bytes } = data;
-          askWorker({ kind, player, key, bytes: bytes?.toBase64() ?? null })
-            .catch(String)
-            .then((why) => why && console.warn("swf2es: a save could not be kept:", why));
-        }
-        break;
-      case "failed":
-        console.warn(`swf2es: ${given.src}: ${data.error}`);
-        break;
-      case "gone":
-        gone.abort();
-        chrome.runtime.onMessage.removeListener(onSettings);
-        port.close();
-        break;
-    }
-  };
-
-  port.postMessage({ kind: "start", attributes: { ...given, src: loader.src } });
-  smooth();
-}
-
 /** Swaps `element` for a player of what `attributes` tell, if they name an address. */
 export function replace(element: Element, attributes: Attributes): boolean {
   let given: Record<string, string>;
@@ -237,8 +134,7 @@ export function replace(element: Element, attributes: Attributes): boolean {
     size();
   }).observe(element, { attributes: true, attributeFilter: KEPT });
 
-  // Closed, so that the page can neither reach the frame nor put its own in it, to be given the
-  // port and with it another site's saves.
+  // Closed, so that the page can neither reach the frame nor put its own in it.
   // A page's focus() on the element is the frame's.
   const root = host.attachShadow({ mode: "closed", delegatesFocus: true });
   root.adoptedStyleSheets = [sheet];
@@ -254,8 +150,14 @@ export function replace(element: Element, attributes: Attributes): boolean {
     // To the extension's own page (src/player/frame.ts), and to no other that may stand there. In
     // a page whose sandbox took its origin away, that one has none to name either.
     const target = self.origin === "null" ? "*" : EXTENSION;
-    frame.contentWindow?.postMessage({ player: PLAYER }, target, [port2]);
-    serve(port1, given);
+    const { origin, pathname } = location;
+    const start: Start = {
+      attributes: given,
+      page: `${origin}${pathname}`,
+      visit: performance.timeOrigin,
+    };
+    frame.contentWindow?.postMessage(start, target, [port2]);
+    serve(port1);
   });
   frame.src = chrome.runtime.getURL("player/frame.html");
   root.append(frame);

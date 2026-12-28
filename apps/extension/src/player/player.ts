@@ -1,6 +1,6 @@
 // Runs in the sandboxed frame, which has no extension API, no storage, an origin of its own and no
-// way to the network: what the player loads and saves goes through the content script, over the
-// one port it gives, and what a SWF's sockets carry over one for each.
+// way to the network: what the player loads and saves goes through the frame around it, over the
+// one port that gives (frame.ts), and what a SWF's sockets carry over one for each.
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type {
@@ -11,21 +11,9 @@ import type {
   SocketHost,
 } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
-import type { SocketTold } from "../content/sockets.ts";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
-
-/** What the content script says (src/content/player.ts). */
-type Told =
-  | { kind: "start"; attributes: Record<string, string> }
-  | { kind: "smooth"; on: boolean }
-  | {
-      kind?: undefined;
-      id: number;
-      error?: string;
-      /** `isStrange`: a SWF that the movie's saves are to be kept from. */
-      result?: FetchResult & { isStrange?: boolean };
-      saves?: [string, Uint8Array][];
-    };
+import type { FromPlayer, ToPlayer } from "./messages.ts";
+import type { SocketTold } from "./sockets.ts";
 
 // Chrome refuses a sandboxed frame its Clipboard API, whatever it is allowed. The player copies by
 // the copy command where there is none.
@@ -40,18 +28,27 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
   Reflect.deleteProperty(globalThis, name);
 }
 
+/** How often what a SWF changed in its saves is looked for, in ms. */
+const SAVED_EVERY = 5_000;
+
 let port: MessagePort | null = null;
 let nextId = 0;
 const waiting = new Map<
   number,
   { resolve(result: FetchResult): void; reject(reason: unknown): void }
 >();
-/** The movie's saves; null where it has none, or no more. */
-let saves: Map<string, Uint8Array> | null = null;
-/** Whether the SWF was given any of them, or told that there is none. */
+/** The movie's saves. Where none are kept they are there all the same, as long as the player is. */
+let saves = new Map<string, Uint8Array>();
+/** What its site had before: more than the movie, whose saves are among them, may let others see. */
+let sites: ReadonlySet<string> = new Set();
+/** Whether the movie was given any of that. */
 let isRead = false;
+/** What it saved or removed itself. */
+const own = new Set<string>();
+/** How much of its site's room is taken by saves that are not here. */
+let others = 0;
 
-const tell = (message: object) => port?.postMessage(message);
+const tell = (message: FromPlayer, ports: MessagePort[] = []) => port?.postMessage(message, ports);
 
 /** What the player calls for the SWF and for all that the SWF loads. */
 const load: FetchHost = (request, signal) =>
@@ -67,26 +64,19 @@ const load: FetchHost = (request, signal) =>
     tell({ kind: "load", id, request });
   });
 
-/** The saves, for a SWF that is about to read or change them. */
-function opened(): Map<string, Uint8Array> {
-  if (!saves) {
-    throw new Error("no saves are kept for this SWF");
-  }
-
-  if (!isRead) {
-    isRead = true;
-    tell({ kind: "reads-saves" });
-  }
-
-  return saves;
-}
-
 const storage: SharedObjectStorage = {
-  get: (key) => opened().get(key) ?? null,
+  get(key) {
+    const bytes = saves.get(key) ?? null;
+    if (bytes && !isRead && sites.has(key) && !own.has(key)) {
+      isRead = true;
+      tell({ kind: "reads-saves" });
+    }
+
+    return bytes;
+  },
   set(key, bytes) {
-    const saves = opened();
     // As the worker counts: SharedObject.flush() is to say so to the SWF now.
-    let size = sizeOf(key, bytes);
+    let size = others + sizeOf(key, bytes);
     for (const [other, kept] of saves) {
       size += other === key ? 0 : sizeOf(other, kept);
     }
@@ -96,14 +86,30 @@ const storage: SharedObjectStorage = {
     }
 
     const copy = bytes.slice();
+    own.add(key);
     saves.set(key, copy);
     tell({ kind: "save", key, bytes: copy });
   },
   remove(key) {
-    opened().delete(key);
+    own.add(key);
+    saves.delete(key);
     tell({ kind: "save", key, bytes: null });
   },
 };
+
+/** Has `kept` for saves, but for what the movie saved itself since. */
+function have(kept: Map<string, Uint8Array>): void {
+  for (const key of own) {
+    const bytes = saves.get(key);
+    if (bytes) {
+      kept.set(key, bytes);
+    } else {
+      kept.delete(key);
+    }
+  }
+
+  saves = kept;
+}
 
 /** flash.net.Socket and XMLSocket. */
 const sockets: SocketHost = {
@@ -124,7 +130,7 @@ const sockets: SocketHost = {
           events.data(data, true);
       }
     };
-    port?.postMessage({ kind: "socket", host, port: number }, [port2]);
+    tell({ kind: "socket", host, port: number }, [port2]);
     return {
       // Of its own, as a view would be sent with all that is behind it.
       send: (bytes) => socket.postMessage(bytes.slice()),
@@ -155,6 +161,13 @@ async function start(attributes: Record<string, string>): Promise<void> {
   player.setAttribute("allowscriptaccess", "never");
   player.setAttribute("allowcapture", "false");
   document.body.append(player);
+  // Flash wrote what a SWF had not flushed as the SWF closed, and so does the element. But as this
+  // page goes, so does the frame around it that is to hear of it. So it is done as the browser asks
+  // whether the page may be left, and now and again, as nothing is asked where a page's script
+  // takes the player away.
+  const save = () => player.player?.saveSharedObjects();
+  addEventListener("beforeunload", save);
+  setInterval(save, SAVED_EVERY);
   // A script of the page that focuses its movie, to give it the keys, gets as far as this window.
   addEventListener("focus", () => {
     if (document.activeElement === document.body) {
@@ -177,43 +190,44 @@ async function start(attributes: Record<string, string>): Promise<void> {
   }
 }
 
-function receive({ data }: MessageEvent<Told>): void {
-  if (data.kind === "start") {
-    void start(data.attributes);
-    return;
-  }
+function receive({ data }: MessageEvent<ToPlayer>): void {
+  switch (data.kind) {
+    case "start":
+      void start(data.attributes);
+      break;
+    case "smooth":
+      configure({ interpolate: data.on });
+      break;
+    case "loaded": {
+      if (data.given) {
+        saves = new Map(data.given.saves);
+        sites = new Set(saves.keys());
+        others = data.given.others;
+      }
 
-  if (data.kind === "smooth") {
-    configure({ interpolate: data.on });
-    return;
-  }
+      const request = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.result) {
+        request?.resolve(data.result);
+      } else {
+        request?.reject(new Error(data.error));
+      }
+      break;
+    }
+    case "part":
+      if (!isRead) {
+        have(new Map());
+        sites = new Set();
+      }
 
-  // With the movie come its site's saves.
-  if (data.saves) {
-    saves = new Map(data.saves);
-  }
-
-  const request = waiting.get(data.id);
-  waiting.delete(data.id);
-  if (data.result?.isStrange && isRead) {
-    // The movie read them as this was on its way.
-    request?.reject(new Error("a SWF that the movie's site does not let read it"));
-    return;
-  }
-
-  if (data.result?.isStrange) {
-    saves = null;
-  }
-
-  if (data.result) {
-    request?.resolve(data.result);
-  } else {
-    request?.reject(new Error(data.error));
+      tell({ kind: "parted" });
+      break;
+    case "box":
+      have(new Map(data.given.saves));
+      others = data.given.others;
+      break;
   }
 }
-
-// Chrome tells the content script nothing of a port whose other end is gone.
-addEventListener("pagehide", () => tell({ kind: "gone" }));
 
 addEventListener("message", (event) => {
   if (!port && event.source === parent && event.data === "swf2es" && event.ports[0]) {

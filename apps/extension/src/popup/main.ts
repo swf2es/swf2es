@@ -15,12 +15,13 @@ const status = find("[role=status]");
 
 /** Shows the switches as they are stored. */
 async function show(): Promise<void> {
-  const { flash, ruffle, smooth, off } = await readSettings();
+  const { flash, ruffle, smooth, off, ignorePolicy } = await readSettings();
   const isOn = site !== null && !off.includes(site);
   input("flash").checked = flash;
   input("ruffle").checked = ruffle;
   input("smooth").checked = smooth;
   siteSwitch.checked = isOn;
+  input("policy").checked = site !== null && ignorePolicy.includes(site);
   // What is played by itself needs no button.
   play.hidden = isOn && flash;
 }
@@ -48,11 +49,14 @@ if (site !== null && tab?.id !== undefined) {
   const { id } = tab;
   find("#site").hidden = false;
   find("#host").textContent = site;
-  onChange(siteSwitch, async (on) => {
-    // As stored now: another window's popup may have changed it.
-    const others = (await readSettings()).off.filter((other) => other !== site);
-    await writeSettings({ off: on ? others : [...others, site] });
-  });
+  /** Puts the site on a list, or takes it off, as stored now: another window's popup may have changed it. */
+  const list = async (name: "off" | "ignorePolicy", isOn: boolean) => {
+    const others = (await readSettings())[name].filter((other) => other !== site);
+    await writeSettings({ [name]: isOn ? [...others, site] : others });
+  };
+  onChange(siteSwitch, (on) => list("off", !on));
+  // The worker goes by it from the next request on.
+  input("policy").addEventListener("change", () => list("ignorePolicy", input("policy").checked));
 
   play.addEventListener("click", async () => {
     const target = { tabId: id, allFrames: true };
