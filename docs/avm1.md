@@ -1060,6 +1060,22 @@ variable's value, or gives it its text where the variable has none; one
 whose path names no object yet waits, tried again as each display object
 is made, and the fields bound to a clip that is unloaded wait again.
 
+As in Flash 4, where fields were no objects, the variable's own value has
+the field's `scroll`, to read and set, and `maxscroll`: `msg.scroll`,
+`clip.msg.maxscroll`, `eval("/clip:msg").scroll += 1` (Flash Player 32,
+in SWFs of every version that has members). A string, a number or a
+boolean has them, before anything of its prototype's, and only right as it
+is read of the variable: kept in another variable or an array it is a
+value like any. With several fields on the variable, the last bound
+counts. So the compiler writes the read before a push of either name as
+`V.getTextVariable` or `V.getTextMember`, which note the field by the
+value's place on the stack (`Activation.texts`), and GetMember and
+SetMember of a primitive look there; no other read costs more. In a
+function, whose constant pool is the activation's, it takes the name to be
+in the pool of the code that defined it. Flash also knows such a value as
+a function's argument that is in a register, past a `? :`, or asked by a
+name put together, which this does not see.
+
 ### The prototypes native classes fill
 
 `TextField`, `TextFormat`, `Button` (`tabIndex` alone), `XML`,
