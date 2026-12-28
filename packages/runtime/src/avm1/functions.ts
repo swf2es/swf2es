@@ -69,7 +69,7 @@ export class ScriptFunction extends Avm1Function {
     super(proto, world, notNative);
   }
 
-  /** The realm's count of removals as it last asked whether `target` was removed, -1 before. */
+  /** The player's count of removals as it last asked whether `target` was removed, -1 before. */
   private looked = -1;
   /** Whether `target` was removed as it last asked. */
   gone = false;
@@ -93,18 +93,19 @@ export class ScriptFunction extends Avm1Function {
     on?: Avm1Object | null,
   ): Value {
     const realm = this.world;
-    const caller = realm.current;
+    const shared = realm.shared;
+    const caller = shared.current;
     if (caller === null) {
       throw new Error("an AVM1 function called outside of AVM1 code");
     }
 
-    if (realm.calls + 1 >= realm.maxCalls) {
-      throw new Disabled(`${realm.maxCalls} levels of recursion were exceeded`);
+    if (shared.calls + 1 >= shared.maxCalls) {
+      throw new Disabled(`${shared.maxCalls} levels of recursion were exceeded`);
     }
 
     // Calls count down to the script timeout's check, as jumps back do.
-    if (--realm.budget < 0) {
-      realm.timeout();
+    if (--shared.budget < 0) {
+      shared.timeout();
     }
 
     if (self !== undefined && self !== null && isPrimitive(self)) {
@@ -117,8 +118,8 @@ export class ScriptFunction extends Avm1Function {
     if (this.version >= 6 && caller.host.removed !== undefined) {
       // A clip whose code defined it may since be gone, a removed loader's
       // classes' among them.
-      if (this.looked !== realm.removals) {
-        this.looked = realm.removals;
+      if (this.looked !== shared.removals) {
+        this.looked = shared.removals;
         this.gone = caller.host.removed(target);
       }
 
@@ -188,8 +189,8 @@ export class ScriptFunction extends Avm1Function {
       local.lazy = cx;
     }
 
-    realm.calls++;
-    realm.current = cx;
+    shared.calls++;
+    shared.current = cx;
     try {
       return this.region(cx, self, args);
     } catch (error) {
@@ -200,8 +201,8 @@ export class ScriptFunction extends Avm1Function {
 
       throw error;
     } finally {
-      realm.calls--;
-      realm.current = caller;
+      shared.calls--;
+      shared.current = caller;
     }
   }
 
@@ -248,13 +249,13 @@ export class ScriptFunction extends Avm1Function {
       return this.call(self, args, version, depth, on);
     }
 
-    const realm = this.world;
-    const outer = realm.constructing;
-    realm.constructing = realm.calls + 1;
+    const shared = this.world.shared;
+    const outer = shared.constructing;
+    shared.constructing = shared.calls + 1;
     try {
       return this.call(self, args, version, depth, on);
     } finally {
-      realm.constructing = outer;
+      shared.constructing = outer;
     }
   }
 }

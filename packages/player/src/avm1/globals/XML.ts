@@ -17,14 +17,7 @@ import {
   postRequest,
   startLoad,
 } from "./LoadVars.js";
-import {
-  ELEMENT_NODE,
-  serialize,
-  TEXT_NODE,
-  type XmlHost,
-  XmlNode,
-  type XmlNodes,
-} from "./XMLNode.js";
+import { bindNode, ELEMENT_NODE, serialize, TEXT_NODE, XmlNode, type XmlNodes } from "./XMLNode.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -337,13 +330,16 @@ interface Document {
   loaded: boolean | undefined;
 }
 
-/** What XML needs of the movie. */
-export interface XmlClassHost extends XmlHost, LoadHost {}
+/** Each XML object's document, whichever set of builtins made it, a subclass's through super() too. */
+const documents = new WeakMap<Obj, Document>();
 
-/** `_global.XML`, given XMLNode's class, and its native side. */
-export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function {
-  const realm = host.realm;
-  const documents = new WeakMap<Obj, Document>();
+/** Whether XML's constructor made `o` a document. */
+export function isDocument(o: Obj): boolean {
+  return documents.has(o);
+}
+
+/** `_global.XML`, given XMLNode's class. */
+export function xmlClass(realm: avm1.Realm, host: LoadHost, nodes: XmlNodes): avm1.Avm1Function {
   const proto = new avm1.Avm1Object(nodes.proto);
 
   /**
@@ -464,8 +460,7 @@ export function xmlClass(host: XmlClassHost, nodes: XmlNodes): avm1.Avm1Function
         contentType: contentType === undefined ? FORM : avm1.stringOf(contentType, v),
         loaded: undefined,
       };
-      nodes.bind(self, doc.root);
-      nodes.documents.add(self);
+      bindNode(self, doc.root);
       documents.set(self, doc);
       // No text, undefined or null, is no parse (adl: new XML(undefined) is empty).
       if (args[0] !== undefined && args[0] !== null) {

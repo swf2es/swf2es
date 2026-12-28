@@ -36,9 +36,19 @@ export function storedPath(text: string): StoredPath | null {
   }
 }
 
-/** The object a path starts at now: null for a level there is none of. */
-export const startOf = (movie: Avm1, { level }: Pick<StoredPath, "level">): Obj | null =>
-  level === null ? movie.realm.global : (movie.level(level)?.avm1 ?? null);
+/**
+ * The objects a path from a level may start at now: its clip, if there is
+ * one, or for null the `_global` of the main SWF and then that of the other
+ * set of builtins, if there are two (docs/avm1.md, "Two sets of builtins").
+ */
+export function startsOf(movie: Avm1, level: number | null): Obj[] {
+  if (level === null) {
+    return movie.external.realms.map((realm) => realm.global);
+  }
+
+  const clip = movie.level(level)?.avm1;
+  return clip ? [clip] : [];
+}
 
 /**
  * What `target` has under a name, no getter called, and the objects looked
@@ -89,15 +99,17 @@ export function reached(value: Value): Obj | null {
 }
 
 /** The object at a path now, null where it finds none without calling a getter. */
-export function stored(movie: Avm1, path: StoredPath): Obj | null {
-  let o = startOf(movie, path);
-  for (const name of path.names) {
-    if (o === null) {
-      return null;
+export function stored(movie: Avm1, { level, names }: StoredPath): Obj | null {
+  for (const start of startsOf(movie, level)) {
+    let o: Obj | null = start;
+    for (const name of names) {
+      o = o && reached(look(movie, o, name, "value", true).value);
     }
 
-    o = reached(look(movie, o, name, "value", true).value);
+    if (o !== null) {
+      return o;
+    }
   }
 
-  return o;
+  return null;
 }

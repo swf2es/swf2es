@@ -16,7 +16,7 @@ import {
 } from "../../../packages/player/dist/avm1/page.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import * as w from "../../swf-writer.ts";
-import { play, take } from "../player/avm1/network.ts";
+import { actions, files, frames, play, movie as swfOf, take } from "../player/avm1/network.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -227,6 +227,97 @@ function trying(version: number, again = ""): Uint8Array[] {
     w.place({ character: 1, depth: 1, name: "t" }),
   ];
 }
+
+test("_global is the main SWF's, of the builtins of its version, the one level 0 shows now", async () => {
+  const other = swfOf(`_global.game = { of: 6 }; ran = 1;`, 6);
+  const p = await play(
+    `_global.game = { of: 8 }; createEmptyMovieClip("c", 1); loadMovie("other.swf", "c");`,
+    { fetch: files({ "other.swf": other }) },
+  );
+  const m = avm1Controls(p.avm1, p.player.stage);
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+      await p.deliver();
+      p.player.tick();
+    }
+  };
+  const of = () => (m.global as unknown as Handle).game.of;
+
+  await settle();
+  assert.equal((m.root as unknown as Handle).c.ran, 1);
+  assert.equal(of(), 8);
+
+  p.avm1.loadMovie(0, "other.swf", null);
+  await settle();
+  assert.equal(of(), 6);
+});
+
+/** `main` played in a SWF of `version`, the SWF `child` loaded into its clip `c`, and the page's controls. */
+async function loading(main: string, version: number, child: Uint8Array) {
+  const p = await play(
+    `${main} createEmptyMovieClip("c", 1); loadMovie("child.swf", "c");`,
+    { fetch: files({ "child.swf": child }) },
+    version,
+  );
+  for (let i = 0; i < 3; i++) {
+    await p.deliver();
+    p.player.tick();
+  }
+
+  const m = avm1Controls(p.avm1, p.player.stage);
+  return { ...p, m, root: m.root as unknown as Handle };
+}
+
+test("the page's names are the main SWF's classes, then those of the other set of builtins", async () => {
+  const child = `_global.Hero = function (n) { this.n = n; }; Hero.prototype.hit = function () { return "hit"; };
+    _global.Both = function () { this.of = 6; }; Both.prototype.who = function () { return 6; };
+    Array.prototype.last = function () { return this[this.length - 1]; };
+    hero = new Hero("Bo"); both = new Both(); list = [1, 2];`;
+  const { m, root } = await loading(
+    `_global.Shell = function () {}; _global.Both = function () { this.of = 8; };
+     Both.prototype.who = function () { return 8; }; both = new Both();`,
+    8,
+    swfOf(child, 6),
+  );
+  assert.equal((m.global as unknown as Handle).Hero, undefined);
+  assert.equal(m.create<Handle>("Hero", "Al").n, "Al");
+  assert.equal(m.create<Handle>("Both").of, 8);
+  assert.throws(() => m.create("None"), /no ActionScript class called "None"/);
+
+  assert.deepEqual(m.getDefinitionNames(), ["Shell", "Both", "Hero"]);
+  assert.equal(m.describe(root.c.hero).name, "Hero");
+  assert.deepEqual(m.describe(root.c.both).bases, ["Both", "Object"]);
+  assert.deepEqual(m.describe(root.both).bases, ["Both", "Object"]);
+
+  m.hook("Hero", "hit", (call) => `page's ${call.original()}`);
+  assert.equal(root.c.hero.hit(), "page's hit");
+  m.hook("Both", "who", () => "page");
+  assert.deepEqual([root.both.who(), root.c.both.who()], ["page", 6]);
+  // A class of both, whose method only the other set's has.
+  m.hook("Array", "last", () => "page");
+  assert.equal(root.c.list.last(), "page");
+  assert.throws(() => m.hook("None", "hit", () => 1), /no ActionScript class called "None"/);
+  assert.throws(() => m.hook("Hero", "miss", () => 1), /no ActionScript function called "miss"/);
+});
+
+test("a page's error is an Error of the builtins of the code that catches it", async () => {
+  const p = await loading("function cb() {}", 6, frames(8, [[...trying(8), actions("", 8)]]));
+  const { m, root } = p;
+  const attempt = () => {
+    root.c.t.gotoAndStop(1);
+    root.c.t.gotoAndStop(2);
+    return take(p);
+  };
+  const fail = () => {
+    throw new Error("page's");
+  };
+
+  const unhook = m.hook(root, "cb", fail);
+  assert.deepEqual(attempt(), ["caught page's true"], "a hook's");
+  unhook();
+  root.cb = m.fn(fail) as unknown as Handle;
+  assert.deepEqual(attempt(), ["caught page's true"], "a function's");
+});
 
 test("a page function's exception is ActionScript's to catch, and told to the page where nothing does", async () => {
   for (const [version, again] of [

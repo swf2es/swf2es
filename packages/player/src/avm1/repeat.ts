@@ -24,7 +24,7 @@ export function repeatable(movie: Avm1, { randomSeed, startDate }: RepeatOptions
       throw new RangeError("swf2es: randomSeed is a whole number of 32 bits other than 0");
     }
 
-    movie.realm.random.seed(randomSeed);
+    movie.rt.shared.random.seed(randomSeed);
   }
 
   if (startDate !== undefined) {
@@ -34,6 +34,6 @@ export function repeatable(movie: Avm1, { randomSeed, startDate }: RepeatOptions
     }
 
     // By getTimer's own count, so that a script that waits on the date ends as one on getTimer does.
-    movie.realm.date = () => start + movie.timers.getTime();
+    movie.rt.shared.date = () => start + movie.timers.getTime();
   }
 }

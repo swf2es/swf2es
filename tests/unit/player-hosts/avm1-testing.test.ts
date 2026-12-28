@@ -515,6 +515,126 @@ test("a class's hook waits too, removed ones run no more, and those never attach
   assert.deepEqual(movie.unattachedHooks(), missing, "after the movie ended too");
 });
 
+/** A class Hero and a function go on _global, called as they are made and by each frame after. */
+const heroes = (by: string) => [
+  `_global.Hero = function() {}; Hero.prototype.hit = function() { trace("${by} hit"); };
+   _global.go = function() { trace("${by} go"); }; _global.box = { by: "${by}" };
+   hero = new Hero(); hero.hit(); go();`,
+  "hero.hit(); go();",
+];
+
+/** Hooks on them by the class's name and by `_global`'s path, which trace beside them. */
+function hookHeroes(m: Avm1TestMovie, lines: string[]): void {
+  for (const [target, member] of [
+    ["Hero", "hit"],
+    ["_global", "go"],
+  ]) {
+    m.hook(target, member, (call) => {
+      lines.push("hook");
+      return call.original(...call.args);
+    });
+  }
+}
+
+const hookedBy = (by: string) => ["hook", `${by} hit`, "hook", `${by} go`];
+
+test("names from _global are the main SWF's, then those of a set of builtins made later", async () => {
+  for (const [main, other] of [
+    [8, 6],
+    [6, 8],
+  ]) {
+    const { play, movie, lines } = await run(
+      swfOf(
+        [
+          'this.createEmptyMovieClip("c", 1); c.loadMovie("other.swf");',
+          "",
+          "",
+          "",
+          `stop(); ${heroes("main")[0]}`,
+        ],
+        main,
+      ),
+      hookHeroes,
+      {
+        fetch: files({
+          "other.swf": swfOf(
+            [`stop(); ${heroes("other")[0]}`, `stop(); ${heroes("other")[1]}`],
+            other,
+          ),
+        }),
+      },
+    );
+    assert.equal(movie.unattachedHooks().length, 2);
+    assert.equal(movie.snapshot("_global.box"), null);
+    await play.step(2);
+    assert.deepEqual(lines, hookedBy("other"), `a SWF ${other} in a SWF ${main}`);
+    assert.deepEqual(movie.unattachedHooks(), []);
+    assert.equal(movie.snapshot("_global.box")?.values.by, "other");
+
+    // The main SWF's own come, and go first; the class hooked before keeps its instances.
+    lines.length = 0;
+    await play.step(2);
+    assert.deepEqual(lines, hookedBy("main"), `the SWF ${main}'s own`);
+    assert.equal(movie.snapshot("_global.box")?.values.by, "main");
+    // A path leaves the function it led to, a class's name does not.
+    lines.length = 0;
+    (movie.root as unknown as Handle).c.gotoAndStop(2);
+    assert.deepEqual(lines, ["hook", "other hit", "other go"]);
+    play.stop();
+  }
+});
+
+test("names from _global are those of the SWF level 0 shows, of either kind", async () => {
+  for (const [first, second] of [
+    [6, 8],
+    [8, 6],
+  ]) {
+    const next = (by: string, version: number, url: string) =>
+      swfOf([heroes(by)[0], `loadMovieNum("${url}", 0);`, "stop();"], version);
+    const { play, movie, lines } = await run(next("one", first, "two.swf"), hookHeroes, {
+      fetch: files({
+        "two.swf": next("two", second, "three.swf"),
+        "three.swf": swfOf(
+          [`trace("still " + box.by); hero = new Hero(); hero.hit(); go(); stop();`],
+          first,
+        ),
+      }),
+    });
+    assert.deepEqual(lines.splice(0), hookedBy("one"));
+    await play.step(4);
+    assert.deepEqual(lines.splice(0, 4), hookedBy("two"), `a SWF ${second} after a SWF ${first}`);
+
+    // The first kind's _global is as it was, and nothing is set on it again.
+    await play.step(4);
+    assert.deepEqual(lines, ["still one", ...hookedBy("one")]);
+    assert.equal(movie.snapshot("_global.box")?.values.by, "one");
+    play.stop();
+  }
+});
+
+test("a path's hook finds what a clip of the other kind inherits", async () => {
+  const { play, lines } = await run(
+    swfOf(['this.createEmptyMovieClip("c", 1); c.loadMovie("other.swf");', "", "", ""], 8),
+    (m, traced) => {
+      m.hook("_root.c", "go", (call) => {
+        traced.push(`hook ${m.snapshot(call.self)?.path}`);
+        return call.original();
+      });
+    },
+    {
+      fetch: files({
+        "other.swf": swfOf(
+          ['MovieClip.prototype.go = function() { trace("go"); }; go(); stop();'],
+          6,
+        ),
+      }),
+    },
+  );
+  await play.step(3);
+  assert.deepEqual(lines, ["hook _level0.c", "go"]);
+  play.stop();
+});
+
 test("what the test sets before the first frame is there as it runs", async () => {
   const { play, lines } = await run(swfOf(['trace("level " + level);']), (m) => {
     m.root.level = 3;
@@ -583,17 +703,20 @@ test("input a beforeFrame listener delivers is there for that frame", async () =
   play.stop();
 });
 
-/** A frame that calls a function `go` of this body in a try, whose catch traces what it caught. */
-function trying(body = "return 1;"): Uint8Array[] {
+/** A frame of `before` and then `call` in a try, whose catch traces what it caught. */
+function attempt(before: string, call: string): Uint8Array[] {
   const a = flashAssembler();
-  script(`function go() { ${body} }`, 8)(a);
+  script(before, 8)(a);
   a.try("e", "catch", "finally", "end");
-  script("go();", 8)(a).jump("finally");
+  script(call, 8)(a).jump("finally");
   a.label("catch");
-  script('trace("caught " + e.message);', 8)(a);
+  script('trace("caught " + (e instanceof Error) + " " + e.message);', 8)(a);
   a.label("finally").label("end");
   return [w.doAction([...a.end().bytes()])];
 }
+
+/** One that calls a function `go` of this body so. */
+const trying = (body = "return 1;") => attempt(`function go() { ${body} }`, "go();");
 
 test("a hook's error rejects ready, though the SWF catches it", async () => {
   const lines: string[] = [];
@@ -611,9 +734,47 @@ test("a hook's error rejects ready, though the SWF catches it", async () => {
   });
   await assert.rejects(play.ready, (error) => error === own);
   await assert.rejects(play.exited, (error) => error === own);
-  assert.deepEqual(lines, ["caught own"]);
+  assert.deepEqual(lines, ["caught true own"]);
   assert.deepEqual(uncaught, []);
   assert.equal(play.player?.destroyed, true);
+});
+
+test("a hook's error rejects the step, though a SWF of either kind catches it", async () => {
+  // Only a SWF from version 7 has try, around a function of its own or of a SWF 6's.
+  const load = 'this.createEmptyMovieClip("c", 1); c.loadMovie("other.swf");';
+  const make = "_global.Make = function() {}; Make.prototype.hit = function() {};";
+  const go = "function go() {}";
+  const cases: [target: string, member: string, main: Uint8Array, other: Uint8Array][] = [
+    ["_root.c", "go", swfOf([load, "", "", attempt("", "c.go();")]), swfOf([go], 6)],
+    ["_root.c", "go", swfOf([load, "", "", ""], 6), swfOf([attempt(go, "go();")])],
+    ["_root", "go", swfOf([load + go, "", "", ""], 6), swfOf([attempt("", "_root.go();")])],
+    [
+      "Make",
+      "hit",
+      swfOf([load, "", "", ""], 6),
+      swfOf([attempt(`${make} var o = new Make();`, "o.hit();")]),
+    ],
+    [
+      "Make",
+      "hit",
+      swfOf([load, "", "", attempt("", "c.o.hit();")]),
+      swfOf([`${make} o = new Make();`], 6),
+    ],
+  ];
+  for (const [i, [target, member, main, other]] of cases.entries()) {
+    const { play, lines, uncaught } = await run(
+      main,
+      (m) => {
+        m.hook(target, member, () => {
+          throw new Error("test's");
+        });
+      },
+      { fetch: files({ "other.swf": other }) },
+    );
+    await assert.rejects(play.step(3), /^Error: test's$/, `case ${i}`);
+    assert.deepEqual([lines, uncaught], [["caught true test's"], []], `case ${i}`);
+    play.stop();
+  }
 });
 
 test("errors reject the step they come in, the first of several, or the next", async () => {
@@ -688,7 +849,7 @@ test("a function of fn's fails the test only where no ActionScript catches its e
   await assert.rejects(loose.ready, (error) => error === own);
 
   const { play, lines, uncaught } = await run(swfOf([trying("cb();")]), give);
-  assert.deepEqual([lines, uncaught], [["caught own"], []]);
+  assert.deepEqual([lines, uncaught], [["caught true own"], []]);
   play.stop();
 });
 
@@ -794,6 +955,28 @@ test("a seed and a date make each run the same", async () => {
   assert.deepEqual(await once(1, new Date(start)), lines);
   assert.notEqual((await once(2, start))[0], lines[0]);
   assert.deepEqual([lines[1], lines[3], lines[5]], Array(3).fill(String(start)));
+
+  // One sequence and one date for a movie, whichever set of builtins asks.
+  const draw = "trace(random(1000)); trace(new Date().getTime() - getTimer());";
+  const lone = await run(swfOf([draw + draw, draw]), undefined, {
+    randomSeed: 5,
+    startDate: start,
+  });
+  await lone.play.step();
+  lone.play.stop();
+  const both = await run(
+    swfOf([`${draw} this.createEmptyMovieClip("c", 1); c.loadMovie("six.swf");`, "", "", "", draw]),
+    undefined,
+    {
+      randomSeed: 5,
+      startDate: start,
+      fetch: files({ "six.swf": swfOf([`${draw} stop();`], 6) }),
+    },
+  );
+  await both.play.step(4);
+  both.play.stop();
+  assert.deepEqual(both.lines, lone.lines);
+  assert.equal(both.lines.length, 6);
 
   // A script that waits for the date to move ends.
   const waits = await run(

@@ -9,7 +9,7 @@ import { Container } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
 import { stopper } from "./listeners.js";
 import { namesOf } from "./paths.js";
-import { DEPTH, look, reached, type Slot, type StoredPath, startOf } from "./stored.js";
+import { DEPTH, look, reached, type Slot, type StoredPath, startsOf } from "./stored.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -20,8 +20,9 @@ export type PageHook = (self: Value, args: Value[], original: (args: Value[]) =>
 /** What a hook is on: the object it goes with, and the names that lead from there to the target. */
 export interface HookTarget {
   /**
-   * The object the page gave; null for a class it named, from `_global`,
-   * which is asked for at each look, and for a path.
+   * The object the page gave; null for a class it named and for a path,
+   * whose start is asked for at each look: `_global`, the main SWF's and
+   * then that of the other set of builtins, or a level's clip.
    */
   readonly root: Obj | null;
   /** A named class's names, and `prototype`; none for an object. */
@@ -49,13 +50,18 @@ interface Hook extends HookTarget {
   /** Whether that is the target's own, not one it inherits. */
   own: boolean;
   /** The objects the path and the name were looked up on, and the clips whose children the path was. */
-  through: readonly (Obj | Container)[];
+  through: ReadonlySet<Obj | Container>;
   /** The `this` of each of its calls running. */
   readonly running: Value[];
   /** Called once the page removed it. */
   stopped(): void;
   /** Called as the name first gives a function, for a hook that waits for one. */
   attached: (() => void) | undefined;
+}
+
+/** What a hook's names lead to now. */
+interface Found extends Pick<Hook, "target" | "own" | "through"> {
+  readonly fn: Value;
 }
 
 /** The hooks that look a name up on an object, and what the object asks of each property set on it. */
@@ -139,7 +145,7 @@ export class PageHooks {
       call,
       current: null,
       own: false,
-      through: [],
+      through: new Set(),
       running: [],
       stopped: () => this.removed(hook),
       attached,
@@ -156,6 +162,15 @@ export class PageHooks {
     return stopper(hook);
   }
 
+  /** Those of no root look again, as their names may start elsewhere now. */
+  again(): void {
+    for (const hook of this.named) {
+      if (hook.call !== null) {
+        this.settle(hook);
+      }
+    }
+  }
+
   /** Leave what a hook the page removed was on as it was, where it was the last on it. */
   private removed(hook: Hook): void {
     this.unfollow(hook);
@@ -166,9 +181,11 @@ export class PageHooks {
 
   /**
    * The object a path leads to, its function under a name and whether that
-   * is its own, and what was looked at, on the way.
+   * is its own, and what was looked at on the way: from the first of the
+   * places it may start at that leads to a function of the SWF's, else the
+   * first that leads to an object.
    */
-  private find({ root, path, from }: HookTarget, name: string, slot: Slot) {
+  private find({ root, path, from }: HookTarget, name: string, slot: Slot): Found {
     const { movie } = this;
     const through = new Set<Obj | Container>();
     if (typeof from?.level === "number") {
@@ -176,18 +193,30 @@ export class PageHooks {
       through.add(movie.root.parent as Container);
     }
 
-    const found = (target: Obj | null, fn?: Value, own = false) => ({
-      target,
-      fn,
-      own,
-      through: [...through],
-    });
-    let target = root ?? startOf(movie, from ?? { level: null });
-    for (const step of path) {
-      if (target === null) {
-        return found(null);
+    let nearest: Found = { target: null, fn: undefined, own: false, through };
+    for (const start of root ? [root] : startsOf(movie, from?.level ?? null)) {
+      const found = this.findFrom(start, { path, from }, name, slot, through);
+      if (found.fn instanceof avm1.ScriptFunction) {
+        return found;
       }
 
+      nearest = nearest.target === null ? found : nearest;
+    }
+
+    return nearest;
+  }
+
+  /** `find` from one start, what it looked at added to `through`. */
+  private findFrom(
+    start: Obj,
+    { path, from }: Pick<HookTarget, "path" | "from">,
+    name: string,
+    slot: Slot,
+    through: Set<Obj | Container>,
+  ): Found {
+    const { movie } = this;
+    let target: Obj | null = start;
+    for (const step of path) {
       const { value, looked } = look(movie, target, step, "value", !!from);
       for (const o of looked) {
         through.add(o);
@@ -197,10 +226,9 @@ export class PageHooks {
       }
 
       target = from ? reached(value) : value instanceof avm1.Avm1Object ? value : null;
-    }
-
-    if (target === null) {
-      return found(null);
+      if (target === null) {
+        return { target, fn: undefined, own: false, through };
+      }
     }
 
     const { value: fn, looked } = look(movie, target, name, slot);
@@ -208,7 +236,7 @@ export class PageHooks {
       through.add(o);
     }
 
-    return found(target, fn, looked.length === 1);
+    return { target, fn, own: looked.length === 1, through };
   }
 
   /** Put `hook` on the function its name gives now, and follow what could change it. */
@@ -248,7 +276,7 @@ export class PageHooks {
       );
     }
 
-    hook.through = [];
+    hook.through = new Set();
   }
 
   /**

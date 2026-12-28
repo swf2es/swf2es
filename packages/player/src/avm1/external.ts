@@ -75,6 +75,12 @@ export class ExternalCalls implements ExternalHost {
     return this.movie.realm;
   }
 
+  /** The sets of builtins the page's names are looked up in: the main SWF's, then the other. */
+  get realms(): avm1.Realm[] {
+    const main = this.realm;
+    return [main, ...this.movie.sets.map((set) => set.realm).filter((realm) => realm !== main)];
+  }
+
   /**
    * The page's ExternalInterface, where it lets the code calling use it:
    * the SWF whose block or function is running, known by its code; where
@@ -100,13 +106,13 @@ export class ExternalCalls implements ExternalHost {
    * calls a native straight, every URL of a SWF that has had code.
    */
   callerUrls(): string[] {
-    const caller = this.owner(this.movie.realm.current?.code);
+    const caller = this.owner(this.movie.rt.shared.current?.code);
     return caller !== undefined ? [caller.url] : [...this.codeUrls];
   }
 
   /** A unit's code belongs to its SWF, even after another movie fills the same clip. */
   owner(code: avm1.Region[] | undefined): Avm1Swf | undefined {
-    return code && this.codeSwfs.get(this.movie.realm.units.get(code)?.blocks[0] ?? code);
+    return code && this.codeSwfs.get(this.movie.rt.shared.units.get(code)?.blocks[0] ?? code);
   }
 
   /** `swf`'s code compiled: `blocks` known as its own, and its URL among those that ran code. */
@@ -156,7 +162,7 @@ export class ExternalCalls implements ExternalHost {
    */
   private callOut(body: (cx: avm1.Activation) => Value): Value {
     let failure: Error | null = null;
-    const outermost = this.realm.current === null;
+    const outermost = this.movie.rt.shared.current === null;
     const result = this.callIn((cx) => {
       try {
         return body(cx);
@@ -228,7 +234,8 @@ export class ExternalCalls implements ExternalHost {
 
   /**
    * `new` of a function, or of the class a dotted name names from
-   * `_global`, looked up as the main SWF's code looks names up. A name or
+   * `_global`, looked up as the main SWF's code looks names up, in the other
+   * set of builtins where the main SWF's has none of the name. A name or
    * an object that is no function throws a TypeError, and what the lookup
    * or the constructor throws and does not catch an Error with its text.
    */
@@ -239,9 +246,15 @@ export class ExternalCalls implements ExternalHost {
     const made = this.callOut((cx) => {
       let fn: Value = constr;
       if (typeof constr === "string") {
-        fn = this.realm.global;
-        for (const name of constr.split(".")) {
-          fn = this.movie.rt.version(version).getMember(cx, name, fn);
+        for (const { global } of this.realms) {
+          fn = global;
+          for (const name of constr.split(".")) {
+            fn = this.movie.rt.version(version).getMember(cx, name, fn);
+          }
+
+          if (fn instanceof avm1.Avm1Function) {
+            break;
+          }
         }
       }
 
@@ -311,8 +324,9 @@ export class ExternalCalls implements ExternalHost {
   /**
    * What to throw in ActionScript for `error`, which the page's code threw:
    * `object` where it is a handle's, a primitive as it is, what
-   * ActionScript threw to the page again, and else an Error of its message.
-   * It throws nothing itself, whatever the page threw.
+   * ActionScript threw to the page again, and else an Error of its message,
+   * of the builtins of the code that called the page and may catch it. It
+   * throws nothing itself, whatever the page threw.
    */
   exception(error: unknown, object: object | undefined): Error {
     // The SWF stopped for good under the page's call: no ActionScript catches that.
@@ -332,7 +346,8 @@ export class ExternalCalls implements ExternalHost {
       } else {
         const message = messageOf(error);
         try {
-          value = this.realm.construct(this.realm.Error.constr, [message], this.movie.version);
+          const { running } = this.realm;
+          value = running.construct(running.Error.constr, [message], this.movie.version);
           // ActionScript that catches it may throw it on.
           this.faults.set(value as object, error);
         } catch (failure) {
@@ -403,11 +418,13 @@ export class ExternalCalls implements ExternalHost {
    * gives is called: the one `member` names on `target`, or on the
    * instances of the class a dotted name names from `_global`, on the
    * class itself after "static ". "get " or "set " before a property's name
-   * is its getter or setter. A named class's hook goes with the name, to a
-   * class or a prototype the SWF puts there later; an object's stays on it.
-   * With `attached`, a test's, it waits for a function there is not yet,
-   * told of it as it comes, and a text may be a path to a clip or an object
-   * too, whose hook goes with the path (stored.ts).
+   * is its getter or setter. A name is looked up in the main SWF's builtins,
+   * then in the other set, for the first that has the function. A named
+   * class's hook goes with the name, to a class or a prototype the SWF puts
+   * there later; an object's stays on it. With `attached`, a test's, it
+   * waits for a function there is not yet, told of it as it comes, and a
+   * text may be a path to a clip or an object too, whose hook goes with the
+   * path (stored.ts).
    */
   hook(target: object | string, member: string, call: PageHook, attached?: () => void): () => void {
     let name = member;
@@ -441,6 +458,11 @@ export class ExternalCalls implements ExternalHost {
     }
   }
 
+  /** The movie's sets of builtins are others, or another is the main SWF's: the names hooked lead elsewhere. */
+  realmsChanged(): void {
+    this.hooks?.again();
+  }
+
   /** One call of a page's hook, which gets what the function throws as an Error, as its own calls' throws. */
   private hooked(
     call: PageHook,
@@ -452,7 +474,7 @@ export class ExternalCalls implements ExternalHost {
     let end: { error: unknown } | null = null;
     const proceed = (given: Value[]): Value => {
       // After an `await` no ActionScript is running for it to be called from.
-      if (this.realm.current === null) {
+      if (this.movie.rt.shared.current === null) {
         this.hostCalls++;
         return this.callOut(() => original(given));
       }
@@ -484,12 +506,12 @@ export class ExternalCalls implements ExternalHost {
 
   /** `object`'s members, its class and its prototypes' as they are now, no getter called. */
   describe(object: object): Avm1Type {
-    return new Reflection(this.realm, this.movie.version).describe(this.live(object));
+    return new Reflection(this.realms, this.movie.version).describe(this.live(object));
   }
 
   /** The classes the SWF put on `_global`, and the packages they are in. */
   definitions(): string[] {
-    return new Reflection(this.realm, this.movie.version).definitions();
+    return new Reflection(this.realms, this.movie.version).definitions();
   }
 
   /** The object a reference reaches now, a clip's the one at its path: none for one removed, which throws. */

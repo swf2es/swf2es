@@ -43,9 +43,9 @@ export function lazyBlocks(
     });
     return regions;
   });
-  const units = unitsOf(codegen, bytes, actions, blocks, rt.realm.units, evaluate);
+  const units = unitsOf(codegen, bytes, actions, blocks, rt.shared.units, evaluate);
   for (const regions of blocks) {
-    rt.realm.units.set(regions, units);
+    rt.shared.units.set(regions, units);
   }
 
   return blocks;

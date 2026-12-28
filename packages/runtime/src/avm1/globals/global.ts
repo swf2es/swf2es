@@ -438,7 +438,7 @@ export function globalFunctions(realm: Realm, define: (name: string, native: Nat
   // Flash's authoring tool shows it, where Flash Player's log and adl's do
   // not; the log is for debugging, so it writes, as Ruffle's does.
   const traceFn: Native = (_, args, version) => {
-    realm.current?.host.trace(stringOf(args.length > 0 ? args[0] : undefined, version));
+    realm.shared.current?.host.trace(stringOf(args.length > 0 ? args[0] : undefined, version));
     return undefined;
   };
   const setNativeFn: Native = (_, args, version) => setNative(realm, args, version, false);
@@ -449,7 +449,8 @@ export function globalFunctions(realm: Realm, define: (name: string, native: Nat
     (i) => [escapeFn, unescapeFn, parseIntFn, parseFloatFn, traceFn][i] ?? none,
   );
   // Whether a `new` called the function that calls it, whatever the index: no `super()` (Flash Player 32).
-  const constructs: Native = () => realm.calls > 0 && realm.calls === realm.constructing;
+  const { shared } = realm;
+  const constructs: Native = () => shared.calls > 0 && shared.calls === shared.constructing;
   realm.natives.set(2, () => constructs);
   realm.natives.set(4, (i) => [setNativeFn, setAccessorFn][i] ?? none);
 
@@ -461,7 +462,7 @@ export function globalFunctions(realm: Realm, define: (name: string, native: Nat
   define("parseFloat", parseFloatFn);
   define("trace", traceFn);
   define("updateAfterEvent", () => {
-    realm.redrawAsked = true;
+    realm.shared.redrawAsked = true;
     return undefined;
   });
   define("isNaN", (_, args, version) =>

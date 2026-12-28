@@ -5,18 +5,16 @@
 // Player's traces).
 import { avm1 } from "@swf2es/runtime";
 import type { ReaderClasses } from "./amf.js";
+import type { Builtins } from "./builtins.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
 
 /** What a message's classes ask of the movie. */
 export interface MessageHost {
-  readonly realm: avm1.Realm;
   readonly version: number;
   /** `body`'s value in the root's activation; undefined, what it threw told, where it throws. */
   guarded(body: () => Value): Value;
-  /** `self` made an XML document of `text`, as Flash's own XML constructor makes it. */
-  documentOf(self: Obj, text: string, version: number): Value;
 }
 
 /** One message's. */
@@ -24,7 +22,11 @@ export class MessageClasses implements ReaderClasses {
   /** The dates made of a script's class, whose constructors have not run. */
   private readonly unconstructed: [Obj, avm1.Avm1Function][] = [];
 
-  constructor(private readonly host: MessageHost) {}
+  constructor(
+    /** The builtins of the object that hears the message. */
+    private readonly set: Builtins,
+    private readonly host: MessageHost,
+  ) {}
 
   /**
    * A date of the class `_global.Date` is then, a getter asked for each and
@@ -33,7 +35,8 @@ export class MessageClasses implements ReaderClasses {
    * construct(); undefined where it is no function.
    */
   date(time: number): Value {
-    const { realm, version } = this.host;
+    const { realm } = this.set;
+    const { version } = this.host;
     const binding = realm.global.own("Date", version);
     const getter = binding?.get;
     const constr = getter
@@ -62,13 +65,14 @@ export class MessageClasses implements ReaderClasses {
    * function there, it has no prototype.
    */
   xml(text: string): Value {
-    const { realm, version } = this.host;
+    const { realm } = this.set;
+    const { version } = this.host;
     const constr = realm.global.own("XML", version)?.value;
     const o =
       constr instanceof avm1.Avm1Function
         ? realm.allocate(constr, version)
         : new avm1.Avm1Object(undefined);
-    return this.host.documentOf(o, text, version);
+    return this.set.documentOf(o, text, version);
   }
 
   /**

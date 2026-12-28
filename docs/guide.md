@@ -1375,6 +1375,13 @@ const again = movie.create(Hero, "Bo");
 const list = movie.create("Array", hero, again);
 ```
 
+SWFs up to version 6 and SWFs from version 7 have separate `_global`s and
+classes, as in Flash Player, when a movie loads one of the other kind.
+`movie.global` is the main SWF's. A name you give to `movie.create` or
+`movie.hook` is looked up there first, then in the other `_global`;
+`movie.getDefinitionNames()` lists both, and `movie.describe()` knows the
+classes of both.
+
 A function on the timeline is not in `_global`. Pass its reference:
 `movie.create(movie.root.Hero)`. A name that is no function there throws an
 `Error`, as does an exception the constructor does not catch. The compiler
@@ -1828,7 +1835,9 @@ function" above), and does not throw where the function is missing: the hook
 is on it as soon as the SWF sets it, so a call in the same frame runs it.
 
 - A text that starts with `_root`, `_levelN` or `_global` is a path to a
-  clip or an object, and any other text a class's name.
+  clip or an object, and any other text a class's name. Where a movie has
+  SWFs of both kinds, up to version 6 and from 7, names in `_global` are
+  the main SWF's first, then the other's, whenever that SWF loads.
 - A hook on a path follows the path. If the clip is removed and made again,
   or renamed, swapped or loaded into with `loadMovie`, the function
   ActionScript finds there next is hooked. Of several clips with one name,

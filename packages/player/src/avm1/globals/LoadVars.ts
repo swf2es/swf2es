@@ -19,7 +19,6 @@ type Obj = avm1.Avm1Object;
 
 /** What a load needs of the movie. */
 export interface LoadHost {
-  readonly realm: avm1.Realm;
   readonly net: Avm1Net;
   /** The SWF's version, which a load's callbacks run by. */
   readonly version: number;
@@ -225,8 +224,7 @@ export function addRequestHeader(self: Obj, args: Value[], version: number): Val
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 
 /** `_global.LoadVars`. */
-export function loadVarsClass(host: LoadHost): avm1.Avm1Function {
-  const realm = host.realm;
+export function loadVarsClass(realm: avm1.Realm, host: LoadHost): avm1.Avm1Function {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,

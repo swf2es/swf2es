@@ -1,4 +1,4 @@
-// A player's AVM1 builtins, the global object and what boxes primitives,
+// A set of AVM1's builtins, the global object and what boxes primitives,
 // calls and constructs, as Ruffle's (https://github.com/ruffle-rs/ruffle)
 // core/src/avm1/globals.rs, globals/object.rs, function.rs and
 // property_decl.rs have them: MIT OR Apache-2.0, Copyright (c) 2018-2022
@@ -8,12 +8,10 @@
 // Object, Function and the global functions on objects, and Array,
 // String, Number and Boolean as boxing, InitArray and the conversions
 // need them, completed by their classes (docs/avm1.md, "Objects").
-// The realm also holds what runs AVM1 code across calls: the activation
-// running, how many function calls are, and the movie's global registers.
+// A player has a second set once SWFs of both kinds run in it
+// (docs/avm1.md, "Two sets of builtins"); what they share is in shared.ts.
 
-import { FlashRandom } from "../random.js";
-import type { Activation, Region, Units } from "./activation.js";
-import { TimedOut } from "./errors.js";
+import type { Activation, Region } from "./activation.js";
 import { pendingLocal, ScriptFunction } from "./functions.js";
 import { arrayClass } from "./globals/array.js";
 import { broadcast, broadcasterClass } from "./globals/broadcaster.js";
@@ -22,7 +20,6 @@ import { asnative, globalFunctions } from "./globals/global.js";
 import { mathNative, mathObject } from "./globals/math.js";
 import { booleanClass, numberClass } from "./globals/number.js";
 import { stringClass } from "./globals/string.js";
-import { Timers } from "./globals/timers.js";
 import {
   Avm1Function,
   Avm1Object,
@@ -49,6 +46,7 @@ import {
   VERSION_6,
 } from "./objects.js";
 import { SCOPE_Global, Scope } from "./scope.js";
+import { Shared } from "./shared.js";
 import { isPrimitive, objects, type Primitive, stringOf, toNumber, type Value } from "./values.js";
 
 /** A class's constructor and its prototype. */
@@ -62,9 +60,6 @@ const first = (args: Value[]): Value => (args.length > 0 ? args[0] : undefined);
 
 /** A value as ASSetPropFlags takes its bits: an int's low 16, as adl wraps them. */
 const u16 = (value: Value, version: number): number => (toNumber(value, version) | 0) & 0xffff;
-
-/** Jumps back and calls between two readings of the clock for the script timeout. */
-export const BUDGET = 100_000;
 
 export class Realm implements Boxer {
   /** `_global`: no prototype, as Flash's has none. */
@@ -81,10 +76,6 @@ export class Realm implements Boxer {
   readonly AsBroadcaster: Class;
   readonly Date: Class;
   readonly Math: Avm1Object;
-  /** Math.random's and RandomNumber's generator, one for both, as Flash's is. */
-  readonly random = new FlashRandom();
-  /** What `new Date()` and `Date()` read, in ms since 1970: the real date, unless a host sets another. */
-  date: () => number = Date.now;
   /**
    * ASnative's tables: by category, the native at an index, null for none
    * (an index past its natives is undefined's, but Math's, NaN's).
@@ -92,44 +83,11 @@ export class Realm implements Boxer {
   readonly natives = new Map<number, (index: number) => Native | null>();
   /** The bottom of every scope chain. */
   readonly globalScope: Scope;
-  /** The four registers outside DefineFunction2's own, which every activation shares. */
-  readonly registers: Value[] = [undefined, undefined, undefined, undefined];
-  /** By the regions of a block or a unit, the units of its SWF, which V.far runs. */
-  readonly units = new WeakMap<Region[], Units>();
-  /** The activation running, null between the player's calls into AVM1 code. */
-  current: Activation | null = null;
-  /** updateAfterEvent was called: the player takes it back once the event's handlers have run. */
-  redrawAsked = false;
-  /** How many function calls are running, one in another. */
-  calls = 0;
-  /** Which of them is the last `new`'s, 0 for none, as ASnative(2, i) tells the function that runs. */
-  constructing = 0;
-  /**
-   * How deep function calls may go, the call that reaches it disabling the
-   * movie's actions: a SWF's ScriptLimits sets it, adl's is 1000.
-   */
-  maxCalls = 1000;
-  /**
-   * How many clips the player has removed: code whose own clip may be one
-   * of them checks it only after a call, where this moved on.
-   */
-  removals = 0;
-  /** setInterval's and setTimeout's timers, which the player fires by its clock. */
-  readonly timers = new Timers();
-  /**
-   * When the scripts running must have stopped by, on `clock`, the script
-   * timeout's ms after the player started them; Infinity while none run.
-   */
-  deadline = Number.POSITIVE_INFINITY;
-  /** The player's clock, in ms, which the script timeout reads. */
-  clock: () => number = () => 0;
-  /**
-   * What code counts down as it jumps back or calls: the clock is read
-   * only as it runs out, so a loop pays a decrement for the timeout.
-   */
-  budget = BUDGET;
 
-  constructor() {
+  constructor(
+    /** What the code of every set of the player's shares. */
+    readonly shared = new Shared(),
+  ) {
     // Object's `prototype` is read-only (adl: Extends and a set leave it).
     const object = this.classOf(
       this.objectProto,
@@ -165,7 +123,7 @@ export class Realm implements Boxer {
     this.AsBroadcaster = broadcasterClass(this);
     this.Date = dateClass(this);
     this.Math = mathObject(this);
-    this.natives.set(200, (i) => mathNative(i, this.random));
+    this.natives.set(200, (i) => mathNative(i, this.shared.random));
 
     // In Flash's order (Ruffle's globals.rs), each DontEnum.
     const g = this.global;
@@ -202,12 +160,12 @@ export class Realm implements Boxer {
     g.define("Error", this.Error.constr, DONT_ENUM);
   }
 
-  /** The budget ran out: read the clock, and past the deadline, disable the movie's actions. */
-  timeout(): void {
-    this.budget = BUDGET;
-    if (this.clock() > this.deadline) {
-      throw new TimedOut("a script ran past the script timeout");
-    }
+  /**
+   * The set of the code running, this one where none is: a few natives make
+   * their objects of its classes, whichever set they are of (Flash Player 32).
+   */
+  get running(): Realm {
+    return this.shared.current?.realm ?? this;
   }
 
   /** A property of `object` whose value a native getter gives, without a setter. */
@@ -310,20 +268,12 @@ export class Realm implements Boxer {
     return fn;
   }
 
-  /**
-   * Told once the handler `name` of `object` was called with `args`, or
-   * would have been had it one, by broadcastMessage or by callHandler: a
-   * no-op until the player's page listens, which puts its own in its place
-   * (the player's listeners.ts), so that other movies are asked nothing.
-   */
-  called(_object: Avm1Object, _name: string, _args: Value[]): void {}
-
   /** `object[name](...args)`, a native calling a handler of its object's as code calls a method. */
   callHandler(object: Avm1Object, name: string, args: Value[], version: number): Value {
     try {
       return callMember(object, name, args, version);
     } finally {
-      this.called(object, name, args);
+      this.shared.called(object, name, args);
     }
   }
 

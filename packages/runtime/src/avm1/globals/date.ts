@@ -340,7 +340,7 @@ function numbers(args: Value[], version: number): number[] {
 }
 
 function now(realm: Realm, version: number): number {
-  const t = realm.date();
+  const t = realm.shared.date();
   return version > 7 ? Math.round(t) : t;
 }
 

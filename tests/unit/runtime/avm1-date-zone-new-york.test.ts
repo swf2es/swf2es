@@ -21,7 +21,7 @@ const { dateString } = await import("../../../packages/runtime/dist/avm1/globals
 
 const rt = new avm1.Runtime();
 const host: Host = { trace() {}, play() {}, stop() {}, halt() {} };
-rt.realm.current = rt.activation([], [], {}, rt.newObject(), host);
+rt.shared.current = rt.activation([], [], {}, rt.newObject(), host);
 
 /** `new Date(...args)` in a SWF of `version`. */
 function date(args: Value[], version = 7): Avm1Object {
