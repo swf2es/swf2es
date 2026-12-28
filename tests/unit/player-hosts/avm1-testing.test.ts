@@ -1119,3 +1119,66 @@ test("options a run cannot repeat by are refused, and all three for ActionScript
     await refused(options, /ActionScript 3/, as3);
   }
 });
+test("by hand, answers come in the order asked for, whatever the network's times and pieces", async () => {
+  const text = (value: string) => new TextEncoder().encode(value);
+  const padding = w.tag(77, text("x".repeat(30_000)), true);
+  const answers: Record<string, Uint8Array> = {
+    "a.txt": text("v=1"),
+    "b.txt": text("v=2"),
+    "x.xml": text("<x/>"),
+    "p.swf": w.swf({
+      width: 1,
+      height: 1,
+      frameCount: 1,
+      tags: [padding, actions('trace("p");', 8), w.showFrame(), w.end()],
+    }),
+    "q.swf": swfOf(['trace("q");']),
+  };
+  const source = `
+    function said(what) { return function() { trace(what + " " + __op("RandomNumber", 1000)); }; }
+    function vars(name) { var l = new LoadVars(); l.onLoad = said(name); l.load(name); }
+    var x = new XML(); x.onLoad = said("x.xml"); vars("a.txt"); x.load("x.xml"); vars("b.txt");
+    var loader = new MovieClipLoader(); var heard = {};
+    heard.onLoadStart = said("start"); heard.onLoadInit = said("init");
+    heard.onLoadProgress = function(c, loaded, total) { trace("progress " + loaded + " " + total); };
+    loader.addListener(heard);
+    this.createEmptyMovieClip("p", 1); loader.loadClip("p.swf", p);
+    this.createEmptyMovieClip("q", 2); q.loadMovie("q.swf"); vars("none.txt");`;
+  const once = async (order: string[], piece: number) => {
+    const fetch: FetchHost = async (request, _signal, progress) => {
+      const name = request.url.slice(request.url.lastIndexOf("/") + 1);
+      const bytes = answers[name] ?? null;
+      const head = { status: bytes ? 200 : 404, headers: [] };
+      await new Promise((done) => setTimeout(done, 4 * order.indexOf(name)));
+      if (bytes) {
+        progress?.open(head, bytes.length);
+        for (let at = 0; at < bytes.length; at += piece) {
+          progress?.data(bytes.subarray(at, at + piece));
+        }
+      }
+
+      return { bytes, ...head };
+    };
+    const { play, lines } = await run(swfOf([source, "", "", "stop();"]), undefined, {
+      randomSeed: 5,
+      fetch,
+    });
+    await play.step(4);
+    play.stop();
+    return lines;
+  };
+  const names = [...Object.keys(answers), "none.txt"];
+  const lines = await once(names, 1e6);
+  assert.deepEqual(lines.map((line) => line.replace(/ \d+$/, "")).slice(0, 3), [
+    "a.txt",
+    "x.xml",
+    "b.txt",
+  ]);
+  assert.ok(lines.filter((line) => line.startsWith("progress")).length > 3, lines.join("\n"));
+  assert.deepEqual(await once([...names].reverse(), 1000), lines);
+  assert.deepEqual(
+    await once(["b.txt", "q.swf", "none.txt", "a.txt", "p.swf", "x.xml"], 9000),
+    lines,
+  );
+});
+

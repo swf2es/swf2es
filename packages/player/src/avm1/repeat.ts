@@ -1,6 +1,6 @@
-// What a movie that plays the same each run starts from, for tests: the
-// seed of its random numbers and its date. Both are set once, as the movie
-// is made, and nothing asks for them again.
+// What has a movie play the same each run, for tests: the seed of its
+// random numbers, its date and the order of its loads. All are set once, as
+// the movie is made, and nothing asks for them again.
 import type { Avm1 } from "./avm1.js";
 
 export interface RepeatOptions {
@@ -15,9 +15,19 @@ export interface RepeatOptions {
    * this and what getTimer() gives. The real date by default.
    */
   startDate?: Date | number;
+  /**
+   * Whether the answers in by a frame are delivered in the order the movie
+   * asked, not as they arrived: for a host that waits for them (settled)
+   * before each. False by default.
+   */
+  loadsInOrder?: boolean;
 }
 
-export function repeatable(movie: Avm1, { randomSeed, startDate }: RepeatOptions): void {
+export function repeatable(
+  movie: Avm1,
+  { randomSeed, startDate, loadsInOrder = false }: RepeatOptions,
+): void {
+  movie.net.ordered = loadsInOrder;
   if (randomSeed !== undefined) {
     // The generator stays at 0 once there, and is then seeded from the clock.
     if (!Number.isInteger(randomSeed) || (randomSeed | 0) === 0) {

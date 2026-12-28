@@ -94,7 +94,8 @@ export interface NodePlayOptions
    * Whether frames play only as step() asks, for tests, rather than in
    * real time; getTimer() and the timers then follow the frames, so each
    * run plays the same. Each step waits for the loads asked for before
-   * it: one whose server never answers holds it until stop().
+   * it, whose answers an ActionScript 1 or 2 SWF gets in the order it asked:
+   * one whose server never answers holds it until stop().
    */
   manual?: boolean;
   /**
@@ -616,7 +617,12 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       this.scripting = scripting;
       player = new Player(bytes, scripting);
     } else {
-      const avm1 = new Avm1(await createCodegen(codegen), { ...shared, randomSeed, startDate });
+      const avm1 = new Avm1(await createCodegen(codegen), {
+        ...shared,
+        randomSeed,
+        startDate,
+        loadsInOrder: options.manual,
+      });
       avm1.drawer = options.drawer ?? null;
       player = new Player(bytes, null, avm1);
     }

@@ -1918,6 +1918,16 @@ places for addresses as the desktop app's:
   origin's data. A local one is `localWithNetwork` where its
   FileAttributes' UseNetwork bit is set, reaching the network and no
   file but itself, else `localWithFile`, reading the files beside it and
+With all three, the SWF's scripts do the same each run, given the same input
+at the same frames, the same files and the same `storage`. Each step waits for what the SWF
+asked to load before it, and the answers come in the order it asked,
+whichever arrived first. What does not repeat:
+
+- What a socket brings. When it comes, and in how many pieces, is up to its
+  other end and the network. Pass a `socket` host of your own to decide it.
+- What a server answers differently each time. Pass a `fetch` of your own.
+- Anything in real time, where answers come as they arrive.
+
   below, by their real paths, and no network. `sandboxType:
   "localTrusted"` reaches both, unjudged.
 - Reading data from another origin, or sending it headers of its own,

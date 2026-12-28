@@ -2137,13 +2137,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private netDelivered(): boolean {
     const ready = this.net.take();
     const cx = this.movieRoot === null ? null : this.activationOf(this.movieRoot);
-    for (const deliver of ready) {
+    for (const { event } of ready) {
       if (this.halted || cx === null) {
         break;
       }
 
       try {
-        this.rt.call(cx, deliver);
+        this.rt.call(cx, event);
       } catch (error) {
         this.onUncaught(error);
       }
