@@ -802,6 +802,12 @@ Which set is it?
   written as the movie closes has the names of the set that flushed the
   object last, else of the one that asked for it first (not measured).
   `getRemote` gives one object for a name, address and persistence.
+- **`Camera.get` and `Microphone.get`** give one object for a device, of
+  the set that asks first (traced for `Microphone`). What `onStatus` is
+  given is of the same set, as for a NetConnection (not measured here).
+- **Settings of the player** are common: `System.useCodepage`,
+  `TextRenderer`'s two, `Stage`'s, the names of LocalConnections.
+  `System.exactSettings` is each set's own.
 
 The page's scripting ("The page's scripting") sees the main SWF's
 `_global`. A name it gives, and a class it asks about, is looked up there

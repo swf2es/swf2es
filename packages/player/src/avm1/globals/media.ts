@@ -63,7 +63,7 @@ function deviceClass<T extends Device>(
   ) => void,
 ) {
   const { constr, proto } = placeholderClass(realm, []);
-  const objects = new Map<number, avm1.Avm1Object>();
+  const objects = capture.given[kind];
   const devices = () => {
     const { session } = capture;
     if (session.unprepared) {
@@ -93,7 +93,7 @@ function deviceClass<T extends Device>(
       }
 
       const object = realm.construct(constr, [], version) as avm1.Avm1Object;
-      const state = create(new Avm1Device(capture, object), device, index);
+      const state = create(new Avm1Device(capture, object, realm), device, index);
       states.set(object, state);
       objects.set(index, object);
 

@@ -266,6 +266,57 @@ test("attachAudio plays under the clip's Sound transform and closes on removal",
   p.player.destroy();
 });
 
+test("both sets of builtins get one object of a device, of the set that asks first", async () => {
+  const child = `mic = Microphone.get(); cam = function () { return Camera.get(); };
+    _level0.go(this, _global);`;
+  const session = { close() {}, setMode() {} };
+  const granted = (_: unknown, __: unknown, events: CameraEvents | MicrophoneEvents) => {
+    events.state("granted");
+    return session;
+  };
+  const p = await play(
+    `camera = Camera.get();
+     go = function (c, g) {
+       kind = function (o, name) {
+         var proto = o.__proto__;
+         return proto === _global[name].prototype ? 8 : proto === g[name].prototype ? 6 : 0;
+       };
+       trace("camera " + kind(camera, "Camera") + (camera === c.cam()) + (camera === g.Camera.get(0)));
+       trace("microphone " + kind(c.mic, "Microphone") + (c.mic === Microphone.get()));
+       camera.onStatus = function (info) { trace(info.code + " " + kind(info, "Object")); };
+       c.mic.onStatus = camera.onStatus;
+       screen.attachVideo(camera); attachAudio(c.mic);
+     };
+     createEmptyMovieClip("holder", 2); holder.loadMovie("child.swf");`,
+    {
+      fetch: files({ "child.swf": movie(child, 6) }),
+      capture: { ...host, openCamera: granted, openMicrophone: granted },
+      audio: {
+        stream() {
+          throw new Error("no samples");
+        },
+        decode() {
+          throw new Error("unexpected decode");
+        },
+      },
+    },
+    8,
+    [w.videoStream(1, 120, 90), w.place({ character: 1, depth: 1, name: "screen" })],
+  );
+  for (let i = 0; i < 3; i++) {
+    await p.deliver();
+    p.player.tick();
+  }
+
+  assert.deepEqual(take(p), [
+    "camera 8truetrue",
+    "microphone 6true",
+    "Camera.Unmuted 8",
+    "Microphone.Unmuted 6",
+  ]);
+  p.player.destroy();
+});
+
 test("unloading an AVM1 child releases only attachments it still owns on parent clips", async () => {
   for (const imported of [false, true]) {
     const source = `

@@ -20,6 +20,11 @@ export class Avm1Capture {
   private readonly lifetime: AbortController;
   readonly cameras = new Map<avm1.Avm1Object, CameraState>();
   readonly microphones = new Map<avm1.Avm1Object, MicrophoneState>();
+  /** By index, the object `get` gave for each device, whichever set of builtins asks (Flash Player 32). */
+  readonly given = {
+    Camera: new Map<number, avm1.Avm1Object>(),
+    Microphone: new Map<number, avm1.Avm1Object>(),
+  };
   private readonly clips = new Map<MovieClip, MicrophoneState>();
   private readonly owners = new Map<MicrophoneState, MovieClip>();
   private readonly attachedBy = new WeakMap<CameraState | MicrophoneState, Owner>();
@@ -192,6 +197,8 @@ export class Avm1Device implements CaptureClient {
   constructor(
     private readonly devices: Avm1Capture,
     private readonly self: avm1.Avm1Object,
+    /** The builtins `self` is made of, which what it is told is of too. */
+    private readonly realm: avm1.Realm,
   ) {}
 
   get capture() {
@@ -235,7 +242,7 @@ export class Avm1Device implements CaptureClient {
     }
 
     const movie = this.devices.movie;
-    const info = movie.realm.newObject(movie.version);
+    const info = this.realm.newObject(movie.version);
     avm1.set(info, "code", code, movie.version);
     avm1.set(info, "level", "Status", movie.version);
     movie.callback(this.self, "onStatus", [info], this.devices.accepts);
