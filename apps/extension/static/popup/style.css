@@ -31,15 +31,7 @@ h1 {
 }
 
 section {
-  margin-bottom: 1rem;
-  padding: 0.25rem 0.875rem 0.875rem;
-  border: 1px solid var(--swf2es-edge);
-  border-radius: 0.625rem;
-  background: var(--swf2es-panel);
-}
-
-section:not(:has(button:not([hidden]))) {
-  padding-bottom: 0.25rem;
+  margin-bottom: 0.875rem;
 }
 
 h2 {
@@ -47,6 +39,12 @@ h2 {
   color: var(--swf2es-muted);
   font-size: 0.8125rem;
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+#host {
+  margin-left: 0.25rem;
+  color: var(--swf2es-text);
 }
 
 label {
@@ -166,15 +164,15 @@ p:empty {
   display: none;
 }
 
-/* Connections: what most never need, closed at first. */
+/* Connections: a section like the others, which most never need and so is closed at first. */
 details {
-  margin-top: 0.75rem;
-  padding-top: 0.625rem;
-  border-top: 1px solid var(--swf2es-line);
+  margin-top: 0.875rem;
 }
 
 summary {
-  font-weight: 600;
+  color: var(--swf2es-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
   cursor: pointer;
 }
 
