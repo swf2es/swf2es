@@ -1613,7 +1613,7 @@ the corpus, where it is not what Ruffle does:
   to its log for a value thrown that nothing catches, where adl and the
   release player write nothing; the player follows them unless asked for
   the debug projector's warnings (Avm1Options' `warnings`, which the
-  corpus's page asks for). The text is the value's string at the SWF's
+  corpus's page asks for, and a page or a node test by `avm1Warnings`). The text is the value's string at the SWF's
   version (`undefined`, or nothing up to SWF 6); one whose `toString`
   throws is written as `trace` writes it, `[type Object]` or `[type
   Function]`, and what it threw is warned of next. A getter the player

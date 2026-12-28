@@ -376,6 +376,8 @@ export class Scripting {
    * browser's fetch knows only CORS.
    */
   readonly loadPolicyFile: ((url: string) => void) | null;
+  /** Whether the AVM1 SWFs its Loaders load warn of what they throw and nothing catches (Avm1Options' `warnings`). */
+  readonly avm1Warnings: boolean;
   /** Where every relative URL the SWFs ask for resolves, where the host gives one; else against the SWF's. */
   readonly base: string | null;
   /** Where local SharedObjects are kept (flash/net/SharedObject.ts). */
@@ -530,6 +532,8 @@ export class Scripting {
       encryptedStore?: EncryptedStoreHost | null;
       /** Takes the URLs Security.loadPolicyFile names, resolved: an "xmlsocket:" one as given. */
       loadPolicyFile?: (url: string) => void;
+      /** Avm1Options' `warnings` for the AVM1 SWFs that a Loader loads. */
+      avm1Warnings?: boolean;
       /**
        * Where the SWFs' relative URLs resolve, as a page's `base` parameter
        * has Flash resolve them all; against the URL of the SWF that asks
@@ -739,6 +743,7 @@ export class Scripting {
     this.encryptedStore = this.air ? (options.encryptedStore ?? memoryStore()) : null;
     this.sandboxType = options.sandboxType ?? (this.air ? "application" : "remote");
     this.loadPolicyFile = options.loadPolicyFile ?? null;
+    this.avm1Warnings = options.avm1Warnings ?? false;
     this.base = options.base ?? null;
     this.loads = new Loads(this, options);
     this.storage = options.storage ?? defaultStorage();

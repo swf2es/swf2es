@@ -594,6 +594,17 @@ so you can change them while a SWF plays. A background worker's lines
 come through the same logger. An error thrown by your logger is reported
 on the page and doesn't stop the SWF.
 
+An exception that an ActionScript 1 or 2 SWF throws and nothing catches ends
+the script that threw it and is not an uncaught error: Flash Player says
+nothing about it. While you work on such a SWF, `avm1Warnings` writes it among
+the SWF's `trace()` output, as Flash's debug projector does. It takes effect
+at the next SWF:
+
+```js
+configure({ avm1Warnings: true });
+// Warning: Uncaught exception, no way
+```
+
 ### Sound and unmute
 
 Browsers hold sound until a click or keypress. The player shows a
@@ -865,6 +876,7 @@ interface Configuration {
   loadingScreen?: boolean | LoadingScreenFactory;
   logLevel?: LogLevel | readonly LogLineLevel[];
   logger?: Logger | null;
+  avm1Warnings?: boolean;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -1742,6 +1754,8 @@ The handle has `player` and `scripting` once ready, `frames` played,
 - `trace`, `onUncaught` and `onRefused` take a line, an error no script
   caught, and why a request or socket was refused: stdout, and stderr for
   the other two, by default; null for nowhere.
+- `avm1Warnings: true` traces what an ActionScript 1 or 2 SWF throws and
+  nothing catches ("Logging"), which ends its script silently by default.
 - `externalInterface` takes an `ExternalInterfaceHost`; without one,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;
