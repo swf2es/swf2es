@@ -78,10 +78,6 @@ export class Avm1Sounds implements SoundClassHost {
     };
   }
 
-  get realm(): avm1.Realm {
-    return this.movie.realm;
-  }
-
   atPath(path: string, version: number): DisplayObject | null {
     if (path === "") {
       return null;

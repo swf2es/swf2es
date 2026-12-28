@@ -9,18 +9,18 @@ import { avm1 } from "@swf2es/runtime";
 import { CONTENT, type DisplayObject, TextObject } from "../../display/display.js";
 import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
 import { applied, type CharFormat, emptyFormat, type PartialFormat } from "../../text/text.js";
+import type { Builtins } from "../builtins.js";
 import { fillPrototype } from "../prototypes.js";
-import { type FilterFaces, filtersProperty } from "./filters.js";
+import { filtersProperty } from "./filters.js";
 import { scriptDepth } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
-import { formatOf, newTextFormat } from "./TextFormat.js";
+import { formatOf, newTextFormat, type TextFormatHost } from "./TextFormat.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
 
 /** What TextField needs of the movie. */
-export interface TextFieldHost {
-  readonly realm: avm1.Realm;
+export interface TextFieldHost extends TextFormatHost {
   readonly version: number;
   /** removeTextField: `d` removed, where code of `version` may remove it. */
   remove(d: DisplayObject, version: number): void;
@@ -28,8 +28,6 @@ export interface TextFieldHost {
   textChanged(field: TextObject): void;
   /** The field's variable set: bound to it from now on. */
   variableChanged(field: TextObject): void;
-  /** The filter objects `filters` reads, once flash.filters is made. */
-  readonly filterFaces: FilterFaces | null;
 }
 
 /** What a field has only for AVM1, beside what the player keeps for both VMs. */
@@ -244,14 +242,17 @@ function accessors(realm: avm1.Realm, proto: Obj) {
 }
 
 /** `_global.TextField`, its prototype, and what a field's prototype gets as the field is made. */
-export function textFieldClass(host: TextFieldHost): {
+export function textFieldClass(
+  set: Builtins,
+  host: TextFieldHost,
+): {
   constr: avm1.Avm1Function;
   proto: Obj;
   fill: (proto: Obj) => void;
 } {
-  const realm = host.realm;
+  const { realm } = set;
   const proto = new avm1.Avm1Object(realm.objectProto);
-  const fill = (o: Obj) => fieldProperties(host, o);
+  const fill = (o: Obj) => fieldProperties(realm, host, o);
   // A SWF 5 sees no TextField.prototype, though its fields have it (adl).
   const constr = realm.classOf(
     proto,
@@ -273,7 +274,7 @@ export function textFieldClass(host: TextFieldHost): {
   };
   const textFormat = (format: PartialFormat, version: number): Value => {
     const p = formatProto(version);
-    return p instanceof avm1.Avm1Object ? newTextFormat(host, p, format) : undefined;
+    return p instanceof avm1.Avm1Object ? newTextFormat(realm, host, p, format) : undefined;
   };
 
   const method = (
@@ -407,7 +408,7 @@ export function textFieldClass(host: TextFieldHost): {
     changed(field);
     return undefined;
   });
-  avm1.initializeBroadcaster(proto, realm, avm1.broadcastVersion(host.version));
+  avm1.initializeBroadcaster(proto, realm, set.version);
 
   // An unknown one is left as it was.
   property(
@@ -457,14 +458,14 @@ export function textFieldClass(host: TextFieldHost): {
     proto,
     avm1.DONT_DELETE | avm1.VERSION_8,
     (self) => fieldOf(self),
-    () => host.filterFaces,
+    () => set.filterFaces,
   );
   return { constr, proto, fill };
 }
 
 /** What a field's prototype gets as the field is made: each property of every version. */
-function fieldProperties(host: TextFieldHost, proto: Obj): void {
-  const property = accessors(host.realm, proto);
+function fieldProperties(realm: avm1.Realm, host: TextFieldHost, proto: Obj): void {
+  const property = accessors(realm, proto);
   const flag = (
     name: string,
     get: (field: TextObject) => boolean,

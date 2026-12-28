@@ -356,7 +356,7 @@ a browser coarsens its clock enough for two runtimes to start within one
 tick, and each worker counts from 0. adl's sequences, AS3's and
 AVM1's, are this generator's from some seed (recovered by searching its
 2^31 states), so only the seed is the host's. AVM1's Math.random and
-RandomNumber share their realm's generator (docs/avm1.md).
+RandomNumber share their player's generator (docs/avm1.md).
 
 ## AS3 classes in TypeScript
 

@@ -26,7 +26,6 @@ function swfDomain(url: string): string {
 
 /** What XMLSocket needs of the movie. */
 export interface XmlSocketHost {
-  readonly realm: avm1.Realm;
   readonly net: Avm1Net;
   /** The SWF's URL, whose domain a connect without a host goes to. */
   readonly url: string;
@@ -57,10 +56,15 @@ const MAX_MESSAGE = 16 * 1024 * 1024;
 
 const decoder = new TextDecoder();
 
+/** Each object's connection, whichever set of builtins made it. */
+const connections = new WeakMap<Obj, Connection>();
+
 /** `_global.XMLSocket`, given `_global.XML`'s constructor, which the default onData makes its XML with. */
-export function xmlSocketClass(host: XmlSocketHost, xml: avm1.Avm1Function): avm1.Avm1Function {
-  const realm = host.realm;
-  const connections = new WeakMap<Obj, Connection>();
+export function xmlSocketClass(
+  realm: avm1.Realm,
+  host: XmlSocketHost,
+  xml: avm1.Avm1Function,
+): avm1.Avm1Function {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.classOf(
     proto,

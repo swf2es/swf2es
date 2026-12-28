@@ -28,7 +28,6 @@ type Obj = avm1.Avm1Object;
 
 /** What Sound reads of the movie. */
 export interface SoundClassHost extends SoundLoadHost {
-  readonly realm: avm1.Realm;
   readonly sounds: SoundHost;
   /**
    * The display object at a target path: one that begins `_levelN` from that level, one that
@@ -106,11 +105,12 @@ function panOf(t: Avm1SoundTransform): number {
   return t.leftToLeft !== 100 ? 100 - Math.abs(t.leftToLeft) : Math.abs(t.rightToRight) - 100;
 }
 
+/** Each Sound's state, whichever set of builtins made it. */
+const states = new WeakMap<Obj, State>();
+
 /** `_global.Sound`. */
-export function soundClass(host: SoundClassHost): Obj {
-  const realm = host.realm;
+export function soundClass(realm: avm1.Realm, host: SoundClassHost): Obj {
   const h = host.sounds;
-  const states = new WeakMap<Obj, State>();
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,

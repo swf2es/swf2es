@@ -736,6 +736,83 @@ does not see what SWF 6 added, and a class's properties are defined in
 the order adl lists them once `ASSetPropFlags` shows them all (a
 prototype's `constructor` before its `__proto__`).
 
+### Two sets of builtins
+
+Flash Player has two sets of all of them, `_global` and the player's
+classes included: one for the SWFs up to version 6 and one for those from
+version 7. The two are separate. What a script puts on `_global`,
+`Object.prototype` or `MovieClip.prototype` is there for the SWFs of its
+own set only, and a class made by one is not known by name to the other,
+though each can use the objects it is handed. Both live as long as the
+player: when level 0 loads a SWF of the other kind and then one of the
+first kind again, that one finds its `_global` as it was. The rules below
+are what Flash Player 32 traced, but where one says otherwise, and
+`tests/unit/player/avm1/builtins.test.ts` holds them.
+
+A set is a `Realm` of the runtime (`runtime/src/avm1/realm.ts`) with the
+player's classes on it (`Builtins`, `player/src/avm1/builtins.ts`). What
+does not depend on the set is one object that both have, `Shared`
+(`runtime/src/avm1/shared.ts`): the activation running, the depth of the
+calls, the four global registers, the timers, the generator of random
+numbers and what the script timeout counts. The player makes a set as the
+first SWF that needs it is adopted, so a movie whose SWFs are all of one
+kind has one set and pays nothing for the other.
+
+Which set is it?
+
+- **Code** has the set of its SWF (`Avm1Swf.late`), and so have the
+  objects, arrays and functions its literals and `new` make, `arguments`,
+  the prototypes that primitives find their methods on, and `_global`,
+  also when it is read from a clip of the other kind. A function keeps
+  its set, whoever calls it. A symbol that a SWF imports has the
+  importer's set, though its code runs by the rules of its own version.
+- **A native** has the set it is read from. An array of a SWF 6 that is
+  sliced by a SWF 8 gives an array of the SWF 6's set, and
+  `Function.prototype.call` boxes `this` by its own. The native data of an
+  object belongs to the object, so a method of one set works on an object
+  of the other. A few natives make what they give of the classes of the
+  code that calls them (`Realm.running`): a clip's `transform` and
+  `scrollRect`, what a `Transform` gives, `BitmapData.rectangle` and
+  `getColorBoundsRect`, and a displacement map's `mapPoint`.
+- **A clip, button, field or video** has its class's prototype from the
+  set of the SWF it is in, whoever attaches, creates or duplicates it.
+  Only a field that `createTextField` makes is of the later set also where
+  just the main SWF has that one.
+- **A clip that a load fills** has the prototype it had until the SWF is
+  there, and that SWF's set's from then on. But where an `onLoadStart`
+  listener asks the clip for a member that it does not have, a method of
+  `MovieClip.prototype` for example, it keeps the one it had. In Flash it
+  does so too where a script asks between the first of the answer and the
+  SWF's header, as a preloader that calls `getBytesLoaded` each frame may;
+  here only `onLoadStart` counts. An image or
+  a load that fails changes nothing, and an unloaded clip is of its
+  parent's SWF.
+- **`Object.registerClass`** has a registry for each set, and a clip takes
+  its class from that of its SWF's set. The set up to SWF 6 finds a name
+  in any case.
+- **Listeners** of `Key`, `Mouse`, `Stage` and `Selection` hear the
+  player in both sets, the later set's first, whichever kind the main SWF
+  is (traced for `Key` and `Selection`, the other two taken to be alike).
+- **`SharedObject`** has one object for a file, of the classes of the set
+  that asks for it first, so what SWFs of both kinds save in one file is
+  one save. (`getLocal` without a path names a file of each SWF's own.)
+  `flush`, `getSize` and `clear` of either set work on it, and write a
+  typed object by the name `registerClass` gave its class in their own
+  set. A class registered in both has a name in the last alone. What is
+  written as the movie closes has the names of the set that flushed the
+  object last, else of the one that asked for it first (not measured).
+  `getRemote` gives one object for a name, address and persistence.
+- **`Camera.get` and `Microphone.get`** give one object for a device, of
+  the set that asks first (traced for `Microphone`). What `onStatus` is
+  given is of the same set, as for a NetConnection (not measured here).
+- **Settings of the player** are common: `System.useCodepage`,
+  `TextRenderer`'s two, `Stage`'s, the names of LocalConnections.
+  `System.exactSettings` is each set's own.
+
+The page's scripting ("The page's scripting") sees the main SWF's
+`_global`. A name it gives, and a class it asks about, is looked up there
+first and then in the other set.
+
 ### Array and String
 
 An array keeps its elements apart from its other properties while it is
@@ -834,7 +911,7 @@ JavaScript's precision, and the cases trace no result adl and Flash
 Player may differ in. RandomNumber (`random(n)`) is an int below its max
 cast as Rust casts one (saturated), 0 for a max below 1: the next value
 of Flash's generator modulo the max, as avmplus' Random. RandomNumber and
-Math.random draw from one generator, the realm's, as adl's interleaved
+Math.random draw from one generator, the player's, as adl's interleaved
 sequences show; it is AS3's (docs/architecture/runtime.md, "Random
 numbers"), so Math.random's values are multiples of 2^-31.
 
@@ -1093,7 +1170,8 @@ the declarations are, each kept as the type it has and left by undefined.
 `idMap` is its own from SWF 8, once it has read an `id`.
 
 A new clip, button or field gets `_global.MovieClip.prototype`,
-`Button`'s or `TextField`'s as it is then. `getTextExtent` is each
+`Button`'s or `TextField`'s as it is then in its set ("Two sets of
+builtins"). `getTextExtent` is each
 TextFormat's own.
 
 ### Text fields
@@ -1104,7 +1182,7 @@ finding the field each time, so another object given them reads
 undefined. Each field is a broadcaster that hears itself first.
 `TextFormat`'s numbers are ints from SWF 8, rounded half to even and out
 of range -2^31, before it wrapped. `createTextField` makes a field in
-whole pixels, which only a SWF 8 gets back; `_width` and `_height` set a
+whole pixels, which only a clip of a SWF 8 gives back; `_width` and `_height` set a
 field's own size in whole twips, whatever its scale. Setting the text or
 HTML a field already has changes nothing, its formats included, unless
 `setNewTextFormat` came between. The default format after `replaceText`,
@@ -1793,7 +1871,7 @@ whether to stop them, Ruffle stops them, and adl hangs. The time counts
 from when the player starts running scripts, a frame or a pass of the
 timers, and the timers fired after a frame's actions share its budget.
 The check costs a loop nothing measurable: a jump back counts down
-`V.budget`, a call and a step of the queue `realm.budget`, and only as
+`V.budget`, a call and a step of the queue `Shared.budget`, and only as
 one runs out, every 100000, is the clock read.
 
 ### Sound, Color and SharedObject
@@ -2141,7 +2219,9 @@ children.
 and 2") go through `Avm1.external`, each call in the root's activation as a
 timer's callback runs, at the main SWF's version, what it queued run after
 it. `construct` reads a dotted name from `_global` as code reads members
-and constructs as NewObject does. `new` of a class registered for a symbol
+and constructs as NewObject does; a name that the main SWF's `_global` does
+not lead to a function by is read from the other set's, as are a hook's
+and `definitions`' ("Two sets of builtins"). `new` of a class registered for a symbol
 makes an object with no clip (adl: `typeof` "object", `_x` undefined), so a
 page attaches the symbol.
 
@@ -2153,7 +2233,8 @@ argument more would shift ActionScript's. `self` is right or null,
 never another call's: a page function runs to its end before another does,
 and the outer's comes back after an inner one. What the page's code throws
 is an `Avm1Throw`, an Error made of a JavaScript error, never the
-JavaScript object itself. What ActionScript throws out of the page's call,
+JavaScript object itself, and of the builtins of the code that called the
+page, so that `instanceof Error` holds where it is caught. What ActionScript throws out of the page's call,
 read or write (`callOut`) is a JavaScript Error, which thrown on is the
 value it was, and is the page's own error where one of its functions threw
 it. Its stack is read as it is made, as V8 keeps the movie by an unread
@@ -2169,7 +2250,7 @@ the player calls the handler of its name:
 - `Runtime.callMethod`, by which the player calls events' methods: the
   first listener puts one in its place on the movie's own `Runtime`, which
   tells the listeners after it.
-- `Realm.called`, a method that does nothing until the first listener puts
+- `Shared.called`, a method that does nothing until the first listener puts
   one in its place too: `broadcastMessage` calls it for each listening
   object and then for the broadcaster, and the natives that call a handler
   themselves (`LoadVars`' and `XML`'s `onData`) through `callHandler`. No
@@ -2343,11 +2424,11 @@ script's length of 2^31 - 1 or a long chain cannot hang the page.
 an image into a clip or a level, and `unloadMovie` and `unloadClip`
 empty one. The player keeps each AVM1 SWF it runs apart (`Avm1Swf`): its
 blocks, library, frames, exports and the DoInitAction blocks it has run;
-a queued action carries the SWF whose block it runs. Every SWF shares
-the realm, `_global` and its classes among it, as Flash does, and
-Object.registerClass binds a name for every SWF (the corpus's
-`register_class`): in its case where the registering code is from
-SWF 7, folded up to SWF 6, and looked up by the SWF of the clip.
+a queued action carries the SWF whose block it runs. SWFs up to version 6
+share `_global`, its classes and the names Object.registerClass binds,
+and so do those from version 7 ("Two sets of builtins"; the corpus's
+`register_class`, `global_swf5_6_7_8_9` and
+`loadmovienum_cross_version_prototype`).
 
 A load goes through the host's fetch, as AS3's Loader's does ("content",
 which allowNetworking "internal" allows and "none" refuses), the clip's
@@ -2586,7 +2667,7 @@ projector and adl share, in SWF 5 to 8 without regard to case:
 
 ### AVM1 and AVM2
 
-An AVM1 SWF loaded by AS3 runs its actions in an AVM1 realm of its own,
+An AVM1 SWF loaded by AS3 runs its actions with builtins of its own,
 its compiler, host services and LocalConnection broker the parent
 player's; the pointer reaches its buttons and clips by AVM1's rules
 (`input/avm1.ts`). Its `fscommand` and `ExternalInterface` reach the page
@@ -2808,12 +2889,13 @@ AVM1, so nothing is expected from it.
   two loads into one clip, or a load and then an unload before its
   answer begins, where over HTTP Flash has every load arrive, the last
   answer staying; a load into level 0 keeps the first SWF's stage size
-  and frame rate, where Flash and Ruffle take the new main movie's; the
-  per-version prototypes and `_global`s a SWF of one version sees of
-  another (`global_swf6_7_8`); a clip that `unloadMovie` emptied keeps
-  the library it showed, and what that imported, until another movie
-  fills it; an unloaded level, which Flash Player 32 takes away with no
-  `onUnload`, stays, empty; where what a load replaces has an `onUnload`
+  and frame rate, where Flash and Ruffle take the new main movie's; a
+  clip whose `__proto__` alone an `onLoadStart` listener reads keeps that
+  one in Flash, and here gets the loaded SWF's set's where that is
+  another; an unloaded level, which Flash Player 32 takes away with no
+  `onUnload`, stays, empty; it keeps the library it showed, and what that
+  imported, until another movie fills it, as does a clip whose load
+  failed; where what a load replaces has an `onUnload`
   or an onClipEvent (unload), Flash runs it after onLoadComplete for a
   file on disk, the old variables there until then, and tells no
   onLoadInit, where here it runs before onLoadStart; in an unload Flash
@@ -2828,7 +2910,7 @@ AVM1, so nothing is expected from it.
   called on in Flash (the projector), and undefined here.
 - **Events.** A constructor's throw ends the actions that called
   `attachMovie` in Flash, and here it goes on; a class registered by a
-  SWF 5's code is taken by a later SWF's clips here, and by none in Flash
+  SWF 5's code is taken by a SWF 6's clips here, and by none in Flash
   Player 32; `this.removeMovieClip()` in an `onConstruct` leaves the clip
   there and removes it here. The constructions that wait as a function
   of the SWF's returns also run as `unloadMovie`, `loadMovie`,
@@ -2854,8 +2936,7 @@ AVM1, so nothing is expected from it.
   `ASconstructor` is left out. Button's prototype has no `scale9Grid`. A
   class a script puts in place of `_global.TextField`, `Button` or
   `MovieClip` gives a placed object its prototype, but its constructor is
-  not called for it, as Flash Player 32 calls it. SWFs of 6 and of 7 on,
-  which have classes of their own each in Flash, share them here.
+  not called for it, as Flash Player 32 calls it.
 - **Display.** `duplicateMovieClip` copies no text field's properties.
   AVM1 does not expose `Stage.displayState`, nor MovieClip's
   undocumented `beginMeshFill`. What a clip reads of a matrix it got

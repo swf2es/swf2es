@@ -127,7 +127,7 @@ export class ActionQueue {
         }
 
         // A goto that queues its own frame again and again loops here, as a jump back does.
-        if (--movie.realm.budget < 0) {
+        if (--movie.rt.shared.budget < 0) {
           this.timeout();
         }
 
@@ -158,7 +158,7 @@ export class ActionQueue {
   private timeout(): void {
     const cx = this.movie.activationOf(this.movie.root);
     if (cx !== null) {
-      this.movie.rt.call(cx, () => this.movie.realm.timeout());
+      this.movie.rt.call(cx, () => this.movie.rt.shared.timeout());
     }
   }
 
@@ -172,7 +172,7 @@ export class ActionQueue {
    * constructors of the clips in that run (Flash Player 32).
    */
   returned(): void {
-    if (!this.running || this.movie.realm.calls > 0) {
+    if (!this.running || this.movie.rt.shared.calls > 0) {
       return;
     }
 
@@ -266,10 +266,12 @@ export class ActionQueue {
       case NOTIFY: {
         const cx = this.movie.activationOf(clip);
         const object = q.object;
-        if (cx !== null && object !== null) {
+        // Key and Mouse are each a set of builtins' own.
+        const set = this.movie.sets.find((s) => s.keyFace === object || s.mouseFace === object);
+        if (cx !== null && object !== null && set !== undefined) {
+          const { realm, broadcastVersion } = set;
           this.movie.rt.call(cx, () => {
-            const version = avm1.broadcastVersion(this.movie.version);
-            avm1.broadcastMessage(this.movie.realm, object, q.name, q.args, version, (listener) => {
+            avm1.broadcastMessage(realm, object, q.name, q.args, broadcastVersion, (listener) => {
               const display = listener.display;
               return display instanceof ClipNative && this.movie.removed(display.target);
             });
@@ -307,7 +309,7 @@ export class ActionQueue {
     clip: DisplayObject,
   ): avm1.Value[] {
     const regions = swf === null ? undefined : this.movie.blocksOn(clip, swf)[index];
-    const cx = regions ? this.movie.activationOf(clip, pool) : null;
+    const cx = regions && swf !== null ? this.movie.activationOf(clip, pool, swf) : null;
     if (!regions || cx === null) {
       return pool;
     }

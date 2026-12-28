@@ -591,7 +591,7 @@ export function filtersPackage(host: FiltersHost, filters: Obj): FilterFaces {
   const make: Makers = {
     list: (values, version) => realm.newArray([...values], version),
     bitmap: (store) => host.bitmapObject(store),
-    point: (x, y, version) => makeGeom(realm, "Point", [x, y], version),
+    point: (x, y, version) => makeGeom(realm.running, "Point", [x, y], version),
     store: (value) => host.storeOf(value),
   };
 
