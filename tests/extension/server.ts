@@ -123,6 +123,10 @@ const pages = ({
     `<style>:root { color-scheme: dark; background: #008000; }</style>
     ${embed("/media/movie.swf", 'wmode="transparent"')}`,
   ],
+  missing: [embed("/media/missing.swf")],
+  // One that never comes to its end.
+  loading: [embed("/slow/endless")],
+  "loading-transparent": [embed("/slow/endless", 'wmode="transparent"')],
   // Every attribute the player takes, none of them as it is by itself.
   attributes: [
     embed(

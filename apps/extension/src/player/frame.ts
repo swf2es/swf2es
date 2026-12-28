@@ -73,6 +73,7 @@ function serve(
   loader: Loader,
   attributes: Record<string, string>,
   page: { page: string; visit: number },
+  isDark: boolean,
 ): void {
   const loads = new Map<number, AbortController>();
   const tell = (message: ToPlayer, bytes: Transferable[] = []) => port.postMessage(message, bytes);
@@ -150,17 +151,22 @@ function serve(
     }
   };
   void settings.then(({ sharpBitmaps, drawer }) => {
-    tell({ kind: "start", attributes, drawing: { sharpBitmaps, drawer } });
+    tell({ kind: "start", attributes, drawing: { sharpBitmaps, drawer }, isDark });
     void smooth();
   });
 }
 
 /** Plays what a page of `origin` names, by the port of its content script. */
-function start({ attributes, page, visit }: Start, origin: string, toPage: MessagePort): void {
+function start(
+  { attributes, page, visit, isDark }: Start,
+  origin: string,
+  toPage: MessagePort,
+): void {
+  document.documentElement.toggleAttribute("data-dark", isDark);
   const { port1, port2 } = new MessageChannel();
   const its: PlayersPage = { origin, address: page, fetch: fetchBy(toPage) };
   const loader = new Loader(attributes.src, its, (message) => port1.postMessage(message));
-  serve(port1, loader, { ...attributes, src: loader.src }, { page: origin, visit });
+  serve(port1, loader, { ...attributes, src: loader.src }, { page: origin, visit }, isDark);
   // By the address it has for pages in this session (use_dynamic_url): under a page of the web,
   // Chrome loads it by no other.
   player.src = chrome.runtime.getURL("player/player.html");

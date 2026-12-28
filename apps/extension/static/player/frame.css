@@ -11,8 +11,9 @@ iframe {
 }
 
 /*
- * What the user is told over the movie (notice.ts). It alone has the user's light or dark: on the
- * whole frame, that would put a colour of the browser's behind a SWF that is see-through.
+ * What the user is told over the movie (notice.ts). It alone is dark where the user's colours are
+ * (data-dark): on the whole frame, that would put a colour of the browser's behind a SWF that is
+ * see-through. "light dark" would be light: here that goes by the frame's element, not by the user.
  */
 #notice {
   position: fixed;
@@ -27,7 +28,7 @@ iframe {
   border-radius: 0.5rem;
   background: var(--swf2es-card);
   color: var(--swf2es-text);
-  color-scheme: light dark;
+  color-scheme: light;
   box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 30%);
   font:
     0.875rem / 1.35 "Inter Variable",
@@ -35,6 +36,10 @@ iframe {
     ui-sans-serif,
     system-ui,
     sans-serif;
+}
+
+:root[data-dark] #notice {
+  color-scheme: dark;
 }
 
 #notice[hidden] {

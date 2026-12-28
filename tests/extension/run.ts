@@ -35,6 +35,7 @@ const GROUPS: readonly string[] = [
   "ruffle",
   "sockets",
   "settings",
+  "dark",
 ];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
@@ -74,7 +75,11 @@ const close = serve(PORT, {
 const context = await chromium.launchPersistentContext("", {
   executablePath: process.env.SWF2ES_CHROME ?? chromium.executablePath(),
   headless: true,
+  // As a user's dark Chrome has it: Playwright's own colours are the same in every frame, where
+  // Chrome gives a frame those of its element. By default, they are light.
+  ...(group === "dark" && { colorScheme: null }),
   args: [
+    ...(group === "dark" ? ["--force-dark-mode"] : []),
     `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`,
     // Every *.test is this machine; of its ports, Chrome is to take the last for local alone.
@@ -1671,6 +1676,48 @@ if (group === "flash") {
     await plays("ruffle-tag");
     await plays("ruffle-api");
   });
+} else if (group === "dark") {
+  const colours = (frame: Frame | null | undefined, selector: string) =>
+    frame?.evaluate((selector) => {
+      const player = document.querySelector("swf2es-player");
+      const element = (player?.shadowRoot ?? document).querySelector(selector);
+      const { backgroundColor, color } = getComputedStyle(element as Element);
+      return [backgroundColor, color];
+    }, selector);
+  const night = ["rgb(13, 14, 18)", "rgb(244, 245, 247)"];
+  await test("what the player says is dark as the popup is, though its frame is not", async () => {
+    await open("missing");
+    assert.equal(await until("an end", state), "failed");
+    const isDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+    assert.deepEqual(
+      [await page.evaluate(isDark), await playerFrame()?.evaluate(isDark)],
+      [true, false],
+    );
+    assert.deepEqual(await colours(playerFrame(), "p"), ["rgb(18, 19, 24)", night[1]]);
+    const around = playerFrame()?.parentFrame();
+    assert.deepEqual(await colours(around, "#notice"), ["rgb(20, 21, 26)", night[1]]);
+    await shot("missing-dark");
+  });
+  await test("and so is the loading screen, but where the page is seen through it", async () => {
+    await open("loading");
+    const isThere = () =>
+      playerFrame()?.evaluate(
+        () => document.querySelector("swf2es-player")?.shadowRoot?.querySelector(".splash") != null,
+      );
+    await until("the loading screen", isThere);
+    assert.deepEqual(await colours(playerFrame(), ".loading"), night);
+    await shot("loading-dark");
+    await open("loading-transparent");
+    await until("the loading screen", isThere);
+    assert.deepEqual(await colours(playerFrame(), ".loading"), [
+      "rgba(0, 0, 0, 0)",
+      "rgb(0, 0, 0)",
+    ]);
+  });
+  await test("a SWF is seen through as ever", async () => {
+    await open("transparent");
+    await until("the page's green", () => shows(390, 290, [0, 128, 0]));
+  });
 } else if (group === "settings") {
   const other = `closed.test:${PORT + 1}`;
   await open("none");
@@ -2308,8 +2355,13 @@ if (group === "flash") {
     await start(["server.test"]);
     await play("host=server.test&say=ping&narrow");
     const narrow = await asked();
-    const isWide = "document.documentElement.scrollWidth > innerWidth";
-    assert.equal(await narrow.evaluate(isWide), false, "Allow is out of sight");
+    // It has its size a moment after its page.
+    const isNarrow = "document.documentElement.scrollWidth <= innerWidth";
+    await until("Allow to be in sight", () => narrow.evaluate(isNarrow)).catch(async (error) => {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: evaluated in the bubble.
+      const sizes = "`${document.documentElement.scrollWidth} in ${innerWidth}x${innerHeight}`";
+      throw new Error(`${error.message}: ${await narrow.evaluate(sizes)}`);
+    });
     await answer("Allow");
     await start();
   });
