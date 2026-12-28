@@ -1,21 +1,31 @@
-// Loads files for the player, whose sandboxed frame has no origin of its own: the page's own site
-// from here, as the page itself could, and any other through the background worker, by Flash's rules.
+// Loads files for the player: the page's own site through its content script, as the page itself
+// could, and any other through the background worker, by Flash's rules. It runs in the player's
+// frame (frame.ts), in the extension's process, and keeps there what decides whose saves and
+// whose data the movie may have: where each SWF came from.
 import { isSwf } from "@swf2es/format";
-import type { FetchRequest, FetchResult } from "@swf2es/player";
+import type { FetchRequest } from "@swf2es/player";
 import {
-  type Asker,
   CROSS_SITE_PORT,
   type CrossSiteAnswer,
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
-import { joined, read, withDeadline } from "../shared/limits.ts";
+import { joined } from "../shared/limits.ts";
 import { askWorker } from "../shared/messages.ts";
+import type { PageAnswer } from "../shared/page.ts";
 import { NOBODY, originOf } from "../shared/served.ts";
 
+/** The page a player is in. */
+export interface PlayersPage {
+  /** Whose it is by Chrome's word: NOBODY's where a sandbox took its origin away. */
+  origin: string;
+  /** Where it says it is, without a query. */
+  address: string;
+  /** Has its content script fetch something: with the page's cookies on its own site, or as anyone. */
+  fetch(request: FetchRequest, asPage: boolean, signal: AbortSignal): Promise<PageAnswer>;
+}
+
 /** What the player's host answers, as the port takes it, and always with the address it came from. */
-export interface LoadResult extends FetchResult {
-  url: string;
-  bytes: Uint8Array<ArrayBuffer> | null;
+export interface LoadResult extends PageAnswer {
   /** Whose it is, if it is a SWF: an origin, or NOBODY. */
   origin: string;
   /** Whether it is a SWF that the movie's saves are to be kept from. */
@@ -33,33 +43,15 @@ class CrossSiteError extends Error {
 }
 
 /** The page's own request got no answer that the browser would let it see. */
-class NoAnswer extends Error {}
-
-/**
- * How another site is asked from the page: without the user's cookies or the page's address, and
- * as the worker does, at public addresses alone, whether or not the user lets the page itself
- * reach the local network.
- */
-const AS_ANYONE: RequestInit & { targetAddressSpace: string } = {
-  credentials: "omit",
-  referrerPolicy: "no-referrer",
-  targetAddressSpace: "public",
-};
-
-/** The page's origin: nobody's in a frame whose sandbox took it away, which its address still names. */
-const PAGE = self.origin;
-
-let players = 0;
+export class NoAnswer extends Error {}
 
 export class Loader {
   /** What the movie named with Security.loadPolicyFile. */
   readonly policyFiles = new Set<string>();
-  /** Which of the page's players it is. */
-  readonly player = players++;
   /** The movie, once it is here. */
   movie: LoadResult | null = null;
-  /** Where the movie came from; null for nobody's. */
-  #movieOrigin: string | null = null;
+  /** Where the movie came from: an origin, or NOBODY. */
+  #movieOrigin: string = NOBODY;
   /** Whose saves the movie has: its origin's, or the page's own for bytes that the page gave it. */
   #site: string | null = null;
   /** Where else SWFs it loaded came from: any of them may be the one that asks. */
@@ -75,23 +67,20 @@ export class Loader {
   readonly src: string;
   /** Where the movie is, until it is asked for. */
   #at: string | null;
+  readonly #page: PlayersPage;
 
-  constructor(at: string) {
+  constructor(at: string, page: PlayersPage) {
     this.#at = at;
-    this.src = at.startsWith("blob:") ? new URL(location.pathname, location.href).href : at;
+    this.#page = page;
+    this.src = at.startsWith("blob:") ? page.address : at;
   }
 
-  get asker(): Asker {
-    return {
-      player: this.player,
-      isNobodys: this.#movieOrigin === null,
-      otherOrigins: [...this.#otherOrigins],
-    };
-  }
-
-  /** Whether the movie may read and keep saves. A page that is sandboxed leaves it no storage. */
-  get hasSaves(): boolean {
-    return this.#site !== null && PAGE !== NOBODY && !this.#isShared;
+  /**
+   * The site whose saves the movie may read and keep; null for none. A page that is sandboxed
+   * leaves it no storage.
+   */
+  get savesOf(): string | null {
+    return this.#isShared || this.#page.origin === NOBODY ? null : this.#site;
   }
 
   /** Told before the movie is given the first of them. */
@@ -101,7 +90,12 @@ export class Loader {
 
   /** Whether all that plays may read the page's own site, and so may ask it with the user's cookies. */
   get #asUser(): boolean {
-    return this.#movieOrigin === PAGE && !this.#isShared;
+    return this.#isOfPage(this.#movieOrigin) && !this.#isShared;
+  }
+
+  /** NOBODY's page has no site of its own. */
+  #isOfPage(origin: string): boolean {
+    return origin !== NOBODY && origin === this.#page.origin;
   }
 
   async load(asked: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
@@ -117,16 +111,17 @@ export class Loader {
       this.#at = null;
     }
 
-    const isUsersData = purpose === "data" && at === PAGE && this.#asUser;
+    const isUsersData = purpose === "data" && this.#isOfPage(at) && this.#asUser;
     const result = await this.#load(request, protocol, at, signal);
     const { origin: from } = result;
     if (isMovie) {
       this.movie = result;
-      this.#movieOrigin = from === NOBODY ? null : from;
-      this.#site = this.#movieOrigin;
+      // Else a page could have any site's saves given out that serves a text, by naming that.
+      this.#movieOrigin = isSwf(result.bytes ?? []) ? from : NOBODY;
+      this.#site = this.#movieOrigin === NOBODY ? null : this.#movieOrigin;
       if (protocol === "blob:") {
         result.url = this.src;
-        this.#site = PAGE;
+        this.#site = this.#page.origin;
       }
     } else if (isUsersData) {
       if (this.#isShared) {
@@ -150,7 +145,7 @@ export class Loader {
     const isGranted =
       this.#isShared ||
       this.#site === null ||
-      (await askWorker({ kind: "grants", player: this.player, to: swf.origin }).catch(() => false));
+      (await askWorker({ kind: "grants", origin: this.#site, to: swf.origin }).catch(() => false));
     if (!isGranted) {
       const why = `it is not of ${this.#site}, whose crossdomain.xml does not let it read that site`;
       if (this.#hasSecrets) {
@@ -179,7 +174,7 @@ export class Loader {
     const isMovie = request.purpose === "movie";
     // blob: is for the movie alone, which a page may hand to Ruffle as bytes.
     if (protocol === "data:" || (isMovie && protocol === "blob:")) {
-      return this.#fetch(request, { credentials: "omit" }, signal);
+      return this.#fromPage(request, true, signal);
     }
 
     if (!/^https?:$/.test(protocol)) {
@@ -191,7 +186,7 @@ export class Loader {
       throw new Error(`no ${request.method} request is sent for a movie`);
     }
 
-    return this.#route(request, origin === PAGE, signal);
+    return this.#route(request, this.#isOfPage(origin), signal);
   }
 
   async #route(request: FetchRequest, toPage: boolean, signal: AbortSignal): Promise<LoadResult> {
@@ -200,7 +195,7 @@ export class Loader {
     const asPage = request.purpose === "movie" || this.#asUser;
     if (toPage && asPage) {
       try {
-        return await this.#fetch(request, { credentials: "same-origin" }, signal);
+        return await this.#fromPage(request, true, signal);
       } catch (error) {
         // The site may have sent us on to another, which the browser does not tell but the worker
         // may follow. Asked for once more so is only what is to be shown: a script's own request
@@ -225,38 +220,21 @@ export class Loader {
         throw error;
       }
 
-      return this.#fetch(request, AS_ANYONE, signal).catch(() => Promise.reject(error));
+      return this.#fromPage(request, false, signal).catch(() => Promise.reject(error));
     }
   }
 
-  async #fetch(request: FetchRequest, how: RequestInit, signal: AbortSignal): Promise<LoadResult> {
-    const response = await fetch(request.url, {
-      ...how,
-      method: request.method,
-      headers: request.headers.map(([name, value]) => [name, value]),
-      body: request.body as Uint8Array<ArrayBuffer> | null,
-      signal: withDeadline(signal),
-    }).catch((error) => {
-      throw signal.aborted ? error : new NoAnswer(String(error));
-    });
-    const wanted = response.ok || request.errorBody;
-    const parts: Uint8Array<ArrayBuffer>[] = [];
-    if (wanted) {
-      await read(response, (bytes) => parts.push(bytes));
-    } else {
-      await response.body?.cancel();
-    }
-
-    const url = response.url || request.url;
-    const headers = [...response.headers];
-    return {
-      url,
-      status: response.status,
-      headers,
-      bytes: wanted ? await joined(parts) : null,
-      // Another site's headers by CORS lack those that tell. Nor would the worker believe it.
-      origin: response.type === "cors" ? NOBODY : originOf(url, headers),
-    };
+  /** What the page's side answers is the page's own or nobody's, whatever it says. */
+  async #fromPage(
+    request: FetchRequest,
+    asPage: boolean,
+    signal: AbortSignal,
+  ): Promise<LoadResult> {
+    const { url, status, headers, bytes } = await this.#page.fetch(request, asPage, signal);
+    const origin = originOf(url, headers);
+    // Another site's headers by CORS lack those that tell.
+    const isPages = asPage && this.#isOfPage(origin);
+    return { url, status, headers, bytes, origin: isPages ? origin : NOBODY };
   }
 
   #crossSite(request: FetchRequest, signal: AbortSignal): Promise<LoadResult> {
@@ -289,7 +267,7 @@ export class Loader {
         reject(new CrossSiteError("the extension's worker stopped", true)),
       );
       port.postMessage({
-        ...this.asker,
+        askers: request.purpose === "movie" ? [] : [this.#movieOrigin, ...this.#otherOrigins],
         purpose: request.purpose ?? "data",
         url: request.url,
         method: request.method,

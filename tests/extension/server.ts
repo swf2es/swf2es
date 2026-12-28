@@ -239,6 +239,7 @@ const pages = ({
     </script>`,
   ],
   none: ["<p>No Flash here.</p>"],
+  "no-referrer": [`<meta name="referrer" content="no-referrer"><p>No Flash here.</p>`],
 });
 
 /**

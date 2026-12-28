@@ -5,8 +5,7 @@
 //  - goes without the user's cookies, credentials or address of the page;
 //  - goes to public addresses only. Chrome holds each connection to that, a redirect's and a
 //    name's that resolves to a local address among them (targetAddressSpace);
-//  - is judged by where this worker loaded the movie from, not by what the page's process says.
-import { isSwf } from "@swf2es/format";
+//  - comes from a player's frame, which knows whose movie asks, and never from a page's process.
 import {
   allowsAccess,
   customHeaders,
@@ -27,9 +26,8 @@ import {
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
-import { NOBODY, originOf } from "../shared/served.ts";
 import { publicUrl, Refused } from "./addresses.ts";
-import { hasMovie, movieOrigin, noteMovie } from "./movies.ts";
+import { isPlayersFrame } from "./senders.ts";
 
 /** How many sites' policy files are kept. */
 const MAX_POLICIES = 512;
@@ -107,25 +105,21 @@ function policyAt(url: URL): Promise<UrlPolicy | null> {
   return policy;
 }
 
-/** Throws unless SWFs from each of `origins` may do with `url` what `request` asks. */
-async function judge(
-  url: URL,
-  origins: (string | null)[],
-  request: CrossSiteRequest,
-): Promise<void> {
-  for (const origin of origins) {
+/** Throws unless each of the SWFs that may be asking may do with `url` what `request` asks. */
+async function judge(url: URL, request: CrossSiteRequest): Promise<void> {
+  for (const origin of request.askers) {
     await judgeOne(url, origin, request);
   }
 }
 
-async function judgeOne(url: URL, origin: string | null, request: CrossSiteRequest): Promise<void> {
+async function judgeOne(url: URL, origin: string, request: CrossSiteRequest): Promise<void> {
   const needs = needsOf(url.origin === origin, request.purpose, namesOf(request));
   if (!needs.access && needs.headers.length === 0) {
     return;
   }
 
   // One of no origin is reached by a grant to everyone alone.
-  const requester = requesterOf(origin === null ? null : URL.parse(origin));
+  const requester = requesterOf(URL.parse(origin));
   const named = request.policyFiles
     .slice(0, MAX_NAMED)
     .map(namedPolicyFile)
@@ -144,8 +138,8 @@ async function judgeOne(url: URL, origin: string | null, request: CrossSiteReque
 const namesOf = (request: CrossSiteRequest) => request.headers.map(([name]) => name);
 
 /** Whether SWFs from `to` may read all of the site at `origin`, by its crossdomain.xml. */
-export async function grants(origin: string | null, to: string): Promise<boolean> {
-  const site = origin === null ? null : URL.parse(origin);
+export async function grants(origin: string, to: string): Promise<boolean> {
+  const site = URL.parse(origin);
   return (
     site !== null &&
     allowsAccess(await sitePolicies(site, [], policyAt), requesterOf(URL.parse(to)), site)
@@ -154,7 +148,6 @@ export async function grants(origin: string | null, to: string): Promise<boolean
 
 async function serve(
   request: CrossSiteRequest,
-  sender: chrome.runtime.MessageSender,
   signal: AbortSignal,
   answer: (answer: CrossSiteAnswer) => void,
   /** Told as the request goes out. */
@@ -170,20 +163,12 @@ async function serve(
     throw new Refused(`a movie may not send the header ${forbidden[0]}`);
   }
 
-  const isMovie = request.purpose === "movie";
-  const { player } = request;
-  if (isMovie) {
-    const plain = request.method === "GET" && request.headers.length === 0;
-    if (!plain || (await hasMovie(sender, player))) {
-      throw new Refused("not a request for a player's movie");
-    }
-
-    await noteMovie(sender, player, NOBODY);
+  // Judged by no one's rights, as nothing plays yet that could ask.
+  if (request.purpose === "movie" && (request.method !== "GET" || request.headers.length > 0)) {
+    throw new Refused("not a request for a movie");
   }
 
-  const movie = isMovie || request.isNobodys ? null : await movieOrigin(sender, player);
-  const origins = isMovie ? [] : [movie, ...request.otherOrigins];
-  await judge(url, origins, request);
+  await judge(url, request);
   signal.throwIfAborted();
   sending();
   const response = await fetchPublic(url, {
@@ -200,27 +185,20 @@ async function serve(
     // file elsewhere than at the root is for the files beside and below it alone.
     from = publicUrl(response.url);
     if (from.href !== url.href) {
-      await judge(from, origins, request);
+      await judge(from, request);
     }
   } catch (error) {
     await response.body?.cancel();
     throw error;
   }
 
-  const headers = [...response.headers];
   const wanted = response.ok && request.purpose !== "send";
   if (wanted) {
-    const start: number[] = [];
     await read(response, (bytes) => {
-      start.push(...bytes.subarray(0, 3 - start.length));
       for (let at = 0; at < bytes.length; at += CHUNK) {
         answer({ kind: "chunk", bytes: bytes.subarray(at, at + CHUNK).toBase64() });
       }
     });
-    // Else a page's process could be any site that serves a text, by having it asked for as a movie.
-    if (isMovie && isSwf(start)) {
-      await noteMovie(sender, player, originOf(response.url, headers));
-    }
   } else {
     await response.body?.cancel();
   }
@@ -229,19 +207,18 @@ async function serve(
     kind: "end",
     url: response.url,
     status: response.status,
-    headers,
+    headers: [...response.headers],
     read: wanted,
   });
 }
 
 export function serveCrossSite(): void {
   chrome.runtime.onConnect.addListener((port) => {
-    const { sender } = port;
     if (port.name !== CROSS_SITE_PORT) {
       return;
     }
 
-    if (sender?.id !== chrome.runtime.id || !sender.tab) {
+    if (!isPlayersFrame(port.sender)) {
       port.disconnect();
       return;
     }
@@ -265,7 +242,7 @@ export function serveCrossSite(): void {
       const awake = setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
       let sent = false;
       try {
-        await serve(request, sender, signal, answer, () => {
+        await serve(request, signal, answer, () => {
           sent = true;
         });
       } catch (error) {

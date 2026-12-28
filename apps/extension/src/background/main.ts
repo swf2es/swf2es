@@ -5,14 +5,15 @@
 import {
   type Answers,
   ASK_ONCE,
+  type FrameQuestion,
   type Question,
   SETTINGS_CHANGED,
   type Wanted,
 } from "../shared/messages.ts";
 import { onSettingsChanged, readSettings, siteOf } from "../shared/settings.ts";
 import { grants, serveCrossSite } from "./cross-site.ts";
-import { forgetClosedTabs, movieOrigin } from "./movies.ts";
 import { readSaves, writeSave } from "./saves.ts";
+import { isPlayersFrame } from "./senders.ts";
 
 // The switches are the popup's and this worker's: not of a process that a page has taken over.
 void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
@@ -78,7 +79,6 @@ onSettingsChanged(async () => {
   }
 });
 serveCrossSite();
-forgetClosedTabs();
 
 /**
  * What to play in a frame. It goes with the page in the address bar, whatever the frame, which may
@@ -97,56 +97,53 @@ async function wantedIn({ tab, url, frameId }: chrome.runtime.MessageSender): Pr
   return wanted;
 }
 
-async function answerTo(
-  question: Question,
-  sender: chrome.runtime.MessageSender,
-): Promise<Answers[Question["kind"]]> {
+async function answerFrame(question: FrameQuestion): Promise<Answers[FrameQuestion["kind"]]> {
   switch (question.kind) {
-    case "wanted":
-      return wantedIn(sender);
-    case "smooth":
-      return (await readSettings()).smooth;
     case "grants":
-      return grants(await movieOrigin(sender, question.player), question.to);
+      return grants(question.origin, question.to);
     case "saves": {
-      const origin = await savesOf(sender, question.player);
-      const saves = origin === null ? [] : await readSaves(origin);
+      const saves = await readSaves(question.origin);
       return saves.map(([key, bytes]) => [key, bytes.toBase64()]);
     }
     case "save": {
-      const { player, key, bytes } = question;
-      const origin = await savesOf(sender, player);
-      return origin === null
-        ? "nobody's SWF has saves"
-        : writeSave(origin, key, bytes === null ? null : Uint8Array.fromBase64(bytes)).then(
-            () => null,
-            String,
-          );
+      const { origin, key, bytes } = question;
+      return writeSave(origin, key, bytes === null ? null : Uint8Array.fromBase64(bytes)).then(
+        () => null,
+        String,
+      );
     }
   }
 }
 
-/** Whose saves a player's movie has. A page that is sandboxed has none for what is in it either. */
-const savesOf = async (sender: chrome.runtime.MessageSender, player: number) =>
-  sender.origin === "null" ? null : movieOrigin(sender, player);
-
 // Saves one after another, as they were made, and none read before the last page's are written.
 let saved: Promise<unknown> = Promise.resolve();
+
+/** What a question comes to; null where it is not the sender's to ask. */
+function answerTo(question: Question, sender: chrome.runtime.MessageSender) {
+  if (question.kind === "wanted") {
+    return wantedIn(sender);
+  }
+
+  // A page may have taken over the process that its content script runs in. That one could ask for
+  // any site's saves by naming the site: it is never asked whose they are, but refused.
+  if (!isPlayersFrame(sender)) {
+    return null;
+  }
+
+  if (question.kind === "grants") {
+    return answerFrame(question);
+  }
+
+  const answering = saved.then(() => answerFrame(question));
+  saved = answering.catch(() => {});
+  return answering;
+}
+
 chrome.runtime.onMessage.addListener((question: Question, sender, answer) => {
-  // From content scripts alone.
-  if (!sender.tab || sender.url?.startsWith(location.origin)) {
-    return false;
-  }
-
-  const isOfSaves = question.kind === "save" || question.kind === "saves";
-  const answering = (isOfSaves ? saved : Promise.resolve()).then(() => answerTo(question, sender));
-  if (isOfSaves) {
-    saved = answering.catch(() => {});
-  }
-
-  answering.then(
+  const answering = answerTo(question, sender);
+  answering?.then(
     (value) => answer({ value }),
     (error) => answer({ error: String(error) }),
   );
-  return true;
+  return answering !== null;
 });

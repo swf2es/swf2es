@@ -6,28 +6,33 @@ import type { Settings } from "./settings.ts";
 export const PLAY_ONCE = "play-once";
 /** The worker to a page's top frame, for another of its frames: whether PLAY_ONCE was sent. */
 export const ASK_ONCE = "ask-once";
-/** The worker to every frame: the switches are not as they were. */
+/** The worker to every frame of a page: the switches are not as they were. */
 export const SETTINGS_CHANGED = "settings-changed";
 
 /** What is to be played. */
 export type Wanted = Pick<Settings, "flash" | "ruffle">;
 
-/** A content script to the worker, which knows itself what page and what movie it is about. */
-export type Question =
+/** What a content script may ask the worker, which knows itself what page it is about. */
+export type PageQuestion =
   /** What to play in its frame: a Wanted. */
-  | { kind: "wanted" }
-  /** Whether its players are to smooth animations. */
-  | { kind: "smooth" }
-  /** The saves of the site of the movie that one of its players has: [key, bytes][]. */
-  | { kind: "saves"; player: number }
+  { kind: "wanted" };
+
+/**
+ * What a player's frame may. It is the extension's own page, in the extension's process, so the
+ * worker takes its word for whose movie it plays.
+ */
+export type FrameQuestion =
+  /** The saves of the site at `origin`: [key, bytes][]. */
+  | { kind: "saves"; origin: string }
   /** To keep one of those, or none where `bytes` is null: null, or why it was not. */
-  | { kind: "save"; player: number; key: string; bytes: string | null }
+  | { kind: "save"; origin: string; key: string; bytes: string | null }
   /** Whether that site's crossdomain.xml lets SWFs from `to` read it. */
-  | { kind: "grants"; player: number; to: string };
+  | { kind: "grants"; origin: string; to: string };
+
+export type Question = PageQuestion | FrameQuestion;
 
 export interface Answers {
   wanted: Wanted;
-  smooth: boolean;
   saves: [key: string, bytes: string][];
   save: string | null;
   grants: boolean;

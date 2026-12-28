@@ -1,13 +1,13 @@
 // Runs in the sandboxed frame, which has no extension API, no storage, an origin of its own and no
-// way to the network: what the player loads and saves goes through the content script, over the
-// one port it gives.
+// way to the network: what the player loads and saves goes through the frame around it, over the
+// one port that gives (frame.ts).
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type { FetchHost, FetchResult, OpenPage, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 
-/** What the content script says (src/content/player.ts). */
+/** What the frame around it says. */
 type Told =
   | { kind: "start"; attributes: Record<string, string> }
   | { kind: "smooth"; on: boolean }
@@ -174,9 +174,6 @@ function receive({ data }: MessageEvent<Told>): void {
     request?.reject(new Error(data.error));
   }
 }
-
-// Chrome tells the content script nothing of a port whose other end is gone.
-addEventListener("pagehide", () => tell({ kind: "gone" }));
 
 addEventListener("message", (event) => {
   if (!port && event.source === parent && event.data === "swf2es" && event.ports[0]) {
