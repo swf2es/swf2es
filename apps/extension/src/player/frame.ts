@@ -6,22 +6,12 @@
 //    address of the network, and what it knows with it;
 //  - it opens what the SWF opens in a new window, which the player's sandbox may not do itself.
 // It has the extension's rights, so it does no more than this with what either side tells it.
-import type { FetchRequest, OpenedPage } from "@swf2es/player";
+import type { OpenedPage } from "@swf2es/player";
 import { MAX_NAMED } from "@swf2es/player-hosts/policy";
-import { askWorker } from "../shared/messages.ts";
 import type { FromPage, PageAnswer, Start, ToPage } from "../shared/page.ts";
 import { onSettingsChanged, readSettings } from "../shared/settings.ts";
 import { Loader, NoAnswer, type PlayersPage } from "./loader.ts";
-
-/** What the player says (player.ts). */
-type FromPlayer =
-  | { kind: "load"; id: number; request: FetchRequest }
-  | { kind: "abort"; id: number }
-  | { kind: "policy"; url: string }
-  /** Told before the SWF is given the first of its saves. */
-  | { kind: "reads-saves" }
-  | { kind: "save"; key: string; bytes: Uint8Array | null }
-  | { kind: "failed"; error: string };
+import type { FromPlayer, ToPlayer } from "./messages.ts";
 
 // The manifest gives the player's own page the same sandbox, but no other that it may go to. No
 // list names its origin, so what it is allowed, any origin is, as far as this frame is itself.
@@ -75,10 +65,10 @@ function fetchBy(port: MessagePort): PlayersPage["fetch"] {
 }
 
 /** Loads and saves for the player at the port's other end. */
-function serve(port: MessagePort, loader: Loader): void {
+function serve(port: MessagePort, loader: Loader, attributes: Record<string, string>): void {
   const loads = new Map<number, AbortController>();
-  const smooth = async () =>
-    port.postMessage({ kind: "smooth", on: (await readSettings()).smooth });
+  const tell = (message: ToPlayer, bytes: Transferable[] = []) => port.postMessage(message, bytes);
+  const smooth = async () => tell({ kind: "smooth", on: (await readSettings()).smooth });
   onSettingsChanged(smooth);
 
   port.onmessage = async ({ data }: MessageEvent<FromPlayer>) => {
@@ -89,10 +79,13 @@ function serve(port: MessagePort, loader: Loader): void {
         loads.set(id, abort);
         try {
           const result = await loader.load(request, abort.signal);
-          const saves = result === loader.movie ? await readSaves(loader.savesOf) : undefined;
-          port.postMessage({ id, result, saves }, result.bytes ? [result.bytes.buffer] : []);
+          // Before its SWF starts, as the player wants an answer at once.
+          const given = result === loader.movie ? await loader.saves?.read() : undefined;
+          const bytes = result.bytes ? [result.bytes.buffer] : [];
+          tell({ kind: "loaded", id, result, given }, bytes);
         } catch (error) {
-          port.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
+          const text = error instanceof Error ? error.message : String(error);
+          tell({ kind: "loaded", id, error: text });
         } finally {
           loads.delete(id);
         }
@@ -108,49 +101,29 @@ function serve(port: MessagePort, loader: Loader): void {
         }
         break;
       case "reads-saves":
-        loader.readSaves();
+        loader.saves?.readsSites();
         break;
-      case "save": {
-        const { kind, key, bytes } = data;
-        const origin = loader.savesOf;
-        if (origin !== null) {
-          askWorker({ kind, origin, key, bytes: bytes?.toBase64() ?? null })
-            .catch(String)
-            .then((why) => why && console.warn("swf2es: a save could not be kept:", why));
-        }
+      case "parted":
+        loader.saves?.parted();
         break;
-      }
+      case "save":
+        loader.saves?.save(data.key, data.bytes);
+        break;
       case "failed":
         console.warn(`swf2es: ${loader.src}: ${data.error}`);
         break;
     }
   };
+  tell({ kind: "start", attributes });
   smooth();
-}
-
-/**
- * The movie's saves, before its SWF starts, as the player wants an answer at once. Where they
- * cannot be read none are kept, rather than an empty lot written over them.
- */
-async function readSaves(origin: string | null): Promise<[string, Uint8Array][] | undefined> {
-  const saves =
-    origin === null
-      ? undefined
-      : await askWorker({ kind: "saves", origin }).catch((error) =>
-          console.warn(
-            "swf2es: saves could not be read, and new ones last only while the page is open:",
-            error,
-          ),
-        );
-  return saves?.map(([key, bytes]) => [key, Uint8Array.fromBase64(bytes)]);
 }
 
 /** Plays what a page of `origin` names, by the port of its content script. */
 function start({ attributes, page }: Start, origin: string, toPage: MessagePort): void {
-  const loader = new Loader(attributes.src, { origin, address: page, fetch: fetchBy(toPage) });
   const { port1, port2 } = new MessageChannel();
-  serve(port1, loader);
-  port1.postMessage({ kind: "start", attributes: { ...attributes, src: loader.src } });
+  const its: PlayersPage = { origin, address: page, fetch: fetchBy(toPage) };
+  const loader = new Loader(attributes.src, its, (message) => port1.postMessage(message));
+  serve(port1, loader, { ...attributes, src: loader.src });
   // By the address it has for pages in this session (use_dynamic_url): under a page of the web,
   // Chrome loads it by no other.
   player.src = chrome.runtime.getURL("player/player.html");

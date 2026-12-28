@@ -13,6 +13,8 @@ import { joined } from "../shared/limits.ts";
 import { askWorker } from "../shared/messages.ts";
 import type { PageAnswer } from "../shared/page.ts";
 import { NOBODY, originOf } from "../shared/served.ts";
+import type { ToPlayer } from "./messages.ts";
+import { MovieSaves } from "./saves.ts";
 
 /** The page a player is in. */
 export interface PlayersPage {
@@ -28,8 +30,6 @@ export interface PlayersPage {
 export interface LoadResult extends PageAnswer {
   /** Whose it is, if it is a SWF: an origin, or NOBODY. */
   origin: string;
-  /** Whether it is a SWF that the movie's saves are to be kept from. */
-  isStrange?: boolean;
 }
 
 class CrossSiteError extends Error {
@@ -52,11 +52,13 @@ export class Loader {
   movie: LoadResult | null = null;
   /** Where the movie came from: an origin, or NOBODY. */
   #movieOrigin: string = NOBODY;
-  /** Whose saves the movie has: its origin's, or the page's own for bytes that the page gave it. */
+  /** Whose the movie is: its origin's, or the page's own for bytes that the page gave it. */
   #site: string | null = null;
+  /** Its saves; null where none are kept: for nobody's movie, and in a page without an origin. */
+  saves: MovieSaves | null = null;
   /** Where else SWFs it loaded came from: any of them may be the one that asks. */
   readonly #otherOrigins = new Set<string>();
-  /** Whether the movie has read its saves, or data that was asked for with the user's cookies. */
+  /** Whether the movie has data that was asked for with the user's cookies. */
   #hasSecrets = false;
   /** Whether it shares its memory with a SWF that its site does not let read it. */
   #isShared = false;
@@ -68,24 +70,13 @@ export class Loader {
   /** Where the movie is, until it is asked for. */
   #at: string | null;
   readonly #page: PlayersPage;
+  readonly #tell: (message: ToPlayer) => void;
 
-  constructor(at: string, page: PlayersPage) {
+  constructor(at: string, page: PlayersPage, tell: (message: ToPlayer) => void) {
     this.#at = at;
     this.#page = page;
+    this.#tell = tell;
     this.src = at.startsWith("blob:") ? page.address : at;
-  }
-
-  /**
-   * The site whose saves the movie may read and keep; null for none, where what it saves lasts as
-   * long as the player. A page that is sandboxed leaves it no storage.
-   */
-  get savesOf(): string | null {
-    return this.#isShared || this.#page.origin === NOBODY ? null : this.#site;
-  }
-
-  /** Told before the movie is given the first of them. */
-  readSaves(): void {
-    this.#hasSecrets = true;
   }
 
   /** Whether all that plays may read the page's own site, and so may ask it with the user's cookies. */
@@ -123,6 +114,11 @@ export class Loader {
         result.url = this.src;
         this.#site = this.#page.origin;
       }
+
+      if (this.#site !== null && this.#page.origin !== NOBODY) {
+        const movie = { origin: this.#site, path: new URL(result.url).pathname };
+        this.saves = new MovieSaves(movie, this.#tell);
+      }
     } else if (isUsersData) {
       if (this.#isShared) {
         throw new Error("another site's SWF came in before it");
@@ -148,18 +144,22 @@ export class Loader {
       (await askWorker({ kind: "grants", origin: this.#site, to: swf.origin }).catch(() => false));
     if (!isGranted) {
       const why = `it is not of ${this.#site}, whose crossdomain.xml does not let it read that site`;
-      if (this.#hasSecrets) {
+      const isApart = !this.#hasSecrets && ((await this.saves?.keepApart()) ?? true);
+      // Data of the user's may have come meanwhile.
+      if (!isApart || this.#hasSecrets) {
         console.warn(
-          `swf2es: ${swf.url} was not loaded: ${why}, and the movie has read its saves or data of the user's`,
+          `swf2es: ${swf.url} was not loaded: ${why}, and the movie has saves or data of the user's from there`,
         );
         throw new Error("a SWF that the movie's site does not let read it");
       }
 
+      const saves = this.saves?.isKept
+        ? "its saves are kept apart from that site's"
+        : "what it saves lasts only while the page is open";
       console.warn(
-        `swf2es: ${swf.url}: ${why}, so from here on the movie is given no cookies, and what it saves lasts only while the page is open`,
+        `swf2es: ${swf.url}: ${why}, so from here on the movie is given no cookies, and ${saves}`,
       );
       this.#isShared = true;
-      swf.isStrange = true;
     }
 
     this.#otherOrigins.add(swf.origin);

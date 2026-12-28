@@ -6,19 +6,7 @@
 import type { FetchHost, FetchResult, OpenPage, SharedObjectStorage } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
-
-/** What the frame around it says. */
-type Told =
-  | { kind: "start"; attributes: Record<string, string> }
-  | { kind: "smooth"; on: boolean }
-  | {
-      kind?: undefined;
-      id: number;
-      error?: string;
-      /** `isStrange`: a SWF that the movie's saves are to be kept from. */
-      result?: FetchResult & { isStrange?: boolean };
-      saves?: [string, Uint8Array][];
-    };
+import type { FromPlayer, ToPlayer } from "./messages.ts";
 
 // Chrome refuses a sandboxed frame its Clipboard API, whatever it is allowed. The player copies by
 // the copy command where there is none.
@@ -44,12 +32,16 @@ const waiting = new Map<
 >();
 /** The movie's saves. Where none are kept they are there all the same, as long as the player is. */
 let saves = new Map<string, Uint8Array>();
-/** Whether they are its site's, which are kept. */
-let isKept = false;
-/** Whether the SWF was given any of those, or told that there is none. */
+/** What its site had before: more than the movie, whose saves are among them, may let others see. */
+let sites: ReadonlySet<string> = new Set();
+/** Whether the movie was given any of that. */
 let isRead = false;
+/** What it saved or removed itself. */
+const own = new Set<string>();
+/** How much of its site's room is taken by saves that are not here. */
+let others = 0;
 
-const tell = (message: object) => port?.postMessage(message);
+const tell = (message: FromPlayer) => port?.postMessage(message);
 
 /** What the player calls for the SWF and for all that the SWF loads. */
 const load: FetchHost = (request, signal) =>
@@ -65,28 +57,19 @@ const load: FetchHost = (request, signal) =>
     tell({ kind: "load", id, request });
   });
 
-/** The saves, for a SWF that is about to read or change them. */
-function opened(): Map<string, Uint8Array> {
-  if (isKept && !isRead) {
-    isRead = true;
-    tell({ kind: "reads-saves" });
-  }
-
-  return saves;
-}
-
-function keep(key: string, bytes: Uint8Array | null): void {
-  if (isKept) {
-    tell({ kind: "save", key, bytes });
-  }
-}
-
 const storage: SharedObjectStorage = {
-  get: (key) => opened().get(key) ?? null,
+  get(key) {
+    const bytes = saves.get(key) ?? null;
+    if (bytes && !isRead && sites.has(key) && !own.has(key)) {
+      isRead = true;
+      tell({ kind: "reads-saves" });
+    }
+
+    return bytes;
+  },
   set(key, bytes) {
-    opened();
     // As the worker counts: SharedObject.flush() is to say so to the SWF now.
-    let size = sizeOf(key, bytes);
+    let size = others + sizeOf(key, bytes);
     for (const [other, kept] of saves) {
       size += other === key ? 0 : sizeOf(other, kept);
     }
@@ -96,14 +79,30 @@ const storage: SharedObjectStorage = {
     }
 
     const copy = bytes.slice();
+    own.add(key);
     saves.set(key, copy);
-    keep(key, copy);
+    tell({ kind: "save", key, bytes: copy });
   },
   remove(key) {
-    opened().delete(key);
-    keep(key, null);
+    own.add(key);
+    saves.delete(key);
+    tell({ kind: "save", key, bytes: null });
   },
 };
+
+/** Has `kept` for saves, but for what the movie saved itself since. */
+function have(kept: Map<string, Uint8Array>): void {
+  for (const key of own) {
+    const bytes = saves.get(key);
+    if (bytes) {
+      kept.set(key, bytes);
+    } else {
+      kept.delete(key);
+    }
+  }
+
+  saves = kept;
+}
 
 configure({
   cache: false,
@@ -154,41 +153,42 @@ async function start(attributes: Record<string, string>): Promise<void> {
   }
 }
 
-function receive({ data }: MessageEvent<Told>): void {
-  if (data.kind === "start") {
-    void start(data.attributes);
-    return;
-  }
+function receive({ data }: MessageEvent<ToPlayer>): void {
+  switch (data.kind) {
+    case "start":
+      void start(data.attributes);
+      break;
+    case "smooth":
+      configure({ interpolate: data.on });
+      break;
+    case "loaded": {
+      if (data.given) {
+        saves = new Map(data.given.saves);
+        sites = new Set(saves.keys());
+        others = data.given.others;
+      }
 
-  if (data.kind === "smooth") {
-    configure({ interpolate: data.on });
-    return;
-  }
+      const request = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.result) {
+        request?.resolve(data.result);
+      } else {
+        request?.reject(new Error(data.error));
+      }
+      break;
+    }
+    case "part":
+      if (!isRead) {
+        have(new Map());
+        sites = new Set();
+      }
 
-  // With the movie come its site's saves.
-  if (data.saves) {
-    saves = new Map(data.saves);
-    isKept = true;
-  }
-
-  const request = waiting.get(data.id);
-  waiting.delete(data.id);
-  if (data.result?.isStrange && isRead) {
-    // The movie read them as this was on its way.
-    request?.reject(new Error("a SWF that the movie's site does not let read it"));
-    return;
-  }
-
-  // None of the site's own stays in the memory that the two share.
-  if (data.result?.isStrange && isKept) {
-    saves = new Map();
-    isKept = false;
-  }
-
-  if (data.result) {
-    request?.resolve(data.result);
-  } else {
-    request?.reject(new Error(data.error));
+      tell({ kind: "parted" });
+      break;
+    case "box":
+      have(new Map(data.given.saves));
+      others = data.given.others;
+      break;
   }
 }
 

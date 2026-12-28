@@ -233,12 +233,15 @@ const size = () =>
     const box = document.querySelector("[data-swf2es]")?.getBoundingClientRect();
     return `${box?.width}x${box?.height}`;
   });
-/** Every save that the extension's worker keeps: "origin|key", and its bytes as text. */
+/** Every save that the extension's worker keeps, as text: "origin|key" or "origin|movie|key" for one in a movie's box. */
 const saves = () =>
   worker.evaluate(async () => {
     const store = (await database()).transaction("saves").objectStore("saves");
     const [keys, all] = await Promise.all([done(store.getAllKeys()), done(store.getAll())]);
-    return keys.map((key, i): [string, string] => [(key as string[]).join("|"), all[i].toBase64()]);
+    // But for what says where a movie's are.
+    return keys.flatMap((key, i): [string, string][] =>
+      typeof all[i] === "string" ? [] : [[(key as string[]).join("|"), all[i].toBase64()]],
+    );
   });
 /** Writes a row of the saves' database as it is: a save, or how much a site is said to have. */
 const put = (store: "saves" | "sizes", key: string[] | string, value: number[] | number) =>
@@ -671,10 +674,16 @@ if (group === "flash") {
     };
   };
   await test("another site's SWF is not let in with a movie that has read its saves or its site's data", async () => {
-    await forget();
     const warnings: string[] = [];
     page.on("console", (message) => warnings.push(message.text()));
     for (const first of ["save", "data"]) {
+      await forget();
+      if (first === "save") {
+        // One that is there from another visit.
+        await open("keeps-alone");
+        await until("a save", async () => (await saves()).length > 0);
+      }
+
       assert.deepEqual(await beside(`keeps-${first}`), {
         loaded: true,
         told: undefined,
@@ -687,17 +696,17 @@ if (group === "flash") {
       warnings.length = 0;
     }
   });
-  await test("one that came first leaves the movie without saves and cookies", async () => {
+  await test("one that came first leaves the movie without cookies, and its saves apart", async () => {
     await forget();
     assert.deepEqual(await beside("keeps-child"), {
       loaded: true,
       told: "",
       // Whichever of the two asks, their sites must both be let read what it asks for.
       cookies: [],
-      // What it saves lasts as long as the player (the group "saves").
       after: "?data=false&saved=true",
     });
-    assert.deepEqual(await saves(), []);
+    const kept = (await saves()).map(([key]) => key.split("|").slice(0, 2));
+    assert.deepEqual(kept, [[here, "/media/keeper.swf"]]);
   });
   await test("one that the movie's site lets read it is as one of its own", async () => {
     await forget();
@@ -876,10 +885,17 @@ if (group === "flash") {
       run(`chrome.runtime.sendMessage(${JSON.stringify(question)})`);
     assert.deepEqual(await askFor({ kind: "wanted" }), { value: { flash: true, ruffle: false } });
     for (const origin of [here, there]) {
-      assert.equal(await askFor({ kind: "saves", origin }), null);
-      assert.equal(await askFor({ kind: "save", origin, key: "a", bytes: null }), null);
-      assert.equal(await askFor({ kind: "save", origin, key: "b", bytes: "AQID" }), null);
-      assert.equal(await askFor({ kind: "grants", origin, to: here }), null);
+      const movie = { origin, path: "/media/movie.swf" };
+      for (const question of [
+        { kind: "saves", movie },
+        { kind: "save", movie, isBox: false, key: "a", bytes: null },
+        { kind: "save", movie, isBox: false, key: "b", bytes: "AQID" },
+        { kind: "box", movie, keys: ["a"] },
+        { kind: "keeps-site", movie },
+        { kind: "grants", origin, to: here },
+      ]) {
+        assert.equal(await askFor(question), null, question.kind);
+      }
     }
 
     for (const purpose of ["movie", "content", "data"]) {
@@ -1040,16 +1056,21 @@ if (group === "flash") {
         port.onmessage = ({ data }) => {
           if (data.kind === "start") {
             document.documentElement.dataset.state = "playing";
+          } else if (data.kind === "part") {
+            for (const kind of (window as unknown as Taken).parting) {
+              port.postMessage({ kind });
+            }
           } else {
             waiting.get(data.id)?.({
               error: data.error,
               status: data.result?.status,
               read: data.result?.bytes?.length > 0,
-              saves: data.saves?.map(([key]: [string]) => key),
+              saves: data.given?.saves.map(([key]: [string]) => key),
             });
           }
         };
         Object.assign(window, {
+          parting: ["parted"],
           tell: (message: object) => port.postMessage(message),
           ask: (request: object) =>
             new Promise((done) => {
@@ -1072,7 +1093,12 @@ if (group === "flash") {
     read: boolean;
     saves?: string[];
   }
-  type Taken = { ask(request: object): Promise<Answer>; tell(message: object): void };
+  interface Taken {
+    ask(request: object): Promise<Answer>;
+    tell(message: object): void;
+    /** What it answers where it is to let go of its site's saves. */
+    parting: string[];
+  }
   const takeOver = async (name: string) => {
     await open(name);
     await until(name, state);
@@ -1106,11 +1132,18 @@ if (group === "flash") {
   await test("and no SWF of another site once it has read them, nor one with what the user's cookies open", async () => {
     const strange = { url: `${there}/media/child.swf`, purpose: "content" };
     const begin = async () => {
+      await forget();
       await takeOver("embed");
       await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
     };
     await begin();
     await tell({ kind: "reads-saves" });
+    assert.match((await ask(strange)).error ?? "", /does not let read/);
+    // Read as it is asked whether it has.
+    await begin();
+    await playerFrame()?.evaluate(() => {
+      (window as unknown as Taken).parting = ["reads-saves", "parted"];
+    });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
     // Data that was asked for with the cookies before it came is withheld after.
     await begin();
@@ -1122,9 +1155,11 @@ if (group === "flash") {
     assert.equal(requests.find((r) => r.path === "/slow/vars.txt")?.cookie, "session=secret");
     assert.equal(slow.read, false);
     assert.match(slow.error ?? "", /came in before it/);
+    // What it saves is no more its site's.
     await tell({ kind: "save", key: "a", bytes: new Uint8Array(3) });
-    await sleep(300);
-    assert.deepEqual(await saves(), []);
+    const [[key]] = await until("a save", async () => ((await saves()).length ? saves() : null));
+    assert.equal(key, `${here}|/media/movie.swf|a`);
+    await forget();
   });
   await test("and has no more room for them than an honest one", async () => {
     await takeOver("embed");
@@ -1228,48 +1263,100 @@ if (group === "flash") {
     assert.equal(requests.filter((r) => r.method === "DELETE").length, 0);
   });
 } else if (group === "saves") {
-  /** What a counting movie had, whether flush() wrote it, and what another getLocal had. */
+  const warnings: string[] = [];
+  page.on("console", (message) => warnings.push(message.text()));
+  /**
+   * What a counting movie had, whether flush() wrote it, what another getLocal had, and whether the
+   * SWF of another site came; and how often the console told of that one.
+   */
   const counted = async (name: string) => {
+    warnings.length = 0;
     await open(name);
     const told = () => requests.find((r) => r.path.endsWith("/child.swf") && r.query);
-    return (await until(`${name} to count`, told)).query;
+    const { query } = await until(`${name} to count`, told);
+    await sleep(300);
+    const its = warnings.filter((text) => /child\.swf.*crossdomain\.xml/.test(text));
+    return `${query.slice(1)} ${its.map((text) => /not loaded|kept apart/.exec(text)?.[0])}`;
+  };
+  /** The keys of all that is saved, whose room is counted as it is taken. */
+  const kept = async () => {
+    const { taken, counted } = await worker.evaluate(async () => {
+      const all = (await database()).transaction(["saves", "sizes"]);
+      const store = all.objectStore("saves");
+      const [keys, values, sizes] = await Promise.all([
+        done(store.getAllKeys()) as Promise<(string | string[])[][]>,
+        done<Uint8Array | string>(store.getAll() as IDBRequest),
+        done<number[]>(all.objectStore("sizes").getAll()),
+      ]);
+      const rows = values as unknown as (Uint8Array | string)[];
+      return {
+        taken: keys.reduce(
+          (sum, key, i) =>
+            sum +
+            (typeof rows[i] === "string"
+              ? key[1][0].length
+              : (key.at(-1) as string).length + rows[i].length),
+          0,
+        ),
+        counted: sizes.reduce((sum, size) => sum + size, 0),
+      };
+    });
+    assert.equal(counted, taken);
+    return (await saves()).map(([key]) => key.replace(`${here}|`, ""));
   };
   for (const name of ["counter", "counter3"]) {
-    await test(`${name}: one that lets another site's SWF in saves as long as it is there`, async () => {
-      await forget();
-      assert.equal(await counted(name), "?0,true,1");
-      const kept = await until("its save", async () =>
-        (await saves()).length > 0 ? saves() : null,
-      );
-      const warnings: string[] = [];
-      const hear = (message: { text(): string }) => warnings.push(message.text());
-      page.on("console", hear);
-      for (const visit of ["one visit", "the next"]) {
-        const had = await counted(`${name}-helped`);
-        assert.equal(had, "?0,true,1", visit);
-        assert.ok(askedOf("closed.test", "/media/child.swf").length > 0, visit);
-      }
+    const site = `page.test:${PORT}//plays${name === "counter3" ? "#amf3" : ""}`;
+    const box = `/media/${name}.swf|${site}`;
+    await test(`${name}: one that lets another site's SWF in has a box, whichever is first`, async () => {
+      for (const visits of [
+        ["helped", "helped-late", "helped"],
+        ["helped-late", "helped", "helped-late"],
+      ]) {
+        await forget();
+        for (const [i, visit] of visits.entries()) {
+          const told = await counted(`${name}-${visit}`);
+          assert.equal(told, `${i},true,${i + 1},true kept apart`, `${visits} ${i}`);
+          assert.deepEqual(await kept(), [box]);
+        }
 
-      page.off("console", hear);
-      assert.ok(
-        warnings.some((text) => /child\.swf.*lasts only while the page is open/.test(text)),
-        warnings.join("\n"),
-      );
-      await sleep(500);
-      assert.deepEqual(await saves(), kept);
-      assert.equal(await counted(name), "?1,true,2");
+        // Another movie of its site has nothing of it, nor it of that one's.
+        assert.equal(await counted(`${name}-other`), "0,true,1,false ");
+        assert.deepEqual(await kept(), [site, box]);
+        assert.equal(await counted(`${name}-helped`), "3,true,4,true kept apart");
+        // Nor has it any without the other site's SWF, but its own.
+        assert.equal(await counted(name), "4,true,5,false ");
+        assert.equal(await counted(`${name}-other`), "1,true,2,false ");
+        assert.deepEqual(await kept(), [site, box]);
+      }
     });
-    await test(`${name}: and so does nobody's`, async () => {
+    await test(`${name}: one that has saves of its site's keeps them, and lets none in`, async () => {
+      // Its own, or another's.
+      for (const first of [name, `${name}-other`]) {
+        await forget();
+        assert.equal(await counted(first), "0,true,1,false ");
+        for (const [i, visit] of ["helped-late", "helped", "helped-late", "helped"].entries()) {
+          const told = await counted(`${name}-${visit}`);
+          assert.equal(told, `${i + 1},true,${i + 2},false not loaded`, `${first} ${i}`);
+          assert.deepEqual(await kept(), [site]);
+        }
+      }
+    });
+    await test(`${name}: nobody's saves as long as it is there`, async () => {
       await forget();
       for (const visit of ["one visit", "the next"]) {
-        const had = await counted(`${name}-nobodys`);
-        assert.equal(had, "?0,true,1", visit);
+        assert.equal(await counted(`${name}-nobodys`), "0,true,1,false ", visit);
       }
 
       await sleep(500);
-      assert.deepEqual(await saves(), []);
+      assert.deepEqual(await kept(), []);
     });
   }
+  await test("what others of its site have takes of its room, though it has none of theirs", async () => {
+    await forget();
+    await put("sizes", here, 1024 * 1024 - 20);
+    assert.equal(await counted("counter-helped"), "0,false,1,true kept apart");
+    await forget();
+  });
 } else if (group === "off") {
   const other = `closed.test:${PORT + 1}`;
   const popupText = (popup: Page) => popup.evaluate(() => document.body.innerText);

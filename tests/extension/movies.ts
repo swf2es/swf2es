@@ -109,22 +109,43 @@ export const keeper = movie(
 export const teller = movie(`loadMovieNum(to + "?" + _level0.secret, 3);`);
 
 /**
- * Loads the SWF its FlashVars' `child` names, if any, then counts in a SharedObject, and loads
- * child.swf?(what it had, whether flush() wrote it, what another getLocal has).
+ * Counts its plays in a SharedObject that all of its site's movies may have, and then loads the SWF
+ * its FlashVars' `child` names, if any; or the other way round where `late` is not told. At last it
+ * loads child.swf?(what it had, whether flush() wrote it, what another getLocal has, whether the
+ * SWF came).
  */
 export const counter = movie(
-  `if (child) { loadMovieNum(child, 1); }
-  var waited = 0;
-  onEnterFrame = function() {
-    waited = waited + 1;
-    if (waited == 30) {
-      var so = SharedObject.getLocal("plays");
-      var had = so.data.n || 0;
-      so.data.n = had + 1;
-      var said = so.flush();
-      loadMovieNum("child.swf?" + [had, said, SharedObject.getLocal("plays").data.n], 2);
+  `var had;
+  var said;
+  var came = false;
+  function count() {
+    var so = SharedObject.getLocal("plays", "/");
+    had = so.data.n || 0;
+    so.data.n = had + 1;
+    said = so.flush();
+  }
+  function help() {
+    if (child) {
+      var loader = new MovieClipLoader();
+      loader.addListener({ onLoadInit: function() { _level0.came = true; } });
+      loader.loadClip(child, 1);
     }
-  };`,
+  }
+  var step = 0;
+  function next() {
+    step = step + 1;
+    if (step == 3) {
+      clearInterval(timer);
+      var again = SharedObject.getLocal("plays", "/").data.n;
+      loadMovieNum("child.swf?" + [had, said, again, came], 2);
+    } else if ((step == 1) == (late == "true")) {
+      count();
+    } else {
+      help();
+    }
+  }
+  var timer = setInterval(next, 700);
+  next();`,
   ...orange,
 );
 

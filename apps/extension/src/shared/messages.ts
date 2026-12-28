@@ -17,24 +17,47 @@ export type PageQuestion =
   /** What to play in its frame: a Wanted. */
   { kind: "wanted" };
 
+/** What saves are found by: the site a movie came from, and its path there. */
+export interface Movie {
+  origin: string;
+  path: string;
+}
+
+/** Where a movie's saves are: among its site's, or in a box of its own, apart from those. */
+export type Place = "site" | "box";
+
 /**
  * What a player's frame may. It is the extension's own page, in the extension's process, so the
  * worker takes its word for whose movie it plays.
  */
 export type FrameQuestion =
-  /** The saves of the site at `origin`: [key, bytes][]. */
-  | { kind: "saves"; origin: string }
+  /** The saves a movie is to have. */
+  | { kind: "saves"; movie: Movie }
   /** To keep one of those, or none where `bytes` is null: null, or why it was not. */
-  | { kind: "save"; origin: string; key: string; bytes: string | null }
-  /** Whether that site's crossdomain.xml lets SWFs from `to` read it. */
+  | { kind: "save"; movie: Movie; isBox: boolean; key: string; bytes: string | null }
+  /** To note that a movie has saves of its site's, and is to have no box. */
+  | { kind: "keeps-site"; movie: Movie }
+  /** To give a movie a box, those of its site's saves in it that it made itself: what is there. */
+  | { kind: "box"; movie: Movie; keys: string[] }
+  /** Whether the crossdomain.xml of the site at `origin` lets SWFs from `to` read it. */
   | { kind: "grants"; origin: string; to: string };
 
 export type Question = PageQuestion | FrameQuestion;
 
+export interface Saved {
+  saves: [key: string, bytes: string][];
+  /** Null where that is not settled yet. */
+  place: Place | null;
+  /** How much of the site's room all its other saves take. */
+  others: number;
+}
+
 export interface Answers {
   wanted: Wanted;
-  saves: [key: string, bytes: string][];
+  saves: Saved;
   save: string | null;
+  "keeps-site": null;
+  box: Saved;
   grants: boolean;
 }
 

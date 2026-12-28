@@ -62,8 +62,8 @@ const keeps = (first: string, child: string): Page => [
   embed("/media/keeper.swf", `flashvars="first=${first}&amp;child=${encodeURIComponent(child)}"`),
 ];
 
-const counts = (movie: string, child = ""): Page => [
-  embed(movie, `flashvars="child=${encodeURIComponent(child)}"`),
+const counts = (movie: string, child = "", isLate = false): Page => [
+  embed(movie, `flashvars="late=${isLate}&amp;child=${encodeURIComponent(child)}"`),
 ];
 
 const pages = ({
@@ -169,15 +169,18 @@ const pages = ({
       [`keeps-${first}-granted`, keeps(first, `${page}/media/teller.swf?to=${page}/told.swf`)],
     ]),
   ),
-  // The page's movie, which counts its plays, with a log-in helper of another site and by itself;
-  // and the same as bytes of nobody's.
+  // Movies of the page's that count their plays, by themselves and with a log-in helper of another
+  // site, which comes before the movie counts or after; and one of nobody's.
   ...Object.fromEntries(
     ["counter", "counter3"].flatMap((name) => [
-      [`${name}-helped`, counts(`/media/${name}.swf`, `${closed}/media/child.swf`)],
       [name, counts(`/media/${name}.swf`)],
+      [`${name}-other`, counts(`/media/other/${name}.swf`)],
+      [`${name}-helped`, counts(`/media/${name}.swf`, `${closed}/media/child.swf`)],
+      [`${name}-helped-late`, counts(`/media/${name}.swf`, `${closed}/media/child.swf`, true)],
       [`${name}-nobodys`, counts(`/download/${name}.swf`)],
     ]),
   ),
+  "keeps-alone": keeps("save", "/media/child.swf"),
   // A movie of another site is that site's, wherever it is shown.
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
@@ -321,9 +324,9 @@ export function serve(
       response.end(body);
     };
     const download = { "content-disposition": 'attachment; filename="a.swf"' };
-    const counting = movies[name.replace("download/", "media/")];
-    if (name.startsWith("download/counter") && counting) {
-      send(FLASH, counting, download);
+    const counting = /^(media\/other|download)\/(counter3?\.swf)$/.exec(name);
+    if (counting) {
+      send(FLASH, movies[`media/${counting[2]}`], counting[1] === "download" ? download : {});
     } else if (name === "download/reader.swf" || name === "download/movie.swf") {
       send(FLASH, name.endsWith("/movie.swf") ? movie : reader, download);
     } else if (name === "json/reader.swf") {

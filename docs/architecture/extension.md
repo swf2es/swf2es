@@ -238,26 +238,51 @@ network rights are cut to what both may read (above), but not what it has
 read already. So the extension keeps from another site's SWF what the movie's
 site gives this user alone, by going by which came first:
 
-- Once the movie has read its saves, or data that was asked for with the
-  user's cookies, such a SWF is not loaded, and the page's console says why.
+- Once the movie was given a save that its site had, or data that was asked for
+  with the user's cookies, such a SWF is not loaded, and the page's console
+  says why.
 - Once such a SWF is in, there are no cookies any more, and what was asked for
   with cookies and is still on its way is not delivered. Nor are the site's
-  saves there any more: what the movie saves from then on starts empty and
-  lasts as long as the player (below).
+  saves there any more: the movie has a box of its own.
 - A SWF whose site the movie's lets read it, by its `crossdomain.xml`, is as
   one of the movie's own. So is one it loads as bytes and hands to
   `loadBytes`, which Flash ran as the movie's too.
 
-Reading saves is when the SWF first asks for one, which the player says before
-it goes on: a movie that keeps none loses nothing. A picture or a sound is no
-code, and loads as before.
+A picture or a sound is no code, and loads as before.
 
-This is a stopgap, and coarse. A movie that reads its save and then loads a
-SWF from a second host of its own, where Flash let the two run apart, needs a
-policy file here. And what is not data to the player is not counted: a
+**The box** is there because so many movies load a SWF of another site's, to log
+in, to count visits or for advertisements, and would otherwise have no saves
+that last. It is one movie's, by the site and the path it came from: no other
+movie of the site reads it, and that one reads none of the site's other saves.
+It takes of the site's room as they do.
+
+Which of the two comes first, the other site's SWF or the movie's look for its
+saves, changes from visit to visit, and what was saved must not seem to come and
+go with it. So where a movie's saves are is settled once, and noted with them:
+
+- A movie that has a box is given that from the start, and never its site's
+  saves, so no SWF is kept from it for their sake.
+- A movie that was given a save its site had, its own of an earlier visit or
+  another movie's, keeps to its site's, and such SWFs stay out.
+- One that looked for a save and found none was told nothing. A SWF that then
+  comes is let in, and what the movie saved on this visit goes to the box.
+  Nothing else of the site's ever does.
+
+The frame has the player let go of the site's saves before it lets the SWF in,
+and hears before that if the movie was given one meanwhile.
+
+What this gives away: **another site's SWF that a movie loads can read all that
+is in that movie's box**, what it kept on earlier visits too, and write it. Flash
+kept that from it. And a movie whose first visit went by without the other
+site's SWF, as where its server was down, has saves of its site's, and the SWF is
+kept from it from then on.
+
+This is a stopgap, and coarse. A movie that has its site's saves and loads a SWF
+from a second host of its own, where Flash let the two run apart, needs a policy
+file here. And what is not data to the player is not counted: a
 picture or a SWF of the page's own site was asked for with cookies as well,
 and another site's SWF may look at what the movie shows of them. The real
-answer is a security domain for each SWF in the player.
+answer is a security domain for each SWF in the player. The box goes with that.
 
 ## Saves
 
@@ -280,10 +305,14 @@ the worker. So it does so as Chrome asks whether the page may be left
 (`beforeunload`), and every five seconds, as a script that takes the player
 away gives no notice.
 
-A site's saves take a megabyte at most, past which the player gives the error
-Flash gave a SWF whose user allowed no more. All sites' together take half a
-gigabyte, so that one that has many names cannot fill the disk; past that no
-new save is kept, and none is dropped to make room. The worker holds to both.
+A movie that shares its player with another site's SWF has them in
+[a box of its own](#swfs-of-two-sites), under the same origin.
+
+A site's saves take a megabyte at most, its movies' boxes included, past
+which the player gives the error Flash gave a SWF whose user allowed no
+more. All sites' together take half a gigabyte, so that one that has many
+names cannot fill the disk; past that no new save is kept, and none is
+dropped to make room. The worker holds to both.
 
 A window in incognito has a worker of its own (`"incognito": "split"`), whose
 IndexedDB is in memory: its saves are apart from the others' and gone with

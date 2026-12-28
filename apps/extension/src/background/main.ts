@@ -12,7 +12,7 @@ import {
 } from "../shared/messages.ts";
 import { onSettingsChanged, readSettings, siteOf } from "../shared/settings.ts";
 import { grants, serveCrossSite } from "./cross-site.ts";
-import { readSaves, writeSave } from "./saves.ts";
+import { keepWithSite, makeBox, readSaves, writeSave } from "./saves.ts";
 import { isPlayersFrame } from "./senders.ts";
 
 // The switches are the popup's and this worker's: not of a process that a page has taken over.
@@ -101,17 +101,18 @@ async function answerFrame(question: FrameQuestion): Promise<Answers[FrameQuesti
   switch (question.kind) {
     case "grants":
       return grants(question.origin, question.to);
-    case "saves": {
-      const saves = await readSaves(question.origin);
-      return saves.map(([key, bytes]) => [key, bytes.toBase64()]);
-    }
+    case "saves":
+      return readSaves(question.movie);
     case "save": {
-      const { origin, key, bytes } = question;
-      return writeSave(origin, key, bytes === null ? null : Uint8Array.fromBase64(bytes)).then(
-        () => null,
-        String,
-      );
+      const { movie, isBox, key, bytes } = question;
+      const value = bytes === null ? null : Uint8Array.fromBase64(bytes);
+      return writeSave(movie, isBox, key, value).then(() => null, String);
     }
+    case "keeps-site":
+      await keepWithSite(question.movie);
+      return null;
+    case "box":
+      return makeBox(question.movie, question.keys);
   }
 }
 

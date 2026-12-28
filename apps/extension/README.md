@@ -50,8 +50,8 @@ reload the extension there.
   open by itself: a SWF is told its connection failed.
 - The camera and the microphone, which the player's frame is not given.
 - A SWF on another machine of a local network than the page's own.
-- SWFs of two sites in one movie, where the first has read its saves or data
-  of yours and its site has no policy file for the other: the second is not
+- SWFs of two sites in one movie, where the first has saves or data of yours
+  from its site, which has no policy file for the other: the second is not
   loaded ([why](../../docs/architecture/extension.md#swfs-of-two-sites)).
 - Deleting a site's saves from the popup.
 - Firefox.
