@@ -354,6 +354,18 @@ test("what a native hands to a handler is of the native's set", async () => {
   assert.deepEqual(take(p), ["status 6", "status 8", "xml 6true"]);
 });
 
+test("the host gets the policy files that the SWFs of either set name", async () => {
+  const names = `trace(System.security.loadPolicyFile(getSWFVersion() + ".xml"));`;
+  const asked: string[] = [];
+  const p = await playSwf(movie(`${names} ${LOADS}`, 8), {
+    fetch: files({ "child.swf": movie(names, 6) }),
+    loadPolicyFile: (url) => asked.push(url),
+  });
+  await settle(p);
+  assert.deepEqual(take(p), ["true", "true"]);
+  assert.deepEqual(asked, ["file:///t/8.xml", "file:///t/6.xml"]);
+});
+
 test("each set has shared objects of its own", async () => {
   const child = `so = SharedObject.getLocal("two"); _level0.go(this, _global);`;
   const p = await two(

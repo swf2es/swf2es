@@ -131,19 +131,20 @@ getURL("page.html"); fscommand("quit"); new LoadVars().send("sent.php", "_blank"
       socket: { connect: () => ({ send: () => {}, close: () => {} }) } as never,
       navigate: (url) => reached.push(`navigate ${url}`),
       fsCommand: (command) => reached.push(`fscommand ${command}`),
+      loadPolicyFile: (url) => reached.push(`policy ${url}`),
     });
     return [take(played), reached.sort()];
   };
 
   const all = [
     ...["fetch file:///t/log.php", "fetch file:///t/vars.txt", "fscommand quit"],
-    ...["navigate page.html", "navigate sent.php"],
+    ...["navigate page.html", "navigate sent.php", "policy file:///t/p.xml"],
   ];
   const open = ["true true true", "true true", "[object Object] [object Object]"];
   assert.deepEqual(await run(), [[...open, "true true", "true"], all]);
   assert.deepEqual(await run("internal"), [
     [...open, "true true", "true"],
-    ["fetch file:///t/vars.txt"],
+    ["fetch file:///t/vars.txt", "policy file:///t/p.xml"],
   ]);
   assert.deepEqual(await run("none"), [
     ["false false true", "false false", "null null", "true true", "true"],

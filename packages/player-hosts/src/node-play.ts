@@ -490,6 +490,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       fetch: options.fetch ?? nodeFetchHost(network),
       socket: options.socket === null ? undefined : (options.socket ?? nodeSocketHost({ network })),
       sandboxType,
+      loadPolicyFile: (policyUrl: string) => network.loadPolicyFile(policyUrl),
       print,
       onUncaught: (error: unknown) => this.uncaught(error),
       fsCommand,
@@ -514,7 +515,6 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
         webSocket: null,
         memory: nodeMemory,
         exit: (code) => this.quit(code),
-        loadPolicyFile: (policyUrl) => network.loadPolicyFile(policyUrl),
         workerHost:
           options.workers !== false && namesWorkers(bytes) ? nodeWorkerHost({ codegen }) : null,
       });

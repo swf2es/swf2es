@@ -188,8 +188,11 @@ sound when it first plays and shared by every clip of the timeline; the
 joined sound, and its decode while a clip plays it, live as long as the
 library does. The block of a frame a playing clip enters, with no stream
 of its playing, starts it there, as Ruffle's `sound_stream_block` does,
-and it runs to the end of that run of frames with blocks, or, for MP3,
-which plays over gaps, to its last block. It stops as the clip stops (the
+and it runs to the end of that run of frames with blocks. An MP3 stream is
+heard from past that block's SeekSamples, though not past the block: the
+decoder's delay in the first, 1,633 samples as Flash's own tools write it,
+and in others how far into the block its frame starts. SoundStreamHead's
+LatencySeek changes nothing (both Flash Player 32). It stops as the clip stops (the
 `playing` setter of `MovieClip`), at a goto to another frame, before the
 frame it lands on starts it again if the clip plays (a goto to the frame
 it is on leaves it be, as Ruffle's `goto_frame_now` does), and on the

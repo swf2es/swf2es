@@ -131,7 +131,9 @@ export class Builtins {
     const { platform, screen, sandboxType } = movie;
     g.define(
       "System",
-      systemObject(realm, platform, screen, movie.debugger, version, sandboxType),
+      systemObject(realm, platform, screen, movie.debugger, version, sandboxType, (url) =>
+        movie.policyFile(url),
+      ),
       avm1.DONT_ENUM,
     );
     // Last, as Flash defines it: _global's names are enumerated from the last defined.

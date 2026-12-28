@@ -531,8 +531,11 @@ function adpcmSound(sound: Sound): Sound {
 }
 
 /**
- * A timeline's stream as one sound, its blocks back to back, and the
- * sample each block starts at, the last entry the end. MP3 blocks give
+ * A timeline's stream as one sound, its blocks back to back, the sample
+ * each block starts at, the last entry the end, and the sample a stream
+ * that starts at the block is heard from: past its SeekSamples, the
+ * decoder's delay in a first block and the frame's own place in others,
+ * though not past the block (Flash Player 32). MP3 blocks give
  * their counts; PCM's are whole frames of their bytes; each ADPCM block
  * is a sound of its own, headers and all; Nellymoser's decode one after
  * another, each block's overlap carried into the next.
@@ -540,9 +543,10 @@ function adpcmSound(sound: Sound): Sound {
 export function streamSound(
   head: SoundStreamHead,
   blocks: readonly SoundStreamBlock[],
-): { sound: Sound; starts: number[] } {
+): { sound: Sound; starts: number[]; entries: number[] } {
   const parts: Uint8Array[] = [];
   const starts = [0];
+  const entries: number[] = [];
   const adpcm = head.format === 1;
   const nellymoser = isNellymoser(head.format) ? new NellymoserDecoder() : null;
   const decoded = adpcm || nellymoser !== null;
@@ -567,6 +571,7 @@ export function streamSound(
     }
 
     parts.push(data);
+    entries.push(samples + Math.min(Math.max(0, block.seekSamples), count));
     samples += count;
     starts.push(samples);
   }
@@ -590,5 +595,6 @@ export function streamSound(
       data,
     },
     starts,
+    entries,
   };
 }

@@ -664,8 +664,8 @@ function startSoundCharacter(library: Library, start: StartSound): SoundCharacte
 /** A stream's blocks made one sound on its first play, shared by every clip of its timeline. */
 function streamOf(stream: SoundStream): NonNullable<SoundStream["sound"]> {
   if (!stream.sound) {
-    const { sound, starts } = streamSound(stream.head, stream.blocks);
-    stream.sound = { character: { type: "sound", id: 0, definition: sound }, starts };
+    const { sound, starts, entries } = streamSound(stream.head, stream.blocks);
+    stream.sound = { character: { type: "sound", id: 0, definition: sound }, starts, entries };
   }
 
   return stream.sound;
@@ -673,7 +673,7 @@ function streamOf(stream: SoundStream): NonNullable<SoundStream["sound"]> {
 
 /**
  * The block on `frame` of a playing clip with no stream playing starts it
- * from there, as Ruffle's sound_stream_block does, to the end of the run of
+ * from its entry, as Ruffle's sound_stream_block does, to the end of the run of
  * frames with blocks after it, where Ruffle's stream ends, whatever its
  * format: a gap is silence, as the frames carry no sound there, and the
  * next block starts the stream again from its own samples. An MP3 stream
@@ -705,14 +705,14 @@ function startStream(h: SoundHost, clip: MovieClip, stream: SoundStream, frame: 
     }
   }
 
-  const { character, starts } = streamOf(stream);
+  const { character, starts, entries } = streamOf(stream);
   let last = block + 1;
   while (stream.byFrame.get(frame + last - block) === last) {
     last++;
   }
 
   const rate = character.definition.sampleRate;
-  const start = (starts[block] * 1000) / rate;
+  const start = (entries[block] * 1000) / rate;
   const end = (starts[last] * 1000) / rate;
   const sound = playTimelineSound(
     h,
