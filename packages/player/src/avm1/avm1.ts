@@ -159,6 +159,7 @@ import {
   NORMAL,
   Queued,
 } from "./queue.js";
+import { type RepeatOptions, repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
 import { Avm1Swf, handlersOf, NO_HANDLERS, type RootFrame, readRootFrames, stopOf } from "./swf.js";
 import { defaultClock, Timers } from "./timers.js";
@@ -226,7 +227,7 @@ function ownsSound(library: Library, sound: SoundCharacter): boolean {
   return false;
 }
 
-export interface Avm1Options {
+export interface Avm1Options extends RepeatOptions {
   /** The LocalConnection registry shared with other VMs of this player. */
   localConnections?: LocalConnections;
   /**
@@ -653,6 +654,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.realTime === undefined ? defaultClock() : options.realTime,
       options.hostClock ?? null,
     );
+    repeatable(this, options);
     if (options.scriptTimeout !== undefined) {
       this.rt.scriptTimeout = options.scriptTimeout;
     }

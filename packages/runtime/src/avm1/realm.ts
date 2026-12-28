@@ -83,6 +83,8 @@ export class Realm implements Boxer {
   readonly Math: Avm1Object;
   /** Math.random's and RandomNumber's generator, one for both, as Flash's is. */
   readonly random = new FlashRandom();
+  /** What `new Date()` and `Date()` read, in ms since 1970: the real date, unless a host sets another. */
+  date: () => number = Date.now;
   /**
    * ASnative's tables: by category, the native at an index, null for none
    * (an index past its natives is undefined's, but Math's, NaN's).

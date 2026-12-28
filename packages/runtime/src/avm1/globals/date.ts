@@ -339,19 +339,19 @@ function numbers(args: Value[], version: number): number[] {
   return out;
 }
 
-function now(version: number): number {
-  const t = Date.now();
+function now(realm: Realm, version: number): number {
+  const t = realm.date();
   return version > 7 ? Math.round(t) : t;
 }
 
 /** ASnative(103, index): a Date method, the constructor, or Date.UTC. */
-function dateNative(index: number): Native {
+function dateNative(realm: Realm, index: number): Native {
   return (self, rawArgs, version) => {
     const args = numbers(rawArgs, version);
     if (index === CONSTRUCTOR) {
       let time: number;
       if (args.length === 0) {
-        time = now(version);
+        time = now(realm, version);
       } else if (args.length === 1) {
         time = args[0];
       } else {
@@ -526,22 +526,22 @@ export function dateClass(realm: Realm): Class {
   // Its `prototype` read-only, as Object's and Number's are (adl).
   const constr: Avm1Function = realm.classOf(
     proto,
-    dateNative(CONSTRUCTOR),
-    (_, __, version) => dateString(now(version)),
+    dateNative(realm, CONSTRUCTOR),
+    (_, __, version) => dateString(now(realm, version)),
     READ_ONLY,
   );
   proto.define("__proto__", realm.objectProto, DONT_ENUM | DONT_DELETE);
   for (const [name, index] of PROTO) {
-    proto.define(name, realm.method(dateNative(index)), DONT_ENUM | DONT_DELETE);
+    proto.define(name, realm.method(dateNative(realm, index)), DONT_ENUM | DONT_DELETE);
   }
 
-  constr.define("UTC", realm.method(dateNative(UTC)), DONT_ENUM | DONT_DELETE | READ_ONLY);
+  constr.define("UTC", realm.method(dateNative(realm, UTC)), DONT_ENUM | DONT_DELETE | READ_ONLY);
   realm.natives.set(103, (i) =>
     i <= SET_YEAR ||
     i === CONSTRUCTOR ||
     i === UTC ||
     (i >= UTC_OFFSET && i <= UTC_OFFSET + SET_MILLISECONDS)
-      ? dateNative(i)
+      ? dateNative(realm, i)
       : null,
   );
   return { constr, proto };
