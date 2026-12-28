@@ -330,6 +330,8 @@ export function serve(
     seen(told);
     return told;
   };
+  /** Sends slow/vars.txt, which waits until slow/release is asked for. */
+  let release = () => {};
   const listener = (request: IncomingMessage, response: ServerResponse) => {
     const told = see(request);
     const { path: pathname, host } = told;
@@ -370,7 +372,10 @@ export function serve(
     } else if (name === "slow/endless") {
       response.writeHead(200).write("ok=");
     } else if (name === "slow/vars.txt") {
-      setTimeout(() => send("text/plain", "ok=1"), 1500);
+      release = () => send("text/plain", "ok=1");
+    } else if (name === "slow/release") {
+      release();
+      response.writeHead(204).end();
     } else if (name === "vars.txt") {
       send("text/plain", "next=/got.swf&ok=1");
     } else if (name === "got.swf" || name === "told.swf") {
