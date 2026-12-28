@@ -1618,6 +1618,7 @@ export class Loads {
         debugger: s.rt.debugger,
         // As Security.sandboxType asks of a loaded SWF: one from the network is remote.
         sandboxType: loadedSandbox(s, load.url),
+        loadPolicyFile: s.loadPolicyFile ?? undefined,
       });
       vm.attach(swf, library, root, load.bytes.length, s.frameRate, this.avm1Stage(), false);
       vm.installImports(library, imports, root);

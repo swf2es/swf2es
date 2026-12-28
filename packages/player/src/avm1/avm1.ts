@@ -323,6 +323,8 @@ export interface Avm1Options {
    * "localWithNetwork" by its FileAttributes, as AS3's Scripting has it.
    */
   sandboxType?: string;
+  /** Takes the URLs System.security.loadPolicyFile names, as AS3's Scripting does its own. */
+  loadPolicyFile?: (url: string) => void;
   /** Whether XML.send, which sends without a window, sends: true by default. */
   sendToUrl?: boolean;
   /**
@@ -547,6 +549,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private readonly debugger: boolean;
   /** System.security.sandboxType, as the host placed the SWF. */
   readonly sandboxType: string;
+  /** Takes the URLs System.security.loadPolicyFile names; null for a host that asks for none. */
+  private readonly loadPolicyFile: ((url: string) => void) | null;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
   readonly storage: SharedObjectStorage;
@@ -607,6 +611,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.screen = screenCapabilities(options.screenCapabilities);
     this.debugger = options.debugger ?? false;
     this.sandboxType = options.sandboxType ?? "remote";
+    this.loadPolicyFile = options.loadPolicyFile ?? null;
     this.parameters = options.parameters ?? {};
     this.localConnections = options.localConnections ?? new LocalConnections();
     this.sharedQuality = options.quality ?? null;
@@ -889,6 +894,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         this.debugger,
         this.swfVersion,
         this.sandboxType,
+        (url) => {
+          if (!this.net.offline) {
+            this.loadPolicyFile?.(this.net.resolve(url));
+          }
+        },
       ),
       avm1.DONT_ENUM,
     );

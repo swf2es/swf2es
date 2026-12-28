@@ -950,6 +950,7 @@ export class Swf2esPlayerElement extends ElementBase {
           externalInterface: this.#externalInterface(session, objectID, allows),
           storage: configuration().storage ?? undefined,
           sandboxType: session.air ? "application" : configuration().sandboxType,
+          loadPolicyFile: configuration().loadPolicyFile,
         });
       }
 
