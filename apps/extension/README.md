@@ -30,10 +30,10 @@ plays what the page has until you leave it, and changes no switch.
 
 With Flash on, a site's Flash tags are played by swf2es even where the site
 has Ruffle, which leaves them alone once it finds a Flash plug-in. A change to
-what is played applies to pages loaded after it. What a SWF saves, a saved game
-above all, is kept as Flash kept it, up to a megabyte for a site; in an
-incognito window, where Chrome lets extensions in if you say so, until that
-window is closed.
+what is played applies to pages loaded after it. What a SWF saves, as how far
+you came or what you chose, is kept as Flash kept it, up to a megabyte for a
+site; in an incognito window, where Chrome lets extensions in if you say so,
+until that window is closed.
 
 ## Install
 
