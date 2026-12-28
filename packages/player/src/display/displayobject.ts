@@ -1046,8 +1046,10 @@ export class DisplayObject {
   /**
    * A scale or rotation set makes the whole matrix anew from the scales, the
    * rotation and the skew, as Flash does (`remake`); set to what it is, it
-   * leaves the matrix as it was. A NaN is reported back as set, as Flash
-   * reports it: a NaN scale zeroes its column, a NaN rotation counts as none.
+   * leaves the matrix as it was, compared in percent, in which Flash keeps
+   * scales, so that a scale read and set again leaves it too. A NaN is
+   * reported back as set, as Flash reports it: a NaN scale zeroes its column,
+   * a NaN rotation counts as none.
    */
   setScaleX(v: number): void {
     if (this.space) {
@@ -1055,7 +1057,7 @@ export class DisplayObject {
       return;
     }
 
-    if (v !== this.scaleX || this.unmade) {
+    if (v * 100 !== this.scaleX * 100 || this.unmade) {
       this._scaleX = v;
       this.remake();
     }
@@ -1067,7 +1069,7 @@ export class DisplayObject {
       return;
     }
 
-    if (v !== this.scaleY || this.unmade) {
+    if (v * 100 !== this.scaleY * 100 || this.unmade) {
       this._scaleY = v;
       this.remake();
     }

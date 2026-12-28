@@ -740,7 +740,9 @@ where `b` and `c` are 0 and `a` or `d` is 1, its `a` and `d` for scales:
 length counts as turned by 90 degrees, which a placed matrix's `rotation`
 reads too. In SWF 8 `transform.matrix` leaves the scales and the rotation as
 they were, and the next of them set to another value makes the matrix from
-those (Flash Player 32 for all of it).
+those (Flash Player 32 for all of it). Scales are kept in percent, which
+AS3 reads divided again: `scaleX` set to a third reads 0.33333333333333326,
+and that set again changes nothing.
 
 A `width` or a `height` set sets both scales (`scalesForSize`): the bounds
 of the object's own content through its rotation and skew alone, their

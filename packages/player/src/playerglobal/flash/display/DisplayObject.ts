@@ -117,6 +117,10 @@ function mouseIn(s: Scripting, d: DisplayObject): [number, number] {
   return back ? apply(back, s.mouseStageX, s.mouseStageY) : [0, 0];
 }
 
+/** A scale of `d` as AS3 reads it, a 2D one back from the percent Flash keeps: a third set is 0.33333333333333326 read. */
+const readScale = (d: DisplayObject, scale: number) =>
+  d.space === null ? (scale * 100) / 100 : scale;
+
 /** Flash keeps positions in twips, so what it reports of bounds is a multiple of a twentieth. */
 const twips = (v: number) => Math.round(v * 20) / 20;
 
@@ -434,7 +438,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     // The scales and the rotation are the display object's own, kept apart from the matrix as Flash keeps them.
     get scaleX(): number {
-      return this.$display.scaleX;
+      return readScale(this.$display, this.$display.scaleX);
     }
 
     set scaleX(v: Value) {
@@ -443,7 +447,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     get scaleY(): number {
-      return this.$display.scaleY;
+      return readScale(this.$display, this.$display.scaleY);
     }
 
     set scaleY(v: Value) {
