@@ -13,7 +13,7 @@ import { DRAG_STEPS, DRAGS_ALONE, dragsMovie } from "../../../avm1-picks.ts";
 
 import { rectPath } from "../../../player/cases/common.ts";
 import * as w from "../../../swf-writer.ts";
-import { play, take } from "./network.ts";
+import { actions, files, play, playSwf, take } from "./network.ts";
 
 test("a press reaches other buttons only where it and they track as a menu's, as in Flash", async () => {
   const wasm = await WebAssembly.compile(
@@ -495,6 +495,169 @@ test("_droptarget names the innermost clip or text field under the pointer, in a
       return take(movie);
     });
     assert.deepEqual(seen, [["/a/inner"], ["/a/t"], [""]]);
+  } finally {
+    movie.player.destroy();
+  }
+});
+
+// Art of 40 by 40, one 20 high to mask with, a button and clips of them.
+const ART = [
+  w.shape({
+    id: 1,
+    bounds: [0, 800, 0, 800],
+    fills: [0x8888ff],
+    paths: [{ fill1: 1, commands: rectPath(0, 0, 40, 40) }],
+  }),
+  w.shape({
+    id: 2,
+    bounds: [0, 800, 0, 400],
+    fills: [0x00ff00],
+    paths: [{ fill1: 1, commands: rectPath(0, 0, 40, 20) }],
+  }),
+  w.button2(3, 1),
+  w.sprite(4, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+  w.sprite(5, 1, [w.place({ depth: 1, character: 3, name: "b" }), w.showFrame(), w.end()]),
+];
+
+/** `character` in the `column`th place of 50 pixels, at a depth of its own there. */
+const put = (column: number, depth: number, character: number, more: Partial<w.PlaceSpec> = {}) =>
+  w.place({
+    depth: column * 10 + depth,
+    character,
+    matrix: { a: 1, b: 0, c: 0, d: 1, tx: (column * 50 + 10) * 20, ty: 0 },
+    ...more,
+  });
+
+const stage = (tags: Uint8Array[], source: string) =>
+  w.swf({
+    version: 8,
+    width: 400,
+    height: 60,
+    frameCount: 1,
+    tags: [...ART, ...tags, actions(source, 8), w.showFrame(), w.end()],
+  });
+
+test("what a level holds takes the pointer, a higher level's first, as in Flash", async () => {
+  const inLevel = (name: string, columns: number[]) =>
+    stage(
+      columns.map((c) => put(c, 1, 4, { name: `c${c}` })),
+      columns.map((c) => `c${c}.onPress = function() { trace("${name} " + this); };`).join("\n"),
+    );
+  const movie = await playSwf(
+    stage(
+      [put(0, 1, 4, { name: "c0" }), put(1, 1, 4, { name: "c1" })],
+      `c0.onPress = function() { trace("main " + this); };
+      c1.onPress = c0.onPress;
+      loadMovieNum("one.swf", 1);
+      loadMovieNum("five.swf", 5);`,
+    ),
+    { fetch: files({ "one.swf": inLevel("one", [1, 2, 3]), "five.swf": inLevel("five", [3]) }) },
+  );
+  try {
+    movie.player.tick();
+    await movie.deliver();
+    movie.player.tick();
+    const seen = [0, 1, 2, 3].map((column) => {
+      const at = { x: column * 50 + 30, y: 20 };
+      movie.player.pointer?.handle("move", at);
+      movie.player.pointer?.handle("down", { ...at, button: 0 });
+      movie.player.pointer?.handle("up", { ...at, button: 0 });
+      movie.player.tick();
+      return take(movie);
+    });
+    assert.deepEqual(seen, [
+      ["main _level0.c0"],
+      ["one _level1.c1"],
+      ["one _level1.c2"],
+      ["five _level5.c3"],
+    ]);
+  } finally {
+    movie.player.destroy();
+  }
+});
+
+test("a mask layer takes the pointer from what it leaves out, as in Flash", async () => {
+  // A clip below in each column; above it, half out of the mask: a button, a button in a clip,
+  // a clip with a handler, and one whose hitArea lies outside the layer.
+  const below = [0, 1, 2, 3].map((c) => put(c, 1, 4, { name: `u${c}` }));
+  const above = [
+    put(0, 4, 3, { name: "m0" }),
+    put(1, 4, 5, { name: "m1" }),
+    put(2, 4, 4, { name: "m2" }),
+    put(3, 4, 4, { name: "m3" }),
+  ].flatMap((over, c) => [put(c, 2, 2, { clipDepth: c * 10 + 5 }), over]);
+  const area = put(3, 8, 4, { name: "area" });
+  const movie = await playSwf(
+    stage(
+      [...below, ...above, area],
+      `var all = [u0, u1, u2, u3, m0, m1.b, m2, m3];
+      for (var i = 0; i < all.length; i++) all[i].onPress = function() { trace(this); };
+      m3.hitArea = area;
+      trace(m2.hitTest(130, 30, true));`,
+    ),
+  );
+  try {
+    // A script's own hitTest does not mind the layer.
+    assert.deepEqual(take(movie), ["true"]);
+    movie.player.tick();
+    const press = (column: number, y: number) => {
+      const at = { x: column * 50 + 30, y };
+      movie.player.pointer?.handle("move", at);
+      movie.player.pointer?.handle("down", { ...at, button: 0 });
+      movie.player.pointer?.handle("up", { ...at, button: 0 });
+      movie.player.tick();
+      return take(movie).join();
+    };
+    assert.deepEqual(
+      [0, 1, 2, 3].map((column) => [press(column, 10), press(column, 30)]),
+      [
+        ["_level0.m0", "_level0.u0"],
+        ["_level0.m1.b", "_level0.u1"],
+        ["_level0.m2", "_level0.u2"],
+        ["_level0.m3", "_level0.u3"],
+      ],
+    );
+  } finally {
+    movie.player.destroy();
+  }
+});
+
+test("_droptarget names a button's clip, nothing for a level's own art or behind a mask layer, as in Flash", async () => {
+  const movie = await playSwf(
+    stage(
+      [
+        put(0, 1, 1),
+        put(1, 1, 3, { name: "b" }),
+        put(2, 1, 5, { name: "holder" }),
+        put(3, 1, 4, { name: "under" }),
+        put(3, 2, 2, { clipDepth: 35 }),
+        put(3, 4, 4, { name: "over" }),
+        put(4, 1, 4, { name: "low" }),
+        put(4, 2, 3, { name: "high" }),
+      ],
+      `createEmptyMovieClip("dragged", 200).startDrag(true);
+      onMouseUp = function() { trace("[" + dragged._droptarget + "]"); };`,
+    ),
+  );
+  try {
+    movie.player.tick();
+    const seen = [0, 1, 2, 3, 4].map((column) =>
+      [10, 30].map((y) => {
+        const at = { x: column * 50 + 30, y };
+        movie.player.pointer?.handle("move", at);
+        movie.player.pointer?.handle("down", { ...at, button: 0 });
+        movie.player.pointer?.handle("up", { ...at, button: 0 });
+        movie.player.tick();
+        return take(movie).join();
+      }),
+    );
+    assert.deepEqual(seen, [
+      ["[]", "[]"],
+      ["[]", "[]"],
+      ["[/holder]", "[/holder]"],
+      ["[/over]", "[/under]"],
+      ["[]", "[]"],
+    ]);
   } finally {
     movie.player.destroy();
   }

@@ -837,6 +837,56 @@ test("an AVM1 SWF stepped by hand has what it loaded before its next frame", asy
   assert.equal(await player.exited, 0);
 });
 
+test("avm1Warnings traces what an AVM1 SWF throws and nothing catches, one an AS3 SWF loads too", async () => {
+  const as2 = w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameRate: 25,
+    frameCount: 1,
+    tags: [actions('trace("as2"); __op("Throw", "no way");', 8), w.showFrame(), w.end()],
+  });
+  const as3 = swfOf(
+    "LoadsAvm1",
+    `package {
+      import flash.display.Loader;
+      import flash.display.Sprite;
+      import flash.net.URLRequest;
+      public class LoadsAvm1 extends Sprite {
+        public function LoadsAvm1() {
+          var loader:Loader = new Loader();
+          loader.load(new URLRequest("child.swf"));
+          addChild(loader);
+        }
+      }
+    }`,
+  );
+  const warning = "Warning: Uncaught exception, no way";
+  for (const swf of [as2, as3]) {
+    for (const [avm1Warnings, expected] of [
+      [undefined, ["as2"]],
+      [true, ["as2", warning]],
+    ] as const) {
+      const lines: string[] = [];
+      const errors: unknown[] = [];
+      const player = playInNode(swf, {
+        url: "http://a.test/main.swf",
+        manual: true,
+        avm1Warnings,
+        trace: (line) => lines.push(line),
+        onUncaught: (error) => errors.push(error),
+        fetch: async () => ({ bytes: as2, status: 200, headers: [] }),
+      });
+      await player.ready;
+      await player.step(3);
+      player.stop();
+      await player.exited;
+      assert.deepEqual(lines, expected);
+      assert.deepEqual(errors, []);
+    }
+  }
+});
+
 test("stop() ends the policy files it waits on, and tells no refusal after", async () => {
   const port = await echoServer();
   // A socket policy server that never answers.

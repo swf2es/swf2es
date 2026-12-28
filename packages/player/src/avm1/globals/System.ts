@@ -1,11 +1,16 @@
 // AVM1's System: its capabilities as Flash Player 32's plug-in reports them
 // on the host's system (hosts.ts's platformCapabilities), as AS3's
-// flash.system.Capabilities has them, and its security functions, which
-// have nothing to grant where every domain may already script. Flash has
+// flash.system.Capabilities has them, and its security functions, two of
+// which have nothing to grant where every domain may already script. Flash has
 // them all as plain, enumerable values a script may overwrite, in this
 // order (PepperFlash 32 and AIR's adl).
 import { avm1 } from "@swf2es/runtime";
 import { type PlatformCapabilities, type ScreenCapabilities, serverString } from "../../hosts.js";
+
+/** What System's properties are set to that is the player's, not a set of builtins'. */
+export interface SystemSettings {
+  useCodepage: boolean;
+}
 
 /** `_global.System` for a movie whose main SWF is of `version`, in a debugger player where `debug`. */
 export function systemObject(
@@ -15,13 +20,20 @@ export function systemObject(
   debug: boolean,
   version: number,
   sandboxType: string,
+  settings: SystemSettings,
+  policyFile: (url: string) => void,
 ): avm1.Avm1Object {
   const system = new avm1.Avm1Object(realm.objectProto);
   system.define("capabilities", capabilitiesObject(realm, platform, screen, debug), 0);
   // Flash's default: settings stored by exact domain from SWF 7 on.
   system.define("exactSettings", version >= 7, avm1.VERSION_6);
-  system.define("useCodepage", false, 0);
-  system.define("security", securityObject(realm, sandboxType), 0);
+  const codepage = system.add("useCodepage", undefined, 0);
+  codepage.get = realm.method(() => settings.useCodepage);
+  codepage.set = realm.method((_, args, v) => {
+    settings.useCodepage = avm1.toBoolean(args[0], v);
+    return undefined;
+  });
+  system.define("security", securityObject(realm, sandboxType, policyFile), 0);
   system.define("IME", imeObject(realm, version), 0);
 
   return system;
@@ -125,8 +137,12 @@ function imeObject(realm: avm1.Realm, version: number): avm1.Avm1Object {
   return ime;
 }
 
-/** System.security: every domain may script already, and a policy file grants nothing more. */
-function securityObject(realm: avm1.Realm, sandboxType: string): avm1.Avm1Object {
+/** System.security: every domain may script already, and a policy file is the host's to judge by. */
+function securityObject(
+  realm: avm1.Realm,
+  sandboxType: string,
+  policyFile: (url: string) => void,
+): avm1.Avm1Object {
   const security = new avm1.Avm1Object(realm.objectProto);
   security.define(
     "allowDomain",
@@ -140,7 +156,16 @@ function securityObject(realm: avm1.Realm, sandboxType: string): avm1.Avm1Object
   );
   security.define(
     "loadPolicyFile",
-    realm.method(() => true),
+    // False for no URL alone, whatever comes of the file (Flash Player 32).
+    realm.method((_, args, version) => {
+      const url = args.length === 0 ? "" : avm1.stringOf(args[0], version);
+      if (url === "") {
+        return false;
+      }
+
+      policyFile(url);
+      return true;
+    }),
     0,
   );
   security.define("sandboxType", sandboxType, 0);

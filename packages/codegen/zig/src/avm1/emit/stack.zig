@@ -70,13 +70,10 @@ pub fn push(em: *BlockEmitter, push_: decode.Span, pool: Pool) Error!void {
 /// Constant `index` of `pool`: its string, undefined past its end, or the activation's.
 pub fn constant(em: *BlockEmitter, pool: Pool, index: u16) Error!void {
     switch (pool) {
-        .known => |at| {
-            const strings = em.actions.poolStrings(em.actions.get(at).operands.pool);
-            if (index < strings.len) {
-                try em.string(strings[index]);
-            } else {
-                try em.out.text("undefined");
-            }
+        .known => |at| if (constantOf(em, at, index)) |s| {
+            try em.string(s);
+        } else {
+            try em.out.text("undefined");
         },
         .unknown, .unreached => {
             try em.out.text("cx.pool[");
@@ -84,6 +81,12 @@ pub fn constant(em: *BlockEmitter, pool: Pool, index: u16) Error!void {
             try em.out.byte(']');
         },
     }
+}
+
+/// Constant `index` of the pool that the ConstantPool action `at` set, null past its end.
+pub fn constantOf(em: *const BlockEmitter, at: u32, index: u16) ?[]const u8 {
+    const strings = em.actions.poolStrings(em.actions.get(at).operands.pool);
+    return if (index < strings.len) strings[index] else null;
 }
 
 /// `prefix`, the value on top of the stack, popped, and `rest`: where the

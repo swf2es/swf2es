@@ -13,7 +13,7 @@ import {
   type Avm1Movie,
   type Avm1Object,
   avm1Controls,
-} from "../../../packages/web/dist/avm1-scripting.js";
+} from "../../../packages/player/dist/avm1/page.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import * as w from "../../swf-writer.ts";
 import { files, movie as movieNet, play, take } from "../player/avm1/network.ts";

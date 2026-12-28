@@ -26,9 +26,17 @@ export interface BindingHost {
   inActivation(d: DisplayObject, body: (cx: avm1.Activation) => void): void;
 }
 
+/** A field bound to a display object's property, by the property's name. */
+interface Binding {
+  readonly field: TextObject;
+  readonly name: string;
+}
+
+const NONE: Binding[] = [];
+
 export class VariableBindings {
   /** The fields bound to each display object's properties, by the property's name. */
-  private readonly bound = new WeakMap<DisplayObject, { field: TextObject; name: string }[]>();
+  private readonly bound = new WeakMap<DisplayObject, Binding[]>();
   /** What each bound field is bound to. */
   private readonly boundTo = new WeakMap<TextObject, DisplayObject>();
   /** How many fields are bound, which a property set looks for none while there are none. */
@@ -111,17 +119,25 @@ export class VariableBindings {
 
   /** A property of `d`'s AVM1 object set: the fields bound to it by the name show the value. */
   propertyChanged(d: DisplayObject, name: string, value: avm1.Value, version: number): void {
+    for (const { field } of this.boundBy(d, name, version)) {
+      setHtmlText(field, avm1.stringOf(value, version));
+    }
+  }
+
+  /** The field last bound to `d`'s property `name`, null for none. */
+  fieldOf(d: DisplayObject, name: string, version: number): TextObject | null {
+    return this.boundBy(d, name, version).at(-1)?.field ?? null;
+  }
+
+  /** The bindings to `d`'s property `name`, in the order they were made. */
+  private boundBy(d: DisplayObject, name: string, version: number): Binding[] {
     const list = this.count === 0 ? undefined : this.bound.get(d);
     if (list === undefined) {
-      return;
+      return NONE;
     }
 
     const key = version > 6 ? name : avm1.fold(name);
-    for (const { field, name: bound } of [...list]) {
-      if ((version > 6 ? bound : avm1.fold(bound)) === key) {
-        setHtmlText(field, avm1.stringOf(value, version));
-      }
-    }
+    return list.filter((b) => (version > 6 ? b.name : avm1.fold(b.name)) === key);
   }
 
   /**

@@ -6,6 +6,7 @@ import {
   type Mp3Frames,
   mp3Frames,
   mp3HeaderFrame,
+  mp3Start,
 } from "../../../../packages/player/dist/media/mp3.js";
 
 const sound = (name: string) =>
@@ -54,6 +55,18 @@ test("an MP3's frames are counted by their headers, a frame cut short too", () =
   // A LAME header frame is found, for the decode to keep from the browser.
   assert.equal(mp3HeaderFrame(tone), null);
   assert.deepEqual(mp3HeaderFrame(sound("tone-tagged.mp3")), [0, 313]);
+});
+
+test("an MP3 starts at its first frame or tag, past what comes before", () => {
+  const zeros = new Uint8Array(417);
+  assert.equal(mp3Start(tone), 0);
+  assert.equal(mp3Start(concat(zeros, tone)), 417);
+  // A tag in front is the browser's to read, and one behind other bytes is passed by.
+  const tag = id3(new Uint8Array(20));
+  assert.equal(mp3Start(concat(tag, tone)), 0);
+  assert.equal(mp3Start(concat(zeros, tag, tone)), 417 + tag.length);
+  assert.equal(mp3Start(new TextEncoder().encode("not an mp3")), 0);
+  assert.equal(mp3Start(new Uint8Array(0)), 0);
 });
 
 test("bytes added read on from where the frames before stopped, as the whole would read", () => {

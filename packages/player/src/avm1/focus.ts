@@ -125,8 +125,6 @@ function placeKey(d: DisplayObject, stage: Container): number {
 
 /** The movie's focus: the object that has it, its highlight, and Tab's and Enter's moves of it. */
 export class FocusTracker implements TabHost {
-  /** `_global.Selection`, whose listeners hear the focus move. */
-  selectionFace: avm1.Avm1Object | null = null;
   /** The button or clip with the focus. */
   focusedObject: DisplayObject | null = null;
   /**
@@ -308,13 +306,15 @@ export class FocusTracker implements TabHost {
 
   /** Selection's listeners' onSetFocus(old, new), in the root's activation. */
   moved(old: avm1.Avm1Object | null, next: avm1.Avm1Object | null): void {
-    const selection = this.selectionFace;
-    const root = this.movie.root;
-    if (selection !== null && root !== null) {
-      this.tell(root, (cx, _, version) => {
+    const { root } = this.movie;
+    if (root === null) {
+      return;
+    }
+
+    for (const { realm, selectionFace, broadcastVersion } of this.movie.sets) {
+      this.tell(root, (cx) => {
         this.movie.rt.call(cx, () => {
-          const v = avm1.broadcastVersion(version);
-          avm1.broadcastMessage(this.movie.realm, selection, "onSetFocus", [old, next], v);
+          avm1.broadcastMessage(realm, selectionFace, "onSetFocus", [old, next], broadcastVersion);
         });
       });
     }

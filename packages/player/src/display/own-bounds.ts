@@ -3,6 +3,7 @@
 // grids divide.
 import {
   BitmapObject,
+  type Container,
   type DisplayObject,
   ShapeObject,
   StaticTextObject,
@@ -81,6 +82,15 @@ export function ownBounds(d: DisplayObject, lines: boolean, reported = false): R
   }
 
   return d instanceof ShapeObject ? shapeBounds(d.shape, lines) : null;
+}
+
+/** ownBounds of a container as scripts are told it, without asking what else it might be. */
+export function containerBounds(d: Container, lines: boolean): Rect | null {
+  if (d.drawing) {
+    return d.drawing.bounds(lines, true);
+  }
+
+  return d instanceof TextLineObject ? d.line.bounds : null;
 }
 
 /** A shape's recorded bounds, or without `lines` its edges' where it has them. */

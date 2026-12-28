@@ -118,7 +118,7 @@ test("AVM1's Math.random and RandomNumber share the realm's generator", () => {
   const rt = new Runtime();
   const host: Host = { trace() {}, play() {}, stop() {}, halt() {} };
   const cx = rt.activation([], [], {}, rt.newObject(), host);
-  rt.realm.current = cx;
+  rt.shared.current = cx;
   const V = rt.version(8);
   const random = () => {
     cx.st.push(0, rt.realm.Math, "random");
@@ -126,7 +126,7 @@ test("AVM1's Math.random and RandomNumber share the realm's generator", () => {
     return cx.st.pop() as number;
   };
 
-  rt.realm.random.seed(0x12345678);
+  rt.shared.random.seed(0x12345678);
   const [, expected] = SEQUENCES[1];
   assert.equal(random(), expected[0] / 2147483648);
   assert.equal(V.randomNumber(cx, 1000), expected[1] % 1000);
@@ -135,5 +135,5 @@ test("AVM1's Math.random and RandomNumber share the realm's generator", () => {
   assert.equal(V.randomNumber(cx, 0), 0);
   assert.equal(V.randomNumber(cx, Number.NaN), 0);
 
-  assert.notEqual(new Runtime().realm.random, rt.realm.random);
+  assert.notEqual(new Runtime().shared.random, rt.shared.random);
 });

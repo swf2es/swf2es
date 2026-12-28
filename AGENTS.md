@@ -331,7 +331,8 @@ node tests/player/bench.ts --node --stage [--swf file.swf] [--resolution R] [--t
 node tests/player/bench.ts [--shapes N] [--frames N] [--town N] [--blends N] [--gpu]   # time the
                               # player on a busy synthetic timeline in Chrome (--town: a busy room's
                               # mix, see docs/renderer.md; --blends: shapes alone in blend modes;
-                              # --bitmaps N [--drawn K] [--respawn]: many lossless bitmaps, few drawn);
+                              # --bitmaps N [--drawn K] [--respawn]: many lossless bitmaps, few drawn;
+                              # --nested N [--depth D] [--moving M]: shapes under chains of empty containers);
                               # keep a change only for a gain that repeats;
                               # --write-swf FILE writes its SWF for another player instead
 node tests/player/bench.ts --swf file.swf [--frames N] [--resolution R] [--gpu] [--cpu-profile F]
@@ -479,6 +480,9 @@ node tests/bench/hit-boxes/run.ts [--runs N, 5] [--before DIR] [--version 15]   
                               # bounds, AS3's hitTestPoint and hitTestObject and AVM1's hitTest, that
                               # miss and that hit: objects alone, deep, turned, of 20 children, with
                               # one of them moving and moved themselves; DIR, a built checkout, in turn
+node tests/bench/bounds/run.ts [--runs N, 5] [--before DIR] [--version 15]   # width, getBounds,
+                              # pixelBounds and a width set, AS3's and AVM1's, of one square, of 96
+                              # in containers moved or all turned, and with a part moved each time
 node tests/bench/avm1-hooks.ts [runs, 7] [--before DIR]   # AVM1 calls, `new` and members while
                               # another function of the same object is hooked from the page, against
                               # none hooked and the hook removed, and the hooked one's own calls;

@@ -441,3 +441,70 @@ trace(new Rectangle(0, 0, 4, 4).intersects(high));`);
     "true",
   ]);
 });
+
+test("a turned clip is as wide as what it holds, and its bounds elsewhere are its own box's", async () => {
+  // AIR's traces, which Flash Player 32's are but for concatenatedMatrix's last bits.
+  const source = `
+function clip(p, name, depth, m, box) {
+  var c = p.createEmptyMovieClip(name, depth);
+  if (box) {
+    c.beginFill(0, 100); c.moveTo(box[0], box[1]); c.lineTo(box[2], box[1]); c.lineTo(box[2], box[3]); c.lineTo(box[0], box[3]); c.lineTo(box[0], box[1]); c.endFill();
+  }
+  c.transform.matrix = new flash.geom.Matrix(m[0], m[1], m[2], m[3], m[4], m[5]);
+  return c;
+}
+function show(name, c, to) {
+  var own = c.getBounds(c), there = c.getBounds(to), t = c.transform;
+  trace(name + " " + c._width + " x " + c._height + " own " + [own.xMin, own.yMin, own.xMax, own.yMax].join(" ") + " there " + [there.xMin, there.yMin, there.xMax, there.yMax].join(" "));
+  var m = t.concatenatedMatrix, p = t.pixelBounds;
+  trace(name + " " + [p.x, p.y, p.width, p.height].join(" ") + " | " + [m.a, m.b, m.c, m.d, m.tx, m.ty].join(" "));
+}
+var above = clip(_root, "above", 1, [0.6, 0.8, -0.8, 0.6, 31.35, 12.65]);
+var back = clip(above, "back", 1, [0.6, -0.8, 0.8, 0.6, 1.05, 2.2]);
+var square = clip(back, "square", 1, [0.8, 0.6, -0.6, 0.8, 5.15, 7.7], [-10, -10, 10, 10]);
+var far = clip(_root, "far", 2, [1.1, 0.35, -0.2, 0.9, -3.3, 8.45]);
+var empty = clip(back, "empty", 3, [0.6, 0.8, -0.8, 0.6, 3, 4]);
+show("square", square, back); show("square", square, far);
+show("back", back, above); show("back", back, far);
+show("above", above, _root); show("above", above, far);
+show("empty", empty, empty); show("empty", empty, back);
+clip(back, "bar", 2, [0.7, 0.7, -0.7, 0.7, 12.4, -20.6], [0, 0, 30, 7]);
+show("two", back, _root);
+back._width = 61.3; show("wide", back, _root);
+above._height = 40; show("high", above, _root);`;
+  const read = [
+    "square 28 x 28 own -10 -10 10 10 there -8.85 -6.3 19.15 21.7",
+    "square 21 8 28 28 | 0.800000071525574 0.600000083446503 -0.600000083446503 0.800000071525574 35.25 22.75",
+    "square 28 x 28 own -10 -10 10 10 there 23.95 -12.05 46.95 15.7",
+    "square 21 8 28 28 | 0.800000071525574 0.600000083446503 -0.600000083446503 0.800000071525574 35.25 22.75",
+    "back 24.8 x 24.8 own -8.85 -6.3 19.15 21.7 there -9.35 -16.9 29.85 22.3",
+    "back 21 8 28 28 | 1.00000011920929 0 0 1.00000011920929 30 15",
+    "back 24.8 x 24.8 own -8.85 -6.3 19.15 21.7 there 20.95 -17.3 50 21",
+    "back 21 8 28 28 | 1.00000011920929 0 0 1.00000011920929 30 15",
+    "above 28 x 28 own -2.1 -9.7 22.7 15.1 there 18 5.15 52.75 39.85",
+    "above 18 5 35 35 | 0.600000023841858 0.800000071525574 -0.800000071525574 0.600000023841858 31.25 12.75",
+    "above 28 x 28 own -2.1 -9.7 22.7 15.1 there 20.25 -17 50.7 20.65",
+    "above 18 5 35 35 | 0.600000023841858 0.800000071525574 -0.800000071525574 0.600000023841858 31.25 12.75",
+    "empty 0 x 0 own 6710886.35 6710886.35 6710886.35 6710886.35 there 6710886.35 6710886.35 6710886.35 6710886.35",
+    "empty 33 19 0 0 | 0.600000083446503 0.800000071525574 -0.800000071525574 0.600000083446503 33 19",
+    "empty 0 x 0 own 6710886.35 6710886.35 6710886.35 6710886.35 there -1342174.2 9395246 -1342174.2 9395246",
+    "empty 33 19 0 0 | 0.600000083446503 0.800000071525574 -0.800000071525574 0.600000083446503 33 19",
+    "two 30.7 x 39.4 own -8.85 -20.6 33.4 21.7 there 21.35 -5.8 63.6 36.5",
+    "two 21 -5 43 43 | 1.00000011920929 0 0 1.00000011920929 30 15",
+  ];
+  // A width set goes by the rotation the clip had before its matrix in SWF 8, and by the matrix's from 9.
+  assert.deepEqual(take(await play(source)), [
+    ...read,
+    "wide 61.3 x 39.4 own -8.85 -20.6 33.4 21.7 there 6.35 -7 74.65 65.7",
+    "wide 6 -6 69 73 | 0.870529174804688 1.16070568561554 -0.745141625404358 0.558856248855591 30 15",
+    "high 43.75 x 40.05 own -11.8 -17 49.5 22.4 there 22.95 -4.6 66.7 35.4",
+    "high 22 -4 44 40 | 0.713699400424957 0 0 1.01522827148438 31.25 12.75",
+  ]);
+  assert.deepEqual(take(await play(source, {}, 15)), [
+    ...read,
+    "wide 43.85 x 73 own -8.85 -20.6 33.4 21.7 there 12.55 -5.8 96.8 36.5",
+    "wide 12 -5 85 43 | 1.99359750747681 -0.00079035758972168 0.000390633940696716 0.999691784381866 30 15",
+    "high 81.1 x 41.15 own -2.55 -50.85 41.3 22.15 there 13.05 -18.25 94.6 58.25",
+    "high 13 -18 82 77 | 0.599441528320313 0.7999267578125 -0.75732421875 0.567520141601563 31.25 12.75",
+  ]);
+});

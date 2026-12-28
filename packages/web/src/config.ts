@@ -262,6 +262,14 @@ export interface Configuration {
    */
   logger?: Logger | null;
   /**
+   * Whether an exception that an ActionScript 1 or 2 SWF throws and nothing
+   * catches is written among its trace() output, as Flash Player's debug
+   * projector does: "Warning: Uncaught exception, " and its text. False by
+   * default: it ends the script that threw it and says nothing. For a SWF's
+   * author; it takes effect at the next SWF.
+   */
+  avm1Warnings?: boolean;
+  /**
    * The page's build, a short commit or a version, which the context menu's
    * About item names in brackets after swf2es's version. One that starts
    * with that version and a space stands alone.

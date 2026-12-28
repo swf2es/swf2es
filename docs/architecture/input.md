@@ -269,13 +269,21 @@ object; the player counts a press on the last one's target within half a
 second and two pixels of it, Ruffle's rule, as the browser's own would.
 Ruffle sends
 `mouseMove` first too, and no `mouseLeave`.
+A clip in `buttonMode` and enabled shows its frames labelled `_up`,
+`_over` and `_down`, in any case, as a button its states, and stops there:
+before the events, where the clip itself is what the pointer is on, not a
+child of it; one with no such label stays where it is. Flash does this
+itself, not by the clip's `gotoAndStop`, so an override is not called, and
+runs no phases for it: the frame's script runs, and what it places is made,
+in the next frame (Flash Player 32).
 A mouse that stands still is picked for again at each frame's end, after
 its `exitFrame` and before its `render`, as Flash Player 32 does: an
 object a script moves, hides, disables or takes off the list from under
 it gets its outs, one that comes under it its overs, with no
-`mouseMove`, and the cursor follows. One taken off the list hears no
-`mouseOut`, only the `rollOut`s of the ancestors it had when the hover
-came, the root's too, as Flash sends them. Flash notices an object moved
+`mouseMove`, and the cursor follows. One taken off the list hears its
+`mouseOut`, which bubbles only to what it is still in, and the ancestors
+it had when the hover came, the root too, their `rollOut`s, as Flash
+Player 32 sends them. Flash notices an object moved
 in under the mouse a frame later than one moved out (its pick seems to
 go by where the last render drew it); the player notices both at once.
 Nor does Flash notice a text field that shrinks out from under a still

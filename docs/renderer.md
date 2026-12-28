@@ -68,6 +68,19 @@ of each kind of object is in modules of its own under
 - `planes.ts`: 3D objects' passes and quads;
 - `pointer.ts`, `context-menu.ts`: the canvas's input.
 
+About half of the objects a walk visits are containers, and most of
+those draw nothing themselves and only place and colour what is in them.
+The walk has a short way through one (`bare` in `walk.ts`): where
+`spanBegun` found it plain, it is visible, has no drawing and is not in a
+sliced owner, it is placed, its colour joined with its own, its children
+walked (`walkChildren`) and its span recorded. All else, masks, filters,
+blends and what an object draws itself, is in a function of its own
+(`walkDrawn`), so that a container's call neither runs through those
+checks nor makes room for their locals. A walk that checks a span takes
+the long way, so the checked mode holds one to the other. An empty
+container placed at no transform has no way of its own: it is visited, as
+its span and its children's are found through it.
+
 What the view works out from Flash's shapes, lines, bitmaps and text is
 in [architecture/rendering.md](architecture/rendering.md#rendering); this document is about
 what happens after.
@@ -230,7 +243,8 @@ geometries and textures it did not itself use this frame, before the walk
 uses them and would hide it. `tests/player/spans.ts` breaks a span on
 purpose, a drawing changed with no flag set, and sees it caught;
 `tests/player/spans-fuzz.ts` makes seeded random changes and compares
-each frame with a view that takes no span.
+each frame with a view that takes no span and walks every container the
+long way.
 
 Video is not plain, and stays so: a video's new picture flags its object
 (`VideoObject`) without telling its ancestors, which a span would miss.
@@ -906,6 +920,10 @@ masks. `--still-crowd N` is a large scene that mostly stands still: N clips of
 12 outlined shapes in 8 groups, one in 32 playing, moving a part and
 swapping another's shape each frame, about 1% of its objects changing, as
 on a busy real-content recording: what the walk costs with spans.
+`--nested N` is N hexagons, each under a parent of its own with
+`--depth D` containers between that draw nothing and are placed at no
+transform, `--moving M` of the parents sliding: what such containers cost
+where a parent above them moves and no span can be taken (#1823).
 `--still-shapes N` is N distinct shapes standing still, an outline of
 curves filled with a gradient and a disc inside it, both lined: what their
 geometries hold once drawn, which every run prints (`geometry`: the

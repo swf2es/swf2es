@@ -92,11 +92,11 @@ export class LoadedSound {
   }
 
   /**
-   * It played from `start` ms, a streaming sound once, in place of where it
-   * was playing, an event sound `loops` times beside its others; null
-   * where there is nothing to play.
+   * It played from `start` ms by a SWF of `version`, a streaming sound once,
+   * in place of where it was playing, an event sound `loops` times beside
+   * its others; null where there is nothing to play.
    */
-  start(start: number, loops: number, onEnd: () => void): TimelineSound | null {
+  start(start: number, loops: number, version: number, onEnd: () => void): TimelineSound | null {
     if (this.streaming) {
       const nothing = !this.pending && this.mp3.whole.length === 0;
       return nothing ? null : this.stream(start, true, onEnd);
@@ -107,7 +107,16 @@ export class LoadedSound {
     }
 
     return this.started(
-      startScriptSound(this.host.sounds, null, this.character, start, loops, onEnd, this.own),
+      startScriptSound(
+        this.host.sounds,
+        null,
+        this.character,
+        start,
+        loops,
+        version,
+        onEnd,
+        this.own,
+      ),
     );
   }
 

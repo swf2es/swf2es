@@ -5,12 +5,12 @@
 // "Clip events and buttons"); scale9Grid is among the known gaps.
 import { avm1 } from "@swf2es/runtime";
 import { ButtonObject } from "../../display/display.js";
+import type { Builtins } from "../builtins.js";
 import { fillPrototype } from "../prototypes.js";
 import { filtersProperty } from "./filters.js";
 import {
   blendModeProperty,
   cacheAsBitmapProperty,
-  type Movie,
   scriptDepth,
   tabIndexProperty,
 } from "./MovieClip.js";
@@ -19,12 +19,12 @@ import {
  * Button: its constructor and its prototype, as `_global.Button`, and what a
  * button's prototype gets as the button is placed or made.
  */
-export function buttonClass(movie: Movie): {
+export function buttonClass(set: Builtins): {
   constr: avm1.Avm1Function;
   proto: avm1.Avm1Object;
   fill: (proto: avm1.Avm1Object) => void;
 } {
-  const realm = movie.realm;
+  const { realm } = set;
   const proto = new avm1.Avm1Object(realm.objectProto);
   const buttonOf = (self: avm1.Avm1Object) => {
     const d = self.display?.live()?.display?.target;
@@ -51,7 +51,7 @@ export function buttonClass(movie: Movie): {
     avm1.VERSION_6,
   );
   // Read-only as Ruffle declares them, which their setters still take; listed (adl).
-  filtersProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf, () => movie.filterFaces);
+  filtersProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf, () => set.filterFaces);
   cacheAsBitmapProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
   blendModeProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
   return { constr, proto, fill };

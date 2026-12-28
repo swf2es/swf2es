@@ -6,7 +6,9 @@ import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import { readSwf, type Sound, tags } from "../../../../packages/format/dist/index.js";
 import { decodeAdpcm } from "../../../../packages/native/dist/audio/index.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import { ButtonObject } from "../../../../packages/player/dist/display/display.js";
+import type { MovieClip } from "../../../../packages/player/dist/display/movieclip.js";
 import { readLibrary } from "../../../../packages/player/dist/display/timeline.js";
 import {
   type AudioHost,
@@ -461,8 +463,8 @@ test("ADPCM decodes as adl does, the header's sample first, and a stream's block
   const { sound, starts } = streamSound(
     { format: 3, sampleRate: 11025, sampleSize: 16, channels: 2, samplesPerBlock: 2 },
     [
-      { sampleCount: null, data: new Uint8Array(8) },
-      { sampleCount: null, data: new Uint8Array(9) },
+      { sampleCount: null, seekSamples: 0, data: new Uint8Array(8) },
+      { sampleCount: null, seekSamples: 0, data: new Uint8Array(9) },
     ],
   );
   assert.deepEqual(starts, [0, 2, 4]);
@@ -897,4 +899,59 @@ test("an MP3 stream joins its blocks' frames, counted by the blocks' sample coun
   assert.deepEqual([...sound.data], [1, 2, 3, 4, 5]);
   assert.equal(sound.format, 2);
   assert.equal(sound.sampleCount, 3456);
+});
+
+test("an MP3 stream is heard from past the SeekSamples of the block it starts at", async () => {
+  // A decoder's delay in the first block, and more than a block or less than nothing in others,
+  // as Flash Player 32 takes them.
+  const block = (count: number, seek: number) =>
+    w.soundStreamBlock(new w.BitWriter().u16(count).u16(seek).raw(new Uint8Array(4)).done());
+  const swf = w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameRate: 25,
+    frameCount: 5,
+    tags: [
+      w.soundStreamHead({ format: 2, rate: 3, sixteen: true, samplesPerBlock: 1764 }),
+      block(2304, 1633),
+      w.showFrame(),
+      block(1152, 5000),
+      w.showFrame(),
+      block(2304, -200),
+      w.showFrame(),
+      block(1152, 612),
+      w.showFrame(),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  const stream = readLibrary(readSwf(swf)).root.stream;
+  assert.ok(stream);
+  const { starts, entries } = streamSound(stream.head, stream.blocks);
+  assert.deepEqual(starts, [0, 2304, 3456, 5760, 6912]);
+  assert.deepEqual(entries, [1633, 3456, 3456, 6372]);
+
+  const plays: [number, number][] = [];
+  const audio: AudioHost = {
+    decode: async (sound) => ({
+      durationMs: (sound as Sound).sampleCount / 44.1,
+      play: (startMs, _loops, _mix, shape) => {
+        plays.push([Math.round(startMs * 44.1), Math.round((shape?.endMs ?? 0) * 44.1)]);
+        return { stop() {}, setMix() {} };
+      },
+    }),
+  };
+  const avm1 = new Avm1(await createCodegen(wasm), { audio });
+  const player = new Player(swf, null, avm1);
+  await player.start();
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  await settle();
+  avm1.timeline(avm1.root as MovieClip).goto(4, true);
+  await settle();
+  // From the first block's entry, then from the fourth's: the end is the blocks' either way.
+  assert.deepEqual(plays, [
+    [1633, 6912],
+    [6372, 6912],
+  ]);
 });

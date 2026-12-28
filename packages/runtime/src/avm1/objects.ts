@@ -106,6 +106,9 @@ let resolvers = false;
 /** The sequence number the next property added takes. */
 let added = 0;
 
+/** Whether any object is asked which properties hold it (trackHolders): until one is, none is noted. */
+let tracking = false;
+
 /** Property.handler of an object's prototype, whose handlers its object has too. */
 const PROTO = -1;
 
@@ -125,7 +128,64 @@ export class Property {
     readonly name: string,
     public value: Value,
     public flags: number,
-  ) {}
+  ) {
+    // What a script stores has no flags, unlike the prototype and the constructor of every object.
+    if (tracking && flags === 0 && value instanceof Avm1Object && value.holders !== null) {
+      noteHolder(this, value, value.holders);
+    }
+  }
+}
+
+/** How many properties a tracked object remembers before it forgets those that hold it no more. */
+const HOLDERS = 8;
+
+/** From now on `o` remembers the properties it is stored in, for `dropped`. */
+export function trackHolders(o: Avm1Object): void {
+  tracking = true;
+  o.holders ??= [];
+}
+
+/** `value` was stored in `p`, one that already was there: an object that is tracked remembers it. */
+export function hold(p: Property, value: Value): void {
+  if (tracking && value instanceof Avm1Object && value.holders !== null) {
+    noteHolder(p, value, value.holders);
+  }
+}
+
+function noteHolder(p: Property, value: Avm1Object, holders: Property[]): void {
+  if (holders.includes(p)) {
+    return;
+  }
+
+  if (holders.length >= HOLDERS) {
+    // `p` is there from here on, so that none left of the rest is not one never stored.
+    const live = holders.filter((held) => held.value === value);
+    holders.splice(0, holders.length, ...live);
+  }
+
+  holders.push(p);
+}
+
+/** Stands in a tracked object's holders for a property deleted. */
+const DELETED = new Property("", undefined, 0);
+
+/** `p` was deleted, with the value it keeps. */
+function forgetHolder(p: Property): void {
+  const holders = p.value instanceof Avm1Object ? p.value.holders : null;
+  const i = holders === null ? -1 : holders.indexOf(p);
+  if (holders !== null && i >= 0) {
+    holders[i] = DELETED;
+  }
+}
+
+/**
+ * Whether tracked `o` was stored in properties and is in none of them now:
+ * each was set to something else, or deleted. One never stored is not
+ * dropped, nor one whose holder is itself out of reach, which nothing tells.
+ */
+export function dropped(o: Avm1Object): boolean {
+  const { holders } = o;
+  return holders !== null && holders.length > 0 && !holders.some((p) => p.value === o);
 }
 
 /** What `watch` keeps for a name. */
@@ -250,6 +310,8 @@ export class Avm1Object {
   display: DisplayNative | null = null;
   /** The event handlers it was given and not had deleted, by their bits (handlers.ts). */
   handlers = 0;
+  /** The properties it was stored in, some perhaps no longer its, where it is tracked (trackHolders). */
+  holders: Property[] | null = null;
 
   /** An object whose `__proto__` is `proto`, or without one. */
   constructor(proto?: Value) {
@@ -327,6 +389,7 @@ export class Avm1Object {
     const p = this.exact(name);
     if (p !== undefined) {
       p.value = value;
+      hold(p, value);
       p.flags = flags;
       p.get = null;
       p.set = null;
@@ -408,6 +471,10 @@ export class Avm1Object {
   }
 
   remove(p: Property): void {
+    if (tracking) {
+      forgetHolder(p);
+    }
+
     const elems = this.elems;
     if (elems !== null) {
       const i = elementIndex(p.name);
@@ -464,6 +531,7 @@ export class Avm1Object {
    */
   renew(p: Property, value: Value): void {
     p.value = value;
+    hold(p, value);
     p.flags = 0;
     p.get = null;
     p.set = null;
@@ -961,6 +1029,7 @@ function store(o: Avm1Object, name: string, value: Value, version: number, early
   // A value set over a builtin's shows it to every version; but adl's SWF 6 keeps bit 0x400.
   if ((own.flags & READ_ONLY) === 0) {
     own.value = value;
+    hold(own, value);
     own.flags &= version === 6 ? ~VERSION_BITS | 0x400 : ~VERSION_BITS;
     // Most sets give no handler, nor a prototype, which this tells without reading the name; up to
     // SWF 6 a set may spell it otherwise than its property.
@@ -1095,7 +1164,7 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
     while (i >= from && a.elems !== null) {
       const p = a.elems[i];
       if ((p.flags & DONT_DELETE) === 0) {
-        a.remove(p);
+        drop(a, p);
       }
 
       i--;
@@ -1111,7 +1180,7 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
     for (const p of [...a.props.values()]) {
       const index = elementIndex(p.name);
       if (index >= from && index <= i && (p.flags & DONT_DELETE) === 0) {
-        a.remove(p);
+        drop(a, p);
       }
     }
 
@@ -1121,9 +1190,15 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
   for (; i >= from; i--) {
     const p = a.props.get(String(i));
     if (p !== undefined && (p.flags & DONT_DELETE) === 0) {
-      a.remove(p);
+      drop(a, p);
     }
   }
+}
+
+/** An element deleted, which a host that follows the array's properties is told of. */
+function drop(a: Avm1Object, p: Property): void {
+  a.remove(p);
+  a.watchers?.changed?.(p.name);
 }
 
 /** An array's own `length`, as an int, converted as a SWF of `version` converts it. */
