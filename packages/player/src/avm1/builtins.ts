@@ -64,7 +64,6 @@ export class Builtins {
   private readonly button: FaceClass;
   private readonly video: FaceClass;
   private readonly xml: avm1.Avm1Function;
-  private readonly sharedObjects: { flush(version: number): void };
 
   constructor(
     private readonly movie: Avm1,
@@ -99,9 +98,7 @@ export class Builtins {
     this.selectionFace = selectionObject(realm, movie, version);
     g.define("Selection", this.selectionFace, avm1.DONT_ENUM);
     g.define("Color", colorClass(realm, movie), avm1.DONT_ENUM);
-    const sharedObjects = sharedObjectClass(this, movie);
-    this.sharedObjects = sharedObjects;
-    g.define("SharedObject", sharedObjects.constr, avm1.DONT_ENUM);
+    g.define("SharedObject", sharedObjectClass(this, movie.sharedObjects), avm1.DONT_ENUM);
     g.define("Sound", soundClass(realm, movie.media), avm1.DONT_ENUM);
     const xmlNodes = xmlNodeClass(realm);
     g.define("XMLNode", xmlNodes.constr, avm1.DONT_ENUM);
@@ -218,10 +215,5 @@ export class Builtins {
   get broadcastVersion(): number {
     const { version } = this.movie;
     return this.movie.builtins === this ? avm1.broadcastVersion(version) : this.late ? 8 : 6;
-  }
-
-  /** SharedObject writes what the scripts of its SWFs changed. */
-  saveSharedObjects(): void {
-    this.sharedObjects.flush(this.version);
   }
 }

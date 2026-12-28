@@ -793,10 +793,19 @@ Which set is it?
 - **Listeners** of `Key`, `Mouse`, `Stage` and `Selection` hear the
   player in both sets, the later set's first, whichever kind the main SWF
   is (traced for `Key` and `Selection`, the other two taken to be alike).
-- **`SharedObject.getLocal`** gives an object for each set, both of one
-  file. LocalConnection's names are common to both.
+- **`SharedObject`** has one object for a file, of the classes of the set
+  that asks for it first, so what SWFs of both kinds save in one file is
+  one save. (`getLocal` without a path names a file of each SWF's own.)
+  `flush`, `getSize` and `clear` of either set work on it, and write a
+  typed object by the name `registerClass` gave its class in their own
+  set. A class registered in both has a name in the last alone. What is
+  written as the movie closes has the names of the set that flushed the
+  object last, else of the one that asked for it first (not measured).
+  `getRemote` gives one object for a name, address and persistence.
 
-The page's scripting ("The page's scripting") sees the main SWF's set.
+The page's scripting ("The page's scripting") sees the main SWF's
+`_global`. A name it gives, and a class it asks about, is looked up there
+first and then in the other set.
 
 ### Array and String
 

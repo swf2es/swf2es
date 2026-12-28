@@ -177,6 +177,11 @@ const MIGRATED = new Uint8Array(0);
 
 /** An object getLocal made. */
 interface Entry {
+  /**
+   * The builtins whose class names its save has: those it was first asked
+   * for by, then those whose `flush` last wrote it (Flash Player 32).
+   */
+  set: Builtins;
   o: Obj;
   name: string;
   /** What it was last read or written as. */
@@ -199,42 +204,40 @@ interface Entry {
   refused: boolean;
 }
 
-/** `_global.SharedObject`, and what writes its objects changed since read or written, as a player goes. */
-export function sharedObjectClass(
-  set: Builtins,
-  host: SharedObjectHost,
-): {
-  constr: Obj;
-  flush(version: number): void;
-} {
-  const { realm } = set;
-  const proto = new avm1.Avm1Object(realm.objectProto);
-  const constr = realm.nativeClassOf(
-    proto,
-    (self) => self,
-    () => undefined,
-  );
-  const open = new Map<string, Entry>();
-  const entryOf = (self: Obj) => {
-    for (const entry of open.values()) {
+/**
+ * The objects a movie's scripts have open: one for each file and for each
+ * remote name, whichever set of builtins asks for it again, so that what
+ * SWFs of both kinds save in one file is one object's (Flash Player 32).
+ */
+export class OpenObjects {
+  readonly local = new Map<string, Entry>();
+  readonly remote = new Map<string, Obj>();
+
+  constructor(readonly host: SharedObjectHost) {}
+
+  entryOf(self: Obj): Entry | undefined {
+    for (const entry of this.local.values()) {
       if (entry.o === self) {
         return entry;
       }
     }
 
     return undefined;
-  };
+  }
+
+  /** The .sol file of `entry`'s data as it is now, its classes named as `set` names them. */
+  file(entry: Entry, v: number, set = entry.set, thrown?: Thrown): Uint8Array {
+    return serialize(set, this.host, entry.name, avm1.get(entry.o, "data", v), v, thrown);
+  }
+
   /** Whether a script changed an object's data since it was last read or written. */
-  const changed = (entry: Entry, v: number): boolean => {
+  changed(entry: Entry, v: number): boolean {
     try {
-      return !sameBytes(
-        serialize(set, host, entry.name, avm1.get(entry.o, "data", v), v),
-        entry.saved,
-      );
+      return !sameBytes(this.file(entry, v), entry.saved);
     } catch {
       return true;
     }
-  };
+  }
 
   /**
    * Reads an object's save into its data, unless it was read already. False where storage
@@ -242,7 +245,7 @@ export function sharedObjectClass(
    * seen the save: the save is then not to be written over or removed. Flash Player 32
    * starts such an object empty too, and leaves the file it cannot read.
    */
-  const readSave = (entry: Entry, v: number): boolean => {
+  readSave(entry: Entry, v: number): boolean {
     if (entry.unread === null) {
       return true;
     }
@@ -257,7 +260,7 @@ export function sharedObjectClass(
     // Bytes that are no save, Flash writes over.
     let read: ReturnType<typeof deserialize>;
     try {
-      read = stored && deserialize(set, stored, v);
+      read = stored && deserialize(entry.set, stored, v);
       entry.refused = false;
     } catch (error) {
       if (error === SCRIPT_DATE) {
@@ -268,7 +271,7 @@ export function sharedObjectClass(
       throw error;
     }
 
-    if (read && changed(entry, v)) {
+    if (read && this.changed(entry, v)) {
       return false;
     }
 
@@ -284,16 +287,16 @@ export function sharedObjectClass(
 
       // Before the typed objects' constructors run, so that one that stops the script leaves
       // the object holding all that was read, for a flush to write again.
-      entry.saved = serialize(set, host, entry.name, data, v);
+      entry.saved = this.file(entry, v);
       read.reader.construct();
-      entry.saved = serialize(set, host, entry.name, data, v);
+      entry.saved = this.file(entry, v);
     }
 
     return true;
-  };
+  }
 
-  /** `file` kept as `entry`'s save, false where it cannot be; `known`, whether the one there was read. */
-  const write = (entry: Entry, file: Uint8Array, known: boolean): boolean => {
+  /** `file`, of `set`'s names, kept as `entry`'s save, false where it cannot be; `known`, whether the one there was read. */
+  write(entry: Entry, file: Uint8Array, set: Builtins, known: boolean): boolean {
     if (file.length === 0) {
       return true;
     }
@@ -303,24 +306,62 @@ export function sharedObjectClass(
       return false;
     }
 
-    for (const [key, e] of open) {
+    const { storage } = this.host;
+    for (const [key, e] of this.local) {
       if (e === entry) {
         try {
-          host.storage.set(key, file);
+          storage.set(key, file);
         } catch {
           return false;
         }
 
-        dropAmf3(host.storage, key);
+        dropAmf3(storage, key);
         if (e.migrates) {
-          markMigrated(host.storage, key);
+          markMigrated(storage, key);
         }
       }
     }
 
     entry.saved = file;
+    entry.set = set;
     return true;
-  };
+  }
+
+  /**
+   * Flash wrote each open object as its SWF went: what a script changed since it was read or
+   * written. Never a removal: an object whose stored file could not be read starts empty.
+   */
+  flush(version: number): void {
+    const { storage } = this.host;
+    for (const [key, entry] of this.local) {
+      try {
+        const file = this.file(entry, version);
+        if (file.length && !sameBytes(file, entry.saved) && this.readSave(entry, version)) {
+          storage.set(key, file);
+          dropAmf3(storage, key);
+          if (entry.migrates) {
+            markMigrated(storage, key);
+          }
+
+          entry.saved = file;
+        }
+      } catch {
+        // One that cannot be written keeps the others from nothing.
+      }
+    }
+  }
+}
+
+/** `_global.SharedObject`, whose natives give and take the movie's `objects`. */
+export function sharedObjectClass(set: Builtins, objects: OpenObjects): Obj {
+  const { realm } = set;
+  const { host, local, remote } = objects;
+  const proto = new avm1.Avm1Object(realm.objectProto);
+  const constr = realm.nativeClassOf(
+    proto,
+    (self) => self,
+    () => undefined,
+  );
 
   const method = (name: string, f: avm1.Native) =>
     proto.define(name, realm.method(f), FIXED | avm1.VERSION_6);
@@ -370,17 +411,17 @@ export function sharedObjectClass(
       }
 
       const read = (entry: Entry): Value => {
-        readSave(entry, v);
+        objects.readSave(entry, v);
         if (!entry.refused) {
           return entry.o;
         }
 
         // Not kept: the next call reads the save again.
-        open.delete(key);
+        local.delete(key);
         return undefined;
       };
 
-      const known = open.get(key);
+      const known = local.get(key);
       if (known && (explicitPath || !known.byPath)) {
         return read(known);
       }
@@ -474,7 +515,7 @@ export function sharedObjectClass(
       // Asked for by its path before, and now by default for the first time.
       if (known) {
         known.byPath = false;
-        if (known.unread !== null || (known.saved.length === 0 && !changed(known, v))) {
+        if (known.unread !== null || (known.saved.length === 0 && !objects.changed(known, v))) {
           known.unread = find;
         }
 
@@ -487,6 +528,7 @@ export function sharedObjectClass(
       // Read-only, as Flash's: a script that sets it leaves the data as it was.
       o.define("data", data, avm1.DONT_DELETE | avm1.READ_ONLY);
       const entry: Entry = {
+        set,
         o,
         name,
         saved: serialize(set, host, name, data, v),
@@ -497,22 +539,31 @@ export function sharedObjectClass(
         refused: false,
       };
       // Open before its save is read, whose typed objects' constructors may ask for it.
-      open.set(key, entry);
+      local.set(key, entry);
       return read(entry);
     }),
     0,
   );
-  // An object that never connects, no server's here.
+  // An object that never connects, no server's here: the same each time for one name, address
+  // and persistence.
   constr.define(
     "getRemote",
-    realm.method((_, _args, v) => {
+    realm.method((_, args, v) => {
       if (host.net.offline) {
         return null;
+      }
+
+      const [name, address, persistence = false] = args;
+      const key = JSON.stringify([name, address, persistence].map((a) => avm1.stringOf(a, v)));
+      const known = remote.get(key);
+      if (known !== undefined) {
+        return known;
       }
 
       const o = new avm1.Avm1Object(avm1.get(constr, "prototype", v));
       avm1.nativeObjects.add(o);
       o.define("data", realm.newObject(v), avm1.DONT_DELETE | avm1.READ_ONLY);
+      remote.set(key, o);
       return o;
     }),
     0,
@@ -523,23 +574,23 @@ export function sharedObjectClass(
   // Written now: true, or false where storage refuses it, a full quota say, or where the save
   // there could not be read. Flash writes no empty one, and says it did.
   method("flush", (self, _, v) => {
-    const entry = entryOf(self);
+    const entry = objects.entryOf(self);
     if (!entry) {
       return undefined;
     }
 
-    const known = readSave(entry, v);
+    const known = objects.readSave(entry, v);
     // Data nested too deep to write fails as a refused write does.
     const thrown: Thrown = { error: null };
     let file: Uint8Array;
     try {
-      file = serialize(set, host, entry.name, avm1.get(self, "data", v), v, thrown);
+      file = objects.file(entry, v, set, thrown);
     } catch {
       return false;
     }
 
     // What a script threw meanwhile is thrown once the file is written.
-    const written = write(entry, file, known);
+    const written = objects.write(entry, file, set, known);
     if (thrown.error !== null) {
       throw thrown.error;
     }
@@ -548,13 +599,13 @@ export function sharedObjectClass(
   });
   // The file's size, header and all; 0 for none.
   method("getSize", (self, _, v) => {
-    const entry = entryOf(self);
+    const entry = objects.entryOf(self);
     if (!entry) {
       return undefined;
     }
 
     try {
-      return serialize(set, host, entry.name, avm1.get(self, "data", v), v).length;
+      return objects.file(entry, v, set).length;
     } catch {
       return 0;
     }
@@ -562,7 +613,7 @@ export function sharedObjectClass(
   // Every property of the data deleted, and the file with them, but for one never read: a
   // script that found no save may clear what it takes to be an old one.
   method("clear", (self, _, v) => {
-    const entry = entryOf(self);
+    const entry = objects.entryOf(self);
     const data = avm1.get(self, "data", v);
     if (data instanceof avm1.Avm1Object) {
       for (const key of avm1.keys(data, v)) {
@@ -570,7 +621,7 @@ export function sharedObjectClass(
       }
     }
 
-    for (const [key, e] of open) {
+    for (const [key, e] of local) {
       if (e === entry) {
         e.saved = new Uint8Array(0);
         e.byPath = false;
@@ -597,35 +648,7 @@ export function sharedObjectClass(
     method(name, stub);
   }
 
-  return {
-    constr,
-    // Flash wrote each open object as its SWF went: what a script changed since it was read or
-    // written. Never a removal: an object whose stored file could not be read starts empty.
-    flush(version) {
-      for (const [key, entry] of open) {
-        try {
-          const file = serialize(
-            set,
-            host,
-            entry.name,
-            avm1.get(entry.o, "data", version),
-            version,
-          );
-          if (file.length && !sameBytes(file, entry.saved) && readSave(entry, version)) {
-            host.storage.set(key, file);
-            dropAmf3(host.storage, key);
-            if (entry.migrates) {
-              markMigrated(host.storage, key);
-            }
-
-            entry.saved = file;
-          }
-        } catch {
-          // One that cannot be written keeps the others from nothing.
-        }
-      }
-    },
-  };
+  return constr;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

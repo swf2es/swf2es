@@ -379,13 +379,104 @@ test("the host gets the policy files that the SWFs of either set name", async ()
   assert.deepEqual(asked, ["file:///t/8.xml", "file:///t/6.xml"]);
 });
 
-test("each set has shared objects of its own", async () => {
-  const child = `so = SharedObject.getLocal("two"); _level0.go(this, _global);`;
+/** A host's storage, and what it keeps from one movie to the next. */
+function storageOf(kept = new Map<string, Uint8Array>()) {
+  return {
+    kept,
+    get: (key: string) => kept.get(key) ?? null,
+    set: (key: string, value: Uint8Array) => void kept.set(key, value),
+    remove: (key: string) => void kept.delete(key),
+  };
+}
+
+/** What the SWF 8 `main` and the SWF 6 `child` it loads trace of the file "save" they both open, and then gone. */
+async function saving(storage: ReturnType<typeof storageOf>, main = "", child = "") {
+  const open = `so = SharedObject.getLocal("save", "/"); trace(so.data.name + " " + so.data.score);`;
+  const p = await playSwf(movie(`${open} ${main} ${LOADS}`, 8), {
+    storage,
+    fetch: files({ "child.swf": movie(`${open} ${child}`, 6) }),
+  });
+  await settle(p);
+  p.player.destroy();
+  return take(p);
+}
+
+test("SWFs of both sets that save in one file keep each other's data", async () => {
+  const flushed = storageOf();
+  await saving(
+    flushed,
+    `onEnterFrame = function () { if (c.ready) { delete onEnterFrame; so.data.name = "Bo"; so.flush(); } };`,
+    `so.data.score = 5; so.flush(); ready = 1;`,
+  );
+  assert.deepEqual(await saving(flushed), ["Bo 5", "Bo 5"]);
+
+  // Nobody flushes: written as the movie closes.
+  const closed = storageOf();
+  await saving(closed, `so.data.name = "Bo";`, `so.data.score = 5;`);
+  assert.deepEqual(await saving(closed), ["Bo 5", "Bo 5"]);
+
+  // The one clears what the other wrote, and neither writes it back.
+  await saving(closed, "", `so.clear();`);
+  assert.deepEqual(closed.kept.size, 0);
+});
+
+test("a shared object is one for both sets, of the one that asks first", async () => {
+  const child = `get = function (n) { return SharedObject.getLocal(n, "/"); };
+    remote = function () { return SharedObject.getRemote("r", "rtmp://h/x", false); };
+    one = get("one"); one.data.c = "c"; two = get("two"); two.data.c = "c"; own = SharedObject.getLocal("one");
+    _level0.go(this, _global);`;
   const p = await two(
-    `go = function (c, g) { S6 = g; var so = SharedObject.getLocal("two");
-       trace("" + of(so, "SharedObject") + of(so.data, "Object") + of(c.so, "SharedObject") + of(c.so.data, "Object") + (so === c.so) + (so === SharedObject.getLocal("two")));
+    `one = SharedObject.getLocal("one", "/"); one.data.m = "m";
+     kinds = function (o) { return "" + of(o, "SharedObject") + of(o.data, "Object"); };
+     go = function (c, g) { S6 = g;
+       var two = SharedObject.getLocal("two", "/"); var six = S6.SharedObject.prototype;
+       trace(kinds(one) + (one === c.one) + " " + kinds(two) + (two === c.two));
+       trace(one.data.c + c.one.data.m + " " + (one.getSize() === six.getSize.call(one)) + " " + six.flush.call(one) + c.two.flush());
+       two.clear(); trace("cleared " + c.two.data.c + " " + c.two.getSize());
+       trace("own " + (SharedObject.getLocal("one") === c.own) + (c.own === c.one));
+       var r = SharedObject.getRemote("r", "rtmp://h/x"); r.data.q = 1;
+       trace("remote " + kinds(r) + (r === c.remote()) + c.remote().data.q
+         + (r === SharedObject.getRemote("r", "rtmp://h/y")) + (r === SharedObject.getRemote("r", "rtmp://h/x", true)));
+       S6.SharedObject.prototype.clear.call(r); trace("cleared " + r.data.q);
      }; ${LOADS}`,
     { "child.swf": movie(child, 6) },
   );
-  assert.deepEqual(take(p), ["8866falsetrue"]);
+  assert.deepEqual(take(p), [
+    "88true 66true",
+    "cm true truetrue",
+    "cleared undefined 0",
+    "own falsefalse",
+    "remote 88true1falsefalse",
+    "cleared undefined",
+  ]);
+});
+
+test("a save names the classes registered in the set whose method writes it, a class in the last alone", async () => {
+  const p = await two(
+    `K8 = function () {}; Object.registerClass("T8", K8); so = SharedObject.getLocal("one", "/");
+     go = function (c, g) {
+       sizes = function (o) { so.data.x = o; return so.getSize() + " " + g.SharedObject.prototype.getSize.call(so); };
+       trace(sizes({})); trace(sizes(new K8())); trace(sizes(new c.K6()));
+       Object.registerClass("LongName8", c.K6); trace(sizes(new c.K6()));
+       g.Object.registerClass("VeryLongName6", K8); trace(sizes(new K8()));
+     }; ${LOADS}`,
+    {
+      "child.swf": movie(
+        `K6 = function () {}; Object.registerClass("Type6", K6); _level0.go(this, _global);`,
+        6,
+      ),
+    },
+  );
+  const lines = take(p).map((line) => line.split(" ").map(Number));
+  const plain = lines[0][0];
+  assert.deepEqual(
+    lines.map((sizes) => sizes.map((size) => size - plain)),
+    [
+      [0, 0],
+      ["T8".length + 2, 0],
+      [0, "Type6".length + 2],
+      ["LongName8".length + 2, 0],
+      [0, "VeryLongName6".length + 2],
+    ],
+  );
 });

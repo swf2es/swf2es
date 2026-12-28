@@ -108,6 +108,7 @@ import {
 import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";
+import { OpenObjects } from "./globals/SharedObject.js";
 import { ownStage, type StageHost } from "./globals/Stage.js";
 import { isDocument } from "./globals/XML.js";
 import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
@@ -487,6 +488,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   newInvalidBounds = false;
   /** NetConnection's connections, whose calls go at each frame's end. */
   readonly remoting = new Remoting(this);
+  /** The SharedObjects its scripts have open. */
+  readonly sharedObjects = new OpenObjects(this);
   /** Where the pointer last was, in the stage's coordinates (avm1/pointer.ts). */
   mouseX = 0;
   mouseY = 0;
@@ -1752,9 +1755,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** SharedObject writes what its scripts changed, as Flash did as a SWF closed: the page may be going. */
   saveSharedObjects(): void {
-    for (const set of this.sets) {
-      set.saveSharedObjects();
-    }
+    // By the rules of the later set, which tells names apart that differ in case.
+    this.sharedObjects.flush(this.sets[0]?.version ?? this.swfVersion);
   }
 
   /** The player gone: SharedObject writes what its scripts changed, as Flash did as a SWF closed. */

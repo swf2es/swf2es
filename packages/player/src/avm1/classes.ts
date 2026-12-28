@@ -5,6 +5,9 @@ import { avm1 } from "@swf2es/runtime";
 
 type Value = avm1.Value;
 
+/** The registry each constructor was last registered in, the one alone that has a name for it (Flash Player 32). */
+const registries = new WeakMap<avm1.Avm1Function, RegisteredClasses>();
+
 /**
  * The classes one set of builtins' Object.registerClass bound, by symbol
  * name, for the clips of the SWFs that have the set (Flash Player 32).
@@ -27,7 +30,7 @@ export class RegisteredClasses {
 
   /** The name Object.registerClass gave `constr`, as SharedObject's AMF0 types an object; null for none. */
   registeredName(constr: Value): string | null {
-    if (!(constr instanceof avm1.Avm1Function)) {
+    if (!(constr instanceof avm1.Avm1Function) || registries.get(constr) !== this) {
       return null;
     }
 
@@ -62,6 +65,7 @@ export class RegisteredClasses {
     const key = this.key(name);
     if (constr instanceof avm1.Avm1Function) {
       this.registered.set(key, constr);
+      registries.set(constr, this);
       this.spelled.set(key, { name, at: this.registrations++ });
     } else {
       this.registered.delete(key);
