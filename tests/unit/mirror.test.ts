@@ -29,6 +29,8 @@ const crossCutting: Record<string, string> = {
     "a field's default format and selection through TextField, TextFormat, textobjects.ts and text.ts",
   "playerglobal/flash/display/points.test.ts":
     "globalToLocal and localToGlobal from an AS3 script, apart from DisplayObject.test.ts",
+  "playerglobal/flash/display/boxes.test.ts":
+    "sizes, bounds and pixelBounds of nested turned objects from an AS3 script, apart from DisplayObject.test.ts",
   "playerglobal/flash/display/turns.test.ts":
     "scales, rotations and matrices from an AS3 script, apart from DisplayObject.test.ts",
   "playerglobal/flash/display/bitmaps.test.ts":
@@ -57,6 +59,8 @@ const crossCutting: Record<string, string> = {
     "bitmaps uploaded in part, whatever writes them: bitmap.ts, ops.ts, paints.ts and the renderer's textures",
   "class-constructors.test.ts":
     "one hidden class for a class's objects from compiled new, rt.construct, allocate, Event.clone and AMF",
+  "playerglobal/flash/geom/Matrix.test.ts":
+    "Matrix's invert and concat, which playerglobal has in AS3: as3/playerglobal/src/flash/geom/Matrix.as",
   "playerglobal/flash/utils/describeType.test.ts":
     "flash.utils.describeType, which playerglobal has in AS3: as3/playerglobal/src/flash/utils/describeType.as",
   "playerglobal/air-only.test.ts":

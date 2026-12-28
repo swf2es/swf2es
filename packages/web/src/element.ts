@@ -16,6 +16,8 @@ import {
   type AirApplication,
   type AllowNetworking,
   Avm1,
+  type Avm1Movie,
+  avm1Controls,
   type ExternalInterfaceHost,
   type FileSystemHost,
   type FullScreenHost,
@@ -40,7 +42,6 @@ import {
   relativeUrls,
   scriptAccess,
 } from "./attributes.js";
-import { type Avm1Movie, avm1Controls } from "./avm1-scripting.js";
 import {
   captureHost,
   codegenForPlayer,
@@ -937,6 +938,7 @@ export class Swf2esPlayerElement extends ElementBase {
           allowNetworking: networking,
           onUncaught: (error) => this.#report(session, error),
           print: (line) => log("info", line),
+          warnings: configuration().avm1Warnings,
           // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
           fsCommand: (command, args, callers) => {
             if (callers.every(allows)) {
@@ -950,6 +952,7 @@ export class Swf2esPlayerElement extends ElementBase {
           externalInterface: this.#externalInterface(session, objectID, allows),
           storage: configuration().storage ?? undefined,
           sandboxType: session.air ? "application" : configuration().sandboxType,
+          loadPolicyFile: configuration().loadPolicyFile,
         });
       }
 
@@ -1156,6 +1159,7 @@ export class Swf2esPlayerElement extends ElementBase {
       parameters: parseFlashVars(attribute(this, "flashvars")),
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
+      avm1Warnings: configuration().avm1Warnings,
       memory: configuration().memory ?? null,
       storage: configuration().storage ?? undefined,
       sandboxType: session.air ? "application" : configuration().sandboxType,

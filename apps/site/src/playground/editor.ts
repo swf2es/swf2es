@@ -148,7 +148,7 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
       types.setValue(declarations ?? "");
       let movie = 'import("./scripting").ScriptedMovie';
       if (avm1) {
-        movie = 'import("./avm1-scripting").Avm1Movie';
+        movie = 'import("./page").Avm1Movie';
       } else if (declarations) {
         movie = 'import("./classes").Movie';
       }
@@ -161,8 +161,8 @@ export function scriptEditor(container: HTMLElement, base: string, run: () => vo
           declare const movie: ${movie};
           type MovieObject = import("./scripting").MovieObject;
           type MovieEvent = import("./scripting").MovieEvent;
-          type Avm1Clip = import("./avm1-scripting").Avm1Clip;
-          type Avm1Object = import("./avm1-scripting").Avm1Object;
+          type Avm1Clip = import("./page").Avm1Clip;
+          type Avm1Object = import("./page").Avm1Object;
           declare module "@swf2es/web" {
             export type ScriptedMovie = import("./scripting").ScriptedMovie;
           }

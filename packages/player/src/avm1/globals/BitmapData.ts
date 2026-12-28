@@ -212,8 +212,7 @@ function colorOf(o: Value): ColorTransformValues | null {
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
 
 /** `flash.display.BitmapData`. */
-export function bitmapDataClass(host: BitmapHost): Obj {
-  const realm = host.realm;
+export function bitmapDataClass(realm: avm1.Realm, host: BitmapHost): Obj {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -269,7 +268,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
   getter("height", (store) => store.height);
   getter("transparent", (store) => store.transparent);
   getter("rectangle", (store, v) =>
-    makeGeom(realm, "Rectangle", [0, 0, store.width, store.height], v),
+    makeGeom(realm.running, "Rectangle", [0, 0, store.width, store.height], v),
   );
 
   method(
@@ -414,7 +413,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
     }
 
     const g = generatedRect(store.width, store.height, r, f);
-    return makeGeom(realm, "Rectangle", [g.x, g.y, g.width, g.height], v);
+    return makeGeom(realm.running, "Rectangle", [g.x, g.y, g.width, g.height], v);
   });
   // AS3's operation, its errors numbers (adl): -4 for no rect, -5 for no filter object, -6 for a
   // glow, shadow or bevel into an opaque bitmap; a point that is none is (0, 0).
@@ -628,7 +627,7 @@ export function bitmapDataClass(host: BitmapHost): Obj {
       avm1.toNumber(args[1], v) >>> 0,
       !given(args, 2) || avm1.toBoolean(args[2], v),
     );
-    return makeGeom(realm, "Rectangle", [r.x, r.y, r.width, r.height], v);
+    return makeGeom(realm.running, "Rectangle", [r.x, r.y, r.width, r.height], v);
   });
   // compare's answers are its own: -1 for no argument, -2 for one that is no live BitmapData,
   // -3 and -4 for another width and height, 0 for the same pixels.

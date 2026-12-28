@@ -1462,6 +1462,112 @@ test("a button changes state under a still pointer, disabled goes up, and off th
   assert.equal(frames(), "frame, mouseOut b, rollOut b, frame");
 });
 
+/** ButtonClip's SWF: a square's clip on a frame of no label and one for each state, a clip more in the over one. */
+function buttonClip(abc: Uint8Array): Uint8Array {
+  const square = w.shape({
+    id: 1,
+    bounds: [0, 1600, 0, 1200],
+    fills: [0x3366cc],
+    paths: [
+      {
+        fill1: 1,
+        commands: [
+          { move: [0, 0] },
+          { line: [1600, 0] },
+          { line: [1600, 1200] },
+          { line: [0, 1200] },
+          { line: [0, 0] },
+        ],
+      },
+    ],
+  });
+  const clip = w.sprite(2, 4, [
+    w.place({ depth: 1, character: 1 }),
+    w.showFrame(),
+    w.frameLabel("_up"),
+    w.showFrame(),
+    w.frameLabel("_OVER"),
+    w.place({ depth: 2, character: 3 }),
+    w.showFrame(),
+    w.frameLabel("_down"),
+    w.remove(2),
+    w.showFrame(),
+    w.end(),
+  ]);
+  return w.swf({
+    width: 200,
+    height: 200,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.fileAttributes(true),
+      w.doAbc(abc, "ButtonClip"),
+      square,
+      w.sprite(3, 1, [w.showFrame(), w.end()]),
+      clip,
+      w.symbolClass([[0, "ButtonClip"]]),
+      w.place({ depth: 1, character: 2, name: "clip", matrix: { tx: 800, ty: 800 } }),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+test("a clip in buttonMode shows its frames labelled _up, _over and _down under the pointer", {
+  skip,
+}, async () => {
+  // As FP32 traced them: the frame there before the events, its script and the clip it places
+  // in the next frame.
+  const { at, leave, frames, player, scripting } = await buttonPointer("ButtonClip", buttonClip);
+  const { rt } = scripting;
+  const root = player.root.object;
+  const clip = player.root.children[0];
+  const set = (name: string, value: unknown) =>
+    rt.setProperty(clip.object, rt.publicName(name), value as never);
+  assert.equal(at(20, 20), "rollOver 3, mouseOver 3");
+  assert.equal(frames(), "frame, script 3 of 3, frame");
+  assert.equal(at(20, 20, 1), "mouseDown 4");
+  assert.equal(frames(), "frame, script 4 of 2, frame");
+  assert.equal(at(20, 20), "mouseUp 3");
+  assert.equal(at(120, 20), "mouseOut 2, rollOut 2");
+  assert.equal(frames(), "frame, script 2 of 2, frame");
+
+  // Pressed, off it, on it again, and let go off it.
+  at(20, 20);
+  at(20, 20, 1);
+  assert.equal(at(120, 20, 1), "mouseOut 3, rollOut 3");
+  assert.equal(at(20, 20, 1), "rollOver 4, mouseOver 4");
+  at(120, 20, 1);
+  assert.equal(at(120, 20), "");
+  assert.equal(frames(), "frame, script 2 of 2, frame");
+
+  // Pressed elsewhere and dragged on, it stays up until the release; a child
+  // under the pointer is no part of it; out of the player, the events come first.
+  at(120, 20, 1);
+  assert.equal(at(20, 20, 1), "rollOver 2, mouseOver 2");
+  assert.equal(at(20, 20), "mouseUp 3");
+  assert.equal(at(20, 70), "mouseOut 2, mouseOver child 2");
+  assert.equal(at(20, 70, 1), "mouseDown child 2");
+  assert.equal(at(20, 70), "mouseUp child 2");
+  at(20, 20);
+  assert.equal(leave(), "mouseOut 3, rollOut 3");
+  assert.equal(frames(), "frame, script 2 of 2, frame");
+
+  // Disabled, or in buttonMode no more, it stays where it is.
+  set("enabled", false);
+  assert.equal(at(24, 20), "rollOver 2, mouseOver 2");
+  set("enabled", true);
+  assert.equal(at(24, 20, 1), "mouseDown 4");
+  set("buttonMode", false);
+  assert.equal(at(24, 20), "mouseUp 4");
+  assert.equal(frames(), "frame, script 4 of 2, frame");
+
+  // Taken off the list from under the pointer, it hears its mouseOut and keeps its frame.
+  set("buttonMode", true);
+  rt.callProperty(root, rt.publicName("removeChild"), clip.object);
+  assert.equal(frames(), "frame, mouseOut 4, rollOut 4, frame");
+});
+
 test("a double click on an object whose doubleClickEnabled is true sends doubleClick for the second click", {
   skip,
 }, async () => {

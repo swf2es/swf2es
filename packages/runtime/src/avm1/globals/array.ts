@@ -18,6 +18,7 @@ import {
   DONT_DELETE,
   DONT_ENUM,
   growTo,
+  hold,
   invoke,
   lengthOf,
   type Native,
@@ -41,11 +42,12 @@ const NUMERIC = 16;
 const BUDGET_STEP = 1024;
 const BUDGET_MASK = BUDGET_STEP - 1;
 
-/** Charge `cost` work units against the realm's AVM1 script timeout budget. */
+/** Charge `cost` work units against the player's AVM1 script timeout budget. */
 function charge(realm: Realm, cost: number): void {
-  realm.budget -= cost;
-  if (realm.budget < 0) {
-    realm.timeout();
+  const { shared } = realm;
+  shared.budget -= cost;
+  if (shared.budget < 0) {
+    shared.timeout();
   }
 }
 
@@ -98,11 +100,14 @@ function setElement(a: Avm1Object, i: number, value: Value, version: number): vo
   } else {
     store(p, value);
   }
+
+  a.watchers?.changed?.(name);
 }
 
 function store(p: Property, value: Value): void {
   if ((p.flags & READ_ONLY) === 0) {
     p.value = value;
+    hold(p, value);
   }
 }
 
@@ -115,6 +120,7 @@ function deleteElement(a: Avm1Object, i: number): void {
     const p = elems[i];
     if ((p.flags & DONT_DELETE) === 0) {
       a.remove(p);
+      a.watchers?.changed?.(p.name);
     }
   }
 }
@@ -160,6 +166,8 @@ function setLength(a: Avm1Object, length: number, version: number): void {
   } else {
     p.value = length;
   }
+
+  a.watchers?.changed?.("length");
 }
 
 /** An index as slice and splice take one: from the end where negative, within 0 and `length`. */

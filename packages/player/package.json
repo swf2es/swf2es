@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player",
-  "version": "0.1.75",
+  "version": "0.1.76",
   "description": "Browser SWF player: display list, timeline, playerglobal and renderer adapters",
   "keywords": [
     "swf",
@@ -23,6 +23,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./avm1-testing": {
+      "types": "./dist/avm1/testing.d.ts",
+      "default": "./dist/avm1/testing.js"
     },
     "./as3-types": {
       "types": "./dist/as3/types.d.ts",

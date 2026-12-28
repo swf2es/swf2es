@@ -8,6 +8,7 @@ import {
   CONTENT,
   type Container,
   type DisplayObject,
+  MovieClip,
   pickWork,
   TextObject,
 } from "../display/display.js";
@@ -681,9 +682,13 @@ export class PointerInput implements Pointer {
    * with the sound for the change unless `sound` is false. A disabled one
    * is up whatever the pointer does over it, and one off the stage keeps
    * the state it had, down or over, until the pointer finds it again
-   * (Flash Player 32).
+   * (Flash Player 32). A clip in buttonMode shows the state's frame.
    */
   private buttonState(d: DisplayObject, state: ButtonState, sound = true): void {
+    if (d instanceof MovieClip && this.stage.encloses(d)) {
+      stateFrame(d, state);
+    }
+
     if (!(d instanceof ButtonObject) || !this.stage.encloses(d)) {
       return;
     }
@@ -731,11 +736,8 @@ export class PointerInput implements Pointer {
     }
 
     if (previous) {
-      // Off the stage, it hears no mouseOut, only its roll outs.
-      if (this.stage.encloses(previous)) {
-        this.send("mouseOut", previous, p, down, true, target);
-      }
-
+      // Off the stage, it hears its mouseOut itself, which bubbles no further than where it now is.
+      this.send("mouseOut", previous, p, down, true, target);
       for (let i = 0; i < leaving; i++) {
         if (left[i] !== this.stage) {
           this.send("rollOut", left[i], p, down, false, target);
@@ -829,6 +831,8 @@ export class PointerInput implements Pointer {
       if (pressed instanceof ButtonObject && pressed !== target && pressed.enabled) {
         pressed.releasedOutside();
         this.buttonState(pressed, "up", false);
+      } else if (pressed instanceof MovieClip && pressed !== target) {
+        this.buttonState(pressed, "up");
       }
 
       const url = this.pressedLink;
@@ -993,6 +997,26 @@ const FORCED: ReadonlyMap<string, Cursor> = new Map<string, Cursor>([
   ["hand", "grab"],
   ["ibeam", "text"],
 ]);
+
+/**
+ * `clip`, in buttonMode and enabled, stopped at its frame labelled `_up`,
+ * `_over` or `_down`, in any case, where it has one. Flash does so itself,
+ * whatever the clip's class makes of gotoAndStop: what the frame places is
+ * made, and its script runs, in the next frame (Flash Player 32).
+ */
+function stateFrame(clip: MovieClip, state: ButtonState): void {
+  const fields = clip.object as { $buttonMode?: boolean; $enabled?: boolean } | null;
+  if (!fields?.$buttonMode || fields.$enabled === false) {
+    return;
+  }
+
+  const name = `_${state}`;
+  const label = clip.timeline.gotoLabels.find((l) => l.name.toLowerCase() === name);
+  if (label) {
+    clip.playing = false;
+    clip.gotoFrame(label.frame, true);
+  }
+}
 
 /** Whether `d` is a button, or a sprite in buttonMode, whose hover Ruffle redraws for. */
 function buttonLike(d: DisplayObject | null): boolean {

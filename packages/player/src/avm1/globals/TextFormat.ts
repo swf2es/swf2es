@@ -142,7 +142,6 @@ const PARAMETERS: (keyof PartialFormat)[] = [
 
 /** What a TextFormat needs of the movie. */
 export interface TextFormatHost {
-  readonly realm: avm1.Realm;
   readonly deviceFonts?: DeviceFontProvider;
 }
 
@@ -162,8 +161,7 @@ function propertyValue(
 }
 
 /** `_global.TextFormat`. */
-export function textFormatClass(host: TextFormatHost): avm1.Avm1Function {
-  const realm = host.realm;
+export function textFormatClass(realm: avm1.Realm, host: TextFormatHost): avm1.Avm1Function {
   return realm.classOf(
     new avm1.Avm1Object(realm.objectProto),
     (self, args, version) => {
@@ -180,7 +178,7 @@ export function textFormatClass(host: TextFormatHost): avm1.Avm1Function {
 
       // An object of any class's native data is left as it is, one a first super() made too.
       if (!holdsNative(self)) {
-        initialize(host, self, format);
+        initialize(realm, host, self, format);
       }
 
       return self;
@@ -194,13 +192,18 @@ export function textFormatClass(host: TextFormatHost): avm1.Avm1Function {
  * getTextExtent of its own, listed, which a script may delete or replace
  * (Flash Player 32).
  */
-function initialize(host: TextFormatHost, self: Obj, format: PartialFormat): void {
+function initialize(
+  realm: avm1.Realm,
+  host: TextFormatHost,
+  self: Obj,
+  format: PartialFormat,
+): void {
   formats.set(self, format);
   avm1.nativeObjects.add(self);
-  fillPrototype(self.proto, (proto) => formatProperties(host.realm, proto));
+  fillPrototype(self.proto, (proto) => formatProperties(realm, proto));
   self.define(
     "getTextExtent",
-    host.realm.method((o, args, version) => {
+    realm.method((o, args, version) => {
       const own = formats.get(o);
       return own === undefined ? undefined : textExtent(own, args, version, host.deviceFonts);
     }),
@@ -231,9 +234,14 @@ function formatProperties(realm: avm1.Realm, proto: Obj): void {
 }
 
 /** A TextFormat of `format`, of prototype `proto`, as a field's methods make one. */
-export function newTextFormat(host: TextFormatHost, proto: Obj, format: PartialFormat): Obj {
+export function newTextFormat(
+  realm: avm1.Realm,
+  host: TextFormatHost,
+  proto: Obj,
+  format: PartialFormat,
+): Obj {
   const o = new avm1.Avm1Object(proto);
-  initialize(host, o, scriptFormat(format));
+  initialize(realm, host, o, scriptFormat(format));
   return o;
 }
 

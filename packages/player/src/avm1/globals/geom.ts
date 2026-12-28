@@ -7,8 +7,9 @@
 // where Ruffle works in floats and twips.
 import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { unscrolledOnStage, unscrolledToStage } from "../../display/bounds.js";
+import { pixelBox } from "../../display/bounds.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
+import { unitsAt, unitsMatrix } from "../../display/twips.js";
 import { integer } from "./fills.js";
 import {
   accessor,
@@ -23,12 +24,13 @@ import {
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
 
-/** What the classes read of the movie: its realm, its version, and the stage clips are on. */
+/** What the classes read of the movie: its version, and the stage clips are on. */
 export interface GeomHost {
-  readonly realm: avm1.Realm;
   readonly version: number;
   /** The stage, which a clip's concatenated matrix and pixel bounds are measured to. */
   stageOf(d: DisplayObject): DisplayObject | null;
+  /** The stage's quality, whose units both are in. */
+  readonly quality: string;
 }
 
 const num = avm1.toNumber;
@@ -158,15 +160,15 @@ function displayOf(o: Value): DisplayObject | null {
 
 /** `d`'s matrix as a new Matrix, in pixels. */
 function matrixObject(
-  host: GeomHost,
+  realm: avm1.Realm,
   m: { a: number; b: number; c: number; d: number; tx: number; ty: number },
   v: number,
 ): Value {
-  return makeGeom(host.realm, "Matrix", [m.a, m.b, m.c, m.d, m.tx, m.ty], v);
+  return makeGeom(realm, "Matrix", [m.a, m.b, m.c, m.d, m.tx, m.ty], v);
 }
 
-function colorObject(host: GeomHost, c: avm1.Value[] | null, v: number): Value {
-  return makeGeom(host.realm, "ColorTransform", c ?? [1, 1, 1, 1, 0, 0, 0, 0], v);
+function colorObject(realm: avm1.Realm, c: avm1.Value[] | null, v: number): Value {
+  return makeGeom(realm, "ColorTransform", c ?? [1, 1, 1, 1, 0, 0, 0, 0], v);
 }
 
 /** The low 16 bits of an int, signed, as a clip's colour transform keeps each value. */
@@ -260,8 +262,11 @@ function setDisplayColor(d: DisplayObject, color: Value): void {
   d.invalidate(TRANSFORM);
 }
 
-function transformClass(host: GeomHost): Obj {
-  const realm = host.realm;
+/**
+ * Transform: what its getters give is of the classes of the code that reads
+ * them, whichever set of builtins it is of itself (Flash Player 32).
+ */
+function transformClass(realm: avm1.Realm, host: GeomHost): Obj {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -285,7 +290,7 @@ function transformClass(host: GeomHost): Obj {
     "matrix",
     (self, _, v) => {
       const d = clip(self);
-      return d ? matrixObject(host, d.matrix, v) : undefined;
+      return d ? matrixObject(realm.running, d.matrix, v) : undefined;
     },
     (self, args, v) => {
       const d = clip(self);
@@ -302,7 +307,7 @@ function transformClass(host: GeomHost): Obj {
     "colorTransform",
     (self, _, v) => {
       const d = clip(self);
-      return d ? colorObject(host, colorArgs(d), v) : undefined;
+      return d ? colorObject(realm.running, colorArgs(d), v) : undefined;
     },
     (self, args) => {
       const d = clip(self);
@@ -319,7 +324,9 @@ function transformClass(host: GeomHost): Obj {
     "concatenatedMatrix",
     (self, _, v) => {
       const d = clip(self);
-      return d ? matrixObject(host, unscrolledToStage(d, host.stageOf(d)), v) : undefined;
+      return d
+        ? matrixObject(realm.running, unitsMatrix(d, host.stageOf(d), unitsAt(host.quality)), v)
+        : undefined;
     },
     null,
   );
@@ -356,7 +363,7 @@ function transformClass(host: GeomHost): Obj {
         ];
       }
 
-      return colorObject(host, c, v);
+      return colorObject(realm.running, c, v);
     },
     null,
   );
@@ -370,9 +377,8 @@ function transformClass(host: GeomHost): Obj {
         return undefined;
       }
 
-      const r = unscrolledOnStage(d, host.stageOf(d));
-      const values = r === null ? [0, 0, 0, 0] : [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin];
-      return makeGeom(realm, "Rectangle", values, v);
+      const r = pixelBox(d, host.stageOf(d), unitsAt(host.quality), false, false);
+      return makeGeom(realm.running, "Rectangle", [r.x, r.y, r.width, r.height], v);
     },
     null,
   );
@@ -380,8 +386,8 @@ function transformClass(host: GeomHost): Obj {
 }
 
 /** A clip's `transform`: a new Transform of it each read, as Flash gives one. */
-export function transformOf(host: GeomHost, face: Obj, v: number): Value {
-  return makeGeom(host.realm, "Transform", [face], v);
+export function transformOf(realm: avm1.Realm, face: Obj, v: number): Value {
+  return makeGeom(realm, "Transform", [face], v);
 }
 
 /** `clip.transform = t`: the matrix and colour transform of the clip `t` is a Transform of. */
@@ -402,8 +408,7 @@ export function assignTransform(d: DisplayObject, t: Value, v: number): void {
  * `_global.flash`, from SWF 8, with `geom`'s classes; `display` waits for
  * BitmapData. Its members are plain properties, as Flash's.
  */
-export function flashPackage(host: GeomHost): Obj {
-  const realm = host.realm;
+export function flashPackage(realm: avm1.Realm, host: GeomHost): Obj {
   const flash = new avm1.Avm1Object(realm.objectProto);
   const geom = new avm1.Avm1Object(realm.objectProto);
   const display = new avm1.Avm1Object(realm.objectProto);
@@ -413,7 +418,7 @@ export function flashPackage(host: GeomHost): Obj {
   geom.define("Rectangle", rectangleClass(realm), 0);
   geom.define("Matrix", matrixClass(realm), 0);
   geom.define("ColorTransform", colorTransformClass(realm), 0);
-  geom.define("Transform", transformClass(host), 0);
+  geom.define("Transform", transformClass(realm, host), 0);
   realm.global.define("flash", flash, avm1.DONT_ENUM | avm1.VERSION_8);
   return flash;
 }

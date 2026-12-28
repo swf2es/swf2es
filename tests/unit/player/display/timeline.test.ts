@@ -77,6 +77,33 @@ test("legacy fonts receive names, styles and character mappings after text has r
   assert.equal(placed.glyphs[1].font.em, 1024);
 });
 
+test("a field finds a font the SWF defines after it, as in Flash", () => {
+  const library = readLibrary(
+    readSwf(
+      w.swf({
+        version: 8,
+        width: 100,
+        height: 100,
+        frameCount: 1,
+        tags: [
+          w.editText(2, "A", 2000, 400, 0, { font: 1, fontHeight: 400 }),
+          w.editText(3, "A", 2000, 400, 0, { font: 9, fontHeight: 400 }),
+          w.font1(1, [{ char: "A", advance: 0, boxes: [[0, -700, 500, 0]] }]),
+          w.fontInfo(1, "Late", [65]),
+          w.showFrame(),
+          w.end(),
+        ],
+      }),
+    ),
+  );
+  const names = [2, 3].map((id) => {
+    const text = library.characters.get(id);
+    assert.ok(text?.type === "text");
+    return text.font === null ? null : text.font.name;
+  });
+  assert.deepEqual(names, ["Late", null]);
+});
+
 function movie(fill: number | w.BitmapFill): Uint8Array {
   return w.swf({
     width: 100,

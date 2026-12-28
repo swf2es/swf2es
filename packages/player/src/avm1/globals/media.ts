@@ -63,7 +63,7 @@ function deviceClass<T extends Device>(
   ) => void,
 ) {
   const { constr, proto } = placeholderClass(realm, []);
-  const objects = new Map<number, avm1.Avm1Object>();
+  const objects = capture.given[kind];
   const devices = () => {
     const { session } = capture;
     if (session.unprepared) {
@@ -93,7 +93,7 @@ function deviceClass<T extends Device>(
       }
 
       const object = realm.construct(constr, [], version) as avm1.Avm1Object;
-      const state = create(new Avm1Device(capture, object), device, index);
+      const state = create(new Avm1Device(capture, object, realm), device, index);
       states.set(object, state);
       objects.set(index, object);
 
@@ -290,6 +290,9 @@ export interface StreamConnections {
   streams(connection: avm1.Avm1Object): boolean;
 }
 
+/** Each stream's buffer, whichever set of builtins made it. */
+const buffers = new WeakMap<avm1.Avm1Object, { time: number }>();
+
 /**
  * `_global.NetStream`: what plays a stream from SWF 5, what publishes or
  * closes one from SWF 6, getInfo from SWF 10. Its properties read
@@ -303,7 +306,6 @@ export function netStreamClass(
   realm: avm1.Realm,
   connections: StreamConnections,
 ): avm1.Avm1Function {
-  const buffers = new WeakMap<avm1.Avm1Object, { time: number }>();
   const ofStream =
     (read: (buffer: { time: number }) => avm1.Value) =>
     (self: avm1.Avm1Object): avm1.Value => {

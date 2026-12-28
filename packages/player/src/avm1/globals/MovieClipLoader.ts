@@ -13,7 +13,6 @@ type Value = avm1.Value;
 
 /** What MovieClipLoader asks of the movie. */
 export interface LoaderHost {
-  readonly realm: avm1.Realm;
   /**
    * What a path from the code's target, or a display object's AVM1 object,
    * names; null for nothing.
@@ -47,8 +46,11 @@ function levelNumber(n: number): number {
 }
 
 /** `_global.MovieClipLoader`. */
-export function movieClipLoaderClass(host: LoaderHost, version: number): avm1.Avm1Function {
-  const realm = host.realm;
+export function movieClipLoaderClass(
+  realm: avm1.Realm,
+  host: LoaderHost,
+  version: number,
+): avm1.Avm1Function {
   const proto = new avm1.Avm1Object(realm.objectProto);
   // As SWF 7 sees AsBroadcaster's methods: a SWF 5 that reveals them finds them (adl).
   avm1.initializeBroadcaster(proto, realm, Math.max(version, 7));

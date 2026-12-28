@@ -3,13 +3,16 @@ import { avm1 } from "@swf2es/runtime";
 import { FileReference, type FileServices, type SelectedFile } from "../../files.js";
 import type { FetchRequest } from "../../hosts.js";
 import type { Avm1 } from "../avm1.js";
+import type { Builtins } from "../builtins.js";
 
 type Obj = avm1.Avm1Object;
 
-export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
-  const realm = movie.realm;
-  const version = movie.version;
-  const states = new WeakMap<Obj, FileReference>();
+/** Each object's dialogs and transfers, whichever set of builtins made it. */
+const states = new WeakMap<Obj, FileReference>();
+/** What a download or an upload sends: a string, which null and an empty one leave as it is. */
+const posted = new WeakMap<Obj, string>();
+
+export function fileReferenceClasses({ realm, version }: Builtins, movie: Avm1): avm1.Avm1Object {
   const services: FileServices = {
     host: movie.fileHost,
     signal: movie.fileLifetime.signal,
@@ -119,8 +122,6 @@ export function fileReferenceClasses(movie: Avm1): avm1.Avm1Object {
   metadata("modificationDate", (file) =>
     realm.construct(realm.Date.constr, [file.modificationDate], version),
   );
-  // What a download or an upload sends: a string, which null and an empty one leave as it is.
-  const posted = new WeakMap<Obj, string>();
   const postData = proto.define("postData", undefined, hidden);
   postData.get = realm.method((self) => posted.get(self as Obj));
   postData.set = realm.method((self, args, v) => {

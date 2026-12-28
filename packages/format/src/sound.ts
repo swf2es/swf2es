@@ -119,6 +119,7 @@ export function readSoundStreamHead(bytes: Uint8Array, tag: Tag): SoundStreamHea
   // The playback format is only a hint; the stream's own follows it.
   r.u8();
   const flags = r.u8();
+  // An MP3's LatencySeek comes last, and is left: Flash Player 32 plays alike whatever it says.
   return {
     format: flags >> 4,
     sampleRate: RATES[(flags >> 2) & 3],
@@ -132,6 +133,8 @@ export function readSoundStreamHead(bytes: Uint8Array, tag: Tag): SoundStreamHea
 export interface SoundStreamBlock {
   /** MP3's own count; null for the other formats, whose bytes tell it. */
   sampleCount: number | null;
+  /** The samples a stream that starts at this block skips, 0 but for MP3; below 0, none. */
+  seekSamples: number;
   data: Uint8Array;
 }
 
@@ -142,12 +145,18 @@ export function readSoundStreamBlock(
 ): SoundStreamBlock {
   const end = tag.offset + tag.length;
   if (format !== 2) {
-    return { sampleCount: null, data: bytes.subarray(tag.offset, end) };
+    return { sampleCount: null, seekSamples: 0, data: bytes.subarray(tag.offset, end) };
   }
 
   const r = new SwfReader(bytes, tag.offset, end);
   const sampleCount = r.u16();
-  return { sampleCount, data: bytes.subarray(Math.min(end, tag.offset + 4), end) };
+  // An empty block may leave it out.
+  const seekSamples = tag.length < 4 ? 0 : r.s16();
+  return {
+    sampleCount,
+    seekSamples,
+    data: bytes.subarray(Math.min(end, tag.offset + 4), end),
+  };
 }
 
 /**

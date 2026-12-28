@@ -461,3 +461,167 @@ onEnterFrame = function () { n++; if (n == 4) { holder.unloadMovie(); } };`),
     ],
   );
 });
+
+test("a loaded movie's Sounds stop with it though it removed or replaced their clips before, as in Flash", async () => {
+  // What the child does to the clip its sound plays on; the sound plays on until the child goes.
+  const before: Record<string, string> = {
+    replaced: 'createEmptyMovieClip("other", 1);',
+    removed: "inner.removeMovieClip();",
+    "in a clip replaced": 'createEmptyMovieClip("other", 2);',
+  };
+  for (const [name, source] of Object.entries(before)) {
+    const child = w.swf({
+      version: 8,
+      width: 20,
+      height: 20,
+      frameCount: 1,
+      tags: [
+        w.defineSound(1, { rate: 0, samples: TONE }, silence(TONE)),
+        w.exportAssets([[1, "loop"]]),
+        as1(`createEmptyMovieClip("inner", 1);
+createEmptyMovieClip("box", 2).createEmptyMovieClip("deep", 1);
+var s = new Sound(${name.startsWith("in ") ? "box.deep" : "inner"});
+s.attachSound("loop");
+s.start();
+${source}`),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+    // Two of it, one of which goes: the other's sound plays to its end.
+    const parent = w.swf({
+      version: 8,
+      width: 20,
+      height: 20,
+      frameCount: 1,
+      tags: [
+        as1(`createEmptyMovieClip("a", 1).loadMovie("child.swf");
+createEmptyMovieClip("b", 2).loadMovie("child.swf");
+var n = 0;
+onEnterFrame = function () {
+  n++;
+  if (n == 5) a.removeMovieClip();
+};`),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+    const { log } = await play(parent, 9, files({ "child.swf": child }));
+    assert.deepEqual(
+      log.filter((entry) => entry[1] !== "mix").map((entry) => entry.slice(0, 3)),
+      [
+        [2, "play", 0],
+        [2, "play", 1],
+        // The first clip's, whose load came after the second's.
+        [6, "stop", 1],
+      ],
+      name,
+    );
+  }
+});
+
+/** A one-frame SWF of `version` that runs `source`, with the exported beep, `tags` before it. */
+function beepSwf(version: number, source: string, tags: Uint8Array[] = []): Uint8Array {
+  return w.swf({
+    version,
+    width: 20,
+    height: 20,
+    frameRate: 24,
+    frameCount: 1,
+    tags: [
+      w.defineSound(1, { rate: 0, samples: BEEP }, silence(BEEP)),
+      w.exportAssets([[1, "beep"]]),
+      ...tags,
+      w.doAction([...script(source, version)(flashAssembler()).end().bytes()]),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** `made(i, who)`: a Sound of its own clip `i`, playing the beep, that tells its end as `who`. */
+const MADE = `function done() { trace(this.who); }
+function made(i, who) {
+  var q = new Sound(_root.createEmptyMovieClip("c" + i, i));
+  q.attachSound("beep");
+  q.who = who;
+  q.onSoundComplete = done;
+  q.start();
+  return q;
+}
+`;
+
+/** What the SWF traced in its first frames, without their numbers. */
+const heard = async (swf: Uint8Array, fetch?: Avm1Options["fetch"]) =>
+  (await play(swf, 8, fetch)).lines.map((line) => line.slice(line.indexOf(" ") + 1));
+
+test("a Sound stored and in no property any more hears no end, as Flash has freed it", async () => {
+  const kept = `made(1, "never stored");
+cycle = made(2, "in a cycle of its own"); cycle.self = cycle; cycle = null;
+a = made(3, "in another variable"); b = a; a = null;
+o = {}; o["x"] = made(4, "replaced"); o["x"] = made(5, "in its place");
+c1.s = made(6, "on a clip");
+list = [made(7, "in a slice")]; copy = list.slice(0); list.pop();
+function closed() { var s = made(8, "in a closure"); get = function () { return s; }; }
+closed();`;
+  const lost = `v = made(11, "set to null"); v = null;
+d = made(12, "deleted"); delete d;
+p = [made(13, "popped")]; p.pop();
+h = [made(14, "shifted")]; h.shift();
+c11.s = made(15, "on a clip, replaced"); c11.s = null;
+o = {};
+for (var i = 0; i < 20; i++) { o["y" + i] = made(16, "often"); o["y" + i] = null; }`;
+  // As Flash Player 32 has each told, though not in its order, the last started first.
+  for (const version of [7, 8]) {
+    assert.deepEqual(
+      await heard(beepSwf(version, MADE + kept)),
+      [
+        "never stored",
+        "in a cycle of its own",
+        "in another variable",
+        "in its place",
+        "on a clip",
+        "in a slice",
+        "in a closure",
+      ],
+      `SWF ${version}`,
+    );
+  }
+
+  assert.deepEqual(await heard(beepSwf(8, MADE + lost)), []);
+});
+
+test("the sounds of SWFs before version 8 are eight at once among themselves, a later one's 32", async () => {
+  // Each count is Flash Player 32's.
+  const many = (n: number) => `${MADE}all = [];
+for (var i = 1; i <= ${n}; i++) { all.push(made(i, "x")); }`;
+  const counts: [string, Uint8Array, number][] = [
+    ["SWF 6", beepSwf(6, many(40)), 8],
+    ["SWF 7", beepSwf(7, many(40)), 8],
+    ["SWF 8", beepSwf(8, many(40)), 32],
+  ];
+  for (const [name, swf, count] of counts) {
+    assert.equal((await heard(swf)).length, count, name);
+  }
+
+  // Event sounds of a timeline hold some of the eight.
+  const timeline = Array.from({ length: 7 }, () => w.startSound(1));
+  assert.equal((await heard(beepSwf(6, many(3), timeline))).length, 1);
+
+  // A movie loaded: `mine` of the main one's play already, of `version` each.
+  const loaded = async (main: number, mine: number, child: number, its: number) =>
+    (
+      await heard(
+        beepSwf(
+          main,
+          `${many(mine)}
+_root.createEmptyMovieClip("h", 90).loadMovie("child.swf");`,
+        ),
+        files({ "child.swf": beepSwf(child, many(its)) }),
+      )
+    ).length;
+  assert.equal(await loaded(6, 5, 6, 7), 8);
+  assert.equal(await loaded(6, 8, 8, 5), 13);
+  assert.equal(await loaded(8, 10, 6, 10), 18);
+  assert.equal(await loaded(8, 28, 6, 10), 32);
+});

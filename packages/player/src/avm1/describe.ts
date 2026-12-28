@@ -34,26 +34,42 @@ export interface Avm1Type {
 const DEPTH = 255;
 
 /** How an object's class is kept on it, which `name` and `bases` tell. */
-const HIDDEN = new Set(["__proto__", "__constructor__", "constructor", "prototype"]);
+export const HIDDEN: ReadonlySet<string> = new Set([
+  "__proto__",
+  "__constructor__",
+  "constructor",
+  "prototype",
+]);
 
 /** A function's prototype, no getter called. */
 const prototypeOf = (fn: Obj, version: number) => fn.own("prototype", version)?.value;
 
 export class Reflection {
   constructor(
-    private readonly realm: avm1.Realm,
+    /** The movie's sets of builtins, the main SWF's first. */
+    private readonly realms: readonly avm1.Realm[],
     private readonly version: number,
   ) {}
 
   /**
    * Each function `_global` leads to through plain objects, the packages,
    * with its dotted name, and each such object, after what holds it. The
-   * first name of one with several is its name.
+   * first name of one with several is its name. The `_global` of each set in turn.
    */
   private walk(visit: (name: string, value: Obj) => void): void {
     const seen = new Set<Obj>();
+    for (const realm of this.realms) {
+      this.walkFrom(realm, seen, visit);
+    }
+  }
+
+  private walkFrom(
+    realm: avm1.Realm,
+    seen: Set<Obj>,
+    visit: (name: string, value: Obj) => void,
+  ): void {
     // Data on `_global`, such as a linked list, nests deeper than JavaScript's calls may.
-    const stack = [{ prefix: "", rest: this.realm.global.ownProperties().values() }];
+    const stack = [{ prefix: "", rest: realm.global.ownProperties().values() }];
     for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
       const { value: p } = top.rest.next();
       if (p === undefined) {
@@ -75,7 +91,7 @@ export class Reflection {
       const name = top.prefix + p.name;
       visit(name, value);
       // An instance of a class, a clip and an array hold data, not classes.
-      if (value.typeOf() === "object" && value.proto === this.realm.objectProto) {
+      if (value.typeOf() === "object" && value.proto === realm.objectProto) {
         stack.push({ prefix: `${name}.`, rest: value.ownProperties().values() });
       }
     }

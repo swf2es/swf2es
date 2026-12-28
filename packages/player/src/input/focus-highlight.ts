@@ -3,7 +3,7 @@
 // bounds on the stage, a button's hit area's, three screen pixels wide
 // inside them, over everything, margins and all.
 
-import { bounds, boundsIn, toStage } from "../display/bounds.js";
+import { bounds, toStage } from "../display/bounds.js";
 import { ButtonObject, Container, type DisplayObject, parentage } from "../display/display.js";
 import { CLEAN } from "../display/displayobject.js";
 import { concat, type Rect, transformRect } from "../display/geometry.js";
@@ -23,13 +23,9 @@ export function focusBounds(
   stage: DisplayObject | null,
 ): Rect {
   const area = d instanceof ButtonObject ? d.hitTestState : null;
-  if (!area) {
-    return boundsIn(d, target, stage, true, false);
-  }
-
-  const own = bounds(area, true) ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
+  const own = bounds(area ?? d, true) ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
   const up = target === d.parent ? d.placed : toStage(d, stage);
-  return transformRect(own, concat(area.placed, up));
+  return transformRect(own, area ? concat(area.placed, up) : up);
 }
 
 /**

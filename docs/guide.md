@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.75"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.76"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.75";
+import { configure } from "https://unpkg.com/swf2es@0.1.76";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -110,7 +110,7 @@ them with swfobject, add this line at the top of its `<head>`, before the
 page's own scripts:
 
 ```html title="index.html"
-<script src="https://unpkg.com/swf2es@0.1.75/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
 ```
 
 See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
@@ -121,7 +121,7 @@ for its options, iframes, and the scripts to use for more control.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.75`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.76`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -594,6 +594,17 @@ so you can change them while a SWF plays. A background worker's lines
 come through the same logger. An error thrown by your logger is reported
 on the page and doesn't stop the SWF.
 
+An exception that an ActionScript 1 or 2 SWF throws and nothing catches ends
+the script that threw it and is not an uncaught error: Flash Player says
+nothing about it. While you work on such a SWF, `avm1Warnings` writes it among
+the SWF's `trace()` output, as Flash's debug projector does. It takes effect
+at the next SWF:
+
+```js
+configure({ avm1Warnings: true });
+// Warning: Uncaught exception, no way
+```
+
 ### Sound and unmute
 
 Browsers hold sound until a click or keypress. The player shows a
@@ -714,7 +725,7 @@ unavailable for that movie.
 #### Turn it off
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.75";
+import { configure } from "https://unpkg.com/swf2es@0.1.76";
 
 configure({ stage3D: false });
 ```
@@ -766,7 +777,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.75/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.76/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -865,6 +876,7 @@ interface Configuration {
   loadingScreen?: boolean | LoadingScreenFactory;
   logLevel?: LogLevel | readonly LogLineLevel[];
   logger?: Logger | null;
+  avm1Warnings?: boolean;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -880,8 +892,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.75`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.75 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.76`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.76 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -939,7 +951,7 @@ decodes them, the SWF waiting meanwhile, and the console says so.
 Add this line at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.75/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
 ```
 
 - The page finds Flash Player 32 installed. Without that, a page that
@@ -970,7 +982,7 @@ Set `swf2esConfig` before the script. It takes `configure`'s options
     socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
   };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.75/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
 ```
 
 `plugin: false` leaves Flash's plug-in out, for a page whose scripts would
@@ -1008,9 +1020,9 @@ alone, add `crossorigin` to the tag. Elsewhere the tag does not need it.
 For more control, use the two scripts that the one above stands for:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.75/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.76/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.75";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.76";
 
   configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
   watchFlash();
@@ -1375,6 +1387,13 @@ const again = movie.create(Hero, "Bo");
 const list = movie.create("Array", hero, again);
 ```
 
+SWFs up to version 6 and SWFs from version 7 have separate `_global`s and
+classes, as in Flash Player, when a movie loads one of the other kind.
+`movie.global` is the main SWF's. A name you give to `movie.create` or
+`movie.hook` is looked up there first, then in the other `_global`;
+`movie.getDefinitionNames()` lists both, and `movie.describe()` knows the
+classes of both.
+
 A function on the timeline is not in `_global`. Pass its reference:
 `movie.create(movie.root.Hero)`. A name that is no function there throws an
 `Error`, as does an exception the constructor does not catch. The compiler
@@ -1730,9 +1749,13 @@ The handle has `player` and `scripting` once ready, `frames` played,
   time. A load whose server never answers holds the step until `stop()`.
 - `frames` ends it at exactly that many stepped by hand; in real time it
   may play a few more, as each call plays every frame due to catch up.
+- `avm1`, `randomSeed` and `startDate` are for tests of ActionScript 1 and
+  2 SWFs (below).
 - `trace`, `onUncaught` and `onRefused` take a line, an error no script
   caught, and why a request or socket was refused: stdout, and stderr for
   the other two, by default; null for nowhere.
+- `avm1Warnings: true` traces what an ActionScript 1 or 2 SWF throws and
+  nothing catches ("Logging"), which ends its script silently by default.
 - `externalInterface` takes an `ExternalInterfaceHost`; without one,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;
@@ -1769,6 +1792,155 @@ hold grow.
 
 What a SWF loads into an `ApplicationDomain` it keeps stays, as in Flash:
 content that loads new SWFs into one for days grows with them.
+
+### Test an ActionScript 1 or 2 SWF
+
+With the `avm1` option, `playInNode` calls you with the SWF's scripting
+before any of its scripts run. It is the web's `Avm1Movie` ("ActionScript 1
+and 2" above), with hooks that wait for their function, snapshots, and a
+call before and after each frame's scripts. This test hooks a function that
+the first frame defines, and presses a key:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Avm1TestMovie, playInNode } from "@swf2es/player-hosts/node-play";
+
+test("the A key attacks from where the pointer is", async () => {
+  const attacks: unknown[] = [];
+  const places: unknown[] = [];
+  let movie!: Avm1TestMovie;
+  const play = playInNode("movie.swf", {
+    manual: true, // frames play as step() asks, and time follows them
+    randomSeed: 1, // the same random numbers each run
+    startDate: Date.UTC(2008, 0, 1), // and the same date
+    avm1(m) {
+      movie = m;
+      // No hero is on stage yet.
+      m.hook("_root.hero", "attack", (call) => {
+        const before = m.snapshot(call.self);
+        const result = call.original(...call.args);
+        attacks.push([before?.values.energy, m.snapshot(call.self)?.values.energy]);
+        return result;
+      });
+      m.onFrame((tick) => {
+        places.push([tick.number, tick.time, m.snapshot("_root.hero")?.worldMatrix?.tx]);
+      });
+    },
+  });
+
+  await play.ready; // the first frame has played
+  play.player?.pointer?.handle("move", { x: 80, y: 10 });
+  play.player?.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  await play.step(); // the second
+
+  assert.deepEqual(attacks, [[10, 9]]);
+  assert.deepEqual(places, [
+    [0, 0, 20],
+    [1, 40, 80],
+  ]);
+  assert.deepEqual(movie.unattachedHooks(), []);
+  play.stop();
+  await play.exited; // rejects with an error that came after the last step
+});
+```
+
+**Hooks.** `movie.hook(target, name, hook)` works as on the web ("Hook a
+function" above), and does not throw where the function is missing: the hook
+is on it as soon as the SWF sets it, so a call in the same frame runs it.
+
+- A text that starts with `_root`, `_levelN` or `_global` is a path to a
+  clip or an object, and any other text a class's name. Where a movie has
+  SWFs of both kinds, up to version 6 and from 7, names in `_global` are
+  the main SWF's first, then the other's, whenever that SWF loads.
+- A class's name, `"game.Hero"`, stands for its instances, and with
+  `"static make"` as the function's name for the class itself. The path
+  `"_global.game.Hero"` is the class as an object, with its own functions
+  alone.
+- A hook on a path follows the path. If the clip is removed and made again,
+  or renamed, swapped or loaded into with `loadMovie`, the function
+  ActionScript finds there next is hooked. Of several clips with one name,
+  that is the lowest in depth. `_root.enemies.0` is the first element of an
+  array, whichever that is by then.
+- `movie.unattachedHooks()` lists the hooks that have never had a function,
+  as a misspelt name's: check that it is empty. Those you removed are not
+  in it.
+
+**Snapshots.** `movie.snapshot(target)` copies what a clip or an object is
+now, from a path or a reference such as `call.self`. It gives `null` where
+there is none. It calls no getter and runs nothing that waits to run, not
+even in a hook, so the SWF plays as it would without it. It holds:
+
+- `id`, a number of this clip alone. A clip removed and made again gets
+  another. One that `loadMovie` loads into keeps its own.
+- `path`, `parent` (the parent's `id`), `depth` and `frame`, as
+  ActionScript gives them.
+- `matrix` in its parent and `worldMatrix` on the stage, in pixels, as
+  Flash rounds them to twips.
+- `values`, its variables that hold a string, a number, a boolean, `null`
+  or `undefined`, with those of its class, and `skipped`, the others with
+  the reason: `"getter"`, `"function"`, `"object"` or `"movieclip"`. Take a
+  snapshot of an object by its own path. A clip's children are in neither.
+
+In a hook, take a snapshot rather than read through `call.self` or
+`movie.root`. Such a read first runs the scripts that wait: where a timer
+called the function, the frame's own scripts then run before the timer goes
+on.
+
+**Frames.** `movie.beforeFrame(listener)` calls you before a frame's scripts
+and timers, and `movie.onFrame(listener)` after them, whether anything is
+drawn or not. By hand, no script runs between frames but those that input
+or your own calls run; in real time short timers do too. Both give
+`{ number, time }`:
+
+- `number` is 0 for the first frame, which plays before `ready`, and `n` for
+  the frame that the `n`th step plays, after which `play.frames` is `n`.
+- `time` is what `getTimer()` gives as the frame's scripts start.
+
+**Input.** Deliver what frame `n` should see before the step that plays it,
+after `ready` or the step before, in the order it happened:
+`play.player.pointer.handle` and `play.player.keyboard.handle` run the SWF's
+handlers at once, which read the time of the frame to come. A
+`beforeFrame` listener may do the same. The first input a SWF can hear is
+the one after `ready`, for frame 1: any before is ignored, as no script
+listens yet. `pointer.post`, which players on a page use, keeps a move until
+the next `flush` or press, so a key would overtake it.
+
+**Errors.** An error that a hook throws, a failed assertion too, fails the
+test even where the SWF catches it in a `try`. So does one of a listener, or
+of a `movie.fn` function if no ActionScript catches it.
+
+- `ready` rejects with an error of the first frame's, and the movie ends.
+- `step()` rejects with an error of a frame it plays, once that frame has
+  ended, and plays none after. An error that comes between two steps rejects
+  the next, before it plays a frame.
+- An error after the last step rejects `exited`, and goes to `onUncaught`.
+  Await `exited` after `stop()`, as above, or the test passes over it.
+- The first error counts. The others go to `onUncaught` and the `uncaught`
+  event.
+- In real time each goes to `onUncaught` at once, and `exited` rejects with
+  the first as the movie ends.
+- What `call.original` throws, and the hook lets through, is no error of the
+  test's. An exception from another function of the SWF's that the hook calls
+  is.
+- A hook may call `play.stop()`. `call.original` then throws, which ends the
+  hook and fails nothing.
+
+**The same each run.** `manual: true` has the timers and `getTimer()` follow
+the frames. `randomSeed`, a whole number other than 0, sets what `random()`
+and `Math.random()` give. With `startDate`, `new Date()` is that date and
+what `getTimer()` gives. Its local time is that of the machine's time zone:
+set the `TZ` environment variable to have one everywhere.
+
+With all three, the SWF's scripts do the same each run, given the same input
+at the same frames, the same files and the same `storage`. Each step waits
+for what the SWF asked to load before it, and the answers come in the order
+it asked, whichever arrived first. What does not repeat:
+
+- What a socket brings. When it comes, and in how many pieces, is up to its
+  other end and the network. Pass a `socket` host of your own to decide it.
+- What a server answers differently each time. Pass a `fetch` of your own.
+- Anything in real time, where answers come as they arrive.
 
 ### Sandboxes and policy files
 
