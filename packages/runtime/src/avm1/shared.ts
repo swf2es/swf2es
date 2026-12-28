@@ -16,6 +16,8 @@ export const BUDGET = 100_000;
 export class Shared {
   /** Math.random's and RandomNumber's generator, one for both, as Flash's is. */
   readonly random = new FlashRandom();
+  /** What `new Date()` and `Date()` read, in ms since 1970: the real date, unless a host sets another. */
+  date: () => number = Date.now;
   /** The four registers outside DefineFunction2's own, which every activation shares. */
   readonly registers: Value[] = [undefined, undefined, undefined, undefined];
   /** By the regions of a block or a unit, the units of its SWF, which V.far runs. */

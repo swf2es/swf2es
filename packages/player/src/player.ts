@@ -209,7 +209,13 @@ export class Player {
       // Its first frame's actions, once its code is loaded.
       if (this.avm1) {
         this.avm1.frameRate = this.frameRate;
+        this.avm1.external.beforeFrame?.(this.avm1.timers.time);
+        if (this.stopped) {
+          return;
+        }
+
         await this.avm1.load(this.swf);
+        this.avm1.external.afterFrame?.();
         this.avm1.render();
       }
 
@@ -768,6 +774,11 @@ export class Player {
     embeddedVideosFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
     if (this.avm1 && !this.scripting) {
+      this.avm1.external.beforeFrame?.(this.avm1.timers.time);
+      if (this.stopped) {
+        return;
+      }
+
       // At the rate it plays at, which a host may have set (playInNode's fps).
       this.avm1.tick(this.frameRate);
       this.avm1Pointer?.frameEnded();

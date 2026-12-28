@@ -100,6 +100,8 @@ function setElement(a: Avm1Object, i: number, value: Value, version: number): vo
   } else {
     store(p, value);
   }
+
+  a.watchers?.changed?.(name);
 }
 
 function store(p: Property, value: Value): void {
@@ -118,6 +120,7 @@ function deleteElement(a: Avm1Object, i: number): void {
     const p = elems[i];
     if ((p.flags & DONT_DELETE) === 0) {
       a.remove(p);
+      a.watchers?.changed?.(p.name);
     }
   }
 }
@@ -163,6 +166,8 @@ function setLength(a: Avm1Object, length: number, version: number): void {
   } else {
     p.value = length;
   }
+
+  a.watchers?.changed?.("length");
 }
 
 /** An index as slice and splice take one: from the end where negative, within 0 and `length`. */

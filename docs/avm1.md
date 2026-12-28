@@ -2216,18 +2216,19 @@ children.
 ### The page's scripting
 
 `@swf2es/web`'s controls of an AVM1 movie (docs/guide.md, "ActionScript 1
-and 2") go through `Avm1.external`, each call in the root's activation as a
-timer's callback runs, at the main SWF's version, what it queued run after
-it. `construct` reads a dotted name from `_global` as code reads members
-and constructs as NewObject does; a name that the main SWF's `_global` does
-not lead to a function by is read from the other set's, as are a hook's
-and `definitions`' ("Two sets of builtins"). `new` of a class registered for a symbol
+and 2"), which the player has (`page.ts`), go through `Avm1.external`, each
+call in the root's activation as a timer's callback runs, at the main SWF's
+version, what it queued run after it. `construct` reads a dotted name from
+`_global` as code reads members and constructs as NewObject does; a name
+that the main SWF's `_global` does not lead to a function by is read from
+the other set's, as are a hook's and `definitions`' ("Two sets of
+builtins"). `new` of a class registered for a symbol
 makes an object with no clip (adl: `typeof` "object", `_x` undefined), so a
 page attaches the symbol.
 
 `newFunction` makes a native function with a `prototype`, as a SWF's
 functions have, and without a `length`, which AVM1's lack (adl). It takes
-`this` unboxed. The web package gives `this` to a JavaScript function as
+`this` unboxed. The controls give `this` to a JavaScript function as
 its own `this` and as `movie.self`: an arrow function has none, and an
 argument more would shift ActionScript's. `self` is right or null,
 never another call's: a page function runs to its end before another does,
@@ -2290,12 +2291,18 @@ whose hook is running: one the SWF wraps in another runs it once.
 
 To follow the names, each object the lookup passes has a `watchers` list,
 an empty one where the SWF has no watch on it, with a `changed` that `set`,
-`delete`, `addProperty`, an unload and a placed clip's class call. A set
-looks at `watchers` once as it is, so an object no hook follows pays for a
-delete's null check alone. Not followed are `ASSetPropFlags`, which can hide a function from
-a SWF's version or show it, and what an array's natives (`shift`, `push`,
-`length`) do to its elements; the next set of the name finds the function
-there then.
+`delete`, `addProperty`, an unload, a placed clip's class and Array's methods
+call. A set looks at `watchers` once as it is, so an object no hook follows
+pays for a delete's null check alone. Not followed is `ASSetPropFlags`, which
+can hide a function from a SWF's version or show it: the next set of the name
+finds what is there then.
+
+A hook follows an object by the names it looked up there alone, and
+`__proto__` where it went on past it, and only a change of one of those has it
+look again. A look leaves what it still follows as it is. So what a set costs
+goes by the hooks it concerns, however many there are: 400 functions of one
+clip, hooked before the frame that makes it, take three looks each, two as
+the clip comes and one as the function does.
 
 A name is looked up at the version of a clip's own SWF, and at the main
 one's for any other object, whose SWF is not known. The root holds its
@@ -2317,6 +2324,75 @@ that RangeError instead, and it is reported as its other errors are.
 name by walking `_global` through plain objects to a function with that
 prototype. An array's elements are data and are left out, wherever it
 keeps them.
+
+### A test's scripting
+
+`playInNode`'s `avm1` option (docs/guide.md, "Test an ActionScript 1 or 2
+SWF") gives a test the page's controls (`page.ts`) and more (`testing.ts`),
+before `Player.start`. The first frame is placed by then, unless the SWF
+imports from another, and its actions wait in the queue, which runs none
+until the movie is loaded: a variable the test sets is there as they run.
+
+A test's hook goes through the same `PageHooks`, with two differences.
+Where it finds no function it waits, following the names as any hook does.
+And a text may be a path to a clip or an object (`stored.ts`), whose steps
+find a clip's children as code does: its own property, then the lowest child
+of that name, then its prototypes. What a path finds changes with a child
+put, taken, renamed or moved as well, which its parent's `ChildNames`
+(`paths.ts`) are told of anyway: they tell the hooks in turn (`changed`),
+null where there are none, and `Avm1.made` does once a clip has its object. A
+level has no name and counts as a child "" of the stage. A hook on a path leaves what the path
+led to before, where a class's hook keeps the last class's instances. A
+variable on the path that refers to a clip is followed as it is set, not as
+the clip it refers to is made again.
+
+A hook by a class's name or a path from `_global`, the page's too, asks for
+`_global` at each look: the main SWF's and then the other set's ("Two sets
+of builtins"), for the first that leads to a function of the SWF's. It looks
+again (`ExternalCalls.realmsChanged`) as the second set is made and as level
+0 gets another SWF. A path in a test's snapshot starts the same way.
+
+A clip that `loadMovie` fills stays the same display object with the same
+object, emptied of its variables (`Avm1.empty`), so the hook finds the new
+SWF's function, and the snapshot's `id`, which goes by that object, stays.
+
+A snapshot (`snapshot.ts`) reads the stored properties, the matrices in
+twips (`twips.ts`) and the timeline itself, never through `callIn`, which
+runs the queue, nor through `get`, which calls getters, nor `ClipNative.get`,
+which marks a clip as given to a script and has it keep its path. What is
+hidden on the prototype of one of the player's classes is the player's and
+is left out; what the SWF put there is not.
+
+The calls around a frame are `ExternalCalls.beforeFrame` and `afterFrame`,
+which `Player.start` calls around the first frame's actions and
+`Player.tick` around each other's. On the frame clock a frame's duration
+passes after its actions, so the short timers due until the next frame fire
+before `afterFrame`, and input between two steps reads the next frame's
+time. No code of the SWF's runs between an `afterFrame` and the next
+`beforeFrame` then, but what input and the test's calls run; on a real clock
+the short timers do.
+
+Whatever ends a hook is an error of the test's, but for what its own
+`original` threw: ActionScript's exceptions, and that the movie has ended,
+which the hook may have asked for. It is told as it is thrown, before
+ActionScript can catch it. Where nothing does, it comes out again
+(`ExternalCalls.report`), and it may pass other hooks and listeners on its
+way: it is told once a turn, known by what was thrown first (`origin`),
+as a primitive comes back to the page in a new Error each time. One that a
+call of the test's own throws to it (`delivered`) is not told again by the
+next step.
+
+By hand, what the network brought is delivered in the order it was asked for
+(`loadsInOrder`, `repeat.ts`), each step having waited for all that was asked
+before it, and a response is told in reads of 8 KB, wherever the network cut
+it. A connection's events, which nothing asks for, come after the answers to
+what was asked before them.
+
+`randomSeed` seeds the generator that both sets of builtins have, and
+`startDate` replaces their `Shared.date`, which is `Date.now` otherwise
+(`repeat.ts`). It counts by
+`getTimer`'s own count, so a script that waits for the date to change, on a
+frame clock that stands still, ends as one that waits on `getTimer` does.
 
 ### The network: XML, LoadVars, loadVariables and XMLSocket
 

@@ -152,6 +152,11 @@ export class Timers {
     return Math.floor(this.movie.rt.shared.timers.now) + this.timeOffset;
   }
 
+  /** What getTime gives a script now, not counted as a call of it. */
+  get time(): number {
+    return Math.floor(this.now()) + this.timeOffset;
+  }
+
   /** Scripts start running: the script timeout counts from now. */
   begin(): void {
     this.heard.push(avm1.hear(this.movie.handlers.news));

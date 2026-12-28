@@ -7,6 +7,7 @@
 import { avm1 } from "@swf2es/runtime";
 import type {
   FetchHost,
+  FetchProgress,
   FetchPurpose,
   FetchRequest,
   FetchResult,
@@ -140,13 +141,20 @@ export function bytesFor(text: string, version: number): Uint8Array {
 }
 
 export class Avm1Net {
-  /** Host callbacks held for the next frame, in the order they came. */
-  private ready: (() => void)[] = [];
+  /** Host callbacks held for the next frame, in the order they came, each with its place among what was asked. */
+  private ready: { event: () => void; asked: number }[] = [];
+  /** How many requests, and events of no request, there have been. */
+  private count = 0;
   private readonly pending = new Set<Promise<void>>();
   private readonly stopped = new AbortController();
   /** The connections open, for destroy to close. */
   private readonly connections = new Set<SocketTransport>();
   private destroyed = false;
+  /**
+   * Whether what is held is delivered in the order it was asked for, and a
+   * response told in the same pieces however it came (RepeatOptions).
+   */
+  ordered = false;
 
   constructor(
     private readonly fetchHost: Fetch | null,
@@ -193,18 +201,31 @@ export class Avm1Net {
       return Promise.resolve(FAILED);
     }
 
+    const asked = this.count++;
     const told =
       pieces &&
       piecesOf({
-        open: (head, total) => this.defer(() => pieces.open(head, total)),
+        open: (head, total) => this.defer(() => pieces.open(head, total), asked),
         data: (chunk, loaded, total, last) =>
-          this.defer(() => pieces.data(chunk, loaded, total, last)),
+          this.defer(() => pieces.data(chunk, loaded, total, last), asked),
       });
+    let whole = false;
+    const progress: FetchProgress | undefined =
+      told && this.ordered
+        ? {
+            open: (head, total) => {
+              whole = true;
+              told.progress.open(head, total);
+            },
+            // Told once it is all in, in reads of one size, wherever the network cut it.
+            data: () => {},
+          }
+        : told?.progress;
     const outgoing: FetchRequest = { ...request, url: this.resolve(request.url), purpose };
     return (
       fetch
         ? fetchWhile(
-            (r: FetchRequest, s: AbortSignal) => fetch(r, s, told?.progress),
+            (r: FetchRequest, s: AbortSignal) => fetch(r, s, progress),
             outgoing,
             this.stopped.signal,
             signal,
@@ -212,6 +233,10 @@ export class Avm1Net {
         : Promise.reject()
     ).then(
       (result) => {
+        if (whole && result.bytes !== null) {
+          told?.progress.data(result.bytes);
+        }
+
         told?.end(result.bytes !== null);
         return result;
       },
@@ -227,9 +252,10 @@ export class Avm1Net {
    * nothing for one that fails.
    */
   after<T>(task: Promise<T>, deliver: (value: T) => void): void {
+    const asked = this.count++;
     this.track(
       task.then(
-        (value) => this.defer(() => deliver(value)),
+        (value) => this.defer(() => deliver(value), asked),
         () => {},
       ),
     );
@@ -348,9 +374,13 @@ export class Avm1Net {
   }
 
   /** The callbacks the host has made since the last call, to deliver now. */
-  take(): (() => void)[] {
-    const ready = this.ready;
+  take(): readonly { readonly event: () => void }[] {
+    const { ready } = this;
     this.ready = [];
+    if (this.ordered) {
+      ready.sort((a, b) => a.asked - b.asked);
+    }
+
     return ready;
   }
 
@@ -377,9 +407,10 @@ export class Avm1Net {
     }
   }
 
-  defer(event: () => void): void {
+  /** `event` held for the next frame: that of what was `asked` for as the count was so, else of its own. */
+  defer(event: () => void, asked = this.count++): void {
     if (!this.destroyed) {
-      this.ready.push(event);
+      this.ready.push({ event, asked });
     }
   }
 
