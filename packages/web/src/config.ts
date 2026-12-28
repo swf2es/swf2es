@@ -149,9 +149,11 @@ export interface Configuration {
    * for a page whose storage or consent policy wants that, and holds over
    * every element; an element's `cache="false"` keeps none for its own SWFs
    * alone. A browser that keeps no site data, or a database that fails or
-   * is slow to open, is no cache.
+   * is slow to open, is no cache. A ModuleCache of the embedder's own takes
+   * the page's place, as for a page without IndexedDB. What it answers is
+   * run, so it must be kept as safe as the page's own scripts.
    */
-  cache?: boolean | { maxBytes?: number };
+  cache?: boolean | { maxBytes?: number } | ModuleCache;
   /**
    * The API version the SWFs the element plays next run at, where an
    * element has no `apiversion` attribute: "latest", the default, sees
@@ -487,11 +489,19 @@ const CACHE_BYTES = 64 * 1024 * 1024;
  * by every player on the page, which starts opening its database when
  * first asked for. A player whose element says no (`allowed` false, its
  * `cache="false"`) gets none and leaves the database unmade, the others
- * keeping theirs.
+ * keeping theirs. A cache of the embedder's own is given as it is.
  */
 export function moduleCacheOptions(allowed: boolean): { moduleCache?: ModuleCache } {
   const cache = config.cache ?? true;
-  if (!allowed || cache === false || !hasIndexedDb()) {
+  if (!allowed || cache === false) {
+    return {};
+  }
+
+  if (typeof cache === "object" && "get" in cache) {
+    return { moduleCache: cache };
+  }
+
+  if (!hasIndexedDb()) {
     return {};
   }
 

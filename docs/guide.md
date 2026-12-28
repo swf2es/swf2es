@@ -234,6 +234,25 @@ The attribute is read when a movie loads. Only `"false"` means anything:
 `cache="true"` does not turn the cache back on where `configure` set it
 off.
 
+A page that has no IndexedDB, such as a sandboxed frame, can keep the modules
+somewhere else. Give `cache` an object with these methods (`@swf2es/player`'s
+`ModuleCache`):
+
+```js
+configure({
+  cache: {
+    async get(key) {}, // what put was given for the key, or undefined
+    async put(key, module) {}, // { module, log, lengths }: two strings, two numbers
+    async delete(key) {},
+  },
+});
+```
+
+A key names the compiler and all that a module depends on, so an entry of an
+older version is never asked for again. A method that fails counts as a miss,
+and the player compiles. What `get` answers is run, so keep it where nobody
+else can write.
+
 ### Custom ActionScript libraries
 
 `configure({ libraries: { builtin, playerglobal } })` takes URLs of
