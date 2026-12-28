@@ -320,6 +320,16 @@ function isHeaderFrame(bytes: Uint8Array, at: number, h: Header): boolean {
   return xing === "Xing" || xing === "Info" || tag(36) === "VBRI";
 }
 
+/** Where an MP3 starts: past what comes before its first frame, unless that is a tag; 0 for bytes with no frame. */
+export function mp3Start(bytes: Uint8Array): number {
+  if (header(bytes, 0) || id3Length(bytes, 0)) {
+    return 0;
+  }
+
+  const [at, first] = nextRun(bytes, 0, null);
+  return first ? at : 0;
+}
+
 /** The first frame's gapless metadata, without scanning and retaining every frame of a long sound. */
 export function mp3HeaderFrame(bytes: Uint8Array): [number, number] | null {
   const [at, first] = nextRun(bytes, 0, null);

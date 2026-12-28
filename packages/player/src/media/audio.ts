@@ -5,7 +5,7 @@
 // back.
 import type { Sound, SoundStreamBlock, SoundStreamHead } from "@swf2es/format";
 import { decodeAdpcm, NellymoserDecoder } from "@swf2es/native/audio";
-import { mp3HeaderFrame } from "./mp3.js";
+import { mp3HeaderFrame, mp3Start } from "./mp3.js";
 import { browserStream } from "./streaming-audio.js";
 
 /** Below Firefox's limit for a scheduled stop, 2^23 s, with room for the context's own clock. */
@@ -207,7 +207,9 @@ export function browserAudioHost(): AudioHost | null {
               : given;
       let buffer: AudioBuffer;
       if (source instanceof Uint8Array || source.format === 2) {
-        const data = (source instanceof Uint8Array ? source : source.data).slice();
+        // Firefox takes no MP3 with other bytes before its first frame, which Flash passes over.
+        const bytes = source instanceof Uint8Array ? source : source.data;
+        const data = bytes.slice(mp3Start(bytes));
         if (!(source instanceof Uint8Array)) {
           // SWF supplies the delay itself. Keep the header frame's silence,
           // without letting the browser trim it by Xing/LAME metadata too.

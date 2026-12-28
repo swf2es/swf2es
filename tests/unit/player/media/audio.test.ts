@@ -226,6 +226,12 @@ test("MP3 playback gives the browser the original file for its own gapless decod
     assert.ok(host);
     assert.equal((await host.decode(bytes)).durationMs, 250);
     assert.deepEqual(decoded, [new Uint8Array(bytes)]);
+
+    // Firefox refuses one with other bytes before its first frame, so it gets none.
+    const padded = new Uint8Array(417 + bytes.length);
+    padded.set(bytes, 417);
+    await host.decode(padded);
+    assert.deepEqual(decoded[1], new Uint8Array(bytes));
   } finally {
     if (previous) {
       Object.defineProperty(globalThis, "AudioContext", previous);
