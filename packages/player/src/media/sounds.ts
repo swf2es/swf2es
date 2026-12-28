@@ -896,7 +896,8 @@ const hasRun = (h: SoundHost, sound: TimelineSound): boolean =>
 
 /**
  * The timeline's sounds that have played their time are over, with the
- * frame: a NoMultiple may start one again, and AVM1 Sound's hears it.
+ * frame: a NoMultiple may start one again, and AVM1 Sound's hears it, of
+ * several the last started first (Flash Player 32).
  * Streams remain attached until the timeline passes their blocks: the
  * device finishing first must not restart one from a lagging frame.
  */
@@ -927,12 +928,17 @@ export function finishTimelineSounds(h: SoundHost): void {
     }
   }
 
-  for (const sound of ended) {
+  for (const sound of ended.reverse()) {
     sound.onEnd?.();
   }
 }
 
-/** Sound completions run with the next SWF frame, even if the device ended between frames. */
+/**
+ * Sound completions run with the next SWF frame, even if the device ended
+ * between frames: of those due with one frame the last started first,
+ * whichever ended first, though generated sounds are asked for their
+ * samples in the order they started (Flash Player 32).
+ */
 export function finishSounds(s: Scripting): void {
   finishTimelineSounds(soundHostOf(s));
   const active = channels.get(s);
@@ -940,15 +946,22 @@ export function finishSounds(s: Scripting): void {
     return;
   }
 
-  for (const channel of [...active]) {
+  const playing = [...active];
+  for (const channel of playing) {
     const state = channel.$channel as ChannelState;
-    if (state.stopped) {
+    if (!state.stopped) {
+      state.dynamic?.pump();
+    }
+  }
+
+  for (const channel of playing.reverse()) {
+    const state = channel.$channel as ChannelState;
+    if (state.stopped || !active.has(channel)) {
       continue;
     }
 
     if (state.dynamic) {
-      state.dynamic.pump();
-      if (state.stopped || !active.has(channel) || !state.dynamic.complete()) {
+      if (!state.dynamic.complete()) {
         continue;
       }
     } else {

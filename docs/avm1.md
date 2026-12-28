@@ -1910,7 +1910,8 @@ and not from the main movie's, which has none (adl).
 A Sound's transform is its clip's, which every sound under the clip
 plays by, or with no target the global one; the sounds it starts are the
 timeline's kind, held to the same 32 and stopped with them, StopSounds
-included, and `onSoundComplete` runs after the frame's actions. A loaded
+included, and `onSoundComplete` runs after the frame's actions, of
+several sounds over by one frame the last started first. A loaded
 movie's own sounds stop as the movie goes, removed, unloaded or replaced
 by another load, a movie it loaded going with it: a sound of its library
 a Sound plays on a clip of it never completes (adl), though the movie
