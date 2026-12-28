@@ -731,11 +731,8 @@ export class PointerInput implements Pointer {
     }
 
     if (previous) {
-      // Off the stage, it hears no mouseOut, only its roll outs.
-      if (this.stage.encloses(previous)) {
-        this.send("mouseOut", previous, p, down, true, target);
-      }
-
+      // Off the stage, it hears its mouseOut itself, which bubbles no further than where it now is.
+      this.send("mouseOut", previous, p, down, true, target);
       for (let i = 0; i < leaving; i++) {
         if (left[i] !== this.stage) {
           this.send("rollOut", left[i], p, down, false, target);

@@ -273,9 +273,10 @@ A mouse that stands still is picked for again at each frame's end, after
 its `exitFrame` and before its `render`, as Flash Player 32 does: an
 object a script moves, hides, disables or takes off the list from under
 it gets its outs, one that comes under it its overs, with no
-`mouseMove`, and the cursor follows. One taken off the list hears no
-`mouseOut`, only the `rollOut`s of the ancestors it had when the hover
-came, the root's too, as Flash sends them. Flash notices an object moved
+`mouseMove`, and the cursor follows. One taken off the list hears its
+`mouseOut`, which bubbles only to what it is still in, and the ancestors
+it had when the hover came, the root too, their `rollOut`s, as Flash
+Player 32 sends them. Flash notices an object moved
 in under the mouse a frame later than one moved out (its pick seems to
 go by where the last render drew it); the player notices both at once.
 Nor does Flash notice a text field that shrinks out from under a still
