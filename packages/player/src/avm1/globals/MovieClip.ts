@@ -1507,7 +1507,11 @@ export function movieClipClass(
   });
   method("startDrag", 0, (clip, args, version) => {
     const lockCenter = args.length > 0 && avm1.toBoolean(args[0], version);
-    const bounds = args.length > 4 ? args.slice(1, 5).map((a) => avm1.toNumber(a, version)) : null;
+    // One bound given bounds it, the others at 0; an undefined left alone does not (Flash Player 32).
+    const bounds =
+      args.length > 1 && args[1] !== undefined
+        ? [1, 2, 3, 4].map((i) => avm1.toNumber(args[i], version))
+        : null;
     movie.startDrag(clip, lockCenter, bounds);
     return undefined;
   });

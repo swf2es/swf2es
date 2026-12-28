@@ -1673,7 +1673,11 @@ true; these and `hitArea` are read as code reads them, a getter
 `addProperty` gave included.
 
 `startDrag` drags one clip at a time, its centre on the pointer where it
-locks it, within its bounds in the parent's space, at whole twips.
+locks it, within its bounds in the parent's space, at whole twips. The
+bounds are cut to whole pixels and taken either way round, and one the
+method is not given, or that is no number, is 0: `startDrag(true, 20)`
+keeps the clip from 0 to 20 across and at 0 down. Only an undefined left
+leaves it unbounded, where the action's counts as 0 too (Flash Player 32).
 `_xmouse` and `_ymouse` (Ruffle's `local_mouse_position`) go through the
 matrix from the clip's twips to the screen's pixels (`Avm1.pixelRatio` a
 stage pixel), whose translation a matrix keeps in whole screen pixels,

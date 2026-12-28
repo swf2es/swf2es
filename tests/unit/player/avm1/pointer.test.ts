@@ -662,3 +662,65 @@ test("_droptarget names a button's clip, nothing for a level's own art or behind
     movie.player.destroy();
   }
 });
+
+test("startDrag's bounds are whole pixels, 0 where it is given fewer, and none without a left", async () => {
+  // What each call lets a clip keep of -10000 and of 10000, a frame after it, as Flash Player 32
+  // traced it in SWFs 6 and 8.
+  const method: [string, string][] = [
+    ["", "-10000..10000 -10000..10000"],
+    ["7", "0..7 0..0"],
+    ["7, 9", "0..7 0..9"],
+    ["7, 9, 400", "7..400 0..9"],
+    ["7, 9, 400, 410", "7..400 9..410"],
+    ["400, 410, 7, 9, 60", "7..400 9..410"],
+    ["-7, -9, -4", "-7..-4 -9..0"],
+    ["undefined, 9, 400, 410", "-10000..10000 -10000..10000"],
+    ["7, undefined, 400, 410", "7..400 0..410"],
+    ["null", "0..0 0..0"],
+    ["true", "0..1 0..0"],
+    ["'7', 'a', 1/0, 410", "0..7 0..410"],
+    ["7.7, 9.77, 400.55, 410.99", "7..400 9..410"],
+    ["-7.7, -9.77, -4.4, -3.3", "-7..-4 -9..-3"],
+    ["7, 9, 107374183, 107374182", "-10000..7 9..10000"],
+  ];
+  const action: [string, string][] = [
+    ["7, 9, 400, 410", "7..400 9..410"],
+    ["undefined, 9, 400, 410", "0..400 9..410"],
+    ["-7.7, -9.77, -4.4, NaN", "-7..-4 -9..0"],
+  ];
+  const calls = [
+    ...method.map(([args]) => `m.startDrag(false${args && ", "}${args});`),
+    ...action.map(([args]) => `__op("StartDrag", ${args}, true, false, "m");`),
+  ];
+  const source = `
+    this.createEmptyMovieClip("m", 1);
+    var calls = [${calls.map((call) => `function () { ${call} }`).join(", ")}];
+    var step = 0;
+    var low = "";
+    function put(at) { m.stopDrag(); m._x = at; m._y = at; }
+    this.onEnterFrame = function () {
+      if (step % 2 == 1) { low = [m._x, m._y]; }
+      if (step > 0 && step % 2 == 0) { trace(low[0] + ".." + m._x + " " + low[1] + ".." + m._y); }
+      if (step == calls.length * 2) { this.onEnterFrame = null; return; }
+      put(step % 2 == 0 ? -10000 : 10000);
+      calls[Math.floor(step / 2)]();
+      step++;
+    };
+    stop();
+  `;
+  for (const version of [6, 8]) {
+    const movie = await play(source, {}, version);
+    try {
+      for (let i = 0; i <= calls.length * 2; i++) {
+        movie.player.tick();
+      }
+
+      assert.deepEqual(
+        take(movie),
+        [...method, ...action].map(([, kept]) => kept),
+      );
+    } finally {
+      movie.player.destroy();
+    }
+  }
+});

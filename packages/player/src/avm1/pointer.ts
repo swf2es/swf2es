@@ -79,9 +79,14 @@ export class Avm1Pointer implements Pointer {
     avm1.pointer = this;
   }
 
-  /** One drag at a time: a new one takes over from any other. */
+  /**
+   * One drag at a time: a new one takes over from any other. The bounds,
+   * left, top, right and bottom, are cut to whole pixels, what is no number
+   * to 0, and either way round.
+   */
   startDrag(target: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {
-    const [left, top, right, bottom] = bounds ?? [];
+    // Kept as 32 bits of twips, which a bound past them wraps round.
+    const [left, top, right, bottom] = (bounds ?? []).map((v) => (((v | 0) * 20) | 0) / 20);
     this.drag = {
       target,
       lockCenter,
