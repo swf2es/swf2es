@@ -1217,15 +1217,25 @@ if (group === "flash") {
       await takeOver("embed");
       await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
     };
+    /** That the movie keeps to its site's saves is written: later, it would outlast what clears them. */
+    const noted = () =>
+      until("a note of where its saves are", () =>
+        worker.evaluate(async () => {
+          const store = (await database()).transaction("saves").objectStore("saves");
+          return (await done(store.getAll())).includes("site");
+        }),
+      );
     await begin();
     await tell({ kind: "reads-saves" });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
+    await noted();
     // Read as it is asked whether it has.
     await begin();
     await playerFrame()?.evaluate(() => {
       (window as unknown as Taken).parting = ["reads-saves", "parted"];
     });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
+    await noted();
     // Data that was asked for with the cookies before it came is withheld after.
     await begin();
     const asking = ask({ url: `${here}/slow/vars.txt`, purpose: "data" });
