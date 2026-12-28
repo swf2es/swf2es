@@ -1686,8 +1686,21 @@ if (group === "flash") {
     await start(["server.test"], ["a".repeat(32)]);
     await says(popup, "Relay running for another extension");
     await start();
-    await says(popup, "Relay running");
+    await says(popup, "Relay running, 0 open");
     assert.equal(await popup.locator("code").isVisible(), false);
+    if (process.env.SHOTS) {
+      await popup.setViewportSize({ width: 320, height: 520 });
+      await popup.screenshot({ path: `${process.env.SHOTS}/connections.png` });
+    }
+
+    assert.equal(await popup.getByText("No app has asked for a server yet.").isVisible(), true);
+    const lines = () => {
+      const status = document.querySelector("#relay") as HTMLElement;
+      const height = status.offsetHeight;
+      status.textContent = "Relay running, 256 open";
+      return status.offsetHeight / height;
+    };
+    assert.equal(await popup.evaluate(lines), 1, "as many as the relay has are not in one line");
     await popup.close();
   });
   await test("a relay for another copy of the extension is not asked", async () => {
@@ -1709,10 +1722,15 @@ if (group === "flash") {
     await tells("pong");
     assert.deepEqual(sent, [{ text: "ping\0", size: 5 }]);
   });
-  await test("its socket closes with its page", async () => {
+  await test("its socket closes with its page, and the popup tells how many are open", async () => {
     assert.equal(clients.size, 1);
+    const popup = await connections();
+    await says(popup, "Relay running, 1 open");
+    assert.equal(await popup.getByText("No app has asked").isVisible(), false);
     await open("none");
     await left();
+    await says(popup, "Relay running, 0 open");
+    await popup.close();
   });
   await test("and with its player, where the page takes that away", async () => {
     await play("host=server.test&say=ping");

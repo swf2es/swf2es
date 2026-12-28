@@ -39,18 +39,18 @@ what a part is told by a less trusted one is checked again.
 The player talks to the frame over one MessagePort, and one more for each
 socket, and the frame to the worker by messages, a `chrome.runtime` port for
 each request to another site and each socket among them, closed with it. What
-the player says is a load, a save, a socket, and never who it is. The frame talks to the content script over another MessagePort, which
-that gives it with what the tag told, and only to have it fetch what is the
-page's: files of the page's own site, with its cookies, and the bytes a page
-made itself.
+the player says is a load, a save, a socket, and never who it is. The frame
+talks to the content script over another MessagePort, which that gives it with
+what the tag told, and only to have it fetch what is the page's: files of the
+page's own site, with its cookies, and the bytes a page made itself.
 
 The content script runs in the page's process, and a page may take over its
 own. So nothing of another site's goes that way:
 
 - **The worker answers a content script one question**: what of its page is
-  to be played. Saves, sockets, policy files and requests to other sites are for
-  the frame alone. The worker knows it by the address Chrome gives with each
-  message, and Chrome ends a process that names one it cannot have. (Its
+  to be played. Saves, sockets, policy files and requests to other sites are
+  for the frame alone. The worker knows it by the address Chrome gives with
+  each message, and Chrome ends a process that names one it cannot have. (Its
   origin would not do: it has none in a page whose sandbox took its origin
   away.)
 - **Whose page it is, the frame has from Chrome**: from the window above it
@@ -338,8 +338,9 @@ the worker opens one WebSocket to `ws://127.0.0.1:8390` for each, by
 `webSocketSocketHost`, as the web player does with a relay of its page's. That
 address is the only one the pages' Content-Security-Policy has for
 WebSockets, and the only one looked at. The popup tells whether the relay
-runs, and the command that starts it for this copy of the extension.
-`SecureSocket` is not supported.
+runs, by asking it, with how many connections it has open for this copy of the
+extension, or the command that starts it for that. `SecureSocket` is not
+supported.
 
 The relay reaches any public server it is told to, by the extension or by
 another program on the computer, which could do so without it

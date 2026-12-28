@@ -12,14 +12,19 @@ export interface Relay {
   isOurs: boolean;
   /** The names given it with --allow, the only ones on the local network it reaches. */
   allow: string[];
+  /** How many connections it has open for this copy. */
+  open: number;
 }
 
 /** The relay that runs now, or null. */
 export async function findRelay(): Promise<Relay | null> {
   try {
     const response = await fetch(`http://${RELAY}/`, { signal: AbortSignal.timeout(3000) });
-    const { relay, extensions, allow } = await response.json();
-    return relay === "swf2es" ? { isOurs: extensions.includes(chrome.runtime.id), allow } : null;
+    const { relay, extensions, allow, open } = await response.json();
+    const { id } = chrome.runtime;
+    return relay === "swf2es"
+      ? { isOurs: extensions.includes(id), allow, open: open?.[id] ?? 0 }
+      : null;
   } catch {
     // Nothing is there, or another program.
     return null;

@@ -8,7 +8,7 @@ async function showRelay(): Promise<void> {
   const status = find("#relay");
   status.textContent = relay
     ? relay.isOurs
-      ? "Relay running"
+      ? `Relay running, ${relay.open} open`
       : "Relay running for another extension"
     : "Relay not running";
   status.classList.toggle("on", relay?.isOurs === true);
@@ -17,6 +17,7 @@ async function showRelay(): Promise<void> {
 
 async function showServers(): Promise<void> {
   const answers = await readAnswers();
+  find("#none").hidden = answers.length > 0;
   find("ul").replaceChildren(
     ...answers.map((answer) => {
       const item = document.createElement("li");

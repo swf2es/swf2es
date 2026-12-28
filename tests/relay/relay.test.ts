@@ -254,8 +254,47 @@ test("it tells the extension that it is the relay, for whom and what it is kept 
     relay: "swf2es",
     extensions: [EXTENSION],
     allow: ["server.test"],
+    open: { [EXTENSION]: 0 },
   });
   assert.equal(response.headers.get("access-control-allow-origin"), null);
+});
+
+test("and how many connections it has open for each", async (t) => {
+  const target = await echo(t);
+  const other = "p".repeat(32);
+  const { port } = await relay(t, { allow: ["server.test"], extensions: [EXTENSION, other] });
+  const opens = async (...counts: number[]) => {
+    for (const end = Date.now() + 5000; ; ) {
+      const response = await fetch(`http://127.0.0.1:${port}/`);
+      const { open } = (await response.json()) as { open: Record<string, number> };
+      if (open[EXTENSION] === counts[0] && open[other] === counts[1]) {
+        return;
+      }
+
+      assert.ok(Date.now() < end, `${JSON.stringify(open)}, not ${counts}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  const connect = async (id: string) => {
+    const options = { headers: { origin: `chrome-extension://${id}` } } as unknown as string[];
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/server.test/${target.port}`, options);
+    await once(socket, "open");
+    return socket;
+  };
+
+  await opens(0, 0);
+  const sockets = [await connect(EXTENSION), await connect(EXTENSION), await connect(other)];
+  await opens(2, 1);
+  // One that is refused was never open.
+  assert.equal(await handshake(port, `/unknown.test/${target.port}`), 403);
+  await opens(2, 1);
+  sockets[0].close();
+  await opens(1, 1);
+  for (const client of target.clients) {
+    client.destroy();
+  }
+
+  await opens(0, 0);
 });
 
 test("the built file relays by itself, with nothing beside it", async (t) => {

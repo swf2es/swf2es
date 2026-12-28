@@ -39,8 +39,8 @@ Chrome lets extensions in if you say so, until that window is closed.
 Some Flash apps talk to a server of their own (`Socket`, `XMLSocket`), which a
 browser cannot reach for them. A [small relay](../relay/README.md) on your
 computer does it for the extension. **Connections** in the popup tells
-whether it runs, and has the command that starts it, with this copy's id in it,
-to run in a checkout:
+whether it runs and how many are open, and has the command that starts it, with
+this copy's id in it, to run in a checkout:
 
 ```sh
 pnpm --filter @swf2es/relay start --extension <id>

@@ -53,14 +53,18 @@ export function startRelay({
   const names = allow.map((name) => name.toLowerCase());
   const origins = extensions.map((id) => `chrome-extension://${id}`);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
-  let open = 0;
+  /** Made or being made, for all. */
+  let connections = 0;
+  /** Open now, by extension. */
+  const open = Object.fromEntries(extensions.map((id) => [id, 0]));
 
-  /** Where a request asks to go; throws a Refusal if it may not. */
+  /** Where a request asks to go, and for whom; throws a Refusal if it may not. */
   async function target(
     url: URL,
     origin: string | undefined,
-  ): Promise<{ host: string; port: number; address: string }> {
-    if (!origin || !origins.includes(origin)) {
+  ): Promise<{ extension: string; host: string; port: number; address: string }> {
+    const extension = extensions[origins.indexOf(origin ?? "")];
+    if (!extension) {
       throw new Refusal(403, `not from the swf2es extension but ${origin ?? "no origin"}`);
     }
 
@@ -82,15 +86,15 @@ export function startRelay({
       throw new Refusal(403, `${address} is a local address`);
     }
 
-    return { host, port: number, address };
+    return { extension, host, port: number, address };
   }
 
   const server = createServer((_request, response) => {
-    // How the extension knows it from another program on the port, and what it may ask of it. No
-    // page may read this, as no header here says so.
+    // How the extension knows it from another program on the port, what it may ask of it, and what
+    // its popup tells. No page may read this, as no header here says so.
     response
       .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ relay: "swf2es", extensions, allow: names }));
+      .end(JSON.stringify({ relay: "swf2es", extensions, allow: names, open }));
   });
 
   server.on("upgrade", async (request, client: Duplex, head) => {
@@ -108,7 +112,7 @@ export function startRelay({
       }
 
       to = await target(url, request.headers.origin);
-      if (open >= MOST) {
+      if (connections >= MOST) {
         throw new Refusal(503, "too many connections");
       }
     } catch (error) {
@@ -126,11 +130,11 @@ export function startRelay({
       return;
     }
 
-    open++;
+    connections++;
     const tcp = connect({ host: to.address, port: to.port, noDelay: true });
     const failed = (error: Error) => refuse(502, error.message);
     const gone = () => tcp.destroy();
-    tcp.once("close", () => open--);
+    tcp.once("close", () => connections--);
     tcp.once("error", failed);
     client.once("close", gone);
     tcp.once("connect", () => {
@@ -138,6 +142,8 @@ export function startRelay({
       tcp.on("error", () => {});
       sockets.handleUpgrade(request, client, head, (socket) => {
         client.off("close", gone);
+        open[to.extension]++;
+        tcp.once("close", () => open[to.extension]--);
         log(`open    ${to.host}:${to.port}`);
         const stream = createWebSocketStream(socket);
         stream.on("error", gone);
