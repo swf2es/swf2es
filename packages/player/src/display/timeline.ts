@@ -167,8 +167,8 @@ export interface SoundStream {
   blocks: SoundStreamBlock[];
   /** The block on each frame that has one, by frame. */
   byFrame: Map<number, number>;
-  /** The blocks as one sound and the sample each starts at, made when the stream first plays. */
-  sound?: { character: SoundCharacter; starts: number[] };
+  /** The blocks as one sound (streamSound), made when the stream first plays. */
+  sound?: { character: SoundCharacter; starts: number[]; entries: number[] };
 }
 
 /**
