@@ -1,4 +1,4 @@
-// The popup's part on online games: whether the relay runs, and the servers the user was asked about.
+// The popup's part on connections: whether the relay runs, and what the user was asked about.
 import { find } from "../shared/dom.ts";
 import { findRelay, relayCommand } from "../shared/relay.ts";
 import { forgetAnswer, readAnswers } from "../shared/servers.ts";
@@ -21,8 +21,10 @@ async function showServers(): Promise<void> {
     ...answers.map((answer) => {
       const item = document.createElement("li");
       const text = document.createElement("span");
-      const host = URL.parse(answer.page)?.host ?? answer.page;
-      text.textContent = `${answer.isAllowed ? "Allowed" : "Blocked"}: ${host} to ${answer.host}`;
+      // All that the answer holds for (shared/servers.ts).
+      const scope = document.createElement("small");
+      scope.textContent = `On ${answer.page}, files from ${answer.movies.join(" ")}`;
+      text.append(`${answer.isAllowed ? "Allowed" : "Blocked"}: ${answer.host}, any port`, scope);
       const forget = document.createElement("button");
       forget.type = "button";
       forget.className = "quiet";
@@ -37,7 +39,7 @@ async function showServers(): Promise<void> {
   );
 }
 
-export async function showGames(): Promise<void> {
+export async function showConnections(): Promise<void> {
   find("code").append(
     ...relayCommand()
       .split(" ")

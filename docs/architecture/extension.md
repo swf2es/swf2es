@@ -254,7 +254,9 @@ WebSockets, and the only one looked at. The popup tells whether the relay
 runs, and the command that starts it for this copy of the extension.
 `SecureSocket` is not supported.
 
-The relay reaches any public server it is told to, so before each socket the
+The relay reaches any public server it is told to, by the extension or by
+another program on the computer, which could do so without it
+([its README](../../apps/relay/README.md)). So before each socket the
 worker goes through these, and the SWF is told no more than that it failed:
 
 1. The host is a name or an address and nothing else, and the port none of
@@ -268,14 +270,17 @@ worker goes through these, and the SWF is told no more than that it failed:
 5. The user lets the SWF reach the host.
 
 The user is asked once for the page's site, the sites the SWF and those it
-loaded came from, and the host, on any port. That is in a window of the
+loaded came from, and the host, on any port. So an answer is for every movie on
+that site from the same places, and the question and the popup's list say so:
+a SWF's address changes with each version, and many use several ports of one
+server. The question comes in a window of the
 extension's own, which no page can cover, and where Allow works only after a
-moment, as a click or a key meant for the game may land there. Flash Player
+moment, as a click or a key meant for the movie may land there. Flash Player
 asked the server instead, for a policy file: here the user's answer stands in
 its place. One question is shown at a time; after a no, or a window closed,
 the page asks no more until it is loaded again. That window writes the answer
 itself, into an IndexedDB of the extension's own, where the popup lists it to
-be forgotten: the worker may have been stopped, and a game may have given up,
+be forgotten: the worker may have been stopped, and a movie may have given up,
 as an XMLSocket does after 20 seconds, but the next visit finds it. An
 incognito window asks for itself, and its answers go with it.
 
@@ -345,4 +350,4 @@ as several sites: `*.test` names this machine, and
 `--ip-address-space-overrides` has Chrome take some of its ports for public
 ones. Its SWFs are written byte by byte (`movies.ts`), but for one in AS3
 that ASC compiles in the oracle's container. Its sockets go through the relay
-itself, to a game server of the tests'.
+itself, to a server of the tests'.

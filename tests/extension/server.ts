@@ -184,7 +184,7 @@ const pages = ({
       .replace("VARS", location.search.slice(1)))</script>`,
   ],
   "socket-sandboxed": [
-    `<iframe sandbox="allow-scripts" src="/socket?host=game.test&amp;port=8340&amp;say=ping"></iframe>`,
+    `<iframe sandbox="allow-scripts" src="/socket?host=server.test&amp;port=8340&amp;say=ping"></iframe>`,
   ],
   // A page that lies in wait for the player's channel, by the frame's old name and by its element.
   hostile: [

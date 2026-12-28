@@ -32,7 +32,7 @@ export async function movieOrigin(sender: Sender, player: number): Promise<strin
   return origin === NOBODY ? null : origin;
 }
 
-/** Notes that the user did not let a game on a page reach a server. */
+/** Notes that the user did not let a movie on a page reach a server. */
 export async function noteRefusal(sender: Sender): Promise<void> {
   await chrome.storage.session.set({ [refusedKey(sender)]: true });
 }

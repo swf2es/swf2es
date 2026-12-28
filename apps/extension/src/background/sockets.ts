@@ -1,5 +1,5 @@
-// Games' TCP sockets, which a browser has none of, by the relay that the user runs. It connects to
-// whatever public server it is told, so the user is asked about each first, once for a game.
+// Movies' TCP sockets, which a browser has none of, by the relay that the user runs. It connects to
+// whatever public server it is told, so the user is asked about each first (shared/servers.ts).
 import { badPort } from "@swf2es/player-hosts/addresses";
 import { webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import { pieces } from "../shared/messages.ts";
@@ -43,7 +43,7 @@ async function ask(asked: Asked, port: number): Promise<void> {
 // One question at a time.
 let asking: Promise<unknown> = Promise.resolve();
 
-/** Whether the user lets this game reach the server, asked now if never before. */
+/** Whether the user lets these movies reach the server, asked now if never before. */
 function isAllowed(
   asked: Asked,
   port: number,
@@ -69,7 +69,7 @@ function isAllowed(
   return answer;
 }
 
-/** The host to connect to; throws a Refused unless the relay and the user let this game reach it. */
+/** The host to connect to; throws a Refused unless the relay and the user let these movies reach it. */
 async function judge(request: SocketRequest, sender: Sender, signal: AbortSignal): Promise<string> {
   const host = socketHost(request.host);
   const { port } = request;
@@ -77,9 +77,9 @@ async function judge(request: SocketRequest, sender: Sender, signal: AbortSignal
     throw new Refused("not a port");
   }
 
-  // Mail, shells and such: no game's.
+  // Mail, shells and such: no movie's.
   if (port < 1024 && badPort(port)) {
-    throw new Refused("not a port for games");
+    throw new Refused("not a port for SWFs");
   }
 
   // "null" is every sandboxed page's: one's answer would be all the others' too.
@@ -127,7 +127,7 @@ export function serveSockets(): void {
 
     port.onDisconnect.addListener(() => {
       gone.abort();
-      // What the game sent last still goes out, which this worker stays awake for.
+      // What the movie sent last still goes out, which this worker stays awake for.
       socket?.close();
     });
     port.onMessage.addListener(async (message: SocketRequest | string) => {

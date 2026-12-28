@@ -166,7 +166,7 @@ p:empty {
   display: none;
 }
 
-/* Online games: what most never need, closed at first. */
+/* Connections: what most never need, closed at first. */
 details {
   margin-top: 0.75rem;
   padding-top: 0.625rem;

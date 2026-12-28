@@ -25,24 +25,25 @@ plays what the page has until you leave it, and changes no switch.
 
 With Flash on, a site's Flash tags are played by swf2es even where the site
 has Ruffle, which leaves them alone once it finds a Flash plug-in. A change to
-what is played applies to pages loaded after it. What a SWF saves, a saved game
-above all, is kept as Flash kept it, up to a megabyte for a site; in an
-incognito window, where Chrome lets extensions in if you say so, until that
-window is closed.
+what is played applies to pages loaded after it. What a SWF saves is kept as
+Flash kept it, up to a megabyte for a site; in an incognito window, where
+Chrome lets extensions in if you say so, until that window is closed.
 
-## Online games
+## Connections
 
-A browser cannot reach a game's server by itself (`Socket`, `XMLSocket`). A
-[small relay](../relay/README.md) on your computer does it for the extension.
-**Online games** in the popup tells whether it runs, and has the command that
-starts it, with this copy's id in it, to run in a checkout:
+Some Flash apps talk to a server of their own (`Socket`, `XMLSocket`), which a
+browser cannot reach for them. A [small relay](../relay/README.md) on your
+computer does it for the extension. **Connections** in the popup tells
+whether it runs, and has the command that starts it, with this copy's id in it,
+to run in a checkout:
 
 ```sh
 pnpm --filter @swf2es/relay start --extension <id>
 ```
 
-The first time a game wants to reach a server, a window asks you. The answer
-holds for that game on that site, and the popup lists it, to be forgotten. A
+The first time an app wants to reach a server, a window asks you. The answer
+holds for all Flash on that site whose files come from the same places, and for
+every port of that server. The popup lists each answer, to be forgotten. A
 server on your own network is reached only if you name it to the relay too:
 `--allow <host>`, which then reaches no other but those you name.
 
@@ -92,7 +93,7 @@ starts and when that changes: `pnpm build` makes it.
 | `src/player` | in the frame: the player, sandboxed, and what stands around it |
 | `src/background` | loads from other sites, has sockets relayed, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
-| `src/popup` | the popup, and the window that asks about a game's server |
+| `src/popup` | the popup, and the window that asks about a server |
 | `static` | copied as it is: the manifest, the icon, the pages and their styles |
 | `build.ts` | puts it all together, with the browser build, by Rspack |
 

@@ -1,11 +1,13 @@
-// Which servers the user lets games reach, each answered once, kept as saves are.
+// Which servers the user lets movies reach, each answered once, kept as saves are. An answer is for
+// all on a site whose SWFs came from the same places, and for every port: neither a SWF's address,
+// which changes with each version, nor its ports, of which many use several, are part of it.
 import { database, done, written } from "./database.ts";
 
 /** Who asks for a server. */
 export interface Asked {
-  /** The site the game is on. */
+  /** The site they are on. */
   page: string;
-  /** Where its SWFs came from, in order. */
+  /** Where the SWFs came from, in order. */
   movies: string[];
   host: string;
 }

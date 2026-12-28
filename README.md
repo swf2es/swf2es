@@ -148,7 +148,7 @@ apps/
   extension/     a Chrome extension that plays the Flash on websites
   site/          the demo site on GitHub Pages
   desktop/       an Electron app that plays local SWFs (npm's @swf2es/desktop)
-  relay/         a local WebSocket relay for the sockets of games in the browser extension
+  relay/         a local WebSocket relay for the sockets of SWFs in the browser extension
 ```
 
 [docs/architecture.md](docs/architecture.md) explains how it works, and

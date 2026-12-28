@@ -1,4 +1,4 @@
-// The window that asks whether a game may reach a server (background/sockets.ts). It stores the
+// The window that asks whether a site's movies may reach a server (background/sockets.ts). It stores the
 // answer, which the worker reads once the window is closed.
 import { find } from "../shared/dom.ts";
 import { type Asked, writeAnswer } from "../shared/servers.ts";
@@ -16,7 +16,7 @@ const answer = async (isAllowed: boolean) => {
 };
 allow.addEventListener("click", () => answer(true));
 find("#block").addEventListener("click", () => answer(false));
-// Not at once: a click or a key meant for the game may land here as the window opens.
+// Not at once: a click or a key meant for the movie may land here as the window opens.
 setTimeout(() => {
   allow.disabled = false;
 }, 700);

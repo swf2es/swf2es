@@ -1,4 +1,4 @@
-// The relay that the user runs for games' sockets: apps/relay, on this computer.
+// The relay that the user runs for movies' sockets: apps/relay, on this computer.
 
 /** Where it listens. The manifest's Content-Security-Policy names it too. */
 export const RELAY = "127.0.0.1:8390";
