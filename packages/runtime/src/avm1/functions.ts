@@ -22,6 +22,7 @@ import {
   DONT_DELETE,
   DONT_ENUM,
   fold,
+  hold,
   type Property,
 } from "./objects.js";
 import type { Realm } from "./realm.js";
@@ -269,6 +270,7 @@ function defineParam(local: Avm1Object, name: string, value: Value, version: num
     local.add(name, value, 0);
   } else {
     p.value = value;
+    hold(p, value);
   }
 }
 

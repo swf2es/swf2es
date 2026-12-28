@@ -18,6 +18,7 @@ import {
   DONT_DELETE,
   DONT_ENUM,
   growTo,
+  hold,
   invoke,
   lengthOf,
   type Native,
@@ -103,6 +104,7 @@ function setElement(a: Avm1Object, i: number, value: Value, version: number): vo
 function store(p: Property, value: Value): void {
   if ((p.flags & READ_ONLY) === 0) {
     p.value = value;
+    hold(p, value);
   }
 }
 

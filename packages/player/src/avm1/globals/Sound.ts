@@ -133,6 +133,7 @@ export function soundClass(host: SoundClassHost): Obj {
         offset: 0,
         position: 0,
       });
+      avm1.trackHolders(self);
       return self;
     },
     () => undefined,
