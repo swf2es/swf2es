@@ -10,6 +10,14 @@ export { nativeMemory } from "@swf2es/native/memory";
 export { AIR_DEFINITIONS } from "./air-definitions.js";
 export { Avm1, type Avm1Options } from "./avm1/avm1.js";
 export type { Avm1Type } from "./avm1/describe.js";
+export {
+  type Avm1Call,
+  type Avm1Clip,
+  type Avm1Global,
+  type Avm1Movie,
+  type Avm1Object,
+  avm1Controls,
+} from "./avm1/page.js";
 export type { ImageDecoding } from "./bitmap/images.js";
 export { type Certificate, type CertificateName, MAX_CERTIFICATE_BYTES } from "./certificates.js";
 export {
@@ -104,6 +112,8 @@ export { type VideoPicture, VideoSource } from "./media/video.js";
 export { Player } from "./player.js";
 export { responseBytes } from "./responses.js";
 export type { FillTessellator } from "./scene/fills.js";
+/** For @swf2es/web alone, which scripts ActionScript 3 movies: from here, as a page's import map names it. */
+export * as scriptHandles from "./script-handles.js";
 export type { ApiVersionOption } from "./scripting/api-version.js";
 export {
   airLibrary,

@@ -1,7 +1,7 @@
 // Page access to an ActionScript 1 or 2 movie. Lookups use the movie's
 // original names, including custom variables and the _x and _y properties.
 // ActionScript that calls the page (fn, on, hook) gives it handles too.
-import type { Avm1, Avm1Type, Container } from "@swf2es/player";
+import type { Container } from "../display/display.js";
 import {
   argument,
   frameListeners,
@@ -10,7 +10,9 @@ import {
   returned,
   unwrap,
   type Value,
-} from "./script-handles.js";
+} from "../script-handles.js";
+import type { Avm1 } from "./avm1.js";
+import type { Avm1Type } from "./describe.js";
 
 /** An object of the movie by reference: an instance, a class, a package. Its members are the SWF's. */
 export interface Avm1Object {

@@ -1,14 +1,15 @@
 // Page access to one AS3 movie. Objects cross the boundary by handle.
 
-import { Container, type DisplayObject, MovieClip, type Scripting } from "@swf2es/player";
 import {
-  argument,
-  frameListeners,
-  handle,
-  returned,
-  unwrap,
-  type Value,
-} from "./script-handles.js";
+  Container,
+  type DisplayObject,
+  MovieClip,
+  type Scripting,
+  scriptHandles,
+} from "@swf2es/player";
+
+const { argument, frameListeners, handle, returned } = scriptHandles;
+type Value = scriptHandles.Value;
 
 /** A display object in one load. A missing child is undefined by property
  * and null by getChildByName. Only MovieClips have a playhead. */
@@ -303,7 +304,7 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
       }
 
       const self = b.targets.get(receiver) ?? null;
-      unwrap(b, args);
+      scriptHandles.unwrap(b, args);
       b.s.hostCalls++;
       try {
         return wrap(b.s.rt.callValue(f, self, args, null));
@@ -515,7 +516,7 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
           args: args.map((a) => wrap(a)),
           original(...next: unknown[]) {
             const now = active();
-            unwrap(now, next);
+            scriptHandles.unwrap(now, next);
             try {
               return wrap(proceed(next));
             } catch (error) {
@@ -567,7 +568,7 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
     },
     create<T>(name: string, ...args: unknown[]): T {
       const b = active();
-      unwrap(b, args);
+      scriptHandles.unwrap(b, args);
       const cls = lookup(name);
       // A lazy class initializer can call out to a page that unloads it.
       active();

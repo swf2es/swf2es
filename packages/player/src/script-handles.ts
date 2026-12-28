@@ -1,4 +1,5 @@
-// Page handles and frame subscriptions shared by the two ActionScript VMs.
+// Page handles and frame subscriptions, for the page's scripting of either
+// ActionScript VM (@swf2es/web).
 export type Value = string | number | boolean | null | undefined | object;
 
 export interface Handles {
