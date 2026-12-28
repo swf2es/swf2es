@@ -1,5 +1,5 @@
 import { avm2 } from "@swf2es/runtime";
-import type { VideoObject } from "../../../display/display.js";
+import { CONTENT, type VideoObject } from "../../../display/display.js";
 import { attachCamera } from "../../../media/camera.js";
 import type { Scripting } from "../../../scripting.js";
 
@@ -27,6 +27,8 @@ export function videoNatives(s: Scripting): avm2.Natives {
       if (w > 0 && h > 0 && !this.$display.character) {
         this.$display.boxWidth = w;
         this.$display.boxHeight = h;
+        // A script may have put it in a container, and measured that, before it called super.
+        this.$display.invalidate(CONTENT);
       }
     }
 
