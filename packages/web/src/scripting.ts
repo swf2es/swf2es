@@ -226,7 +226,13 @@ export function movieControls(s: Scripting, root: DisplayObject): ScriptedMovie 
   // A page may keep a handle or unsubscribe function indefinitely. Detach
   // both directions together so neither can keep an unloaded VM alive.
   let live: Bindings | null = bindings(s);
-  const frames = frameListeners(() => live?.s);
+  const frames = frameListeners((notify) => {
+    if (live) {
+      live.s.afterFrame = notify;
+    }
+
+    return live !== null;
+  });
 
   function active(): Bindings {
     if (!live || live.s.destroyed) {

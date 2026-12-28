@@ -1,0 +1,823 @@
+// A test's scripting of an ActionScript 1 or 2 SWF in node (playInNode's
+// avm1, randomSeed and startDate): hooks added before the first frame that
+// wait for their functions, snapshots that change nothing, the calls before
+// and after each frame, input between them, the errors a test is told of,
+// and runs that repeat.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import {
+  type Avm1Call,
+  type Avm1Snapshot,
+  type Avm1TestMovie,
+  type NodePlayer,
+  type NodePlayOptions,
+  playInNode,
+} from "@swf2es/player-hosts/node-play";
+import { flashAssembler, script } from "../../avm1-script.ts";
+import * as w from "../../swf-writer.ts";
+import { actions, files } from "../player/avm1/network.ts";
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
+
+type Handle = { [member: string]: Handle } & ((...args: unknown[]) => unknown);
+
+/** A SWF at 25 frames a second, 40 ms each, of these frames, each its source or its tags. */
+const swfOf = (sources: (string | Uint8Array[])[], version = 8): Uint8Array =>
+  w.swf({
+    version,
+    width: 100,
+    height: 100,
+    frameRate: 25,
+    frameCount: sources.length,
+    tags: [
+      ...sources.flatMap((source) => [
+        ...(typeof source === "string" ? [actions(source, version)] : source),
+        w.showFrame(),
+      ]),
+      w.end(),
+    ],
+  });
+
+interface Run {
+  play: NodePlayer;
+  movie: Avm1TestMovie;
+  lines: string[];
+  uncaught: unknown[];
+}
+
+/** `swf` stepped by hand, `setUp` its `avm1` option, once its first frame has played. */
+async function run(
+  swf: Uint8Array,
+  setUp: (movie: Avm1TestMovie, lines: string[]) => void = () => {},
+  options: NodePlayOptions = {},
+): Promise<Run> {
+  const lines: string[] = [];
+  const uncaught: unknown[] = [];
+  let movie: Avm1TestMovie | null = null;
+  const play = playInNode(swf, {
+    manual: true,
+    trace: (line) => lines.push(line),
+    onUncaught: (error) => uncaught.push(error),
+    ...options,
+    avm1(m) {
+      movie = m;
+      setUp(m, lines);
+    },
+  });
+  await play.ready;
+  return { play, movie: movie as unknown as Avm1TestMovie, lines, uncaught };
+}
+
+test("a hook added before the first frame takes a call in it, and its snapshot keeps its values", async () => {
+  const seen: (Avm1Snapshot | null)[] = [];
+  const { play, movie, lines } = await run(
+    swfOf([
+      `var value = 10;
+       function attack(n) { value = n; trace("attack " + value); }
+       attack(20);`,
+    ]),
+    (m) => {
+      m.hook("_root", "attack", (call) => {
+        seen.push(m.snapshot(call.self));
+        return call.original(...call.args);
+      });
+      assert.deepEqual(m.unattachedHooks(), [{ target: "_root", member: "attack" }]);
+    },
+  );
+  assert.equal(play.frames, 0);
+  assert.deepEqual(lines, ["attack 20"]);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.values.value, 10);
+  assert.equal(movie.snapshot("_root")?.values.value, 20);
+  assert.deepEqual(movie.unattachedHooks(), []);
+  play.stop();
+});
+
+test("a snapshot in a timer's callback runs nothing the frame has queued", async () => {
+  let entry: Avm1Snapshot | null = null;
+  const { play, movie, lines } = await run(
+    swfOf([
+      `var value = 10;
+       function timer() { trace("timer " + value); value = 15; clearInterval(id); }
+       var id = setInterval(timer, 40); trace("frame1");`,
+      'value = 20; trace("frame2");',
+      'trace("frame3");',
+      'stop(); trace("frame4");',
+    ]),
+    (m) => {
+      m.hook("_root", "timer", (call) => {
+        entry = m.snapshot("_root");
+        return call.original(...call.args);
+      });
+    },
+  );
+  await play.step(3);
+  assert.deepEqual(lines, ["frame1", "timer 10", "frame2", "frame3", "frame4"]);
+  assert.equal((entry as Avm1Snapshot | null)?.values.value, 10);
+  assert.equal((entry as Avm1Snapshot | null)?.frame, 2);
+  assert.equal(movie.snapshot("_root")?.values.value, 20);
+  play.stop();
+});
+
+test("a hook's snapshots over frames, each with its time", async () => {
+  const seen: unknown[] = [];
+  const kept: (Avm1Snapshot | null)[] = [];
+  const check = "check(value);";
+  const { play } = await run(
+    swfOf([
+      `var value = 10; function check(v) { return v; } ${check} value = 20;`,
+      check,
+      `${check} value = 30;`,
+      `value = 40; ${check}`,
+    ]),
+    (m) => {
+      let time = -1;
+      m.beforeFrame((tick) => {
+        time = tick.time;
+      });
+      m.hook("_root", "check", (call) => {
+        kept.push(m.snapshot("_root"));
+        seen.push([call.args[0], kept.at(-1)?.values.value, time]);
+        return call.original(...call.args);
+      });
+    },
+  );
+  assert.equal(seen.length, 1, "before ready");
+  await play.step(3);
+  assert.deepEqual(seen, [
+    [10, 10, 0],
+    [20, 20, 40],
+    [20, 20, 80],
+    [40, 40, 120],
+  ]);
+  assert.equal(kept[2]?.values.value, 20, "though the frame left it at 30");
+  play.stop();
+});
+
+test("a snapshot calls no getter and lists what it left out", async () => {
+  const { play, movie } = await run(
+    swfOf([
+      `var reads = 0; var hp = 5; var label = "a"; var on = true; var none = null; var unset;
+       this.addProperty("watched", function() { reads++; return 1; }, null);
+       function attack() {} var list = [1, 2];
+       this.createEmptyMovieClip("hero", 3); var ref = hero;`,
+    ]),
+  );
+  const s = movie.snapshot("_root") as Avm1Snapshot;
+  const { $version, ...values } = s.values;
+  assert.equal(typeof $version, "string", "Flash's own variable of _level0");
+  assert.deepEqual(values, {
+    reads: 0,
+    hp: 5,
+    label: "a",
+    on: true,
+    none: null,
+    unset: undefined,
+  });
+  assert.deepEqual(s.skipped, {
+    watched: "getter",
+    attack: "function",
+    list: "object",
+    ref: "movieclip",
+  });
+  assert.equal(movie.snapshot("_root.watched.x"), null, "nor on the way");
+  assert.equal(movie.snapshot("_root")?.values.reads, 0);
+  assert.throws(() => {
+    (s.values as Record<string, unknown>).hp = 1;
+  }, TypeError);
+  play.stop();
+});
+
+test("a snapshot's place, depth, frame and identity", async () => {
+  const { play, movie } = await run(
+    swfOf([
+      `this.createEmptyMovieClip("a", 5); a._x = 10; a._y = 20; a._xscale = 200;
+       a.createEmptyMovieClip("b", 2); a.b._x = 3.5; a.b._y = 1;
+       var p = {x: 1, y: 1}; a.b.localToGlobal(p);
+       _global.Hero = function() { this.own = 1; }; Hero.prototype.hp = 9;
+       ASSetPropFlags(Hero.prototype, null, 1); var h = new Hero();`,
+      `a.removeMovieClip(); this.createEmptyMovieClip("a", 5);`,
+    ]),
+  );
+  const root = movie.snapshot("_root") as Avm1Snapshot;
+  const a = movie.snapshot("_root.a") as Avm1Snapshot;
+  const b = movie.snapshot("_level0.a.b") as Avm1Snapshot;
+  assert.deepEqual([root.path, a.path, b.path], ["_level0", "_level0.a", "_level0.a.b"]);
+  assert.deepEqual([root.parent, a.parent, b.parent], [null, root.id, a.id]);
+  assert.deepEqual([root.depth, a.depth, b.depth], [-16384, 5, 2]);
+  assert.deepEqual([root.frame, a.frame], [1, 0]);
+  assert.deepEqual(a.matrix, { a: 2, b: 0, c: 0, d: 1, tx: 10, ty: 20 });
+  assert.deepEqual(b.matrix, { a: 1, b: 0, c: 0, d: 1, tx: 3.5, ty: 1 });
+  assert.deepEqual(b.worldMatrix, { a: 2, b: 0, c: 0, d: 1, tx: 17, ty: 21 });
+  const p = movie.snapshot("_root.p") as Avm1Snapshot;
+  assert.deepEqual([p.values.x, p.values.y], [19, 22], "as localToGlobal has (1, 1)");
+  assert.deepEqual([p.path, p.depth, p.matrix], [null, null, null]);
+  assert.deepEqual(movie.snapshot("_root.h")?.values, { own: 1, hp: 9 }, "its class's too");
+
+  const held = movie.root.a as object;
+  await play.step();
+  const again = movie.snapshot("_root.a") as Avm1Snapshot;
+  assert.notEqual(again.id, a.id);
+  assert.equal(movie.snapshot(held)?.id, again.id, "a reference finds the clip at its path");
+  assert.equal(movie.snapshot("_root")?.id, root.id);
+  assert.equal(movie.snapshot("_root.nobody"), null);
+  assert.throws(() => movie.snapshot("hero"), /a path starts with/);
+  play.stop();
+});
+
+test("frames are numbered from 0, with the time their scripts read", async () => {
+  const order: string[] = [];
+  const { play, lines } = await run(
+    swfOf(["trace(getTimer());", "trace(getTimer());", "trace(getTimer());"]),
+    (m, traced) => {
+      m.beforeFrame((tick) => order.push(`before ${tick.number} ${tick.time} ${traced.length}`));
+      m.onFrame((tick) => order.push(`after ${tick.number} ${tick.time} ${traced.length}`));
+    },
+  );
+  assert.deepEqual(order, ["before 0 0 0", "after 0 0 1"]);
+  await play.step(2);
+  assert.equal(play.frames, 2);
+  assert.deepEqual(order.slice(2), [
+    "before 1 40 1",
+    "after 1 40 2",
+    "before 2 80 2",
+    "after 2 80 3",
+  ]);
+  assert.deepEqual(lines, ["0", "40", "80"]);
+  play.stop();
+});
+
+test("a hook on a path follows it: made anew, renamed, swapped, removed", async () => {
+  const calls: unknown[] = [];
+  const make = (depth: number, name: string, tag: string) =>
+    `this.createEmptyMovieClip("${name}", ${depth});
+     this["${name}"].hit = function() { trace("${tag}"); };`;
+  const { play, movie } = await run(
+    swfOf([
+      `${make(1, "hero", "first")} hero.hit();`,
+      `hero.removeMovieClip(); ${make(2, "hero", "second")} hero.hit();`,
+      `${make(3, "other", "other")} other.hit(); hero._name = "gone"; other._name = "hero"; hero.hit(); gone.hit();`,
+      `gone._name = "hero"; hero.hit(); hero.swapDepths(9); hero.hit();`,
+    ]),
+    (m) => {
+      m.hook("_root.hero", "hit", (call) => {
+        calls.push(m.snapshot(call.self)?.depth);
+        return call.original();
+      });
+    },
+  );
+  assert.deepEqual(calls.splice(0), [1]);
+  await play.step();
+  assert.deepEqual(calls.splice(0), [2]);
+  await play.step();
+  assert.deepEqual(calls.splice(0), [3], "not other's before, nor gone's after");
+  await play.step();
+  assert.deepEqual(calls.splice(0), [2, 3], "the lowest of a name, as ActionScript finds it");
+  assert.deepEqual(movie.unattachedHooks(), []);
+  play.stop();
+});
+
+/** A frame of random changes to clips and objects at `_root.a.b` and around it, each path called after each. */
+function changes(random: (n: number) => number): string {
+  const name = () => "abc"[random(3)];
+  let source = "";
+  for (let i = 0; i < 25; i++) {
+    const on = random(3) ? "_root" : `_root.${name()}`;
+    const f = `f: function() { trace("f${i}"); }`;
+    const change = [
+      () => `${on}.createEmptyMovieClip("${name()}", ${random(5)});`,
+      () => `${on}.${name()}.removeMovieClip();`,
+      () => `${on}.${name()}._name = "${name()}";`,
+      () => `${on}.${name()}.swapDepths(${random(5)});`,
+      () => `${on}.${name()}.f = function() { trace("f${i}"); };`,
+      () => `delete ${on}.${name()}.f;`,
+      () => `${on}.${name()} = {${f}, b: {${f}}};`,
+      () => `delete ${on}.${name()};`,
+      () => `MovieClip.prototype.f = function() { trace("f${i}"); };`,
+      () => "delete MovieClip.prototype.f;",
+    ][random(10)]();
+    source += `${change} trace("a.b " + typeof _root.a.b.f); _root.a.b.f();
+      trace("a " + typeof _root.a.f); _root.a.f();`;
+  }
+
+  return source;
+}
+
+test("a path's hook runs in each call ActionScript makes by it, whatever changed, and changes nothing", async () => {
+  let called = 0;
+  for (let seed = 1; seed <= 45; seed++) {
+    let state = seed * 7919;
+    const random = (n: number) => {
+      state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+      return (state >> 8) % n;
+    };
+    const swf = swfOf([changes(random), changes(random), changes(random)], 6 + (seed % 3));
+    const plain: string[] = [];
+    const alone = playInNode(swf, { manual: true, trace: (line) => plain.push(line) });
+    await alone.ready;
+    await alone.step(2);
+    alone.stop();
+
+    const hooked = await run(swf, (m, lines) => {
+      for (const path of ["a.b", "a"]) {
+        m.hook(`_root.${path}`, "f", (call) => {
+          m.snapshot("_root.a.b");
+          m.snapshot(call.self);
+          lines.push(`hook ${path}`);
+          return call.original();
+        });
+      }
+    });
+    await hooked.play.step(2);
+    hooked.play.stop();
+
+    // Where the path finds a function, its call follows, through the hook of that path alone.
+    const expected = plain.flatMap((line) =>
+      line.endsWith(" function") ? [line, `hook ${line.split(" ")[0]}`] : [line],
+    );
+    assert.deepEqual(hooked.lines, expected, `seed ${seed}`);
+    called += expected.length - plain.length;
+  }
+
+  assert.ok(called > 1000, `${called} calls`);
+});
+
+test("a hook on a path follows a movie loaded into the clip, which keeps its identity", async () => {
+  const calls: string[] = [];
+  const { play, movie, lines } = await run(
+    swfOf([
+      `this.createEmptyMovieClip("box", 1); box.go = function() { trace("old"); }; box.go();
+       box.loadMovie("part.swf");`,
+      "",
+      "",
+      "stop();",
+    ]),
+    (m) => {
+      m.hook("_root.box", "go", (call) => {
+        calls.push("go");
+        return call.original();
+      });
+    },
+    { fetch: files({ "part.swf": swfOf(['function go() { trace("new"); } go(); stop();']) }) },
+  );
+  const { id } = movie.snapshot("_root.box") as Avm1Snapshot;
+  await play.step(3);
+  assert.deepEqual(lines, ["old", "new"]);
+  assert.deepEqual(calls, ["go", "go"]);
+  assert.equal(movie.snapshot("_root.box")?.id, id);
+  play.stop();
+});
+
+test("paths through levels, objects and references, in a SWF 6's case rule", async () => {
+  const calls: string[] = [];
+  const says = (word: string) => (call: Avm1Call) => {
+    calls.push(word);
+    return call.original();
+  };
+  const { play, movie } = await run(
+    swfOf(
+      [
+        `_global.app = {}; app.unit = {go: function() {}}; app.unit.go();
+         app.unit = {go: function() {}}; app.unit.go(); _global.app = {unit: {go: function() {}}};
+         app.unit.go();
+         this.createEmptyMovieClip("Clip", 1); var ref = Clip; Clip.go = function() {}; ref.go();
+         loadMovieNum("part.swf", 3);`,
+        "",
+        "",
+        "stop();",
+      ],
+      6,
+    ),
+    (m) => {
+      m.hook("_global.app.unit", "GO", says("object"));
+      m.hook("_root.CLIP", "go", says("clip"));
+      m.hook("_root.ref", "go", says("reference"));
+      m.hook("_level3", "go", says("level"));
+      m.hook("_level3.inner", "go", says("inner"));
+    },
+    {
+      fetch: files({
+        "part.swf": swfOf(
+          [
+            `function go() {} go(); this.createEmptyMovieClip("inner", 1);
+             inner.go = function() {}; inner.go(); stop();`,
+          ],
+          6,
+        ),
+      }),
+    },
+  );
+  assert.deepEqual(calls.splice(0), ["object", "object", "object", "clip", "reference"]);
+  await play.step(3);
+  assert.deepEqual(calls, ["level", "inner"]);
+  assert.equal(movie.snapshot("_level3")?.path, "_level3");
+  assert.equal(movie.snapshot("_root.cLiP")?.path, "_level0.Clip");
+  assert.deepEqual(movie.unattachedHooks(), []);
+  play.stop();
+});
+
+test("a movie loaded into level 0 has the hooks on _root, whose identity stays", async () => {
+  let calls = 0;
+  const { play, movie, lines } = await run(
+    swfOf(['function go() { trace("old"); } go(); loadMovieNum("part.swf", 0);', "", ""]),
+    (m) => {
+      m.hook("_root", "go", (call) => {
+        calls++;
+        return call.original();
+      });
+    },
+    { fetch: files({ "part.swf": swfOf(['function go() { trace("new"); } go(); stop();']) }) },
+  );
+  const { id } = movie.snapshot("_root") as Avm1Snapshot;
+  await play.step(3);
+  assert.deepEqual([lines, calls], [["old", "new"], 2]);
+  assert.equal(movie.snapshot("_root")?.id, id);
+  play.stop();
+});
+
+test("a SWF without scripts has its root and its frames", async () => {
+  const ticks: number[] = [];
+  const { play, movie } = await run(swfOf([[], []]), (m) => {
+    m.onFrame((tick) => ticks.push(tick.number));
+  });
+  await play.step();
+  assert.deepEqual(ticks, [0, 1]);
+  assert.equal(movie.snapshot("_root")?.frame, 2);
+  play.stop();
+});
+
+test("what a test keeps of a movie that ended does not hold it", async () => {
+  const kept: unknown[] = [];
+  const vm = await (async () => {
+    const { play, movie } = await run(swfOf(["function go() {} go();"]), (m) => {
+      kept.push(
+        m.hook("_root", "go", (call) => kept.push(m.snapshot(call.self))),
+        m.hook("_root.nobody", "go", () => {}),
+        m.beforeFrame(() => m.snapshot("_root")),
+        m.onFrame(() => {}),
+      );
+    });
+    kept.push(movie, movie.root, movie.snapshot("_root"));
+    const ref = new WeakRef(play.player?.avm1 as object);
+    play.stop();
+    assert.throws(() => movie.snapshot("_root"), /unloaded/);
+    assert.throws(() => movie.onFrame(() => {}), /unloaded/);
+    return ref;
+  })();
+  for (let i = 0; i < 10 && vm.deref(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+  }
+
+  // Never the object itself, which a failure would print whole.
+  assert.ok(vm.deref() === undefined, "the movie is held");
+  assert.equal(kept.length, 8);
+});
+
+test("a class's hook waits too, removed ones run no more, and those never attached are listed", async () => {
+  const calls: unknown[] = [];
+  let off = () => {};
+  const { play, movie } = await run(
+    swfOf([
+      `_global.game = {}; game.Hero = function() {}; game.Hero.prototype.hit = function(n) { return n; };
+       var h = new game.Hero(); h.hit(1);`,
+      "h.hit(2);",
+      "h.hit(3);",
+    ]),
+    (m) => {
+      off = m.hook("game.Hero", "hit", (call) => {
+        calls.push(call.args[0]);
+        return call.original(...call.args);
+      });
+      m.hook("_root.nobody", "hit", () => {});
+      m.hook("game.Nobody", "static make", () => {});
+      m.hook("_root", "gone", () => {})();
+    },
+  );
+  await play.step();
+  off();
+  await play.step();
+  assert.deepEqual(calls, [1, 2]);
+  const missing = [
+    { target: "_root.nobody", member: "hit" },
+    { target: "game.Nobody", member: "static make" },
+  ];
+  assert.deepEqual(movie.unattachedHooks(), missing);
+  assert.throws(() => movie.hook("_root", "gotoAndPlay", () => {}), /cannot be hooked/);
+  play.stop();
+  assert.deepEqual(movie.unattachedHooks(), missing, "after the movie ended too");
+});
+
+test("what the test sets before the first frame is there as it runs", async () => {
+  const { play, lines } = await run(swfOf(['trace("level " + level);']), (m) => {
+    m.root.level = 3;
+    assert.equal(m.root.level, 3);
+  });
+  assert.deepEqual(lines, ["level 3"]);
+  play.stop();
+});
+
+test("input between steps runs its handlers at once, in order, at the next frame's time", async () => {
+  const source = `var o = {}; o.onKeyDown = function() { attack(); }; Key.addListener(o);
+    function attack() { trace("attack " + _root._xmouse + " " + getTimer()); }`;
+  const second = 'trace("frame " + _root._xmouse + " " + getTimer());';
+  const key = { keyCode: 65, charCode: 97 };
+  const at = (x: number) => ({ x, y: 10 });
+  const inputs: [string, (p: NodePlayer) => void, string[]][] = [
+    [
+      "move, key",
+      ({ player }) => {
+        player?.pointer?.handle("move", at(80));
+        player?.keyboard?.handle("down", key);
+      },
+      ["attack 80 40", "frame 80 40"],
+    ],
+    [
+      "key, move",
+      ({ player }) => {
+        player?.keyboard?.handle("down", key);
+        player?.pointer?.handle("move", at(80));
+      },
+      ["attack 10 40", "frame 80 40"],
+    ],
+    [
+      "a move posted, which waits for a flush, key",
+      ({ player }) => {
+        player?.pointer?.post(at(80));
+        player?.keyboard?.handle("down", key);
+        player?.pointer?.flush();
+      },
+      ["attack 10 40", "frame 80 40"],
+    ],
+  ];
+  for (const [name, input, expected] of inputs) {
+    const { play, lines } = await run(swfOf([source, second]));
+    play.player?.pointer?.handle("move", at(10));
+    input(play);
+    await play.step();
+    assert.deepEqual(lines, expected, name);
+    play.stop();
+  }
+});
+
+test("input a beforeFrame listener delivers is there for that frame", async () => {
+  const { play, movie, lines } = await run(
+    swfOf([
+      `var o = {}; o.onKeyDown = function() { trace("key " + Key.getCode() + " " + getTimer()); };
+       Key.addListener(o);`,
+      'trace("frame " + Key.isDown(65));',
+    ]),
+  );
+  movie.beforeFrame(() => {
+    play.player?.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  });
+  await play.step();
+  assert.deepEqual(lines, ["key 65 40", "frame true"]);
+  play.stop();
+});
+
+/** A frame that calls a function `go` of this body in a try, whose catch traces what it caught. */
+function trying(body = "return 1;"): Uint8Array[] {
+  const a = flashAssembler();
+  script(`function go() { ${body} }`, 8)(a);
+  a.try("e", "catch", "finally", "end");
+  script("go();", 8)(a).jump("finally");
+  a.label("catch");
+  script('trace("caught " + e.message);', 8)(a);
+  a.label("finally").label("end");
+  return [w.doAction([...a.end().bytes()])];
+}
+
+test("a hook's error rejects ready, though the SWF catches it", async () => {
+  const lines: string[] = [];
+  const uncaught: unknown[] = [];
+  const own = new Error("own");
+  const play = playInNode(swfOf([trying()]), {
+    manual: true,
+    trace: (line) => lines.push(line),
+    onUncaught: (error) => uncaught.push(error),
+    avm1(m) {
+      m.hook("_root", "go", () => {
+        throw own;
+      });
+    },
+  });
+  await assert.rejects(play.ready, (error) => error === own);
+  await assert.rejects(play.exited, (error) => error === own);
+  assert.deepEqual(lines, ["caught own"]);
+  assert.deepEqual(uncaught, []);
+  assert.equal(play.player?.destroyed, true);
+});
+
+test("errors reject the step they come in, the first of several, or the next", async () => {
+  const [first, second, between] = [new Error("1"), new Error("2"), new Error("3")];
+  const throws = (error: Error) => () => {
+    throw error;
+  };
+  const { play, movie, uncaught, lines } = await run(
+    swfOf([
+      `function a() {} function b() {}
+       this.onEnterFrame = function() { delete this.onEnterFrame; a(); };`,
+      "b();",
+      'trace("frame3");',
+      'trace("frame4"); stop();',
+    ]),
+  );
+  movie.hook("_root", "a", throws(first));
+  movie.hook("_root", "b", throws(second));
+  await assert.rejects(play.step(3), (error) => error === first);
+  assert.equal(play.frames, 1, "the frame it came in, and none after");
+  assert.deepEqual(uncaught.splice(0), [second]);
+
+  // A direct call throws to the test, which the next step does not repeat.
+  const root = movie.root as unknown as Handle;
+  assert.throws(
+    () => root.a(),
+    (error) => error === first,
+  );
+  await play.step();
+  assert.deepEqual(lines, ["frame3"]);
+
+  // Between two steps, where the player calls it.
+  const off = movie.on(movie.global.Key, "onKeyDown", throws(between));
+  play.player?.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  await assert.rejects(play.step(), (error) => error === between);
+  assert.equal(play.frames, 2, "before the frame plays");
+  off();
+  const stop = movie.beforeFrame(throws(first));
+  await assert.rejects(play.step(), (error) => error === first);
+  stop();
+  assert.deepEqual(uncaught, []);
+  play.stop();
+  assert.equal(await play.exited, 0);
+});
+
+test("an exception of the SWF's own that a hook lets through is no failure", async () => {
+  const { play, uncaught } = await run(
+    swfOf(['function go() { __op("Throw", "theirs"); } go();']),
+    (m) => {
+      m.hook("_root", "go", (call: Avm1Call) => call.original());
+    },
+  );
+  await play.step();
+  assert.deepEqual(uncaught, []);
+  play.stop();
+  assert.equal(await play.exited, 0);
+});
+
+test("a function of fn's fails the test only where no ActionScript catches its error, and once", async () => {
+  const own = new Error("own");
+  const give = (m: Avm1TestMovie) => {
+    m.root.cb = m.fn(() => {
+      throw own;
+    });
+    m.hook("_root", "go", (call) => call.original());
+  };
+  const loose = playInNode(swfOf(["function go() { cb(); } go();"]), {
+    manual: true,
+    onUncaught: () => assert.fail("told twice"),
+    avm1: give,
+  });
+  await assert.rejects(loose.ready, (error) => error === own);
+
+  const { play, lines, uncaught } = await run(swfOf([trying("cb();")]), give);
+  assert.deepEqual([lines, uncaught], [["caught own"], []]);
+  play.stop();
+});
+
+test("a hook that ends the movie and throws still tells the test", async () => {
+  const own = new Error("own");
+  const { play, movie } = await run(swfOf(["function go() {}", "go();", ""]));
+  movie.hook("_root", "go", () => {
+    play.stop();
+    throw own;
+  });
+  await assert.rejects(play.step(2), (error) => error === own);
+  assert.equal(await play.exited, 0);
+  assert.equal(await play.step(), 0);
+});
+
+test("an error after the last step rejects exited, and in real time each is told at once", async () => {
+  const own = new Error("own");
+  const fails = (m: Avm1TestMovie) => {
+    m.onFrame(({ number }) => {
+      if (number > 0) {
+        throw own;
+      }
+    });
+  };
+  const uncaught: unknown[] = [];
+  const play = playInNode(swfOf(["", "stop();"]), {
+    frames: 1,
+    trace: null,
+    onUncaught: (error) => uncaught.push(error),
+    avm1: fails,
+  });
+  await play.ready;
+  await assert.rejects(play.exited, (error) => error === own);
+  assert.equal(uncaught[0], own);
+
+  const byHand = await run(swfOf(["function go() {}"]));
+  byHand.movie.on(byHand.movie.global.Key, "onKeyDown", () => {
+    throw own;
+  });
+  byHand.play.player?.keyboard?.handle("down", { keyCode: 65, charCode: 97 });
+  byHand.play.stop();
+  await assert.rejects(byHand.play.exited, (error) => error === own);
+  assert.deepEqual(byHand.uncaught, [own]);
+});
+
+test("the avm1 option may be async, and its own error rejects ready", async () => {
+  const lines: string[] = [];
+  const play = playInNode(swfOf(["trace(level);"]), {
+    manual: true,
+    trace: (line) => lines.push(line),
+    async avm1(m) {
+      await new Promise((next) => setTimeout(next, 5));
+      m.root.level = 7;
+    },
+  });
+  await play.ready;
+  assert.deepEqual(lines, ["7"]);
+  play.stop();
+
+  const failing = playInNode(swfOf([""]), {
+    manual: true,
+    avm1: () => Promise.reject(new Error("set up")),
+  });
+  await assert.rejects(failing.ready, /set up/);
+});
+
+test("the guide's example passes on a SWF it fits", async () => {
+  const out = fileURLToPath(new URL("../out/avm1-testing/", import.meta.url));
+  mkdirSync(out, { recursive: true });
+  writeFileSync(
+    `${out}movie.swf`,
+    swfOf([
+      `this.createEmptyMovieClip("hero", 1); hero._x = 20; hero.energy = 10;
+       hero.attack = function() { this.energy--; this._x = _root._xmouse; };
+       hero.onKeyDown = function() { this.attack(); }; Key.addListener(hero);`,
+      "stop();",
+    ]),
+  );
+  const guide = readFileSync(new URL("../../../docs/guide.md", import.meta.url), "utf8");
+  const section = guide.slice(guide.indexOf("### Test an ActionScript 1 or 2 SWF"));
+  const example = /```ts\n([\s\S]*?)```/.exec(section)?.[1] ?? "";
+  writeFileSync(`${out}example.ts`, example);
+  // Of no test runner's, whose child it would report to.
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const { stdout } = await promisify(execFile)(process.execPath, ["example.ts"], { cwd: out, env });
+  assert.match(stdout, /pass 1\b/);
+});
+
+test("a seed and a date make each run the same", async () => {
+  const source = `var s = ""; for (var i = 0; i < 4; i++) { s += random(1000) + " " + Math.random() + " "; }
+    trace(s); trace(new Date().getTime() - getTimer());`;
+  const start = Date.UTC(2008, 0, 1);
+  const once = async (randomSeed: number, startDate: Date | number) => {
+    const { play, lines } = await run(swfOf([source, source, source]), undefined, {
+      randomSeed,
+      startDate,
+    });
+    await play.step(2);
+    play.stop();
+    return lines;
+  };
+  const lines = await once(1, start);
+  assert.deepEqual(await once(1, new Date(start)), lines);
+  assert.notEqual((await once(2, start))[0], lines[0]);
+  assert.deepEqual([lines[1], lines[3], lines[5]], Array(3).fill(String(start)));
+
+  // A script that waits for the date to move ends.
+  const waits = await run(
+    swfOf(["var t = new Date().getTime(); while (new Date().getTime() < t + 5) {} trace('done');"]),
+    undefined,
+    { startDate: start },
+  );
+  assert.deepEqual(waits.lines, ["done"]);
+  waits.play.stop();
+});
+
+test("options a run cannot repeat by are refused, and all three for ActionScript 3", async () => {
+  const refused = (options: NodePlayOptions, expected: RegExp, swf = swfOf([""])) =>
+    assert.rejects(playInNode(swf, { manual: true, ...options }).ready, expected);
+  await refused({ randomSeed: 0 }, /randomSeed/);
+  await refused({ randomSeed: 1.5 }, /randomSeed/);
+  await refused({ startDate: Number.NaN }, /startDate/);
+  const as3 = w.swf({
+    width: 1,
+    height: 1,
+    frameCount: 1,
+    tags: [w.fileAttributes(true), w.showFrame(), w.end()],
+  });
+  for (const options of [{ avm1: () => {} }, { randomSeed: 1 }, { startDate: 0 }]) {
+    await refused(options, /ActionScript 3/, as3);
+  }
+});

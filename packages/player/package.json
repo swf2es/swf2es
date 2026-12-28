@@ -24,6 +24,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./avm1-testing": {
+      "types": "./dist/avm1/testing.d.ts",
+      "default": "./dist/avm1/testing.js"
+    },
     "./as3-types": {
       "types": "./dist/as3/types.d.ts",
       "default": "./dist/as3/types.js"

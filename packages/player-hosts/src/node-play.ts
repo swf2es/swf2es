@@ -28,6 +28,7 @@ import {
   type SharedObjectStorage,
   type SocketHost,
 } from "@swf2es/player";
+import { type Avm1TestMovie, avm1TestControls } from "@swf2es/player/avm1-testing";
 import {
   NodeNetwork,
   type NodeNetworkOptions,
@@ -39,6 +40,22 @@ import {
 } from "./node.js";
 import { collectBetweenFrames, collectionDue } from "./node-collect.js";
 import { forbiddenHeader } from "./policy.js";
+
+export type {
+  Avm1Call,
+  Avm1Clip,
+  Avm1Global,
+  Avm1Movie,
+  Avm1Object,
+  Avm1Type,
+} from "@swf2es/player";
+export type {
+  Avm1Matrix,
+  Avm1Snapshot,
+  Avm1TestMovie,
+  Avm1Tick,
+  Avm1UnattachedHook,
+} from "@swf2es/player/avm1-testing";
 
 export interface NodePlayOptions
   extends Omit<NodeNetworkOptions, "swf" | "sandboxType" | "onRefused"> {
@@ -80,6 +97,29 @@ export interface NodePlayOptions
    * it: one whose server never answers holds it until stop().
    */
   manual?: boolean;
+  /**
+   * For a test of an ActionScript 1 or 2 SWF: called with its scripting
+   * before any of its scripts run, those of the first frame among them, to
+   * add hooks and listeners. A Promise it returns is waited for. An error
+   * of theirs rejects the promise the test waits on: `ready` for one as
+   * the first frame plays, and by hand the step it comes in or the next.
+   * In real time it is told as an uncaught one at once, and `exited`
+   * rejects with the first.
+   */
+  avm1?: (movie: Avm1TestMovie) => void | Promise<void>;
+  /**
+   * The seed of an ActionScript 1 or 2 SWF's Math.random() and random(), a
+   * whole number other than 0, for the same ones each run: from the clock
+   * by default.
+   */
+  randomSeed?: number;
+  /**
+   * The date as an ActionScript 1 or 2 SWF starts, a Date or ms since 1970:
+   * `new Date()` is this and what getTimer() gives, so `manual` has it the
+   * same each run. The real date by default. Its local time is node's zone's
+   * (the TZ environment variable).
+   */
+  startDate?: Date | number;
   /**
    * Where trace() writes a line: stdout by default, null for nowhere (the "trace" event still
    * comes).
@@ -330,16 +370,20 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
   private last = 0;
   private busy = 0;
   private finish: (code: number) => void = () => {};
+  private fail: (error: unknown) => void = () => {};
+  /** Whether `ready` has resolved: until then, its rejection tells of a failure. */
+  private started = false;
+  /** The first error of the `avm1` option's hooks and listeners that no promise has rejected with. */
+  private failure: { error: unknown } | null = null;
 
   constructor(
     swf: Uint8Array | string,
     private readonly options: NodePlayOptions = {},
   ) {
     super();
-    let fail: (error: unknown) => void = () => {};
     this.exited = new Promise<number>((done, failed) => {
       this.finish = done;
-      fail = failed;
+      this.fail = failed;
     });
     this.ready = this.start(swf).then(
       () => {
@@ -350,7 +394,9 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       },
       (error: unknown) => {
         this.ended = true;
-        fail(error);
+        this.network?.close();
+        this.player?.destroy();
+        this.fail(error);
         throw error;
       },
     );
@@ -362,7 +408,9 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
   /**
    * Play `frames` frames now, each in its turn, with the network's events
    * delivered between them; for a manual player, though any may step.
-   * Resolves with how many played.
+   * Resolves with how many played, or rejects with the error of a hook or
+   * a listener of the `avm1` option's, once the frame it came in has
+   * played, or before the next where it came between two.
    */
   async step(frames = 1): Promise<number> {
     await this.ready;
@@ -375,6 +423,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
         break;
       }
 
+      this.throwFailure(this.takeFailure());
       this.applyRate();
       try {
         player.tick();
@@ -384,8 +433,10 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
 
       player.undrawn();
       played++;
+      const failure = this.takeFailure();
       this.played(1);
       await new Promise((next) => setImmediate(next));
+      this.throwFailure(failure);
       if (this.collectionDue()) {
         collectBetweenFrames();
       }
@@ -409,8 +460,43 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     // Policy files still asked for keep no process alive, and refuse nothing more.
     this.network?.close();
     this.player?.destroy();
+    const failure = this.takeFailure();
+    if (failure !== null && this.options.manual) {
+      // It came after the last step, and no one may wait for `exited`.
+      this.uncaught(failure.error);
+    }
+
     this.emit("exit", code);
-    this.finish(code);
+    if (failure !== null) {
+      this.fail(failure.error);
+    } else {
+      this.finish(code);
+    }
+  }
+
+  /** An error of a hook or a listener of the `avm1` option's: the first is a promise's to reject with. */
+  private failed(error: unknown): void {
+    const first = this.failure === null;
+    if (first) {
+      this.failure = { error };
+    }
+
+    // No promise the test waits on ends before the movie does in real time.
+    if (!first || (this.started && !this.options.manual)) {
+      this.uncaught(error);
+    }
+  }
+
+  private takeFailure(): { error: unknown } | null {
+    const { failure } = this;
+    this.failure = null;
+    return failure;
+  }
+
+  private throwFailure(failure: { error: unknown } | null): void {
+    if (failure !== null) {
+      throw failure.error;
+    }
   }
 
   /**
@@ -506,8 +592,15 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     };
 
     const codegen = await compiledCodegen();
+    const { avm1: scripted, randomSeed, startDate } = options;
     let player: Player;
     if (attributes & 0x08) {
+      if (scripted || randomSeed !== undefined || startDate !== undefined) {
+        throw new TypeError(
+          "swf2es: avm1, randomSeed and startDate are for ActionScript 1 and 2, and this SWF is ActionScript 3",
+        );
+      }
+
       const scripting = new Scripting(await createCodegen(codegen), {
         ...shared,
         apiVersion: options.apiVersion,
@@ -523,7 +616,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       this.scripting = scripting;
       player = new Player(bytes, scripting);
     } else {
-      const avm1 = new Avm1(await createCodegen(codegen), shared);
+      const avm1 = new Avm1(await createCodegen(codegen), { ...shared, randomSeed, startDate });
       avm1.drawer = options.drawer ?? null;
       player = new Player(bytes, null, avm1);
     }
@@ -534,11 +627,30 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     }
 
     this.applyRate();
-    await player.start();
+    if (scripted && player.avm1 && !this.ended) {
+      await scripted(
+        avm1TestControls(player.avm1, player.stage, {
+          failed: (error) => this.failed(error),
+          delivered: (error) => {
+            if (this.failure?.error === error) {
+              this.failure = null;
+            }
+          },
+        }),
+      );
+    }
+
+    if (!player.destroyed) {
+      await player.start();
+    }
+
     // Stopped while it loaded: nothing else will let it go.
     if (this.ended && !player.destroyed) {
       player.destroy();
     }
+
+    this.throwFailure(this.takeFailure());
+    this.started = true;
   }
 
   /** The `fps` option's rate, held against what the SWF's scripts set. */

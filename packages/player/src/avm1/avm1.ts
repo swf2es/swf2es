@@ -1681,6 +1681,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const native = new ClipNative(this, d);
     face.display = native;
     d.avm1 = face;
+    // A test's hook on the path that leads here now finds it (hooks.ts).
+    d.parent?.names?.changed?.(d.name);
     if (d instanceof TextObject) {
       this.madeField(d, face);
     }

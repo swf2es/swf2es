@@ -1,5 +1,5 @@
 // Page handles and frame subscriptions, for the page's scripting of either
-// ActionScript VM (@swf2es/web).
+// ActionScript VM (@swf2es/web) and a test's (avm1-testing.ts).
 export type Value = string | number | boolean | null | undefined | object;
 
 export interface Handles {
@@ -81,7 +81,17 @@ export function unwrap(b: Handles, args: unknown[]): asserts args is Value[] {
 
 type Listener = { call: (() => void) | null };
 
-export function frameListeners(current: () => { afterFrame: (() => void) | null } | undefined) {
+/** What tells the page of an error of its listeners': as an uncaught one of its own by default. */
+const reported = (error: unknown): void => reportError(error);
+
+/**
+ * Listeners called each frame. `attach` has the movie call what it is given
+ * from then on, nothing with null, and is false once the movie is unloaded.
+ */
+export function frameListeners(
+  attach: (notify: (() => void) | null) => boolean,
+  report: (error: unknown) => void = reported,
+) {
   let listeners: Listener[] = [];
 
   function notify() {
@@ -93,44 +103,36 @@ export function frameListeners(current: () => { afterFrame: (() => void) | null 
       try {
         fn?.();
       } catch (error) {
-        reportError(error);
+        report(error);
       }
     }
   }
 
   return {
     clear() {
-      const vm = current();
-      if (vm) {
-        vm.afterFrame = null;
-      }
-
+      attach(null);
       for (const listener of listeners) {
         listener.call = null;
       }
       listeners = [];
     },
     onFrame(fn: () => void) {
-      const vm = current();
-      if (!vm) {
-        throw new Error("swf2es: this movie has been unloaded");
-      }
-
       if (typeof fn !== "function") {
         throw new TypeError("swf2es: expected a frame listener");
       }
 
+      if (!attach(notify)) {
+        throw new Error("swf2es: this movie has been unloaded");
+      }
+
       const listener: Listener = { call: fn };
       listeners = [...listeners, listener];
-      vm.afterFrame = notify;
-
       return () => {
         if (listener.call) {
           listener.call = null;
           listeners = listeners.filter((entry) => entry !== listener);
-          const active = current();
-          if (!listeners.length && active) {
-            active.afterFrame = null;
+          if (!listeners.length) {
+            attach(null);
           }
         }
       };

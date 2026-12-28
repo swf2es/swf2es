@@ -34,7 +34,12 @@ export interface Avm1Type {
 const DEPTH = 255;
 
 /** How an object's class is kept on it, which `name` and `bases` tell. */
-const HIDDEN = new Set(["__proto__", "__constructor__", "constructor", "prototype"]);
+export const HIDDEN: ReadonlySet<string> = new Set([
+  "__proto__",
+  "__constructor__",
+  "constructor",
+  "prototype",
+]);
 
 /** A function's prototype, no getter called. */
 const prototypeOf = (fn: Obj, version: number) => fn.own("prototype", version)?.value;

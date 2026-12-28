@@ -150,6 +150,8 @@ export class ChildNames {
   private shared = 0;
   /** The entries at which those of no child are dropped, as names come and go. */
   private limit: number;
+  /** Told once a name may find another child, by a test's hooks that follow a path (hooks.ts). */
+  changed: ((name: string) => void) | null = null;
 
   constructor(
     private readonly parent: Container,
@@ -164,16 +166,22 @@ export class ChildNames {
 
   /** `child` is on the list, or on it by another name. */
   put(child: DisplayObject): void {
-    if (child.name === "") {
-      return;
+    if (child.name !== "") {
+      const named = this.named.get(child.name) ?? this.enter(child.name);
+      named.count++;
+      named.first = named.count === 1 ? child : null;
+      if (named.count === 2) {
+        this.shared++;
+      }
     }
 
-    const named = this.named.get(child.name) ?? this.enter(child.name);
-    named.count++;
-    named.first = named.count === 1 ? child : null;
-    if (named.count === 2) {
-      this.shared++;
-    }
+    this.changed?.(child.name);
+  }
+
+  /** `child` is off the list. */
+  gone(child: DisplayObject): void {
+    this.take(child);
+    this.changed?.(child.name);
   }
 
   /** `child` is off the list, or about to have another name. */
@@ -202,6 +210,7 @@ export class ChildNames {
     }
 
     named.first = null;
+    this.changed?.(child.name);
     return true;
   }
 
@@ -252,6 +261,19 @@ export class ChildNames {
 
     return named;
   }
+}
+
+/** The names of `parent`'s children, by a movie's rule of case: made anew where another movie brings its own. */
+export function namesOf(parent: Container, caseSensitive: boolean): ChildNames {
+  const { names } = parent;
+  if (names?.caseSensitive === caseSensitive) {
+    return names;
+  }
+
+  const made = new ChildNames(parent, caseSensitive);
+  made.changed = names?.changed ?? null;
+  parent.names = made;
+  return made;
 }
 
 /**

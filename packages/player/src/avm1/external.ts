@@ -9,8 +9,9 @@ import type { ExternalInterfaceHost } from "../hosts.js";
 import type { Avm1 } from "./avm1.js";
 import { type Avm1Type, Reflection } from "./describe.js";
 import type { ExternalHost } from "./globals/ExternalInterface.js";
-import { type PageHook, PageHooks, type Slot } from "./hooks.js";
+import { type PageHook, PageHooks } from "./hooks.js";
 import { type PageListener, PageListeners } from "./listeners.js";
+import { type Slot, type StoredPath, storedPath } from "./stored.js";
 import type { Avm1Swf } from "./swf.js";
 
 type Value = avm1.Value;
@@ -51,10 +52,17 @@ export class ExternalCalls implements ExternalHost {
   private listeners: PageListeners | null = null;
   /** The page's hooks on the movie's functions, once it has one. */
   private hooks: PageHooks | null = null;
-  /** The ActionScript value each Error the page was given stands for, which thrown again is it again. */
-  private readonly thrown = new WeakMap<object, { value: Value }>();
+  /**
+   * The ActionScript value each Error the page was given stands for, which
+   * thrown again is it again, and whether the page's own code threw it first.
+   */
+  private readonly thrown = new WeakMap<object, { value: Value; own: boolean }>();
   /** What the page threw, by the throw it became, and by the Error made of it. */
   private readonly faults = new WeakMap<object, unknown>();
+  /** What a test has called before a frame's actions and timers, the first frame's too, with their time. */
+  beforeFrame: ((time: number) => void) | null = null;
+  /** Told of an Error thrown to the page's own call, which no ActionScript made. */
+  delivered: ((error: unknown) => void) | null = null;
   /** What tells the page of an error of its code that nothing caught; the player's onUncaught without one. */
   report: ((error: unknown) => void) | null = null;
 
@@ -116,12 +124,13 @@ export class ExternalCalls implements ExternalHost {
    * `body`, the page's call into a callback, run between frames or inside
    * a call out, in the root's activation as a timer's callback runs, and
    * what it queued run after it: what it returned, undefined where it did
-   * not run or threw.
+   * not run or threw. Before the first frame runs, the queue keeps what is
+   * in it.
    */
   callIn(body: (cx: avm1.Activation) => Value): Value {
     const movie = this.movie;
     const root = movie.root as MovieClip | null;
-    const cx = root === null || movie.halted || !movie.loaded ? null : movie.activationOf(root);
+    const cx = root === null || movie.halted ? null : movie.activationOf(root);
     if (cx === null) {
       return undefined;
     }
@@ -147,6 +156,7 @@ export class ExternalCalls implements ExternalHost {
    */
   private callOut(body: (cx: avm1.Activation) => Value): Value {
     let failure: Error | null = null;
+    const outermost = this.realm.current === null;
     const result = this.callIn((cx) => {
       try {
         return body(cx);
@@ -160,6 +170,10 @@ export class ExternalCalls implements ExternalHost {
       }
     });
     if (failure !== null) {
+      if (outermost) {
+        this.delivered?.(failure);
+      }
+
       throw failure;
     }
 
@@ -276,7 +290,7 @@ export class ExternalCalls implements ExternalHost {
       error = settled(new Error(text));
     }
 
-    this.thrown.set(error, { value });
+    this.thrown.set(error, { value, own: fault !== undefined });
     return error;
   }
 
@@ -342,6 +356,16 @@ export class ExternalCalls implements ExternalHost {
     return error instanceof avm1.Halt;
   }
 
+  /** Whether `error` is what ActionScript threw or ends its code by, not one the page's own code made. */
+  threw(error: unknown): boolean {
+    return this.stops(error) || this.thrown.has(error as object);
+  }
+
+  /** Whether the SWF's own code threw what `error` was made of, with no page's behind it. */
+  theirs(error: unknown): boolean {
+    return this.thrown.get(error as object)?.own === false;
+  }
+
   /** What the page threw that became `thrown`, or the Error made of it that ActionScript threw on. */
   private faultOf(thrown: avm1.Avm1Throw): unknown {
     return this.faults.get(thrown) ?? this.faults.get(thrown.value as object);
@@ -381,29 +405,36 @@ export class ExternalCalls implements ExternalHost {
    * class itself after "static ". "get " or "set " before a property's name
    * is its getter or setter. A named class's hook goes with the name, to a
    * class or a prototype the SWF puts there later; an object's stays on it.
+   * With `attached`, a test's, it waits for a function there is not yet,
+   * told of it as it comes, and a text may be a path to a clip or an object
+   * too, whose hook goes with the path (stored.ts).
    */
-  hook(target: object | string, member: string, call: PageHook): () => void {
+  hook(target: object | string, member: string, call: PageHook, attached?: () => void): () => void {
     let name = member;
-    let path: string[] = [];
+    let path: readonly string[] = [];
+    let from: StoredPath | null = null;
     if (typeof target === "string") {
-      path = target.split(".");
-      if (name.startsWith("static ")) {
+      from = attached === undefined ? null : storedPath(target);
+      if (from !== null) {
+        path = from.names;
+      } else if (name.startsWith("static ")) {
+        path = target.split(".");
         name = name.slice(7);
       } else {
-        path.push("prototype");
+        path = [...target.split("."), "prototype"];
       }
     }
 
     const slot: Slot = name.startsWith("get ") ? "get" : name.startsWith("set ") ? "set" : "value";
-    const root = typeof target === "string" ? this.realm.global : this.live(target);
+    const root = typeof target === "string" ? null : this.live(target);
     this.hooks ??= new PageHooks(this.movie);
     try {
       return this.hooks.add(
-        root,
-        path,
+        { root, path, from },
         slot === "value" ? name : name.slice(4),
         slot,
         (self, args, original) => this.hooked(call, self, args, original),
+        attached,
       );
     } catch (error) {
       throw settled(error as Error);

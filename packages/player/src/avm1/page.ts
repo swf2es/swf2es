@@ -1,6 +1,7 @@
 // Page access to an ActionScript 1 or 2 movie. Lookups use the movie's
 // original names, including custom variables and the _x and _y properties.
-// ActionScript that calls the page (fn, on, hook) gives it handles too.
+// ActionScript that calls the page (fn, on, hook) gives it handles too. A
+// test's access is this and more (testing.ts).
 import type { Container } from "../display/display.js";
 import {
   argument,
@@ -177,9 +178,31 @@ function target(b: Bindings, receiver: object) {
   return raw;
 }
 
+/** The page's access to the movie `vm` plays on `stage`. */
 export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
+  return pageControls(vm, stage).movie;
+}
+
+/**
+ * avm1Controls, and what a test's are made with. `failed` is told of each
+ * error of a hook's own, which the page has only where no ActionScript
+ * catches it, and of those the page is told of by reportError.
+ * @internal
+ */
+export function pageControls(
+  vm: Avm1,
+  stage: Container,
+  failed: ((error: unknown) => void) | null = null,
+) {
   let live: Bindings | null = bindings(vm, stage);
-  const frames = frameListeners(() => live?.vm.external);
+  const report = failed ?? ((error: unknown) => reportError(error));
+  const frames = frameListeners((notify) => {
+    if (live) {
+      live.vm.external.afterFrame = notify;
+    }
+
+    return live !== null;
+  }, report);
   // `movie.self`: the innermost page function's.
   let self: Avm1Object | null = null;
 
@@ -310,7 +333,7 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
           throw error;
         }
 
-        reportError(error);
+        report(error);
       }
     };
   }
@@ -322,6 +345,8 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
         return original(args);
       }
 
+      // What ActionScript threw through the hook, which is no error of the hook's.
+      let through: { error: unknown } | null = null;
       try {
         const result = within(receiver, args, (inner, given) =>
           hook({
@@ -329,18 +354,33 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
             args: given,
             original(...next: unknown[]) {
               unwrap(active(), next);
-              return wrap(original(next));
+              try {
+                return wrap(original(next));
+              } catch (error) {
+                through = { error };
+                throw error;
+              }
             },
           }),
         );
         return argument(b, result);
       } catch (error) {
+        const passed = through as { error: unknown } | null;
+        if (passed?.error !== error && !b.vm.external.threw(error)) {
+          failed?.(error);
+        }
+
         throw b.vm.external.exception(error, b.targets.get(error as object));
       }
     };
   }
 
-  vm.external.report = (error) => reportError(error);
+  // What the SWF threw through a hook and nothing caught is an error to a page, and none to a test.
+  vm.external.report = (error) => {
+    if (failed === null || !live?.vm.external.theirs(error)) {
+      report(error);
+    }
+  };
   vm.fileLifetime.signal.addEventListener(
     "abort",
     () => {
@@ -350,7 +390,7 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
     { once: true },
   );
 
-  return Object.freeze({
+  const movie: Avm1Movie = Object.freeze({
     root: wrap(vm.root.avm1) as Avm1Clip,
     global: wrap(vm.realm.global) as Avm1Global,
     get self() {
@@ -396,4 +436,17 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
       return active().vm.external.definitions();
     },
   });
+
+  return {
+    movie,
+    /** The movie's VM, for what is kept longer to hold it by nothing else. Throws once it is unloaded. */
+    vm: () => active().vm,
+    /** The movie's object a handle is of; a text as it is. Throws once the movie is unloaded. */
+    raw: <T extends object | string>(value: T): T | object => {
+      const b = active();
+      return typeof value === "string" ? value : target(b, value);
+    },
+    /** A hook as the VM calls it. */
+    hooked,
+  };
 }
