@@ -16,6 +16,8 @@ import {
   type AirApplication,
   type AllowNetworking,
   Avm1,
+  type Avm1Movie,
+  avm1Controls,
   type ExternalInterfaceHost,
   type FileSystemHost,
   type FullScreenHost,
@@ -40,7 +42,6 @@ import {
   relativeUrls,
   scriptAccess,
 } from "./attributes.js";
-import { type Avm1Movie, avm1Controls } from "./avm1-scripting.js";
 import {
   captureHost,
   codegenForPlayer,

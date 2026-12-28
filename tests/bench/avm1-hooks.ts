@@ -10,7 +10,7 @@
 // Medians across runs, in nanoseconds an iteration. With --before, a built
 // checkout of an earlier tree runs the unhooked case in turn with this one.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -63,9 +63,11 @@ if (values.child !== undefined) {
   const { Player } = (await import(
     built("player/dist/player.js")
   )) as typeof import("../../packages/player/dist/player.js");
+  // The web package had the controls once.
+  const page = existsSync(join(values.child, "packages/player/dist/avm1/page.js"));
   const { avm1Controls } = (await import(
-    built("web/dist/avm1-scripting.js")
-  )) as typeof import("../../packages/web/dist/avm1-scripting.js");
+    built(page ? "player/dist/avm1/page.js" : "web/dist/avm1-scripting.js")
+  )) as typeof import("../../packages/player/dist/avm1/page.js");
   const wasm = readFileSync(join(values.child, "packages/codegen/dist/codegen.wasm"));
   const avm1 = new Avm1(await createCodegen(await WebAssembly.compile(wasm)), { realTime: null });
   const swf = w.swf({

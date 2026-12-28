@@ -1293,9 +1293,11 @@ export class DisplayObject {
   /** Its name set, which a parent that keeps its children's names is told of (Container.names). */
   rename(name: string): void {
     const names = this.listed ? (this.parent?.names ?? null) : null;
+    const before = this.name;
     names?.take(this);
     this.name = name;
     names?.put(this);
+    names?.changed?.(before);
   }
 
   /**

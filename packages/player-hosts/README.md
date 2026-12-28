@@ -53,7 +53,11 @@ npm install @swf2es/player-hosts
   stdout and as events, until `fscommand("quit")`, `System.exit` or
   `stop()`. Pass a `cpuDrawer()` from `@swf2es/player/cpu` as `drawer`
   for BitmapData draws and call `drawer.render(play.player!)` after
-  `await play.ready` to capture a stage frame.
+  `await play.ready` to capture a stage frame. For tests of ActionScript 1
+  and 2 SWFs, `avm1` gives their scripting before the first frame, with
+  hooks, snapshots and a call around each frame, and `randomSeed` and
+  `startDate` make runs repeat
+  ([guide](https://swf2es.dev/docs/run-a-swf-headless-in-node/#test-an-actionscript-1-or-2-swf)).
   `nodeFetchHost()` is the fetch it loads through, node's
   HTTP and file system judged by a `NodeNetwork`, each request sent to the
   address it was judged at.

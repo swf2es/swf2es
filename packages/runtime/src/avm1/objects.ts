@@ -1164,7 +1164,7 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
     while (i >= from && a.elems !== null) {
       const p = a.elems[i];
       if ((p.flags & DONT_DELETE) === 0) {
-        a.remove(p);
+        drop(a, p);
       }
 
       i--;
@@ -1180,7 +1180,7 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
     for (const p of [...a.props.values()]) {
       const index = elementIndex(p.name);
       if (index >= from && index <= i && (p.flags & DONT_DELETE) === 0) {
-        a.remove(p);
+        drop(a, p);
       }
     }
 
@@ -1190,9 +1190,15 @@ export function truncate(a: Avm1Object, length: number, old: number): void {
   for (; i >= from; i--) {
     const p = a.props.get(String(i));
     if (p !== undefined && (p.flags & DONT_DELETE) === 0) {
-      a.remove(p);
+      drop(a, p);
     }
   }
+}
+
+/** An element deleted, which a host that follows the array's properties is told of. */
+function drop(a: Avm1Object, p: Property): void {
+  a.remove(p);
+  a.watchers?.changed?.(p.name);
 }
 
 /** An array's own `length`, as an int, converted as a SWF of `version` converts it. */

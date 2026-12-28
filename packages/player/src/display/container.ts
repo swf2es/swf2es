@@ -276,7 +276,7 @@ export class Container extends DisplayObject {
     removeAt(this.children, index);
     advancing.watch?.children(this, index, null, child);
     child.listed = false;
-    this.names?.take(child);
+    this.names?.gone(child);
     countBlends(this, -child.blendsWithin);
     this.relist(child);
     this.invalidate(CHILDREN);

@@ -135,6 +135,7 @@ import {
   NORMAL,
   Queued,
 } from "./queue.js";
+import { type RepeatOptions, repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
 import { Avm1Swf, handlersOf, NO_HANDLERS, type RootFrame, readRootFrames, stopOf } from "./swf.js";
 import { defaultClock, Timers } from "./timers.js";
@@ -202,7 +203,7 @@ function ownsSound(library: Library, sound: SoundCharacter): boolean {
   return false;
 }
 
-export interface Avm1Options {
+export interface Avm1Options extends RepeatOptions {
   /** The LocalConnection registry shared with other VMs of this player. */
   localConnections?: LocalConnections;
   /**
@@ -628,6 +629,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.realTime === undefined ? defaultClock() : options.realTime,
       options.hostClock ?? null,
     );
+    repeatable(this, options);
     if (options.scriptTimeout !== undefined) {
       this.rt.scriptTimeout = options.scriptTimeout;
     }
@@ -765,6 +767,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.sets.push(set);
     }
 
+    this.external.realmsChanged();
     return set;
   }
 
@@ -1611,6 +1614,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const native = new ClipNative(this, d);
     face.display = native;
     d.avm1 = face;
+    // A test's hook on the path that leads here now finds it (hooks.ts).
+    d.parent?.names?.changed?.(d.name);
     if (d instanceof TextObject) {
       this.madeField(d, face, set);
     }
@@ -2133,13 +2138,13 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private netDelivered(): boolean {
     const ready = this.net.take();
     const cx = this.movieRoot === null ? null : this.activationOf(this.movieRoot);
-    for (const deliver of ready) {
+    for (const { event } of ready) {
       if (this.halted || cx === null) {
         break;
       }
 
       try {
-        this.rt.call(cx, deliver);
+        this.rt.call(cx, event);
       } catch (error) {
         this.onUncaught(error);
       }
@@ -2315,6 +2320,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         this.swfVersion = swf.version;
         this.swfLength = swf.length;
       }
+
+      this.external.realmsChanged();
     }
 
     this.contents.set(target, swf);

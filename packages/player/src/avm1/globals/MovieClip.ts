@@ -38,7 +38,7 @@ import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
 import { invertTwips, pointerIn, toStageTwips, transformTwips } from "../../display/twips.js";
 import type { Builtins } from "../builtins.js";
-import { asciiLower, ChildNames, childByName, slashPathOf } from "../paths.js";
+import { asciiLower, type ChildNames, childByName, namesOf, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
 import { drawingMethods } from "./drawing.js";
@@ -860,13 +860,7 @@ export class ClipNative implements avm1.DisplayNative {
   }
 
   private namesOf(parent: Container): ChildNames {
-    // Another main movie in level 0 brings its own rule of case.
-    const caseSensitive = this.movie.version > 6;
-    if (parent.names?.caseSensitive !== caseSensitive) {
-      parent.names = new ChildNames(parent, caseSensitive);
-    }
-
-    return parent.names;
+    return namesOf(parent, this.movie.version > 6);
   }
 
   samePath(other: avm1.DisplayNative): boolean {
