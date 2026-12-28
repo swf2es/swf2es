@@ -94,6 +94,8 @@ class FakeTransaction {
           store.written.set(k, Date.now());
         }),
       delete: (key: string) => answer(() => store.records.delete(key)),
+      clear: () => answer(() => store.records.clear()),
+      getAll: () => answer(() => [...store.records.values()]),
       index: () => ({
         getAll: () =>
           answer(() =>
@@ -231,6 +233,17 @@ test("maxBytes that is not a positive number is the default", () => {
       String(maxBytes),
     );
   }
+});
+
+test("a cache tells what its modules take, and lets go of them all", async () => {
+  const cache = indexedDbModuleCache({ indexedDB: asFactory(fakeIndexedDb()) });
+  assert.equal(await cache.size(), 0);
+  await cache.put("a", { module: "12345", log: "67", lengths: [5, 2] });
+  await cache.put("b", entry);
+  assert.equal(await cache.size(), 16);
+  await cache.clear();
+  assert.equal(await cache.size(), 0);
+  assert.equal(await cache.get("a"), undefined);
 });
 
 test("a database whose opening hangs is a miss after readWait, and a put gives up at openTimeout", async () => {
