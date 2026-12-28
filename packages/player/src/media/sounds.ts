@@ -41,6 +41,8 @@ export interface SoundHost {
   /** The channels a script opened that hold a sound, outside the timeline's. */
   scriptSounds(): number;
   updateMicrophones?(): void;
+  /** The clip of the loaded AVM1 movie that `owner` is in and `character` is of; null for none. */
+  movieOf?(owner: DisplayObject, character: SoundCharacter): DisplayObject | null;
 }
 
 export interface SoundState {
@@ -263,6 +265,8 @@ export interface TimelineSound {
   own: (() => SoundMix) | null;
   /** The sound it plays; null for one that plays as it comes from the network. */
   character: SoundCharacter | null;
+  /** The loaded AVM1 movie it goes with, whatever became of its owner; null for none (SoundHost.movieOf). */
+  movie: DisplayObject | null;
   /** What plays a sound as it comes, and says when it has ended; null for one timed by `duration`. */
   arriving: ArrivingSound | null;
   /** The clip whose stream it is; null for an event sound. */
@@ -395,6 +399,7 @@ export function stopTimelineSound(h: SoundHost, sound: TimelineSound): void {
 const NOT_YET = {
   own: null,
   character: null,
+  movie: null,
   arriving: null,
   clip: null,
   playing: null,
@@ -438,6 +443,7 @@ function playTimelineSound(
     owner,
     own,
     character,
+    movie: owner === null ? null : (h.movieOf?.(owner, character) ?? null),
     clip,
     started: h.now,
     duration,
@@ -761,28 +767,26 @@ export function soundsUnder(s: Scripting, display: DisplayObject): boolean {
 
 /** unloadAndStop: the sounds of the timelines under `display` stop, its event sounds too. */
 export function stopTimelineSoundsUnder(s: Scripting, display: DisplayObject): void {
-  stopSoundsUnder(soundHostOf(s), display, () => true);
+  stopWhere(
+    soundHostOf(s),
+    (sound) => sound.owner !== null && sound.character !== null && within(sound.owner, display),
+  );
 }
 
 /**
- * The sounds playing under `display` that `stops` names, by the clip they
- * play on and their sound, stop, none completing: the timeline's, a
- * button's and AVM1 Sound's, not the global Sound's.
+ * The sounds of the loaded AVM1 movies at or under `display` stop, none
+ * completing: the timeline's, a button's and AVM1 Sound's, not the global
+ * Sound's.
  */
-export function stopSoundsUnder(
-  h: SoundHost,
-  display: DisplayObject,
-  stops: (owner: DisplayObject, character: SoundCharacter) => boolean,
-): void {
+export function stopMoviesSounds(h: SoundHost, display: DisplayObject): void {
+  stopWhere(h, (sound) => sound.movie !== null && within(sound.movie, display));
+}
+
+function stopWhere(h: SoundHost, stops: (sound: TimelineSound) => boolean): void {
   // Run on every removal: nothing is copied unless something stops.
   let stopping: TimelineSound[] | null = null;
   for (const sound of timelineSounds.get(h) ?? []) {
-    if (
-      sound.owner !== null &&
-      sound.character !== null &&
-      within(sound.owner, display) &&
-      stops(sound.owner, sound.character)
-    ) {
+    if (stops(sound)) {
       stopping ??= [];
       stopping.push(sound);
     }

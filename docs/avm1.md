@@ -1807,8 +1807,10 @@ timeline's kind, held to the same 32 and stopped with them, StopSounds
 included, and `onSoundComplete` runs after the frame's actions. A loaded
 movie's own sounds stop as the movie goes, removed, unloaded or replaced
 by another load, a movie it loaded going with it: a sound of its library
-a Sound plays on a clip of it never completes (adl), and the event sounds
-its timeline started there, which AVM1 cannot observe, go too. Other
+a Sound plays on a clip of it never completes (adl), though the movie
+removed that clip or put another at its depth before (Flash Player 32),
+and the event sounds its timeline started there, which AVM1 cannot
+observe, go too. Other
 sounds play on and complete (adl): the parent's Sound on the clip a load
 fills, through the load, a failed one, the unload and the clip's removal;
 one on a clip of a movie's own that it removes, or that unloadMovie

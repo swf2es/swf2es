@@ -461,3 +461,61 @@ onEnterFrame = function () { n++; if (n == 4) { holder.unloadMovie(); } };`),
     ],
   );
 });
+
+test("a loaded movie's Sounds stop with it though it removed or replaced their clips before, as in Flash", async () => {
+  // What the child does to the clip its sound plays on; the sound plays on until the child goes.
+  const before: Record<string, string> = {
+    replaced: 'createEmptyMovieClip("other", 1);',
+    removed: "inner.removeMovieClip();",
+    "in a clip replaced": 'createEmptyMovieClip("other", 2);',
+  };
+  for (const [name, source] of Object.entries(before)) {
+    const child = w.swf({
+      version: 8,
+      width: 20,
+      height: 20,
+      frameCount: 1,
+      tags: [
+        w.defineSound(1, { rate: 0, samples: TONE }, silence(TONE)),
+        w.exportAssets([[1, "loop"]]),
+        as1(`createEmptyMovieClip("inner", 1);
+createEmptyMovieClip("box", 2).createEmptyMovieClip("deep", 1);
+var s = new Sound(${name.startsWith("in ") ? "box.deep" : "inner"});
+s.attachSound("loop");
+s.start();
+${source}`),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+    // Two of it, one of which goes: the other's sound plays to its end.
+    const parent = w.swf({
+      version: 8,
+      width: 20,
+      height: 20,
+      frameCount: 1,
+      tags: [
+        as1(`createEmptyMovieClip("a", 1).loadMovie("child.swf");
+createEmptyMovieClip("b", 2).loadMovie("child.swf");
+var n = 0;
+onEnterFrame = function () {
+  n++;
+  if (n == 5) a.removeMovieClip();
+};`),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+    const { log } = await play(parent, 9, files({ "child.swf": child }));
+    assert.deepEqual(
+      log.filter((entry) => entry[1] !== "mix").map((entry) => entry.slice(0, 3)),
+      [
+        [2, "play", 0],
+        [2, "play", 1],
+        // The first clip's, whose load came after the second's.
+        [6, "stop", 1],
+      ],
+      name,
+    );
+  }
+});
