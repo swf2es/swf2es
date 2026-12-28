@@ -109,6 +109,9 @@ draws on the machine's GPU (on a machine with two,
   `--allocs` and a run longer than a shape's paths stand unread (5 s),
   what the shapes drawn keep after a full collection; with more frames
   than the loop, what showing them again costs;
+- `--nested N`: N shapes, each under a parent of its own with `--depth D`
+  (4) containers between that draw nothing, `--moving M` (all) of the
+  parents sliding each frame, for what a container costs the walk;
 - `--deck N`: one shape of N wobbly contours stacked almost on top of
   each other, filled even-odd, whose crossings make libtess2 slow with
   the square of N (`--paint gradient` or `bitmap`; `--ratio-change`

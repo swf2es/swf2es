@@ -906,6 +906,10 @@ masks. `--still-crowd N` is a large scene that mostly stands still: N clips of
 12 outlined shapes in 8 groups, one in 32 playing, moving a part and
 swapping another's shape each frame, about 1% of its objects changing, as
 on a busy real-content recording: what the walk costs with spans.
+`--nested N` is N hexagons, each under a parent of its own with
+`--depth D` containers between that draw nothing and are placed at no
+transform, `--moving M` of the parents sliding: what such containers cost
+where a parent above them moves and no span can be taken (#1823).
 `--still-shapes N` is N distinct shapes standing still, an outline of
 curves filled with a gradient and a disc inside it, both lined: what their
 geometries hold once drawn, which every run prints (`geometry`: the
