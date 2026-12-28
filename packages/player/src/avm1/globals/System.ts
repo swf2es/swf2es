@@ -7,6 +7,11 @@
 import { avm1 } from "@swf2es/runtime";
 import { type PlatformCapabilities, type ScreenCapabilities, serverString } from "../../hosts.js";
 
+/** What System's properties are set to that is the player's, not a set of builtins'. */
+export interface SystemSettings {
+  useCodepage: boolean;
+}
+
 /** `_global.System` for a movie whose main SWF is of `version`, in a debugger player where `debug`. */
 export function systemObject(
   realm: avm1.Realm,
@@ -15,13 +20,19 @@ export function systemObject(
   debug: boolean,
   version: number,
   sandboxType: string,
+  settings: SystemSettings,
   policyFile: (url: string) => void,
 ): avm1.Avm1Object {
   const system = new avm1.Avm1Object(realm.objectProto);
   system.define("capabilities", capabilitiesObject(realm, platform, screen, debug), 0);
   // Flash's default: settings stored by exact domain from SWF 7 on.
   system.define("exactSettings", version >= 7, avm1.VERSION_6);
-  system.define("useCodepage", false, 0);
+  const codepage = system.add("useCodepage", undefined, 0);
+  codepage.get = realm.method(() => settings.useCodepage);
+  codepage.set = realm.method((_, args, v) => {
+    settings.useCodepage = avm1.toBoolean(args[0], v);
+    return undefined;
+  });
   system.define("security", securityObject(realm, sandboxType, policyFile), 0);
   system.define("IME", imeObject(realm, version), 0);
 

@@ -18,7 +18,6 @@ type Obj = avm1.Avm1Object;
 
 /** What ExternalInterface reads of the movie. */
 export interface ExternalHost {
-  readonly realm: avm1.Realm;
   /** The page's bridge where it lets the calling SWF use it; null for none. */
   externalBridge(): ExternalInterfaceHost | null;
   /**
@@ -68,8 +67,7 @@ const MAX_ELEMENTS = 0x10000;
 const MAX_WORK = 0x10000;
 
 /** `flash.external.ExternalInterface`. */
-export function externalInterfaceClass(host: ExternalHost): Obj {
-  const realm = host.realm;
+export function externalInterfaceClass(realm: avm1.Realm, host: ExternalHost): Obj {
   const constr = realm.classOf(
     new avm1.Avm1Object(realm.objectProto),
     () => undefined,

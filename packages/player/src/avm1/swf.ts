@@ -96,7 +96,7 @@ export interface Named {
  * One AVM1 SWF the player runs, the main one or one loadMovie loaded: its
  * blocks, its library and what its root's frames export and initialize,
  * which its own code and timelines use, not another's (Ruffle's per-movie
- * library). Every SWF shares the player's realm, `_global` among it.
+ * library). Its `_global` and the rest of the builtins are those of its set.
  */
 export class Avm1Swf {
   /** The authored Stage, in twips, even when loaded into a differently sized SWF. */
@@ -120,6 +120,13 @@ export class Avm1Swf {
    * for the empty one of a clip unloaded, its parent's SWF; else itself.
    */
   movie: Avm1Swf = this;
+  /**
+   * Whether its code and clips have the builtins of the SWFs from version
+   * 7, not those of the ones up to 6 (builtins.ts): by its version, but by
+   * its importer's for one imported, and for an empty one by that of the
+   * SWF it stands in for.
+   */
+  late: boolean;
   /** Each button character's condition blocks, by its id, gathered from the action list once. */
   buttonHandlers: Map<number, ButtonHandler[]> | null = null;
   /** The clip that plays it as its root: level 0's, a level's or the clip it was loaded into. */
@@ -135,7 +142,9 @@ export class Avm1Swf {
     readonly length: number,
     /** Its size as it came, compressed, which MovieClipLoader.getProgress gives. */
     readonly size = length,
-  ) {}
+  ) {
+    this.late = version > 6;
+  }
 
   /** Whether it stands for a load that failed: Flash's error state, of -1 bytes. */
   get failed(): boolean {

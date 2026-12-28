@@ -145,7 +145,7 @@ function create(realm: Realm, args: Value[], version: number, once: boolean): Va
 
   const method = isFunction ? null : stringOf(args.length > 1 ? args[1] : undefined, version);
   const rest = args.slice(isFunction ? 2 : 3);
-  return realm.timers.add(first, method, rest, toInt32(interval, version), once);
+  return realm.shared.timers.add(first, method, rest, toInt32(interval, version), once);
 }
 
 /** The timer natives, in Flash's order on `_global`, and ASnative(250, i): setInterval, clearInterval, setTimeout. */
@@ -153,7 +153,7 @@ export function timerFunctions(realm: Realm): [string, Native][] {
   const setInterval: Native = (_, args, version) => create(realm, args, version, false);
   const setTimeout: Native = (_, args, version) => create(realm, args, version, true);
   const clear: Native = (_, args, version) => {
-    realm.timers.remove(toInt32(args.length > 0 ? args[0] : undefined, version));
+    realm.shared.timers.remove(toInt32(args.length > 0 ? args[0] : undefined, version));
     return undefined;
   };
   realm.natives.set(250, (i) => [setInterval, clear, setTimeout][i] ?? null);

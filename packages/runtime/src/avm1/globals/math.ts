@@ -143,7 +143,7 @@ export function mathObject(realm: Realm): Avm1Object {
   math.define("LN10", Math.LN10, flags);
   math.define("E", Math.E, flags);
   for (let i = 0; i < MATH_METHODS.length; i++) {
-    math.define(MATH_METHODS[i], realm.method(mathNative(i, realm.random)), flags);
+    math.define(MATH_METHODS[i], realm.method(mathNative(i, realm.shared.random)), flags);
   }
 
   return math;

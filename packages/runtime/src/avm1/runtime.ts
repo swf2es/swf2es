@@ -54,7 +54,7 @@ import {
   toInt32,
   wellFormed,
 } from "./operators.js";
-import { BUDGET, Realm } from "./realm.js";
+import { Realm } from "./realm.js";
 import {
   defineLocal,
   defineLocal2,
@@ -71,6 +71,7 @@ import {
   setVariable,
   variablePlace,
 } from "./scope.js";
+import { BUDGET, Shared } from "./shared.js";
 import { getUrl, getUrl2 } from "./urls.js";
 import {
   isPrimitive,
@@ -210,7 +211,7 @@ export interface Operations {
   castOp(cx: Activation, object: Value, constr: Value): Value;
   /** ImplementsOp, which pops its operands itself. */
   implementsOp(cx: Activation): void;
-  /** RandomNumber: an int from 0 below `max`, 0 for a max below 1, from the realm's generator, which Math.random shares. */
+  /** RandomNumber: an int from 0 below `max`, 0 for a max below 1, from the player's generator, which Math.random shares. */
   randomNumber(cx: Activation, max: Value): number;
   /** What DefineFunction2 preloads: its `arguments`, its `super`, `_root` and `_parent`, undefined for none. */
   argumentsOf(cx: Activation, args: Value[]): Value;
@@ -718,7 +719,7 @@ function operations(version: number): Operations {
       // Rust's cast of the max: saturated, NaN 0.
       const n = toNumber(max, version);
       const m = Number.isNaN(n) ? 0 : Math.trunc(Math.min(Math.max(n, -2147483648), 2147483647));
-      return cx.realm.random.range(m);
+      return cx.realm.shared.random.range(m);
     },
     argumentsOf: (cx, args) => argumentsOf(cx, args, version),
     superOf: (cx, self) => superOf(cx, self, version),
@@ -795,11 +796,11 @@ function operations(version: number): Operations {
     budget: BUDGET,
     timeout(cx) {
       this.budget = BUDGET;
-      cx.realm.timeout();
+      cx.realm.shared.timeout();
     },
     far(cx, at, end, bound, five) {
       const code = cx.code;
-      const units = cx.realm.units.get(code);
+      const units = cx.realm.shared.units.get(code);
       if (units === undefined) {
         throw new Error("swf2es: AVM1 code whose SWF has no units");
       }
@@ -902,7 +903,7 @@ function newMethod(cx: Activation, version: number): boolean {
  * removed since the code last looked.
  */
 function returnIfRemoved(cx: Activation): void {
-  const removals = cx.realm.removals;
+  const removals = cx.realm.shared.removals;
   if (removals !== cx.removals) {
     cx.removals = removals;
     if (cx.host.removed?.(cx.base)) {
@@ -1115,8 +1116,13 @@ const MAX_UNCAUGHT = 64;
 
 /** A player's AVM1 runtime, which its SWFs' modules are loaded into. */
 export class Runtime {
-  /** The builtins and `_global`, which every SWF the player runs shares. */
-  readonly realm = new Realm();
+  /** What all its code shares, whichever set of builtins it has. */
+  readonly shared = new Shared();
+  /**
+   * The builtins and `_global` of the SWFs it runs: the player makes
+   * another set on `shared` for those of the other kind.
+   */
+  readonly realm = new Realm(this.shared);
   /**
    * Whether the movie's actions are disabled, as Flash disables them past
    * its recursion limit: no action of it runs again, its timelines play on.
@@ -1127,11 +1133,11 @@ export class Runtime {
 
   /** How deep function calls may go: a SWF's ScriptLimits sets it (Flash's default 1000, adl's). */
   get maxRecursion(): number {
-    return this.realm.maxCalls;
+    return this.shared.maxCalls;
   }
 
   set maxRecursion(depth: number) {
-    this.realm.maxCalls = depth;
+    this.shared.maxCalls = depth;
   }
 
   /**
@@ -1150,8 +1156,8 @@ export class Runtime {
    */
   set scriptTimeout(seconds: number) {
     this.timeout = seconds;
-    if (this.realm.deadline !== Number.POSITIVE_INFINITY) {
-      this.realm.deadline = this.began + seconds * 1000;
+    if (this.shared.deadline !== Number.POSITIVE_INFINITY) {
+      this.shared.deadline = this.began + seconds * 1000;
     }
   }
 
@@ -1165,13 +1171,13 @@ export class Runtime {
    */
   begin(now: number, clock: () => number): void {
     this.began = now;
-    this.realm.clock = clock;
-    this.realm.deadline = now + this.timeout * 1000;
+    this.shared.clock = clock;
+    this.shared.deadline = now + this.timeout * 1000;
   }
 
   /** The player's scripts are done until it begins again. */
   end(): void {
-    this.realm.deadline = Number.POSITIVE_INFINITY;
+    this.shared.deadline = Number.POSITIVE_INFINITY;
   }
 
   /**
@@ -1182,7 +1188,7 @@ export class Runtime {
     // By numbers, as V.far asks, not by the keys' text.
     const first = new Map<number, [Region[], number, number]>();
     const own = new OwnUnits<Region[]>();
-    const known = this.realm.units;
+    const known = this.shared.units;
     for (const key in table) {
       const entry = table[key];
       const [at, a, b, c] = key.split(",").map(Number);
@@ -1247,15 +1253,15 @@ export class Runtime {
     }
 
     // The block is a level of the limit itself: a depth of 1 or 0 runs nothing (adl).
-    const realm = this.realm;
-    if (realm.maxCalls <= 1) {
+    const shared = this.shared;
+    if (shared.maxCalls <= 1) {
       this.disabled = true;
       return false;
     }
 
-    const outer = realm.current;
-    const calls = realm.calls;
-    realm.current = cx;
+    const outer = shared.current;
+    const calls = shared.calls;
+    shared.current = cx;
     try {
       try {
         body();
@@ -1279,8 +1285,8 @@ export class Runtime {
       this.disabled = true;
       this.timedOut ||= error instanceof TimedOut;
     } finally {
-      realm.current = outer;
-      realm.calls = calls;
+      shared.current = outer;
+      shared.calls = calls;
     }
 
     return false;
@@ -1356,7 +1362,7 @@ export class Runtime {
     cx: () => Activation | null,
     run: (callback: () => void) => void,
   ): void {
-    const timers = this.realm.timers;
+    const timers = this.shared.timers;
     for (const timer of timers.due(look)) {
       if (this.disabled) {
         break;
@@ -1400,16 +1406,24 @@ export class Runtime {
 
   /**
    * An activation of a timeline's code: `clip`, the target's AVM1 object,
-   * above `_global` on the scope chain, and `this`.
+   * above `_global` on the scope chain, and `this`. `realm` is the code's
+   * set of builtins.
    */
-  activation(st: Value[], pool: Value[], target: Target, clip: Avm1Object, host: Host): Activation {
+  activation(
+    st: Value[],
+    pool: Value[],
+    target: Target,
+    clip: Avm1Object,
+    host: Host,
+    realm = this.realm,
+  ): Activation {
     return new Activation(
       st,
       pool,
       target,
       host,
-      this.realm,
-      new Scope(this.realm.globalScope, SCOPE_Target, clip),
+      realm,
+      new Scope(realm.globalScope, SCOPE_Target, clip),
       clip,
       clip,
     );

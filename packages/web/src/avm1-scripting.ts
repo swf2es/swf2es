@@ -70,7 +70,7 @@ export interface Avm1Call<This = Avm1Clip> {
 
 export interface Avm1Movie {
   readonly root: Avm1Clip;
-  /** `_global`, where ActionScript 2 keeps its classes and packages: `movie.global.game.Hero`. */
+  /** The main SWF's `_global`, where ActionScript 2 keeps its classes and packages: `movie.global.game.Hero`. */
   readonly global: Avm1Global;
   /**
    * ActionScript's `this` in the page function it is calling, one made by
@@ -350,7 +350,10 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
 
   return Object.freeze({
     root: wrap(vm.root.avm1) as Avm1Clip,
-    global: wrap(vm.realm.global) as Avm1Global,
+    // The main SWF's: one of the other kind loaded into level 0 has another.
+    get global() {
+      return wrap(active().vm.realm.global) as Avm1Global;
+    },
     get self() {
       return self;
     },

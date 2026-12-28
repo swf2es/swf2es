@@ -37,11 +37,12 @@ import { apply, type Rect } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
 import { invertTwips, pointerIn, toStageTwips, transformTwips } from "../../display/twips.js";
+import type { Builtins } from "../builtins.js";
 import { asciiLower, ChildNames, childByName, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
 import { blendModeOf, storeOf } from "./BitmapData.js";
 import { drawingMethods } from "./drawing.js";
-import { type FilterFaces, filtersProperty } from "./filters.js";
+import { filtersProperty } from "./filters.js";
 import { assignTransform, type GeomHost, transformOf } from "./geom.js";
 import { makeGeom } from "./geometry.js";
 import { formVars } from "./LoadVars.js";
@@ -54,6 +55,7 @@ export interface Movie extends GeomHost {
   readonly root: MovieClip;
   /** Whether an AS3 Loader holds this movie. */
   readonly hosted: boolean;
+  /** The main SWF's set of builtins. */
   readonly realm: avm1.Realm;
   /** The main SWF's version. */
   readonly version: number;
@@ -89,8 +91,6 @@ export interface Movie extends GeomHost {
    * later calls it, or any code under a root of SWF 8 or later.
    */
   newInvalidBounds: boolean;
-  /** The filter objects `filters` reads, once flash.filters is made. */
-  readonly filterFaces: FilterFaces | null;
   /** The objects whose scrollRect was set since the stage last rendered. */
   readonly scrollsSet: Set<DisplayObject>;
   /** The pointer's position on the stage. */
@@ -585,7 +585,7 @@ function pathProperty(face: ClipNative, name: string, version: number): Value | 
       return parent === null ? undefined : (give(scriptedAs(parent, version)) ?? undefined);
     }
     case "_global":
-      return version >= 6 ? movie.realm.global : avm1.ABSENT;
+      return version >= 6 ? movie.realm.running.global : avm1.ABSENT;
   }
 
   if (!key.startsWith("_level") && !key.startsWith("_flash")) {
@@ -637,6 +637,31 @@ export function give(d: DisplayObject): avm1.Avm1Object | null {
   }
 
   return face;
+}
+
+/** The clip `misses` watches, until it is asked for what it has not: null but as a load begins. */
+let unasked: ClipNative | null = null;
+
+/** Out of line, so that a clip's reads stay as short as they are for all others. */
+function missed(clip: ClipNative, name: string): typeof avm1.ABSENT {
+  // Its own conversion to a string asks for these, which Flash's asks no object for.
+  if (clip === unasked && name !== "valueOf" && name !== "toString") {
+    unasked = null;
+  }
+
+  return avm1.ABSENT;
+}
+
+/** Whether `run` asks `clip` for a member that neither it nor its children have. */
+export function misses(clip: ClipNative, run: () => void): boolean {
+  const outer = unasked;
+  unasked = clip;
+  try {
+    run();
+    return unasked !== clip;
+  } finally {
+    unasked = outer;
+  }
 }
 
 /** A display object's side of its AVM1 object (runtime's DisplayNative). */
@@ -729,7 +754,7 @@ export class ClipNative implements avm1.DisplayNative {
       }
     }
 
-    return avm1.ABSENT;
+    return unasked === null ? avm1.ABSENT : missed(this, name);
   }
 
   hasProperty(name: string): boolean {
@@ -1086,19 +1111,19 @@ const RECT_NAMES = ["x", "y", "width", "height"];
  * of them, and a property with a getter is 0, unasked. Set, it takes effect
  * as the stage next renders, and leaves the timeline moving the clip.
  */
-function scrollRectProperty(movie: Movie, proto: avm1.Avm1Object): void {
+function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.Avm1Object): void {
   const p = proto.add("scrollRect", undefined, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
-  p.get = movie.realm.method((self, _, version) => {
+  p.get = realm.method((self, _, version) => {
     const r = clipOf(self)?.scrollRect;
     if (!r) {
       return undefined;
     }
 
     const values = [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin].map((n) => n | 0);
-    const made = makeGeom(movie.realm, "Rectangle", values, version);
+    const made = makeGeom(realm.running, "Rectangle", values, version);
     return made instanceof avm1.Avm1Object ? made : undefined;
   });
-  p.set = movie.realm.method((self, args, version) => {
+  p.set = realm.method((self, args, version) => {
     const clip = clipOf(self);
     const native = clip && nativeOf(clip);
     if (!native) {
@@ -1148,7 +1173,7 @@ export function targetOf(
 
   const path = avm1.stringOf(value, version);
   const from = movie.faceOf(start);
-  const cx = movie.realm.current;
+  const cx = movie.realm.shared.current;
   if (path === "" || from === null || cx === null) {
     return null;
   }
@@ -1179,11 +1204,14 @@ function pointOf(value: Value): [avm1.Avm1Object, number, number] | null {
 }
 
 /** MovieClip: its constructor and its prototype's methods, as `_global.MovieClip`. */
-export function movieClipClass(movie: Movie): {
+export function movieClipClass(
+  set: Builtins,
+  movie: Movie,
+): {
   constr: avm1.Avm1Function;
   proto: avm1.Avm1Object;
 } {
-  const realm = movie.realm;
+  const { realm } = set;
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.classOf(
     proto,
@@ -1358,7 +1386,7 @@ export function movieClipClass(movie: Movie): {
   });
   // As GetURL, from the code that called it, whose variables a method sends.
   method("getURL", 0, (_, args, version) => {
-    const cx = movie.realm.current;
+    const cx = realm.shared.current;
     if (cx !== null) {
       avm1.getUrlMethod(cx, args, version);
     }
@@ -1418,7 +1446,7 @@ export function movieClipClass(movie: Movie): {
   transform.get = realm.method((self, _, version) => {
     const clip = clipOf(self);
     const face = clip === null ? null : movie.faceOf(clip);
-    return face === null ? undefined : transformOf(movie, face, version);
+    return face === null ? undefined : transformOf(realm.running, face, version);
   });
   transform.set = realm.method((self, args, version) => {
     const clip = clipOf(self);
@@ -1433,12 +1461,12 @@ export function movieClipClass(movie: Movie): {
     proto,
     avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8,
     clipOf,
-    () => movie.filterFaces,
+    () => set.filterFaces,
   );
   blendModeProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
   cacheAsBitmapProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
   opaqueBackgroundProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
-  scrollRectProperty(movie, proto);
+  scrollRectProperty(realm, movie, proto);
   tabIndexProperty(
     realm,
     proto,
@@ -1482,7 +1510,7 @@ export function movieClipClass(movie: Movie): {
     return true;
   });
   method("gotoAndPlay", 0, (clip, args, version) => {
-    const cx = realm.current;
+    const cx = realm.shared.current;
     if (cx !== null) {
       avm1.goto(cx, clip, args[0], true, 0, version);
     }
@@ -1490,7 +1518,7 @@ export function movieClipClass(movie: Movie): {
     return undefined;
   });
   method("gotoAndStop", 0, (clip, args, version) => {
-    const cx = realm.current;
+    const cx = realm.shared.current;
     if (cx !== null) {
       avm1.goto(cx, clip, args[0], false, 0, version);
     }
@@ -1568,7 +1596,8 @@ export function movieClipClass(movie: Movie): {
     const depth = Number.isNaN(d) ? 0 : Math.trunc(Math.max(-0x80000000, Math.min(0x7fffffff, d)));
     const [x, y, width, height] = args.slice(2, 6).map((a) => avm1.toNumber(a, version) | 0);
     const field = movie.createTextField(clip, instance, depth, [x, y, width, height]);
-    return version < 8 ? undefined : (give(field) ?? undefined);
+    // By the clip's SWF, whichever's code asks (Flash Player 32).
+    return movie.swfOf(clip).version < 8 ? undefined : (give(field) ?? undefined);
   });
   return { constr, proto };
 }

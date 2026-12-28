@@ -60,7 +60,7 @@ export class Timers {
     this.spin = spin;
     const clock = host ?? new HostClock(elapsed, (time) => spin.lead(time));
     this.host = clock;
-    movie.realm.timers.from = (interval) => this.setAt(clock, interval);
+    movie.rt.shared.timers.from = (interval) => this.setAt(clock, interval);
   }
 
   /** advance() was called with `passed` ms. */
@@ -149,7 +149,7 @@ export class Timers {
       this.timeOffset++;
     }
 
-    return Math.floor(this.movie.realm.timers.now) + this.timeOffset;
+    return Math.floor(this.movie.rt.shared.timers.now) + this.timeOffset;
   }
 
   /** Scripts start running: the script timeout counts from now. */
@@ -159,7 +159,7 @@ export class Timers {
       return;
     }
 
-    this.movie.realm.timers.now = this.now();
+    this.movie.rt.shared.timers.now = this.now();
     this.movie.rt.begin(timeoutClock(), timeoutClock);
   }
 
@@ -193,7 +193,7 @@ export class Timers {
    */
   private look(withFrame: boolean): boolean {
     const movie = this.movie;
-    const { timers } = movie.realm;
+    const { timers } = movie.rt.shared;
     const root = movie.root as MovieClip | null;
     if (timers.size === 0 || root === null) {
       return false;
