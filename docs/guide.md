@@ -1827,6 +1827,7 @@ test("the A key attacks from where the pointer is", async () => {
   ]);
   assert.deepEqual(movie.unattachedHooks(), []);
   play.stop();
+  await play.exited; // rejects with an error that came after the last step
 });
 ```
 
@@ -1838,14 +1839,15 @@ is on it as soon as the SWF sets it, so a call in the same frame runs it.
   clip or an object, and any other text a class's name. Where a movie has
   SWFs of both kinds, up to version 6 and from 7, names in `_global` are
   the main SWF's first, then the other's, whenever that SWF loads.
-- A hook on a path follows the path. If the clip is removed and made again,
 - A class's name, `"game.Hero"`, stands for its instances, and with
   `"static make"` as the function's name for the class itself. The path
   `"_global.game.Hero"` is the class as an object, with its own functions
   alone.
+- A hook on a path follows the path. If the clip is removed and made again,
   or renamed, swapped or loaded into with `loadMovie`, the function
   ActionScript finds there next is hooked. Of several clips with one name,
-  that is the lowest in depth.
+  that is the lowest in depth. `_root.enemies.0` is the first element of an
+  array, whichever that is by then.
 - `movie.unattachedHooks()` lists the hooks that have never had a function,
   as a misspelt name's: check that it is empty. Those you removed are not
   in it.
@@ -1898,18 +1900,33 @@ of a `movie.fn` function if no ActionScript catches it.
 - `step()` rejects with an error of a frame it plays, once that frame has
   ended, and plays none after. An error that comes between two steps rejects
   the next, before it plays a frame.
+- An error after the last step rejects `exited` alone. Await it after
+  `stop()`, as above.
 - The first error counts. The others go to `onUncaught` and the `uncaught`
-  event, as do the SWF's own.
+  event.
 - In real time each goes to `onUncaught` at once, and `exited` rejects with
   the first as the movie ends.
-- An exception that ActionScript throws through a hook is no error of the
-  test's.
+- What `call.original` throws, and the hook lets through, is no error of the
+  test's. An exception from another function of the SWF's that the hook calls
+  is.
+- A hook may call `play.stop()`. `call.original` then throws, which ends the
+  hook and fails nothing.
 
 **The same each run.** `manual: true` has the timers and `getTimer()` follow
 the frames. `randomSeed`, a whole number other than 0, sets what `random()`
 and `Math.random()` give. With `startDate`, `new Date()` is that date and
 what `getTimer()` gives. Its local time is that of the machine's time zone:
 set the `TZ` environment variable to have one everywhere.
+
+With all three, the SWF's scripts do the same each run, given the same input
+at the same frames, the same files and the same `storage`. Each step waits for what the SWF
+asked to load before it, and the answers come in the order it asked,
+whichever arrived first. What does not repeat:
+
+- What a socket brings. When it comes, and in how many pieces, is up to its
+  other end and the network. Pass a `socket` host of your own to decide it.
+- What a server answers differently each time. Pass a `fetch` of your own.
+- Anything in real time, where answers come as they arrive.
 
 ### Sandboxes and policy files
 
@@ -1922,16 +1939,6 @@ places for addresses as the desktop app's:
   origin's data. A local one is `localWithNetwork` where its
   FileAttributes' UseNetwork bit is set, reaching the network and no
   file but itself, else `localWithFile`, reading the files beside it and
-With all three, the SWF's scripts do the same each run, given the same input
-at the same frames, the same files and the same `storage`. Each step waits for what the SWF
-asked to load before it, and the answers come in the order it asked,
-whichever arrived first. What does not repeat:
-
-- What a socket brings. When it comes, and in how many pieces, is up to its
-  other end and the network. Pass a `socket` host of your own to decide it.
-- What a server answers differently each time. Pass a `fetch` of your own.
-- Anything in real time, where answers come as they arrive.
-
   below, by their real paths, and no network. `sandboxType:
   "localTrusted"` reaches both, unjudged.
 - Reading data from another origin, or sending it headers of its own,

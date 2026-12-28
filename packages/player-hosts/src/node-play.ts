@@ -101,11 +101,12 @@ export interface NodePlayOptions
   /**
    * For a test of an ActionScript 1 or 2 SWF: called with its scripting
    * before any of its scripts run, those of the first frame among them, to
-   * add hooks and listeners. A Promise it returns is waited for. An error
-   * of theirs rejects the promise the test waits on: `ready` for one as
-   * the first frame plays, and by hand the step it comes in or the next.
-   * In real time it is told as an uncaught one at once, and `exited`
-   * rejects with the first.
+   * add hooks and listeners. A Promise it returns is waited for, and
+   * anything else ignored. An error of theirs rejects the promise the test
+   * waits on: `ready` for one as the first frame plays, and by hand the step
+   * it comes in or the next, or `exited` where none comes after. In real
+   * time it is told as an uncaught one at once, and `exited` rejects with
+   * the first.
    */
   avm1?: (movie: Avm1TestMovie) => unknown;
   /**

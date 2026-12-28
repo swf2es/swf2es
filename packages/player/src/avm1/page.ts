@@ -333,7 +333,7 @@ export function pageControls(
           throw error;
         }
 
-        report(error);
+        report(failed === null ? error : b.vm.external.origin(error));
       }
     };
   }
@@ -345,39 +345,44 @@ export function pageControls(
         return original(args);
       }
 
-      // What ActionScript threw through the hook, which is no error of the hook's.
-      let through: { error: unknown } | null = null;
+      // What `original` threw, which is no error of the hook's: ActionScript did, or the movie has
+      // ended, which the hook itself may have asked for.
+      const passed: unknown[] = [];
+      const passing = <T>(run: () => T): T => {
+        try {
+          return run();
+        } catch (error) {
+          passed.push(error);
+          throw error;
+        }
+      };
       try {
         const result = within(receiver, args, (inner, given) =>
           hook({
             self: (inner ?? null) as object | null,
             args: given,
             original(...next: unknown[]) {
-              unwrap(active(), next);
-              try {
-                return wrap(original(next));
-              } catch (error) {
-                through = { error };
-                throw error;
-              }
+              unwrap(passing(active), next);
+              return passing(() => wrap(original(next)));
             },
           }),
         );
         return argument(b, result);
       } catch (error) {
-        const passed = through as { error: unknown } | null;
-        if (passed?.error !== error && !b.vm.external.threw(error)) {
-          failed?.(error);
+        const { external } = b.vm;
+        const through = passed.includes(error);
+        if (!through && !external.stops(error)) {
+          failed?.(external.origin(error));
         }
 
-        throw b.vm.external.exception(error, b.targets.get(error as object));
+        throw external.exception(error, b.targets.get(error as object), through);
       }
     };
   }
 
   // What the SWF threw through a hook and nothing caught is an error to a page, and none to a test.
-  vm.external.report = (error) => {
-    if (failed === null || !live?.vm.external.theirs(error)) {
+  vm.external.report = (error, own) => {
+    if (failed === null || own) {
       report(error);
     }
   };

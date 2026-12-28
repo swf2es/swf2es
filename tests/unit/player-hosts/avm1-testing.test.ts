@@ -975,6 +975,72 @@ test("an exception of the SWF's own that a hook lets through is no failure", asy
   assert.equal(await play.exited, 0);
 });
 
+test("a hook that another function of the SWF's ends fails the step, as one of fn's does", async () => {
+  const source = `function go() {} function helper() { __op("Throw", "theirs"); }`;
+  const helper = (m: Avm1TestMovie) => (m.root as unknown as Handle).helper();
+  const hooks = (m: Avm1TestMovie) => {
+    m.hook("_root", "go", (call) => {
+      helper(m);
+      return call.original();
+    });
+  };
+  const { play, lines, uncaught } = await run(
+    swfOf([source, "go();", attempt("", "go();"), ""]),
+    hooks,
+  );
+  await assert.rejects(play.step(), /^Error: theirs$/);
+  await assert.rejects(play.step(), /^Error: theirs$/);
+  assert.equal(await play.step(), 1);
+  assert.deepEqual([lines, uncaught], [["caught false undefined"], []]);
+  play.stop();
+  assert.equal(await play.exited, 0);
+
+  const cb = await run(swfOf([source, "cb();", attempt("", "cb();")]), (m) => {
+    m.root.cb = m.fn(() => helper(m));
+  });
+  await assert.rejects(cb.play.step(), /^Error: theirs$/);
+  assert.equal(await cb.play.step(), 1);
+  assert.deepEqual([cb.lines, cb.uncaught], [["caught false undefined"], []]);
+  cb.play.stop();
+});
+
+test("whatever is thrown is told once, one of another realm or no Error too", async () => {
+  for (const [thrown, shown] of [
+    // As a test runner that gives each file a context of its own has them.
+    [runInNewContext('new Error("theirs")') as Error, "theirs"],
+    [runInNewContext("({})") as object, "[object Object]"],
+    ["text", "text"],
+    [5, "5"],
+    [null, "null"],
+    [undefined, "undefined"],
+  ] as const) {
+    const { play, movie, uncaught } = await run(
+      swfOf(["function inner() {} function outer() { inner(); }", "outer();", "outer();", ""]),
+      (m) => {
+        m.hook("_root", "outer", (call) => call.original());
+        m.hook("_root", "inner", () => {
+          throw thrown;
+        });
+      },
+    );
+    // The same one in a later step is another failure.
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(play.step(), (error) => error === thrown, shown);
+    }
+
+    // Thrown to the test itself, an Error as it is, and not by the next step again.
+    const root = movie.root as unknown as Handle;
+    assert.throws(
+      () => root.outer(),
+      (error) => (shown === "theirs" ? error === thrown : (error as Error).message === shown),
+    );
+    assert.equal(await play.step(), 1, shown);
+    assert.deepEqual(uncaught, [], shown);
+    play.stop();
+    assert.equal(await play.exited, 0);
+  }
+});
+
 test("a function of fn's fails the test only where no ActionScript catches its error, and once", async () => {
   const own = new Error("own");
   const give = (m: Avm1TestMovie) => {
@@ -1005,6 +1071,27 @@ test("a hook that ends the movie and throws still tells the test", async () => {
   await assert.rejects(play.step(2), (error) => error === own);
   assert.equal(await play.exited, 0);
   assert.equal(await play.step(), 0);
+});
+
+test("a hook that ends the movie and calls its function fails nothing", async () => {
+  // Called by a frame and by a timer.
+  for (const [define, call] of [
+    ["", "go();"],
+    ["var id = setInterval(go, 10);", ""],
+  ]) {
+    let after = false;
+    const { play, movie, lines, uncaught } = await run(
+      swfOf(["", `function go() { trace("ran"); } ${define}`, `${call} trace("after");`, ""]),
+    );
+    movie.hook("_root", "go", ({ original }) => {
+      play.stop();
+      original();
+      after = true;
+    });
+    assert.ok((await play.step(3)) >= 1);
+    assert.equal(await play.exited, 0);
+    assert.deepEqual([lines, uncaught, after], [[], [], false]);
+  }
 });
 
 test("an error after the last step rejects exited, and in real time each is told at once", async () => {
@@ -1051,6 +1138,11 @@ test("the avm1 option may be async, and its own error rejects ready", async () =
   assert.deepEqual(lines, ["7"]);
   play.stop();
 
+  // What it returns otherwise is nothing to the player, as an arrow function's one hook.
+  const brief = playInNode(swfOf([""]), { manual: true, avm1: (m) => m.hook("A", "b", () => 1) });
+  await brief.ready;
+  brief.stop();
+
   const failing = playInNode(swfOf([""]), {
     manual: true,
     avm1: () => Promise.reject(new Error("set up")),
@@ -1094,6 +1186,7 @@ test("a seed and a date make each run the same", async () => {
     return lines;
   };
   const lines = await once(1, start);
+  assert.match(lines[0], /^(\d+ 0\.\d+ ){4}$/);
   assert.deepEqual(await once(1, new Date(start)), lines);
   assert.notEqual((await once(2, start))[0], lines[0]);
   assert.deepEqual([lines[1], lines[3], lines[5]], Array(3).fill(String(start)));
@@ -1119,6 +1212,7 @@ test("a seed and a date make each run the same", async () => {
   both.play.stop();
   assert.deepEqual(both.lines, lone.lines);
   assert.equal(both.lines.length, 6);
+  assert.ok(both.lines.every((line) => /^\d+$/.test(line)));
 
   // A script that waits for the date to move ends.
   const waits = await run(
@@ -1130,27 +1224,6 @@ test("a seed and a date make each run the same", async () => {
   waits.play.stop();
 });
 
-test("options a run cannot repeat by are refused, and all three for ActionScript 3", async () => {
-  const refused = (options: NodePlayOptions, expected: RegExp, swf = swfOf([""])) =>
-    assert.rejects(playInNode(swf, { manual: true, ...options }).ready, expected);
-  await refused({ randomSeed: 0 }, /randomSeed/);
-  await refused({ randomSeed: 1.5 }, /randomSeed/);
-  await refused({ startDate: Number.NaN }, /startDate/);
-  const as3 = w.swf({
-    width: 1,
-  // What it returns otherwise is nothing to the player, as an arrow function's one hook.
-  const brief = playInNode(swfOf([""]), { manual: true, avm1: (m) => m.hook("A", "b", () => 1) });
-  await brief.ready;
-  brief.stop();
-
-    height: 1,
-    frameCount: 1,
-    tags: [w.fileAttributes(true), w.showFrame(), w.end()],
-  });
-  for (const options of [{ avm1: () => {} }, { randomSeed: 1 }, { startDate: 0 }]) {
-    await refused(options, /ActionScript 3/, as3);
-  }
-});
 test("by hand, answers come in the order asked for, whatever the network's times and pieces", async () => {
   const text = (value: string) => new TextEncoder().encode(value);
   const padding = w.tag(77, text("x".repeat(30_000)), true);

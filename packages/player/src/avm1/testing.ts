@@ -73,18 +73,20 @@ export interface Avm1TestHost {
 
 /** A test's access to the movie `vm` will play on `stage`, made before its first frame runs. */
 export function avm1TestControls(vm: Avm1, stage: Container, host: Avm1TestHost): Avm1TestMovie {
-  // One that goes on through ActionScript, and out of it uncaught, comes here again.
-  const told = new WeakSet<object>();
+  // One that goes on through ActionScript, and out of it uncaught, comes here again in the same
+  // turn. In a later one it is another failure, though the test may throw the same object.
+  const told = new Set<unknown>();
   let test: Avm1TestHost | null = host;
   const failed = (error: unknown): void => {
-    if (error instanceof Object) {
-      if (told.has(error)) {
-        return;
-      }
-
-      told.add(error);
+    if (told.has(error)) {
+      return;
     }
 
+    if (told.size === 0) {
+      queueMicrotask(() => told.clear());
+    }
+
+    told.add(error);
     test?.failed(error);
   };
   // What is given here reaches the movie through `page` alone, so that a test that keeps it
@@ -125,7 +127,7 @@ export function avm1TestControls(vm: Avm1, stage: Container, host: Avm1TestHost)
   };
   external.afterFrame = () => closing?.();
   external.delivered = (error) => {
-    told.delete(error as object);
+    told.delete(error);
     test?.delivered(error);
   };
 

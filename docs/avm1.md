@@ -2372,12 +2372,21 @@ time. No code of the SWF's runs between an `afterFrame` and the next
 `beforeFrame` then, but what input and the test's calls run; on a real clock
 the short timers do.
 
-An error is the test's where its own code made it: one that passes through a
-hook from ActionScript is known by the value it stands for
-(`ExternalCalls.threw`, `theirs`). A hook's is told as it is thrown, before
-ActionScript can catch it, and not again if nothing does. One that a call of
-the test's own throws to it (`delivered`) is not told again by the next
-step.
+Whatever ends a hook is an error of the test's, but for what its own
+`original` threw: ActionScript's exceptions, and that the movie has ended,
+which the hook may have asked for. It is told as it is thrown, before
+ActionScript can catch it. Where nothing does, it comes out again
+(`ExternalCalls.report`), and it may pass other hooks and listeners on its
+way: it is told once a turn, known by what was thrown first (`origin`),
+as a primitive comes back to the page in a new Error each time. One that a
+call of the test's own throws to it (`delivered`) is not told again by the
+next step.
+
+By hand, what the network brought is delivered in the order it was asked for
+(`loadsInOrder`, `repeat.ts`), each step having waited for all that was asked
+before it, and a response is told in reads of 8 KB, wherever the network cut
+it. A connection's events, which nothing asks for, come after the answers to
+what was asked before them.
 
 `randomSeed` seeds the generator that both sets of builtins have, and
 `startDate` replaces their `Shared.date`, which is `Date.now` otherwise

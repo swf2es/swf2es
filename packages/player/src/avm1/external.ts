@@ -28,10 +28,26 @@ function settled<T extends Error>(error: T): T {
   return error;
 }
 
+/** Whether `error` is an Error, one of another realm too: a test runner's, or an iframe's. */
+function isError(error: unknown): error is Error {
+  try {
+    return error instanceof Error || Object.prototype.toString.call(error) === "[object Error]";
+  } catch {
+    return false;
+  }
+}
+
+/** What the page's code threw into ActionScript. */
+interface Fault {
+  readonly error: unknown;
+  /** Whether it is an error of the page's code, not one of the SWF's that a hook let through. */
+  readonly own: boolean;
+}
+
 /** The message of whatever the page threw, whose members may throw or be anything. */
 function messageOf(error: unknown): string {
   try {
-    return String(error instanceof Error ? settled(error).message : error);
+    return String(isError(error) ? settled(error).message : error);
   } catch {
     return "the page threw an exception";
   }
@@ -54,17 +70,17 @@ export class ExternalCalls implements ExternalHost {
   private hooks: PageHooks | null = null;
   /**
    * The ActionScript value each Error the page was given stands for, which
-   * thrown again is it again, and whether the page's own code threw it first.
+   * thrown again is it again, and what of the page's it was first, if anything.
    */
-  private readonly thrown = new WeakMap<object, { value: Value; own: boolean }>();
+  private readonly thrown = new WeakMap<object, { value: Value; fault: Fault | undefined }>();
   /** What the page threw, by the throw it became, and by the Error made of it. */
-  private readonly faults = new WeakMap<object, unknown>();
+  private readonly faults = new WeakMap<object, Fault>();
   /** What a test has called before a frame's actions and timers, the first frame's too, with their time. */
   beforeFrame: ((time: number) => void) | null = null;
-  /** Told of an Error thrown to the page's own call, which no ActionScript made. */
+  /** Told of what the page threw first, or else of the Error, as its own call throws, one no ActionScript made. */
   delivered: ((error: unknown) => void) | null = null;
-  /** What tells the page of an error of its code that nothing caught; the player's onUncaught without one. */
-  report: ((error: unknown) => void) | null = null;
+  /** What tells the page of a Fault that nothing caught; the player's onUncaught without one. */
+  report: ((error: unknown, own: boolean) => void) | null = null;
 
   constructor(
     private readonly movie: Avm1,
@@ -177,7 +193,7 @@ export class ExternalCalls implements ExternalHost {
     });
     if (failure !== null) {
       if (outermost) {
-        this.delivered?.(failure);
+        this.delivered?.(this.origin(failure));
       }
 
       throw failure;
@@ -286,10 +302,10 @@ export class ExternalCalls implements ExternalHost {
    * throw on for the same value (`exception`): the page's own Error where
    * it was one of its functions that threw it, else one with its text.
    */
-  private caught({ value }: avm1.Avm1Throw, fault?: unknown): Error {
+  private caught({ value }: avm1.Avm1Throw, fault: Fault | undefined): Error {
     let error: Error;
-    if (fault instanceof Error) {
-      error = fault;
+    if (isError(fault?.error)) {
+      error = fault.error;
     } else {
       let text = "ActionScript threw an exception";
       try {
@@ -303,7 +319,7 @@ export class ExternalCalls implements ExternalHost {
       error = settled(new Error(text));
     }
 
-    this.thrown.set(error, { value, own: fault !== undefined });
+    this.thrown.set(error, { value, fault });
     return error;
   }
 
@@ -326,43 +342,46 @@ export class ExternalCalls implements ExternalHost {
    * `object` where it is a handle's, a primitive as it is, what
    * ActionScript threw to the page again, and else an Error of its message,
    * of the builtins of the code that called the page and may catch it. It
-   * throws nothing itself, whatever the page threw.
+   * throws nothing itself, whatever the page threw. One `passed` came to a
+   * hook from the function it is on, and is the page's only if it was before.
    */
-  exception(error: unknown, object: object | undefined): Error {
+  exception(error: unknown, object: object | undefined, passed = false): Error {
     // The SWF stopped for good under the page's call: no ActionScript catches that.
     if (this.stops(error)) {
       return error;
     }
 
+    const known = this.thrown.get(error as object);
+    const fault =
+      known?.fault?.own || (known?.fault && passed)
+        ? known.fault
+        : { error: this.origin(error), own: !passed };
     let value: Value;
     if (object !== undefined) {
       value = object;
     } else if (avm1.isPrimitive(error as Value) && !NOT_AVM1.has(typeof error)) {
       value = error as Value;
+    } else if (known !== undefined) {
+      value = known.value;
     } else {
-      const known = this.thrown.get(error as object);
-      if (known !== undefined) {
-        value = known.value;
-      } else {
-        const message = messageOf(error);
-        try {
-          const { running } = this.realm;
-          value = running.construct(running.Error.constr, [message], this.movie.version);
-          // ActionScript that catches it may throw it on.
-          this.faults.set(value as object, error);
-        } catch (failure) {
-          // A setter the SWF put on Error's prototype threw, or the stack has run out.
-          if (!(failure instanceof avm1.Avm1Throw)) {
-            return failure as Error;
-          }
-
-          value = message;
+      const message = messageOf(error);
+      try {
+        const { running } = this.realm;
+        value = running.construct(running.Error.constr, [message], this.movie.version);
+        // ActionScript that catches it may throw it on.
+        this.faults.set(value as object, fault);
+      } catch (failure) {
+        // A setter the SWF put on Error's prototype threw, or the stack has run out.
+        if (!(failure instanceof avm1.Avm1Throw)) {
+          return failure as Error;
         }
+
+        value = message;
       }
     }
 
     const thrown = new avm1.Avm1Throw(value);
-    this.faults.set(thrown, error);
+    this.faults.set(thrown, fault);
     return thrown;
   }
 
@@ -371,34 +390,28 @@ export class ExternalCalls implements ExternalHost {
     return error instanceof avm1.Halt;
   }
 
-  /** Whether `error` is what ActionScript threw or ends its code by, not one the page's own code made. */
-  threw(error: unknown): boolean {
-    return this.stops(error) || this.thrown.has(error as object);
-  }
-
-  /** Whether the SWF's own code threw what `error` was made of, with no page's behind it. */
-  theirs(error: unknown): boolean {
-    return this.thrown.get(error as object)?.own === false;
+  /** What the page's code threw that came back to it through ActionScript as `error`, else `error`. */
+  origin(error: unknown): unknown {
+    const fault = this.thrown.get(error as object)?.fault;
+    return fault === undefined ? error : fault.error;
   }
 
   /** What the page threw that became `thrown`, or the Error made of it that ActionScript threw on. */
-  private faultOf(thrown: avm1.Avm1Throw): unknown {
+  private faultOf(thrown: avm1.Avm1Throw): Fault | undefined {
     return this.faults.get(thrown) ?? this.faults.get(thrown.value as object);
   }
 
   /** A throw nothing caught: one of the page's own code told to the page. */
   uncaught(value: Value, thrown: avm1.Avm1Throw | undefined): void {
-    for (const key of [thrown, value]) {
-      if (key instanceof Object && this.faults.has(key)) {
-        const fault = this.faults.get(key);
-        if (this.report !== null) {
-          this.report(fault);
-        } else {
-          this.movie.onUncaught(fault);
-        }
+    const fault = this.faults.get(thrown as object) ?? this.faults.get(value as object);
+    if (fault === undefined) {
+      return;
+    }
 
-        return;
-      }
+    if (this.report !== null) {
+      this.report(fault.error, fault.own);
+    } else {
+      this.movie.onUncaught(fault.error);
     }
   }
 
