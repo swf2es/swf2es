@@ -1224,11 +1224,11 @@ if (group === "flash") {
     assert.match((await ask(strange)).error ?? "", /does not let read/);
     // Data that was asked for with the cookies before it came is withheld after.
     await begin();
-    const [slow, its] = await Promise.all([
-      ask({ url: `${here}/slow/vars.txt`, purpose: "data" }),
-      ask(strange),
-    ]);
-    assert.equal(its.read, true);
+    const asking = ask({ url: `${here}/slow/vars.txt`, purpose: "data" });
+    await until("its request", () => requests.some((r) => r.path === "/slow/vars.txt"));
+    assert.equal((await ask(strange)).read, true);
+    await fetch(`http://127.0.0.1:${PORT}/slow/release`);
+    const slow = await asking;
     assert.equal(requests.find((r) => r.path === "/slow/vars.txt")?.cookie, "session=secret");
     assert.equal(slow.read, false);
     assert.match(slow.error ?? "", /came in before it/);
