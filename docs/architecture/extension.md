@@ -326,6 +326,16 @@ more. All sites' together take half a gigabyte, so that one that has many
 names cannot fill the disk; past that no new save is kept, and none is
 dropped to make room. The worker holds to both.
 
+The settings page asks the worker how much each site has, and to delete that,
+which no other page may. The saves of a movie that is open are in its player
+too, which would write them back within five seconds. So the worker counts how
+often each site's were deleted, gives a movie the number with its saves, and
+has the frame say it with each that it writes: with an old one nothing is
+kept, not from a page that closes just then either. The movie goes on, and the
+next visit starts anew. The count is in `chrome.storage.session`: it is to
+outlive the worker, which Chrome stops when idle, but no page outlives the
+browser.
+
 A window in incognito has a worker of its own (`"incognito": "split"`), whose
 IndexedDB is in memory: its saves are apart from the others' and gone with
 the window. The switches are the same in both.

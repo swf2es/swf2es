@@ -5,7 +5,7 @@
 // one visit and after it on the next: a movie that has a box is given that from the start; one
 // that was given a save its site had, or saved among those and was left, keeps to them, and such
 // SWFs are kept from it.
-import { askWorker, type Movie, type Saved } from "../shared/messages.ts";
+import { askWorker, DELETED, type GivenMovie, type Movie, type Saved } from "../shared/messages.ts";
 import type { Given, ToPlayer } from "./messages.ts";
 
 const givenBy = ({ saves, others }: Saved): Given => ({
@@ -14,7 +14,7 @@ const givenBy = ({ saves, others }: Saved): Given => ({
 });
 
 export class MovieSaves {
-  readonly #movie: Movie;
+  readonly #movie: GivenMovie;
   readonly #tell: (message: ToPlayer) => void;
   /** Whether what the movie saves outlives the player. */
   isKept = true;
@@ -27,7 +27,7 @@ export class MovieSaves {
   #parting: Promise<boolean> | null = null;
 
   constructor(movie: Movie, tell: (message: ToPlayer) => void) {
-    this.#movie = movie;
+    this.#movie = { ...movie, deletions: 0 };
     this.#tell = tell;
   }
 
@@ -35,6 +35,7 @@ export class MovieSaves {
   async read(): Promise<Given | undefined> {
     try {
       const saved = await askWorker({ kind: "saves", movie: this.#movie });
+      this.#movie.deletions = saved.deletions;
       this.#isBox = saved.place === "box";
       this.#hasSites = saved.place === "site";
       return givenBy(saved);
@@ -56,7 +57,13 @@ export class MovieSaves {
     const movie = this.#movie;
     askWorker({ kind: "save", movie, isBox: this.#isBox, key, bytes: bytes?.toBase64() ?? null })
       .catch(String)
-      .then((why) => why && console.warn("swf2es: a save could not be kept:", why));
+      .then((why) => {
+        if (why && this.isKept) {
+          console.warn("swf2es: a save could not be kept:", why);
+          // Nor will another be, which the player goes on to send.
+          this.isKept = why !== DELETED;
+        }
+      });
   }
 
   /** The movie is about to be given a save that its site had. */
@@ -97,7 +104,7 @@ export class MovieSaves {
       const saved = await askWorker({ kind: "box", movie: this.#movie, keys: [...this.#own] });
       this.#tell({ kind: "box", given: givenBy(saved) });
     } catch (error) {
-      console.warn("swf2es: there is no room to keep the movie's saves apart:", error);
+      console.warn("swf2es: the movie's saves could not be kept apart:", error);
       this.isKept = false;
     }
 

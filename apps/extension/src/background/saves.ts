@@ -2,7 +2,13 @@
 // reaches: by the origin of the movie, as a browser keeps a site's own, and some movies' in a box
 // of their own there (player/saves.ts).
 import { database, done, written } from "../shared/database.ts";
-import type { Movie, Place, Saved } from "../shared/messages.ts";
+import {
+  DELETED,
+  type GivenMovie,
+  type Movie,
+  type Place,
+  type Saved,
+} from "../shared/messages.ts";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 
 /** Of all sites: far more than anyone plays, and what a disk can spare for sites that fill it. */
@@ -48,14 +54,26 @@ async function settle(saves: IDBObjectStore, { origin, path }: Movie, place: Pla
   return (await done(saves.get(at))) === undefined ? put(saves, at, place) : 0;
 }
 
+const deletionsAt = (origin: string) => `deletions:${origin}`;
+
+/** How often a site's saves were deleted since the browser started: no page is open for longer. */
+async function deletionsOf(origin: string): Promise<number> {
+  const at = deletionsAt(origin);
+  return (await chrome.storage.session.get<Record<string, number>>({ [at]: 0 }))[at];
+}
+
 /**
  * Changes a site's saves by `make`, which tells how much more room it took. Where there is none,
- * all is left as it was.
+ * all is left as it was, and so where the movie was given them before they were deleted.
  */
 async function change(
-  origin: string,
+  { origin, deletions }: GivenMovie,
   make: (saves: IDBObjectStore) => Promise<number>,
 ): Promise<void> {
+  if (deletions !== (await deletionsOf(origin))) {
+    throw new Error(DELETED);
+  }
+
   const transaction = (await open()).transaction([SAVES, SIZES], "readwrite");
   const kept = written(transaction);
   const sizes = transaction.objectStore(SIZES);
@@ -76,6 +94,7 @@ async function change(
 
 /** The saves that a movie is to have: those in its box, if it has one, else its site's. */
 export async function readSaves({ origin, path }: Movie): Promise<Saved> {
+  const deletions = await deletionsOf(origin);
   const transaction = (await open()).transaction([SAVES, SIZES]);
   const store = transaction.objectStore(SAVES);
   const [place = null, used = 0] = await Promise.all([
@@ -94,25 +113,30 @@ export async function readSaves({ origin, path }: Movie): Promise<Saved> {
     others -= takes(at, all[i]);
     return [at.at(-1) as string, all[i].toBase64()];
   });
-  return { saves, place, others };
+  return { saves, place, others, deletions };
 }
 
 /** Keeps a save, or removes it where `bytes` is null. Where there is no room, what is there stays. */
-export const writeSave = (movie: Movie, isBox: boolean, key: string, bytes: Uint8Array | null) =>
-  change(movie.origin, async (saves) => {
+export const writeSave = (
+  movie: GivenMovie,
+  isBox: boolean,
+  key: string,
+  bytes: Uint8Array | null,
+) =>
+  change(movie, async (saves) => {
     const at = isBox ? [movie.origin, [movie.path], key] : [movie.origin, key];
     const settled = await settle(saves, movie, isBox ? "box" : "site");
     return settled + (await put(saves, at, bytes));
   });
 
 /** Notes that a movie has saves of its site's: it is to have those from now on, and no box. */
-export const keepWithSite = (movie: Movie) =>
-  change(movie.origin, (saves) => settle(saves, movie, "site"));
+export const keepWithSite = (movie: GivenMovie) =>
+  change(movie, (saves) => settle(saves, movie, "site"));
 
 /** Gives a movie a box, with the saves of its site's that it made itself, and reads that. */
-export async function makeBox(movie: Movie, keys: string[]): Promise<Saved> {
+export async function makeBox(movie: GivenMovie, keys: string[]): Promise<Saved> {
   const { origin, path } = movie;
-  await change(origin, async (saves) => {
+  await change(movie, async (saves) => {
     let more = await put(saves, [origin, [path]], "box");
     for (const key of keys) {
       const bytes = await done<Uint8Array | undefined>(saves.get([origin, key]));
@@ -125,4 +149,31 @@ export async function makeBox(movie: Movie, keys: string[]): Promise<Saved> {
     return more;
   });
   return readSaves(movie);
+}
+
+/** How much each site has saved, of those that have saves. */
+export async function readSizes(): Promise<[origin: string, bytes: number][]> {
+  const transaction = (await open()).transaction([SAVES, SIZES]);
+  const sizes = transaction.objectStore(SIZES);
+  const [rows, origins, taken] = await Promise.all([
+    done(transaction.objectStore(SAVES).getAllKeys()) as Promise<At[]>,
+    done(sizes.getAllKeys()) as Promise<string[]>,
+    done<number[]>(sizes.getAll()),
+  ]);
+  // Where a movie's saves are may be noted of one that has removed them since.
+  const isSave = (at: At) => typeof at.at(-1) === "string";
+  const have = new Set(rows.filter(isSave).map(([origin]) => origin));
+  return origins
+    .map((origin, i): [string, number] => [origin, taken[i]])
+    .filter(([origin]) => have.has(origin));
+}
+
+/** Deletes a site's saves and its movies' boxes. What its open movies save from now on is not kept. */
+export async function deleteSaves(origin: string): Promise<void> {
+  await chrome.storage.session.set({ [deletionsAt(origin)]: (await deletionsOf(origin)) + 1 });
+  const transaction = (await open()).transaction([SAVES, SIZES], "readwrite");
+  // An array of an array comes after all of them.
+  transaction.objectStore(SAVES).delete(IDBKeyRange.bound([origin], [origin, [[]]]));
+  transaction.objectStore(SIZES).delete(origin);
+  await written(transaction);
 }
