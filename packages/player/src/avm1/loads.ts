@@ -795,7 +795,7 @@ export class MovieLoads {
       emptied.movie = swf;
     }
 
-    this.movie.fill(d, emptied, NO_FRAMES, load ? undefined : (swf.library ?? undefined));
+    this.movie.fill(d, emptied, NO_FRAMES, load ? undefined : (parent?.library ?? undefined));
     this.movie.givePrototype(d, emptied);
   }
 }

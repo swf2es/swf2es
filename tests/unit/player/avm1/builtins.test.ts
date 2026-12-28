@@ -3,6 +3,7 @@
 // which, as Flash Player 32 traced it for the same scripts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { MovieClip } from "../../../../packages/player/dist/display/display.js";
 import { flashAssembler } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
 import { actions, files, frames, movie, type Played, playSwf, take } from "./network.ts";
@@ -234,6 +235,18 @@ test("a load gives its clip the set of what it brings, an unload its parent's, a
   );
   await settle(p);
   assert.deepEqual(take(p), ["66", "88", "66"]);
+});
+
+test("an unloaded clip lets go of the library of what it showed", async () => {
+  const child = frames(8, [[...LIBRARY, w.exportAssets([[21, "B"]]), actions("stop();", 8)]]);
+  const p = await two(
+    `n = 0; onEnterFrame = function () { n++; if (n == 5) { c.unloadMovie(); } }; ${LOADS}`,
+    { "child.swf": child },
+  );
+  const c = () => p.avm1.root.children[0] as MovieClip;
+  assert.notEqual(c().library, p.avm1.root.library);
+  await settle(p);
+  assert.equal(c().library, p.avm1.root.library);
 });
 
 test("a clip asked for what it has not as its load starts keeps the prototype it had", async () => {
