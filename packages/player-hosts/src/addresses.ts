@@ -10,6 +10,11 @@
 
 export type AddressClass = "public" | "private" | "loopback";
 
+/** Whether `pattern`, a host or "*.example.com", which is example.com's too, names `host`. */
+export const namesHost = (pattern: string, host: string): boolean =>
+  pattern === host ||
+  (pattern.startsWith("*.") && (host === pattern.slice(2) || host.endsWith(pattern.slice(1))));
+
 /** How private a class is: a request to a higher rank than its SWF's needs the target's word. */
 export const RANK: Record<AddressClass, number> = { public: 0, private: 1, loopback: 2 };
 

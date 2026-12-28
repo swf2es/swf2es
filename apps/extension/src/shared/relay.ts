@@ -10,7 +10,7 @@ export const relayCommand = () =>
 export interface Relay {
   /** Whether it answers this copy: an unpacked one's id follows from its folder. */
   isOurs: boolean;
-  /** The names given it with --allow, the only ones on the local network it reaches. */
+  /** What was given it with --allow: the only servers it reaches, if any, and local ones by name alone. */
   allow: string[];
   /** How many connections it has open for this copy. */
   open: number;

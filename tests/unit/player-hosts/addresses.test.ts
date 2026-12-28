@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import * as net from "node:net";
 import { test } from "node:test";
-import { addressClass, badPort, isIPv4, isIPv6 } from "@swf2es/player-hosts/addresses";
+import { addressClass, badPort, isIPv4, isIPv6, namesHost } from "@swf2es/player-hosts/addresses";
 
 test("addresses are this machine, a private network, the internet, or nowhere", () => {
   const cases: [string, string | null][] = [
@@ -162,4 +162,17 @@ test("isIPv4 and isIPv6 judge as Node's, the odd forms too", () => {
   }
 
   assert.ok(taken > 1000, `only ${taken} of them were addresses`);
+});
+
+test("a pattern names a host, or a domain and all below it", () => {
+  for (const host of ["example.com", "a.example.com", "a.b.example.com"]) {
+    assert.ok(namesHost("*.example.com", host), host);
+  }
+
+  for (const host of ["badexample.com", "example.com.test", "com", ""]) {
+    assert.ok(!namesHost("*.example.com", host), host);
+  }
+
+  assert.ok(namesHost("example.com", "example.com"));
+  assert.ok(!namesHost("example.com", "a.example.com"));
 });

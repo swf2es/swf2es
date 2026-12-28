@@ -70,7 +70,9 @@ this copy's id in it, to run in a checkout:
 pnpm --filter @swf2es/relay start --extension <id>
 ```
 
-The first time an app wants to reach a server, a window asks you. The answer
+The first time an app wants to reach a server, you are asked in the bubble at
+the extension's button. If that closes, the app goes on waiting: press Answer over
+it, or the button, which has a mark. The answer
 holds for all Flash on that site whose files come from the same places, and for
 every port of that server. For an app with many servers, or with addresses that
 change, tick **Allow any server for this app**: it then reaches every public
@@ -124,7 +126,7 @@ starts and when that changes: `pnpm build` makes it.
 | `src/player` | in the frame: the player, sandboxed, and what stands around it, which keeps the compiled code |
 | `src/background` | loads from other sites, has sockets relayed, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
-| `src/popup` | the popup, and the window that asks about a server |
+| `src/popup` | the popup, and what asks about a server in its place |
 | `src/settings` | the settings page |
 | `static` | copied as it is: the manifest, the icon, the pages and their styles |
 | `build.ts` | puts it all together, with the browser build, by Rspack |

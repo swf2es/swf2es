@@ -408,28 +408,44 @@ worker goes through these, and the SWF is told no more than that it failed:
 4. A host that is plainly on a local network was named to the relay
    (`--allow`), which tells what was. What address a name has, the relay
    judges, as it is the one to connect.
-5. The user lets the SWF reach the host.
+5. The relay reaches that host: one started with `--allow` for some reaches no
+   other, and tells which, so the user is not asked for nothing.
+6. The user lets the SWF reach the host.
+
+Where it is the relay that stands in the way, the player also says so over the
+movie for a while, once, with a button that opens the popup: an app that waits
+for its server for ever says nothing itself.
 
 The user is asked once for the page's site, the sites the SWF and those it
 loaded came from, and the host, on any port. So an answer is for every movie on
 that site from the same places, and the question and the popup's list say so:
 a SWF's address changes with each version, and many use several ports of one
-server. The question comes in a window of the
-extension's own, which no page can cover, and where Allow works only after a
-moment, as a click or a key meant for the movie may land there. Flash Player
-asked the server instead, for a policy file: here the user's answer stands in
-its place. One question is shown at a time; after a no, or a window closed,
-the page asks no more until it is loaded again. Whose page it is, the frame
-has from Chrome ([above](#the-parts)); where the SWFs came from, it saw as they
-loaded. Both only say who asks: they limit no server, so an app may use one of
-any domain, or an address without a name. That window writes the answer
-itself, into an IndexedDB of the extension's own, where the popup lists it to
-be forgotten: the worker may have been stopped, and a movie may have given up,
-as an XMLSocket does after 20 seconds, but the next visit finds it. An
-incognito window asks for itself, and its answers go with it.
+server. The question comes in the bubble at the extension's button
+(`chrome.action.openPopup`), which is the browser's own: no page can cover it or
+click it. Allow works only after a moment, as a click or a key meant for the
+movie may land there, and a click that comes too early has it wait again. Flash
+Player asked the server instead, for a policy file: here the user's answer
+stands in its place.
+
+A click elsewhere closes a bubble, which is no answer. So while the movie
+waits, the question is the popup of that tab, the button has a mark, and the
+player shows a notice with a button that opens the bubble again. That notice
+stands in the frame around the player, where a page could have it clicked, so
+it does no more than that. The bubble opens by itself only over the tab in
+sight, and once on a visit of a page until one of its questions is answered: no
+page can have it open again and again. A tab has one question at a time; after
+a no, its page asks no more until it is loaded again. Whose page it is, the
+frame has from Chrome ([above](#the-parts)); where the SWFs came from, it saw
+as they loaded. Both only say who asks: they limit no server, so an app may use
+one of any domain, or an address without a name. The bubble writes the answer
+itself, which every tab that waits for the same one goes by, into an IndexedDB
+of the extension's own, where the popup lists it to be forgotten: the worker
+may have been stopped, and a movie may have given up, as an XMLSocket does
+after 20 seconds, but the next visit finds it. An incognito window asks for
+itself, and its answers go with it.
 
 Some apps use many servers, or addresses that change, and one question for each
-only teaches people to press Allow. So the window has a box, not ticked at
+only teaches people to press Allow. So the question has a box, not ticked at
 first, by which a yes is for every public server, on any port, and for the same
 site and places as any other. It is an answer of its own, listed and forgotten
 as the others are. What was said of a server by name comes before it, so a

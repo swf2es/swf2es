@@ -271,11 +271,7 @@ ul:not(:empty) + p {
   display: none;
 }
 
-/* The window that asks about a server (question.html). */
-.question {
-  width: auto;
-}
-
+/* What asks about a server (question.html). */
 dl {
   display: grid;
   grid-template-columns: auto 1fr;
