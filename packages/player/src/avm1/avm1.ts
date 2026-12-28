@@ -80,7 +80,7 @@ import {
   finishTimelineSounds,
   type SharedMixer,
   type SoundHost,
-  stopSoundsUnder,
+  stopMoviesSounds,
   stopTimelineSounds,
   timelineSoundsOf,
 } from "../media/sounds.js";
@@ -962,33 +962,29 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       ...sounds,
       removed: (display) => {
         sounds.removed(display);
-        this.unloadSounds(display);
+        stopMoviesSounds(this.sounds, display);
       },
     };
   }
 
   /**
-   * The sounds of the loaded movies that go with `d`, removed or emptied
-   * of what it shows: those of a movie's own library playing on a clip of
-   * that movie at or under `d`, which adl stops, none completing. A sound
-   * of another movie plays on, as the parent's Sound on the clip a load
-   * fills does in adl, and so does one on a clip a movie removes from itself.
+   * The loaded movie that `character`, playing on `owner`, goes with, by the
+   * clip it fills: the nearest at or above `owner` whose own library has it.
+   * Flash stops such a sound, none completing, as that movie is removed or
+   * unloaded, though the movie removed or replaced `owner` before, until
+   * when the sound plays on (Flash Player 32). A sound of another movie
+   * plays on then too, as the parent's Sound on the clip a load fills does
+   * in adl.
    */
-  private unloadSounds(d: DisplayObject): void {
-    stopSoundsUnder(this.sounds, d, (owner, character) => {
-      for (let o: DisplayObject | null = owner; o !== null; o = o.parent) {
-        const library = o instanceof MovieClip ? this.contents.get(o)?.library : undefined;
-        if (library && ownsSound(library, character)) {
-          return true;
-        }
-
-        if (o === d) {
-          return false;
-        }
+  movieOfSound(owner: DisplayObject, character: SoundCharacter): DisplayObject | null {
+    for (let o: DisplayObject | null = owner; o !== null; o = o.parent) {
+      const library = o instanceof MovieClip ? this.contents.get(o)?.library : undefined;
+      if (library && ownsSound(library, character)) {
+        return o;
       }
+    }
 
-      return false;
-    });
+    return null;
   }
 
   /**
@@ -2355,6 +2351,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private makeLevel(n: number): MovieClip {
     const clip = new MovieClip(EMPTY_TIMELINE, this.root.library);
+    // A root as the main SWF's is: what is in it takes the pointer, and shape tests meet it.
+    clip.avm1Root = true;
     this.levels.set(n, clip);
     this.levelNumbers.set(clip, n);
     parentage.changes++;
@@ -2377,7 +2375,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // What it showed goes: a loaded movie's sounds with it. An arrival fills the clip twice,
     // empty first, and the empty movie, or a clip never loaded into, has no sounds of its own.
     if (this.contents.get(target)?.library) {
-      this.unloadSounds(target);
+      stopMoviesSounds(this.sounds, target);
     }
 
     this.capture.removed(target);

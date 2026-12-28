@@ -165,11 +165,14 @@ export class ActionQueue {
   /**
    * A function of the SWF's returned to code the queue runs: Flash runs
    * what was queued by then of the passes before that code's, a frame
-   * action's initializations and constructions, a construction's
-   * initializations (adl, and the corpus's register_and_init_order).
+   * action's initializations and constructions (adl, and the corpus's
+   * register_and_init_order). Code in no function alone: what a function
+   * calls returns to it with those still waiting, however it was called
+   * itself, so that it may set up a clip it attached before the
+   * constructors of the clips in that run (Flash Player 32).
    */
   returned(): void {
-    if (!this.running) {
+    if (!this.running || this.movie.realm.calls > 0) {
       return;
     }
 

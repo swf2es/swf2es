@@ -1474,10 +1474,13 @@ the corpus, where it is not what Ruffle does:
   the class's is, as the method is looked up when it runs (the
   `avm1-onload-swf*` cases; Flash Player 32 and adl agree at SWF 5 to 10
   and 15).
-- Where a function of the SWF's, called by CallFunction or CallMethod,
-  returns to code the queue runs, the initializations and constructions
-  queued by then run, before the code goes on (Ruffle runs them only in
-  the queue's order).
+- Where a function of the SWF's, called by CallFunction, CallMethod or
+  `new`, returns to code the queue runs, the initializations and
+  constructions queued by then run, before the code goes on (Ruffle runs
+  them only in the queue's order). They do not as it returns to a function,
+  which may so set up what it attached before the constructors of the clips
+  in that run: they wait for the outermost one, and for the next one where
+  a native called it, as `Function.call` does (Flash Player 32).
 - `removeMovieClip` and RemoveSprite remove only what is at a script's
   depths from 0 (a timeline's clip swapped there too) to 1048575 in code
   up to SWF 8, whatever the main SWF's version, and to 2130690031 from 9
@@ -1544,6 +1547,10 @@ and text fields with it, where its `hitArea` or it is drawn, what is
 hidden in the clip left out and in the area not (Flash Player 32); an area
 removed since counts for nothing, but where another stands at its path.
 Other clips' children are searched topmost first.
+What a mask leaves out takes no pointer, a mask given by `setMask` or a
+timeline's mask layer, over the button, clip or field or over what holds
+it, wherever its `hitArea` is; a layer over the `hitArea` alone takes
+nothing away, and a script's `hitTest` minds no layer (Flash Player 32).
 A text field in the clip, in its `hitArea` or in a button's hit test
 state counts by its whole box, with text there or not (Flash Player 32's
 mouse), so a list's rows may be buttons of a field alone; in the state a
@@ -1577,7 +1584,9 @@ is under the pointer, the clip left out (`""` for nothing), picked as the pointe
 picks but where a clip's own drawing and any text field count too, the
 topmost deciding, and in a clip in button mode what is in it, not the
 clip nor its `hitArea` (the corpus's `drag_drop`; Flash Player 32 names
-`/button/inner` and `/button/field`).
+`/button/inner` and `/button/field`). A button there names the clip it is
+in, and what a level shows itself, a button too, gives `""` (Flash
+Player 32).
 
 A button's condition blocks run on the transition their flags name,
 with the button's parent as target: `rollOver` idle to over up,
@@ -1798,8 +1807,10 @@ timeline's kind, held to the same 32 and stopped with them, StopSounds
 included, and `onSoundComplete` runs after the frame's actions. A loaded
 movie's own sounds stop as the movie goes, removed, unloaded or replaced
 by another load, a movie it loaded going with it: a sound of its library
-a Sound plays on a clip of it never completes (adl), and the event sounds
-its timeline started there, which AVM1 cannot observe, go too. Other
+a Sound plays on a clip of it never completes (adl), though the movie
+removed that clip or put another at its depth before (Flash Player 32),
+and the event sounds its timeline started there, which AVM1 cannot
+observe, go too. Other
 sounds play on and complete (adl): the parent's Sound on the clip a load
 fills, through the load, a failed one, the unload and the clip's removal;
 one on a clip of a movie's own that it removes, or that unloadMovie
