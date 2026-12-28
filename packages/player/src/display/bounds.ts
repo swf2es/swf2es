@@ -61,9 +61,11 @@ import { misses, testChecks } from "./test-bounds.js";
 import { TextLineObject } from "./textline.js";
 import type { ShapeCharacter } from "./timeline.js";
 import {
+  concatTwips,
   concatTwipsInto,
   invertTwips,
   joinCorners,
+  joinPlaced,
   joinTwips,
   rectTwips,
   type TwipsMatrix,
@@ -117,8 +119,16 @@ export const newBox = (): Rect => ({
 
 const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 
-/** The matrices on the way down in joinHeld, one for each level. */
+/** The matrices on the way down in joinHeld, two for each container. */
 const places: TwipsMatrix[] = [];
+
+function placeAt(depth: number): TwipsMatrix {
+  while (places.length <= depth) {
+    places.push(newMatrix());
+  }
+
+  return places[depth];
+}
 
 /**
  * `box`, in twips, made to hold all that `d` does as scripts are told it
@@ -134,13 +144,127 @@ export function joinHeld(
   lines: boolean,
   depth = 0,
 ): void {
+  if (d instanceof Container && d.children.length > 0) {
+    joinMoved(box, heldBox(d, m, lines, depth), m);
+    return;
+  }
+
   const own = ownBounds(d, lines, true);
   if (own !== null) {
     joinTwips(box, own, m);
   }
+}
 
-  if (!(d instanceof Container)) {
-    return;
+/**
+ * The box of all a container holds through a matrix's scales and skews, that
+ * matrix's place left out, kept until something in the container changes.
+ * Scripts ask for a width again and again, and what moves in a large clip is
+ * mostly one part of it: the boxes of its others then stand.
+ */
+export interface HeldBox extends Rect {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  lines: boolean;
+  /**
+   * When it last was right, on the clock of pictures (DisplayObject.pickChangedAt);
+   * 0 for one that may not be kept.
+   */
+  at: number;
+}
+
+/**
+ * How many a container keeps: through no matrix, its own, its turn alone for
+ * a size set, and to the stage for a hit test.
+ */
+const KEPT_BOXES = 4;
+
+/**
+ * What is asked of a kept box: its sides across, which a matrix's `a` and `c`
+ * alone tell, those down, by its `b` and `d`, or all.
+ */
+type Sides = "across" | "down" | "all";
+
+/** `d`'s box through `m`, kept or made, right at least in `sides`. */
+function heldBox(
+  d: Container,
+  m: TwipsMatrix,
+  lines: boolean,
+  depth: number,
+  sides: Sides = "all",
+): HeldBox {
+  d.heldBoxes ??= [];
+  const kept = d.heldBoxes;
+  let held: HeldBox | null = null;
+  let oldest: HeldBox | null = null;
+  for (let i = 0; i < kept.length; i++) {
+    const box = kept[i];
+    if (box.lines === lines) {
+      const across = box.a === m.a && box.c === m.c;
+      const down = box.b === m.b && box.d === m.d;
+      if (
+        d.pickChangedAt < box.at &&
+        (across || sides === "down") &&
+        (down || sides === "across")
+      ) {
+        if (testChecks.on) {
+          checkHeld(box, d);
+        }
+
+        // As good as new, so that what is asked for again outlives the matrices of a set after another.
+        box.at = pictures.clock;
+        return box;
+      }
+
+      if (across && down) {
+        held = box;
+      }
+    }
+
+    if (oldest === null || box.at < oldest.at) {
+      oldest = box;
+    }
+  }
+
+  if (held === null) {
+    if (oldest === null || kept.length < KEPT_BOXES) {
+      // Written below. Fractions first, as V8 then has a double in each field from the start.
+      held = { ...newBox(), a: 0.5, b: 0.5, c: 0.5, d: 0.5, lines, at: 0 };
+      kept.push(held);
+    } else {
+      held = oldest;
+    }
+  }
+
+  held.a = m.a;
+  held.b = m.b;
+  held.c = m.c;
+  held.d = m.d;
+  held.lines = lines;
+  held.at = 0;
+  gather(held, d, lines, depth);
+  return held;
+}
+
+/** `held` worked out anew for `d`: its own drawing's box through the matrix, and each child's. */
+function gather(held: HeldBox, d: Container, lines: boolean, depth: number): void {
+  const m = placeAt(depth);
+  const place = placeAt(depth + 1);
+  m.a = held.a;
+  m.b = held.b;
+  m.c = held.c;
+  m.d = held.d;
+  m.tx = 0;
+  m.ty = 0;
+  held.xMin = Number.POSITIVE_INFINITY;
+  held.yMin = Number.POSITIVE_INFINITY;
+  held.xMax = Number.NEGATIVE_INFINITY;
+  held.yMax = Number.NEGATIVE_INFINITY;
+  let keep = true;
+  const own = ownBounds(d, lines, true);
+  if (own !== null) {
+    joinTwips(held, own, m);
   }
 
   const { children } = d;
@@ -148,27 +272,81 @@ export function joinHeld(
     const child = children[i];
     if (child.space !== null) {
       // Measured in `d`'s space, as its plane shows it; one with a corner behind the eye is nowhere.
-      const r = reportedBounds(child, lines, depth);
+      // The plane moves with what is above `d`, which marks nothing here changed.
+      keep = false;
+      const r = reportedBounds(child, lines, depth + 1);
       if (r !== null && !behindEye(r, child.placed)) {
-        joinTwips(box, planeBox(child, r), m);
+        joinTwips(held, planeBox(child, r), m);
       }
 
       continue;
     }
 
-    if (depth === places.length) {
-      places.push(newMatrix());
-    }
-
     // A scrolled child counts as its scroll's size, where the child is, not where the scroll
     // shifts what it draws to (`placed`).
-    const place = places[depth];
-    twipsInto(place, child.matrix);
-    concatTwipsInto(place, m, place);
-    if (child.scroll !== null) {
-      joinTwips(box, sizeOf(child.scroll), place);
+    if (child.scroll === null && child instanceof Container && child.children.length > 0) {
+      twipsInto(place, child.matrix);
+      concatTwipsInto(place, m, place);
+      const inner = heldBox(child, place, lines, depth + 2);
+      keep &&= inner.at !== 0;
+      joinMoved(held, inner, place);
+      continue;
+    }
+
+    // Asked for first, as a text field's size left pending may move it.
+    const r = child.scroll === null ? ownBounds(child, lines, true) : sizeOf(child.scroll);
+    if (r !== null) {
+      joinPlaced(held, r, m, child.matrix);
+    }
+  }
+
+  // What changes from here on is marked as of now, and what changed already is to be before it.
+  if (d.pickChangedAt >= pictures.clock) {
+    pictures.clock++;
+  }
+
+  held.at = keep ? pictures.clock : 0;
+}
+
+/** `box` made to hold `r` moved by `m`'s place, whole twips, which moves a box as it does each corner. */
+function joinMoved(box: Rect, r: Rect, m: TwipsMatrix): void {
+  if (r.xMin !== Number.POSITIVE_INFINITY) {
+    box.xMin = Math.min(box.xMin, r.xMin + m.tx);
+    box.yMin = Math.min(box.yMin, r.yMin + m.ty);
+    box.xMax = Math.max(box.xMax, r.xMax + m.tx);
+    box.yMax = Math.max(box.yMax, r.yMax + m.ty);
+  }
+}
+
+/** Throws where `held`, kept, is not the box of `d` made anew, with none kept (testChecks). */
+function checkHeld(held: HeldBox, d: Container): void {
+  const anew = newBox();
+  const { a, b, c, d: down, lines } = held;
+  joinAnew(anew, d, { a, b, c, d: down, tx: 0, ty: 0 }, lines);
+  if (
+    anew.xMin !== held.xMin ||
+    anew.yMin !== held.yMin ||
+    anew.xMax !== held.xMax ||
+    anew.yMax !== held.yMax
+  ) {
+    const shown = (r: Rect) => `${r.xMin},${r.yMin} to ${r.xMax},${r.yMax}`;
+    throw new Error(`${d.name} is ${shown(anew)}, not ${shown(held)} as kept`);
+  }
+}
+
+/** joinHeld leaf by leaf, of what holds nothing in 3D. */
+function joinAnew(box: Rect, d: DisplayObject, m: TwipsMatrix, lines: boolean): void {
+  const own = ownBounds(d, lines, true);
+  if (own !== null) {
+    joinTwips(box, own, m);
+  }
+
+  for (const child of d instanceof Container ? d.children : []) {
+    const place = concatTwips(m, twipsMatrix(child.matrix));
+    if (child.scroll === null) {
+      joinAnew(box, child, place, lines);
     } else {
-      joinHeld(box, child, place, lines, depth + 1);
+      joinTwips(box, sizeOf(child.scroll), place);
     }
   }
 }
@@ -270,6 +448,23 @@ export function heldThrough(d: DisplayObject, m: Matrix): Rect | null {
   return box.xMin === Number.POSITIVE_INFINITY ? null : box;
 }
 
+/** heldThrough's width, or its height, in twips: 0 for nothing. */
+export function extentThrough(d: DisplayObject, m: Matrix, horizontal: boolean): number {
+  let box: Rect | null;
+  if (d.scroll === null && d instanceof Container && d.children.length > 0) {
+    twipsInto(placing, m);
+    box = heldBox(d, placing, true, 0, horizontal ? "across" : "down");
+  } else {
+    box = heldThrough(d, m);
+  }
+
+  if (box === null || box.xMin === Number.POSITIVE_INFINITY) {
+    return 0;
+  }
+
+  return horizontal ? box.xMax - box.xMin : box.yMax - box.yMin;
+}
+
 /**
  * The scales a width or a height set gives `d`: all it holds taken through
  * its rotation and skew alone (heldThrough), with the sines its matrix has,
@@ -291,15 +486,15 @@ export function scalesForSize(
   }
 
   const base = heldThrough(d, turn);
-  const now = heldThrough(d, d.matrix);
-  if (base === null || now === null) {
+  if (base === null) {
     return [0, 0];
   }
 
   const baseWidth = (base.xMax - base.xMin) / TWIPS;
   const baseHeight = (base.yMax - base.yMin) / TWIPS;
-  const width = horizontal ? value : (now.xMax - now.xMin) / TWIPS;
-  const height = horizontal ? (now.yMax - now.yMin) / TWIPS : value;
+  const other = extentThrough(d, d.matrix, !horizontal) / TWIPS;
+  const width = horizontal ? value : other;
+  const height = horizontal ? other : value;
 
   return [baseWidth === 0 ? 0 : width / baseWidth, baseHeight === 0 ? 0 : height / baseHeight];
 }

@@ -6,7 +6,7 @@ import type { As3 } from "../../../as3/types.js";
 import {
   boxIn,
   cutToTwips,
-  heldThrough,
+  extentThrough,
   hitsPoint,
   NOTHING_TWIPS,
   ownTwips,
@@ -180,8 +180,7 @@ function setSize(d: DisplayObject, value: number, horizontal: boolean): void {
  * to a whole twip before measuring between them. */
 function size(d: DisplayObject, horizontal: boolean): number {
   if (d.space === null && !(d instanceof TextObject)) {
-    const r = heldThrough(d, d.matrix);
-    return r === null ? 0 : (horizontal ? r.xMax - r.xMin : r.yMax - r.yMin) / 20;
+    return extentThrough(d, d.matrix, horizontal) / 20;
   }
 
   const local = reportedBounds(d, true);

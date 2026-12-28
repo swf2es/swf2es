@@ -13,7 +13,7 @@ import type { BitmapStore } from "../../bitmap/bitmap.js";
 import {
   boxIn,
   cutToTwips,
-  heldThrough,
+  extentThrough,
   hitsPoint,
   NOTHING_TWIPS,
   ownTwips,
@@ -184,11 +184,9 @@ function numberOf(value: Value, version: number): number | null {
   return Number.isNaN(n) ? null : n;
 }
 
-/** An object's width and height in its parent's space, in twips as Flash reports them. */
-function size(d: DisplayObject): [number, number] {
-  const r = heldThrough(d, d.matrix);
-  return r === null ? [0, 0] : [(r.xMax - r.xMin) / 20, (r.yMax - r.yMin) / 20];
-}
+/** An object's width, or its height, in its parent's space, whole twips as Flash reports it. */
+const size = (d: DisplayObject, horizontal: boolean): number =>
+  extentThrough(d, d.matrix, horizontal) / 20;
 
 /** Move a display object, by a copy of its matrix, and have it drawn again. */
 function moveTo(d: DisplayObject, x: number | null, y: number | null): void {
@@ -341,7 +339,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_width",
     {
-      get: (f) => size(f.target)[0],
+      get: (f) => size(f.target, true),
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
@@ -353,7 +351,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_height",
     {
-      get: (f) => size(f.target)[1],
+      get: (f) => size(f.target, false),
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {

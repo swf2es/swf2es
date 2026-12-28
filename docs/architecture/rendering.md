@@ -523,6 +523,16 @@ value ([Scale and rotation](#scale-and-rotation)). An object with nothing in
 it is 0 by 0 at its own origin, and in another's space a point some 6.7
 million pixels off, taken through the matrices as any.
 
+A container keeps the boxes it was last asked for, four at the most, each by
+the scales and skews it was taken through, whose place moves a box by whole
+twips and so is added after (`HeldBox`). They stand until something in the
+container changes (`pickChangedAt`): a `width` read again costs nothing
+however much is in the clip, and after one part has moved, the other parts'
+boxes are joined, not gone through. A box's sides down follow from the
+matrix's `b` and `d` alone, so a run of `width` sets of an unturned object
+finds its height kept. What holds a 3D object keeps none, as its plane follows
+what is above. `testChecks` compares each box kept with one made anew.
+
 What is reported is in twips, as Flash keeps positions, each corner rounded
 to one after every matrix, a half to even, and the matrices are single
 floats with whole twips for their place (`twips.ts`): a turned square

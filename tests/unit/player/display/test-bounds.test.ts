@@ -1,13 +1,20 @@
 // What a script's shape test passes over by a container's test bounds, on random lists that move
 // between frames and tests: testChecks asks each container passed over in full too, which must
-// find nothing there, nor make a picture of anything.
+// find nothing there, nor make a picture of anything; and the boxes its containers keep of what
+// they hold, which are compared with ones made anew.
 //
 //   SWF2ES_FUZZ_STEPS=100000 SWF2ES_FUZZ_SEED=3 node --test tests/unit/player/display/test-bounds.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSwf, type Shape } from "@swf2es/format";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
-import { hitsPoint, toStage } from "../../../../packages/player/dist/display/bounds.js";
+import {
+  extentThrough,
+  heldThrough,
+  hitsPoint,
+  ownTwips,
+  toStage,
+} from "../../../../packages/player/dist/display/bounds.js";
 import {
   BitmapObject,
   CONTENT,
@@ -117,6 +124,7 @@ test("a shape test passes over no container in which it would find anything", ()
   const done = counting();
   passed = 0;
   let hits = 0;
+  let kept = 0;
 
   /** A shape somewhere within 130 pixels, its recorded bounds elsewhere. */
   const shaped = (): ShapeCharacter => {
@@ -154,7 +162,10 @@ test("a shape test passes over no container in which it would find anything", ()
       ({
         type: "morph",
         id: 8,
-        morph: {},
+        morph: {
+          startBounds: { xMin: 0, yMin: 0, xMax: 400, yMax: 400 },
+          startEdgeBounds: null,
+        },
         blends,
         bitmap: () => null,
       }) as unknown as MorphCharacter,
@@ -229,6 +240,19 @@ test("a shape test passes over no container in which it would find anything", ()
     }
   };
 
+  // As a script reads it: the boxes its containers keep are checked against ones made anew.
+  const measured = (o: DisplayObject) => {
+    const asked = passed;
+    heldThrough(o, o.matrix);
+    ownTwips(o, below(3) > 0);
+    // As far down through a matrix that differs across alone, whose box is made anew after.
+    const m = { ...o.matrix, a: random(), c: random() };
+    const down = extentThrough(o, m, false);
+    const r = heldThrough(o, m);
+    assert.equal(down, r === null ? 0 : r.yMax - r.yMin);
+    kept += passed - asked;
+    passed = asked;
+  };
   const change = (o: DisplayObject) => {
     // A MorphShape's ratio mostly: it is blended when first asked for.
     switch (o instanceof ShapeObject && o.morph && below(2) ? 5 : below(14)) {
@@ -321,6 +345,7 @@ test("a shape test passes over no container in which it would find anything", ()
         }
       } else if (kind < 11) {
         change(all[below(all.length)]);
+        measured(all[below(all.length)]);
       } else if (kind === 11 && below(4) === 0) {
         if (below(2)) {
           picturesFlushed();
@@ -342,6 +367,7 @@ test("a shape test passes over no container in which it would find anything", ()
 
   assert.ok(passed > STEPS / 20, `${passed} passed over`);
   assert.ok(hits > STEPS / 100, `${hits} hits`);
+  assert.ok(kept > STEPS / 50, `${kept} boxes kept`);
 });
 
 /** A square of `size` at (x, y) whose SWF recorded its bounds at `recorded` across. */
