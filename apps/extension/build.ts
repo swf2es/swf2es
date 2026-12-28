@@ -63,6 +63,7 @@ const compiler = rspack([
       "player/player": "./src/player/player.ts",
       "popup/popup": "./src/popup/main.ts",
       "popup/question": "./src/popup/question.ts",
+      "settings/settings": "./src/settings/main.ts",
     },
     output: { path: dist, filename: "[name].js", module: true, chunkFormat: "module" },
     // The player is the browser build's, whose files find one another beside it.

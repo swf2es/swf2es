@@ -1,0 +1,131 @@
+/* The settings page: the popup's look, in a column of its own as wide as reads well. */
+@import "../popup/style.css";
+
+body {
+  width: auto;
+  padding: 2rem 1.25rem 4rem;
+}
+
+main {
+  max-width: 36rem;
+  margin: 0 auto;
+}
+
+h1 {
+  gap: 0.75rem;
+  margin-bottom: 2rem;
+  font-size: 1.5rem;
+}
+
+section {
+  margin-bottom: 2.25rem;
+}
+
+h2 {
+  margin-bottom: 0.25rem;
+  color: var(--swf2es-text);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+/* The relay's status is beside it. */
+#connections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
+h3 {
+  margin: 1rem 0 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+button {
+  width: auto;
+}
+
+label b {
+  font-size: 0.9375rem;
+}
+
+p,
+small,
+li,
+li button,
+#size {
+  font-size: 0.875rem;
+}
+
+li {
+  min-height: 1.75rem;
+}
+
+li > span:not(.ask) {
+  flex: 1 1 12rem;
+}
+
+/* What has the focus only because the last item below it was taken away. */
+:is(h2, h3):focus-visible {
+  outline-offset: 4px;
+}
+
+select {
+  flex: none;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--swf2es-muted);
+  border-radius: 0.5rem;
+  background: var(--swf2es-card);
+  color: var(--swf2es-text);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+}
+
+.row > span:not(.ask) {
+  flex: 1 1 12rem;
+  color: var(--swf2es-muted);
+  font-size: 0.875rem;
+}
+
+.row > button {
+  flex: none;
+}
+
+/* A question in its button's place, or below what it is about where there is no room beside that. */
+:is(li, .row):has(.ask) {
+  flex-wrap: wrap;
+}
+
+.ask {
+  display: flex;
+  flex: none;
+  max-width: 100%;
+  margin-left: auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+/* Where it is seen however far down the page the button was. */
+[role="status"]:not(:empty) {
+  position: sticky;
+  bottom: 1rem;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--swf2es-edge);
+  border-radius: 0.5rem;
+  background: var(--swf2es-card);
+  color: var(--swf2es-text);
+}

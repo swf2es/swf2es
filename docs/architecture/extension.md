@@ -94,6 +94,13 @@ pages too.
 A fourth, Ignore policy files, is a list of sites as the first one's is, off at
 first ([below](#loading)).
 
+The settings page (`src/settings`) has the popup's switches for every site, and
+in a tab what a popup has no room for. It is the manifest's `options_ui`, and no
+page can frame it, as it is not among the `web_accessible_resources`. Two
+switches of its own, Sharp Bitmaps and what draws into bitmaps, go to a player
+before it starts and stay as they were in an open one, as the renderer takes
+them once.
+
 The switches are in `chrome.storage.local`, which is closed to content
 scripts (`setAccessLevel`): a page that took over its own renderer process
 has whatever a content script has.
@@ -482,9 +489,9 @@ still refuses names and addresses that are plainly local. Not tested.
 
 ## Its looks
 
-The popup, and what a frame says of a SWF that cannot be played, wear the
-website's colours, switches and buttons, light or dark as the browser is,
-in the reader's own Inter or the system's font: `static/player/colors.css`
+The popup, the settings page, and what a frame says of a SWF that cannot be
+played, wear the website's colours, switches and buttons, light or dark as the
+browser is, in the reader's own Inter or the system's font: `static/player/colors.css`
 has the site's variables, copied, as no app uses another's files, and a unit
 test holds them, the logo and the contrast of text on them.
 
@@ -493,10 +500,10 @@ test holds them, the logo and the contrast of text on them.
 `apps/extension/build.ts` bundles the scripts by Rspack, as the browser build
 is (`packages/swf2es/build.ts`), into `dist/extension`: the worker, the
 content script and `page/ruffle.js` as classic scripts, as a script run among
-a page's own may not be a module, the popup's and the frame's as modules.
-`static/` is copied as it is, `manifest.json` among it, which is given the
-package's version, and so is the browser build without its source maps, as
-`swf2es/`: Manifest V3 has everything a player may load ship with it.
+a page's own may not be a module, those of the popup, the settings page and the
+frame as modules. `static/` is copied as it is, `manifest.json` among it, which
+is given the package's version, and so is the browser build without its source
+maps, as `swf2es/`: Manifest V3 has everything a player may load ship with it.
 `--watch` makes the same build again and again. There is no development build
 with looser settings, a server's address or a wider content security policy
 among them, that could be shipped by mistake.

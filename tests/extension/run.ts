@@ -33,6 +33,7 @@ const GROUPS: readonly string[] = [
   "off",
   "ruffle",
   "sockets",
+  "settings",
 ];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
@@ -66,7 +67,7 @@ const movies: Record<string, (() => Buffer) | undefined> = { input, threads };
 const requests: Seen[] = [];
 const close = serve(PORT, {
   movie: movies[group]?.(),
-  isCompiled: group === "saves",
+  compiledFor: group === "saves" || group === "settings" ? group : undefined,
   seen: (request) => requests.push(request),
 });
 const context = await chromium.launchPersistentContext("", {
@@ -1662,6 +1663,309 @@ if (group === "flash") {
     await plays("embed");
     await plays("ruffle-tag");
     await plays("ruffle-api");
+  });
+} else if (group === "settings") {
+  const other = `closed.test:${PORT + 1}`;
+  await open("none");
+  const popup = await openPopup();
+  const opened = context.waitForEvent("page");
+  await popup.getByRole("button", { name: "Settings" }).click();
+  /** The settings page, in the tab that the popup's cog opens. */
+  const settings = await opened;
+  await settings.waitForURL(`chrome-extension://${id}/settings/index.html`);
+  const box = (name: string) => settings.getByRole("checkbox", { name });
+  const list = (name: string) => settings.getByRole("list", { name });
+  const said = (text: RegExp) =>
+    until(`the page to say ${text}`, async () =>
+      text.test((await settings.getByRole("status").textContent()) ?? ""),
+    );
+  /** What has the focus: what it says, and what it is of. */
+  const focused = () =>
+    settings.evaluate(
+      () => document.activeElement?.ariaLabel ?? document.activeElement?.textContent,
+    );
+  /** What @swf2es/web goes by in the player's own page. */
+  const configured = () =>
+    playerFrame()?.evaluate(async () => {
+      const { configuration } = await import(new URL("../swf2es/swf2es.js", location.href).href);
+      const { interpolate, bitmapResolution, drawer } = configuration();
+      return [interpolate === true, bitmapResolution, drawer].join();
+    });
+
+  await test("the popup's cog opens it in a tab, and Chrome's Options do", async () => {
+    await settings.getByRole("heading", { level: 1 }).waitFor();
+    const options = await worker.evaluate(() => chrome.runtime.getManifest().options_ui);
+    assert.deepEqual(options, { page: "settings/index.html", open_in_tab: true });
+  });
+  await test("which scripts run follows its switches", async () => {
+    assert.equal(await box("Replace Flash objects").isChecked(), true);
+    await box("Replace Flash objects").setChecked(false);
+    await box("Replace Ruffle").setChecked(true);
+    await until("Ruffle's alone", async () => (await registered()) === "ruffle");
+    await choose(true, false);
+    await until("the popup's to show", () => box("Replace Flash objects").isChecked());
+    assert.equal(await box("Replace Ruffle").isChecked(), false);
+  });
+  await test("how SWFs are drawn reaches a player: Smooth Animation at once, the rest from the next", async () => {
+    await plays("embed");
+    assert.equal(await configured(), "false,stage,auto");
+    await box("Smooth Animation").setChecked(true);
+    await box("Sharp Bitmaps").setChecked(true);
+    await settings.getByRole("combobox", { name: "Drawing into bitmaps" }).selectOption("GPU");
+    await until("the animation", async () => (await configured()) === "true,stage,auto");
+    await plays("embed");
+    await until("the rest", async () => (await configured()) === "true,display,gpu");
+  });
+
+  await test("sites on a list are shown there, and Remove takes them off", async () => {
+    const off = "Play Flash is off";
+    const ignoring = "Ignore policy files is on";
+    assert.equal(await settings.getByText("On no site.").count(), 2);
+    assert.equal(await settings.getByText("On no site.").first().isVisible(), true);
+    await open("embed");
+    await choosePolicy(true);
+    await chooseSite(false);
+    await open("embed", other);
+    await chooseSite(false);
+    await until("both", async () => (await list(off).getByRole("listitem").count()) === 2);
+    assert.match(await list(ignoring).innerText(), /^page\.test\s+Remove$/);
+    assert.equal(await settings.getByText("On no site.").first().isVisible(), false);
+
+    // By the keys, whose place is then the next site, and with none left the list's name.
+    await list(off).getByRole("button", { name: "Remove closed.test" }).press("Enter");
+    await said(/closed\.test was removed/);
+    assert.equal(await focused(), "Remove page.test");
+    await settings.keyboard.press("Enter");
+    await said(/page\.test was removed/);
+    assert.equal(await focused(), off);
+    assert.equal(await settings.getByText("On no site.").first().isVisible(), true);
+    await until("the script", async () => (await excluded()).length === 0);
+    await plays("embed");
+    await list(ignoring).getByRole("button").click();
+    await until("none", () => settings.getByText("On no site.").nth(1).isVisible());
+    const stored = await worker.evaluate(() => chrome.storage.local.get(["off", "ignorePolicy"]));
+    assert.deepEqual(stored, { off: [], ignorePolicy: [] });
+  });
+
+  const sites = () => list("Saves").getByRole("listitem").allInnerTexts();
+  /** What a visit of a counting movie tells: child.swf's query. */
+  const count = async (name: string, site?: string) => {
+    await open(name, site);
+    const told = () => requests.find((r) => r.path.endsWith("/child.swf") && r.query);
+    return (await until(`${name} to count`, told)).query.slice(1);
+  };
+  /** Presses Delete at a site's saves, and answers. */
+  const remove = async (origin: string, answer: "Delete" | "Cancel") => {
+    const item = list("Saves").getByRole("listitem").filter({ hasText: origin });
+    await item.getByRole("button", { name: `Delete ${origin}` }).click();
+    const question = item.getByRole("group", { name: "Delete its saves?" });
+    assert.equal(await focused(), "Cancel");
+    await question.getByRole("button", { name: answer }).click();
+  };
+  /** Shows the page as it is when one comes back to its tab. */
+  const comeBack = () =>
+    settings.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+
+  await test("Delete, asked once, removes a site's saves, its movies' boxes with them", async () => {
+    await forget();
+    assert.equal(await count("counter"), "0,true,1,false");
+    assert.equal(await count("counter3-helped"), "0,true,1,true");
+    assert.equal(await count("counter", other), "0,true,1,false");
+    await open("none");
+    await comeBack();
+    await until("both sites", async () => (await sites()).length === 2);
+    assert.match((await sites())[1], new RegExp(`^${here}\\s+0\\.\\d KB\\s+Delete$`));
+
+    await remove(here, "Cancel");
+    assert.equal(await focused(), `Delete ${here}`);
+    assert.equal((await saves()).length, 3);
+    await remove(here, "Delete");
+    await said(/saves of http:\/\/page\.test:\d+ were deleted/);
+    assert.deepEqual(
+      (await saves()).map(([key]) => key.split("|")[0]),
+      [`http://${other}`],
+    );
+    assert.equal((await sites()).length, 1);
+    assert.equal(await focused(), `Delete http://${other}`);
+    assert.equal(await count("counter"), "0,true,1,false");
+    await forget();
+    await comeBack();
+    await until("none", () => settings.getByText("No site has saved anything.").isVisible());
+  });
+  await test("and an open movie does not write them back: not as it plays, nor as it closes", async () => {
+    const warnings: string[] = [];
+    page.on("console", (message) => warnings.push(message.text()));
+    for (const name of ["saver", "unflushed"]) {
+      await forget();
+      await put("saves", [here, "old"], [1]);
+      await put("sizes", here, 4);
+      const first = name === "saver" ? "0" : "1";
+      assert.equal(await count(name), first);
+      await comeBack();
+      await until("its site", async () => (await sites()).length === 1);
+      await remove(here, "Delete");
+      await said(/were deleted/);
+      // Past the time by which a player writes what its movie has changed.
+      await sleep(6000);
+      assert.deepEqual(await saves(), [], name);
+      await open("none");
+      await sleep(500);
+      assert.deepEqual(await saves(), [], name);
+      // The next visit begins anew, and is kept.
+      assert.equal(await count(name), first);
+      await until("its save", async () => (await saves()).length === 1);
+    }
+
+    // Told once a movie, not at each save.
+    const told = warnings.filter((text) => /were deleted/.test(text));
+    assert.equal(told.length, 2, `${told}`);
+    await open("none");
+    await forget();
+  });
+  await test("a player's frame gets neither the sizes nor a site deleted", async () => {
+    await put("saves", [`http://${other}`, "a"], [1, 2, 3]);
+    await plays("embed");
+    const frame = page.frames().find((frame) => frame.url().endsWith("/player/frame.html"));
+    const answers = await frame?.evaluate(
+      async (origin) => [
+        await chrome.runtime.sendMessage({ kind: "sizes" }),
+        await chrome.runtime.sendMessage({ kind: "delete-saves", origin }),
+      ],
+      `http://${other}`,
+    );
+    assert.deepEqual(answers, [undefined, undefined]);
+    assert.ok((await saves()).some(([key]) => key === `http://${other}|a`));
+    await forget();
+  });
+
+  /** The keys of the code kept, each marked so that a player that runs it counts it as `hits`. */
+  const mark = () =>
+    worker.evaluate(async () => {
+      const db = await done(indexedDB.open("compiled") as IDBRequest<IDBDatabase>);
+      const store = db.transaction("modules", "readwrite").objectStore("modules");
+      const [keys, all] = await Promise.all([done(store.getAllKeys()), done(store.getAll())]);
+      const first = "export default function (rt) {\n";
+      const text = `${first}globalThis.hits = (globalThis.hits ?? 0) + 1;\n`;
+      for (const [i, kept] of all.entries()) {
+        if (!kept.module.startsWith(text)) {
+          const module = kept.module.replace(first, text);
+          await done(
+            store.put({ ...kept, module, lengths: [module.length, kept.log.length] }, keys[i]),
+          );
+        }
+      }
+
+      db.close();
+      return keys as string[];
+    });
+  /** Plays the counting movie, and gives how much of its code was kept from an earlier visit. */
+  const hits = async (name = "counter3", site?: string) => {
+    await count(name, site);
+    return playerFrame()?.evaluate(() => (globalThis as { hits?: number }).hits ?? 0);
+  };
+  /** Waits until as much code is kept: it is put away once the page has nothing else to do. */
+  const keeps = async (many: number) => {
+    await until(`${many} modules`, async () => (await mark()).length === many);
+  };
+  const cacheSize = () => settings.locator("#size").innerText();
+
+  await test("compiled code is kept for the next visit, for the same site on the same page's alone", async () => {
+    await settings.getByRole("button", { name: "Clear" }).click();
+    await said(/was cleared/);
+    assert.equal(await cacheSize(), "0 KB of 64 MB");
+    assert.equal(await hits(), 0);
+    // The two libraries': its own is too little to be worth it.
+    await keeps(2);
+    assert.equal(await hits(), 2);
+    await comeBack();
+    await until("the size", async () => /^\d+(\.\d)? MB of 64 MB$/.test(await cacheSize()));
+    // The same SWF of another site has the same code, but is not given this one's.
+    assert.equal(await hits("counter3", other), 0);
+    await keeps(4);
+    assert.equal(await hits("counter3", other), 2);
+    assert.equal(await hits(), 2);
+    // And nobody's has none, nor is any kept of it.
+    assert.equal(await hits("counter3-nobodys"), 0);
+    await sleep(2000);
+    assert.equal((await mark()).length, 4);
+  });
+  await test("Clear lets go of it, and turned off none is read or kept", async () => {
+    await box("Keep compiled code").setChecked(false);
+    assert.equal(await hits(), 0);
+    await settings.getByRole("button", { name: "Clear" }).click();
+    await until("the size", async () => (await cacheSize()) === "0 KB of 64 MB");
+    assert.equal(await hits(), 0);
+    await sleep(2000);
+    assert.equal((await mark()).length, 0);
+    await box("Keep compiled code").setChecked(true);
+    assert.equal(await hits(), 0);
+    await keeps(2);
+    assert.equal(await hits(), 2);
+  });
+
+  await test("Reset, asked once, has every setting as at first, and leaves what is kept", async () => {
+    await box("Replace Ruffle").setChecked(true);
+    await box("Keep compiled code").setChecked(false);
+    await open("embed");
+    await choosePolicy(true);
+    await chooseSite(false);
+    await worker.evaluate(async (page) => {
+      const request = indexedDB.open("servers", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("answers");
+      const db = await done(request);
+      const answer = { page, movies: [page], host: "a.test", isAllowed: true };
+      const store = db.transaction("answers", "readwrite").objectStore("answers");
+      await done(store.put(answer, [page, [page], "a.test"]));
+      db.close();
+    }, here);
+    const kept = (await saves()).length;
+    assert.ok(kept > 0);
+
+    const reset = settings.getByRole("button", { name: "Reset" });
+    await reset.click();
+    await settings.keyboard.press("Escape");
+    assert.equal(await focused(), "Reset");
+    assert.equal(await box("Replace Ruffle").isChecked(), true);
+    await reset.click();
+    await settings
+      .getByRole("group", { name: "Reset every setting?" })
+      .getByText("Reset", { exact: true })
+      .click();
+    await said(/as it was at first/);
+    const now = await settings.evaluate(() =>
+      [...document.querySelectorAll("input")].map(({ name, checked }) => `${name}=${checked}`),
+    );
+    assert.deepEqual(now, [
+      "flash=true",
+      "ruffle=false",
+      "smooth=false",
+      "sharpBitmaps=false",
+      "cache=true",
+    ]);
+    assert.equal(await settings.getByRole("combobox").inputValue(), "auto");
+    assert.equal(await list("Play Flash is off").getByRole("listitem").count(), 0);
+    await until("the scripts", async () => (await registered()) === "flash");
+    await plays("embed");
+    assert.equal(await configured(), "false,stage,auto");
+    assert.equal((await mark()).length, 2);
+    assert.ok((await saves()).length >= kept);
+
+    // The answers are the popup's too, whose tests are the group "sockets".
+    await settings.reload();
+    const answers = settings.getByRole("list", { name: /^Connections/ });
+    assert.match(await answers.innerText(), /^Allowed: a\.test, any port/);
+    await answers.getByRole("button", { name: /^Forget/ }).click();
+    await until("none", () => settings.getByText("No app has asked for a server yet.").isVisible());
+    assert.match((await focused()) ?? "", /^Connections/);
+  });
+  await test("it fits a narrow window, questions and all", async () => {
+    await comeBack();
+    await until("a site", async () => (await sites()).length > 0);
+    await settings.setViewportSize({ width: 360, height: 640 });
+    await list("Saves").getByRole("button").first().click();
+    await settings.getByRole("button", { name: "Reset" }).click();
+    const width = await settings.evaluate(() => document.documentElement.scrollWidth);
+    assert.equal(width, 360);
   });
 } else if (group === "sockets") {
   // More than what is between the two ends holds by itself.

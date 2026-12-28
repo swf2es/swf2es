@@ -37,6 +37,16 @@ export async function writeSettings(changed: Partial<Settings>): Promise<void> {
   await chrome.storage.local.set(changed);
 }
 
+/** Puts a site on one of the lists, or takes it off, as stored now: another page may have changed it. */
+export async function listSite(
+  name: "off" | "ignorePolicy",
+  site: string,
+  isOn: boolean,
+): Promise<void> {
+  const others = (await readSettings())[name].filter((other) => other !== site);
+  await writeSettings({ [name]: isOn ? [...others, site] : others });
+}
+
 export function onSettingsChanged(listener: () => void): void {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && Object.keys(DEFAULTS).some((name) => name in changes)) {
