@@ -24,7 +24,8 @@ async function showServers(): Promise<void> {
       // All that the answer holds for (shared/servers.ts).
       const scope = document.createElement("small");
       scope.textContent = `On ${answer.page}, files from ${answer.movies.join(" ")}`;
-      text.append(`${answer.isAllowed ? "Allowed" : "Blocked"}: ${answer.host}, any port`, scope);
+      const server = answer.host ?? "any server";
+      text.append(`${answer.isAllowed ? "Allowed" : "Blocked"}: ${server}, any port`, scope);
       const forget = document.createElement("button");
       forget.type = "button";
       forget.className = "quiet";

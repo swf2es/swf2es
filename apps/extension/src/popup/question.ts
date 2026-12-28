@@ -10,8 +10,13 @@ find("#movies").textContent = asked.movies.join(" ");
 find("#server").textContent = `${asked.host}:${query.get("port")}`;
 
 const allow = find<HTMLButtonElement>("#allow");
+const any = find<HTMLInputElement>("[name=any]");
+// One on a local network is only ever allowed by name.
+find("label").hidden = !query.has("public");
 const answer = async (isAllowed: boolean) => {
-  await writeAnswer({ ...asked, isAllowed });
+  // A no is about this server alone.
+  const host = isAllowed && any.checked ? null : asked.host;
+  await writeAnswer({ ...asked, host, isAllowed });
   window.close();
 };
 allow.addEventListener("click", () => answer(true));
@@ -19,4 +24,5 @@ find("#block").addEventListener("click", () => answer(false));
 // Not at once: a click or a key meant for the movie may land here as the window opens.
 setTimeout(() => {
   allow.disabled = false;
+  any.disabled = false;
 }, 700);

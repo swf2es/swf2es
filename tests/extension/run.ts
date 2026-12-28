@@ -120,6 +120,8 @@ const registered = () =>
 
 declare function done<T>(request: IDBRequest<T>): Promise<T>;
 declare function database(): Promise<IDBDatabase>;
+/** The size of the window that the group "sockets" had the worker make last. */
+declare const made: { width: number; height: number };
 await worker.evaluate(() => {
   const done = (request: IDBRequest) =>
     new Promise((resolve, reject) => {
@@ -1656,6 +1658,18 @@ if (group === "flash") {
     await popup.locator("summary").click();
     return popup;
   };
+  /** Forgets all that the user answered. */
+  const forgetAll = async () => {
+    const popup = await connections();
+    const known = popup.locator("li");
+    await until("the list", () => known.count());
+    for (let left = await known.count(); left > 0; left--) {
+      await known.first().getByRole("button").click();
+      await until("one to be forgotten", async () => (await known.count()) < left);
+    }
+
+    await popup.close();
+  };
   const says = (popup: Page, status: string) =>
     popup.locator("#relay", { hasText: new RegExp(`^${status}$`) }).waitFor();
 
@@ -1754,6 +1768,89 @@ if (group === "flash") {
   await test("one given by its address is asked about as one with a name is", async () => {
     await play(`host=${ADDRESS}&say=ping`);
     assert.ok((await answer("Allow")).includes(`${ADDRESS}:${SERVER}`));
+    await tells("pong");
+  });
+  await test("the question fits its window, with long addresses too", async () => {
+    const long = `${"a-long-name.".repeat(5)}test`;
+    await worker.evaluate(() => {
+      const { create } = chrome.windows;
+      chrome.windows.create = ((options: typeof made) => {
+        Object.assign(globalThis, { made: options });
+        return create(options);
+      }) as typeof create;
+    });
+    await start([long]);
+    await open(`socket?port=${SERVER}&host=${long}&say=ping`, `${long}:${PORT}`);
+    const question = await until("the question", () => questions()[0]);
+    // Playwright gives it a size of its own; Chrome's bars take some of the one it is to have.
+    const { width, height } = await worker.evaluate(() => made);
+    await question.setViewportSize({ width, height: height - 80 });
+    const fits = () => {
+      const { scrollWidth, scrollHeight } = document.documentElement;
+      return scrollWidth <= innerWidth && scrollHeight <= innerHeight;
+    };
+    assert.ok(await question.evaluate(fits), `not in ${width}x${height}`);
+    if (process.env.SHOTS) {
+      await question.screenshot({ path: `${process.env.SHOTS}/question-long.png` });
+    }
+
+    await answer(null);
+    await start();
+  });
+  await test("with the box ticked, the user is asked about no more public servers", async () => {
+    await forgetAll();
+    await play("host=other.test&say=ping");
+    await answer("Block");
+    await tells("failed");
+    await play("host=server.test&say=ping");
+    const question = await until("the question", () => questions()[0]);
+    const box = question.getByRole("checkbox", { name: "Allow any server for this app" });
+    assert.equal(await box.isChecked(), false);
+    assert.equal(await box.isEnabled(), false, "at once");
+    await box.check();
+    await answer("Allow");
+    await tells("pong");
+    await play(`host=${ADDRESS}&say=ping`);
+    await tells("pong");
+    assert.equal(questions().length, 0, "it asked");
+  });
+  await test("but one blocked by name stays so, and a local one is asked about by itself", async () => {
+    await refused("host=other.test&say=ping");
+    await refused("host=127.0.0.1&say=ping");
+    await start(["server.test", "127.0.0.1"]);
+    await play("host=127.0.0.1&say=ping");
+    const question = await until("the question", () => questions()[0]);
+    assert.equal(await question.getByRole("checkbox").isVisible(), false);
+    await answer("Block");
+    await tells("failed");
+    await start();
+  });
+  await test("and it is for that site's alone, until it is forgotten", async () => {
+    await open(`socket?port=${SERVER}&host=server.test&say=ping`, `other.test:${PORT}`);
+    await answer(null);
+    await tells("failed");
+    const popup = await connections();
+    const any = popup.locator("li", { hasText: "any server" });
+    assert.match(
+      await any.innerText(),
+      /^Allowed: any server, any port\s+On http:\/\/page\.test:\d+, files from http:\/\/page\.test:\d+\s+Forget$/,
+    );
+    await any.getByRole("button").click();
+    await any.waitFor({ state: "detached" });
+    await popup.close();
+    await play("host=server.test&say=ping");
+    // Ticked, a no is still about the one server.
+    const question = await until("the question", () => questions()[0]);
+    await question.getByRole("checkbox").check();
+    await answer("Block");
+    await tells("failed");
+    await play(`host=${ADDRESS}&say=ping`);
+    await answer("Allow");
+    await tells("pong");
+    // As it was before: the server has the user's yes.
+    await forgetAll();
+    await play("host=server.test&say=ping");
+    await answer("Allow");
     await tells("pong");
   });
   await test("a server on the local network is not asked about unless the relay was told of it", async () => {

@@ -5,7 +5,7 @@ import { webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import { pieces } from "../shared/messages.ts";
 import { findRelay, RELAY } from "../shared/relay.ts";
 import { NOBODY } from "../shared/served.ts";
-import { type Asked, readAnswer } from "../shared/servers.ts";
+import { type Asked, isAllowed } from "../shared/servers.ts";
 import { SOCKET_PORT, type SocketAnswer, type SocketRequest } from "../shared/sockets.ts";
 import { isLocal, Refused, socketHost } from "./addresses.ts";
 import { onPort, stayAwake } from "./ports.ts";
@@ -20,13 +20,17 @@ const relay = webSocketSocketHost(
  * Asks in a window of its own, which no page can cover or click. That stores the answer itself, as
  * this worker may have been stopped by then; closed without one, it is asked again another time.
  */
-async function ask(asked: Asked, port: number): Promise<void> {
+async function ask(asked: Asked, port: number, isPublic: boolean): Promise<void> {
   const query = new URLSearchParams({ asked: JSON.stringify(asked), port: String(port) });
+  if (isPublic) {
+    query.set("public", "");
+  }
+
   const window = await chrome.windows.create({
     url: `popup/question.html?${query}`,
     type: "popup",
     width: 440,
-    height: 320,
+    height: 400,
   });
   await new Promise<void>((resolve) => {
     const closed = (id: number) => {
@@ -53,27 +57,28 @@ export function forgetClosedTabs(): void {
 let asking: Promise<unknown> = Promise.resolve();
 
 /** Whether the user lets these movies reach the server, asked now if never before. */
-function isAllowed(
+function letsReach(
   asked: Asked,
   port: number,
   refusal: string,
   signal: AbortSignal,
 ): Promise<boolean> {
+  const isPublic = !isLocal(asked.host);
   const answer = asking.then(async () => {
-    const known = await readAnswer(asked);
+    const known = await isAllowed(asked, isPublic);
     // After a no, a page asks for nothing more until it is loaded again.
     const wasRefused = refusal in (await chrome.storage.session.get(refusal));
-    if (known || signal.aborted || wasRefused) {
-      return known?.isAllowed ?? false;
+    if (known !== undefined || signal.aborted || wasRefused) {
+      return known ?? false;
     }
 
-    await ask(asked, port);
-    const isAllowed = (await readAnswer(asked))?.isAllowed ?? false;
-    if (!isAllowed) {
+    await ask(asked, port, isPublic);
+    const said = (await isAllowed(asked, isPublic)) ?? false;
+    if (!said) {
       await chrome.storage.session.set({ [refusal]: true });
     }
 
-    return isAllowed;
+    return said;
   });
   asking = answer.catch(() => {});
   return answer;
@@ -113,7 +118,7 @@ async function judge(
 
   const origins = request.askers.map((origin) => (origin === NOBODY ? "unknown" : origin));
   const asked = { page, movies: [...new Set(origins)].sort(), host };
-  if (!(await isAllowed(asked, port, refusalOf(request, tab), signal))) {
+  if (!(await letsReach(asked, port, refusalOf(request, tab), signal))) {
     throw new Refused("the user did not allow it");
   }
 

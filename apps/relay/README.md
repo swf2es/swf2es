@@ -60,7 +60,7 @@ A relay that answered them would let them reach whatever this computer can.
   since whoever owns a domain decides where its names point.
 - **The extension asks its user** about each server. An answer holds for all
   Flash on one site whose files come from the same places, on every port of
-  that server.
+  that server, or of every public one if the user ticks that.
 
 **It trusts the programs on this computer.** An `Origin` tells one browser
 extension from another, and is no proof of anything else: a program that runs

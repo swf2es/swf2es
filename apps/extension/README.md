@@ -48,9 +48,12 @@ pnpm --filter @swf2es/relay start --extension <id>
 
 The first time an app wants to reach a server, a window asks you. The answer
 holds for all Flash on that site whose files come from the same places, and for
-every port of that server. The popup lists each answer, to be forgotten. A
-server on your own network is reached only if you name it to the relay too:
-`--allow <host>`, which then reaches no other but those you name.
+every port of that server. For an app with many servers, or with addresses that
+change, tick **Allow any server for this app**: it then reaches every public
+one unasked, except those you block by name. The popup lists each answer, to be
+forgotten. A server on your own network is reached only if you name it to the
+relay too: `--allow <host>`, which then reaches no other but those you name, and
+you are always asked about it by itself.
 
 ## Install
 

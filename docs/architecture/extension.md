@@ -374,14 +374,26 @@ be forgotten: the worker may have been stopped, and a movie may have given up,
 as an XMLSocket does after 20 seconds, but the next visit finds it. An
 incognito window asks for itself, and its answers go with it.
 
+Some apps use many servers, or addresses that change, and one question for each
+only teaches people to press Allow. So the window has a box, not ticked at
+first, by which a yes is for every public server, on any port, and for the same
+site and places as any other. It is an answer of its own, listed and forgotten
+as the others are. What was said of a server by name comes before it, so a
+blocked one stays blocked, and Block is about the one server whether the box is
+ticked or not. A host that is plainly on a local network is never covered by
+it: that must be named to the relay, and is asked about by itself. One that
+looks public but has a local address is refused by the relay as ever; if the
+user named that very host to the relay, it counts as public here, as the
+extension does not learn its address.
+
 What a SWF sent before it closed its socket still goes out, to a slow server
 too, and what the server sent before it closed comes in first.
 
 Chrome stops an extension's worker 30 seconds after its last event, a slow
 server or not. While a request or a socket is open the worker calls a cheap
-API every 20 seconds. A debugger attached to the worker hides this, and Playwright attaches
-one, so the tests do not show it; it was checked without one, with a server
-that took 38 seconds to answer.
+API every 20 seconds. A debugger attached to the worker hides this, and
+Playwright attaches one, so the tests do not show it; it was checked without
+one, with a server that took 38 seconds to answer.
 
 ## What is left
 
@@ -401,8 +413,8 @@ the ways out of the frame:
   anywhere, or for data. So it could read any public file, as somebody
   without cookies would, and pass on what the movie knows in the address.
 - It reaches by sockets the servers that the user let this movie reach on this
-  site, on any port, and may have the user asked about others until one is
-  refused.
+  site, on any port, which is every public one where they ticked that, and may
+  have the user asked about others until one is refused.
 - `<link rel="preconnect">` opens a connection, and `<link rel="prerender">`
   has Chrome send a GET, with the cookies a link on another site would bring,
   to any address, a local one among them. Neither is closed by a policy, and
