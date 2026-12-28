@@ -404,6 +404,66 @@ test("a change makes the hooks look again that go by its name, and no other", as
   play.stop();
 });
 
+/** What each of Array's methods, and code, does to `list`, three objects of names a, b and c, `d` another. */
+const REARRANGE = [
+  "list.push(d);",
+  "list.pop();",
+  "list.shift();",
+  "list.unshift(d);",
+  "list.unshift(d, c);",
+  "list.splice(0, 1);",
+  "list.splice(0, 0, d);",
+  "list.splice(0, 2, d, a);",
+  "list.splice(1, 1);",
+  "list.reverse();",
+  "list.sort(function(x, y) { return x.n < y.n ? 1 : -1; });",
+  'list.sortOn("n", 2);',
+  "list.length = 0;",
+  "list.length = 0; list.push(c);",
+  "list.pop(); list.pop(); list.pop();",
+  "list.pop(); list.pop(); list.pop(); list.push(d, a);",
+  "list.length = 9; list.shift();",
+  "list[0] = c;",
+  "delete list[0];",
+  "delete list[0]; list.unshift(b);",
+  "list[9] = d; list.reverse();",
+];
+
+for (const version of [6, 8]) {
+  test(`SWF ${version}: a hook on a path through an array goes with what is there, however it got there`, async () => {
+    // An array, and an object that borrows its methods, which go the long way.
+    for (const made of [
+      "var list = [a, b, c];",
+      "var list = []; list.push(a); list.push(b); list.push(c);",
+      `var list = new Object(); list[0] = a; list[1] = b; list[2] = c; list.length = 3;
+       for (var k in borrowed) { list[borrowed[k]] = Array.prototype[borrowed[k]]; }`,
+    ]) {
+      for (const change of REARRANGE) {
+        const source = `
+          function thing(n) { var o = {}; o.n = n; o.hit = function() { trace(this.n); }; return o; }
+          var borrowed = ["push", "pop", "shift", "unshift", "splice", "reverse", "sort", "sortOn"];
+          var a = thing("a"); var b = thing("b"); var c = thing("c"); var d = thing("d"); ${made}`;
+        // Each called by its own name, so that a hook left on what moved away shows too.
+        const calls = 'trace("at " + list[0].n); a.hit(); b.hit(); c.hit(); d.hit();';
+        const { play, lines } = await run(
+          swfOf([source, change + calls, ""], version),
+          (m, out) => {
+            m.hook("_root.list.0", "hit", (call) => {
+              out.push("hook");
+              return call.original();
+            });
+          },
+        );
+        await play.step();
+        play.stop();
+        const at = lines[0].slice(3);
+        const expected = ["a", "b", "c", "d"].flatMap((n) => (n === at ? ["hook", n] : [n]));
+        assert.deepEqual(lines.slice(1), expected, `${made} ${change}`);
+      }
+    }
+  });
+}
+
 test("a hook on a path follows a movie loaded into the clip, which keeps its identity", async () => {
   const calls: string[] = [];
   const { play, movie, lines } = await run(

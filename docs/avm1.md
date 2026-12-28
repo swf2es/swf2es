@@ -2291,12 +2291,18 @@ whose hook is running: one the SWF wraps in another runs it once.
 
 To follow the names, each object the lookup passes has a `watchers` list,
 an empty one where the SWF has no watch on it, with a `changed` that `set`,
-`delete`, `addProperty`, an unload and a placed clip's class call. A set
-looks at `watchers` once as it is, so an object no hook follows pays for a
-delete's null check alone. Not followed are `ASSetPropFlags`, which can hide a function from
-a SWF's version or show it, and what an array's natives (`shift`, `push`,
-`length`) do to its elements; the next set of the name finds the function
-there then.
+`delete`, `addProperty`, an unload, a placed clip's class and Array's methods
+call. A set looks at `watchers` once as it is, so an object no hook follows
+pays for a delete's null check alone. Not followed is `ASSetPropFlags`, which
+can hide a function from a SWF's version or show it: the next set of the name
+finds what is there then.
+
+A hook follows an object by the names it looked up there alone, and
+`__proto__` where it went on past it, and only a change of one of those has it
+look again. A look leaves what it still follows as it is. So what a set costs
+goes by the hooks it concerns, however many there are: 400 functions of one
+clip, hooked before the frame that makes it, take three looks each, two as
+the clip comes and one as the function does.
 
 A name is looked up at the version of a clip's own SWF, and at the main
 one's for any other object, whose SWF is not known. The root holds its
