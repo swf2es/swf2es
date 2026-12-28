@@ -693,6 +693,12 @@ if (group === "flash") {
     const [key] = await until("a save", async () => (await saves())[0]);
     assert.match(key, /^http:\/\/closed\.test:\d+\|/);
   });
+  /** Has the movie save on a visit of its own, to the end: its last request is not the next page's. */
+  const keepAlone = async () => {
+    await open("keeps-alone");
+    await until("its last request", childRequest);
+    await until("a save", async () => (await saves()).length > 0);
+  };
   /** What another site's SWF beside the page's movie told, and what the movie could do after it. */
   const beside = async (name: string, site?: string) => {
     await open(name, site);
@@ -711,8 +717,7 @@ if (group === "flash") {
       await forget();
       if (first === "save") {
         // One that is there from another visit.
-        await open("keeps-alone");
-        await until("a save", async () => (await saves()).length > 0);
+        await keepAlone();
       }
 
       assert.deepEqual(await beside(`keeps-${first}`), {
@@ -779,8 +784,7 @@ if (group === "flash") {
 
     // Whether another site's SWF is as one of this site's own is for this site's policy file to say.
     await forget();
-    await open("keeps-alone");
-    await until("a save", async () => (await saves()).length > 0);
+    await keepAlone();
     assert.deepEqual(await beside("keeps-save"), {
       loaded: true,
       told: undefined,
