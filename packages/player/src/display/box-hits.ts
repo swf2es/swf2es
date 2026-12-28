@@ -9,7 +9,6 @@ import { ownBounds } from "./own-bounds.js";
 import { pictures } from "./picture.js";
 import { testChecks } from "./test-bounds.js";
 import {
-  concatTwipsInto,
   isIdentity,
   joinTwips,
   rectTwips,
