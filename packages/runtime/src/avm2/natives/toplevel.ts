@@ -1,7 +1,7 @@
 // The global functions, bugzilla, and Error.
 
 import type { AsObject, Value } from "../descriptors.js";
-import { stackNames } from "../errors.js";
+import { traceOf } from "../errors.js";
 import type { ClassHook } from "../hooks.js";
 import { formatClassName } from "../names.js";
 import { errorMessages } from "../player-messages.js";
@@ -122,10 +122,7 @@ export const toplevelNatives: Natives = {
         return null;
       }
 
-      const made = this.$jsError;
-      const frames =
-        made instanceof Error ? stackNames(made.stack, this.$omitEntry).slice(0, 64) : [];
-      return `${rt.toString(this)}\n${frames.map((name) => `\tat ${name}()`).join("\n")}`;
+      return `${rt.toString(this)}\n${traceOf(this).join("\n")}`;
     },
 };
 

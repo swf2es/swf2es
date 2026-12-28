@@ -73,6 +73,7 @@ import {
   methodName,
   stackNames,
   stackOf,
+  traceOf,
   UnsupportedError,
 } from "./errors.js";
 import { FloatValue, floatValue } from "./float.js";
@@ -4086,6 +4087,11 @@ export class Runtime {
   /** See stackOf in errors.ts. */
   stackOf(error: Value): string | null {
     return stackOf(error);
+  }
+
+  /** See traceOf in errors.ts. */
+  traceOf(error: Value): string[] {
+    return traceOf(error);
   }
 
   /** See detailOf in errors.ts. */
