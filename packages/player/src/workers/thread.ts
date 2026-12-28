@@ -97,6 +97,7 @@ export function runWorkerThread(port: ThreadPort): void {
       base: init.base ?? undefined,
       sandboxType: init.sandboxType,
       air: init.air,
+      debugger: init.debugger,
       imageDecoding: init.imageDecoding,
       print: (line) => port.post({ type: "trace", line }),
       warn: (message) => port.post({ type: "warn", message }),

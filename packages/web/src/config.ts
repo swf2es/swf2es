@@ -264,9 +264,18 @@ export interface Configuration {
    * catches is written among its trace() output, as Flash Player's debug
    * projector does: "Warning: Uncaught exception, " and its text. False by
    * default: it ends the script that threw it and says nothing. For a SWF's
-   * author; it takes effect at the next SWF.
+   * author; it takes effect at the next SWF. `debugger` turns it on too,
+   * unless this is false.
    */
   avm1Warnings?: boolean;
+  /**
+   * Play SWFs as Flash's debugger player does, for their authors: errors
+   * have their words ("Error #1009: Cannot access a property ..."),
+   * getStackTrace() gives the AS3 methods, an uncaught error is written with
+   * them, and Capabilities.isDebugger is true. False by default, the release
+   * player. It takes effect at the next SWF.
+   */
+  debugger?: boolean;
   /**
    * The page's build, a short commit or a version, which the context menu's
    * About item names in brackets after swf2es's version. One that starts

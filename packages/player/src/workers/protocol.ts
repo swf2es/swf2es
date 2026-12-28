@@ -51,6 +51,8 @@ export interface WorkerInit {
   sandboxType: string;
   /** Whether it sees AIR's API, as the primordial does. */
   air: boolean;
+  /** Whether it behaves as the debugger player, as the primordial does. */
+  debugger: boolean;
   /** When its SWFs' images are decoded, as the primordial's are, whose SWF it mostly runs again. */
   imageDecoding: ImageDecoding;
   /** builtin and playerglobal, as the primordial loaded them. */

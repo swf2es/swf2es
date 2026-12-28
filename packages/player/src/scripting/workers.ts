@@ -275,6 +275,7 @@ export class Workers {
           base: this.s.base,
           sandboxType: backgroundSandbox(this.s.sandboxType),
           air: this.s.air,
+          debugger: rt.debugger,
           imageDecoding: this.s.decodeImage === decodeAtUse ? "first-use" : "load",
           libraries: this.libraries,
           imports: this.s.imports.handed(),
