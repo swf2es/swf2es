@@ -21,6 +21,8 @@
     "apps/desktop/src/main/http-cache-semantics.d.ts",
     "apps/desktop/src/main/ws.d.ts",
     "apps/extension/build.ts",
+    "apps/relay/*.ts",
+    "apps/relay/src/ws.d.ts",
     "apps/site/*.ts",
     "oracle/*.ts",
     "tools/**/*.ts",

@@ -71,7 +71,7 @@ jobs:
           - name: compiler
             run: >-
               pnpm -r --filter ./tests/unit --filter ./tests/conformance --filter ./tests/programs
-              --filter ./tests/libraries --filter ./tests/desktop test
+              --filter ./tests/libraries --filter ./tests/desktop --filter ./tests/relay test
             determinism: true
           - name: pages and fuzz
             run: >-

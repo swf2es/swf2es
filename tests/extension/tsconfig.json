@@ -6,6 +6,6 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node", "chrome"]
   },
-  "include": ["*.ts"],
+  "include": ["*.ts", "../../apps/relay/src/ws.d.ts"],
   "exclude": []
 }

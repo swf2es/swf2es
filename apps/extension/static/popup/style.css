@@ -136,7 +136,6 @@ button:hover {
 }
 
 button.quiet {
-  margin-top: 0.375rem;
   border-color: var(--swf2es-edge);
   background: var(--swf2es-card);
   color: var(--swf2es-text);
@@ -151,6 +150,10 @@ button.quiet:hover {
   outline-offset: 2px;
 }
 
+#reload {
+  margin-top: 0.375rem;
+}
+
 p {
   margin: 0.625rem 0 0;
   color: var(--swf2es-muted);
@@ -159,4 +162,133 @@ p {
 
 p:empty {
   display: none;
+}
+
+/* Connections: a section like the others, which most never need and so is closed at first. */
+details {
+  margin-top: 0.875rem;
+}
+
+summary {
+  color: var(--swf2es-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#relay {
+  float: right;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+#relay::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.375rem;
+  border: 1px solid var(--swf2es-muted);
+  border-radius: 50%;
+}
+
+#relay.on::before {
+  border-color: var(--swf2es-on);
+  background: var(--swf2es-on);
+}
+
+code {
+  display: block;
+  margin-top: 0.625rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--swf2es-edge);
+  border-radius: 0.5rem;
+  background: var(--swf2es-panel);
+  font-size: 0.75rem;
+  user-select: all;
+}
+
+/* A line ends between words alone: Chrome would part an option after its dashes. */
+code span {
+  white-space: nowrap;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.625rem;
+  font-size: 0.8125rem;
+}
+
+li span {
+  overflow-wrap: anywhere;
+}
+
+li button {
+  flex: none;
+  width: auto;
+  height: 1.75rem;
+  font-size: 0.8125rem;
+}
+
+/* The window that asks about a server (question.html). */
+.question {
+  width: auto;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.375rem 1rem;
+  margin: 0;
+}
+
+dt {
+  color: var(--swf2es-muted);
+}
+
+dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.question label {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.375rem;
+}
+
+/* A box as the browser draws it: it goes with the answer, and is no switch. */
+.question input {
+  appearance: auto;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--swf2es-on);
+}
+
+.question input::before {
+  content: none;
+}
+
+[hidden] {
+  display: none;
+}
+
+.question div {
+  display: flex;
+  gap: 0.625rem;
+  margin-top: 1rem;
+}
+
+button:disabled {
+  opacity: 0.5;
 }

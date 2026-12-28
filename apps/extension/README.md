@@ -30,10 +30,30 @@ plays what the page has until you leave it, and changes no switch.
 
 With Flash on, a site's Flash tags are played by swf2es even where the site
 has Ruffle, which leaves them alone once it finds a Flash plug-in. A change to
-what is played applies to pages loaded after it. What a SWF saves, as how far
-you came or what you chose, is kept as Flash kept it, up to a megabyte for a
-site; in an incognito window, where Chrome lets extensions in if you say so,
-until that window is closed.
+what is played applies to pages loaded after it. What a SWF saves is kept as
+Flash kept it, up to a megabyte for a site; in an incognito window, where
+Chrome lets extensions in if you say so, until that window is closed.
+
+## Connections
+
+Some Flash apps talk to a server of their own (`Socket`, `XMLSocket`), which a
+browser cannot reach for them. A [small relay](../relay/README.md) on your
+computer does it for the extension. **Connections** in the popup tells
+whether it runs and how many are open, and has the command that starts it, with
+this copy's id in it, to run in a checkout:
+
+```sh
+pnpm --filter @swf2es/relay start --extension <id>
+```
+
+The first time an app wants to reach a server, a window asks you. The answer
+holds for all Flash on that site whose files come from the same places, and for
+every port of that server. For an app with many servers, or with addresses that
+change, tick **Allow any server for this app**: it then reaches every public
+one unasked, except those you block by name. The popup lists each answer, to be
+forgotten. A server on your own network is reached only if you name it to the
+relay too: `--allow <host>`, which then reaches no other but those you name, and
+you are always asked about it by itself.
 
 ## Install
 
@@ -51,8 +71,7 @@ reload the extension there.
 ## What does not work yet
 
 - The page and the SWF cannot call each other (`ExternalInterface`).
-- Sockets (`Socket`, `XMLSocket`, `SecureSocket`), which a browser cannot
-  open by itself: a SWF is told its connection failed.
+- `SecureSocket`, and a relay at another address than the popup's.
 - The camera and the microphone, which the player's frame is not given.
 - A SWF on another machine of a local network than the page's own.
 - SWFs of two sites in one movie, where the first has saves or data of yours
@@ -78,11 +97,11 @@ starts and when that changes: `pnpm build` makes it.
 
 | | |
 | --- | --- |
-| `src/content` | finds Flash, puts the frame in its place, loads and saves for it |
+| `src/content` | finds Flash, puts the frame in its place, loads, saves and has sockets for it |
 | `src/player` | in the frame: the player, sandboxed, and what stands around it |
-| `src/background` | loads from other sites, keeps the saves, registers the page scripts |
+| `src/background` | loads from other sites, has sockets relayed, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
-| `src/popup` | the popup |
+| `src/popup` | the popup, and the window that asks about a server |
 | `static` | copied as it is: the manifest, the icon, the pages and their styles |
 | `build.ts` | puts it all together, with the browser build, by Rspack |
 
@@ -92,6 +111,6 @@ How it holds together, and what each part may be trusted with, is in
 ## Releasing
 
 Nothing packs or publishes it yet: a release is a zip of `dist/extension`.
-An extension's storage, what SWFs saved in it, goes with its id: an unpacked
-copy's comes from its folder's path, and the Chrome Web Store gives an item
-one of its own.
+An extension's storage, what SWFs saved in it, goes with its id, and so does
+the relay's `--extension`: an unpacked copy's comes from its folder's path, and
+the Chrome Web Store gives an item one of its own.

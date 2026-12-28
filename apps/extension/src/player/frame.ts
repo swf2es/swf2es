@@ -1,6 +1,6 @@
 // Stands between a page and the sandboxed player (player.ts), which it frames. It is the
 // extension's own page and runs in the extension's process, where neither can reach:
-//  - it loads and saves for the player (loader.ts), and asks the background worker itself, so
+//  - it loads, saves and has sockets for the player (loader.ts, sockets.ts), and asks the background worker itself, so
 //    that nothing of another site's goes through the page's process;
 //  - by its Content-Security-Policy (frame-src), it keeps the player from taking its frame to an
 //    address of the network, and what it knows with it;
@@ -12,6 +12,7 @@ import type { FromPage, PageAnswer, Start, ToPage } from "../shared/page.ts";
 import { onSettingsChanged, readSettings } from "../shared/settings.ts";
 import { Loader, NoAnswer, type PlayersPage } from "./loader.ts";
 import type { FromPlayer, ToPlayer } from "./messages.ts";
+import { carry } from "./sockets.ts";
 
 // The manifest gives the player's own page the same sandbox, but no other that it may go to. No
 // list names its origin, so what it is allowed, any origin is, as far as this frame is itself.
@@ -65,13 +66,18 @@ function fetchBy(port: MessagePort): PlayersPage["fetch"] {
 }
 
 /** Loads and saves for the player at the port's other end. */
-function serve(port: MessagePort, loader: Loader, attributes: Record<string, string>): void {
+function serve(
+  port: MessagePort,
+  loader: Loader,
+  attributes: Record<string, string>,
+  page: { page: string; visit: number },
+): void {
   const loads = new Map<number, AbortController>();
   const tell = (message: ToPlayer, bytes: Transferable[] = []) => port.postMessage(message, bytes);
   const smooth = async () => tell({ kind: "smooth", on: (await readSettings()).smooth });
   onSettingsChanged(smooth);
 
-  port.onmessage = async ({ data }: MessageEvent<FromPlayer>) => {
+  port.onmessage = async ({ data, ports }: MessageEvent<FromPlayer>) => {
     switch (data.kind) {
       case "load": {
         const { id, request } = data;
@@ -93,6 +99,9 @@ function serve(port: MessagePort, loader: Loader, attributes: Record<string, str
       }
       case "abort":
         loads.get(data.id)?.abort();
+        break;
+      case "socket":
+        carry(ports[0], { ...page, askers: loader.askers, host: data.host, port: data.port });
         break;
       case "policy":
         // As many as the worker reads.
@@ -119,11 +128,11 @@ function serve(port: MessagePort, loader: Loader, attributes: Record<string, str
 }
 
 /** Plays what a page of `origin` names, by the port of its content script. */
-function start({ attributes, page }: Start, origin: string, toPage: MessagePort): void {
+function start({ attributes, page, visit }: Start, origin: string, toPage: MessagePort): void {
   const { port1, port2 } = new MessageChannel();
   const its: PlayersPage = { origin, address: page, fetch: fetchBy(toPage) };
   const loader = new Loader(attributes.src, its, (message) => port1.postMessage(message));
-  serve(port1, loader, { ...attributes, src: loader.src });
+  serve(port1, loader, { ...attributes, src: loader.src }, { page: origin, visit });
   // By the address it has for pages in this session (use_dynamic_url): under a page of the web,
   // Chrome loads it by no other.
   player.src = chrome.runtime.getURL("player/player.html");

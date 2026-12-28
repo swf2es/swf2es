@@ -194,6 +194,31 @@ export const poster = movie(
 );
 
 /**
+ * Connects an XMLSocket to its FlashVars' `host` and `port` and sends `say`, or if they give a
+ * `size` that repeated to as much, after which it closes at once. Loads got.swf?failed, ?pong for
+ * that answer, and ?heard=(how much text came) as the server closes.
+ */
+export const socket = movie(
+  `var heard = 0;
+  var line = new XMLSocket();
+  function tell(what) { loadMovieNum("/got.swf?" + what, 2); }
+  line.onConnect = function(ok) {
+    if (!ok) { tell("failed"); return; }
+    var text = say;
+    while (text.length < size) { text += text; }
+    this.send(text);
+    if (size > 0) { this.close(); }
+  };
+  line.onData = function(text) {
+    _level0.heard += text.length;
+    if (text == "pong") { tell(text); }
+  };
+  line.onClose = function() { tell("heard=" + _level0.heard); };
+  line.connect(host, port);`,
+  ...orange,
+);
+
+/**
  * scripts/Input.as, which does what AVM1 here cannot yet, full screen and the clipboard. Compiled
  * when asked for, in a folder of its own, as two groups at once would be in each other's way.
  */

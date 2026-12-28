@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>swf2es: let this Flash app connect?</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body class="question">
+    <h1><img src="../icon.svg" alt="" width="24" height="24" />Let this Flash app connect?</h1>
+    <dl>
+      <dt>On the site</dt>
+      <dd id="page"></dd>
+      <dt>Files from</dt>
+      <dd id="movies"></dd>
+      <dt>Wants to reach</dt>
+      <dd id="server"></dd>
+    </dl>
+    <p>
+      Your answer is for all Flash on this site with files from there, and for every port of the
+      server. If the app gave up waiting, reload its page.
+    </p>
+    <label><input type="checkbox" name="any" disabled />Allow any server for this app</label>
+    <div>
+      <button type="button" id="block" class="quiet">Block</button>
+      <button type="button" id="allow" disabled>Allow</button>
+    </div>
+    <script type="module" src="./question.js"></script>
+  </body>
+</html>

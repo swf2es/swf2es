@@ -49,6 +49,19 @@
     </label>
     <button type="button" id="reload" class="quiet" hidden>Reload the page to apply</button>
     <p role="status"></p>
+    <details>
+      <summary>Connections <small id="relay"></small></summary>
+      <div id="start">
+        <p>
+          Some Flash apps talk to a server of their own, which a browser cannot reach. A small
+          relay on this computer does it for them. Run this in a checkout of swf2es, and leave it
+          running:
+        </p>
+        <code></code>
+      </div>
+      <p id="none" hidden>No app has asked for a server yet.</p>
+      <ul></ul>
+    </details>
     <script type="module" src="./popup.js"></script>
   </body>
 </html>

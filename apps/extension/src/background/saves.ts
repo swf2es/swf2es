@@ -1,6 +1,7 @@
 // Saves (Flash's local SharedObjects) in the extension's own IndexedDB, where no page's process
 // reaches: by the origin of the movie, as a browser keeps a site's own, and some movies' in a box
 // of their own there (player/saves.ts).
+import { database, done, written } from "../shared/database.ts";
 import type { Movie, Place, Saved } from "../shared/messages.ts";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
 
@@ -11,28 +12,7 @@ const SAVES = "saves";
 /** How much each origin has saved. */
 const SIZES = "sizes";
 
-const done = <T>(request: IDBRequest<T>) =>
-  new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-
-let opened: Promise<IDBDatabase> | null = null;
-
-function open(): Promise<IDBDatabase> {
-  opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("saves", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(SAVES);
-      request.result.createObjectStore(SIZES);
-    };
-    done(request).then(resolve, (error) => {
-      opened = null;
-      reject(error);
-    });
-  });
-  return opened;
-}
+const open = database("saves", [SAVES, SIZES]);
 
 /**
  * Each row's key: [origin, key] for a site's save; [origin, [path]] for where the saves of the
@@ -77,10 +57,7 @@ async function change(
   make: (saves: IDBObjectStore) => Promise<number>,
 ): Promise<void> {
   const transaction = (await open()).transaction([SAVES, SIZES], "readwrite");
-  const written = new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error("no room left"));
-  });
+  const kept = written(transaction);
   const sizes = transaction.objectStore(SIZES);
   const [used = 0, all] = await Promise.all([
     done<number | undefined>(sizes.get(origin)),
@@ -94,7 +71,7 @@ async function change(
     sizes.put(used + more, origin);
   }
 
-  return written;
+  return kept;
 }
 
 /** The saves that a movie is to have: those in its box, if it has one, else its site's. */

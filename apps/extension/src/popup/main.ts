@@ -1,6 +1,7 @@
 import { find } from "../shared/dom.ts";
 import { PLAY_ONCE } from "../shared/messages.ts";
 import { readSettings, siteOf, writeSettings } from "../shared/settings.ts";
+import { showConnections } from "./connections.ts";
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 // Null for a page of the browser's or another extension's, whose address we are not told either.
@@ -80,6 +81,6 @@ if (site !== null && tab?.id !== undefined) {
   });
 }
 
-await show();
+await Promise.all([show(), showConnections()]);
 // Hidden until then, so that no switch is seen to move.
 document.body.hidden = false;

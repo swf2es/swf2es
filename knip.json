@@ -23,7 +23,8 @@
         "src/player/frame.ts",
         "src/player/open.ts",
         "src/player/player.ts",
-        "src/popup/main.ts"
+        "src/popup/main.ts",
+        "src/popup/question.ts"
       ],
       "ignoreDependencies": ["swf2es"]
     },
@@ -65,6 +66,9 @@
     },
     "tests/programs": {
       "entry": ["*.ts"]
+    },
+    "tests/relay": {
+      "ignoreDependencies": ["@swf2es/relay"]
     },
     "tests/tamarin": {
       "entry": ["*.ts"]

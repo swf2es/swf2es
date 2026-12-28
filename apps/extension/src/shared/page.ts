@@ -10,6 +10,8 @@ export interface Start {
   attributes: Record<string, string>;
   /** The page's address without its query. It is the page's word, and gives no right to anything. */
   page: string;
+  /** Which visit of the page this is: when it was loaded. A no to a socket holds as long. */
+  visit: number;
 }
 
 /** The frame to the content script. */

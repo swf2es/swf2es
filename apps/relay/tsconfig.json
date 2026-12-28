@@ -1,0 +1,16 @@
+{
+  // Rspack bundles the relay (build.ts), so this only checks it.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src"],
+  "references": [{ "path": "../../packages/player-hosts" }]
+}

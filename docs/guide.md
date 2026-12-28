@@ -2588,7 +2588,9 @@ pnpm --filter @swf2es/desktop start movie.swf
 The Chrome extension plays the Flash on websites that still have it: their
 old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
 play with Ruffle. The popup also turns it off for a site, and plays a page of
-such a site once. It is in no store yet;
+such a site once. Flash apps with a server of their own reach it through a
+small relay that you run, for which the popup has the command, and only once
+you allow them that server, or any. It is in no store yet;
 [its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
 how to build it and load it into Chrome.
 
@@ -2693,6 +2695,10 @@ An entry of a list is used for exactly its host and port, except that
 `localhost` and `127.0.0.1` stand for each other. A socket that the list
 has no entry for is refused, and the console says which host and port it
 asked for.
+
+[apps/relay](https://github.com/swf2es/swf2es/tree/main/apps/relay) is a
+relay of swf2es's own, for the browser extension: it runs on the player's
+computer and answers the extension alone, not web pages.
 
 A player you set up yourself takes `socket:` from
 `webSocketSocketHost(urlFor)` (`@swf2es/player-hosts/websocket`). In node,

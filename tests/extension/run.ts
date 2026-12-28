@@ -11,13 +11,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { chromium, type Frame, type Page } from "playwright-core";
+import { startRelay } from "../../apps/relay/src/relay.ts";
 import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
 import { input, main, threads } from "./movies.ts";
-import { type Seen, serve } from "./server.ts";
+import { ADDRESS, type Seen, serve } from "./server.ts";
 
 const GROUPS: readonly string[] = [
   "flash",
@@ -30,6 +32,7 @@ const GROUPS: readonly string[] = [
   "saves",
   "off",
   "ruffle",
+  "sockets",
 ];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
@@ -53,6 +56,9 @@ const [group] = asked;
 assert.ok(GROUPS.includes(group), `no group ${group}`);
 const PORT = 8310 + 3 * GROUPS.indexOf(group);
 const here = `http://page.test:${PORT}`;
+/** Where the group "sockets" has its relay, and the server that movies talk to: past every PORT. */
+const RELAY = 8391;
+const SERVER = 8392;
 const extension = fileURLToPath(new URL("../../apps/extension/dist/extension", import.meta.url));
 assert.ok(existsSync(extension), "build it first: pnpm --filter @swf2es/extension build");
 /** The groups that play another movie.swf. */
@@ -70,7 +76,8 @@ const context = await chromium.launchPersistentContext("", {
     `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`,
     // Every *.test is this machine; of its ports, Chrome is to take the last for local alone.
-    "--host-resolver-rules=MAP *.test 127.0.0.1",
+    // The relay is the tests' own, not one that the developer runs.
+    `--host-resolver-rules=MAP *.test 127.0.0.1, MAP ${ADDRESS} 127.0.0.1, MAP 127.0.0.1:8390 127.0.0.1:${RELAY}`,
     `--ip-address-space-overrides=127.0.0.1:${PORT}=public,127.0.0.1:${PORT + 1}=public`,
     // As if over https, whose pages may ask the user for the local network.
     `--unsafely-treat-insecure-origin-as-secure=http://secure.test:${PORT}`,
@@ -113,6 +120,8 @@ const registered = () =>
 
 declare function done<T>(request: IDBRequest<T>): Promise<T>;
 declare function database(): Promise<IDBDatabase>;
+/** The size of the window that the group "sockets" had the worker make last. */
+declare const made: { width: number; height: number };
 await worker.evaluate(() => {
   const done = (request: IDBRequest) =>
     new Promise((resolve, reject) => {
@@ -611,6 +620,7 @@ if (group === "flash") {
     assert.equal(askedOf("page.test", "/vars.txt")[0].cookie, "session=secret");
   });
   await test("reads a site whose policy file grants it", () => reads("read-granted", true));
+  await test("and one by its address, which has no name", () => reads("read-address", true));
   await test("does not read a site without a policy file", () => reads("read-closed", false));
   await test("does not read a site another redirects to", async () => {
     await reads("read-redirected", false);
@@ -930,7 +940,7 @@ if (group === "flash") {
     };
     return { run, leave: () => session.detach() };
   };
-  await test("a page's process, taken over, gets no saves and no other site's files by any question", async () => {
+  await test("a page's process, taken over, gets no saves, files or sockets by any question", async () => {
     await put("saves", [here, "a"], [1, 2, 3]);
     await put("saves", [there, "a"], [1, 2, 3]);
     const before = await saves();
@@ -958,6 +968,13 @@ if (group === "flash") {
       }
     }
 
+    const connect = (name: string, request: object) =>
+      run(`new Promise((done) => {
+        const port = chrome.runtime.connect({ name: "${name}" });
+        port.onMessage.addListener((answer) => done(answer.kind));
+        port.onDisconnect.addListener(() => done("refused"));
+        port.postMessage(${JSON.stringify(request)});
+      })`);
     for (const purpose of ["movie", "content", "data"]) {
       const request = {
         askers: purpose === "movie" ? [] : [there],
@@ -968,14 +985,12 @@ if (group === "flash") {
         body: null,
         policyFiles: [],
       };
-      const told = await run(`new Promise((done) => {
-        const port = chrome.runtime.connect({ name: "cross-site" });
-        port.onMessage.addListener((answer) => done(answer.kind));
-        port.onDisconnect.addListener(() => done("refused"));
-        port.postMessage(${JSON.stringify(request)});
-      })`);
-      assert.equal(told, "refused", purpose);
+      assert.equal(await connect("cross-site", request), "refused", purpose);
     }
+
+    // An "error" would be the worker's answer to one it hears, as no relay runs here.
+    const socket = { page: here, visit: 1, askers: [here], host: "server.test", port: 8000 };
+    assert.equal(await connect("socket", socket), "refused");
 
     await leave();
     assert.deepEqual(await saves(), before);
@@ -1576,6 +1591,324 @@ if (group === "flash") {
     await plays("ruffle-tag");
     await plays("ruffle-api");
   });
+} else if (group === "sockets") {
+  // More than what is between the two ends holds by itself.
+  const MUCH = 12 * 1024 * 1024;
+  /** What each connection to the server has sent, and those still open. */
+  const sent: { text: string; size: number }[] = [];
+  const clients = new Set<Socket>();
+  let pause = 0;
+  const target = createServer({ allowHalfOpen: false }, (client) => {
+    const its = { text: "", size: 0 };
+    sent.push(its);
+    clients.add(client);
+    client.on("error", () => {}).on("close", () => clients.delete(client));
+    client.on("data", (bytes) => {
+      its.size += bytes.length;
+      its.text = its.text.slice(0, 20) + bytes.toString("latin1", 0, 20);
+      if (its.text === "ping\0") {
+        client.write("pong\0");
+      } else if (its.text === "more\0") {
+        client.end(`${"y".repeat(MUCH)}\0`);
+      } else if (pause > 0) {
+        client.pause();
+        setTimeout(() => client.resume(), pause);
+        pause = 0;
+      }
+    });
+  }).listen(SERVER, "127.0.0.1");
+  let relay: ReturnType<typeof startRelay> | null = null;
+  /** The relay as a user starts it, for the servers named: this machine has no public one. */
+  const start = async (allow = ["server.test", "other.test", ADDRESS], extensions = [id]) => {
+    relay?.stop();
+    const lookup = async () => "127.0.0.1";
+    relay = startRelay({ port: RELAY, allow, extensions, lookup, log: () => {} });
+    await new Promise((done) => relay?.server.once("listening", done));
+  };
+
+  const play = (vars: string) => open(`socket?port=${SERVER}&${vars}`);
+  const questions = () => context.pages().filter((p) => p.url().includes("/popup/question.html"));
+  /** Answers the question, or closes it, and gives what it said. */
+  const answer = async (button: "Allow" | "Block" | null) => {
+    const question = await until("the question", () => questions()[0]);
+    // Its script fills it in.
+    await question.locator("#server:not(:empty)").waitFor();
+    const said = await question.locator("dl").innerText();
+    if (button) {
+      // It closes under the click.
+      await question
+        .getByRole("button", { name: button })
+        .click()
+        .catch(() => {});
+    } else {
+      await question.close();
+    }
+
+    await until("the question to close", () => questions().length === 0);
+    return said;
+  };
+  const told = () => requests.filter((r) => r.path === "/got.swf").map((r) => r.query.slice(1));
+  const tells = (what: string) => until(what, () => told().includes(what));
+  const left = () => until("the connections to end", () => clients.size === 0);
+  /** The movie is told that it failed, and neither the user nor the server hears of it. */
+  const refused = async (vars: string) => {
+    sent.length = 0;
+    await play(vars);
+    await tells("failed");
+    assert.equal(questions().length, 0, "it asked");
+    assert.equal(sent.length, 0, "it connected");
+  };
+  /** The popup with its part on connections open. */
+  const connections = async () => {
+    const popup = await openPopup();
+    await popup.locator("summary").click();
+    return popup;
+  };
+  /** Forgets all that the user answered. */
+  const forgetAll = async () => {
+    const popup = await connections();
+    const known = popup.locator("li");
+    await until("the list", () => known.count());
+    for (let left = await known.count(); left > 0; left--) {
+      await known.first().getByRole("button").click();
+      await until("one to be forgotten", async () => (await known.count()) < left);
+    }
+
+    await popup.close();
+  };
+  const says = (popup: Page, status: string) =>
+    popup.locator("#relay", { hasText: new RegExp(`^${status}$`) }).waitFor();
+
+  await test("without a relay: no socket, no question, and the popup tells how to start one", async () => {
+    await refused("host=server.test&say=ping");
+    const popup = await connections();
+    await says(popup, "Relay not running");
+    assert.equal(
+      await popup.locator("code").innerText(),
+      `pnpm --filter @swf2es/relay start --extension ${id}`,
+    );
+    const isWide = () => document.documentElement.scrollWidth > innerWidth;
+    assert.equal(await popup.evaluate(isWide), false, "the command runs out of the popup");
+    await start(["server.test"], ["a".repeat(32)]);
+    await says(popup, "Relay running for another extension");
+    await start();
+    await says(popup, "Relay running, 0 open");
+    assert.equal(await popup.locator("code").isVisible(), false);
+    if (process.env.SHOTS) {
+      await popup.setViewportSize({ width: 320, height: 520 });
+      await popup.screenshot({ path: `${process.env.SHOTS}/connections.png` });
+    }
+
+    assert.equal(await popup.getByText("No app has asked for a server yet.").isVisible(), true);
+    const lines = () => {
+      const status = document.querySelector("#relay") as HTMLElement;
+      const height = status.offsetHeight;
+      status.textContent = "Relay running, 256 open";
+      return status.offsetHeight / height;
+    };
+    assert.equal(await popup.evaluate(lines), 1, "as many as the relay has are not in one line");
+    await popup.close();
+  });
+  await test("a relay for another copy of the extension is not asked", async () => {
+    await start(["server.test"], ["a".repeat(32)]);
+    await refused("host=server.test&say=ping");
+    await start();
+  });
+  await test("the user is asked, and then the movie talks to its server", async () => {
+    await play("host=server.test&say=ping");
+    const question = await until("the question", () => questions()[0]);
+    assert.equal(await question.locator("#allow").isEnabled(), false, "at once");
+    if (process.env.SHOTS) {
+      await question.screenshot({ path: `${process.env.SHOTS}/question.png` });
+    }
+
+    assert.equal(sent.length, 0, "it connected before the answer");
+    const said = await answer("Allow");
+    assert.deepEqual(said.match(/http\S+|\S+:\d+$/g), [here, here, `server.test:${SERVER}`]);
+    await tells("pong");
+    assert.deepEqual(sent, [{ text: "ping\0", size: 5 }]);
+  });
+  await test("its socket closes with its page, and the popup tells how many are open", async () => {
+    assert.equal(clients.size, 1);
+    const popup = await connections();
+    await says(popup, "Relay running, 1 open");
+    assert.equal(await popup.getByText("No app has asked").isVisible(), false);
+    await open("none");
+    await left();
+    await says(popup, "Relay running, 0 open");
+    await popup.close();
+  });
+  await test("and with its player, where the page takes that away", async () => {
+    await play("host=server.test&say=ping");
+    await tells("pong");
+    assert.equal(clients.size, 1);
+    await page.evaluate(() => document.querySelector("[data-swf2es]")?.remove());
+    await left();
+  });
+  await test("the user is not asked again, until the answer is forgotten", async () => {
+    await play("host=server.test&say=ping");
+    await tells("pong");
+    const popup = await connections();
+    const known = popup.locator("li");
+    assert.match(
+      await known.innerText(),
+      /^Allowed: server\.test, any port\s+On http:\/\/page\.test:\d+, files from http:\/\/page\.test:\d+\s+Forget$/,
+    );
+    await known.getByRole("button").click();
+    await known.waitFor({ state: "detached" });
+    await popup.close();
+    await play("host=server.test&say=ping");
+    await answer("Allow");
+    await tells("pong");
+  });
+  await test("a movie of another site is asked about by itself", async () => {
+    await open("none");
+    await left();
+    await open(`socket?port=${SERVER}&host=server.test&say=ping`, `other.test:${PORT}`);
+    assert.ok((await answer("Block")).includes(`http://other.test:${PORT}`));
+    await tells("failed");
+  });
+  await test("a server the user blocks is not reached, then or later", async () => {
+    sent.length = 0;
+    await play("host=other.test&say=ping");
+    await answer("Block");
+    await tells("failed");
+    await refused("host=other.test&say=ping");
+    const popup = await connections();
+    const known = popup.locator("li", { hasText: "Blocked: other.test, any port" });
+    await known.getByRole("button").click();
+    await known.waitFor({ state: "detached" });
+    await popup.close();
+  });
+  await test("closed without an answer, the question comes again with the page", async () => {
+    for (let i = 0; i < 2; i++) {
+      await play("host=other.test&say=ping");
+      await answer(null);
+      await tells("failed");
+    }
+
+    assert.equal(sent.length, 0);
+  });
+  await test("one given by its address is asked about as one with a name is", async () => {
+    await play(`host=${ADDRESS}&say=ping`);
+    assert.ok((await answer("Allow")).includes(`${ADDRESS}:${SERVER}`));
+    await tells("pong");
+  });
+  await test("the question fits its window, with long addresses too", async () => {
+    const long = `${"a-long-name.".repeat(5)}test`;
+    await worker.evaluate(() => {
+      const { create } = chrome.windows;
+      chrome.windows.create = ((options: typeof made) => {
+        Object.assign(globalThis, { made: options });
+        return create(options);
+      }) as typeof create;
+    });
+    await start([long]);
+    await open(`socket?port=${SERVER}&host=${long}&say=ping`, `${long}:${PORT}`);
+    const question = await until("the question", () => questions()[0]);
+    // Playwright gives it a size of its own; Chrome's bars take some of the one it is to have.
+    const { width, height } = await worker.evaluate(() => made);
+    await question.setViewportSize({ width, height: height - 80 });
+    const fits = () => {
+      const { scrollWidth, scrollHeight } = document.documentElement;
+      return scrollWidth <= innerWidth && scrollHeight <= innerHeight;
+    };
+    assert.ok(await question.evaluate(fits), `not in ${width}x${height}`);
+    if (process.env.SHOTS) {
+      await question.screenshot({ path: `${process.env.SHOTS}/question-long.png` });
+    }
+
+    await answer(null);
+    await start();
+  });
+  await test("with the box ticked, the user is asked about no more public servers", async () => {
+    await forgetAll();
+    await play("host=other.test&say=ping");
+    await answer("Block");
+    await tells("failed");
+    await play("host=server.test&say=ping");
+    const question = await until("the question", () => questions()[0]);
+    const box = question.getByRole("checkbox", { name: "Allow any server for this app" });
+    assert.equal(await box.isChecked(), false);
+    assert.equal(await box.isEnabled(), false, "at once");
+    await box.check();
+    await answer("Allow");
+    await tells("pong");
+    await play(`host=${ADDRESS}&say=ping`);
+    await tells("pong");
+    assert.equal(questions().length, 0, "it asked");
+  });
+  await test("but one blocked by name stays so, and a local one is asked about by itself", async () => {
+    await refused("host=other.test&say=ping");
+    await refused("host=127.0.0.1&say=ping");
+    await start(["server.test", "127.0.0.1"]);
+    await play("host=127.0.0.1&say=ping");
+    const question = await until("the question", () => questions()[0]);
+    assert.equal(await question.getByRole("checkbox").isVisible(), false);
+    await answer("Block");
+    await tells("failed");
+    await start();
+  });
+  await test("and it is for that site's alone, until it is forgotten", async () => {
+    await open(`socket?port=${SERVER}&host=server.test&say=ping`, `other.test:${PORT}`);
+    await answer(null);
+    await tells("failed");
+    const popup = await connections();
+    const any = popup.locator("li", { hasText: "any server" });
+    assert.match(
+      await any.innerText(),
+      /^Allowed: any server, any port\s+On http:\/\/page\.test:\d+, files from http:\/\/page\.test:\d+\s+Forget$/,
+    );
+    await any.getByRole("button").click();
+    await any.waitFor({ state: "detached" });
+    await popup.close();
+    await play("host=server.test&say=ping");
+    // Ticked, a no is still about the one server.
+    const question = await until("the question", () => questions()[0]);
+    await question.getByRole("checkbox").check();
+    await answer("Block");
+    await tells("failed");
+    await play(`host=${ADDRESS}&say=ping`);
+    await answer("Allow");
+    await tells("pong");
+    // As it was before: the server has the user's yes.
+    await forgetAll();
+    await play("host=server.test&say=ping");
+    await answer("Allow");
+    await tells("pong");
+  });
+  await test("a server on the local network is not asked about unless the relay was told of it", async () => {
+    await refused("host=127.0.0.1&say=ping");
+    await refused("host=localhost&say=ping");
+    await start(["server.test", "other.test", "127.0.0.1"]);
+    await play("host=127.0.0.1&say=ping");
+    await answer("Allow");
+    await tells("pong");
+  });
+  await test("nor a port of mail or shells, a host that is none, or a page without an origin", async () => {
+    await refused("host=server.test&say=ping&port=25");
+    await refused("host=server.test/x&say=ping");
+    await open("socket-sandboxed");
+    await tells("failed");
+    assert.equal(questions().length, 0);
+  });
+  await test("what the movie sent before it closed reaches the server whole, a slow one too", async () => {
+    await open("none");
+    await left();
+    for (pause of [0, 5000]) {
+      sent.length = 0;
+      await play(`host=server.test&say=0123456789ab&size=${MUCH}`);
+      await until("the server to have it", () => clients.size === 0 && sent[0]?.size > 0, 30_000);
+      assert.equal(sent[0].size, MUCH + 1);
+    }
+  });
+  await test("what the server sent before it closed reaches the movie whole", async () => {
+    await play("host=server.test&say=more");
+    await tells(`heard=${MUCH}`);
+  });
+
+  (relay as ReturnType<typeof startRelay> | null)?.stop();
+  target.close();
 }
 
 await context.close();

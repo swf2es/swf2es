@@ -17,6 +17,7 @@ import {
   poster,
   postOpener,
   reader,
+  socket,
   sound,
   teller,
   unflushed,
@@ -43,10 +44,14 @@ export interface Seen {
   isCutOff: boolean;
 }
 
+/** A public address, which this machine answers for in the tests. */
+export const ADDRESS = "1.1.1.1";
+
 /** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
 const sites = (port: number) => ({
   page: `http://page.test:${port}`,
   granting: `http://granting.test:${port + 1}`,
+  address: `http://${ADDRESS}:${port + 1}`,
   closed: `http://closed.test:${port + 1}`,
   local: `http://local.test:${port + 2}`,
 });
@@ -69,6 +74,7 @@ const counts = (movie: string, child = "", isLate = false): Page => [
 const pages = ({
   page,
   granting,
+  address,
   closed,
   local,
 }: ReturnType<typeof sites>): Record<string, Page> => ({
@@ -145,6 +151,7 @@ const pages = ({
   "read-own": read("/media/reader.swf", "/vars.txt"),
   "read-own-redirected": read("/media/reader.swf", "/to-closed"),
   "read-granted": read("/media/reader.swf", `${granting}/vars.txt`),
+  "read-address": read("/media/reader.swf", `${address}/vars.txt`),
   "read-closed": read("/media/reader.swf", `${closed}/vars.txt`),
   "read-redirected": read("/media/reader.swf", `${granting}/to-closed`),
   "read-redirected-local": read("/media/reader.swf", `${granting}/to-local`),
@@ -199,6 +206,14 @@ const pages = ({
     ),
   ],
   "movie-redirected": [embed(`${granting}/movie-closed`)],
+  // Its query is the FlashVars.
+  socket: [
+    `<script>document.write('${embed("/media/socket.swf", 'flashvars="VARS"')}'
+      .replace("VARS", location.search.slice(1)))</script>`,
+  ],
+  "socket-sandboxed": [
+    `<iframe sandbox="allow-scripts" src="/socket?host=server.test&amp;port=8340&amp;say=ping"></iframe>`,
+  ],
   // A page that lies in wait for the player's channel, by the frame's old name and by its element.
   hostile: [
     `<script>
@@ -289,6 +304,7 @@ export function serve(
     "media/counter.swf": counter,
     ...(isCompiled && { "media/counter3.swf": counter3() }),
     "media/teller.swf": teller,
+    "media/socket.swf": socket,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
     "media/unflushed.swf": unflushed,
@@ -385,7 +401,10 @@ export function serve(
         "text/xml",
         '<cross-domain-policy><site-control permitted-cross-domain-policies="all"/></cross-domain-policy>',
       );
-    } else if (name === "crossdomain.xml" && (host === "granting.test" || host === "local.test")) {
+    } else if (
+      name === "crossdomain.xml" &&
+      ["granting.test", ADDRESS, "local.test"].includes(host)
+    ) {
       const domain = host === "local.test" ? "*" : "page.test";
       send(
         "text/xml",

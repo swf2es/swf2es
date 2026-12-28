@@ -151,7 +151,11 @@ export function replace(element: Element, attributes: Attributes): boolean {
     // a page whose sandbox took its origin away, that one has none to name either.
     const target = self.origin === "null" ? "*" : EXTENSION;
     const { origin, pathname } = location;
-    const start: Start = { attributes: given, page: `${origin}${pathname}` };
+    const start: Start = {
+      attributes: given,
+      page: `${origin}${pathname}`,
+      visit: performance.timeOrigin,
+    };
     frame.contentWindow?.postMessage(start, target, [port2]);
     serve(port1);
   });

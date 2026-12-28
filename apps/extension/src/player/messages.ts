@@ -24,6 +24,8 @@ export type FromPlayer =
   | { kind: "load"; id: number; request: FetchRequest }
   | { kind: "abort"; id: number }
   | { kind: "policy"; url: string }
+  /** A SWF's socket, which the port that comes with this is for. */
+  | { kind: "socket"; host: string; port: number }
   /** Told before the movie is given the first of the saves its site had. */
   | { kind: "reads-saves" }
   | { kind: "parted" }

@@ -7,11 +7,23 @@ export class Refused extends Error {}
 const bareHost = (url: URL) => url.hostname.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
 
 /** Whether a host, as bareHost has it, is plainly this machine's or a private network's. */
-function isLocal(host: string): boolean {
+export function isLocal(host: string): boolean {
   return host.includes(":") || /^[\d.]+$/.test(host)
     ? addressClass(host) !== "public"
     : !host.includes(".") ||
         /\.(localhost|local|internal|lan|home|corp|intranet|home\.arpa)$/.test(host);
+}
+
+/** The host of a socket's server as bareHost has it, given a name or an address and no more. */
+export function socketHost(text: string): string {
+  const url = /[\s/\\?#@%]/.test(text)
+    ? null
+    : URL.parse(`http://${text.includes(":") ? `[${text}]` : text}`);
+  if (!url) {
+    throw new Refused("not a server's name");
+  }
+
+  return bareHost(url);
 }
 
 /** The http or https URL in `text`, if it is not plainly a local one. */

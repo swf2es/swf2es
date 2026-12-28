@@ -1,7 +1,7 @@
-// Loads what movies ask of other sites (cross-site.ts), keeps their saves (saves.ts), tells each
-// page what of it is to be played, and keeps the scripts that run in pages registered only while
-// their switch is on, and not on a site that is off, so that a page is told Flash is there only
-// when we will play it.
+// Loads what movies ask of other sites (cross-site.ts), relays their sockets (sockets.ts), keeps
+// their saves (saves.ts), tells each page what of it is to be played, and keeps the scripts that run
+// in pages registered only while their switch is on, and not on a site that is off, so that a page
+// is told Flash is there only when we will play it.
 import {
   type Answers,
   ASK_ONCE,
@@ -14,6 +14,7 @@ import { onSettingsChanged, readSettings, siteOf } from "../shared/settings.ts";
 import { grants, serveCrossSite } from "./cross-site.ts";
 import { keepWithSite, makeBox, readSaves, writeSave } from "./saves.ts";
 import { isPlayersFrame } from "./senders.ts";
+import { forgetClosedTabs, serveSockets } from "./sockets.ts";
 
 // The switches are the popup's and this worker's: not of a process that a page has taken over.
 void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
@@ -79,6 +80,8 @@ onSettingsChanged(async () => {
   }
 });
 serveCrossSite();
+serveSockets();
+forgetClosedTabs();
 
 /**
  * What to play in a frame. It goes with the page in the address bar, whatever the frame, which may

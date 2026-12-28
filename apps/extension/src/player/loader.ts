@@ -79,6 +79,14 @@ export class Loader {
     this.src = at.startsWith("blob:") ? page.address : at;
   }
 
+  /**
+   * Where the movie and the SWFs it loaded came from. The player does not tell which of them asks
+   * for something, so all must be allowed it.
+   */
+  get askers(): string[] {
+    return [this.#movieOrigin, ...this.#otherOrigins];
+  }
+
   /** Whether all that plays may read the page's own site, and so may ask it with the user's cookies. */
   get #asUser(): boolean {
     return this.#isOfPage(this.#movieOrigin) && !this.#isShared;
@@ -267,7 +275,7 @@ export class Loader {
         reject(new CrossSiteError("the extension's worker stopped", true)),
       );
       port.postMessage({
-        askers: request.purpose === "movie" ? [] : [this.#movieOrigin, ...this.#otherOrigins],
+        askers: request.purpose === "movie" ? [] : this.askers,
         purpose: request.purpose ?? "data",
         url: request.url,
         method: request.method,
