@@ -2204,7 +2204,9 @@ children.
 and 2") go through `Avm1.external`, each call in the root's activation as a
 timer's callback runs, at the main SWF's version, what it queued run after
 it. `construct` reads a dotted name from `_global` as code reads members
-and constructs as NewObject does. `new` of a class registered for a symbol
+and constructs as NewObject does; a name that the main SWF's `_global` does
+not lead to a function by is read from the other set's, as are a hook's
+and `definitions`' ("Two sets of builtins"). `new` of a class registered for a symbol
 makes an object with no clip (adl: `typeof` "object", `_x` undefined), so a
 page attaches the symbol.
 

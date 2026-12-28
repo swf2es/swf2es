@@ -84,12 +84,24 @@ export class PageHooks {
 
   /**
    * `call` run in the place of the function that the object `path` leads to
-   * from `root` has or inherits under `name`, until what this gives is
-   * called, which holds neither the object nor the movie. A path to no
-   * object and a name with no function of the SWF's throw.
+   * from the first of `roots` where there is one has or inherits under
+   * `name`, until what this gives is called, which holds neither the object
+   * nor the movie. A path to no object and a name with no function of the
+   * SWF's throw.
    */
-  add(root: Obj, path: readonly string[], name: string, slot: Slot, call: PageHook): () => void {
-    const { target, fn } = this.find(root, path, name, slot);
+  add(
+    roots: readonly Obj[],
+    path: readonly string[],
+    name: string,
+    slot: Slot,
+    call: PageHook,
+  ): () => void {
+    const found = roots.map((root) => ({ root, ...this.find(root, path, name, slot) }));
+    // Where none has it, what is wrong is told of the one that comes nearest.
+    const { root, target, fn } =
+      found.find((f) => f.fn instanceof avm1.ScriptFunction) ??
+      found.find((f) => f.target !== null) ??
+      found[0];
     const shown = JSON.stringify(slot === "value" ? name : `${slot} ${name}`);
     if (target === null) {
       const called = JSON.stringify(path.filter((step) => step !== "prototype").join("."));

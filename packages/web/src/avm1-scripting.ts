@@ -70,7 +70,7 @@ export interface Avm1Call<This = Avm1Clip> {
 
 export interface Avm1Movie {
   readonly root: Avm1Clip;
-  /** `_global`, where ActionScript 2 keeps its classes and packages: `movie.global.game.Hero`. */
+  /** The main SWF's `_global`, where ActionScript 2 keeps its classes and packages: `movie.global.game.Hero`. */
   readonly global: Avm1Global;
   /**
    * ActionScript's `this` in the page function it is calling, one made by
