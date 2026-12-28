@@ -128,8 +128,15 @@ export class Builtins {
     const { platform, screen, sandboxType } = movie;
     g.define(
       "System",
-      systemObject(realm, platform, screen, movie.debugger, version, sandboxType, (url) =>
-        movie.policyFile(url),
+      systemObject(
+        realm,
+        platform,
+        screen,
+        movie.debugger,
+        version,
+        sandboxType,
+        movie.settings,
+        (url) => movie.policyFile(url),
       ),
       avm1.DONT_ENUM,
     );
@@ -141,7 +148,7 @@ export class Builtins {
   private flashClasses(): FilterFaces {
     const { movie, realm, version } = this;
     const flash = flashPackage(realm, movie);
-    flash.define("text", textPackage(realm), 0);
+    flash.define("text", textPackage(realm, movie.settings), 0);
     flash.define("net", fileReferenceClasses(this, movie), 0);
     const external = new avm1.Avm1Object(realm.objectProto);
     external.define("ExternalInterface", externalInterfaceClass(realm, movie.external), 0);

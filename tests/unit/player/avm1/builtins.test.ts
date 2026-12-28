@@ -480,3 +480,33 @@ test("a save names the classes registered in the set whose method writes it, a c
     ],
   );
 });
+
+test("settings of the player are common to both sets, those of its own SWFs are not", async () => {
+  const p = await two(
+    `go = function (c, g) {
+       var T8 = flash.text.TextRenderer; var T6 = g.flash.text.TextRenderer;
+       trace(typeof System.useCodepage + g.System.useCodepage);
+       System.useCodepage = "x"; trace(System.useCodepage + " " + g.System.useCodepage + " " + c.codepage());
+       g.System.useCodepage = 0; trace(System.useCodepage);
+       T8.displayMode = "lcd"; T8.maxLevel = 7; trace(T6.displayMode + T6.maxLevel);
+       T6.displayMode = "crt"; T6.maxLevel = 3; trace(T8.displayMode + T8.maxLevel);
+       trace("exact " + System.exactSettings + g.System.exactSettings);
+       System.exactSettings = false; g.System.exactSettings = true; trace("exact " + System.exactSettings);
+     }; ${LOADS}`,
+    {
+      "child.swf": movie(
+        `codepage = function () { return System.useCodepage; }; _level0.go(this, _global);`,
+        6,
+      ),
+    },
+  );
+  assert.deepEqual(take(p), [
+    "booleanfalse",
+    "true true true",
+    "false",
+    "lcd7",
+    "crt3",
+    "exact truefalse",
+    "exact false",
+  ]);
+});

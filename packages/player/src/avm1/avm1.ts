@@ -110,6 +110,8 @@ import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";
 import { OpenObjects } from "./globals/SharedObject.js";
 import { ownStage, type StageHost } from "./globals/Stage.js";
+import type { SystemSettings } from "./globals/System.js";
+import type { TextSettings } from "./globals/TextRenderer.js";
 import { isDocument } from "./globals/XML.js";
 import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
 import { ClipHandlers, METHODS, ON_CONSTRUCT, ON_DATA, ON_UNLOAD } from "./handlers.js";
@@ -490,6 +492,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly remoting = new Remoting(this);
   /** The SharedObjects its scripts have open. */
   readonly sharedObjects = new OpenObjects(this);
+  /** What scripts set for all of it, on whichever set of builtins (Flash Player 32). */
+  readonly settings: SystemSettings & TextSettings = {
+    useCodepage: false,
+    displayMode: "crt",
+    maxLevel: 4,
+  };
   /** Where the pointer last was, in the stage's coordinates (avm1/pointer.ts). */
   mouseX = 0;
   mouseY = 0;
