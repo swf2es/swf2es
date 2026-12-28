@@ -10,12 +10,16 @@
 // writing nothing, a logger without a level skipping it, a logger that
 // throws stopping no SWF, and a value that is no level warned of once a
 // page, however often it is configured. What an AVM1 SWF throws and nothing
-// catches is written with avm1Warnings alone.
+// catches is written with avm1Warnings alone. With `debugger` an AS3 SWF's
+// errors have their words and their stack traces, as in Flash's debugger player.
 //
 //   node tests/web/loading-screen.ts
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { flashAssembler, script } from "../avm1-script.ts";
+import { bare } from "../player/cases/common.ts";
 import { withPage } from "../player/chrome.ts";
+import { compiler } from "../player/scripts.ts";
 import * as w from "../swf-writer.ts";
 
 const version = 8;
@@ -42,6 +46,29 @@ const bytes = w.swf({
     w.end(),
   ],
 });
+
+const failing = bare(
+  compiler(fileURLToPath(new URL("out/loading-screen/", import.meta.url)))(
+    "Failing",
+    `package {
+  import flash.display.Sprite;
+  import flash.system.Capabilities;
+  public class Failing extends Sprite {
+    public function Failing() {
+      trace(Capabilities.isDebugger);
+      broken();
+    }
+
+    private function broken():void {
+      var s:Sprite = null;
+      s.x = 1;
+    }
+  }
+}`,
+  ),
+  1,
+  "Failing",
+);
 
 const { value, exception } = await withPage("runSwf", (evaluate) =>
   evaluate<string>(`(async () => {
@@ -249,6 +276,25 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
       await play();
       configure({ avm1Warnings: false });
       check(lines.includes("log Warning: Uncaught exception, no way"), "but by avm1Warnings: " + lines);
+      lines.length = 0;
+      configure({ logLevel: ["error", "info"] });
+      const failing = Uint8Array.from(${JSON.stringify([...failing])});
+      await play({}, null, failing);
+      check(lines[0] === "log false" && /^error swf2es: TypeError: Error #1009: Cannot access .*\\n\\s*at .*\\.js/.test(lines[1]),
+        "the release player: " + lines);
+      lines.length = 0;
+      configure({ debugger: true });
+      await play({}, null, failing);
+      check(lines.length === 2 && lines[0] === "log true" && lines[1] === "error swf2es: TypeError: Error #1009: " +
+        "Cannot access a property or method of a null object reference.\\n\\tat Failing/broken()\\n\\tat Failing()",
+        "the debugger player: " + lines);
+      lines.length = 0;
+      await play();
+      check(!lines.some((l) => l.includes("no way")), "no AVM1 warnings where they are refused: " + lines);
+      configure({ avm1Warnings: undefined });
+      await play();
+      check(lines.includes("log Warning: Uncaught exception, no way"), "its AVM1 warnings: " + lines);
+      configure({ debugger: false });
       lines.length = 0;
       configure({ logLevel: ["warn", "debug"] });
       await play();

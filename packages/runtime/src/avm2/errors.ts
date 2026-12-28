@@ -78,6 +78,20 @@ export function stackNames(stack: string | undefined, omitEntry = false): string
 }
 
 /**
+ * The lines of `error`'s stack trace as Flash's debugger player writes
+ * them, "\tat Test/get x()", for each AS3 method that was running as it was
+ * made, 64 at most. None for anything but an AS3 error.
+ */
+export function traceOf(error: Value): string[] {
+  const { $jsError: made, $omitEntry: omitEntry } = (error ?? {}) as {
+    $jsError?: unknown;
+    $omitEntry?: boolean;
+  };
+  const names = made instanceof Error ? stackNames(made.stack, omitEntry) : [];
+  return names.slice(0, 64).map((name) => `\tat ${name}()`);
+}
+
+/**
  * The name of method `f`, as stackNames reads it from its identifier,
  * without the stack: null for a function neither codegen named nor, in
  * debugger mode, nativeFactory.
