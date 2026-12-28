@@ -13,7 +13,6 @@ import { IDENTITY_COLOR as IDENTITY } from "./MovieClip.js";
 
 /** What Color reads of the movie. */
 export interface ColorHost {
-  readonly realm: avm1.Realm;
   /** What `value`, an object or a path from the code's target, names; null for nothing. */
   resolve(value: avm1.Value, version: number): DisplayObject | null;
 }
@@ -21,8 +20,7 @@ export interface ColorHost {
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE | avm1.READ_ONLY;
 
 /** `_global.Color`. */
-export function colorClass(host: ColorHost): avm1.Avm1Object {
-  const realm = host.realm;
+export function colorClass(realm: avm1.Realm, host: ColorHost): avm1.Avm1Object {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.classOf(proto, (self, args) => {
     self.define("target", args.length > 0 ? args[0] : undefined, FIXED);

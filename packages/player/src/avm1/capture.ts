@@ -127,7 +127,7 @@ export class Avm1Capture {
 
   private claim(device: CameraState | MicrophoneState): boolean {
     const swf =
-      this.movie.external.owner(this.movie.realm.current?.code) ?? this.movie.currentSwf();
+      this.movie.external.owner(this.movie.rt.shared.current?.code) ?? this.movie.currentSwf();
     const owner = this.owner(swf);
     if (this.signal.aborted || owner.unloaded) {
       return false;

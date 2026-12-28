@@ -85,9 +85,6 @@ export class Avm1Input implements InputState {
   keyCode = 0;
   keyAscii = 0;
   private shown = true;
-  /** `_global.Key` and `_global.Mouse`, whose listeners the player sends their messages. */
-  keyFace: avm1.Avm1Object | null = null;
-  mouseFace: avm1.Avm1Object | null = null;
 
   constructor(private readonly movie: Avm1) {}
 
@@ -210,7 +207,7 @@ export class Avm1Input implements InputState {
         visit(level);
       }
 
-      this.notify(this.keyFace, down ? "onKeyDown" : "onKeyUp");
+      this.notify("keyFace", down ? "onKeyDown" : "onKeyUp");
       const pressed = down && press !== 0 && this.queueKeyPress(press);
 
       // A key no keyPress took: Tab moves the focus, after what is queued runs; Enter and Space
@@ -307,29 +304,27 @@ export class Avm1Input implements InputState {
     return this.movie.levelClips().some((level) => visit(level, false));
   }
 
-  /** `object`'s listeners told `name` with `args`, queued after what is queued now. */
-  private notify(object: avm1.Avm1Object | null, name: string, args: avm1.Value[] = NO_ARGS): void {
-    if (object !== null && this.movie.root !== null) {
+  /** Key's or Mouse's listeners told `name` with `args`, each set's, queued after what is queued now. */
+  private notify(face: "keyFace" | "mouseFace", name: string, args: avm1.Value[] = NO_ARGS): void {
+    for (const set of this.movie.sets) {
       this.movie.queue.enqueue(
         NORMAL,
-        new Queued(NOTIFY, this.movie.root, null, 0, 0, false, name, object, args),
+        new Queued(NOTIFY, this.movie.root, null, 0, 0, false, name, set[face], args),
       );
     }
   }
 
   /** Whether Mouse has listeners, or the page's for the wheel, which it would tell: the page keeps it otherwise. */
   get mouseHeard(): boolean {
-    const face = this.mouseFace;
-    if (face === null) {
-      return false;
-    }
-
-    const listeners = avm1.get(face, "_listeners", this.movie.version);
-    return (
-      (listeners instanceof avm1.Avm1Object &&
-        avm1.toNumber(avm1.get(listeners, "length", this.movie.version), this.movie.version) > 0) ||
-      this.movie.external.hears(face, ["onMouseWheel"])
-    );
+    const { version } = this.movie;
+    return this.movie.sets.some(({ mouseFace }) => {
+      const listeners = avm1.get(mouseFace, "_listeners", version);
+      return (
+        (listeners instanceof avm1.Avm1Object &&
+          avm1.toNumber(avm1.get(listeners, "length", version), version) > 0) ||
+        this.movie.external.hears(mouseFace, ["onMouseWheel"])
+      );
+    });
   }
 
   /** The wheel turned by `delta` lines over `target`: Mouse's listeners' onMouseWheel, then the queue runs. */
@@ -340,7 +335,7 @@ export class Avm1Input implements InputState {
 
     this.movie.timers.begin();
     try {
-      this.notify(this.mouseFace, "onMouseWheel", [delta, (target && give(target)) ?? undefined]);
+      this.notify("mouseFace", "onMouseWheel", [delta, (target && give(target)) ?? undefined]);
       this.movie.queue.run();
     } finally {
       this.movie.timers.end();
@@ -534,7 +529,7 @@ export class Avm1Input implements InputState {
       // Mouse's listeners after every clip's, as Ruffle queues them.
       const message = MOUSE_MESSAGES.get(event);
       if (message !== undefined) {
-        this.notify(this.mouseFace, message);
+        this.notify("mouseFace", message);
       }
 
       this.movie.queue.run();

@@ -42,11 +42,12 @@ const NUMERIC = 16;
 const BUDGET_STEP = 1024;
 const BUDGET_MASK = BUDGET_STEP - 1;
 
-/** Charge `cost` work units against the realm's AVM1 script timeout budget. */
+/** Charge `cost` work units against the player's AVM1 script timeout budget. */
 function charge(realm: Realm, cost: number): void {
-  realm.budget -= cost;
-  if (realm.budget < 0) {
-    realm.timeout();
+  const { shared } = realm;
+  shared.budget -= cost;
+  if (shared.budget < 0) {
+    shared.timeout();
   }
 }
 

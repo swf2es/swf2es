@@ -1336,7 +1336,7 @@ export class Loads {
       const movie = this.avm1Movies.get(content.$display);
       if (movie) {
         stopTimelineSounds(movie.vm.sounds);
-        movie.vm.realm.timers.clear();
+        movie.vm.rt.shared.timers.clear();
       }
     }
 
@@ -1377,7 +1377,7 @@ export class Loads {
         // A final script turn may still run, even if the player never advances again.
         movie.vm.capture.destroy();
         // One with an interval or a timeout to come plays no more frames.
-        const timers = movie.vm.realm.timers;
+        const timers = movie.vm.rt.shared.timers;
         this.unloadedAvm1.push({
           vm: movie.vm,
           state:

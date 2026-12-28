@@ -290,6 +290,9 @@ export interface StreamConnections {
   streams(connection: avm1.Avm1Object): boolean;
 }
 
+/** Each stream's buffer, whichever set of builtins made it. */
+const buffers = new WeakMap<avm1.Avm1Object, { time: number }>();
+
 /**
  * `_global.NetStream`: what plays a stream from SWF 5, what publishes or
  * closes one from SWF 6, getInfo from SWF 10. Its properties read
@@ -303,7 +306,6 @@ export function netStreamClass(
   realm: avm1.Realm,
   connections: StreamConnections,
 ): avm1.Avm1Function {
-  const buffers = new WeakMap<avm1.Avm1Object, { time: number }>();
   const ofStream =
     (read: (buffer: { time: number }) => avm1.Value) =>
     (self: avm1.Avm1Object): avm1.Value => {

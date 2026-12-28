@@ -74,9 +74,11 @@ const record: SnapshotRecord<Obj> = (indexInRun, selected, g, m, box) => {
   return row;
 };
 
+/** Each object's snapshot, whichever set of builtins made it. */
+const snapshots = new WeakMap<Obj, Snapshot>();
+
 /** `TextSnapshot`. */
 export function textSnapshotClass(realm: avm1.Realm, host: SnapshotHost): Obj {
-  const snapshots = new WeakMap<Obj, Snapshot>();
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,

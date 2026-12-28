@@ -58,7 +58,7 @@ export function broadcast(realm: Realm): Native {
  * undefined ones aside, else true. A listener
  * `removed` says is a clip taken off the display list hears nothing: a
  * clip is found by its path, at which there is none (the corpus's
- * `string_paths_keyevents`). The realm is told of the broadcast after its
+ * `string_paths_keyevents`). The player is told of the broadcast after its
  * listeners, whatever they threw (Realm.called).
  */
 export function broadcastMessage(
@@ -72,7 +72,7 @@ export function broadcastMessage(
   try {
     return tellListeners(realm, self, name, rest, version, removed);
   } finally {
-    realm.called(self, name, rest);
+    realm.shared.called(self, name, rest);
   }
 }
 
@@ -128,7 +128,7 @@ function tellListeners(
     } finally {
       // A text field, its own first listener, is told of once, after the rest.
       if (listener !== self) {
-        realm.called(listener, name, rest);
+        realm.shared.called(listener, name, rest);
       }
     }
   }

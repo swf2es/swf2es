@@ -65,7 +65,7 @@ export class Activation implements LazyLocals {
   /** What the region returns where control goes to its exit through a Try (control.ts). */
   ret: Value = undefined;
   /**
-   * The realm's count of removals as this last looked at its clip, which a
+   * The player's count of removals as this last looked at its clip, which a
    * call may have removed only where the count moved on; none at first.
    */
   removals: number;
@@ -99,7 +99,7 @@ export class Activation implements LazyLocals {
     public clip: Avm1Object,
   ) {
     this.target = base;
-    this.g = realm.registers;
+    this.g = realm.shared.registers;
     this.removals = -1;
   }
 

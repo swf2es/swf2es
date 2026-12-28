@@ -12,6 +12,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { AMF3_KEY, type SharedObjectStorage, sharedObjectPath } from "../../hosts.js";
 import { put, Reader, Writer } from "../amf.js";
+import type { Builtins } from "../builtins.js";
 import type { Thrown } from "./XMLNode.js";
 
 const encoder = new TextEncoder();
@@ -21,7 +22,6 @@ type Obj = avm1.Avm1Object;
 
 /** What SharedObject reads of the movie. */
 export interface SharedObjectHost {
-  readonly realm: avm1.Realm;
   /** The main SWF's URL, used to migrate same-origin child default saves. */
   readonly url: string;
   /** The SWF whose code is running, whose URL keys its objects. */
@@ -31,14 +31,8 @@ export interface SharedObjectHost {
   readonly storage: SharedObjectStorage;
   /** Whether the movie reaches nothing, not its saves either (allowNetworking "none"). */
   readonly net: { readonly offline: boolean };
-  /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
-  registeredName(constr: Value): string | null;
-  /** The class Object.registerClass bound to `name`, which a typed object is read back as; null for none. */
-  registeredClass(name: string, version: number): avm1.Avm1Function | null;
   /** An XML document's text, which a .sol file writes it as, what a script throws kept in `thrown`; null or undefined for anything else. */
   xmlText(o: Obj, thrown: Thrown): string | null | undefined;
-  /** An XML document of `text`, of Flash's own XML class, as a .sol file's is read back. */
-  xmlDocument(text: string, version: number): Value;
 }
 
 /** What a name may not hold, white space included: getLocal then gives null (Flash Player 32 allows %, as AS3's). */
@@ -50,6 +44,7 @@ const BAD_NAME = /[~&\\;:"',<>?#\s]/;
  * kept in `thrown`, the file whole all the same.
  */
 function serialize(
+  set: Builtins,
   host: SharedObjectHost,
   name: string,
   data: Value,
@@ -60,7 +55,7 @@ function serialize(
     return new Uint8Array(0);
   }
 
-  const typedName = (c: Value) => host.registeredName(c);
+  const typedName = (c: Value) => set.classes.registeredName(c);
   const xmlText = (o: Obj) => host.xmlText(o, thrown) ?? null;
   const body = new Writer(typedName, version, data, null, Infinity, xmlText);
   // Each property a name, a value and a 0, the object's own references shared across them.
@@ -130,7 +125,7 @@ function datesOf(realm: avm1.Realm, version: number): (time: number) => Value {
  * construct()), or null for one that is not AMF0's or whose bytes cannot be read.
  */
 function deserialize(
-  host: SharedObjectHost,
+  set: Builtins,
   bytes: Uint8Array,
   version: number,
 ): { data: Obj; reader: Reader } | null {
@@ -138,11 +133,11 @@ function deserialize(
     return null;
   }
 
-  const realm = host.realm;
+  const { realm } = set;
   const reader = new Reader(bytes, realm, version, true, Infinity, {
     date: datesOf(realm, version),
-    xml: (text) => host.xmlDocument(text, version),
-    typed: (name) => host.registeredClass(name, version),
+    xml: (text) => set.xmlDocument(text, version),
+    typed: (name) => set.classes.registeredClass(name),
   });
   const data = realm.newObject(version);
   try {
@@ -205,11 +200,14 @@ interface Entry {
 }
 
 /** `_global.SharedObject`, and what writes its objects changed since read or written, as a player goes. */
-export function sharedObjectClass(host: SharedObjectHost): {
+export function sharedObjectClass(
+  set: Builtins,
+  host: SharedObjectHost,
+): {
   constr: Obj;
   flush(version: number): void;
 } {
-  const realm = host.realm;
+  const { realm } = set;
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -229,7 +227,10 @@ export function sharedObjectClass(host: SharedObjectHost): {
   /** Whether a script changed an object's data since it was last read or written. */
   const changed = (entry: Entry, v: number): boolean => {
     try {
-      return !sameBytes(serialize(host, entry.name, avm1.get(entry.o, "data", v), v), entry.saved);
+      return !sameBytes(
+        serialize(set, host, entry.name, avm1.get(entry.o, "data", v), v),
+        entry.saved,
+      );
     } catch {
       return true;
     }
@@ -256,7 +257,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
     // Bytes that are no save, Flash writes over.
     let read: ReturnType<typeof deserialize>;
     try {
-      read = stored && deserialize(host, stored, v);
+      read = stored && deserialize(set, stored, v);
       entry.refused = false;
     } catch (error) {
       if (error === SCRIPT_DATE) {
@@ -283,9 +284,9 @@ export function sharedObjectClass(host: SharedObjectHost): {
 
       // Before the typed objects' constructors run, so that one that stops the script leaves
       // the object holding all that was read, for a flush to write again.
-      entry.saved = serialize(host, entry.name, data, v);
+      entry.saved = serialize(set, host, entry.name, data, v);
       read.reader.construct();
-      entry.saved = serialize(host, entry.name, data, v);
+      entry.saved = serialize(set, host, entry.name, data, v);
     }
 
     return true;
@@ -488,7 +489,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
       const entry: Entry = {
         o,
         name,
-        saved: serialize(host, name, data, v),
+        saved: serialize(set, host, name, data, v),
         childOwn,
         migrates: mainUrl !== null,
         byPath: explicitPath,
@@ -532,7 +533,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
     const thrown: Thrown = { error: null };
     let file: Uint8Array;
     try {
-      file = serialize(host, entry.name, avm1.get(self, "data", v), v, thrown);
+      file = serialize(set, host, entry.name, avm1.get(self, "data", v), v, thrown);
     } catch {
       return false;
     }
@@ -553,7 +554,7 @@ export function sharedObjectClass(host: SharedObjectHost): {
     }
 
     try {
-      return serialize(host, entry.name, avm1.get(self, "data", v), v).length;
+      return serialize(set, host, entry.name, avm1.get(self, "data", v), v).length;
     } catch {
       return 0;
     }
@@ -603,7 +604,13 @@ export function sharedObjectClass(host: SharedObjectHost): {
     flush(version) {
       for (const [key, entry] of open) {
         try {
-          const file = serialize(host, entry.name, avm1.get(entry.o, "data", version), version);
+          const file = serialize(
+            set,
+            host,
+            entry.name,
+            avm1.get(entry.o, "data", version),
+            version,
+          );
           if (file.length && !sameBytes(file, entry.saved) && readSave(entry, version)) {
             host.storage.set(key, file);
             dropAmf3(host.storage, key);

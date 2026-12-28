@@ -271,7 +271,7 @@ export class ScriptClips {
   ): void {
     const { movie } = this;
     const { version } = movie.swfOf(clip);
-    const constr = movie.classes.classOf(clip);
+    const constr = this.classOf(clip);
     if (constr !== null) {
       face.define(
         "__proto__",
@@ -313,6 +313,23 @@ export class ScriptClips {
         movie.method(clip, ClipEvent.load, false);
       }
     }
+  }
+
+  /**
+   * The class Object.registerClass bound to `d`'s character's export name
+   * in its SWF, null for none; a SWF 5's clip takes none, whichever SWF
+   * registered it (Flash Player 32).
+   */
+  private classOf(d: DisplayObject): avm1.Avm1Function | null {
+    // A sprite's only: a button's symbol stays a Button (the corpus's register_class).
+    // An imported clip is its exporter's, by the name its exporter gave it, which
+    // the importer imports it by too: as the two have the importer's classes, the
+    // last of them to register the name wins, as Ruffle's registry has it.
+    const { movie } = this;
+    const id = d instanceof MovieClip ? d.character?.id : undefined;
+    const swf = movie.swfOf(d);
+    const name = id === undefined || swf.version < 6 ? undefined : swf.exportNames.get(id);
+    return name === undefined ? null : movie.builtinsOf(swf).classes.registeredClass(name);
   }
 
   /** An init object's properties set on `face`, in the reverse of for..in's order, as Flash sets them. */
