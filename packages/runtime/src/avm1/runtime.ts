@@ -29,6 +29,8 @@ import { extend, implementsOp, instanceOf } from "./inheritance.js";
 import {
   Avm1Function,
   Avm1Object,
+  caseSensitive,
+  fold,
   foundDepth,
   get,
   hold,
@@ -67,6 +69,7 @@ import {
   SCOPE_Target,
   Scope,
   setVariable,
+  variablePlace,
 } from "./scope.js";
 import { getUrl, getUrl2 } from "./urls.js";
 import {
@@ -162,6 +165,13 @@ export interface Operations {
   defineLocal2(cx: Activation, name: Value): void;
   /** `object[name]`. */
   getMember(cx: Activation, name: Value, object: Value): Value;
+  /**
+   * getVariable and getMember where `scroll` or `maxscroll` of the value
+   * is read or set next: a string, number or boolean of a variable a text
+   * field shows stands for the field there (docs/avm1.md, "Text fields").
+   */
+  getTextVariable(cx: Activation, name: Value): Value;
+  getTextMember(cx: Activation, name: Value, object: Value): Value;
   setMember(cx: Activation, value: Value, name: Value, object: Value): void;
   /** Delete: whether `object[name]` went. */
   deleteMember(cx: Activation, name: Value, object: Value): boolean;
@@ -302,6 +312,52 @@ export interface Operations {
   tooLarge(): never;
   /** An action the runtime does not do yet. */
   notYet(name: string): never;
+}
+
+/** Whether a text field shows `value` as it is: a variable's, whose `scroll` is the field's. */
+const isText = (value: Value) =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+
+/**
+ * Note the text field that shows `object`'s variable `name`, whose value
+ * goes on the stack next: by where it will be there, which GetMember and
+ * SetMember have the stack back at once they have popped it.
+ */
+function noteText(cx: Activation, object: Value, name: string, version: number): void {
+  const height = cx.st.length;
+  forgetTexts(cx, height);
+  const display = object instanceof Avm1Object ? object.display : null;
+  const field = display === null ? undefined : cx.host.boundField?.(display.target, name, version);
+  if (field !== undefined && field !== null) {
+    cx.texts ??= [];
+    cx.texts.push({ height, field });
+  }
+}
+
+/** The field noted for the value just popped, where `name` is one of the members had of it. */
+function textScrolled(cx: Activation, name: string, version: number): Avm1Object | null {
+  const height = cx.st.length;
+  forgetTexts(cx, height + 1);
+  const noted = cx.texts?.at(-1);
+  if (noted === undefined || noted.height !== height) {
+    return null;
+  }
+
+  forgetTexts(cx, height);
+  const key = caseSensitive(version) ? name : fold(name);
+  return key === "scroll" || key === "maxscroll" ? noted.field : null;
+}
+
+/** Forget the fields of values the stack, `height` high, no longer holds. */
+function forgetTexts(cx: Activation, height: number): void {
+  const { texts } = cx;
+  while (texts !== null && texts.length > 0 && texts[texts.length - 1].height >= height) {
+    texts.pop();
+  }
+
+  if (texts !== null && texts.length === 0) {
+    cx.texts = null;
+  }
 }
 
 function operations(version: number): Operations {
@@ -491,9 +547,31 @@ function operations(version: number): Operations {
         return live === null ? undefined : get(live, key, version);
       }
 
-      return object === undefined || object === null
-        ? undefined
-        : cx.realm.primitiveMember(object as Primitive, key, version);
+      if (object === undefined || object === null) {
+        return undefined;
+      }
+
+      const field = cx.texts === null ? null : textScrolled(cx, key, version);
+      return field === null
+        ? cx.realm.primitiveMember(object as Primitive, key, version)
+        : get(field, key, version);
+    },
+    getTextVariable(cx, name) {
+      const value = this.getVariable(cx, name);
+      if (isText(value)) {
+        const place = variablePlace(cx, nameOf(name, version), version);
+        noteText(cx, place === null ? null : place[0], place === null ? "" : place[1], version);
+      }
+
+      return value;
+    },
+    getTextMember(cx, name, object) {
+      const value = this.getMember(cx, name, object);
+      if (isText(value)) {
+        noteText(cx, live(object), memberName(name), version);
+      }
+
+      return value;
     },
     setMember(cx, value, name, object) {
       if (
@@ -519,7 +597,8 @@ function operations(version: number): Operations {
           set(live, key, value, version);
         }
       } else if (object !== undefined && object !== null) {
-        set(cx.realm.box(object, version), key, value, version);
+        const field = cx.texts === null ? null : textScrolled(cx, key, version);
+        set(field ?? cx.realm.box(object, version), key, value, version);
       }
     },
     deleteMember(_, name, object) {

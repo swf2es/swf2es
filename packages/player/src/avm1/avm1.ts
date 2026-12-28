@@ -697,6 +697,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         return child === null ? undefined : (face(scriptedAs(child, version)) ?? face(d));
       },
       clipOf: display,
+      boundField: (d, name, version) =>
+        this.bindings.fieldOf(d as DisplayObject, name, version)?.avm1 ?? null,
       objectOf: (target) => (target as DisplayObject).avm1 ?? this.rt.newObject(),
       removed: (target) => this.removed(target as DisplayObject),
       timeline: (target) => (target instanceof MovieClip ? this.timeline(target) : null),

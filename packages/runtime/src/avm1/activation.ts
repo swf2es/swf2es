@@ -60,6 +60,8 @@ export class Activation implements LazyLocals {
   readonly g: Value[];
   /** What its Withs and Trys hold while control stays in their bodies (control.ts), the latest last. */
   held: Held[] | null = null;
+  /** The text fields of variables whose values are on the stack for their `scroll` (V.getTextVariable). */
+  texts: { height: number; field: Avm1Object }[] | null = null;
   /** What the region returns where control goes to its exit through a Try (control.ts). */
   ret: Value = undefined;
   /**

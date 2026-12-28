@@ -167,6 +167,36 @@ pub fn writeAction(em: *BlockEmitter, region: *const Region, action: *const Acti
     }
 }
 
+/// Whether `action` reads a value whose `scroll` or `maxscroll` is read or
+/// set next, `next` pushing the name over it: those of the text field a
+/// variable shows in are had of the variable's own value (docs/avm1.md,
+/// "Text fields"). Where the pool is the activation's, the name is taken to
+/// be in the one of the code that defined the function: the runtime goes by
+/// the name it gets, so a wrong guess only costs what noting the field does.
+pub fn readsForScroll(em: *BlockEmitter, action: *const Action, next: *const Action, pool: Pool) bool {
+    if ((action.op != .get_variable and action.op != .get_member) or next.op != .push or !action.ok() or !next.ok()) {
+        return false;
+    }
+
+    const values = em.actions.pushValues(next.operands.push);
+    const name = if (values.len == 0) return false else switch (values[0]) {
+        .string => |s| s,
+        .constant8 => |index| stack.constantOf(em, em.likelyPool(pool) orelse return false, index),
+        .constant16 => |index| stack.constantOf(em, em.likelyPool(pool) orelse return false, index),
+        else => null,
+    } orelse return false;
+    return std.ascii.eqlIgnoreCase(name, "scroll") or std.ascii.eqlIgnoreCase(name, "maxscroll");
+}
+
+/// GetVariable or GetMember noting the text field its value is a variable's of.
+pub fn readForScroll(em: *BlockEmitter, action: *const Action) Error!void {
+    const start = if (action.op == .get_variable)
+        try stack.top(em, "st.push(V.getTextVariable(cx, ", "));\n")
+    else
+        try stack.top(em, "st.push(V.getTextMember(cx, ", ", st.pop()));\n");
+    stack.pushed(em, start);
+}
+
 /// The actions whose operands decide what they become.
 pub fn special(em: *BlockEmitter, region: *const Region, action: *const Action, pool: Pool) Error!void {
     const out = em.out;
