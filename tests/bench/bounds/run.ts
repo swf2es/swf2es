@@ -3,7 +3,10 @@
 // same of AVM1's clips: of one square in a container, of twelve containers
 // of eight squares each that are only moved, of the same all turned, of the
 // moved ones with one of them moved before each read, and of the turned ones
-// with each of them turned before each, which is timed too. No rendering.
+// with each of them turned before each, which is timed too: to and fro between
+// two matrices, and on to one that never returns. Then the width of trees of
+// containers in containers, turned on before each read, which none of the boxes
+// kept helps, and with one of them moved before each. No rendering.
 //
 //   node tests/bench/bounds/run.ts [--runs N, 5] [--before DIR] [--version 15]
 //
@@ -24,12 +27,27 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 
 /** Bounds.as and SOURCE run a phase a frame, each scene's calls in turn. */
 const CALLS = 2000;
-const SCENES = ["one square", "plain", "turned", "plain, a part moved", "turned, all parts turned"];
+const SCENES = [
+  "one square",
+  "plain",
+  "turned",
+  "plain, a part moved",
+  "turned, all parts to and fro",
+  "turned, all parts turned on",
+];
 const TESTS = ["width", "getBounds, own", "getBounds, parent", "pixelBounds", "width set"];
 const PHASES = SCENES.length * TESTS.length;
 /** Frames of each phase that are timed, and those before that warm it up. */
 const ROUNDS = 20;
 const WARM = 10;
+const FRAMES = WARM + ROUNDS;
+/** The trees, each turned and then a part of it moved, after all of those: how many containers, of how many, and the calls. */
+const TREES = [
+  [12, 8, 400],
+  [100, 3, 100],
+  [400, 3, 30],
+  [2000, 3, 6],
+];
 
 /** Bounds.as in AVM1. */
 const SOURCE = `
@@ -46,8 +64,8 @@ function placed(d, i, turned) {
   return d;
 }
 var scenes = [], partsOf = [];
-for (var kind = 0; kind < 5; kind++) {
-  var turned = kind == 2 || kind == 4, o = placed(_root.createEmptyMovieClip("s" + kind, kind + 1), 1, turned), parts = [];
+for (var kind = 0; kind < 6; kind++) {
+  var turned = kind == 2 || kind >= 4, o = placed(_root.createEmptyMovieClip("s" + kind, kind + 1), 1, turned), parts = [];
   if (kind == 0) { square(o, "q", 1); }
   for (var i = 0; kind > 0 && i < 12; i++) {
     var p = placed(o.createEmptyMovieClip("p" + i, i + 1), i, turned);
@@ -60,14 +78,31 @@ for (var kind = 0; kind < 5; kind++) {
   }
   scenes.push(o); partsOf.push(parts);
 }
-var frame = 0, sum = 0;
+var frame = 0, sum = 0, trees = ${JSON.stringify(TREES)};
+function grow(outer, inner) {
+  var o = _root.createEmptyMovieClip("tree", 100);
+  for (var i = 0; i < outer; i++) {
+    var p = placed(o.createEmptyMovieClip("p" + i, i + 1), i, false);
+    for (var j = 0; j < inner; j++) { square(placed(p.createEmptyMovieClip("c" + j, j + 1), j, false), "q", 1); }
+  }
+}
+function measureTree(frame) {
+  var of = trees[Math.floor(frame / ${2 * FRAMES})], moved = Math.floor(frame / ${FRAMES}) % 2 == 1;
+  if (frame % ${2 * FRAMES} == 0) { grow(of[0], of[1]); }
+  var o = _root.tree;
+  for (var i = 0; i < of[2]; i++) {
+    if (moved) { o["p" + i % of[0]]._x = i; } else { o._rotation += 1.37; }
+    sum += o._width;
+  }
+}
 onEnterFrame = function() {
+  if (frame >= ${PHASES * FRAMES}) { measureTree(frame - ${PHASES * FRAMES}); frame++; return; }
   var phase = frame % ${PHASES}, test = phase % ${TESTS.length}, kind = Math.floor(phase / ${TESTS.length});
   frame++;
   var o = scenes[kind], parts = partsOf[kind], t = o.transform;
   for (var i = 0; i < ${CALLS}; i++) {
     if (kind == 3) { parts[i % 12]._x += (i / 12) & 1 ? -1 : 1; }
-    if (kind == 4) { for (var j = 0; j < 12; j++) { parts[j]._rotation += i & 1 ? -1 : 1; } }
+    if (kind >= 4) { for (var j = 0; j < 12; j++) { parts[j]._rotation += kind == 5 ? 1.37 : i & 1 ? -1 : 1; } }
     if (test == 0) { sum += o._width; }
     else if (test == 1) { sum += o.getBounds(o).xMax; }
     else if (test == 2) { sum += o.getBounds(_root).xMax; }
@@ -140,12 +175,21 @@ async function played(checkout: string, abc: string | null): Promise<number[]> {
   }
 
   await player.start();
-  const times: number[][] = Array.from({ length: PHASES }, () => []);
-  for (let i = 0; i < PHASES * (WARM + ROUNDS); i++) {
+  const times: number[][] = Array.from({ length: PHASES + 2 * TREES.length }, () => []);
+  const timed = (phase: number, calls: number, warm: boolean) => {
     const begin = performance.now();
     player.tick(false);
-    if (i >= PHASES * WARM) {
-      times[i % PHASES].push(((performance.now() - begin) * 1000) / CALLS);
+    if (!warm) {
+      times[phase].push(((performance.now() - begin) * 1000) / calls);
+    }
+  };
+  for (let i = 0; i < PHASES * FRAMES; i++) {
+    timed(i % PHASES, CALLS, i < PHASES * WARM);
+  }
+
+  for (const [t, [, , calls]] of TREES.entries()) {
+    for (let i = 0; i < 2 * FRAMES; i++) {
+      timed(PHASES + 2 * t + Math.floor(i / FRAMES), calls, i % FRAMES < WARM);
     }
   }
 
@@ -184,13 +228,18 @@ for (let run = 0; run < Number(values.runs); run++) {
 }
 
 console.log(`SWF ${version}, µs a call: ${builds.map(([name]) => name).join(", ")}`);
+const labels = SCENES.flatMap((scene) => TESTS.map((t) => `${scene}: ${t}`));
+labels.push(
+  ...TREES.flatMap(([outer, inner]) =>
+    ["turned", "a part moved"].map((way) => `${outer} of ${inner} clips, ${way}: width`),
+  ),
+);
 for (const [v, vm] of ["AS3", "AVM1"].entries()) {
-  for (let phase = 0; phase < PHASES; phase++) {
-    const label = `${vm} ${SCENES[Math.floor(phase / TESTS.length)]}: ${TESTS[phase % TESTS.length]}`;
+  for (const [phase, label] of labels.entries()) {
     const cells = builds.map(([name]) => {
       const runs = results.get(name) as number[][];
-      return median(runs.map((r) => r[v * PHASES + phase])).toFixed(3);
+      return median(runs.map((r) => r[v * labels.length + phase])).toFixed(3);
     });
-    console.log(`${label.padEnd(42)} ${cells.join("  ")}`);
+    console.log(`${`${vm} ${label}`.padEnd(46)} ${cells.join("  ")}`);
   }
 }

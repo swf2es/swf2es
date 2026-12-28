@@ -8,6 +8,9 @@ package bench
 	public class Bounds extends Sprite
 	{
 		private static const CALLS:int = 2000;
+		private static const FRAMES:int = 30;
+		private static const PHASES:int = 30;
+		private static const TREES:Array = [[12, 8, 400], [100, 3, 100], [400, 3, 30], [2000, 3, 6]];
 
 		private static function square():Shape
 		{
@@ -35,13 +38,14 @@ package bench
 		private const _scenes:Array = [];
 		private const _parts:Array = [];
 		private var _frame:int = 0;
+		private var _tree:Sprite;
 		private var _sum:Number = 0;
 
 		public function Bounds()
 		{
-			for (var kind:int = 0; kind < 5; kind++)
+			for (var kind:int = 0; kind < 6; kind++)
 			{
-				const turned:Boolean = kind == 2 || kind == 4;
+				const turned:Boolean = kind == 2 || kind >= 4;
 				const o:Sprite = placed(new Sprite(), 1, turned);
 				const parts:Array = [];
 
@@ -74,9 +78,67 @@ package bench
 			addEventListener(Event.ENTER_FRAME, step);
 		}
 
+		private static function tree(outer:int, inner:int):Sprite
+		{
+			const o:Sprite = new Sprite();
+
+			for (var i:int = 0; i < outer; i++)
+			{
+				const p:Sprite = placed(new Sprite(), i, false);
+
+				for (var j:int = 0; j < inner; j++)
+				{
+					const c:Sprite = placed(new Sprite(), j, false);
+					c.addChild(square());
+					p.addChild(c);
+				}
+
+				o.addChild(p);
+			}
+
+			return o;
+		}
+
+		private function measureTree(frame:int):void
+		{
+			const of:Array = TREES[int(frame / FRAMES / 2)];
+			const moved:Boolean = int(frame / FRAMES) % 2 == 1;
+
+			if (frame % (2 * FRAMES) == 0)
+			{
+				if (_tree)
+				{
+					removeChild(_tree);
+				}
+
+				_tree = tree(of[0], of[1]);
+				addChild(_tree);
+			}
+
+			for (var i:int = 0; i < of[2]; i++)
+			{
+				if (moved)
+				{
+					_tree.getChildAt(i % of[0]).x = i;
+				}
+				else
+				{
+					_tree.rotation += 1.37;
+				}
+
+				_sum += _tree.width;
+			}
+		}
+
 		private function step(e:Event):void
 		{
-			const phase:int = _frame++ % 25;
+			if (_frame >= PHASES * FRAMES)
+			{
+				measureTree(_frame++ - PHASES * FRAMES);
+				return;
+			}
+
+			const phase:int = _frame++ % PHASES;
 			const kind:int = phase / 5;
 			const o:Sprite = _scenes[kind];
 			const parts:Array = _parts[kind];
@@ -88,11 +150,11 @@ package bench
 					const p:Sprite = parts[i % 12];
 					p.x += i / 12 & 1 ? -1 : 1;
 				}
-				else if (kind == 4)
+				else if (kind >= 4)
 				{
 					for each (var part:Sprite in parts)
 					{
-						part.rotation += i & 1 ? -1 : 1;
+						part.rotation += kind == 5 ? 1.37 : i & 1 ? -1 : 1;
 					}
 				}
 
