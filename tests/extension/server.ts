@@ -17,6 +17,7 @@ import {
   reader,
   sound,
   teller,
+  unflushed,
 } from "./movies.ts";
 import { ruffleScript } from "./ruffle.ts";
 
@@ -124,6 +125,7 @@ const pages = ({
   copy: [embed("/media/movie.swf", 'flashvars="act=copy"')],
   sound: [embed("/media/sound.swf")],
   hoarder: [embed("/media/hoarder.swf")],
+  unflushed: [embed("/media/unflushed.swf")],
   "networking-all": [embed("/media/opener.swf", 'allownetworking="all"')],
   "opens-post": [embed("/media/post-opener.swf")],
   "networking-internal": [embed("/media/opener.swf", 'allowNetworking="internal"')],
@@ -258,6 +260,7 @@ export function serve(
     "media/teller.swf": teller,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
+    "media/unflushed.swf": unflushed,
     "media/poster.swf": poster,
     "media/opener.swf": opener,
     "media/post-opener.swf": postOpener,

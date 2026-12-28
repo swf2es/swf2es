@@ -310,6 +310,28 @@ if (group === "flash") {
     await plays("embed");
     await until("another count", async () => (await saves())[0][1] !== before[1]);
   });
+  await test("what a SWF did not flush is kept too, whichever way it is left", async () => {
+    await forget();
+    const count = async () => (await until("its count", childRequest)).query;
+    await open("unflushed");
+    assert.equal(await count(), "?1");
+    await open("none");
+    await open("unflushed");
+    assert.equal(await count(), "?2", "to another page");
+    await open("none", `closed.test:${PORT + 1}`);
+    await open("unflushed");
+    assert.equal(await count(), "?3", "to another site");
+    requests.length = 0;
+    await page.reload();
+    assert.equal(await count(), "?4", "loaded again");
+    // A page's script gives no notice.
+    const [[, before]] = await saves();
+    await until("it to be kept as it plays", async () => (await saves())[0][1] !== before);
+    await page.evaluate(() => document.querySelector("[data-swf2es]")?.remove());
+    await open("unflushed");
+    assert.equal(await count(), "?5", "taken away");
+    await forget();
+  });
   await test("Smooth Animation, off at first, takes effect in a player that runs", async () => {
     await plays("embed");
     /** What @swf2es/web goes by in the player's own page. */

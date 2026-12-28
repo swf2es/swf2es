@@ -33,6 +33,9 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
   Reflect.deleteProperty(globalThis, name);
 }
 
+/** How often what a SWF changed in its saves is looked for, in ms. */
+const SAVED_EVERY = 5_000;
+
 let port: MessagePort | null = null;
 let nextId = 0;
 const waiting = new Map<
@@ -118,6 +121,13 @@ async function start(attributes: Record<string, string>): Promise<void> {
   player.setAttribute("allowscriptaccess", "never");
   player.setAttribute("allowcapture", "false");
   document.body.append(player);
+  // Flash wrote what a SWF had not flushed as the SWF closed, and so does the element. But as this
+  // page goes, so does the frame around it that is to hear of it. So it is done as the browser asks
+  // whether the page may be left, and now and again, as nothing is asked where a page's script
+  // takes the player away.
+  const save = () => player.player?.saveSharedObjects();
+  addEventListener("beforeunload", save);
+  setInterval(save, SAVED_EVERY);
   // A script of the page that focuses its movie, to give it the keys, gets as far as this window.
   addEventListener("focus", () => {
     if (document.activeElement === document.body) {

@@ -268,6 +268,12 @@ it starts. Bytes a page gave Ruffle, or as a `blob:`, are at the page's
 address to the SWF, and save with its site. Nobody's movie has no saves, nor
 has any in a page whose sandbox took its origin away.
 
+What a SWF changed and did not flush, Flash wrote as the SWF closed. The
+player does so too, but by then its frame may be gone, and with it the way to
+the worker. So it does so as Chrome asks whether the page may be left
+(`beforeunload`), and every five seconds, as a script that takes the player
+away gives no notice.
+
 A site's saves take a megabyte at most, past which the player gives the error
 Flash gave a SWF whose user allowed no more. All sites' together take half a
 gigabyte, so that one that has many names cannot fill the disk; past that no

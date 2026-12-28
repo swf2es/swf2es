@@ -29,6 +29,14 @@ export const main = movie(
   ...orange,
 );
 
+/** The same, but it leaves it to Flash to write the count, and tells it by child.swf?(count). */
+export const unflushed = movie(
+  `var so = SharedObject.getLocal("plays");
+  so.data.n = (so.data.n || 0) + 1;
+  loadMovieNum("child.swf?" + so.data.n, 1);`,
+  ...orange,
+);
+
 export const child = movie("");
 
 /** Saves 100 KB, then 2 MB, which are too much, and loads child.swf?saved=true,false as told. */
