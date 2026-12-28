@@ -3,6 +3,7 @@
 // placed, by depth, which is how SWF tags address them; a child the
 // timeline places goes before the first child of a greater depth.
 import type { ChildNames } from "../avm1/paths.js";
+import type { HeldBox } from "./bounds.js";
 import type { Held } from "./box-hits.js";
 import {
   advancing,
@@ -57,6 +58,8 @@ export class Container extends DisplayObject {
   testBoundsAt = 0;
   /** What a script's hit tests by bounds keep of all in it (box-hits.ts); null until one asks. */
   hitHeld: Held | null = null;
+  /** The boxes `width`, getBounds and hit tests keep of all in it (bounds.ts); null until one asks. */
+  heldBoxes: HeldBox[] | null = null;
   /** Counts the children put on the list, for removeAtDepth to see whether a listener put one back. */
   protected puts = 0;
   /** Its children's names, told of each child that comes, goes, moves or is renamed; null before AVM1 asks (avm1/paths.ts). */

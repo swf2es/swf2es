@@ -2,11 +2,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  concatTwips,
   invertTwips,
+  joinPlaced,
   pointerIn,
+  rectTwips,
+  throughBoth,
   transformTwips,
   twipsMatrix,
 } from "../../../../packages/player/dist/display/twips.js";
+import { numbers } from "./random-drawing.ts";
 
 const matrix = (a: number, b: number, c: number, d: number, tx: number, ty: number) => ({
   a,
@@ -63,4 +68,64 @@ test("the pointer is measured from an object's corner on a whole pixel of the sc
   assert.deepEqual(at(matrix(0.3, 0, 0, 0.7, 5.05, 3)), [336.65, 67.15]);
   assert.deepEqual(at(matrix(0.6, 0.8, -0.8, 0.6, 5.05, 3)), [98.2, -52.6]);
   assert.deepEqual(at(matrix(0, 0, 0, 1, 5.05, 3)), [5.55, 2.5]);
+});
+
+test("a box through matrices is the one around its corners, each taken on its own", () => {
+  const random = numbers(1);
+  const below = (n: number) => Math.floor(random() * n);
+  const some = <T>(of: readonly T[]): T => of[below(of.length)];
+  const scale = () =>
+    some([
+      0,
+      1,
+      -1,
+      random(),
+      random() * 4 - 2,
+      random() * 2e6,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]);
+  const place = () => some([0, below(8000) / 20, random() * 400 - 200, random() * 1e8]);
+  const placed = () => {
+    const skewed = below(2) === 0;
+    const [b, c] = skewed ? [scale(), scale()] : [0, 0];
+    return matrix(scale(), b, c, scale(), place(), place());
+  };
+  const around = (corners: number[][]) => {
+    const across = corners.map(([x]) => x);
+    const down = corners.map(([, y]) => y);
+    return [Math.min(...across), Math.min(...down), Math.max(...across), Math.max(...down)].map(
+      (v) => v + 0,
+    );
+  };
+  // Without the wrap to an int transformTwips has, which a box's sides do not.
+  const through = (m: ReturnType<typeof matrix>, [x, y]: number[]) => {
+    const [tx, ty] = transformTwips({ ...m, tx: 0, ty: 0 }, Math.fround(x), Math.fround(y));
+    return [tx + m.tx, ty + m.ty];
+  };
+
+  for (let i = 0; i < 20_000; i++) {
+    const [xMin, yMin] = [below(2000) / 20 - 50, below(2000) / 20 - 50];
+    const r = { xMin, yMin, xMax: xMin + below(400) / 20, yMax: yMin + below(400) / 20 };
+    const twips = rectTwips(r, null);
+    const corners = [twips.xMin, twips.xMax].flatMap((x) => [
+      [x, twips.yMin],
+      [x, twips.yMax],
+    ]);
+    const [up, own] = [twipsMatrix(placed()), placed()];
+    const sides = (box: typeof r) => [box.xMin, box.yMin, box.xMax, box.yMax].map((v) => v + 0);
+
+    assert.deepEqual(sides(rectTwips(r, up)), around(corners.map((p) => through(up, p))));
+
+    const box = { ...twips };
+    const whole = concatTwips(up, twipsMatrix(own));
+    joinPlaced(box, r, up, own);
+    assert.deepEqual(sides(box), around([...corners, ...corners.map((p) => through(whole, p))]));
+
+    const down = twipsMatrix(placed());
+    assert.deepEqual(
+      sides(throughBoth(twips, up, down)),
+      around(corners.map((p) => through(down, through(up, p)))),
+    );
+  }
 });

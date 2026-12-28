@@ -470,6 +470,9 @@ node tests/bench/hit-boxes/run.ts [--runs N, 5] [--before DIR] [--version 15]   
                               # bounds, AS3's hitTestPoint and hitTestObject and AVM1's hitTest, that
                               # miss and that hit: objects alone, deep, turned, of 20 children, with
                               # one of them moving and moved themselves; DIR, a built checkout, in turn
+node tests/bench/bounds/run.ts [--runs N, 5] [--before DIR] [--version 15]   # width, getBounds,
+                              # pixelBounds and a width set, AS3's and AVM1's, of one square, of 96
+                              # in containers moved or all turned, and with a part moved each time
 node tests/bench/avm1-hooks.ts [runs, 7] [--before DIR]   # AVM1 calls, `new` and members while
                               # another function of the same object is hooked from the page, against
                               # none hooked and the hook removed, and the hooked one's own calls;

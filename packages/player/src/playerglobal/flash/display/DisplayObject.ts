@@ -4,11 +4,16 @@ import type { Matrix } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
 import {
-  boundsIn,
+  boxIn,
   cutToTwips,
+  extentThrough,
   hitsPoint,
+  NOTHING_TWIPS,
+  ownTwips,
   placedRect,
+  projects,
   reportedBounds,
+  scalesForSize,
   toStage,
 } from "../../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../../display/box-hits.js";
@@ -38,7 +43,6 @@ import {
   invertTwips,
   pointerIn,
   rectTwips,
-  scalesForSize,
   toStageTwips,
   transformTwips,
   twipsMatrix,
@@ -117,6 +121,10 @@ function mouseIn(s: Scripting, d: DisplayObject): [number, number] {
   return back ? apply(back, s.mouseStageX, s.mouseStageY) : [0, 0];
 }
 
+/** A scale of `d` as AS3 reads it, a 2D one back from the percent Flash keeps: a third set is 0.33333333333333326 read. */
+const readScale = (d: DisplayObject, scale: number) =>
+  d.space === null ? (scale * 100) / 100 : scale;
+
 /** Flash keeps positions in twips, so what it reports of bounds is a multiple of a twentieth. */
 const twips = (v: number) => Math.round(v * 20) / 20;
 
@@ -171,6 +179,10 @@ function setSize(d: DisplayObject, value: number, horizontal: boolean): void {
 /** One extent in the parent's space. A flat TextField rounds each transformed corner
  * to a whole twip before measuring between them. */
 function size(d: DisplayObject, horizontal: boolean): number {
+  if (d.space === null && !(d instanceof TextObject)) {
+    return extentThrough(d, d.matrix, horizontal) / 20;
+  }
+
   const local = reportedBounds(d, true);
   if (!local) {
     return 0;
@@ -225,6 +237,36 @@ function rectangle(s: Scripting, r: Rect): Value {
     twips(r.xMax - r.xMin),
     twips(r.yMax - r.yMin),
   );
+}
+
+/**
+ * getBounds and getRect: `d`'s bounds in `target`'s space, its own for null,
+ * a Rectangle whose sides are the differences of its edges in pixels, as
+ * Flash's are, 18.349999999999998 for one, but through a plane whole twips
+ * (the `three-d-bounds` case). Nothing in `d` is an empty one at the origin
+ * of its own space.
+ */
+function boundsRectangle(
+  s: Scripting,
+  d: DisplayObject,
+  target: DisplayObject | null,
+  lines: boolean,
+): Value {
+  const own = ownTwips(d, lines);
+  const elsewhere = target !== null && target !== d;
+  const r = elsewhere ? boxIn(own ?? NOTHING_TWIPS, d, target, s.stage) : own;
+  const rectangle = s.rt.classNamed("flash.geom::Rectangle");
+  if (r === null) {
+    return s.rt.construct(rectangle, 0, 0, 0, 0);
+  }
+
+  const x = r.xMin / 20;
+  const y = r.yMin / 20;
+  if (elsewhere && (projects(d, s.stage) || projects(target, s.stage))) {
+    return s.rt.construct(rectangle, x, y, (r.xMax - r.xMin) / 20, (r.yMax - r.yMin) / 20);
+  }
+
+  return s.rt.construct(rectangle, x, y, r.xMax / 20 - x, r.yMax / 20 - y);
 }
 
 /**
@@ -434,7 +476,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
 
     // The scales and the rotation are the display object's own, kept apart from the matrix as Flash keeps them.
     get scaleX(): number {
-      return this.$display.scaleX;
+      return readScale(this.$display, this.$display.scaleX);
     }
 
     set scaleX(v: Value) {
@@ -443,7 +485,7 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     get scaleY(): number {
-      return this.$display.scaleY;
+      return readScale(this.$display, this.$display.scaleY);
     }
 
     set scaleY(v: Value) {
@@ -608,22 +650,15 @@ export function displayObjectNatives(s: Scripting): avm2.Natives {
     }
 
     getBounds(target: Value): Value {
-      return rectangle(
-        s,
-        boundsIn(this.$display, (target as AsObject | null)?.$display ?? null, s.stage, true, true),
-      );
+      return boundsRectangle(s, this.$display, (target as AsObject | null)?.$display ?? null, true);
     }
 
     getRect(target: Value): Value {
-      return rectangle(
+      return boundsRectangle(
         s,
-        boundsIn(
-          this.$display,
-          (target as AsObject | null)?.$display ?? null,
-          s.stage,
-          false,
-          true,
-        ),
+        this.$display,
+        (target as AsObject | null)?.$display ?? null,
+        false,
       );
     }
 

@@ -47,6 +47,7 @@ import {
   parentage,
   scrollMoved,
   TextObject,
+  TRANSFORM,
   takeScrolls,
   VideoObject,
 } from "../display/display.js";
@@ -2415,7 +2416,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private clearEffects(target: MovieClip): void {
     target.scrollRect = null;
-    target.scroll = null;
+    if (target.scroll !== null) {
+      target.scroll = null;
+      target.invalidate(TRANSFORM);
+    }
+
     target.setBlendMode("normal");
     target.unmask();
     if (!target.visible) {

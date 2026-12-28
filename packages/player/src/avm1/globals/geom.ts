@@ -7,8 +7,9 @@
 // where Ruffle works in floats and twips.
 import type { Matrix } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { unscrolledOnStage, unscrolledToStage } from "../../display/bounds.js";
+import { pixelBox } from "../../display/bounds.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
+import { unitsAt, unitsMatrix } from "../../display/twips.js";
 import { integer } from "./fills.js";
 import {
   accessor,
@@ -28,6 +29,8 @@ export interface GeomHost {
   readonly version: number;
   /** The stage, which a clip's concatenated matrix and pixel bounds are measured to. */
   stageOf(d: DisplayObject): DisplayObject | null;
+  /** The stage's quality, whose units both are in. */
+  readonly quality: string;
 }
 
 const num = avm1.toNumber;
@@ -321,7 +324,9 @@ function transformClass(realm: avm1.Realm, host: GeomHost): Obj {
     "concatenatedMatrix",
     (self, _, v) => {
       const d = clip(self);
-      return d ? matrixObject(realm.running, unscrolledToStage(d, host.stageOf(d)), v) : undefined;
+      return d
+        ? matrixObject(realm.running, unitsMatrix(d, host.stageOf(d), unitsAt(host.quality)), v)
+        : undefined;
     },
     null,
   );
@@ -372,9 +377,8 @@ function transformClass(realm: avm1.Realm, host: GeomHost): Obj {
         return undefined;
       }
 
-      const r = unscrolledOnStage(d, host.stageOf(d));
-      const values = r === null ? [0, 0, 0, 0] : [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin];
-      return makeGeom(realm.running, "Rectangle", values, v);
+      const r = pixelBox(d, host.stageOf(d), unitsAt(host.quality), false, false);
+      return makeGeom(realm.running, "Rectangle", [r.x, r.y, r.width, r.height], v);
     },
     null,
   );

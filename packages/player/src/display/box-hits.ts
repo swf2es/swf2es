@@ -2,21 +2,13 @@
 // AVM1's hitTest: by the upright box on the stage around all an object
 // holds (docs/architecture/rendering.md, "Bounds and hit tests").
 import type { Matrix } from "@swf2es/format";
-import {
-  cutToTwips,
-  hitsPoint,
-  placedRect,
-  reportedBounds,
-  shownBounds,
-  toStage,
-} from "./bounds.js";
+import { cutToTwips, hitsPoint, joinHeld, newBox, shownBounds, sizeOf, toStage } from "./bounds.js";
 import { BitmapObject, Container, type DisplayObject, parentage, pickWork } from "./display.js";
-import { behindEye, contains, overlaps, type Rect, transformRect, union } from "./geometry.js";
+import { contains, overlaps, type Rect, transformRect, union } from "./geometry.js";
 import { ownBounds } from "./own-bounds.js";
 import { pictures } from "./picture.js";
 import { testChecks } from "./test-bounds.js";
 import {
-  concatTwipsInto,
   isIdentity,
   joinTwips,
   rectTwips,
@@ -183,14 +175,6 @@ const inWhole = (d: DisplayObject, whole: boolean): boolean => whole || d instan
 
 const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 
-/** A box with nothing in it, until joinTwips puts something there. */
-const newBox = (): Rect => ({
-  xMin: Number.POSITIVE_INFINITY,
-  yMin: Number.POSITIVE_INFINITY,
-  xMax: Number.NEGATIVE_INFINITY,
-  yMax: Number.NEGATIVE_INFINITY,
-});
-
 function emptied(box: Rect): void {
   box.xMin = Number.POSITIVE_INFINITY;
   box.yMin = Number.POSITIVE_INFINITY;
@@ -282,7 +266,7 @@ export class StageBox implements Rect {
       if (!nothingIn(held)) {
         this.exact = !roughly(this, held, place);
         if (this.exact) {
-          gather(this, d, place, 0);
+          joinHeld(this, d, place, true);
         }
 
         this.cut(this);
@@ -328,7 +312,7 @@ export class StageBox implements Rect {
   settle(d: DisplayObject): void {
     this.locate(d);
     emptied(this);
-    gather(this, d, place, 0);
+    joinHeld(this, d, place, true);
     this.cut(this);
     this.exact = true;
   }
@@ -336,7 +320,7 @@ export class StageBox implements Rect {
   /**
    * `d`'s matrix to the stage into `place`. A scrolled object is its
    * scroll's size where it is, not where the scroll shifts what it draws
-   * to (`placed`), as in gather.
+   * to (`placed`), as in joinHeld.
    */
   private locate(d: DisplayObject): void {
     if (this.whole) {
@@ -360,7 +344,7 @@ export class StageBox implements Rect {
     const itself = newBox();
     this.locate(d);
     if (d.scroll === null) {
-      gather(itself, d, place, 0);
+      joinHeld(itself, d, place, true);
     } else {
       joinTwips(itself, sizeOf(d.scroll), place);
     }
@@ -383,63 +367,12 @@ const sameBox = (a: Rect, b: Rect): boolean =>
 const place = newMatrix();
 const rootPlace = newMatrix();
 
-/** The matrices on the way down in gather, one for each level. */
-const places: TwipsMatrix[] = [];
-
-/** `box` made to hold all that `d` does, `d` itself placed by `m`. */
-function gather(box: Rect, d: DisplayObject, m: TwipsMatrix, depth: number): void {
-  const own = ownBounds(d, true, true);
-  if (own !== null) {
-    joinTwips(box, own, m);
-  }
-
-  if (!(d instanceof Container)) {
-    return;
-  }
-
-  const { children } = d;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (child.space !== null) {
-      // Measured in `d`'s space, as its bounds are; one with a corner behind the eye is nowhere.
-      const r = reportedBounds(child, true);
-      if (r !== null && !behindEye(r, child.placed)) {
-        joinTwips(box, placedRect(child, r), m);
-      }
-
-      continue;
-    }
-
-    if (depth === places.length) {
-      places.push(newMatrix());
-    }
-
-    // A scrolled child counts as its scroll's size, where the child is, not where the scroll
-    // shifts what it draws to (`placed`).
-    const place = places[depth];
-    twipsInto(place, child.matrix);
-    concatTwipsInto(place, m, place);
-    if (child.scroll !== null) {
-      joinTwips(box, sizeOf(child.scroll), place);
-    } else {
-      gather(box, child, place, depth + 1);
-    }
-  }
-}
-
-const sizeOf = (r: Rect): Rect => ({
-  xMin: 0,
-  yMin: 0,
-  xMax: r.xMax - r.xMin,
-  yMax: r.yMax - r.yMin,
-});
-
 /**
  * What a container keeps of all it holds, in twips of its own space, until
  * something in it changes: a box around it, of its children's boxes and so
  * a loose one, through their matrices as Flash keeps them (twipsMatrix),
- * its own drawing's in it. In it lies everything gather joins, but for what
- * gather's arithmetic adds on the way (roughly).
+ * its own drawing's in it. In it lies everything joinHeld joins, but for what
+ * its arithmetic adds on the way (roughly).
  */
 export interface Held extends Rect {
   /** No less than any coordinate met on the way to anything in it, each product of one taken as it adds the most. */
@@ -547,10 +480,10 @@ function hold(held: Held, matrix: Matrix, r: Rect, far: number, levels: number):
 const FAR = 2 ** 30;
 
 /**
- * `box` made to hold all that gather would put in it of what is in `held`,
+ * `box` made to hold all that joinHeld would put in it of what is in `held`,
  * placed by `m`; false where that cannot be told.
  *
- * gather parts from the products of `held` and `m` in two ways. It rounds
+ * joinHeld parts from the products of `held` and `m` in two ways. It rounds
  * once to a whole number for each matrix below, the place it composes, and
  * once for the corners: by a half at the most, each added to the result as
  * it is, as `m` is applied before. And it rounds each product and each sum

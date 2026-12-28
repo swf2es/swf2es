@@ -10,7 +10,16 @@
 
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import { cutToTwips, hitsPoint, reportedBounds, toStage } from "../../display/bounds.js";
+import {
+  boxIn,
+  cutToTwips,
+  extentThrough,
+  hitsPoint,
+  NOTHING_TWIPS,
+  ownTwips,
+  scalesForSize,
+  toStage,
+} from "../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../display/box-hits.js";
 import {
   ButtonObject,
@@ -27,17 +36,7 @@ import {
 import { apply, type Rect } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
-import {
-  concatTwips,
-  invertTwips,
-  pointerIn,
-  rectTwips,
-  scalesForSize,
-  type TwipsMatrix,
-  toStageTwips,
-  transformTwips,
-  twipsMatrix,
-} from "../../display/twips.js";
+import { invertTwips, pointerIn, toStageTwips, transformTwips } from "../../display/twips.js";
 import type { Builtins } from "../builtins.js";
 import { asciiLower, type ChildNames, childByName, namesOf, slashPathOf } from "../paths.js";
 import type { Avm1Swf, Handler } from "../swf.js";
@@ -185,11 +184,9 @@ function numberOf(value: Value, version: number): number | null {
   return Number.isNaN(n) ? null : n;
 }
 
-/** An object's width and height in its parent's space, in twips as Flash reports them. */
-function size(d: DisplayObject): [number, number] {
-  const r = twipsBounds(d, twipsMatrix(d.placed));
-  return r === null ? [0, 0] : [(r.xMax - r.xMin) / 20, (r.yMax - r.yMin) / 20];
-}
+/** An object's width, or its height, in its parent's space, whole twips as Flash reports it. */
+const size = (d: DisplayObject, horizontal: boolean): number =>
+  extentThrough(d, d.matrix, horizontal) / 20;
 
 /** Move a display object, by a copy of its matrix, and have it drawn again. */
 function moveTo(d: DisplayObject, x: number | null, y: number | null): void {
@@ -342,7 +339,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_width",
     {
-      get: (f) => size(f.target)[0],
+      get: (f) => size(f.target, true),
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
@@ -354,7 +351,7 @@ const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_height",
     {
-      get: (f) => size(f.target)[1],
+      get: (f) => size(f.target, false),
       set(f, value, version) {
         const n = numberOf(value, version);
         if (n !== null) {
@@ -570,12 +567,6 @@ function setSize(f: ClipNative, value: number, horizontal: boolean): void {
   d.setScales(sx, sy);
   f.xscale = sx * 100;
   f.yscale = sy * 100;
-}
-
-/** `d`'s bounds in twips, its own (`m` null) or through matrix `m`; null for an object with nothing in it. */
-function twipsBounds(d: DisplayObject, m: TwipsMatrix | null, lines = true): Rect | null {
-  const r = reportedBounds(d, lines);
-  return r === null ? null : rectTwips(r, m);
 }
 
 /** `name` among the path properties: `_root`, `_parent`, `_global` from SWF 6, `_levelN` and `_flashN`. */
@@ -961,27 +952,21 @@ function boundsObject(
   lines: boolean,
   version: number,
 ): avm1.Avm1Object {
-  let r: Rect | null;
-  if (target === d) {
-    r = twipsBounds(d, null, lines);
-  } else {
-    const stage = movie.root.parent;
-    const up = toStageTwips(d, stage);
-    const down = invertTwips(toStageTwips(target, stage));
-    r = twipsBounds(d, down ? concatTwips(down, up) : up, lines);
-  }
-
   if (!movie.newInvalidBounds && (version >= 8 || movie.version >= 8)) {
     movie.newInvalidBounds = true;
   }
 
-  // Twips of nothing: one more in another clip's space once switched, as Flash.
-  const none = target !== d && movie.newInvalidBounds ? 0x8000000 : 0x7ffffff;
+  const own = ownTwips(d, lines);
+  // The bounds of nothing go through the matrices only once switched, as Flash.
+  const r =
+    target === d || (own === null && !movie.newInvalidBounds)
+      ? (own ?? NOTHING_TWIPS)
+      : boxIn(own ?? NOTHING_TWIPS, d, target, movie.root.parent);
   const o = new avm1.Avm1Object();
-  avm1.set(o, "xMin", (r?.xMin ?? none) / 20, version);
-  avm1.set(o, "xMax", (r?.xMax ?? none) / 20, version);
-  avm1.set(o, "yMin", (r?.yMin ?? none) / 20, version);
-  avm1.set(o, "yMax", (r?.yMax ?? none) / 20, version);
+  avm1.set(o, "xMin", r.xMin / 20, version);
+  avm1.set(o, "xMax", r.xMax / 20, version);
+  avm1.set(o, "yMin", r.yMin / 20, version);
+  avm1.set(o, "yMax", r.yMax / 20, version);
   return o;
 }
 
