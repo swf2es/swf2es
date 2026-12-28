@@ -130,14 +130,17 @@ function serve(port: MessagePort, loader: Loader): void {
 
 /**
  * The movie's saves, before its SWF starts, as the player wants an answer at once. Where they
- * cannot be read it has none, rather than an empty lot to write over them.
+ * cannot be read none are kept, rather than an empty lot written over them.
  */
 async function readSaves(origin: string | null): Promise<[string, Uint8Array][] | undefined> {
   const saves =
     origin === null
       ? undefined
       : await askWorker({ kind: "saves", origin }).catch((error) =>
-          console.warn("swf2es: saves could not be read:", error),
+          console.warn(
+            "swf2es: saves could not be read, and new ones last only while the page is open:",
+            error,
+          ),
         );
   return saves?.map(([key, bytes]) => [key, Uint8Array.fromBase64(bytes)]);
 }

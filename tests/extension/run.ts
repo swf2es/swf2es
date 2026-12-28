@@ -27,6 +27,7 @@ const GROUPS: readonly string[] = [
   "threads",
   "sites",
   "guard",
+  "saves",
   "off",
   "ruffle",
 ];
@@ -59,6 +60,7 @@ const movies: Record<string, (() => Buffer) | undefined> = { input, threads };
 const requests: Seen[] = [];
 const close = serve(PORT, {
   movie: movies[group]?.(),
+  isCompiled: group === "saves",
   seen: (request) => requests.push(request),
 });
 const context = await chromium.launchPersistentContext("", {
@@ -692,7 +694,8 @@ if (group === "flash") {
       told: "",
       // Whichever of the two asks, their sites must both be let read what it asks for.
       cookies: [],
-      after: "?data=false&saved=false",
+      // What it saves lasts as long as the player (the group "saves").
+      after: "?data=false&saved=true",
     });
     assert.deepEqual(await saves(), []);
   });
@@ -1224,6 +1227,49 @@ if (group === "flash") {
     assert.match(answer.error ?? "", /DELETE/);
     assert.equal(requests.filter((r) => r.method === "DELETE").length, 0);
   });
+} else if (group === "saves") {
+  /** What a counting movie had, whether flush() wrote it, and what another getLocal had. */
+  const counted = async (name: string) => {
+    await open(name);
+    const told = () => requests.find((r) => r.path.endsWith("/child.swf") && r.query);
+    return (await until(`${name} to count`, told)).query;
+  };
+  for (const name of ["counter", "counter3"]) {
+    await test(`${name}: one that lets another site's SWF in saves as long as it is there`, async () => {
+      await forget();
+      assert.equal(await counted(name), "?0,true,1");
+      const kept = await until("its save", async () =>
+        (await saves()).length > 0 ? saves() : null,
+      );
+      const warnings: string[] = [];
+      const hear = (message: { text(): string }) => warnings.push(message.text());
+      page.on("console", hear);
+      for (const visit of ["one visit", "the next"]) {
+        const had = await counted(`${name}-helped`);
+        assert.equal(had, "?0,true,1", visit);
+        assert.ok(askedOf("closed.test", "/media/child.swf").length > 0, visit);
+      }
+
+      page.off("console", hear);
+      assert.ok(
+        warnings.some((text) => /child\.swf.*lasts only while the page is open/.test(text)),
+        warnings.join("\n"),
+      );
+      await sleep(500);
+      assert.deepEqual(await saves(), kept);
+      assert.equal(await counted(name), "?1,true,2");
+    });
+    await test(`${name}: and so does nobody's`, async () => {
+      await forget();
+      for (const visit of ["one visit", "the next"]) {
+        const had = await counted(`${name}-nobodys`);
+        assert.equal(had, "?0,true,1", visit);
+      }
+
+      await sleep(500);
+      assert.deepEqual(await saves(), []);
+    });
+  }
 } else if (group === "off") {
   const other = `closed.test:${PORT + 1}`;
   const popupText = (popup: Page) => popup.evaluate(() => document.body.innerText);

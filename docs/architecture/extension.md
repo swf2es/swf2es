@@ -240,8 +240,10 @@ site gives this user alone, by going by which came first:
 
 - Once the movie has read its saves, or data that was asked for with the
   user's cookies, such a SWF is not loaded, and the page's console says why.
-- Once such a SWF is in, there are no saves and no cookies any more, and
-  what was asked for with cookies and is still on its way is not delivered.
+- Once such a SWF is in, there are no cookies any more, and what was asked for
+  with cookies and is still on its way is not delivered. Nor are the site's
+  saves there any more: what the movie saves from then on starts empty and
+  lasts as long as the player (below).
 - A SWF whose site the movie's lets read it, by its `crossdomain.xml`, is as
   one of the movie's own. So is one it loads as bytes and hands to
   `loadBytes`, which Flash ran as the movie's too.
@@ -265,8 +267,12 @@ a site's storage. The frame asks the worker for those of the movie's origin
 as it knows it (above), if the movie is a SWF. The player wants the saves at
 once and the worker answers later, so they go to it with the movie, before
 it starts. Bytes a page gave Ruffle, or as a `blob:`, are at the page's
-address to the SWF, and save with its site. Nobody's movie has no saves, nor
-has any in a page whose sandbox took its origin away.
+address to the SWF, and save with its site. Nobody's movie has none that are
+kept, nor has any in a page whose sandbox took its origin away.
+
+Where none are kept, `SharedObject` works all the same, from an empty start and
+to the same limit, and what is saved is gone with the player: a SWF takes a
+save for granted, and one that got an error for it stopped there.
 
 What a SWF changed and did not flush, Flash wrote as the SWF closed. The
 player does so too, but by then its frame may be gone, and with it the way to

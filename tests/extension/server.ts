@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { detection } from "../web/detection.ts";
 import {
   child,
+  counter,
+  counter3,
   hoarder,
   keeper,
   loader,
@@ -58,6 +60,10 @@ const loads = (child: string): Page => [
 
 const keeps = (first: string, child: string): Page => [
   embed("/media/keeper.swf", `flashvars="first=${first}&amp;child=${encodeURIComponent(child)}"`),
+];
+
+const counts = (movie: string, child = ""): Page => [
+  embed(movie, `flashvars="child=${encodeURIComponent(child)}"`),
 ];
 
 const pages = ({
@@ -163,6 +169,15 @@ const pages = ({
       [`keeps-${first}-granted`, keeps(first, `${page}/media/teller.swf?to=${page}/told.swf`)],
     ]),
   ),
+  // The page's movie, which counts its plays, with a log-in helper of another site and by itself;
+  // and the same as bytes of nobody's.
+  ...Object.fromEntries(
+    ["counter", "counter3"].flatMap((name) => [
+      [`${name}-helped`, counts(`/media/${name}.swf`, `${closed}/media/child.swf`)],
+      [name, counts(`/media/${name}.swf`)],
+      [`${name}-nobodys`, counts(`/download/${name}.swf`)],
+    ]),
+  ),
   // A movie of another site is that site's, wherever it is shown.
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
@@ -250,13 +265,24 @@ const pages = ({
  */
 export function serve(
   port: number,
-  { movie = main, seen = () => {} }: { movie?: Buffer; seen?: (request: Seen) => void } = {},
+  {
+    movie = main,
+    isCompiled = false,
+    seen = () => {},
+  }: {
+    movie?: Buffer;
+    /** Whether the SWFs that ASC compiles are asked for, which takes its container. */
+    isCompiled?: boolean;
+    seen?: (request: Seen) => void;
+  } = {},
 ): () => void {
   const all = pages(sites(port));
   const movies: Record<string, Buffer> = {
     "media/reader.swf": reader,
     "media/loader.swf": loader,
     "media/keeper.swf": keeper,
+    "media/counter.swf": counter,
+    ...(isCompiled && { "media/counter3.swf": counter3() }),
     "media/teller.swf": teller,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
@@ -295,7 +321,10 @@ export function serve(
       response.end(body);
     };
     const download = { "content-disposition": 'attachment; filename="a.swf"' };
-    if (name === "download/reader.swf" || name === "download/movie.swf") {
+    const counting = movies[name.replace("download/", "media/")];
+    if (name.startsWith("download/counter") && counting) {
+      send(FLASH, counting, download);
+    } else if (name === "download/reader.swf" || name === "download/movie.swf") {
       send(FLASH, name.endsWith("/movie.swf") ? movie : reader, download);
     } else if (name === "json/reader.swf") {
       send("application/json", reader, { "x-content-type-options": "nosniff" });

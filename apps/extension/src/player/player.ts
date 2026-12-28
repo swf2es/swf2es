@@ -42,9 +42,11 @@ const waiting = new Map<
   number,
   { resolve(result: FetchResult): void; reject(reason: unknown): void }
 >();
-/** The movie's saves; null where it has none, or no more. */
-let saves: Map<string, Uint8Array> | null = null;
-/** Whether the SWF was given any of them, or told that there is none. */
+/** The movie's saves. Where none are kept they are there all the same, as long as the player is. */
+let saves = new Map<string, Uint8Array>();
+/** Whether they are its site's, which are kept. */
+let isKept = false;
+/** Whether the SWF was given any of those, or told that there is none. */
 let isRead = false;
 
 const tell = (message: object) => port?.postMessage(message);
@@ -65,11 +67,7 @@ const load: FetchHost = (request, signal) =>
 
 /** The saves, for a SWF that is about to read or change them. */
 function opened(): Map<string, Uint8Array> {
-  if (!saves) {
-    throw new Error("no saves are kept for this SWF");
-  }
-
-  if (!isRead) {
+  if (isKept && !isRead) {
     isRead = true;
     tell({ kind: "reads-saves" });
   }
@@ -77,10 +75,16 @@ function opened(): Map<string, Uint8Array> {
   return saves;
 }
 
+function keep(key: string, bytes: Uint8Array | null): void {
+  if (isKept) {
+    tell({ kind: "save", key, bytes });
+  }
+}
+
 const storage: SharedObjectStorage = {
   get: (key) => opened().get(key) ?? null,
   set(key, bytes) {
-    const saves = opened();
+    opened();
     // As the worker counts: SharedObject.flush() is to say so to the SWF now.
     let size = sizeOf(key, bytes);
     for (const [other, kept] of saves) {
@@ -93,11 +97,11 @@ const storage: SharedObjectStorage = {
 
     const copy = bytes.slice();
     saves.set(key, copy);
-    tell({ kind: "save", key, bytes: copy });
+    keep(key, copy);
   },
   remove(key) {
     opened().delete(key);
-    tell({ kind: "save", key, bytes: null });
+    keep(key, null);
   },
 };
 
@@ -164,6 +168,7 @@ function receive({ data }: MessageEvent<Told>): void {
   // With the movie come its site's saves.
   if (data.saves) {
     saves = new Map(data.saves);
+    isKept = true;
   }
 
   const request = waiting.get(data.id);
@@ -174,8 +179,10 @@ function receive({ data }: MessageEvent<Told>): void {
     return;
   }
 
-  if (data.result?.isStrange) {
-    saves = null;
+  // None of the site's own stays in the memory that the two share.
+  if (data.result?.isStrange && isKept) {
+    saves = new Map();
+    isKept = false;
   }
 
   if (data.result) {

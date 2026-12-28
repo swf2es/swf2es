@@ -76,8 +76,8 @@ export class Loader {
   }
 
   /**
-   * The site whose saves the movie may read and keep; null for none. A page that is sandboxed
-   * leaves it no storage.
+   * The site whose saves the movie may read and keep; null for none, where what it saves lasts as
+   * long as the player. A page that is sandboxed leaves it no storage.
    */
   get savesOf(): string | null {
     return this.#isShared || this.#page.origin === NOBODY ? null : this.#site;
@@ -156,7 +156,7 @@ export class Loader {
       }
 
       console.warn(
-        `swf2es: ${swf.url}: ${why}, so the movie has no saves and no cookies from here on`,
+        `swf2es: ${swf.url}: ${why}, so from here on the movie is given no cookies, and what it saves lasts only while the page is open`,
       );
       this.#isShared = true;
       swf.isStrange = true;

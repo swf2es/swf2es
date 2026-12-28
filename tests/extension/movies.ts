@@ -1,4 +1,4 @@
-// The SWFs the tests play, in ActionScript 1 but for two. What one does is told by what it then
+// The SWFs the tests play, in ActionScript 1 but for three. What one does is told by what it then
 // asks of the test server.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -107,6 +107,29 @@ export const keeper = movie(
 
 /** Tells what the keeper it was loaded by has read, by loading told.swf?(that) from its own site. */
 export const teller = movie(`loadMovieNum(to + "?" + _level0.secret, 3);`);
+
+/**
+ * Loads the SWF its FlashVars' `child` names, if any, then counts in a SharedObject, and loads
+ * child.swf?(what it had, whether flush() wrote it, what another getLocal has).
+ */
+export const counter = movie(
+  `if (child) { loadMovieNum(child, 1); }
+  var waited = 0;
+  onEnterFrame = function() {
+    waited = waited + 1;
+    if (waited == 30) {
+      var so = SharedObject.getLocal("plays");
+      var had = so.data.n || 0;
+      so.data.n = had + 1;
+      var said = so.flush();
+      loadMovieNum("child.swf?" + [had, said, SharedObject.getLocal("plays").data.n], 2);
+    }
+  };`,
+  ...orange,
+);
+
+/** The same in ActionScript 3 (scripts/Counter.as). */
+export const counter3 = () => compiled("Counter");
 
 /** Opens a page and loads child.swf at each press. */
 export const opener = movie(
