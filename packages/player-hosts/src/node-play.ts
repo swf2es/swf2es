@@ -131,9 +131,16 @@ export interface NodePlayOptions
    * Whether an exception that an ActionScript 1 or 2 SWF throws and nothing
    * catches is traced, as Flash Player's debug projector does: "Warning:
    * Uncaught exception, " and its text. False by default: it ends the script
-   * that threw it and says nothing.
+   * that threw it and says nothing. `debugger` turns it on too, unless this
+   * is false.
    */
   avm1Warnings?: boolean;
+  /**
+   * Play the SWF as Flash's debugger player does: errors have their words,
+   * getStackTrace() gives the AS3 methods, and Capabilities.isDebugger is
+   * true. False by default, the release player.
+   */
+  debugger?: boolean;
   /**
    * Each error no script caught: on stderr by default, null for nowhere
    * (the "uncaught" event still comes). The SWF plays on, as in Flash.
@@ -578,6 +585,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
         this.quit(0);
       }
     };
+    const avm1Warnings = options.avm1Warnings ?? options.debugger;
     const shared = {
       url: url.href,
       base: options.base,
@@ -588,7 +596,8 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
       loadPolicyFile: (policyUrl: string) => network.loadPolicyFile(policyUrl),
       print,
       onUncaught: (error: unknown) => this.uncaught(error),
-      avm1Warnings: options.avm1Warnings,
+      debugger: options.debugger,
+      avm1Warnings,
       fsCommand,
       externalInterface: options.externalInterface,
       storage: options.storage ?? memoryStorage(),
@@ -628,7 +637,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
     } else {
       const avm1 = new Avm1(await createCodegen(codegen), {
         ...shared,
-        warnings: options.avm1Warnings,
+        warnings: avm1Warnings,
         randomSeed,
         startDate,
         loadsInOrder: options.manual,
@@ -745,7 +754,7 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
         error instanceof Error
           ? (error.stack ?? String(error))
           : this.scripting
-            ? this.scripting.rt.toString(error as never)
+            ? described(this.scripting, error)
             : String(error);
     } catch {
       text = "an error that could not be described";
@@ -753,6 +762,12 @@ export class NodePlayer extends EventEmitter<NodePlayEvents> {
 
     process.stderr.write(`swf2es: uncaught: ${text}\n`);
   }
+}
+
+/** An AS3 error's text, with its stack trace where the runtime behaves as the debugger player. */
+function described({ rt }: Scripting, error: unknown): string {
+  const text = rt.toString(error as never);
+  return rt.debugger ? [text, ...rt.traceOf(error as never)].join("\n") : text;
 }
 
 /**

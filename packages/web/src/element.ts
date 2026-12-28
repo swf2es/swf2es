@@ -938,7 +938,8 @@ export class Swf2esPlayerElement extends ElementBase {
           allowNetworking: networking,
           onUncaught: (error) => this.#report(session, error),
           print: (line) => log("info", line),
-          warnings: configuration().avm1Warnings,
+          debugger: configuration().debugger,
+          warnings: avm1Warnings(),
           // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
           fsCommand: (command, args, callers) => {
             if (callers.every(allows)) {
@@ -1159,7 +1160,8 @@ export class Swf2esPlayerElement extends ElementBase {
       parameters: parseFlashVars(attribute(this, "flashvars")),
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
-      avm1Warnings: configuration().avm1Warnings,
+      debugger: configuration().debugger,
+      avm1Warnings: avm1Warnings(),
       memory: configuration().memory ?? null,
       storage: configuration().storage ?? undefined,
       sandboxType: session.air ? "application" : configuration().sandboxType,
@@ -1469,12 +1471,17 @@ export class Swf2esPlayerElement extends ElementBase {
       text = String(error);
     }
 
+    // The debugger player's stack trace; a minified module's methods have no names for one.
     const rt = session.scripting?.rt;
-    const line = session.uncaught.line(
-      text,
-      rt?.detailOf(error as never) ?? null,
-      rt?.stackOf(error as never) ?? null,
-    );
+    const trace = rt?.debugger ? rt.traceOf(error as never) : [];
+    const line =
+      trace.length > 0
+        ? session.uncaught.line(text, null, trace.join("\n"), trace.length)
+        : session.uncaught.line(
+            text,
+            rt?.detailOf(error as never) ?? null,
+            rt?.stackOf(error as never) ?? null,
+          );
     if (line !== null) {
       log("error", line);
     }
@@ -1573,6 +1580,12 @@ export class Swf2esPlayerElement extends ElementBase {
       dispatch(this, new Event("audiounblocked"));
     }
   }
+}
+
+/** Whether AVM1 writes what nothing catches: as asked, else as the debugger player does. */
+function avm1Warnings(): boolean | undefined {
+  const { avm1Warnings: asked, debugger: debug } = configuration();
+  return asked ?? debug;
 }
 
 /** Whether `value` parses as an http: or https: URL. */
