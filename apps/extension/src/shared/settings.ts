@@ -1,4 +1,4 @@
-/** The popup's switches. */
+/** What the popup and the settings page set. */
 export interface Settings {
   /** Play the page's own Flash tags, <object> and <embed>. */
   flash: boolean;
@@ -6,16 +6,19 @@ export interface Settings {
   ruffle: boolean;
   /** Show small moves at up to twice the SWF's frame rate (@swf2es/web's `interpolate`). */
   smooth: boolean;
+  /** Keep compiled code for the next visit (player/compiled.ts). */
+  cache: boolean;
   /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
   off: string[];
   /** The sites whose pages' SWFs read other sites' data without a policy file. */
   ignorePolicy: string[];
 }
 
-const DEFAULTS: Settings = {
+export const DEFAULTS: Readonly<Settings> = {
   flash: true,
   ruffle: false,
   smooth: false,
+  cache: true,
   off: [],
   ignorePolicy: [],
 };

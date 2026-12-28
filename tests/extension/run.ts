@@ -1137,22 +1137,25 @@ if (group === "flash") {
               status: data.result?.status,
               read: data.result?.bytes?.length > 0,
               saves: data.given?.saves.map(([key]: [string]) => key),
+              code: data.module?.module,
             });
           }
         };
+        const question = (message: object) =>
+          new Promise((done) => {
+            const id = waiting.size;
+            waiting.set(id, done);
+            port.postMessage({ id, ...message });
+          });
         Object.assign(window, {
           parting: ["parted"],
           tell: (message: object) => port.postMessage(message),
           ask: (request: object) =>
-            new Promise((done) => {
-              const id = waiting.size;
-              waiting.set(id, done);
-              port.postMessage({
-                kind: "load",
-                id,
-                request: { method: "GET", headers: [], body: null, ...request },
-              });
+            question({
+              kind: "load",
+              request: { method: "GET", headers: [], body: null, ...request },
             }),
+          readCode: (key: unknown) => question({ kind: "read-code", key }),
         });
       },
       { capture: true, once: true },
@@ -1163,9 +1166,11 @@ if (group === "flash") {
     status?: number;
     read: boolean;
     saves?: string[];
+    code?: string;
   }
   interface Taken {
     ask(request: object): Promise<Answer>;
+    readCode(key: unknown): Promise<Answer>;
     tell(message: object): void;
     /** What it answers where it is to let go of its site's saves. */
     parting: string[];
@@ -1266,6 +1271,77 @@ if (group === "flash") {
     await choose(true, true);
     await choose(true, false);
     await forget();
+  });
+  await test("and spoils no code but what the same SWFs find on the same page", async () => {
+    const key = "a".repeat(64);
+    const code = async (at: unknown = key) =>
+      (await playerFrame()?.evaluate((at) => (window as unknown as Taken).readCode(at), at))?.code;
+    const keep = (module: unknown, at: unknown = key) =>
+      tell({
+        kind: "keep-code",
+        key: at,
+        module: { module, log: "", lengths: [String(module).length, 0] },
+      });
+    const begin = async (name: string, site: string) => {
+      await takeOver(name);
+      await ask({ url: `${site}/media/movie.swf`, purpose: "movie" });
+    };
+
+    await takeOver("embed");
+    await keep("nobody's");
+    await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    assert.equal(await code(), undefined, "kept before there was a movie");
+    await keep("the site's");
+    await until("it to be kept", async () => (await code()) === "the site's");
+    // Asked for before there is a movie, it waits for that, and to know whose it is; what nobody
+    // has is not waited for.
+    const early = async (name: string, movie: string) => {
+      await takeOver(name);
+      assert.equal(await code("b".repeat(64)), undefined);
+      let isAnswered = false;
+      const answer = code().finally(() => {
+        isAnswered = true;
+      });
+      await sleep(500);
+      assert.equal(isAnswered, false);
+      await ask({ url: movie, purpose: "movie" });
+      return answer;
+    };
+    assert.equal(await early("embed", `${here}/media/movie.swf`), "the site's");
+    const granting = `http://granting.test:${PORT + 1}`;
+    await worker.evaluate(
+      async ([from, to]) => {
+        const db = await done(indexedDB.open("compiled") as IDBRequest<IDBDatabase>);
+        const modules = db.transaction("modules", "readwrite").objectStore("modules");
+        await done(modules.put(await done(modules.get(from)), to));
+        db.close();
+      },
+      [JSON.stringify([here, here, key]), JSON.stringify([here, granting, key])] as const,
+    );
+    assert.equal(await early("movie-redirected", `${granting}/movie-closed`), undefined);
+    await begin("embed", here);
+
+    // No key of another's, nor what is no code.
+    await keep("x", `${key}"]`);
+    await keep("x", [key]);
+    await keep(1);
+    await sleep(1500);
+    assert.equal(await code(`${key}"]`), undefined);
+    assert.equal(await code(), "the site's");
+
+    // With a SWF of another site beside it, it has those two's.
+    assert.equal((await ask({ url: `${there}/media/child.swf`, purpose: "content" })).read, true);
+    assert.equal(await code(), undefined);
+    await keep("the two's");
+    await until("it to be kept", async () => (await code()) === "the two's");
+
+    // The other site's movie has none of either, and this page's still its own.
+    await begin("other-site", there);
+    assert.equal(await code(), undefined);
+    await begin("embed", here);
+    assert.equal(await code(), "the site's");
+    await tell({ kind: "keep-code", key, module: null });
+    await until("it to be gone", async () => (await code()) === undefined);
   });
   await test("and one movie, the one its tag names", async () => {
     await takeOver("embed");

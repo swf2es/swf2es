@@ -4,6 +4,7 @@
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type {
+  CachedModule,
   FetchHost,
   FetchResult,
   OpenPage,
@@ -37,6 +38,7 @@ const waiting = new Map<
   number,
   { resolve(result: FetchResult): void; reject(reason: unknown): void }
 >();
+const reading = new Map<number, (module?: CachedModule) => void>();
 /** The movie's saves. Where none are kept they are there all the same, as long as the player is. */
 let saves = new Map<string, Uint8Array>();
 /** What its site had before: more than the movie, whose saves are among them, may let others see. */
@@ -141,7 +143,17 @@ const sockets: SocketHost = {
 };
 
 configure({
-  cache: false,
+  // IndexedDB is not this frame's to open.
+  cache: {
+    get: (key) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        reading.set(id, resolve);
+        tell({ kind: "read-code", id, key });
+      }),
+    put: async (key, module) => tell({ kind: "keep-code", key, module }),
+    delete: async (key) => tell({ kind: "keep-code", key, module: null }),
+  },
   sockets,
   storage,
   fetch: load,
@@ -214,6 +226,10 @@ function receive({ data }: MessageEvent<ToPlayer>): void {
       }
       break;
     }
+    case "code":
+      reading.get(data.id)?.(data.module);
+      reading.delete(data.id);
+      break;
     case "part":
       if (!isRead) {
         have(new Map());
