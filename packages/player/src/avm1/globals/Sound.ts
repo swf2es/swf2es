@@ -133,6 +133,7 @@ export function soundClass(host: SoundClassHost): Obj {
         offset: 0,
         position: 0,
       });
+      avm1.trackHolders(self);
       return self;
     },
     () => undefined,
@@ -395,11 +396,11 @@ export function soundClass(host: SoundClassHost): Obj {
     const start = Number.isNaN(offset) ? 0 : Math.max(0, offset);
     if (loaded !== null) {
       begin(state, self, loaded.streaming ? 0 : start, (onEnd) =>
-        loaded.start(start, loops, onEnd),
+        loaded.start(start, loops, v, onEnd),
       );
     } else if (character !== null) {
       begin(state, self, start, (onEnd) =>
-        startScriptSound(h, owner(state, v), character, start, loops, onEnd),
+        startScriptSound(h, owner(state, v), character, start, loops, v, onEnd),
       );
     }
 

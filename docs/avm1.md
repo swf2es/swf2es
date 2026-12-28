@@ -1810,7 +1810,17 @@ by another load, a movie it loaded going with it: a sound of its library
 a Sound plays on a clip of it never completes (adl), though the movie
 removed that clip or put another at its depth before (Flash Player 32),
 and the event sounds its timeline started there, which AVM1 cannot
-observe, go too. Other
+observe, go too. Of the 32, the sounds of SWFs before version 8, whoever
+loaded them, hold at most eight among themselves, their timelines' and
+those `loadSound` loaded whole included, and one past them does not play;
+those of later SWFs, and what `loadSound` streams, do not count (Flash
+Player 32). A Sound that a script stored and that is in no property any
+more, each set to something else or deleted, hears no `onSoundComplete`:
+Flash counts references and has freed it, so that a movie that keeps its
+Sounds by name may replace one as it plays, its handler not stopping the
+new one. The runtime notes for a Sound alone which properties it was
+stored in (`trackHolders`), and one whose holder is itself out of reach,
+which Flash frees too, is still told. Other
 sounds play on and complete (adl): the parent's Sound on the clip a load
 fills, through the load, a failed one, the unload and the clip's removal;
 one on a clip of a movie's own that it removes, or that unloadMovie

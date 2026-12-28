@@ -197,7 +197,13 @@ export class Avm1Sounds implements SoundClassHost {
     this.completed.push(o);
   }
 
-  /** Each ended Sound's onSoundComplete, in the root's activation: whether any ran. */
+  /**
+   * Each ended Sound's onSoundComplete, in the root's activation: whether any
+   * ran. One that a script stored and no property holds any more hears
+   * nothing, as Flash, which counts references, has freed it by then: a
+   * movie that keeps its Sounds by name may so replace one as it plays
+   * (Flash Player 32).
+   */
   soundsCompleted(): boolean {
     const completed = this.completed;
     this.completed = [];
@@ -209,7 +215,7 @@ export class Avm1Sounds implements SoundClassHost {
 
     const cx = movie.activationOf(root);
     for (const o of completed) {
-      if (cx !== null && !movie.halted) {
+      if (cx !== null && !movie.halted && !avm1.dropped(o)) {
         movie.unqueued(() => movie.rt.callMethod(cx, o, "onSoundComplete", NO_ARGS, movie.version));
       }
     }

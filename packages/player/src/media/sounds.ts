@@ -267,6 +267,8 @@ export interface TimelineSound {
   character: SoundCharacter | null;
   /** The loaded AVM1 movie it goes with, whatever became of its owner; null for none (SoundHost.movieOf). */
   movie: DisplayObject | null;
+  /** Whether it is held to the few channels of a SWF before version 8 (MAX_OLD_SOUNDS). */
+  old: boolean;
   /** What plays a sound as it comes, and says when it has ended; null for one timed by `duration`. */
   arriving: ArrivingSound | null;
   /** The clip whose stream it is; null for an event sound. */
@@ -308,6 +310,22 @@ const TAIL = 100;
  */
 export const MAX_SOUNDS = 32;
 
+/**
+ * How many of those the sounds of SWFs before version 8 may hold among
+ * themselves, as many as Flash Players before 8 had in all: the
+ * timelines', their streams too, and AVM1 Sound's, but no loadSound's that
+ * streams. Those of later SWFs do not count (Flash Player 32).
+ */
+const MAX_OLD_SOUNDS = 8;
+
+/** Whether another sound may play, one of a SWF before version 8 if `old`. */
+function channelFree(h: SoundHost, old: boolean): boolean {
+  return liveSoundsOf(h) < MAX_SOUNDS && (!old || ownSounds(h, true) < MAX_OLD_SOUNDS);
+}
+
+/** Whether `library` is of a SWF before version 8. */
+const isOld = (library: Library): boolean => (library.version ?? 8) < 8;
+
 /** Whether the device has, or will have, a timeline sound playing. */
 function onDevice(sound: TimelineSound): boolean {
   if (sound.stream) {
@@ -332,11 +350,11 @@ function liveSoundsOf(h: SoundHost): number {
   return h.scriptSounds() + ownSounds(h);
 }
 
-/** The timeline's sounds, and AVM1 Sound's, that `h` has on the device. */
-function ownSounds(h: SoundHost): number {
+/** The timeline's sounds, and AVM1 Sound's, that `h` has on the device: only SWFs' before version 8 if `old`. */
+function ownSounds(h: SoundHost, old = false): number {
   let n = 0;
   for (const sound of timelineSounds.get(h) ?? []) {
-    if (onDevice(sound)) {
+    if ((!old || sound.old) && onDevice(sound)) {
       n++;
     }
   }
@@ -400,6 +418,7 @@ const NOT_YET = {
   own: null,
   character: null,
   movie: null,
+  old: false,
   arriving: null,
   clip: null,
   playing: null,
@@ -430,11 +449,12 @@ function playTimelineSound(
   loops: number,
   shape: PlayShape,
   duration: number,
+  old: boolean,
   own: (() => SoundMix) | null = null,
 ): TimelineSound | null {
   // Without a device a loaded sound goes on by the clock, unheard, as one that streams does.
   const task = h.soundClip(character);
-  if ((!task && own === null) || liveSoundsOf(h) >= MAX_SOUNDS) {
+  if ((!task && own === null) || !channelFree(h, old)) {
     return null;
   }
 
@@ -444,6 +464,7 @@ function playTimelineSound(
     own,
     character,
     movie: owner === null ? null : (h.movieOf?.(owner, character) ?? null),
+    old,
     clip,
     started: h.now,
     duration,
@@ -484,6 +505,7 @@ function startEventSound(
   owner: DisplayObject,
   character: SoundCharacter,
   info: SoundInfo,
+  old: boolean,
 ): void {
   const active = timelineSounds.get(h);
   if (info.stop) {
@@ -531,14 +553,15 @@ function startEventSound(
     loops,
     shape,
     Math.max(0, end - start) * loops,
+    old,
   );
 }
 
 /**
- * AVM1's Sound.start: an event sound of `character` from `offset` ms, `loops`
- * times, under `owner`'s transforms (none for the global Sound), or `own`
- * where given, whose end `onEnd` hears with the frame; null where it cannot
- * play.
+ * AVM1's Sound.start by a SWF of `version`: an event sound of `character`
+ * from `offset` ms, `loops` times, under `owner`'s transforms (none for the
+ * global Sound), or `own` where given, whose end `onEnd` hears with the
+ * frame; null where it cannot play.
  */
 export function startScriptSound(
   h: SoundHost,
@@ -546,6 +569,7 @@ export function startScriptSound(
   character: SoundCharacter,
   offset: number,
   loops: number,
+  version: number,
   onEnd: () => void,
   own: (() => SoundMix) | null = null,
 ): TimelineSound | null {
@@ -561,6 +585,7 @@ export function startScriptSound(
     loops,
     {},
     (length - start) * loops,
+    version < 8,
     own,
   );
   if (sound) {
@@ -580,7 +605,7 @@ export function startArrivingSound(
   own: () => SoundMix,
   onEnd: () => void,
 ): TimelineSound | null {
-  if (liveSoundsOf(h) >= MAX_SOUNDS) {
+  if (!channelFree(h, false)) {
     return null;
   }
 
@@ -689,7 +714,17 @@ function startStream(h: SoundHost, clip: MovieClip, stream: SoundStream, frame: 
   const rate = character.definition.sampleRate;
   const start = (starts[block] * 1000) / rate;
   const end = (starts[last] * 1000) / rate;
-  const sound = playTimelineSound(h, clip, character, clip, start, 1, { endMs: end }, end - start);
+  const sound = playTimelineSound(
+    h,
+    clip,
+    character,
+    clip,
+    start,
+    1,
+    { endMs: end },
+    end - start,
+    isOld(clip.library),
+  );
   clip.stream = sound;
   if (sound) {
     sound.stream = {
@@ -818,7 +853,7 @@ export function timelineSoundsOf(h: SoundHost): TimelineSounds {
       for (const start of timeline.sounds.get(frame) ?? []) {
         const character = startSoundCharacter(clip.library, start);
         if (character) {
-          startEventSound(h, clip, character, start.info);
+          startEventSound(h, clip, character, start.info, isOld(clip.library));
         }
       }
 
@@ -837,7 +872,7 @@ export function timelineSoundsOf(h: SoundHost): TimelineSounds {
     start(owner, library, id, info) {
       const character = library.characters.get(id);
       if (h.audio && character?.type === "sound") {
-        startEventSound(h, owner, character, info);
+        startEventSound(h, owner, character, info, isOld(library));
       }
     },
     removed(display) {
