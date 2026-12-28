@@ -8,9 +8,17 @@ export interface Settings {
   smooth: boolean;
   /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
   off: string[];
+  /** The sites whose pages' SWFs read other sites' data without a policy file. */
+  ignorePolicy: string[];
 }
 
-const DEFAULTS: Settings = { flash: true, ruffle: false, smooth: false, off: [] };
+const DEFAULTS: Settings = {
+  flash: true,
+  ruffle: false,
+  smooth: false,
+  off: [],
+  ignorePolicy: [],
+};
 
 export async function readSettings(): Promise<Settings> {
   return chrome.storage.local.get<Settings>(DEFAULTS);

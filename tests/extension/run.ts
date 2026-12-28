@@ -174,6 +174,26 @@ async function chooseSite(on: boolean): Promise<void> {
   await popup.close();
 }
 
+/** Has the SWFs on the page's site do without policy files, or not. */
+async function choosePolicy(isIgnored: boolean): Promise<void> {
+  const popup = await openPopup();
+  const box = popup.locator("input[name=policy]");
+  assert.equal(await box.isChecked(), !isIgnored);
+  await box.setChecked(isIgnored);
+  const site = new URL(page.url()).hostname;
+  await until("the switch to be stored", () =>
+    worker.evaluate(
+      async ([site, isIgnored]) =>
+        (
+          await chrome.storage.local.get<{ ignorePolicy?: string[] }>("ignorePolicy")
+        ).ignorePolicy?.includes(site) === isIgnored,
+      [site, isIgnored] as const,
+    ),
+  );
+  assert.equal(await popup.locator("#reload").isVisible(), false);
+  await popup.close();
+}
+
 const playerFrame = () =>
   page.frames().find((frame) => frame.url().endsWith("/player/player.html"));
 const state = () =>
@@ -723,6 +743,42 @@ if (group === "flash") {
       });
     }
   });
+  await test("without policy files, by the switch, on the site in the address bar alone", async () => {
+    await open("none");
+    await choosePolicy(true);
+    await reads("read-closed", true);
+    assert.equal(askedOf("closed.test", "/vars.txt")[0].cookie, "");
+    await reads("read-redirected", true);
+    // In a frame of another site there too, but not on that site itself.
+    await open("framed-reading");
+    await until("what its variables named", () => askedOf("closed.test", "/got.swf").length > 0);
+    await open("read-granted", `closed.test:${PORT + 1}`);
+    assert.equal(await until("it to play", state), "playing");
+    await sleep(1500);
+    assert.ok(!requests.some((r) => r.path === "/got.swf"));
+  });
+  await test("nor does the switch open local addresses, or this site to what it lets in", async () => {
+    for (const name of ["read-local", "read-redirected-local"]) {
+      await reads(name, false);
+      assert.deepEqual(
+        requests.filter((r) => r.host === "local.test"),
+        [],
+      );
+    }
+
+    // Whether another site's SWF is as one of this site's own is for this site's policy file to say.
+    await forget();
+    await open("keeps-alone");
+    await until("a save", async () => (await saves()).length > 0);
+    assert.deepEqual(await beside("keeps-save"), {
+      loaded: true,
+      told: undefined,
+      cookies: [true],
+      after: "?data=true&saved=true",
+    });
+    await choosePolicy(false);
+    await reads("read-closed", false);
+  });
   await test("a page cannot reach the player's frame", async () => {
     await plays("hostile");
     assert.deepEqual(
@@ -1244,6 +1300,21 @@ if (group === "flash") {
     assert.equal(await reads("private/vars.txt"), false);
     assert.equal(await reads("open/to-private"), false);
     assert.ok(requests.some((r) => r.path === "/private/vars.txt"));
+  });
+  await test("and does without one from the moment the switch is on until it is off", async () => {
+    await takeOver("embed");
+    await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
+    const plain = { url: `${there}/private/vars.txt`, purpose: "data" };
+    const headed = { url: `${there}/media/child.swf`, purpose: "content", headers: [["X-A", "1"]] };
+    const reads = async () => [(await ask(plain)).read, (await ask(headed)).read];
+    assert.deepEqual(await reads(), [false, false]);
+    await choosePolicy(true);
+    assert.deepEqual(await reads(), [true, true]);
+    // What no policy file could grant stays refused.
+    assert.match((await ask({ ...plain, headers: [["Cookie", "a=1"]] })).error ?? "", /header/);
+    assert.match((await ask({ ...plain, url: `${local}/vars.txt` })).error ?? "", /fetch|local/);
+    await choosePolicy(false);
+    assert.deepEqual(await reads(), [false, false]);
   });
   await test("and reads an answer without an end up to its limit, and asks for it once", async () => {
     await takeOver("embed");

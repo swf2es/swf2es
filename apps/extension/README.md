@@ -3,7 +3,7 @@
 A Chrome extension that plays the Flash on websites with swf2es. Chrome 142
 or later.
 
-Its popup has a switch for the site of the page you are on, and three for
+Its popup has two switches for the site of the page you are on, and three for
 every site:
 
 - **Play Flash on this site** (on at first) leaves the site's pages as they
@@ -11,6 +11,11 @@ every site:
   https alike: `www.server.example` is another than `server.example`. What
   other sites show in frames of a page goes with the page; and a site turned
   off stays off in other sites' pages too.
+- **Ignore policy files** (off at first) lets the SWFs on the site's pages read
+  other sites' data, and send them headers, without the `crossdomain.xml` that
+  Flash asked for: for an old Flash app you trust, whose servers no longer have
+  one. They reach public addresses alone and without your cookies, but may pass
+  on what they read. It holds from the next request on.
 - **Replace Flash objects** (on at first) plays a page's own `<object>` and
   `<embed>` tags, those its scripts add later too. Pages that look for the
   Flash plug-in find it.

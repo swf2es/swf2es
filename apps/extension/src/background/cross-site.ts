@@ -26,6 +26,7 @@ import {
   type CrossSiteRequest,
 } from "../shared/cross-site.ts";
 import { joined, read, withDeadline } from "../shared/limits.ts";
+import { readSettings, siteOf } from "../shared/settings.ts";
 import { publicUrl, Refused } from "./addresses.ts";
 import { isPlayersFrame } from "./senders.ts";
 
@@ -105,8 +106,21 @@ function policyAt(url: URL): Promise<UrlPolicy | null> {
   return policy;
 }
 
-/** Throws unless each of the SWFs that may be asking may do with `url` what `request` asks. */
-async function judge(url: URL, request: CrossSiteRequest): Promise<void> {
+/** Whether the user has the site in the tab's address bar do without policy files. */
+async function ignoresPolicy(tab: chrome.tabs.Tab | undefined): Promise<boolean> {
+  const site = siteOf(tab?.url ?? "");
+  return site !== null && (await readSettings()).ignorePolicy.includes(site);
+}
+
+/**
+ * Throws unless each of the SWFs that may be asking may do with `url` what `request` asks. Whether
+ * one may read a site as its own SWFs do is another question (grants), which no switch answers.
+ */
+async function judge(url: URL, request: CrossSiteRequest, isIgnored: boolean): Promise<void> {
+  if (isIgnored) {
+    return;
+  }
+
   for (const origin of request.askers) {
     await judgeOne(url, origin, request);
   }
@@ -148,6 +162,7 @@ export async function grants(origin: string, to: string): Promise<boolean> {
 
 async function serve(
   request: CrossSiteRequest,
+  tab: chrome.tabs.Tab | undefined,
   signal: AbortSignal,
   answer: (answer: CrossSiteAnswer) => void,
   /** Told as the request goes out. */
@@ -168,7 +183,8 @@ async function serve(
     throw new Refused("not a request for a movie");
   }
 
-  await judge(url, request);
+  const isIgnored = await ignoresPolicy(tab);
+  await judge(url, request, isIgnored);
   signal.throwIfAborted();
   sending();
   const response = await fetchPublic(url, {
@@ -185,7 +201,7 @@ async function serve(
     // file elsewhere than at the root is for the files beside and below it alone.
     from = publicUrl(response.url);
     if (from.href !== url.href) {
-      await judge(from, request);
+      await judge(from, request, isIgnored);
     }
   } catch (error) {
     await response.body?.cancel();
@@ -242,7 +258,7 @@ export function serveCrossSite(): void {
       const awake = setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
       let sent = false;
       try {
-        await serve(request, signal, answer, () => {
+        await serve(request, port.sender?.tab, signal, answer, () => {
           sent = true;
         });
       } catch (error) {

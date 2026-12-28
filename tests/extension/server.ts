@@ -185,6 +185,8 @@ const pages = ({
   "read-page": read(`${closed}/media/reader.swf`, `/vars.txt`),
   "read-granted-foreign": read(`${closed}/media/reader.swf`, `${granting}/vars.txt`),
   "read-its-own": read(`${closed}/media/reader.swf`, `${closed}/vars.txt`),
+  // The same in a frame of the site it is of, as portals have theirs.
+  "framed-reading": [`<iframe src="${closed}/read-granted"></iframe>`],
   // SWFs the page's own movie loads: one of the page's site, one of another.
   "read-own-child": loads(`/media/reader.swf?vars=${encodeURIComponent(`${page}/vars.txt`)}`),
   "read-other-child": loads(

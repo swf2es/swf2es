@@ -90,6 +90,9 @@ A third switch, Smooth Animation, is not about pages: each player's frame
 reads it as it starts and whenever a switch changes, so it takes effect in open
 pages too.
 
+A fourth, Ignore policy files, is a list of sites as the first one's is, off at
+first ([below](#loading)).
+
 The switches are in `chrome.storage.local`, which is closed to content
 scripts (`setAccessLevel`): a page that took over its own renderer process
 has whatever a content script has.
@@ -208,6 +211,14 @@ it.
   give out uploads, or has no origin (a `sandbox` policy). Any other plays
   too, but is nobody's: it has no saves, reads nothing with the page's
   cookies, and only what a policy file grants everyone.
+- **Policy files can be ignored for a site**, by the popup's switch, as the
+  desktop app has it (`--ignore-policy-files`): many an old Flash app's servers
+  have lost theirs. For SWFs on a page of the site in the address bar, in
+  another site's frame there too, the worker then asks for no `crossdomain.xml`
+  before it hands over data or sends headers that need one. It goes by the
+  switch as it is at each request. All else stays: no cookies, public addresses
+  alone, a redirect's included. Whether another site's SWF counts as one of the
+  movie's own ([below](#swfs-of-two-sites)) is still for the policy file.
 - **A redirect is judged where it ends**, before the answer is handed over,
   and policy files are asked for again wherever it changed the address.
 - **Nothing is sent twice.** The one exception is a picture, a SWF or a sound
