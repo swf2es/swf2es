@@ -10,6 +10,7 @@
 import { avm1 } from "@swf2es/runtime";
 import { Reader, Writer } from "../amf.js";
 import { MessageClasses, type MessageHost } from "../amf-classes.js";
+import type { Builtins } from "../builtins.js";
 import type { Avm1Net } from "../net.js";
 import type { Thrown } from "./XMLNode.js";
 
@@ -21,8 +22,6 @@ export interface NetConnectionHost extends MessageHost {
   readonly net: Avm1Net;
   /** `o[name](...args)` in the root's activation: whether it ended without a throw. */
   callback(o: Obj, name: string, args: Value[]): boolean;
-  /** The name Object.registerClass gave `constr`, which AMF0 writes an object of as typed; null for none. */
-  registeredName(constr: Value): string | null;
   /** An XML document's text (RemotingWays), what a script throws kept in `thrown`. */
   xmlText(o: Obj, thrown: Thrown): string | null | undefined;
 }
@@ -47,6 +46,8 @@ interface Call {
  */
 interface Connection {
   readonly self: Obj;
+  /** The builtins of its class, which what it is told and answered is of. */
+  readonly set: Builtins;
   readonly kind: "local" | "remoting" | "rtmp" | "other";
   /** Remoting's URL; null for the others. */
   readonly url: string | null;
@@ -129,7 +130,7 @@ interface Message {
 }
 
 /** A packet's messages read, null where it is no packet. */
-function messagesOf(bytes: Uint8Array, host: NetConnectionHost): Message[] | null {
+function messagesOf(bytes: Uint8Array, set: Builtins, host: NetConnectionHost): Message[] | null {
   try {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let at = 2;
@@ -145,8 +146,8 @@ function messagesOf(bytes: Uint8Array, host: NetConnectionHost): Message[] | nul
       return s;
     };
     const value = (classes: MessageClasses) => {
-      const { realm, version } = host;
-      const reader = new Reader(bytes.subarray(at), realm, version, false, undefined, classes);
+      const { version } = host;
+      const reader = new Reader(bytes.subarray(at), set.realm, version, false, undefined, classes);
       const v = reader.value();
       at += reader.at;
       return v;
@@ -156,7 +157,7 @@ function messagesOf(bytes: Uint8Array, host: NetConnectionHost): Message[] | nul
     for (let i = 0; i < headers; i++) {
       text();
       at += 5;
-      value(new MessageClasses(host));
+      value(new MessageClasses(set, host));
     }
 
     const count = view.getUint16(at);
@@ -166,7 +167,7 @@ function messagesOf(bytes: Uint8Array, host: NetConnectionHost): Message[] | nul
       const target = text();
       text();
       at += 4;
-      const classes = new MessageClasses(host);
+      const classes = new MessageClasses(set, host);
       messages.push({ target, value: value(classes), classes });
     }
 
@@ -211,7 +212,7 @@ export class Remoting {
     for (const c of failing) {
       if (this.connections.get(c.self) === c) {
         c.failed = true;
-        this.status(c.self, "NetConnection.Connect.Failed", "error");
+        this.status(c, "NetConnection.Connect.Failed", "error");
       }
     }
 
@@ -249,7 +250,7 @@ export class Remoting {
     }
 
     // Flash ignores an answer that is no packet.
-    for (const { target, value, classes } of messagesOf(bytes, host) ?? []) {
+    for (const { target, value, classes } of messagesOf(bytes, c.set, host) ?? []) {
       const m = /^\/(\d+)\/(onResult|onStatus)$/.exec(target);
       const responder = m ? calls[Number(m[1]) - 1]?.responder : null;
       if (m && responder && host.callback(responder, m[2], [value])) {
@@ -279,15 +280,21 @@ export class Remoting {
   }
 
   /** `self` connected as `kind`, `uri` its URI; the connection it had closed first. */
-  open(self: Obj, kind: Connection["kind"], uri: Value, url: string | null = null): void {
+  open(
+    self: Obj,
+    set: Builtins,
+    kind: Connection["kind"],
+    uri: Value,
+    url: string | null = null,
+  ): void {
     if (this.connections.has(self)) {
       this.close(self, false);
     }
 
-    const c: Connection = { self, kind, url, uri, failed: false, headers: [], queue: [] };
+    const c: Connection = { self, set, kind, url, uri, failed: false, headers: [], queue: [] };
     this.connections.set(self, c);
     if (kind === "local") {
-      this.status(self, "NetConnection.Connect.Success");
+      this.status(c, "NetConnection.Connect.Success");
     } else if (kind === "rtmp") {
       this.failing.add(c);
     }
@@ -304,25 +311,31 @@ export class Remoting {
     this.waiting.delete(c);
     this.failing.delete(c);
     this.streamed.delete(c);
-    this.status(self, "NetConnection.Connect.Closed");
+    this.status(c, "NetConnection.Connect.Closed");
     if (explicit && c.url !== null) {
       this.host.callback(self, "onStatus", []);
     }
   }
 
-  private status(self: Obj, code: string, level = "status"): void {
-    const { realm, version } = this.host;
-    const event = realm.newObject(version);
+  private status({ self, set }: Connection, code: string, level = "status"): void {
+    const { version } = this.host;
+    const event = set.realm.newObject(version);
     avm1.set(event, "code", code, version);
     avm1.set(event, "level", level, version);
     this.host.callback(self, "onStatus", [event]);
   }
 }
 
+/** The objects NetConnection's constructor made, whichever set of builtins'. */
+const made = new WeakSet<Obj>();
+
 /** `NetConnection`. */
-export function netConnectionClass(host: NetConnectionHost, remoting: Remoting): Obj {
-  const realm = host.realm;
-  const made = new WeakSet<Obj>();
+export function netConnectionClass(
+  set: Builtins,
+  host: NetConnectionHost,
+  remoting: Remoting,
+): Obj {
+  const { realm } = set;
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -333,7 +346,7 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
     () => undefined,
   );
   const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
-  const typedName = (c: Value) => host.registeredName(c);
+  const typedName = (c: Value) => set.classes.registeredName(c);
   /**
    * `v` written, and `take` given it; what a script's toString threw as an
    * XML was written is thrown then.
@@ -392,7 +405,7 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
     }
 
     if (url === undefined || url === null) {
-      remoting.open(self, "local", url === null ? "null" : undefined);
+      remoting.open(self, set, "local", url === null ? "null" : undefined);
       return true;
     }
 
@@ -402,9 +415,9 @@ export function netConnectionClass(host: NetConnectionHost, remoting: Remoting):
     }
 
     if (/^https?:\/\//i.test(text)) {
-      remoting.open(self, "remoting", text, text);
+      remoting.open(self, set, "remoting", text, text);
     } else {
-      remoting.open(self, /^rtm(p[a-z]*|fp):/i.test(text) ? "rtmp" : "other", text);
+      remoting.open(self, set, /^rtm(p[a-z]*|fp):/i.test(text) ? "rtmp" : "other", text);
     }
 
     return true;

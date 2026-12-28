@@ -61,6 +61,9 @@ pub const BlockEmitter = struct {
     /// this: a DefineFunction2's count, 0 for any other region, whose
     /// registers are the four global ones.
     registers: u8 = 0,
+    /// The ConstantPool action whose pool the region being written most
+    /// likely starts with: a function's, the one of the code that defined it.
+    pool_before: ?u32 = null,
     /// The block being written.
     k: u32 = 0,
     /// Whether the region has a With or a Try: without, it is written as before.
@@ -186,6 +189,7 @@ pub const BlockEmitter = struct {
     fn writeRegion(self: *BlockEmitter, region: *const Region) Error!void {
         const out = self.out;
         self.registers = 0;
+        self.pool_before = if (region.opener) |opener| self.actions.get(opener).operands.function.pool else null;
         self.in_unit = region.kind == .unit;
         self.five = if (region.kind == .function) self.version < 5 else self.in_unit and self.unit_five;
         if (region.kind != .function) {
@@ -247,6 +251,14 @@ pub const BlockEmitter = struct {
         }
     }
 
+    /// The ConstantPool action that most likely set the pool where it is `pool`.
+    pub fn likelyPool(self: *const BlockEmitter, pool: Pool) ?u32 {
+        return switch (pool) {
+            .known => |at| at,
+            .unknown, .unreached => self.pool_before,
+        };
+    }
+
     /// Block `k` of the region, which starts with pool `pool`.
     fn code(self: *BlockEmitter, region: *const Region, entry: Pool) Error!void {
         const out = self.out;
@@ -258,7 +270,7 @@ pub const BlockEmitter = struct {
         // they come off with it (adl); a Try's handlers go over them once they are off.
         var late = self.holds and self.late.items[k];
         const indices = region.blockActions(k);
-        for (indices) |index| {
+        for (indices, 1..) |index, following| {
             const action = self.actions.get(index);
             if (late and action.ok()) {
                 if (action.op == .@"try") {
@@ -269,7 +281,15 @@ pub const BlockEmitter = struct {
                 }
             }
 
-            try actions.writeAction(self, region, action, pool);
+            if (following < indices.len and actions.readsForScroll(self, action, self.actions.get(indices[following]), pool)) {
+                try actions.readForScroll(self, action);
+            } else {
+                try actions.writeAction(self, region, action, pool);
+            }
+            if (action.ok() and action.operands == .function) {
+                action.operands.function.pool = self.likelyPool(pool);
+            }
+
             pool = pool_.poolAfter(&self.actions, index, pool);
             if (late) {
                 try control.scopes(self, k);
@@ -493,6 +513,34 @@ test "a known constant pool's strings are the pushes' literals" {
         \\st.push("b");
         \\V.trace(cx, undefined);
         \\V.trace(cx, st.pop());
+        \\return;
+        \\}]
+    );
+}
+
+test "a read whose scroll is asked for next notes the text field its value is of" {
+    // ConstantPool "m", "maxScroll"; Push 0; GetVariable; Push 1; GetMember; Pop;
+    // DefineFunction () { Push 0; GetVariable; Push 1; GetMember; Pop; Push 0; GetVariable; Pop }
+    const read = [_]u8{ 0x96, 2, 0, 8, 0, 0x1c, 0x96, 2, 0, 8, 1, 0x4e, 0x17 };
+    const plain = [_]u8{ 0x96, 2, 0, 8, 0, 0x1c, 0x17 };
+    const block = [_]u8{ 0x88, 14, 0, 2, 0, 'm', 0, 'm', 'a', 'x', 'S', 'c', 'r', 'o', 'l', 'l', 0 } ++ read ++
+        [_]u8{ 0x9b, 5, 0, 0, 0, 0, read.len + plain.len, 0 } ++ read ++ plain;
+    try expectBlock(&block, 6,
+        \\[function (cx) {
+        \\const st = cx.st;
+        \\V.constantPool(cx, ["m", "maxScroll"]);
+        \\st.push(V.getTextVariable(cx, "m"));
+        \\st.push(V.getMember(cx, "maxScroll", st.pop()));
+        \\st.pop();
+        \\V.defineFunction(cx, 1, "", []);
+        \\return;
+        \\}, function (cx, self, args) {
+        \\const st = cx.st;
+        \\st.push(V.getTextVariable(cx, cx.pool[0]));
+        \\st.push(V.getMember(cx, cx.pool[1], st.pop()));
+        \\st.pop();
+        \\st.push(V.getVariable(cx, cx.pool[0]));
+        \\st.pop();
         \\return;
         \\}]
     );

@@ -10,13 +10,16 @@ import {
 import { Reader, Writer } from "../amf.js";
 import { MessageClasses } from "../amf-classes.js";
 import type { Avm1 } from "../avm1.js";
+import type { Builtins } from "../builtins.js";
 import type { Thrown } from "./XMLNode.js";
 
 type Obj = avm1.Avm1Object;
 
-export function localConnectionClass(movie: Avm1): avm1.Avm1Function {
-  const realm = movie.realm;
-  const states = new WeakMap<Obj, LocalEndpoint>();
+/** Each connection's end, whichever set of builtins made it. */
+const states = new WeakMap<Obj, LocalEndpoint>();
+
+export function localConnectionClass(set: Builtins, movie: Avm1): avm1.Avm1Function {
+  const { realm } = set;
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -50,7 +53,7 @@ export function localConnectionClass(movie: Avm1): avm1.Avm1Function {
         },
         receive: (method, message) => {
           const bytes = message.encoding === 0 ? message.bytes : message.legacy();
-          const classes = new MessageClasses(movie);
+          const classes = new MessageClasses(set, movie);
           const args = new Reader(
             bytes,
             realm,
@@ -101,7 +104,7 @@ export function localConnectionClass(movie: Avm1): avm1.Avm1Function {
     let bytes: Uint8Array<ArrayBuffer>;
     try {
       const writer = new Writer(
-        (c) => movie.registeredName(c),
+        (c) => set.classes.registeredName(c),
         v,
         null,
         {

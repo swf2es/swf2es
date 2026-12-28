@@ -264,6 +264,25 @@ function variable(cx: Variables, name: string, version: number, found: boolean):
   return resolve(cx, name, version);
 }
 
+/** The object, and its property, that getVariable reads `name` of, null for none. */
+export function variablePlace(
+  cx: Variables,
+  name: string,
+  version: number,
+): [Avm1Object, string] | null {
+  const separator = lastSeparator(name, version);
+  const path = separator < 0 ? null : name.slice(0, separator);
+  const property = name.slice(separator + 1);
+  for (let s: Scope | null = cx.scope; s !== null; s = s.parent) {
+    const object = path === null ? s.object : targetPath(cx, s.object, path, true, true, version);
+    if (object !== null && has(object, property, version)) {
+      return [object, property];
+    }
+  }
+
+  return null;
+}
+
 /**
  * SetVariable: a path's object takes the name, the first a scope resolves
  * it to; a name without one is set where the scope chain has it, else on

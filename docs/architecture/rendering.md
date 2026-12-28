@@ -490,19 +490,62 @@ drawing, the extent of its paths, curves at their true extremes, with
 the lines' half widths and square caps for the bounds with lines, each
 width a whole number of pixels as Flash rounds it for scripts, half to
 even, so that a hairline adds nothing (adl and Flash Player 32); for a
-container, the union of its children's bounds, each through the child's
-matrix, with its own drawing's. `width` and `height` are the bounds
-through the object's own matrix, in its parent's space, or what that
-would be for one with no parent, so a turned square is wider than its
-side and a scaled shape never added is as wide as its scale makes it
-(the `draws` case); setting one scales the
-object so that the bounds come to the value, and leaves it when the
-bounds have no extent to scale, as Flash. `getBounds(target)` and
-`getRect(target)` take the bounds through the matrices up to the stage
-and back down into the target's, or stay in the object's own for null.
+container, the box around all it holds.
 
-What is reported is in twips, as Flash keeps positions: a turned square
-of side 50 is 61.25 wide, not 61.237 (the `draws` case). Flash's bounds
+Which box that is depends on what asks, as Flash measures in three ways
+(Flash Player 32 and adl, AS3 and AVM1 from SWF 8 alike; every line of
+some 60,000 of random trees of moved, scaled, turned and skewed objects):
+
+- An object's bounds in its own space (`getBounds` of itself, or of null in
+  AS3) and its `width` and `height` join the corners of each Shape, drawing,
+  bitmap or text in it, taken through its whole matrix, up to the object
+  for the one and through the object's own matrix too for the other
+  (`joinHeld`). So a square turned 45° in a Sprite turned back is as wide as
+  itself again, and a turned square is wider than its side, one never added
+  to a list as well (the `draws` case).
+- `getBounds` and `getRect` in another object's space, the parent's too,
+  take the four corners of the box in the object's own space to the stage,
+  and from there through the target's inverse (`boxIn`): the box of a box,
+  but of one alone, however deep the object is. That Sprite's `getBounds` of
+  its parent is wider than its `width`. A target scaled to nothing leaves
+  the corners on the stage.
+- `transform.pixelBounds` takes those four corners through the matrix the
+  renderer draws by, which is made from the stage down in quarters of a
+  pixel, halves at medium quality and wholes at low, each place on the way
+  rounded to one (`toUnitsInto`). Its corner is cut to a whole pixel
+  toward 0 and its size goes out to whole pixels on its own. For a Bitmap, a
+  Video, a TextField, a static text and a SWF's own Shape, AS3 has a point
+  at the object's origin. `transform.concatenatedMatrix` is that matrix,
+  so its place is in quarters of a pixel too.
+
+A `width` or `height` set scales the object so that the bounds come to the
+value ([Scale and rotation](#scale-and-rotation)). An object with nothing in
+it is 0 by 0 at its own origin, and in another's space a point some 6.7
+million pixels off, taken through the matrices as any.
+
+A container keeps the boxes it was last asked for, four at the most, each by
+the scales and skews it was taken through, whose place moves a box by whole
+twips and so is added after (`HeldBox`). They stand until something in the
+container changes (`pickChangedAt`): a `width` read again costs nothing
+however much is in the clip, and after one part has moved, the other parts'
+boxes are joined, not gone through. The parts keep theirs from the second
+time the same box is asked for, at every depth at once. The first time their
+leaves are gone through and nothing is kept below the container asked, as a
+clip that turns is at scales and skews that may never return, and all in it
+with it; for the same reason a part that has turned, scaled or faded since the
+last time only has its matrix noted, two at the most, and keeps its box once it
+is found at one of them again. A box's sides down follow from the
+matrix's `b` and `d` alone, so a run of `width` sets of an unturned object
+finds its height kept. What holds a 3D object keeps none, as its plane follows
+what is above. `testChecks` compares each box kept with one made anew.
+
+What is reported is in twips, as Flash keeps positions, each corner rounded
+to one after every matrix, a half to even, and the matrices are single
+floats with whole twips for their place (`twips.ts`): a turned square
+of side 50 is 61.25 wide, not 61.237 (the `draws` case). Flash Player's
+32-bit projector rounds a sum of two products once where the 64-bit Flash,
+whose arithmetic the player has, rounds each product first; that is a twip
+in one of some 700 of those lines. Flash's bounds
 of a line come out about half a pixel wider than its geometry with its
 half width, by a rule not known yet, so the case reports its drawing's
 `getRect`, which has the lines' paths without their widths. `scaleX`,
@@ -599,13 +642,14 @@ cases in node, `pnpm test:checked`), and
 
 Not reproduced: what a scaled object with a `scrollRect` shows is moved in
 Flash by whole pixels of the stage, so what is in one is up to a pixel
-off; a line under a pixel wide is hit with half a pixel around it, where
+off: the scroll's shift, taken to the stage, is rounded to a quarter of a
+pixel, a half to the even one, and that then up to a whole pixel (`ceil`;
+adl, all 240 shifts of one scrolled object at high quality, turned and
+skewed ones too); a line under a pixel wide is hit with half a pixel around it, where
 Flash tells which pixel it colours; and what is in a 3D object is
-hit in Flash at the stage's origin alone. `width`, `height` and
-`getBounds` still box a turned child's box again, where Flash joins the
-corners for them too. The corpus's `displayobject_getrect`,
-`_hittestpoint`, `_hittestpoint_root` and `_hittestobject` are the
-reference, with the `draws` case.
+hit in Flash at the stage's origin alone. The corpus's
+`displayobject_getrect`, `_hittestpoint`, `_hittestpoint_root` and
+`_hittestobject` are the reference, with the `draws` case.
 
 A MorphShape (a shape tween) is drawn at its ratio, but what scripts are
 told of its bounds is its start's, the rectangles DefineMorphShape
@@ -740,11 +784,13 @@ where `b` and `c` are 0 and `a` or `d` is 1, its `a` and `d` for scales:
 length counts as turned by 90 degrees, which a placed matrix's `rotation`
 reads too. In SWF 8 `transform.matrix` leaves the scales and the rotation as
 they were, and the next of them set to another value makes the matrix from
-those (Flash Player 32 for all of it).
+those (Flash Player 32 for all of it). Scales are kept in percent, which
+AS3 reads divided again: `scaleX` set to a third reads 0.33333333333333326,
+and that set again changes nothing.
 
-A `width` or a `height` set sets both scales (`scalesForSize`): the bounds
-of the object's own content through its rotation and skew alone, their
-corners in whole twips, are the base, and each side's scale is its size
+A `width` or a `height` set sets both scales (`scalesForSize`): the box
+around all the object holds, taken through its rotation and skew alone as
+its `width` is through its matrix, is the base, and each side's scale is its size
 over its base, the set side's the value, the other's what it measures now.
 So a height set turns a mirrored object back, and a width set on content of
 no height leaves a `scaleY` of 0. A negative value changes nothing (the
@@ -850,8 +896,9 @@ matrix is not drawn. Each of these setters is a touch. A `PerspectiveProjection`
 one a transform gives reads and writes its object's, as Flash's does,
 which keeps the field of view in radians, the stage's 500 wide and the
 others' as wide as the stage; the stage and each SWF's root always have
-one, back to their defaults when set to null. `transform.pixelBounds` is
-the bounds on the stage out to whole pixels.
+one, back to their defaults when set to null.
+`transform.pixelBounds` is under
+[Bounds and hit tests](#bounds-and-hit-tests).
 
 ## 3D display objects
 

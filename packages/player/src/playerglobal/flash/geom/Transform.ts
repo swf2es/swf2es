@@ -6,14 +6,9 @@
 import type { Matrix as Linear } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { coefficient } from "../../../bitmap/ops.js";
-import { bounds, boundsIn, toStage, unscrolledOnStage } from "../../../display/bounds.js";
-import {
-  type DisplayObject,
-  ShapeObject,
-  TextObject,
-  TRANSFORM,
-} from "../../../display/display.js";
-import { apply, concat, type Rect } from "../../../display/geometry.js";
+import { bounds, boxIn, ownTwips, pixelBox } from "../../../display/bounds.js";
+import { Container, type DisplayObject, TRANSFORM } from "../../../display/display.js";
+import { concat } from "../../../display/geometry.js";
 import {
   determinant3D,
   identity3D,
@@ -21,6 +16,7 @@ import {
   multiply3D,
   type Raw,
 } from "../../../display/matrix3d.js";
+import { unitsAt, unitsMatrix } from "../../../display/twips.js";
 import type { Scripting } from "../../../scripting.js";
 import { alwaysProjects, projectionFrom, projectionObject } from "./PerspectiveProjection.js";
 
@@ -64,24 +60,6 @@ function matrixObject(s: Scripting, m: Linear): AsObject {
     m.tx,
     m.ty,
   ) as AsObject;
-}
-
-/** Scale from local pixels into the quality-dependent raster space Flash reports off stage. */
-function offstageScale(quality: string): number {
-  switch (quality) {
-    case "LOW":
-      return 20;
-    case "MEDIUM":
-      return 10;
-    case "8X8":
-    case "8X8LINEAR":
-      return 2.5;
-    case "16X16":
-    case "16X16LINEAR":
-      return 1.25;
-    default:
-      return 5;
-  }
 }
 
 /** Flash multiplies float32 local twips into a signed raster coordinate before sampling it. */
@@ -192,8 +170,9 @@ export function transformNatives(s: Scripting): avm2.Natives {
   /** Each 3D object's own Matrix3D, while it shares the object's matrix (`matrix3D`). */
   const bound = new WeakMap<DisplayObject, AsObject>();
 
-  const detachedScale = (root: DisplayObject): number =>
-    offstageScale(s.air && root !== s.stage ? s.lifecycle.detachedQuality(root) : s.quality);
+  /** The renderer's units a pixel off the stage, for what is under `root`. */
+  const detachedUnits = (root: DisplayObject): number =>
+    unitsAt(s.air && root !== s.stage ? s.lifecycle.detachedQuality(root) : s.quality);
 
   class TransformNatives {
     declare $display: DisplayObject;
@@ -243,18 +222,16 @@ export function transformNatives(s: Scripting): avm2.Natives {
         return null;
       }
 
-      let m = d.matrix;
       let root = d;
       let p = d.parent;
       for (; p && p !== s.stage && !p.space; p = p.parent) {
         root = p;
-        m = concat(m, p.placed);
       }
 
       if (!p) {
         // With no stage ancestor (including the Stage itself), Flash reports
         // the object's own matrix in raster samples, ignoring detached parents.
-        const scale = detachedScale(root);
+        const scale = 20 / detachedUnits(root);
         const local = d.matrix;
         return matrixObject(s, {
           a: Math.fround(Math.fround(local.a) * scale),
@@ -266,7 +243,16 @@ export function transformNatives(s: Scripting): avm2.Natives {
         });
       }
 
-      const r = p.space ? bounds(p, true) : null;
+      if (p === s.stage) {
+        return matrixObject(s, unitsMatrix(d, s.stage, unitsAt(s.quality)));
+      }
+
+      let m = d.matrix;
+      for (let o = d.parent; o && o !== p; o = o.parent) {
+        m = concat(m, o.placed);
+      }
+
+      const r = bounds(p, true);
       if (r) {
         m = { ...m, tx: m.tx + 2 - Math.floor(r.xMin), ty: m.ty + 2 - Math.floor(r.yMin) };
       }
@@ -401,48 +387,39 @@ export function transformNatives(s: Scripting): avm2.Natives {
     }
 
     /**
-     * The bounds on the stage, out to whole pixels. A Shape or MorphShape
-     * from the SWF has none, an empty box at its origin, in adl (the
-     * `morph-bounds` case); one a script draws in, its drawing's.
+     * The bounds on the stage, or, off it, by the object's own matrix alone, in the renderer's
+     * whole pixels (pixelBox). Flash has a box of no size at its origin for a TextField, a
+     * static text, a Bitmap, a Video and a Shape or MorphShape from the SWF (the `morph-bounds`
+     * case); one a script draws in has its drawing's.
      */
     get pixelBounds(): Value {
       const d = this.$display;
-      if (d instanceof TextObject && !d.space) {
-        // A detached flat field reports its registration point in raster samples.
-        // Asking for that point leaves a pending autoSize untouched.
-        let root: DisplayObject = d;
-        while (root.parent && !root.parent.space && root.parent !== s.stage) {
-          root = root.parent;
-        }
-
-        if (!root.parent) {
-          const scale = detachedScale(root);
-          return s.rt.construct(
-            s.rt.classNamed("flash.geom::Rectangle"),
-            Math.trunc(offstageTranslation(d.matrix.tx, scale)) || 0,
-            Math.trunc(offstageTranslation(d.matrix.ty, scale)) || 0,
-            0,
-            0,
-          );
-        }
+      let root = d;
+      let p: DisplayObject | null = d;
+      for (; p && p !== s.stage && !p.space; p = p.parent) {
+        root = p;
       }
 
-      let r: Rect;
-      if (d instanceof ShapeObject && !d.drawing) {
-        const [x, y] = apply(toStage(d, s.stage), 0, 0);
-        r = { xMin: x, yMin: y, xMax: x, yMax: y };
-      } else {
-        // A scrolled object's as without its scroll.
-        r =
-          (d.scroll && unscrolledOnStage(d, s.stage)) ?? boundsIn(d, s.stage, s.stage, true, true);
+      const rectangle = s.rt.classNamed("flash.geom::Rectangle");
+      const point = d.drawing === null && !(d instanceof Container);
+      if (p?.space) {
+        // Through a plane, the box's edges out to whole pixels.
+        const own = point ? null : ownTwips(d, true, false);
+        const r = boxIn(own ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 }, d, s.stage, s.stage);
+        const x = Math.ceil(r.xMin / 20) + 0;
+        const y = Math.ceil(r.yMin / 20) + 0;
+        return s.rt.construct(
+          rectangle,
+          x,
+          y,
+          Math.ceil(r.xMax / 20) - x,
+          Math.ceil(r.yMax / 20) - y,
+        );
       }
 
-      // Math.ceil gives -0 for an edge just left of 0, which Flash reports as 0.
-      const x = Math.ceil(r.xMin) || 0;
-      const y = Math.ceil(r.yMin) || 0;
-      const right = Math.ceil(r.xMax);
-      const bottom = Math.ceil(r.yMax);
-      return s.rt.construct(s.rt.classNamed("flash.geom::Rectangle"), x, y, right - x, bottom - y);
+      const units = p === null ? detachedUnits(root) : unitsAt(s.quality);
+      const r = pixelBox(d, s.stage, units, p === null, point);
+      return s.rt.construct(rectangle, r.x, r.y, r.width, r.height);
     }
   }
 

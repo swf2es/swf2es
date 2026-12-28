@@ -42,14 +42,14 @@ export class PageListeners {
   private readonly entries = new WeakMap<avm1.Avm1Object, readonly Entry[]>();
 
   constructor(private readonly movie: Avm1) {
-    const { rt, realm } = movie;
+    const { rt } = movie;
     const callMethod = rt.callMethod;
     rt.callMethod = (cx, object, name, args, version, accept, event) => {
       const ended = callMethod.call(rt, cx, object, name, args, version, accept, event);
       this.tell(object, name, args);
       return ended;
     };
-    realm.called = (object, name, args) => this.tell(object, name, args);
+    rt.shared.called = (object, name, args) => this.tell(object, name, args);
   }
 
   /**

@@ -549,7 +549,10 @@ export class DisplayObject {
   metaData: Uint8Array | null = null;
   /** In an AVM1 movie, its AS2 face, a clip's, a button's or a text field's (avm1/avm1.ts); null otherwise. */
   avm1: avm1.Avm1Object | null = null;
-  /** The root of an AVM1 movie an AS3 Loader loaded: its other face, an AVM1Movie, is no InteractiveObject. */
+  /**
+   * The root of an AVM1 movie, the main SWF's, a level's or one an AS3
+   * Loader loaded: its other face there, an AVM1Movie, is no InteractiveObject.
+   */
   avm1Root = false;
   /** Set on the main root, each loaded SWF's root and each loaded Bitmap; null below. */
   loaderInfo: avm2.AsObject | null = null;
@@ -1043,8 +1046,10 @@ export class DisplayObject {
   /**
    * A scale or rotation set makes the whole matrix anew from the scales, the
    * rotation and the skew, as Flash does (`remake`); set to what it is, it
-   * leaves the matrix as it was. A NaN is reported back as set, as Flash
-   * reports it: a NaN scale zeroes its column, a NaN rotation counts as none.
+   * leaves the matrix as it was, compared in percent, in which Flash keeps
+   * scales, so that a scale read and set again leaves it too. A NaN is
+   * reported back as set, as Flash reports it: a NaN scale zeroes its column,
+   * a NaN rotation counts as none.
    */
   setScaleX(v: number): void {
     if (this.space) {
@@ -1052,7 +1057,7 @@ export class DisplayObject {
       return;
     }
 
-    if (v !== this.scaleX || this.unmade) {
+    if (v * 100 !== this.scaleX * 100 || this.unmade) {
       this._scaleX = v;
       this.remake();
     }
@@ -1064,7 +1069,7 @@ export class DisplayObject {
       return;
     }
 
-    if (v !== this.scaleY || this.unmade) {
+    if (v * 100 !== this.scaleY * 100 || this.unmade) {
       this._scaleY = v;
       this.remake();
     }
@@ -1288,9 +1293,11 @@ export class DisplayObject {
   /** Its name set, which a parent that keeps its children's names is told of (Container.names). */
   rename(name: string): void {
     const names = this.listed ? (this.parent?.names ?? null) : null;
+    const before = this.name;
     names?.take(this);
     this.name = name;
     names?.put(this);
+    names?.changed?.(before);
   }
 
   /**

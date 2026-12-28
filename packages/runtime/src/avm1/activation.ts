@@ -60,10 +60,12 @@ export class Activation implements LazyLocals {
   readonly g: Value[];
   /** What its Withs and Trys hold while control stays in their bodies (control.ts), the latest last. */
   held: Held[] | null = null;
+  /** The text fields of variables whose values are on the stack for their `scroll` (V.getTextVariable). */
+  texts: { height: number; field: Avm1Object }[] | null = null;
   /** What the region returns where control goes to its exit through a Try (control.ts). */
   ret: Value = undefined;
   /**
-   * The realm's count of removals as this last looked at its clip, which a
+   * The player's count of removals as this last looked at its clip, which a
    * call may have removed only where the count moved on; none at first.
    */
   removals: number;
@@ -97,7 +99,7 @@ export class Activation implements LazyLocals {
     public clip: Avm1Object,
   ) {
     this.target = base;
-    this.g = realm.registers;
+    this.g = realm.shared.registers;
     this.removals = -1;
   }
 

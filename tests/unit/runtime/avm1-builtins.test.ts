@@ -22,7 +22,7 @@ import {
 const rt = new Runtime();
 const lines: string[] = [];
 const host: Host = { trace: (text) => lines.push(text), play() {}, stop() {}, halt() {} };
-rt.realm.current = rt.activation([], [], {}, rt.newObject(), host);
+rt.shared.current = rt.activation([], [], {}, rt.newObject(), host);
 
 function frame(version: number) {
   const cx = rt.activation([], [], {}, rt.newObject(), host);
@@ -152,13 +152,13 @@ test("Extends gives a prototype without its own constructor, and ImplementsOp co
   ]);
 });
 
-test("AVM1 array natives charge realm.budget and time out on huge sparse arrays", () => {
+test("AVM1 array natives charge the budget and time out on huge sparse arrays", () => {
   const timed = new Runtime();
   const cx = timed.activation([], [], {}, timed.newObject(), host);
-  timed.realm.current = cx;
-  timed.realm.clock = () => 100;
-  timed.realm.deadline = 50;
-  timed.realm.budget = 5;
+  timed.shared.current = cx;
+  timed.shared.clock = () => 100;
+  timed.shared.deadline = 50;
+  timed.shared.budget = 5;
   const sparse = timed.realm.newArray([], 7);
   sparse.add("length", 1_000_000, 0);
   const V = timed.version(7);

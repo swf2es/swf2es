@@ -133,8 +133,7 @@ export class Avm1Printing {
     return undefined;
   }
 
-  printJobClass(): avm1.Avm1Object {
-    const realm = this.movie.realm;
+  printJobClass(realm: avm1.Realm): avm1.Avm1Object {
     const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE;
     // Flash's prototype has its constructor before its __proto__, which SWF 7
     // on sees: up to 6 it inherits nothing, not even toString (adl).

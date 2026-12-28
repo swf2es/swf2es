@@ -144,6 +144,8 @@ export interface Host {
   level?(level: number): Value;
   parent?(clip: object, version: number): Value;
   child?(clip: object, name: string, version: number): Value;
+  /** The AVM1 object of the text field last bound to `d`'s variable `name`, null for none. */
+  boundField?(d: Target, name: string, version: number): Avm1Object | null;
   /** The display object whose AVM1 object `object` is, where it is one's. */
   clipOf?(object: object): Target | undefined;
   /** The AVM1 object of `target`. */
@@ -173,7 +175,8 @@ export interface Host {
   stopDrag?(): void;
   /**
    * A function of the SWF's that code called by CallFunction or
-   * CallMethod returned: Flash runs the initialize events queued by then.
+   * CallMethod, or a constructor by `new`, returned: Flash runs the
+   * initialize events queued by then, where that code is in no function.
    */
   returned?(): void;
   /** ToggleQuality: the stage's quality from high or best to low, or back. */
