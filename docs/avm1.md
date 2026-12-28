@@ -745,9 +745,9 @@ version 7. The two are separate. What a script puts on `_global`,
 own set only, and a class made by one is not known by name to the other,
 though each can use the objects it is handed. Both live as long as the
 player: when level 0 loads a SWF of the other kind and then one of the
-first kind again, that one finds its `_global` as it was. Flash Player 32
-traced all of this section, and
-`tests/unit/player/avm1/builtins.test.ts` holds it.
+first kind again, that one finds its `_global` as it was. The rules below
+are what Flash Player 32 traced, but where one says otherwise, and
+`tests/unit/player/avm1/builtins.test.ts` holds them.
 
 A set is a `Realm` of the runtime (`runtime/src/avm1/realm.ts`) with the
 player's classes on it (`Builtins`, `player/src/avm1/builtins.ts`). What
