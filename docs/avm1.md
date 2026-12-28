@@ -2335,7 +2335,7 @@ of that name, then its prototypes. What a path finds changes with a child
 put, taken, renamed or moved as well, which its parent's `ChildNames`
 (`paths.ts`) are told of anyway: they tell the hooks in turn (`changed`),
 null where there are none, and `Avm1.made` does once a clip has its object. A
-level counts as a child of the stage. A hook on a path leaves what the path
+level has no name and counts as a child "" of the stage. A hook on a path leaves what the path
 led to before, where a class's hook keeps the last class's instances. A
 variable on the path that refers to a clip is followed as it is set, not as
 the clip it refers to is made again.

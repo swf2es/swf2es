@@ -19,6 +19,8 @@ import {
   type NodePlayOptions,
   playInNode,
 } from "@swf2es/player-hosts/node-play";
+import { PageHooks } from "../../../packages/player/dist/avm1/hooks.js";
+import type { FetchHost } from "../../../packages/player/dist/hosts.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import * as w from "../../swf-writer.ts";
 import { actions, files } from "../player/avm1/network.ts";
@@ -347,6 +349,59 @@ test("a path's hook runs in each call ActionScript makes by it, whatever changed
   }
 
   assert.ok(called > 1000, `${called} calls`);
+});
+
+test("a change makes the hooks look again that go by its name, and no other", async (t) => {
+  const looks = t.mock.method(PageHooks.prototype as unknown as { settle(): void }, "settle").mock;
+  const since = () => {
+    const n = looks.callCount();
+    looks.resetCalls();
+    return n;
+  };
+  const names = Array.from({ length: 400 }, (_, i) => `f${i}`);
+  const all = (on: string) => names.map((name) => `${on}.${name} = function() {};`).join("");
+  const shape = w.shape({
+    id: 1,
+    bounds: [0, 200, 0, 200],
+    fills: [0xff0000],
+    paths: [{ fill1: 1, commands: [{ move: [0, 0] }, { line: [200, 0] }, { line: [200, 200] }] }],
+  });
+  const depths = Array.from({ length: 60 }, (_, i) => i + 1);
+  const { play, movie } = await run(
+    swfOf([
+      `this.createEmptyMovieClip("box", 100); ${all("box")}
+       _global.Hero = function() {}; ${all("Hero.prototype")}`,
+      [shape, ...depths.map((depth) => w.place({ depth, character: 1 }))],
+      depths.map((depth) => w.remove(depth)),
+      `this.other = {}; box.other = 1; Hero.prototype.other = 1; Hero.other = 1;
+       this.createEmptyMovieClip("near", 101); box.createEmptyMovieClip("inner", 1);
+       near.swapDepths(box); near.removeMovieClip();`,
+      "box.f7 = function() {};",
+      "Hero.prototype.f7 = function() {};",
+      'box.removeMovieClip(); this.createEmptyMovieClip("box", 1);',
+    ]),
+    (m) => {
+      for (const name of names) {
+        m.hook("_root.box", name, (call) => call.original());
+        m.hook("Hero", name, (call) => call.original());
+      }
+    },
+  );
+  assert.deepEqual(movie.unattachedHooks(), []);
+  // Each as it is added, as its function comes, and a few times as the clip and the class do.
+  const first = since();
+  assert.ok(first <= 6 * 2 * names.length, `${first} looks in the first frame`);
+
+  const counts: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    await play.step();
+    counts.push(since());
+  }
+
+  const remade = counts.pop() as number;
+  assert.deepEqual(counts, [0, 0, 0, 1, 1]);
+  assert.ok(remade >= names.length && remade <= 5 * names.length, `${remade} looks for the clip`);
+  play.stop();
 });
 
 test("a hook on a path follows a movie loaded into the clip, which keeps its identity", async () => {

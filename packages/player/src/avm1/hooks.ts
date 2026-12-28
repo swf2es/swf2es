@@ -34,8 +34,13 @@ export interface HookTarget {
   readonly from?: StoredPath | null;
 }
 
+/** The names looked up on each object and among each clip's children, folded. */
+type Names = ReadonlyMap<Obj | Container, ReadonlySet<string>>;
+
 /** One hook, its call null once the page removed it. Its root holds it, or the movie, and all else weakly. */
 interface Hook extends HookTarget {
+  /** What all else holds it by. */
+  readonly ref: WeakRef<Hook>;
   /** The object whose function it is on now, null where the path leads to none. */
   target: Obj | null;
   /** The targets before, once there is another: a class made anew leaves the instances of the last. */
@@ -49,8 +54,8 @@ interface Hook extends HookTarget {
   current: avm1.ScriptFunction | null;
   /** Whether that is the target's own, not one it inherits. */
   own: boolean;
-  /** The objects the path and the name were looked up on, and the clips whose children the path was. */
-  through: ReadonlySet<Obj | Container>;
+  /** What its look found the function, or none, by: it looks again as one of them changes. */
+  through: Names;
   /** The `this` of each of its calls running. */
   readonly running: Value[];
   /** Called once the page removed it. */
@@ -64,12 +69,16 @@ interface Found extends Pick<Hook, "target" | "own" | "through"> {
   readonly fn: Value;
 }
 
-/** The hooks that look a name up on an object, and what the object asks of each property set on it. */
+/** The hooks that look a name up on an object or among a clip's children, by that name. */
 interface Followed {
-  hooks: readonly WeakRef<Hook>[];
-  /** The names a change of which they look up again for, folded: one too many does no harm. */
-  names: ReadonlySet<string>;
+  readonly names: Map<string, Set<WeakRef<Hook>>>;
+  /** How many there are, a hook once for each name of its, and how many before those gone are left out. */
+  size: number;
+  limit: number;
 }
+
+/** A hook that follows nothing, new or removed. */
+const NOTHING: Names = new Map();
 
 /** One call of a hooked function. */
 interface Call {
@@ -83,15 +92,25 @@ interface Call {
 
 const script = avm1.ScriptFunction.prototype;
 
+/** `name` was looked up on `o`, or among its children. */
+function looked(through: Map<Obj | Container, Set<string>>, o: Obj | Container, name: string) {
+  const names = through.get(o);
+  if (names === undefined) {
+    through.set(o, new Set([name]));
+  } else {
+    names.add(name);
+  }
+}
+
 /** Run the function itself. */
 const run = ({ fn, self, version, depth, on }: Call, args: Value[]): Value =>
   script.call.call(fn, self, args, version, depth, on);
 
 export class PageHooks {
   /** By root, weakly: a hook goes with a clip nothing else holds. */
-  private readonly hooks = new WeakMap<Obj, Hook[]>();
+  private readonly hooks = new WeakMap<Obj, Set<Hook>>();
   /** Those of no root, which stay as long as the movie. */
-  private named: Hook[] = [];
+  private readonly named = new Set<Hook>();
   /** What is on each function, replaced as it changes: a call goes on through what it found. */
   private readonly attached = new WeakMap<avm1.ScriptFunction, readonly WeakRef<Hook>[]>();
   /** The hooks that look a name up on or through each object, or among a clip's children. */
@@ -134,6 +153,9 @@ export class PageHooks {
 
     const order = this.order++;
     const hook: Hook = {
+      get ref() {
+        return ref;
+      },
       root,
       path,
       from,
@@ -145,17 +167,16 @@ export class PageHooks {
       call,
       current: null,
       own: false,
-      through: new Set(),
+      through: NOTHING,
       running: [],
       stopped: () => this.removed(hook),
       attached,
     };
-    const held = root === null ? this.named : (this.hooks.get(root) ?? []);
-    const live = [...held.filter((h) => h.call !== null), hook];
-    if (root === null) {
-      this.named = live;
-    } else {
-      this.hooks.set(root, live);
+    const ref = new WeakRef(hook);
+    const held = root === null ? this.named : (this.hooks.get(root) ?? new Set());
+    held.add(hook);
+    if (root !== null) {
+      this.hooks.set(root, held);
     }
 
     this.settle(hook);
@@ -165,15 +186,14 @@ export class PageHooks {
   /** Those of no root look again, as their names may start elsewhere now. */
   again(): void {
     for (const hook of this.named) {
-      if (hook.call !== null) {
-        this.settle(hook);
-      }
+      this.settle(hook);
     }
   }
 
   /** Leave what a hook the page removed was on as it was, where it was the last on it. */
   private removed(hook: Hook): void {
-    this.unfollow(hook);
+    (hook.root === null ? this.named : this.hooks.get(hook.root))?.delete(hook);
+    this.follow(hook, NOTHING);
     if (hook.current !== null) {
       this.prune(hook.current, this.attached.get(hook.current) ?? []);
     }
@@ -187,10 +207,10 @@ export class PageHooks {
    */
   private find({ root, path, from }: HookTarget, name: string, slot: Slot): Found {
     const { movie } = this;
-    const through = new Set<Obj | Container>();
+    const through = new Map<Obj | Container, Set<string>>();
     if (typeof from?.level === "number") {
-      // A level comes and goes as a child of the stage does.
-      through.add(movie.root.parent as Container);
+      // A level comes and goes as a child of the stage does, and has no name.
+      looked(through, movie.root.parent as Container, "");
     }
 
     let nearest: Found = { target: null, fn: undefined, own: false, through };
@@ -212,31 +232,38 @@ export class PageHooks {
     { path, from }: Pick<HookTarget, "path" | "from">,
     name: string,
     slot: Slot,
-    through: Set<Obj | Container>,
+    through: Map<Obj | Container, Set<string>>,
   ): Found {
-    const { movie } = this;
-    let target: Obj | null = start;
-    for (const step of path) {
-      const { value, looked } = look(movie, target, step, "value", !!from);
-      for (const o of looked) {
-        through.add(o);
-        if (from && o.display?.target instanceof Container) {
-          through.add(o.display.target);
+    // What `on` has under a name, and what of it could come to be another.
+    const at = (on: Obj, key: string, of: Slot, children: boolean) => {
+      const found = look(this.movie, on, key, of, children);
+      const folded = avm1.fold(key);
+      for (const o of found.looked) {
+        looked(through, o, folded);
+        if (children && o.display?.target instanceof Container) {
+          looked(through, o.display.target, folded);
+        }
+
+        // The one that has it, the last, hides what its own prototype has.
+        if (found.value === undefined || o !== found.looked[found.looked.length - 1]) {
+          looked(through, o, "__proto__");
         }
       }
 
+      return found;
+    };
+
+    let target: Obj | null = start;
+    for (const step of path) {
+      const { value } = at(target, step, "value", !!from);
       target = from ? reached(value) : value instanceof avm1.Avm1Object ? value : null;
       if (target === null) {
         return { target, fn: undefined, own: false, through };
       }
     }
 
-    const { value: fn, looked } = look(movie, target, name, slot);
-    for (const o of looked) {
-      through.add(o);
-    }
-
-    return { target, fn, own: looked.length === 1, through };
+    const { value: fn, looked: on } = at(target, name, slot, false);
+    return { target, fn, own: on.length === 1, through };
   }
 
   /** Put `hook` on the function its name gives now, and follow what could change it. */
@@ -251,13 +278,7 @@ export class PageHooks {
       hook.target = target;
     }
 
-    this.unfollow(hook);
-    hook.through = through;
-    for (const o of through) {
-      const hooks = [...(this.followed.get(o)?.hooks ?? []), new WeakRef(hook)];
-      this.watch(o, hooks);
-    }
-
+    this.follow(hook, through);
     hook.current = fn instanceof avm1.ScriptFunction ? fn : null;
     hook.own = own;
     if (hook.current !== null) {
@@ -267,70 +288,100 @@ export class PageHooks {
     }
   }
 
-  private unfollow(hook: Hook): void {
-    for (const o of hook.through) {
-      const hooks = this.followed.get(o)?.hooks ?? [];
-      this.watch(
-        o,
-        hooks.filter((ref) => ref.deref() !== hook),
-      );
+  /** `hook` told of changes to `through`, and no longer to what it followed before and that leaves out. */
+  private follow(hook: Hook, through: Names): void {
+    const before = hook.through;
+    hook.through = through;
+    for (const [o, names] of through) {
+      const had = before.get(o);
+      for (const name of names) {
+        if (!had?.has(name)) {
+          this.watch(o, name, hook.ref);
+        }
+      }
     }
 
-    hook.through = new Set();
+    for (const [o, names] of before) {
+      const has = through.get(o);
+      for (const name of names) {
+        if (!has?.has(name)) {
+          this.unwatch(o, name, hook.ref);
+        }
+      }
+    }
   }
 
-  /**
-   * `hooks`, those left of them, told of what is set on `o`, or of a clip's
-   * children: with none, sets go as they did.
-   */
-  private watch(o: Obj | Container, hooks: readonly WeakRef<Hook>[]): void {
-    const live = hooks.filter((ref) => ref.deref()?.call);
-    if (live.length === 0) {
-      this.followed.delete(o);
-      if (o instanceof Container) {
-        if (o.names !== null) {
-          o.names.changed = null;
+  private watch(o: Obj | Container, name: string, ref: WeakRef<Hook>): void {
+    let followed = this.followed.get(o);
+    if (followed === undefined) {
+      followed = { names: new Map(), size: 0, limit: 64 };
+      this.tell(o, followed);
+    } else if (followed.size >= followed.limit) {
+      // Those of clips gone since, which nothing unfollows: a class's prototype would keep them all.
+      this.sweep(followed);
+    }
+
+    const refs = followed.names.get(name);
+    if (refs === undefined) {
+      followed.names.set(name, new Set([ref]));
+    } else {
+      refs.add(ref);
+    }
+
+    followed.size++;
+  }
+
+  private sweep(followed: Followed): void {
+    followed.size = 0;
+    for (const [name, refs] of followed.names) {
+      for (const ref of refs) {
+        if (ref.deref() === undefined) {
+          refs.delete(ref);
         }
-      } else if (o.watchers?.length) {
-        o.watchers.changed = undefined;
-      } else {
-        o.watchers = null;
       }
 
+      followed.size += refs.size;
+      if (refs.size === 0) {
+        followed.names.delete(name);
+      }
+    }
+
+    followed.limit = 2 * followed.size + 64;
+  }
+
+  private unwatch(o: Obj | Container, name: string, ref: WeakRef<Hook>): void {
+    const followed = this.followed.get(o);
+    const refs = followed?.names.get(name);
+    if (followed === undefined || !refs?.delete(ref)) {
       return;
     }
 
-    // A level has no name.
-    const names = new Set(["__proto__", ""]);
-    for (const ref of live) {
-      const hook = ref.deref() as Hook;
-      for (const name of [...hook.path, hook.name]) {
-        names.add(avm1.fold(name));
-      }
+    followed.size--;
+    if (refs.size === 0) {
+      followed.names.delete(name);
     }
 
-    const followed = this.followed.get(o);
-    if (followed !== undefined) {
-      followed.hooks = live;
-      followed.names = names;
+    if (followed.names.size > 0) {
+      return;
+    }
+
+    // With none, sets go as they did.
+    this.followed.delete(o);
+    if (o instanceof Container) {
+      if (o.names !== null) {
+        o.names.changed = null;
+      }
+    } else if (o.watchers?.length) {
+      o.watchers.changed = undefined;
     } else {
-      this.tell(o, { hooks: live, names });
+      o.watchers = null;
     }
   }
 
-  /** `followed`'s hooks look again as a name of theirs changes. In a scope of its own, as `intercept`. */
+  /** `followed` told of what is set on `o`, or of a clip's children. In a scope of its own, as `intercept`. */
   private tell(o: Obj | Container, followed: Followed): void {
     this.followed.set(o, followed);
-    const changed = (name: string | null) => {
-      if (name === null || followed.names.has(avm1.fold(name))) {
-        for (const ref of followed.hooks) {
-          const hook = ref.deref();
-          if (hook?.call) {
-            this.settle(hook);
-          }
-        }
-      }
-    };
+    const changed = (name: string | null) => this.changed(followed, name);
     if (o instanceof Container) {
       namesOf(o, this.movie.version > 6).changed = changed;
     } else {
@@ -339,9 +390,30 @@ export class PageHooks {
     }
   }
 
+  /** The hooks that looked `name` up look again, or every one where it is null: other names cost them nothing. */
+  private changed({ names }: Followed, name: string | null): void {
+    let refs: Iterable<WeakRef<Hook>> | undefined;
+    if (name !== null) {
+      refs = names.get(avm1.fold(name));
+      if (refs === undefined) {
+        return;
+      }
+    } else {
+      refs = new Set([...names.values()].flatMap((all) => [...all]));
+    }
+
+    // A copy: a look may take a hook off the list and put it on.
+    for (const ref of [...refs]) {
+      const hook = ref.deref();
+      if (hook?.call) {
+        this.settle(hook);
+      }
+    }
+  }
+
   private attach(fn: avm1.ScriptFunction, hook: Hook): void {
     const on = this.attached.get(fn) ?? [];
-    if (on.some((ref) => ref.deref() === hook)) {
+    if (on.includes(hook.ref)) {
       return;
     }
 
@@ -350,7 +422,7 @@ export class PageHooks {
     }
 
     // Without those of clips gone since: a function no call prunes would keep them all.
-    this.attached.set(fn, [...on.filter((ref) => ref.deref()?.call), new WeakRef(hook)]);
+    this.attached.set(fn, [...on.filter((ref) => ref.deref()?.call), hook.ref]);
   }
 
   /**
