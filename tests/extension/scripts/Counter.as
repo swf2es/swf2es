@@ -3,10 +3,13 @@ package
 	import flash.display.Loader;
 	import flash.display.Sprite;
 	import flash.events.Event;
+	import flash.events.IOErrorEvent;
+	import flash.events.SecurityErrorEvent;
 	import flash.net.SharedObject;
 	import flash.net.SharedObjectFlushStatus;
 	import flash.net.URLRequest;
-	import flash.utils.setTimeout;
+	import flash.utils.clearInterval;
+	import flash.utils.setInterval;
 
 	/** As movies.ts' counter does. */
 	public class Counter extends Sprite
@@ -14,13 +17,32 @@ package
 		private var had:int;
 		private var said:Boolean;
 		private var came:Boolean;
+		private var waiting:Boolean;
+		private var steps:Array;
+		private var timer:uint;
 
 		public function Counter()
 		{
 			const isLate:Boolean = loaderInfo.parameters.late == "true";
-			(isLate ? count : help)();
-			setTimeout(isLate ? help : count, 700);
-			setTimeout(tell, 1400);
+			steps = isLate ? [count, help, tell] : [help, count, tell];
+			timer = setInterval(next, 700);
+			next();
+		}
+
+		private function next():void
+		{
+			if (waiting)
+			{
+				return;
+			}
+
+			const step:Function = steps.shift();
+			if (steps.length == 0)
+			{
+				clearInterval(timer);
+			}
+
+			step();
 		}
 
 		private function count():void
@@ -40,9 +62,18 @@ package
 				loader.contentLoaderInfo.addEventListener(Event.INIT, function(event:Event):void
 					{
 						came = true;
+						waiting = false;
 					});
+				loader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR, failed);
+				loader.contentLoaderInfo.addEventListener(SecurityErrorEvent.SECURITY_ERROR, failed);
+				waiting = true;
 				loader.load(new URLRequest(child));
 			}
+		}
+
+		private function failed(event:Event):void
+		{
+			waiting = false;
 		}
 
 		private function tell():void

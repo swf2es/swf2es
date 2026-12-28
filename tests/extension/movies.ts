@@ -85,7 +85,7 @@ export const reader = movie(
 
 /**
  * Reads what its FlashVars' `first` tells, its "save" or its site's "data", then loads the SWF
- * `child` names. A little later it reads both, and loads child.swf?data=(what it read)&saved=(what
+ * `child` names. A little after that came, or did not, it reads both, and loads child.swf?data=(what it read)&saved=(what
  * SharedObject.flush() said).
  */
 export const keeper = movie(
@@ -102,14 +102,24 @@ export const keeper = movie(
     so.data.n = (so.data.n || 0) + 1;
     return so.flush();
   }
-  function next() { loadMovieNum(child, 1); }
+  var settled = false;
+  function next() {
+    var loader = new MovieClipLoader();
+    loader.addListener({
+      onLoadInit: function() { _level0.settled = true; },
+      onLoadError: function() { _level0.settled = true; }
+    });
+    loader.loadClip(child, 1);
+  }
   if (first == "save") { save(); next(); }
   if (first == "data") { reads(next); }
   if (first == "child") { next(); }
   var waited = 0;
   onEnterFrame = function() {
-    waited = waited + 1;
+    if (settled) { waited = waited + 1; }
     if (waited == 30) {
+      settled = false;
+      waited = 0;
       reads(function(ok) { loadMovieNum("child.swf?data=" + ok + "&saved=" + save(), 2); });
     }
   };`,
@@ -138,12 +148,18 @@ export const counter = movie(
   function help() {
     if (child) {
       var loader = new MovieClipLoader();
-      loader.addListener({ onLoadInit: function() { _level0.came = true; } });
+      waiting = true;
+      loader.addListener({
+        onLoadInit: function() { _level0.came = true; _level0.waiting = false; },
+        onLoadError: function() { _level0.waiting = false; }
+      });
       loader.loadClip(child, 1);
     }
   }
+  var waiting = false;
   var step = 0;
   function next() {
+    if (waiting) { return; }
     step = step + 1;
     if (step == 3) {
       clearInterval(timer);
