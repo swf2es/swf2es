@@ -549,7 +549,10 @@ export class DisplayObject {
   metaData: Uint8Array | null = null;
   /** In an AVM1 movie, its AS2 face, a clip's, a button's or a text field's (avm1/avm1.ts); null otherwise. */
   avm1: avm1.Avm1Object | null = null;
-  /** The root of an AVM1 movie an AS3 Loader loaded: its other face, an AVM1Movie, is no InteractiveObject. */
+  /**
+   * The root of an AVM1 movie, the main SWF's, a level's or one an AS3
+   * Loader loaded: its other face there, an AVM1Movie, is no InteractiveObject.
+   */
   avm1Root = false;
   /** Set on the main root, each loaded SWF's root and each loaded Bitmap; null below. */
   loaderInfo: avm2.AsObject | null = null;

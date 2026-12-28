@@ -1544,6 +1544,10 @@ and text fields with it, where its `hitArea` or it is drawn, what is
 hidden in the clip left out and in the area not (Flash Player 32); an area
 removed since counts for nothing, but where another stands at its path.
 Other clips' children are searched topmost first.
+What a mask leaves out takes no pointer, a mask given by `setMask` or a
+timeline's mask layer, over the button, clip or field or over what holds
+it, wherever its `hitArea` is; a layer over the `hitArea` alone takes
+nothing away, and a script's `hitTest` minds no layer (Flash Player 32).
 A text field in the clip, in its `hitArea` or in a button's hit test
 state counts by its whole box, with text there or not (Flash Player 32's
 mouse), so a list's rows may be buttons of a field alone; in the state a
@@ -1577,7 +1581,9 @@ is under the pointer, the clip left out (`""` for nothing), picked as the pointe
 picks but where a clip's own drawing and any text field count too, the
 topmost deciding, and in a clip in button mode what is in it, not the
 clip nor its `hitArea` (the corpus's `drag_drop`; Flash Player 32 names
-`/button/inner` and `/button/field`).
+`/button/inner` and `/button/field`). A button there names the clip it is
+in, and what a level shows itself, a button too, gives `""` (Flash
+Player 32).
 
 A button's condition blocks run on the transition their flags name,
 with the button's parent as target: `rollOver` idle to over up,

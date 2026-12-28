@@ -2355,6 +2355,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private makeLevel(n: number): MovieClip {
     const clip = new MovieClip(EMPTY_TIMELINE, this.root.library);
+    // A root as the main SWF's is: what is in it takes the pointer, and shape tests meet it.
+    clip.avm1Root = true;
     this.levels.set(n, clip);
     this.levelNumbers.set(clip, n);
     parentage.changes++;
