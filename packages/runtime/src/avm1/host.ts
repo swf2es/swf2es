@@ -173,7 +173,8 @@ export interface Host {
   stopDrag?(): void;
   /**
    * A function of the SWF's that code called by CallFunction or
-   * CallMethod returned: Flash runs the initialize events queued by then.
+   * CallMethod, or a constructor by `new`, returned: Flash runs the
+   * initialize events queued by then, where that code is in no function.
    */
   returned?(): void;
   /** ToggleQuality: the stage's quality from high or best to low, or back. */

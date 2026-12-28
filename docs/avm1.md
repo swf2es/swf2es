@@ -1474,10 +1474,13 @@ the corpus, where it is not what Ruffle does:
   the class's is, as the method is looked up when it runs (the
   `avm1-onload-swf*` cases; Flash Player 32 and adl agree at SWF 5 to 10
   and 15).
-- Where a function of the SWF's, called by CallFunction or CallMethod,
-  returns to code the queue runs, the initializations and constructions
-  queued by then run, before the code goes on (Ruffle runs them only in
-  the queue's order).
+- Where a function of the SWF's, called by CallFunction, CallMethod or
+  `new`, returns to code the queue runs, the initializations and
+  constructions queued by then run, before the code goes on (Ruffle runs
+  them only in the queue's order). They do not as it returns to a function,
+  which may so set up what it attached before the constructors of the clips
+  in that run: they wait for the outermost one, and for the next one where
+  a native called it, as `Function.call` does (Flash Player 32).
 - `removeMovieClip` and RemoveSprite remove only what is at a script's
   depths from 0 (a timeline's clip swapped there too) to 1048575 in code
   up to SWF 8, whatever the main SWF's version, and to 2130690031 from 9

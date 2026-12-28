@@ -599,7 +599,12 @@ function operations(version: number): Operations {
       const st = cx.st;
       const name = nameOf(st.pop(), version);
       const args = popArgs(st, version);
-      st.push(cx.realm.construct(resolve(cx, name, version), args, version));
+      const constr = resolve(cx, name, version);
+      st.push(cx.realm.construct(constr, args, version));
+      if (constr instanceof ScriptFunction) {
+        cx.host.returned?.();
+      }
+
       returnIfRemoved(cx);
     },
     newMethod(cx) {
@@ -803,6 +808,10 @@ function newMethod(cx: Activation, version: number): boolean {
   const boxed = cx.realm.box(object, version);
   const constr = key === "" ? boxed : get(boxed, key, version);
   st.push(cx.realm.construct(constr, args, version, boxed));
+  if (constr instanceof ScriptFunction) {
+    cx.host.returned?.();
+  }
+
   return true;
 }
 
