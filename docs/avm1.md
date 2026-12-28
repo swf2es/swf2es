@@ -781,7 +781,10 @@ Which set is it?
 - **A clip that a load fills** has the prototype it had until the SWF is
   there, and that SWF's set's from then on. But where an `onLoadStart`
   listener asks the clip for a member that it does not have, a method of
-  `MovieClip.prototype` for example, it keeps the one it had. An image or
+  `MovieClip.prototype` for example, it keeps the one it had. In Flash it
+  does so too where a script asks between the first of the answer and the
+  SWF's header, as a preloader that calls `getBytesLoaded` each frame may;
+  here only `onLoadStart` counts. An image or
   a load that fails changes nothing, and an unloaded clip is of its
   parent's SWF.
 - **`Object.registerClass`** has a registry for each set, and a clip takes

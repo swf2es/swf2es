@@ -648,6 +648,31 @@ export function give(d: DisplayObject): avm1.Avm1Object | null {
   return face;
 }
 
+/** The clip `misses` watches, until it is asked for what it has not: null but as a load begins. */
+let unasked: ClipNative | null = null;
+
+/** Out of line, so that a clip's reads stay as short as they are for all others. */
+function missed(clip: ClipNative, name: string): typeof avm1.ABSENT {
+  // Its own conversion to a string asks for these, which Flash's asks no object for.
+  if (clip === unasked && name !== "valueOf" && name !== "toString") {
+    unasked = null;
+  }
+
+  return avm1.ABSENT;
+}
+
+/** Whether `run` asks `clip` for a member that neither it nor its children have. */
+export function misses(clip: ClipNative, run: () => void): boolean {
+  const outer = unasked;
+  unasked = clip;
+  try {
+    run();
+    return unasked !== clip;
+  } finally {
+    unasked = outer;
+  }
+}
+
 /** A display object's side of its AVM1 object (runtime's DisplayNative). */
 export class ClipNative implements avm1.DisplayNative {
   [Symbol.for("nodejs.util.inspect.custom")](): string {
@@ -666,8 +691,6 @@ export class ClipNative implements avm1.DisplayNative {
   tabIndexRead = false;
   given = false;
   remembered = 0;
-  /** Whether a script asked it for what neither it nor its children have, since a load last cleared this. */
-  asked = false;
   /** Whether the page has ever listened to it (listeners.ts). */
   listened = false;
   /**
@@ -740,12 +763,7 @@ export class ClipNative implements avm1.DisplayNative {
       }
     }
 
-    // Its own conversion to a string asks for these, which Flash's asks no object for.
-    if (!this.asked && name !== "valueOf" && name !== "toString") {
-      this.asked = true;
-    }
-
-    return avm1.ABSENT;
+    return unasked === null ? avm1.ABSENT : missed(this, name);
   }
 
   hasProperty(name: string): boolean {

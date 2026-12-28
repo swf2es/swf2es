@@ -31,7 +31,7 @@ import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { Avm1 } from "./avm1.js";
 import { formRequest } from "./globals/LoadVars.js";
-import { give, nativeOf } from "./globals/MovieClip.js";
+import { give, misses, nativeOf } from "./globals/MovieClip.js";
 import type { Gathered } from "./imports.js";
 import { textFor } from "./net.js";
 import { atNamePath, type NamePath, namePathOf } from "./paths.js";
@@ -512,12 +512,12 @@ export class MovieLoads {
     this.movie.fill(target, loading, NO_FRAMES);
     if (!failed) {
       const native = nativeOf(target);
-      if (native !== null) {
-        native.asked = false;
+      const tell = () => this.tell(load, "onLoadStart", [face]);
+      if (native === null) {
+        tell();
+      } else {
+        load.settled = misses(native, tell);
       }
-
-      this.tell(load, "onLoadStart", [face]);
-      load.settled = native?.asked ?? false;
     }
 
     if (load.status !== "pending" || this.movie.removed(target)) {
