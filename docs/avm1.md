@@ -1236,7 +1236,8 @@ in `tests/unit/player/avm1/avm1.test.ts`, the levels' in `loads.test.ts`.
 `System` has `capabilities`, the values AS3's `Capabilities` reports, as
 plain, enumerable, writable values; `security`, whose `allowDomain`
 and, from SWF 7, `allowInsecureDomain` return true and grant nothing
-more, `loadPolicyFile` returning true and doing nothing, and
+more, `loadPolicyFile`, which gives the host the file as AS3's does
+(`Avm1`'s `loadPolicyFile` option) and returns false for no URL alone, and
 `sandboxType` the host's
 (`Avm1`'s `sandboxType` option, "remote" by default; "remote" for an
 AVM1 SWF an AS3 one loaded from the network), which reports and gates

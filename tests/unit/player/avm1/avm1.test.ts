@@ -184,6 +184,24 @@ trace(System.capabilities.isDebugger + " " + (System.capabilities.serverString.i
   played.player.destroy();
 });
 
+test("System.security.loadPolicyFile gives the host each file it names", async () => {
+  const named: string[] = [];
+  const played = await playNet(
+    `var security = System.security;
+     trace(security.loadPolicyFile("xmlsocket://a.test:843") + " " + security.loadPolicyFile("p/x.xml"));
+     trace(security.loadPolicyFile({ toString: function () { return "http://b.test/c.xml"; } }));
+     trace(security.loadPolicyFile() + " " + security.loadPolicyFile(""));`,
+    { url: "http://a.test/m/main.swf", loadPolicyFile: (url) => named.push(url) },
+  );
+  // As Flash Player 32 returns.
+  assert.deepEqual(take(played), ["true true", "true", "false false"]);
+  assert.deepEqual(named, [
+    "xmlsocket://a.test:843",
+    "http://a.test/m/p/x.xml",
+    "http://b.test/c.xml",
+  ]);
+});
+
 test("System.security.sandboxType is the sandbox the host placed the movie in", async () => {
   const played = await playNet("trace(System.security.sandboxType);", {
     sandboxType: "localWithFile",
