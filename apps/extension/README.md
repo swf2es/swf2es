@@ -122,8 +122,8 @@ starts and when that changes: `pnpm build` makes it.
 
 | | |
 | --- | --- |
-| `src/content` | finds Flash, puts the frame in its place, loads, saves and has sockets for it |
-| `src/player` | in the frame: the player, sandboxed, and what stands around it, which keeps the compiled code |
+| `src/content` | finds Flash, puts the frame in its place, and fetches the page's own files for it |
+| `src/player` | in the frame: the player, sandboxed, and what stands around it, which loads, saves and has sockets for it, and keeps the compiled code |
 | `src/background` | loads from other sites, has sockets relayed, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
 | `src/popup` | the popup, and what asks about a server in its place |
