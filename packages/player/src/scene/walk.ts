@@ -75,7 +75,6 @@ export function walkObject(
   // What it is, asked once: instanceof is among the dearest of the walk's checks.
   const isContainer = o instanceof Container;
   const isShape = !isContainer && o instanceof ShapeObject;
-  const isOther = !isContainer && !isShape;
 
   // Where its span begins, and its span of the frame before taken instead of a walk where that
   // stands for it (Spans): counted unkept unless plain.
@@ -99,6 +98,17 @@ export function walkObject(
   const ptx = places[at + 4];
   const pty = places[at + 5];
   const root = o === view.drawRoot;
+  // A container that draws nothing itself, and whose children are drawn by nothing of it but its
+  // transform and its colour (spanBegun counted it plain), as most are: once placed, only its
+  // children are left to walk. A walk that checks a span takes the long way, and so checks this.
+  const bare =
+    isContainer &&
+    view.unkept === unkept &&
+    o.visible &&
+    o.drawing === null &&
+    !root &&
+    view.sliceOwner === null &&
+    view.checking === 0;
   // An alpha mask drawn for what it masks is placed by its parent's slot alone (drawAlphaMask).
   const placing = o === view.placedAlphaMask;
   let m = root ? view.drawMatrix : placing ? IDENTITY : o.scroll ? o.flatPlaced : o[LOCAL_MATRIX];
@@ -141,12 +151,64 @@ export function walkObject(
   places[at + 10] = tx;
   places[at + 11] = ty;
 
-  if (!hidden && o.visible) {
+  if (bare) {
+    const own = o.colorTransform;
+    const color = own ? (tint ? concatAt(view, depth, tint, own) : own) : tint;
+    walkChildren(view, o as Container, color, false, first, rowsFirst);
+  } else {
+    walkDrawn(view, o, tint, isContainer, isShape, first, rowsFirst);
+  }
+
+  if (standing === STANDING && view.unkept === unkept) {
+    view.spans.record(o, first, view.scene.length, rowsFirst, view.rows.count);
+  }
+
+  view.walkDepth--;
+  // A draw for BitmapData leaves them for the stage's.
+  if (!view.snapshotting) {
+    o.dirty = CLEAN;
+  }
+}
+
+/**
+ * `o`, placed in the slot after its parent's (walkObject), where it may draw something itself or
+ * its children are drawn by more of it than its transform and colour: its masks, filters, blend and
+ * the rest begun and ended around what it draws and what its children do. A function of its own,
+ * as its many locals make each call dear, and its stack frame large, for containers without them.
+ */
+function walkDrawn(
+  view: RenderView,
+  o: DisplayObject,
+  tint: ColorTransform | null,
+  isContainer: boolean,
+  isShape: boolean,
+  first: number,
+  rowsFirst: number,
+): void {
+  const isOther = !isContainer && !isShape;
+  const depth = view.walkDepth - 1;
+  const at = depth * 6;
+  const places = view.places;
+  const pa = places[at];
+  const pb = places[at + 1];
+  const pc = places[at + 2];
+  const pd = places[at + 3];
+  const ptx = places[at + 4];
+  const pty = places[at + 5];
+  const a = places[at + 6];
+  const b = places[at + 7];
+  const c = places[at + 8];
+  const d = places[at + 9];
+  const tx = places[at + 10];
+  const ty = places[at + 11];
+  if (o.visible) {
     noteUnsupported(o);
   }
 
+  const root = o === view.drawRoot;
+  const placing = o === view.placedAlphaMask;
   // What BitmapData.draw takes is drawn though hidden, or a mask.
-  hidden ||= !root && !placing && (!o.visible || o.maskOf !== null || o.clipDepth > 0);
+  let hidden = !root && !placing && (!o.visible || o.maskOf !== null || o.clipDepth > 0);
 
   // BitmapData.draw takes its object without its own colour transform, as adl draws it.
   const own = root ? null : o.colorTransform;
@@ -826,12 +888,6 @@ export function walkObject(
 
   if (isContainer && !passed) {
     const container = o as Container;
-    // A timeline's clip layer clips the children after it, up to its clip depth: kept track of
-    // only where a child is one, as most containers have none.
-    const children = container.children;
-    let clips: Clips | null = null;
-    let open = 0;
-
     // A sliced owner's Shapes are sliced by its grid, their lines as wide as in its parent's space.
     const owner = view.sliceOwner;
     const ownerSlice = view.ownerSlice;
@@ -859,77 +915,11 @@ export function walkObject(
       view.ownerParent = [pa, pb, pc, pd];
     }
 
-    // Where its children's spans lie, if they stand under what they did the frame before
-    // (Spans.under); none for children walked hidden, which draw nothing.
-    const childContext = contextAt(view, depth + 1);
-    if (!hidden && spanContext(view)) {
-      view.spans.under(
-        o,
-        first,
-        rowsFirst,
-        view.places,
-        at + 6,
-        color,
-        contextAt(view, depth),
-        childContext,
-      );
-    } else {
-      childContext.frame = -1;
-    }
-
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-      if (!clips && child.clipDepth > 0) {
-        clips = new Clips();
-      }
-
-      if (clips) {
-        const n = clips.enter(child);
-        for (; open > n; open--) {
-          view.masks.popMask(view.scene);
-        }
-      }
-
-      if (child.clipDepth > 0) {
-        view.unkept++;
-      }
-
-      if (child.clipDepth > 0 && !hidden) {
-        const first = view.masks.maskBegin(view.scene);
-        view.masks.walkMask(
-          view.scene,
-          view.rows,
-          view.snapshotting,
-          view.leastWidth,
-          child,
-          a,
-          b,
-          c,
-          d,
-          tx,
-          ty,
-          false,
-          true,
-        );
-        view.masks.maskUse(view.scene, first);
-        open++;
-        continue;
-      }
-
-      view.walk(child, color, hidden);
-    }
-
+    walkChildren(view, container, color, hidden, first, rowsFirst);
     view.sliceOwner = owner;
     view.ownerSlice = ownerSlice;
     view.ownerParent = ownerParent;
     view.soleBlended = soleBlended;
-    for (; open > 0; open--) {
-      view.masks.popMask(view.scene);
-    }
-
-    if (!view.snapshotting) {
-      container.descendantsDirty = false;
-    }
   }
 
   if (r) {
@@ -996,15 +986,95 @@ export function walkObject(
   if (clipped) {
     view.masks.popMask(view.scene);
   }
+}
 
-  if (standing === STANDING && view.unkept === unkept) {
-    view.spans.record(o, first, view.scene.length, rowsFirst, view.rows.count);
+/**
+ * The children of `o`, the object walked at the depth above theirs, in `color`, its span begun at
+ * entry `first` and row `rowsFirst`. A timeline's clip layer clips the children after it, up to its
+ * clip depth.
+ */
+function walkChildren(
+  view: RenderView,
+  o: Container,
+  color: ColorTransform | null,
+  hidden: boolean,
+  first: number,
+  rowsFirst: number,
+): void {
+  const depth = view.walkDepth - 1;
+  const at = depth * 6;
+  const children = o.children;
+  // Kept track of only where a child is a clip layer, as most containers have none.
+  let clips: Clips | null = null;
+  let open = 0;
+
+  // Where its children's spans lie, if they stand under what they did the frame before
+  // (Spans.under); none for children walked hidden, which draw nothing.
+  const childContext = contextAt(view, depth + 1);
+  if (!hidden && spanContext(view)) {
+    view.spans.under(
+      o,
+      first,
+      rowsFirst,
+      view.places,
+      at + 6,
+      color,
+      contextAt(view, depth),
+      childContext,
+    );
+  } else {
+    childContext.frame = -1;
   }
 
-  view.walkDepth--;
-  // A draw for BitmapData leaves them for the stage's.
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (!clips && child.clipDepth > 0) {
+      clips = new Clips();
+    }
+
+    if (clips) {
+      const n = clips.enter(child);
+      for (; open > n; open--) {
+        view.masks.popMask(view.scene);
+      }
+    }
+
+    if (child.clipDepth > 0) {
+      view.unkept++;
+    }
+
+    if (child.clipDepth > 0 && !hidden) {
+      const p = view.places;
+      const first = view.masks.maskBegin(view.scene);
+      view.masks.walkMask(
+        view.scene,
+        view.rows,
+        view.snapshotting,
+        view.leastWidth,
+        child,
+        p[at + 6],
+        p[at + 7],
+        p[at + 8],
+        p[at + 9],
+        p[at + 10],
+        p[at + 11],
+        false,
+        true,
+      );
+      view.masks.maskUse(view.scene, first);
+      open++;
+      continue;
+    }
+
+    view.walk(child, color, hidden);
+  }
+
+  for (; open > 0; open--) {
+    view.masks.popMask(view.scene);
+  }
+
   if (!view.snapshotting) {
-    o.dirty = CLEAN;
+    o.descendantsDirty = false;
   }
 }
 

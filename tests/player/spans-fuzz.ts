@@ -4,13 +4,17 @@
 // moves, shapes drawn anew, added, removed and moved to another parent,
 // containers moved to another parent or place, hidden and shown, coloured,
 // masked and unmasked, cached as bitmaps, blended, given opaque backgrounds,
-// drawn by BitmapData.draw, and the view's scale and viewport changed. Each
-// frame, the view that keeps spans must
+// drawn by BitmapData.draw, and the view's scale and viewport changed. In two of
+// every four seeds the containers are in chains of others that draw nothing
+// themselves, and are also put between two of a chain, emptied into their
+// parents, moved on each of a few frames, turned, filtered and drawn into.
+// Each frame, the view that keeps spans must
 //
 //   - not throw, which with the checked mode (odd seeds) means each span it
 //     took matched a walk of its object;
-//   - draw what a view that takes no span draws of a twin of the tree, which
-//     took the same steps (even seeds too, where nothing is checked);
+//   - draw what a view that takes no span, nor the walk's short way through
+//     containers that draw nothing themselves (walk.ts), draws of a twin of the
+//     tree, which took the same steps (even seeds too, where nothing is checked);
 //
 // and at each seed's end, what a fresh view draws of the twin. The steps are
 // seeded, so a run repeats exactly; a failure names its seed, its frame and
@@ -34,11 +38,13 @@ const { value, exception } = await withPage(
   const { RenderView } = await import('@swf2es/player/scene');
   const { Container, ShapeObject, CONTENT, TRANSFORM } = await import('/player/display/display.js');
   const { Drawing } = await import('/player/display/drawing.js');
+  const { filterDefaults } = await import('/player/display/filters.js');
   // One tessellator for every view: each view's own makes wasm instances, freed only as the page
   // collects them, and fills went missing once a page had made many views.
   const { Tessellator } = await import('@swf2es/native/render');
   const tessellator = new Tessellator();
   const SIZE = 64;
+  const NO_OWNER = new Container();
   const drawing = (color, x, y, line) => {
     const d = new Drawing();
     d.beginFill({ type: 'solid', color });
@@ -61,6 +67,14 @@ const { value, exception } = await withPage(
   };
   const make = (checked) =>
     new RenderView({ width: SIZE, height: SIZE, checked, preserveDrawingBuffer: true, fillTessellator: tessellator.tessellate });
+  // One that walks all of its tree each frame, every container by the long way (walk.ts, bare): it is
+  // always in a sliced owner, of no children, where neither spans nor the short way are taken.
+  const makePlain = () => {
+    const view = make(false);
+    let owner = null;
+    Object.defineProperty(view, 'sliceOwner', { get: () => owner ?? NO_OWNER, set: (o) => { owner = o; } });
+    return view;
+  };
   const pixels = (view) => {
     const gl = view.gl;
     const out = new Uint8Array(SIZE * SIZE * 4);
@@ -90,6 +104,13 @@ const { value, exception } = await withPage(
     root.name = 'root';
     return { root, containers: [root], shapes: [] };
   };
+  const addContainer = (t, parent) => {
+    const c = new Container();
+    c.name = 'c' + (t.containers.length - 1);
+    parent.addChildAt(c, parent.children.length);
+    t.containers.push(c);
+    return c;
+  };
   const addShape = (t, color, x, y, line) => {
     const s = new ShapeObject(null);
     s.name = 's' + t.shapes.length;
@@ -106,9 +127,11 @@ const { value, exception } = await withPage(
       return Math.floor((state / 4294967296) * n);
     };
     const checked = seed % 2 === 1;
+    const chains = seed % 4 >= 2;
+    // The containers that move each frame, by their number, and for how many frames more.
+    const moving = new Map();
     const view = make(checked);
-    // Its spans dropped before each frame, so that it walks all of the twin.
-    const plain = make(false);
+    const plain = makePlain();
     const log = [];
     const a = tree();
     const b = tree();
@@ -118,18 +141,20 @@ const { value, exception } = await withPage(
     };
     try {
       for (let i = 0; i < 10; i++) {
-        const at = rnd(i + 1);
+        const at = rnd(chains ? a.containers.length : i + 1);
         const n = 1 + rnd(3);
+        const deep = chains ? rnd(5) : 0;
         const shapes = [];
         for (let k = 0; k < n; k++) {
           shapes.push([0xff000000 | rnd(0xffffff), rnd(50), rnd(40), rnd(2) === 0]);
         }
 
         both((t) => {
-          const c = new Container();
-          c.name = 'c' + i;
-          t.containers[at].addChildAt(c, t.containers[at].children.length);
-          t.containers.push(c);
+          let c = addContainer(t, t.containers[at]);
+          for (let k = 0; k < deep; k++) {
+            c = addContainer(t, c);
+          }
+
           for (const [color, x, y, line] of shapes) {
             c.addChildAt(addShape(t, color, x, y, line), c.children.length);
           }
@@ -137,12 +162,21 @@ const { value, exception } = await withPage(
       }
 
       for (let f = 0; f < ${frames}; f++) {
+        for (const [i, left] of moving) {
+          both((t) => {
+            const o = t.containers[i];
+            o.setMatrix({ ...o.matrix, tx: (o.matrix.tx + 1) % 4 });
+          });
+          if (left > 1) moving.set(i, left - 1);
+          else moving.delete(i);
+        }
+
         const ops = rnd(3);
         for (let k = 0; k < ops; k++) {
           // Reparenting weighs most, and what makes a subtree draw by more than its spans (masks,
           // caches, blends), or nothing (hidden), is undone more readily than done, so that most of
           // the tree stays plain and drawn.
-          const op = rnd(20);
+          const op = rnd(chains ? 26 : 20);
           const ci = 1 + rnd(a.containers.length - 1);
           const si = rnd(a.shapes.length);
           const c = a.containers[ci];
@@ -301,6 +335,67 @@ const { value, exception } = await withPage(
               }
               break;
             }
+            case 20:
+              moving.set(ci, 1 + rnd(8));
+              log.push(f + ' moves on ' + c.name);
+              break;
+            case 21: {
+              // One more container between it and its parent, in its place.
+              const at = c.parent ? c.parent.children.indexOf(c) : -1;
+              if (at >= 0 && a.containers.length < 80) {
+                both((t) => {
+                  const o = t.containers[ci];
+                  const parent = o.parent;
+                  const between = addContainer(t, parent);
+                  parent.removeChild(between);
+                  parent.addChildAt(between, at);
+                  between.addChildAt(o, 0);
+                });
+                log.push(f + ' wrap ' + c.name);
+              }
+              break;
+            }
+            case 22:
+              // Its children in its place, and it left with none.
+              if (c.parent && c.children.length > 0) {
+                both((t) => {
+                  const o = t.containers[ci];
+                  const at = o.parent.children.indexOf(o);
+                  for (const child of [...o.children].reverse()) o.parent.addChildAt(child, at);
+                });
+                log.push(f + ' unwrap ' + c.name);
+              }
+              break;
+            case 23: {
+              const turned = c.matrix.b === 0 && rnd(2) === 0;
+              both((t) => {
+                const { tx, ty } = t.containers[ci].matrix;
+                t.containers[ci].setMatrix(
+                  turned ? { a: 0, b: 1, c: -1, d: 0, tx: 48, ty } : { a: 1, b: 0, c: 0, d: 1, tx: tx % 4, ty },
+                );
+              });
+              log.push(f + (turned ? ' turn ' : ' straighten ') + c.name);
+              break;
+            }
+            case 24:
+              if (c.filters.length > 0 || rnd(3) === 0) {
+                const filters = c.filters.length > 0 ? [] : [{ ...filterDefaults('blur'), blurX: 4, blurY: 4, quality: 1 }];
+                both((t) => {
+                  t.containers[ci].filters = filters;
+                  t.containers[ci].invalidate(CONTENT);
+                });
+                log.push(f + (filters.length ? ' filter ' : ' unfilter ') + c.name);
+              }
+              break;
+            case 25: {
+              const args = c.drawing ? null : [0xff000000 | rnd(0xffffff), rnd(50), rnd(40), rnd(2) === 0];
+              both((t) => {
+                t.containers[ci].drawing = args && drawing(...args);
+                t.containers[ci].invalidate(CONTENT);
+              });
+              log.push(f + (args ? ' draw in ' : ' clear ') + c.name);
+              break;
+            }
           }
         }
 
@@ -312,13 +407,12 @@ const { value, exception } = await withPage(
           return where + ': threw ' + (e?.message ?? e) + steps;
         }
 
-        plain.spans.drop();
         plain.render(b.root);
         const n = differing(pixels(view), pixels(plain));
         if (n) return where + ': ' + n + ' bytes differ from a view that takes no span' + steps;
       }
 
-      const fresh = make(false);
+      const fresh = makePlain();
       try {
         fresh.scale = plain.scale;
         fresh.setViewport(plain.viewX, plain.viewY, SIZE, SIZE);
