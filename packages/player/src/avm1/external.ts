@@ -297,8 +297,9 @@ export class ExternalCalls implements ExternalHost {
   /**
    * What to throw in ActionScript for `error`, which the page's code threw:
    * `object` where it is a handle's, a primitive as it is, what
-   * ActionScript threw to the page again, and else an Error of its message.
-   * It throws nothing itself, whatever the page threw.
+   * ActionScript threw to the page again, and else an Error of its message,
+   * of the builtins of the code that called the page and may catch it. It
+   * throws nothing itself, whatever the page threw.
    */
   exception(error: unknown, object: object | undefined): Error {
     // The SWF stopped for good under the page's call: no ActionScript catches that.
@@ -318,7 +319,8 @@ export class ExternalCalls implements ExternalHost {
       } else {
         const message = messageOf(error);
         try {
-          value = this.realm.construct(this.realm.Error.constr, [message], this.movie.version);
+          const { running } = this.realm;
+          value = running.construct(running.Error.constr, [message], this.movie.version);
           // ActionScript that catches it may throw it on.
           this.faults.set(value as object, error);
         } catch (failure) {
