@@ -624,6 +624,26 @@ configure({ avm1Warnings: true });
 // Warning: Uncaught exception, no way
 ```
 
+`debugger` goes further and plays SWFs as Flash's debug player does, which is
+what Flash's own Test Movie used:
+
+- An ActionScript 3 error has its words as well as its number, and
+  `getStackTrace()` gives the methods instead of null.
+- An uncaught error is written with that stack trace.
+- `Capabilities.isDebugger` and `System.capabilities.isDebugger` are true.
+- `avm1Warnings` is on, unless you set it to false.
+
+```js
+configure({ debugger: true });
+// swf2es: TypeError: Error #1009: Cannot access a property or method of a null object reference.
+//     at Main/broken()
+//     at Main()
+```
+
+It is for a SWF's author: some SWFs behave differently in a debug player, so
+leave it off for your visitors. It takes effect at the next SWF too, and it
+covers the background workers a SWF starts.
+
 ### Sound and unmute
 
 Browsers hold sound until a click or keypress. The player shows a
@@ -897,6 +917,7 @@ interface Configuration {
   logLevel?: LogLevel | readonly LogLineLevel[];
   logger?: Logger | null;
   avm1Warnings?: boolean;
+  debugger?: boolean;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -1776,6 +1797,8 @@ The handle has `player` and `scripting` once ready, `frames` played,
   the other two, by default; null for nowhere.
 - `avm1Warnings: true` traces what an ActionScript 1 or 2 SWF throws and
   nothing catches ("Logging"), which ends its script silently by default.
+- `debugger: true` plays the SWF as Flash's debug player does ("Logging"):
+  errors have their words and stack traces.
 - `externalInterface` takes an `ExternalInterfaceHost`; without one,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;

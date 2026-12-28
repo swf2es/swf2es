@@ -130,6 +130,7 @@ async function play(
     blocking?: boolean;
     base?: string;
     imageDecoding?: ImageDecoding;
+    debugger?: boolean;
   } = {},
 ): Promise<{ lines: string[]; uncaught: string[]; warned: string[]; scripting: Scripting }> {
   const lines: string[] = [];
@@ -145,6 +146,7 @@ async function play(
     workerHost: options.workerHost ?? nodeWorkerHost({ codegen: wasm }),
     base: options.base,
     imageDecoding: options.imageDecoding,
+    debugger: options.debugger,
   });
   try {
     await scripting.loadLibraries(libraryAbcs(`${out}libraries/`));
@@ -209,6 +211,26 @@ ${background}
 function held(scripting: Scripting): number {
   return (scripting.workers as unknown as { backgrounds: Map<number, unknown> }).backgrounds.size;
 }
+
+test("a background worker behaves as the debugger player where the primordial does", {
+  skip,
+}, async () => {
+  for (const debug of [true, false]) {
+    const { lines } = await play(
+      "WorkerDebugger",
+      `      w = WorkerDomain.current.createWorker(loaderInfo.bytes);
+      w.start();`,
+      `      trace(Capabilities.isDebugger);
+      try {
+        n.missing();
+      } catch (e:Error) {
+        trace(e.getStackTrace() == null);
+      }`,
+      { debugger: debug },
+    );
+    assert.deepEqual(lines, [String(debug), String(!debug)]);
+  }
+});
 
 test("a channel's sender is closed once its receiver has taken what was queued", {
   skip,
