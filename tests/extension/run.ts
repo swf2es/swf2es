@@ -19,7 +19,7 @@ import { startRelay } from "../../apps/relay/src/relay.ts";
 import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
 import { input, main, threads } from "./movies.ts";
-import { type Seen, serve } from "./server.ts";
+import { ADDRESS, type Seen, serve } from "./server.ts";
 
 const GROUPS: readonly string[] = [
   "flash",
@@ -77,7 +77,7 @@ const context = await chromium.launchPersistentContext("", {
     `--load-extension=${extension}`,
     // Every *.test is this machine; of its ports, Chrome is to take the last for local alone.
     // The relay is the tests' own, not one that the developer runs.
-    `--host-resolver-rules=MAP *.test 127.0.0.1, MAP 127.0.0.1:8390 127.0.0.1:${RELAY}`,
+    `--host-resolver-rules=MAP *.test 127.0.0.1, MAP ${ADDRESS} 127.0.0.1, MAP 127.0.0.1:8390 127.0.0.1:${RELAY}`,
     `--ip-address-space-overrides=127.0.0.1:${PORT}=public,127.0.0.1:${PORT + 1}=public`,
     // As if over https, whose pages may ask the user for the local network.
     `--unsafely-treat-insecure-origin-as-secure=http://secure.test:${PORT}`,
@@ -618,6 +618,7 @@ if (group === "flash") {
     assert.equal(askedOf("page.test", "/vars.txt")[0].cookie, "session=secret");
   });
   await test("reads a site whose policy file grants it", () => reads("read-granted", true));
+  await test("and one by its address, which has no name", () => reads("read-address", true));
   await test("does not read a site without a policy file", () => reads("read-closed", false));
   await test("does not read a site another redirects to", async () => {
     await reads("read-redirected", false);
@@ -1612,7 +1613,7 @@ if (group === "flash") {
   }).listen(SERVER, "127.0.0.1");
   let relay: ReturnType<typeof startRelay> | null = null;
   /** The relay as a user starts it, for the servers named: this machine has no public one. */
-  const start = async (allow = ["server.test", "other.test"], extensions = [id]) => {
+  const start = async (allow = ["server.test", "other.test", ADDRESS], extensions = [id]) => {
     relay?.stop();
     const lookup = async () => "127.0.0.1";
     relay = startRelay({ port: RELAY, allow, extensions, lookup, log: () => {} });
@@ -1749,6 +1750,11 @@ if (group === "flash") {
     }
 
     assert.equal(sent.length, 0);
+  });
+  await test("one given by its address is asked about as one with a name is", async () => {
+    await play(`host=${ADDRESS}&say=ping`);
+    assert.ok((await answer("Allow")).includes(`${ADDRESS}:${SERVER}`));
+    await tells("pong");
   });
   await test("a server on the local network is not asked about unless the relay was told of it", async () => {
     await refused("host=127.0.0.1&say=ping");
