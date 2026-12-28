@@ -1054,7 +1054,7 @@ test("the guide's example passes on a SWF it fits", async () => {
 });
 
 test("a seed and a date make each run the same", async () => {
-  const source = `var s = ""; for (var i = 0; i < 4; i++) { s += random(1000) + " " + Math.random() + " "; }
+  const source = `var s = ""; for (var i = 0; i < 4; i++) { s += __op("RandomNumber", 1000) + " " + Math.random() + " "; }
     trace(s); trace(new Date().getTime() - getTimer());`;
   const start = Date.UTC(2008, 0, 1);
   const once = async (randomSeed: number, startDate: Date | number) => {
@@ -1072,7 +1072,7 @@ test("a seed and a date make each run the same", async () => {
   assert.deepEqual([lines[1], lines[3], lines[5]], Array(3).fill(String(start)));
 
   // One sequence and one date for a movie, whichever set of builtins asks.
-  const draw = "trace(random(1000)); trace(new Date().getTime() - getTimer());";
+  const draw = 'trace(__op("RandomNumber", 1000)); trace(new Date().getTime() - getTimer());';
   const lone = await run(swfOf([draw + draw, draw]), undefined, {
     randomSeed: 5,
     startDate: start,
@@ -1182,3 +1182,5 @@ test("by hand, answers come in the order asked for, whatever the network's times
   );
 });
 
+  assert.match(lines[0], /^(\d+ 0\.\d+ ){4}$/);
+  assert.ok(both.lines.every((line) => /^\d+$/.test(line)));
