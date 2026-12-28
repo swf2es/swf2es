@@ -2011,6 +2011,8 @@ if (group === "flash") {
   /** Answers the question, or closes it, and gives what it said. */
   const answer = async (button: "Allow" | "Block" | null) => {
     const question = await until("the question", () => questions()[0]);
+    // Its script fills it in.
+    await question.locator("#server:not(:empty)").waitFor();
     const said = await question.locator("dl").innerText();
     if (button) {
       // It closes under the click.
