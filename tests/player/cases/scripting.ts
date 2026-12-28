@@ -902,6 +902,17 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // As the application, whose root it moves on the stage.
+    name: "hit-under",
+    swf: (abc) => bare(abc, 6, "HitUnder", 400, 300),
+    script: "HitUnder",
+    frames: 6,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     // As the application: quality is the stage's, which the harness's SWFs would share.
     name: "hit-drawn",
     swf: (abc) => bare(abc, 18, "HitDrawn", 400, 400),

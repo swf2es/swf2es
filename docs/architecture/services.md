@@ -642,7 +642,9 @@ browser player's (`colorCorrectionSupport` "unsupported", scale factors
 1, no soft keyboard, orientation unknown). `getObjectsUnderPoint` gives
 the descendants that draw under a point of the stage, parents first, as
 Flash does, leaving out masks, a timeline's or a script's, and all an
-invisible container holds, as the pointer's pick does;
+invisible container holds, as the pointer's pick does (a container whose
+parent has moved takes the point in the parent's space as well:
+[rendering](rendering.md#the-picture-a-script-tests));
 `areInaccessibleObjectsUnderPoint` is false, there being no sandbox to
 hide them.
 
