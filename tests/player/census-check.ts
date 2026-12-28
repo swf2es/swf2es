@@ -2,8 +2,8 @@
 // WEBGL_multi_draw, and on blends drawn direct, some over pixels a fresh layer drew as they are,
 // what it counted of the runs it read from the renderer must add up to the sub-draws GL was asked
 // for, the backdrop copies, multisampled, to those it counted unshared less those it found could
-// share one, a walk of what changed must visit no more than the walk did, and a still scene's walk
-// must take spans. A renaming in the renderer that the census reads throws here.
+// share one, a walk of what changed must visit no more than the walk did, a still scene's walk
+// must take spans, and one of parents that move walk what is under them alone. A renaming in the renderer that the census reads throws here.
 //
 //   node tests/player/census-check.ts
 import { execFileSync } from "node:child_process";
@@ -108,6 +108,13 @@ if (!crowd["walk.copied"] || crowd["walk.copied"] < crowd["walk.visited"] / 4) {
     `--still-crowd 64: took ${crowd["walk.copied"] ?? 0} spans, walking ${crowd["walk.visited"]} objects`,
   );
 }
+
+// 64 parents, 3 empty containers and a shape under each (docs/renderer.md, "Measuring"): below the
+// stage and the document, the 8 that move are walked with all 4 objects under each, and of the
+// others one span each is taken.
+const nested = census("--nested", "64", "--depth", "3", "--moving", "8");
+same("--nested 64: objects walked", nested["walk.visited"] ?? 0, 2 + 8 * 5);
+same("--nested 64: spans taken", nested["walk.copied"] ?? 0, 56);
 
 if (failures.length > 0) {
   console.error(`census-check: ${failures.join("; ")}`);

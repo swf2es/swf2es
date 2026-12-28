@@ -8,7 +8,7 @@
 // moves, drags while the button is down, a press, and a release or a
 // release outside.
 import { ClipEvent } from "@swf2es/format";
-import { hitsOwnPoint, hitsPoint, toStage } from "../display/bounds.js";
+import { clippedAt, hitsOwnPoint, hitsPoint, probeAt, toStage } from "../display/bounds.js";
 import {
   ButtonObject,
   CONTENT,
@@ -27,7 +27,7 @@ import { maxScrollV } from "../text/layout.js";
 import type { Avm1 } from "./avm1.js";
 import { stateOf } from "./globals/TextField.js";
 
-type PickMode = "button" | "drop" | "scroll" | "wheel";
+type PickMode = "button" | "drop" | "content" | "scroll" | "wheel";
 type ButtonEvent = readonly [DisplayObject, number];
 
 /** Where an object the pointer holds was: its parent, its depth and its character. */
@@ -133,7 +133,7 @@ export class Avm1Pointer implements Pointer {
       const visible = d.visible;
       d.visible = false;
       try {
-        this.avm1.dropTargets.set(d, this.pick(x, y, "drop"));
+        this.avm1.dropTargets.set(d, this.dropTargetAt(x, y));
       } finally {
         d.visible = visible;
       }
@@ -666,7 +666,21 @@ export class Avm1Pointer implements Pointer {
    * (Ruffle's mouse_pick_avm1).
    */
   private pick(x: number, y: number, mode: PickMode = "button"): DisplayObject | null {
-    return mode === "drop" || this.pickable ? this.targetAt(x, y, mode) : null;
+    return this.pickable ? this.targetAt(x, y, mode) : null;
+  }
+
+  /**
+   * What `_droptarget` names at (x, y): the clip or text field there, for a
+   * button the clip it is in, and nothing for what a level draws itself
+   * (Flash Player 32).
+   */
+  private dropTargetAt(x: number, y: number): DisplayObject | null {
+    let d = this.targetAt(x, y, "drop");
+    while (d instanceof ButtonObject) {
+      d = d.parent;
+    }
+
+    return d === null || this.avm1.levelOf(d) !== null ? null : d;
   }
 
   /** Whether this movie has a button or a clip in button mode under the host's pointer, not a field. */
@@ -675,9 +689,9 @@ export class Avm1Pointer implements Pointer {
     return target !== null && !(target instanceof TextObject);
   }
 
-  /** What a right click at (x, y) is on: what `_droptarget` would name there, the clip whose drawing is there. */
+  /** What a right click at (x, y) is on: the button, the text field or the clip whose drawing is there. */
   contentAt(x: number, y: number): DisplayObject | null {
-    return this.targetAt(x, y, "drop");
+    return this.targetAt(x, y, "content");
   }
 
   /** Whether this movie has a button or selectable field under the host's pointer. */
@@ -702,10 +716,10 @@ export class Avm1Pointer implements Pointer {
   }
 
   /**
-   * What `d` picks at (x, y): in drop mode, as `_droptarget` names it, the
-   * innermost clip whose own drawing is there or the text field whose box
-   * is, the topmost deciding, whatever handles the mouse there or has a
-   * hitArea.
+   * What `d` picks at (x, y): in content mode the innermost clip whose own
+   * drawing is there, the button or the text field whose box is, the topmost
+   * deciding, whatever handles the mouse there or has a hitArea; in drop mode
+   * too, but nothing where a mask layer leaves it out.
    */
   private pickIn(
     d: DisplayObject,
@@ -726,10 +740,10 @@ export class Avm1Pointer implements Pointer {
 
     if (d instanceof TextObject) {
       const hit =
-        mode === "drop"
+        mode === "drop" || mode === "content"
           ? hitsOwnPoint(d, x, y, this.stage, this.avm1.quality)
           : d.selectable && hitsPoint(d, x, y, false, this.stage);
-      return hit ? d : null;
+      return hit && (mode === "content" || !this.clipped(d, x, y)) ? d : null;
     }
 
     // A button: what is in the state it shows first, a clip in button mode
@@ -750,7 +764,8 @@ export class Avm1Pointer implements Pointer {
       area.parent = d;
       parentage.changes++;
       try {
-        return hitsPoint(area, x, y, true, this.stage, this.avm1.quality, "all") ? d : null;
+        const hit = hitsPoint(area, x, y, true, this.stage, this.avm1.quality, "all");
+        return hit && (mode === "content" || !this.clipped(d, x, y)) ? d : null;
       } finally {
         area.parent = parent;
         parentage.changes++;
@@ -766,10 +781,12 @@ export class Avm1Pointer implements Pointer {
     // a text field in it by its whole box, and what is hidden in the area,
     // not in the clip, all the same; where it misses, its children may
     // still be hit.
-    if (mode !== "wheel" && mode !== "drop" && this.avm1.input.buttonMode(d)) {
+    const drawing = mode === "drop" || mode === "content";
+    if (mode !== "wheel" && !drawing && this.avm1.input.buttonMode(d)) {
       const area = this.avm1.input.hitArea(d);
       const { quality } = this.avm1;
-      if (hitsPoint(area ?? d, x, y, true, this.stage, quality, area ? "all" : "shown")) {
+      const hit = hitsPoint(area ?? d, x, y, true, this.stage, quality, area ? "all" : "shown");
+      if (hit && !this.clipped(d, x, y)) {
         return d;
       }
 
@@ -782,9 +799,10 @@ export class Avm1Pointer implements Pointer {
     // A clip's own drawing, as the drawing API makes it, below its children.
     return (
       child ??
-      ((mode === "drop" || mode === "wheel") &&
+      ((drawing || mode === "wheel") &&
       d.drawing !== null &&
-      hitsOwnPoint(d, x, y, this.stage, this.avm1.quality)
+      hitsOwnPoint(d, x, y, this.stage, this.avm1.quality) &&
+      (mode !== "drop" || !this.clipped(d, x, y))
         ? d
         : null)
     );
@@ -818,12 +836,27 @@ export class Avm1Pointer implements Pointer {
             }
           }
         }
-      } else if (mode === "drop" && d instanceof MovieClip && this.drawnAt(child, x, y)) {
+      } else if (
+        (mode === "drop" || mode === "content") &&
+        d instanceof MovieClip &&
+        this.drawnAt(child, x, y) &&
+        (mode === "content" || !this.clipped(child, x, y))
+      ) {
         return d;
       }
     }
 
     return null;
+  }
+
+  /**
+   * Whether a mask, a script's or a timeline's mask layer, over `d` or over
+   * what holds it leaves (x, y) out: it takes no pointer there, wherever its
+   * hitArea is. A mask layer over the hitArea alone takes nothing away, a
+   * mask a script gave it does (Flash Player 32).
+   */
+  private clipped(d: DisplayObject, x: number, y: number): boolean {
+    return clippedAt(d, probeAt(x, y, this.stage, this.avm1.quality), true);
   }
 
   /** Whether `d`, a shape or anything but a clip or button, draws at (x, y), shown and no mask. */

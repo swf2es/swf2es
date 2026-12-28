@@ -32,14 +32,26 @@ package flash.geom
 			return new Matrix(this.a, this.b, this.c, this.d, this.tx, this.ty);
 		}
 
+		// The terms in the order Flash adds them, and those of a skew only where
+		// either has one, which shows with an infinity (Flash Player 32).
 		public function concat(m:Matrix):void
 		{
-			const a:Number = m.a * this.a + m.c * this.b;
-			const b:Number = m.b * this.a + m.d * this.b;
-			const c:Number = m.a * this.c + m.c * this.d;
-			const d:Number = m.b * this.c + m.d * this.d;
-			const tx:Number = m.a * this.tx + m.c * this.ty + m.tx;
-			const ty:Number = m.b * this.tx + m.d * this.ty + m.ty;
+			var a:Number = this.a * m.a;
+			var b:Number = 0;
+			var c:Number = 0;
+			var d:Number = this.d * m.d;
+			var tx:Number = this.tx * m.a + m.tx;
+			var ty:Number = this.ty * m.d + m.ty;
+
+			if (this.b != 0 || this.c != 0 || m.b != 0 || m.c != 0)
+			{
+				a += this.b * m.c;
+				b = this.a * m.b + this.b * m.d;
+				c = this.c * m.a + this.d * m.c;
+				d += this.c * m.b;
+				tx += this.ty * m.c;
+				ty += this.tx * m.b;
+			}
 
 			this.a = a;
 			this.b = b;
@@ -158,15 +170,36 @@ package flash.geom
 			this.ty = 0;
 		}
 
+		// Without a skew, each axis by its own reciprocal; with one, by that of the
+		// determinant, or to the identity where that is 0 (Flash Player 32).
 		public function invert():void
 		{
-			const det:Number = this.a * this.d - this.c * this.b;
-			const tx:Number = (this.d * this.tx - this.c * this.ty) / -det;
-			const ty:Number = (this.b * this.tx - this.a * this.ty) / det;
-			const a:Number = this.d / det;
-			const b:Number = this.b / -det;
-			const c:Number = this.c / -det;
-			const d:Number = this.a / det;
+			if (this.b == 0 && this.c == 0)
+			{
+				this.a = 1 / this.a;
+				this.b = 0;
+				this.c = 0;
+				this.d = 1 / this.d;
+				this.tx *= -this.a;
+				this.ty *= -this.d;
+				return;
+			}
+
+			const det:Number = this.a * this.d - this.b * this.c;
+
+			if (det == 0)
+			{
+				this.identity();
+				return;
+			}
+
+			const by:Number = 1 / det;
+			const a:Number = this.d * by;
+			const b:Number = -this.b * by;
+			const c:Number = -this.c * by;
+			const d:Number = this.a * by;
+			const tx:Number = -(a * this.tx + c * this.ty);
+			const ty:Number = -(b * this.tx + d * this.ty);
 
 			this.a = a;
 			this.b = b;

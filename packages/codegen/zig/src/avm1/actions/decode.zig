@@ -79,6 +79,9 @@ pub const Function = struct {
     body: Body,
     /// The body's region (flow/regions.zig), made once as the action is first reached.
     region: ?u32 = null,
+    /// The ConstantPool action whose pool the function most likely keeps, as
+    /// the code that defines it was written (emit/block.zig).
+    pool: ?u32 = null,
 };
 
 /// Where a Try's catch puts what is caught.

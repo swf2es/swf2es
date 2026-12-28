@@ -7,11 +7,6 @@
  */
 import { defineElement } from "./element.js";
 
-// Whether a page's own file inputs should go without a type filter, which iOS's pickers grey
-// SWFs out for.
-export { filtersGreyOutFiles } from "@swf2es/player";
-export { AirApp, type AirAppFile, openAirApp } from "./air.js";
-export { parseColor, parseFlashVars, type RelativeUrls, scriptAccess } from "./attributes.js";
 export type {
   Avm1Call,
   Avm1Clip,
@@ -19,7 +14,12 @@ export type {
   Avm1Movie,
   Avm1Object,
   Avm1Type,
-} from "./avm1-scripting.js";
+} from "@swf2es/player";
+// Whether a page's own file inputs should go without a type filter, which iOS's pickers grey
+// SWFs out for.
+export { filtersGreyOutFiles } from "@swf2es/player";
+export { AirApp, type AirAppFile, openAirApp } from "./air.js";
+export { parseColor, parseFlashVars, type RelativeUrls, scriptAccess } from "./attributes.js";
 export {
   type Configuration,
   configuration,

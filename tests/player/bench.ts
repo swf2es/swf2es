@@ -113,6 +113,12 @@
 // plays, moving one part and swapping another's shape each frame, as a few animated characters
 // do: what walking a scene costs when 1% of its objects change (docs/renderer.md, "Spans").
 //
+// --nested N plays instead N hexagons on a grid, each under a parent of its own with --depth D (4)
+// containers between them that draw nothing, hold one child each and are placed at no transform, as
+// a clip in a clip is; --moving M (all) of the parents, spread over the grid, slide to and fro a
+// pixel a frame. What is under a parent that moved is walked, not taken from the frame before, so
+// this is what each such container costs the walk (#1823): run it at --depth 0, 1, 4 and 8.
+//
 // --town N plays instead a busy town: N characters, each of its own parts
 // (outlined in hairlines, as a game's are), on loops of different lengths:
 // every eighth one's body breathing, a uniform pulse of a few percent, limbs that turn
@@ -338,7 +344,8 @@
 //     | --toggle-static N | --still-shapes N [--change-every K] | --drawn-once N [--per-frame K] | --masks N [--unmasked] | --blends N [--blend-fills K] [--blend-clips]
 //     [--blend-fresh] [--blend-after F]
 //     | --masked-filters N [--mask-mode moving|together|parent|static|alpha-moving|alpha-static|unmasked] [--mask-offset P]
-//     | --scripted N [--still] | --town N | --still-crowd N | --timelines N [--loop K] [--apart]
+//     | --scripted N [--still] | --town N | --still-crowd N | --nested N [--depth D] [--moving M]
+//     | --timelines N [--loop K] [--apart]
 //     | --scroll N | --stamps N | --pen N
 //     | --readback N [--opaque] [--readback-width W] [--readback-cycle RU...] [--readback-fresh]
 //     | --blended-draws N [--icons K] [--parts P] [--paint solid|gradient|bitmap] [--filtered K] [--kept] [--backdrop B] [--shown] [--layer [--trail]] [--in MODE]
@@ -461,6 +468,13 @@ const pulse = option("pulse", 0);
 const town = option("town", 0);
 const timelines = option("timelines", 0);
 const stillCrowd = option("still-crowd", 0);
+const nested = option("nested", 0);
+const nestedDepth = option("depth", 4);
+const nestedMoving = Math.min(nested, option("moving", nested));
+if (!Number.isInteger(nestedDepth) || nestedDepth < 0) {
+  throw new Error("--depth takes a count of containers, 0 or more");
+}
+
 const stillShapes = option("still-shapes", 0);
 const drawnOnce = option("drawn-once", 0);
 const shownPerFrame = Math.max(1, option("per-frame", 20));
@@ -2335,6 +2349,74 @@ function stillCrowdSwf(count: number): Uint8Array {
 }
 
 /**
+ * --nested: `count` hexagons in four colours, each under a parent of its own with `depth` containers
+ * between that hold one child and place it at no transform; `moving` of the parents, evenly spread,
+ * slide 4 pixels to and fro, a pixel a frame.
+ */
+function nestedSwf(count: number, depth: number, moving: number): Uint8Array {
+  const colors = [0xf2b134, 0x4fb99f, 0x5a7fd6, 0xe0705c];
+  const across = Math.ceil(Math.sqrt((count * WIDTH) / HEIGHT));
+  const cell = (WIDTH * TWIPS) / across;
+  const r = Math.round(cell * 0.4);
+  const corner = (k: number): [number, number] => [
+    Math.round(r * Math.cos((Math.PI * k) / 3)),
+    Math.round(r * Math.sin((Math.PI * k) / 3)),
+  ];
+  const tags: Uint8Array[] = [w.fileAttributes(true), w.backgroundColor(0xffffff)];
+  // Each colour's shape, then the sprites that hold it, one in the other, the last placed as a parent.
+  const levels = depth + 2;
+  for (let c = 0; c < colors.length; c++) {
+    const id = 1 + c * levels;
+    tags.push(
+      w.shape({
+        id,
+        bounds: [-r, r, -r, r],
+        fills: [colors[c]],
+        paths: [
+          {
+            fill1: 1,
+            commands: [
+              { move: corner(0) },
+              ...[1, 2, 3, 4, 5, 0].map((k) => ({ line: corner(k) })),
+            ],
+          },
+        ],
+      }),
+    );
+    for (let level = 1; level < levels; level++) {
+      const held = w.place({ depth: 1, character: id + level - 1 });
+      tags.push(w.sprite(id + level, 1, [held, w.showFrame(), w.end()]));
+    }
+  }
+
+  const place = (i: number, frame: number): Uint8Array => {
+    const slid = Math.abs(((frame + i) % 8) - 4);
+    return w.place({
+      depth: i + 1,
+      ...(frame === 0 ? { character: (i % colors.length) * levels + levels } : { move: true }),
+      matrix: {
+        tx: Math.round(((i % across) + 0.5) * cell) + slid * TWIPS,
+        ty: Math.round((Math.floor(i / across) + 0.5) * cell),
+      },
+    });
+  };
+  for (let frame = 0; frame < frames; frame++) {
+    for (let i = 0; i < count; i++) {
+      // `moving` of them, evenly spread: those where the count of movers up to them steps.
+      const moves = Math.floor(((i + 1) * moving) / count) > Math.floor((i * moving) / count);
+      if (frame === 0 || moves) {
+        tags.push(place(i, frame));
+      }
+    }
+
+    tags.push(w.showFrame());
+  }
+
+  tags.push(w.end());
+  return w.swf({ width: WIDTH, height: HEIGHT, frameRate: 24, frameCount: frames, tags });
+}
+
+/**
  * Shape `id`, the `c`-th of a library of distinct art: a wobbly outline of 24 curves of radius `r`
  * twips, filled with a linear gradient, a disc inside it of a colour, and both outlined.
  */
@@ -3142,7 +3224,13 @@ const swf =
                                                               ? tilesSwf(tiles)
                                                               : smallDraws > 0
                                                                 ? smallDrawsSwf(smallDraws)
-                                                                : synthetic();
+                                                                : nested > 0
+                                                                  ? nestedSwf(
+                                                                      nested,
+                                                                      nestedDepth,
+                                                                      nestedMoving,
+                                                                    )
+                                                                  : synthetic();
 if (args.includes("--write-swf")) {
   writeFileSync(args[args.indexOf("--write-swf") + 1], swf);
   process.exit(0);
@@ -3261,7 +3349,9 @@ const summary = {
                                                             ? `a scene of ${tiles} parts drawn at ${tileScale}x in tiles of ${tileSize}, each read, every ${tilesEvery} frames`
                                                             : smallDraws > 0
                                                               ? `${smallDraws} new objects drawn into small bitmaps every ${burstsEvery} frames, ${args.includes("--shown") ? "shown" : args.includes("--at-once") ? "each read at once" : "read one by one later"}`
-                                                              : shapes,
+                                                              : nested > 0
+                                                                ? `${nested} hexagons, ${nestedDepth} empty containers under a parent each, ${nestedMoving} of the parents moving`
+                                                                : shapes,
   ...(drawer ? { drawer, threads: rasterThreads } : {}),
   ...(readback > 0 ? { readbackWidth, readbackCycle, readbackFresh, readbackAdd } : {}),
   ...(blendedDraws >= 0

@@ -167,8 +167,8 @@ export interface SoundStream {
   blocks: SoundStreamBlock[];
   /** The block on each frame that has one, by frame. */
   byFrame: Map<number, number>;
-  /** The blocks as one sound and the sample each starts at, made when the stream first plays. */
-  sound?: { character: SoundCharacter; starts: number[] };
+  /** The blocks as one sound (streamSound), made when the stream first plays. */
+  sound?: { character: SoundCharacter; starts: number[]; entries: number[] };
 }
 
 /**
@@ -1226,6 +1226,10 @@ export function readLibrary(
   for (const c of characters.values()) {
     if (c.type === "font") {
       fonts.add(c.font);
+    } else if (c.type === "text" && c.font === null && c.definition.fontId !== null) {
+      // A font may come after the fields that name it (Flash Player 32).
+      const font = characters.get(c.definition.fontId);
+      c.font = font?.type === "font" ? font : null;
     }
   }
 

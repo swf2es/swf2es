@@ -74,7 +74,7 @@ await bundleApp(here, join(pub, "app"), `${BASE}player/swf2es.js`);
 // Keep completions and hover help in sync with the public scripting API.
 const declarations = [
   "web/dist/scripting",
-  "web/dist/avm1-scripting",
+  "player/dist/avm1/page",
   "runtime/dist/avm2/inspect",
   "player/dist/avm1/describe",
 ];

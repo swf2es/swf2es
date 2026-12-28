@@ -341,44 +341,38 @@ export function serialize(node: XmlNode, version: number, thrown?: Thrown): stri
   return out.join("");
 }
 
-/** What XMLNode needs of the movie. */
-export interface XmlHost {
-  readonly realm: avm1.Realm;
+/** Each node's object's node, whichever set of builtins made it. */
+const nodes = new WeakMap<Obj, XmlNode>();
+
+/** The node `value` is the object of; null for anything else. */
+export function nodeOf(value: Value): XmlNode | null {
+  return value instanceof avm1.Avm1Object ? (nodes.get(value) ?? null) : null;
 }
 
-/** The native side of the classes: the node of an object, and the object of a node. */
+/** `object` made the object of `node`. */
+export function bindNode(object: Obj, node: XmlNode): void {
+  node.object = object;
+  nodes.set(object, node);
+  avm1.nativeObjects.add(object);
+}
+
+/** XMLNode's class, and the object of a node. */
 export interface XmlNodes {
   readonly constr: avm1.Avm1Function;
   readonly proto: Obj;
-  /** The node `value` is the object of; null for anything else. */
-  nodeOf(value: Value): XmlNode | null;
   /** `node`'s object, made now of XMLNode's prototype where it has none. */
   objectOf(node: XmlNode, version: number): Obj;
-  /** `object` made the object of `node`. */
-  bind(object: Obj, node: XmlNode): void;
-  /** The objects XML's constructor made documents of, a subclass's through super() too. */
-  readonly documents: WeakSet<Obj>;
 }
 
 /** `_global.XMLNode`. */
-export function xmlNodeClass(host: XmlHost): XmlNodes {
-  const realm = host.realm;
-  const nodes = new WeakMap<Obj, XmlNode>();
-  const nodeOf = (value: Value): XmlNode | null =>
-    value instanceof avm1.Avm1Object ? (nodes.get(value) ?? null) : null;
-  const bind = (object: Obj, node: XmlNode) => {
-    node.object = object;
-    nodes.set(object, node);
-    avm1.nativeObjects.add(object);
-  };
-
+export function xmlNodeClass(realm: avm1.Realm): XmlNodes {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.classOf(
     proto,
     // Without a type and a value it is no node: its properties are undefined (adl).
     (self, args, v) => {
       if (args.length >= 2) {
-        bind(self, new XmlNode(avm1.toNumber(args[0], v) & 0xff, avm1.stringOf(args[1], v)));
+        bindNode(self, new XmlNode(avm1.toNumber(args[0], v) & 0xff, avm1.stringOf(args[1], v)));
       }
 
       return self;
@@ -389,7 +383,10 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
   const objectOf = (node: XmlNode, version: number): Obj => {
     if (node.object === null) {
       const prototype = avm1.get(constr, "prototype", version);
-      bind(new avm1.Avm1Object(prototype instanceof avm1.Avm1Object ? prototype : undefined), node);
+      bindNode(
+        new avm1.Avm1Object(prototype instanceof avm1.Avm1Object ? prototype : undefined),
+        node,
+      );
     }
 
     return node.object as Obj;
@@ -551,5 +548,5 @@ export function xmlNodeClass(host: XmlHost): XmlNodes {
     return node.namespaceURI;
   });
 
-  return { constr, proto, nodeOf, objectOf, bind, documents: new WeakSet() };
+  return { constr, proto, objectOf };
 }

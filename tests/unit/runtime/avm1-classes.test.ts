@@ -16,7 +16,7 @@ import {
 
 const rt = new Runtime();
 const host: Host = { trace() {}, play() {}, stop() {}, halt() {} };
-rt.realm.current = rt.activation([], [], {}, rt.newObject(), host);
+rt.shared.current = rt.activation([], [], {}, rt.newObject(), host);
 
 const array = (...values: Value[]) => rt.realm.newArray(values, 7);
 

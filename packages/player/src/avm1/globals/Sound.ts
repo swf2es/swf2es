@@ -28,7 +28,6 @@ type Obj = avm1.Avm1Object;
 
 /** What Sound reads of the movie. */
 export interface SoundClassHost extends SoundLoadHost {
-  readonly realm: avm1.Realm;
   readonly sounds: SoundHost;
   /**
    * The display object at a target path: one that begins `_levelN` from that level, one that
@@ -106,11 +105,12 @@ function panOf(t: Avm1SoundTransform): number {
   return t.leftToLeft !== 100 ? 100 - Math.abs(t.leftToLeft) : Math.abs(t.rightToRight) - 100;
 }
 
+/** Each Sound's state, whichever set of builtins made it. */
+const states = new WeakMap<Obj, State>();
+
 /** `_global.Sound`. */
-export function soundClass(host: SoundClassHost): Obj {
-  const realm = host.realm;
+export function soundClass(realm: avm1.Realm, host: SoundClassHost): Obj {
   const h = host.sounds;
-  const states = new WeakMap<Obj, State>();
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -133,6 +133,7 @@ export function soundClass(host: SoundClassHost): Obj {
         offset: 0,
         position: 0,
       });
+      avm1.trackHolders(self);
       return self;
     },
     () => undefined,
@@ -395,11 +396,11 @@ export function soundClass(host: SoundClassHost): Obj {
     const start = Number.isNaN(offset) ? 0 : Math.max(0, offset);
     if (loaded !== null) {
       begin(state, self, loaded.streaming ? 0 : start, (onEnd) =>
-        loaded.start(start, loops, onEnd),
+        loaded.start(start, loops, v, onEnd),
       );
     } else if (character !== null) {
       begin(state, self, start, (onEnd) =>
-        startScriptSound(h, owner(state, v), character, start, loops, onEnd),
+        startScriptSound(h, owner(state, v), character, start, loops, v, onEnd),
       );
     }
 

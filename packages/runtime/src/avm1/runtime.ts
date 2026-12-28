@@ -29,8 +29,11 @@ import { extend, implementsOp, instanceOf } from "./inheritance.js";
 import {
   Avm1Function,
   Avm1Object,
+  caseSensitive,
+  fold,
   foundDepth,
   get,
+  hold,
   invoke,
   keys,
   methodDepth,
@@ -51,7 +54,7 @@ import {
   toInt32,
   wellFormed,
 } from "./operators.js";
-import { BUDGET, Realm } from "./realm.js";
+import { Realm } from "./realm.js";
 import {
   defineLocal,
   defineLocal2,
@@ -66,7 +69,9 @@ import {
   SCOPE_Target,
   Scope,
   setVariable,
+  variablePlace,
 } from "./scope.js";
+import { BUDGET, Shared } from "./shared.js";
 import { getUrl, getUrl2 } from "./urls.js";
 import {
   isPrimitive,
@@ -161,6 +166,13 @@ export interface Operations {
   defineLocal2(cx: Activation, name: Value): void;
   /** `object[name]`. */
   getMember(cx: Activation, name: Value, object: Value): Value;
+  /**
+   * getVariable and getMember where `scroll` or `maxscroll` of the value
+   * is read or set next: a string, number or boolean of a variable a text
+   * field shows stands for the field there (docs/avm1.md, "Text fields").
+   */
+  getTextVariable(cx: Activation, name: Value): Value;
+  getTextMember(cx: Activation, name: Value, object: Value): Value;
   setMember(cx: Activation, value: Value, name: Value, object: Value): void;
   /** Delete: whether `object[name]` went. */
   deleteMember(cx: Activation, name: Value, object: Value): boolean;
@@ -199,7 +211,7 @@ export interface Operations {
   castOp(cx: Activation, object: Value, constr: Value): Value;
   /** ImplementsOp, which pops its operands itself. */
   implementsOp(cx: Activation): void;
-  /** RandomNumber: an int from 0 below `max`, 0 for a max below 1, from the realm's generator, which Math.random shares. */
+  /** RandomNumber: an int from 0 below `max`, 0 for a max below 1, from the player's generator, which Math.random shares. */
   randomNumber(cx: Activation, max: Value): number;
   /** What DefineFunction2 preloads: its `arguments`, its `super`, `_root` and `_parent`, undefined for none. */
   argumentsOf(cx: Activation, args: Value[]): Value;
@@ -301,6 +313,52 @@ export interface Operations {
   tooLarge(): never;
   /** An action the runtime does not do yet. */
   notYet(name: string): never;
+}
+
+/** Whether a text field shows `value` as it is: a variable's, whose `scroll` is the field's. */
+const isText = (value: Value) =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+
+/**
+ * Note the text field that shows `object`'s variable `name`, whose value
+ * goes on the stack next: by where it will be there, which GetMember and
+ * SetMember have the stack back at once they have popped it.
+ */
+function noteText(cx: Activation, object: Value, name: string, version: number): void {
+  const height = cx.st.length;
+  forgetTexts(cx, height);
+  const display = object instanceof Avm1Object ? object.display : null;
+  const field = display === null ? undefined : cx.host.boundField?.(display.target, name, version);
+  if (field !== undefined && field !== null) {
+    cx.texts ??= [];
+    cx.texts.push({ height, field });
+  }
+}
+
+/** The field noted for the value just popped, where `name` is one of the members had of it. */
+function textScrolled(cx: Activation, name: string, version: number): Avm1Object | null {
+  const height = cx.st.length;
+  forgetTexts(cx, height + 1);
+  const noted = cx.texts?.at(-1);
+  if (noted === undefined || noted.height !== height) {
+    return null;
+  }
+
+  forgetTexts(cx, height);
+  const key = caseSensitive(version) ? name : fold(name);
+  return key === "scroll" || key === "maxscroll" ? noted.field : null;
+}
+
+/** Forget the fields of values the stack, `height` high, no longer holds. */
+function forgetTexts(cx: Activation, height: number): void {
+  const { texts } = cx;
+  while (texts !== null && texts.length > 0 && texts[texts.length - 1].height >= height) {
+    texts.pop();
+  }
+
+  if (texts !== null && texts.length === 0) {
+    cx.texts = null;
+  }
 }
 
 function operations(version: number): Operations {
@@ -490,9 +548,31 @@ function operations(version: number): Operations {
         return live === null ? undefined : get(live, key, version);
       }
 
-      return object === undefined || object === null
-        ? undefined
-        : cx.realm.primitiveMember(object as Primitive, key, version);
+      if (object === undefined || object === null) {
+        return undefined;
+      }
+
+      const field = cx.texts === null ? null : textScrolled(cx, key, version);
+      return field === null
+        ? cx.realm.primitiveMember(object as Primitive, key, version)
+        : get(field, key, version);
+    },
+    getTextVariable(cx, name) {
+      const value = this.getVariable(cx, name);
+      if (isText(value)) {
+        const place = variablePlace(cx, nameOf(name, version), version);
+        noteText(cx, place === null ? null : place[0], place === null ? "" : place[1], version);
+      }
+
+      return value;
+    },
+    getTextMember(cx, name, object) {
+      const value = this.getMember(cx, name, object);
+      if (isText(value)) {
+        noteText(cx, live(object), memberName(name), version);
+      }
+
+      return value;
     },
     setMember(cx, value, name, object) {
       if (
@@ -504,6 +584,7 @@ function operations(version: number): Operations {
         const p = name >= 0 && name < object.elems.length ? object.elems[name] : undefined;
         if (p !== undefined && p.get === null && (p.flags & (READ_ONLY | VERSION_BITS)) === 0) {
           p.value = value;
+          hold(p, value);
           return;
         }
       }
@@ -517,7 +598,8 @@ function operations(version: number): Operations {
           set(live, key, value, version);
         }
       } else if (object !== undefined && object !== null) {
-        set(cx.realm.box(object, version), key, value, version);
+        const field = cx.texts === null ? null : textScrolled(cx, key, version);
+        set(field ?? cx.realm.box(object, version), key, value, version);
       }
     },
     deleteMember(_, name, object) {
@@ -599,7 +681,12 @@ function operations(version: number): Operations {
       const st = cx.st;
       const name = nameOf(st.pop(), version);
       const args = popArgs(st, version);
-      st.push(cx.realm.construct(resolve(cx, name, version), args, version));
+      const constr = resolve(cx, name, version);
+      st.push(cx.realm.construct(constr, args, version));
+      if (constr instanceof ScriptFunction) {
+        cx.host.returned?.();
+      }
+
       returnIfRemoved(cx);
     },
     newMethod(cx) {
@@ -632,7 +719,7 @@ function operations(version: number): Operations {
       // Rust's cast of the max: saturated, NaN 0.
       const n = toNumber(max, version);
       const m = Number.isNaN(n) ? 0 : Math.trunc(Math.min(Math.max(n, -2147483648), 2147483647));
-      return cx.realm.random.range(m);
+      return cx.realm.shared.random.range(m);
     },
     argumentsOf: (cx, args) => argumentsOf(cx, args, version),
     superOf: (cx, self) => superOf(cx, self, version),
@@ -709,11 +796,11 @@ function operations(version: number): Operations {
     budget: BUDGET,
     timeout(cx) {
       this.budget = BUDGET;
-      cx.realm.timeout();
+      cx.realm.shared.timeout();
     },
     far(cx, at, end, bound, five) {
       const code = cx.code;
-      const units = cx.realm.units.get(code);
+      const units = cx.realm.shared.units.get(code);
       if (units === undefined) {
         throw new Error("swf2es: AVM1 code whose SWF has no units");
       }
@@ -803,6 +890,10 @@ function newMethod(cx: Activation, version: number): boolean {
   const boxed = cx.realm.box(object, version);
   const constr = key === "" ? boxed : get(boxed, key, version);
   st.push(cx.realm.construct(constr, args, version, boxed));
+  if (constr instanceof ScriptFunction) {
+    cx.host.returned?.();
+  }
+
   return true;
 }
 
@@ -812,7 +903,7 @@ function newMethod(cx: Activation, version: number): boolean {
  * removed since the code last looked.
  */
 function returnIfRemoved(cx: Activation): void {
-  const removals = cx.realm.removals;
+  const removals = cx.realm.shared.removals;
   if (removals !== cx.removals) {
     cx.removals = removals;
     if (cx.host.removed?.(cx.base)) {
@@ -1025,8 +1116,13 @@ const MAX_UNCAUGHT = 64;
 
 /** A player's AVM1 runtime, which its SWFs' modules are loaded into. */
 export class Runtime {
-  /** The builtins and `_global`, which every SWF the player runs shares. */
-  readonly realm = new Realm();
+  /** What all its code shares, whichever set of builtins it has. */
+  readonly shared = new Shared();
+  /**
+   * The builtins and `_global` of the SWFs it runs: the player makes
+   * another set on `shared` for those of the other kind.
+   */
+  readonly realm = new Realm(this.shared);
   /**
    * Whether the movie's actions are disabled, as Flash disables them past
    * its recursion limit: no action of it runs again, its timelines play on.
@@ -1037,11 +1133,11 @@ export class Runtime {
 
   /** How deep function calls may go: a SWF's ScriptLimits sets it (Flash's default 1000, adl's). */
   get maxRecursion(): number {
-    return this.realm.maxCalls;
+    return this.shared.maxCalls;
   }
 
   set maxRecursion(depth: number) {
-    this.realm.maxCalls = depth;
+    this.shared.maxCalls = depth;
   }
 
   /**
@@ -1060,8 +1156,8 @@ export class Runtime {
    */
   set scriptTimeout(seconds: number) {
     this.timeout = seconds;
-    if (this.realm.deadline !== Number.POSITIVE_INFINITY) {
-      this.realm.deadline = this.began + seconds * 1000;
+    if (this.shared.deadline !== Number.POSITIVE_INFINITY) {
+      this.shared.deadline = this.began + seconds * 1000;
     }
   }
 
@@ -1075,13 +1171,13 @@ export class Runtime {
    */
   begin(now: number, clock: () => number): void {
     this.began = now;
-    this.realm.clock = clock;
-    this.realm.deadline = now + this.timeout * 1000;
+    this.shared.clock = clock;
+    this.shared.deadline = now + this.timeout * 1000;
   }
 
   /** The player's scripts are done until it begins again. */
   end(): void {
-    this.realm.deadline = Number.POSITIVE_INFINITY;
+    this.shared.deadline = Number.POSITIVE_INFINITY;
   }
 
   /**
@@ -1092,7 +1188,7 @@ export class Runtime {
     // By numbers, as V.far asks, not by the keys' text.
     const first = new Map<number, [Region[], number, number]>();
     const own = new OwnUnits<Region[]>();
-    const known = this.realm.units;
+    const known = this.shared.units;
     for (const key in table) {
       const entry = table[key];
       const [at, a, b, c] = key.split(",").map(Number);
@@ -1157,15 +1253,15 @@ export class Runtime {
     }
 
     // The block is a level of the limit itself: a depth of 1 or 0 runs nothing (adl).
-    const realm = this.realm;
-    if (realm.maxCalls <= 1) {
+    const shared = this.shared;
+    if (shared.maxCalls <= 1) {
       this.disabled = true;
       return false;
     }
 
-    const outer = realm.current;
-    const calls = realm.calls;
-    realm.current = cx;
+    const outer = shared.current;
+    const calls = shared.calls;
+    shared.current = cx;
     try {
       try {
         body();
@@ -1189,8 +1285,8 @@ export class Runtime {
       this.disabled = true;
       this.timedOut ||= error instanceof TimedOut;
     } finally {
-      realm.current = outer;
-      realm.calls = calls;
+      shared.current = outer;
+      shared.calls = calls;
     }
 
     return false;
@@ -1266,7 +1362,7 @@ export class Runtime {
     cx: () => Activation | null,
     run: (callback: () => void) => void,
   ): void {
-    const timers = this.realm.timers;
+    const timers = this.shared.timers;
     for (const timer of timers.due(look)) {
       if (this.disabled) {
         break;
@@ -1310,16 +1406,24 @@ export class Runtime {
 
   /**
    * An activation of a timeline's code: `clip`, the target's AVM1 object,
-   * above `_global` on the scope chain, and `this`.
+   * above `_global` on the scope chain, and `this`. `realm` is the code's
+   * set of builtins.
    */
-  activation(st: Value[], pool: Value[], target: Target, clip: Avm1Object, host: Host): Activation {
+  activation(
+    st: Value[],
+    pool: Value[],
+    target: Target,
+    clip: Avm1Object,
+    host: Host,
+    realm = this.realm,
+  ): Activation {
     return new Activation(
       st,
       pool,
       target,
       host,
-      this.realm,
-      new Scope(this.realm.globalScope, SCOPE_Target, clip),
+      realm,
+      new Scope(realm.globalScope, SCOPE_Target, clip),
       clip,
       clip,
     );

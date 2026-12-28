@@ -9,7 +9,7 @@ import { avm1 } from "@swf2es/runtime";
 import { camelCase, fontList, parseCss } from "../../text/css.js";
 import { emptyFormat, type PartialFormat } from "../../text/text.js";
 import { type LoadHost, startLoad } from "./LoadVars.js";
-import { formatOf, newTextFormat } from "./TextFormat.js";
+import { formatOf, newTextFormat, type TextFormatHost } from "./TextFormat.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -24,8 +24,10 @@ export function stylesOf(value: Value): Map<string, PartialFormat> | null {
 const FIXED = avm1.DONT_ENUM | avm1.DONT_DELETE | avm1.READ_ONLY | avm1.VERSION_7;
 
 /** `TextField.StyleSheet`. */
-export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
-  const realm = host.realm;
+export function styleSheetClass(
+  realm: avm1.Realm,
+  host: LoadHost & TextFormatHost,
+): avm1.Avm1Function {
   const proto = new avm1.Avm1Object(realm.objectProto);
   const constr = realm.nativeClassOf(
     proto,
@@ -106,7 +108,7 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
       version,
     ),
   );
-  method("transform", (_, args, version) => transform(host, args, version));
+  method("transform", (_, args, version) => transform(realm, host, args, version));
   /** Each rule of the CSS set as a style; false for CSS Flash rejects. */
   const parse = (self: Obj, css: string, version: number): boolean => {
     const rules = parseCss(css);
@@ -159,8 +161,7 @@ export function styleSheetClass(host: LoadHost): avm1.Avm1Function {
 }
 
 /** A style object's TextFormat, by the TextFormat class `_global` has now; null for none given. */
-function transform(host: LoadHost, args: Value[], version: number): Value {
-  const realm = host.realm;
+function transform(realm: avm1.Realm, host: TextFormatHost, args: Value[], version: number): Value {
   if (args.length === 0 || args[0] === undefined || args[0] === null) {
     return null;
   }
@@ -176,8 +177,8 @@ function transform(host: LoadHost, args: Value[], version: number): Value {
   }
 
   return proto instanceof avm1.Avm1Object
-    ? newTextFormat(host, proto, format)
-    : newTextFormat(host, realm.objectProto, format);
+    ? newTextFormat(realm, host, proto, format)
+    : newTextFormat(realm, host, realm.objectProto, format);
 }
 
 /** A number as parseInt reads it, any suffix after it ignored, to an int. */
