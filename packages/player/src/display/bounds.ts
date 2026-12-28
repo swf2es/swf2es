@@ -1184,15 +1184,15 @@ export function clippedAt(d: DisplayObject, probe: Probe, clips = false): boolea
   return clippedFrom(d, probe) || (clips && clippedByLayers(d, probe));
 }
 
-/** Whether a mask or a scroll above `d` leaves the probe out. */
-function clippedAbove(d: DisplayObject, probe: Probe): boolean {
-  return clippedFrom(d.parent, probe);
+/** Whether a mask, with `masks`, or a scroll above `d` leaves the probe out. */
+function clippedAbove(d: DisplayObject, probe: Probe, masks = true): boolean {
+  return clippedFrom(d.parent, probe, masks);
 }
 
-/** Whether a mask or a scroll on `first` or above it leaves the probe out. */
-function clippedFrom(first: DisplayObject | null, probe: Probe): boolean {
+/** Whether a mask, with `masks`, or a scroll on `first` or above it leaves the probe out. */
+function clippedFrom(first: DisplayObject | null, probe: Probe, masks = true): boolean {
   for (let p = first; p; p = p.parent) {
-    if (p.mask && !p.mask.encloses(p) && !inMask(p.mask, probe)) {
+    if (masks && p.mask && !p.mask.encloses(p) && !inMask(p.mask, probe)) {
       return true;
     }
 
@@ -1311,7 +1311,10 @@ function ask(x: number, y: number, root: DisplayObject | null, quality: string):
 
 /**
  * The test asked of `d`, and with `children` of what is in it, the probe at
- * (nx, ny) in its space where it is by now. `still` is stoodStill's.
+ * (nx, ny) in its space where it is by now. `still` is stoodStill's. With
+ * `children` it is a hit test, which masks above `d` do not clip, though
+ * scrolls do; they do clip getObjectsUnderPoint's, without (Flash Player
+ * 32).
  */
 function answer(
   d: DisplayObject,
@@ -1328,7 +1331,7 @@ function answer(
     hit = ownAt(d, nx, ny, now);
     if (hit) {
       pictureUnshown(d, sincePicture(d));
-      hit = !clippedAbove(d, now);
+      hit = !clippedAbove(d, now, !children);
     }
   } else {
     // A drawing moved is hit in its box alone, which is asked before where it was.
@@ -1371,7 +1374,10 @@ function meets(
     }
   }
 
-  return askedAt(d, x, y, nx, ny, since, children) && !clippedAbove(d, since === NEW ? now : drawn);
+  return (
+    askedAt(d, x, y, nx, ny, since, children) &&
+    !clippedAbove(d, since === NEW ? now : drawn, !children)
+  );
 }
 
 /** The probe a script asks `d` with, where it asks of `d`'s place alone: into the picture, or into what is there now. */

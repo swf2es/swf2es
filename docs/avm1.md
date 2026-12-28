@@ -1429,6 +1429,9 @@ the corpus, where it is not what Ruffle does:
   in another clip's space 6710886.4 for good once code of SWF 8, or any
   code under a root of SWF 8, has called `getBounds` or `getRect`. What
   either gives has no prototype, so no `valueOf`, and is `==` to null.
+  In a movie an AS3 Loader holds, `hitTest`'s points are in the space of
+  the AS3 main root, `localToGlobal`'s and `globalToLocal`'s on the
+  stage, and off the stage no shape is hit (`hit-hosted`).
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
   off by a few twips, and so are the bounds of a clip turned by a script
   of a SWF 6 or 7, whose matrices are 16.16 fixed point in Flash: by a

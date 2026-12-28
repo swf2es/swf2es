@@ -1597,6 +1597,7 @@ export class Loads {
         mixer: sharedMixerOf(s),
         captureSession: s.captureSession,
         quality: s,
+        shownOn: s,
         drawing: s,
         scrolled: s.scrolled,
         storage: s.storage,
