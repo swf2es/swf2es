@@ -6,11 +6,11 @@ or later.
 Its popup has two switches for the site of the page you are on, and three for
 every site:
 
-- **Play Flash on this site** (on at first) leaves the site's pages as they
-  are when it is off. A site is its host's name, on any port, over http and
-  https alike: `www.server.example` is another than `server.example`. What
-  other sites show in frames of a page goes with the page; and a site turned
-  off stays off in other sites' pages too.
+- **Play Flash** (on at first): turned off, the site's pages stay as they are.
+  A site is its host's name, on any port, over http and https alike:
+  `www.server.example` is another than `server.example`. What other sites show
+  in frames of a page goes with the page; and a site turned off stays off in
+  other sites' pages too.
 - **Ignore policy files** (off at first) lets the SWFs on the site's pages read
   other sites' data, and send them headers, without the `crossdomain.xml` that
   Flash asked for: for an old Flash app you trust, whose servers no longer have
