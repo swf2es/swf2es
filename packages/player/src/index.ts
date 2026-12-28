@@ -112,7 +112,12 @@ export { type VideoPicture, VideoSource } from "./media/video.js";
 export { Player } from "./player.js";
 export { responseBytes } from "./responses.js";
 export type { FillTessellator } from "./scene/fills.js";
-/** For @swf2es/web alone, which scripts ActionScript 3 movies: from here, as a page's import map names it. */
+/**
+ * Internal to swf2es and no part of its API: it may change or go in any
+ * version. @swf2es/web scripts ActionScript 3 movies with it, and takes it
+ * from here, as a page's import map names it. Not marked for the compiler to
+ * strip, as that package is compiled against it.
+ */
 export * as scriptHandles from "./script-handles.js";
 export type { ApiVersionOption } from "./scripting/api-version.js";
 export {

@@ -38,8 +38,9 @@ export function repeatable(
   }
 
   if (startDate !== undefined) {
-    const start = Number(startDate);
-    if (!Number.isFinite(start)) {
+    // A Date of another realm too, a test runner's, and nothing that merely converts to a number.
+    const start = typeof startDate === "number" ? startDate : Object(startDate).getTime?.();
+    if (Number.isNaN(new Date(start).getTime())) {
       throw new RangeError("swf2es: startDate is a valid Date or a number of ms since 1970");
     }
 

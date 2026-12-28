@@ -630,6 +630,33 @@ test("a class's hook waits too, removed ones run no more, and those never attach
   assert.deepEqual(movie.unattachedHooks(), missing, "after the movie ended too");
 });
 
+test("a class's own function is hooked by the class's name or by its path", async () => {
+  const targets = [
+    ["game.Hero", "static make"],
+    ["_global.game.Hero", "static make"],
+    ["_global.game.Hero", "make"],
+    ["_global.game.Hero", "static get count"],
+  ];
+  const { play, movie, lines } = await run(
+    swfOf([
+      `_global.game = {}; game.Hero = function() {}; game.Hero.make = function() { return 5; };
+       game.Hero.addProperty("count", function() { return 7; }, null);
+       trace(game.Hero.make() + game.Hero.count);`,
+    ]),
+    (m, out) => {
+      for (const [target, member] of targets) {
+        m.hook(target, member, (call) => {
+          out.push(`${target} ${member}`);
+          return call.original();
+        });
+      }
+    },
+  );
+  assert.deepEqual(lines, [...targets.map((names) => names.join(" ")), "12"]);
+  assert.deepEqual(movie.unattachedHooks(), []);
+  play.stop();
+});
+
 /** A class Hero and a function go on _global, called as they are made and by each frame after. */
 const heroes = (by: string) => [
   `_global.Hero = function() {}; Hero.prototype.hit = function() { trace("${by} hit"); };
@@ -1111,6 +1138,11 @@ test("options a run cannot repeat by are refused, and all three for ActionScript
   await refused({ startDate: Number.NaN }, /startDate/);
   const as3 = w.swf({
     width: 1,
+  // What it returns otherwise is nothing to the player, as an arrow function's one hook.
+  const brief = playInNode(swfOf([""]), { manual: true, avm1: (m) => m.hook("A", "b", () => 1) });
+  await brief.ready;
+  brief.stop();
+
     height: 1,
     frameCount: 1,
     tags: [w.fileAttributes(true), w.showFrame(), w.end()],
@@ -1182,5 +1214,27 @@ test("by hand, answers come in the order asked for, whatever the network's times
   );
 });
 
-  assert.match(lines[0], /^(\d+ 0\.\d+ ){4}$/);
-  assert.ok(both.lines.every((line) => /^\d+$/.test(line)));
+test("options a run cannot repeat by are refused, and all three for ActionScript 3", async () => {
+  const refused = (options: NodePlayOptions, expected: RegExp, swf = swfOf([""])) =>
+    assert.rejects(playInNode(swf, { manual: true, ...options }).ready, expected);
+  await refused({ randomSeed: 0 }, /randomSeed/);
+  await refused({ randomSeed: 1.5 }, /randomSeed/);
+  for (const startDate of [Number.NaN, 1e20, new Date("no date"), null, "2008-01-01", ""]) {
+    await refused({ startDate: startDate as number }, /startDate/);
+  }
+
+  const { play, lines } = await run(swfOf(["trace(new Date().getTime());"]), undefined, {
+    startDate: runInNewContext("new Date(7)") as Date,
+  });
+  assert.deepEqual(lines, ["7"]);
+  play.stop();
+  const as3 = w.swf({
+    width: 1,
+    height: 1,
+    frameCount: 1,
+    tags: [w.fileAttributes(true), w.showFrame(), w.end()],
+  });
+  for (const options of [{ avm1: () => {} }, { randomSeed: 1 }, { startDate: 0 }]) {
+    await refused(options, /ActionScript 3/, as3);
+  }
+});

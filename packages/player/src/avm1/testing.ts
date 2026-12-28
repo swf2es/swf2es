@@ -33,7 +33,8 @@ export interface Avm1TestMovie extends Avm1Movie {
    * `_levelN` or `_global` is the path of a clip or an object, "_root.hero",
    * whose hook goes with the path: to whatever ActionScript finds there
    * later, a clip made anew or what a movie loaded into it defines. Any
-   * other text is a class's name.
+   * other text is a class's name, for its instances' functions, or with
+   * "static " before `member` for its own.
    */
   hook<This = Avm1Clip>(
     target: string,

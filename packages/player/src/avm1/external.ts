@@ -423,8 +423,8 @@ export class ExternalCalls implements ExternalHost {
    * class's hook goes with the name, to a class or a prototype the SWF puts
    * there later; an object's stays on it. With `attached`, a test's, it
    * waits for a function there is not yet, told of it as it comes, and a
-   * text may be a path to a clip or an object too, whose hook goes with the
-   * path (stored.ts).
+   * text may be a path to a clip or an object too, a class among them, whose
+   * hook goes with the path (stored.ts).
    */
   hook(target: object | string, member: string, call: PageHook, attached?: () => void): () => void {
     let name = member;
@@ -432,13 +432,11 @@ export class ExternalCalls implements ExternalHost {
     let from: StoredPath | null = null;
     if (typeof target === "string") {
       from = attached === undefined ? null : storedPath(target);
-      if (from !== null) {
-        path = from.names;
-      } else if (name.startsWith("static ")) {
-        path = target.split(".");
+      path = from?.names ?? target.split(".");
+      if (name.startsWith("static ")) {
         name = name.slice(7);
-      } else {
-        path = [...target.split("."), "prototype"];
+      } else if (from === null) {
+        path = [...path, "prototype"];
       }
     }
 

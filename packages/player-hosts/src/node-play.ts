@@ -107,7 +107,7 @@ export interface NodePlayOptions
    * In real time it is told as an uncaught one at once, and `exited`
    * rejects with the first.
    */
-  avm1?: (movie: Avm1TestMovie) => void | Promise<void>;
+  avm1?: (movie: Avm1TestMovie) => unknown;
   /**
    * The seed of an ActionScript 1 or 2 SWF's Math.random() and random(), a
    * whole number other than 0, for the same ones each run: from the clock

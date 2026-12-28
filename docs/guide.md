@@ -1839,6 +1839,10 @@ is on it as soon as the SWF sets it, so a call in the same frame runs it.
   SWFs of both kinds, up to version 6 and from 7, names in `_global` are
   the main SWF's first, then the other's, whenever that SWF loads.
 - A hook on a path follows the path. If the clip is removed and made again,
+- A class's name, `"game.Hero"`, stands for its instances, and with
+  `"static make"` as the function's name for the class itself. The path
+  `"_global.game.Hero"` is the class as an object, with its own functions
+  alone.
   or renamed, swapped or loaded into with `loadMovie`, the function
   ActionScript finds there next is hooked. Of several clips with one name,
   that is the lowest in depth.
