@@ -723,6 +723,10 @@ and `-swf8` cases hold:
 - Bitmaps, text fields and text lines are tested where they are. A mask
   counts where it was drawn, and a scroll as it is set by now, where its
   object was drawn.
+- A hit test heeds the tested object's own mask, those of what it holds
+  and every scroll, not a mask on what holds it, so an object is found
+  past the edge of a masked parent. `getObjectsUnderPoint` does heed that
+  one (the `hit-hosted` case).
 - Another quality has Flash let go of the whole picture. The quality set
   to what it is, another `align` or `scaleMode` and a `BitmapData.draw` of
   a display object have it let go of what changed since it drew, a

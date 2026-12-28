@@ -50,13 +50,13 @@ import { formVars } from "./LoadVars.js";
 
 type Value = avm1.Value;
 
-/** What the clips' AVM1 faces ask of the player's AVM1 (avm1.ts). */
 /** What a movie's points are on: the stage, and the root whose space hitTest's are in. */
 export interface ShownOn {
   readonly root: DisplayObject | null;
   readonly stage: DisplayObject | null;
 }
 
+/** What the clips' AVM1 faces ask of the player's AVM1 (avm1.ts). */
 export interface Movie extends GeomHost {
   /** Level 0's clip. */
   readonly root: MovieClip;
