@@ -2,12 +2,11 @@
 import { parseArgs } from "node:util";
 import { PORT, startRelay } from "./relay.ts";
 
-const HELP = `swf2es-relay: lets online Flash games in the swf2es extension reach their servers.
+const HELP = `swf2es-relay: lets Flash apps in the swf2es extension reach their servers.
 
   --extension <id>   answer this extension; chrome://extensions shows its id
   --allow <host>     reach only this server, or "*.example.com"; repeat for more
   --port <port>      listen here instead of ${PORT}
-  --token <secret>   ask for ?token=<secret> after the address
   --help             show this`;
 
 function fail(message: string): never {
@@ -22,7 +21,6 @@ function options() {
         allow: { type: "string", multiple: true, default: [] },
         extension: { type: "string", multiple: true, default: [] },
         port: { type: "string", default: String(PORT) },
-        token: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     }).values;
@@ -55,13 +53,12 @@ const { server } = startRelay({
   port,
   allow: values.allow,
   extensions: values.extension,
-  token: values.token,
 });
 
 server.on("listening", () => {
-  console.log("Ready. Leave this running while you play; Ctrl+C stops it.");
-  if (port !== PORT || values.token) {
-    console.log(`swf2es's extension looks for it on port ${PORT}, and gives no token.`);
+  console.log("Ready. Leave this running; Ctrl+C stops it.");
+  if (port !== PORT) {
+    console.log(`swf2es's extension looks for it on port ${PORT}.`);
   }
 });
 

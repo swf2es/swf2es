@@ -1,4 +1,4 @@
-// A relay for games' TCP sockets: one WebSocket a connection, at ws://localhost:8390/<host>/<port>,
+// A relay for SWFs' TCP sockets: one WebSocket a connection, at ws://localhost:8390/<host>/<port>,
 // its binary messages the bytes both ways. Any web page and any browser extension may open a
 // WebSocket to localhost, so it listens on this machine alone and answers the extensions it is told
 // of alone: swf2es's asks its user about each server first.
@@ -12,10 +12,10 @@ import { createWebSocketStream, WebSocketServer } from "ws";
 /** Where the extension looks for it. */
 export const PORT = 8390;
 
-/** Connections at a time: far more than a game's, few enough that a runaway one ends. */
+/** Connections at a time: far more than a SWF's, few enough that a runaway one ends. */
 const MOST = 256;
 
-/** How long a server may take none of what a game sent it before it closed, in ms. */
+/** How long a server may take none of what a SWF sent it before it closed, in ms. */
 const LINGER = 30_000;
 
 export interface RelayOptions {
@@ -25,8 +25,6 @@ export interface RelayOptions {
   allow?: string[];
   /** The ids of the extensions to answer. */
   extensions: readonly string[];
-  /** What `?token=` in the address must be, if anything. */
-  token?: string;
   /** The address of a host. */
   lookup?: (host: string) => Promise<string>;
   log?: (line: string) => void;
@@ -49,7 +47,6 @@ export function startRelay({
   port,
   allow = [],
   extensions,
-  token,
   lookup = async (host) => (await resolve(host, { order: "ipv4first" })).address,
   log = console.log,
 }: RelayOptions): { server: Server; stop(): void } {
@@ -65,10 +62,6 @@ export function startRelay({
   ): Promise<{ host: string; port: number; address: string }> {
     if (!origin || !origins.includes(origin)) {
       throw new Refusal(403, `not from the swf2es extension but ${origin ?? "no origin"}`);
-    }
-
-    if (token && url.searchParams.get("token") !== token) {
-      throw new Refusal(403, "without the token");
     }
 
     const [, name = "", to = ""] = url.pathname.split("/").map(decodeURIComponent);
@@ -104,7 +97,6 @@ export function startRelay({
     client.on("error", () => {});
     const url = URL.parse(request.url ?? "", "http://relay");
     const refuse = (status: number, why: string) => {
-      // Without the query, which may hold the token.
       log(`refused ${url?.pathname}: ${why}`);
       client.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\n\r\n`);
     };
@@ -149,7 +141,7 @@ export function startRelay({
         log(`open    ${to.host}:${to.port}`);
         const stream = createWebSocketStream(socket);
         stream.on("error", gone);
-        // The game has closed: the server still gets what it sent, and nothing goes back.
+        // The SWF has closed: the server still gets what it sent, and nothing goes back.
         stream.on("end", () => {
           tcp.unpipe(stream);
           tcp.setTimeout(LINGER, gone);

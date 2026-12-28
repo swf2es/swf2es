@@ -89,12 +89,12 @@ async function until(what: string, check: () => boolean): Promise<void> {
 }
 
 test("bytes go both ways as they are, and each end's close reaches the other", async (t) => {
-  const game = await echo(t);
-  const { port } = await relay(t, { allow: ["game.test"] });
+  const target = await echo(t);
+  const { port } = await relay(t, { allow: ["server.test"] });
   const connect = async () => {
     // Node's own WebSocket takes headers, which the standard's does not.
     const options = { headers: { origin: ORIGIN } } as unknown as string[];
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/game.test/${game.port}`, options);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/server.test/${target.port}`, options);
     socket.binaryType = "arraybuffer";
     await once(socket, "open");
     return socket;
@@ -109,12 +109,12 @@ test("bytes go both ways as they are, and each end's close reaches the other", a
   assert.deepEqual(Uint8Array.from(got), sent);
 
   socket.close();
-  await until("the server's end to close", () => game.clients.size === 0);
+  await until("the server's end to close", () => target.clients.size === 0);
 
   const other = await connect();
   const closed = once(other, "close");
-  await until("the connection", () => game.clients.size === 1);
-  for (const client of game.clients) {
+  await until("the connection", () => target.clients.size === 1);
+  for (const client of target.clients) {
     client.end();
   }
 
@@ -131,8 +131,8 @@ test("what one end sent before it closed reaches the other whole, however slowly
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => server.close());
-    const { port } = await relay(t, { allow: ["game.test"] });
-    const path = `/game.test/${(server.address() as AddressInfo).port}`;
+    const { port } = await relay(t, { allow: ["server.test"] });
+    const path = `/server.test/${(server.address() as AddressInfo).port}`;
     const options = { headers: { origin: ORIGIN } } as unknown as string[];
     const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, options);
     socket.binaryType = "arraybuffer";
@@ -150,23 +150,23 @@ test("what one end sent before it closed reaches the other whole, however slowly
   });
   const sender = await open(slow);
   await once(sender, "open");
-  // In one message, which the relay holds whole as the game is gone.
+  // In one message, which the relay holds whole as the movie is gone.
   sender.send(sent);
   sender.close();
   await until("the server's end to close", () => ended);
   assert.equal(same(atServer), true, `${Buffer.concat(atServer).length} of ${sent.length} bytes`);
 
-  const atGame: Uint8Array[] = [];
+  const atMovie: Uint8Array[] = [];
   const receiver = await open(createServer((client) => client.on("error", () => {}).end(sent)));
-  receiver.onmessage = ({ data }) => atGame.push(new Uint8Array(data as ArrayBuffer));
+  receiver.onmessage = ({ data }) => atMovie.push(new Uint8Array(data as ArrayBuffer));
   await once(receiver, "close");
-  assert.equal(same(atGame), true, `${Buffer.concat(atGame).length} of ${sent.length} bytes`);
+  assert.equal(same(atMovie), true, `${Buffer.concat(atMovie).length} of ${sent.length} bytes`);
 });
 
 test("only the extension is answered", async (t) => {
-  const game = await echo(t);
-  const { port } = await relay(t, { allow: ["game.test"] });
-  const path = `/game.test/${game.port}`;
+  const target = await echo(t);
+  const { port } = await relay(t, { allow: ["server.test"] });
+  const path = `/server.test/${target.port}`;
   assert.equal(await handshake(port, path), 101);
   for (const origin of [
     null,
@@ -179,14 +179,14 @@ test("only the extension is answered", async (t) => {
     assert.equal(await handshake(port, path, origin), 403, String(origin));
   }
 
-  const own = await relay(t, { allow: ["game.test"], extensions: ["another"] });
+  const own = await relay(t, { allow: ["server.test"], extensions: ["another"] });
   assert.equal(await handshake(own.port, path, "chrome-extension://another"), 101);
   assert.equal(await handshake(own.port, path), 403);
 });
 
 test("a local address is reached only by a name --allow gives", async (t) => {
-  const game = await echo(t);
-  const path = `/game.test/${game.port}`;
+  const target = await echo(t);
+  const path = `/server.test/${target.port}`;
   const any = await relay(t);
   assert.equal(await handshake(any.port, path), 403);
   assert.match(any.lines.join(), /127\.0\.0\.1 is a local address/);
@@ -195,9 +195,9 @@ test("a local address is reached only by a name --allow gives", async (t) => {
   const wide = await relay(t, { allow: ["*.test"] });
   assert.equal(await handshake(wide.port, path), 403);
 
-  const named = await relay(t, { allow: ["Game.test"] });
+  const named = await relay(t, { allow: ["Server.test"] });
   assert.equal(await handshake(named.port, path), 101);
-  assert.equal(await handshake(named.port, `/other.test/${game.port}`), 403);
+  assert.equal(await handshake(named.port, `/other.test/${target.port}`), 403);
 });
 
 test("--allow keeps it to those servers", async (t) => {
@@ -208,7 +208,7 @@ test("--allow keeps it to those servers", async (t) => {
       throw new Error(`looked up ${host}`);
     },
   });
-  assert.equal(await handshake(port, "/game.example.com/80"), 502);
+  assert.equal(await handshake(port, "/server.example.com/80"), 502);
   assert.equal(await handshake(port, "/example.com/80"), 502);
   assert.equal(await handshake(port, "/badexample.com/80"), 403);
   assert.equal(await handshake(port, "/example.com.evil.test/80"), 403);
@@ -219,41 +219,41 @@ test("--allow keeps it to those servers", async (t) => {
   );
 });
 
-test("addresses that are none, a server that is not there, and the token", async (t) => {
-  const { port } = await relay(t, { allow: ["game.test"] });
-  for (const path of ["/", "/game.test", "/game.test/0", "/game.test/65536", "/game.test/8x"]) {
+test("addresses that are none, and a server that is not there", async (t) => {
+  const { port } = await relay(t, { allow: ["server.test"] });
+  for (const path of [
+    "/",
+    "/server.test",
+    "/server.test/0",
+    "/server.test/65536",
+    "/server.test/8x",
+  ]) {
     assert.equal(await handshake(port, path), 400, path);
   }
 
-  const game = await echo(t);
   const gone = createServer().listen(0, "127.0.0.1");
   await once(gone, "listening");
   const free = (gone.address() as AddressInfo).port;
   gone.close();
   await once(gone, "close");
-  assert.equal(await handshake(port, `/game.test/${free}`), 502);
-
-  const secret = await relay(t, { allow: ["game.test"], token: "s3cret" });
-  assert.equal(await handshake(secret.port, `/game.test/${game.port}`), 403);
-  assert.equal(await handshake(secret.port, `/game.test/${game.port}?token=s3cret`), 101);
-  assert.ok(!secret.lines.join().includes("s3cret"), "the token is not logged");
+  assert.equal(await handshake(port, `/server.test/${free}`), 502);
 });
 
 test("a handshake that is none leaves no connection to the server", async (t) => {
-  const game = await echo(t);
-  const { port } = await relay(t, { allow: ["game.test"] });
-  const path = `/game.test/${game.port}`;
+  const target = await echo(t);
+  const { port } = await relay(t, { allow: ["server.test"] });
+  const path = `/server.test/${target.port}`;
   assert.equal(await handshake(port, path, ORIGIN, "no key"), 400);
-  await until("the server's end to close", () => game.clients.size === 0);
+  await until("the server's end to close", () => target.clients.size === 0);
 });
 
 test("it tells the extension that it is the relay, for whom and what it is kept to", async (t) => {
-  const { port } = await relay(t, { allow: ["Game.test"] });
+  const { port } = await relay(t, { allow: ["Server.test"] });
   const response = await fetch(`http://127.0.0.1:${port}/`);
   assert.deepEqual(await response.json(), {
     relay: "swf2es",
     extensions: [EXTENSION],
-    allow: ["game.test"],
+    allow: ["server.test"],
   });
   assert.equal(response.headers.get("access-control-allow-origin"), null);
 });
@@ -262,7 +262,7 @@ test("the built file relays by itself, with nothing beside it", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "swf2es-relay-"));
   t.after(() => rm(folder, { recursive: true }));
   await copyFile(BUILT, join(folder, "relay.mjs"));
-  const game = await echo(t);
+  const target = await echo(t);
   // A port that was free a moment ago.
   const free = await relay(t);
   free.stop();
@@ -273,7 +273,7 @@ test("the built file relays by itself, with nothing beside it", async (t) => {
   await once(child.stdout, "data");
 
   const options = { headers: { origin: ORIGIN } } as unknown as string[];
-  const socket = new WebSocket(`ws://127.0.0.1:${free.port}/localhost/${game.port}`, options);
+  const socket = new WebSocket(`ws://127.0.0.1:${free.port}/localhost/${target.port}`, options);
   socket.binaryType = "arraybuffer";
   await once(socket, "open");
   const sent = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
