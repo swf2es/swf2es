@@ -59,6 +59,8 @@ const crossCutting: Record<string, string> = {
     "bitmaps uploaded in part, whatever writes them: bitmap.ts, ops.ts, paints.ts and the renderer's textures",
   "class-constructors.test.ts":
     "one hidden class for a class's objects from compiled new, rt.construct, allocate, Event.clone and AMF",
+  "playerglobal/flash/geom/Matrix.test.ts":
+    "Matrix's invert and concat, which playerglobal has in AS3: as3/playerglobal/src/flash/geom/Matrix.as",
   "playerglobal/flash/utils/describeType.test.ts":
     "flash.utils.describeType, which playerglobal has in AS3: as3/playerglobal/src/flash/utils/describeType.as",
   "playerglobal/air-only.test.ts":
