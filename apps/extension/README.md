@@ -1,0 +1,97 @@
+# @swf2es/extension
+
+A Chrome extension that plays the Flash on websites with swf2es. Chrome 142
+or later.
+
+Its popup has two switches for the site of the page you are on, and three for
+every site:
+
+- **Play Flash** (on at first): turned off, the site's pages stay as they are.
+  A site is its host's name, on any port, over http and https alike:
+  `www.server.example` is another than `server.example`. What other sites show
+  in frames of a page goes with the page; and a site turned off stays off in
+  other sites' pages too.
+- **Ignore policy files** (off at first) lets the SWFs on the site's pages read
+  other sites' data, and send them headers, without the `crossdomain.xml` that
+  Flash asked for: for an old Flash app you trust, whose servers no longer have
+  one. They reach public addresses alone and without your cookies, but may pass
+  on what they read. It holds from the next request on.
+- **Replace Flash objects** (on at first) plays a page's own `<object>` and
+  `<embed>` tags, those its scripts add later too. Pages that look for the
+  Flash plug-in find it.
+- **Replace Ruffle** (off at first) takes over the players that a site's own
+  Ruffle, or Ruffle's extension, makes, from tags or by `player.load()`.
+- **Smooth Animation (2×)** (off at first) shows small moves at up to twice the
+  SWF's frame rate, as on [the website](https://swf2es.dev/play/). It takes
+  effect at once, in open pages too.
+
+While Flash is off, for the site or for all of them, **Play this page once**
+plays what the page has until you leave it, and changes no switch.
+
+With Flash on, a site's Flash tags are played by swf2es even where the site
+has Ruffle, which leaves them alone once it finds a Flash plug-in. A change to
+what is played applies to pages loaded after it. What a SWF saves, as how far
+you came or what you chose, is kept as Flash kept it, up to a megabyte for a
+site; in an incognito window, where Chrome lets extensions in if you say so,
+until that window is closed.
+
+## Install
+
+It is in no store yet. From a checkout:
+
+```sh
+pnpm install && pnpm build
+pnpm --filter @swf2es/extension build
+```
+
+Then open `chrome://extensions`, turn on Developer mode, choose Load
+unpacked, and pick `apps/extension/dist/extension`. After building again,
+reload the extension there.
+
+## What does not work yet
+
+- The page and the SWF cannot call each other (`ExternalInterface`).
+- Sockets (`Socket`, `XMLSocket`, `SecureSocket`), which a browser cannot
+  open by itself: a SWF is told its connection failed.
+- The camera and the microphone, which the player's frame is not given.
+- A SWF on another machine of a local network than the page's own.
+- SWFs of two sites in one movie, where the first has saves or data of yours
+  from its site, which has no policy file for the other: the second is not
+  loaded ([why](../../docs/architecture/extension.md#swfs-of-two-sites)).
+- Deleting a site's saves from the popup.
+- Firefox.
+
+## Develop
+
+```sh
+pnpm --filter @swf2es/extension dev     # then load dist/extension unpacked, once
+pnpm --filter ./tests/extension test    # build, then play the test pages in Chrome
+node tests/extension/run.ts sites       # one group of them, once built
+node tests/extension/server.ts [movie.swf]   # the test pages, to look at yourself
+```
+
+`dev` builds `dist/extension` again as its sources change, the same as
+`build` does: there is no development build with looser settings. Reload the
+extension at `chrome://extensions` and then the page to see a change. The
+player is the browser build of `packages/swf2es`, copied when the build
+starts and when that changes: `pnpm build` makes it.
+
+| | |
+| --- | --- |
+| `src/content` | finds Flash, puts the frame in its place, loads and saves for it |
+| `src/player` | in the frame: the player, sandboxed, and what stands around it |
+| `src/background` | loads from other sites, keeps the saves, registers the page scripts |
+| `src/page` | among the page's scripts: notes what Ruffle is asked to play |
+| `src/popup` | the popup |
+| `static` | copied as it is: the manifest, the icon, the pages and their styles |
+| `build.ts` | puts it all together, with the browser build, by Rspack |
+
+How it holds together, and what each part may be trusted with, is in
+[docs/architecture/extension.md](../../docs/architecture/extension.md).
+
+## Releasing
+
+Nothing packs or publishes it yet: a release is a zip of `dist/extension`.
+An extension's storage, what SWFs saved in it, goes with its id: an unpacked
+copy's comes from its folder's path, and the Chrome Web Store gives an item
+one of its own.

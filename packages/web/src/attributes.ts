@@ -1,23 +1,7 @@
-// What an <embed>'s attributes say, read as Flash read them: sizes, colours,
-// FlashVars, allowScriptAccess and quality; and the element's own.
+// What an <embed>'s attributes say, read as Flash read them: colours,
+// FlashVars, allowScriptAccess and quality; and the element's own. Its size
+// is tags.ts's cssLength.
 import type { ApiVersionOption } from "@swf2es/player";
-
-/**
- * "550" is pixels, as an <embed>'s width is; "100%" and other CSS lengths are
- * themselves. Strings containing rule or declaration separators are rejected.
- */
-export function cssLength(value: string | null): string | null {
-  if (value === null) {
-    return null;
-  }
-
-  const trimmed = value.trim();
-  if (trimmed === "" || /[;{}\r\n\0]/.test(trimmed)) {
-    return null;
-  }
-
-  return /^\d+(\.\d+)?$/.test(trimmed) ? `${Number(trimmed)}px` : trimmed;
-}
 
 /** A colour as Flash's bgcolor gives it, "#RRGGBB" or "RRGGBB"; null for none or another form. */
 export function parseColor(value: string | null): number | null {

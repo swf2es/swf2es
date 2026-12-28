@@ -10,11 +10,14 @@ import {
   domainMatches,
   forbiddenHeader,
   namedPolicyFile,
+  needsOf,
+  notGranted,
   type Policy,
   parsePolicy,
   parsePorts,
   policyContentType,
   type Requester,
+  requesterOf,
   type SocketPolicy,
   sitePolicies,
   socketPoliciesAllow,
@@ -86,6 +89,13 @@ test("a policy is a well-formed document whose root is cross-domain-policy", () 
     )?.access.length,
     1,
   );
+  // A megabyte of them, whoever answers with it, is trimmed at once: a regular expression's
+  // quadratic time took minutes.
+  const nuls = "\0".repeat(1024 * 1024);
+  const started = performance.now();
+  assert.ok(parsePolicy(`<cross-domain-policy/>${nuls}`));
+  assert.equal(parsePolicy(`${nuls}x`), null);
+  assert.ok(performance.now() - started < 10_000);
   // Entities in attributes, and an element nested deeper is no rule.
   assert.deepEqual(
     parsePolicy(
@@ -428,4 +438,51 @@ test("a socket server's master policy is asked first, then the named ports' and 
     false,
   );
   assert.deepEqual(asked, [[843, true]]);
+});
+
+test("who a SWF is to a policy, by its URL", () => {
+  assert.deepEqual(requesterOf(new URL("https://Swf.example:8443/a.swf")), {
+    host: "swf.example",
+    scheme: "https",
+  });
+  assert.deepEqual(requesterOf(new URL("http://[2001:DB8::1]/")), {
+    host: "2001:db8::1",
+    scheme: "http",
+  });
+  for (const none of [null, new URL("file:///a.swf"), new URL("data:,")]) {
+    assert.deepEqual(requesterOf(none), { host: null, scheme: null });
+  }
+});
+
+test("a request needs a grant for another site's data and for the headers a SWF sets", () => {
+  const none = { access: false, headers: [] };
+  assert.deepEqual(needsOf(true, "data", ["X-A"]), none);
+  assert.deepEqual(needsOf(false, "content", ["content-type"]), none);
+  assert.deepEqual(needsOf(false, "send", ["X-A", "Content-Type"]), {
+    access: false,
+    headers: ["X-A"],
+  });
+  assert.deepEqual(needsOf(false, "data", []), { access: true, headers: [] });
+
+  const target = new URL("http://api.test/a");
+  const granted = (body: string) => [
+    {
+      policy: policy(body),
+      url: new URL("/crossdomain.xml", target),
+      contentType: "text/xml",
+      permitted: [],
+    },
+  ];
+  const asks = (body: string, headers: string[]) =>
+    notGranted(granted(body), http("game.test"), target, { access: true, headers });
+  const access = '<allow-access-from domain="game.test"/>';
+  const sending = '<allow-http-request-headers-from domain="game.test" headers="X-A"/>';
+  assert.equal(asks("", []), "access");
+  assert.equal(asks(sending, ["X-A"]), "access");
+  assert.equal(asks(access, []), null);
+  assert.equal(asks(access, ["X-A"]), "headers");
+  assert.equal(asks(access + sending, ["x-a"]), null);
+  assert.equal(asks(access + sending, ["X-A", "X-B"]), "headers");
+  // What is not needed is not asked of any policy file.
+  assert.equal(notGranted([], http("game.test"), target, none), null);
 });

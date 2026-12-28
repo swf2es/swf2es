@@ -1,0 +1,47 @@
+/** The popup's switches. */
+export interface Settings {
+  /** Play the page's own Flash tags, <object> and <embed>. */
+  flash: boolean;
+  /** Take over the players a page's Ruffle, or the Ruffle extension, makes. */
+  ruffle: boolean;
+  /** Show small moves at up to twice the SWF's frame rate (@swf2es/web's `interpolate`). */
+  smooth: boolean;
+  /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
+  off: string[];
+  /** The sites whose pages' SWFs read other sites' data without a policy file. */
+  ignorePolicy: string[];
+}
+
+const DEFAULTS: Settings = {
+  flash: true,
+  ruffle: false,
+  smooth: false,
+  off: [],
+  ignorePolicy: [],
+};
+
+export async function readSettings(): Promise<Settings> {
+  return chrome.storage.local.get<Settings>(DEFAULTS);
+}
+
+export async function writeSettings(changed: Partial<Settings>): Promise<void> {
+  await chrome.storage.local.set(changed);
+}
+
+export function onSettingsChanged(listener: () => void): void {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && Object.keys(DEFAULTS).some((name) => name in changes)) {
+      listener();
+    }
+  });
+}
+
+/**
+ * The site a page is of: its host's name, whatever the port and over http and https alike, as
+ * Chrome's own match patterns have it. Another subdomain is another site. Null for a page we
+ * never run on.
+ */
+export function siteOf(url: string): string | null {
+  const { protocol, hostname } = URL.parse(url) ?? {};
+  return hostname && /^https?:$/.test(protocol ?? "") ? hostname.replace(/\.$/, "") : null;
+}

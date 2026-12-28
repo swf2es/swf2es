@@ -18,6 +18,7 @@
   },
   "license": "Apache-2.0 AND (Apache-2.0 OR MIT)",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

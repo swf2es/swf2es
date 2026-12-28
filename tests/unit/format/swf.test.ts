@@ -4,6 +4,7 @@ import {
   backgroundColor,
   definesSound,
   isAs3,
+  isSwf,
   readFilters,
   readMorphShape,
   readPlace,
@@ -21,6 +22,17 @@ import {
   tags,
 } from "@swf2es/format";
 import * as w from "../../swf-writer.ts";
+
+test("a SWF is known by its first three bytes", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  for (const text of ["FWS", "CWS", "ZWS\x0d"]) {
+    assert.equal(isSwf(bytes(text)), true, text);
+  }
+
+  for (const text of ["", "F", "FW", "GWS", "fws", "SWF", " FWS", "GIF89a"]) {
+    assert.equal(isSwf(bytes(text)), false, text);
+  }
+});
 
 const square = w.shape({
   id: 1,

@@ -164,6 +164,7 @@ export default defineConfig({
             { slug: "docs/desktop-troubleshooting", label: "Troubleshooting" },
           ],
         },
+        { slug: "docs/play-the-flash-on-websites", label: "Chrome extension" },
         {
           label: "Tools",
           items: [

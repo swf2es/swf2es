@@ -61,6 +61,10 @@ export interface Swf {
 
 const SIGNATURES: Record<string, SwfCompression> = { FWS: "none", CWS: "zlib", ZWS: "lzma" };
 
+/** Whether `bytes` begin as a SWF's do: FWS, CWS or ZWS. */
+export const isSwf = (bytes: ArrayLike<number>): boolean =>
+  Object.hasOwn(SIGNATURES, String.fromCharCode(bytes[0], bytes[1], bytes[2]));
+
 /** Read the 8-byte header every SWF starts with. */
 export function readSwfHeader(bytes: Uint8Array): SwfHeader {
   if (bytes.length < 8) {

@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "swf2es",
+  "minimum_chrome_version": "142",
+  "incognito": "split",
+  "icons": { "32": "icon-32.png", "128": "icon-128.png" },
+  "action": { "default_icon": { "32": "icon-32.png" }, "default_popup": "popup/index.html" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "js": ["content.js"],
+      "matches": ["http://*/*", "https://*/*"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "permissions": ["storage", "unlimitedStorage", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "sandbox": { "pages": ["player/player.html", "player/open.html"] },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src http: https:; frame-src 'self'",
+    "sandbox": "sandbox allow-scripts allow-pointer-lock allow-forms; default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src blob: data:; media-src blob: data:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["player/*", "swf2es/*"],
+      "matches": ["http://*/*", "https://*/*"],
+      "use_dynamic_url": true
+    }
+  ]
+}

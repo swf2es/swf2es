@@ -65,6 +65,7 @@ import {
   type JpegXrDecode,
   type ModuleCache,
   type Navigate,
+  type OpenPage,
   type PlatformCapabilities,
   platformCapabilities,
   type ScreenCapabilities,
@@ -269,6 +270,8 @@ export interface Avm1Options extends RepeatOptions {
    * browserNavigate), null for none.
    */
   navigate?: Avm1Navigate | null;
+  /** Opens that default's pages, in place of window.open. */
+  openPage?: OpenPage;
   fileHost?: FileHost | null;
   /**
    * What XML, LoadVars and loadVariables load by, the same fetch AS3's
@@ -716,7 +719,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       navigate: reachesPage
         ? ((options.navigate === undefined
             ? // A page's window opens what the movie's base names, as its loads load it (Flash's plug-in).
-              getUrlNavigate(browserNavigate(), this.net.base)
+              getUrlNavigate(browserNavigate(options.openPage), this.net.base)
             : options.navigate) ?? undefined)
         : undefined,
     };

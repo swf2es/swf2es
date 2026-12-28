@@ -6,6 +6,11 @@
 // Pure, so that the desktop's network (apps/desktop) and node's (node-network.ts) share
 // it, and node tests it (tests/unit/player-hosts/policy.test.ts).
 
+/** The largest policy file read, URL or socket. */
+export const MAX_POLICY = 1024 * 1024;
+/** How many of the policy files a SWF names (Security.loadPolicyFile) are kept. */
+export const MAX_NAMED = 64;
+
 export type MetaPolicy = "none" | "master-only" | "by-content-type" | "by-ftp-filename" | "all";
 
 const META_POLICIES = new Set<string>([
@@ -47,6 +52,16 @@ export interface Requester {
   host: string | null;
   /** "http" or "https"; null for a local SWF. */
   scheme: string | null;
+}
+
+/** Whoever the SWF at `url` is to a policy: nobody but one that "*" names where that is no site's. */
+export function requesterOf(url: URL | null): Requester {
+  return url && /^https?:$/.test(url.protocol)
+    ? {
+        host: url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase(),
+        scheme: url.protocol.slice(0, -1),
+      }
+    : { host: null, scheme: null };
 }
 
 /** A URL policy file as it came: whence, its Content-Type and X-Permitted-Cross-Domain-Policies. */
@@ -282,7 +297,13 @@ function secureOf(value: string | undefined): boolean | null {
  * a NUL, which is not part of it. Rules without a domain are dropped.
  */
 export function parsePolicy(text: string): Policy | null {
-  const children = rootChildren(text.replace(/\0+$/, ""));
+  // Not by /\0+$/, which takes quadratic time on NULs that something follows.
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0) {
+    end--;
+  }
+
+  const children = rootChildren(text.slice(0, end));
   if (!children) {
     return null;
   }
@@ -505,6 +526,46 @@ export function allowsHeaders(
   return names.every((name) =>
     rules.some((rule) => headerAllowed(rule.headers, name.toLowerCase())),
   );
+}
+
+/** The headers among `names` that another site must grant a SWF: all it sets but Content-Type. */
+export const customHeaders = (names: readonly string[]): string[] =>
+  names.filter((name) => name.toLowerCase() !== "content-type");
+
+/** What of a request the policy files of the site it goes to must grant. */
+export interface Needs {
+  /** To read the answer. */
+  access: boolean;
+  /** To send these headers. */
+  headers: string[];
+}
+
+/**
+ * What a request for `purpose` with headers named `headers` needs: nothing
+ * of the SWF's own site (`same`); of another, access where its data is
+ * read, not where it is shown or its answer dropped, and the headers the
+ * SWF sets, whatever it is for.
+ */
+export function needsOf(same: boolean, purpose: string, headers: readonly string[]): Needs {
+  return same
+    ? { access: false, headers: [] }
+    : { access: purpose === "data", headers: customHeaders(headers) };
+}
+
+/** The first of `needs` that the usable `policies` of `target`'s site do not grant; null for none. */
+export function notGranted(
+  policies: readonly UrlPolicy[],
+  requester: Requester,
+  target: URL,
+  needs: Needs,
+): keyof Needs | null {
+  if (needs.access && !allowsAccess(policies, requester, target)) {
+    return "access";
+  }
+
+  return needs.headers.length > 0 && !allowsHeaders(policies, requester, target, needs.headers)
+    ? "headers"
+    : null;
 }
 
 /**

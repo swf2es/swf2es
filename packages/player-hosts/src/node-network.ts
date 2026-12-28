@@ -20,12 +20,15 @@ import { fileURLToPath } from "node:url";
 import { type AddressClass, addressClass, badPort, RANK } from "./addresses.js";
 import { DECODED, Decompressor, MAX_RESPONSE } from "./decompress.js";
 import {
-  allowsAccess,
-  allowsHeaders,
+  MAX_NAMED,
+  MAX_POLICY,
   type NamedPolicyFile,
   namedPolicyFile,
+  needsOf,
+  notGranted,
   parsePolicy,
   type Requester,
+  requesterOf,
   type SocketPolicy,
   sitePolicies,
   socketPoliciesAllow,
@@ -100,10 +103,6 @@ export interface NodeExchange {
   data?: (chunk: Uint8Array) => void;
 }
 
-/** The largest policy file read, URL or socket. */
-const MAX_POLICY = 1024 * 1024;
-/** Security.loadPolicyFile's files kept at most. */
-const MAX_NAMED = 64;
 const MAX_REDIRECTS = 10;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -224,7 +223,7 @@ export class NodeNetwork {
     this.swf = options.swf ? new URL(options.swf) : null;
     const remote = this.swf?.protocol === "http:" || this.swf?.protocol === "https:";
     this.sandboxType = options.sandboxType ?? (remote ? "remote" : "localWithNetwork");
-    this.requester = this.requesterOf(this.swf);
+    this.requester = requesterOf(this.sandboxType === "remote" ? this.swf : null);
     const ignore = options.ignorePolicyFiles ?? false;
     this.ignore = typeof ignore === "boolean" ? ignore : new Set(ignore.map(bare));
     this.socketPolicyPort = options.socketPolicyPort ?? 843;
@@ -307,7 +306,7 @@ export class NodeNetwork {
       }
 
       this.swf = url;
-      this.requester = this.requesterOf(url);
+      this.requester = requesterOf(this.sandboxType === "remote" ? url : null);
       this.originRank = pinned.rank;
       return { bytes: response.bytes, url };
     }
@@ -430,10 +429,10 @@ export class NodeNetwork {
 
     const same = this.sandboxType === "remote" && this.swf?.origin === url.origin;
     const morePrivate = target.rank > this.originRank;
-    const custom = headers.filter((n) => n.toLowerCase() !== "content-type");
-    const needsAccess = morePrivate || (!same && purpose === "data");
-    const needsHeaders = !same && custom.length > 0;
-    if ((!needsAccess && !needsHeaders) || this.policyIgnored(url.hostname, target.place)) {
+    const needs = needsOf(same, purpose, headers);
+    needs.access ||= morePrivate;
+    const needsPolicy = needs.access || needs.headers.length > 0;
+    if (!needsPolicy || this.policyIgnored(url.hostname, target.place)) {
       return target.address;
     }
 
@@ -441,17 +440,18 @@ export class NodeNetwork {
     const policies = await sitePolicies(url, named, (policyUrl) =>
       this.urlPolicy(policyUrl, target.address),
     );
-    if (needsAccess && !allowsAccess(policies, this.requester, url)) {
-      throw new Refused(
-        morePrivate
-          ? `${url.host} is at ${target.address}, more private than the SWF, and no policy ` +
-              `file there grants ${this.describe()}`
-          : `no policy file on ${url.origin} grants ${this.describe()}`,
-      );
-    }
-
-    if (needsHeaders && !allowsHeaders(policies, this.requester, url, custom)) {
-      throw new Refused(`no policy file on ${url.origin} lets it send ${custom.join(", ")}`);
+    switch (notGranted(policies, this.requester, url, needs)) {
+      case "access":
+        throw new Refused(
+          morePrivate
+            ? `${url.host} is at ${target.address}, more private than the SWF, and no policy ` +
+                `file there grants ${this.describe()}`
+            : `no policy file on ${url.origin} grants ${this.describe()}`,
+        );
+      case "headers":
+        throw new Refused(
+          `no policy file on ${url.origin} lets it send ${needs.headers.join(", ")}`,
+        );
     }
 
     return target.address;
@@ -504,12 +504,6 @@ export class NodeNetwork {
 
   private describe(): string {
     return this.requester.host === null ? 'a local SWF (domain="*")' : this.requester.host;
-  }
-
-  private requesterOf(url: URL | null): Requester {
-    return this.sandboxType === "remote" && url
-      ? { host: bare(url.hostname), scheme: url.protocol.slice(0, -1) }
-      : { host: null, scheme: null };
   }
 
   /** `host` resolved once, to the first address it has, and that address's place. */

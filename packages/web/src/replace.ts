@@ -3,9 +3,9 @@
 // and scripted, its size, and the id and name the page's scripts find it by.
 import { defineElement, type Swf2esPlayerElement } from "./element.js";
 import { installFlashPlugin } from "./plugin.js";
-import { isFlash, params, TAG, watchTags } from "./tags.js";
+import { flashAttributes, isOutermostFlash, TAG, watchTags } from "./tags.js";
 
-export { isFlash } from "./tags.js";
+export { flashAttributes, isFlash } from "./tags.js";
 
 /** What replaceFlash and watchFlash do besides swapping the tags. */
 export interface ReplaceOptions {
@@ -17,59 +17,6 @@ export interface ReplaceOptions {
    * a page's later look for Flash does not write tags nothing swaps.
    */
   plugin?: boolean;
-}
-
-/** The parameters the element takes, by their lower-case names in a tag. */
-const CARRIED = [
-  "flashvars",
-  "wmode",
-  "scale",
-  "salign",
-  "base",
-  "allowscriptaccess",
-  "allownetworking",
-  "allowcapture",
-  "allowfullscreen",
-  "allowfullscreeninteractive",
-  "quality",
-  "bgcolor",
-  "menu",
-];
-
-/** Attributes the element keeps as they were, for the page's styles and scripts. */
-const KEPT = ["id", "name", "class", "style", "title", "width", "height", "align"];
-
-/**
- * What a Flash tag and the Flash tags nested in it as fallbacks tell, the
- * outer first, as attributes of the element: an IE <object> with <param>s
- * often wraps an <embed> with the same as attributes, or with what the
- * <object> left out.
- */
-export function flashAttributes(outer: Element): Map<string, string> {
-  const attributes = new Map<string, string>();
-  const set = (name: string, value: string | null | undefined) => {
-    if (value !== null && value !== undefined && !attributes.has(name)) {
-      attributes.set(name, value);
-    }
-  };
-  const tags = [outer, ...outer.querySelectorAll("object, embed")].filter(isFlash);
-  for (const tag of tags) {
-    const p = tag.localName === "object" ? params(tag) : new Map<string, string>();
-    const at = (name: string) => tag.getAttribute(name);
-    set(
-      "src",
-      tag.localName === "embed" ? at("src") : (p.get("movie") ?? p.get("src") ?? at("data")),
-    );
-    for (const name of CARRIED) {
-      set(name, p.get(name) ?? at(name));
-    }
-
-    for (const name of KEPT) {
-      set(name, at(name));
-    }
-  }
-
-  return attributes;
 }
 
 /**
@@ -98,9 +45,7 @@ export function replaceFlash(
   }
 
   for (const tag of tags) {
-    // A fallback of an outer one goes with it.
-    const outer = tag.parentElement?.closest("object, embed");
-    if (!isFlash(tag) || (outer && isFlash(outer))) {
+    if (!isOutermostFlash(tag)) {
       continue;
     }
 

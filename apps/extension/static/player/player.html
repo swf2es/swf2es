@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>swf2es</title>
+<link rel="stylesheet" href="colors.css" />
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  swf2es-player { display: block; width: 100%; height: 100%; }
+  /* What could not be played, on the website's colours. The page of it keeps to the light scheme:
+     a frame of another scheme than its page's is opaque, and a SWF may be see-through. */
+  p { color-scheme: light dark; box-sizing: border-box; height: 100%; margin: 0; padding: 1rem; overflow: auto;
+    border: 1px solid var(--swf2es-edge); background: var(--swf2es-panel); color: var(--swf2es-text);
+    font: 0.875rem/1.5 "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif; }
+  b, small { display: block; overflow-wrap: anywhere; }
+  small { margin-top: 0.25rem; color: var(--swf2es-muted); font-size: 0.8125rem; }
+</style>
+<script type="module" src="player.js"></script>
