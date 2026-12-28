@@ -8,6 +8,7 @@
 // contributors. Where adl parts from Ruffle, adl decides (docs/avm1.md,
 // "Clips and paths").
 
+import { IDENTITY } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
 import {
@@ -50,11 +51,19 @@ import { formVars } from "./LoadVars.js";
 type Value = avm1.Value;
 
 /** What the clips' AVM1 faces ask of the player's AVM1 (avm1.ts). */
+/** What a movie's points are on: the stage, and the root whose space hitTest's are in. */
+export interface ShownOn {
+  readonly root: DisplayObject | null;
+  readonly stage: DisplayObject | null;
+}
+
 export interface Movie extends GeomHost {
   /** Level 0's clip. */
   readonly root: MovieClip;
   /** Whether an AS3 Loader holds this movie. */
   readonly hosted: boolean;
+  /** The player's stage, and the main SWF's root: an AS3 one's, where its Loader holds this movie. */
+  readonly shownOn: ShownOn;
   /** The main SWF's set of builtins. */
   readonly realm: avm1.Realm;
   /** The main SWF's version. */
@@ -521,6 +530,16 @@ export const IDENTITY_COLOR = {
 
 /** The display properties by name in lower case, which they are found by in any case. */
 const BY_NAME = new Map(PROPERTIES.map(([name, p]) => [name, p]));
+
+/** Whether `d` is on `stage`. */
+function isOn(stage: DisplayObject | null, d: DisplayObject): boolean {
+  let top = d;
+  while (top.parent) {
+    top = top.parent;
+  }
+
+  return top === stage;
+}
 
 /** The pointer in `d`'s space. */
 const mouse = (d: DisplayObject, movie: Movie): [number, number] =>
@@ -1264,7 +1283,7 @@ export function movieClipClass(
   pathMethod("localToGlobal", 0, undefined, (clip, args, version) => {
     const p = pointOf(args[0]);
     if (p !== null) {
-      const m = toStageTwips(clip, movie.root.parent);
+      const m = toStageTwips(clip, movie.shownOn.stage);
       const [x, y] = transformTwips(m, twips(p[1]), twips(p[2]));
       avm1.set(p[0], "x", x / 20, version);
       avm1.set(p[0], "y", y / 20, version);
@@ -1275,7 +1294,7 @@ export function movieClipClass(
   pathMethod("globalToLocal", 0, undefined, (clip, args, version) => {
     const p = pointOf(args[0]);
     if (p !== null) {
-      const m = invertTwips(toStageTwips(clip, movie.root.parent));
+      const m = invertTwips(toStageTwips(clip, movie.shownOn.stage));
       const [x, y] = m ? transformTwips(m, twips(p[1]), twips(p[2])) : [twips(p[1]), twips(p[2])];
       avm1.set(p[0], "x", x / 20, version);
       avm1.set(p[0], "y", y / 20, version);
@@ -1298,16 +1317,23 @@ export function movieClipClass(
         return false;
       }
 
-      // In the root's space, which may have moved.
-      const stage = movie.root.parent;
+      // In the main root's space, which may have moved: an AS3 one's, not this movie's own.
+      const { root, stage } = movie.shownOn;
       if (!shape) {
-        return hitsBox(clip, x, y, movie.root, stage, edges);
+        return hitsBox(clip, x, y, root, stage, edges);
+      }
+
+      // Off the stage, as in a Loader never shown, nothing is hit by its shape, though by its
+      // box it is (Flash Player 32).
+      if (movie.hosted && !isOn(stage, clip)) {
+        return false;
       }
 
       // Under a main movie before SWF 8 a half goes to the pixel after it, whatever the clip's
       // own SWF; from SWF 8 on to the even one, which hitsPoint does (Flash Player 32).
-      const [sx, sy] = apply(toStage(movie.root, stage), cutToTwips(x), cutToTwips(y));
-      const old = movie.version < 8;
+      const at = root === null ? IDENTITY : toStage(root, stage);
+      const [sx, sy] = apply(at, cutToTwips(x), cutToTwips(y));
+      const old = movie.version < 8 && !movie.hosted;
       const px = old ? Math.round(sx) : sx;
       const py = old ? Math.round(sy) : sy;
       return hitsPoint(clip, px, py, true, stage, movie.quality);
@@ -1315,7 +1341,7 @@ export function movieClipClass(
 
     if (args.length === 1) {
       const other = targetOf(movie, calledOn(self) ?? clip, args[0], version);
-      return other !== null && hitsObject(clip, other, movie.root.parent, edges);
+      return other !== null && hitsObject(clip, other, movie.shownOn.stage, edges);
     }
 
     return false;

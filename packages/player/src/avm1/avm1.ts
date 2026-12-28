@@ -103,6 +103,7 @@ import {
   type Movie,
   NO_SCROLL,
   nativeOf,
+  type ShownOn,
   scriptedAs,
   targetOf,
 } from "./globals/MovieClip.js";
@@ -251,6 +252,8 @@ export interface Avm1Options extends RepeatOptions {
   mixer?: SharedMixer;
   /** What keeps the quality of the AS3 player that loaded the movie, which _quality reads and sets; its own without one. */
   quality?: { quality: string };
+  /** The stage of the AS3 player that loaded the movie, and its main SWF's root; its own without one. */
+  shownOn?: ShownOn;
   /** A loaded movie draws and prints with the AS3 player's current renderer. */
   drawing?: { drawer: Drawer | null };
   /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
@@ -484,6 +487,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The quality, where no AS3 player that loaded the movie keeps it. */
   private ownQuality = "HIGH";
   private readonly sharedQuality: { quality: string } | null;
+  private readonly sharedStage: ShownOn | null;
   private readonly drawing: { drawer: Drawer | null };
   /** The clips whose scrollRect was set since the stage last rendered, which it takes effect at. */
   readonly scrollsSet: Set<DisplayObject>;
@@ -591,6 +595,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.parameters = options.parameters ?? {};
     this.localConnections = options.localConnections ?? new LocalConnections();
     this.sharedQuality = options.quality ?? null;
+    this.sharedStage = options.shownOn ?? null;
     // A Loader may attach a movie before its host has a renderer.
     this.drawing = options.drawing ?? { drawer: null };
     this.scrollsSet = options.scrolled ?? new Set();
@@ -731,6 +736,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   get root(): MovieClip {
     return this.movieRoot as MovieClip;
+  }
+
+  get shownOn(): ShownOn {
+    return this.sharedStage ?? { root: this.root, stage: this.root.parent };
   }
 
   /** The builtins the main SWF has; null before it is attached. */
