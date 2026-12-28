@@ -350,7 +350,10 @@ export function avm1Controls(vm: Avm1, stage: Container): Avm1Movie {
 
   return Object.freeze({
     root: wrap(vm.root.avm1) as Avm1Clip,
-    global: wrap(vm.realm.global) as Avm1Global,
+    // The main SWF's: one of the other kind loaded into level 0 has another.
+    get global() {
+      return wrap(active().vm.realm.global) as Avm1Global;
+    },
     get self() {
       return self;
     },

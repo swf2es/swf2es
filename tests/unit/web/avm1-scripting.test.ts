@@ -16,7 +16,7 @@ import {
 } from "../../../packages/web/dist/avm1-scripting.js";
 import { flashAssembler, script } from "../../avm1-script.ts";
 import * as w from "../../swf-writer.ts";
-import { play, take } from "../player/avm1/network.ts";
+import { files, play, movie as swfOf, take } from "../player/avm1/network.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -227,6 +227,30 @@ function trying(version: number, again = ""): Uint8Array[] {
     w.place({ character: 1, depth: 1, name: "t" }),
   ];
 }
+
+test("_global is the main SWF's, of the builtins of its version, the one level 0 shows now", async () => {
+  const other = swfOf(`_global.game = { of: 6 }; ran = 1;`, 6);
+  const p = await play(
+    `_global.game = { of: 8 }; createEmptyMovieClip("c", 1); loadMovie("other.swf", "c");`,
+    { fetch: files({ "other.swf": other }) },
+  );
+  const m = avm1Controls(p.avm1, p.player.stage);
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+      await p.deliver();
+      p.player.tick();
+    }
+  };
+  const of = () => (m.global as unknown as Handle).game.of;
+
+  await settle();
+  assert.equal((m.root as unknown as Handle).c.ran, 1);
+  assert.equal(of(), 8);
+
+  p.avm1.loadMovie(0, "other.swf", null);
+  await settle();
+  assert.equal(of(), 6);
+});
 
 test("a page function's exception is ActionScript's to catch, and told to the page where nothing does", async () => {
   for (const [version, again] of [

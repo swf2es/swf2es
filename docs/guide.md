@@ -1375,6 +1375,10 @@ const again = movie.create(Hero, "Bo");
 const list = movie.create("Array", hero, again);
 ```
 
+SWFs up to version 6 and SWFs from version 7 have separate `_global`s and
+classes, as in Flash Player, when a movie loads one of the other kind.
+`movie.global` and the names given to `movie.create` are the main SWF's.
+
 A function on the timeline is not in `_global`. Pass its reference:
 `movie.create(movie.root.Hero)`. A name that is no function there throws an
 `Error`, as does an exception the constructor does not catch. The compiler
