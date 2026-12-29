@@ -244,6 +244,25 @@ export function contains(r: Rect, x: number, y: number): boolean {
   return x >= r.xMin && x <= r.xMax && y >= r.yMin && y <= r.yMax;
 }
 
+/**
+ * Whether a point is more than a pixel out of `r`, or `r` null: a hairline's
+ * half pixel, and rounding, are in. A NaN, in the bounds or the point (a NaN
+ * or infinite matrix, a zero scale turned in 3D, an infinite rectangle
+ * drawn), rules out nothing: a test goes through as it would without bounds,
+ * rather than missing what is there.
+ */
+export function outside(r: Rect | null, x: number, y: number): boolean {
+  return r === null || x < r.xMin - 1 || x > r.xMax + 1 || y < r.yMin - 1 || y > r.yMax + 1;
+}
+
+/** Bounds no point is outside of. */
+export const UNKNOWN: Rect = {
+  xMin: Number.NaN,
+  yMin: Number.NaN,
+  xMax: Number.NaN,
+  yMax: Number.NaN,
+};
+
 export function overlaps(a: Rect, b: Rect): boolean {
   return a.xMin <= b.xMax && b.xMin <= a.xMax && a.yMin <= b.yMax && b.yMin <= a.yMax;
 }
