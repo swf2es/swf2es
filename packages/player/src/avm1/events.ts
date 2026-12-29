@@ -148,17 +148,6 @@ export class Events {
   }
 
   /**
-   * The version that decides whether a clip's AS2 event methods run: the
-   * SWF it shows (Ruffle's movie version), but where a load left an image,
-   * the error state or nothing, which have none, the SWF that made it.
-   */
-  methodVersion(clip: DisplayObject): number {
-    const shown = this.movie.swfOf(clip);
-    const made = nativeOf(clip)?.swf ?? null;
-    return shown.library === null && made !== null ? made.version : shown.version;
-  }
-
-  /**
    * From SWF 6, the AS2 method of `event` on `clip`'s object, queued where
    * the clip has one as the event comes: one that an earlier clip's gives
    * it first runs at the next event, while one put in another's place runs
@@ -170,7 +159,7 @@ export class Events {
     const asked = METHODS.get(event);
     if (
       asked !== undefined &&
-      this.methodVersion(clip) >= 6 &&
+      this.movie.methodVersion(clip) >= 6 &&
       (event === ClipEvent.load || this.movie.handlers.has(clip, asked))
     ) {
       this.movie.queue.enqueue(

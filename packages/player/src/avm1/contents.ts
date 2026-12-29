@@ -12,8 +12,8 @@ import type { Avm1Swf } from "./swf.js";
 
 /** What loads have put in a movie's clips. */
 export class Contents {
-  /** What each clip a load filled shows, the SWF whose root it plays. */
-  private readonly shown = new WeakMap<MovieClip, Avm1Swf>();
+  /** What each clip a load filled shows, the SWF whose root it plays: written here alone. */
+  readonly shown = new WeakMap<MovieClip, Avm1Swf>();
   /** The clips loads filled since the last frame, whose first frame comes with the next. */
   private readonly filled: MovieClip[] = [];
 

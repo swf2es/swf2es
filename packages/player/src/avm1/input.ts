@@ -358,9 +358,7 @@ export class Avm1Input implements InputState {
 
     const { movie } = this;
     return (
-      clip !== movie.root &&
-      movie.events.methodVersion(clip) >= 6 &&
-      movie.handlers.has(clip, ON_BUTTON)
+      clip !== movie.root && movie.methodVersion(clip) >= 6 && movie.handlers.has(clip, ON_BUTTON)
     );
   }
 

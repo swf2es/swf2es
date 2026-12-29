@@ -101,7 +101,7 @@ export class Removals {
         return true;
       }
 
-      if (this.movie.events.methodVersion(d) >= 6 && this.movie.handlers.has(d, ON_UNLOAD)) {
+      if (this.movie.methodVersion(d) >= 6 && this.movie.handlers.has(d, ON_UNLOAD)) {
         return true;
       }
     }

@@ -45,7 +45,7 @@ import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Builtins } from "./builtins.js";
 import { Callbacks } from "./callbacks.js";
 import { Avm1Capture } from "./capture.js";
-import { ClipNative, type Movie, type ShownOn, targetOf } from "./clip-native.js";
+import { ClipNative, type Movie, nativeOf, type ShownOn, targetOf } from "./clip-native.js";
 import { ScriptClips } from "./clips.js";
 import { Avm1Code } from "./code.js";
 import { Contents } from "./contents.js";
@@ -134,6 +134,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly levels = new Levels(this);
   /** What loads have put in its clips. */
   readonly contents = new Contents(this);
+  /**
+   * The SWF each shows, for swfOf alone: a pointer move asks it of every
+   * clip, where the call to `contents.of` was measured.
+   */
+  private readonly filled: Pick<WeakMap<MovieClip, Avm1Swf>, "get"> = this.contents.shown;
   /** The clips that play. */
   readonly clips = new PlayingClips(this);
   /** What scripts make, duplicate and remove on the display list. */
@@ -495,7 +500,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   swfOf(d: DisplayObject | null): Avm1Swf {
     for (let o = d; o !== null; o = o.parent) {
-      const filled = o instanceof MovieClip ? this.contents.of(o) : undefined;
+      const filled = o instanceof MovieClip ? this.filled.get(o) : undefined;
       if (filled !== undefined) {
         return filled;
       }
@@ -509,6 +514,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     return this.main;
+  }
+
+  /**
+   * The version that decides whether a clip's AS2 event methods run: the
+   * SWF it shows (Ruffle's movie version), but where a load left an image,
+   * the error state or nothing, which have none, the SWF that made it.
+   */
+  methodVersion(clip: DisplayObject): number {
+    const shown = this.swfOf(clip);
+    const made = nativeOf(clip)?.swf ?? null;
+    return shown.library === null && made !== null ? made.version : shown.version;
   }
 
   /** The SWF `library` is of; undefined for one that is none of the movie's. */
