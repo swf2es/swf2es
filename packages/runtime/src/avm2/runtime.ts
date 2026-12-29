@@ -17,7 +17,7 @@ import { AmfClasses } from "./amf-classes.js";
 import { ArrayConversion } from "./array-conversion.js";
 import type { MethodName, PropertyName, Ref, WritableName } from "./as3-types.js";
 import { fillCache } from "./cache-fill.js";
-import { newClass, specializeVector, withId } from "./classes.js";
+import { newClass, specializeVector } from "./classes.js";
 import { classNamed, classNamedByCode, definingAbc, definitionNamed } from "./definitions.js";
 import {
   type Abc,
@@ -82,7 +82,6 @@ import { inspectType, type TypeDescription } from "./inspect.js";
 import { findInterfaceKey, interfaceMethod } from "./interfaces.js";
 import {
   type CountedMethod,
-  installMethod,
   nativeFactory,
   noBodyFactory,
   unverifiedFactory,
@@ -161,6 +160,7 @@ import {
   setDefaultXmlNamespace,
 } from "./runtime-xml.js";
 import { outerScopeOf, packScope, scopeHas } from "./scopes.js";
+import { newGlobal } from "./scripts.js";
 import {
   BIND_Const,
   BIND_Get,
@@ -747,35 +747,7 @@ export class Runtime {
 
   /** The global object of a script, made the first time it is needed. */
   globalOf(script: Script): AsObject {
-    if (!script.global) {
-      if (script.desc.traits.error) {
-        throw this.error("VerifyError", script.desc.traits.error);
-      }
-
-      const traits = new Traits("global", this.objectTraits);
-      traits.dynamic = true;
-      traits.isGlobal = true;
-      traits.abc = script.abc;
-      traits.describe(script.desc.traits);
-      const g = traits.instance();
-      // As the script's initializer, its methods run in an empty scope chain,
-      // as avmplus' script traits' declaring scope is, and as the compiler
-      // indexes the scopes their closures capture: the global object is
-      // only what they push. Their default XML namespace is the public one,
-      // whatever is set where the script is first needed, as avmplus makes a
-      // script's scope chain (ScriptEnv::createScriptScope).
-      for (const [d, factory, id, , params] of script.desc.traits.methods) {
-        const method = withId(factory(this.empty, this.scriptSuper, publicNs), id);
-        this.keepStatic(factory, method);
-        installMethod(this, traits, d, method, factory, params);
-      }
-
-      // Caches keep the methods.
-      invalidate();
-
-      script.global = g;
-    }
-
+    script.global ??= newGlobal(this, script);
     return script.global;
   }
 
