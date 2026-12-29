@@ -371,8 +371,8 @@ export function filterRoom(
  */
 export function paddingCap(wanted: readonly number[], room: number): number {
   let total = 0;
-  for (const p of wanted) {
-    total += p;
+  for (let i = 0; i < wanted.length; i++) {
+    total += wanted[i];
   }
 
   if (total <= room) {

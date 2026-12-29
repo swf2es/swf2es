@@ -1522,7 +1522,8 @@ export class RasterKernel {
     words[11] = fills;
     for (let i = 0; i < this.count; i++) {
       const f = (fills >> 2) + i * (FILL >> 2);
-      for (const k of ADDRESSES) {
+      for (let a = 0; a < ADDRESSES.length; a++) {
+        const k = ADDRESSES[a];
         if (words[f + k] !== 0) {
           words[f + k] = (words[f + k] as number) - input;
         }
@@ -1658,7 +1659,8 @@ export class RasterKernel {
     const count = words[p + 12] as number;
     for (let i = 0; i < count; i++) {
       const f = (fills >> 2) + i * (FILL >> 2);
-      for (const k of ADDRESSES) {
+      for (let a = 0; a < ADDRESSES.length; a++) {
+        const k = ADDRESSES[a];
         if (words[f + k] !== 0) {
           words[f + k] = (words[f + k] as number) + input;
         }

@@ -548,7 +548,8 @@ export class DrawChoice {
   private prior(samples: number): number {
     let count = 0;
     let budget = Number.POSITIVE_INFINITY;
-    for (const limit of this.history) {
+    for (let i = 0; i < this.history.length; i++) {
+      const limit = this.history[i];
       if (limit >= samples) {
         count++;
         budget = Math.min(budget, limit);
