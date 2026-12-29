@@ -74,23 +74,13 @@ export class Compaction {
     // less memory, or in place would not fit; else in place, where the
     // new tables are made while the old are live, only where they fit
     // and, beside a spare made or being made, a move would not do better.
+    this.prepareSpare();
     const { wasm } = instances;
-    if (!instances.expectsSpare && wasm.domainWantsCompact(WANT_Spare)) {
-      instances.prepareSpare();
+    if (instances.hasSpare && wasm.domainWantsCompact(WANT_Move) && rebuilds.inSpare()) {
+      return true;
     }
 
-    if (instances.hasSpare && wasm.domainWantsCompact(WANT_Move)) {
-      if (rebuilds.inSpare()) {
-        return true;
-      }
-    }
-
-    const beside = instances.expectsSpare;
-    if (!wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace)) {
-      return false;
-    }
-
-    return wasm.domainCompact(true) && rebuilds.inPlace(true);
+    return this.wantsInPlace() && this.inPlace();
   }
 
   /** Codegen.compactStep. */
@@ -114,21 +104,15 @@ export class Compaction {
    */
   private begin(): CompactProgress {
     const { instances, rebuilds } = this;
-    const { wasm } = instances;
-    if (!instances.expectsSpare && wasm.domainWantsCompact(WANT_Spare)) {
-      instances.prepareSpare();
-    }
-
-    const wantsMove = wasm.domainWantsCompact(WANT_Move);
-    const beside = instances.expectsSpare;
-    const inPlace =
-      !wantsMove && wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace);
+    this.prepareSpare();
+    const wantsMove = instances.wasm.domainWantsCompact(WANT_Move);
+    const inPlace = !wantsMove && this.wantsInPlace();
     if (!wantsMove && !inPlace) {
       return "none";
     }
 
     if (inPlace && (rebuilds.moveRefused || rebuilds.isSmall())) {
-      return wasm.domainCompact(true) && rebuilds.inPlace(true) ? "done" : "none";
+      return this.inPlace() ? "done" : "none";
     }
 
     // A spare could not catch up from the journal: compacted in one call, as compact does.
@@ -149,6 +133,24 @@ export class Compaction {
     }
 
     return rebuilds.start(into) ? "moving" : "none";
+  }
+
+  /** Have a spare made, as that is asynchronous, once a move will be due before long. */
+  private prepareSpare(): void {
+    const { instances } = this;
+    if (!instances.expectsSpare && instances.wasm.domainWantsCompact(WANT_Spare)) {
+      instances.prepareSpare();
+    }
+  }
+
+  /** Whether a rebuild in place is due: beside a spare, made or being made, only where a move would not do better. */
+  private wantsInPlace(): boolean {
+    const { expectsSpare, wasm } = this.instances;
+    return wasm.domainWantsCompact(expectsSpare ? WANT_InPlaceBesideSpare : WANT_InPlace);
+  }
+
+  private inPlace(): boolean {
+    return this.instances.wasm.domainCompact(true) && this.rebuilds.inPlace(true);
   }
 
   /** Go on with `m`, the move under way, until `deadline`, and past it where that lets it. */

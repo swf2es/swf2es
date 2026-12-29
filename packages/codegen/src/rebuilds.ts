@@ -5,9 +5,15 @@
  * compaction.ts's to say, and revivals.ts's for a revival that needs one.
  */
 import type { CompactProgress, MoveAbort, MoveCounts } from "./api.js";
-import { type Checkpoint, finishRebuild, loadCheckpoint, saveCheckpoint } from "./checkpoint.js";
+import {
+  type Checkpoint,
+  checkpointBytes,
+  finishRebuild,
+  loadCheckpoint,
+  saveCheckpoint,
+} from "./checkpoint.js";
 import type { Bound, Instances } from "./instances.js";
-import type { Journal } from "./journal.js";
+import type { Entry, Journal } from "./journal.js";
 import { Move, type Revival, withRevivals } from "./move.js";
 import { CodegenOutOfMemory, CodegenPanic } from "./zig.js";
 
@@ -95,9 +101,36 @@ export class Rebuilds {
     return Number(this.instances.wasm.domainUsage().split(" ")[0]) + more < IN_PLACE_Live;
   }
 
-  /** The rebuild domainCompact or domainRevive started in the instance in use, finished: whether it was done; false too, where `optional`, if memory ran out. */
+  /**
+   * The rebuild domainCompact or domainRevive started in the instance in
+   * use, finished: whether it was done; false too, where `optional`, if
+   * memory ran out.
+   */
   inPlace(optional = false): boolean {
-    return this.rebuild(this.instances.wasm, null, optional);
+    const { wasm } = this.instances;
+    let saved: Checkpoint;
+    let done: boolean;
+    try {
+      saved = saveCheckpoint(wasm, this.journal.added);
+      done = finishRebuild(wasm);
+    } catch (error) {
+      if (!(error instanceof CodegenPanic)) {
+        wasm.abandonRebuild();
+        if (optional && error instanceof CodegenOutOfMemory) {
+          return false;
+        }
+      }
+
+      throw error;
+    }
+
+    if (done) {
+      // The journal a move under way catches up from starts again.
+      this.abort("superseded");
+      this.rebuilt(saved);
+    }
+
+    return done;
   }
 
   /**
@@ -107,25 +140,25 @@ export class Rebuilds {
    * here as it was, and another made.
    */
   inSpare(): boolean {
-    const into = this.instances.takeSpare();
+    const { instances, journal } = this;
+    const into = instances.takeSpare();
     if (into === null) {
       return false;
     }
 
-    let done = false;
     try {
-      done = this.rebuiltIn(into);
+      const saved = saveCheckpoint(instances.wasm, journal.added);
+      if (loadCheckpoint(into, saved, false) && finishRebuild(into)) {
+        this.rebuilt(saved);
+        instances.replace(into);
+        return true;
+      }
     } catch {
-      done = false;
+      // Failed, as where the spare refuses it.
     }
 
-    if (!done) {
-      this.failedMoves++;
-      return false;
-    }
-
-    this.instances.replace(into);
-    return true;
+    this.failedMoves++;
+    return false;
   }
 
   /**
@@ -157,6 +190,29 @@ export class Rebuilds {
     journal.follow(this.underWay.entries);
     this.moves.started++;
     return true;
+  }
+
+  /**
+   * Have the move `m`, the one under way, take in `fresh`, revivals its
+   * spare has yet to rebuild for: where the spare cannot, it is given up,
+   * and they have failed with it.
+   */
+  takeIn(m: Move, fresh: Revival[]): void {
+    const saved = withRevivals(this.instances.wasm, this.journal, m.saved, fresh);
+    let refused: MoveAbort | null;
+    try {
+      refused = m.takeIn(fresh, saved) ? null : "refused";
+    } catch (error) {
+      refused = spareFault(error);
+    }
+
+    if (refused !== null) {
+      for (const r of fresh) {
+        r.failed = true;
+      }
+
+      this.abort(refused);
+    }
   }
 
   /**
@@ -200,9 +256,7 @@ export class Rebuilds {
         }
       }
     } catch (error) {
-      this.abort(
-        error instanceof CodegenPanic || error instanceof CodegenOutOfMemory ? "spare" : "refused",
-      );
+      this.abort(spareFault(error));
       return "none";
     }
   }
@@ -259,55 +313,19 @@ export class Rebuilds {
 
     const kept = m.entries.filter((entry) => journal.has(entry));
     moves.lastCaughtUp = kept.length;
-    moves.lastSavedBytes = m.saved.state.length;
-    for (const abcs of [m.saved.abcs, m.saved.revive?.abcs ?? new Map()]) {
-      for (const abc of abcs.values()) {
-        moves.lastSavedBytes += abc.length;
-      }
-    }
-
-    journal.startFrom(m.saved, kept);
-    this.refused = false;
+    moves.lastSavedBytes = checkpointBytes(m.saved);
+    this.rebuilt(m.saved, kept);
     this.instances.replace(m.into);
   }
 
-  /**
-   * The domain rebuilt in `into`, a new instance, from what this one saves
-   * of it and its live ABCs' bytes, read where they are: whether it was.
-   */
-  private rebuiltIn(into: Bound): boolean {
-    const saved = saveCheckpoint(this.instances.wasm, this.journal.added);
-    return loadCheckpoint(into, saved, false) && this.rebuild(into, saved, false);
+  /** The domain was rebuilt from `saved`, the checkpoint now, and `kept` are the calls since. */
+  private rebuilt(saved: Checkpoint, kept: Entry[] = []): void {
+    this.refused = false;
+    this.journal.startFrom(saved, kept);
   }
+}
 
-  private rebuild(into: Bound, saved: Checkpoint | null, optional: boolean): boolean {
-    let done: boolean;
-    try {
-      if (!saved) {
-        saved = saveCheckpoint(this.instances.wasm, this.journal.added);
-      }
-      done = finishRebuild(into);
-    } catch (error) {
-      if (!(error instanceof CodegenPanic)) {
-        into.abandonRebuild();
-        if (optional && error instanceof CodegenOutOfMemory) {
-          return false;
-        }
-      }
-
-      throw error;
-    }
-
-    if (done && saved) {
-      // The journal a move under way catches up from is cleared below.
-      if (into === this.instances.wasm) {
-        this.abort("superseded");
-      }
-
-      this.refused = false;
-      this.journal.startFrom(saved);
-    }
-
-    return done;
-  }
+/** Why a move is given up for `error`, thrown by its spare. */
+function spareFault(error: unknown): MoveAbort {
+  return error instanceof CodegenPanic || error instanceof CodegenOutOfMemory ? "spare" : "refused";
 }

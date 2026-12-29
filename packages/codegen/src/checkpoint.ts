@@ -68,3 +68,15 @@ export function finishRebuild(into: Bound): boolean {
 
   return step > 0;
 }
+
+/** The bytes `saved` holds. */
+export function checkpointBytes(saved: Checkpoint): number {
+  let bytes = saved.state.byteLength;
+  for (const abcs of [saved.abcs, saved.revive?.abcs ?? new Map<number, Uint8Array>()]) {
+    for (const abc of abcs.values()) {
+      bytes += abc.byteLength;
+    }
+  }
+
+  return bytes;
+}

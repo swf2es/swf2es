@@ -12,7 +12,7 @@
  */
 import { API_VERSION } from "@swf2es/format";
 import type { FoundDefinition } from "./api.js";
-import { type Checkpoint, finishRebuild, loadCheckpoint } from "./checkpoint.js";
+import { type Checkpoint, checkpointBytes, finishRebuild, loadCheckpoint } from "./checkpoint.js";
 import type { Bound } from "./instances.js";
 import { CodegenPanic } from "./zig.js";
 
@@ -55,7 +55,8 @@ export class Journal {
   private checkpoint: Checkpoint | null = null;
   private readonly entries = new Set<Entry>();
   private readonly domains = new Map<number, JournalDomain>();
-  private readonly restores = new Map<number, Entry>();
+  /** The ABCs whose restore is journaled. */
+  private readonly restores = new Set<number>();
   private readonly abcDomains: number[] = [];
   private follower: Entry[] | null = null;
   private whole = true;
@@ -119,8 +120,8 @@ export class Journal {
     this.restores.clear();
     for (const entry of kept) {
       this.entries.add(entry);
-      if (entry.kind === "restore" && !this.restores.has(entry.index)) {
-        this.restores.set(entry.index, entry);
+      if (entry.kind === "restore") {
+        this.restores.add(entry.index);
       }
     }
 
@@ -196,9 +197,8 @@ export class Journal {
     // One restore an ABC, the first: a revival retried gives its
     // bytes again, which the compiler, holding them, does not take.
     if (!this.restores.has(index)) {
-      const entry: Entry = { kind: "restore", index, bytes };
-      this.restores.set(index, entry);
-      this.record(entry, this.abcDomains[index]);
+      this.restores.add(index);
+      this.record({ kind: "restore", index, bytes }, this.abcDomains[index]);
     }
   }
 
@@ -245,16 +245,7 @@ export class Journal {
 
   /** What the checkpoint and the journal hold, their bytes and strings' units twice. */
   bytes(): number {
-    let bytes = 0;
-    if (this.checkpoint) {
-      bytes += this.checkpoint.state.byteLength;
-      for (const abcs of [this.checkpoint.abcs, this.checkpoint.revive?.abcs ?? new Map()]) {
-        for (const abc of abcs.values()) {
-          bytes += abc.byteLength;
-        }
-      }
-    }
-
+    let bytes = this.checkpoint === null ? 0 : checkpointBytes(this.checkpoint);
     for (const entry of this.entries) {
       switch (entry.kind) {
         case "add":

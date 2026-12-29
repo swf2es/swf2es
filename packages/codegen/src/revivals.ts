@@ -5,13 +5,12 @@
  * Codegen.compactStep carries on; and how the revivals left to moves are
  * given to one.
  */
-import type { CompactProgress, MoveAbort } from "./api.js";
+import type { CompactProgress } from "./api.js";
 import { evictedAbc, evictedChain } from "./evicted.js";
 import type { Instances } from "./instances.js";
 import type { Journal } from "./journal.js";
-import { type Revival, withRevivals } from "./move.js";
+import type { Revival } from "./move.js";
 import type { Rebuilds } from "./rebuilds.js";
-import { CodegenOutOfMemory, CodegenPanic } from "./zig.js";
 
 // The weight of an ABC's byte a revival links again, before its compiles:
 // the compiler's own ABC_Weight (zig/src/avm2/link/domain.zig).
@@ -150,7 +149,7 @@ export class Revivals {
    * then a rebuild; those a move that revives cannot take wait for the next.
    */
   schedule(waiting: Revival[]): void {
-    const { journal, rebuilds } = this;
+    const { rebuilds } = this;
     const { wasm } = this.instances;
     const m = rebuilds.move;
     if (m === null || !waiting.length) {
@@ -170,23 +169,7 @@ export class Revivals {
       return;
     }
 
-    const saved = withRevivals(wasm, journal, m.saved, fresh);
-    const refused = (why: MoveAbort) => {
-      for (const r of fresh) {
-        r.failed = true;
-      }
-
-      rebuilds.abort(why);
-    };
-    try {
-      if (!m.takeIn(fresh, saved)) {
-        refused("refused");
-      }
-    } catch (error) {
-      refused(
-        error instanceof CodegenPanic || error instanceof CodegenOutOfMemory ? "spare" : "refused",
-      );
-    }
+    rebuilds.takeIn(m, fresh);
   }
 
   /**
