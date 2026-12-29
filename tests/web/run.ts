@@ -3541,7 +3541,7 @@ check(
     // A call shows the last of the frames it played: as many shown as calls that played.
     assert.ok(shown <= played, `more shown than played: ${detail}`);
     const ratio = r.seen / r.played;
-    assert.ok(Math.abs(shown / played - ratio) < 0.2, `shown against played: ${detail}`);
+    assert.ok(Math.abs(shown / played - ratio) < 0.1, `shown against played: ${detail}`);
     // Calls 13 to 33 ms apart play two or more of its frames each, and show one.
     if (r.calls > 30 && r.calls < 75) {
       assert.ok(shown < played * 0.8, `frames played and never shown, counted as shown: ${detail}`);
