@@ -4,6 +4,10 @@
 // Caching modules). Anything that fails, a database that will not open, a
 // quota, a store that is gone, makes a miss, and the player compiles.
 import type { CachedModule, ModuleCache } from "@swf2es/player";
+import { committed, openDatabase, requested } from "./database.js";
+
+// @swf2es/web keeps AIR applications' files and items with them.
+export { committed, openDatabase, requested };
 
 export interface IndexedDbModuleCacheOptions {
   /** The database's name. */
@@ -103,7 +107,11 @@ export function indexedDbModuleCache(
       const empty = new Promise<null>((resolve) => {
         made = () => resolve(null);
       });
-      const attempt = open(options.indexedDB, name, openTimeout, made);
+      const upgrade = (db: IDBDatabase) => {
+        makeStores(db);
+        made();
+      };
+      const attempt = openDatabase(options.indexedDB, name, VERSION, upgrade, openTimeout);
       opened = attempt;
       readable = Promise.race([
         attempt,
@@ -158,7 +166,9 @@ export function indexedDbModuleCache(
         return undefined;
       }
 
-      const stored = await request<unknown>(db.transaction(MODULES).objectStore(MODULES).get(key));
+      const stored = await requested<unknown>(
+        db.transaction(MODULES).objectStore(MODULES).get(key),
+      );
       const module = stored as CachedModule | undefined;
       if (
         typeof module?.module !== "string" ||
@@ -172,7 +182,7 @@ export function indexedDbModuleCache(
       // mark that fails leaves the module as read and its last use as it was.
       try {
         const entries = db.transaction(ENTRIES, "readwrite").objectStore(ENTRIES);
-        request<Entry | undefined>(entries.get(key)).then(
+        requested<Entry | undefined>(entries.get(key)).then(
           (entry) => {
             if (entry) {
               entries.put({ ...entry, used: Date.now() });
@@ -205,7 +215,7 @@ export function indexedDbModuleCache(
       modules.put({ module: module.module, log: module.log, lengths: module.lengths }, key);
       entries.put({ key, bytes, used: Date.now() } as Entry);
       // Oldest first, the one just put among them.
-      const all = await request<Entry[]>(entries.index(USED).getAll());
+      const all = await requested<Entry[]>(entries.index(USED).getAll());
       let total = 0;
       for (const entry of all) {
         total += entry.bytes;
@@ -223,24 +233,24 @@ export function indexedDbModuleCache(
         }
       }
 
-      await done(tx);
+      await committed(tx);
     },
     async delete(key) {
       const tx = (await database()).transaction([MODULES, ENTRIES], "readwrite");
       tx.objectStore(MODULES).delete(key);
       tx.objectStore(ENTRIES).delete(key);
-      await done(tx);
+      await committed(tx);
     },
     async size() {
       const entries = (await database()).transaction(ENTRIES).objectStore(ENTRIES);
-      const all = await request<Entry[]>(entries.getAll());
+      const all = await requested<Entry[]>(entries.getAll());
       return all.reduce((total, { bytes }) => total + bytes, 0);
     },
     async clear() {
       const tx = (await database()).transaction([MODULES, ENTRIES], "readwrite");
       tx.objectStore(MODULES).clear();
       tx.objectStore(ENTRIES).clear();
-      await done(tx);
+      await committed(tx);
     },
     close() {
       const was = opened;
@@ -276,70 +286,14 @@ function idle(used: () => number): Promise<void> {
 }
 
 /**
- * The database, made if new, which `made` is told of before it opens;
- * rejected if it does not open within `timeout` ms, as when another tab
- * blocks an upgrade, or if the page may have none: no IndexedDB, or one
- * that throws, as where site data is blocked.
+ * The database's stores made, in a new one or in place of an older
+ * version's, whose modules are another format's.
  */
-function open(
-  given: IDBFactory | undefined,
-  name: string,
-  timeout: number,
-  made: () => void,
-): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    let opening: IDBOpenDBRequest;
-    try {
-      opening = (given ?? globalThis.indexedDB).open(name, VERSION);
-    } catch (error) {
-      reject(error);
-      return;
-    }
+function makeStores(db: IDBDatabase): void {
+  for (const store of [...db.objectStoreNames]) {
+    db.deleteObjectStore(store);
+  }
 
-    let late = false;
-    const timer = setTimeout(() => {
-      late = true;
-      reject(new Error(`IndexedDB ${name} did not open`));
-    }, timeout);
-    opening.onupgradeneeded = () => {
-      // An older version's modules are another format's: dropped.
-      const db = opening.result;
-      for (const store of [...db.objectStoreNames]) {
-        db.deleteObjectStore(store);
-      }
-
-      db.createObjectStore(MODULES);
-      db.createObjectStore(ENTRIES, { keyPath: "key" }).createIndex(USED, USED);
-      made();
-    };
-    opening.onsuccess = () => {
-      clearTimeout(timer);
-      // Given up on already, it is closed.
-      if (late) {
-        opening.result.close();
-      } else {
-        resolve(opening.result);
-      }
-    };
-    opening.onerror = () => {
-      clearTimeout(timer);
-      reject(opening.error);
-    };
-  });
-}
-
-function request<T>(r: IDBRequest): Promise<T> {
-  return new Promise((resolve, reject) => {
-    r.onsuccess = () => resolve(r.result as T);
-    r.onerror = () => reject(r.error);
-  });
-}
-
-/** Resolves once `tx` has committed; rejects if it aborts, a quota exceeded say. */
-function done(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
-  });
+  db.createObjectStore(MODULES);
+  db.createObjectStore(ENTRIES, { keyPath: "key" }).createIndex(USED, USED);
 }
