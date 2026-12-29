@@ -109,6 +109,7 @@ import { MovieLoads, queryVariables } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import type { Avm1Options } from "./options.js";
+import type { StageQuality } from "./quality.js";
 import {
   ActionQueue,
   BLOCK,
@@ -248,9 +249,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The stage it plays on, which each set's Stage tells of, once the SWF is attached. */
   private stage: StageHost | null = null;
-  /** The quality, where no AS3 player that loaded the movie keeps it. */
-  private ownQuality = "HIGH";
-  private readonly sharedQuality: { quality: string } | null;
+  /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
+  private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;
   private readonly drawing: { drawer: Drawer | null };
   /** The clips whose scrollRect was set since the stage last rendered, which it takes effect at. */
@@ -295,8 +295,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly debugger: boolean;
   /** System.security.sandboxType, as the host placed the SWF. */
   readonly sandboxType: string;
-  /** Takes the URLs System.security.loadPolicyFile names; null for a host that asks for none. */
-  private readonly loadPolicyFile: ((url: string) => void) | null;
   /** The page's flashvars for the main SWF's root. */
   private readonly parameters: Readonly<Record<string, string>>;
   readonly storage: SharedObjectStorage;
@@ -331,15 +329,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The stage's quality, "LOW" to "BEST": an AS3 player's, which it shares with its loaded movies. */
   get quality(): string {
-    return this.sharedQuality?.quality ?? this.ownQuality;
+    return this.stageQuality.quality;
   }
 
   set quality(quality: string) {
-    if (this.sharedQuality === null) {
-      this.ownQuality = quality;
-    } else {
-      this.sharedQuality.quality = quality;
-    }
+    this.stageQuality.quality = quality;
   }
 
   constructor(codegen: Codegen, options: Avm1Options = {}) {
@@ -350,10 +344,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.screen = screenCapabilities(options.screenCapabilities);
     this.debugger = options.debugger ?? false;
     this.sandboxType = options.sandboxType ?? "remote";
-    this.loadPolicyFile = options.loadPolicyFile ?? null;
     this.parameters = options.parameters ?? {};
     this.localConnections = options.localConnections ?? new LocalConnections();
-    this.sharedQuality = options.quality ?? null;
+    this.stageQuality = options.quality ?? { quality: "HIGH" };
     this.sharedStage = options.shownOn ?? null;
     // A Loader may attach a movie before its host has a renderer.
     this.drawing = options.drawing ?? { drawer: null };
@@ -367,6 +360,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.base ?? this.url,
       (options.sendToUrl ?? true) && reachesPage(options),
       options.allowNetworking === "none",
+      options.loadPolicyFile ?? null,
     );
     this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
@@ -521,13 +515,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       for (const [name, value] of parameters) {
         face.define(name, textFor(value, this.swfVersion), 0);
       }
-    }
-  }
-
-  /** The host given the policy file at `url`, which System.security.loadPolicyFile names. */
-  policyFile(url: string): void {
-    if (!this.net.offline) {
-      this.loadPolicyFile?.(this.net.resolve(url));
     }
   }
 

@@ -4,12 +4,12 @@
 // projector's warnings.
 import { avm1 } from "@swf2es/runtime";
 import { type DisplayObject, MovieClip } from "../display/display.js";
-import { qualitySet } from "../display/picture.js";
 import { browserNavigate, type Navigate } from "../hosts.js";
 import type { Avm1 } from "./avm1.js";
 import { give, scriptedAs } from "./clip-native.js";
 import type { Avm1Options } from "./options.js";
 import { asciiLower, childByName } from "./paths.js";
+import { toggleQuality } from "./quality.js";
 
 const textEncoder = new TextEncoder();
 
@@ -142,10 +142,7 @@ export function hostOf(movie: Avm1, options: Avm1Options): avm1.Host {
     objectOf: (target) => (target as DisplayObject).avm1 ?? movie.rt.newObject(),
     removed: (target) => movie.removed(target as DisplayObject),
     timeline: (target) => (target instanceof MovieClip ? movie.timeline(target) : null),
-    toggleQuality: () => {
-      movie.quality = movie.quality === "HIGH" || movie.quality === "BEST" ? "LOW" : "HIGH";
-      qualitySet(true);
-    },
+    toggleQuality: () => toggleQuality(movie),
     time: () => movie.timers.getTime(),
     duplicate: (target, name, depth) => {
       movie.duplicate(target as DisplayObject, name, depth, null);

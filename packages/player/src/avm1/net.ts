@@ -165,11 +165,20 @@ export class Avm1Net {
     private readonly sends = true,
     /** Whether the movie reaches nothing, as allowNetworking "none" has it. */
     readonly offline = false,
+    /** Takes the URLs System.security.loadPolicyFile names; null for a host that asks for none. */
+    private readonly loadPolicyFile: ((url: string) => void) | null = null,
   ) {}
 
   /** `url` as the request goes out: against the base, as a load's URL resolves in AS3. */
   resolve(url: string): string {
     return resolve(this.base, url);
+  }
+
+  /** The host given the policy file at `url`, which System.security.loadPolicyFile names. */
+  policyFile(url: string): void {
+    if (!this.offline) {
+      this.loadPolicyFile?.(this.resolve(url));
+    }
   }
 
   /**

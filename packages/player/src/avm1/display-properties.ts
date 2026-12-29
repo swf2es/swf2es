@@ -16,11 +16,11 @@ import {
   TRANSFORM,
 } from "../display/display.js";
 import { toStage } from "../display/geometry.js";
-import { qualitySet } from "../display/picture.js";
 import { extentThrough, scalesForSize } from "../display/reported-bounds.js";
 import { pointerIn } from "../display/twips.js";
 import type { ClipNative, Movie } from "./clip-native.js";
 import { slashPathOf } from "./paths.js";
+import { highQuality, setHighQuality, setQuality } from "./quality.js";
 
 type Value = avm1.Value;
 
@@ -280,11 +280,7 @@ export const PROPERTIES: [string, DisplayProperty][] = [
   [
     "_highquality",
     {
-      // MEDIUM reads as LOW does (Flash Player 32, the AS3 stage's set to it).
-      get: (f) => {
-        const quality = f.movie.quality;
-        return quality === "BEST" ? 2 : quality === "LOW" || quality === "MEDIUM" ? 0 : 1;
-      },
+      get: (f) => highQuality(f.movie),
       set(f, value, version) {
         if (value === undefined || value === null) {
           return;
@@ -292,11 +288,7 @@ export const PROPERTIES: [string, DisplayProperty][] = [
 
         const n = avm1.toNumber(value, version);
         if (!Number.isNaN(n)) {
-          const quality = n > 1.5 ? "BEST" : n === 0 ? "LOW" : "HIGH";
-          if (quality !== f.movie.quality) {
-            f.movie.quality = quality;
-            qualitySet(true);
-          }
+          setHighQuality(f.movie, n);
         }
       },
     },
@@ -348,21 +340,12 @@ export const PROPERTIES: [string, DisplayProperty][] = [
     "_quality",
     {
       get: (f) => f.movie.quality,
-      set(f, value, version) {
-        const quality = avm1.stringOf(value, version).toUpperCase();
-        if (QUALITIES.includes(quality)) {
-          const changed = quality !== f.movie.quality;
-          f.movie.quality = quality;
-          qualitySet(changed);
-        }
-      },
+      set: (f, value, version) => setQuality(f.movie, avm1.stringOf(value, version)),
     },
   ],
   ["_xmouse", { get: (f) => mouse(f.target, f.movie)[0], set: null }],
   ["_ymouse", { get: (f) => mouse(f.target, f.movie)[1], set: null }],
 ];
-
-const QUALITIES = ["LOW", "MEDIUM", "HIGH", "BEST"];
 
 /** The display properties by name in lower case, which they are found by in any case. */
 export const BY_NAME = new Map(PROPERTIES.map(([name, p]) => [name, p]));

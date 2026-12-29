@@ -136,7 +136,7 @@ export class Builtins {
         version,
         sandboxType,
         movie.settings,
-        (url) => movie.policyFile(url),
+        (url) => movie.net.policyFile(url),
       ),
       avm1.DONT_ENUM,
     );
