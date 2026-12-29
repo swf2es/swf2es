@@ -8,12 +8,10 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
-import {
-  Avm1,
-  type Avm1Options,
-  avm1LabelFrame,
-} from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import { asciiLower } from "../../../../packages/player/dist/avm1/paths.js";
+import { avm1LabelFrame } from "../../../../packages/player/dist/avm1/timelines.js";
 import type { FrameName, Timeline } from "../../../../packages/player/dist/display/timeline.js";
 import { platformCapabilities } from "../../../../packages/player/dist/hosts.js";
 import { Player } from "../../../../packages/player/dist/player.js";

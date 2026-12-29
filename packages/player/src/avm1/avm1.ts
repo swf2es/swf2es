@@ -29,14 +29,8 @@ import type { Codegen } from "@swf2es/codegen";
 import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
-import {
-  decodeAtUse,
-  type ImageDecode,
-  type ImageDecoding,
-  imageDecoder,
-} from "../bitmap/images.js";
+import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
 import { JpegXrThreads } from "../bitmap/jpegxr.js";
-import type { HostClock } from "../clock.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -52,35 +46,25 @@ import {
   VideoObject,
 } from "../display/display.js";
 import { pictureDrawn, qualitySet } from "../display/picture.js";
-import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
+import type { Library, SoundCharacter } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
-  type AllowNetworking,
   browserNavigate,
-  type CaptureHost,
   type Drawer,
   defaultStorage,
-  type ExternalInterfaceHost,
-  type FetchHost,
-  type JpegXrDecode,
   type ModuleCache,
-  type Navigate,
-  type OpenPage,
   type PlatformCapabilities,
   platformCapabilities,
   type ScreenCapabilities,
   type SharedObjectStorage,
-  type SocketHost,
   screenCapabilities,
 } from "../hosts.js";
 import { readImported, type Taken, take } from "../imports.js";
 import type { MenuItem } from "../input/context-menu.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
-import type { CaptureSession } from "../media/capture-session.js";
 import {
   finishTimelineSounds,
-  type SharedMixer,
   type SoundHost,
   stopMoviesSounds,
   stopTimelineSounds,
@@ -118,10 +102,12 @@ import type { TextSettings } from "./globals/TextRenderer.js";
 import { isDocument } from "./globals/XML.js";
 import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
 import { ClipHandlers, METHODS, ON_CONSTRUCT, ON_DATA, ON_UNLOAD } from "./handlers.js";
+import { getUrlNavigate } from "./host.js";
 import { type Avm1Imported, Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
+import type { Avm1Options } from "./options.js";
 import { asciiLower, atPath, childByName, pathOf, slashPathOf, under } from "./paths.js";
 import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
@@ -137,12 +123,12 @@ import {
   NORMAL,
   Queued,
 } from "./queue.js";
-import { type RepeatOptions, repeatable } from "./repeat.js";
+import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
 import { Avm1Swf, handlersOf, NO_HANDLERS, type RootFrame, readRootFrames, stopOf } from "./swf.js";
+import { avm1LabelFrame } from "./timelines.js";
 import { defaultClock, Timers } from "./timers.js";
 
-const textEncoder = new TextEncoder();
 let windows1252: TextDecoder | undefined;
 
 /**
@@ -155,40 +141,6 @@ function windows1252Decoder(): TextDecoder {
 }
 
 type Value = avm1.Value;
-
-/**
- * Each timeline's goto labels by their ASCII lower case, the frame of the
- * first of each, and by their names as written, the frame of their lower
- * case's: a name that has capitals is never a lower case.
- */
-const labelFrames = new WeakMap<Timeline, Map<string, number>>();
-
-/**
- * The frame a goto to `label` finds on `timeline`: the first of its goto
- * labels of that name without ASCII case, as Flash's AVM1 finds one. Made
- * once a timeline, as a goto by label otherwise lowers each label's name;
- * a label as the SWF writes it is found without lowering it.
- */
-export function avm1LabelFrame(timeline: Timeline, label: string): number | undefined {
-  let frames = labelFrames.get(timeline);
-  if (frames === undefined) {
-    frames = new Map();
-    for (const l of timeline.gotoLabels) {
-      const key = asciiLower(l.name);
-      if (!frames.has(key)) {
-        frames.set(key, l.frame);
-      }
-    }
-
-    for (const l of timeline.gotoLabels) {
-      frames.set(l.name, frames.get(asciiLower(l.name)) as number);
-    }
-
-    labelFrames.set(timeline, frames);
-  }
-
-  return frames.get(label) ?? frames.get(asciiLower(label));
-}
 
 /** Whether `sound` is of `library`'s SWF: its own, or one it imported, or one of a SWF it imported from. */
 function ownsSound(library: Library, sound: SoundCharacter): boolean {
@@ -203,186 +155,6 @@ function ownsSound(library: Library, sound: SoundCharacter): boolean {
   }
 
   return false;
-}
-
-export interface Avm1Options extends RepeatOptions {
-  /** The LocalConnection registry shared with other VMs of this player. */
-  localConnections?: LocalConnections;
-  /**
-   * Where its LocalConnection deliveries wait: an AS3 host's queue for a
-   * movie its Loader holds (Loads.deferLocal); its network's, for the next
-   * frame, by default.
-   */
-  deferLocal?: (deliver: () => void) => void;
-  /**
-   * Where trace's text goes, as it is, the console's log by default: a
-   * "\r" in it breaks Flash's log's line as a "\n" does.
-   */
-  print?: (line: string) => void;
-  /** An error a block threw that nothing caught: the console's by default. The SWF plays on. */
-  onUncaught?: (error: unknown) => void;
-  /** The SWF's URL, which `_url` gives. */
-  url?: string;
-  /**
-   * The SWF's flashvars, as a page's FlashVars give them: variables of its
-   * root before its first frame, after its URL's query, whose names they
-   * override, as AS3's loaderInfo.parameters.
-   */
-  parameters?: Readonly<Record<string, string>>;
-  /**
-   * The real clock, in ms, getTimer's and the timers' time: performance's
-   * by default. With null they go by the frames, each a frame's duration
-   * on, as the tests have them.
-   */
-  realTime?: (() => number) | null;
-  /** With a real clock, the time an AS3 player's timers go by, for a movie it loads (clock.ts). */
-  hostClock?: HostClock;
-  /** The script timeout in seconds where the SWF sets none: Flash's 15 by default. */
-  scriptTimeout?: number;
-  /** Where SharedObject keeps its .sol files: the browser's localStorage by default, AS3's own. */
-  storage?: SharedObjectStorage;
-  /** What plays the timeline's sounds and Sound's: the browser's Web Audio by default; null for none. */
-  audio?: AudioHost | null;
-  /** Device text measurement and rendering. The browser uses its canvas by default. */
-  deviceFonts?: DeviceFontProvider;
-  /** Without a host, Camera.get() and Microphone.get() return null. */
-  capture?: CaptureHost | null;
-  /** A movie loaded by AS3 shares its player's device list. */
-  captureSession?: CaptureSession;
-  /** The mixer of the AS3 player that loaded the movie, which its sounds play under; its own without one. */
-  mixer?: SharedMixer;
-  /** What keeps the quality of the AS3 player that loaded the movie, which _quality reads and sets; its own without one. */
-  quality?: { quality: string };
-  /** The stage of the AS3 player that loaded the movie, and its main SWF's root; its own without one. */
-  shownOn?: ShownOn;
-  /** A loaded movie draws and prints with the AS3 player's current renderer. */
-  drawing?: { drawer: Drawer | null };
-  /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
-  scrolled?: Set<DisplayObject>;
-  /**
-   * fscommand's commands, as a plug-in passed them to its page. Without
-   * one, "quit" stops the SWF after its frame, as a projector quits and
-   * as Ruffle's test harness ends a test, and the rest are dropped.
-   * `callers` is the calling SWF's URL, or every URL of a SWF that has had
-   * code where the caller cannot be told, as Scripting's: a host that
-   * checks them lets the command through only if all pass.
-   */
-  fsCommand?: (command: string, args: string, callers: string[]) => void;
-  /**
-   * Opens getURL's pages: the browser's navigation by default (hosts.ts's
-   * browserNavigate), null for none.
-   */
-  navigate?: Avm1Navigate | null;
-  /** Opens that default's pages, in place of window.open. */
-  openPage?: OpenPage;
-  fileHost?: FileHost | null;
-  /**
-   * What XML, LoadVars and loadVariables load by, the same fetch AS3's
-   * URLLoader goes through; without one, every load fails as a missing
-   * file does.
-   */
-  fetch?: FetchHost;
-  /** XMLSocket's TCP, AS3's Socket's host; without one, every connect fails with onConnect(false). */
-  socket?: SocketHost;
-  /** Where relative URLs resolve, as a page's `base` parameter has it: the SWF's URL by default. */
-  base?: string;
-  /** System.capabilities' and `$version`'s platform, AS3's Capabilities' where AS3 loaded the SWF. */
-  platform?: Partial<PlatformCapabilities>;
-  /** System.capabilities' screen, AS3's where AS3 loaded the SWF. */
-  screenCapabilities?: Partial<ScreenCapabilities>;
-  /** System.capabilities.isDebugger: AS3's runtime's where AS3 loaded the SWF, else false. */
-  debugger?: boolean;
-  /**
-   * Whether `print` also writes the warnings Flash Player's debug
-   * projector writes to its log among the traces: "Warning: Uncaught
-   * exception, " and the value's text for a throw nothing caught, which
-   * ends the block or call silently in the release player and in adl
-   * (measured in Flash Player 32). False by default.
-   */
-  warnings?: boolean;
-  /**
-   * System.security.sandboxType, as the host placed the SWF: "remote" by
-   * default, a web page's; a local SWF's "localWithFile" or
-   * "localWithNetwork" by its FileAttributes, as AS3's Scripting has it.
-   */
-  sandboxType?: string;
-  /** Takes the URLs System.security.loadPolicyFile names, as AS3's Scripting does its own. */
-  loadPolicyFile?: (url: string) => void;
-  /** Whether XML.send, which sends without a window, sends: true by default. */
-  sendToUrl?: boolean;
-  /**
-   * What the SWF may reach: "all" by default. Under "internal" its getURL,
-   * sends and fscommand do nothing; under "none" neither do its loads, and
-   * its connections, sockets and SharedObjects are refused, false or null,
-   * with no error, as Flash's AVM1 has them.
-   */
-  allowNetworking?: AllowNetworking;
-  /**
-   * What decodes the images loadMovie brings, and those in the SWFs it
-   * loads: the browser's by default, or Wuffs' where there is none
-   * (images.ts' decodeImage).
-   */
-  decodeImage?: ImageDecode | null;
-  /** When its SWFs' images are decoded, as Scripting's `imageDecoding`: "load" by default. */
-  imageDecoding?: ImageDecoding;
-  /** Decodes the large JPEG XR files loadMovie brings on threads of the host's, as Scripting's. */
-  decodeJpegXr?: JpegXrDecode | null;
-  /**
-   * The page's ExternalInterface, as AS3's Scripting takes it; without
-   * one, ExternalInterface is unavailable. AVM1's callbacks answer the
-   * page's XML invocations whatever arguments come with them.
-   */
-  externalInterface?: ExternalInterfaceHost;
-  /**
-   * Where the SWF's module may be, and those of the SWFs it loads and
-   * imports, as the swf2es command compiles them ahead of time
-   * (player-hosts' precompiledModules): each asked for by its key before
-   * the SWF's first frame's actions, and imported or evaluated in place of
-   * compiling its blocks as they run. Without one, or for a SWF it does not
-   * hold, they compile as they run. Nothing is stored in it.
-   */
-  moduleCache?: ModuleCache | null;
-}
-
-/**
- * getURL's page: the URL as the SWF gave it, the window or frame named,
- * and with a method, the variables the SWF sends.
- */
-export type Avm1Navigate = (url: string, window: string, form: avm1.UrlForm | null) => void;
-
-/**
- * `navigate` as getURL's: the URL resolved against the SWF's, a GET's
- * variables in its query and a POST's in its body as a form's, as Ruffle's
- * object_into_request has them; an empty URL opens nothing, as Ruffle's
- * navigators ignore it.
- */
-export function getUrlNavigate(navigate: Navigate | null, swfUrl: string): Avm1Navigate | null {
-  if (navigate === null) {
-    return null;
-  }
-
-  return (url, window, form) => {
-    if (url === "") {
-      return;
-    }
-
-    let resolved = url;
-    try {
-      resolved = new URL(url, swfUrl).href;
-    } catch {
-      // Against a relative SWF URL, or none: the host resolves it against its page.
-    }
-
-    const query = form === null ? "" : new URLSearchParams(form.vars).toString();
-    if (form?.method === "POST") {
-      const headers: [string, string][] = [["Content-Type", "application/x-www-form-urlencoded"]];
-      const body = textEncoder.encode(query);
-      navigate({ url: resolved, method: "POST", headers, body }, window);
-    } else {
-      const sent = form === null ? resolved : `${resolved}${url.includes("?") ? "&" : "?"}${query}`;
-      navigate({ url: sent, method: "GET", headers: [], body: null }, window);
-    }
-  };
 }
 
 /**

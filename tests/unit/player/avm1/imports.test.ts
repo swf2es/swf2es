@@ -11,8 +11,9 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createCodegen } from "@swf2es/codegen";
 import { readSwf } from "@swf2es/format";
-import { Avm1, type Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
 import { Avm1Imports } from "../../../../packages/player/dist/avm1/imports.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import { Container } from "../../../../packages/player/dist/display/display.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import {

@@ -12,7 +12,8 @@ import { createCodegen } from "@swf2es/codegen";
 import { containerEngine } from "../../../../oracle/oracle.ts";
 import { readSwf, zlibCompress } from "../../../../packages/format/dist/index.js";
 import * as decoders from "../../../../packages/native/dist/image/index.js";
-import { Avm1, type Avm1Options } from "../../../../packages/player/dist/avm1/avm1.js";
+import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { Avm1Options } from "../../../../packages/player/dist/avm1/options.js";
 import {
   BitmapStore,
   characterStore,
