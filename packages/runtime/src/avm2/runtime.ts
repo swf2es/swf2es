@@ -175,6 +175,7 @@ import {
   untypedSetKey,
   VectorRef,
 } from "./traits.js";
+import { bindTestType, refOf, resolveRef } from "./type-refs.js";
 
 export { NOT_FOUND } from "./descriptors.js";
 
@@ -2956,7 +2957,7 @@ export class Runtime {
       throw this.error("ArgumentError", 1112, args.length);
     }
 
-    return this.coerce(args[0], this.refOf(cls));
+    return this.coerce(args[0], refOf(this, cls));
   }
 
   /** A builtin class's hook; hooks are not inherited, but a specialized Vector has its base's. */
@@ -3200,33 +3201,7 @@ export class Runtime {
       return ref.cls;
     }
 
-    if (ref instanceof VectorRef) {
-      const vector = this.resolve(this.cls(namespace(NS_Public, "__AS3__.vec"), "Vector"));
-      ref.cls = this.applyType(vector, [ref.param === null ? null : this.classOf(ref.param)]);
-      return ref.cls;
-    }
-
-    // Its name as a type, as avmplus finds traits (see findScript).
-    const mn = qname(ref.ns, ref.name);
-    mn.domain = ref.domain === this.root ? null : ref.domain;
-    const script = this.findScript(mn, true);
-    if (!script) {
-      throw this.error("ReferenceError", 1065, mn.errorName);
-    }
-
-    let cls: Value = this.getProperty(this.initScript(script), mn);
-    if (cls === null || cls === undefined || !cls.$it) {
-      cls = this.defining.get(ref.ns.uri ? `${ref.ns.uri}::${ref.name}` : ref.name);
-      if (!cls) {
-        throw this.error("ReferenceError", 1065, mn.errorName);
-      }
-
-      // Not kept: the class is not yet where its name will find it.
-      return cls;
-    }
-
-    ref.cls = cls;
-    return cls;
+    return resolveRef(this, ref);
   }
 
   /** See classNamed in definitions.ts. */
@@ -3281,24 +3256,9 @@ export class Runtime {
     return cls;
   }
 
+  /** See refOf in type-refs.ts. */
   refOf(cls: AsObject): TypeRef {
-    const name: string = cls.$it.name;
-    // The builtins a coercion converts to go by name, as a module names them.
-    if (BUILTIN_REFS.has(name)) {
-      return name;
-    }
-
-    // The class's own reference: one by its name could find another class,
-    // as in a domain that defines the name again.
-    if (cls.$ref?.cls !== cls) {
-      const i = name.lastIndexOf("::");
-      const ns = i < 0 ? publicNs : namespace(NS_Public, name.slice(0, i));
-      const abc = cls.$it.abc as Abc | null;
-      cls.$ref = new ClassRef(ns, i < 0 ? name : name.slice(i + 2), abc?.domain ?? this.root);
-      cls.$ref.cls = cls;
-    }
-
-    return cls.$ref;
+    return refOf(this, cls);
   }
 
   /**
@@ -3443,35 +3403,13 @@ export class Runtime {
     return v;
   }
 
-  // The verifier checks these names before the method runs. Bind the type
-  // in its domain even for null, but leave the defining script uninitialized
-  // until a value needs the class object.
+  /**
+   * See bindTestType in type-refs.ts. A method, as the engine inlines isType
+   * into the loops that test, and reading an import there, even where a test
+   * never comes, made testing undefined 15% slower.
+   */
   private bindTestType(mn: Multiname | TypeName): TestType {
-    if (mn instanceof TypeName) {
-      const base = this.bindTestType(mn.baseName);
-      const param = mn.param(0);
-      const type = param ? this.bindTestType(param) : null;
-
-      // Like checkTypeName, only Vector specializes. Other bases give *.
-      return base instanceof ClassRef &&
-        base.name === "Vector" &&
-        base.ns === namespace(NS_Public, "__AS3__.vec")
-        ? new VectorRef(type)
-        : null;
-    }
-
-    if (mn.elementName && mn.name === "void") {
-      return "void";
-    }
-
-    const domain = mn.domain ?? this.root;
-    // The verifier can also see a class of the ABC's own that no script exports.
-    const ns = findDefinition(domain, mn, true)?.ns ?? mn.namespaces[0];
-    if (!ns || mn.name === null) {
-      throw this.error("ReferenceError", 1065, mn.errorName);
-    }
-
-    return new ClassRef(ns, mn.name, domain);
+    return bindTestType(this, mn);
   }
 
   isType(v: Value, mn: Multiname | TypeName): boolean {
@@ -4415,5 +4353,3 @@ export class Runtime {
     );
   }
 }
-
-const BUILTIN_REFS = new Set(["int", "uint", "Number", "float", "String", "Boolean", "Object"]);
