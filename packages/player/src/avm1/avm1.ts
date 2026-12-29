@@ -45,11 +45,10 @@ import {
   takeScrolls,
   VideoObject,
 } from "../display/display.js";
-import { pictureDrawn, qualitySet } from "../display/picture.js";
+import { pictureDrawn } from "../display/picture.js";
 import type { Library, SoundCharacter } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
-  browserNavigate,
   type Drawer,
   defaultStorage,
   type ModuleCache,
@@ -76,12 +75,10 @@ import { Builtins } from "./builtins.js";
 import { Avm1Capture } from "./capture.js";
 import {
   ClipNative,
-  give,
   type Movie,
   NO_SCROLL,
   nativeOf,
   type ShownOn,
-  scriptedAs,
   targetOf,
 } from "./clip-native.js";
 import { constructBlocks, ScriptClips } from "./clips.js";
@@ -102,13 +99,13 @@ import type { TextSettings } from "./globals/TextRenderer.js";
 import { isDocument } from "./globals/XML.js";
 import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
 import { ClipHandlers, METHODS, ON_CONSTRUCT, ON_DATA, ON_UNLOAD } from "./handlers.js";
-import { getUrlNavigate } from "./host.js";
+import { hostOf, reachesPage } from "./host.js";
 import { type Avm1Imported, Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import type { Avm1Options } from "./options.js";
-import { asciiLower, atPath, childByName, pathOf, slashPathOf, under } from "./paths.js";
+import { asciiLower, atPath, pathOf, slashPathOf, under } from "./paths.js";
 import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
   ActionQueue,
@@ -358,7 +355,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     readonly codegen: Codegen,
     options: Avm1Options = {},
   ) {
-    const print = options.print ?? ((line: string) => console.log(line));
     this.onUncaught = options.onUncaught ?? ((error) => console.error(error));
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.url = options.url ?? "";
@@ -377,12 +373,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
     this.moduleCache = options.moduleCache ?? null;
-    const reachesPage = (options.allowNetworking ?? "all") === "all";
     this.net = new Avm1Net(
       options.fetch ?? null,
       options.socket ?? null,
       options.base ?? this.url,
-      (options.sendToUrl ?? true) && reachesPage,
+      (options.sendToUrl ?? true) && reachesPage(options),
       options.allowNetworking === "none",
     );
     this.deviceFonts = options.deviceFonts;
@@ -414,99 +409,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.rt.scriptTimeout = options.scriptTimeout;
     }
 
-    const face = (d: DisplayObject | null | undefined) => d?.avm1 ?? undefined;
-    const display = (object: object) =>
-      object instanceof avm1.Avm1Object && object.display !== null
-        ? (object.display.target as DisplayObject)
-        : undefined;
-    this.host = {
-      trace: print,
-      uncaught: (value, error) => {
-        this.external.uncaught(value, error);
-        if (options.warnings) {
-          this.warnUncaught(print, value);
-        }
-      },
-      play: (target) => {
-        if (target instanceof MovieClip) {
-          target.playing = true;
-        }
-      },
-      stop: (target) => {
-        if (target instanceof MovieClip) {
-          target.playing = false;
-        }
-      },
-      halt: () => {
-        this.halted = true;
-      },
-      root: (base) => face(this.rootOf(base as DisplayObject)),
-      heldRoot: () => (this.hosted ? face(this.movieRoot) : undefined),
-      main: () => face(this.movieRoot),
-      level: (level) => face(this.namedLevel(level) ?? undefined),
-      parent: (object, version) => {
-        const d = display(object);
-        if (d === undefined || d.parent === null || this.levelNumbers.has(d)) {
-          return undefined;
-        }
-
-        return give(scriptedAs(d.parent, version)) ?? undefined;
-      },
-      child: (object, name, version) => {
-        const d = display(object);
-        const child = d === undefined ? null : childByName(d, name, version > 6);
-        // An object without an AVM1 object of its own, a shape's, is its parent's.
-        return child === null ? undefined : (face(scriptedAs(child, version)) ?? face(d));
-      },
-      clipOf: display,
-      boundField: (d, name, version) =>
-        this.bindings.fieldOf(d as DisplayObject, name, version)?.avm1 ?? null,
-      objectOf: (target) => (target as DisplayObject).avm1 ?? this.rt.newObject(),
-      removed: (target) => this.removed(target as DisplayObject),
-      timeline: (target) => (target instanceof MovieClip ? this.timeline(target) : null),
-      toggleQuality: () => {
-        this.quality = this.quality === "HIGH" || this.quality === "BEST" ? "LOW" : "HIGH";
-        qualitySet(true);
-      },
-      time: () => this.timers.getTime(),
-      duplicate: (target, name, depth) => {
-        this.duplicate(target as DisplayObject, name, depth, null);
-      },
-      remove: (target, version) => this.remove(target as DisplayObject, version),
-      startDrag: (target, lockCenter, bounds) =>
-        this.startDrag(target as DisplayObject, lockCenter, bounds),
-      stopDrag: () => this.stopDrag(),
-      returned: () => this.queue.returned(),
-      stopSounds: () => this.media.stopAll(),
-      loadVariables: (into, url, form) => this.loadVariables(into as DisplayObject, url, form),
-      loadMovie: (into, url, form) =>
-        this.loadMovie(typeof into === "number" ? into : (into as DisplayObject), url, form),
-      printMovie: (target, box, bitmap, v) => this.printing.printMovie(target, box, bitmap, v),
-      fsCommand: (command, args) => {
-        if (!reachesPage) {
-          return;
-        }
-
-        if (options.fsCommand === undefined) {
-          this.fsCommand(command);
-        } else {
-          options.fsCommand(command, args, this.external.callerUrls());
-        }
-      },
-      navigate: reachesPage
-        ? ((options.navigate === undefined
-            ? // A page's window opens what the movie's base names, as its loads load it (Flash's plug-in).
-              getUrlNavigate(browserNavigate(options.openPage), this.net.base)
-            : options.navigate) ?? undefined)
-        : undefined,
-    };
+    this.host = hostOf(this, options);
   }
 
-  /** fscommand without a host's handler: "quit" stops the SWF after its frame, as a projector quits. */
-  private fsCommand(command: string): void {
-    if (asciiLower(command) === "quit") {
-      this.stopNext = true;
-    }
+  /** The SWF stops for good as the next frame comes, before a clip's enterFrame. */
+  stopNextFrame(): void {
+    this.stopNext = true;
   }
 
   get root(): MovieClip {
@@ -1332,7 +1240,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** The text fields bound to variables. */
-  private readonly bindings = new VariableBindings(this);
+  readonly bindings = new VariableBindings(this);
 
   /** `body` run in an activation of `d`, as `d`'s code would run. */
   inActivation(d: DisplayObject, body: (cx: avm1.Activation) => void): void {
@@ -1887,29 +1795,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     } finally {
       this.timers.end();
     }
-  }
-
-  /**
-   * The debug projector's warning of `value`, thrown and caught by
-   * nothing: its text as the SWF's version converts it, "undefined" or
-   * "" for undefined; where its toString throws, what trace writes then,
-   * and the throw goes on to be told next (Flash Player 32).
-   */
-  private warnUncaught(print: (line: string) => void, value: avm1.Value): void {
-    let text: string;
-    try {
-      text = this.rt.version(this.swfVersion).toString(value);
-    } catch (error) {
-      if (error instanceof avm1.Avm1Throw) {
-        print(
-          `Warning: Uncaught exception, [type ${value instanceof avm1.Avm1Function ? "Function" : "Object"}]`,
-        );
-      }
-
-      throw error;
-    }
-
-    print(`Warning: Uncaught exception, ${text}`);
   }
 
   /**
