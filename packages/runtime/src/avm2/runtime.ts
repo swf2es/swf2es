@@ -903,23 +903,22 @@ export class Runtime {
    * what its type did not.
    */
   findLocal(mn: Multiname, locals: Value[], global: AsObject): AsObject {
-    for (let i = locals.length - 1; i >= 0; i--) {
-      if (this.traitsOf(locals[i]).find(mn) !== 0) {
-        return locals[i] as AsObject;
-      }
-    }
-
-    return this.global(mn, global, false);
+    return this.localWith(mn, locals) ?? this.global(mn, global, false);
   }
 
   findLocalStrict(mn: Multiname, locals: Value[], global: AsObject): AsObject {
+    return this.localWith(mn, locals) ?? this.global(mn, global, true);
+  }
+
+  /** The innermost of `locals` whose traits bind `mn`, null if none do. */
+  private localWith(mn: Multiname, locals: Value[]): AsObject | null {
     for (let i = locals.length - 1; i >= 0; i--) {
       if (this.traitsOf(locals[i]).find(mn) !== 0) {
-        return locals[i] as AsObject;
+        return locals[i];
       }
     }
 
-    return this.global(mn, global, true);
+    return null;
   }
 
   findGlobal(mn: Multiname, global: AsObject): AsObject {
