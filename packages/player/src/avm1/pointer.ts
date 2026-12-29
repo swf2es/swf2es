@@ -613,10 +613,10 @@ export class Avm1Pointer implements Pointer {
    * all, and a hidden clip only those of the pointer leaving it, its roll
    * out, drag out and release outside, as Flash Player 32 sends them
    * where Ruffle's filter_clip_event sends the last alone; one disabled
-   * gets none, a button going up unless the event is to over, and the
-   * pointer letting go of it, so that enabled again under the pointer it
-   * gets its roll over (Avm1Button's). Then the cursor follows what is
-   * under it.
+   * gets none, a button going up whatever the event, a clip staying on its
+   * frame (Flash Player 32), and the pointer letting go of it, so that
+   * enabled again under the pointer it gets its roll over (Avm1Button's).
+   * Then the cursor follows what is under it.
    */
   private send(events: ButtonEvent[], now = true): void {
     const kept: ButtonEvent[] = [];
@@ -628,10 +628,7 @@ export class Avm1Pointer implements Pointer {
       }
 
       if (!this.avm1.input.flag(d, "enabled")) {
-        if (button) {
-          this.letGo(button, e);
-        }
-
+        this.letGo(d);
         continue;
       }
 
@@ -646,21 +643,20 @@ export class Avm1Pointer implements Pointer {
     this.updateCursor();
   }
 
-  /** A disabled button let go of, up unless the event would show it over. */
-  private letGo(button: ButtonObject, e: number): void {
-    if (this.hover === button) {
+  /** A disabled button or clip let go of, the button up. */
+  private letGo(d: DisplayObject): void {
+    if (this.hover === d) {
       this.hover = null;
       this.hoverAt = null;
     }
 
-    if (this.pressed === button) {
+    if (this.pressed === d) {
       this.pressed = null;
       this.pressedAt = null;
     }
 
-    const over = e === ClipEvent.rollOver || e === ClipEvent.release || e === ClipEvent.dragOut;
-    if (!over && button.state !== "up") {
-      button.setState("up", false);
+    if (d instanceof ButtonObject && d.state !== "up") {
+      d.setState("up", false);
       this.redraws++;
     }
   }

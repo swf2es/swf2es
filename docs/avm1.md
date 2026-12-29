@@ -1663,9 +1663,10 @@ only those of the pointer leaving it, `rollOut`, `dragOut` and
 `releaseOutside`, as Flash Player 32 sent them to clips hidden from
 under a still pointer by a frame, an interval, their own `onRollOver` or
 `onPress`, or a press's `onMouseDown` (Ruffle's `filter_clip_event`
-lets the last alone through); one whose `enabled` is false gets none, and a
-button so goes up unless the event would show it over (a `rollOver`,
-`release` or `dragOut`) and the pointer lets go of it. After each frame
+lets the last alone through); one whose `enabled` is false gets none, and with
+the first it misses, whichever it is, the pointer lets go of it, so that
+enabled again it begins with a `rollOver`, and a button goes up, where a
+clip stays on the frame it showed (Flash Player 32). After each frame
 the pointer is picked again where nothing was under it or what was is
 hidden or gone, so a button that comes under an idle pointer gets its
 `rollOver`. The hand shows over a button, or a clip whose nearest
