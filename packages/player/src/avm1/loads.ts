@@ -13,7 +13,8 @@
 // are asked until they are done with: what the clip showed unloads as the
 // actions that asked end, and each arrives between frames in the order
 // asked and fills its clip, telling the loader's listeners as it goes.
-import { isSwf, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
+// loadVariables' texts it only asks for and sets.
+import { ClipEvent, isSwf, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, type ImageDecode, imageFormat } from "../bitmap/images.js";
@@ -31,14 +32,26 @@ import type { Pieces } from "../pieces.js";
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import type { Avm1 } from "./avm1.js";
 import { give, misses, nativeOf } from "./clip-native.js";
-import { formRequest } from "./globals/LoadVars.js";
+import { formRequest, parseForm } from "./globals/LoadVars.js";
+import { ON_DATA } from "./handlers.js";
 import type { Gathered } from "./imports.js";
-import { textFor } from "./net.js";
+import { loadedText, textFor, untilZero } from "./net.js";
 import { atNamePath, type NamePath, namePathOf } from "./paths.js";
-import { CALL, NORMAL, Queued } from "./queue.js";
+import { CALL, METHOD, NORMAL, Queued } from "./queue.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 
 type Value = avm1.Value;
+
+let windows1252: TextDecoder | undefined;
+
+/**
+ * SWF 5's text decoder, made at first use: an engine without the code
+ * page fails that load, not this module.
+ */
+function windows1252Decoder(): TextDecoder {
+  windows1252 ??= new TextDecoder("windows-1252");
+  return windows1252;
+}
 
 /** What a load brought, by what its bytes are. */
 type Arrival =
@@ -235,6 +248,56 @@ export class MovieLoads {
   }
 
   /**
+   * loadVariables and loadVariablesNum: the variables at `url` set on
+   * `clip`, or on what is at its path by then, between frames, then a
+   * clip's onData and its data event, as Ruffle's load_form_into_object
+   * has them. A main SWF up to 5 reads the text as Windows-1252, a later
+   * one as XML's and LoadVars' loads do; from 6 it asks nothing for an
+   * empty URL, but into a level (Flash Player 32).
+   */
+  loadVariables(clip: DisplayObject, url: string, form: avm1.UrlForm | null): void {
+    const { movie } = this;
+    // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
+    if (movie.hosted && clip === movie.root) {
+      return;
+    }
+
+    if (url === "" && movie.version > 5 && movie.levels.levelOf(clip) === null) {
+      return;
+    }
+
+    const request =
+      form === null
+        ? { url, method: "GET" as const, headers: [], body: null }
+        : formRequest(url, form.method, form.vars);
+    const to = this.destination(clip);
+    movie.net.fetch(request, (result) => {
+      const into = this.find(to);
+      const face = into?.avm1 ?? null;
+      if (result.bytes === null || into === null || face === null) {
+        return;
+      }
+
+      const v = movie.version;
+      const text =
+        v <= 5 && !movie.hosted
+          ? textFor(windows1252Decoder().decode(untilZero(result.bytes)), v)
+          : loadedText(result.bytes, v, movie.hosted);
+      for (const [name, value] of parseForm(text, v)) {
+        avm1.set(face, name, value, v);
+      }
+
+      if (into instanceof MovieClip) {
+        if (movie.handlers.has(into, ON_DATA)) {
+          movie.queue.enqueue(NORMAL, new Queued(METHOD, into, null, 0, 0, false, "onData"));
+        }
+
+        movie.events.dispatch(into, ClipEvent.data, false);
+      }
+    });
+  }
+
+  /**
    * MovieClipLoader.loadClip: the SWF or image at `url` into `target`,
    * `loader`'s listeners told of it; false for a target that is no clip. An
    * empty URL unloads it, which tells them nothing (Flash Player 32).
@@ -392,14 +455,14 @@ export class MovieLoads {
   }
 
   /** Where a load asked into `d` now goes. */
-  destination(d: DisplayObject): Destination {
+  private destination(d: DisplayObject): Destination {
     const to = { path: this.pathOf(d), lost: false };
     this.asked.push(to);
     return to;
   }
 
   /** What a load for `to` whose answer comes now goes into, null for nothing. */
-  find(to: Destination): DisplayObject | null {
+  private find(to: Destination): DisplayObject | null {
     return to.lost ? null : this.at(to.path);
   }
 

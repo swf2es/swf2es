@@ -58,7 +58,6 @@ import {
   screenCapabilities,
 } from "../hosts.js";
 import { readImported } from "../imports.js";
-import type { MenuItem } from "../input/context-menu.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
 import {
@@ -88,8 +87,6 @@ import { Events } from "./events.js";
 import { ExternalCalls } from "./external.js";
 import { type FocusHost, FocusTracker } from "./focus.js";
 import type { BitmapHost } from "./globals/BitmapData.js";
-import { menuAt } from "./globals/ContextMenu.js";
-import { formRequest, parseForm } from "./globals/LoadVars.js";
 import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";
@@ -99,7 +96,7 @@ import type { SystemSettings } from "./globals/System.js";
 import type { TextSettings } from "./globals/TextRenderer.js";
 import { isDocument } from "./globals/XML.js";
 import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
-import { ClipHandlers, ON_CONSTRUCT, ON_DATA } from "./handlers.js";
+import { ClipHandlers, ON_CONSTRUCT } from "./handlers.js";
 import { hostOf, reachesPage } from "./host.js";
 import { ImportLinks } from "./import-links.js";
 import { Avm1Imports, type Gathered } from "./imports.js";
@@ -107,37 +104,17 @@ import { Avm1Input } from "./input.js";
 import { Levels } from "./levels.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
-import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
+import { menuFor, type ShownMenu } from "./menu.js";
+import { Avm1Net, textFor } from "./net.js";
 import type { Avm1Options } from "./options.js";
 import type { StageQuality } from "./quality.js";
-import {
-  ActionQueue,
-  BLOCK,
-  CONSTRUCT,
-  CONSTRUCTION,
-  HALT,
-  INITIALIZE,
-  METHOD,
-  NORMAL,
-  Queued,
-} from "./queue.js";
+import { ActionQueue, BLOCK, CONSTRUCT, CONSTRUCTION, HALT, INITIALIZE, Queued } from "./queue.js";
 import { Removals } from "./removals.js";
 import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
 import { Avm1Swf, handlersOf, NO_HANDLERS, readRootFrames, stopOf } from "./swf.js";
 import { avm1LabelFrame } from "./timelines.js";
 import { defaultClock, Timers } from "./timers.js";
-
-let windows1252: TextDecoder | undefined;
-
-/**
- * SWF 5's text decoder, made at first use: an engine without the code
- * page fails that load, not this module.
- */
-function windows1252Decoder(): TextDecoder {
-  windows1252 ??= new TextDecoder("windows-1252");
-  return windows1252;
-}
 
 type Value = avm1.Value;
 
@@ -1303,57 +1280,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.callbacks.guarded(body);
   }
 
-  /**
-   * The menu a right click on `d` shows, from it up through its parents
-   * (globals/ContextMenu.ts): its onSelect run now, and each item's as it
-   * is chosen, as a callback runs, what they queue after them; null where
-   * none has a menu.
-   */
-  menu(d: DisplayObject | null): { items: MenuItem[]; quality: boolean } | null {
-    if (this.halted || !this.loaded) {
-      return null;
-    }
-
-    const run = <T>(body: () => T): T => {
-      this.timers.begin();
-      try {
-        const result = body();
-        this.queue.run();
-        return result;
-      } finally {
-        this.timers.end();
-      }
-    };
-    const call = (o: avm1.Avm1Object, name: string, args: Value[]) => this.callback(o, name, args);
-    // A clip in another level with no menu has level 0's, as Flash Player 32 shows it alone.
-    const menu = run(
-      () =>
-        menuAt(d, this.swfVersion, call) ??
-        (this.standalone && d !== this.root ? menuAt(this.root, this.swfVersion, call) : null),
-    );
-    if (menu === null) {
-      return null;
-    }
-
-    let chosen = false;
-    return {
-      quality: menu.quality,
-      items: menu.items.map(({ caption, enabled, separatorBefore, item }) => ({
-        caption,
-        enabled,
-        separatorBefore,
-        select: () => {
-          if (!enabled || chosen || this.stopped || this.destroyed) {
-            return;
-          }
-
-          chosen = true;
-          this.printing.gesture(() =>
-            run(() => this.callback(item, "onSelect", [menu.owner, item])),
-          );
-        },
-      })),
-    };
+  /** The menu a right click on `d` shows, null where none has a menu (menu.ts). */
+  menu(d: DisplayObject | null): ShownMenu | null {
+    return menuFor(this, d);
   }
 
   /** Stopped for good, or to be once its frame has run (fscommand's "quit"). */
@@ -1418,53 +1347,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return ready.length > 0;
   }
 
-  /**
-   * loadVariables and loadVariablesNum: the variables at `url` set on
-   * `clip`, or on what is at its path by then, between frames, then a
-   * clip's onData and its data event, as Ruffle's load_form_into_object
-   * has them. A main SWF up to 5 reads the text as Windows-1252, a later
-   * one as XML's and LoadVars' loads do; from 6 it asks nothing for an
-   * empty URL, but into a level (Flash Player 32).
-   */
+  /** loadVariables and loadVariablesNum: the variables at `url` set on `clip` (loads.ts). */
   loadVariables(clip: DisplayObject, url: string, form: avm1.UrlForm | null): void {
-    // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
-    if (this.hosted && clip === this.root) {
-      return;
-    }
-
-    if (url === "" && this.version > 5 && this.levels.levelOf(clip) === null) {
-      return;
-    }
-
-    const request =
-      form === null
-        ? { url, method: "GET" as const, headers: [], body: null }
-        : formRequest(url, form.method, form.vars);
-    const to = this.loads.destination(clip);
-    this.net.fetch(request, (result) => {
-      const into = this.loads.find(to);
-      const face = into?.avm1 ?? null;
-      if (result.bytes === null || into === null || face === null) {
-        return;
-      }
-
-      const v = this.swfVersion;
-      const text =
-        v <= 5 && !this.hosted
-          ? textFor(windows1252Decoder().decode(untilZero(result.bytes)), v)
-          : loadedText(result.bytes, v, this.hosted);
-      for (const [name, value] of parseForm(text, v)) {
-        avm1.set(face, name, value, v);
-      }
-
-      if (into instanceof MovieClip) {
-        if (this.handlers.has(into, ON_DATA)) {
-          this.queue.enqueue(NORMAL, new Queued(METHOD, into, null, 0, 0, false, "onData"));
-        }
-
-        this.events.dispatch(into, ClipEvent.data, false);
-      }
-    });
+    this.loads.loadVariables(clip, url, form);
   }
 
   /**
