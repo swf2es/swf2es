@@ -15,12 +15,13 @@ import { filtersProperty } from "./filters.js";
 import { scriptDepth } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
 import { formatOf, newTextFormat, type TextFormatHost } from "./TextFormat.js";
+import type { SwfHost } from "./touch.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
 
 /** What TextField needs of the movie. */
-export interface TextFieldHost extends TextFormatHost {
+export interface TextFieldHost extends TextFormatHost, SwfHost {
   readonly version: number;
   /** removeTextField: `d` removed, where code of `version` may remove it. */
   remove(d: DisplayObject, version: number): void;
@@ -459,6 +460,7 @@ export function textFieldClass(
     avm1.DONT_DELETE | avm1.VERSION_8,
     (self) => fieldOf(self),
     () => set.filterFaces,
+    host,
   );
   return { constr, proto, fill };
 }

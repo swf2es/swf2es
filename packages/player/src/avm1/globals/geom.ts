@@ -20,12 +20,13 @@ import {
   pointClass,
   rectangleClass,
 } from "./geometry.js";
+import { type SwfHost, touchFrom9 } from "./touch.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
 
 /** What the classes read of the movie: its version, and the stage clips are on. */
-export interface GeomHost {
+export interface GeomHost extends SwfHost {
   readonly version: number;
   /** The stage, which a clip's concatenated matrix and pixel bounds are measured to. */
   stageOf(d: DisplayObject): DisplayObject | null;
@@ -212,7 +213,7 @@ function placeMatrix(d: DisplayObject, m: Matrix, v: number): void {
  * `matrix` set on `d` where it has all six fields of its own, as Flash
  * keeps them: the translation in twips, the rest in single precision.
  */
-function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
+function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number, host: SwfHost): void {
   if (
     !(matrix instanceof avm1.Avm1Object) ||
     MATRIX_NAMES.some((n) => matrix.own(n, v) === undefined)
@@ -233,7 +234,7 @@ function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
     },
     v,
   );
-  d.touch();
+  touchFrom9(host, d);
   d.invalidate(TRANSFORM);
 }
 
@@ -242,7 +243,7 @@ function setDisplayMatrix(d: DisplayObject, matrix: Value, v: number): void {
  * clip keeps them: the multipliers in 8.8 fixed point, the offsets whole,
  * each 16 bits, wrapped.
  */
-function setDisplayColor(d: DisplayObject, color: Value): void {
+function setDisplayColor(d: DisplayObject, color: Value, host: SwfHost): void {
   const c = colorValues(color);
   if (c === null) {
     return;
@@ -258,7 +259,7 @@ function setDisplayColor(d: DisplayObject, color: Value): void {
     bAdd: offset16(c[6]),
     aAdd: offset16(c[7]),
   };
-  d.touch();
+  touchFrom9(host, d);
   d.invalidate(TRANSFORM);
 }
 
@@ -295,7 +296,7 @@ function transformClass(realm: avm1.Realm, host: GeomHost): Obj {
     (self, args, v) => {
       const d = clip(self);
       if (d) {
-        setDisplayMatrix(d, args[0], v);
+        setDisplayMatrix(d, args[0], v, host);
       }
 
       return undefined;
@@ -312,7 +313,7 @@ function transformClass(realm: avm1.Realm, host: GeomHost): Obj {
     (self, args) => {
       const d = clip(self);
       if (d) {
-        setDisplayColor(d, args[0]);
+        setDisplayColor(d, args[0], host);
       }
 
       return undefined;
@@ -391,7 +392,7 @@ export function transformOf(realm: avm1.Realm, face: Obj, v: number): Value {
 }
 
 /** `clip.transform = t`: the matrix and colour transform of the clip `t` is a Transform of. */
-export function assignTransform(d: DisplayObject, t: Value, v: number): void {
+export function assignTransform(d: DisplayObject, t: Value, v: number, host: SwfHost): void {
   const from = t instanceof avm1.Avm1Object && transforms.has(t) ? displayOf(t) : null;
   if (from === null) {
     return;
@@ -400,7 +401,7 @@ export function assignTransform(d: DisplayObject, t: Value, v: number): void {
   const m = from.matrix;
   placeMatrix(d, m, v);
   d.colorTransform = from.colorTransform ? { ...from.colorTransform } : null;
-  d.touch();
+  touchFrom9(host, d);
   d.invalidate(TRANSFORM);
 }
 

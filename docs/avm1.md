@@ -2147,10 +2147,18 @@ it, and takes what the script asks for, as Ruffle has it; with
 
 A clip's `opaqueBackground`, from SWF 8 (buttons and text fields have
 none), takes the last 24 bits of a number and is `undefined` for none, as
-anything but a number makes it, a string of digits too. Setting it keeps
-the timeline from moving the clip from SWF 9 on only
-(`avm1-opaque-background-swf8`). It draws as AS3's
+anything but a number makes it, a string of digits too. It draws as AS3's
 ([architecture/compositing.md](architecture/compositing.md#opaque-backgrounds)).
+
+What Flash Player 8 brought to a display object keeps the timeline from
+moving it, as setting `_x` does, only where the SWF it is of is of version
+9 or later: its `blendMode`, `filters`, `cacheAsBitmap`, `scrollRect` and
+`opaqueBackground`, whatever they are set to but a mode or a rectangle that
+is none, and `transform` with its matrix and colours, where `Color` always
+does (Flash Player 32, `globals/touch.ts`,
+`avm1-opaque-background-swf8`). A movie loaded into a clip counts for the
+clip, and the version of the code that sets it does not. In an earlier SWF
+the timeline's next place moves the object on, and gives it what it says.
 
 A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
 a new `flash.geom.Rectangle` each time, undefined where it has none.
@@ -2161,9 +2169,9 @@ too, or an empty one, which shows nothing. The four are cut to whole
 pixels (AS3's are rounded) and kept in 32 bits of twips, and one with a
 getter is 0, the getter not called. As AS3's it takes effect as the frame
 is rendered ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)),
-so a script reads the clip's old size and points until the next frame;
-unlike AS3's it leaves the timeline moving the clip. All this is Flash
-Player 32's projector's; the `avm1-scroll-rect` case has what adl draws.
+so a script reads the clip's old size and points until the next frame. All
+this is Flash Player 32's projector's; the `avm1-scroll-rect` case has what
+adl draws.
 In the one frame that moves a scrolled clip, Flash hits its shape by a
 region it has moved only in part, which swf2es does not copy.
 
