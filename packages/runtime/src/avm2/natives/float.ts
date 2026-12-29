@@ -5,7 +5,7 @@ import type { ClassHook } from "../hooks.js";
 import { numberToString } from "../number-strings.js";
 import { convertDoubleToStringRadix } from "../numbers.js";
 import { conversion, type Natives } from "./define.js";
-import { numberToExponential, numberToFixed, numberToPrecision } from "./number.js";
+import { MATH_OF_ONE, numberToExponential, numberToFixed, numberToPrecision } from "./number.js";
 
 export const floatHooks: Record<string, ClassHook> = {
   float: {
@@ -66,20 +66,7 @@ for (const [name, convert] of [
   };
 }
 
-for (const name of [
-  "abs",
-  "acos",
-  "asin",
-  "atan",
-  "ceil",
-  "cos",
-  "exp",
-  "floor",
-  "log",
-  "sin",
-  "sqrt",
-  "tan",
-]) {
+for (const name of MATH_OF_ONE) {
   const fn = (Math as unknown as Record<string, (value: number) => number>)[name];
   floatNatives[`float.${name}`] = (rt) => (value: Value) =>
     rt.float(fn(Math.fround(rt.toNumber(value))));
