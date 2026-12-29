@@ -8,7 +8,7 @@ import type { ColorTransformValues } from "../bitmap/composite.js";
 import { drawClock } from "../bitmap/draw-clock.js";
 import { drawKept, drawsKeptQuickly } from "../bitmap/kept.js";
 import { type DisplayObject, pickWork } from "../display/displayobject.js";
-import { drawAlone, snapshotOnCpu } from "./snapshots.js";
+import { drawAlone, drawOnBackend, snapshotOnCpu } from "./snapshots.js";
 import type { RenderView } from "./view.js";
 
 export function drawStore(
@@ -93,26 +93,8 @@ export function drawStore(
     }
 
     const destination = handle ?? view.paints.storeTexture(store);
-    view.uploadOutlines();
-    return view.backend.drawIntoTexture(
-      view.commands,
-      view.scene,
-      view.rows,
-      view.geometries,
-      view.textures,
-      view.filters,
-      view.keeps,
-      view.target,
-      width,
-      height,
-      n,
-      destination.id,
-      x,
-      y,
-      !store.transparent,
-      0,
-      ct ? tintOf(ct) : null,
-    );
+    const tint = ct ? tintOf(ct) : null;
+    return drawOnBackend(view, width, height, n, destination.id, x, y, !store.transparent, 0, tint);
   });
   if (choice) {
     choice.into = null;
@@ -191,16 +173,8 @@ export function blendStore(
       return false;
     }
 
-    view.uploadOutlines();
-    return view.backend.drawIntoTexture(
-      view.commands,
-      view.scene,
-      view.rows,
-      view.geometries,
-      view.textures,
-      view.filters,
-      view.keeps,
-      view.target,
+    return drawOnBackend(
+      view,
       width,
       height,
       n,

@@ -2,7 +2,7 @@
 // object walked and planned alone, in lists of its own apart from the
 // stage's, then drawn by the backend or by the CPU drawer beside it, which
 // the automatic drawer chooses between, and read back as ARGB.
-import { type Backend, DRAW } from "@swf2es/render";
+import { type Backend, DRAW, NORMAL, type Tint } from "@swf2es/render";
 import { argbOf } from "../bitmap/bitmap.js";
 import { drawClock } from "../bitmap/draw-clock.js";
 import type { BitmapOutput } from "../bitmap/output.js";
@@ -217,6 +217,43 @@ export function snapshotOnCpu(
   return pixels;
 }
 
+/** What `view` planned drawn into texture `id` at (x, y) on its backend (Backend.drawIntoTexture). */
+export function drawOnBackend(
+  view: RenderView,
+  width: number,
+  height: number,
+  samples: number,
+  id: number,
+  x: number,
+  y: number,
+  opaque: boolean,
+  margin = 0,
+  tint: Tint | null = null,
+  mode = NORMAL,
+): boolean {
+  view.uploadOutlines();
+  return view.backend.drawIntoTexture(
+    view.commands,
+    view.scene,
+    view.rows,
+    view.geometries,
+    view.textures,
+    view.filters,
+    view.keeps,
+    view.target,
+    width,
+    height,
+    samples,
+    id,
+    x,
+    y,
+    opaque,
+    margin,
+    tint,
+    mode,
+  );
+}
+
 /**
  * `o` drawn as `drawInto` draws it, through `m` in a store's pixels at
  * `zoom` texels a pixel, into `width` by `height` texels of texture `id`
@@ -252,27 +289,7 @@ export function drawTexels(
     across,
     down,
     samples,
-    (n) => {
-      view.uploadOutlines();
-      return view.backend.drawIntoTexture(
-        view.commands,
-        view.scene,
-        view.rows,
-        view.geometries,
-        view.textures,
-        view.filters,
-        view.keeps,
-        view.target,
-        across,
-        down,
-        n,
-        id,
-        x,
-        y,
-        opaque,
-        margin,
-      );
-    },
+    (n) => drawOnBackend(view, across, down, n, id, x, y, opaque, margin),
     zoom,
   );
   return !!drawn;
