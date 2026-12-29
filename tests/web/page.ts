@@ -440,8 +440,8 @@ async function meterWithListener() {
 
 /**
  * A 120 fps SWF with the meter shown: its fps and shown figures, and what a
- * frame listener heard over the same time, the frames played, the calls a
- * second, and those calls that showed a frame they played.
+ * frame listener heard over the second they are of, the frames played, the
+ * calls, and those calls that showed a frame they played.
  */
 async function meterShown() {
   const movie = await newPlayer();
@@ -449,29 +449,37 @@ async function meterShown() {
   movie.style.cssText = "position: fixed; left: 0; top: 0; z-index: 10";
   document.body.append(movie);
   await movie.ready;
-  let played = 0;
-  let calls = 0;
-  let seen = 0;
-  let from = 0;
+  const heard: { time: number; frames: number; isSeen: boolean }[] = [];
   movie.frameListener = (stats) => {
-    if (from === 0) {
-      from = stats.time;
-    }
-
-    played += stats.frames;
-    calls++;
-    if (stats.shown && stats.frames > 0) {
-      seen++;
-    }
+    const { time, frames } = stats;
+    heard.push({ time, frames, isSeen: stats.shown && frames > 0 });
   };
   movie.performanceMeter = true;
+  const figure = (name: string) =>
+    movie.shadowRoot?.querySelector(`[data-figure=${name}]`)?.textContent ?? "";
+  let told = { fps: "", shown: "", played: 0, calls: 0, seen: 0 };
+  // The second before the figures were last written, as they are of: a slow start is in no later one.
+  const written = new MutationObserver(() => {
+    const from = performance.now() - 1000;
+    const its = heard.filter(({ time }) => time >= from);
+    told = {
+      fps: figure("fps"),
+      shown: figure("shown"),
+      played: its.reduce((sum, { frames }) => sum + frames, 0),
+      calls: its.length,
+      seen: its.filter(({ isSeen }) => isSeen).length,
+    };
+  });
+  const meter = movie.shadowRoot?.querySelector(".meter");
+  if (meter) {
+    written.observe(meter, { subtree: true, childList: true, characterData: true });
+  }
+
   try {
     await new Promise((done) => setTimeout(done, 1600));
-    const figure = (name: string) =>
-      movie.shadowRoot?.querySelector(`[data-figure=${name}]`)?.textContent ?? "";
-    const span = (performance.now() - from) / 1000;
-    return { fps: figure("fps"), shown: figure("shown"), played, calls: calls / span, seen };
+    return told;
   } finally {
+    written.disconnect();
     movie.destroy();
     movie.remove();
   }
