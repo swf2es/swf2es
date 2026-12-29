@@ -201,7 +201,7 @@ export class Container extends DisplayObject {
     }
 
     // An AVM1 clip with an unload handler stays, drawn, at a depth below
-    // the timeline's until the next frame, as Flash keeps one (avm1/avm1.ts).
+    // the timeline's until the next frame, as Flash keeps one (avm1/removals.ts).
     if (this.library?.avm1?.keeps(child)) {
       this.depths.delete(depth);
       this.keepBelow(child, -depth - 1);

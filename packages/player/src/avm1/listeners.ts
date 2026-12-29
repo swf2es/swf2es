@@ -7,7 +7,7 @@
 // so that a movie no page listens to runs none of this.
 import { avm1 } from "@swf2es/runtime";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative } from "./globals/MovieClip.js";
+import { ClipNative } from "./clip-native.js";
 
 type Value = avm1.Value;
 

@@ -8,7 +8,7 @@ import { ClipEvent } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { ButtonObject, DisplayObject } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
-import { nativeOf } from "./globals/MovieClip.js";
+import { nativeOf } from "./clip-native.js";
 
 /** Handlers asked for together: their names, as the page listens for them, and their bits. */
 export interface Handlers {
@@ -61,7 +61,7 @@ export const ON_BUTTON = handlers(
 export class ClipHandlers {
   /** Whether one may have gained a handler since the frame began. */
   readonly news = new avm1.HandlerNews();
-  /** The buttons, `Avm1.clips` having the clips. */
+  /** The buttons, PlayingClips having the clips. */
   private buttons: ButtonObject[] = [];
 
   constructor(private readonly movie: Avm1) {}
@@ -82,7 +82,7 @@ export class ClipHandlers {
    * A frame begins: where a handler was given since the last did, every
    * clip and button is looked at, and remembers those it has now besides
    * those it did. Only a delete of its own has it forget one, and a load
-   * into it (Avm1.empty): one deleted from its prototype it goes on
+   * into it (Contents.empty): one deleted from its prototype it goes on
    * counting as having (Flash Player 32).
    */
   look(): void {
@@ -90,7 +90,7 @@ export class ClipHandlers {
       return;
     }
 
-    for (const clip of this.movie.clips) {
+    for (const clip of this.movie.clips.list) {
       this.remember(clip);
     }
 

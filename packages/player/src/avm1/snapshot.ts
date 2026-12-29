@@ -5,8 +5,9 @@ import { avm1 } from "@swf2es/runtime";
 import { EMPTY_TIMELINE, MovieClip } from "../display/display.js";
 import { type TwipsMatrix, toStageTwips, twipsMatrix } from "../display/twips.js";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative } from "./clip-native.js";
+import { scriptDepth } from "./depths.js";
 import { HIDDEN } from "./describe.js";
-import { ClipNative, scriptDepth } from "./globals/MovieClip.js";
 import { DEPTH } from "./stored.js";
 
 type Obj = avm1.Avm1Object;
@@ -79,7 +80,7 @@ export class Snapshots {
     }
 
     const { target } = display;
-    const level = movie.levelOf(target);
+    const level = movie.levels.levelOf(target);
     const parent = level === null ? (target.parent?.avm1 ?? null) : null;
     // Level 0's clip has no depth of the timeline's, and 0 to scripts, less their bias.
     const depth = target.depth ?? (level === 0 ? 0 : null);
@@ -90,7 +91,7 @@ export class Snapshots {
 
     return Object.freeze({
       id,
-      path: movie.pathOf(target),
+      path: movie.levels.pathOf(target),
       parent: parent && this.idOf(parent),
       depth: depth === null ? null : scriptDepth(depth),
       frame,

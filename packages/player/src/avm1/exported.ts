@@ -1,5 +1,5 @@
 // The images an imported SWF's exports show: what anything of it can. No
-// root of an imported SWF is made (Avm1.importedSwf), so its characters are
+// root of an imported SWF is made (ImportLinks.importedSwf), so its characters are
 // placed by its exported ones alone, and found by scripts and by the
 // importer under exported names alone.
 import { type Fill, type Line, readExports, type Swf, tags } from "@swf2es/format";

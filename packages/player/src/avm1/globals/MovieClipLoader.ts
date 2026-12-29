@@ -8,6 +8,7 @@
 // have run.
 import { avm1 } from "@swf2es/runtime";
 import type { DisplayObject } from "../../display/display.js";
+import type { Levels } from "../levels.js";
 
 type Value = avm1.Value;
 
@@ -18,12 +19,9 @@ export interface LoaderHost {
    * names; null for nothing.
    */
   resolve(value: Value, version: number): DisplayObject | null;
-  /** Level `n`'s clip, null where there is none. */
-  level(n: number): DisplayObject | null;
+  readonly levels: Pick<Levels, "level" | "levelToLoad">;
   /** Whether an AS3 Loader holds the movie, which then has no levels. */
   readonly hosted: boolean;
-  /** Level `n`'s clip, an empty one made where there is none, as a load into it makes one. */
-  levelToLoad(n: number): DisplayObject;
   /**
    * The SWF or image at `url` loaded into `target`, `loader`'s listeners
    * told of it; false for no clip.
@@ -91,7 +89,7 @@ export function movieClipLoaderClass(
       }
 
       const n = levelNumber(value);
-      return load ? host.levelToLoad(n) : host.level(n);
+      return load ? host.levels.levelToLoad(n) : host.levels.level(n);
     }
 
     if (value instanceof avm1.Avm1Object) {

@@ -3,7 +3,7 @@
 // (hooks.ts) and a test's snapshots (snapshot.ts).
 import { avm1 } from "@swf2es/runtime";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, scriptedAs } from "./globals/MovieClip.js";
+import { ClipNative, scriptedAs } from "./clip-native.js";
 import { childByName } from "./paths.js";
 
 type Value = avm1.Value;
@@ -46,7 +46,7 @@ export function startsOf(movie: Avm1, level: number | null): Obj[] {
     return movie.external.realms.map((realm) => realm.global);
   }
 
-  const clip = movie.level(level)?.avm1;
+  const clip = movie.levels.level(level)?.avm1;
   return clip ? [clip] : [];
 }
 

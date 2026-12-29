@@ -6,8 +6,9 @@
 // LoaderInfo of each, the main SWF's too.
 import { definesImports, fileAttributes, isAs3, readSwf, type Swf } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
-import { Avm1, getUrlNavigate } from "../avm1/avm1.js";
+import { Avm1 } from "../avm1/avm1.js";
 import type { StageHost } from "../avm1/globals/Stage.js";
+import { getUrlNavigate } from "../avm1/host.js";
 import { Avm1Imports, type Gathered } from "../avm1/imports.js";
 import { findActions } from "../avm1/precompiled.js";
 import { BitmapStore } from "../bitmap/bitmap.js";

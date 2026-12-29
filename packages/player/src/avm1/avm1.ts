@@ -1,86 +1,40 @@
-// A player's AVM1: a main AVM1 SWF's action blocks compiled to one module
-// by codegen, and run as its timelines reach them (docs/avm1.md, "The
-// frame"). Each clip, button and text field gets an AS2 face as it is made
-// (globals/MovieClip.ts). The clips play in Flash's order, the newest
-// first, each dispatching its load or enterFrame event and queueing the
-// DoAction blocks of the frame it enters in tag order, a child placed
-// before them running its first frame first; then the queue runs, its
-// initialize events first, then its constructions, then the rest, and a
-// goto in it queues the frames it enters, as Ruffle's
-// (https://github.com/ruffle-rs/ruffle) Avm1::run_frame, ActionQueue,
-// MovieClip::event_dispatch and construct_as_avm1_object have it (MIT OR
-// Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors).
-// Where adl parts from Ruffle, adl decides (docs/avm1.md, "Clip events").
-// A root frame's DoInitAction blocks run as the root enters it, before
-// its places, each sprite's once. setInterval's timers fire between
-// frames, those as long as a frame with one, by the player's clock, and
-// scripts that run past the script timeout have the movie's actions
-// disabled.
-//
-// Avm1 coordinates the frame; what changes for other reasons is in files
-// of its own, each a part the movie owns: the action queue (queue.ts),
-// the clock and timers (timers.ts), loadMovie's loads (loads.ts), what
-// scripts make and remove (clips.ts), registered classes (classes.ts),
-// the keys and pointer (input.ts), the focus (focus.ts), Sound
-// (sound.ts) and calls out to the page (external.ts); a SWF's own record
-// is swf.ts's.
+// A player's AVM1: the movie a main AVM1 SWF plays as, or one an AS3 Loader
+// loaded (docs/avm1.md, "The player's parts"). Avm1 puts its parts together
+// and is what the rest of the player, the hosts and the builtins are given.
+// Each part is in a file of its own, about one thing, and is the only one
+// that writes its state. What stays here is what they share: the main SWF
+// and the SWF each clip is of, the sets of builtins, an activation of code,
+// whether an object is off the display list, and the movie's start and end.
 
 import type { Codegen } from "@swf2es/codegen";
-import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
+import { isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
-import {
-  decodeAtUse,
-  type ImageDecode,
-  type ImageDecoding,
-  imageDecoder,
-} from "../bitmap/images.js";
+import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
 import { JpegXrThreads } from "../bitmap/jpegxr.js";
-import type { HostClock } from "../clock.js";
 import {
   BitmapObject,
-  ButtonObject,
   Container,
   type DisplayObject,
-  EMPTY_TIMELINE,
   MovieClip,
   parentage,
-  scrollMoved,
-  TextObject,
-  TRANSFORM,
+  type TextObject,
   takeScrolls,
-  VideoObject,
 } from "../display/display.js";
-import { pictureDrawn, qualitySet } from "../display/picture.js";
-import type { Library, SoundCharacter, Timeline } from "../display/timeline.js";
+import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
-  type AllowNetworking,
-  browserNavigate,
-  type CaptureHost,
   type Drawer,
   defaultStorage,
-  type ExternalInterfaceHost,
-  type FetchHost,
-  type JpegXrDecode,
-  type ModuleCache,
-  type Navigate,
-  type OpenPage,
   type PlatformCapabilities,
   platformCapabilities,
   type ScreenCapabilities,
   type SharedObjectStorage,
-  type SocketHost,
   screenCapabilities,
 } from "../hosts.js";
-import { readImported, type Taken, take } from "../imports.js";
-import type { MenuItem } from "../input/context-menu.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
-import type { CaptureSession } from "../media/capture-session.js";
 import {
-  finishTimelineSounds,
-  type SharedMixer,
   type SoundHost,
   stopMoviesSounds,
   stopTimelineSounds,
@@ -89,25 +43,19 @@ import {
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Builtins } from "./builtins.js";
+import { Callbacks } from "./callbacks.js";
 import { Avm1Capture } from "./capture.js";
-import { constructBlocks, ScriptClips } from "./clips.js";
-import { lazyBlocks } from "./compile.js";
+import { ClipNative, type Movie, nativeOf, type ShownOn, targetOf } from "./clip-native.js";
+import { ScriptClips } from "./clips.js";
+import { Avm1Code } from "./code.js";
+import { Contents } from "./contents.js";
+import { DEPTH_BIAS } from "./depths.js";
+import { Events } from "./events.js";
 import { ExternalCalls } from "./external.js";
+import { Faces } from "./faces.js";
 import { type FocusHost, FocusTracker } from "./focus.js";
+import { Frames } from "./frame.js";
 import type { BitmapHost } from "./globals/BitmapData.js";
-import { menuAt } from "./globals/ContextMenu.js";
-import { formRequest, parseForm } from "./globals/LoadVars.js";
-import {
-  ClipNative,
-  DEPTH_BIAS,
-  give,
-  type Movie,
-  NO_SCROLL,
-  nativeOf,
-  type ShownOn,
-  scriptedAs,
-  targetOf,
-} from "./globals/MovieClip.js";
 import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";
@@ -115,403 +63,140 @@ import { OpenObjects } from "./globals/SharedObject.js";
 import { ownStage, type StageHost } from "./globals/Stage.js";
 import type { SystemSettings } from "./globals/System.js";
 import type { TextSettings } from "./globals/TextRenderer.js";
-import { isDocument } from "./globals/XML.js";
-import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
-import { ClipHandlers, METHODS, ON_CONSTRUCT, ON_DATA, ON_UNLOAD } from "./handlers.js";
-import { type Avm1Imported, Avm1Imports, type Gathered } from "./imports.js";
+import { documentText } from "./globals/XML.js";
+import type { Thrown } from "./globals/XMLNode.js";
+import { ClipHandlers } from "./handlers.js";
+import { hostOf, reachesPage } from "./host.js";
+import { ImportLinks } from "./import-links.js";
+import { Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
+import { Levels } from "./levels.js";
 import { MovieLoads, queryVariables } from "./loads.js";
-import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
-import { asciiLower, atPath, childByName, pathOf, slashPathOf, under } from "./paths.js";
-import { findActions, precompiledBlocks } from "./precompiled.js";
-import {
-  ActionQueue,
-  BLOCK,
-  CONSTRUCT,
-  CONSTRUCTION,
-  FRAME,
-  HALT,
-  INIT,
-  INITIALIZE,
-  METHOD,
-  NORMAL,
-  Queued,
-} from "./queue.js";
-import { type RepeatOptions, repeatable } from "./repeat.js";
+import { LocalMessages } from "./local-messages.js";
+import { menuFor, type ShownMenu } from "./menu.js";
+import { Avm1Net, textFor } from "./net.js";
+import type { Avm1Options } from "./options.js";
+import { PlayingClips } from "./playing-clips.js";
+import type { StageQuality } from "./quality.js";
+import { ActionQueue } from "./queue.js";
+import { Removals } from "./removals.js";
+import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
-import { Avm1Swf, handlersOf, NO_HANDLERS, type RootFrame, readRootFrames, stopOf } from "./swf.js";
+import { Avm1Swf, readRootFrames } from "./swf.js";
+import { TextFields } from "./text-fields.js";
+import { Timelines } from "./timelines.js";
 import { defaultClock, Timers } from "./timers.js";
-
-const textEncoder = new TextEncoder();
-let windows1252: TextDecoder | undefined;
-
-/**
- * SWF 5's text decoder, made at first use: an engine without the code
- * page fails that load, not this module.
- */
-function windows1252Decoder(): TextDecoder {
-  windows1252 ??= new TextDecoder("windows-1252");
-  return windows1252;
-}
 
 type Value = avm1.Value;
 
-/**
- * Each timeline's goto labels by their ASCII lower case, the frame of the
- * first of each, and by their names as written, the frame of their lower
- * case's: a name that has capitals is never a lower case.
- */
-const labelFrames = new WeakMap<Timeline, Map<string, number>>();
-
-/**
- * The frame a goto to `label` finds on `timeline`: the first of its goto
- * labels of that name without ASCII case, as Flash's AVM1 finds one. Made
- * once a timeline, as a goto by label otherwise lowers each label's name;
- * a label as the SWF writes it is found without lowering it.
- */
-export function avm1LabelFrame(timeline: Timeline, label: string): number | undefined {
-  let frames = labelFrames.get(timeline);
-  if (frames === undefined) {
-    frames = new Map();
-    for (const l of timeline.gotoLabels) {
-      const key = asciiLower(l.name);
-      if (!frames.has(key)) {
-        frames.set(key, l.frame);
-      }
-    }
-
-    for (const l of timeline.gotoLabels) {
-      frames.set(l.name, frames.get(asciiLower(l.name)) as number);
-    }
-
-    labelFrames.set(timeline, frames);
-  }
-
-  return frames.get(label) ?? frames.get(asciiLower(label));
-}
-
-/** Whether `sound` is of `library`'s SWF: its own, or one it imported, or one of a SWF it imported from. */
-function ownsSound(library: Library, sound: SoundCharacter): boolean {
-  if (library.characters.get(sound.id) === sound) {
-    return true;
-  }
-
-  for (const from of library.origins?.values() ?? []) {
-    if (from.characters.get(sound.id) === sound) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-export interface Avm1Options extends RepeatOptions {
-  /** The LocalConnection registry shared with other VMs of this player. */
-  localConnections?: LocalConnections;
-  /**
-   * Where its LocalConnection deliveries wait: an AS3 host's queue for a
-   * movie its Loader holds (Loads.deferLocal); its network's, for the next
-   * frame, by default.
-   */
-  deferLocal?: (deliver: () => void) => void;
-  /**
-   * Where trace's text goes, as it is, the console's log by default: a
-   * "\r" in it breaks Flash's log's line as a "\n" does.
-   */
-  print?: (line: string) => void;
-  /** An error a block threw that nothing caught: the console's by default. The SWF plays on. */
-  onUncaught?: (error: unknown) => void;
-  /** The SWF's URL, which `_url` gives. */
-  url?: string;
-  /**
-   * The SWF's flashvars, as a page's FlashVars give them: variables of its
-   * root before its first frame, after its URL's query, whose names they
-   * override, as AS3's loaderInfo.parameters.
-   */
-  parameters?: Readonly<Record<string, string>>;
-  /**
-   * The real clock, in ms, getTimer's and the timers' time: performance's
-   * by default. With null they go by the frames, each a frame's duration
-   * on, as the tests have them.
-   */
-  realTime?: (() => number) | null;
-  /** With a real clock, the time an AS3 player's timers go by, for a movie it loads (clock.ts). */
-  hostClock?: HostClock;
-  /** The script timeout in seconds where the SWF sets none: Flash's 15 by default. */
-  scriptTimeout?: number;
-  /** Where SharedObject keeps its .sol files: the browser's localStorage by default, AS3's own. */
-  storage?: SharedObjectStorage;
-  /** What plays the timeline's sounds and Sound's: the browser's Web Audio by default; null for none. */
-  audio?: AudioHost | null;
-  /** Device text measurement and rendering. The browser uses its canvas by default. */
-  deviceFonts?: DeviceFontProvider;
-  /** Without a host, Camera.get() and Microphone.get() return null. */
-  capture?: CaptureHost | null;
-  /** A movie loaded by AS3 shares its player's device list. */
-  captureSession?: CaptureSession;
-  /** The mixer of the AS3 player that loaded the movie, which its sounds play under; its own without one. */
-  mixer?: SharedMixer;
-  /** What keeps the quality of the AS3 player that loaded the movie, which _quality reads and sets; its own without one. */
-  quality?: { quality: string };
-  /** The stage of the AS3 player that loaded the movie, and its main SWF's root; its own without one. */
-  shownOn?: ShownOn;
-  /** A loaded movie draws and prints with the AS3 player's current renderer. */
-  drawing?: { drawer: Drawer | null };
-  /** The objects the AS3 player that loaded the movie scrolls as it next renders; its own without one. */
-  scrolled?: Set<DisplayObject>;
-  /**
-   * fscommand's commands, as a plug-in passed them to its page. Without
-   * one, "quit" stops the SWF after its frame, as a projector quits and
-   * as Ruffle's test harness ends a test, and the rest are dropped.
-   * `callers` is the calling SWF's URL, or every URL of a SWF that has had
-   * code where the caller cannot be told, as Scripting's: a host that
-   * checks them lets the command through only if all pass.
-   */
-  fsCommand?: (command: string, args: string, callers: string[]) => void;
-  /**
-   * Opens getURL's pages: the browser's navigation by default (hosts.ts's
-   * browserNavigate), null for none.
-   */
-  navigate?: Avm1Navigate | null;
-  /** Opens that default's pages, in place of window.open. */
-  openPage?: OpenPage;
-  fileHost?: FileHost | null;
-  /**
-   * What XML, LoadVars and loadVariables load by, the same fetch AS3's
-   * URLLoader goes through; without one, every load fails as a missing
-   * file does.
-   */
-  fetch?: FetchHost;
-  /** XMLSocket's TCP, AS3's Socket's host; without one, every connect fails with onConnect(false). */
-  socket?: SocketHost;
-  /** Where relative URLs resolve, as a page's `base` parameter has it: the SWF's URL by default. */
-  base?: string;
-  /** System.capabilities' and `$version`'s platform, AS3's Capabilities' where AS3 loaded the SWF. */
-  platform?: Partial<PlatformCapabilities>;
-  /** System.capabilities' screen, AS3's where AS3 loaded the SWF. */
-  screenCapabilities?: Partial<ScreenCapabilities>;
-  /** System.capabilities.isDebugger: AS3's runtime's where AS3 loaded the SWF, else false. */
-  debugger?: boolean;
-  /**
-   * Whether `print` also writes the warnings Flash Player's debug
-   * projector writes to its log among the traces: "Warning: Uncaught
-   * exception, " and the value's text for a throw nothing caught, which
-   * ends the block or call silently in the release player and in adl
-   * (measured in Flash Player 32). False by default.
-   */
-  warnings?: boolean;
-  /**
-   * System.security.sandboxType, as the host placed the SWF: "remote" by
-   * default, a web page's; a local SWF's "localWithFile" or
-   * "localWithNetwork" by its FileAttributes, as AS3's Scripting has it.
-   */
-  sandboxType?: string;
-  /** Takes the URLs System.security.loadPolicyFile names, as AS3's Scripting does its own. */
-  loadPolicyFile?: (url: string) => void;
-  /** Whether XML.send, which sends without a window, sends: true by default. */
-  sendToUrl?: boolean;
-  /**
-   * What the SWF may reach: "all" by default. Under "internal" its getURL,
-   * sends and fscommand do nothing; under "none" neither do its loads, and
-   * its connections, sockets and SharedObjects are refused, false or null,
-   * with no error, as Flash's AVM1 has them.
-   */
-  allowNetworking?: AllowNetworking;
-  /**
-   * What decodes the images loadMovie brings, and those in the SWFs it
-   * loads: the browser's by default, or Wuffs' where there is none
-   * (images.ts' decodeImage).
-   */
-  decodeImage?: ImageDecode | null;
-  /** When its SWFs' images are decoded, as Scripting's `imageDecoding`: "load" by default. */
-  imageDecoding?: ImageDecoding;
-  /** Decodes the large JPEG XR files loadMovie brings on threads of the host's, as Scripting's. */
-  decodeJpegXr?: JpegXrDecode | null;
-  /**
-   * The page's ExternalInterface, as AS3's Scripting takes it; without
-   * one, ExternalInterface is unavailable. AVM1's callbacks answer the
-   * page's XML invocations whatever arguments come with them.
-   */
-  externalInterface?: ExternalInterfaceHost;
-  /**
-   * Where the SWF's module may be, and those of the SWFs it loads and
-   * imports, as the swf2es command compiles them ahead of time
-   * (player-hosts' precompiledModules): each asked for by its key before
-   * the SWF's first frame's actions, and imported or evaluated in place of
-   * compiling its blocks as they run. Without one, or for a SWF it does not
-   * hold, they compile as they run. Nothing is stored in it.
-   */
-  moduleCache?: ModuleCache | null;
-}
-
-/**
- * getURL's page: the URL as the SWF gave it, the window or frame named,
- * and with a method, the variables the SWF sends.
- */
-export type Avm1Navigate = (url: string, window: string, form: avm1.UrlForm | null) => void;
-
-/**
- * `navigate` as getURL's: the URL resolved against the SWF's, a GET's
- * variables in its query and a POST's in its body as a form's, as Ruffle's
- * object_into_request has them; an empty URL opens nothing, as Ruffle's
- * navigators ignore it.
- */
-export function getUrlNavigate(navigate: Navigate | null, swfUrl: string): Avm1Navigate | null {
-  if (navigate === null) {
-    return null;
-  }
-
-  return (url, window, form) => {
-    if (url === "") {
-      return;
-    }
-
-    let resolved = url;
-    try {
-      resolved = new URL(url, swfUrl).href;
-    } catch {
-      // Against a relative SWF URL, or none: the host resolves it against its page.
-    }
-
-    const query = form === null ? "" : new URLSearchParams(form.vars).toString();
-    if (form?.method === "POST") {
-      const headers: [string, string][] = [["Content-Type", "application/x-www-form-urlencoded"]];
-      const body = textEncoder.encode(query);
-      navigate({ url: resolved, method: "POST", headers, body }, window);
-    } else {
-      const sent = form === null ? resolved : `${resolved}${url.includes("?") ? "&" : "?"}${query}`;
-      navigate({ url: sent, method: "GET", headers: [], body: null }, window);
-    }
-  };
-}
-
-/**
- * A place's clip actions and the events of those Flash cannot read
- * (Place.actions and corrupt), with the SWF whose timeline has the place:
- * an imported clip's is the importer's, not the clip's own.
- */
-interface ClipActions {
-  swf: Avm1Swf;
-  actions: number[] | null;
-  corrupt: number;
-}
-
+/** An AVM1 movie: its SWFs, its parts and what they are given. */
 export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly rt = new avm1.Runtime();
-  /** Whether the SWF has stopped for good at what Flash cannot read: nothing plays or runs after. */
-  private ended = false;
-  get halted(): boolean {
-    return this.ended;
-  }
-
-  set halted(value: boolean) {
-    this.ended = value;
-    if (value) {
-      // Player skips future ticks for a halted movie.
-      this.fileLifetime.abort();
-      this.capture.destroy();
-    }
-  }
-
-  /**
-   * The main SWF, the one the player plays, and each SWF by its library,
-   * loaded ones among them.
-   */
-  private main = new Avm1Swf(null, null, 0, "", 0);
-  /**
-   * The bytes of each SWF, by its blocks, which codegen may keep a copy of
-   * to compile their units, to let go as the SWF goes; and those of the
-   * blocks it compiled still here.
-   */
-  private readonly codeBytes = new WeakMap<avm1.Blocks, Uint8Array>();
-  private readonly codeLive = new Set<Uint8Array>();
-  /** By a SWF 5's blocks, the same as SWF 4 code (blocksOn). */
-  private readonly asSwf4 = new WeakMap<avm1.Blocks, avm1.Blocks>();
-  /** Where the modules of its SWFs compiled ahead of time are looked up. */
-  private readonly moduleCache: ModuleCache | null;
-  private readonly swfs = new WeakMap<Library, Avm1Swf>();
-  /** The levels, the main SWF's root level 0, by number, and each one's number. */
-  private readonly levels = new Map<number, MovieClip>();
-  private readonly levelNumbers = new WeakMap<DisplayObject, number>();
-  /** What scripts make, duplicate and remove on the display list. */
-  readonly scriptClips = new ScriptClips(this);
-  /** What each clip a load filled shows, the SWF's root it plays, by the clip. */
-  readonly contents = new WeakMap<MovieClip, Avm1Swf>();
-  /** loadMovie's and MovieClipLoader's loads, until they are done with. */
-  private readonly loads: MovieLoads;
-  /** Whether its SWFs' images are decoded at their first use (images.ts' decodeAtUse). */
-  readonly imagesAtUse: boolean;
-  /** The page's ExternalInterface, and which SWFs call it and fscommand. */
-  readonly external: ExternalCalls;
-  /** The operand stack, which every activation of a frame's actions shares. */
-  private readonly st: avm1.Value[] = [];
-  /** Whether the SWF stops as the next frame comes, at a clip's enterFrame. */
-  private stopNext = false;
-  /** The clips, in the order they were made, which play the newest first. */
-  clips: MovieClip[] = [];
-  /** The clips loads filled since the last frame, whose first frame comes with the next. */
-  private readonly filled: MovieClip[] = [];
-  /** Which event handlers the clips and buttons have. */
-  readonly handlers = new ClipHandlers(this);
-  /** What the frame, events and scripts queue, and what runs it. */
-  readonly queue = new ActionQueue(this);
-  /** Whether the module is loaded: until it is, the first frame's actions wait in the queue. */
-  loaded = false;
-  private entryCount = 0;
-  /** What names the next object without a name of its own: instance1, instance2... */
-  private instances = 0;
-  private movieRoot: MovieClip | null = null;
-  /** Whether this plays the main movie, not an AVM1Movie an AS3 Loader loaded, which has no `$version`. */
-  private standalone = true;
-  /** Whether destroy has run: a menu still open calls nothing. */
-  private destroyed = false;
-  private swfVersion = 0;
-  /** The version of the root SWF, this movie's own or that of the AS3 one it plays in (Library.rootVersion). */
-  rootVersion = 0;
-  private swfLength = 0;
-  private rate = 24;
-  private readonly host: avm1.Host;
-  readonly onUncaught: (error: unknown) => void;
-  private readonly timelines = new WeakMap<MovieClip, avm1.Timeline>();
   /**
    * Its sets of builtins (builtins.ts), that of the SWFs from version 7
    * first, whose listeners the player tells first (Flash Player 32).
    */
   readonly sets: Builtins[] = [];
-  /** The clip actions of clips being placed, by their places, until they are made. */
-  private readonly places = new WeakMap<MovieClip, ClipActions>();
-  /** The clips removed with an unload handler, kept until the next frame. */
-  private pending: DisplayObject[] = [];
+  private readonly host: avm1.Host;
+  /** The operand stack, which every activation of a frame's actions shares. */
+  readonly st: avm1.Value[] = [];
+  readonly onUncaught: (error: unknown) => void;
+
+  /**
+   * The main SWF, the one the player plays, and each SWF by its library,
+   * loaded ones among them.
+   */
+  main = new Avm1Swf(null, null, 0, "", 0);
+  private readonly swfs = new WeakMap<Library, Avm1Swf>();
+  /** The blocks of its SWFs. */
+  readonly code: Avm1Code;
+  private movieRoot: MovieClip | null = null;
+  /** Whether this plays the main movie, not an AVM1Movie an AS3 Loader loaded, which has no `$version`. */
+  private standalone = true;
+  private swfVersion = 0;
+  private swfLength = 0;
+  /** The version of the root SWF, this movie's own or that of the AS3 one it plays in (Library.rootVersion). */
+  rootVersion = 0;
+  /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
+  frameRate = 24;
+  readonly url: string;
+  /** The page's flashvars for the main SWF's root. */
+  private readonly parameters: Readonly<Record<string, string>>;
+  /** The SWFs its movies import from, each fetched and read once. */
+  readonly imports: Avm1Imports;
+  /** What gives them to the movies. */
+  private readonly importLinks = new ImportLinks(this);
+
+  /** The AVM1 objects of its display list. */
+  readonly faces = new Faces(this);
+  readonly fields = new TextFields(this);
+  /** Its levels, the main SWF's root level 0. */
+  readonly levels = new Levels(this);
+  /** What loads have put in its clips. */
+  readonly contents = new Contents(this);
+  /**
+   * The SWF each shows, for swfOf alone: a pointer move asks it of every
+   * clip, where the call to `contents.of` was measured.
+   */
+  private readonly filled: Pick<WeakMap<MovieClip, Avm1Swf>, "get"> = this.contents.shown;
+  /** The clips that play. */
+  readonly clips = new PlayingClips(this);
+  /** What scripts make, duplicate and remove on the display list. */
+  readonly scriptClips = new ScriptClips(this);
+  /** What leaves the display list. */
+  readonly removals = new Removals(this);
+  private readonly timelines = new Timelines(this);
+  /** The text fields bound to variables. */
+  readonly bindings = new VariableBindings(this);
+  /** The clips whose scrollRect was set since the stage last rendered, which it takes effect at. */
+  readonly scrollsSet: Set<DisplayObject>;
+
+  /** What plays its frames. */
+  readonly frames = new Frames(this);
+  /** Whether the module is loaded: until it is, the first frame's actions wait in the queue. */
+  loaded = false;
+  /** Whether the SWF has stopped for good at what Flash cannot read: nothing plays or runs after. */
+  private ended = false;
+  /** Nothing of it is left, its LocalConnections closed. */
+  destroyed = false;
+  /** What the clips queue as they enter frames and events come to them. */
+  readonly events = new Events(this);
+  /** Which event handlers the clips and buttons have. */
+  readonly handlers = new ClipHandlers(this);
+  /** What the frame, events and scripts queue, and what runs it. */
+  readonly queue = new ActionQueue(this);
+  /** The callbacks the player makes itself. */
+  readonly callbacks = new Callbacks(this);
   /** The player's clock, the scripts' timeout and setInterval's timers. */
   readonly timers: Timers;
 
-  /** The stage it plays on, which each set's Stage tells of, once the SWF is attached. */
-  private stage: StageHost | null = null;
-  /** The quality, where no AS3 player that loaded the movie keeps it. */
-  private ownQuality = "HIGH";
-  private readonly sharedQuality: { quality: string } | null;
-  private readonly sharedStage: ShownOn | null;
-  private readonly drawing: { drawer: Drawer | null };
-  /** The clips whose scrollRect was set since the stage last rendered, which it takes effect at. */
-  readonly scrollsSet: Set<DisplayObject>;
-  focusRect = true;
-  soundBufferTime = 5;
-  newInvalidBounds = false;
+  /** loadMovie's and MovieClipLoader's loads, until they are done with. */
+  readonly loads: MovieLoads;
+  /** Whether its SWFs' images are decoded at their first use (images.ts' decodeAtUse). */
+  readonly imagesAtUse: boolean;
+  /** What XML, LoadVars, loadVariables and XMLSocket ask of the network, and its answers for the next frame. */
+  readonly net: Avm1Net;
+  /** The page's ExternalInterface, and which SWFs call it and fscommand. */
+  readonly external: ExternalCalls;
+  readonly localConnections: LocalConnections;
+  /** What its LocalConnections send and take. */
+  readonly localMessages: LocalMessages;
   /** NetConnection's connections, whose calls go at each frame's end. */
   readonly remoting = new Remoting(this);
+  readonly storage: SharedObjectStorage;
   /** The SharedObjects its scripts have open. */
   readonly sharedObjects = new OpenObjects(this);
-  /** What scripts set for all of it, on whichever set of builtins (Flash Player 32). */
-  readonly settings: SystemSettings & TextSettings = {
-    useCodepage: false,
-    displayMode: "crt",
-    maxLevel: 4,
-  };
-  /** Where the pointer last was, in the stage's coordinates (avm1/pointer.ts). */
-  mouseX = 0;
-  mouseY = 0;
-  /** The screen's pixels to a stage pixel, as the host shows the stage; `_xmouse` is in them. */
-  pixelRatio = 1;
+  readonly fileHost: FileHost | null;
+  readonly fileLifetime = new AbortController();
+
+  /** The stage it plays on, which each set's Stage tells of, once the SWF is attached. */
+  private stage: StageHost | null = null;
+  /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
+  private readonly stageQuality: StageQuality;
+  private readonly sharedStage: ShownOn | null;
+  private readonly drawing: { drawer: Drawer | null };
+  /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
+  readonly input = new Avm1Input(this);
   /** The pointer, where the host gives one: what drags a clip, and shows or hides itself. */
   pointer: {
     startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void;
@@ -519,74 +204,44 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     updateCursor(): void;
     focusMoved(d: DisplayObject | null, now: boolean): void;
   } | null = null;
+  /** Where the pointer last was, in the stage's coordinates (avm1/pointer.ts). */
+  mouseX = 0;
+  mouseY = 0;
+  /** The screen's pixels to a stage pixel, as the host shows the stage; `_xmouse` is in them. */
+  pixelRatio = 1;
   /** A dragged clip's `_droptarget`: what is under the pointer as it was last dragged. */
   readonly dropTargets = new WeakMap<DisplayObject, DisplayObject | null>();
-  /** The keys, the pointer's buttons and Key's and Mouse's listeners. */
-  readonly input = new Avm1Input(this);
-  readonly capture: Avm1Capture;
-  readonly printing = new Avm1Printing(this);
   /** The focus, what Tab moves it through and Selection's listeners. */
   readonly focusTracker = new FocusTracker(this);
-  readonly url: string;
+  /** The one focus of the AS3 host that loaded the movie, which its focus moves (input/avm1.ts). */
+  focusHost: FocusHost | null = null;
+  readonly printing = new Avm1Printing(this);
+
+  readonly audio: AudioHost | null;
+  /** What the timeline's sounds, and Sound's, play by. */
+  readonly sounds: SoundHost;
+  /** Sound's side: its transforms, the sounds it decodes and those that ended. */
+  readonly media: Avm1Sounds;
+  readonly capture: Avm1Capture;
+  readonly deviceFonts?: DeviceFontProvider;
+
   /** What System.capabilities and `$version` report. */
   readonly platform: PlatformCapabilities;
   readonly screen: ScreenCapabilities;
   readonly debugger: boolean;
   /** System.security.sandboxType, as the host placed the SWF. */
   readonly sandboxType: string;
-  /** Takes the URLs System.security.loadPolicyFile names; null for a host that asks for none. */
-  private readonly loadPolicyFile: ((url: string) => void) | null;
-  /** The page's flashvars for the main SWF's root. */
-  private readonly parameters: Readonly<Record<string, string>>;
-  readonly storage: SharedObjectStorage;
-  readonly audio: AudioHost | null;
-  readonly deviceFonts?: DeviceFontProvider;
-  /** What the timeline's sounds, and Sound's, play by. */
-  readonly sounds: SoundHost;
-  /** Sound's side: its transforms, the sounds it decodes and those that ended. */
-  readonly media: Avm1Sounds;
-  /** What XML, LoadVars, loadVariables and XMLSocket ask of the network, and its answers for the next frame. */
-  readonly net: Avm1Net;
-  /** The SWFs its movies import from, each fetched and read once. */
-  readonly imports: Avm1Imports;
-  readonly localConnections: LocalConnections;
-  readonly fileHost: FileHost | null;
-  readonly fileLifetime = new AbortController();
-  /** Destroyed: nothing of it is left, its LocalConnections closed. */
-  closed = false;
-  /** Unloaded with an unload handler, its sends still to deliver: their onStatus no longer comes. */
-  private muted = false;
-  /** Its LocalConnection sends not yet delivered: an unloaded movie is kept for them. */
-  localPending = 0;
-  private readonly deferLocalTo: ((deliver: () => void) => void) | null;
+  /** What scripts set for all of it, on whichever set of builtins (Flash Player 32). */
+  readonly settings: SystemSettings & TextSettings = {
+    useCodepage: false,
+    displayMode: "crt",
+    maxLevel: 4,
+  };
+  focusRect = true;
+  soundBufferTime = 5;
+  newInvalidBounds = false;
 
-  get frameRate(): number {
-    return this.rate;
-  }
-
-  /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
-  set frameRate(rate: number) {
-    this.rate = rate;
-  }
-
-  /** The stage's quality, "LOW" to "BEST": an AS3 player's, which it shares with its loaded movies. */
-  get quality(): string {
-    return this.sharedQuality?.quality ?? this.ownQuality;
-  }
-
-  set quality(quality: string) {
-    if (this.sharedQuality === null) {
-      this.ownQuality = quality;
-    } else {
-      this.sharedQuality.quality = quality;
-    }
-  }
-
-  constructor(
-    readonly codegen: Codegen,
-    options: Avm1Options = {},
-  ) {
-    const print = options.print ?? ((line: string) => console.log(line));
+  constructor(codegen: Codegen, options: Avm1Options = {}) {
     this.onUncaught = options.onUncaught ?? ((error) => console.error(error));
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.url = options.url ?? "";
@@ -594,24 +249,23 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.screen = screenCapabilities(options.screenCapabilities);
     this.debugger = options.debugger ?? false;
     this.sandboxType = options.sandboxType ?? "remote";
-    this.loadPolicyFile = options.loadPolicyFile ?? null;
     this.parameters = options.parameters ?? {};
     this.localConnections = options.localConnections ?? new LocalConnections();
-    this.sharedQuality = options.quality ?? null;
+    this.stageQuality = options.quality ?? { quality: "HIGH" };
     this.sharedStage = options.shownOn ?? null;
     // A Loader may attach a movie before its host has a renderer.
     this.drawing = options.drawing ?? { drawer: null };
     this.scrollsSet = options.scrolled ?? new Set();
-    this.deferLocalTo = options.deferLocal ?? null;
+    this.localMessages = new LocalMessages(this, options.deferLocal ?? null);
     this.storage = options.storage ?? defaultStorage();
-    this.moduleCache = options.moduleCache ?? null;
-    const reachesPage = (options.allowNetworking ?? "all") === "all";
+    this.code = new Avm1Code(this, codegen, options.moduleCache ?? null);
     this.net = new Avm1Net(
       options.fetch ?? null,
       options.socket ?? null,
       options.base ?? this.url,
-      (options.sendToUrl ?? true) && reachesPage,
+      (options.sendToUrl ?? true) && reachesPage(options),
       options.allowNetworking === "none",
+      options.loadPolicyFile ?? null,
     );
     this.deviceFonts = options.deviceFonts;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
@@ -621,12 +275,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.loads = new MovieLoads(this, decode, jpegXr);
     this.capture = new Avm1Capture(this, options.capture ?? null, options.captureSession);
     this.imports = new Avm1Imports(
-      (url) => this.readImport(url),
+      (url) => this.importLinks.read(url),
       this.net.base,
       decode,
       this.capture.session,
       this.deviceFonts,
-      (bytes, list) => this.findModule(bytes, list),
+      (bytes, list) => this.code.findModule(bytes, list),
       () => this.rootVersion,
     );
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
@@ -642,99 +296,20 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.rt.scriptTimeout = options.scriptTimeout;
     }
 
-    const face = (d: DisplayObject | null | undefined) => d?.avm1 ?? undefined;
-    const display = (object: object) =>
-      object instanceof avm1.Avm1Object && object.display !== null
-        ? (object.display.target as DisplayObject)
-        : undefined;
-    this.host = {
-      trace: print,
-      uncaught: (value, error) => {
-        this.external.uncaught(value, error);
-        if (options.warnings) {
-          this.warnUncaught(print, value);
-        }
-      },
-      play: (target) => {
-        if (target instanceof MovieClip) {
-          target.playing = true;
-        }
-      },
-      stop: (target) => {
-        if (target instanceof MovieClip) {
-          target.playing = false;
-        }
-      },
-      halt: () => {
-        this.halted = true;
-      },
-      root: (base) => face(this.rootOf(base as DisplayObject)),
-      heldRoot: () => (this.hosted ? face(this.movieRoot) : undefined),
-      main: () => face(this.movieRoot),
-      level: (level) => face(this.namedLevel(level) ?? undefined),
-      parent: (object, version) => {
-        const d = display(object);
-        if (d === undefined || d.parent === null || this.levelNumbers.has(d)) {
-          return undefined;
-        }
-
-        return give(scriptedAs(d.parent, version)) ?? undefined;
-      },
-      child: (object, name, version) => {
-        const d = display(object);
-        const child = d === undefined ? null : childByName(d, name, version > 6);
-        // An object without an AVM1 object of its own, a shape's, is its parent's.
-        return child === null ? undefined : (face(scriptedAs(child, version)) ?? face(d));
-      },
-      clipOf: display,
-      boundField: (d, name, version) =>
-        this.bindings.fieldOf(d as DisplayObject, name, version)?.avm1 ?? null,
-      objectOf: (target) => (target as DisplayObject).avm1 ?? this.rt.newObject(),
-      removed: (target) => this.removed(target as DisplayObject),
-      timeline: (target) => (target instanceof MovieClip ? this.timeline(target) : null),
-      toggleQuality: () => {
-        this.quality = this.quality === "HIGH" || this.quality === "BEST" ? "LOW" : "HIGH";
-        qualitySet(true);
-      },
-      time: () => this.timers.getTime(),
-      duplicate: (target, name, depth) => {
-        this.duplicate(target as DisplayObject, name, depth, null);
-      },
-      remove: (target, version) => this.remove(target as DisplayObject, version),
-      startDrag: (target, lockCenter, bounds) =>
-        this.startDrag(target as DisplayObject, lockCenter, bounds),
-      stopDrag: () => this.stopDrag(),
-      returned: () => this.queue.returned(),
-      stopSounds: () => this.media.stopAll(),
-      loadVariables: (into, url, form) => this.loadVariables(into as DisplayObject, url, form),
-      loadMovie: (into, url, form) =>
-        this.loadMovie(typeof into === "number" ? into : (into as DisplayObject), url, form),
-      printMovie: (target, box, bitmap, v) => this.printing.printMovie(target, box, bitmap, v),
-      fsCommand: (command, args) => {
-        if (!reachesPage) {
-          return;
-        }
-
-        if (options.fsCommand === undefined) {
-          this.fsCommand(command);
-        } else {
-          options.fsCommand(command, args, this.external.callerUrls());
-        }
-      },
-      navigate: reachesPage
-        ? ((options.navigate === undefined
-            ? // A page's window opens what the movie's base names, as its loads load it (Flash's plug-in).
-              getUrlNavigate(browserNavigate(options.openPage), this.net.base)
-            : options.navigate) ?? undefined)
-        : undefined,
-    };
+    this.host = hostOf(this, options);
   }
 
-  /** fscommand without a host's handler: "quit" stops the SWF after its frame, as a projector quits. */
-  private fsCommand(command: string): void {
-    if (asciiLower(command) === "quit") {
-      this.stopNext = true;
-    }
+  get version(): number {
+    return this.swfVersion;
+  }
+
+  get length(): number {
+    return this.swfLength;
+  }
+
+  /** Whether an AS3 Loader holds this movie, which then has no levels of its own but its root. */
+  get hosted(): boolean {
+    return !this.standalone;
   }
 
   get root(): MovieClip {
@@ -743,6 +318,24 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   get shownOn(): ShownOn {
     return this.sharedStage ?? { root: this.root, stage: this.root.parent };
+  }
+
+  /** The stage's quality, "LOW" to "BEST": an AS3 player's, which it shares with its loaded movies. */
+  get quality(): string {
+    return this.stageQuality.quality;
+  }
+
+  set quality(quality: string) {
+    this.stageQuality.quality = quality;
+  }
+
+  /** The host's renderer for BitmapData.draw and printing. */
+  get drawer(): Drawer | null {
+    return this.drawing.drawer;
+  }
+
+  set drawer(value: Drawer | null) {
+    this.drawing.drawer = value;
   }
 
   /** The builtins the main SWF has; null before it is attached. */
@@ -789,14 +382,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.sets.length === 1 ? this.sets[0] : this.builtinsFor(swf.late);
   }
 
-  get version(): number {
-    return this.swfVersion;
-  }
-
-  get length(): number {
-    return this.swfLength;
-  }
-
   /**
    * Take the SWF's timelines, before the root enters its first frame: their
    * clips are made and play through this from now on. An AS3 Loader passes
@@ -819,10 +404,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.swfVersion = swf.header.version;
     this.rootVersion = library.rootVersion ?? swf.header.version;
     this.swfLength = swf.header.fileLength;
-    this.rate = frameRate;
-    this.levels.set(0, root);
-    this.levelNumbers.set(root, 0);
-    parentage.changes++;
+    this.frameRate = frameRate;
+    this.levels.add(0, root);
     if (isAs3(swf) || !library.actions) {
       return;
     }
@@ -842,7 +425,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.stage = stage;
     this.adopt(main);
-    this.made(root);
+    this.faces.made(root);
     const face = root.avm1;
     if (face !== null) {
       this.defineVersion(face);
@@ -858,11 +441,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  /** The host given the policy file at `url`, which System.security.loadPolicyFile names. */
-  policyFile(url: string): void {
-    if (!this.net.offline) {
-      this.loadPolicyFile?.(this.net.resolve(url));
+  /** Level 0 shows `swf` now, the main one, whose version and size the movie gives; the frame rate stays the first's. */
+  replaceMain(swf: Avm1Swf): void {
+    this.main = swf;
+    if (swf.library !== null) {
+      this.swfVersion = swf.version;
+      this.swfLength = swf.length;
     }
+
+    this.external.realmsChanged();
   }
 
   /**
@@ -885,35 +472,18 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.swfs.set(library, swf);
     this.builtinsFor(swf.late);
-    const noActions: ClipActions = { swf, actions: null, corrupt: 0 };
+    const { events, faces } = this;
     library.avm1 = {
       legacyHtmlFontCap: this.standalone && swf.version < 12,
-      placing: (display, places, place) => {
-        // Only a clip's is read, as it is made: a shape's would wait for the collector.
-        if (display instanceof MovieClip) {
-          const actions = places.actions(place);
-          const corrupt = places.corrupt(place);
-          this.places.set(
-            display,
-            actions === null && corrupt === 0 ? noActions : { swf, actions, corrupt },
-          );
-        }
-      },
-      made: (display) => this.made(display),
-      entered: (clip, frame) => this.entered(clip, frame),
-      skipped: (clip, first, last) => {
-        const swf = this.swfOf(clip);
-        if (clip === swf.root) {
-          for (let frame = first; frame <= last; frame++) {
-            this.frameDefinitions(clip, swf, frame);
-          }
-        }
-      },
-      actions: (clip, tag) => this.queueTag(clip, tag),
+      placing: faces.placing(swf),
+      made: (display) => faces.made(display),
+      entered: (clip, frame) => events.entered(clip, frame),
+      skipped: (clip, first, last) => events.skipped(clip, first, last),
+      actions: (clip, tag) => events.queueTag(clip, tag),
       occupied: (depth) => this.host.trace(`Warning: Failed to place object at depth ${depth}.`),
-      keeps: (display) => this.keeps(display),
+      keeps: (display) => this.removals.keeps(display),
     };
-    library.removing = (display) => this.removing(display);
+    library.removing = (display) => this.removals.removing(display);
     const sounds = timelineSoundsOf(this.sounds);
     library.sounds = {
       ...sounds,
@@ -925,32 +495,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
-   * The loaded movie that `character`, playing on `owner`, goes with, by the
-   * clip it fills: the nearest at or above `owner` whose own library has it.
-   * Flash stops such a sound, none completing, as that movie is removed or
-   * unloaded, though the movie removed or replaced `owner` before, until
-   * when the sound plays on (Flash Player 32). A sound of another movie
-   * plays on then too, as the parent's Sound on the clip a load fills does
-   * in adl.
-   */
-  movieOfSound(owner: DisplayObject, character: SoundCharacter): DisplayObject | null {
-    for (let o: DisplayObject | null = owner; o !== null; o = o.parent) {
-      const library = o instanceof MovieClip ? this.contents.get(o)?.library : undefined;
-      if (library && ownsSound(library, character)) {
-        return o;
-      }
-    }
-
-    return null;
-  }
-
-  /**
    * The SWF whose timeline `d` is in: its clip's, or the nearest clip's
    * above it; the main one's for none.
    */
   swfOf(d: DisplayObject | null): Avm1Swf {
     for (let o = d; o !== null; o = o.parent) {
-      const filled = o instanceof MovieClip ? this.contents.get(o) : undefined;
+      const filled = o instanceof MovieClip ? this.filled.get(o) : undefined;
       if (filled !== undefined) {
         return filled;
       }
@@ -966,6 +516,22 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.main;
   }
 
+  /**
+   * The version that decides whether a clip's AS2 event methods run: the
+   * SWF it shows (Ruffle's movie version), but where a load left an image,
+   * the error state or nothing, which have none, the SWF that made it.
+   */
+  methodVersion(clip: DisplayObject): number {
+    const shown = this.swfOf(clip);
+    const made = nativeOf(clip)?.swf ?? null;
+    return shown.library === null && made !== null ? made.version : shown.version;
+  }
+
+  /** The SWF `library` is of; undefined for one that is none of the movie's. */
+  swfByLibrary(library: Library): Avm1Swf | undefined {
+    return this.swfs.get(library);
+  }
+
   /** The SWF of the code running now, by its clip; the main one's outside any. */
   currentSwf(): Avm1Swf {
     const base = this.rt.shared.current?.base as DisplayObject | undefined;
@@ -973,57 +539,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
-   * Prepare the SWF's lazy blocks, then run what the
-   * first frame queued. An ActionScript 3 SWF's blocks are left, as Flash
-   * runs none of them.
+   * The bytes of the SWF `d` is of that have come, and in all: its size, or
+   * a load's so far, 0 where getBytesTotal gives -1 as none have.
    */
-  async load(swf: Swf): Promise<void> {
-    const ready = this.capture.session.prepareActions(swf, this.main.list);
-    const found = this.findModule(swf.bytes, this.main.list);
-    if (ready || found) {
-      await Promise.all([ready, found]);
-      if (this.destroyed) {
-        return;
-      }
-    }
-
-    this.startScripts(swf);
-  }
-
-  /** Start synchronously when an AS3 Loader delivers an AVM1 movie on the player thread. */
-  startScripts(swf: Swf): void {
-    // Prepared here, not by compile(), which would put a tick more between the
-    // first frame and its actions than the timeline's sounds have.
-    const list = this.main.list;
-    if (list !== null && list.blocks.length > 0) {
-      this.main.blocks = this.lazyBlocks(swf.bytes, list);
-      this.external.ownCode(this.main);
-    }
-
-    this.loaded = true;
-    if (this.halted) {
-      return;
-    }
-
-    this.frameStart();
-    this.timers.begin();
-    try {
-      // The main movie's root gets its load once its first frame's actions
-      // have run: an onLoad they set is called (the corpus's root_onload).
-      if (this.movieRoot !== null) {
-        this.method(this.movieRoot, ClipEvent.load, false);
-      }
-
-      this.queue.run();
-      this.loads.actionsRan();
-      this.framePictured();
-      this.timers.afterFrame(this.rate);
-      // The first frame's remoting calls go now, as a later frame's do at its end:
-      // before anything the network delivers on the next.
-      this.remoting.flush();
-    } finally {
-      this.timers.end();
-    }
+  progressOf(d: DisplayObject): [loaded: number, total: number] {
+    const swf = this.swfOf(d);
+    return swf.loading
+      ? [swf.loading.loaded, Math.max(0, swf.loading.total)]
+      : [swf.size, swf.size];
   }
 
   /**
@@ -1036,299 +559,48 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /**
    * What `library`'s SWF imports, gathered, given to it before its first
-   * frame (linkImports), and the #initclip of the SWFs it takes from
-   * queued (initImports). `root` is its root clip, which that runs on.
+   * frame, and the #initclip of the SWFs it takes from queued on `root`,
+   * its root clip (import-links.ts).
    */
   installImports(library: Library, gathered: Gathered[], root: MovieClip): void {
-    const importer = this.swfs.get(library);
-    if (importer) {
-      this.linkImports(importer, gathered);
-      this.initImports(importer, gathered, root);
-    }
+    this.importLinks.install(library, gathered, root);
   }
 
   /**
-   * `importer` given the characters its imports name: each SWF they come
-   * from adopted once, with its blocks, as part of the importer's movie,
-   * and what that one imports, but no root of it made. What a name finds
-   * there attachMovie would (Avm1Swf.find): a character exported under it
-   * in any case, or one it imports in turn. A SWF with none of an import's
-   * names is no source of the importer's: Flash uses nothing of it, not its
-   * #initclip either.
+   * Prepare the SWF's lazy blocks, then run what the
+   * first frame queued. An ActionScript 3 SWF's blocks are left, as Flash
+   * runs none of them.
    */
-  private linkImports(importer: Avm1Swf, gathered: Gathered[]): void {
-    for (const { from, assets, at } of gathered) {
-      const source = this.swfs.get(from.library) ?? this.importedSwf(from, importer);
-      const taken: Taken[] = [];
-      for (const { id, name } of assets) {
-        const found = source.find(asciiLower(name));
-        if (found !== null) {
-          taken.push({ id, character: found.character, library: found.library });
-        }
-      }
-
-      if (taken.length > 0 && importer.library !== null) {
-        take(importer.library, from.library, taken);
-        importer.sources.set(at, source);
+  async load(swf: Swf): Promise<void> {
+    const awaited = this.code.awaited(swf, this.main.list);
+    if (awaited) {
+      await awaited;
+      if (this.destroyed) {
+        return;
       }
     }
+
+    this.startScripts(swf);
   }
 
-  /** The record of a SWF `importer` imports, given its own imports and every frame's names, none of which plays. */
-  private importedSwf(from: Avm1Imported, importer: Avm1Swf): Avm1Swf {
-    const { swf: file, library, url } = from;
-    const list = library.actions ?? null;
-    const { version, fileLength } = file.header;
-    const swf = new Avm1Swf(library, list, version, url, fileLength, file.bytes.length);
-    swf.movie = importer.movie;
-    swf.late = importer.late;
+  /** Start synchronously when an AS3 Loader delivers an AVM1 movie on the player thread. */
+  startScripts(swf: Swf): void {
+    // Prepared here, not by compile(), which would put a tick more between the
+    // first frame and its actions than the timeline's sounds have.
+    this.code.prepare(this.main, swf.bytes);
 
-    if (list !== null && list.blocks.length > 0) {
-      swf.blocks = this.lazyBlocks(file.bytes, list);
-      this.external.ownCode(swf);
-    }
-
-    this.adopt(swf);
-    this.capture.imported(swf, importer);
-    readRootFrames(file, swf);
-    this.linkImports(swf, from.imports);
-    for (const frame of swf.framesInOrder()) {
-      swf.name(frame);
-    }
-
-    return swf;
-  }
-
-  /**
-   * The #initclip of the SWFs `importer` takes from, queued on `root` as
-   * Flash reads an imported SWF whole where the importer's tags reach its
-   * ImportAssets, before it goes on (the corpus's do_init_action_child):
-   * the importer's first-frame #initclip before each such tag runs first,
-   * then the imported SWF's, every frame's, and the importer's own after
-   * its last import as its frame comes.
-   */
-  private initImports(
-    importer: Avm1Swf,
-    gathered: Gathered[],
-    root: MovieClip,
-    done = new Set<Avm1Swf>(),
-  ): void {
-    for (const { from, at } of gathered) {
-      this.initsBefore(root, importer, at);
-      const source = importer.sources.get(at);
-      if (source && !done.has(source)) {
-        done.add(source);
-        this.initImports(source, from.imports, root, done);
-        for (const frame of source.framesInOrder()) {
-          this.queueInits(root, source, frame);
-        }
-      }
-    }
-  }
-
-  /** `swf`'s first frame's #initclip whose tags come before `offset`, queued on `root` now. */
-  private initsBefore(root: MovieClip, swf: Avm1Swf, offset: number): void {
-    for (const { sprite, block } of swf.frames.get(1)?.inits ?? []) {
-      const tag = swf.list?.blocks[block]?.tag ?? offset;
-      if (tag < offset && !swf.initialized.has(sprite)) {
-        swf.initialized.add(sprite);
-        this.queue.enqueue(INIT, new Queued(BLOCK, root, swf, block));
-      }
-    }
-  }
-
-  /** An imported SWF's bytes, asked for as a movie's load asks: null for none or no SWF. */
-  private async readImport(url: string): Promise<Swf | null> {
-    const result = await this.net.request(
-      { url, method: "GET", headers: [], body: null },
-      "content",
-    );
-
-    return result.bytes ? readImported(result.bytes) : null;
-  }
-
-  /** A loaded SWF's blocks, ready to compile as they first run. */
-  async compile(swf: Swf, list: ActionList | null): Promise<avm1.Blocks> {
-    if (list === null || list.blocks.length === 0) {
-      return [];
-    }
-
-    const ready = this.capture.session.prepareActions(swf, list);
-    const found = this.findModule(swf.bytes, list);
-    if (ready || found) {
-      await Promise.all([ready, found]);
-    }
-
-    return this.lazyBlocks(swf.bytes, list);
-  }
-
-  /** The module of the SWF of `bytes` looked up for lazyBlocks; null where there is nothing to ask. */
-  private findModule(bytes: Uint8Array, list: ActionList | null): Promise<void> | null {
-    return findActions(this.codegen, this.moduleCache, bytes, list);
-  }
-
-  /** A SWF's blocks: from its module compiled ahead of time, if one was found, else compiled as they run. */
-  private lazyBlocks(bytes: Uint8Array, list: ActionList): avm1.Blocks {
-    const precompiled = precompiledBlocks(this.codegen, bytes, list, this.rt);
-    const blocks = precompiled ?? lazyBlocks(this.codegen, bytes, list, this.rt);
-    this.codeBytes.set(blocks, bytes);
-    if (precompiled === null) {
-      this.codeLive.add(bytes);
-    }
-
-    return blocks;
-  }
-
-  /**
-   * The blocks of `swf` as they run on `clip`: a SWF 5's clip actions run as SWF 4 code on a clip
-   * whose load failed, still at every event, but `this` and `_root` are nothing there (Flash
-   * Player 32). Those of later SWFs still find them.
-   */
-  blocksOn(clip: DisplayObject, swf: Avm1Swf): avm1.Blocks {
-    return swf.version === 5 && this.swfOf(clip).failed ? this.swf4Blocks(swf) : swf.blocks;
-  }
-
-  /** The blocks of `swf`, a SWF 5's, as SWF 4 code, made as first wanted. */
-  private swf4Blocks(swf: Avm1Swf): avm1.Blocks {
-    const known = this.asSwf4.get(swf.blocks);
-    const bytes = this.codeBytes.get(swf.blocks);
-    if (known !== undefined || bytes === undefined || swf.list === null) {
-      return known ?? swf.blocks;
-    }
-
-    // A page that may not evaluate has its module alone, whose code differs in the operations it
-    // asks for, and in that functions a handler defines, a SWF 5's still, are SWF 4's too.
-    const four = this.rt.version(4);
-    const rt: avm1.Runtime = Object.create(this.rt, { version: { value: () => four } });
-    let blocks = precompiledBlocks(this.codegen, bytes, swf.list, rt);
-    if (blocks === null) {
-      blocks = lazyBlocks(this.codegen, bytes, { ...swf.list, version: 4 }, this.rt);
-      this.codeLive.add(bytes);
-    }
-
-    this.external.ownCode(swf, blocks);
-    this.asSwf4.set(swf.blocks, blocks);
-    return blocks;
-  }
-
-  /** `swf` gone: what codegen keeps of it to compile its units goes too. */
-  releaseCode(swf: Avm1Swf): void {
-    const bytes = this.codeBytes.get(swf.blocks);
-    if (bytes !== undefined && this.codeLive.delete(bytes)) {
-      this.codegen.releaseActions(bytes);
-    }
-  }
-
-  /**
-   * The next frame: the clips play, the newest first, those a clip before
-   * them took off the display list left out, each dispatching its
-   * enterFrame and queueing the actions of the frame it enters; then the
-   * timers due fire and the queue runs, and the short timers due by the
-   * next frame fire.
-   */
-  tick(frameRate = this.rate): void {
-    this.rate = frameRate;
-    // A clip's enterFrame comes whether the root moved or not.
-    if (this.stopNext) {
-      this.halted = true;
-    }
-
+    this.loaded = true;
     if (this.halted) {
-      this.fileLifetime.abort();
-      this.net.destroy();
-      this.localConnections.destroy(this);
       return;
     }
 
-    this.timers.begin();
-    try {
-      this.frameStart();
-      // Before anything of the frame runs, what the network answered among it (Flash Player 32).
-      this.handlers.look();
-      this.dropPending();
-      // What the last frame's scripts, and the events since, did to the fields' scroll.
-      this.tellScrollers();
-      // Sounds whose time has run are over before the clips play on, as AS3's are: a stream
-      // starts again at its first block, a NoMultiple may start again.
-      this.media.frames++;
-      // What the network answered since the last frame, before the clips play on.
-      if (this.netDelivered()) {
-        this.queue.run();
-      }
-
-      finishTimelineSounds(this.sounds);
-      this.filledLoad();
-      const clips = this.clips;
-      for (let i = clips.length - 1; i >= 0; i--) {
-        const clip = clips[i];
-        if (this.removed(clip)) {
-          continue;
-        }
-
-        // A clip a load has just filled enters its first frame, its enterFrame before what that
-        // places and runs; one of no frames, unloaded or in error, stays before it, but has its
-        // event (Flash Player 32).
-        if (clip.currentFrame !== 0) {
-          this.enterFrame(clip);
-          clip.advance();
-        } else {
-          this.enterFrame(clip);
-          if (clip.totalFrames > 0) {
-            clip.enterFirstFrame();
-          }
-        }
-
-        if (this.halted) {
-          return;
-        }
-      }
-
-      this.clips = clips.filter((clip) => !this.removed(clip));
-      this.handlers.sweep();
-      // The timers due come with the frame, once its clips have played on and before its actions
-      // run, those they queue then after its own (Flash Player 32).
-      this.timers.withFrame();
-      // A load's onLoadInit after the frame's actions of what it loaded and those their gotos
-      // queued, as adl runs them: a first frame that sends a clip to a frame that stops it has
-      // stopped it before onLoadInit can send it on (Ruffle queues onLoadInit before those).
-      this.queue.run();
-      this.loads.loadsInitialized();
-      this.queue.run();
-      // onSoundComplete runs with the frame's actions, and what it queues runs with them too.
-      if (this.media.soundsCompleted()) {
-        this.queue.run();
-      }
-
-      this.loads.actionsRan();
-      this.framePictured();
-      this.timers.afterFrame(this.rate);
-      // The frame's remoting calls go, a packet for each connection.
-      this.remoting.flush();
-    } finally {
-      this.timers.end();
-    }
+    this.frames.first();
   }
 
-  /**
-   * The stage is drawn once a frame's actions have run and before the
-   * timers after it fire, as a script's shape tests find it
-   * (display/picture.ts); in a movie an AS3 Loader holds, as the AS3 frame is.
-   * What its actions removed is gone by then (Flash Player 32).
-   */
-  private framePictured(): void {
-    this.dropPending();
-    this.rt.shared.redrawAsked = false;
-    if (this.standalone) {
-      pictureDrawn(this.root.parent);
-    }
-  }
-
-  /** After a timer or an event: a handler that asked updateAfterEvent has the stage drawn, likewise. */
-  eventPictured(): void {
-    if (this.rt.shared.redrawAsked) {
-      this.rt.shared.redrawAsked = false;
-      pictureDrawn();
-    }
+  /** The next frame (frame.ts). */
+  tick(frameRate = this.frameRate): void {
+    this.frameRate = frameRate;
+    this.frames.tick();
   }
 
   /** The stage renders once a frame has run: the scroll rectangles set since take effect, as Flash's do. */
@@ -1336,61 +608,84 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     takeScrolls(this.scrollsSet);
   }
 
-  /** The fields whose scroll a script, new text or a caret may have moved since the frame began. */
-  private readonly scrolled = new Set<TextObject>();
-  private readonly scrollTold = (field: TextObject) => {
-    this.scrolled.add(field);
-  };
-
-  /**
-   * Once a frame's scripts have run, before the next frame's, each field
-   * whose scrollV, maxScrollV, scrollH or maxScrollH moved since its
-   * onScroller last came calls it, once, with its listeners (adl), and what
-   * that queues runs.
-   */
-  private tellScrollers(): void {
-    if (this.scrolled.size === 0) {
-      return;
-    }
-
-    const fields = [...this.scrolled];
-    this.scrolled.clear();
-    for (const field of fields) {
-      const now = field.scrollState();
-      if (!scrollMoved(now, field.toldScroll)) {
-        continue;
-      }
-
-      field.toldScroll = now;
-      if (field.avm1 && !this.removed(field)) {
-        this.broadcast(field.avm1, "onScroller", [field.avm1]);
-      }
-    }
-
-    this.queue.run();
-  }
-
-  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire. */
+  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire (frame.ts). */
   idle(): void {
-    // What the events since the last pass removed is gone for what comes now (Flash Player 32).
-    this.dropPending();
-    this.network();
-    this.lookAtTimers();
+    this.frames.idle();
   }
 
-  /** Between frames: the timers due by the real clock fire. */
+  /** Between frames: what the network has answered since is delivered (frame.ts). */
+  network(): void {
+    this.frames.network();
+  }
+
+  /** Between frames: the timers due by the real clock fire (frame.ts). */
   lookAtTimers(): void {
-    if (this.halted || !this.loaded || this.rt.shared.timers.size === 0) {
-      return;
+    this.frames.lookAtTimers();
+  }
+
+  /** Resolves once every request the SWF has made so far has come back, for the next frame. */
+  settled(): Promise<void> {
+    return this.net.settled();
+  }
+
+  get halted(): boolean {
+    return this.ended;
+  }
+
+  set halted(value: boolean) {
+    this.ended = value;
+    if (value) {
+      // Player skips future ticks for a halted movie.
+      this.fileLifetime.abort();
+      this.capture.destroy();
+    }
+  }
+
+  /** Stopped for good, or to be once its frame has run (fscommand's "quit"). */
+  get stopped(): boolean {
+    return this.halted || this.frames.stopping;
+  }
+
+  /** An activation of code on `d`, as a frame's block has: `swf`'s, by default that of the SWF `d` is in. */
+  activationOf(d: DisplayObject, pool: Value[] = [], swf?: Avm1Swf): avm1.Activation | null {
+    const face = d.avm1;
+    if (face === null) {
+      return null;
     }
 
-    this.timers.idleStarted();
-    this.timers.begin();
-    try {
-      this.timers.between();
-    } finally {
-      this.timers.end();
-    }
+    // Where there is one set of builtins, no clip is asked for its SWF.
+    const { realm } = this.sets.length === 1 ? this.sets[0] : this.builtinsOf(swf ?? this.swfOf(d));
+    return this.rt.activation(this.st, pool, d, face, this.host, realm);
+  }
+
+  /** An activation of code on the root, as a callback has; null before it is attached, and once the movie has halted. */
+  rootActivation(): avm1.Activation | null {
+    return this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
+  }
+
+  /** `body` run in an activation of `d`, as `d`'s code would run (callbacks.ts). */
+  inActivation(d: DisplayObject, body: (cx: avm1.Activation) => void): void {
+    this.callbacks.inActivation(d, body);
+  }
+
+  /** `o[name](...args)`, a callback of the network's or another host object's (callbacks.ts): whether it ended without a throw. */
+  callback(
+    o: avm1.Avm1Object,
+    name: string,
+    args: Value[],
+    accept?: (method: Value) => boolean,
+  ): boolean {
+    return this.callbacks.callback(o, name, args, accept);
+  }
+
+  /** `body`'s value, run as a callback is (callbacks.ts). */
+  guarded(body: () => Value): Value {
+    return this.callbacks.guarded(body);
+  }
+
+  resolve(value: avm1.Value, version: number): DisplayObject | null {
+    const target = this.rt.shared.current?.target as DisplayObject | null | undefined;
+    return targetOf(this, target ?? this.root, value, version);
   }
 
   /**
@@ -1403,107 +698,22 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     if (native instanceof ClipNative && native.movie === this) {
       if (native.walked !== parentage.changes) {
         native.walked = parentage.changes;
-        native.gone = this.offLevels(d);
+        native.gone = this.levels.off(d);
       }
 
       return native.gone;
     }
 
-    return this.offLevels(d);
-  }
-
-  /** removed's walk up from `d` to its level. */
-  private offLevels(d: DisplayObject): boolean {
-    let top = d;
-    while (top.parent !== null && !this.levelNumbers.has(top)) {
-      top = top.parent;
-    }
-
-    return !this.levelNumbers.has(top) || this.levels.get(this.levelNumbers.get(top) ?? -1) !== top;
+    return this.levels.off(d);
   }
 
   faceOf(d: DisplayObject): avm1.Avm1Object | null {
     return d.avm1;
   }
 
-  atPath(path: string): DisplayObject | null {
-    return atPath(path, (n) => this.levels.get(n) ?? null, this.swfVersion > 6, !this.standalone);
-  }
-
-  /** The level `d` is, null for a display object that is none. */
-  levelOf(d: DisplayObject): number | null {
-    return this.levelNumbers.get(d) ?? null;
-  }
-
-  /** The levels' clips, by number, the lowest first. */
-  levelClips(): MovieClip[] {
-    return [...this.levels.entries()].sort(([a], [b]) => a - b).map(([, clip]) => clip);
-  }
-
-  /**
-   * `_root` for code of `d`'s: the first clip from it up whose `_lockroot`
-   * is set, else its level (Ruffle's avm1_root); level 0 for one off the
-   * display list. A SWF's lock on a clip of its own counts from SWF 7,
-   * on one a SWF was loaded into in any (Flash Player 32).
-   */
-  rootOf(d: DisplayObject): MovieClip {
-    for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
-      if (
-        o instanceof MovieClip &&
-        (this.levelNumbers.has(o) || (nativeOf(o)?.lockroot && this.locksFrom(o, 7)))
-      ) {
-        return this.removed(o) ? this.root : o;
-      }
-    }
-
-    return this.root;
-  }
-
-  /** Whether a SWF was loaded into `clip`, or it is of one of `version` or later. */
-  private locksFrom(clip: MovieClip, version: number): boolean {
-    return this.contents.has(clip) || this.swfOf(clip).version >= version;
-  }
-
-  /**
-   * `_target`'s path of `d`: from the first clip up whose `_lockroot` is
-   * set, itself `/`, where that clip is of a SWF 8 or later or one was
-   * loaded into it, else from its level (Flash Player 32).
-   */
-  slashPath(d: DisplayObject): string {
-    let locked: DisplayObject | null = d;
-    while (locked !== null && !this.levelNumbers.has(locked) && !nativeOf(locked)?.lockroot) {
-      locked = locked.parent;
-    }
-
-    const from = locked instanceof MovieClip && this.locksFrom(locked, 8) ? locked : null;
-    return slashPathOf(d, (o) => (o === from ? 0 : this.levelOf(o)));
-  }
-
-  /** What timeline actions do to `clip`. */
+  /** What timeline actions do to `clip` (timelines.ts). */
   timeline(clip: MovieClip): avm1.Timeline {
-    let timeline = this.timelines.get(clip);
-    if (timeline === undefined) {
-      timeline = {
-        get currentFrame() {
-          return clip.currentFrame;
-        },
-        get totalFrames() {
-          return clip.totalFrames;
-        },
-        goto: (frame, play) => {
-          clip.playing = play;
-          // One unloaded, waiting for a load or in error has no frame to go to.
-          if (frame !== clip.currentFrame && clip.totalFrames > 0) {
-            clip.gotoFrame(frame);
-          }
-        },
-        labelFrame: (label) => avm1LabelFrame(clip.timeline, label),
-        call: (frame) => this.queue.callFrame(clip, frame),
-      };
-      this.timelines.set(clip, timeline);
-    }
-
-    return timeline;
+    return this.timelines.of(clip);
   }
 
   /** attachMovie (clips.ts). */
@@ -1547,947 +757,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.scriptClips.remove(d, version);
   }
 
-  textChanged(field: TextObject): void {
-    this.bindings.textChanged(field);
-  }
-
-  variableChanged(field: TextObject): void {
-    this.bindings.variableChanged(field);
-  }
-
-  propertyChanged(d: DisplayObject, name: string, value: avm1.Value, version: number): void {
-    this.bindings.propertyChanged(d, name, value, version);
-  }
-
-  /** The text fields bound to variables. */
-  private readonly bindings = new VariableBindings(this);
-
-  /** `body` run in an activation of `d`, as `d`'s code would run. */
-  inActivation(d: DisplayObject, body: (cx: avm1.Activation) => void): void {
-    const cx = this.halted ? null : this.activationOf(d);
-    if (cx === null) {
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      this.rt.call(cx, () => body(cx));
-    } finally {
-      this.timers.end();
-    }
-  }
-
-  /** The frame's stack empty and its registers undefined, as each frame starts in Flash. */
-  private frameStart(): void {
-    this.st.length = 0;
-    this.rt.shared.registers.fill(undefined);
-    this.timers.frameStarted();
-  }
-
-  /**
-   * A display object made alive: its AS2 face, and a clip among those that
-   * play, with the clip actions of its place, its initialize events and its
-   * construction queued where the timeline placed it.
-   */
-  made(d: DisplayObject): void {
-    if (d.avm1 !== null) {
-      return;
-    }
-
-    // Shapes, morphs, bitmaps and static text have none: a script reaches their parent by their name.
-    const clip = d instanceof MovieClip;
-    if (
-      !clip &&
-      !(d instanceof ButtonObject) &&
-      !(d instanceof TextObject) &&
-      !(d instanceof VideoObject && d.name !== "")
-    ) {
-      return;
-    }
-
-    // Flash assigns names to clips, buttons and text fields. An unnamed video
-    // has no script object (adl and the corpus's place_and_lookup).
-    if (d.name === "" && !this.levelNumbers.has(d)) {
-      d.rename(`instance${++this.instances}`);
-    }
-
-    const set = this.builtinsMaking(d);
-    // A registered class's prototype comes as it is constructed: its initialize
-    // events see MovieClip's (adl; Ruffle gives the class's at once).
-    const face = new avm1.Avm1Object(
-      clip
-        ? set.clipPrototype()
-        : d instanceof ButtonObject
-          ? set.buttonPrototype()
-          : d instanceof TextObject
-            ? set.fieldPrototype()
-            : set.videoPrototype(),
-    );
-    const native = new ClipNative(this, d);
-    face.display = native;
-    d.avm1 = face;
-    // A test's hook on the path that leads here now finds it (hooks.ts).
-    d.parent?.names?.changed?.(d.name);
-    if (d instanceof TextObject) {
-      this.madeField(d, face, set);
-    }
-
-    this.bindings.retry(d);
-
-    if (!clip) {
-      if (d instanceof ButtonObject) {
-        this.handlers.button(d);
-      }
-
-      return;
-    }
-
-    this.clips.push(d);
-    // The SWF that places or makes it, whose clip actions it runs.
-    native.swf = this.swfOf(d);
-    const place = this.places.get(d);
-    const source = this.scriptClips.handed.get(d);
-    if (place !== undefined) {
-      this.places.delete(d);
-      native.swf = place.swf;
-      native.corrupt = place.corrupt;
-      native.handlers = handlersOf(place.actions, native.swf);
-      this.corruptPlace(d, place.corrupt);
-    } else if (source !== undefined) {
-      this.scriptClips.handed.delete(d);
-      native.swf = source.swf;
-      native.corrupt = source.corrupt;
-      native.handlers = source.handlers;
-    }
-
-    // Without clip actions it has no load on its first frame, only its class's once
-    // constructed (ScriptClips.constructed), until a load fills it (Flash Player 32 and adl).
-    native.loaded = !native.acts;
-
-    // Its initialize events wait for the queue's first pass, before its children's.
-    for (const h of native.handlers ?? NO_HANDLERS) {
-      if (h.events & ClipEvent.initialize) {
-        this.queue.enqueue(INITIALIZE, new Queued(BLOCK, d, native.swf, h.block));
-      }
-    }
-
-    // Placed by a timeline, its class's constructor and its construct events wait too;
-    // a script constructs what it makes itself, and a level's root nothing does, not even
-    // for MovieClip.prototype's onConstruct (Flash Player 32).
-    if (d === this.scriptClips.scripted || this.levelNumbers.has(d)) {
-      return;
-    }
-
-    // Its class is the one registered as it is constructed: a first frame's
-    // DoInitAction blocks run after its places are made, before the queue.
-    const { version } = this.swfOf(d);
-    if (
-      this.exported(d) ||
-      constructBlocks(native).length > 0 ||
-      (version > 5 && this.handlers.has(d, ON_CONSTRUCT))
-    ) {
-      this.queue.enqueue(CONSTRUCT, new Queued(CONSTRUCTION, d));
-    }
-  }
-
-  /**
-   * The builtins `d` is made of: those of the SWF it is in, whoever makes
-   * it, but for a field createTextField makes in a SWF, which has those of
-   * SWF 7 on where the main SWF has them too (Flash Player 32).
-   */
-  private builtinsMaking(d: DisplayObject): Builtins {
-    if (this.sets.length === 1) {
-      return this.sets[0];
-    }
-
-    const swf = this.swfOf(d);
-    const created = d instanceof TextObject && d.character === null && swf.version > 0;
-    return this.builtinsOf(created && this.main.late ? this.main : swf);
-  }
-
-  /**
-   * A text field's AVM1 object made: a listener of its own, the first, so
-   * that its onChanged and onScroller come before the others'. A constructor
-   * a script put in TextField's place runs for a field of a script's, which
-   * then has no listeners but the prototype's (Flash Player 32).
-   */
-  private madeField(field: TextObject, face: avm1.Avm1Object, set: Builtins): void {
-    this.bindings.made(field);
-    field.scrollTold = this.scrollTold;
-    // A timeline's field tells only what moves from the text it was placed with.
-    if (field.definition && field.model.text !== "") {
-      field.toldScroll = field.scrollState();
-    }
-
-    const { realm } = set;
-    const { version } = this.swfOf(field);
-    const constr = realm.global.exact("TextField")?.value;
-    if (
-      field === this.scriptClips.scripted &&
-      constr instanceof avm1.Avm1Function &&
-      constr !== set.textField.constr
-    ) {
-      avm1.invoke(constr, face, [], version);
-      return;
-    }
-
-    // A SWF 5 field hears none of its own changes or scrolls in Flash.
-    avm1.ownListeners(face, realm, avm1.broadcastVersion(this.swfVersion), version >= 6);
-  }
-
-  /** Whether `d`'s character has an export name, which a class may be registered by. */
-  private exported(d: DisplayObject): boolean {
-    const id = d.character?.id;
-    return id !== undefined && this.swfOf(d).exportNames.has(id);
-  }
-
-  /**
-   * A place in a sprite whose clip actions Flash cannot read: the SWF stops
-   * as it places the clip for load and initialize, after the frame's
-   * initializations for construct, at the next frame for enterFrame. A
-   * root's place stops it as the root enters the frame (`entered`).
-   */
-  private corruptPlace(d: DisplayObject, events: number): void {
-    if (events === 0 || d.parent === this.movieRoot) {
-      return;
-    }
-
-    switch (stopOf(events)) {
-      case "place":
-        this.halted = true;
-        break;
-      case "construct":
-        this.queue.enqueue(CONSTRUCT, new Queued(HALT, d));
-        break;
-      case "enterFrame":
-        this.stopNext = true;
-        break;
-    }
-  }
-
-  /**
-   * An XML document's text, which a message writes it as: its toString's,
-   * but for what `thrown` keeps; undefined for an XMLNode that is none, null
-   * for anything else.
-   */
-  xmlText(o: avm1.Avm1Object, thrown: Thrown): string | null | undefined {
-    const node = nodeOf(o);
-    if (node === null) {
-      return null;
-    }
-
-    return isDocument(o) ? xmlString(node, this.swfVersion, thrown) : undefined;
-  }
-
-  /** SharedObject writes what its scripts changed, as Flash did as a SWF closed: the page may be going. */
-  saveSharedObjects(): void {
-    // By the rules of the later set, which tells names apart that differ in case.
-    this.sharedObjects.flush(this.sets[0]?.version ?? this.swfVersion);
-  }
-
-  /** The player gone: SharedObject writes what its scripts changed, as Flash did as a SWF closed. */
-  destroy(closeAudio = true): void {
-    this.destroyed = true;
-    // A page callback can destroy the player while its frame actions
-    // are still draining. No subsequent action may enter this VM.
-    this.rt.disabled = true;
-    for (const bytes of this.codeLive) {
-      this.codegen.releaseActions(bytes);
-    }
-    this.codeLive.clear();
-    this.closed = true;
-    this.localConnections.destroy(this);
-    this.stop();
-    if (closeAudio) {
-      this.audio?.close?.();
-    }
-  }
-
-  /**
-   * Its Loader's content let go of: it stops as destroyed, but its
-   * LocalConnections stay connected and take messages, and its code stays
-   * to answer them, until it closes them or is destroyed. Flash Player 32
-   * and adl keep an unloaded movie's connections so, even after
-   * unloadAndStop and a collection: the name cannot be connected to again.
-   */
-  unloadFromLoader(): void {
-    this.stop();
-  }
-
-  private stop(): void {
-    this.fileLifetime.abort();
-    this.capture.destroy();
-    this.net.destroy();
-    this.saveSharedObjects();
-    stopTimelineSounds(this.sounds);
-  }
-
-  /**
-   * Unloaded with an unload handler while its sends wait: it stops, its
-   * connections close, their names free from the next frame, and it stays
-   * only to have its sends delivered, whose onStatus it no longer hears, as
-   * Flash delivers what an onUnload sends and tells it nothing (adl and the
-   * projector).
-   */
-  closeForSends(): void {
-    this.stop();
-    this.localConnections.destroy(this);
-    this.muted = true;
-  }
-
-  /**
-   * A LocalConnection's delivery, on the host's queue or else the
-   * network's, counted until it is made.
-   */
-  deferLocal(deliver: () => void): void {
-    if (this.closed) {
-      return;
-    }
-
-    this.localPending++;
-    const counted = () => {
-      this.localPending--;
-      deliver();
-    };
-
-    if (this.deferLocalTo) {
-      this.deferLocalTo(counted);
-    } else {
-      this.net.defer(counted);
-    }
-  }
-
-  /** The stage resized in noScale: Stage's listeners hear onResize, as an AS3 stage's RESIZE goes. */
-  stageResized(): void {
-    if (this.halted) {
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      for (const { stageFace, broadcastVersion } of this.sets) {
-        this.unqueued(() => this.broadcast(stageFace, "onResize", [], broadcastVersion));
-      }
-
-      this.queue.run();
-    } finally {
-      this.timers.end();
-    }
-  }
-
-  /**
-   * The movie unloaded from the AS3 Loader that held it: its clips' unload
-   * handlers, the children's first, run now, as Flash Player 32 runs them
-   * for a movie unloaded after its frame has played.
-   */
-  runUnloadHandlers(): void {
-    if (this.movieRoot === null || this.halted) {
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      this.unload(this.movieRoot);
-      this.queue.run();
-    } finally {
-      this.timers.end();
-    }
-  }
-
-  /** Resolves once every request the SWF has made so far has come back, for the next frame. */
-  settled(): Promise<void> {
-    return this.net.settled();
-  }
-
-  /** Whether a callback runs which the queue did not call (unqueued). */
-  private direct = false;
-
-  /**
-   * `call`, a callback the player makes itself, not through the queue: a
-   * timer's, LoadVars' and XML's, a Sound's, a connection's, onResize, a
-   * menu's, or the focus's. The clips it removes go as it returns, before
-   * the next one, and have no unload (Flash Player 32 and adl); one within
-   * what the queue runs, or within another, is a part of that. What it
-   * queues runs once those that come with it have run.
-   */
-  unqueued(call: () => void): void {
-    if (this.direct || this.queue.running) {
-      call();
-      return;
-    }
-
-    const kept = this.pending.length;
-    this.direct = true;
-    try {
-      call();
-    } finally {
-      this.dropPending(kept);
-      this.direct = false;
-    }
-  }
-
-  /**
-   * `o[name](...args)` in the root's activation, as a network callback
-   * between frames runs it: whether it ran, and ended without a throw.
-   */
-  callback(
-    o: avm1.Avm1Object,
-    name: string,
-    args: Value[],
-    accept?: (method: Value) => boolean,
-  ): boolean {
-    const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
-    let ended = false;
-    if (cx !== null) {
-      this.unqueued(() => {
-        ended = this.rt.callMethod(cx, o, name, args, this.swfVersion, accept);
-      });
-    }
-
-    return ended;
-  }
-
-  /**
-   * `body`'s value, run in the root's activation as a callback is: undefined
-   * where it throws, which is told as a callback's.
-   */
-  guarded(body: () => Value): Value {
-    const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
-    let value: Value;
-    if (cx !== null) {
-      this.unqueued(() =>
-        this.rt.call(cx, () => {
-          value = body();
-        }),
-      );
-    }
-
-    return value;
-  }
-
-  /**
-   * `o`'s broadcastMessage of `name` with `args`, as a callback: at the
-   * player's broadcast version, so that its listeners in the SWF 6 movies
-   * a SWF 5 movie loads hear it, or at `version`.
-   */
-  broadcast(
-    o: avm1.Avm1Object,
-    name: string,
-    args: Value[],
-    version = avm1.broadcastVersion(this.swfVersion),
-  ): void {
-    const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
-    if (cx !== null) {
-      this.rt.callMethod(cx, o, "broadcastMessage", [name, ...args], version);
-    }
-  }
-
-  /**
-   * The menu a right click on `d` shows, from it up through its parents
-   * (globals/ContextMenu.ts): its onSelect run now, and each item's as it
-   * is chosen, as a callback runs, what they queue after them; null where
-   * none has a menu.
-   */
-  menu(d: DisplayObject | null): { items: MenuItem[]; quality: boolean } | null {
-    if (this.halted || !this.loaded) {
-      return null;
-    }
-
-    const run = <T>(body: () => T): T => {
-      this.timers.begin();
-      try {
-        const result = body();
-        this.queue.run();
-        return result;
-      } finally {
-        this.timers.end();
-      }
-    };
-    const call = (o: avm1.Avm1Object, name: string, args: Value[]) => this.callback(o, name, args);
-    // A clip in another level with no menu has level 0's, as Flash Player 32 shows it alone.
-    const menu = run(
-      () =>
-        menuAt(d, this.swfVersion, call) ??
-        (this.standalone && d !== this.root ? menuAt(this.root, this.swfVersion, call) : null),
-    );
-    if (menu === null) {
-      return null;
-    }
-
-    let chosen = false;
-    return {
-      quality: menu.quality,
-      items: menu.items.map(({ caption, enabled, separatorBefore, item }) => ({
-        caption,
-        enabled,
-        separatorBefore,
-        select: () => {
-          if (!enabled || chosen || this.stopped || this.destroyed) {
-            return;
-          }
-
-          chosen = true;
-          this.printing.gesture(() =>
-            run(() => this.callback(item, "onSelect", [menu.owner, item])),
-          );
-        },
-      })),
-    };
-  }
-
-  /** Stopped for good, or to be once its frame has run (fscommand's "quit"). */
-  get stopped(): boolean {
-    return this.halted || this.stopNext;
-  }
-
-  /**
-   * LocalConnection may enter this VM from AS3, outside its own frame's
-   * script budget. What the call queued runs after it, as a frame's
-   * script a gotoAndStop in a handler enters runs before the next frame in
-   * adl and Flash Player 32; for an unloaded movie that is its removed
-   * clips' unloads at most. `after` runs where the method ends without a
-   * throw, as a part of its call.
-   */
-  localInvoke(
-    o: avm1.Avm1Object,
-    name: string,
-    args: Value[],
-    fallback: Value = undefined,
-    after?: () => void,
-  ): Value {
-    const cx =
-      this.movieRoot === null || this.halted || this.muted
-        ? null
-        : this.activationOf(this.movieRoot);
-    if (cx === null) {
-      return undefined;
-    }
-
-    let result: Value;
-    this.timers.begin();
-    try {
-      this.unqueued(() =>
-        this.rt.call(cx, () => {
-          const method = avm1.get(o, name, this.version, o, false);
-          result =
-            method instanceof avm1.Avm1Function
-              ? avm1.invoke(method, o, args, this.version, avm1.methodDepth(this.version))
-              : fallback;
-          after?.();
-        }),
-      );
-      this.rt.shared.called(o, name, args);
-      this.queue.run();
-    } finally {
-      this.timers.end();
-    }
-
-    return result;
-  }
-
-  /** LoadVars.send's page, as getURL's opens it. */
-  navigate(url: string, window: string, form: avm1.UrlForm): void {
-    this.host.navigate?.(url, window, form);
-  }
-
-  /**
-   * Between frames: what the network has answered since delivered, its
-   * callbacks run and what they queued, as Flash's come between frames.
-   */
-  network(): void {
-    // A SWF stopped for good takes nothing more: its loads and connections end.
-    if (this.halted) {
-      this.fileLifetime.abort();
-      this.net.destroy();
-      this.localConnections.destroy(this);
-      return;
-    }
-
-    if (!this.loaded) {
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      if (this.netDelivered()) {
-        this.queue.run();
-      }
-    } finally {
-      this.timers.end();
-    }
-  }
-
-  /**
-   * The debug projector's warning of `value`, thrown and caught by
-   * nothing: its text as the SWF's version converts it, "undefined" or
-   * "" for undefined; where its toString throws, what trace writes then,
-   * and the throw goes on to be told next (Flash Player 32).
-   */
-  private warnUncaught(print: (line: string) => void, value: avm1.Value): void {
-    let text: string;
-    try {
-      text = this.rt.version(this.swfVersion).toString(value);
-    } catch (error) {
-      if (error instanceof avm1.Avm1Throw) {
-        print(
-          `Warning: Uncaught exception, [type ${value instanceof avm1.Avm1Function ? "Function" : "Object"}]`,
-        );
-      }
-
-      throw error;
-    }
-
-    print(`Warning: Uncaught exception, ${text}`);
-  }
-
-  /**
-   * The network's answers since the last frame delivered, each in the
-   * root's activation as a callback runs, so that a setter or watcher it
-   * sets off that throws or runs out of time ends that one alone, and an
-   * error of the player's own goes to onUncaught and the rest go on:
-   * whether there were any.
-   */
-  private netDelivered(): boolean {
-    const ready = this.net.take();
-    const cx = this.movieRoot === null ? null : this.activationOf(this.movieRoot);
-    for (const { event } of ready) {
-      if (this.halted || cx === null) {
-        break;
-      }
-
-      try {
-        this.rt.call(cx, event);
-      } catch (error) {
-        this.onUncaught(error);
-      }
-    }
-
-    return ready.length > 0;
-  }
-
-  /**
-   * loadVariables and loadVariablesNum: the variables at `url` set on
-   * `clip`, or on what is at its path by then, between frames, then a
-   * clip's onData and its data event, as Ruffle's load_form_into_object
-   * has them. A main SWF up to 5 reads the text as Windows-1252, a later
-   * one as XML's and LoadVars' loads do; from 6 it asks nothing for an
-   * empty URL, but into a level (Flash Player 32).
-   */
-  loadVariables(clip: DisplayObject, url: string, form: avm1.UrlForm | null): void {
-    // Nothing loads into the root of a movie an AS3 Loader holds (Flash Player 32).
-    if (this.hosted && clip === this.root) {
-      return;
-    }
-
-    if (url === "" && this.version > 5 && this.levelOf(clip) === null) {
-      return;
-    }
-
-    const request =
-      form === null
-        ? { url, method: "GET" as const, headers: [], body: null }
-        : formRequest(url, form.method, form.vars);
-    const to = this.loads.destination(clip);
-    this.net.fetch(request, (result) => {
-      const into = this.loads.find(to);
-      const face = into?.avm1 ?? null;
-      if (result.bytes === null || into === null || face === null) {
-        return;
-      }
-
-      const v = this.swfVersion;
-      const text =
-        v <= 5 && !this.hosted
-          ? textFor(windows1252Decoder().decode(untilZero(result.bytes)), v)
-          : loadedText(result.bytes, v, this.hosted);
-      for (const [name, value] of parseForm(text, v)) {
-        avm1.set(face, name, value, v);
-      }
-
-      if (into instanceof MovieClip) {
-        if (this.handlers.has(into, ON_DATA)) {
-          this.queue.enqueue(NORMAL, new Queued(METHOD, into, null, 0, 0, false, "onData"));
-        }
-
-        this.dispatch(into, ClipEvent.data, false);
-      }
-    });
-  }
-
-  /**
-   * loadMovie and loadMovieNum: the SWF or image at `url` into a clip, or
-   * into a level, which the load makes where there is none; an empty URL
-   * unloads what is there.
-   */
-  loadMovie(into: DisplayObject | number, url: string, form: avm1.UrlForm | null): void {
-    this.loads.loadMovie(into, url, form);
-  }
-
-  /**
-   * MovieClipLoader.loadClip: the SWF or image at `url` into `target`,
-   * `loader`'s listeners told of it; false for a target that is no clip.
-   */
-  loadClip(loader: avm1.Avm1Object, target: DisplayObject, url: string): boolean {
-    return this.loads.loadClip(loader, target, url);
-  }
-
-  /** unloadMovie: what `d` shows unloaded and it left empty (loads.ts). */
-  unloadMovie(d: DisplayObject): void {
-    this.loads.unloadMovie(d);
-  }
-
-  /** A frame's actions have run, or a button event's: what they asked of loads and unloads goes (loads.ts). */
-  actionsRan(): void {
-    this.loads.actionsRan();
-  }
-
-  /** Level `n`'s clip, null where there is none. */
-  level(n: number): MovieClip | null {
-    return this.levels.get(n) ?? null;
-  }
-
-  /** Whether an AS3 Loader holds this movie, which then has no levels of its own but its root. */
-  get hosted(): boolean {
-    return !this.standalone;
-  }
-
-  /**
-   * The clip `_levelN` names: none in a movie an AS3 Loader holds, whose
-   * root is `_root` alone, as Flash Player 32 has `_level0` undefined there.
-   */
-  namedLevel(n: number): MovieClip | null {
-    return this.standalone ? this.level(n) : null;
-  }
-
-  /** Level `n`'s clip, an empty one made where there is none. */
-  levelToLoad(n: number): MovieClip {
-    return this.levels.get(n) ?? this.makeLevel(n);
-  }
-
-  /**
-   * The bytes of the SWF `d` is of that have come, and in all: its size, or
-   * a load's so far, 0 where getBytesTotal gives -1 as none have.
-   */
-  progressOf(d: DisplayObject): [loaded: number, total: number] {
-    const swf = this.swfOf(d);
-    return swf.loading
-      ? [swf.loading.loaded, Math.max(0, swf.loading.total)]
-      : [swf.size, swf.size];
-  }
-
-  /**
-   * A level of an empty clip, the main SWF's, on the stage at depth `n`,
-   * above those below it, as a load into a level makes one before what it
-   * loads arrives (Ruffle's get_or_create_level).
-   */
-  private makeLevel(n: number): MovieClip {
-    const clip = new MovieClip(EMPTY_TIMELINE, this.root.library);
-    // A root as the main SWF's is: what is in it takes the pointer, and shape tests meet it.
-    clip.avm1Root = true;
-    this.levels.set(n, clip);
-    this.levelNumbers.set(clip, n);
-    parentage.changes++;
-    this.root.parent?.placeAtDepth(clip, n);
-    this.made(clip);
-    // It plays among the clips from its load's answer (fill), when Flash makes the level.
-    this.clips.pop();
-    return clip;
-  }
-
-  /**
-   * `target` made to show `swf`, as Flash keeps a clip a load fills: what
-   * it showed taken off, references to it kept by their paths, and its
-   * timeline the SWF's root's, before its first frame, which it enters as
-   * the next frame plays; one without a library shows nothing. It is the
-   * newest clip then, whose events come before the others', emptied by an
-   * unload too, but a level's keeps its place among them (Flash Player 32).
-   * What a script makes in it is of `library`'s SWF.
-   */
-  fill(
-    target: MovieClip,
-    swf: Avm1Swf,
-    frames = EMPTY_TIMELINE,
-    library = swf.library ?? target.library,
-  ): void {
-    // What it showed goes: a loaded movie's sounds with it. An arrival fills the clip twice,
-    // empty first, and the empty movie, or a clip never loaded into, has no sounds of its own.
-    if (this.contents.get(target)?.library) {
-      stopMoviesSounds(this.sounds, target);
-    }
-
-    this.capture.removed(target);
-    for (const child of target.children) {
-      this.markPaths(child);
-      target.library.sounds?.removed(child);
-    }
-
-    this.rt.shared.removals++;
-    target.replaceTimeline(swf.library?.root ?? frames, library);
-
-    // Level 0's SWF is the main one, whose version and size the movie gives; the frame rate
-    // stays the first's.
-    if (target === this.root) {
-      this.main = swf;
-      if (swf.library !== null) {
-        this.swfVersion = swf.version;
-        this.swfLength = swf.length;
-      }
-
-      this.external.realmsChanged();
-    }
-
-    this.contents.set(target, swf);
-    swf.root = target;
-    target.avm1Entry = ++this.entryCount;
-    const native = nativeOf(target);
-    if (native !== null) {
-      native.loaded = false;
-      native.unloaded = false;
-      native.pending = false;
-    }
-
-    if (target.totalFrames > 0) {
-      this.filled.push(target);
-    }
-
-    const at = this.clips.lastIndexOf(target);
-    if (at < 0) {
-      this.clips.push(target);
-    } else if (this.levelOf(target) === null) {
-      this.clips.splice(at, 1);
-      this.clips.push(target);
-    }
-  }
-
-  /**
-   * `target` unloaded, before it shows another movie or none: its
-   * children's unload events and its own run, and then all scripts gave it
-   * goes, whatever its attributes, its registered class too, as Flash
-   * Player 32 empties a clip: a function saved from what it showed finds
-   * nothing on it. False where an unload event removed it.
-   */
-  empty(target: MovieClip): boolean {
-    this.unload(target);
-    this.queue.run();
-    if (this.removed(target)) {
-      return false;
-    }
-
-    const face = target.avm1;
-    if (face !== null) {
-      for (const p of face.ownProperties()) {
-        face.remove(p);
-      }
-
-      face.handlers = 0;
-      if (face.display !== null) {
-        face.display.remembered = 0;
-      }
-
-      const proto = this.builtinsOf(this.swfOf(target)).clipPrototype();
-      face.define("__proto__", proto, avm1.DONT_ENUM | avm1.DONT_DELETE);
-      const watchers = face.watchers;
-      if (watchers !== null) {
-        watchers.length = 0;
-        watchers.changed?.(null);
-      }
-    }
-
-    this.clearEffects(target);
-    return true;
-  }
-
-  /**
-   * `target`'s object given the prototype of the clips of `swf`, which a
-   * load has filled it with, in place of the one it got as it was emptied
-   * (Flash Player 32), where the two sets of builtins differ and no script
-   * has given it another since.
-   */
-  givePrototype(target: MovieClip, swf: Avm1Swf): void {
-    const face = target.avm1;
-    if (face === null || this.sets.length === 1) {
-      return;
-    }
-
-    const given = face.exact("__proto__")?.value;
-    if (this.sets.some((set) => set.late !== swf.late && set.clipPrototype() === given)) {
-      const proto = this.builtinsOf(swf).clipPrototype();
-      face.define("__proto__", proto, avm1.DONT_ENUM | avm1.DONT_DELETE);
-      face.watchers?.changed?.(null);
-    }
-  }
-
-  /**
-   * What `target` was drawn with taken off, whether a script or its place
-   * gave it, as Flash Player 32 and adl empty a clip for a load, before its
-   * onLoadStart, or for an unload; one hidden shows again, and one that was
-   * masked or a mask is neither. Its place and colour stay, and so do its
-   * filters and cacheAsBitmap where the SWF it is placed in is of version 9
-   * or later, but no level's. What a script gives it from then on outlives
-   * the load.
-   */
-  private clearEffects(target: MovieClip): void {
-    target.scrollRect = null;
-    if (target.scroll !== null) {
-      target.scroll = null;
-      target.invalidate(TRANSFORM);
-    }
-
-    target.setBlendMode("normal");
-    target.unmask();
-    if (!target.visible) {
-      target.setVisible(true);
-    }
-
-    // A level is placed in no SWF.
-    const parent = this.levelNumbers.has(target) ? null : target.parent;
-    if (parent === null || this.swfOf(parent).version < 9) {
-      target.filters = [];
-      target.setCachedAsBitmap(false);
-    }
-
-    const native = nativeOf(target);
-    if (native !== null) {
-      native.scrollRect = NO_SCROLL;
-      native.focusRect = null;
-    }
-  }
-
-  /** An activation of code on `d`, as a frame's block has: `swf`'s, by default that of the SWF `d` is in. */
-  activationOf(d: DisplayObject, pool: Value[] = [], swf?: Avm1Swf): avm1.Activation | null {
-    const face = d.avm1;
-    if (face === null) {
-      return null;
-    }
-
-    // Where there is one set of builtins, no clip is asked for its SWF.
-    const { realm } = this.sets.length === 1 ? this.sets[0] : this.builtinsOf(swf ?? this.swfOf(d));
-    return this.rt.activation(this.st, pool, d, face, this.host, realm);
-  }
-
-  /** A display object about to leave the display list: its unload, and where it and what is in it are. */
-  private removing(d: DisplayObject): void {
-    const focused = this.focusTracker.focusedObject;
-    if (focused !== null && (focused === d || under(focused, d))) {
-      this.focus(null);
-    }
-
-    this.markPaths(d);
-    this.unload(d);
-  }
-
-  /** The host's renderer for BitmapData.draw and printing. */
-  get drawer(): Drawer | null {
-    return this.drawing.drawer;
-  }
-
-  set drawer(value: Drawer | null) {
-    this.drawing.drawer = value;
-  }
-
-  /** The one focus of the AS3 host that loaded the movie, which its focus moves (input/avm1.ts). */
-  focusHost: FocusHost | null = null;
-
   /**
    * The bitmap `name` finds from the running code (Avm1Swf.lookup), as a new
    * transparent store, as loadBitmap makes one. An import's name is no
@@ -2517,8 +786,100 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.root?.parent ?? null;
   }
 
+  textChanged(field: TextObject): void {
+    this.bindings.textChanged(field);
+  }
+
+  variableChanged(field: TextObject): void {
+    this.bindings.variableChanged(field);
+  }
+
+  propertyChanged(d: DisplayObject, name: string, value: avm1.Value, version: number): void {
+    this.bindings.propertyChanged(d, name, value, version);
+  }
+
+  /**
+   * loadMovie and loadMovieNum: the SWF or image at `url` into a clip, or
+   * into a level, which the load makes where there is none; an empty URL
+   * unloads what is there.
+   */
+  loadMovie(into: DisplayObject | number, url: string, form: avm1.UrlForm | null): void {
+    this.loads.loadMovie(into, url, form);
+  }
+
+  /**
+   * MovieClipLoader.loadClip: the SWF or image at `url` into `target`,
+   * `loader`'s listeners told of it; false for a target that is no clip.
+   */
+  loadClip(loader: avm1.Avm1Object, target: DisplayObject, url: string): boolean {
+    return this.loads.loadClip(loader, target, url);
+  }
+
+  /** unloadMovie: what `d` shows unloaded and it left empty (loads.ts). */
+  unloadMovie(d: DisplayObject): void {
+    this.loads.unloadMovie(d);
+  }
+
+  /** loadVariables and loadVariablesNum: the variables at `url` set on `clip` (loads.ts). */
+  loadVariables(clip: DisplayObject, url: string, form: avm1.UrlForm | null): void {
+    this.loads.loadVariables(clip, url, form);
+  }
+
+  /** LoadVars.send's page, as getURL's opens it. */
+  navigate(url: string, window: string, form: avm1.UrlForm): void {
+    this.host.navigate?.(url, window, form);
+  }
+
+  /** An XML document's text, which a message writes it as (globals/XML.ts). */
+  xmlText(o: avm1.Avm1Object, thrown: Thrown): string | null | undefined {
+    return documentText(o, this.swfVersion, thrown);
+  }
+
+  /** The stage resized in noScale: Stage's listeners hear onResize, as an AS3 stage's RESIZE goes. */
+  stageResized(): void {
+    if (this.halted) {
+      return;
+    }
+
+    this.timers.begin();
+    try {
+      for (const { stageFace, broadcastVersion } of this.sets) {
+        this.callbacks.unqueued(() =>
+          this.callbacks.broadcast(stageFace, "onResize", [], broadcastVersion),
+        );
+      }
+
+      this.queue.run();
+    } finally {
+      this.timers.end();
+    }
+  }
+
+  /** The menu a right click on `d` shows, null where none has a menu (menu.ts). */
+  menu(d: DisplayObject | null): ShownMenu | null {
+    return menuFor(this, d);
+  }
+
+  startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {
+    this.pointer?.startDrag(d, lockCenter, bounds);
+  }
+
+  stopDrag(): void {
+    this.pointer?.stopDrag();
+  }
+
   dropTargetOf(d: DisplayObject): DisplayObject | null {
     return this.dropTargets.get(d) ?? null;
+  }
+
+  /** Every key let go, with no event, as the player loses focus (input.ts). */
+  releaseKeys(): void {
+    this.input.releaseKeys();
+  }
+
+  /** Broadcast a pointer's event (input.ts): every clip's clip actions for it, then Mouse's listeners. */
+  clipEvent(event: number): void {
+    this.input.clipEvent(event);
   }
 
   hidden(d: DisplayObject): void {
@@ -2544,12 +905,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.focusTracker.focusable(d);
   }
 
-  private readonly levelNumber = (d: DisplayObject) => this.levelOf(d);
-
-  pathOf(d: DisplayObject): string {
-    return pathOf(d, this.levelNumber, !this.standalone);
-  }
-
   /** What has the focus Selection reads: the host's one focus, where an AS3 host loaded the movie. */
   get current(): DisplayObject | null {
     return this.focusHost !== null ? this.focusHost.current : this.focusTracker.focusedObject;
@@ -2557,7 +912,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The path Selection gives `d`, an object of this movie's, another's or the host's. */
   focusPathOf(d: DisplayObject): string | null {
-    return this.focusHost !== null ? this.focusHost.pathOf(d) : this.pathOf(d);
+    return this.focusHost !== null ? this.focusHost.pathOf(d) : this.levels.pathOf(d);
   }
 
   /** Selection.setFocus(null): no focus in the movie, or, in a host, none anywhere. */
@@ -2570,322 +925,87 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.focusTracker.clear();
   }
 
-  resolve(value: avm1.Value, version: number): DisplayObject | null {
-    const target = this.rt.shared.current?.target as DisplayObject | null | undefined;
-    return targetOf(this, target ?? this.root, value, version);
-  }
-
-  /** `d` leaving the display list: the paths references to it and to what is in it keep. */
-  private markPaths(d: DisplayObject): void {
-    this.capture.removed(d);
-    this.keepPath(d);
-    if (d instanceof MovieClip || d instanceof ButtonObject) {
-      for (let i = 0; i < d.children.length; i++) {
-        this.markPaths(d.children[i]);
-      }
-    }
-  }
-
-  /** What scripts got of `d` and of what is in it by now keeps its path, which a new name of `d`'s changes. */
-  renaming(d: DisplayObject): void {
-    // A level's name is in no path.
-    if (!this.levelNumbers.has(d)) {
-      this.keepGiven(d);
-      // What is at a path is another object from now on (ClipNative.live).
-      parentage.changes++;
-    }
-  }
-
-  private keepGiven(d: DisplayObject): void {
-    if (nativeOf(d)?.given) {
-      this.keepPath(d);
-    }
-
-    if (d instanceof MovieClip || d instanceof ButtonObject) {
-      for (const child of d.children) {
-        this.keepGiven(child);
-      }
-    }
-  }
-
-  /** The path references to `d` find a clip at once it is gone, where they have none yet. */
-  private keepPath(d: DisplayObject): void {
-    const native = nativeOf(d);
-    if (native !== null && native.kept === null) {
-      native.kept = this.pathOf(d);
-    }
-  }
-
-  /** `d` and what is in it unloaded, the children first, each clip's unload dispatched once. */
-  unload(d: DisplayObject): void {
-    // Code running on a clip in it returns after the call that removed it.
-    this.rt.shared.removals++;
-    this.bindings.unloaded(d);
-    if (d instanceof MovieClip && (d === this.movieRoot || this.contents.has(d))) {
-      this.capture.unload(this.swfOf(d));
-    }
-
-    if (d instanceof Container && d.children.length > 0) {
-      for (const child of [...d.children]) {
-        this.unload(child);
-      }
-    }
-
-    const native = nativeOf(d);
-    if (d instanceof MovieClip && native !== null && !native.unloaded) {
-      native.unloaded = true;
-      if (!this.direct || this.queue.running) {
-        this.dispatch(d, ClipEvent.unload);
-      }
-    }
-  }
-
-  /**
-   * Whether `d`, being removed, stays until what removes it has run: a clip
-   * with an unload handler, a clip event's or, from SWF 6, an onUnload
-   * anywhere on its object, or one with such a clip in it, as Flash keeps
-   * it to run them. Its unload and theirs come now, but where a callback the
-   * queue did not call removes it (unqueued).
-   */
-  private keeps(d: DisplayObject): boolean {
-    if (this.swfOf(d).version < 5 || nativeOf(d)?.pending || !this.delays(d)) {
-      return false;
-    }
-
-    const mark = (o: DisplayObject) => {
-      const native = nativeOf(o);
-      if (native !== null) {
-        native.pending = true;
-      }
-
-      if (o instanceof Container) {
-        for (const child of o.children) {
-          mark(child);
-        }
-      }
-    };
-    mark(d);
-    this.unload(d);
-    this.pending.push(d);
-    return true;
-  }
-
   /**
    * Whether a clip of the movie has an unload handler: Flash Player 32 lets
    * a movie with one go whole once unloaded, and keeps one without listening.
    */
   hasUnloadHandler(): boolean {
-    return this.movieRoot !== null && this.swfVersion >= 5 && this.delays(this.movieRoot);
+    return this.movieRoot !== null && this.swfVersion >= 5 && this.removals.delays(this.movieRoot);
   }
 
-  /** Whether `d` or a clip in it has an unload handler, or the page's listener for one (listeners.ts). */
-  delays(d: DisplayObject): boolean {
-    const native = nativeOf(d);
-    if (d instanceof MovieClip && native !== null) {
-      if (native.handlers?.some((h) => h.events & ClipEvent.unload)) {
-        return true;
-      }
-
-      if (this.methodVersion(d) >= 6 && this.handlers.has(d, ON_UNLOAD)) {
-        return true;
-      }
-    }
-
-    return (
-      d instanceof Container &&
-      d.children.length > 0 &&
-      d.children.some((child) => this.delays(child))
-    );
-  }
-
-  /** The clips kept for their unload handlers go, but the first `kept` of them. */
-  private dropPending(kept = 0): void {
-    if (this.pending.length <= kept) {
+  /**
+   * The movie unloaded from the AS3 Loader that held it: its clips' unload
+   * handlers, the children's first, run now, as Flash Player 32 runs them
+   * for a movie unloaded after its frame has played.
+   */
+  runUnloadHandlers(): void {
+    if (this.movieRoot === null || this.halted) {
       return;
     }
 
-    for (const d of this.pending.splice(kept)) {
-      const parent = d.parent;
-      if (parent instanceof Container) {
-        this.markPaths(d);
-        this.rt.shared.removals++;
-        parent.removeChild(d);
-        parent.library?.sounds?.removed(d);
-      }
-    }
-  }
-
-  /** A clip entered a frame: its load on its first; the root's frames have their exports, inits, limits and stops. */
-  private entered(clip: MovieClip, frame: number): void {
-    clip.avm1Entry = ++this.entryCount;
-    const native = nativeOf(clip);
-    if (native !== null && !native.loaded) {
-      native.loaded = true;
-      // The main movie's root gets its load once its first frame's actions run (`startScripts`).
-      if (clip !== this.movieRoot) {
-        this.dispatch(clip, ClipEvent.load);
-      }
-    }
-
-    const swf = this.swfOf(clip);
-    if (clip !== swf.root) {
-      return;
-    }
-
-    const actions = swf.frames.get(frame);
-    if (actions === undefined) {
-      return;
-    }
-
-    if (actions.stop === "place") {
-      this.halted = true;
-      return;
-    }
-
-    if (actions.limits !== null) {
-      [this.rt.maxRecursion, this.rt.scriptTimeout] = actions.limits;
-    }
-
-    this.frameDefinitions(clip, swf, frame);
-
-    if (actions.stop === "construct") {
-      this.queue.enqueue(CONSTRUCT, new Queued(HALT, clip));
-    }
-
-    this.stopNext ||= actions.stop === "enterFrame";
-  }
-
-  /** A skipped root frame still registers its exports and queues its #initclip (adl). */
-  private frameDefinitions(clip: MovieClip, swf: Avm1Swf, frame: number): void {
-    const actions = swf.frames.get(frame);
-    if (actions !== undefined) {
-      swf.name(actions);
-      this.queueInits(clip, swf, actions);
-    }
-  }
-
-  /** A root frame's #initclip queued on `clip`, each sprite's once. */
-  private queueInits(clip: MovieClip, swf: Avm1Swf, { inits }: RootFrame): void {
-    for (const { sprite, block } of inits) {
-      if (!swf.initialized.has(sprite)) {
-        swf.initialized.add(sprite);
-        this.queue.enqueue(INIT, new Queued(BLOCK, clip, swf, block));
-      }
+    this.timers.begin();
+    try {
+      this.removals.unload(this.movieRoot);
+      this.queue.run();
+    } finally {
+      this.timers.end();
     }
   }
 
   /**
-   * An event of `clip`'s: from SWF 5 its clip actions for it queued, an
-   * initialize's among the initializations, and from SWF 6 the AS2
-   * method it calls after them. One whose place's clip actions Flash
-   * cannot read stops the SWF instead.
+   * Unloaded with an unload handler while its sends wait: it stops, its
+   * connections close, their names free from the next frame, and it stays
+   * only to have its sends delivered, whose onStatus it no longer hears, as
+   * Flash delivers what an onUnload sends and tells it nothing (adl and the
+   * projector).
    */
-  dispatch(clip: MovieClip, event: number, methods = true): void {
-    const native = nativeOf(clip);
-    // Its clip actions are the SWF's that placed it, whatever a load put in it since.
-    if (native === null || (native.swf ?? this.swfOf(clip)).version < 5) {
-      return;
-    }
+  closeForSends(): void {
+    this.stop();
+    this.localConnections.destroy(this);
+    this.localMessages.mute();
+  }
 
-    if (native.corrupt & event) {
-      this.halted = true;
-      return;
-    }
-
-    const unload = event === ClipEvent.unload;
-    for (const h of native.handlers ?? NO_HANDLERS) {
-      if (h.events & event) {
-        this.queue.enqueue(
-          event === ClipEvent.initialize ? INITIALIZE : NORMAL,
-          new Queued(BLOCK, clip, native.swf, h.block, 0, unload),
-        );
-      }
-    }
-
-    if (methods) {
-      this.method(clip, event, unload);
-    }
+  /** Its LocalConnection sends not yet delivered. */
+  get localPending(): number {
+    return this.localMessages.pending;
   }
 
   /**
-   * The version that decides whether a clip's AS2 event methods run: the
-   * SWF it shows (Ruffle's movie version), but where a load left an image,
-   * the error state or nothing, which have none, the SWF that made it.
+   * Its Loader's content let go of: it stops as destroyed, but its
+   * LocalConnections stay connected and take messages, and its code stays
+   * to answer them, until it closes them or is destroyed. Flash Player 32
+   * and adl keep an unloaded movie's connections so, even after
+   * unloadAndStop and a collection: the name cannot be connected to again.
    */
-  methodVersion(clip: DisplayObject): number {
-    const shown = this.swfOf(clip);
-    const made = nativeOf(clip)?.swf ?? null;
-    return shown.library === null && made !== null ? made.version : shown.version;
+  unloadFromLoader(): void {
+    this.stop();
   }
 
-  /**
-   * From SWF 6, the AS2 method of `event` on `clip`'s object, queued where
-   * the clip has one as the event comes: one that an earlier clip's gives
-   * it first runs at the next event, while one put in another's place runs
-   * at once, a prototype's in the place of its own deleted among them. The
-   * load of a movie, a loaded one's too, or of a clip with clip actions is
-   * looked up as it runs instead, by its version's case (Flash Player 32).
-   */
-  method(clip: DisplayObject, event: number, unload: boolean): void {
-    const asked = METHODS.get(event);
-    if (
-      asked !== undefined &&
-      this.methodVersion(clip) >= 6 &&
-      (event === ClipEvent.load || this.handlers.has(clip, asked))
-    ) {
-      this.queue.enqueue(NORMAL, new Queued(METHOD, clip, null, 0, 0, unload, asked.names[0]));
+  /** The player gone: SharedObject writes what its scripts changed, as Flash did as a SWF closed. */
+  destroy(closeAudio = true): void {
+    this.destroyed = true;
+    // A page callback can destroy the player while its frame actions
+    // are still draining. No subsequent action may enter this VM.
+    this.rt.disabled = true;
+    this.code.releaseAll();
+    this.localConnections.destroy(this);
+    this.stop();
+    if (closeAudio) {
+      this.audio?.close?.();
     }
   }
 
-  /**
-   * The load events of the clips that loads filled since the last frame, in
-   * the order they came, before any clip's enterFrame (Flash Player 32).
-   */
-  private filledLoad(): void {
-    for (const clip of this.filled) {
-      const native = nativeOf(clip);
-      if (
-        native !== null &&
-        !native.loaded &&
-        clip.totalFrames > 0 &&
-        clip !== this.movieRoot &&
-        !this.removed(clip)
-      ) {
-        native.loaded = true;
-        this.dispatch(clip, ClipEvent.load);
-      }
-    }
-
-    this.filled.length = 0;
+  private stop(): void {
+    this.fileLifetime.abort();
+    this.capture.destroy();
+    this.net.destroy();
+    this.saveSharedObjects();
+    stopTimelineSounds(this.sounds);
   }
 
-  /** A clip's enterFrame, which most have nothing for. */
-  private enterFrame(clip: MovieClip): void {
-    if (this.handlers.entersFrame(clip)) {
-      this.dispatch(clip, ClipEvent.enterFrame);
-    }
-  }
-
-  startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {
-    this.pointer?.startDrag(d, lockCenter, bounds);
-  }
-
-  stopDrag(): void {
-    this.pointer?.stopDrag();
-  }
-
-  /** Every key let go, with no event, as the player loses focus (input.ts). */
-  releaseKeys(): void {
-    this.input.releaseKeys();
-  }
-
-  /** Broadcast a pointer's event (input.ts): every clip's clip actions for it, then Mouse's listeners. */
-  clipEvent(event: number): void {
-    this.input.clipEvent(event);
-  }
-
-  /** A DoAction tag a clip's frame reached: its blocks wait for the queue. */
-  private queueTag(clip: MovieClip, tag: number): void {
-    this.queue.enqueue(NORMAL, new Queued(FRAME, clip, this.swfOf(clip), tag, clip.avm1Entry));
+  /** SharedObject writes what its scripts changed, as Flash did as a SWF closed: the page may be going. */
+  saveSharedObjects(): void {
+    // By the rules of the later set, which tells names apart that differ in case.
+    this.sharedObjects.flush(this.sets[0]?.version ?? this.swfVersion);
   }
 }

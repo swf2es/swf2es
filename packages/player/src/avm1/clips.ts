@@ -20,18 +20,12 @@ import {
 } from "../display/display.js";
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative, give, nativeOf } from "./clip-native.js";
+import { DEPTH_BIAS, MAX_DEPTH, maxRemoveDepth } from "./depths.js";
 import { duplicateDrawing } from "./globals/drawing.js";
-import { ClipNative, DEPTH_BIAS, give, MAX_DEPTH, nativeOf } from "./globals/MovieClip.js";
 import { ON_CONSTRUCT, ON_LOAD } from "./handlers.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
 import { NO_HANDLERS } from "./swf.js";
-
-/**
- * The timeline depth from which removeMovieClip in code of `version`
- * removes nothing: a script's 1048576 up to SWF 8, 2130690032 from 9
- * (Flash 32; the corpus's remove_movie_clip is a SWF 15).
- */
-const maxRemoveDepth = (version: number) => (version < 9 ? 1048576 + DEPTH_BIAS : 2130706416);
 
 /** The blocks of a clip's construct events. */
 export function constructBlocks(native: ClipNative): number[] {
@@ -120,7 +114,7 @@ export class ScriptClips {
     depth: number,
     init: avm1.Avm1Object | null,
   ): DisplayObject | null {
-    const parent = this.movie.levelOf(d) !== null ? null : d.parent;
+    const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     if (!(parent instanceof MovieClip) || this.movie.removed(d) || depth < 0 || depth > MAX_DEPTH) {
       return null;
     }
@@ -173,7 +167,7 @@ export class ScriptClips {
    * code of `version` removes from (a timeline's clip swapped there too).
    */
   remove(d: DisplayObject, version: number): void {
-    const parent = this.movie.levelOf(d) !== null ? null : d.parent;
+    const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     const depth = d.depth;
     if (
       !(parent instanceof Container) ||
@@ -212,7 +206,7 @@ export class ScriptClips {
       if (character !== null) {
         construct(child, character, parent.library);
       } else {
-        this.movie.made(child);
+        this.movie.faces.made(child);
         if (child instanceof MovieClip) {
           child.enterFirstFrame();
         }
@@ -296,7 +290,7 @@ export class ScriptClips {
       this.construct(clip, face, constr);
     } finally {
       if (!native.acts && movie.handlers.has(clip, ON_LOAD)) {
-        movie.method(clip, ClipEvent.load, false);
+        movie.events.method(clip, ClipEvent.load, false);
       }
     }
   }
