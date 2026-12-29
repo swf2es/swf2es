@@ -7,10 +7,10 @@
 // straight colour, truncated; the blurs, glows, shadows, bevels,
 // convolutions and displacement maps by the render module.
 
-import { transferRows } from "@swf2es/native/render";
+import { over, transferRows } from "@swf2es/native/render";
 import type { Filter } from "../display/filters.js";
 import { ramp } from "../display/gradients.js";
-import { type BitmapStore, over } from "./bitmap.js";
+import type { BitmapStore } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
 import { histogram } from "./ops.js";
 import { EDGE_LIMIT, NAN_EDGE, nearest, type PixelRect } from "./pixel-rect.js";

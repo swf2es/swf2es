@@ -28,7 +28,7 @@
 import type { Codegen } from "@swf2es/codegen";
 import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
-import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
 import {
   decodeAtUse,
   type ImageDecode,
@@ -36,6 +36,7 @@ import {
   imageDecoder,
 } from "../bitmap/images.js";
 import { JpegXrThreads } from "../bitmap/jpegxr.js";
+import { symbolStore } from "../bitmap/symbol-stores.js";
 import type { HostClock } from "../clock.js";
 import {
   BitmapObject,

@@ -13,9 +13,10 @@ import {
   DRAW_SOURCE_OPAQUE,
   DRAW_TRANSFORM,
   type DrawResult,
+  over,
   transferRows,
 } from "@swf2es/native/render";
-import { type BitmapStore, over } from "./bitmap.js";
+import type { BitmapStore } from "./bitmap.js";
 import { type PreparedColorTransform, prepareColorTransform, transformed } from "./draw-color.js";
 import { DrawGrid } from "./draw-grid.js";
 import type { WriteOrder } from "./draw-row.js";

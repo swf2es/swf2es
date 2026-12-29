@@ -15,7 +15,7 @@ import {
   SHADER,
   type TextureHandle,
 } from "@swf2es/render";
-import { type BitmapStore, rgbaOf } from "../bitmap/bitmap.js";
+import type { BitmapStore } from "../bitmap/bitmap.js";
 import {
   blurBox,
   channelWeights,
@@ -28,6 +28,7 @@ import {
   paddedDistance,
 } from "../bitmap/filters.js";
 import type { ShaderImage } from "../bitmap/pixel-bender.js";
+import { rgbaOf } from "../bitmap/pixel-format.js";
 import { type BitmapEdges, NO_EDGES } from "../display/bitmap-edges.js";
 import { emptyKernel, type Filter as FilterRecord, filterOffset } from "../display/filters.js";
 import { type Box, castsFar } from "./cast-cover.js";

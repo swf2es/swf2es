@@ -1,6 +1,6 @@
 // What a character makes: the display object a timeline places for it,
 // and its bringing to life once placed.
-import { symbolStore } from "../bitmap/bitmap.js";
+import { symbolStore } from "../bitmap/symbol-stores.js";
 import { BitmapObject } from "./bitmapobject.js";
 import { ButtonObject, buttonStates } from "./buttonobject.js";
 import type { DisplayObject } from "./displayobject.js";

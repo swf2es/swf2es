@@ -7,14 +7,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import {
-  argbOf,
-  BitmapStore,
-  noticesRead,
-  premultiply,
-  readColor,
-  unmultiply,
-} from "../../../../packages/player/dist/bitmap/bitmap.js";
+import { BitmapStore, noticesRead } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import { drawBitmap } from "../../../../packages/player/dist/bitmap/composite.js";
 import {
   colorBounds,
@@ -28,6 +21,12 @@ import {
   scroll,
   threshold,
 } from "../../../../packages/player/dist/bitmap/ops.js";
+import {
+  argbOf,
+  premultiply,
+  readColor,
+  unmultiply,
+} from "../../../../packages/player/dist/bitmap/pixel-format.js";
 import { BitmapObject } from "../../../../packages/player/dist/display/display.js";
 import { type Affine, referenceDraw, storeOf } from "./draw-reference.ts";
 

@@ -11,7 +11,7 @@ import {
   tags,
 } from "@swf2es/format";
 import type { avm2 } from "@swf2es/runtime";
-import { symbolStore } from "../bitmap/bitmap.js";
+import { symbolStore } from "../bitmap/symbol-stores.js";
 import {
   BitmapObject,
   ButtonObject,

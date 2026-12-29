@@ -2,8 +2,9 @@
 // (bitmap.ts). Most work on unmultiplied ARGB. Some, such as threshold,
 // compare the stored pixels directly, as Flash's traces under adl show.
 import type { CopyOp } from "@swf2es/native/render";
-import { type BitmapStore, premultiply, readColor } from "./bitmap.js";
+import type { BitmapStore } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
+import { premultiply, readColor } from "./pixel-format.js";
 import type { PixelRect } from "./pixel-rect.js";
 import { perlinSetup } from "./turbulence.js";
 

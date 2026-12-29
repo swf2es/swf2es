@@ -3,7 +3,7 @@
 // ArgumentError 2015 for a size it refuses and for a store disposed.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import { BitmapStore, symbolStore } from "../../../bitmap/bitmap.js";
+import { BitmapStore } from "../../../bitmap/bitmap.js";
 import { type Affine, type BitmapQuality, drawBitmap } from "../../../bitmap/composite.js";
 import {
   drawBitmapBackground,
@@ -41,6 +41,7 @@ import {
 import { shaderFilter } from "../../../bitmap/pixel-bender.js";
 import { type PixelRect, pixelRect, spanRect } from "../../../bitmap/pixel-rect.js";
 import { encodePng } from "../../../bitmap/png.js";
+import { symbolStore } from "../../../bitmap/symbol-stores.js";
 import type { BitmapObject } from "../../../display/bitmapobject.js";
 import type { Filter } from "../../../display/filters.js";
 import { pictureTaken } from "../../../display/picture.js";
