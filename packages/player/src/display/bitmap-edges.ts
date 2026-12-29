@@ -2,7 +2,7 @@
 // layer may be cut to, for the renderer's filters (scene/filter-layers.ts).
 import { bounds, placedRect } from "./bounds.js";
 import { Container, type DisplayObject, pickWork, ShapeObject } from "./display.js";
-import type { Rect } from "./geometry.js";
+import { type Rect, sizeOf } from "./geometry.js";
 import { ownBounds } from "./own-bounds.js";
 
 /**
@@ -181,16 +181,9 @@ function gatherEdges(
   tx: number,
   ty: number,
 ): void {
-  const scroll = o.scroll;
-  if (scroll) {
+  if (o.scroll) {
     // Its scroll's size at its origin, as measure has it, of no Shape.
-    const r = {
-      xMin: 0,
-      yMin: 0,
-      xMax: scroll.xMax - scroll.xMin,
-      yMax: scroll.yMax - scroll.yMin,
-    };
-    addEdges(r, a, b, c, d, tx, ty, false);
+    addEdges(sizeOf(o.scroll), a, b, c, d, tx, ty, false);
     return;
   }
 
