@@ -69,10 +69,11 @@ function moduleMounts(): Map<string, string> {
   const dist = (specifier: string, from = here) => join(packageRoot(specifier, from), "dist");
   const player = join(dist("@swf2es/player"), "index.js");
   const format = join(dist("@swf2es/format"), "index.js");
+  const web = join(dist("@swf2es/web"), "index.js");
   return new Map([
     ["native", dist("@swf2es/native/compress", format)],
     ["format", dist("@swf2es/format")],
-    ["context3d", dist("@swf2es/context3d/webgl")],
+    ["context3d", dist("@swf2es/context3d/webgl", web)],
     ["codegen", dist("@swf2es/codegen")],
     ["runtime", dist("@swf2es/runtime", player)],
     ["render", dist("@swf2es/render", player)],

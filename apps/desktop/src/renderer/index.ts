@@ -230,21 +230,8 @@ configure({
   apiVersion: state.apiVersion,
   interpolate: state.interpolate,
   bitmapResolution: state.bitmapResolution,
-  // The WebGL2 backend loads when a SWF first asks for a context, so that one that never does
-  // starts without waiting for it. Off is said, as a page has Stage3D unless it does.
-  stage3D: state.stage3D && {
-    load: () =>
-      import("./stage3d.js").then(
-        (backend) => backend.createStage3D,
-        (error) => {
-          console.warn(
-            "swf2es: Stage3D backend could not be loaded; Context3D unavailable.",
-            error,
-          );
-          throw error;
-        },
-      ),
-  },
+  // Off is said, as a page has Stage3D unless it does.
+  stage3D: state.stage3D,
 });
 
 fitMovie ??= state.fitMovie;
