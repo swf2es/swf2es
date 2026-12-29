@@ -145,6 +145,101 @@ test("two sprites that are each other's hitArea are each hit where the other dra
   equal(at(stage, 390, 290), stage);
 });
 
+test("what clips a sprite clips its hitArea for it, and what holds the area by its scrolls alone", () => {
+  // Each as Flash Player 32's projector picks it, by the mouse over its window: whether the
+  // sprite is hit within a mask or a scroll of the area's left half, and right of it.
+  const half = { xMin: 0, yMin: 0, xMax: 20, yMax: 35 };
+  type Laid = Record<"root" | "owner" | "held" | "area" | "holder" | "mask", Container>;
+  const cases: [string, [boolean, boolean], (laid: Laid) => void][] = [
+    ["nothing", [true, true], () => {}],
+    ["a mask on the sprite", [true, false], (o) => o.owner.setMask(o.mask)],
+    ["a mask on what holds the sprite", [true, false], (o) => o.held.setMask(o.mask)],
+    ["a mask that draws nothing", [false, false], (o) => o.owner.setMask(new Container())],
+    ["a mask on the area", [true, false], (o) => o.area.setMask(o.mask)],
+    ["a mask on what holds the area", [true, true], (o) => o.holder.setMask(o.mask)],
+    [
+      "masks on both",
+      [true, false],
+      (o) => {
+        o.owner.setMask(o.mask);
+        o.holder.setMask(new Container());
+      },
+    ],
+    [
+      "a mask on the sprite, its mouseChildren false",
+      [true, false],
+      (o) => {
+        o.owner.setMask(o.mask);
+        (o.owner.object as { $mouseChildren?: boolean }).$mouseChildren = false;
+      },
+    ],
+    [
+      "a mask on the sprite, the area hidden",
+      [true, false],
+      (o) => {
+        o.owner.setMask(o.mask);
+        o.area.visible = false;
+      },
+    ],
+    ...(["owner", "held", "area", "holder"] as const).map((name): (typeof cases)[number] => [
+      `a scroll on ${name}`,
+      [true, false],
+      (o) => {
+        o[name].scroll = half;
+      },
+    ]),
+    [
+      "a mask layer over the sprite",
+      [true, false],
+      (o) => {
+        o.mask.clipDepth = 2;
+        o.mask.depth = 1;
+        o.held.depth = 2;
+        o.root.addChildAt(o.mask, 0);
+      },
+    ],
+    [
+      "a mask layer over the area",
+      [true, true],
+      (o) => {
+        o.mask.clipDepth = 2;
+        o.mask.depth = 1;
+        o.holder.depth = 2;
+        o.held.depth = 3;
+        o.root.removeChild(o.holder);
+        o.root.addChildAt(o.mask, 0);
+        o.root.addChildAt(o.holder, 1);
+      },
+    ],
+  ];
+  for (const [name, [within, right], clip] of cases) {
+    const { stage, root, outer } = nested();
+    root.removeChild(outer);
+    // The sprite draws below its area, which does not take the pointer itself.
+    const held = new Container();
+    const owner = new Container();
+    owner.object = { $display: owner } as never;
+    owner.addChildAt(square(0, 25, 5), 0);
+    held.addChildAt(owner, 0);
+    const holder = new Container();
+    const area = sprite(0, 0, 40);
+    (area.object as { $mouseEnabled?: boolean }).$mouseEnabled = false;
+    holder.addChildAt(area, 0);
+    const mask = new Container();
+    mask.addChildAt(square(-20, 0, 40), 0);
+    root.addChildAt(holder, 0);
+    root.addChildAt(held, 1);
+    setHitArea(owner, area);
+    clip({ root, owner, held, area, holder, mask });
+
+    // Asked twice, as what stood still over the last picks may be passed over.
+    for (let i = 0; i < 2; i++) {
+      equal(at(stage, 10, 10) === owner, within, `${name}: within`);
+      equal(at(stage, 30, 10) === owner, right, `${name}: right of it`);
+    }
+  }
+});
+
 test("a button whose hit test state holds it is hit where the state draws as its child", () => {
   const { stage, outer, inner } = nested();
   const button = new ButtonObject();

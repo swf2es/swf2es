@@ -352,7 +352,12 @@ A sprite with a `hitArea` is hit where the area draws, wherever the area
 is on the display list, it and what is in it shown or not (as in a
 button's hit test state), and not by its own drawing; its
 interactive children still pick unless its `mouseChildren` is false, and
-an area off the list hits nothing. Ruffle stores AVM2's `hitArea` and
+an area off the list hits nothing. What clips the sprite clips the area
+for it, wherever the area is: a mask, a scroll rect or a mask layer over
+the sprite or over what holds it. Of what is over the area, its own mask
+and the scroll rects clip it, but no mask of what holds it nor a layer
+(Flash Player 32's projector, AVM1's `hitArea` as AS3's).
+Ruffle stores AVM2's `hitArea` and
 picks without it. adl leaves the area's own `mouseEnabled` as it was
 (`sprite-hit-area`), so a shown, enabled area on top takes the pointer
 itself, as Flash's documentation warns; `hitTestPoint` and

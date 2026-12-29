@@ -79,7 +79,7 @@ export class Builtins {
     this.classes = new RegisteredClasses(late);
     this.movieClip = movieClipClass(this, movie);
     g.define("MovieClip", this.movieClip.constr, avm1.DONT_ENUM);
-    this.button = buttonClass(this);
+    this.button = buttonClass(this, movie);
     g.define("Button", this.button.constr, avm1.DONT_ENUM);
     this.textField = textFieldClass(this, movie);
     g.define("TextField", this.textField.constr, avm1.DONT_ENUM);

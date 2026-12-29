@@ -252,6 +252,41 @@ test("empty and oversized initial buffers return channels; oversized data report
   }
 });
 
+test("of the sounds over by one frame the last started is told first, as in Flash", async () => {
+  const h = await setup();
+  try {
+    const told: string[] = [];
+    const asked: string[] = [];
+    let left = 8192;
+    for (const name of ["first", "second", "third"]) {
+      const sound = h.rt.construct(h.rt.classNamed("flash.media::Sound"));
+      h.listen(sound, "sampleData", (event) => {
+        asked.push(name);
+        samples(h.rt, event, left);
+      });
+      h.listen(h.call(sound, "play"), "soundComplete", () => told.push(name));
+    }
+
+    asked.length = 0;
+    for (let i = 0; i < 8 && asked.length === 0; i++) {
+      h.player.tick();
+    }
+
+    // Asked for more in the order they started, their ends told in the other: Flash Player 32,
+    // of sounds whose lengths differ within the frame too.
+    assert.deepEqual(asked.slice(0, 3), ["first", "second", "third"]);
+    left = 0;
+    for (let i = 0; i < 24 && told.length === 0; i++) {
+      h.player.tick();
+    }
+
+    assert.deepEqual(told, ["third", "second", "first"]);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    h.player.destroy();
+  }
+});
+
 test("dynamic channels share Flash's 32-channel limit and mixer transforms", async () => {
   const d = device();
   const h = await setup(d.audio);

@@ -118,7 +118,8 @@ function scriptedMoves(abc: Uint8Array): Uint8Array {
   const at = (i: number, dx: number) => ({ tx: (i * 38 + dx) * 20, ty: 400 });
   const each = (f: (i: number) => Uint8Array) => Array.from({ length: count }, (_, i) => f(i));
   return w.swf({
-    version: 10,
+    // Its places hide from SWF 11 on, by the root's version: the harness's in AIR, this one's in the page.
+    version: 11,
     width: 1120,
     height: 100,
     frameRate: 24,
@@ -900,6 +901,17 @@ export const scriptingCases: PlayerCase[] = [
     capture: [],
     tolerance: 0,
     maxOutliers: 0,
+  },
+  {
+    // As the application, whose root it moves on the stage.
+    name: "hit-under",
+    swf: (abc) => bare(abc, 6, "HitUnder", 400, 300),
+    script: "HitUnder",
+    frames: 6,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
   },
   {
     // As the application: quality is the stage's, which the harness's SWFs would share.

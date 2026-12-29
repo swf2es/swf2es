@@ -64,6 +64,7 @@ import {
   concatTwips,
   concatTwipsInto,
   invertTwips,
+  isIdentity,
   joinCorners,
   joinPlaced,
   joinTwips,
@@ -1007,8 +1008,10 @@ function boundsInThrough(
  * goes by the picture last drawn (Asked). `quality` is the stage's.
  * `pointer`, for the pointer's own pick (Probe), whose place is a pixel's
  * already, or finer on a stage shown larger, and which finds things where
- * they are: on what `d` shows, or, for a hitArea or a button's hit test
- * state, on all it holds, hidden or not (Flash Player 32).
+ * they are: on what `d` shows, or, for a button's hit test state or a
+ * hitArea ("area"), on all it holds, hidden or not. A hitArea is within
+ * its own mask and the scrolls above it, but not the masks there: those
+ * over its owner count, which the caller asks (Flash Player 32).
  */
 export function hitsPoint(
   d: DisplayObject,
@@ -1017,7 +1020,7 @@ export function hitsPoint(
   shape: boolean,
   root: DisplayObject | null,
   quality = "HIGH",
-  pointer: "shown" | "all" | null = null,
+  pointer: "shown" | "all" | "area" | null = null,
 ): boolean {
   const up = toStage(d, root);
   if (isProjective(up) && inHidden3D(d)) {
@@ -1045,7 +1048,7 @@ export function hitsPoint(
   // is in it. Nor the stage's shape test, though the stage is a root for what a script puts
   // on it: the one root with no parent.
   // A text field that is one is a hitArea all the same (Flash Player 32).
-  const field = pointer === "all" && d instanceof TextObject;
+  const field = pointer !== null && pointer !== "shown" && d instanceof TextObject;
   const stands = standing((field && d.parent) || d, root);
   if (stands === NOWHERE || (d.parent === null && d.loaderInfo !== null)) {
     return false;
@@ -1054,7 +1057,8 @@ export function hitsPoint(
   if (pointer) {
     const probe = probeAt(x, y, root, quality);
     const [lx, ly] = apply(toLocal, probe.x, probe.y);
-    return drawnAt(d, lx, ly, probe, pointer) && !clippedAbove(d, probe);
+    const children = pointer === "shown" ? "shown" : "all";
+    return drawnAt(d, lx, ly, probe, children) && !clippedAbove(d, probe, pointer !== "area");
   }
 
   ask(halfEven(x), halfEven(y), root, quality);
@@ -1064,17 +1068,23 @@ export function hitsPoint(
 
 /**
  * Whether `d` itself draws at the pixel (x, y) of the stage, without asking
- * its children, for getObjectsUnderPoint: by the picture last drawn, as a
- * script's shape test goes (Asked).
+ * its children, for `container`'s getObjectsUnderPoint: by the picture last
+ * drawn, as a script's shape test goes (Asked), and clipped by nothing above
+ * `container`. Flash takes the point for one of the space `container` is in,
+ * too: where that is not the stage's own, what the picture has at the point
+ * is found only within its box there, and what it finds in no picture is
+ * looked for there alone (the `hit-under` case). So is what is off the
+ * stage, by Flash Player 32, where AIR finds none of it.
  */
 export function drawsAt(
   d: DisplayObject,
   x: number,
   y: number,
+  container: DisplayObject,
   stage: DisplayObject,
   quality: string,
 ): boolean {
-  if (!underRoot(d) || d.maskOf) {
+  if (d.maskOf) {
     return false;
   }
 
@@ -1084,8 +1094,75 @@ export function drawsAt(
   }
 
   ask(x, y, stage, quality);
-  const [nx, ny] = apply(toLocal, asked.now.x, asked.now.y);
-  return answer(d, nx, ny, stoodStill(d, stage), false);
+  asked.top = container;
+  const { now } = asked;
+  const space = container.parent;
+  const shared = space === null || space === stage || isIdentity(toStage(space, stage));
+  let hit: boolean;
+  if (!underRoot(d) || (!shared && !pictured(d))) {
+    hit = drawsIn(space, d);
+  } else {
+    const [nx, ny] = apply(toLocal, now.x, now.y);
+    hit = (shared || inBox(d)) && answer(d, nx, ny, stoodStill(d, stage), false);
+  }
+
+  asked.top = null;
+  now.root = null;
+  asked.drawn.root = null;
+  return hit;
+}
+
+/** Whether `d` itself draws at the point asked of, taken for one of `space`; what clips it does so on the stage. */
+function drawsIn(space: DisplayObject | null, d: DisplayObject): boolean {
+  const probe = { ...asked.now, root: space };
+  const at = locally(d, probe);
+  return (
+    at !== null &&
+    (d instanceof TextObject ? inBox(d) : ownAt(d, at[0], at[1], probe)) &&
+    !clippedFrom(d, asked.now)
+  );
+}
+
+/**
+ * Whether Flash finds `d` by a picture, for getObjectsUnderPoint, the last
+ * drawn or one a test made of it since: not a field nor a line of text, nor
+ * a Bitmap it copies to the stage pixel by pixel.
+ */
+function pictured(d: DisplayObject): boolean {
+  if (d instanceof TextObject || (d instanceof TextLineObject && d.drawing === null)) {
+    return false;
+  }
+
+  const since = sincePicture(d);
+  if (
+    since === NEW ||
+    since === HIDDEN ||
+    (d.drawing !== null && d.drawing.changedAt > pictures.drawnAt)
+  ) {
+    const shape = d.drawing === null && d instanceof ShapeObject ? d.tested(true) : null;
+    return d.firstTest !== null && stands(d.firstTest, d, shape);
+  }
+
+  return !(d instanceof BitmapObject && copied(d));
+}
+
+/** Whether nothing above a Bitmap, nor itself, has Flash draw it as a fill: a scale or a turn, an effect, a mask, a scroll. */
+function copied(d: DisplayObject): boolean {
+  for (let o: DisplayObject | null = d; o; o = o.parent) {
+    const { colorTransform } = o;
+    if (
+      o.mask !== null ||
+      o.scroll !== null ||
+      o.filters.length > 0 ||
+      o.blendMode !== "normal" ||
+      (colorTransform !== null && (colorTransform.aMul !== 1 || colorTransform.aAdd !== 0))
+    ) {
+      return false;
+    }
+  }
+
+  const { a, b, c, d: down } = toStage(d, null);
+  return a === 1 && b === 0 && c === 0 && down === 1;
 }
 
 /**
@@ -1204,6 +1281,10 @@ function clippedFrom(first: DisplayObject | null, probe: Probe, masks = true): b
         return true;
       }
     }
+
+    if (p === probe.asked?.top) {
+      break;
+    }
   }
 
   return false;
@@ -1275,6 +1356,8 @@ interface Asked {
   x: number;
   y: number;
   samples: number;
+  /** The container a getObjectsUnderPoint is of, above which nothing clips; null for another test. */
+  top: DisplayObject | null;
 }
 
 /** The one test asked at a time: scripts ask thousands a frame, and none runs within one. */
@@ -1284,6 +1367,7 @@ const asked: Asked = {
   x: 0,
   y: 0,
   samples: 4,
+  top: null,
 };
 asked.drawn.asked = asked;
 asked.now.asked = asked;
@@ -1307,6 +1391,7 @@ function ask(x: number, y: number, root: DisplayObject | null, quality: string):
   asked.x = x;
   asked.y = y;
   asked.samples = now.samples;
+  asked.top = null;
 }
 
 /**
@@ -1626,15 +1711,19 @@ function drawnBounds(d: DisplayObject, drawn: boolean): Rect | null {
     : ownBounds(d, true);
 }
 
-/** Whether the pixel asked of is in the box around what `d` itself draws, where it is by now, to the sample. */
+/**
+ * Whether the pixel asked of is in the box around what `d` itself draws,
+ * where it is by now, to the sample: in the root's space, or, for
+ * getObjectsUnderPoint, in the one its container is in.
+ */
 function inBox(d: DisplayObject): boolean {
   const r = drawnBounds(d, false);
   if (r === null) {
     return false;
   }
 
-  const box = transformRect(r, toStage(d, asked.now.root));
-  const { samples } = asked;
+  const { samples, top, now } = asked;
+  const box = transformRect(r, toStage(d, top === null ? now.root : top.parent));
   const x = asked.x * samples;
   const y = asked.y * samples;
   return (

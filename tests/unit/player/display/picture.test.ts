@@ -31,7 +31,7 @@ try {
 }
 
 const sources = Object.fromEntries(
-  ["HitFirst", "HitFrames", "HitInput", "HitRoot"].map((name) => [
+  ["HitFirst", "HitFrames", "HitInput", "HitOff", "HitRoot"].map((name) => [
     name,
     readFileSync(new URL(`./${name}.as`, import.meta.url), "utf8"),
   ]),
@@ -279,6 +279,20 @@ test("the picture a first test makes stands for the next, whichever root it asks
     "hidden, stage first true root 201-220",
     "then by the root first true stage true true",
     "moved 205-220, and the quality set since 206-225",
+  ]);
+  player.destroy();
+});
+
+test("getObjectsUnderPoint finds what is off the stage too, where its container is in its parent", {
+  skip,
+}, async () => {
+  const { player, lines } = await started("HitOff", 20, null);
+  // Flash Player 32's, which takes the mask by all above it; AIR finds nothing off the stage.
+  assert.deepEqual(lines, [
+    "off, circle 127-187",
+    "masked 158-207",
+    "hidden none",
+    "on the stage 108-207",
   ]);
   player.destroy();
 });

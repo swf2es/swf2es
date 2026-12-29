@@ -734,6 +734,17 @@ and `-swf8` cases hold:
   too.
 - Tests by bounds, `hitTestObject` and the pointer's own pick go by where
   things are.
+- `getObjectsUnderPoint` takes its point for one of the space the container
+  asked is in as well. Under a parent or a root that has moved, that is
+  another place than on the stage: what the picture has at the point is
+  found only where the box, taken in that space, holds the point too, and
+  what is in no picture, a field, a line of text and a Bitmap drawn pixel
+  for pixel are looked for in that space alone, so that a square at 100 to
+  200 in a parent at 30 is found from 130 to 200. Masks and scrolls clip on
+  the stage, those on the container and in it, none above it (the
+  `hit-under` case). What is off the stage is found in that space as well,
+  where AIR finds none of it (Flash Player 32). Asked of the stage, or of a
+  root nothing holds, the two are one.
 
 No picture is kept for this (`display/picture.ts`). A clock counts the
 frames drawn, and an object that moves notes the matrix it was drawn with

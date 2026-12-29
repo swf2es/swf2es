@@ -158,7 +158,7 @@ test("a clip that onSoundComplete's code removes is gone once it returns, with n
       s.attachSound("beep"); t.attachSound("beep");
       s.onSoundComplete = function () { r.v.removeMovieClip(); trace("first " + (r.v != undefined)); };
       t.onSoundComplete = function () { trace("second " + (r.v != undefined)); };
-      s.start(); t.start();`,
+      t.start(); s.start();`,
       {},
     ),
   );
@@ -571,18 +571,18 @@ h = [made(14, "shifted")]; h.shift();
 c11.s = made(15, "on a clip, replaced"); c11.s = null;
 o = {};
 for (var i = 0; i < 20; i++) { o["y" + i] = made(16, "often"); o["y" + i] = null; }`;
-  // As Flash Player 32 has each told, though not in its order, the last started first.
+  // As Flash Player 32 has each told, the last started first.
   for (const version of [7, 8]) {
     assert.deepEqual(
       await heard(beepSwf(version, MADE + kept)),
       [
-        "never stored",
-        "in a cycle of its own",
-        "in another variable",
-        "in its place",
-        "on a clip",
-        "in a slice",
         "in a closure",
+        "in a slice",
+        "on a clip",
+        "in its place",
+        "in another variable",
+        "in a cycle of its own",
+        "never stored",
       ],
       `SWF ${version}`,
     );

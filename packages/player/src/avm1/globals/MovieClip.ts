@@ -47,6 +47,7 @@ import { filtersProperty } from "./filters.js";
 import { assignTransform, type GeomHost, transformOf } from "./geom.js";
 import { makeGeom } from "./geometry.js";
 import { formVars } from "./LoadVars.js";
+import { type SwfHost, touchFrom9 } from "./touch.js";
 
 type Value = avm1.Value;
 
@@ -999,6 +1000,7 @@ export function blendModeProperty(
   proto: avm1.Avm1Object,
   flags: number,
   targetOf: (self: avm1.Avm1Object) => DisplayObject | null,
+  host: SwfHost,
 ): void {
   const p = proto.add("blendMode", undefined, flags);
   p.get = realm.method((self) => targetOf(self)?.blendMode);
@@ -1006,7 +1008,7 @@ export function blendModeProperty(
     const d = targetOf(self);
     const mode = blendModeOf(args[0]);
     if (d !== null && mode !== null) {
-      d.touch();
+      touchFrom9(host, d);
       d.setBlendMode(mode);
     }
 
@@ -1025,6 +1027,7 @@ export function cacheAsBitmapProperty(
   proto: avm1.Avm1Object,
   flags: number,
   targetOf: (self: avm1.Avm1Object) => DisplayObject | null,
+  host: SwfHost,
 ): void {
   const p = proto.add("cacheAsBitmap", undefined, flags);
   p.get = realm.method((self) => {
@@ -1032,7 +1035,12 @@ export function cacheAsBitmapProperty(
     return d === null ? undefined : cached(d);
   });
   p.set = realm.method((self, args, version) => {
-    targetOf(self)?.setCachedAsBitmap(avm1.toBoolean(args[0], version));
+    const d = targetOf(self);
+    if (d !== null) {
+      touchFrom9(host, d);
+      d.setCachedAsBitmap(avm1.toBoolean(args[0], version));
+    }
+
     return undefined;
   });
 }
@@ -1040,19 +1048,20 @@ export function cacheAsBitmapProperty(
 /**
  * A clip's `opaqueBackground`, which no other class has: the last 24 bits
  * of a number set as an int, and undefined for none, which anything but a
- * number leaves it, a string of digits too. A touch from SWF 9 on, as
- * Flash Player 32 has it.
+ * number leaves it, a string of digits too.
  */
-function opaqueBackgroundProperty(realm: avm1.Realm, proto: avm1.Avm1Object, flags: number): void {
+function opaqueBackgroundProperty(
+  realm: avm1.Realm,
+  proto: avm1.Avm1Object,
+  flags: number,
+  host: SwfHost,
+): void {
   const p = proto.add("opaqueBackground", undefined, flags);
   p.get = realm.method((self) => clipOf(self)?.opaqueBackground ?? undefined);
-  p.set = realm.method((self, args, version) => {
+  p.set = realm.method((self, args) => {
     const clip = clipOf(self);
     if (clip !== null) {
-      if (version >= 9) {
-        clip.touch();
-      }
-
+      touchFrom9(host, clip);
       const color = args[0];
       clip.setOpaqueBackground(typeof color === "number" ? color & 0xffffff : null);
     }
@@ -1122,7 +1131,8 @@ const RECT_NAMES = ["x", "y", "width", "height"];
  * its own sets; so a value that is no rectangle brings back the last one,
  * all 0 before any. Each is cut to a whole pixel and kept in twips, 32 bits
  * of them, and a property with a getter is 0, unasked. Set, it takes effect
- * as the stage next renders, and leaves the timeline moving the clip.
+ * as the stage next renders; a value that is no rectangle leaves the
+ * timeline moving the clip.
  */
 function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.Avm1Object): void {
   const p = proto.add("scrollRect", undefined, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
@@ -1144,12 +1154,14 @@ function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.Avm1Obj
     }
 
     const value = args[0];
-    if (value === undefined || value === null) {
-      clip.scrollRect = null;
-    } else {
-      native.scrollRect = rectOf(value, version) ?? native.scrollRect;
-      clip.scrollRect = native.scrollRect;
+    const none = value === undefined || value === null;
+    const rect = none ? null : rectOf(value, version);
+    if (none || rect !== null) {
+      touchFrom9(movie, clip);
     }
+
+    native.scrollRect = rect ?? native.scrollRect;
+    clip.scrollRect = none ? null : native.scrollRect;
 
     movie.scrollsSet.add(clip);
     return undefined;
@@ -1471,21 +1483,16 @@ export function movieClipClass(
   transform.set = realm.method((self, args, version) => {
     const clip = clipOf(self);
     if (clip !== null) {
-      assignTransform(clip, args[0], version);
+      assignTransform(clip, args[0], version, movie);
     }
 
     return undefined;
   });
-  filtersProperty(
-    realm,
-    proto,
-    avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8,
-    clipOf,
-    () => set.filterFaces,
-  );
-  blendModeProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
-  cacheAsBitmapProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
-  opaqueBackgroundProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
+  const since8 = avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8;
+  filtersProperty(realm, proto, since8, clipOf, () => set.filterFaces, movie);
+  blendModeProperty(realm, proto, since8, clipOf, movie);
+  cacheAsBitmapProperty(realm, proto, since8, clipOf, movie);
+  opaqueBackgroundProperty(realm, proto, since8, movie);
   scrollRectProperty(realm, movie, proto);
   tabIndexProperty(
     realm,
@@ -1507,7 +1514,11 @@ export function movieClipClass(
   });
   method("startDrag", 0, (clip, args, version) => {
     const lockCenter = args.length > 0 && avm1.toBoolean(args[0], version);
-    const bounds = args.length > 4 ? args.slice(1, 5).map((a) => avm1.toNumber(a, version)) : null;
+    // One bound given bounds it, the others at 0; an undefined left alone does not (Flash Player 32).
+    const bounds =
+      args.length > 1 && args[1] !== undefined
+        ? [1, 2, 3, 4].map((i) => avm1.toNumber(args[i], version))
+        : null;
     movie.startDrag(clip, lockCenter, bounds);
     return undefined;
   });
