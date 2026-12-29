@@ -27,7 +27,14 @@ import {
   toStage,
   transformRect,
 } from "./geometry.js";
-import { clippedAbove, clippedFrom, inMask, outsideLayers } from "./mask-hits.js";
+import {
+  clippedAbove,
+  clippedFrom,
+  inMask,
+  maskedOut,
+  outsideLayers,
+  scrolledOut,
+} from "./mask-hits.js";
 import { ownBounds, shapeBounds } from "./own-bounds.js";
 import { inField, ownAt } from "./own-hits.js";
 import {
@@ -305,8 +312,7 @@ function askedAt(
     return inField(d, asked.now) && (!d.mask || inMask(d.mask, probe));
   }
 
-  const scroll = d.scroll;
-  if (scroll && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
+  if (scrolledOut(d, x, y)) {
     return false;
   }
 
@@ -318,7 +324,7 @@ function askedAt(
     return false;
   }
 
-  if (d.mask && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
+  if (maskedOut(d, probe)) {
     return false;
   }
 

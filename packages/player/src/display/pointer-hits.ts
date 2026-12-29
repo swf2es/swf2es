@@ -4,7 +4,14 @@
 import { hidden3D, inHidden3D } from "./bounds.js";
 import { Clips, Container, type DisplayObject, TextObject } from "./display.js";
 import { apply, invert, isProjective, toStage } from "./geometry.js";
-import { clippedAbove, clippedByLayers, inMask, outsideLayers } from "./mask-hits.js";
+import {
+  clippedAbove,
+  clippedByLayers,
+  inMask,
+  maskedOut,
+  outsideLayers,
+  scrolledOut,
+} from "./mask-hits.js";
 import { inField, ownAt } from "./own-hits.js";
 import { NOWHERE, type Probe, probeAt, standing, underRoot } from "./probe.js";
 
@@ -105,12 +112,7 @@ function drawnAt(
   probe: Probe,
   children: "shown" | "all" | null,
 ): boolean {
-  const scroll = d.scroll;
-  if (scroll && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
-    return false;
-  }
-
-  if (d.mask && !d.mask.encloses(d) && !inMask(d.mask, probe)) {
+  if (scrolledOut(d, x, y) || maskedOut(d, probe)) {
     return false;
   }
 

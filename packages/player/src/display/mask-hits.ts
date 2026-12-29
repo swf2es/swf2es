@@ -39,17 +39,13 @@ export function clippedAbove(d: DisplayObject, probe: Probe, masks = true): bool
 /** Whether a mask, with `masks`, or a scroll on `first` or above it leaves the probe out. */
 export function clippedFrom(first: DisplayObject | null, probe: Probe, masks = true): boolean {
   for (let p = first; p; p = p.parent) {
-    if (masks && p.mask && !p.mask.encloses(p) && !inMask(p.mask, probe)) {
+    if (masks && maskedOut(p, probe)) {
       return true;
     }
 
-    const scroll = p.scroll;
-    const at = scroll && locally(p, probe);
-    if (scroll && at) {
-      const [x, y] = at;
-      if (!(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)) {
-        return true;
-      }
+    const at = p.scroll && locally(p, probe);
+    if (at && scrolledOut(p, at[0], at[1])) {
+      return true;
     }
 
     if (p === probe.asked?.top) {
@@ -58,6 +54,19 @@ export function clippedFrom(first: DisplayObject | null, probe: Probe, masks = t
   }
 
   return false;
+}
+
+/** Whether `d`'s own scroll leaves out (x, y), in its space: a pixel at its right or bottom edge is out. */
+export function scrolledOut(d: DisplayObject, x: number, y: number): boolean {
+  const { scroll } = d;
+  return (
+    scroll !== null && !(x >= scroll.xMin && x < scroll.xMax && y >= scroll.yMin && y < scroll.yMax)
+  );
+}
+
+/** Whether `d`'s own mask leaves the probe out; one that `d` is in clips nothing of it. */
+export function maskedOut(d: DisplayObject, probe: Probe): boolean {
+  return d.mask !== null && !d.mask.encloses(d) && !inMask(d.mask, probe);
 }
 
 /** Whether any of the first `n` clip layers open leaves the probe out. */
