@@ -10,9 +10,9 @@ import { CONTENT, type DisplayObject, TextObject } from "../../display/display.j
 import { maxScrollH, maxScrollV, shownLines } from "../../text/layout.js";
 import { applied, type CharFormat, emptyFormat, type PartialFormat } from "../../text/text.js";
 import type { Builtins } from "../builtins.js";
+import { scriptDepth } from "../depths.js";
 import { fillPrototype } from "../prototypes.js";
 import { filtersProperty } from "./filters.js";
-import { scriptDepth } from "./MovieClip.js";
 import { stylesOf } from "./StyleSheet.js";
 import { formatOf, newTextFormat, type TextFormatHost } from "./TextFormat.js";
 import type { SwfHost } from "./touch.js";

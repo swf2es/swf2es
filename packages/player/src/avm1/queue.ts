@@ -7,7 +7,7 @@ import { avm1 } from "@swf2es/runtime";
 import type { DisplayObject, MovieClip } from "../display/display.js";
 import { ACTIONS } from "../display/places.js";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
+import { ClipNative, give, nativeOf } from "./clip-native.js";
 import type { Avm1Swf } from "./swf.js";
 
 type Value = avm1.Value;

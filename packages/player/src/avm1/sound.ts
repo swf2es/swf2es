@@ -18,7 +18,7 @@ import {
 } from "../media/sounds.js";
 import type { Pieces } from "../pieces.js";
 import type { Avm1 } from "./avm1.js";
-import { targetOf } from "./globals/MovieClip.js";
+import { targetOf } from "./clip-native.js";
 import type { SoundClassHost } from "./globals/Sound.js";
 import { NO_ARGS } from "./queue.js";
 import {

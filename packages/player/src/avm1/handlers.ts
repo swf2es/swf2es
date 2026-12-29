@@ -8,7 +8,7 @@ import { ClipEvent } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { ButtonObject, DisplayObject } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
-import { nativeOf } from "./globals/MovieClip.js";
+import { nativeOf } from "./clip-native.js";
 
 /** Handlers asked for together: their names, as the page listens for them, and their bits. */
 export interface Handlers {

@@ -1,7 +1,7 @@
 // A player's AVM1: a main AVM1 SWF's action blocks compiled to one module
 // by codegen, and run as its timelines reach them (docs/avm1.md, "The
 // frame"). Each clip, button and text field gets an AS2 face as it is made
-// (globals/MovieClip.ts). The clips play in Flash's order, the newest
+// (clip-native.ts). The clips play in Flash's order, the newest
 // first, each dispatching its load or enterFrame event and queueing the
 // DoAction blocks of the frame it enters in tag order, a child placed
 // before them running its first frame first; then the queue runs, its
@@ -90,16 +90,8 @@ import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Builtins } from "./builtins.js";
 import { Avm1Capture } from "./capture.js";
-import { constructBlocks, ScriptClips } from "./clips.js";
-import { lazyBlocks } from "./compile.js";
-import { ExternalCalls } from "./external.js";
-import { type FocusHost, FocusTracker } from "./focus.js";
-import type { BitmapHost } from "./globals/BitmapData.js";
-import { menuAt } from "./globals/ContextMenu.js";
-import { formRequest, parseForm } from "./globals/LoadVars.js";
 import {
   ClipNative,
-  DEPTH_BIAS,
   give,
   type Movie,
   NO_SCROLL,
@@ -107,7 +99,15 @@ import {
   type ShownOn,
   scriptedAs,
   targetOf,
-} from "./globals/MovieClip.js";
+} from "./clip-native.js";
+import { constructBlocks, ScriptClips } from "./clips.js";
+import { lazyBlocks } from "./compile.js";
+import { DEPTH_BIAS } from "./depths.js";
+import { ExternalCalls } from "./external.js";
+import { type FocusHost, FocusTracker } from "./focus.js";
+import type { BitmapHost } from "./globals/BitmapData.js";
+import { menuAt } from "./globals/ContextMenu.js";
+import { formRequest, parseForm } from "./globals/LoadVars.js";
 import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";

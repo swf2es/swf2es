@@ -22,7 +22,7 @@ import {
 } from "../display/display.js";
 import { focusBounds } from "../input/focus-highlight.js";
 import type { Avm1 } from "./avm1.js";
-import { give, nativeOf } from "./globals/MovieClip.js";
+import { give, nativeOf } from "./clip-native.js";
 import { stateOf } from "./globals/TextField.js";
 
 /** What the tab order reads of the movie's objects, their AS2 properties as code reads them. */

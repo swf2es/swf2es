@@ -5,8 +5,9 @@ import { avm1 } from "@swf2es/runtime";
 import { EMPTY_TIMELINE, MovieClip } from "../display/display.js";
 import { type TwipsMatrix, toStageTwips, twipsMatrix } from "../display/twips.js";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative } from "./clip-native.js";
+import { scriptDepth } from "./depths.js";
 import { HIDDEN } from "./describe.js";
-import { ClipNative, scriptDepth } from "./globals/MovieClip.js";
 import { DEPTH } from "./stored.js";
 
 type Obj = avm1.Avm1Object;

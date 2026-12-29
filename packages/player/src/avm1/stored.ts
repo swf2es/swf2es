@@ -3,7 +3,7 @@
 // (hooks.ts) and a test's snapshots (snapshot.ts).
 import { avm1 } from "@swf2es/runtime";
 import type { Avm1 } from "./avm1.js";
-import { ClipNative, scriptedAs } from "./globals/MovieClip.js";
+import { ClipNative, scriptedAs } from "./clip-native.js";
 import { childByName } from "./paths.js";
 
 type Value = avm1.Value;

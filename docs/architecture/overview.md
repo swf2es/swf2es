@@ -330,7 +330,7 @@ which they reach the player's display list. An object's `valueOf` and
 (`player/src/avm1/avm1.ts`) prepares lazy blocks as `start` loads a main
 AVM1 SWF, compiles each on first execution with the same codegen
 (`player/src/avm1/compile.ts`), gives each clip, button and text field
-its AS2 face (`player/src/avm1/globals/MovieClip.ts`, a `DisplayNative`
+its AS2 face (`player/src/avm1/clip-native.ts`, a `DisplayNative`
 of the runtime's), plays the clips the newest first and runs the blocks
 their frames queue, in Flash's order: a `Player` given one, as the web
 element and the test page give an AVM1 SWF with actions, runs them; an

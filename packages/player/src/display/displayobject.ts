@@ -1311,7 +1311,7 @@ export class DisplayObject {
     const name = places.name(i);
     if (name !== null && (this.parent === null || this.parent.library?.avm1)) {
       if (name !== this.name && this.parent !== null) {
-        // What is at a path is another object from now on (avm1/globals/MovieClip.ts).
+        // What is at a path is another object from now on (avm1/clip-native.ts).
         parentage.changes++;
       }
 

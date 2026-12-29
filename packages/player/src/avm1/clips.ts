@@ -20,18 +20,12 @@ import {
 } from "../display/display.js";
 import type { DisplayCharacter } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative, give, nativeOf } from "./clip-native.js";
+import { DEPTH_BIAS, MAX_DEPTH, maxRemoveDepth } from "./depths.js";
 import { duplicateDrawing } from "./globals/drawing.js";
-import { ClipNative, DEPTH_BIAS, give, MAX_DEPTH, nativeOf } from "./globals/MovieClip.js";
 import { ON_CONSTRUCT, ON_LOAD } from "./handlers.js";
 import { BLOCK, CONSTRUCT, NO_ARGS, Queued } from "./queue.js";
 import { NO_HANDLERS } from "./swf.js";
-
-/**
- * The timeline depth from which removeMovieClip in code of `version`
- * removes nothing: a script's 1048576 up to SWF 8, 2130690032 from 9
- * (Flash 32; the corpus's remove_movie_clip is a SWF 15).
- */
-const maxRemoveDepth = (version: number) => (version < 9 ? 1048576 + DEPTH_BIAS : 2130706416);
 
 /** The blocks of a clip's construct events. */
 export function constructBlocks(native: ClipNative): number[] {

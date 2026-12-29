@@ -15,8 +15,8 @@ import {
   TextObject,
 } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
+import { ClipNative, give, nativeOf } from "./clip-native.js";
 import type { InputState } from "./globals/Key.js";
-import { ClipNative, give, nativeOf } from "./globals/MovieClip.js";
 import { ON_BUTTON } from "./handlers.js";
 import { BLOCK, NO_ARGS, NORMAL, NOTIFY, Queued } from "./queue.js";
 import { handlersOfButton, NO_HANDLERS } from "./swf.js";
