@@ -74,7 +74,11 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     );
   }
 
-  const instances = new Instances(module, first, () => held.forget());
+  const instances = new Instances(module, first, () => {
+    // The held SWFs' copies, and the key chains' digests, were the other instance's.
+    held.forget();
+    chains.clear();
+  });
   const held = new HeldSwfs(instances);
   const journal = new Journal();
   // Whether the domain has an ABC to compile: asking before is a mistake worth a message, not a trap.
@@ -149,7 +153,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const stamps = WebAssembly.Module.customSections(module, "swf2es.build");
   const identity = stamps.length ? String.fromCharCode(...new Uint8Array(stamps[0])) : null;
   let epoch = 0;
-  let revisionEpoch = 0;
   // Read where they are in codegen's memory, digested before the next call in.
   const chains = new KeyChains({
     header(index) {
@@ -314,11 +317,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return false;
     }
 
-    // Pruning dropped domains can reuse a native log position. Invalidate
-    // outstanding cache reads even when replay produces the same native revision.
-    revisionEpoch++;
-    // The key chains' digests were the dead instance's.
-    chains.clear();
     instances.replace(into);
     return true;
   };
@@ -467,8 +465,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
     journal.startFrom(m.saved, kept);
     moveRefused = false;
-    revisionEpoch++;
-    chains.clear();
     instances.replace(m.into);
   };
   // One part of the move: a call into the spare, or the swap. Whatever the
@@ -855,7 +851,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       retryAt = 0;
       instances.wasm.domainReset(version);
       epoch++;
-      revisionEpoch++;
       chains.clear();
       journal.reset(version);
     },
@@ -1191,7 +1186,10 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return chains.context(indexOf(index), after);
     },
     revision() {
-      return `${revisionEpoch} ${instances.wasm.domainRevision()}`;
+      // Pruning dropped domains can reuse a native log position: a reset and
+      // an instance replaced invalidate outstanding cache reads even when a
+      // replay produces the same native revision.
+      return `${epoch + instances.replaced} ${instances.wasm.domainRevision()}`;
     },
     compileModuleLogged(hashes = [], index = -1) {
       last("compileModuleLogged");
@@ -1272,7 +1270,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const fresh = () => {
     abortMove("superseded");
     instances.replace(instances.takeAnother());
-    chains.clear();
   };
   const descriptors = Object.getOwnPropertyDescriptors(api);
   for (const [name, descriptor] of Object.entries(descriptors)) {

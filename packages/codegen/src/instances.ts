@@ -17,6 +17,7 @@ export class Instances {
   private readonly module: WebAssembly.Module;
   private readonly replacing: () => void;
   private inUse: Bound;
+  private replacements = 0;
   // A second instance of the compiler, made ahead as instantiating is
   // asynchronous, that the next rebuild is done in (see Rebuilds): wasm memory
   // never shrinks, so one done in place keeps, for good, as much as the
@@ -39,9 +40,15 @@ export class Instances {
     return this.inUse;
   }
 
+  /** How many times another instance has taken the place of the one in use. */
+  get replaced(): number {
+    return this.replacements;
+  }
+
   /** `into` takes the place of the instance in use, whose memory goes with it. */
   replace(into: Bound): void {
     this.replacing();
+    this.replacements++;
     this.inUse = into;
   }
 
