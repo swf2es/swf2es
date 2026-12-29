@@ -272,11 +272,7 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
       o.$client = o;
       let amf3 = s.storage.get(key + AMF3_KEY);
       let stored = amf3 ?? s.storage.get(key);
-      // Desktop localWithNetwork SWFs previously wrote under their host (e.g.
-      // file/<token>/x.swf/name); move only default own-path saves, never "/"
-      // or directory keys, so clear() and empty flushes stick.
-      if (stored === null && !explicitPath && localNet) {
-        const legacyKey = `${url.host}${own.startsWith("/") ? "" : "/"}${own}/${text}${secure ? "#secure" : ""}`;
+      const moveFrom = (legacyKey: string): void => {
         amf3 = s.storage.get(legacyKey + AMF3_KEY);
         stored = amf3 ?? s.storage.get(legacyKey);
         if (stored !== null) {
@@ -288,23 +284,21 @@ export function sharedObjectNatives(s: Scripting): avm2.Natives {
             // Keep the read bytes in memory without deleting the old key if storage refuses writes.
           }
         }
+      };
+
+      // Desktop localWithNetwork SWFs previously wrote under their host (e.g.
+      // file/<token>/x.swf/name); move only default own-path saves, never "/"
+      // or directory keys, so clear() and empty flushes stick.
+      if (stored === null && !explicitPath && localNet) {
+        moveFrom(
+          `${url.host}${own.startsWith("/") ? "" : "/"}${own}/${text}${secure ? "#secure" : ""}`,
+        );
       }
 
       // swf2es 0.1.63 and earlier kept a directory named with a slash at its end apart, under
       // the path as named: move what it kept there.
       if (stored === null && named !== path && named.startsWith("/")) {
-        const legacyKey = `${domain}${named}/${text}${secure ? "#secure" : ""}`;
-        amf3 = s.storage.get(legacyKey + AMF3_KEY);
-        stored = amf3 ?? s.storage.get(legacyKey);
-        if (stored !== null) {
-          try {
-            s.storage.set(amf3 !== null ? key + AMF3_KEY : key, stored);
-            remove(legacyKey);
-            remove(legacyKey + AMF3_KEY);
-          } catch {
-            // Keep the read bytes in memory without deleting the old key if storage refuses writes.
-          }
-        }
+        moveFrom(`${domain}${named}/${text}${secure ? "#secure" : ""}`);
       }
 
       o.$data = (stored && deserialize(stored, amf3 === null)) ?? s.rt.newObject([]);
