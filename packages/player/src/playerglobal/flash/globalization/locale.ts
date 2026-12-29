@@ -2,7 +2,7 @@
 // resolved as Flash resolves it, onto JavaScript's Intl, and the statuses
 // they report. Flash on Windows (AIR's adl is the reference) takes its
 // locale data from the system; here it is ICU's, as the host's Intl has it.
-import type { avm2 } from "@swf2es/runtime";
+import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 
 type AsObject = avm2.AsObject;
@@ -230,7 +230,7 @@ let available: string[] | undefined;
  * region's likely locale, where the host's Intl supports it; Flash on
  * Windows lists the system's, 801 of them.
  */
-export function availableLocales(s: Scripting): AsObject {
+function availableLocales(s: Scripting): AsObject {
   if (!available) {
     const names = new Set<string>();
     for (const region of currencyTable().keys()) {
@@ -242,4 +242,43 @@ export function availableLocales(s: Scripting): AsObject {
   }
 
   return stringVector(s, available.slice());
+}
+
+/** What a class keeps in its `$settings` of its locale, whatever else it has there. */
+export interface LocaleSettings {
+  readonly locale: Locale;
+  status: string;
+}
+
+/**
+ * The natives of the class `qualified` that tell of its locale, the same
+ * for each class that keeps LocaleSettings: the locales there are, the one
+ * asked for, the one in use, and the last operation's status.
+ */
+export function registerLocaleNatives(
+  natives: avm2.Natives,
+  qualified: string,
+  s: Scripting,
+): void {
+  class LocaleNatives {
+    declare $settings: LocaleSettings;
+
+    static getAvailableLocaleIDNames(): Value {
+      return availableLocales(s);
+    }
+
+    get lastOperationStatus(): string {
+      return this.$settings.status;
+    }
+
+    get requestedLocaleIDName(): string {
+      return this.$settings.locale.requested;
+    }
+
+    get actualLocaleIDName(): string {
+      return this.$settings.locale.actual;
+    }
+  }
+
+  avm2.registerNativeClass(natives, qualified, LocaleNatives);
 }

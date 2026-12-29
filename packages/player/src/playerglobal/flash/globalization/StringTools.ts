@@ -6,9 +6,13 @@
 // but for ß, which Flash makes SS, and İ, which it lowers to i.
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
-import { availableLocales, type Locale, NO_ERROR, nonNull, resolveLocale } from "./locale.js";
-
-type Value = avm2.Value;
+import {
+  type LocaleSettings,
+  NO_ERROR,
+  nonNull,
+  registerLocaleNatives,
+  resolveLocale,
+} from "./locale.js";
 
 const CASED_LOCALES = /^(tr|az|lt)\b/;
 
@@ -38,41 +42,25 @@ export function stringToolsNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
   class StringToolsNatives {
-    declare $locale: Locale;
-    declare $status: string;
-
-    static getAvailableLocaleIDNames(): Value {
-      return availableLocales(s);
-    }
+    declare $settings: LocaleSettings;
 
     "flash.globalization:StringTools::ctor"(name: string | null): void {
-      this.$locale = resolveLocale(s, nonNull(s, name, "requestedLocaleIDName"));
-      this.$status = this.$locale.status;
-    }
-
-    get lastOperationStatus(): string {
-      return this.$status;
-    }
-
-    get requestedLocaleIDName(): string {
-      return this.$locale.requested;
-    }
-
-    get actualLocaleIDName(): string {
-      return this.$locale.actual;
+      const locale = resolveLocale(s, nonNull(s, name, "requestedLocaleIDName"));
+      this.$settings = { locale, status: locale.status };
     }
 
     toLowerCase(text: string | null): string {
-      this.$status = NO_ERROR;
-      return mapCase(nonNull(s, text, "s"), this.$locale.actual, true);
+      this.$settings.status = NO_ERROR;
+      return mapCase(nonNull(s, text, "s"), this.$settings.locale.actual, true);
     }
 
     toUpperCase(text: string | null): string {
-      this.$status = NO_ERROR;
-      return mapCase(nonNull(s, text, "s"), this.$locale.actual, false);
+      this.$settings.status = NO_ERROR;
+      return mapCase(nonNull(s, text, "s"), this.$settings.locale.actual, false);
     }
   }
 
   avm2.registerNativeClass(natives, "flash.globalization::StringTools", StringToolsNatives);
+  registerLocaleNatives(natives, "flash.globalization::StringTools", s);
   return natives;
 }
