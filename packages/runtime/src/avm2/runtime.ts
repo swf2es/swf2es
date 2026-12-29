@@ -526,8 +526,8 @@ export class Runtime {
     let versions = mn.versions;
     let last = a;
     if (mn.runtimeNs) {
-      namespaces = [this.namespaceOf(a)];
-      versions = [255];
+      namespaces = aloneIn(this.namespaceOf(a));
+      versions = aloneAt(255);
       last = b;
     }
 
@@ -552,8 +552,8 @@ export class Runtime {
         // Bindings compare interned namespaces: an XML name's has a prefix.
         const qualified = new Multiname(
           CONSTANT_Qname,
-          [part.$ns ? part.$ns.interned : null],
-          [255],
+          aloneIn(part.$ns ? part.$ns.interned : null),
+          aloneAt(255),
           part.$local,
           mn.attribute || part.$attr === true,
         );
