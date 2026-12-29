@@ -1,6 +1,7 @@
 // The player's bitmap cases (cases.ts): placement, sampling, BitmapData's
 // operations and encoding, draw into a bitmap, and cacheAsBitmap.
 import { readFileSync } from "node:fs";
+import { crc32 } from "node:zlib";
 import { zlibCompress } from "../../../packages/format/dist/index.js";
 import { PbjAssembler } from "../../pbj-assembler.ts";
 import * as w from "../../swf-writer.ts";
@@ -62,6 +63,92 @@ function bitmaps(abc: Uint8Array): Uint8Array {
       w.symbolClass([[0, "Main"]]),
       w.showFrame(),
       w.showFrame(),
+      w.end(),
+    ],
+  });
+}
+
+/** An image of 16 by 12 or 5 by 4 and its like with Exif data that would have it turned, by name. */
+function turnedImages(): [string, Uint8Array][] {
+  const read = (name: string) => readFileSync(new URL(`../images/${name}`, import.meta.url));
+  const jpeg = read("j.jpg");
+  const png = read("p.png");
+  /** A TIFF of one entry, the orientation, its numbers least byte first or last. */
+  const tiff = (orientation: number, isLittle: boolean) => {
+    const view = new DataView(new ArrayBuffer(26));
+    view.setUint16(0, isLittle ? 0x4949 : 0x4d4d);
+    view.setUint16(2, 42, isLittle);
+    view.setUint32(4, 8, isLittle);
+    view.setUint16(8, 1, isLittle);
+    view.setUint16(10, 0x112, isLittle);
+    view.setUint16(12, 3, isLittle);
+    view.setUint32(14, 1, isLittle);
+    view.setUint16(18, orientation, isLittle);
+    return Buffer.from(view.buffer);
+  };
+  const inJpeg = (orientation: number, isLittle: boolean) => {
+    const exif = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff(orientation, isLittle)]);
+    const head = [0xff, 0xe1, 0, exif.length + 2];
+    return Buffer.concat([jpeg.subarray(0, 2), Buffer.from(head), exif, jpeg.subarray(2)]);
+  };
+  // After the PNG's IHDR, or before its IEND.
+  const inPng = (orientation: number, at: number) => {
+    const chunk = Buffer.concat([Buffer.from("eXIf", "latin1"), tiff(orientation, false)]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(chunk.length - 4);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(chunk));
+    return Buffer.concat([png.subarray(0, at), length, chunk, crc, png.subarray(at)]);
+  };
+  return [
+    ["Jpeg", jpeg],
+    ["Jpeg6", inJpeg(6, true)],
+    ["Jpeg3", inJpeg(3, false)],
+    ["Jpeg2", inJpeg(2, false)],
+    ["Png", png],
+    ["Png6", inPng(6, 33)],
+    ["Png3", inPng(3, png.length - 12)],
+  ];
+}
+
+/** Images whose Exif data gives them an orientation (scripts/BitmapTurned.as), in tags and to load. */
+function bitmapTurned(compile: Compile): Uint8Array {
+  const images = turnedImages();
+  const names = images.map(([name]) => name);
+  const helpers = compileScripts(
+    names.flatMap((name) => [
+      {
+        name: `${name}Tag`,
+        source: `package { import flash.display.BitmapData; public class ${name}Tag extends BitmapData { public function ${name}Tag(w:int, h:int) { super(w, h); } } }`,
+      },
+      {
+        name: `${name}File`,
+        source: `package { import flash.utils.ByteArray; public class ${name}File extends ByteArray {} }`,
+      },
+    ]),
+  );
+  return w.swf({
+    width: 100,
+    height: 50,
+    frameRate: 24,
+    frameCount: 12,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      ...images.flatMap(([, file], i) => [
+        w.tag(21, Uint8Array.from([i + 1, 0, ...file]), true),
+        w.binaryData(i + 101, file),
+      ]),
+      ...[...helpers].map(([name, abc]) => w.doAbc(abc, name)),
+      w.doAbc(compile("BitmapTurned"), "BitmapTurned"),
+      w.symbolClass([
+        ...names.flatMap((name, i): [number, string][] => [
+          [i + 1, `${name}Tag`],
+          [i + 101, `${name}File`],
+        ]),
+        [0, "BitmapTurned"],
+      ]),
+      ...Array.from({ length: 12 }, () => w.showFrame()),
       w.end(),
     ],
   });
@@ -583,6 +670,14 @@ export const bitmapCases: PlayerCase[] = [
     frames: 1,
     capture: [1],
     tolerance: 2,
+    maxOutliers: 0,
+  },
+  {
+    name: "bitmap-turned",
+    build: bitmapTurned,
+    frames: 12,
+    capture: [],
+    tolerance: 0,
     maxOutliers: 0,
   },
   {

@@ -1,0 +1,15 @@
+tag Jpeg 16x12 as stored true
+tag Jpeg6 16x12 as stored true
+tag Jpeg3 16x12 as stored true
+tag Jpeg2 16x12 as stored true
+tag Png 5x4 as stored true
+tag Png6 5x4 as stored true
+tag Png3 5x4 as stored true
+loaded Jpeg 16x12 as stored true
+loaded Jpeg6 16x12 as stored true
+loaded Jpeg3 16x12 as stored true
+loaded Jpeg2 16x12 as stored true
+loaded Png 5x4 as stored true
+loaded Png6 5x4 as stored true
+loaded Png3 5x4 as stored true
+done
