@@ -198,9 +198,9 @@ export class Avm1Input implements InputState {
         }
 
         if (d instanceof MovieClip) {
-          this.movie.dispatch(d, event, d === heard);
+          this.movie.events.dispatch(d, event, d === heard);
         } else if (d instanceof ButtonObject && d === heard) {
-          this.movie.method(d, event, false);
+          this.movie.events.method(d, event, false);
         }
       };
       for (const level of this.movie.levelClips()) {
@@ -358,7 +358,9 @@ export class Avm1Input implements InputState {
 
     const { movie } = this;
     return (
-      clip !== movie.root && movie.methodVersion(clip) >= 6 && movie.handlers.has(clip, ON_BUTTON)
+      clip !== movie.root &&
+      movie.events.methodVersion(clip) >= 6 &&
+      movie.handlers.has(clip, ON_BUTTON)
     );
   }
 
@@ -481,7 +483,7 @@ export class Avm1Input implements InputState {
         timeline.goto(frame, false);
       }
 
-      this.movie.dispatch(d, event);
+      this.movie.events.dispatch(d, event);
     }
   }
 
@@ -504,7 +506,7 @@ export class Avm1Input implements InputState {
       button.setState(state, event !== ClipEvent.dragOut && event !== ClipEvent.dragOver);
     }
 
-    this.movie.method(button, event, false);
+    this.movie.events.method(button, event, false);
   }
 
   /**
@@ -522,7 +524,7 @@ export class Avm1Input implements InputState {
       for (let i = this.movie.clips.length - 1; i >= 0; i--) {
         const clip = this.movie.clips[i];
         if (!this.movie.removed(clip)) {
-          this.movie.dispatch(clip, event);
+          this.movie.events.dispatch(clip, event);
         }
       }
 

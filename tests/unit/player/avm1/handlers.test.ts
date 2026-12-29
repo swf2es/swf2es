@@ -366,10 +366,11 @@ test("a frame dispatches nothing to clips without handlers, however many", async
     var on = _root.c7; on.onEnterFrame = function () { trace("frame"); };`,
   );
   const sent: string[] = [];
-  const dispatch = p.avm1.dispatch;
-  p.avm1.dispatch = (clip, event, methods) => {
+  const { events } = p.avm1;
+  const dispatch = events.dispatch;
+  events.dispatch = (clip, event, methods) => {
     sent.push(clip.name);
-    dispatch.call(p.avm1, clip, event, methods);
+    dispatch.call(events, clip, event, methods);
   };
   p.player.tick();
   p.player.tick();

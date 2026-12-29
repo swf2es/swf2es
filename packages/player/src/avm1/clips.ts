@@ -290,7 +290,7 @@ export class ScriptClips {
       this.construct(clip, face, constr);
     } finally {
       if (!native.acts && movie.handlers.has(clip, ON_LOAD)) {
-        movie.method(clip, ClipEvent.load, false);
+        movie.events.method(clip, ClipEvent.load, false);
       }
     }
   }
