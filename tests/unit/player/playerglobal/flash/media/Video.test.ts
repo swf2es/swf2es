@@ -1,8 +1,8 @@
 // flash.media.Video's natives, called as its class does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extentThrough } from "../../../../../../packages/player/dist/display/bounds.js";
 import { Container, VideoObject } from "../../../../../../packages/player/dist/display/display.js";
+import { extentThrough } from "../../../../../../packages/player/dist/display/reported-bounds.js";
 import { videoNatives } from "../../../../../../packages/player/dist/playerglobal/flash/media/Video.js";
 import type { Scripting } from "../../../../../../packages/player/dist/scripting.js";
 

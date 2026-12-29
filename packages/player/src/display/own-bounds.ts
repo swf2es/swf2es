@@ -1,6 +1,6 @@
 // What a display object draws itself, in its own space, apart from its
-// children: what bounds.ts adds its children's to, and what scale9.ts's
-// grids divide.
+// children: what bounds.ts and reported-bounds.ts add its children's to,
+// and what scale9.ts's grids divide.
 import {
   BitmapObject,
   type Container,

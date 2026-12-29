@@ -592,7 +592,7 @@ from either side. Neither kind changes bounds or `width`, and a shape hit test
 follows both; a mask, a script's or a
 timeline's, is never hit by a shape test, nor is what is in it (the
 `scale9-hits` case), and a Bitmap, masking or not, is hit over its whole
-rectangle. Such a test goes by a sum of its own (`display/bounds.ts`,
+rectangle. Such a test goes by a sum of its own (`display/mask-hits.ts`,
 `turnsIn`): how often the edges of all in the mask run around the point,
 of a SWF's shape those with a fill on one side alone, one way on the screen
 against one the other. So it finds nothing under a contour with its fill on

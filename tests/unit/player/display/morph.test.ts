@@ -4,16 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ShapeRecord } from "../../../../packages/format/dist/index.js";
 import { readMorphShape, readPlace, readSwf } from "../../../../packages/format/dist/index.js";
-import {
-  bounds,
-  hitsPoint,
-  reportedBounds,
-} from "../../../../packages/player/dist/display/bounds.js";
+import { bounds } from "../../../../packages/player/dist/display/bounds.js";
 import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { CLEAN, CONTENT } from "../../../../packages/player/dist/display/displayobject.js";
 import { blend, morphAt } from "../../../../packages/player/dist/display/morph.js";
 import { Places } from "../../../../packages/player/dist/display/places.js";
+import { reportedBounds } from "../../../../packages/player/dist/display/reported-bounds.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 import { framePassed } from "../../../../packages/player/dist/display/shapeobject.js";
 import type { MorphCharacter } from "../../../../packages/player/dist/display/timeline.js";
 import { syncHidden } from "../../../../packages/player/dist/scene/hidden.js";

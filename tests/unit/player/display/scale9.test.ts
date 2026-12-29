@@ -2,7 +2,6 @@
 // at all, and the hit tests that follow what is drawn.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hitsPoint } from "../../../../packages/player/dist/display/bounds.js";
 import { Container, ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import {
@@ -13,6 +12,7 @@ import {
   sliceLayers,
   sliceOf,
 } from "../../../../packages/player/dist/display/scale9.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 
 const grey = { type: "solid" as const, color: 0xffcccccc };
 

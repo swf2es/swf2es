@@ -9,12 +9,6 @@ import { test } from "node:test";
 import { readSwf, type Shape } from "@swf2es/format";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
-  extentThrough,
-  heldThrough,
-  hitsPoint,
-  ownTwips,
-} from "../../../../packages/player/dist/display/bounds.js";
-import {
   BitmapObject,
   CONTENT,
   Container,
@@ -34,6 +28,12 @@ import {
   redrawing,
   stageMade,
 } from "../../../../packages/player/dist/display/picture.js";
+import {
+  extentThrough,
+  heldThrough,
+  ownTwips,
+} from "../../../../packages/player/dist/display/reported-bounds.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 import { framePassed } from "../../../../packages/player/dist/display/shapeobject.js";
 import { testChecks } from "../../../../packages/player/dist/display/test-bounds.js";
 import {

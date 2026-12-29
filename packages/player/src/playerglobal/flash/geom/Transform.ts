@@ -6,7 +6,7 @@
 import type { Matrix as Linear } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { coefficient } from "../../../bitmap/ops.js";
-import { bounds, boxIn, ownTwips, pixelBox } from "../../../display/bounds.js";
+import { bounds } from "../../../display/bounds.js";
 import { IDENTITY_COLOR } from "../../../display/color.js";
 import { Container, type DisplayObject, TRANSFORM } from "../../../display/display.js";
 import { concat } from "../../../display/geometry.js";
@@ -17,6 +17,8 @@ import {
   multiply3D,
   type Raw,
 } from "../../../display/matrix3d.js";
+import { ownTwips } from "../../../display/reported-bounds.js";
+import { boxIn, pixelBox } from "../../../display/target-bounds.js";
 import { unitsAt, unitsMatrix } from "../../../display/twips.js";
 import type { Scripting } from "../../../scripting.js";
 import { alwaysProjects, projectionFrom, projectionObject } from "./PerspectiveProjection.js";

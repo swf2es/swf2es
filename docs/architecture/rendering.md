@@ -1120,7 +1120,7 @@ coloured bars measured to the pixel:
   one moved the other way, or between two grids, takes its new parent's.
 - A button slices the state that is one shape; a state of several
   characters is a sprite of them, and scales as ever.
-- Hit tests find what the slice draws (`display/bounds.ts`), the point
+- Hit tests find what the slice draws (`display/own-hits.ts`), the point
   against the sliced layers, kept by the slice's key, but only within the
   bounds the shape has unsliced, its own, lines included, in its own
   space: in a panel 100 wide scaled 2, a bitmap child 130 wide stretches

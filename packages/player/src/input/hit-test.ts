@@ -1,7 +1,7 @@
 // Hit testing: the object under a point as Flash picks it from its display
 // list, Sprite.hitArea, and the bounds a pick passes over what misses by.
 import type { Matrix } from "@swf2es/format";
-import { clippedAt, hidden3D, hitsOwnLocal, hitsPoint, probeAt } from "../display/bounds.js";
+import { hidden3D } from "../display/bounds.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -24,8 +24,12 @@ import {
   type Rect,
   toStage,
 } from "../display/geometry.js";
+import { clippedAt } from "../display/mask-hits.js";
 import { ownBounds } from "../display/own-bounds.js";
 import { pictures } from "../display/picture.js";
+import { hitsOwnLocal } from "../display/pointer-hits.js";
+import { probeAt } from "../display/probe.js";
+import { hitsPoint } from "../display/shape-hits.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the

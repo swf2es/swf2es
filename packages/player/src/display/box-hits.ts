@@ -2,7 +2,6 @@
 // AVM1's hitTest: by the upright box on the stage around all an object
 // holds (docs/architecture/rendering.md, "Bounds and hit tests").
 import type { Matrix } from "@swf2es/format";
-import { cutToTwips, hitsPoint, joinHeld, shownBounds } from "./bounds.js";
 import { BitmapObject, Container, type DisplayObject, parentage, pickWork } from "./display.js";
 import {
   contains,
@@ -16,6 +15,8 @@ import {
 } from "./geometry.js";
 import { ownBounds } from "./own-bounds.js";
 import { pictures } from "./picture.js";
+import { joinHeld, shownBounds } from "./reported-bounds.js";
+import { cutToTwips, hitsPoint } from "./shape-hits.js";
 import { testChecks } from "./test-bounds.js";
 import {
   isIdentity,

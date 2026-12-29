@@ -3,18 +3,7 @@
 import type { Matrix } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../../../as3/types.js";
-import {
-  boxIn,
-  cutToTwips,
-  extentThrough,
-  hitsPoint,
-  NOTHING_TWIPS,
-  ownTwips,
-  placedRect,
-  projects,
-  reportedBounds,
-  scalesForSize,
-} from "../../../display/bounds.js";
+import { placedRect } from "../../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../../display/box-hits.js";
 import { IDENTITY_COLOR } from "../../../display/color.js";
 import {
@@ -39,7 +28,15 @@ import {
   toStage,
 } from "../../../display/geometry.js";
 import { stagePoint3D } from "../../../display/perspective.js";
+import {
+  extentThrough,
+  ownTwips,
+  reportedBounds,
+  scalesForSize,
+} from "../../../display/reported-bounds.js";
 import { gridInside, sliceBounds } from "../../../display/scale9.js";
+import { cutToTwips, hitsPoint } from "../../../display/shape-hits.js";
+import { boxIn, NOTHING_TWIPS, projects } from "../../../display/target-bounds.js";
 import {
   invertTwips,
   pointerIn,

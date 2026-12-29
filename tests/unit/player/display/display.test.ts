@@ -4,13 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
-import {
-  bitmapEdges,
-  bounds,
-  hitsPoint,
-  paintBounds,
-  reportedBounds,
-} from "../../../../packages/player/dist/display/bounds.js";
+import { bitmapEdges } from "../../../../packages/player/dist/display/bitmap-edges.js";
+import { bounds, paintBounds } from "../../../../packages/player/dist/display/bounds.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -25,6 +20,8 @@ import {
   walkList,
 } from "../../../../packages/player/dist/display/display.js";
 import { toStage } from "../../../../packages/player/dist/display/geometry.js";
+import { reportedBounds } from "../../../../packages/player/dist/display/reported-bounds.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import * as w from "../../../swf-writer.ts";
 

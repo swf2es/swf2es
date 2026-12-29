@@ -8,7 +8,6 @@
 // moves, drags while the button is down, a press, and a release or a
 // release outside.
 import { ClipEvent } from "@swf2es/format";
-import { clippedAt, hitsOwnPoint, hitsPoint, probeAt } from "../display/bounds.js";
 import {
   ButtonObject,
   CONTENT,
@@ -19,7 +18,11 @@ import {
   TextObject,
 } from "../display/display.js";
 import { apply, invert, toStage } from "../display/geometry.js";
+import { clippedAt } from "../display/mask-hits.js";
 import { pictureDrawn } from "../display/picture.js";
+import { hitsOwnPoint } from "../display/pointer-hits.js";
+import { probeAt } from "../display/probe.js";
+import { hitsPoint } from "../display/shape-hits.js";
 import { type Drag, dragTo } from "../input/drag.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";

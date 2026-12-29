@@ -1,6 +1,6 @@
 // Where a script's shape test may find anything in a container, kept so
 // that hitTestPoint passes over the children far from its point rather than
-// asking everything in them (bounds.ts, askedAt). Apart from the bounds
+// asking everything in them (shape-hits.ts, askedAt). Apart from the bounds
 // scripts are told and those the pointer's pick keeps (input/hit-test.ts):
 // a shape is taken by its paths, as the test has it, not by the bounds its
 // SWF recorded.
@@ -136,7 +136,7 @@ class Box {
   }
 
   /**
-   * What `d` itself draws, as a test has it (bounds.ts, ownAt), and the
+   * What `d` itself draws, as a test has it (own-hits.ts, ownAt), and the
    * bounds of it, in which one makes a picture of what is in none, and in
    * which a 9-slice of it lies.
    */
