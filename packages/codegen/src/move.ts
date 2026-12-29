@@ -23,14 +23,17 @@ export interface Revival {
   failed: boolean;
 }
 
+/** A move's phases, in order: load the snapshot, give its ABCs, rebuild, and replay the entries. */
+type Phase = "load" | "abcs" | "rebuild" | "catch up";
+
 /** What a part of a move came to: `refused` by the spare, or `too large` a domain for it. */
-export type PartResult = "moving" | "caught up" | "refused" | "too large";
+type PartResult = "moving" | "caught up" | "refused" | "too large";
 
 /**
- * One move: begun from a snapshot of the instance in use, as a move by
- * compact is, and never reading its domain again, while the host goes on
- * with it, each call it makes journaled and replayed into the spare once the
- * spare has rebuilt.
+ * One move, begun from a snapshot of the instance in use, as a move by
+ * compact is. The host goes on with that instance meanwhile, each call it
+ * makes journaled and replayed into the spare once the spare has rebuilt;
+ * nothing of it is read again but which domains it has evicted.
  */
 export class Move {
   /** The spare it rebuilds in. */
@@ -39,9 +42,8 @@ export class Move {
   readonly entries: Entry[] = [];
   /** The revivals it makes, which its snapshot carries. */
   readonly revivals: Revival[];
-  /** Load the snapshot, give its ABCs, rebuild, and replay the entries. */
-  phase: "load" | "abcs" | "rebuild" | "catch up" = "load";
   private readonly journal: Journal;
+  private stage: Phase = "load";
   /** The snapshot it rebuilds. */
   private snapshot: Checkpoint;
   /** The domains evicted at the snapshot, which a revival folded in must find its chain among (see chainChanged). */
@@ -74,6 +76,11 @@ export class Move {
     this.journal = journal;
   }
 
+  /** What its next part does; a revival replayed that rebuilds the spare takes it back to "rebuild". */
+  get phase(): Phase {
+    return this.stage;
+  }
+
   /** The snapshot it rebuilds, which is the checkpoint once it is done. */
   get saved(): Checkpoint {
     return this.snapshot;
@@ -82,7 +89,7 @@ export class Move {
   /** One part of the move: a call into the spare, whose throws are the caller's to take. */
   part(): PartResult {
     const { into, journal, snapshot } = this;
-    switch (this.phase) {
+    switch (this.stage) {
       case "load":
         if (!into.domainLoad(snapshot.state)) {
           return "too large";
@@ -98,7 +105,7 @@ export class Move {
         }
 
         this.abcs = [...snapshot.abcs, ...(snapshot.revive?.abcs ?? [])];
-        this.phase = "abcs";
+        this.stage = "abcs";
         return "moving";
       case "abcs": {
         if (this.given < this.abcs.length) {
@@ -111,7 +118,7 @@ export class Move {
           return "refused";
         }
 
-        this.phase = "rebuild";
+        this.stage = "rebuild";
         return "moving";
       }
       case "rebuild": {
@@ -121,7 +128,7 @@ export class Move {
         }
 
         if (step > 0) {
-          this.phase = "catch up";
+          this.stage = "catch up";
         }
 
         return "moving";
@@ -172,7 +179,7 @@ export class Move {
         this.replayed++;
         // A revival that rebuilds the spare: catch-up starts over after it.
         if (journal.replay(into, entry, true)) {
-          this.phase = "rebuild";
+          this.stage = "rebuild";
           this.slices = 0;
         }
 
@@ -183,7 +190,7 @@ export class Move {
 
   /** Count a slice about to go on with it: how many it has spent catching up, this one included, 0 before it does. */
   countSlice(): number {
-    return this.phase === "catch up" ? ++this.slices : 0;
+    return this.stage === "catch up" ? ++this.slices : 0;
   }
 
   /**
@@ -192,7 +199,7 @@ export class Move {
    * verification is replayed a part at a time.
    */
   longNext(): number {
-    const entry = this.phase === "catch up" ? this.entries[this.replayed] : undefined;
+    const entry = this.stage === "catch up" ? this.entries[this.replayed] : undefined;
     return entry?.kind === "add" && entry.abc.length > LARGE_Add ? entry.abc.length : 0;
   }
 
@@ -230,7 +237,7 @@ export class Move {
    * snapshot with them (see withRevivals): false where the spare refused one.
    */
   takeIn(fresh: Revival[], saved: Checkpoint): boolean {
-    const loaded = this.phase === "abcs";
+    const loaded = this.stage === "abcs";
     const before = this.snapshot.revive;
     for (const domain of saved.revive?.domains ?? []) {
       if (loaded && !before?.domains.includes(domain) && this.into.domainLoadRevive(domain) !== 0) {

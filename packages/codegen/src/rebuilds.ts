@@ -32,15 +32,10 @@ const RETRY_Lettings = 16;
 
 /** The move under way, if any, the revivals left to moves, and the counts Codegen.usage gives. */
 export class Rebuilds {
-  /**
-   * The revivals reviveDomain left to a move, in the order asked for, until
-   * a move made them, or the domain is no longer evicted here; one whose
-   * move was given up as failed is done in place when asked for again.
-   */
-  readonly asked: Revival[] = [];
   private readonly instances: Instances;
   private readonly journal: Journal;
   private underWay: Move | null = null;
+  private readonly left: Revival[] = [];
   private readonly moves: MoveCounts = {
     started: 0,
     completed: 0,
@@ -67,6 +62,15 @@ export class Rebuilds {
     return this.underWay;
   }
 
+  /**
+   * The revivals reviveDomain left to a move, in the order asked for, until
+   * a move made them, or the domain is no longer evicted here; one whose
+   * move was given up as failed is done in place when asked for again.
+   */
+  get asked(): readonly Revival[] {
+    return this.left;
+  }
+
   /** Whether the spare refused a move as too large, until the next rebuild: a large domain then rebuilds in place. */
   get moveRefused(): boolean {
     return this.refused;
@@ -83,6 +87,26 @@ export class Rebuilds {
     return { failedMoves, moves: { ...moves, aborted: { ...moves.aborted } } };
   }
 
+  /** Leave to a move the revival of `appDomain`, `abcs` its chain's ABCs. */
+  leave(appDomain: number, abcs: Map<number, Uint8Array>): void {
+    this.left.push({ appDomain, abcs, failed: false });
+  }
+
+  /** `r` is no longer left to a move, if it was. */
+  takeBack(r: Revival): void {
+    const at = this.left.indexOf(r);
+    if (at >= 0) {
+      this.left.splice(at, 1);
+    }
+  }
+
+  /** No move could make `revivals`. */
+  markFailed(revivals: readonly Revival[]): void {
+    for (const r of revivals) {
+      r.failed = true;
+    }
+  }
+
   /** An application domain was dropped or evicted. */
   countLetting(): void {
     this.lettings++;
@@ -91,7 +115,7 @@ export class Rebuilds {
   /** The domain is to be reset: nothing of it is rebuilt or revived any more. */
   reset(): void {
     this.abort("superseded");
-    this.asked.length = 0;
+    this.left.length = 0;
     this.refused = false;
     this.retryAt = 0;
   }
@@ -134,10 +158,10 @@ export class Rebuilds {
   }
 
   /**
-   * The domain rebuilt in the spare instance, which then takes this one's
-   * place, whose memory goes with it: whether it was. One that failed, or
-   * trapped as its memory could not grow, is let go of, the domain left
-   * here as it was, and another made.
+   * The domain rebuilt in the spare instance, which then takes the place of
+   * the one in use, whose memory goes with it: whether it was. One that
+   * failed, or trapped as its memory could not grow, is let go of, the
+   * domain left as it was, and another made.
    */
   inSpare(): boolean {
     const { instances, journal } = this;
@@ -207,10 +231,7 @@ export class Rebuilds {
     }
 
     if (refused !== null) {
-      for (const r of fresh) {
-        r.failed = true;
-      }
-
+      this.markFailed(fresh);
       this.abort(refused);
     }
   }
@@ -218,8 +239,8 @@ export class Rebuilds {
   /**
    * One part of the move `m`, the one under way: a call into the spare, or
    * the swap. Whatever the spare throws, a panic or running out of memory
-   * included, gives the move up, never this instance, which goes on as it
-   * was.
+   * included, gives the move up, never the instance in use, which goes on
+   * as it was.
    */
   part(m: Move): CompactProgress {
     const { instances, journal } = this;
@@ -275,9 +296,7 @@ export class Rebuilds {
   abort(why: MoveAbort): void {
     if (this.underWay !== null) {
       if (why === "spare" || why === "refused") {
-        for (const r of this.underWay.revivals) {
-          r.failed = true;
-        }
+        this.markFailed(this.underWay.revivals);
       }
 
       this.underWay = null;
@@ -294,21 +313,18 @@ export class Rebuilds {
   }
 
   /**
-   * The spare, rebuilt and caught up, takes this instance's place, as a
-   * recovery's does, and the snapshot it rebuilt is the checkpoint, the
+   * The spare, rebuilt and caught up, takes the place of the instance in
+   * use, as a recovery's does, and the snapshot it rebuilt is the checkpoint, the
    * calls since it the journal.
    */
   private swap(m: Move): void {
-    const { asked, journal, moves } = this;
+    const { journal, moves } = this;
     this.underWay = null;
     journal.follow(null);
     moves.completed++;
     moves.revived += m.revivals.length;
     for (const r of m.revivals) {
-      const at = asked.indexOf(r);
-      if (at >= 0) {
-        asked.splice(at, 1);
-      }
+      this.takeBack(r);
     }
 
     const kept = m.entries.filter((entry) => journal.has(entry));

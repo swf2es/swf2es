@@ -32,10 +32,9 @@ export class Revivals {
   /** Codegen.reviveDomain. */
   revive(appDomain: number, abcs: Map<number, Uint8Array>, stepped: boolean): boolean {
     const { instances, journal, rebuilds } = this;
-    const { asked } = rebuilds;
     // A revival left to a move already, of this domain or a descendant,
     // which revives it too.
-    const queued = asked.find((r) => journal.inChain(appDomain, r.appDomain));
+    const queued = rebuilds.asked.find((r) => journal.inChain(appDomain, r.appDomain));
     if (stepped && queued !== undefined && !queued.failed && journal.replayable) {
       return false;
     }
@@ -50,15 +49,15 @@ export class Revivals {
       }
     }
 
-    if (queued !== undefined && asked.includes(queued)) {
-      asked.splice(asked.indexOf(queued), 1);
+    if (queued !== undefined) {
+      rebuilds.takeBack(queued);
     }
 
     const { wasm } = instances;
     if (stepped && queued === undefined && wasm.domainReviveNeeds(appDomain) === 1) {
       const owned = this.chainAbcs(appDomain, abcs);
       if (this.steps(owned)) {
-        asked.push({ appDomain, abcs: owned, failed: false });
+        rebuilds.leave(appDomain, owned);
         return false;
       }
     }
@@ -126,11 +125,12 @@ export class Revivals {
    */
   waiting(): Revival[] {
     const { wasm } = this.instances;
-    const { asked, move } = this.rebuilds;
+    const { rebuilds } = this;
+    const { asked, move } = rebuilds;
     for (let i = asked.length - 1; i >= 0; i--) {
       const r = asked[i];
       if (wasm.domainState(r.appDomain) !== EVICTED || !this.givenAll(r)) {
-        asked.splice(i, 1);
+        rebuilds.takeBack(r);
       }
     }
 
@@ -161,11 +161,9 @@ export class Revivals {
       return;
     }
 
-    if (!fresh.length) {
-      return;
+    if (fresh.length) {
+      rebuilds.takeIn(m, fresh);
     }
-
-    rebuilds.takeIn(m, fresh);
   }
 
   /**
@@ -176,10 +174,7 @@ export class Revivals {
   begin(waiting: Revival[]): CompactProgress {
     const { instances, journal, rebuilds } = this;
     const fail = (): CompactProgress => {
-      for (const r of waiting) {
-        r.failed = true;
-      }
-
+      rebuilds.markFailed(waiting);
       return "none";
     };
     if (!journal.replayable) {
