@@ -152,7 +152,6 @@ import {
   NO_CACHE,
   NO_ENTRY,
   type PropertyCache,
-  ScopeFinds,
   UNFILLED,
 } from "./property-cache.js";
 import {
@@ -161,6 +160,7 @@ import {
   getDescendants,
   setDefaultXmlNamespace,
 } from "./runtime-xml.js";
+import { outerScopeOf, packScope, scopeHas } from "./scopes.js";
 import {
   BIND_Const,
   BIND_Get,
@@ -185,30 +185,6 @@ export { NOT_FOUND } from "./descriptors.js";
  * checks for it, and fails as a sealed object does.
  */
 export const SEALED_ELEMENTS: Value[] = Object.freeze([]) as unknown as Value[];
-
-/**
- * The scopes a contested function's chain has past those all its creators'
- * chains share, in one entry of the chain (Runtime.packScope): `w` has a bit
- * for each that is a with scope, as a Scope's has.
- */
-class ScopePack {
-  constructor(
-    readonly scopes: Value[],
-    readonly w: number,
-  ) {}
-}
-
-/** Whether a chain or a pack, `scopes` with bits `w`, has a with scope, in a pack in it too. */
-function hasWith(scopes: Value[], w: number): boolean {
-  for (let i = 0; i < scopes.length; i++) {
-    const o = scopes[i];
-    if (o instanceof ScopePack ? hasWith(o.scopes, o.w) : (w >> i) & 1) {
-      return true;
-    }
-  }
-
-  return false;
-}
 
 /** Whether k is an int atom avmplus can take as a uint: an integer of 0 to 2^32-1, -0 not, as it is a double's. */
 function uintAtom(k: Value): k is number {
@@ -885,20 +861,9 @@ export class Runtime {
     return chain;
   }
 
-  /**
-   * `chain` for a contested function whose creators' chains differ in
-   * length (the codegen's Scope.merged): its first `at` entries, which all
-   * of them have, then one entry holding the rest, a ScopePack, searched in
-   * its place. The function's chain is then as long whichever creator made
-   * it, and what it creates finds its own scopes where it was compiled to.
-   * Called by compiled code.
-   */
+  /** See packScope in scopes.ts. Called by compiled code. */
   packScope(chain: Scope, at: number): Scope {
-    const packed = chain.slice(0, at) as Scope;
-    packed.push(new ScopePack(chain.slice(at), chain.w >>> at) as never);
-    packed.w = (chain.w & ((1 << at) - 1)) | (1 << at);
-    packed.found = undefined;
-    return packed;
+    return packScope(chain, at);
   }
 
   /**
@@ -931,65 +896,17 @@ export class Runtime {
     strict = false,
   ): AsObject {
     for (let i = locals.length - 1; i >= 0; i--) {
-      if (this.scopeHas(locals[i], mn, (withs >> i) & 1)) {
+      if (scopeHas(this, locals[i], mn, (withs >> i) & 1)) {
         return locals[i];
       }
     }
 
-    const found = this.outerScopeOf(outer, mn);
+    const found = outerScopeOf(this, outer, mn);
     if (found !== null) {
       return found;
     }
 
     return this.global(mn, outer.length ? outer[0] : locals[0], strict);
-  }
-
-  /**
-   * The innermost object of a captured chain that has `mn`, or null: kept
-   * on a chain without a with scope (ScopeFinds), as a function whose
-   * chain the compiler could not type, such as one made where chains of
-   * different lengths meet, looks its names up each time it runs.
-   */
-  private outerScopeOf(outer: Scope, mn: Multiname): AsObject | null {
-    let finds = outer.found;
-    if (finds === undefined) {
-      finds = hasWith(outer, outer.w) ? null : new ScopeFinds();
-      outer.found = finds;
-    }
-
-    // A name made at run time is a new one each time: keeping it would only grow the map.
-    if (finds === null || mn.cache === NO_CACHE) {
-      return this.searchOuter(outer, mn);
-    }
-
-    if (finds.epoch !== epoch()) {
-      finds.clear();
-      finds.epoch = epoch();
-    }
-
-    let o = finds.get(mn);
-    if (o === undefined) {
-      o = this.searchOuter(outer, mn);
-      finds.set(mn, o);
-    }
-
-    return o;
-  }
-
-  private searchOuter(outer: Scope, mn: Multiname): AsObject | null {
-    for (let i = outer.length - 1; i >= 0; i--) {
-      const o = outer[i];
-      if (o instanceof ScopePack) {
-        const found = this.packHas(o, mn);
-        if (found !== undefined) {
-          return found;
-        }
-      } else if (this.scopeHas(o, mn, (outer.w >> i) & 1)) {
-        return o;
-      }
-    }
-
-    return null;
   }
 
   findPropertyStrict(mn: Multiname, outer: Scope, locals: Value[], withs: number): AsObject {
@@ -1049,38 +966,14 @@ export class Runtime {
     return global;
   }
 
-  /** The innermost scope of a pack that has `mn`, a pack in it searched in turn; undefined if none has. */
-  private packHas(pack: ScopePack, mn: Multiname): AsObject | undefined {
-    for (let i = pack.scopes.length - 1; i >= 0; i--) {
-      const o = pack.scopes[i];
-      if (o instanceof ScopePack) {
-        const found = this.packHas(o, mn);
-        if (found !== undefined) {
-          return found;
-        }
-      } else if (this.scopeHas(o as AsObject, mn, (pack.w >> i) & 1)) {
-        return o as AsObject;
-      }
-    }
-
-    return undefined;
-  }
-
-  private scopeHas(o: AsObject, mn: Multiname, isWith: number): boolean {
-    if (isWith) {
-      return this.withHas(o, mn);
-    }
-
-    return this.traitsOf(o).find(mn) !== 0;
-  }
-
   /**
    * As MethodEnv::findWithProperty: a with scope has `mn` if it, or an
    * object on its prototype chain, binds it in its traits or has it itself.
    * An E4X filter asks this of every item, and finds XML's methods on
    * XML.prototype.
+   * @internal
    */
-  private withHas(o: Value, mn: Multiname): boolean {
+  withHas(o: Value, mn: Multiname): boolean {
     if (this.delegateHas(o, mn, true)) {
       return true;
     }
