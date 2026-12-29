@@ -321,7 +321,7 @@ export class MovieLoads {
         warmAudioFor(this.movie.audio, a.library);
         // What it imports is in before its first frame, which may place it.
         const [blocks, imports] = await Promise.all([
-          this.movie.compile(a.swf, a.library.actions ?? null),
+          this.movie.code.compile(a.swf, a.library.actions ?? null),
           this.movie.imports.gather(a.swf, load.url),
         ]);
         return { ...a, blocks, imports };
@@ -781,7 +781,7 @@ export class MovieLoads {
     // The movie it played goes with it, and what codegen keeps of it: compiling its units again
     // copies it in again.
     if (unloading.root === d) {
-      this.movie.releaseCode(unloading);
+      this.movie.code.release(unloading);
     }
 
     const emptied = new Avm1Swf(null, null, swf.version, parent === null ? "" : swf.url, 0);

@@ -26,7 +26,7 @@
 // is swf.ts's.
 
 import type { Codegen } from "@swf2es/codegen";
-import { type ActionList, ClipEvent, isAs3, type Swf } from "@swf2es/format";
+import { ClipEvent, isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
@@ -51,7 +51,6 @@ import { browserFileHost, type FileHost } from "../files.js";
 import {
   type Drawer,
   defaultStorage,
-  type ModuleCache,
   type PlatformCapabilities,
   platformCapabilities,
   type ScreenCapabilities,
@@ -82,7 +81,7 @@ import {
   targetOf,
 } from "./clip-native.js";
 import { constructBlocks, ScriptClips } from "./clips.js";
-import { lazyBlocks } from "./compile.js";
+import { Avm1Code } from "./code.js";
 import { DEPTH_BIAS } from "./depths.js";
 import { ExternalCalls } from "./external.js";
 import { type FocusHost, FocusTracker } from "./focus.js";
@@ -106,7 +105,6 @@ import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import type { Avm1Options } from "./options.js";
 import { asciiLower, atPath, pathOf, slashPathOf, under } from "./paths.js";
-import { findActions, precompiledBlocks } from "./precompiled.js";
 import {
   ActionQueue,
   BLOCK,
@@ -187,18 +185,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * loaded ones among them.
    */
   private main = new Avm1Swf(null, null, 0, "", 0);
-  /**
-   * The bytes of each SWF, by its blocks, which codegen may keep a copy of
-   * to compile their units, to let go as the SWF goes; and those of the
-   * blocks it compiled still here.
-   */
-  private readonly codeBytes = new WeakMap<avm1.Blocks, Uint8Array>();
-  private readonly codeLive = new Set<Uint8Array>();
-  /** By a SWF 5's blocks, the same as SWF 4 code (blocksOn). */
-  private readonly asSwf4 = new WeakMap<avm1.Blocks, avm1.Blocks>();
-  /** Where the modules of its SWFs compiled ahead of time are looked up. */
-  private readonly moduleCache: ModuleCache | null;
   private readonly swfs = new WeakMap<Library, Avm1Swf>();
+  /** The blocks of its SWFs. */
+  readonly code: Avm1Code;
   /** The levels, the main SWF's root level 0, by number, and each one's number. */
   private readonly levels = new Map<number, MovieClip>();
   private readonly levelNumbers = new WeakMap<DisplayObject, number>();
@@ -351,10 +340,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  constructor(
-    readonly codegen: Codegen,
-    options: Avm1Options = {},
-  ) {
+  constructor(codegen: Codegen, options: Avm1Options = {}) {
     this.onUncaught = options.onUncaught ?? ((error) => console.error(error));
     this.fileHost = options.fileHost === undefined ? browserFileHost() : options.fileHost;
     this.url = options.url ?? "";
@@ -372,7 +358,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.scrollsSet = options.scrolled ?? new Set();
     this.deferLocalTo = options.deferLocal ?? null;
     this.storage = options.storage ?? defaultStorage();
-    this.moduleCache = options.moduleCache ?? null;
+    this.code = new Avm1Code(this, codegen, options.moduleCache ?? null);
     this.net = new Avm1Net(
       options.fetch ?? null,
       options.socket ?? null,
@@ -393,7 +379,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       decode,
       this.capture.session,
       this.deviceFonts,
-      (bytes, list) => this.findModule(bytes, list),
+      (bytes, list) => this.code.findModule(bytes, list),
       () => this.rootVersion,
     );
     this.external = new ExternalCalls(this, options.externalInterface ?? null);
@@ -658,10 +644,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * runs none of them.
    */
   async load(swf: Swf): Promise<void> {
-    const ready = this.capture.session.prepareActions(swf, this.main.list);
-    const found = this.findModule(swf.bytes, this.main.list);
-    if (ready || found) {
-      await Promise.all([ready, found]);
+    const awaited = this.code.awaited(swf, this.main.list);
+    if (awaited) {
+      await awaited;
       if (this.destroyed) {
         return;
       }
@@ -674,11 +659,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   startScripts(swf: Swf): void {
     // Prepared here, not by compile(), which would put a tick more between the
     // first frame and its actions than the timeline's sounds have.
-    const list = this.main.list;
-    if (list !== null && list.blocks.length > 0) {
-      this.main.blocks = this.lazyBlocks(swf.bytes, list);
-      this.external.ownCode(this.main);
-    }
+    this.code.prepare(this.main, swf.bytes);
 
     this.loaded = true;
     if (this.halted) {
@@ -763,10 +744,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     swf.movie = importer.movie;
     swf.late = importer.late;
 
-    if (list !== null && list.blocks.length > 0) {
-      swf.blocks = this.lazyBlocks(file.bytes, list);
-      this.external.ownCode(swf);
-    }
+    this.code.prepare(swf, file.bytes);
 
     this.adopt(swf);
     this.capture.imported(swf, importer);
@@ -825,78 +803,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     );
 
     return result.bytes ? readImported(result.bytes) : null;
-  }
-
-  /** A loaded SWF's blocks, ready to compile as they first run. */
-  async compile(swf: Swf, list: ActionList | null): Promise<avm1.Blocks> {
-    if (list === null || list.blocks.length === 0) {
-      return [];
-    }
-
-    const ready = this.capture.session.prepareActions(swf, list);
-    const found = this.findModule(swf.bytes, list);
-    if (ready || found) {
-      await Promise.all([ready, found]);
-    }
-
-    return this.lazyBlocks(swf.bytes, list);
-  }
-
-  /** The module of the SWF of `bytes` looked up for lazyBlocks; null where there is nothing to ask. */
-  private findModule(bytes: Uint8Array, list: ActionList | null): Promise<void> | null {
-    return findActions(this.codegen, this.moduleCache, bytes, list);
-  }
-
-  /** A SWF's blocks: from its module compiled ahead of time, if one was found, else compiled as they run. */
-  private lazyBlocks(bytes: Uint8Array, list: ActionList): avm1.Blocks {
-    const precompiled = precompiledBlocks(this.codegen, bytes, list, this.rt);
-    const blocks = precompiled ?? lazyBlocks(this.codegen, bytes, list, this.rt);
-    this.codeBytes.set(blocks, bytes);
-    if (precompiled === null) {
-      this.codeLive.add(bytes);
-    }
-
-    return blocks;
-  }
-
-  /**
-   * The blocks of `swf` as they run on `clip`: a SWF 5's clip actions run as SWF 4 code on a clip
-   * whose load failed, still at every event, but `this` and `_root` are nothing there (Flash
-   * Player 32). Those of later SWFs still find them.
-   */
-  blocksOn(clip: DisplayObject, swf: Avm1Swf): avm1.Blocks {
-    return swf.version === 5 && this.swfOf(clip).failed ? this.swf4Blocks(swf) : swf.blocks;
-  }
-
-  /** The blocks of `swf`, a SWF 5's, as SWF 4 code, made as first wanted. */
-  private swf4Blocks(swf: Avm1Swf): avm1.Blocks {
-    const known = this.asSwf4.get(swf.blocks);
-    const bytes = this.codeBytes.get(swf.blocks);
-    if (known !== undefined || bytes === undefined || swf.list === null) {
-      return known ?? swf.blocks;
-    }
-
-    // A page that may not evaluate has its module alone, whose code differs in the operations it
-    // asks for, and in that functions a handler defines, a SWF 5's still, are SWF 4's too.
-    const four = this.rt.version(4);
-    const rt: avm1.Runtime = Object.create(this.rt, { version: { value: () => four } });
-    let blocks = precompiledBlocks(this.codegen, bytes, swf.list, rt);
-    if (blocks === null) {
-      blocks = lazyBlocks(this.codegen, bytes, { ...swf.list, version: 4 }, this.rt);
-      this.codeLive.add(bytes);
-    }
-
-    this.external.ownCode(swf, blocks);
-    this.asSwf4.set(swf.blocks, blocks);
-    return blocks;
-  }
-
-  /** `swf` gone: what codegen keeps of it to compile its units goes too. */
-  releaseCode(swf: Avm1Swf): void {
-    const bytes = this.codeBytes.get(swf.blocks);
-    if (bytes !== undefined && this.codeLive.delete(bytes)) {
-      this.codegen.releaseActions(bytes);
-    }
   }
 
   /**
@@ -1471,10 +1377,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // A page callback can destroy the player while its frame actions
     // are still draining. No subsequent action may enter this VM.
     this.rt.disabled = true;
-    for (const bytes of this.codeLive) {
-      this.codegen.releaseActions(bytes);
-    }
-    this.codeLive.clear();
+    this.code.releaseAll();
     this.closed = true;
     this.localConnections.destroy(this);
     this.stop();
