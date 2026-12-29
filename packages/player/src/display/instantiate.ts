@@ -7,8 +7,21 @@ import type { DisplayObject } from "./displayobject.js";
 import { MovieClip } from "./movieclip.js";
 import { ShapeObject } from "./shapeobject.js";
 import { StaticTextObject, TextObject } from "./textobjects.js";
-import type { DisplayCharacter, Library } from "./timeline.js";
+import type { Character, DisplayCharacter, Library } from "./timeline.js";
 import { VideoObject } from "./videoobject.js";
+
+/** Whether a place of `character` makes a display object: data, a font or a sound, none. */
+export function isDisplayCharacter(
+  character: Character | null | undefined,
+): character is DisplayCharacter {
+  return (
+    !!character &&
+    character.type !== "binary" &&
+    character.type !== "font" &&
+    character.type !== "fontCff" &&
+    character.type !== "sound"
+  );
+}
 
 /** A display object for a character, before its first frame: a shape, or a clip. */
 /** `hasImage` is PlaceObject3's flag where a timeline places it, which a bitmap's construction reads. */

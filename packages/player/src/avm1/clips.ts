@@ -14,6 +14,7 @@ import {
   type DisplayObject,
   displayFor,
   EMPTY_TIMELINE,
+  isDisplayCharacter,
   MovieClip,
   TextObject,
 } from "../display/display.js";
@@ -42,21 +43,6 @@ export function constructBlocks(native: ClipNative): number[] {
   }
 
   return blocks;
-}
-
-/** Whether a character is one a timeline places. */
-function isDisplayCharacter(c: unknown): c is DisplayCharacter {
-  const type = (c as { type?: string } | null | undefined)?.type;
-  return (
-    type === "sprite" ||
-    type === "shape" ||
-    type === "morph" ||
-    type === "button" ||
-    type === "text" ||
-    type === "static" ||
-    type === "video" ||
-    type === "bitmap"
-  );
 }
 
 /** What the movie's scripts place on and take off the display list. */
