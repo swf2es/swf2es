@@ -37,6 +37,36 @@ compiler's API; besides `identity`, `epoch`, `abcVersion`, `usage` and
 - `context`, `revision`, `compileModuleLogged` and `replay` serve a cache
   of modules (see [Caching modules](modules.md#caching-modules)).
 
+### The wrapper's parts
+
+`createCodegen` (`packages/codegen/src/index.ts`) puts together the parts
+below, each the only writer of what it owns, and gives `Codegen`'s methods
+over them; `api.ts` has `Codegen` itself and its types, `zig.ts` the
+exports of `codegen.wasm` bound as functions.
+
+- `instances.ts` owns the instance in use, which a move, a compaction or a
+  recovery replaces, and the spare made ahead for it. The others ask it for
+  the instance at each call and keep none, since one kept is tens of
+  megabytes held.
+- `journal.ts` owns the calls that made the domain since its last
+  checkpoint, that checkpoint (`checkpoint.ts` saves and loads one), and
+  which ABC and which application domain is whose. It says whether they can
+  be replayed, and replays them.
+- `rebuilds.ts` owns the move under way, the revivals left to moves and
+  what came of them, and does each of the three rebuilds: in place, in the
+  spare in one call, and by a move. `move.ts` is one move, from its
+  snapshot to the spare's having caught up, a part at a time.
+- `compaction.ts` decides which rebuild is due, and how long a slice of a
+  move goes on (`compact`, `compactStep`); `revivals.ts` how an evicted
+  domain is made live again (`reviveDomain`). Neither keeps state.
+- `recovery.ts` wraps each method: after a panic it makes the domain again
+  from the journal in another instance, or owns that it is lost.
+- `held-swfs.ts` owns the copies of the SWFs whose action blocks compile
+  alone; `keys.ts` the digests a module's key chains, and `module-key.ts`
+  writes the keys' texts.
+
+### Modules, a part at a time
+
 A module is written a part at a time, a call each, each part's arena
 given back and its text decoded before the next is asked for:
 verifying an ABC's methods and writing all their entries in one call
