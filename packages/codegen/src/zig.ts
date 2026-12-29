@@ -15,6 +15,11 @@
  * its domain.
  */
 
+/** What domainState says of an application domain, but -1 of one never made. */
+export const LIVE = 0;
+export const EVICTED = 1;
+export const DROPPED = 2;
+
 /** codegen.wasm's exports, bound. */
 export interface CodegenExports {
   readonly memory: WebAssembly.Memory;

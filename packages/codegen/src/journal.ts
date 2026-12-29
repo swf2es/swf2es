@@ -14,7 +14,7 @@ import { API_VERSION } from "@swf2es/format";
 import type { FoundDefinition } from "./api.js";
 import { type Checkpoint, checkpointBytes, finishRebuild, loadCheckpoint } from "./checkpoint.js";
 import type { Bound } from "./instances.js";
-import { CodegenPanic } from "./zig.js";
+import { CodegenPanic, LIVE } from "./zig.js";
 
 /** A call that changed the domain, as it is replayed. */
 export type Entry =
@@ -307,7 +307,7 @@ export class Journal {
         // One of a domain a move's load revived (Checkpoint.revive), which
         // this instance, still evicting it, gave back for a revival of
         // another under it: `into` holds it, live.
-        if (into.domainState(this.abcDomains[entry.index] ?? -1) === 0) {
+        if (into.domainState(this.abcDomains[entry.index] ?? -1) === LIVE) {
           break;
         }
 

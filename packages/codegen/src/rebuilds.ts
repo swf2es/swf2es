@@ -15,7 +15,7 @@ import {
 import type { Bound, Instances } from "./instances.js";
 import type { Entry, Journal } from "./journal.js";
 import { Move, type Revival, withRevivals } from "./move.js";
-import { CodegenOutOfMemory, CodegenPanic } from "./zig.js";
+import { CodegenOutOfMemory, CodegenPanic, EVICTED } from "./zig.js";
 
 /**
  * The live weight (domainUsage's first number) below which compactStep
@@ -185,7 +185,7 @@ export class Rebuilds {
     // long method's verification across parts too: a part's time is about its budget's, but for
     // linking one large ABC, which a part does whole.
     into.domainRebuildBudget(MOVE_PartBudget);
-    const evicted = new Set(journal.appDomains().filter((d) => wasm.domainState(d) === 1));
+    const evicted = new Set(journal.appDomains().filter((d) => wasm.domainState(d) === EVICTED));
     this.underWay = new Move(into, saved, carried, evicted, journal);
     journal.follow(this.underWay.entries);
     this.moves.started++;

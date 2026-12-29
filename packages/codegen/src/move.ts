@@ -7,9 +7,10 @@
  * tells why.
  */
 import type { Checkpoint } from "./checkpoint.js";
-import { evictedAbc, evictedChain } from "./evicted.js";
+import { abcState, evictedChain } from "./evicted.js";
 import type { Bound } from "./instances.js";
 import type { Entry, Journal } from "./journal.js";
+import { EVICTED, LIVE } from "./zig.js";
 
 /** The length of an ABC whose add, replayed, starts a slice of its own unless the slice has time left for it: some 4 ms of parsing and linking. */
 export const LARGE_Add = 256 << 10;
@@ -288,8 +289,8 @@ export class Move {
       if (
         d > 0 &&
         !wanted.has(d) &&
-        wasm.domainState(d) === 1 &&
-        this.into.domainState(d) === 0 &&
+        wasm.domainState(d) === EVICTED &&
+        this.into.domainState(d) === LIVE &&
         !unwanted.some((u) => journal.inChain(u, d))
       ) {
         unwanted.push(d);
@@ -327,7 +328,11 @@ export function withRevivals(
     }
 
     for (const [index, bytes] of r.abcs) {
-      if (!abcs.has(index) && !saved.abcs.has(index) && evictedAbc(wasm, journal, index)) {
+      if (
+        !abcs.has(index) &&
+        !saved.abcs.has(index) &&
+        abcState(wasm, journal, index) === EVICTED
+      ) {
         abcs.set(index, bytes);
       }
     }

@@ -11,11 +11,11 @@ import { CodegenPanic } from "./zig.js";
 const HELD_SWFS = 4;
 
 /** The offsets and the lengths of `actions`' blocks, as the compiler takes them. */
-export function ranges(actions: ActionBlocks): readonly [Int32Array, Int32Array] {
+export function ranges(actions: ActionBlocks): [Int32Array, Int32Array] {
   return [
     Int32Array.from(actions.blocks, (b) => b.offset),
     Int32Array.from(actions.blocks, (b) => b.length),
-  ] as const;
+  ];
 }
 
 /**

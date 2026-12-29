@@ -6,11 +6,12 @@
  * given to one.
  */
 import type { CompactProgress } from "./api.js";
-import { evictedAbc, evictedChain } from "./evicted.js";
+import { abcState, evictedChain } from "./evicted.js";
 import type { Instances } from "./instances.js";
 import type { Journal } from "./journal.js";
 import type { Revival } from "./move.js";
 import type { Rebuilds } from "./rebuilds.js";
+import { EVICTED, LIVE } from "./zig.js";
 
 // The weight of an ABC's byte a revival links again, before its compiles:
 // the compiler's own ABC_Weight (zig/src/avm2/link/domain.zig).
@@ -44,7 +45,7 @@ export class Revivals {
     const m = rebuilds.move;
     if (queued !== undefined && m?.revivals.includes(queued)) {
       rebuilds.finish(m);
-      if (instances.wasm.domainState(appDomain) === 0) {
+      if (instances.wasm.domainState(appDomain) === LIVE) {
         return true;
       }
     }
@@ -69,19 +70,14 @@ export class Revivals {
     const evictedGiven =
       rebuilds.move === null
         ? []
-        : [...abcs.keys()].filter((index) => evictedAbc(wasm, journal, index));
+        : [...abcs.keys()].filter((index) => abcState(wasm, journal, index) === EVICTED);
     // Its ABCs' bytes are copied into the compiler only if a rebuild let go of them.
     let revived = wasm.domainRevive(appDomain, true);
     if (revived < 0) {
       for (const [index, bytes] of abcs) {
         // One of a domain live here, which a move revived after the host
         // gathered the chain's bytes, is held already.
-        if (
-          Number.isInteger(index) &&
-          index >= 0 &&
-          index < journal.added &&
-          wasm.domainState(journal.domainOf(index) ?? -1) === 0
-        ) {
+        if (abcState(wasm, journal, index) === LIVE) {
           continue;
         }
 
@@ -133,7 +129,7 @@ export class Revivals {
     const { asked, move } = this.rebuilds;
     for (let i = asked.length - 1; i >= 0; i--) {
       const r = asked[i];
-      if (wasm.domainState(r.appDomain) !== 1 || !this.givenAll(r)) {
+      if (wasm.domainState(r.appDomain) !== EVICTED || !this.givenAll(r)) {
         asked.splice(i, 1);
       }
     }
@@ -239,7 +235,7 @@ export class Revivals {
       }
     }
 
-    if (missing || wasm.domainState(wasm.domainParent(top)) !== 0) {
+    if (missing || wasm.domainState(wasm.domainParent(top)) !== LIVE) {
       throw notRevived(appDomain);
     }
 
