@@ -11,12 +11,13 @@ import { AIR_API_VERSION, API_VERSION, checkApiVersion } from "@swf2es/format";
 import type { ActionBlocks, Codegen, ModuleUnit } from "./api.js";
 import { Compaction } from "./compaction.js";
 import { HeldSwfs, ranges } from "./held-swfs.js";
-import { type Bound, Instances } from "./instances.js";
+import { Instances } from "./instances.js";
 import { Journal } from "./journal.js";
 import { KeyChains } from "./keys.js";
 import { Rebuilds } from "./rebuilds.js";
+import { recovering } from "./recovery.js";
 import { Revivals } from "./revivals.js";
-import { CodegenPanic, checkExports, instantiate } from "./zig.js";
+import { checkExports, instantiate } from "./zig.js";
 
 export type {
   AbcVersion,
@@ -163,27 +164,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return address === 0 ? null : view(address, instances.wasm.outputLength());
     },
   });
-  const recover = (): boolean => {
-    // A move's spare was to catch up from the journal this replaces.
-    rebuilds.abort("superseded");
-    if (!journal.replayable) {
-      return false;
-    }
-
-    let into: Bound;
-    try {
-      into = instances.takeAnother();
-      journal.replayInto(into);
-    } catch {
-      journal.lose();
-      return false;
-    }
-
-    instances.replace(into);
-    return true;
-  };
-  // Whether the domain was lost to a panic recovery could not undo (see fresh).
-  let lost = false;
   const api: Codegen = {
     identity,
     abcVersion(abc) {
@@ -299,8 +279,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return compiled(hashes, index, false);
     },
     context(index = -1, after = 0, upTo = -1) {
-      // A domain lost to a panic has no context until the next reset.
-      if (journal.added === 0 || lost) {
+      if (journal.added === 0) {
         return null;
       }
 
@@ -401,104 +380,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return { held: instances.wasm.actionsHeldCount(), copies: held.copies };
     },
   };
-  // Each method recovers from a panic of the compiler (see recover): an
-  // ABC whose load panicked is rejected as a corrupt one is, and any other
-  // call that panicked throws a plain Error, the compiler going on. Where
-  // recovery cannot be, the domain is lost, but not the compiler: it goes
-  // on in a fresh instance, for a reset and what needs no domain (AVM1),
-  // and the domain's calls throw until the next reset.
-  const fresh = () => {
-    rebuilds.abort("superseded");
-    instances.replace(instances.takeAnother());
-  };
-  const descriptors = Object.getOwnPropertyDescriptors(api);
-  for (const [name, descriptor] of Object.entries(descriptors)) {
-    const method = descriptor.value;
-    if (typeof method !== "function") {
-      continue;
-    }
-
-    const domainless = DOMAINLESS.has(name);
-    descriptor.value = (...args: unknown[]) => {
-      // An instance left dead outside a call of this wrapper (a finalizer's
-      // release) is recovered from first, or given way to.
-      if (instances.wasm.panicked() !== null && !recover()) {
-        fresh();
-        lost = true;
-      }
-
-      // The player drops a domain from a FinalizationRegistry's callback,
-      // and compacts from a timer, where a throw would go nowhere: a lost
-      // domain has nothing to drop, nor to compact.
-      if (lost && name === "dropDomain") {
-        return undefined;
-      }
-
-      if (lost && name === "compact") {
-        return false;
-      }
-
-      if (lost && name === "compactStep") {
-        return "none";
-      }
-
-      if (lost && !domainless) {
-        throw new Error(
-          `${name}: the compiler's domain was lost to a panic it could not recover from; reset it`,
-        );
-      }
-
-      try {
-        const result = method.apply(api, args);
-        if (name === "reset") {
-          lost = false;
-        }
-
-        return result;
-      } catch (error) {
-        if (!(error instanceof CodegenPanic)) {
-          throw error;
-        }
-
-        if (!recover()) {
-          // A reset that panicked too: what the wrapper keeps of the domain
-          // (its ABCs, journal, checkpoint and API version) is the dead one's.
-          fresh();
-          lost = true;
-          throw new Error(
-            `${name}: ${error.message}; the compiler went on in a new instance, its domain lost`,
-          );
-        }
-
-        if (name === "add") {
-          return PANICKED_ABC;
-        }
-
-        throw new Error(`${name}: ${error.message}; the compiler went on in a new instance`);
-      }
-    };
-  }
-
-  return Object.defineProperties({}, descriptors) as Codegen;
+  return recovering(api, instances, journal, rebuilds);
 }
-
-/** What a lost domain does not stop (see lost): a reset, AVM1, and what reads no domain. */
-const DOMAINLESS = new Set([
-  "reset",
-  "abcVersion",
-  "compileActions",
-  "compileActionsModule",
-  "compileActionBlocks",
-  "compileActionUnit",
-  "releaseActions",
-  "heldActions",
-  "memoryBytes",
-  "usage",
-  "context",
-]);
-
-/** The VerifyError an ABC whose load panicked Zig's compiler is rejected with: kCorruptABCError. */
-const PANICKED_ABC = 1107;
 
 /** Entries as the wasm writes them: for each, the body's index, U+0001, its entry, U+0002. */
 function parseEntries(text: string): Map<number, string> {
