@@ -13,29 +13,13 @@ import {
   type CopyTarget,
   over,
   transferRows,
-  WORDS_PLAIN,
-  WORDS_PREMULTIPLY,
-  WORDS_SOLID,
-  WORDS_UNMULTIPLY,
 } from "@swf2es/native/render";
 import type { BitmapShape } from "../display/timeline.js";
 import { copyFrames, copyTargetFor } from "./copy-targets.js";
 import { bitmapKernel } from "./kernel.js";
 import { premultipliedBits, premultiply, readColor, scale } from "./pixel-format.js";
 import type { PixelRect } from "./pixel-rect.js";
-import {
-  bytesOf,
-  getRun,
-  getRunOf,
-  HOST_LITTLE,
-  packedDoubles,
-  SCRATCH,
-  setRun,
-  setRunOf,
-  valuesOf,
-  wordsKernel,
-  wordsOf,
-} from "./pixel-words.js";
+import { getBytes, getValues, packedDoubles, SCRATCH, setBytes, setValues } from "./pixel-words.js";
 
 /** The pixels of a store that has none yet, shared by every such store. */
 const NO_PIXELS = new Uint32Array(0);
@@ -1370,34 +1354,7 @@ export class BitmapStore {
    */
   getVector(r: PixelRect): number[] {
     const c = this.clip(r);
-    if (!c) {
-      return packedDoubles(0);
-    }
-
-    const pixels = this.current;
-    const count = c.width * c.height;
-    const out = packedDoubles(count);
-    // Rows as wide as the store follow one another in it: one run.
-    const run = c.width === this.width ? count : c.width;
-    // Only a transparent store's pixels are worked on: divided in the module, then taken as numbers.
-    const kernel = this.transparent ? wordsKernel(run) : null;
-    for (let k = 0, row = c.y * this.width + c.x; k < count; k += run, row += this.width) {
-      let done = 0;
-      while (kernel && done < run) {
-        const n = Math.min(SCRATCH.length, run - done);
-        const from = bytesOf(pixels, row + done, n);
-        const made = kernel.words(bytesOf(SCRATCH, 0, n), from, WORDS_UNMULTIPLY, false) >> 2;
-        valuesOf(out, k + done, SCRATCH, 0, made);
-        done += made;
-        if (made < n) {
-          break;
-        }
-      }
-
-      getRunOf(out, k + done, pixels, row + done, run - done, this.transparent);
-    }
-
-    return out;
+    return c ? getValues(this.current, this.width, c, this.transparent) : packedDoubles(0);
   }
 
   /**
@@ -1406,45 +1363,7 @@ export class BitmapStore {
    * for them: getPixels' and copyPixelsToByteArray's write of a ByteArray.
    */
   getWords(r: PixelRect, bytes: Uint8Array, at: number, littleEndian: boolean): void {
-    const pixels = this.readable;
-    const count = r.width * r.height;
-    const run = r.width === this.width ? count : r.width;
-    // An opaque store's pixels in the host's order are copied as they are, which the module would not hasten.
-    const kernel = this.transparent || !littleEndian ? wordsKernel(run) : null;
-    const kind = this.transparent ? WORDS_UNMULTIPLY : WORDS_PLAIN;
-    // What is left to the loops here writes words, which a typed array holds at a multiple of four alone.
-    const aligned = ((bytes.byteOffset + at) & 3) === 0;
-    const swap = littleEndian !== HOST_LITTLE;
-    // An opaque store's words in the host's order are its pixels' bytes, copied as bytes wherever
-    // they land, with no words made between.
-    const plain = !this.transparent && !swap;
-    for (let k = 0, row = r.y * this.width + r.x; k < count; k += run, row += this.width) {
-      const to = at + k * 4;
-      if (plain) {
-        bytes.set(bytesOf(pixels, row, run), to);
-        continue;
-      }
-
-      const into = bytes.subarray(to, to + run * 4);
-      const done = kernel
-        ? kernel.words(into, bytesOf(pixels, row, run), kind, !littleEndian) >> 2
-        : 0;
-      if (done === run) {
-        continue;
-      }
-
-      const left = run - done;
-      // Unaligned, the words are made in the scratch row and copied, rather than in a row made for each.
-      const words = aligned
-        ? new Uint32Array(bytes.buffer, bytes.byteOffset + to + done * 4, left)
-        : left <= SCRATCH.length
-          ? SCRATCH
-          : new Uint32Array(left);
-      getRun(words, 0, pixels, row + done, left, swap, this.transparent);
-      if (!aligned) {
-        into.set(bytesOf(words, 0, left), done * 4);
-      }
-    }
+    getBytes(this.readable, this.width, r, this.transparent, bytes, at, littleEndian);
   }
 
   /** The rect's pixels set from `values`, unmultiplied ARGB, row by row, as far as they go; how many it took. */
@@ -1458,46 +1377,13 @@ export class BitmapStore {
     this.writers++;
     this.mark(c.x, c.y, c.width, c.height);
     try {
-      return this.setValues(this.writable, c, values);
+      return setValues(this.writable, this.width, c, this.transparent, values);
     } finally {
       this.writers--;
       // Also where a value throws, as those before it are written; and marked again, as a
       // texture may have been made of them partway through (writers).
       this.changed(c);
     }
-  }
-
-  private setValues(pixels: Uint32Array, c: PixelRect, values: ArrayLike<number>): number {
-    const count = Math.min(values.length, c.width * c.height);
-    const run = c.width === this.width ? count : c.width;
-    // A transparent store's long runs: the numbers copied as words into the scratch row, which
-    // stays in the processor's cache, then premultiplied four at a time in the native module
-    // (setVector-transparent in tests/bench/players.ts, 116 to 64 ms in Chrome). An opaque
-    // store's loop here costs what that copy alone does, so it stays.
-    const kernel = this.transparent ? wordsKernel(run) : null;
-    for (let k = 0, row = c.y * this.width + c.x; k < count; k += run, row += this.width) {
-      const n = Math.min(run, count - k);
-      let done = 0;
-      while (kernel && done < n) {
-        const m = Math.min(SCRATCH.length, n - done);
-        wordsOf(SCRATCH, values, k + done, m);
-        const made =
-          kernel.words(
-            bytesOf(pixels, row + done, m),
-            bytesOf(SCRATCH, 0, m),
-            WORDS_PREMULTIPLY,
-            false,
-          ) >> 2;
-        done += made;
-        if (made < m) {
-          break;
-        }
-      }
-
-      setRunOf(pixels, row + done, values, k + done, n - done, this.transparent);
-    }
-
-    return count;
   }
 
   /**
@@ -1520,67 +1406,15 @@ export class BitmapStore {
     this.writers++;
     this.mark(c.x, c.y, c.width, c.height);
     try {
-      this.setBytes(this.writable, c, bytes, at, count, littleEndian);
+      const { width, transparent } = this;
+      const asCame = setBytes(this.writable, width, c, transparent, bytes, at, count, littleEndian);
+      // Words of any alpha.
+      if (asCame !== 0 && !transparent) {
+        this.holdsAlpha = true;
+      }
     } finally {
       this.writers--;
       this.changed(c);
-    }
-  }
-
-  private setBytes(
-    pixels: Uint32Array,
-    c: PixelRect,
-    bytes: Uint8Array,
-    at: number,
-    count: number,
-    littleEndian: boolean,
-  ): void {
-    // Flash converts a row only after reading all of its words. The last
-    // incomplete row still holds the original values when setPixels throws.
-    const tail = count % c.width;
-    const complete = count - tail;
-    const run = c.width === this.width ? complete : c.width;
-    const kernel = wordsKernel(run);
-    const kind = this.transparent ? WORDS_PREMULTIPLY : WORDS_SOLID;
-    const swap = littleEndian !== HOST_LITTLE;
-    // What is left to the loops here reads words, which a typed array holds at a multiple
-    // of four alone: from elsewhere the bytes are copied to one first.
-    let words: Uint32Array | null = null;
-    for (let k = 0, row = c.y * this.width + c.x; k < complete; k += run, row += this.width) {
-      const from = at + k * 4;
-      const done = kernel
-        ? kernel.words(
-            bytesOf(pixels, row, run),
-            bytes.subarray(from, from + run * 4),
-            kind,
-            !littleEndian,
-          ) >> 2
-        : 0;
-      if (done === run) {
-        continue;
-      }
-
-      if (!words) {
-        const offset = bytes.byteOffset + at;
-        words =
-          (offset & 3) === 0
-            ? new Uint32Array(bytes.buffer, offset, count)
-            : new Uint32Array(bytes.slice(at, at + count * 4).buffer);
-      }
-
-      setRun(pixels, row + done, words, k + done, run - done, swap, this.transparent);
-    }
-
-    if (tail !== 0) {
-      const row = (c.y + complete / c.width) * this.width + c.x;
-      const last = new DataView(bytes.buffer, bytes.byteOffset + at + complete * 4, tail * 4);
-      for (let i = 0; i < tail; i++) {
-        pixels[row + i] = last.getUint32(i * 4, littleEndian);
-      }
-
-      if (!this.transparent) {
-        this.holdsAlpha = true;
-      }
     }
   }
 

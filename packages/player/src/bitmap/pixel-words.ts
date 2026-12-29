@@ -1,15 +1,19 @@
-// Runs of a store's pixels to and from what a script holds of them: a
-// ByteArray's bytes and a Vector's numbers, unmultiplied ARGB words both.
-// Long runs go through the native module, four pixels at a time.
+// A rect of a bitmap's pixels read into and set from what a script holds:
+// a Vector's numbers (getValues, setValues) and a ByteArray's bytes
+// (getBytes, setBytes), unmultiplied ARGB words both. The rect lies within
+// the bitmap, `stride` pixels a row. Long runs of pixels go through the
+// native module, four at a time, the rest through the loops here. A bitmap's
+// words are in the host's byte order, so bytes in that order are the words
+// as they are, and in the other each reversed (`swap`).
+import {
+  WORDS_PLAIN,
+  WORDS_PREMULTIPLY,
+  WORDS_SOLID,
+  WORDS_UNMULTIPLY,
+} from "@swf2es/native/render";
 import { bitmapKernel } from "./kernel.js";
-import { premultiply, readColor } from "./pixel-format.js";
-
-/**
- * Whether a typed array's words are little-endian here: a store's pixels
- * are ARGB words in the host's order, so a ByteArray's bytes in the same
- * order are its words as they are, and in the other each reversed.
- */
-export const HOST_LITTLE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+import { LITTLE_ENDIAN, premultiply, readColor } from "./pixel-format.js";
+import type { PixelRect } from "./pixel-rect.js";
 
 /** `w` with its four bytes in the other order. */
 function reversed(w: number): number {
@@ -22,7 +26,7 @@ function reversed(w: number): number {
 // pixel, and each loop sees one kind of array.
 
 /** `n` of `pixels` from `to` set from unmultiplied ARGB `words` from `from`, reversed first where `swap`. */
-export function setRun(
+function setRun(
   pixels: Uint32Array,
   to: number,
   words: Uint32Array,
@@ -57,7 +61,7 @@ export function setRun(
 const VIEWED_RUN = 64;
 
 /** `setRun` from a Vector's elements, an array of numbers. */
-export function setRunOf(
+function setRunOf(
   pixels: Uint32Array,
   to: number,
   values: ArrayLike<number>,
@@ -90,25 +94,14 @@ export function setRunOf(
  * TypedArray.prototype.set from an array of doubles is slower than one in V8
  * (82 against 33 ms for 100 copies of 640 by 480 in node 24).
  */
-export function wordsOf(
-  words: Uint32Array,
-  values: ArrayLike<number>,
-  from: number,
-  n: number,
-): void {
+function wordsOf(words: Uint32Array, values: ArrayLike<number>, from: number, n: number): void {
   for (let i = 0; i < n; i++) {
     words[i] = values[from + i];
   }
 }
 
 /** `n` of `words` from `from` into `values` from `to`, as they are. */
-export function valuesOf(
-  values: number[],
-  to: number,
-  words: Uint32Array,
-  from: number,
-  n: number,
-): void {
+function valuesOf(values: number[], to: number, words: Uint32Array, from: number, n: number): void {
   for (let i = 0; i < n; i++) {
     values[to + i] = words[from + i];
   }
@@ -130,7 +123,7 @@ const NATIVE_WORDS = 1024;
 export const SCRATCH = new Uint32Array(1 << 16);
 
 /** The bytes of `n` of `words` from `at`. */
-export function bytesOf(words: Uint32Array, at: number, n: number): Uint8Array {
+function bytesOf(words: Uint32Array, at: number, n: number): Uint8Array {
   return new Uint8Array(words.buffer, words.byteOffset + at * 4, n * 4);
 }
 
@@ -139,12 +132,12 @@ export function bytesOf(words: Uint32Array, at: number, n: number): Uint8Array {
  * few, where the realm refused it, and where the host's words are not in
  * its order, little-endian, in which it reads the store's.
  */
-export function wordsKernel(run: number) {
-  return run >= NATIVE_WORDS && HOST_LITTLE ? bitmapKernel() : null;
+function wordsKernel(run: number) {
+  return run >= NATIVE_WORDS && LITTLE_ENDIAN ? bitmapKernel() : null;
 }
 
 /** `n` of `pixels` from `from` read into `words` from `to` as their values, reversed where `swap`. */
-export function getRun(
+function getRun(
   words: Uint32Array,
   to: number,
   pixels: Uint32Array,
@@ -174,7 +167,7 @@ export function getRun(
 }
 
 /** `getRun` into a Vector's elements, an array of numbers. */
-export function getRunOf(
+function getRunOf(
   values: number[],
   to: number,
   pixels: Uint32Array,
@@ -222,4 +215,182 @@ export function packedDoubles(length: number): number[] {
 
   parts.push(ZEROS.slice(0, length % ZEROS_LENGTH));
   return ZEROS.concat(...parts);
+}
+
+/** `c`'s pixels, row by row, as a Vector.<uint>'s elements. */
+export function getValues(
+  pixels: Uint32Array,
+  stride: number,
+  c: PixelRect,
+  transparent: boolean,
+): number[] {
+  const count = c.width * c.height;
+  const out = packedDoubles(count);
+  // Rows as wide as the store follow one another in it: one run.
+  const run = c.width === stride ? count : c.width;
+  // Only a transparent store's pixels are worked on: divided in the module, then taken as numbers.
+  const kernel = transparent ? wordsKernel(run) : null;
+  for (let k = 0, row = c.y * stride + c.x; k < count; k += run, row += stride) {
+    let done = 0;
+    while (kernel && done < run) {
+      const n = Math.min(SCRATCH.length, run - done);
+      const from = bytesOf(pixels, row + done, n);
+      const made = kernel.words(bytesOf(SCRATCH, 0, n), from, WORDS_UNMULTIPLY, false) >> 2;
+      valuesOf(out, k + done, SCRATCH, 0, made);
+      done += made;
+      if (made < n) {
+        break;
+      }
+    }
+
+    getRunOf(out, k + done, pixels, row + done, run - done, transparent);
+  }
+
+  return out;
+}
+
+/** `r`'s pixels, row by row, in the byte order given, into `bytes` from `at`, which has room for them. */
+export function getBytes(
+  pixels: Uint32Array,
+  stride: number,
+  r: PixelRect,
+  transparent: boolean,
+  bytes: Uint8Array,
+  at: number,
+  littleEndian: boolean,
+): void {
+  const count = r.width * r.height;
+  const run = r.width === stride ? count : r.width;
+  // An opaque store's pixels in the host's order are copied as they are, which the module would not hasten.
+  const kernel = transparent || !littleEndian ? wordsKernel(run) : null;
+  const kind = transparent ? WORDS_UNMULTIPLY : WORDS_PLAIN;
+  // What is left to the loops here writes words, which a typed array holds at a multiple of four alone.
+  const aligned = ((bytes.byteOffset + at) & 3) === 0;
+  const swap = littleEndian !== LITTLE_ENDIAN;
+  // An opaque store's words in the host's order are its pixels' bytes, copied as bytes wherever
+  // they land, with no words made between.
+  const plain = !transparent && !swap;
+  for (let k = 0, row = r.y * stride + r.x; k < count; k += run, row += stride) {
+    const to = at + k * 4;
+    if (plain) {
+      bytes.set(bytesOf(pixels, row, run), to);
+      continue;
+    }
+
+    const into = bytes.subarray(to, to + run * 4);
+    const done = kernel
+      ? kernel.words(into, bytesOf(pixels, row, run), kind, !littleEndian) >> 2
+      : 0;
+    if (done === run) {
+      continue;
+    }
+
+    const left = run - done;
+    // Unaligned, the words are made in the scratch row and copied, rather than in a row made for each.
+    const words = aligned
+      ? new Uint32Array(bytes.buffer, bytes.byteOffset + to + done * 4, left)
+      : left <= SCRATCH.length
+        ? SCRATCH
+        : new Uint32Array(left);
+    getRun(words, 0, pixels, row + done, left, swap, transparent);
+    if (!aligned) {
+      into.set(bytesOf(words, 0, left), done * 4);
+    }
+  }
+}
+
+/** `c`'s pixels set, row by row, from `values`, a Vector's elements, as far as they go; how many were. */
+export function setValues(
+  pixels: Uint32Array,
+  stride: number,
+  c: PixelRect,
+  transparent: boolean,
+  values: ArrayLike<number>,
+): number {
+  const count = Math.min(values.length, c.width * c.height);
+  const run = c.width === stride ? count : c.width;
+  // A transparent store's long runs: the numbers copied as words into the scratch row, which
+  // stays in the processor's cache, then premultiplied four at a time in the native module
+  // (setVector-transparent in tests/bench/players.ts, 116 to 64 ms in Chrome). An opaque
+  // store's loop here costs what that copy alone does, so it stays.
+  const kernel = transparent ? wordsKernel(run) : null;
+  for (let k = 0, row = c.y * stride + c.x; k < count; k += run, row += stride) {
+    const n = Math.min(run, count - k);
+    let done = 0;
+    while (kernel && done < n) {
+      const m = Math.min(SCRATCH.length, n - done);
+      wordsOf(SCRATCH, values, k + done, m);
+      const into = bytesOf(pixels, row + done, m);
+      const made = kernel.words(into, bytesOf(SCRATCH, 0, m), WORDS_PREMULTIPLY, false) >> 2;
+      done += made;
+      if (made < m) {
+        break;
+      }
+    }
+
+    setRunOf(pixels, row + done, values, k + done, n - done, transparent);
+  }
+
+  return count;
+}
+
+/**
+ * `c`'s first `count` pixels set, row by row, from `bytes` from `at`, in the
+ * byte order given. Flash converts a row only after reading all of its
+ * words, so the last, where `count` ends within it, holds them as they
+ * came: how many it holds so.
+ */
+export function setBytes(
+  pixels: Uint32Array,
+  stride: number,
+  c: PixelRect,
+  transparent: boolean,
+  bytes: Uint8Array,
+  at: number,
+  count: number,
+  littleEndian: boolean,
+): number {
+  const tail = count % c.width;
+  const complete = count - tail;
+  const run = c.width === stride ? complete : c.width;
+  const kernel = wordsKernel(run);
+  const kind = transparent ? WORDS_PREMULTIPLY : WORDS_SOLID;
+  const swap = littleEndian !== LITTLE_ENDIAN;
+  // What is left to the loops here reads words, which a typed array holds at a multiple
+  // of four alone: from elsewhere the bytes are copied to one first.
+  let words: Uint32Array | null = null;
+  for (let k = 0, row = c.y * stride + c.x; k < complete; k += run, row += stride) {
+    const from = at + k * 4;
+    const done = kernel
+      ? kernel.words(
+          bytesOf(pixels, row, run),
+          bytes.subarray(from, from + run * 4),
+          kind,
+          !littleEndian,
+        ) >> 2
+      : 0;
+    if (done === run) {
+      continue;
+    }
+
+    if (!words) {
+      const offset = bytes.byteOffset + at;
+      words =
+        (offset & 3) === 0
+          ? new Uint32Array(bytes.buffer, offset, count)
+          : new Uint32Array(bytes.slice(at, at + count * 4).buffer);
+    }
+
+    setRun(pixels, row + done, words, k + done, run - done, swap, transparent);
+  }
+
+  if (tail !== 0) {
+    const row = (c.y + complete / c.width) * stride + c.x;
+    const last = new DataView(bytes.buffer, bytes.byteOffset + at + complete * 4, tail * 4);
+    for (let i = 0; i < tail; i++) {
+      pixels[row + i] = last.getUint32(i * 4, littleEndian);
+    }
+  }
+
+  return tail;
 }
