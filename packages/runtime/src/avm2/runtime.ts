@@ -79,6 +79,7 @@ import {
 import { FloatValue, floatValue } from "./float.js";
 import { type ClassHook, hookedBinding, type NativesProvider, type PropertyHook } from "./hooks.js";
 import { inspectType, type TypeDescription } from "./inspect.js";
+import { findInterfaceKey, interfaceMethod } from "./interfaces.js";
 import {
   type CountedMethod,
   installMethod,
@@ -167,7 +168,6 @@ import {
   BIND_Method,
   BIND_Set,
   BIND_Var,
-  boundKey,
   ClassRef,
   methodKey,
   slotKey,
@@ -2676,17 +2676,9 @@ export class Runtime {
     throw this.error("TypeError", 1006, "method");
   }
 
-  /** Hosts know the declared method name. Its interface namespace can
-   * bind to a different implementation from the public method. */
+  /** See interfaceMethod in interfaces.ts. */
   interfaceMethod(iface: AsObject, member: string): Multiname {
-    const desc = iface.$desc as ClassDesc;
-    for (const [ns, , name, b] of desc.instance.bindings) {
-      if (name === member && (b & 7) === BIND_Method) {
-        return qname(ns, name);
-      }
-    }
-
-    throw this.error("TypeError", 1006, "method");
+    return interfaceMethod(this, iface, member);
   }
 
   /**
@@ -2711,43 +2703,7 @@ export class Runtime {
       }
     }
 
-    return this.findInterfaceKey(cls, disp, o);
-  }
-
-  private findInterfaceKey(cls: AsObject, disp: number, o: Value): string {
-    const it: Traits = cls.$it;
-    const traits = this.traitsOf(o);
-    traits.interfaceKeys ??= new Map();
-    let keys = traits.interfaceKeys.get(it);
-    if (!keys) {
-      keys = [];
-      traits.interfaceKeys.set(it, keys);
-    }
-
-    traits.lastInterface = it;
-    traits.lastInterfaceKeys = keys;
-    let key = keys[disp];
-    if (key === undefined) {
-      const desc = cls.$desc as ClassDesc;
-      for (const [ns, , name, b] of desc.instance.bindings) {
-        if (b >> 3 === disp && (b & 7) === BIND_Method) {
-          // A class that implements the interface binds its name to a
-          // method (checkInterfaces); anything else is not a function.
-          const own = traits.find(qname(ns, name));
-          if ((own & 7) !== BIND_Method) {
-            throw this.error("TypeError", 1006, name);
-          }
-
-          key = boundKey(own >> 3);
-          keys[disp] = key;
-          return key;
-        }
-      }
-
-      throw this.error("TypeError", 1006, "method");
-    }
-
-    return key;
+    return findInterfaceKey(this, cls, disp, o);
   }
 
   /**
