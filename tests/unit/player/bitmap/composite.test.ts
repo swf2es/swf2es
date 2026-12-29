@@ -1,12 +1,14 @@
 // Small AIR probes. Read stored colours in adl by copying a draw to
 // an opaque bitmap with threshold and copySource before getVector.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { BitmapStore } from "../../../../packages/player/dist/bitmap/bitmap.js";
 import {
   type BitmapQuality,
   drawBitmap,
 } from "../../../../packages/player/dist/bitmap/composite.js";
+import { type Affine, referenceDraw, storeOf } from "./draw-reference.ts";
 
 const shifted = { a: 1.02, b: 0, c: 0, d: 1.02, tx: 0.5, ty: 0.5 };
 
@@ -353,4 +355,233 @@ test("an opaque self-draw samples clamped ends inward before reading the middle"
     [...draw(0, 0.25, "best").subarray(42, 47)],
     [0xffbe3e9f, 0xff47a7e1, 0xffbc40a1, 0xff46a9e3, 0xffbb41a3],
   );
+});
+
+test("a draw at a whole pixel, unscaled, composites as the general path does", () => {
+  let seed = 3;
+  const random = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return seed;
+  };
+  const filled = (width: number, height: number, transparent: boolean) => {
+    const store = new BitmapStore(width, height, transparent, 0);
+    for (let i = 0; i < store.pixels.length; i++) {
+      store.pixels[i] = store.premultiplied(random() | (i % 3 === 0 ? 0 : 0x40000000));
+    }
+
+    return store;
+  };
+  const source = filled(7, 5, true);
+  const ct = { rMul: 0.5, gMul: 1, bMul: 1.5, aMul: 0.75, rAdd: 10, gAdd: -20, bAdd: 0, aAdd: 5 };
+  for (const transparent of [true, false]) {
+    for (const mode of ["normal", "multiply", "difference", "invert"]) {
+      for (const colors of [null, ct]) {
+        const clip = { x: 1, y: 0, width: 8, height: 6 };
+        const fast = filled(10, 8, transparent);
+        const general = fast.clone();
+        // A skew too small to move any sample keeps the general path.
+        drawBitmap(
+          fast,
+          source,
+          { a: 1, b: 0, c: 0, d: 1, tx: 3, ty: 2 },
+          colors,
+          mode,
+          clip,
+          false,
+        );
+        drawBitmap(
+          general,
+          source,
+          { a: 1, b: 0, c: 1e-12, d: 1, tx: 3, ty: 2 },
+          colors,
+          mode,
+          clip,
+          false,
+        );
+        assert.deepEqual(fast.pixels, general.pixels, `${mode} ${transparent} ${!!colors}`);
+      }
+    }
+  }
+});
+
+test("a draw that covers no pixel leaves a store the GPU drew last where it is", () => {
+  const store = new BitmapStore(8, 8, true, 0);
+  let reads = 0;
+  const copy = {
+    version: -1,
+    read: () => {
+      reads++;
+      return new Uint32Array(64);
+    },
+    copy: () => true,
+    fill: () => true,
+    destroy: () => {},
+  };
+  store.copies.add(copy);
+  store.drawnOnGpu(copy);
+
+  // A pixel's tenth, short of every sample of the pixel it lies in, and a clear pixel at a
+  // whole one: neither puts a pixel, so neither counts as a change.
+  const version = store.version;
+  const source = new BitmapStore(1, 1, true, 0xffffffff);
+  const tenth = { a: 0.1, b: 0, c: 0, d: 0.1, tx: 2, ty: 2 };
+  drawBitmap(store, source, tenth, null, "normal", null, false);
+  const clear = new BitmapStore(1, 1, true, 0);
+  drawBitmap(store, clear, { a: 1, b: 0, c: 0, d: 1, tx: 2, ty: 2 }, null, "normal", null, false);
+  assert.equal(reads, 0);
+  assert.equal(store.version, version);
+
+  drawBitmap(store, source, { a: 2, b: 0, c: 0, d: 2, tx: 2, ty: 2 }, null, "normal", null, false);
+  assert.equal(reads, 1);
+});
+
+test("alpha coverage of 64 projected bitmaps matches AIR at every pixel", () => {
+  // A white source over clear exposes the coverage of the projected
+  // outline. adl ran the same 64 matrices and source sizes at high quality.
+  const hash = createHash("sha256");
+  let seed = 7;
+  const random = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const matrices = [
+    { a: 1, b: 0, c: 0, d: 1, tx: 3.25, ty: 2.75 },
+    { a: -2, b: 0, c: 0, d: 0.5, tx: 30.125, ty: 1.5 },
+    { a: 0, b: 1.5, c: -1.5, d: 0, tx: 28, ty: 0.25 },
+    { a: 2e-6, b: 1, c: -1, d: 0, tx: 20, ty: 3 },
+  ];
+  for (let i = 0; i < 60; i++) {
+    const turn = random() * 7;
+    const scale = 0.3 + random() * 3;
+    matrices.push({
+      a: Math.cos(turn) * scale * (random() < 0.3 ? -1 : 1),
+      b: Math.sin(turn) * scale,
+      c: -Math.sin(turn) * scale,
+      d: Math.cos(turn) * scale,
+      tx: random() * 40,
+      ty: random() * 40,
+    });
+  }
+
+  for (const m of matrices) {
+    const source = new BitmapStore(
+      7 + Math.floor(random() * 9),
+      5 + Math.floor(random() * 9),
+      true,
+      0xffffffff,
+    );
+    const store = new BitmapStore(48, 48, true, 0);
+    drawBitmap(store, source, m, null, "normal", null, false, true);
+
+    const expected = new BitmapStore(48, 48, true, 0);
+    referenceDraw(expected, source, m, null, "normal", null, false, true);
+    assert.deepEqual(store.pixels, expected.pixels, JSON.stringify(m));
+    hash.update(Uint8Array.from(store.pixels, (p) => p >>> 24));
+  }
+
+  assert.equal(
+    hash.digest("hex"),
+    "2d97f2d58d8b3ced180e07732050b70ac710da144f23a828d65d5fd29312dd6b",
+  );
+});
+
+test("draw rounds blend channels as AIR does for two translucent colours and exact high ties", () => {
+  // Read the stored bytes in adl by copying them to an opaque bitmap
+  // with threshold and copySource. The last two pairs are exact ties.
+  const source = storeOf(3, 1, true, [0x361a3333, 0xffff0000, 0xffffffff]);
+  const matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const targets: Record<string, number[]> = {
+    multiply: [0x81103878, 0xff330000, 0xffffffff],
+    screen: [0x811a477b, 0xffffbb11, 0xffffffff],
+    lighten: [0x811a4679, 0xffffbb11, 0xffffffff],
+    darken: [0x81103879, 0xff330000, 0xffffffff],
+    difference: [0x811a4166, 0xffccbb11, 0xff000000],
+    invert: [0x81364469, 0xffcc44ee, 0xff000000],
+    overlay: [0x81103d7a, 0xff667600, 0xfffefefe],
+    hardlight: [0x8110467a, 0xfffe0000, 0xfffefefe],
+  };
+  for (const [mode, expected] of Object.entries(targets)) {
+    const dest = storeOf(3, 1, true, [0x6000195a, 0xff33bb11, 0xffffffff]);
+    drawBitmap(dest, source, matrix, null, mode, null, false);
+    assert.deepEqual([...dest.pixels], expected, mode);
+  }
+});
+
+test("a draw by rows puts what a draw a pixel at a time puts, into itself and at whole pixels too", () => {
+  let seed = 11;
+  const random = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const below = (n: number) => Math.floor(random() * n);
+  const pixel = () => {
+    const a = random() < 0.4 ? 255 : random() < 0.3 ? 0 : below(256);
+    const c = () => Math.round((below(256) * a) / 255);
+    return ((a << 24) | (c() << 16) | (c() << 8) | c()) >>> 0;
+  };
+  const modes = [
+    "normal",
+    "multiply",
+    "screen",
+    "lighten",
+    "darken",
+    "difference",
+    "add",
+    "subtract",
+    "invert",
+    "overlay",
+    "hardlight",
+  ];
+
+  for (let i = 0; i < 400; i++) {
+    const width = 1 + below(14);
+    const height = 1 + below(12);
+    const transparent = random() < 0.7;
+    const pixels = Array.from({ length: width * height }, () => {
+      const p = pixel();
+      return transparent ? p : (p | 0xff000000) >>> 0;
+    });
+    // Into itself, a row at a time or in scan order; at a whole pixel; or anywhere.
+    const kind = i % 4;
+    const turn = random() * 7;
+    const scale = 0.4 + random() * 2;
+    const m: Affine =
+      kind === 2
+        ? { a: 1, b: 0, c: 0, d: 1, tx: below(9) - 4, ty: below(9) - 4 }
+        : {
+            a: Math.cos(turn) * scale,
+            b: Math.sin(turn) * scale,
+            c: -Math.sin(turn) * scale,
+            d: Math.cos(turn) * scale,
+            tx: random() * 12 - 4,
+            ty: random() * 12 - 4,
+          };
+    const ct =
+      random() < 0.5
+        ? null
+        : {
+            rMul: random() * 2,
+            gMul: 1,
+            bMul: random(),
+            aMul: random() * 1.2,
+            rAdd: below(80) - 40,
+            gAdd: 0,
+            bAdd: 10,
+            aAdd: below(120) - 80,
+          };
+    const mode = modes[below(modes.length)];
+    const smooth = random() < 0.5;
+    const rows = kind === 0;
+    const self = kind < 2;
+    const sourcePixels = Array.from({ length: 36 }, pixel);
+
+    const drawn = storeOf(width, height, transparent, pixels);
+    const expected = storeOf(width, height, transparent, pixels);
+    const from = self ? drawn : storeOf(6, 6, true, sourcePixels);
+    drawBitmap(drawn, from, m, ct, mode, null, smooth, rows);
+    const reference = self ? expected : storeOf(6, 6, true, sourcePixels);
+    referenceDraw(expected, reference, m, ct, mode, null, smooth, rows);
+    const label = JSON.stringify({ i, m, ct, mode, smooth, rows, self });
+    assert.deepEqual(drawn.pixels, expected.pixels, label);
+  }
 });
