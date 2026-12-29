@@ -12,13 +12,14 @@ import type {
   ActionBlocks,
   Codegen,
   CompactProgress,
-  FoundDefinition,
   ModuleUnit,
   MoveAbort,
   MoveCounts,
 } from "./api.js";
+import { type Checkpoint, finishRebuild, loadCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { HeldSwfs, ranges } from "./held-swfs.js";
 import { type Bound, Instances } from "./instances.js";
+import { type Entry, Journal } from "./journal.js";
 import { KeyChains } from "./keys.js";
 import { CodegenOutOfMemory, CodegenPanic, checkExports, instantiate } from "./zig.js";
 
@@ -75,17 +76,17 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
   const instances = new Instances(module, first, () => held.forget());
   const held = new HeldSwfs(instances);
+  const journal = new Journal();
   // Whether the domain has an ABC to compile: asking before is a mistake worth a message, not a trap.
-  let added = 0;
   const last = (what: string) => {
-    if (added === 0) {
+    if (journal.added === 0) {
       throw new Error(`${what}: no ABC has been added to the domain`);
     }
   };
   // An ABC by its position among those added, -1 for the last.
   const indexOf = (index: number) => {
-    if (index >= 0 && (!Number.isInteger(index) || index >= added)) {
-      throw new Error(`ABC ${index}: only ${added} have been added to the domain`);
+    if (index >= 0 && (!Number.isInteger(index) || index >= journal.added)) {
+      throw new Error(`ABC ${index}: only ${journal.added} have been added to the domain`);
     }
 
     return index < 0 ? -1 : index;
@@ -96,7 +97,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     // Only the hashes the module names: joining every ABC's for each
     // compile took megabytes of codegen's memory a few thousand loads on.
     const at = indexOf(index);
-    const own = at < 0 ? added - 1 : at;
+    const own = at < 0 ? journal.added - 1 : at;
     const linked = instances.wasm.domainLinked(at);
     const named = [hashes[own] ?? ""];
     for (const i of linked ? linked.split(",") : []) {
@@ -126,7 +127,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     return module;
   };
   const compiled = (hashes: string[], index: number, keep: boolean) =>
-    recordChanges(() => moduleOf(hashes, index, keep));
+    journal.recordChanges(instances.wasm, () => moduleOf(hashes, index, keep));
   const actionsModule = (bytes: Uint8Array, actions: ActionBlocks, keep: boolean) => {
     const [offsets, lengths] = ranges(actions);
     const address = instances.wasm.actionsModuleBytes(
@@ -149,7 +150,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const identity = stamps.length ? String.fromCharCode(...new Uint8Array(stamps[0])) : null;
   let epoch = 0;
   let revisionEpoch = 0;
-  let apiVersion = API_VERSION;
   // Read where they are in codegen's memory, digested before the next call in.
   const chains = new KeyChains({
     header(index) {
@@ -163,66 +163,11 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return address === 0 ? null : view(address, instances.wasm.outputLength());
     },
   });
-  // Snapshot the inputs of a successful Zig rebuild. Recovery then repeats that same generation
-  // and can release older findings, compiles and bytes of evicted ABCs.
-  interface Checkpoint {
-    state: Uint8Array;
-    abcs: Map<number, Uint8Array>;
-    /**
-     * Evicted domains the load revives before it rebuilds, a move's
-     * revivals (see Revival), and their ABCs' bytes: the rebuild then
-     * links them in their places, as a revival's rebuild here would.
-     */
-    revive?: { domains: number[]; abcs: Map<number, Uint8Array> };
-  }
-  let checkpoint: Checkpoint | null = null;
-  const saveCheckpoint = (): Checkpoint => {
-    const at = instances.wasm.domainSaveBytes();
-    const state = view(at, instances.wasm.outputLength()).slice();
-    const abcs = new Map<number, Uint8Array>();
-    for (let i = 0; i < added; i++) {
-      const at = instances.wasm.domainSavedAbcBytes(i);
-      if (at) {
-        abcs.set(i, view(at, instances.wasm.outputLength()).slice());
-      }
-    }
-    return { state, abcs };
-  };
-  const loadCheckpoint = (into: Bound, saved: Checkpoint, recovery: boolean) => {
-    const loaded = recovery ? into.loadCheckpointState(saved.state) : into.domainLoad(saved.state);
-    if (!loaded) {
-      return false;
-    }
-    for (const domain of saved.revive?.domains ?? []) {
-      if (into.domainLoadRevive(domain) !== 0) {
-        return false;
-      }
-    }
-    for (const abcs of [saved.abcs, saved.revive?.abcs ?? []]) {
-      for (const [index, abc] of abcs) {
-        if (into.domainLoadAbc(index, abc) !== 0) {
-          return false;
-        }
-      }
-    }
-    return into.domainLoadRebuild();
-  };
-  // The rebuild domainCompact, domainRevive or domainLoadRebuild started in
-  // `into`, a part a call, each part's arena given back as the next starts
-  // (see domainRebuildStep): whether it was done.
-  const finishRebuild = (into: Bound) => {
-    let step = into.domainRebuildStep();
-    while (step === 0) {
-      step = into.domainRebuildStep();
-    }
-
-    return step > 0;
-  };
   const rebuild = (into = instances.wasm, saved: Checkpoint | null = null, optional = false) => {
     let done: boolean;
     try {
       if (!saved) {
-        saved = saveCheckpoint();
+        saved = saveCheckpoint(instances.wasm, journal.added);
       }
       done = finishRebuild(into);
     } catch (error) {
@@ -243,13 +188,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
 
       moveRefused = false;
-      checkpoint = saved;
-      journal.clear();
-      restores.clear();
-      for (const domain of journalDomains.values()) {
-        domain.entries = undefined;
-      }
-      replayable = true;
+      journal.startFrom(saved);
     }
 
     return done;
@@ -291,6 +230,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
 
       move = null;
+      journal.follow(null);
       moves.aborted[why]++;
       if (why !== "superseded") {
         retryAt = lettings + RETRY_Lettings;
@@ -304,7 +244,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // The domain rebuilt in `into`, a new instance, from what this one saves
   // of it and its live ABCs' bytes, read where they are: whether it was.
   const rebuiltIn = (into: Bound) => {
-    const saved = saveCheckpoint();
+    const saved = saveCheckpoint(instances.wasm, journal.added);
     return loadCheckpoint(into, saved, false) && rebuild(into, saved);
   };
   // The domain rebuilt in the spare instance, which then takes this one's
@@ -332,34 +272,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     instances.replace(into);
     return true;
   };
-  // When the compiler panics, its instance is dead (CodegenPanic). Recovery reads nothing of it: the calls
-  // that changed the domain are journaled here, in order, and replayed into
-  // a fresh instance, which is the same domain by determinism and takes
-  // the dead one's place; the call that panicked is left out. If the replay
-  // panics too, or a compile's log cannot be replayed, there is no second
-  // attempt: the domain is lost (see fresh).
-  type Entry =
-    | {
-        kind: "add";
-        abc: Uint8Array;
-        builtin: boolean;
-        appDomain: number;
-        /** Its index, or -1 where it was rejected. */
-        index: number;
-        error: number;
-      }
-    | { kind: "child"; parent: number }
-    | { kind: "drop" | "evict" | "revive"; appDomain: number }
-    | { kind: "restore"; index: number; bytes: Uint8Array }
-    | { kind: "found"; definition: FoundDefinition }
-    /** A compile's log entries of ABCs of one domain, four words each: kind, ABC, a, b. */
-    | { kind: "log"; words: Uint32Array };
-  interface JournalDomain {
-    id: number;
-    parent?: JournalDomain;
-    children?: Set<JournalDomain>;
-    entries?: Entry[];
-  }
   // A move compactStep makes a part at a time: the spare it rebuilds in,
   // the snapshot it rebuilds, the calls journaled since, how many of those
   // the spare has replayed, where in one it is and whether a verification
@@ -386,252 +298,19 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     phase: "load" | "abcs" | "rebuild" | "catch up";
     catchUp: number;
   }
-  const journalDomains = new Map<number, JournalDomain>();
-  const journal = new Set<Entry>();
-  // What the checkpoint and the journal hold, their bytes and strings' units twice.
-  const recoveryBytes = () => {
-    let bytes = 0;
-    if (checkpoint) {
-      bytes += checkpoint.state.byteLength;
-      for (const abcs of [checkpoint.abcs, checkpoint.revive?.abcs ?? new Map()]) {
-        for (const abc of abcs.values()) {
-          bytes += abc.byteLength;
-        }
-      }
-    }
-
-    for (const entry of journal) {
-      switch (entry.kind) {
-        case "add":
-          bytes += entry.abc.byteLength;
-          break;
-        case "restore":
-          bytes += entry.bytes.byteLength;
-          break;
-        case "log":
-          bytes += entry.words.byteLength;
-          break;
-        case "found":
-          bytes += (entry.definition.uri.length + entry.definition.name.length) * 2;
-          break;
-      }
-    }
-
-    return bytes;
-  };
-  const restores = new Map<number, Entry>();
-  const abcDomains: number[] = [];
-  let replayable = true;
-  const journaled = (entry: Entry, owner = 0) => {
-    const id = owner | 0;
-    if (id !== 0) {
-      const domain = journalDomains.get(id);
-      if (!domain) {
-        // The native call ignored a domain that was dropped or never created.
-        return;
-      }
-
-      domain.entries ??= [];
-      domain.entries.push(entry);
-    }
-
-    journal.add(entry);
-    move?.entries.push(entry);
-  };
-  // The target is absolute so dropping a child preserves work its compiles did on its ancestors.
-  const journalLog = (mark: number) => {
-    const at = instances.wasm.journalBytes(mark);
-    if (at === 0) {
-      return false;
-    }
-    const count = instances.wasm.outputLength() / 4;
-    if (!count) {
-      return true;
-    }
-    // Packed, a run of entries of one domain's ABCs to a journal entry, so
-    // that a long session's logs take their words and little more.
-    const bytes = view(at, count * 4);
-    const words = new Uint32Array(bytes.buffer, bytes.byteOffset, count).slice();
-    let start = 0;
-    for (let i = 4; i <= count; i += 4) {
-      const owner = abcDomains[words[start + 1]];
-      if (i === count || abcDomains[words[i + 1]] !== owner) {
-        journaled({ kind: "log", words: words.subarray(start, i) }, owner);
-        start = i;
-      }
-    }
-
-    return true;
-  };
-  function recordChanges<T>(call: () => T): T {
-    if (!replayable) {
-      return call();
-    }
-
-    const mark = instances.wasm.domainLogMark();
-    let result: T;
-    try {
-      result = call();
-    } catch (error) {
-      // A stepped verifier can have logged its start without finishing. Replaying
-      // that entry would resolve more of the domain than the interrupted compile did.
-      if (!(error instanceof CodegenPanic)) {
-        try {
-          replayable = instances.wasm.domainLogMark() === mark;
-        } catch {
-          replayable = false;
-        }
-      }
-
-      throw error;
-    }
-
-    // A missing suffix makes recovery unsafe until the next successful
-    // checkpoint. A panic reading it leaves the journal as it was before the
-    // compile, which recovery then gives back, the compile's changes with
-    // the dead instance: only another failure suspends recovery.
-    try {
-      replayable = journalLog(mark);
-    } catch (error) {
-      if (!(error instanceof CodegenPanic)) {
-        replayable = false;
-      }
-
-      throw error;
-    }
-
-    return result;
-  }
-  // Whether application domain `d` is `own` or one of its ancestors.
-  const inChain = (d: number, own: number) => {
-    for (let at = journalDomains.get(own | 0); at; at = at.parent) {
-      if (at.id === d) {
-        return true;
-      }
-    }
-
-    return d === 0 && own >= 0;
-  };
-  const forgetDropped = (appDomain: number) => {
-    const root = journalDomains.get(appDomain | 0);
-    if (!root) {
-      return;
-    }
-
-    root.parent?.children?.delete(root);
-    const pending = [root];
-    for (const domain of pending) {
-      if (domain.children) {
-        for (const child of domain.children) {
-          pending.push(child);
-        }
-      }
-
-      if (domain.entries) {
-        for (const entry of domain.entries) {
-          if (entry.kind === "add" && entry.index >= 0) {
-            entry.abc = EMPTY_ABC;
-          } else {
-            journal.delete(entry);
-            if (entry.kind === "restore") {
-              restores.delete(entry.index);
-            }
-          }
-        }
-      }
-
-      journalDomains.delete(domain.id);
-    }
-  };
-  // Replay `entry` into `into`: whether it started a rebuild there, which
-  // only a revival `stepped` does (domainRevive's 2), for domainRebuildStep
-  // to finish before the next. Any refusal is a divergence, and throws.
-  const replayOne = (into: Bound, entry: Entry, stepped: boolean): boolean => {
-    switch (entry.kind) {
-      case "add":
-        if (into.domainAdd(entry.abc, entry.builtin, entry.appDomain) !== entry.error) {
-          throw new Error("a journaled ABC did not replay");
-        }
-        break;
-      case "child":
-        into.domainChild(entry.parent);
-        break;
-      case "drop":
-        into.domainDrop(entry.appDomain);
-        break;
-      case "evict":
-        into.domainEvict(entry.appDomain);
-        break;
-      case "restore":
-        // One of a domain a move's load revived (Checkpoint.revive), which
-        // this instance, still evicting it, gave back for a revival of
-        // another under it: `into` holds it, live.
-        if (into.domainState(abcDomains[entry.index] ?? -1) === 0) {
-          break;
-        }
-
-        if (into.domainRestore(entry.index, entry.bytes) !== 0) {
-          throw new Error("a journaled ABC did not restore");
-        }
-        break;
-      case "revive": {
-        // 1, or 2 stepped, where `into` rebuilt since the domain was
-        // evicted, as a move's spare has, or recovery from the checkpoint
-        // a move left: the restores journaled before give it the ABCs that
-        // rebuild let go of, and it links them again.
-        const revived = into.domainRevive(entry.appDomain, stepped);
-        if (revived < 0) {
-          throw new Error("a journaled domain did not revive");
-        }
-
-        return revived === 2;
-      }
-      case "found": {
-        const d = entry.definition;
-        into.domainFound(d.domain, d.nsKind, d.uri, d.name, d.abc, d.asType);
-        break;
-      }
-      case "log": {
-        const w = entry.words;
-        for (let i = 0; i < w.length; i += 4) {
-          if (!into.replayEntry(w[i], w[i + 1], w[i + 2], w[i + 3])) {
-            throw new Error(`a compile's log did not replay for ABC ${w[i + 1]}`);
-          }
-        }
-
-        break;
-      }
-    }
-
-    return false;
-  };
-  const replayInto = (into: Bound) => {
-    if (checkpoint) {
-      if (!loadCheckpoint(into, checkpoint, true) || !finishRebuild(into)) {
-        throw new Error("the compiler checkpoint did not restore");
-      }
-    } else {
-      into.domainReset(apiVersion);
-    }
-
-    // Any refusal is a divergence: recovery fails, and the domain is lost.
-    for (const entry of journal) {
-      replayOne(into, entry, false);
-    }
-  };
   const recover = (): boolean => {
     // A move's spare was to catch up from the journal this replaces.
     abortMove("superseded");
-    if (!replayable) {
+    if (!journal.replayable) {
       return false;
     }
 
     let into: Bound;
     try {
       into = instances.takeAnother();
-      replayInto(into);
+      journal.replayInto(into);
     } catch {
-      replayable = false;
+      journal.lose();
       return false;
     }
 
@@ -650,7 +329,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const startMove = (into: Bound, carried: Revival[] = []): boolean => {
     let saved: Checkpoint;
     try {
-      saved = withRevivals(saveCheckpoint(), carried);
+      saved = withRevivals(saveCheckpoint(instances.wasm, journal.added), carried);
     } catch (error) {
       if (error instanceof CodegenOutOfMemory) {
         instances.giveBackSpare(into);
@@ -675,12 +354,11 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       abcs: [],
       given: 0,
       revivals: carried,
-      evicted: new Set(
-        [...journalDomains.keys()].filter((d) => instances.wasm.domainState(d) === 1),
-      ),
+      evicted: new Set(journal.appDomains().filter((d) => instances.wasm.domainState(d) === 1)),
       phase: "load",
       catchUp: 0,
     };
+    journal.follow(move.entries);
     moves.started++;
     return true;
   };
@@ -699,7 +377,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     const abcs = new Map(saved.revive?.abcs ?? []);
     for (const r of carried) {
       // One an earlier revival's chain takes in is revived by that one's load.
-      if (!domains.some((d) => inChain(r.appDomain, d))) {
+      if (!domains.some((d) => journal.inChain(r.appDomain, d))) {
         domains.push(r.appDomain);
       }
 
@@ -715,8 +393,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const evictedAbc = (index: number) =>
     Number.isInteger(index) &&
     index >= 0 &&
-    index < abcDomains.length &&
-    instances.wasm.domainState(abcDomains[index]) === 1;
+    index < journal.added &&
+    instances.wasm.domainState(journal.domainOf(index) ?? -1) === 1;
   // Domain `appDomain` and its evicted ancestors, the last a child of a live one.
   const evictedChain = (appDomain: number) => {
     const chain = new Set<number>();
@@ -749,13 +427,13 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     }
 
     const unwanted: number[] = [];
-    for (const d of [...journalDomains.keys()].sort((x, y) => x - y)) {
+    for (const d of journal.appDomains().sort((x, y) => x - y)) {
       if (
         d > 0 &&
         !wanted.has(d) &&
         instances.wasm.domainState(d) === 1 &&
         m.into.domainState(d) === 0 &&
-        !unwanted.some((u) => inChain(u, d))
+        !unwanted.some((u) => journal.inChain(u, d))
       ) {
         unwanted.push(d);
       }
@@ -768,6 +446,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // calls since it the journal.
   const swapMove = (m: Move) => {
     move = null;
+    journal.follow(null);
     moves.completed++;
     moves.revived += m.revivals.length;
     for (const r of m.revivals) {
@@ -786,21 +465,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
     }
 
-    journal.clear();
-    restores.clear();
-    for (const entry of kept) {
-      journal.add(entry);
-      if (entry.kind === "restore" && !restores.has(entry.index)) {
-        restores.set(entry.index, entry);
-      }
-    }
-
-    for (const domain of journalDomains.values()) {
-      const own = domain.entries?.filter((entry) => journal.has(entry));
-      domain.entries = own?.length ? own : undefined;
-    }
-
-    checkpoint = m.saved;
+    journal.startFrom(m.saved, kept);
     moveRefused = false;
     revisionEpoch++;
     chains.clear();
@@ -810,7 +475,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // spare throws, a panic or running out of memory included, gives the
   // move up, never this instance, which goes on as it was.
   const moveUnit = (m: Move): CompactProgress => {
-    if (!replayable) {
+    if (!journal.replayable) {
       abortMove("unjournaled");
       return "none";
     }
@@ -893,7 +558,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
             // Owned by the root, as evictDomain's: a revival journaled later
             // needs it though the domain is dropped after.
             for (const domain of unwanted) {
-              journaled({ kind: "evict", appDomain: domain });
+              journal.record({ kind: "evict", appDomain: domain });
             }
 
             return "done";
@@ -929,7 +594,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
           m.replayed++;
           // A revival that rebuilds the spare: catch-up starts over after it.
-          if (replayOne(into, entry, true)) {
+          if (journal.replay(into, entry, true)) {
             m.phase = "rebuild";
             m.catchUp = 0;
           }
@@ -977,7 +642,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     }
 
     // A spare could not catch up from the journal: compacted in one call, as compact does.
-    if (!replayable) {
+    if (!journal.replayable) {
       return api.compact() ? "done" : "none";
     }
 
@@ -1011,8 +676,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   };
   const givenAll = (r: Revival) => {
     const chain = evictedChain(r.appDomain);
-    for (let index = 0; index < abcDomains.length; index++) {
-      if (chain.has(abcDomains[index]) && !r.abcs.has(index)) {
+    for (let index = 0; index < journal.added; index++) {
+      if (chain.has(journal.domainOf(index) ?? -1) && !r.abcs.has(index)) {
         return false;
       }
     }
@@ -1027,7 +692,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const chainChanged = (m: Move, r: Revival) => {
     if (
       m.entries.some(
-        (e) => (e.kind === "evict" || e.kind === "revive") && inChain(e.appDomain, r.appDomain),
+        (e) =>
+          (e.kind === "evict" || e.kind === "revive") && journal.inChain(e.appDomain, r.appDomain),
       )
     ) {
       return true;
@@ -1111,7 +777,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
       return "none";
     };
-    if (!replayable) {
+    if (!journal.replayable) {
       return fail();
     }
 
@@ -1135,8 +801,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     const top = [...chain].pop() ?? appDomain;
     let missing = false;
     const owned = new Map<number, Uint8Array>();
-    for (let index = 0; index < abcDomains.length; index++) {
-      if (chain.has(abcDomains[index])) {
+    for (let index = 0; index < journal.added; index++) {
+      if (chain.has(journal.domainOf(index) ?? -1)) {
         const bytes = abcs.get(index);
         if (bytes === undefined) {
           missing = true;
@@ -1159,7 +825,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // rather than block: a small domain reviving a large chain rebuilds as
   // long as one that was large all along.
   const revivalSteps = (abcs: Map<number, Uint8Array>) => {
-    if (!replayable || moveRefused) {
+    if (!journal.replayable || moveRefused) {
       return false;
     }
 
@@ -1188,20 +854,13 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       moveRefused = false;
       retryAt = 0;
       instances.wasm.domainReset(version);
-      added = 0;
       epoch++;
       revisionEpoch++;
-      journalDomains.clear();
       chains.clear();
-      apiVersion = version;
-      journal.clear();
-      restores.clear();
-      abcDomains.length = 0;
-      replayable = true;
-      checkpoint = null;
+      journal.reset(version);
     },
     get apiVersion() {
-      return apiVersion;
+      return journal.apiVersion;
     },
     add(abc, builtin = false, appDomain = 0) {
       const bytes = new Uint8Array(abc);
@@ -1211,23 +870,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
 
       if (error === 0 || instances.wasm.lastAddLinked()) {
-        if (error === 0) {
-          abcDomains.push(appDomain);
-        }
-        journaled(
-          {
-            kind: "add",
-            abc: bytes,
-            builtin,
-            appDomain,
-            index: error === 0 ? added : -1,
-            error,
-          },
-          appDomain,
-        );
-      }
-      if (error === 0) {
-        added++;
+        journal.recordAdd(bytes, builtin, appDomain, error);
       }
 
       return error;
@@ -1238,24 +881,14 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
         throw new Error(`application domain ${parent}: never made, or dropped`);
       }
 
-      const owner = journalDomains.get(parent | 0);
-      const child = { id: domain, parent: owner };
-      if (owner) {
-        owner.children ??= new Set();
-        owner.children.add(child);
-      }
-
-      journalDomains.set(domain, child);
-      journaled({ kind: "child", parent });
-
+      journal.recordChild(domain, parent);
       return domain;
     },
     dropDomain(appDomain, of = epoch) {
       if (of === epoch) {
         lettings++;
         instances.wasm.domainDrop(appDomain);
-        journaled({ kind: "drop", appDomain });
-        forgetDropped(appDomain);
+        journal.recordDrop(appDomain);
 
         chains.forget((d) => instances.wasm.domainState(d) === 2);
       }
@@ -1263,7 +896,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     evictDomain(appDomain) {
       lettings++;
       instances.wasm.domainEvict(appDomain);
-      journaled({ kind: "evict", appDomain });
+      journal.record({ kind: "evict", appDomain });
     },
     usage() {
       const [live, dead, memory] = instances.wasm.domainUsage().split(" ").map(Number);
@@ -1273,7 +906,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
         memory,
         failedMoves,
         moves: { ...moves, aborted: { ...moves.aborted } },
-        recovery: recoveryBytes(),
+        recovery: journal.bytes(),
       };
     },
     memoryBytes() {
@@ -1394,8 +1027,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     reviveDomain(appDomain, abcs, stepped = false) {
       // A revival left to a move already, of this domain or a descendant,
       // which revives it too.
-      const queued = revivals.find((r) => inChain(appDomain, r.appDomain));
-      if (stepped && queued !== undefined && !queued.failed && replayable) {
+      const queued = revivals.find((r) => journal.inChain(appDomain, r.appDomain));
+      if (stepped && queued !== undefined && !queued.failed && journal.replayable) {
         return false;
       }
 
@@ -1428,7 +1061,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       // A move's spare lets go of the ABCs of the domains evicted before its
       // snapshot, and before any rebuild a replayed revival makes in it,
       // which this instance may still hold: restores journaled before the
-      // revival give each evicted ABC back to it (see replayOne).
+      // revival give each evicted ABC back to it (see Journal.replay).
       const evictedGiven =
         move === null
           ? []
@@ -1436,8 +1069,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
               (index) =>
                 Number.isInteger(index) &&
                 index >= 0 &&
-                index < abcDomains.length &&
-                instances.wasm.domainState(abcDomains[index]) === 1,
+                index < journal.added &&
+                instances.wasm.domainState(journal.domainOf(index) ?? -1) === 1,
             );
       // Its ABCs' bytes are copied into the compiler only if a rebuild let go of them.
       let revived = instances.wasm.domainRevive(appDomain, true);
@@ -1448,8 +1081,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
           if (
             Number.isInteger(index) &&
             index >= 0 &&
-            index < abcDomains.length &&
-            instances.wasm.domainState(abcDomains[index]) === 0
+            index < journal.added &&
+            instances.wasm.domainState(journal.domainOf(index) ?? -1) === 0
           ) {
             continue;
           }
@@ -1459,13 +1092,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
           if (error !== 0) {
             throw new Error(`ABC ${index}: not of an evicted domain, or rejected (${error})`);
           }
-          // One restore an ABC, the first: a revival retried gives its
-          // bytes again, which the compiler, holding them, does not take.
-          if (!restores.has(index)) {
-            const entry: Entry = { kind: "restore", index, bytes: owned };
-            restores.set(index, entry);
-            journaled(entry, abcDomains[index]);
-          }
+          journal.recordRestore(index, owned);
         }
 
         revived = instances.wasm.domainRevive(appDomain, true);
@@ -1476,7 +1103,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       if (revived === 0) {
         // Owned by the root, not by the domain: a revival the journal keeps
         // needs them though the domain is dropped later (a drop forgets the
-        // domain's own entries, see forgetDropped), until the next checkpoint.
+        // domain's own entries, see Journal.recordDrop), until the next checkpoint.
         if (move !== null) {
           for (const index of evictedGiven) {
             const given = abcs.get(index);
@@ -1487,12 +1114,12 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
                 move.restored.set(index, bytes);
               }
 
-              journaled({ kind: "restore", index, bytes });
+              journal.record({ kind: "restore", index, bytes });
             }
           }
         }
 
-        journaled({ kind: "revive", appDomain });
+        journal.record({ kind: "revive", appDomain });
       }
 
       if (!done) {
@@ -1508,8 +1135,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       // A finding of an ABC outside the finder's chain, which the player
       // never reports, is not journaled: its replay can part from the
       // compile (the compiler takes it unchecked).
-      if (inChain(abcDomains[abc] ?? -1, domain)) {
-        journaled(
+      if (journal.inChain(journal.domainOf(abc) ?? -1, domain)) {
+        journal.record(
           { kind: "found", definition: { domain, nsKind, uri, name, abc, asType } },
           domain,
         );
@@ -1538,7 +1165,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     },
     context(index = -1, after = 0, upTo = -1) {
       // A domain lost to a panic has no context until the next reset.
-      if (added === 0 || lost) {
+      if (journal.added === 0 || lost) {
         return null;
       }
 
@@ -1557,7 +1184,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       };
     },
     keyContext(index = -1, after = 0) {
-      if (added === 0) {
+      if (journal.added === 0) {
         return null;
       }
 
@@ -1576,7 +1203,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     replay(log, index = -1) {
       last("replay");
       const replay = () => instances.wasm.domainReplay(log, indexOf(index));
-      return recordChanges(replay);
+      return journal.recordChanges(instances.wasm, replay);
     },
     compileActions(bytes, actions) {
       const module = actionsModule(bytes, actions, true);
@@ -1732,9 +1359,6 @@ const DOMAINLESS = new Set([
   "usage",
   "context",
 ]);
-
-/** An ABC with nothing in it, which a dropped domain's ABCs give way to in the journal of calls. */
-const EMPTY_ABC = Uint8Array.of(16, 0, 46, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
 /** The VerifyError an ABC whose load panicked Zig's compiler is rejected with: kCorruptABCError. */
 const PANICKED_ABC = 1107;
