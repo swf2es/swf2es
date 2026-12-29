@@ -17,15 +17,10 @@ import type {
   MoveAbort,
   MoveCounts,
 } from "./api.js";
+import { HeldSwfs, ranges } from "./held-swfs.js";
+import { type Bound, Instances } from "./instances.js";
 import { KeyChains } from "./keys.js";
-import {
-  type CodegenExports,
-  CodegenOutOfMemory,
-  CodegenPanic,
-  checkExports,
-  instantiate,
-  recoveryInstance,
-} from "./zig.js";
+import { CodegenOutOfMemory, CodegenPanic, checkExports, instantiate } from "./zig.js";
 
 export type {
   AbcVersion,
@@ -70,14 +65,16 @@ export { AIR_API_VERSION, API_VERSION };
  */
 export async function createCodegen(module: WebAssembly.Module): Promise<Codegen> {
   checkExports(module);
-  let wasm = await instantiate(module);
-  const version = wasm.compilerVersion();
+  const first = await instantiate(module);
+  const version = first.compilerVersion();
   if (version !== COMPILER_VERSION) {
     throw new Error(
       `codegen.wasm is version ${version} but the wrapper expects ${COMPILER_VERSION}`,
     );
   }
 
+  const instances = new Instances(module, first, () => held.forget());
+  const held = new HeldSwfs(instances);
   // Whether the domain has an ABC to compile: asking before is a mistake worth a message, not a trap.
   let added = 0;
   const last = (what: string) => {
@@ -100,7 +97,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     // compile took megabytes of codegen's memory a few thousand loads on.
     const at = indexOf(index);
     const own = at < 0 ? added - 1 : at;
-    const linked = wasm.domainLinked(at);
+    const linked = instances.wasm.domainLinked(at);
     const named = [hashes[own] ?? ""];
     for (const i of linked ? linked.split(",") : []) {
       named.push(hashes[Number(i)] ?? "");
@@ -112,10 +109,13 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     // A large ABC's module comes a part at a time, each part's arena given
     // back as the next is written (see domainModuleBytes).
     const parts = [
-      handed(wasm.domainModuleBytes(named.join("\n"), at, keep, true), wasm.outputLength()),
+      handed(
+        instances.wasm.domainModuleBytes(named.join("\n"), at, keep, true),
+        instances.wasm.outputLength(),
+      ),
     ];
-    while (!wasm.domainModuleDone()) {
-      parts.push(handed(wasm.domainModuleMoreBytes(), wasm.outputLength()));
+    while (!instances.wasm.domainModuleDone()) {
+      parts.push(handed(instances.wasm.domainModuleMoreBytes(), instances.wasm.outputLength()));
     }
 
     const module = parts.length === 1 ? parts[0] : parts.join("");
@@ -127,66 +127,16 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   };
   const compiled = (hashes: string[], index: number, keep: boolean) =>
     recordChanges(() => moduleOf(hashes, index, keep));
-  const ranges = (actions: ActionBlocks) =>
-    [
-      Int32Array.from(actions.blocks, (b) => b.offset),
-      Int32Array.from(actions.blocks, (b) => b.length),
-    ] as const;
-  // The SWFs whose blocks or units compileActionBlocks and compileActionUnit
-  // compile, which wasm holds by a handle each: the few used last, so that
-  // blocks and units of SWFs that alternate do not copy them in again, each
-  // let go as its bytes are collected.
-  const holding = new WeakMap<Uint8Array, { handle: number; actions: ActionBlocks }>();
-  const holds: number[] = [];
-  let handles = 0;
-  let copies = 0;
-  const release = (handle: number) => {
-    const at = holds.indexOf(handle);
-    if (at >= 0) {
-      holds.splice(at, 1);
-      // Also called from the finalization registry, which must not throw:
-      // a dead instance's holds went with it.
-      try {
-        wasm.actionsRelease(handle);
-      } catch (error) {
-        if (!(error instanceof CodegenPanic)) {
-          throw error;
-        }
-      }
-    }
-  };
-  const collectedSwfs = new FinalizationRegistry<number>(release);
-  const hold = (bytes: Uint8Array, actions: ActionBlocks): number => {
-    const known = holding.get(bytes);
-    if (known !== undefined && known.actions === actions && holds.includes(known.handle)) {
-      holds.splice(holds.indexOf(known.handle), 1);
-      holds.push(known.handle);
-      return known.handle;
-    }
-
-    if (known !== undefined) {
-      release(known.handle);
-      collectedSwfs.unregister(known);
-    }
-
-    const handle = ++handles;
-    const [offsets, lengths] = ranges(actions);
-    wasm.actionsHold(handle, bytes, offsets, lengths);
-    copies++;
-    const record = { handle, actions };
-    holding.set(bytes, record);
-    collectedSwfs.register(bytes, handle, record);
-    holds.push(handle);
-    while (holds.length > HELD_SWFS) {
-      release(holds[0]);
-    }
-
-    return handle;
-  };
   const actionsModule = (bytes: Uint8Array, actions: ActionBlocks, keep: boolean) => {
     const [offsets, lengths] = ranges(actions);
-    const address = wasm.actionsModuleBytes(bytes, offsets, lengths, actions.version, keep);
-    return handed(address, wasm.outputLength());
+    const address = instances.wasm.actionsModuleBytes(
+      bytes,
+      offsets,
+      lengths,
+      actions.version,
+      keep,
+    );
+    return handed(address, instances.wasm.outputLength());
   };
   // UTF-8 a call handed out in codegen's memory, not copied (see handOut in
   // zig/src/root.zig), decoded before anything else calls in: the next
@@ -194,7 +144,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const handed = (address: number, length: number) =>
     length === 0 ? "" : utf8.decode(view(address, length));
   // `length` bytes at `address` in codegen's memory, read inside the panic guard (see zig.ts).
-  const view = (address: number, length: number) => wasm.view(address, length);
+  const view = (address: number, length: number) => instances.wasm.view(address, length);
   const stamps = WebAssembly.Module.customSections(module, "swf2es.build");
   const identity = stamps.length ? String.fromCharCode(...new Uint8Array(stamps[0])) : null;
   let epoch = 0;
@@ -203,14 +153,14 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // Read where they are in codegen's memory, digested before the next call in.
   const chains = new KeyChains({
     header(index) {
-      const address = wasm.domainKeyHeaderBytes(index);
-      return address === 0 ? "" : handed(address, wasm.outputLength());
+      const address = instances.wasm.domainKeyHeaderBytes(index);
+      return address === 0 ? "" : handed(address, instances.wasm.outputLength());
     },
-    parent: (appDomain) => wasm.domainParent(appDomain),
-    fork: (appDomain) => wasm.domainKeyFork(appDomain),
+    parent: (appDomain) => instances.wasm.domainParent(appDomain),
+    fork: (appDomain) => instances.wasm.domainKeyFork(appDomain),
     log(appDomain, after, from, to, block, filled) {
-      const address = wasm.domainKeyLogBytes(appDomain, after, from, to, block, filled);
-      return address === 0 ? null : view(address, wasm.outputLength());
+      const address = instances.wasm.domainKeyLogBytes(appDomain, after, from, to, block, filled);
+      return address === 0 ? null : view(address, instances.wasm.outputLength());
     },
   });
   // Snapshot the inputs of a successful Zig rebuild. Recovery then repeats that same generation
@@ -227,18 +177,18 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   }
   let checkpoint: Checkpoint | null = null;
   const saveCheckpoint = (): Checkpoint => {
-    const at = wasm.domainSaveBytes();
-    const state = view(at, wasm.outputLength()).slice();
+    const at = instances.wasm.domainSaveBytes();
+    const state = view(at, instances.wasm.outputLength()).slice();
     const abcs = new Map<number, Uint8Array>();
     for (let i = 0; i < added; i++) {
-      const at = wasm.domainSavedAbcBytes(i);
+      const at = instances.wasm.domainSavedAbcBytes(i);
       if (at) {
-        abcs.set(i, view(at, wasm.outputLength()).slice());
+        abcs.set(i, view(at, instances.wasm.outputLength()).slice());
       }
     }
     return { state, abcs };
   };
-  const loadCheckpoint = (into: typeof wasm, saved: Checkpoint, recovery: boolean) => {
+  const loadCheckpoint = (into: Bound, saved: Checkpoint, recovery: boolean) => {
     const loaded = recovery ? into.loadCheckpointState(saved.state) : into.domainLoad(saved.state);
     if (!loaded) {
       return false;
@@ -260,7 +210,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // The rebuild domainCompact, domainRevive or domainLoadRebuild started in
   // `into`, a part a call, each part's arena given back as the next starts
   // (see domainRebuildStep): whether it was done.
-  const finishRebuild = (into: typeof wasm) => {
+  const finishRebuild = (into: Bound) => {
     let step = into.domainRebuildStep();
     while (step === 0) {
       step = into.domainRebuildStep();
@@ -268,7 +218,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
     return step > 0;
   };
-  const rebuild = (into = wasm, saved: Checkpoint | null = null, optional = false) => {
+  const rebuild = (into = instances.wasm, saved: Checkpoint | null = null, optional = false) => {
     let done: boolean;
     try {
       if (!saved) {
@@ -288,7 +238,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
     if (done && saved) {
       // The journal a move under way catches up from is cleared below.
-      if (into === wasm) {
+      if (into === instances.wasm) {
         abortMove("superseded");
       }
 
@@ -304,14 +254,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
     return done;
   };
-  // A second instance of the compiler, made ahead as instantiating is
-  // asynchronous, that the next rebuild is done in (see moved): wasm memory
-  // never shrinks, so one done in place keeps, for good, as much as the
-  // dead tables and the old and the new took together. Made only once a
-  // move will be due before long (WANT_Spare), not for every compiler, and
-  // taken by the move; and how many moves failed, which usage tells.
-  let spare: typeof wasm | null = null;
-  let making = false;
+  // How many moves failed, which usage tells.
   let failedMoves = 0;
   // The move compactStep has under way, a part at a time (see Move), and what came of its moves.
   let move: Move | null = null;
@@ -339,8 +282,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     failed: boolean;
   }
   const revivals: Revival[] = [];
-  // Whether the last spare could not be instantiated, so that a revival waiting for one is done in place.
-  let spareFailed = false;
   const abortMove = (why: MoveAbort) => {
     if (move !== null) {
       if (why === "spare" || why === "refused") {
@@ -360,25 +301,9 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
     }
   };
-  const prepare = () => {
-    if (spare === null && !making) {
-      making = true;
-      instantiate(module).then(
-        (made) => {
-          spare = made;
-          making = false;
-          spareFailed = false;
-        },
-        () => {
-          making = false;
-          spareFailed = true;
-        },
-      );
-    }
-  };
   // The domain rebuilt in `into`, a new instance, from what this one saves
   // of it and its live ABCs' bytes, read where they are: whether it was.
-  const rebuiltIn = (into: typeof wasm) => {
+  const rebuiltIn = (into: Bound) => {
     const saved = saveCheckpoint();
     return loadCheckpoint(into, saved, false) && rebuild(into, saved);
   };
@@ -387,12 +312,11 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // trapped as its memory could not grow, is let go of, the domain left
   // here as it was, and another made.
   const moved = () => {
-    const into = spare;
+    const into = instances.takeSpare();
     if (into === null) {
       return false;
     }
 
-    spare = null;
     let done = false;
     try {
       done = rebuiltIn(into);
@@ -405,9 +329,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return false;
     }
 
-    // The held SWFs' copies were the old instance's (see hold).
-    holds.length = 0;
-    wasm = into;
+    instances.replace(into);
     return true;
   };
   // When the compiler panics, its instance is dead (CodegenPanic). Recovery reads nothing of it: the calls
@@ -518,11 +440,11 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   };
   // The target is absolute so dropping a child preserves work its compiles did on its ancestors.
   const journalLog = (mark: number) => {
-    const at = wasm.journalBytes(mark);
+    const at = instances.wasm.journalBytes(mark);
     if (at === 0) {
       return false;
     }
-    const count = wasm.outputLength() / 4;
+    const count = instances.wasm.outputLength() / 4;
     if (!count) {
       return true;
     }
@@ -546,7 +468,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return call();
     }
 
-    const mark = wasm.domainLogMark();
+    const mark = instances.wasm.domainLogMark();
     let result: T;
     try {
       result = call();
@@ -555,7 +477,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       // that entry would resolve more of the domain than the interrupted compile did.
       if (!(error instanceof CodegenPanic)) {
         try {
-          replayable = wasm.domainLogMark() === mark;
+          replayable = instances.wasm.domainLogMark() === mark;
         } catch {
           replayable = false;
         }
@@ -704,10 +626,9 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return false;
     }
 
-    let into: typeof wasm;
+    let into: Bound;
     try {
-      into = spare ?? recoveryInstance(module);
-      spare = null;
+      into = instances.takeAnother();
       replayInto(into);
     } catch {
       replayable = false;
@@ -717,10 +638,9 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     // Pruning dropped domains can reuse a native log position. Invalidate
     // outstanding cache reads even when replay produces the same native revision.
     revisionEpoch++;
-    // The held SWFs' copies, and the key chains' digests, were the dead instance's.
-    holds.length = 0;
+    // The key chains' digests were the dead instance's.
     chains.clear();
-    wasm = into;
+    instances.replace(into);
     return true;
   };
   // A move compactStep makes a part at a time (see Move): begun from a
@@ -733,7 +653,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       saved = withRevivals(saveCheckpoint(), carried);
     } catch (error) {
       if (error instanceof CodegenOutOfMemory) {
-        spare = into;
+        instances.giveBackSpare(into);
         return false;
       }
 
@@ -755,7 +675,9 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       abcs: [],
       given: 0,
       revivals: carried,
-      evicted: new Set([...journalDomains.keys()].filter((d) => wasm.domainState(d) === 1)),
+      evicted: new Set(
+        [...journalDomains.keys()].filter((d) => instances.wasm.domainState(d) === 1),
+      ),
       phase: "load",
       catchUp: 0,
     };
@@ -794,11 +716,15 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     Number.isInteger(index) &&
     index >= 0 &&
     index < abcDomains.length &&
-    wasm.domainState(abcDomains[index]) === 1;
+    instances.wasm.domainState(abcDomains[index]) === 1;
   // Domain `appDomain` and its evicted ancestors, the last a child of a live one.
   const evictedChain = (appDomain: number) => {
     const chain = new Set<number>();
-    for (let d = appDomain; d > 0 && wasm.domainState(d) === 1; d = wasm.domainParent(d)) {
+    for (
+      let d = appDomain;
+      d > 0 && instances.wasm.domainState(d) === 1;
+      d = instances.wasm.domainParent(d)
+    ) {
       chain.add(d);
     }
 
@@ -827,7 +753,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       if (
         d > 0 &&
         !wanted.has(d) &&
-        wasm.domainState(d) === 1 &&
+        instances.wasm.domainState(d) === 1 &&
         m.into.domainState(d) === 0 &&
         !unwanted.some((u) => inChain(u, d))
       ) {
@@ -877,9 +803,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     checkpoint = m.saved;
     moveRefused = false;
     revisionEpoch++;
-    holds.length = 0;
     chains.clear();
-    wasm = m.into;
+    instances.replace(m.into);
   };
   // One part of the move: a call into the spare, or the swap. Whatever the
   // spare throws, a panic or running out of memory included, gives the
@@ -1029,20 +954,26 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // What compactStep starts, as compact decides, but that a large domain
   // moves rather than rebuild in place, which would take one call.
   const beginCompaction = (): CompactProgress => {
-    if (spare === null && !making && wasm.domainWantsCompact(WANT_Spare)) {
-      prepare();
+    if (!instances.expectsSpare && instances.wasm.domainWantsCompact(WANT_Spare)) {
+      instances.prepareSpare();
     }
 
-    const wantsMove = wasm.domainWantsCompact(WANT_Move);
-    const beside = spare !== null || making;
+    const wantsMove = instances.wasm.domainWantsCompact(WANT_Move);
+    const beside = instances.expectsSpare;
     const inPlace =
-      !wantsMove && wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace);
+      !wantsMove &&
+      instances.wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace);
     if (!wantsMove && !inPlace) {
       return "none";
     }
 
-    if (inPlace && (moveRefused || Number(wasm.domainUsage().split(" ")[0]) < IN_PLACE_Live)) {
-      return wasm.domainCompact(true) && rebuild(wasm, null, true) ? "done" : "none";
+    if (
+      inPlace &&
+      (moveRefused || Number(instances.wasm.domainUsage().split(" ")[0]) < IN_PLACE_Live)
+    ) {
+      return instances.wasm.domainCompact(true) && rebuild(instances.wasm, null, true)
+        ? "done"
+        : "none";
     }
 
     // A spare could not catch up from the journal: compacted in one call, as compact does.
@@ -1055,14 +986,13 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return "none";
     }
 
-    const into = spare;
+    const into = instances.takeSpare();
     if (into === null) {
       // Called again once the spare is made, as instantiating is asynchronous.
-      prepare();
-      return making ? "moving" : "none";
+      instances.prepareSpare();
+      return "moving";
     }
 
-    spare = null;
     return startMove(into) ? "moving" : "none";
   };
   // The revivals left to a move whose domains are still evicted here, those
@@ -1072,7 +1002,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const waitingRevivals = (): Revival[] => {
     for (let i = revivals.length - 1; i >= 0; i--) {
       const r = revivals[i];
-      if (wasm.domainState(r.appDomain) !== 1 || !givenAll(r)) {
+      if (instances.wasm.domainState(r.appDomain) !== 1 || !givenAll(r)) {
         revivals.splice(i, 1);
       }
     }
@@ -1105,7 +1035,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
     const now = evictedChain(r.appDomain);
     let d = r.appDomain;
-    for (; d > 0 && m.evicted.has(d); d = wasm.domainParent(d)) {
+    for (; d > 0 && m.evicted.has(d); d = instances.wasm.domainParent(d)) {
       if (!now.delete(d)) {
         return true;
       }
@@ -1185,18 +1115,16 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return fail();
     }
 
-    const into = spare;
+    const into = instances.takeSpare();
     if (into === null) {
-      if (spareFailed && !making) {
-        spareFailed = false;
+      if (instances.tellSpareFailed()) {
         return fail();
       }
 
-      prepare();
+      instances.prepareSpare();
       return "moving";
     }
 
-    spare = null;
     return startMove(into, waiting) ? "moving" : fail();
   };
   // The ABCs of evicted domain `appDomain` and its evicted ancestors, the
@@ -1218,7 +1146,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
     }
 
-    if (missing || wasm.domainState(wasm.domainParent(top)) !== 0) {
+    if (missing || instances.wasm.domainState(instances.wasm.domainParent(top)) !== 0) {
       throw new Error(
         `application domain ${appDomain}: not evicted, its parent not live, or an ABC of it not given`,
       );
@@ -1235,7 +1163,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return false;
     }
 
-    let weight = Number(wasm.domainUsage().split(" ")[0]);
+    let weight = Number(instances.wasm.domainUsage().split(" ")[0]);
     for (const bytes of abcs.values()) {
       weight += REVIVED_Weight * bytes.length;
     }
@@ -1247,7 +1175,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   const api: Codegen = {
     identity,
     abcVersion(abc) {
-      const packed = wasm.abcVersion(abc);
+      const packed = instances.wasm.abcVersion(abc);
       return packed < 0 ? null : { major: packed >>> 16, minor: packed & 0xffff };
     },
     get epoch() {
@@ -1259,7 +1187,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       revivals.length = 0;
       moveRefused = false;
       retryAt = 0;
-      wasm.domainReset(version);
+      instances.wasm.domainReset(version);
       added = 0;
       epoch++;
       revisionEpoch++;
@@ -1277,12 +1205,12 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     },
     add(abc, builtin = false, appDomain = 0) {
       const bytes = new Uint8Array(abc);
-      const error = wasm.domainAdd(bytes, builtin, appDomain);
+      const error = instances.wasm.domainAdd(bytes, builtin, appDomain);
       if (error < 0) {
         throw new Error(`application domain ${appDomain}: never made, or dropped`);
       }
 
-      if (error === 0 || wasm.lastAddLinked()) {
+      if (error === 0 || instances.wasm.lastAddLinked()) {
         if (error === 0) {
           abcDomains.push(appDomain);
         }
@@ -1305,7 +1233,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return error;
     },
     childDomain(parent) {
-      const domain = wasm.domainChild(parent);
+      const domain = instances.wasm.domainChild(parent);
       if (domain < 0) {
         throw new Error(`application domain ${parent}: never made, or dropped`);
       }
@@ -1325,20 +1253,20 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     dropDomain(appDomain, of = epoch) {
       if (of === epoch) {
         lettings++;
-        wasm.domainDrop(appDomain);
+        instances.wasm.domainDrop(appDomain);
         journaled({ kind: "drop", appDomain });
         forgetDropped(appDomain);
 
-        chains.forget((d) => wasm.domainState(d) === 2);
+        chains.forget((d) => instances.wasm.domainState(d) === 2);
       }
     },
     evictDomain(appDomain) {
       lettings++;
-      wasm.domainEvict(appDomain);
+      instances.wasm.domainEvict(appDomain);
       journaled({ kind: "evict", appDomain });
     },
     usage() {
-      const [live, dead, memory] = wasm.domainUsage().split(" ").map(Number);
+      const [live, dead, memory] = instances.wasm.domainUsage().split(" ").map(Number);
       return {
         live,
         dead,
@@ -1349,7 +1277,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       };
     },
     memoryBytes() {
-      return wasm.memory.buffer.byteLength;
+      return instances.wasm.memory.buffer.byteLength;
     },
     compact() {
       // A move compactStep has under way, finished here.
@@ -1369,22 +1297,22 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       // less memory, or in place would not fit; else in place, where the
       // new tables are made while the old are live, only where they fit
       // and, beside a spare made or being made, a move would not do better.
-      if (spare === null && !making && wasm.domainWantsCompact(WANT_Spare)) {
-        prepare();
+      if (!instances.expectsSpare && instances.wasm.domainWantsCompact(WANT_Spare)) {
+        instances.prepareSpare();
       }
 
-      if (spare !== null && wasm.domainWantsCompact(WANT_Move)) {
+      if (instances.hasSpare && instances.wasm.domainWantsCompact(WANT_Move)) {
         if (moved()) {
           return true;
         }
       }
 
-      const beside = spare !== null || making;
-      if (!wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace)) {
+      const beside = instances.expectsSpare;
+      if (!instances.wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace)) {
         return false;
       }
 
-      return wasm.domainCompact(true) && rebuild(wasm, null, true);
+      return instances.wasm.domainCompact(true) && rebuild(instances.wasm, null, true);
     },
     compactStep(deadline) {
       const waiting = waitingRevivals();
@@ -1461,7 +1389,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
     },
     isLive(appDomain) {
-      return wasm.domainState(appDomain) === 0;
+      return instances.wasm.domainState(appDomain) === 0;
     },
     reviveDomain(appDomain, abcs, stepped = false) {
       // A revival left to a move already, of this domain or a descendant,
@@ -1480,7 +1408,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
           progress = moveUnit(m);
         }
 
-        if (wasm.domainState(appDomain) === 0) {
+        if (instances.wasm.domainState(appDomain) === 0) {
           return true;
         }
       }
@@ -1489,7 +1417,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
         revivals.splice(revivals.indexOf(queued), 1);
       }
 
-      if (stepped && queued === undefined && wasm.domainReviveNeeds(appDomain) === 1) {
+      if (stepped && queued === undefined && instances.wasm.domainReviveNeeds(appDomain) === 1) {
         const owned = revivalAbcs(appDomain, abcs);
         if (revivalSteps(owned)) {
           revivals.push({ appDomain, abcs: owned, failed: false });
@@ -1509,10 +1437,10 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
                 Number.isInteger(index) &&
                 index >= 0 &&
                 index < abcDomains.length &&
-                wasm.domainState(abcDomains[index]) === 1,
+                instances.wasm.domainState(abcDomains[index]) === 1,
             );
       // Its ABCs' bytes are copied into the compiler only if a rebuild let go of them.
-      let revived = wasm.domainRevive(appDomain, true);
+      let revived = instances.wasm.domainRevive(appDomain, true);
       if (revived < 0) {
         for (const [index, bytes] of abcs) {
           // One of a domain live here, which a move revived after the host
@@ -1521,13 +1449,13 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
             Number.isInteger(index) &&
             index >= 0 &&
             index < abcDomains.length &&
-            wasm.domainState(abcDomains[index]) === 0
+            instances.wasm.domainState(abcDomains[index]) === 0
           ) {
             continue;
           }
 
           const owned = new Uint8Array(bytes);
-          const error = wasm.domainRestore(index, owned);
+          const error = instances.wasm.domainRestore(index, owned);
           if (error !== 0) {
             throw new Error(`ABC ${index}: not of an evicted domain, or rejected (${error})`);
           }
@@ -1540,7 +1468,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
           }
         }
 
-        revived = wasm.domainRevive(appDomain, true);
+        revived = instances.wasm.domainRevive(appDomain, true);
       }
 
       // Revived by a rebuild in place, mid-load: a compaction moves it later.
@@ -1576,7 +1504,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return true;
     },
     found({ domain, nsKind, uri, name, abc, asType }) {
-      wasm.domainFound(domain, nsKind, uri, name, abc, asType);
+      instances.wasm.domainFound(domain, nsKind, uri, name, abc, asType);
       // A finding of an ABC outside the finder's chain, which the player
       // never reports, is not journaled: its replay can part from the
       // compile (the compiler takes it unchecked).
@@ -1585,7 +1513,11 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
           { kind: "found", definition: { domain, nsKind, uri, name, abc, asType } },
           domain,
         );
-      } else if (move !== null && wasm.domainState(domain) >= 0 && wasm.domainState(domain) < 2) {
+      } else if (
+        move !== null &&
+        instances.wasm.domainState(domain) >= 0 &&
+        instances.wasm.domainState(domain) < 2
+      ) {
         // The spare could part from this instance by it; one of a domain
         // dropped or never made the compiler ignored.
         abortMove("unjournaled");
@@ -1596,8 +1528,8 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       // Each part a call of its own, whose arena the next gives back: the
       // module's garbage is gone before its entries are written.
       const module = compiled(hashes, index, true);
-      const sourceMap = wasm.domainSourceMap();
-      const entries = parseEntries(wasm.domainModuleEntries());
+      const sourceMap = instances.wasm.domainSourceMap();
+      const entries = parseEntries(instances.wasm.domainModuleEntries());
       return { module, sourceMap, entries };
     },
     compileModule(hashes = [], index = -1) {
@@ -1610,7 +1542,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
         return null;
       }
 
-      const text = wasm.domainContext(indexOf(index), after, upTo);
+      const text = instances.wasm.domainContext(indexOf(index), after, upTo);
       if (text === "") {
         return null;
       }
@@ -1632,25 +1564,25 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return chains.context(indexOf(index), after);
     },
     revision() {
-      return `${revisionEpoch} ${wasm.domainRevision()}`;
+      return `${revisionEpoch} ${instances.wasm.domainRevision()}`;
     },
     compileModuleLogged(hashes = [], index = -1) {
       last("compileModuleLogged");
-      const mark = wasm.domainLogMark();
+      const mark = instances.wasm.domainLogMark();
       const module = compiled(hashes, index, false);
-      const log = wasm.domainLogSince(mark, indexOf(index));
+      const log = instances.wasm.domainLogSince(mark, indexOf(index));
       return { module, log: log === "!" ? null : log };
     },
     replay(log, index = -1) {
       last("replay");
-      const replay = () => wasm.domainReplay(log, indexOf(index));
+      const replay = () => instances.wasm.domainReplay(log, indexOf(index));
       return recordChanges(replay);
     },
     compileActions(bytes, actions) {
       const module = actionsModule(bytes, actions, true);
-      const entries = parseEntries(wasm.actionsModuleEntries());
+      const entries = parseEntries(instances.wasm.actionsModuleEntries());
       const units = new Map<string, ModuleUnit>();
-      for (const item of wasm.actionsModuleUnits().split("\u0002")) {
+      for (const item of instances.wasm.actionsModuleUnits().split("\u0002")) {
         const [key, numbers, limits, code] = item.split("\u0001");
         if (code !== undefined) {
           const [at, end, bound, five] = numbers.split(",").map(Number);
@@ -1673,29 +1605,35 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       // The SWF held, as for units: a block needs it whole, and copying it
       // in for each block cost a copy of the SWF in codegen's memory
       // beside the one held for units, and the time to copy it.
-      const handle = hold(bytes, actions);
-      const address = wasm.actionsHeldEmitEachBytes(handle, actions.version, indices.join(","));
-      const text = handed(address, wasm.outputLength());
+      const handle = held.hold(bytes, actions);
+      const address = instances.wasm.actionsHeldEmitEachBytes(
+        handle,
+        actions.version,
+        indices.join(","),
+      );
+      const text = handed(address, instances.wasm.outputLength());
       // A block's analysis can go before the next block runs.
       return parseEntries(text);
     },
     compileActionUnit(bytes, actions, { at, end, bound, five }) {
-      const handle = hold(bytes, actions);
-      const address = wasm.actionsHeldUnitBytes(handle, actions.version, at, end, bound, five);
-      const code = handed(address, wasm.outputLength());
-      const [high, reach] = wasm.actionsUnitLimits();
+      const handle = held.hold(bytes, actions);
+      const address = instances.wasm.actionsHeldUnitBytes(
+        handle,
+        actions.version,
+        at,
+        end,
+        bound,
+        five,
+      );
+      const code = handed(address, instances.wasm.outputLength());
+      const [high, reach] = instances.wasm.actionsUnitLimits();
       return { code, high, reach };
     },
     releaseActions(bytes) {
-      const known = holding.get(bytes);
-      if (known !== undefined) {
-        release(known.handle);
-        holding.delete(bytes);
-        collectedSwfs.unregister(known);
-      }
+      held.letGo(bytes);
     },
     heldActions() {
-      return { held: wasm.actionsHeldCount(), copies };
+      return { held: instances.wasm.actionsHeldCount(), copies: held.copies };
     },
   };
   // Each method recovers from a panic of the compiler (see recover): an
@@ -1706,9 +1644,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // and the domain's calls throw until the next reset.
   const fresh = () => {
     abortMove("superseded");
-    wasm = spare ?? recoveryInstance(module);
-    spare = null;
-    holds.length = 0;
+    instances.replace(instances.takeAnother());
     chains.clear();
   };
   const descriptors = Object.getOwnPropertyDescriptors(api);
@@ -1722,7 +1658,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     descriptor.value = (...args: unknown[]) => {
       // An instance left dead outside a call of this wrapper (a finalizer's
       // release) is recovered from first, or given way to.
-      if ((wasm as { panicked?: () => string | null }).panicked?.() != null && !recover()) {
+      if (instances.wasm.panicked() !== null && !recover()) {
         fresh();
         lost = true;
       }
@@ -1781,9 +1717,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
 
   return Object.defineProperties({}, descriptors) as Codegen;
 }
-
-/** An instance of the compiler, its exports bound. */
-type Bound = CodegenExports & { panicked(): string | null };
 
 /** What a lost domain does not stop (see lost): a reset, AVM1, and what reads no domain. */
 const DOMAINLESS = new Set([
@@ -1872,9 +1805,6 @@ const LARGE_Add = 256 << 10;
 const ADD_Rate = LARGE_Add / 4 / 2;
 /** The drops and evictions after a move given up as failed before compactStep starts another. */
 const RETRY_Lettings = 16;
-/** How many SWFs whose blocks or units are compiled codegen holds a copy of at most. */
-const HELD_SWFS = 4;
-
 // TextDecoder is the web's and node's alike, though not ECMAScript's,
 // whose library alone the compiler's wrapper is typed against.
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
