@@ -1,11 +1,24 @@
-// BitmapData.copyPixels: which way a copy of one store's pixels into another,
-// or within one, goes.
+// BitmapData.copyPixels: a rect of one store's pixels put into another, or
+// elsewhere in the same one. copyPixels asks what the copy is and sends it
+// the first of these ways that takes it, all to the same pixels:
+//
+// - copyPlaced, where the store's pixels lie in native memory of their own,
+//   as those copied into often do (copy-targets.ts): one call into it.
+// - copyTile, for a small tile copied whole through its own alpha.
+// - moveOnGpu, for pixels that land as they are in a store whose newest
+//   pixels a texture holds: they stay there.
+// - moveRows, for others that land as they are: rows moved whole.
+// - overBands, for many pixels blended from another store: bands of rows in
+//   and out of the native module.
+// - overRows, for fewer of them without a mask: a loop here.
+// - copyInOrder, for what is left, through a mask or within one store: a
+//   pixel at a time, in Flash's order.
 import { COPY_MOVE, COPY_OVER, COPY_REPLACE, over, transferRows } from "@swf2es/native/render";
 import type { BitmapStore } from "./bitmap.js";
 import { bitmapKernel } from "./kernel.js";
 import { scale } from "./pixel-format.js";
-import type { PixelRect } from "./pixel-rect.js";
-import { SCRATCH } from "./pixel-words.js";
+import { landing, type PixelRect } from "./pixel-rect.js";
+import { scratchWords } from "./pixel-words.js";
 
 /** No gaps, shared by every copy that leaves none. */
 const NO_GAPS: readonly PixelRect[] = [];
@@ -41,7 +54,7 @@ export function copyPixels(
 ): void {
   // Flash ignores a nontransparent mask altogether, even its bounds
   // and the lower alpha a colour transform may have stored there.
-  if (alpha && !alpha.transparent) {
+  if (alpha !== null && !alpha.transparent) {
     alpha = null;
   }
 
@@ -55,294 +68,101 @@ export function copyPixels(
     return;
   }
 
-  // A tile stamped through its own alpha needs one read per pixel. A
-  // whole tile inside the destination also needs no clipping or scratch.
   if (
     alpha === source &&
-    source !== store &&
+    apart &&
     mergeAlpha &&
-    rect.x === 0 &&
-    rect.y === 0 &&
     ax === 0 &&
     ay === 0 &&
-    rect.width === source.width &&
-    rect.height === source.height &&
-    rect.width > 0 &&
-    rect.height > 0 &&
-    rect.width * rect.height < NATIVE_OVER &&
-    dx >= 0 &&
-    dy >= 0 &&
-    dx + rect.width <= store.width &&
-    dy + rect.height <= store.height
+    isSmallTile(store, source, rect, dx, dy)
   ) {
-    const to = { x: dx, y: dy, width: rect.width, height: rect.height };
-    const into = store.pixelsIn(to);
-    const pixels = source.readable;
-    if (
-      store.movesPixels(into, rect.width * rect.height) &&
-      copyPlaced(store, source, rect, dx, dy, mergeAlpha, alpha, ax, ay)
-    ) {
-      return;
-    }
-
-    let i = 0;
-    for (let y = 0; y < rect.height; y++) {
-      let at = (dy + y) * store.width + dx;
-      for (let x = 0; x < rect.width; x++, i++, at++) {
-        const pixel = pixels[i];
-        const a = pixel >>> 24;
-        if (a === 255) {
-          into[at] = pixel;
-        } else if (a !== 0) {
-          into[at] = over(scale(pixel, a), into[at]);
-        }
-      }
-    }
-
-    store.changed(to);
+    copyTile(store, source, rect, dx, dy);
     return;
   }
 
   const gaps = source === store ? copyGaps(store, rect, dx, dy) : NO_GAPS;
-  // The point and alpha point as given, which the gaps are written from.
-  const gx = dx;
-  const gy = dy;
-  const gax = ax;
-  const gay = ay;
-  const s = source.clip(rect);
-  const d =
-    s &&
-    store.clip({ x: dx + s.x - rect.x, y: dy + s.y - rect.y, width: s.width, height: s.height });
-  if (!s || !d) {
-    if (gaps.length) {
-      fillGaps(store, gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
+  const d = landing(store, source, rect, dx, dy);
+  if (d === null) {
+    if (gaps.length > 0) {
+      fillGaps(store, gaps, dx, dy, mergeAlpha, alpha, ax, ay);
       store.changed(gaps[0]);
     }
 
     return;
   }
 
-  dx += s.x - rect.x;
-  dy += s.y - rect.y;
-  ax += s.x - rect.x;
-  ay += s.y - rect.y;
-  const sx = s.x + (d.x - dx);
-  const sy = s.y + (d.y - dy);
-  ax += d.x - dx;
-  ay += d.y - dy;
-  // A plain replacement, where the pixels land as they are: an opaque
-  // source's go over anything unchanged, and a gap is empty. In place,
-  // all but a move down and left, which Flash's order smears, are a
-  // memmove.
-  const replaces = !alpha && (!source.transparent || (store.transparent && !mergeAlpha));
-  const smears = source === store && d.y > sy && d.x < sx;
-  if (
-    replaces &&
-    !source.holdsAlpha &&
-    !smears &&
-    store.onGpu(
-      (copy) =>
-        copy.copy(source, { x: sx, y: sy, width: d.width, height: d.height }, d.x, d.y) &&
-        gaps.every((gap) => copy.fill(gap, source.transparent ? 0 : 0xff000000)),
-    )
-  ) {
+  // Where the first pixel comes from, and its alpha.
+  const sx = rect.x + d.x - dx;
+  const sy = rect.y + d.y - dy;
+  const mx = ax + d.x - dx;
+  const my = ay + d.y - dy;
+  // In place, all but a move down and left, which Flash's order smears, are a memmove.
+  const replaces = landsAsIs(store, source, mergeAlpha, alpha);
+  const moves = replaces && !(source === store && d.y > sy && d.x < sx);
+  const plain = moves && !source.holdsAlpha;
+  if (plain && store.newerOnGpu && moveOnGpu(store, source, d, sx, sy, gaps)) {
     return;
   }
 
-  // In place, in Flash's order, which reads what it already wrote in one
-  // direction (Ruffle's bitmapdata_copypixels_self): rows bottom-up when
-  // the copy moves down without moving left, columns right to left when
-  // it moves right.
-  const up = source === store && d.y > sy && d.x >= sx;
-  const left = source === store && d.x > sx;
   // Take the destination first so a shared source or mask sees the
   // writable pixels after copy-on-write. A plain copy between
   // opaque stores moves whole words. A mask or a transparent destination
   // reads an opaque source at alpha 255, as a draw does.
-  const into =
-    replaces && !source.holdsAlpha && !smears ? store.movedPixelsIn(d) : store.pixelsIn(d);
+  const into = plain ? store.movedPixelsIn(d) : store.pixelsIn(d);
   const raw = replaces && !store.transparent && source.holdsAlpha;
   store.holdsAlpha ||= raw;
-  const pixels =
-    source === store ? into : source.holdsAlpha && !raw ? source.drawable : source.readable;
-  const mask = alpha?.readable ?? null;
-  const maskWidth = alpha?.width ?? 0;
-  const maskHeight = alpha?.height ?? 0;
-
+  const pixels = source === store ? into : raw ? source.readable : source.drawable;
   const area = d.width * d.height;
   if (
     apart &&
     store.movesPixels(into, replaces ? area >> MOVED_SHIFT : area) &&
-    copyPlaced(store, source, rect, gx, gy, mergeAlpha, alpha, gax, gay)
+    copyPlaced(store, source, rect, dx, dy, mergeAlpha, alpha, ax, ay)
   ) {
     return;
   }
 
-  if (replaces && !smears) {
-    const to = d.y * store.width + d.x;
-    const from = sy * source.width + sx;
-    if (into !== pixels) {
-      transferRows(into, to, store.width, pixels, from, source.width, d.width, d.height);
-    } else if (d.width === store.width && d.width === source.width) {
-      // An in-place scroll of whole rows is one memmove.
-      into.copyWithin(to, from, from + d.width * d.height);
-    } else {
-      for (let r = 0; r < d.height; r++) {
-        const row = up ? d.height - 1 - r : r;
-        const start = from + row * source.width;
-        into.copyWithin(to + row * store.width, start, start + d.width);
-      }
-    }
-
-    fillGaps(store, gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
-    store.changed(d);
-    return;
-  }
-
-  const blend = mergeAlpha || !store.transparent;
-  let copied = 0;
-  if (source !== store && (mask || blend) && d.width * d.height >= NATIVE_OVER) {
-    // Stage whole bands only when every pixel has a mask sample and
-    // earlier writes cannot affect the source or mask. Smaller copies
-    // cost less in the loops below than the transfer to Wasm.
-    const covered =
-      !mask ||
-      (alpha !== store &&
-        ax >= 0 &&
-        ay >= 0 &&
-        ax + d.width <= maskWidth &&
-        ay + d.height <= maskHeight);
-    const kernel = covered ? bitmapKernel() : null;
-    if (kernel) {
-      const op = mask
-        ? {
-            op: "over" as const,
-            mask: { pixels: mask, width: maskWidth, x: ax, y: ay, replace: !blend },
-          }
-        : OVER;
-      copied = kernel.copyBands(
-        into,
-        store.width,
-        pixels,
-        source.width,
-        d,
-        sx,
-        sy,
-        store.transparent || store.holdsAlpha,
-        op,
-      ).row;
-      if (copied === d.height) {
-        store.changed(d);
-        return;
+  if (moves) {
+    moveRows(store, into, source, pixels, d, sx, sy);
+  } else {
+    const replace = replaces || (store.transparent && !mergeAlpha);
+    const done =
+      source !== store && area >= NATIVE_OVER
+        ? overBands(store, into, source, pixels, alpha, d, sx, sy, mx, my, replace)
+        : 0;
+    if (done < d.height) {
+      if (source !== store && alpha === null) {
+        overRows(store, into, source, pixels, d, sx, sy, done);
+      } else {
+        copyInOrder(store, into, source, pixels, alpha, d, sx, sy, mx, my, replace, done);
       }
     }
   }
 
-  if (!mask && source !== store && blend) {
-    for (let r = copied; r < d.height; r++) {
-      const to = (d.y + r) * store.width + d.x;
-      const from = (sy + r) * source.width + sx;
-      for (let c = 0; c < d.width; c++) {
-        const p = pixels[from + c];
-        const sa = p >>> 24;
-        if (sa === 255) {
-          into[to + c] = p;
-        } else if (sa !== 0) {
-          into[to + c] = over(p, into[to + c]);
-        }
-      }
-    }
-
-    store.changed(d);
-    return;
+  if (gaps.length > 0) {
+    fillGaps(store, gaps, dx, dy, mergeAlpha, alpha, ax, ay);
   }
 
-  // When the destination is also the mask, adl reads each mask row
-  // before writing it, top to bottom. Follow the mask's order. Only
-  // save source rows where that conflicts with the in-place move.
-  const shared = alpha === store;
-  const reverse = shared && d.y === ay ? d.x > ax : left;
-  const saveRow = source === store && d.y === sy && left !== reverse;
-  const shift = d.y - sy;
-  const saveRows =
-    shared && up && d.y !== ay && d.x - sx < d.width && shift < d.height ? d.height - shift : 0;
-  // A row is needed just until the copy passes it. A one-row
-  // scroll, for instance, alternates between two rows of scratch.
-  const slots = saveRows ? Math.min(shift + 1, saveRows) : Number(saveRow);
-  const length = slots * d.width;
-  const saved = length <= SCRATCH.length ? SCRATCH : new Uint32Array(length);
-
-  // Distinct source and destination columns need no scratch, but
-  // writes can still change a mask row the next iteration will read.
-  const bottomUp = up && (!shared || d.y === ay);
-  const first = mask ? Math.max(0, -ax) : 0;
-  const past = mask ? Math.min(d.width, maskWidth - ax) : d.width;
-  const count = past - first;
-  const replace = replaces || !blend;
-  const forceAlpha = mask && source === store && store.holdsAlpha ? 0xff000000 : 0;
-  for (let r = copied; r < d.height; r++) {
-    const row = bottomUp ? d.height - 1 - r : r;
-    const to = (d.y + row) * store.width + d.x;
-    let from = (sy + row) * source.width + sx;
-    let read = pixels;
-    if (saveRow || row < saveRows) {
-      const start = (d.y + row) * source.width + sx;
-      transferRows(
-        saved,
-        (row % slots) * d.width,
-        d.width,
-        pixels,
-        start,
-        source.width,
-        d.width,
-        1,
-      );
-    }
-
-    if (saveRow || (saveRows && row >= shift)) {
-      read = saved;
-      from = ((row - shift) % slots) * d.width;
-    }
-
-    // Save aliased rows above even when this row falls outside the mask.
-    const my = ay + row;
-    if (mask && (my < 0 || my >= maskHeight)) {
-      continue;
-    }
-
-    const maskFrom = my * maskWidth + ax;
-    for (let c = 0; c < count; c++) {
-      const i = reverse ? past - 1 - c : first + c;
-      let p = read[from + i];
-      if (mask) {
-        const a = mask[maskFrom + i] >>> 24;
-        if (a === 0) {
-          if (replace) {
-            into[to + i] = 0;
-          }
-          continue;
-        }
-
-        p |= forceAlpha;
-        if (a !== 255) {
-          p = scale(p, a);
-        }
-      }
-
-      into[to + i] = replace || p >>> 24 === 255 ? p : over(p, into[to + i]);
-    }
-  }
-
-  fillGaps(store, gaps, source, gx, gy, mergeAlpha, alpha, gax, gay);
   store.changed(d);
 }
 
 /**
- * copyPixels where the store's pixels lie in a native memory of their
- * own, from a source and through a mask that are other stores: false,
- * with nothing done, where they do not lie there now, or the module
- * takes no row so wide. Pixels that do were taken to be written, so that
- * they are neither shared with a clone nor behind a fill of the whole.
+ * Whether the pixels land as they are, in place of what was there: an
+ * opaque source's over anything, others only where nothing blends them.
+ */
+function landsAsIs(
+  store: BitmapStore,
+  source: BitmapStore,
+  mergeAlpha: boolean,
+  alpha: BitmapStore | null,
+): boolean {
+  return alpha === null && (!source.transparent || (store.transparent && !mergeAlpha));
+}
+
+/**
+ * copyPixels where the store's pixels lie in native memory of their own
+ * (copyTarget), from a source and through a mask that are other stores:
+ * false, with nothing done, where they do not lie there now, or the module
+ * takes no row so wide.
  */
 function copyPlaced(
   store: BitmapStore,
@@ -381,7 +201,7 @@ function copyPlaced(
 
   let kind = COPY_OVER;
   let pixels: Uint32Array;
-  if (alpha === null && (!source.transparent || (store.transparent && !mergeAlpha))) {
+  if (landsAsIs(store, source, mergeAlpha, alpha)) {
     // As they are, an opaque store's own alphas into another among them.
     kind = COPY_MOVE;
     if (!source.holdsAlpha) {
@@ -427,6 +247,293 @@ function copyPlaced(
   return true;
 }
 
+/** Whether `rect` is all of `source`, lies whole in the store at (dx, dy) and is too small for the native module. */
+function isSmallTile(
+  store: BitmapStore,
+  source: BitmapStore,
+  rect: PixelRect,
+  dx: number,
+  dy: number,
+): boolean {
+  const { width, height } = rect;
+  return (
+    rect.x === 0 &&
+    rect.y === 0 &&
+    width === source.width &&
+    height === source.height &&
+    width > 0 &&
+    height > 0 &&
+    width * height < NATIVE_OVER &&
+    dx >= 0 &&
+    dy >= 0 &&
+    dx + width <= store.width &&
+    dy + height <= store.height
+  );
+}
+
+/**
+ * A tile (isSmallTile) stamped through its own alpha, which needs one read
+ * per pixel, and no clipping or scratch.
+ */
+function copyTile(
+  store: BitmapStore,
+  source: BitmapStore,
+  rect: PixelRect,
+  dx: number,
+  dy: number,
+): void {
+  const { width, height } = rect;
+  const to = { x: dx, y: dy, width, height };
+  const into = store.pixelsIn(to);
+  const pixels = source.readable;
+  if (
+    store.movesPixels(into, width * height) &&
+    copyPlaced(store, source, rect, dx, dy, true, source, 0, 0)
+  ) {
+    return;
+  }
+
+  const stride = store.width;
+  let i = 0;
+  for (let y = 0; y < height; y++) {
+    let at = (dy + y) * stride + dx;
+    for (let x = 0; x < width; x++, i++, at++) {
+      const pixel = pixels[i];
+      const a = pixel >>> 24;
+      if (a === 255) {
+        into[at] = pixel;
+      } else if (a !== 0) {
+        into[at] = over(scale(pixel, a), into[at]);
+      }
+    }
+  }
+
+  store.changed(to);
+}
+
+/** Pixels that land as they are at `d` moved in the store's texture, which holds its newest: whether they were. */
+function moveOnGpu(
+  store: BitmapStore,
+  source: BitmapStore,
+  d: PixelRect,
+  sx: number,
+  sy: number,
+  gaps: readonly PixelRect[],
+): boolean {
+  const { width, height } = d;
+  // A gap is empty.
+  const empty = source.transparent ? 0 : 0xff000000;
+  return store.onGpu(
+    (copy) =>
+      copy.copy(source, { x: sx, y: sy, width, height }, d.x, d.y) &&
+      gaps.every((gap) => copy.fill(gap, empty)),
+  );
+}
+
+/** Pixels that land as they are at `d`, from (sx, sy) of the source's: rows moved whole. */
+function moveRows(
+  store: BitmapStore,
+  into: Uint32Array,
+  source: BitmapStore,
+  pixels: Uint32Array,
+  d: PixelRect,
+  sx: number,
+  sy: number,
+): void {
+  const to = d.y * store.width + d.x;
+  const from = sy * source.width + sx;
+  if (source === store) {
+    shiftRows(into, store.width, from, to, d.width, d.height);
+  } else {
+    transferRows(into, to, store.width, pixels, from, source.width, d.width, d.height);
+  }
+}
+
+/** `width` by `height` of `pixels`, `stride` a row, moved within them from the index `from` to `to`, as a memmove. */
+export function shiftRows(
+  pixels: Uint32Array,
+  stride: number,
+  from: number,
+  to: number,
+  width: number,
+  height: number,
+): void {
+  if (width === stride) {
+    // Whole rows follow one another: a scroll of them is one move.
+    pixels.copyWithin(to, from, from + width * height);
+    return;
+  }
+
+  // Each row is read before it is written over: from the bottom up for a move down.
+  for (let r = 0; r < height; r++) {
+    const row = (to > from ? height - 1 - r : r) * stride;
+    pixels.copyWithin(to + row, from + row, from + row + width);
+  }
+}
+
+/**
+ * Pixels blended from another store, or scaled by a mask's alpha where they
+ * `replace`, in the native module, whole bands of rows at a time: how many
+ * rows were, none where a mask lacks a sample for a pixel, or where the
+ * store is its own mask, which earlier writes can affect. Smaller copies
+ * cost less in the loops below than the transfer to Wasm.
+ */
+function overBands(
+  store: BitmapStore,
+  into: Uint32Array,
+  source: BitmapStore,
+  pixels: Uint32Array,
+  alpha: BitmapStore | null,
+  d: PixelRect,
+  sx: number,
+  sy: number,
+  mx: number,
+  my: number,
+  replace: boolean,
+): number {
+  const covered =
+    alpha === null ||
+    (alpha !== store &&
+      mx >= 0 &&
+      my >= 0 &&
+      mx + d.width <= alpha.width &&
+      my + d.height <= alpha.height);
+  const kernel = covered ? bitmapKernel() : null;
+  if (kernel === null) {
+    return 0;
+  }
+
+  const op =
+    alpha === null
+      ? OVER
+      : {
+          op: "over" as const,
+          mask: { pixels: alpha.readable, width: alpha.width, x: mx, y: my, replace },
+        };
+  const clear = store.transparent || store.holdsAlpha;
+  return kernel.copyBands(into, store.width, pixels, source.width, d, sx, sy, clear, op).row;
+}
+
+/** Pixels blended over the store's from another one, with no mask, from row `first` of `d` on. */
+function overRows(
+  store: BitmapStore,
+  into: Uint32Array,
+  source: BitmapStore,
+  pixels: Uint32Array,
+  d: PixelRect,
+  sx: number,
+  sy: number,
+  first: number,
+): void {
+  const { width, height } = d;
+  for (let r = first; r < height; r++) {
+    const to = (d.y + r) * store.width + d.x;
+    const from = (sy + r) * source.width + sx;
+    for (let c = 0; c < width; c++) {
+      const p = pixels[from + c];
+      const sa = p >>> 24;
+      if (sa === 255) {
+        into[to + c] = p;
+      } else if (sa !== 0) {
+        into[to + c] = over(p, into[to + c]);
+      }
+    }
+  }
+}
+
+/**
+ * Pixels copied one at a time from row `first` of `d` on, through a mask or
+ * within one store, in the order Flash takes, which in place reads what it
+ * already wrote in one direction (Ruffle's bitmapdata_copypixels_self): rows
+ * bottom-up when the copy moves down without moving left, columns right to
+ * left when it moves right.
+ */
+function copyInOrder(
+  store: BitmapStore,
+  into: Uint32Array,
+  source: BitmapStore,
+  pixels: Uint32Array,
+  alpha: BitmapStore | null,
+  d: PixelRect,
+  sx: number,
+  sy: number,
+  mx: number,
+  my: number,
+  replace: boolean,
+  first: number,
+): void {
+  const { width, height } = d;
+  const mask = alpha === null ? null : alpha.readable;
+  const maskWidth = alpha === null ? 0 : alpha.width;
+  const maskHeight = alpha === null ? 0 : alpha.height;
+  const up = source === store && d.y > sy && d.x >= sx;
+  const left = source === store && d.x > sx;
+  // When the destination is also the mask, adl reads each mask row
+  // before writing it, top to bottom. Follow the mask's order. Only
+  // save source rows where that conflicts with the in-place move.
+  const shared = alpha === store;
+  const reverse = shared && d.y === my ? d.x > mx : left;
+  const saveRow = source === store && d.y === sy && left !== reverse;
+  const shift = d.y - sy;
+  const saveRows =
+    shared && up && d.y !== my && d.x - sx < width && shift < height ? height - shift : 0;
+  // A row is needed just until the copy passes it. A one-row
+  // scroll, for instance, alternates between two rows of scratch.
+  const slots = saveRows ? Math.min(shift + 1, saveRows) : Number(saveRow);
+  const saved = scratchWords(slots * width);
+
+  // Distinct source and destination columns need no scratch, but
+  // writes can still change a mask row the next iteration will read.
+  const bottomUp = up && (!shared || d.y === my);
+  const start = mask ? Math.max(0, -mx) : 0;
+  const past = mask ? Math.min(width, maskWidth - mx) : width;
+  const count = past - start;
+  const forceAlpha = mask && source === store && store.holdsAlpha ? 0xff000000 : 0;
+  for (let r = first; r < height; r++) {
+    const row = bottomUp ? height - 1 - r : r;
+    const to = (d.y + row) * store.width + d.x;
+    let from = (sy + row) * source.width + sx;
+    let read = pixels;
+    if (saveRow || row < saveRows) {
+      const at = (d.y + row) * source.width + sx;
+      transferRows(saved, (row % slots) * width, width, pixels, at, source.width, width, 1);
+    }
+
+    if (saveRow || (saveRows && row >= shift)) {
+      read = saved;
+      from = ((row - shift) % slots) * width;
+    }
+
+    // Save aliased rows above even when this row falls outside the mask.
+    const y = my + row;
+    if (mask && (y < 0 || y >= maskHeight)) {
+      continue;
+    }
+
+    const maskFrom = y * maskWidth + mx;
+    for (let c = 0; c < count; c++) {
+      const i = reverse ? past - 1 - c : start + c;
+      let p = read[from + i];
+      if (mask) {
+        const a = mask[maskFrom + i] >>> 24;
+        if (a === 0) {
+          if (replace) {
+            into[to + i] = 0;
+          }
+          continue;
+        }
+
+        p |= forceAlpha;
+        if (a !== 255) {
+          p = scale(p, a);
+        }
+      }
+
+      into[to + i] = replace || p >>> 24 === 255 ? p : over(p, into[to + i]);
+    }
+  }
+}
+
 /**
  * The parts of an in-place copy Flash leaves empty: moved right and down
  * by no more than its size, the rect is written whole from (dx, dy), and
@@ -464,7 +571,7 @@ export function copyGaps(
 }
 
 /**
- * The gaps of an in-place copy written, as an empty pixel copied: a
+ * The gaps of a copy in place written, as an empty pixel copied: a
  * transparent bitmap's are what Flash's memory held there, taken as
  * transparent; an opaque one's Flash reads back as 0, alpha and all, and
  * draws black, which this keeps them, as opaque black.
@@ -472,7 +579,6 @@ export function copyGaps(
 function fillGaps(
   store: BitmapStore,
   gaps: readonly PixelRect[],
-  source: BitmapStore,
   dx: number,
   dy: number,
   mergeAlpha: boolean,
@@ -480,7 +586,8 @@ function fillGaps(
   ax: number,
   ay: number,
 ): void {
-  const empty = source.transparent ? 0 : 0xff000000;
+  const empty = store.transparent ? 0 : 0xff000000;
+  const replace = store.transparent && !mergeAlpha;
   for (const gap of gaps) {
     const into = store.pixelsIn(gap);
     for (let y = gap.y; y < gap.y + gap.height; y++) {
@@ -497,13 +604,8 @@ function fillGaps(
         }
 
         const i = y * store.width + x;
-        into[i] = composite(store, p, into[i], mergeAlpha);
+        into[i] = replace ? p : over(p, into[i]);
       }
     }
   }
-}
-
-/** A copied pixel `p` on `d`: over it into an opaque store or merging, else in its place. */
-function composite(store: BitmapStore, p: number, d: number, mergeAlpha: boolean): number {
-  return !store.transparent || mergeAlpha ? over(p, d) : p;
 }

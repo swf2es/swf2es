@@ -120,7 +120,12 @@ const NATIVE_WORDS = 1024;
  * Chrome 159: setVector-transparent 65 ms at 64 KB, 53-57.5 at 256 KB and
  * 57-60.5 at 1 MB, with getVector the same way.
  */
-export const SCRATCH = new Uint32Array(1 << 16);
+const SCRATCH = new Uint32Array(1 << 16);
+
+/** Room for `length` words, to be written before they are read: SCRATCH where it holds them. */
+export function scratchWords(length: number): Uint32Array {
+  return length <= SCRATCH.length ? SCRATCH : new Uint32Array(length);
+}
 
 /** The bytes of `n` of `words` from `at`. */
 function bytesOf(words: Uint32Array, at: number, n: number): Uint8Array {
@@ -289,9 +294,7 @@ export function getBytes(
     // Unaligned, the words are made in the scratch row and copied, rather than in a row made for each.
     const words = aligned
       ? new Uint32Array(bytes.buffer, bytes.byteOffset + to + done * 4, left)
-      : left <= SCRATCH.length
-        ? SCRATCH
-        : new Uint32Array(left);
+      : scratchWords(left);
     getRun(words, 0, pixels, row + done, left, swap, transparent);
     if (!aligned) {
       into.set(bytesOf(words, 0, left), done * 4);

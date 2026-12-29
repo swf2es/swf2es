@@ -1,5 +1,6 @@
 // The pixels a flash.geom.Rectangle's numbers cover, as Flash rounds and
-// clamps a rect's edges for every BitmapData operation that takes one.
+// clamps a rect's edges for every BitmapData operation that takes one, and
+// where those of one bitmap land in another.
 
 export interface PixelRect {
   x: number;
@@ -73,4 +74,33 @@ export function spanRect(x: number, y: number, width: number, height: number): P
   }
 
   return pixelRect(x, y, width, height);
+}
+
+/** A bitmap's size. */
+interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Where `rect` of a bitmap of `source`'s size lands in one of `into`'s, its
+ * corner put at (dx, dy): clipped to both, null where nothing of it does.
+ * Its first pixel comes from as far from the rect's corner as it lies from
+ * (dx, dy).
+ */
+export function landing(
+  into: Size,
+  source: Size,
+  rect: PixelRect,
+  dx: number,
+  dy: number,
+): PixelRect | null {
+  // Where the source's (0, 0) lands.
+  const ox = dx - rect.x;
+  const oy = dy - rect.y;
+  const x = Math.max(0, dx, ox);
+  const y = Math.max(0, dy, oy);
+  const width = Math.min(into.width, dx + rect.width, ox + source.width) - x;
+  const height = Math.min(into.height, dy + rect.height, oy + source.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
