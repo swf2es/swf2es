@@ -267,7 +267,7 @@ test("the picture a first test makes stands for the next, whichever root it asks
   skip,
 }, async () => {
   const { player, lines } = await started("HitRoot", 20, null);
-  for (let frame = 0; frame < 6; frame++) {
+  for (let frame = 0; frame < 9; frame++) {
     player.tick();
   }
 
@@ -279,6 +279,11 @@ test("the picture a first test makes stands for the next, whichever root it asks
     "hidden, stage first true root 201-220",
     "then by the root first true stage true true",
     "moved 205-220, and the quality set since 206-225",
+    // The root's own point is in its space wherever it is put.
+    "the root itself 101-120",
+    "as it moves on 100-110",
+    "and drawn there 101-120",
+    "twice as wide 101-120",
   ]);
   player.destroy();
 });
