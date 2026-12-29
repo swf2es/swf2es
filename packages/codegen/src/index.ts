@@ -8,20 +8,15 @@
  * so both produce identical output. See docs/architecture/overview.md.
  */
 import { AIR_API_VERSION, API_VERSION, checkApiVersion } from "@swf2es/format";
-import type {
-  ActionBlocks,
-  Codegen,
-  CompactProgress,
-  ModuleUnit,
-  MoveAbort,
-  MoveCounts,
-} from "./api.js";
-import { type Checkpoint, finishRebuild, loadCheckpoint, saveCheckpoint } from "./checkpoint.js";
+import type { ActionBlocks, Codegen, ModuleUnit } from "./api.js";
+import { Compaction } from "./compaction.js";
 import { HeldSwfs, ranges } from "./held-swfs.js";
 import { type Bound, Instances } from "./instances.js";
-import { type Entry, Journal } from "./journal.js";
+import { Journal } from "./journal.js";
 import { KeyChains } from "./keys.js";
-import { CodegenOutOfMemory, CodegenPanic, checkExports, instantiate } from "./zig.js";
+import { Rebuilds } from "./rebuilds.js";
+import { Revivals } from "./revivals.js";
+import { CodegenPanic, checkExports, instantiate } from "./zig.js";
 
 export type {
   AbcVersion,
@@ -66,21 +61,23 @@ export { AIR_API_VERSION, API_VERSION };
  */
 export async function createCodegen(module: WebAssembly.Module): Promise<Codegen> {
   checkExports(module);
-  const first = await instantiate(module);
-  const version = first.compilerVersion();
+  const instances = new Instances(module, await instantiate(module), () => {
+    // The held SWFs' copies, and the key chains' digests, were the other instance's.
+    held.forget();
+    chains.clear();
+  });
+  const version = instances.wasm.compilerVersion();
   if (version !== COMPILER_VERSION) {
     throw new Error(
       `codegen.wasm is version ${version} but the wrapper expects ${COMPILER_VERSION}`,
     );
   }
 
-  const instances = new Instances(module, first, () => {
-    // The held SWFs' copies, and the key chains' digests, were the other instance's.
-    held.forget();
-    chains.clear();
-  });
   const held = new HeldSwfs(instances);
   const journal = new Journal();
+  const rebuilds = new Rebuilds(instances, journal);
+  const revivals = new Revivals(instances, journal, rebuilds);
+  const compaction = new Compaction(instances, journal, rebuilds, revivals);
   // Whether the domain has an ABC to compile: asking before is a mistake worth a message, not a trap.
   const last = (what: string) => {
     if (journal.added === 0) {
@@ -166,144 +163,9 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return address === 0 ? null : view(address, instances.wasm.outputLength());
     },
   });
-  const rebuild = (into = instances.wasm, saved: Checkpoint | null = null, optional = false) => {
-    let done: boolean;
-    try {
-      if (!saved) {
-        saved = saveCheckpoint(instances.wasm, journal.added);
-      }
-      done = finishRebuild(into);
-    } catch (error) {
-      if (!(error instanceof CodegenPanic)) {
-        into.abandonRebuild();
-        if (optional && error instanceof CodegenOutOfMemory) {
-          return false;
-        }
-      }
-
-      throw error;
-    }
-
-    if (done && saved) {
-      // The journal a move under way catches up from is cleared below.
-      if (into === instances.wasm) {
-        abortMove("superseded");
-      }
-
-      moveRefused = false;
-      journal.startFrom(saved);
-    }
-
-    return done;
-  };
-  // How many moves failed, which usage tells.
-  let failedMoves = 0;
-  // The move compactStep has under way, a part at a time (see Move), and what came of its moves.
-  let move: Move | null = null;
-  const moves: MoveCounts = {
-    started: 0,
-    completed: 0,
-    aborted: { spare: 0, refused: 0, unjournaled: 0, superseded: 0 },
-    revived: 0,
-    lastCaughtUp: 0,
-    lastSavedBytes: 0,
-  };
-  // Whether the spare refused a move as too large, until the next rebuild: a large domain then rebuilds in place.
-  let moveRefused = false;
-  // The drops and evictions so far, and how many there must be before
-  // compactStep starts a move again after one was given up as failed: the
-  // same domain would likely fail the same way.
-  let lettings = 0;
-  let retryAt = 0;
-  // The revivals reviveDomain left to a move, in the order asked for, until
-  // a move made them, or the domain is no longer evicted here; one whose
-  // move was given up as failed is done in place when asked for again.
-  interface Revival {
-    appDomain: number;
-    abcs: Map<number, Uint8Array>;
-    failed: boolean;
-  }
-  const revivals: Revival[] = [];
-  const abortMove = (why: MoveAbort) => {
-    if (move !== null) {
-      if (why === "spare" || why === "refused") {
-        for (const r of move.revivals) {
-          r.failed = true;
-        }
-      }
-
-      move = null;
-      journal.follow(null);
-      moves.aborted[why]++;
-      if (why !== "superseded") {
-        retryAt = lettings + RETRY_Lettings;
-      }
-
-      if (why === "spare" || why === "refused") {
-        failedMoves++;
-      }
-    }
-  };
-  // The domain rebuilt in `into`, a new instance, from what this one saves
-  // of it and its live ABCs' bytes, read where they are: whether it was.
-  const rebuiltIn = (into: Bound) => {
-    const saved = saveCheckpoint(instances.wasm, journal.added);
-    return loadCheckpoint(into, saved, false) && rebuild(into, saved);
-  };
-  // The domain rebuilt in the spare instance, which then takes this one's
-  // place, whose memory goes with it: whether it was. One that failed, or
-  // trapped as its memory could not grow, is let go of, the domain left
-  // here as it was, and another made.
-  const moved = () => {
-    const into = instances.takeSpare();
-    if (into === null) {
-      return false;
-    }
-
-    let done = false;
-    try {
-      done = rebuiltIn(into);
-    } catch {
-      done = false;
-    }
-
-    if (!done) {
-      failedMoves++;
-      return false;
-    }
-
-    instances.replace(into);
-    return true;
-  };
-  // A move compactStep makes a part at a time: the spare it rebuilds in,
-  // the snapshot it rebuilds, the calls journaled since, how many of those
-  // the spare has replayed, where in one it is and whether a verification
-  // there is under way, a part at a time; the bytes of the ABCs
-  // revivals since restored in it, copied once; the ABCs to give it, saved
-  // and revived, and how many it has been given; the revivals it makes,
-  // which its snapshot carries; its phase; and the slices it has spent
-  // catching up.
-  interface Move {
-    into: Bound;
-    saved: Checkpoint;
-    entries: Entry[];
-    replayed: number;
-    /** Where in the log entry being replayed, a compile's, the spare is. */
-    word: number;
-    /** Whether the spare is verifying the ABC of the entry at `word` a part at a time (replayEntryStep). */
-    verifying: boolean;
-    restored: Map<number, Uint8Array>;
-    abcs: [number, Uint8Array][];
-    given: number;
-    revivals: Revival[];
-    /** The domains evicted at the snapshot, which a revival folded in must find its chain among (see scheduleRevivals). */
-    evicted: Set<number>;
-    phase: "load" | "abcs" | "rebuild" | "catch up";
-    catchUp: number;
-  }
   const recover = (): boolean => {
     // A move's spare was to catch up from the journal this replaces.
-    abortMove("superseded");
+    rebuilds.abort("superseded");
     if (!journal.replayable) {
       return false;
     }
@@ -320,518 +182,6 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     instances.replace(into);
     return true;
   };
-  // A move compactStep makes a part at a time (see Move): begun from a
-  // snapshot of this instance, as a move by compact is, and never reading
-  // this instance again, while the host goes on with it, each call it
-  // makes journaled and replayed into the spare once the spare has rebuilt.
-  const startMove = (into: Bound, carried: Revival[] = []): boolean => {
-    let saved: Checkpoint;
-    try {
-      saved = withRevivals(saveCheckpoint(instances.wasm, journal.added), carried);
-    } catch (error) {
-      if (error instanceof CodegenOutOfMemory) {
-        instances.giveBackSpare(into);
-        return false;
-      }
-
-      throw error;
-    }
-
-    // Parts that block the host for little, the rebuild's and catch-up's verifications alike, a
-    // long method's verification across parts too: a part's time is about its budget's, but for
-    // linking one large ABC, which a part does whole.
-    into.domainRebuildBudget(MOVE_PartBudget);
-    move = {
-      into,
-      saved,
-      entries: [],
-      replayed: 0,
-      word: 0,
-      verifying: false,
-      restored: new Map(),
-      abcs: [],
-      given: 0,
-      revivals: carried,
-      evicted: new Set(journal.appDomains().filter((d) => instances.wasm.domainState(d) === 1)),
-      phase: "load",
-      catchUp: 0,
-    };
-    journal.follow(move.entries);
-    moves.started++;
-    return true;
-  };
-  // `saved` with `carried` revived by its load, their ABCs' bytes joined,
-  // each once. A revival's ABCs were gathered when it was asked for: those
-  // of domains revived since, live in the snapshot, which holds them, are
-  // left out, else the load would take one twice and refuse the move. The
-  // chain's states here are the snapshot's, for a snapshot taken now and for
-  // one a revival is folded into (see scheduleRevivals).
-  const withRevivals = (saved: Checkpoint, carried: Revival[]): Checkpoint => {
-    if (!carried.length) {
-      return saved;
-    }
-
-    const domains = [...(saved.revive?.domains ?? [])];
-    const abcs = new Map(saved.revive?.abcs ?? []);
-    for (const r of carried) {
-      // One an earlier revival's chain takes in is revived by that one's load.
-      if (!domains.some((d) => journal.inChain(r.appDomain, d))) {
-        domains.push(r.appDomain);
-      }
-
-      for (const [index, bytes] of r.abcs) {
-        if (!abcs.has(index) && !saved.abcs.has(index) && evictedAbc(index)) {
-          abcs.set(index, bytes);
-        }
-      }
-    }
-
-    return { state: saved.state, abcs: saved.abcs, revive: { domains, abcs } };
-  };
-  const evictedAbc = (index: number) =>
-    Number.isInteger(index) &&
-    index >= 0 &&
-    index < journal.added &&
-    instances.wasm.domainState(journal.domainOf(index) ?? -1) === 1;
-  // Domain `appDomain` and its evicted ancestors, the last a child of a live one.
-  const evictedChain = (appDomain: number) => {
-    const chain = new Set<number>();
-    for (
-      let d = appDomain;
-      d > 0 && instances.wasm.domainState(d) === 1;
-      d = instances.wasm.domainParent(d)
-    ) {
-      chain.add(d);
-    }
-
-    return chain;
-  };
-  // The domains the load of `m` revived, live in its spare, caught up, that
-  // this instance evicts and no revival still wants: those between a
-  // revival's domain and its chain's top, the domain dropped since. Evicted
-  // in the spare too before it takes this instance's place, else the move
-  // would leave them live where a compiler that never moved has them
-  // evicted; in order, a parent before its children, which it evicts.
-  const unwantedRevived = (m: Move): number[] => {
-    if (!m.revivals.length) {
-      return [];
-    }
-
-    const wanted = new Set<number>();
-    for (const r of m.revivals) {
-      for (const d of evictedChain(r.appDomain)) {
-        wanted.add(d);
-      }
-    }
-
-    const unwanted: number[] = [];
-    for (const d of journal.appDomains().sort((x, y) => x - y)) {
-      if (
-        d > 0 &&
-        !wanted.has(d) &&
-        instances.wasm.domainState(d) === 1 &&
-        m.into.domainState(d) === 0 &&
-        !unwanted.some((u) => journal.inChain(u, d))
-      ) {
-        unwanted.push(d);
-      }
-    }
-
-    return unwanted;
-  };
-  // The spare, rebuilt and caught up, takes this instance's place, as a
-  // recovery's does, and the snapshot it rebuilt is the checkpoint, the
-  // calls since it the journal.
-  const swapMove = (m: Move) => {
-    move = null;
-    journal.follow(null);
-    moves.completed++;
-    moves.revived += m.revivals.length;
-    for (const r of m.revivals) {
-      const at = revivals.indexOf(r);
-      if (at >= 0) {
-        revivals.splice(at, 1);
-      }
-    }
-
-    const kept = m.entries.filter((entry) => journal.has(entry));
-    moves.lastCaughtUp = kept.length;
-    moves.lastSavedBytes = m.saved.state.length;
-    for (const abcs of [m.saved.abcs, m.saved.revive?.abcs ?? new Map()]) {
-      for (const abc of abcs.values()) {
-        moves.lastSavedBytes += abc.length;
-      }
-    }
-
-    journal.startFrom(m.saved, kept);
-    moveRefused = false;
-    instances.replace(m.into);
-  };
-  // One part of the move: a call into the spare, or the swap. Whatever the
-  // spare throws, a panic or running out of memory included, gives the
-  // move up, never this instance, which goes on as it was.
-  const moveUnit = (m: Move): CompactProgress => {
-    if (!journal.replayable) {
-      abortMove("unjournaled");
-      return "none";
-    }
-
-    const into = m.into;
-    try {
-      switch (m.phase) {
-        case "load":
-          if (!into.domainLoad(m.saved.state)) {
-            moveRefused = true;
-            abortMove("refused");
-            return "none";
-          }
-
-          // domainLoad's MOVE_Limit counts the snapshot alone: the chains
-          // revived after it add their ABCs at their weight, three times
-          // their bytes, small beside the limit's gigabyte.
-          for (const domain of m.saved.revive?.domains ?? []) {
-            if (into.domainLoadRevive(domain) !== 0) {
-              abortMove("refused");
-              return "none";
-            }
-          }
-
-          m.abcs = [...m.saved.abcs, ...(m.saved.revive?.abcs ?? [])];
-          m.phase = "abcs";
-          return "moving";
-        case "abcs": {
-          if (m.given < m.abcs.length) {
-            const [index, bytes] = m.abcs[m.given++];
-            if (into.domainLoadAbc(index, bytes) !== 0) {
-              abortMove("refused");
-              return "none";
-            }
-
-            return "moving";
-          }
-
-          m.abcs = [];
-          if (!into.domainLoadRebuild()) {
-            abortMove("refused");
-            return "none";
-          }
-
-          m.phase = "rebuild";
-          return "moving";
-        }
-        case "rebuild": {
-          const step = into.domainRebuildStep();
-          if (step < 0) {
-            abortMove("refused");
-            return "none";
-          }
-
-          if (step > 0) {
-            m.phase = "catch up";
-          }
-
-          return "moving";
-        }
-        case "catch up": {
-          // Entries of domains dropped since are out of the journal (see
-          // forgetDropped), but one half replayed is finished.
-          while (
-            m.word === 0 &&
-            !m.verifying &&
-            m.replayed < m.entries.length &&
-            !journal.has(m.entries[m.replayed])
-          ) {
-            m.replayed++;
-          }
-
-          if (m.replayed === m.entries.length) {
-            const unwanted = unwantedRevived(m);
-            for (const domain of unwanted) {
-              into.domainEvict(domain);
-            }
-
-            swapMove(m);
-            // Owned by the root, as evictDomain's: a revival journaled later
-            // needs it though the domain is dropped after.
-            for (const domain of unwanted) {
-              journal.record({ kind: "evict", appDomain: domain });
-            }
-
-            return "done";
-          }
-
-          // A compile's log a log entry a part, a run of them taking long,
-          // and a verification, as long as the compile's, a part of about a
-          // rebuild's part at a time, the entries after it waiting.
-          const entry = m.entries[m.replayed];
-          if (entry.kind === "log") {
-            const w = entry.words;
-            const i = m.word;
-            const step = m.verifying
-              ? into.replayEntryStep()
-              : into.replayEntryStepped(w[i], w[i + 1], w[i + 2], w[i + 3]);
-            if (step < 0) {
-              abortMove("refused");
-              return "none";
-            }
-
-            m.verifying = step === 0;
-            if (m.verifying) {
-              return "moving";
-            }
-
-            m.word = i + 4 < w.length ? i + 4 : 0;
-            if (m.word === 0) {
-              m.replayed++;
-            }
-
-            return "moving";
-          }
-
-          m.replayed++;
-          // A revival that rebuilds the spare: catch-up starts over after it.
-          if (journal.replay(into, entry, true)) {
-            m.phase = "rebuild";
-            m.catchUp = 0;
-          }
-
-          return "moving";
-        }
-      }
-    } catch (error) {
-      abortMove(
-        error instanceof CodegenPanic || error instanceof CodegenOutOfMemory ? "spare" : "refused",
-      );
-      return "none";
-    }
-  };
-  // The length of the ABC whose add the move's next part replays if that
-  // takes long in one call, parsing and linking it, else 0. A compile's
-  // verification is replayed a part at a time.
-  const longNext = (m: Move) => {
-    const entry = m.phase === "catch up" ? m.entries[m.replayed] : undefined;
-    return entry?.kind === "add" && entry.abc.length > LARGE_Add ? entry.abc.length : 0;
-  };
-  // What compactStep starts, as compact decides, but that a large domain
-  // moves rather than rebuild in place, which would take one call.
-  const beginCompaction = (): CompactProgress => {
-    if (!instances.expectsSpare && instances.wasm.domainWantsCompact(WANT_Spare)) {
-      instances.prepareSpare();
-    }
-
-    const wantsMove = instances.wasm.domainWantsCompact(WANT_Move);
-    const beside = instances.expectsSpare;
-    const inPlace =
-      !wantsMove &&
-      instances.wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace);
-    if (!wantsMove && !inPlace) {
-      return "none";
-    }
-
-    if (
-      inPlace &&
-      (moveRefused || Number(instances.wasm.domainUsage().split(" ")[0]) < IN_PLACE_Live)
-    ) {
-      return instances.wasm.domainCompact(true) && rebuild(instances.wasm, null, true)
-        ? "done"
-        : "none";
-    }
-
-    // A spare could not catch up from the journal: compacted in one call, as compact does.
-    if (!journal.replayable) {
-      return api.compact() ? "done" : "none";
-    }
-
-    // Backed off after a move that failed.
-    if (lettings < retryAt) {
-      return "none";
-    }
-
-    const into = instances.takeSpare();
-    if (into === null) {
-      // Called again once the spare is made, as instantiating is asynchronous.
-      instances.prepareSpare();
-      return "moving";
-    }
-
-    return startMove(into) ? "moving" : "none";
-  };
-  // The revivals left to a move whose domains are still evicted here, those
-  // revived otherwise or dropped since let go of, as are those whose chain
-  // has grown by an ancestor evicted since, which the host, asking again,
-  // gives the bytes of; and the revivals waiting for a move, failed ones apart.
-  const waitingRevivals = (): Revival[] => {
-    for (let i = revivals.length - 1; i >= 0; i--) {
-      const r = revivals[i];
-      if (instances.wasm.domainState(r.appDomain) !== 1 || !givenAll(r)) {
-        revivals.splice(i, 1);
-      }
-    }
-
-    return revivals.filter((r) => !r.failed && !move?.revivals.includes(r));
-  };
-  const givenAll = (r: Revival) => {
-    const chain = evictedChain(r.appDomain);
-    for (let index = 0; index < journal.added; index++) {
-      if (chain.has(journal.domainOf(index) ?? -1) && !r.abcs.has(index)) {
-        return false;
-      }
-    }
-
-    return true;
-  };
-  // Whether the chain of `r` is not what it was at the snapshot of `m`, an
-  // ancestor evicted or revived since, by a revival of its own or of
-  // another under it: its load would then revive a chain other than the one
-  // here, with ABCs of it not given, or the spare replay a revival or an
-  // eviction its load had made moot.
-  const chainChanged = (m: Move, r: Revival) => {
-    if (
-      m.entries.some(
-        (e) =>
-          (e.kind === "evict" || e.kind === "revive") && journal.inChain(e.appDomain, r.appDomain),
-      )
-    ) {
-      return true;
-    }
-
-    const now = evictedChain(r.appDomain);
-    let d = r.appDomain;
-    for (; d > 0 && m.evicted.has(d); d = instances.wasm.domainParent(d)) {
-      if (!now.delete(d)) {
-        return true;
-      }
-    }
-
-    return now.size > 0;
-  };
-  // Revivals waiting, given to the move under way while its spare has not
-  // begun to rebuild, as its load revives them, unless their chain changed
-  // since its snapshot; else, if it only compacts, the move is given up for
-  // one that revives as it compacts, as going on would cost its rest and
-  // then a rebuild; those a move that revives cannot take wait for the next.
-  const scheduleRevivals = (waiting: Revival[]) => {
-    const m = move;
-    if (m === null || !waiting.length) {
-      return;
-    }
-
-    const fresh =
-      m.phase === "load" || m.phase === "abcs" ? waiting.filter((r) => !chainChanged(m, r)) : [];
-    if (fresh.length < waiting.length && !m.revivals.length) {
-      abortMove("superseded");
-      return;
-    }
-
-    if (!fresh.length) {
-      return;
-    }
-
-    const loaded = m.phase === "abcs";
-    const before = m.saved.revive;
-    const saved = withRevivals(m.saved, fresh);
-    try {
-      for (const domain of saved.revive?.domains ?? []) {
-        if (loaded && !before?.domains.includes(domain) && m.into.domainLoadRevive(domain) !== 0) {
-          for (const r of fresh) {
-            r.failed = true;
-          }
-
-          abortMove("refused");
-          return;
-        }
-      }
-    } catch (error) {
-      for (const r of fresh) {
-        r.failed = true;
-      }
-
-      abortMove(
-        error instanceof CodegenPanic || error instanceof CodegenOutOfMemory ? "spare" : "refused",
-      );
-      return;
-    }
-
-    m.revivals.push(...fresh);
-    m.saved = saved;
-    if (loaded) {
-      for (const entry of saved.revive?.abcs ?? []) {
-        if (!before?.abcs.has(entry[0])) {
-          m.abcs.push(entry);
-        }
-      }
-    }
-  };
-  // A move that revives the domains waiting, and compacts as it does, once
-  // there is a spare to make it in; where none can be made, or the journal
-  // cannot catch one up, they are done in place when asked for again.
-  const beginRevival = (waiting: Revival[]): CompactProgress => {
-    const fail = (): CompactProgress => {
-      for (const r of waiting) {
-        r.failed = true;
-      }
-
-      return "none";
-    };
-    if (!journal.replayable) {
-      return fail();
-    }
-
-    const into = instances.takeSpare();
-    if (into === null) {
-      if (instances.tellSpareFailed()) {
-        return fail();
-      }
-
-      instances.prepareSpare();
-      return "moving";
-    }
-
-    return startMove(into, waiting) ? "moving" : fail();
-  };
-  // The ABCs of evicted domain `appDomain` and its evicted ancestors, the
-  // first a child of a live one, among `abcs`, copied: each must be there,
-  // else the revival throws, as reviveDomain does when it cannot revive.
-  const revivalAbcs = (appDomain: number, abcs: Map<number, Uint8Array>) => {
-    const chain = evictedChain(appDomain);
-    const top = [...chain].pop() ?? appDomain;
-    let missing = false;
-    const owned = new Map<number, Uint8Array>();
-    for (let index = 0; index < journal.added; index++) {
-      if (chain.has(journal.domainOf(index) ?? -1)) {
-        const bytes = abcs.get(index);
-        if (bytes === undefined) {
-          missing = true;
-        } else {
-          owned.set(index, new Uint8Array(bytes));
-        }
-      }
-    }
-
-    if (missing || instances.wasm.domainState(instances.wasm.domainParent(top)) !== 0) {
-      throw new Error(
-        `application domain ${appDomain}: not evicted, its parent not live, or an ABC of it not given`,
-      );
-    }
-
-    return owned;
-  };
-  // Whether the domain, with the chain a revival links again, its ABCs
-  // `abcs`, is large enough that the revival's rebuild goes to a move
-  // rather than block: a small domain reviving a large chain rebuilds as
-  // long as one that was large all along.
-  const revivalSteps = (abcs: Map<number, Uint8Array>) => {
-    if (!journal.replayable || moveRefused) {
-      return false;
-    }
-
-    let weight = Number(instances.wasm.domainUsage().split(" ")[0]);
-    for (const bytes of abcs.values()) {
-      weight += REVIVED_Weight * bytes.length;
-    }
-
-    return weight >= IN_PLACE_Live;
-  };
   // Whether the domain was lost to a panic recovery could not undo (see fresh).
   let lost = false;
   const api: Codegen = {
@@ -845,10 +195,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     },
     reset(version = API_VERSION) {
       checkApiVersion(version);
-      abortMove("superseded");
-      revivals.length = 0;
-      moveRefused = false;
-      retryAt = 0;
+      rebuilds.reset();
       instances.wasm.domainReset(version);
       epoch++;
       chains.clear();
@@ -881,7 +228,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
     },
     dropDomain(appDomain, of = epoch) {
       if (of === epoch) {
-        lettings++;
+        rebuilds.countLetting();
         instances.wasm.domainDrop(appDomain);
         journal.recordDrop(appDomain);
 
@@ -889,7 +236,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       }
     },
     evictDomain(appDomain) {
-      lettings++;
+      rebuilds.countLetting();
       instances.wasm.domainEvict(appDomain);
       journal.record({ kind: "evict", appDomain });
     },
@@ -899,8 +246,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
         live,
         dead,
         memory,
-        failedMoves,
-        moves: { ...moves, aborted: { ...moves.aborted } },
+        ...rebuilds.usage(),
         recovery: journal.bytes(),
       };
     },
@@ -908,222 +254,16 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
       return instances.wasm.memory.buffer.byteLength;
     },
     compact() {
-      // A move compactStep has under way, finished here.
-      const m = move;
-      if (m !== null) {
-        let progress = moveUnit(m);
-        while (progress === "moving") {
-          progress = moveUnit(m);
-        }
-
-        if (progress === "done") {
-          return true;
-        }
-      }
-
-      // Done in the spare instance, once there is one and that would take
-      // less memory, or in place would not fit; else in place, where the
-      // new tables are made while the old are live, only where they fit
-      // and, beside a spare made or being made, a move would not do better.
-      if (!instances.expectsSpare && instances.wasm.domainWantsCompact(WANT_Spare)) {
-        instances.prepareSpare();
-      }
-
-      if (instances.hasSpare && instances.wasm.domainWantsCompact(WANT_Move)) {
-        if (moved()) {
-          return true;
-        }
-      }
-
-      const beside = instances.expectsSpare;
-      if (!instances.wasm.domainWantsCompact(beside ? WANT_InPlaceBesideSpare : WANT_InPlace)) {
-        return false;
-      }
-
-      return instances.wasm.domainCompact(true) && rebuild(instances.wasm, null, true);
+      return compaction.compact();
     },
     compactStep(deadline) {
-      const waiting = waitingRevivals();
-      scheduleRevivals(waiting);
-      let m = move;
-      if (m === null) {
-        const begun = waiting.length ? beginRevival(waiting) : beginCompaction();
-        if (begun !== "moving" || move === null) {
-          return begun;
-        }
-
-        m = move;
-      }
-
-      // Catch-up chases what the host goes on doing. Past CATCH_UP_Slices
-      // slices, a slice whose deadline is sooner goes on starting parts
-      // until CATCH_UP_Overrun from its start, and past twice as many
-      // until CATCH_UP_OverrunLate, so a busy page's short slices catch up
-      // as an idle page's do, a long part still starting a slice of its
-      // own. Never longer: replaying a compile costs no more than the
-      // compile did, so catch-up falls behind only while the host spends
-      // more of its time compiling than that, and catches up once its
-      // loads pause, rather than block for all it is behind by.
-      let slices = 0;
-      if (m.phase === "catch up") {
-        slices = ++m.catchUp;
-      }
-
-      const start = deadline.timeRemaining();
-      let read = start;
-      let unchanged = 0;
-      for (;;) {
-        const progress = moveUnit(m);
-        if (progress !== "moving") {
-          return progress;
-        }
-
-        // SLICE_Parts bounds a deadline that has stopped telling time, one
-        // that reads the same however many parts it is asked after.
-        // Counting every part instead would cut slices of parts of a few
-        // microseconds, as catch-up replays a compile's log, at a few
-        // milliseconds.
-        const left = deadline.timeRemaining();
-        unchanged = left === read ? unchanged + 1 : 0;
-        read = left;
-        if (unchanged >= SLICE_Parts) {
-          return "moving";
-        }
-
-        // A part that takes long in one call starts a slice of its own, so
-        // that it adds to no other part's time, unless this one has the
-        // time left for it: ending a slice tens of milliseconds early at
-        // each large add left catch-up behind the host's loads.
-        const adding = longNext(m);
-        if (adding > 0 && !(left > adding / ADD_Rate)) {
-          return "moving";
-        }
-
-        // A rebuild's parts start until REBUILD_Floor into a slice given
-        // any time, so that a busy page's short slices still move it along.
-        // That and catch-up's overrun go past the deadline only where it
-        // tells the time past it, below 0: an IdleDeadline stops at 0. Not
-        // by its falling, as a coarse clock reads the same across short
-        // parts.
-        const telling = left < 0;
-        const overrun =
-          m.phase === "catch up" &&
-          slices > CATCH_UP_Slices &&
-          left > start - (slices > 2 * CATCH_UP_Slices ? CATCH_UP_OverrunLate : CATCH_UP_Overrun);
-        const floor = m.phase === "rebuild" && start > 0 && left > start - REBUILD_Floor;
-        if (left <= 0 && !(telling && (overrun || floor))) {
-          return "moving";
-        }
-      }
+      return compaction.step(deadline);
     },
     isLive(appDomain) {
       return instances.wasm.domainState(appDomain) === 0;
     },
     reviveDomain(appDomain, abcs, stepped = false) {
-      // A revival left to a move already, of this domain or a descendant,
-      // which revives it too.
-      const queued = revivals.find((r) => journal.inChain(appDomain, r.appDomain));
-      if (stepped && queued !== undefined && !queued.failed && journal.replayable) {
-        return false;
-      }
-
-      // One the move under way makes, finished here, as compact finishes it;
-      // a revival given up is done in place below.
-      const m = move;
-      if (queued !== undefined && m?.revivals.includes(queued)) {
-        let progress = moveUnit(m);
-        while (progress === "moving") {
-          progress = moveUnit(m);
-        }
-
-        if (instances.wasm.domainState(appDomain) === 0) {
-          return true;
-        }
-      }
-
-      if (queued !== undefined && revivals.includes(queued)) {
-        revivals.splice(revivals.indexOf(queued), 1);
-      }
-
-      if (stepped && queued === undefined && instances.wasm.domainReviveNeeds(appDomain) === 1) {
-        const owned = revivalAbcs(appDomain, abcs);
-        if (revivalSteps(owned)) {
-          revivals.push({ appDomain, abcs: owned, failed: false });
-          return false;
-        }
-      }
-
-      // A move's spare lets go of the ABCs of the domains evicted before its
-      // snapshot, and before any rebuild a replayed revival makes in it,
-      // which this instance may still hold: restores journaled before the
-      // revival give each evicted ABC back to it (see Journal.replay).
-      const evictedGiven =
-        move === null
-          ? []
-          : [...abcs.keys()].filter(
-              (index) =>
-                Number.isInteger(index) &&
-                index >= 0 &&
-                index < journal.added &&
-                instances.wasm.domainState(journal.domainOf(index) ?? -1) === 1,
-            );
-      // Its ABCs' bytes are copied into the compiler only if a rebuild let go of them.
-      let revived = instances.wasm.domainRevive(appDomain, true);
-      if (revived < 0) {
-        for (const [index, bytes] of abcs) {
-          // One of a domain live here, which a move revived after the host
-          // gathered the chain's bytes, is held already.
-          if (
-            Number.isInteger(index) &&
-            index >= 0 &&
-            index < journal.added &&
-            instances.wasm.domainState(journal.domainOf(index) ?? -1) === 0
-          ) {
-            continue;
-          }
-
-          const owned = new Uint8Array(bytes);
-          const error = instances.wasm.domainRestore(index, owned);
-          if (error !== 0) {
-            throw new Error(`ABC ${index}: not of an evicted domain, or rejected (${error})`);
-          }
-          journal.recordRestore(index, owned);
-        }
-
-        revived = instances.wasm.domainRevive(appDomain, true);
-      }
-
-      // Revived by a rebuild in place, mid-load: a compaction moves it later.
-      const done = revived === 0 || (revived > 0 && rebuild());
-      if (revived === 0) {
-        // Owned by the root, not by the domain: a revival the journal keeps
-        // needs them though the domain is dropped later (a drop forgets the
-        // domain's own entries, see Journal.recordDrop), until the next checkpoint.
-        if (move !== null) {
-          for (const index of evictedGiven) {
-            const given = abcs.get(index);
-            if (given !== undefined) {
-              let bytes = move.restored.get(index);
-              if (bytes === undefined) {
-                bytes = new Uint8Array(given);
-                move.restored.set(index, bytes);
-              }
-
-              journal.record({ kind: "restore", index, bytes });
-            }
-          }
-        }
-
-        journal.record({ kind: "revive", appDomain });
-      }
-
-      if (!done) {
-        throw new Error(
-          `application domain ${appDomain}: not evicted, its parent not live, or an ABC of it not given`,
-        );
-      }
-
-      return true;
+      return revivals.revive(appDomain, abcs, stepped);
     },
     found({ domain, nsKind, uri, name, abc, asType }) {
       instances.wasm.domainFound(domain, nsKind, uri, name, abc, asType);
@@ -1136,13 +276,13 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
           domain,
         );
       } else if (
-        move !== null &&
+        rebuilds.move !== null &&
         instances.wasm.domainState(domain) >= 0 &&
         instances.wasm.domainState(domain) < 2
       ) {
         // The spare could part from this instance by it; one of a domain
         // dropped or never made the compiler ignored.
-        abortMove("unjournaled");
+        rebuilds.abort("unjournaled");
       }
     },
     compile(hashes = [], index = -1) {
@@ -1268,7 +408,7 @@ export async function createCodegen(module: WebAssembly.Module): Promise<Codegen
   // on in a fresh instance, for a reset and what needs no domain (AVM1),
   // and the domain's calls throw until the next reset.
   const fresh = () => {
-    abortMove("superseded");
+    rebuilds.abort("superseded");
     instances.replace(instances.takeAnother());
   };
   const descriptors = Object.getOwnPropertyDescriptors(api);
@@ -1373,59 +513,6 @@ function parseEntries(text: string): Map<number, string> {
   return entries;
 }
 
-/** What domainWantsCompact is asked: lifetime.zig's Want, by number (a unit test holds them alike). */
-const WANT_InPlace = 0;
-const WANT_InPlaceBesideSpare = 1;
-const WANT_Move = 2;
-const WANT_Spare = 3;
-/**
- * The live weight (domainUsage's first number) below which compactStep
- * rebuilds in place, in one call, rather than move a part at a time.
- */
-const IN_PLACE_Live = 4 << 20;
-// The weight of an ABC's byte a revival links again, before its compiles:
-// the compiler's own ABC_Weight (zig/src/avm2/link/domain.zig).
-const REVIVED_Weight = 3;
-/**
- * The garbage a part of a move's rebuild, and of a verification its catch-up replays, makes at
- * most (domainRebuildBudget): some 5 ms of verifying. Halving it from 256 KiB cost no time in all.
- */
-const MOVE_PartBudget = 128 << 10;
-/** The slices compactStep catches a move up in before it goes on past their deadlines (see compactStep). */
-const CATCH_UP_Slices = 32;
-/**
- * How long after its start a slice starts catch-up's parts until, past CATCH_UP_Slices, in
- * milliseconds: a few parts, each some 5 ms at most since long methods are verified across parts.
- */
-const CATCH_UP_Overrun = 25;
-/**
- * As CATCH_UP_Overrun, past twice CATCH_UP_Slices: catch-up outrun that long still catches up
- * while the host spends up to about half its time compiling, where CATCH_UP_Overrun's would only
- * up to a quarter.
- */
-const CATCH_UP_OverrunLate = 50;
-/**
- * How long after its start a slice starts a move's rebuild parts until, past its deadline, in
- * milliseconds: the slice so takes this and one part more, of some 5 ms at most. With parts
- * that short, a busy page's slices of a few milliseconds would each take one, the move then
- * going on for many more loads, the dead ABCs it is to let go of meanwhile kept.
- */
-const REBUILD_Floor = 9;
-/**
- * The parts a slice makes at most while its deadline reads the same: more than a coarse clock's
- * tick holds of the shortest parts, a few microseconds each, so that only a deadline that stops
- * telling time meets it.
- */
-const SLICE_Parts = 1000;
-/** The length of an ABC whose add, replayed, starts a slice of its own unless the slice has time left for it: some 4 ms of parsing and linking. */
-const LARGE_Add = 256 << 10;
-/**
- * The bytes of a large add's ABC a slice reckons a millisecond of its time to replay: half
- * LARGE_Add's rate, so that one made within a slice still ends before its deadline.
- */
-const ADD_Rate = LARGE_Add / 4 / 2;
-/** The drops and evictions after a move given up as failed before compactStep starts another. */
-const RETRY_Lettings = 16;
 // TextDecoder is the web's and node's alike, though not ECMAScript's,
 // whose library alone the compiler's wrapper is typed against.
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
