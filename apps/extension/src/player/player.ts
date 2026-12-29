@@ -4,6 +4,7 @@
 //
 // @swf2es/web is the browser build's here, beside this file's folder (build.ts).
 import type {
+  CachedModule,
   FetchHost,
   FetchResult,
   OpenPage,
@@ -12,7 +13,7 @@ import type {
 } from "@swf2es/player";
 import { configure, type Swf2esPlayerElement } from "@swf2es/web";
 import { SITE_QUOTA, sizeOf } from "../shared/quota.ts";
-import type { FromPlayer, ToPlayer } from "./messages.ts";
+import type { Drawing, FromPlayer, ToPlayer } from "./messages.ts";
 import type { SocketTold } from "./sockets.ts";
 
 // Chrome refuses a sandboxed frame its Clipboard API, whatever it is allowed. The player copies by
@@ -37,6 +38,7 @@ const waiting = new Map<
   number,
   { resolve(result: FetchResult): void; reject(reason: unknown): void }
 >();
+const reading = new Map<number, (module?: CachedModule) => void>();
 /** The movie's saves. Where none are kept they are there all the same, as long as the player is. */
 let saves = new Map<string, Uint8Array>();
 /** What its site had before: more than the movie, whose saves are among them, may let others see. */
@@ -141,7 +143,17 @@ const sockets: SocketHost = {
 };
 
 configure({
-  cache: false,
+  // IndexedDB is not this frame's to open.
+  cache: {
+    get: (key) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        reading.set(id, resolve);
+        tell({ kind: "read-code", id, key });
+      }),
+    put: async (key, module) => tell({ kind: "keep-code", key, module }),
+    delete: async (key) => tell({ kind: "keep-code", key, module: null }),
+  },
   sockets,
   storage,
   fetch: load,
@@ -149,7 +161,11 @@ configure({
   openPage,
 });
 
-async function start(attributes: Record<string, string>): Promise<void> {
+async function start(
+  attributes: Record<string, string>,
+  { sharpBitmaps, drawer }: Drawing,
+): Promise<void> {
+  configure({ bitmapResolution: sharpBitmaps ? "display" : "stage", drawer });
   const player = document.createElement("swf2es-player") as Swf2esPlayerElement;
   const { src, ...others } = attributes;
   for (const [name, value] of Object.entries(others)) {
@@ -193,7 +209,7 @@ async function start(attributes: Record<string, string>): Promise<void> {
 function receive({ data }: MessageEvent<ToPlayer>): void {
   switch (data.kind) {
     case "start":
-      void start(data.attributes);
+      void start(data.attributes, data.drawing);
       break;
     case "smooth":
       configure({ interpolate: data.on });
@@ -214,6 +230,10 @@ function receive({ data }: MessageEvent<ToPlayer>): void {
       }
       break;
     }
+    case "code":
+      reading.get(data.id)?.(data.module);
+      reading.delete(data.id);
+      break;
     case "part":
       if (!isRead) {
         have(new Map());

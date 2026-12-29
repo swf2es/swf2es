@@ -173,6 +173,17 @@ test("the module cache is on by default in 64 MiB, and takes the size it is give
   }
 });
 
+test("a cache of the embedder's own is used as it is, without IndexedDB too", async () => {
+  const config = await freshConfig("own-cache");
+  const cache = { get: async () => undefined, put: async () => {}, delete: async () => {} };
+  config.configure({ cache });
+  assert.equal("indexedDB" in globalThis, false);
+  assert.equal(config.moduleCacheOptions(true).moduleCache, cache);
+  assert.equal(config.moduleCacheOptions(false).moduleCache, undefined);
+  config.configure({ cache: false });
+  assert.equal(config.moduleCacheOptions(true).moduleCache, undefined);
+});
+
 test("a player whose element opts out gets no cache, and opens no database for it", async () => {
   const global = globalThis as { indexedDB?: unknown };
   let opens = 0;

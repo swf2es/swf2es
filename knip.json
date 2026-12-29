@@ -24,7 +24,8 @@
         "src/player/open.ts",
         "src/player/player.ts",
         "src/popup/main.ts",
-        "src/popup/question.ts"
+        "src/popup/question.ts",
+        "src/settings/main.ts"
       ],
       "ignoreDependencies": ["swf2es"]
     },

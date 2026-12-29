@@ -17,6 +17,7 @@ import {
   poster,
   postOpener,
   reader,
+  saver,
   socket,
   sound,
   teller,
@@ -138,6 +139,7 @@ const pages = ({
   sound: [embed("/media/sound.swf")],
   hoarder: [embed("/media/hoarder.swf")],
   unflushed: [embed("/media/unflushed.swf")],
+  saver: [embed("/media/saver.swf")],
   "networking-all": [embed("/media/opener.swf", 'allownetworking="all"')],
   "opens-post": [embed("/media/post-opener.swf")],
   "networking-internal": [embed("/media/opener.swf", 'allowNetworking="internal"')],
@@ -287,12 +289,12 @@ export function serve(
   port: number,
   {
     movie = main,
-    isCompiled = false,
+    compiledFor,
     seen = () => {},
   }: {
     movie?: Buffer;
-    /** Whether the SWFs that ASC compiles are asked for, which takes its container. */
-    isCompiled?: boolean;
+    /** The group that asks for the SWFs that ASC compiles, which takes its container. */
+    compiledFor?: string;
     seen?: (request: Seen) => void;
   } = {},
 ): () => void {
@@ -302,12 +304,13 @@ export function serve(
     "media/loader.swf": loader,
     "media/keeper.swf": keeper,
     "media/counter.swf": counter,
-    ...(isCompiled && { "media/counter3.swf": counter3() }),
+    ...(compiledFor && { "media/counter3.swf": counter3(compiledFor) }),
     "media/teller.swf": teller,
     "media/socket.swf": socket,
     "media/sound.swf": sound,
     "media/hoarder.swf": hoarder,
     "media/unflushed.swf": unflushed,
+    "media/saver.swf": saver,
     "media/poster.swf": poster,
     "media/opener.swf": opener,
     "media/post-opener.swf": postOpener,

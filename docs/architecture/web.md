@@ -190,9 +190,11 @@ on by default, gives every player one IndexedDB module cache
 (`player-hosts/indexeddb`, see [Caching modules](modules.md#caching-modules)),
 in 64 MiB rather than the cache's own 256, as the page fills a visitor's
 browser unasked; `{ maxBytes }` sets another size, which the desktop app
-sets to 256 MiB, and `false` keeps none. The element makes it, and so
-starts opening its database, once it has read a SWF that needs the VM,
-while codegen.wasm and the libraries load. In headless Chrome a first visit loaded no slower for
+sets to 256 MiB, `false` keeps none, and a `ModuleCache` of the
+embedder's own is used in its place, as the browser extension's, whose
+player has no IndexedDB. The element makes the page's, and so starts opening
+its database, once it has read a SWF that needs the VM, while codegen.wasm
+and the libraries load. In headless Chrome a first visit loaded no slower for
 it, its writes waiting for the page to be idle, and a repeat visit loaded
 a SWF that only traces in 156 ms rather than 184, and as3pb in 185 rather
 than 254. An element with `cache="false"` neither makes the cache nor

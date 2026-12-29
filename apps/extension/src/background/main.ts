@@ -8,12 +8,13 @@ import {
   type FrameQuestion,
   type Question,
   SETTINGS_CHANGED,
+  type SettingsQuestion,
   type Wanted,
 } from "../shared/messages.ts";
 import { onSettingsChanged, readSettings, siteOf } from "../shared/settings.ts";
 import { grants, serveCrossSite } from "./cross-site.ts";
-import { keepWithSite, makeBox, readSaves, writeSave } from "./saves.ts";
-import { isPlayersFrame } from "./senders.ts";
+import { deleteSaves, keepWithSite, makeBox, readSaves, readSizes, writeSave } from "./saves.ts";
+import { isPlayersFrame, isSettingsPage } from "./senders.ts";
 import { forgetClosedTabs, serveSockets } from "./sockets.ts";
 
 // The switches are the popup's and this worker's: not of a process that a page has taken over.
@@ -109,7 +110,10 @@ async function answerFrame(question: FrameQuestion): Promise<Answers[FrameQuesti
     case "save": {
       const { movie, isBox, key, bytes } = question;
       const value = bytes === null ? null : Uint8Array.fromBase64(bytes);
-      return writeSave(movie, isBox, key, value).then(() => null, String);
+      return writeSave(movie, isBox, key, value).then(
+        () => null,
+        (error) => (error instanceof Error ? error.message : String(error)),
+      );
     }
     case "keeps-site":
       await keepWithSite(question.movie);
@@ -117,6 +121,17 @@ async function answerFrame(question: FrameQuestion): Promise<Answers[FrameQuesti
     case "box":
       return makeBox(question.movie, question.keys);
   }
+}
+
+async function answerSettings(
+  question: SettingsQuestion,
+): Promise<Answers[SettingsQuestion["kind"]]> {
+  if (question.kind === "sizes") {
+    return readSizes();
+  }
+
+  await deleteSaves(question.origin);
+  return null;
 }
 
 // Saves one after another, as they were made, and none read before the last page's are written.
@@ -130,15 +145,25 @@ function answerTo(question: Question, sender: chrome.runtime.MessageSender) {
 
   // A page may have taken over the process that its content script runs in. That one could ask for
   // any site's saves by naming the site: it is never asked whose they are, but refused.
-  if (!isPlayersFrame(sender)) {
-    return null;
+  let answering: Promise<unknown>;
+  if (question.kind === "sizes" || question.kind === "delete-saves") {
+    if (!isSettingsPage(sender)) {
+      return null;
+    }
+
+    answering = saved.then(() => answerSettings(question));
+  } else {
+    if (!isPlayersFrame(sender)) {
+      return null;
+    }
+
+    if (question.kind === "grants") {
+      return answerFrame(question);
+    }
+
+    answering = saved.then(() => answerFrame(question));
   }
 
-  if (question.kind === "grants") {
-    return answerFrame(question);
-  }
-
-  const answering = saved.then(() => answerFrame(question));
   saved = answering.catch(() => {});
   return answering;
 }

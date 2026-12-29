@@ -5,6 +5,7 @@
   "incognito": "split",
   "icons": { "32": "icon-32.png", "128": "icon-128.png" },
   "action": { "default_icon": { "32": "icon-32.png" }, "default_popup": "popup/index.html" },
+  "options_ui": { "page": "settings/index.html", "open_in_tab": true },
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {

@@ -234,6 +234,25 @@ The attribute is read when a movie loads. Only `"false"` means anything:
 `cache="true"` does not turn the cache back on where `configure` set it
 off.
 
+A page that has no IndexedDB, such as a sandboxed frame, can keep the modules
+somewhere else. Give `cache` an object with these methods (`@swf2es/player`'s
+`ModuleCache`):
+
+```js
+configure({
+  cache: {
+    async get(key) {}, // what put was given for the key, or undefined
+    async put(key, module) {}, // { module, log, lengths }: two strings, two numbers
+    async delete(key) {},
+  },
+});
+```
+
+A key names the compiler and all that a module depends on, so an entry of an
+older version is never asked for again. A method that fails counts as a miss,
+and the player compiles. What `get` answers is run, so keep it where nobody
+else can write.
+
 ### Custom ActionScript libraries
 
 `configure({ libraries: { builtin, playerglobal } })` takes URLs of
@@ -2590,7 +2609,9 @@ old `<object>` and `<embed>` tags, or, with a switch in its popup, what they
 play with Ruffle. The popup also turns it off for a site, and plays a page of
 such a site once. Flash apps with a server of their own reach it through a
 small relay that you run, for which the popup has the command, and only once
-you allow them that server, or any. It is in no store yet;
+you allow them that server, or any. A settings page has more: what each site
+has saved, to be deleted, and the code kept from earlier visits, which has a
+large app start sooner. It is in no store yet;
 [its README](https://github.com/swf2es/swf2es/tree/main/apps/extension) says
 how to build it and load it into Chrome.
 

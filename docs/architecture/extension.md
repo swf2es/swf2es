@@ -94,6 +94,13 @@ pages too.
 A fourth, Ignore policy files, is a list of sites as the first one's is, off at
 first ([below](#loading)).
 
+The settings page (`src/settings`) has the popup's switches for every site, and
+in a tab what a popup has no room for. It is the manifest's `options_ui`, and no
+page can frame it, as it is not among the `web_accessible_resources`. Two
+switches of its own, Sharp Bitmaps and what draws into bitmaps, go to a player
+before it starts and stay as they were in an open one, as the renderer takes
+them once.
+
 The switches are in `chrome.storage.local`, which is closed to content
 scripts (`setAccessLevel`): a page that took over its own renderer process
 has whatever a content script has.
@@ -326,9 +333,55 @@ more. All sites' together take half a gigabyte, so that one that has many
 names cannot fill the disk; past that no new save is kept, and none is
 dropped to make room. The worker holds to both.
 
+The settings page asks the worker how much each site has, and to delete that,
+which no other page may. The saves of a movie that is open are in its player
+too, which would write them back within five seconds. So the worker counts how
+often each site's were deleted, gives a movie the number with its saves, and
+has the frame say it with each that it writes: with an old one nothing is
+kept, not from a page that closes just then either. The movie goes on, and the
+next visit starts anew. The count is in `chrome.storage.session`: it is to
+outlive the worker, which Chrome stops when idle, but no page outlives the
+browser.
+
 A window in incognito has a worker of its own (`"incognito": "split"`), whose
 IndexedDB is in memory: its saves are apart from the others' and gone with
 the window. The switches are the same in both.
+
+## Compiled code
+
+What the compiler makes of a movie's scripts is kept for its next visit, as the
+web player keeps it ([modules.md](modules.md#caching-modules)): the player asks
+the cache that `configure({ cache })` gave it, which asks the frame
+(`src/player/compiled.ts`). A large app's 14 MB take some 500 ms to compile and
+45 to read, the two libraries 190 and 20. The frame opens the database itself:
+5 MB are read in 8 ms and written in 16 that way, and by the worker, whose
+messages carry JSON, in 80 and 120.
+
+It is code that is run, and a SWF that got out of the player could have
+anything kept as some other movie's. So each entry is found by four things: the
+page's origin, the movie's, those of the other SWFs that are in the player by
+then, and the player's key, which is a hash of the script, of what it is
+compiled against and of the compiler. The first three are the frame's to say.
+So what one site's SWF leaves is never given to another site's movie, nor to
+the same movie on another site's page; and what a player kept with another
+site's SWF in it, not to that movie by itself. Nothing is kept of nobody's
+movie, or in a page without an origin.
+
+- The two libraries are kept like the rest, some 6 MB for each pair of a page
+  and a movie's site. To share them would be to share what any of them wrote.
+- The player asks for its libraries as it starts, before the movie is here, and
+  whose that is the frame knows only then. Where nothing is kept for the
+  address that the tag names, it says so at once, and they are compiled as the
+  movie loads. Else its answer waits for the movie, and is another's where the
+  address led to another site.
+- All of it takes 64 MB at most, the web player's limit, and what was used
+  longest ago goes first. So does what an older version of the extension
+  compiled, which the key no longer finds.
+- Chrome does not part the extension's IndexedDB by the page its frame is in:
+  the settings page sees all of it, to measure and clear.
+- An incognito window has its own, in memory, gone with the window. Where the
+  user has Chrome block third-party cookies, it denies a frame in a page its
+  database too: movies play, and nothing is kept.
 
 ## Sockets
 
@@ -416,6 +469,8 @@ the ways out of the frame:
 - It reaches by sockets the servers that the user let this movie reach on this
   site, on any port, which is every public one where they ticked that, and may
   have the user asked about others until one is refused.
+- It can leave code that is run on later visits, for the same movie's site on
+  the same page's ([above](#compiled-code)), until the cache is cleared.
 - `<link rel="preconnect">` opens a connection, and `<link rel="prerender">`
   has Chrome send a GET, with the cookies a link on another site would bring,
   to any address, a local one among them. Neither is closed by a policy, and
@@ -434,9 +489,9 @@ still refuses names and addresses that are plainly local. Not tested.
 
 ## Its looks
 
-The popup, and what a frame says of a SWF that cannot be played, wear the
-website's colours, switches and buttons, light or dark as the browser is,
-in the reader's own Inter or the system's font: `static/player/colors.css`
+The popup, the settings page, and what a frame says of a SWF that cannot be
+played, wear the website's colours, switches and buttons, light or dark as the
+browser is, in the reader's own Inter or the system's font: `static/player/colors.css`
 has the site's variables, copied, as no app uses another's files, and a unit
 test holds them, the logo and the contrast of text on them.
 
@@ -445,10 +500,10 @@ test holds them, the logo and the contrast of text on them.
 `apps/extension/build.ts` bundles the scripts by Rspack, as the browser build
 is (`packages/swf2es/build.ts`), into `dist/extension`: the worker, the
 content script and `page/ruffle.js` as classic scripts, as a script run among
-a page's own may not be a module, the popup's and the frame's as modules.
-`static/` is copied as it is, `manifest.json` among it, which is given the
-package's version, and so is the browser build without its source maps, as
-`swf2es/`: Manifest V3 has everything a player may load ship with it.
+a page's own may not be a module, those of the popup, the settings page and the
+frame as modules. `static/` is copied as it is, `manifest.json` among it, which
+is given the package's version, and so is the browser build without its source
+maps, as `swf2es/`: Manifest V3 has everything a player may load ship with it.
 `--watch` makes the same build again and again. There is no development build
 with looser settings, a server's address or a wider content security policy
 among them, that could be shipped by mistake.

@@ -52,6 +52,7 @@ export class Loader {
   movie: LoadResult | null = null;
   /** Where the movie came from: an origin, or NOBODY. */
   #movieOrigin: string = NOBODY;
+  readonly #came = Promise.withResolvers<void>();
   /** Whose the movie is: its origin's, or the page's own for bytes that the page gave it. */
   #site: string | null = null;
   /** Its saves; null where none are kept: for nobody's movie, and in a page without an origin. */
@@ -87,6 +88,11 @@ export class Loader {
     return [this.#movieOrigin, ...this.#otherOrigins];
   }
 
+  /** When it is known whose the movie is, or that there is none. */
+  get came(): Promise<void> {
+    return this.#came.promise;
+  }
+
   /** Whether all that plays may read the page's own site, and so may ask it with the user's cookies. */
   get #asUser(): boolean {
     return this.#isOfPage(this.#movieOrigin) && !this.#isShared;
@@ -111,7 +117,12 @@ export class Loader {
     }
 
     const isUsersData = purpose === "data" && this.#isOfPage(at) && this.#asUser;
-    const result = await this.#load(request, protocol, at, signal);
+    const loading = this.#load(request, protocol, at, signal);
+    if (isMovie) {
+      loading.catch(() => this.#came.resolve());
+    }
+
+    const result = await loading;
     const { origin: from } = result;
     if (isMovie) {
       this.movie = result;
@@ -127,6 +138,8 @@ export class Loader {
         const movie = { origin: this.#site, path: new URL(result.url).pathname };
         this.saves = new MovieSaves(movie, this.#tell);
       }
+
+      this.#came.resolve();
     } else if (isUsersData) {
       if (this.#isShared) {
         throw new Error("another site's SWF came in before it");

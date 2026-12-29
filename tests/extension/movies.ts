@@ -37,6 +37,17 @@ export const unflushed = movie(
   ...orange,
 );
 
+/** Loads child.swf?(the count that it had), and counts and saves on three times a second. */
+export const saver = movie(
+  `var so = SharedObject.getLocal("plays");
+  loadMovieNum("child.swf?" + (so.data.n || 0), 1);
+  setInterval(function() {
+    so.data.n = (so.data.n || 0) + 1;
+    so.flush();
+  }, 300);`,
+  ...orange,
+);
+
 export const child = movie("");
 
 /** Saves 100 KB, then 2 MB, which are too much, and loads child.swf?saved=true,false as told. */
@@ -165,8 +176,8 @@ export const counter = movie(
   ...orange,
 );
 
-/** The same in ActionScript 3 (scripts/Counter.as). */
-export const counter3 = () => compiled("Counter");
+/** The same in ActionScript 3 (scripts/Counter.as), compiled in a folder that is `group`'s. */
+export const counter3 = (group: string) => compiled("Counter", `${group}/Counter`);
 
 /** Opens a page and loads child.swf at each press. */
 export const opener = movie(
@@ -227,10 +238,10 @@ export const input = () => compiled("Input");
 /** Has a Stage3D context and a background worker (scripts/Threads.as). */
 export const threads = () => compiled("Threads");
 
-function compiled(name: string): Buffer {
+function compiled(name: string, folder = name): Buffer {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const source = readFileSync(`${here}scripts/${name}.as`, "utf8");
-  const abc = compileScripts([{ name, source }], `${here}out/${name}`).get(name) as Uint8Array;
+  const abc = compileScripts([{ name, source }], `${here}out/${folder}`).get(name) as Uint8Array;
   return Buffer.from(
     w.swf({
       width: 200,

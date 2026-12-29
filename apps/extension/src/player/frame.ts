@@ -1,7 +1,8 @@
 // Stands between a page and the sandboxed player (player.ts), which it frames. It is the
 // extension's own page and runs in the extension's process, where neither can reach:
-//  - it loads, saves and has sockets for the player (loader.ts, sockets.ts), and asks the background worker itself, so
-//    that nothing of another site's goes through the page's process;
+//  - it loads, saves and has sockets for the player (loader.ts, saves.ts, sockets.ts), and asks the
+//    background worker itself, so that nothing of another site's goes through the page's process;
+//  - it keeps the code compiled for the movie (compiled.ts), and tells the player the settings;
 //  - by its Content-Security-Policy (frame-src), it keeps the player from taking its frame to an
 //    address of the network, and what it knows with it;
 //  - it opens what the SWF opens in a new window, which the player's sandbox may not do itself.
@@ -10,6 +11,7 @@ import type { OpenedPage } from "@swf2es/player";
 import { MAX_NAMED } from "@swf2es/player-hosts/policy";
 import type { FromPage, PageAnswer, Start, ToPage } from "../shared/page.ts";
 import { onSettingsChanged, readSettings } from "../shared/settings.ts";
+import { compiledFor } from "./compiled.ts";
 import { Loader, NoAnswer, type PlayersPage } from "./loader.ts";
 import type { FromPlayer, ToPlayer } from "./messages.ts";
 import { carry } from "./sockets.ts";
@@ -74,8 +76,14 @@ function serve(
 ): void {
   const loads = new Map<number, AbortController>();
   const tell = (message: ToPlayer, bytes: Transferable[] = []) => port.postMessage(message, bytes);
-  const smooth = async () => tell({ kind: "smooth", on: (await readSettings()).smooth });
-  onSettingsChanged(smooth);
+  let settings = readSettings();
+  const smooth = async () => tell({ kind: "smooth", on: (await settings).smooth });
+  onSettingsChanged(() => {
+    settings = readSettings();
+    void smooth();
+  });
+  // Made now, it has its database open by the time the movie is here.
+  const compiled = compiledFor(page.page, loader);
 
   port.onmessage = async ({ data, ports }: MessageEvent<FromPlayer>) => {
     switch (data.kind) {
@@ -118,13 +126,33 @@ function serve(
       case "save":
         loader.saves?.save(data.key, data.bytes);
         break;
+      case "read-code": {
+        const { id, key } = data;
+        const module = (await settings).cache
+          ? await compiled.get(key).catch(() => undefined)
+          : undefined;
+        tell({ kind: "code", id, module });
+        break;
+      }
+      case "keep-code": {
+        const { key, module } = data;
+        // Without room or a database, it is compiled again.
+        if (module === null) {
+          await compiled.delete(key).catch(() => {});
+        } else if ((await settings).cache) {
+          await compiled.put(key, module).catch(() => {});
+        }
+        break;
+      }
       case "failed":
         console.warn(`swf2es: ${loader.src}: ${data.error}`);
         break;
     }
   };
-  tell({ kind: "start", attributes });
-  smooth();
+  void settings.then(({ sharpBitmaps, drawer }) => {
+    tell({ kind: "start", attributes, drawing: { sharpBitmaps, drawer } });
+    void smooth();
+  });
 }
 
 /** Plays what a page of `origin` names, by the port of its content script. */

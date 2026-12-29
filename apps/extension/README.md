@@ -34,6 +34,30 @@ what is played applies to pages loaded after it. What a SWF saves is kept as
 Flash kept it, up to a megabyte for a site; in an incognito window, where
 Chrome lets extensions in if you say so, until that window is closed.
 
+## Settings
+
+The cog in the popup opens the settings in a tab, as does Options in Chrome's
+own list of extensions. They have the popup's switches for every site, and:
+
+- **Sharp Bitmaps** (off at first) keeps what a SWF draws into a bitmap as
+  sharp as your screen, as on [the website](https://swf2es.dev/play/).
+- **Drawing into bitmaps**: by itself (**Automatic**) the player draws them
+  on the CPU where a SWF reads back what it drew, and otherwise on the
+  **GPU**, which you can have it always do.
+- **Sites** that you turned off, or whose policy files are ignored, each to
+  be removed from its list.
+- **Saves**: what each site has saved, and Delete. An app of that site that
+  is open meanwhile saves nothing more until you load its page again.
+- **Cache** (on at first): the code that swf2es made of a SWF's scripts is
+  kept, up to 64 MB, so that a large app starts sooner on your next visit.
+  Clear lets go of it. None is kept where Chrome blocks third-party cookies.
+- **Connections**, as in the popup.
+- **Reset** has every switch as it was at first and takes every site off the
+  lists. Saves, the cache and your answers about servers stay.
+
+Sharp Bitmaps, Drawing into bitmaps and what is played hold for pages you load
+from then on.
+
 ## Connections
 
 Some Flash apps talk to a server of their own (`Socket`, `XMLSocket`), which a
@@ -77,7 +101,6 @@ reload the extension there.
 - SWFs of two sites in one movie, where the first has saves or data of yours
   from its site, which has no policy file for the other: the second is not
   loaded ([why](../../docs/architecture/extension.md#swfs-of-two-sites)).
-- Deleting a site's saves from the popup.
 - Firefox.
 
 ## Develop
@@ -98,10 +121,11 @@ starts and when that changes: `pnpm build` makes it.
 | | |
 | --- | --- |
 | `src/content` | finds Flash, puts the frame in its place, loads, saves and has sockets for it |
-| `src/player` | in the frame: the player, sandboxed, and what stands around it |
+| `src/player` | in the frame: the player, sandboxed, and what stands around it, which keeps the compiled code |
 | `src/background` | loads from other sites, has sockets relayed, keeps the saves, registers the page scripts |
 | `src/page` | among the page's scripts: notes what Ruffle is asked to play |
 | `src/popup` | the popup, and the window that asks about a server |
+| `src/settings` | the settings page |
 | `static` | copied as it is: the manifest, the icon, the pages and their styles |
 | `build.ts` | puts it all together, with the browser build, by Rspack |
 

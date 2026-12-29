@@ -1,7 +1,7 @@
+import { showConnections } from "../shared/connections.ts";
 import { find } from "../shared/dom.ts";
 import { PLAY_ONCE } from "../shared/messages.ts";
-import { readSettings, siteOf, writeSettings } from "../shared/settings.ts";
-import { showConnections } from "./connections.ts";
+import { listSite, readSettings, siteOf, writeSettings } from "../shared/settings.ts";
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 // Null for a page of the browser's or another extension's, whose address we are not told either.
@@ -45,18 +45,20 @@ input("smooth").addEventListener("change", () =>
   writeSettings({ smooth: input("smooth").checked }),
 );
 
+find("#settings").addEventListener("click", async () => {
+  await chrome.runtime.openOptionsPage();
+  window.close();
+});
+
 if (site !== null && tab?.id !== undefined) {
   const { id } = tab;
   find("#site").hidden = false;
   find("#host").textContent = site;
-  /** Puts the site on a list, or takes it off, as stored now: another window's popup may have changed it. */
-  const list = async (name: "off" | "ignorePolicy", isOn: boolean) => {
-    const others = (await readSettings())[name].filter((other) => other !== site);
-    await writeSettings({ [name]: isOn ? [...others, site] : others });
-  };
-  onChange(siteSwitch, (on) => list("off", !on));
+  onChange(siteSwitch, (on) => listSite("off", site, !on));
   // The worker goes by it from the next request on.
-  input("policy").addEventListener("change", () => list("ignorePolicy", input("policy").checked));
+  input("policy").addEventListener("change", () =>
+    listSite("ignorePolicy", site, input("policy").checked),
+  );
 
   play.addEventListener("click", async () => {
     const target = { tabId: id, allFrames: true };

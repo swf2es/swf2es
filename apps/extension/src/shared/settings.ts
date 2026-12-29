@@ -1,4 +1,4 @@
-/** The popup's switches. */
+/** What the popup and the settings page set. */
 export interface Settings {
   /** Play the page's own Flash tags, <object> and <embed>. */
   flash: boolean;
@@ -6,16 +6,25 @@ export interface Settings {
   ruffle: boolean;
   /** Show small moves at up to twice the SWF's frame rate (@swf2es/web's `interpolate`). */
   smooth: boolean;
+  /** Keep drawn bitmaps at the screen's resolution (its `bitmapResolution`). */
+  sharpBitmaps: boolean;
+  /** What draws into bitmaps (its `drawer`). */
+  drawer: "auto" | "gpu";
+  /** Keep compiled code for the next visit (player/compiled.ts). */
+  cache: boolean;
   /** The sites (siteOf) whose pages are left as they are, whatever the two above say. */
   off: string[];
   /** The sites whose pages' SWFs read other sites' data without a policy file. */
   ignorePolicy: string[];
 }
 
-const DEFAULTS: Settings = {
+export const DEFAULTS: Readonly<Settings> = {
   flash: true,
   ruffle: false,
   smooth: false,
+  sharpBitmaps: false,
+  drawer: "auto",
+  cache: true,
   off: [],
   ignorePolicy: [],
 };
@@ -26,6 +35,16 @@ export async function readSettings(): Promise<Settings> {
 
 export async function writeSettings(changed: Partial<Settings>): Promise<void> {
   await chrome.storage.local.set(changed);
+}
+
+/** Puts a site on one of the lists, or takes it off, as stored now: another page may have changed it. */
+export async function listSite(
+  name: "off" | "ignorePolicy",
+  site: string,
+  isOn: boolean,
+): Promise<void> {
+  const others = (await readSettings())[name].filter((other) => other !== site);
+  await writeSettings({ [name]: isOn ? [...others, site] : others });
 }
 
 export function onSettingsChanged(listener: () => void): void {

@@ -33,6 +33,10 @@ export interface IndexedDbModuleCacheOptions {
 export interface IndexedDbModuleCache extends ModuleCache {
   /** About how many bytes the modules may take: maxBytes, or its default. */
   readonly maxBytes: number;
+  /** About how many bytes the modules in it take, counted as maxBytes is. */
+  size(): Promise<number>;
+  /** Let go of every module. */
+  clear(): Promise<void>;
   /** Close the database; a later get or put opens it again. */
   close(): void;
 }
@@ -225,6 +229,17 @@ export function indexedDbModuleCache(
       const tx = (await database()).transaction([MODULES, ENTRIES], "readwrite");
       tx.objectStore(MODULES).delete(key);
       tx.objectStore(ENTRIES).delete(key);
+      await done(tx);
+    },
+    async size() {
+      const entries = (await database()).transaction(ENTRIES).objectStore(ENTRIES);
+      const all = await request<Entry[]>(entries.getAll());
+      return all.reduce((total, { bytes }) => total + bytes, 0);
+    },
+    async clear() {
+      const tx = (await database()).transaction([MODULES, ENTRIES], "readwrite");
+      tx.objectStore(MODULES).clear();
+      tx.objectStore(ENTRIES).clear();
       await done(tx);
     },
     close() {
