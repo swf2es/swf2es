@@ -15,6 +15,12 @@ const traits_ = @import("../link/traits.zig");
 
 const Units = std.ArrayList(u16);
 
+/// A page's minifier gives the player's own functions names such as `$_e`,
+/// counting up from the shortest: it runs out of those of four characters
+/// after 14 million. The runtime takes none shorter for a method's
+/// (decodeStackName in packages/runtime/src/avm2/errors.ts).
+const SHORTEST = 5;
+
 fn ascii(gpa: Allocator, out: *Units, s: []const u8) Allocator.Error!void {
     for (s) |c| {
         try out.append(gpa, c);
@@ -136,9 +142,10 @@ fn shown(dom: *Domain, gpa: Allocator, out: *Units, ns: u32, name: u32) Allocato
 
 /// `name` as a JavaScript identifier: "$_", which marks the runtime's
 /// stacks' frames of compiled code, then the name, every character but
-/// [A-Za-z0-9_] escaped after a `$` (stack-names.ts tells the letters).
+/// [A-Za-z0-9_] escaped after a `$` (stack-names.ts tells the letters). One
+/// too short to be told from a minifier's gets "$z", which says nothing.
 pub fn identifierOf(gpa: Allocator, name: []const u16) Allocator.Error![]u8 {
-    const units = try gpa.alloc(u8, name.len * 6 + 2);
+    const units = try gpa.alloc(u8, name.len * 6 + 4);
     var n: usize = 0;
     units[n] = '$';
     units[n + 1] = '_';
@@ -179,6 +186,12 @@ pub fn identifierOf(gpa: Allocator, name: []const u16) Allocator.Error![]u8 {
         }
     }
 
+    if (n < SHORTEST) {
+        units[n] = '$';
+        units[n + 1] = 'z';
+        n += 2;
+    }
+
     return units[0..n];
 }
 
@@ -187,4 +200,19 @@ test "identifiers escape what names hold" {
     defer arena.deinit();
     const name = [_]u16{ 'T', '/', 'g', 'e', 't', ' ', 'x', '$', 0xe9, ':' };
     try std.testing.expectEqualStrings("$_T$sget$wx$$$x00e9$c", try identifierOf(arena.allocator(), &name));
+}
+
+test "identifiers a minifier could have made are longer" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const cases = [_]struct { []const u16, []const u8 }{
+        .{ &.{'e'}, "$_e$z" },
+        .{ &.{ 'a', 'b' }, "$_ab$z" },
+        .{ &.{'$'}, "$_$$$z" },
+        .{ &.{ 'a', 'b', 'c' }, "$_abc" },
+        .{ &.{0xe9}, "$_$x00e9" },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqualStrings(case[1], try identifierOf(arena.allocator(), case[0]));
+    }
 }

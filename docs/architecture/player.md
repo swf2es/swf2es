@@ -637,7 +637,7 @@ made with, and any other value the main SWF's.
 
 An AS3 error keeps the JavaScript stack it was made on, for a host to
 say where an error nothing caught came from: `Runtime.stackOf` gives its
-lines from the first compiled method's, whose names begin with `$`. In
+lines from the first compiled method's. In
 the release player AS3 never sees it (`getStackTrace` gives null); in
 the debugger player `getStackTrace` gives the error as a string, then a
 line `\tat Name()` for each compiled method on that stack, named as Flash
@@ -646,7 +646,9 @@ names it ("Test/get x", "Test$cinit", "global$init",
 identifier, "$_" and the name with `$` escapes
 (`zig/src/avm2/emit/stack-names.zig`), and the runtime reads it back
 (`stackNames` in `errors.ts`), so release builds run and emit nothing more
-for it. A module minified after it was compiled ahead of time loses those
+for it. An identifier has five characters at least, a short name made so
+by a `$z`: a page's minifier names the player's own functions `$_e` and
+the like, which would read as methods otherwise. A module minified after it was compiled ahead of time loses those
 names, and its stack traces with them. Flash also lists its native
 methods' frames, which have no compiled function here and are left out.
 
