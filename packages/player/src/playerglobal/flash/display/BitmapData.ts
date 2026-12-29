@@ -83,7 +83,7 @@ function writeWords(store: BitmapStore, rect: PixelRect, bytes: avm2.Bytes): voi
 }
 
 /**
- * A flash.geom.Rectangle as pixels (bitmap.ts pixelRect), NaN and Infinity
+ * A flash.geom.Rectangle as pixels (pixel-rect.ts pixelRect), NaN and Infinity
  * as adl takes them; with `span`, a negative size spanning back, as merge,
  * copyChannel, paletteMap, threshold and pixelDissolve take it (spanRect).
  * TypeError 2007 for null, by the parameter's name.

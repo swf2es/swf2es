@@ -246,7 +246,7 @@ const EDGED = new Set(["bevel", "gradientBevel", "gradientGlow", "displacementMa
 const SIZED = new Set(["colorMatrix", "convolution", "blur", "glow", "dropShadow"]);
 
 /**
- * The error adl refuses applyFilter's `rect` (bitmap.ts pixelRect) for `f`
+ * The error adl refuses applyFilter's `rect` (pixel-rect.ts pixelRect) for `f`
  * with, as it does where it cannot make the filter's buffers: 2015
  * (ArgumentError), 2077 (IllegalOperationError), or 0 for none. Probed
  * under adl: an x or y of NaN, 2015, for every filter but a colour matrix
