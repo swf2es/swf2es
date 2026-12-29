@@ -7,6 +7,7 @@ import type { Matrix as Linear } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 import { coefficient } from "../../../bitmap/ops.js";
 import { bounds, boxIn, ownTwips, pixelBox } from "../../../display/bounds.js";
+import { IDENTITY_COLOR } from "../../../display/color.js";
 import { Container, type DisplayObject, TRANSFORM } from "../../../display/display.js";
 import { concat } from "../../../display/geometry.js";
 import {
@@ -38,16 +39,6 @@ type Color = Record<(typeof COLOR)[number][0], number>;
 // Made once: a script reads and writes a transform on every frame.
 const MATRIX_NAMES = MATRIX.map((k) => avm2.qname(avm2.publicNs, k));
 const COLOR_NAMES = COLOR.map(([, name]) => avm2.qname(avm2.publicNs, name));
-const IDENTITY_COLOR: Color = {
-  rMul: 1,
-  gMul: 1,
-  bMul: 1,
-  aMul: 1,
-  rAdd: 0,
-  gAdd: 0,
-  bAdd: 0,
-  aAdd: 0,
-};
 
 /** A new flash.geom.Matrix of `m`. */
 function matrixObject(s: Scripting, m: Linear): AsObject {
