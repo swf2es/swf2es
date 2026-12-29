@@ -2325,9 +2325,10 @@ if (group === "flash") {
     await answer("Allow");
     await tells("pong");
     await unmarked();
-    await other.close();
+    // The one that waited out of sight may be the first to hear of it, and this one still to.
     await page.bringToFront();
     await until("both to connect", () => told().filter((it) => it === "pong").length === 2);
+    await other.close();
     await forgetAll();
   });
   await test("one given by its address is asked about as one with a name is", async () => {
