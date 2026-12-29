@@ -1008,8 +1008,10 @@ function boundsInThrough(
  * goes by the picture last drawn (Asked). `quality` is the stage's.
  * `pointer`, for the pointer's own pick (Probe), whose place is a pixel's
  * already, or finer on a stage shown larger, and which finds things where
- * they are: on what `d` shows, or, for a hitArea or a button's hit test
- * state, on all it holds, hidden or not (Flash Player 32).
+ * they are: on what `d` shows, or, for a button's hit test state or a
+ * hitArea ("area"), on all it holds, hidden or not. A hitArea is within
+ * its own mask and the scrolls above it, but not the masks there: those
+ * over its owner count, which the caller asks (Flash Player 32).
  */
 export function hitsPoint(
   d: DisplayObject,
@@ -1018,7 +1020,7 @@ export function hitsPoint(
   shape: boolean,
   root: DisplayObject | null,
   quality = "HIGH",
-  pointer: "shown" | "all" | null = null,
+  pointer: "shown" | "all" | "area" | null = null,
 ): boolean {
   const up = toStage(d, root);
   if (isProjective(up) && inHidden3D(d)) {
@@ -1046,7 +1048,7 @@ export function hitsPoint(
   // is in it. Nor the stage's shape test, though the stage is a root for what a script puts
   // on it: the one root with no parent.
   // A text field that is one is a hitArea all the same (Flash Player 32).
-  const field = pointer === "all" && d instanceof TextObject;
+  const field = pointer !== null && pointer !== "shown" && d instanceof TextObject;
   const stands = standing((field && d.parent) || d, root);
   if (stands === NOWHERE || (d.parent === null && d.loaderInfo !== null)) {
     return false;
@@ -1055,7 +1057,8 @@ export function hitsPoint(
   if (pointer) {
     const probe = probeAt(x, y, root, quality);
     const [lx, ly] = apply(toLocal, probe.x, probe.y);
-    return drawnAt(d, lx, ly, probe, pointer) && !clippedAbove(d, probe);
+    const children = pointer === "shown" ? "shown" : "all";
+    return drawnAt(d, lx, ly, probe, children) && !clippedAbove(d, probe, pointer !== "area");
   }
 
   ask(halfEven(x), halfEven(y), root, quality);

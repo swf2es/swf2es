@@ -790,7 +790,7 @@ export class Avm1Pointer implements Pointer {
     if (mode !== "wheel" && !drawing && this.avm1.input.buttonMode(d)) {
       const area = this.avm1.input.hitArea(d);
       const { quality } = this.avm1;
-      const hit = hitsPoint(area ?? d, x, y, true, this.stage, quality, area ? "all" : "shown");
+      const hit = hitsPoint(area ?? d, x, y, true, this.stage, quality, area ? "area" : "shown");
       if (hit && !this.clipped(d, x, y)) {
         return d;
       }

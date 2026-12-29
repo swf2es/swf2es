@@ -1651,8 +1651,9 @@ removed since counts for nothing, but where another stands at its path.
 Other clips' children are searched topmost first.
 What a mask leaves out takes no pointer, a mask given by `setMask` or a
 timeline's mask layer, over the button, clip or field or over what holds
-it, wherever its `hitArea` is; a layer over the `hitArea` alone takes
-nothing away, and a script's `hitTest` minds no layer (Flash Player 32).
+it, wherever its `hitArea` is; of what is over the `hitArea` alone, its own
+mask counts, but not one of what holds it, nor a layer, and a script's
+`hitTest` minds no layer (Flash Player 32).
 A text field in the clip, in its `hitArea` or in a button's hit test
 state counts by its whole box, with text there or not (Flash Player 32's
 mouse), so a list's rows may be buttons of a field alone; in the state a

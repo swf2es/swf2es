@@ -364,6 +364,59 @@ test("what is hidden in a clip's hitArea takes a press, in the clip itself not, 
   }
 });
 
+test("a hitArea is within its clip's masks and its own, not within one of what holds it, as in Flash", async () => {
+  // Each cell a clip drawn below its area, 40 by 20, a mask over the area's left half on one
+  // of them; what is pressed there and right of it is what Flash Player 32's mouse pressed.
+  const masked = ["nothing", "owner", "held", "area", "holder", "root"];
+  const movie = await play(
+    `
+    function box(c, x, y, right, bottom) {
+      c.beginFill(0, 100); c.moveTo(x, y); c.lineTo(right, y); c.lineTo(right, bottom);
+      c.lineTo(x, bottom); c.lineTo(x, y); c.endFill();
+    }
+    var masked = [${masked.map((name) => `"${name}"`).join(", ")}];
+    for (var i = 0; i < masked.length; i++) {
+      var o = {};
+      o.root = _root.createEmptyMovieClip("r" + i, i * 3 + 1);
+      o.holder = o.root.createEmptyMovieClip("holder", 1);
+      o.area = o.holder.createEmptyMovieClip("area", 1);
+      o.held = _root.createEmptyMovieClip("h" + i, i * 3 + 2);
+      o.owner = o.held.createEmptyMovieClip("owner", 1);
+      var mask = _root.createEmptyMovieClip("m" + i, i * 3 + 3);
+      o.root._x = i * 60;
+      o.held._x = i * 60;
+      mask._x = i * 60;
+      box(o.area, 0, 0, 40, 20);
+      box(o.owner, 0, 25, 5, 30);
+      box(mask, 0, 0, 20, 35);
+      o.owner.hitArea = o.area;
+      o.owner.on = masked[i];
+      o.owner.onPress = function () { trace(this.on); };
+      if (i > 0) { o[masked[i]].setMask(mask); }
+    }
+    stop();`,
+  );
+  const press = (x: number, y: number) => {
+    const { pointer } = movie.player;
+    assert.ok(pointer);
+    pointer.handle("move", { x, y });
+    pointer.handle("down", { x, y, button: 0 });
+    pointer.handle("up", { x, y, button: 0 });
+    movie.player.tick();
+    return take(movie);
+  };
+  try {
+    movie.player.tick();
+    for (const [i, name] of masked.entries()) {
+      assert.deepEqual(press(i * 60 + 10, 10), [name], `${name}: within`);
+      const right = ["owner", "held", "area"].includes(name) ? [] : [name];
+      assert.deepEqual(press(i * 60 + 30, 10), right, `${name}: right of it`);
+    }
+  } finally {
+    movie.player.destroy();
+  }
+});
+
 test("a hitArea that is gone leaves its clip its own drawing, unless another took its path, as in Flash", async () => {
   // Each clip draws 50 wide and names an area 100 wide in its place, but where said.
   const movie = await play(`
