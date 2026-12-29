@@ -61,7 +61,7 @@ export const reachesPage = ({ allowNetworking = "all" }: Avm1Options): boolean =
 /** fscommand without a host's handler: "quit" stops the SWF after its frame, as a projector quits. */
 function quit(movie: Avm1, command: string): void {
   if (asciiLower(command) === "quit") {
-    movie.stopNextFrame();
+    movie.frames.stopNext();
   }
 }
 

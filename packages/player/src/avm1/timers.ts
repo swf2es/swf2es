@@ -171,7 +171,7 @@ export class Timers {
   end(): void {
     if (--this.beginDepth === 0) {
       this.movie.rt.end();
-      this.movie.eventPictured();
+      this.movie.frames.eventPictured();
     }
 
     avm1.hear(this.heard.pop() ?? null);
@@ -216,7 +216,7 @@ export class Timers {
       (callback) => {
         fired = true;
         movie.callbacks.unqueued(callback);
-        movie.eventPictured();
+        movie.frames.eventPictured();
       },
     );
     return fired;

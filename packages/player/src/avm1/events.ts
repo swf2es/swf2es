@@ -68,7 +68,7 @@ export class Events {
     }
 
     if (actions.stop === "enterFrame") {
-      movie.stopNextFrame();
+      movie.frames.stopNext();
     }
   }
 

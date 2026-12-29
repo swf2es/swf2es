@@ -26,7 +26,7 @@
 // is swf.ts's.
 
 import type { Codegen } from "@swf2es/codegen";
-import { ClipEvent, isAs3, type Swf } from "@swf2es/format";
+import { isAs3, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { type BitmapStore, symbolStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
@@ -40,7 +40,6 @@ import {
   type TextObject,
   takeScrolls,
 } from "../display/display.js";
-import { pictureDrawn } from "../display/picture.js";
 import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
@@ -56,7 +55,6 @@ import { readImported } from "../imports.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
 import {
-  finishTimelineSounds,
   type SoundHost,
   stopMoviesSounds,
   stopTimelineSounds,
@@ -76,6 +74,7 @@ import { Events } from "./events.js";
 import { ExternalCalls } from "./external.js";
 import { Faces } from "./faces.js";
 import { type FocusHost, FocusTracker } from "./focus.js";
+import { Frames } from "./frame.js";
 import type { BitmapHost } from "./globals/BitmapData.js";
 import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
@@ -149,15 +148,15 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** What scripts make, duplicate and remove on the display list. */
   readonly scriptClips = new ScriptClips(this);
   /** loadMovie's and MovieClipLoader's loads, until they are done with. */
-  private readonly loads: MovieLoads;
+  readonly loads: MovieLoads;
   /** Whether its SWFs' images are decoded at their first use (images.ts' decodeAtUse). */
   readonly imagesAtUse: boolean;
   /** The page's ExternalInterface, and which SWFs call it and fscommand. */
   readonly external: ExternalCalls;
   /** The operand stack, which every activation of a frame's actions shares. */
-  private readonly st: avm1.Value[] = [];
-  /** Whether the SWF stops as the next frame comes, at a clip's enterFrame. */
-  private stopNext = false;
+  readonly st: avm1.Value[] = [];
+  /** What plays its frames. */
+  readonly frames = new Frames(this);
   /** The clips that play. */
   readonly clips = new PlayingClips(this);
   /** Which event handlers the clips and buttons have. */
@@ -175,7 +174,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The version of the root SWF, this movie's own or that of the AS3 one it plays in (Library.rootVersion). */
   rootVersion = 0;
   private swfLength = 0;
-  private rate = 24;
+  /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
+  frameRate = 24;
   private readonly host: avm1.Host;
   readonly onUncaught: (error: unknown) => void;
   private readonly timelines = new WeakMap<MovieClip, avm1.Timeline>();
@@ -258,15 +258,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** Nothing of it is left, its LocalConnections closed. */
   destroyed = false;
 
-  get frameRate(): number {
-    return this.rate;
-  }
-
-  /** The rate its frames are to be played at: its SWF's own, but where a host holds another. */
-  set frameRate(rate: number) {
-    this.rate = rate;
-  }
-
   /** The stage's quality, "LOW" to "BEST": an AS3 player's, which it shares with its loaded movies. */
   get quality(): string {
     return this.stageQuality.quality;
@@ -332,11 +323,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     this.host = hostOf(this, options);
-  }
-
-  /** The SWF stops for good as the next frame comes, before a clip's enterFrame. */
-  stopNextFrame(): void {
-    this.stopNext = true;
   }
 
   get root(): MovieClip {
@@ -421,7 +407,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.swfVersion = swf.header.version;
     this.rootVersion = library.rootVersion ?? swf.header.version;
     this.swfLength = swf.header.fileLength;
-    this.rate = frameRate;
+    this.frameRate = frameRate;
     this.levels.add(0, root);
     if (isAs3(swf) || !library.actions) {
       return;
@@ -572,25 +558,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       return;
     }
 
-    this.frameStart();
-    this.timers.begin();
-    try {
-      // The main movie's root gets its load once its first frame's actions
-      // have run: an onLoad they set is called (the corpus's root_onload).
-      if (this.movieRoot !== null) {
-        this.events.method(this.movieRoot, ClipEvent.load, false);
-      }
-
-      this.queue.run();
-      this.loads.actionsRan();
-      this.framePictured();
-      this.timers.afterFrame(this.rate);
-      // The first frame's remoting calls go now, as a later frame's do at its end:
-      // before anything the network delivers on the next.
-      this.remoting.flush();
-    } finally {
-      this.timers.end();
-    }
+    this.frames.first();
   }
 
   /**
@@ -620,116 +588,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return result.bytes ? readImported(result.bytes) : null;
   }
 
-  /**
-   * The next frame: the clips play, the newest first, those a clip before
-   * them took off the display list left out, each dispatching its
-   * enterFrame and queueing the actions of the frame it enters; then the
-   * timers due fire and the queue runs, and the short timers due by the
-   * next frame fire.
-   */
-  tick(frameRate = this.rate): void {
-    this.rate = frameRate;
-    // A clip's enterFrame comes whether the root moved or not.
-    if (this.stopNext) {
-      this.halted = true;
-    }
-
-    if (this.halted) {
-      this.fileLifetime.abort();
-      this.net.destroy();
-      this.localConnections.destroy(this);
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      this.frameStart();
-      // Before anything of the frame runs, what the network answered among it (Flash Player 32).
-      this.handlers.look();
-      this.removals.drop();
-      // What the last frame's scripts, and the events since, did to the fields' scroll.
-      this.fields.tellScrollers();
-      // Sounds whose time has run are over before the clips play on, as AS3's are: a stream
-      // starts again at its first block, a NoMultiple may start again.
-      this.media.frames++;
-      // What the network answered since the last frame, before the clips play on.
-      if (this.netDelivered()) {
-        this.queue.run();
-      }
-
-      finishTimelineSounds(this.sounds);
-      this.contents.dispatchLoads();
-      const clips = this.clips.list;
-      for (let i = clips.length - 1; i >= 0; i--) {
-        const clip = clips[i];
-        if (this.removed(clip)) {
-          continue;
-        }
-
-        // A clip a load has just filled enters its first frame, its enterFrame before what that
-        // places and runs; one of no frames, unloaded or in error, stays before it, but has its
-        // event (Flash Player 32).
-        if (clip.currentFrame !== 0) {
-          this.events.enterFrame(clip);
-          clip.advance();
-        } else {
-          this.events.enterFrame(clip);
-          if (clip.totalFrames > 0) {
-            clip.enterFirstFrame();
-          }
-        }
-
-        if (this.halted) {
-          return;
-        }
-      }
-
-      this.clips.sweep(clips);
-      this.handlers.sweep();
-      // The timers due come with the frame, once its clips have played on and before its actions
-      // run, those they queue then after its own (Flash Player 32).
-      this.timers.withFrame();
-      // A load's onLoadInit after the frame's actions of what it loaded and those their gotos
-      // queued, as adl runs them: a first frame that sends a clip to a frame that stops it has
-      // stopped it before onLoadInit can send it on (Ruffle queues onLoadInit before those).
-      this.queue.run();
-      this.loads.loadsInitialized();
-      this.queue.run();
-      // onSoundComplete runs with the frame's actions, and what it queues runs with them too.
-      if (this.media.soundsCompleted()) {
-        this.queue.run();
-      }
-
-      this.loads.actionsRan();
-      this.framePictured();
-      this.timers.afterFrame(this.rate);
-      // The frame's remoting calls go, a packet for each connection.
-      this.remoting.flush();
-    } finally {
-      this.timers.end();
-    }
-  }
-
-  /**
-   * The stage is drawn once a frame's actions have run and before the
-   * timers after it fire, as a script's shape tests find it
-   * (display/picture.ts); in a movie an AS3 Loader holds, as the AS3 frame is.
-   * What its actions removed is gone by then (Flash Player 32).
-   */
-  private framePictured(): void {
-    this.removals.drop();
-    this.rt.shared.redrawAsked = false;
-    if (this.standalone) {
-      pictureDrawn(this.root.parent);
-    }
-  }
-
-  /** After a timer or an event: a handler that asked updateAfterEvent has the stage drawn, likewise. */
-  eventPictured(): void {
-    if (this.rt.shared.redrawAsked) {
-      this.rt.shared.redrawAsked = false;
-      pictureDrawn();
-    }
+  /** The next frame (frame.ts). */
+  tick(frameRate = this.frameRate): void {
+    this.frameRate = frameRate;
+    this.frames.tick();
   }
 
   /** The stage renders once a frame has run: the scroll rectangles set since take effect, as Flash's do. */
@@ -737,27 +599,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     takeScrolls(this.scrollsSet);
   }
 
-  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire. */
+  /** Between frames: what the network answered is delivered, and the timers due by the real clock fire (frame.ts). */
   idle(): void {
-    // What the events since the last pass removed is gone for what comes now (Flash Player 32).
-    this.removals.drop();
-    this.network();
-    this.lookAtTimers();
+    this.frames.idle();
   }
 
-  /** Between frames: the timers due by the real clock fire. */
+  /** Between frames: the timers due by the real clock fire (frame.ts). */
   lookAtTimers(): void {
-    if (this.halted || !this.loaded || this.rt.shared.timers.size === 0) {
-      return;
-    }
-
-    this.timers.idleStarted();
-    this.timers.begin();
-    try {
-      this.timers.between();
-    } finally {
-      this.timers.end();
-    }
+    this.frames.lookAtTimers();
   }
 
   /**
@@ -869,13 +718,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** `body` run in an activation of `d`, as `d`'s code would run (callbacks.ts). */
   inActivation(d: DisplayObject, body: (cx: avm1.Activation) => void): void {
     this.callbacks.inActivation(d, body);
-  }
-
-  /** The frame's stack empty and its registers undefined, as each frame starts in Flash. */
-  private frameStart(): void {
-    this.st.length = 0;
-    this.rt.shared.registers.fill(undefined);
-    this.timers.frameStarted();
   }
 
   /**
@@ -1015,7 +857,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** Stopped for good, or to be once its frame has run (fscommand's "quit"). */
   get stopped(): boolean {
-    return this.halted || this.stopNext;
+    return this.halted || this.frames.stopping;
   }
 
   /** LoadVars.send's page, as getURL's opens it. */
@@ -1023,56 +865,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.host.navigate?.(url, window, form);
   }
 
-  /**
-   * Between frames: what the network has answered since delivered, its
-   * callbacks run and what they queued, as Flash's come between frames.
-   */
+  /** Between frames: what the network has answered since is delivered (frame.ts). */
   network(): void {
-    // A SWF stopped for good takes nothing more: its loads and connections end.
-    if (this.halted) {
-      this.fileLifetime.abort();
-      this.net.destroy();
-      this.localConnections.destroy(this);
-      return;
-    }
-
-    if (!this.loaded) {
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      if (this.netDelivered()) {
-        this.queue.run();
-      }
-    } finally {
-      this.timers.end();
-    }
-  }
-
-  /**
-   * The network's answers since the last frame delivered, each in the
-   * root's activation as a callback runs, so that a setter or watcher it
-   * sets off that throws or runs out of time ends that one alone, and an
-   * error of the player's own goes to onUncaught and the rest go on:
-   * whether there were any.
-   */
-  private netDelivered(): boolean {
-    const ready = this.net.take();
-    const cx = this.rootActivation();
-    for (const { event } of ready) {
-      if (this.halted || cx === null) {
-        break;
-      }
-
-      try {
-        this.rt.call(cx, event);
-      } catch (error) {
-        this.onUncaught(error);
-      }
-    }
-
-    return ready.length > 0;
+    this.frames.network();
   }
 
   /** loadVariables and loadVariablesNum: the variables at `url` set on `clip` (loads.ts). */
@@ -1100,11 +895,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** unloadMovie: what `d` shows unloaded and it left empty (loads.ts). */
   unloadMovie(d: DisplayObject): void {
     this.loads.unloadMovie(d);
-  }
-
-  /** A frame's actions have run, or a button event's: what they asked of loads and unloads goes (loads.ts). */
-  actionsRan(): void {
-    this.loads.actionsRan();
   }
 
   /** Whether an AS3 Loader holds this movie, which then has no levels of its own but its root. */

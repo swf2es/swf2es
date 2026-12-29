@@ -205,7 +205,7 @@ export class Faces {
         movie.queue.enqueue(CONSTRUCT, new Queued(HALT, d));
         break;
       case "enterFrame":
-        movie.stopNextFrame();
+        movie.frames.stopNext();
         break;
     }
   }
