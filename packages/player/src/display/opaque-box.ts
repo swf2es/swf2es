@@ -255,10 +255,12 @@ function outlined(path: Path, line: Line, m: TwipsMatrix, half: number): Path {
   outlinePath(w, path, line, { ...m, tx: m.tx / TWIPS, ty: m.ty / TWIPS }, half);
   const out: number[] = [];
   let at = 0;
-  for (const command of w.commands) {
-    const end = at + 2 * pointsOf(command);
-    out.push(command, ...w.data.slice(at, end));
-    at = end;
+  for (let c = 0; c < w.commands.length; c++) {
+    const command = w.commands[c];
+    out.push(command);
+    for (let points = pointsOf(command); points > 0; points--) {
+      out.push(w.data[at++], w.data[at++]);
+    }
   }
 
   return out as Path;

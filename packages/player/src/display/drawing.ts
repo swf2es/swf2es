@@ -411,7 +411,8 @@ export class Drawing {
     this.inPath = true;
 
     let i = 0;
-    for (const command of commands) {
+    for (let c = 0; c < commands.length; c++) {
+      const command = commands[c];
       if (i + (PATH_COORDINATES[command] ?? 0) > data.length) {
         break;
       }
