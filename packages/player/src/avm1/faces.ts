@@ -3,8 +3,8 @@
 // (docs/avm1.md, "Hosting AVM1 objects"). A clip then has the clip actions
 // of its place, and its initialize events and its construction are queued,
 // as Ruffle's (https://github.com/ruffle-rs/ruffle)
-// construct_as_avm1_object has it: MIT OR
-// Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
+// construct_as_avm1_object has it: MIT OR Apache-2.0, Copyright (c)
+// 2018-2022 Ruffle LLC and Ruffle contributors.
 import { ClipEvent } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import {
