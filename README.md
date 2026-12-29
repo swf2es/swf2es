@@ -24,10 +24,6 @@ It needs Node 22.18 or later; the first run downloads Electron, about
 100 MB. Open, drop or reopen recent SWFs from its window; its
 [README](apps/desktop/README.md) has the rest.
 
-**In Chrome**, the [extension](apps/extension/README.md) plays the Flash on
-other people's websites, in place of dead Flash tags or of Ruffle. It is in
-no store yet: build it from a checkout.
-
 **Status:**
 - **ActionScript 3** is tested against avmshell with the Tamarin
   acceptance suite. The [compatibility page](https://swf2es.dev/compatibility/)
