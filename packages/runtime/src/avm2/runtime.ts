@@ -3206,9 +3206,15 @@ export class Runtime {
       return ref.cls;
     }
 
+    // Its name as a type, as avmplus finds traits (see findScript).
     const mn = qname(ref.ns, ref.name);
     mn.domain = ref.domain === this.root ? null : ref.domain;
-    let cls = this.typeNamed(mn);
+    const script = this.findScript(mn, true);
+    if (!script) {
+      throw this.error("ReferenceError", 1065, mn.errorName);
+    }
+
+    let cls: Value = this.getProperty(this.initScript(script), mn);
     if (cls === null || cls === undefined || !cls.$it) {
       cls = this.defining.get(ref.ns.uri ? `${ref.ns.uri}::${ref.name}` : ref.name);
       if (!cls) {
@@ -3273,16 +3279,6 @@ export class Runtime {
     const cls = this.getProperty(this.findDef(mn), mn);
     mn.cls = cls;
     return cls;
-  }
-
-  /** The class `mn` names as a type, as avmplus finds traits (see findScript). */
-  private typeNamed(mn: Multiname): Value {
-    const script = this.findScript(mn, true);
-    if (!script) {
-      throw this.error("ReferenceError", 1065, mn.errorName);
-    }
-
-    return this.getProperty(this.initScript(script), mn);
   }
 
   refOf(cls: AsObject): TypeRef {
