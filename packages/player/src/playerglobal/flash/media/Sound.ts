@@ -332,18 +332,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
       sound.length = mp3 ? (mp3.frames * mp3.samplesPerFrame * 1000) / mp3.rate : 0;
       sound.clip = null;
       mp3Decodes.delete(sound);
-      dispatchEvent(
-        s,
-        this as AsObject,
-        s.rt.construct(
-          s.rt.classNamed("flash.events::ProgressEvent"),
-          "progress",
-          false,
-          false,
-          n,
-          n,
-        ) as AsObject,
-      );
+      dispatchEvent(s, this as AsObject, s.progressEvent(n, n));
     }
 
     /**
@@ -442,15 +431,6 @@ export function soundNatives(s: Scripting): avm2.Natives {
       const generation = ++sound.generation;
       const abort = new AbortController();
       sound.abort = abort;
-      const progressEvent = (loaded: number, total: number): AsObject =>
-        s.rt.construct(
-          s.rt.classNamed("flash.events::ProgressEvent"),
-          "progress",
-          false,
-          false,
-          loaded,
-          total,
-        ) as AsObject;
       // Whether its response was told as it came, as Flash's: OPEN and PROGRESS of none at its
       // head, then PROGRESS at each piece (adl), bytesTotal its headers' length or 0 to the end.
       let streamed = false;
@@ -466,7 +446,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
           sound.total = total;
           dispatchEvent(s, this as AsObject, s.event("open"));
           if (sound.generation === generation) {
-            dispatchEvent(s, this as AsObject, progressEvent(0, total));
+            dispatchEvent(s, this as AsObject, s.progressEvent(0, total));
           }
         },
         data: (_chunk, loaded, total) => {
@@ -475,7 +455,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
           }
 
           sound.loaded = loaded;
-          dispatchEvent(s, this as AsObject, progressEvent(loaded, total));
+          dispatchEvent(s, this as AsObject, s.progressEvent(loaded, total));
         },
       };
       s.loads.requestBytes(
@@ -490,17 +470,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
           sound.url = url;
           if (!bytes) {
             discardPending(sound);
-            dispatchEvent(
-              s,
-              this as AsObject,
-              s.rt.construct(
-                s.rt.classNamed("flash.events::IOErrorEvent"),
-                "ioError",
-                false,
-                false,
-                s.loads.streamError(url, local),
-              ) as AsObject,
-            );
+            dispatchEvent(s, this as AsObject, s.ioErrorEvent(s.loads.streamError(url, local)));
             return;
           }
 
@@ -513,7 +483,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
               return;
             }
 
-            dispatchEvent(s, this as AsObject, progressEvent(bytes.length, bytes.length));
+            dispatchEvent(s, this as AsObject, s.progressEvent(bytes.length, bytes.length));
             if (sound.generation !== generation) {
               return;
             }
@@ -549,13 +519,7 @@ export function soundNatives(s: Scripting): avm2.Natives {
                   dispatchEvent(
                     s,
                     this as AsObject,
-                    s.rt.construct(
-                      s.rt.classNamed("flash.events::IOErrorEvent"),
-                      "ioError",
-                      false,
-                      false,
-                      s.loads.streamError(url, local),
-                    ) as AsObject,
+                    s.ioErrorEvent(s.loads.streamError(url, local)),
                   );
                 }
               });

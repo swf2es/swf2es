@@ -377,9 +377,30 @@ function operation(w: Writer, op: PbjKernel["operations"][number]): void {
   }
 }
 
-/** The comparisons' results go to i0's first lanes, whatever their destination. */
-function compareInto(w: Writer, k: number): string {
-  return `${w.register(true, 0)}.${LANES[k]}`;
+/** A comparison, of floats and of ints alike: its results go to i0's first lanes, whatever its destination. */
+function compare(w: Writer, o: PbjCompute): void {
+  const n = o.dst.size;
+  const d = (k: number) => w.at(o.dst, k);
+  const s = (k: number) => w.at(o.src, k);
+  const into = (k: number) => `${w.register(true, 0)}.${LANES[k]}`;
+  switch (o.op) {
+    case PbjOp.equal:
+      // adl compares scalars alone: of vectors, equal is false and notEqual true.
+      w.emit(`${into(0)} = ${n === 1 ? `${d(0)} == ${s(0)} ? 1 : 0` : "0"};`);
+      return;
+    case PbjOp.notEqual:
+      w.emit(`${into(0)} = ${n === 1 ? `${d(0)} == ${s(0)} ? 0 : 1` : "1"};`);
+      return;
+    case PbjOp.lessThan:
+    case PbjOp.lessThanEqual:
+    case PbjOp.vectorEqual:
+    case PbjOp.vectorNotEqual: {
+      const test = { 42: "<", 43: "<=", 59: "==", 60: "!=" }[o.op] as string;
+      for (let k = 0; k < n; k++) {
+        w.emit(`${into(k)} = ${d(k)} ${test} ${s(k)} ? 1 : 0;`);
+      }
+    }
+  }
 }
 
 function floatOp(w: Writer, o: PbjCompute): void {
@@ -428,23 +449,13 @@ function floatOp(w: Writer, o: PbjCompute): void {
       each((a, b) => `${a} < ${b} ? 0.0 : 1.0`);
       return;
     case PbjOp.equal:
-      // adl compares scalars alone: of vectors, equal is false and notEqual true.
-      w.emit(`${compareInto(w, 0)} = ${n === 1 ? `${d(0)} == ${s(0)} ? 1 : 0` : "0"};`);
-      return;
     case PbjOp.notEqual:
-      w.emit(`${compareInto(w, 0)} = ${n === 1 ? `${d(0)} == ${s(0)} ? 0 : 1` : "1"};`);
-      return;
     case PbjOp.lessThan:
     case PbjOp.lessThanEqual:
     case PbjOp.vectorEqual:
-    case PbjOp.vectorNotEqual: {
-      const test = { 42: "<", 43: "<=", 59: "==", 60: "!=" }[o.op] as string;
-      for (let k = 0; k < n; k++) {
-        w.emit(`${compareInto(w, k)} = ${d(k)} ${test} ${s(k)} ? 1 : 0;`);
-      }
-
+    case PbjOp.vectorNotEqual:
+      compare(w, o);
       return;
-    }
 
     case PbjOp.dot:
     case PbjOp.distance:
@@ -597,22 +608,13 @@ function intOp(w: Writer, o: PbjCompute): void {
       each((_, b) => b);
       return;
     case PbjOp.equal:
-      w.emit(`${compareInto(w, 0)} = ${n === 1 ? `${d(0)} == ${s(0)} ? 1 : 0` : "0"};`);
-      return;
     case PbjOp.notEqual:
-      w.emit(`${compareInto(w, 0)} = ${n === 1 ? `${d(0)} == ${s(0)} ? 0 : 1` : "1"};`);
-      return;
     case PbjOp.lessThan:
     case PbjOp.lessThanEqual:
     case PbjOp.vectorEqual:
-    case PbjOp.vectorNotEqual: {
-      const test = { 42: "<", 43: "<=", 59: "==", 60: "!=" }[o.op] as string;
-      for (let k = 0; k < n; k++) {
-        w.emit(`${compareInto(w, k)} = ${d(k)} ${test} ${s(k)} ? 1 : 0;`);
-      }
-
+    case PbjOp.vectorNotEqual:
+      compare(w, o);
       return;
-    }
 
     // The logical operations are bitwise, as adl does them.
     case PbjOp.logicalNot:

@@ -15,7 +15,7 @@ import {
   scriptWork,
 } from "./displayobject.js";
 import { sameLinear } from "./geometry.js";
-import { construct, displayFor } from "./instantiate.js";
+import { construct, displayFor, isDisplayCharacter } from "./instantiate.js";
 import {
   ACTIONS,
   EMPTY_STORE,
@@ -540,13 +540,7 @@ export class MovieClip extends Container {
         }
       }
 
-      if (
-        !character ||
-        character.type === "binary" ||
-        character.type === "font" ||
-        character.type === "fontCff" ||
-        character.type === "sound"
-      ) {
+      if (!isDisplayCharacter(character)) {
         existing?.applyPlace(places, place);
         continue;
       }
@@ -867,13 +861,7 @@ export class MovieClip extends Container {
       }
 
       const character = id < 0 ? null : this.library.characters.get(id);
-      if (
-        !character ||
-        character.type === "binary" ||
-        character.type === "font" ||
-        character.type === "fontCff" ||
-        character.type === "sound"
-      ) {
+      if (!isDisplayCharacter(character)) {
         existing?.applyPlace(scratch, place);
         continue;
       }
@@ -1188,17 +1176,6 @@ function namesOf(importer: Library, id: number, named: boolean, depth = 0): numb
   }
 
   return count;
-}
-
-/** Whether a place of `character` makes a display object: data, a font or a sound, none. */
-function isDisplayCharacter(character: Character | undefined): character is DisplayCharacter {
-  return (
-    !!character &&
-    character.type !== "binary" &&
-    character.type !== "font" &&
-    character.type !== "fontCff" &&
-    character.type !== "sound"
-  );
 }
 
 /** The timeline depth AVM1's depths count from: a script's depths are from it, the timeline's below it. */

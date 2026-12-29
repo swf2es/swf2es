@@ -248,17 +248,18 @@ listeners are gone, including after an attachment failure.
 Web teardown disposes the display-list scene before the renderer so cached font
 measurements cannot retain the scene through text style listeners.
 A page that turns Stage3D off reports Context3D unavailable. The
-desktop configures its own factory; its View menu turns Stage3D off and on,
-saved as `stage3DChoice` in settings.json only once chosen (the opt-in's old
-`stage3D` key was saved with every setting, so its `false` is ignored).
-Changing it reloads the page and current movie. The desktop configures a
-loader, `{ load }`, rather than a factory: the session asks for it through the
-host's optional `ready()`, which the player awaits before creating a context
-(Flash delivers `context3DCreate` later anyway), so the backend is imported at
-a SWF's first `requestContext3D` and never for a SWF that does not ask. A
-failed load gives that SWF's requests #3702. The web session's own module is
-imported alongside codegen and the libraries. The desktop's surface factory inherits the backend's
-independent per-type resource counts and AIR-backed buffer/texture byte limits.
+desktop plays with the built-in backend too; its View menu turns Stage3D off
+and on, saved as `stage3DChoice` in settings.json only once chosen (the
+opt-in's old `stage3D` key was saved with every setting, so its `false` is
+ignored). Changing it reloads the page and current movie. The built-in backend
+is a loader, `{ load }`, rather than a factory: the session asks for it through
+the host's optional `ready()`, which the player awaits before creating a
+context (Flash delivers `context3DCreate` later anyway), so the backend is
+imported at a SWF's first `requestContext3D` and never for a SWF that does not
+ask. A failed load gives that SWF's requests #3702. The web session's own
+module is imported alongside codegen and the libraries. The built-in surface
+factory inherits the backend's independent per-type resource counts and
+AIR-backed buffer/texture byte limits.
 Composition, AS3 Stage layout, loss/recovery and teardown use the web host.
 The demo site's player and its scripting playground turn Stage3D on by default
 with `stage3D: true`, beside Sharp Bitmaps and Smooth Animation, the three

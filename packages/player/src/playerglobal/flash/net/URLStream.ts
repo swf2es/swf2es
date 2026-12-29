@@ -17,16 +17,16 @@
 // open refuses to be read (#2029), one with nothing left is at its end
 // (#2030). Its endian and encoding are the stream's own, kept throughout.
 import { avm2 } from "@swf2es/runtime";
-import type { As3, As3Classes } from "../../../as3/types.js";
+import type { As3 } from "../../../as3/types.js";
 import { dispatchEvent, heard } from "../../../scripting/events.js";
 import type { BytesProgress } from "../../../scripting/loads.js";
 import type { Scripting } from "../../../scripting.js";
+import { type ByteArrayMethod, registerDataInput } from "../utils/data-streams.js";
 import { requestGiven } from "./URLRequest.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
 type ByteArray = As3<"flash.utils::ByteArray">;
-type ByteArrayMethod = avm2.MethodName<As3Classes["flash.utils::ByteArray"]>;
 
 export function urlStreamNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
@@ -37,7 +37,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
       throw s.rt.error("flash.errors::IOError", 2029);
     }
   };
-  // The arguments go to the buffer's method as the stream's were given, which it checks.
   const read = (stream: AsObject, method: ByteArrayMethod, ...args: Value[]): Value => {
     requireOpen(stream);
     return s.rt.callProp(bufferOf(stream) as ByteArray, method, ...(args as never));
@@ -51,16 +50,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
       avm2.bytesOf(s.rt, stream.$buffer).clear();
     }
   };
-
-  const progressEvent = (loaded: number, total: number): AsObject =>
-    s.rt.construct(
-      s.rt.classNamed("flash.events::ProgressEvent"),
-      "progress",
-      false,
-      false,
-      loaded,
-      total,
-    ) as AsObject;
 
   class URLStreamNatives {
     declare $buffer: AsObject | undefined;
@@ -105,7 +94,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
           buffer.position = buffer.length;
           buffer.write(chunk);
           buffer.position = at;
-          dispatchEvent(s, this, progressEvent(loaded, total));
+          dispatchEvent(s, this, s.progressEvent(loaded, total));
         },
       };
       s.loads.requestBytes(
@@ -137,18 +126,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
               return;
             }
 
-            dispatchEvent(
-              s,
-              this,
-              s.rt.construct(
-                s.rt.classNamed("flash.events::IOErrorEvent"),
-                "ioError",
-                false,
-                false,
-                s.loads.streamError(url, local),
-                2032,
-              ) as AsObject,
-            );
+            dispatchEvent(s, this, s.ioErrorEvent(s.loads.streamError(url, local), 2032));
             return;
           }
 
@@ -172,7 +150,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
 
           // An AIR application hears of no progress where no bytes came (adl, AIR 51.3).
           if ((!streamed || bytes.length === 0) && (bytes.length > 0 || !s.air)) {
-            dispatchEvent(s, this, progressEvent(bytes.length, bytes.length));
+            dispatchEvent(s, this, s.progressEvent(bytes.length, bytes.length));
             if (this.$generation !== generation) {
               return;
             }
@@ -187,14 +165,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
             s,
             this,
             error && !errorsComplete
-              ? (s.rt.construct(
-                  s.rt.classNamed("flash.events::IOErrorEvent"),
-                  "ioError",
-                  false,
-                  false,
-                  s.loads.streamError(url, local),
-                  2032,
-                ) as AsObject)
+              ? s.ioErrorEvent(s.loads.streamError(url, local), 2032)
               : s.event("complete"),
           );
         },
@@ -221,52 +192,12 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
       stop(this);
     }
 
-    readBytes(bytes: Value, offset: Value = 0, length: Value = 0): void {
-      read(this, "readBytes", bytes, offset, length);
-    }
-
-    readBoolean(): Value {
-      return read(this, "readBoolean");
-    }
-    readByte(): Value {
-      return read(this, "readByte");
-    }
-    readUnsignedByte(): Value {
-      return read(this, "readUnsignedByte");
-    }
-    readShort(): Value {
-      return read(this, "readShort");
-    }
-    readUnsignedShort(): Value {
-      return read(this, "readUnsignedShort");
-    }
-    readInt(): Value {
-      return read(this, "readInt");
-    }
-    readUnsignedInt(): Value {
-      return read(this, "readUnsignedInt");
-    }
-    readFloat(): Value {
-      return read(this, "readFloat");
-    }
-    readDouble(): Value {
-      return read(this, "readDouble");
-    }
-    readUTF(): Value {
-      return read(this, "readUTF");
-    }
-    readUTFBytes(length: Value): Value {
-      return read(this, "readUTFBytes", length);
-    }
     readMultiByte(length: Value, charset: Value): Value {
       if (charset === null || charset === undefined) {
         throw s.rt.error("TypeError", 2007, "charSet");
       }
 
       return read(this, "readMultiByte", length, charset);
-    }
-    readObject(): Value {
-      return read(this, "readObject");
     }
 
     get objectEncoding(): Value {
@@ -304,5 +235,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
   }
 
   avm2.registerNativeClass(natives, "flash.net::URLStream", URLStreamNatives);
+  registerDataInput(natives, "flash.net::URLStream", read);
   return natives;
 }

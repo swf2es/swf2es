@@ -21,7 +21,7 @@ import {
   pickWork,
   scriptWork,
 } from "./displayobject.js";
-import { displayFor } from "./instantiate.js";
+import { displayFor, isDisplayCharacter } from "./instantiate.js";
 import { Places } from "./places.js";
 import type { ButtonCharacter, DisplayCharacter, Library } from "./timeline.js";
 
@@ -385,13 +385,7 @@ export class ButtonObject extends Container {
     for (let i = 0; i < records.length; i++) {
       const record = records[i];
       const c = record.states & flag ? library.characters.get(record.character) : undefined;
-      if (
-        !c ||
-        c.type === "binary" ||
-        c.type === "font" ||
-        c.type === "fontCff" ||
-        c.type === "sound"
-      ) {
+      if (!isDisplayCharacter(c)) {
         continue;
       }
 
@@ -454,13 +448,7 @@ export function buttonStates(
   for (let i = 0; i < character.records.length; i++) {
     const record = character.records[i];
     const c = library.characters.get(record.character);
-    if (
-      !c ||
-      c.type === "binary" ||
-      c.type === "font" ||
-      c.type === "fontCff" ||
-      c.type === "sound"
-    ) {
+    if (!isDisplayCharacter(c)) {
       continue;
     }
 

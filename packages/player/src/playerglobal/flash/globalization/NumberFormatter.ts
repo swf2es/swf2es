@@ -6,19 +6,18 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 import {
-  availableLocales,
   ILLEGAL_ARGUMENT_ERROR,
   INVALID_ATTR_VALUE,
   type Locale,
   NO_ERROR,
   nonNull,
   PARSE_ERROR,
+  registerLocaleNatives,
   resolveLocale,
   UNSUPPORTED_ERROR,
 } from "./locale.js";
 
 type AsObject = avm2.AsObject;
-type Value = avm2.Value;
 
 // NumberFormatter's negativeNumberFormat: where the negative symbol goes, "n" the number.
 const NEGATIVE_NUMBER = ["(n)", "-n", "- n", "n-", "n -"];
@@ -427,38 +426,20 @@ function skipSpaces(text: string, i: number, step: 1 | -1): number {
   return i;
 }
 
-export function numberFormatterNatives(s: Scripting): avm2.Natives {
-  const natives: avm2.Natives = {};
-  const settings = (o: NumberFormatterNatives) => o.$settings;
-  const format = (o: NumberFormatterNatives, value: number) => {
-    const f = settings(o);
-    return f.format(value, (negative) => (negative ? NEGATIVE_NUMBER[f.negativeFormat] : "n"));
-  };
+/**
+ * The natives of the class `qualified` that NumberFormatter and
+ * CurrencyFormatter have alike: its locale's, and the settings of its
+ * numbers. It keeps NumberSettings.
+ */
+export function registerNumberSettings(
+  natives: avm2.Natives,
+  qualified: string,
+  s: Scripting,
+): void {
+  const settings = (o: NumberSettingsNatives) => o.$settings;
 
-  class NumberFormatterNatives {
+  class NumberSettingsNatives {
     declare $settings: NumberSettings;
-
-    static getAvailableLocaleIDNames(): Value {
-      return availableLocales(s);
-    }
-
-    "flash.globalization:NumberFormatter::ctor"(name: string | null): void {
-      this.$settings = new NumberSettings(
-        resolveLocale(s, nonNull(s, name, "requestedLocaleIDName")),
-      );
-    }
-
-    get lastOperationStatus(): string {
-      return settings(this).status;
-    }
-
-    get requestedLocaleIDName(): string {
-      return settings(this).locale.requested;
-    }
-
-    get actualLocaleIDName(): string {
-      return settings(this).locale.actual;
-    }
 
     get fractionalDigits(): number {
       return settings(this).fractionalDigits;
@@ -518,14 +499,6 @@ export function numberFormatterNatives(s: Scripting): avm2.Natives {
       settings(this).status = UNSUPPORTED_ERROR;
     }
 
-    get negativeNumberFormat(): number {
-      return settings(this).negativeFormat;
-    }
-
-    set negativeNumberFormat(n: number) {
-      settings(this).setNegativeFormat(n);
-    }
-
     get leadingZero(): boolean {
       return settings(this).leadingZero;
     }
@@ -540,6 +513,36 @@ export function numberFormatterNatives(s: Scripting): avm2.Natives {
 
     set trailingZeros(v: boolean) {
       settings(this).set("trailingZeros", v);
+    }
+  }
+
+  registerLocaleNatives(natives, qualified, s);
+  avm2.registerNativeClass(natives, qualified, NumberSettingsNatives);
+}
+
+export function numberFormatterNatives(s: Scripting): avm2.Natives {
+  const natives: avm2.Natives = {};
+  const settings = (o: NumberFormatterNatives) => o.$settings;
+  const format = (o: NumberFormatterNatives, value: number) => {
+    const f = settings(o);
+    return f.format(value, (negative) => (negative ? NEGATIVE_NUMBER[f.negativeFormat] : "n"));
+  };
+
+  class NumberFormatterNatives {
+    declare $settings: NumberSettings;
+
+    "flash.globalization:NumberFormatter::ctor"(name: string | null): void {
+      this.$settings = new NumberSettings(
+        resolveLocale(s, nonNull(s, name, "requestedLocaleIDName")),
+      );
+    }
+
+    get negativeNumberFormat(): number {
+      return settings(this).negativeFormat;
+    }
+
+    set negativeNumberFormat(n: number) {
+      settings(this).setNegativeFormat(n);
     }
 
     formatInt(value: number): string {
@@ -570,5 +573,6 @@ export function numberFormatterNatives(s: Scripting): avm2.Natives {
   }
 
   avm2.registerNativeClass(natives, "flash.globalization::NumberFormatter", NumberFormatterNatives);
+  registerNumberSettings(natives, "flash.globalization::NumberFormatter", s);
   return natives;
 }

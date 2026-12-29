@@ -18,16 +18,20 @@
 // stream has open to write (IOError 3013), which macOS' does not; nor
 // does this.
 import { avm2 } from "@swf2es/runtime";
-import type { As3, As3Classes } from "../../../as3/types.js";
+import type { As3 } from "../../../as3/types.js";
 import { dispatchEvent } from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
+import {
+  type ByteArrayMethod,
+  registerDataInput,
+  registerDataOutput,
+} from "../utils/data-streams.js";
 import { fileLocation } from "./File.js";
 import { ioErrorEvent, openRefusal, refuseApp, writeFile } from "./writes.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
 type ByteArray = As3<"flash.utils::ByteArray">;
-type ByteArrayMethod = avm2.MethodName<As3Classes["flash.utils::ByteArray"]>;
 
 /** How much of an asynchronously opened file a frame hands over, as adl's reads do. */
 const CHUNK = 40960;
@@ -56,7 +60,6 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
     const buffer = opened(stream);
     return stream.$mode === "read" ? notOpen() : buffer;
   };
-  // The arguments go to the buffer's method as the stream's were given, which it checks.
   const read = (stream: FileStreamNatives, method: ByteArrayMethod, ...args: Value[]): Value =>
     s.rt.callProp(reading(stream) as ByteArray, method, ...(args as never));
   const write = (stream: FileStreamNatives, method: ByteArrayMethod, ...args: Value[]): void => {
@@ -256,17 +259,7 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
       const end = Math.min(loaded + CHUNK, bytes.length);
       merge(stream, bytes.subarray(loaded, end), loaded);
       loaded = end;
-      event(
-        stream,
-        s.rt.construct(
-          s.rt.classNamed("flash.events::ProgressEvent"),
-          "progress",
-          false,
-          false,
-          loaded,
-          bytes.length,
-        ) as AsObject,
-      );
+      event(stream, s.progressEvent(loaded, bytes.length));
       if (!current()) {
         return;
       }
@@ -472,87 +465,13 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
         : value;
     }
 
-    readBytes(bytes: Value, offset: Value = 0, length: Value = 0): void {
-      read(this, "readBytes", bytes, offset, length);
-    }
-    readBoolean(): Value {
-      return read(this, "readBoolean");
-    }
-    readByte(): Value {
-      return read(this, "readByte");
-    }
-    readUnsignedByte(): Value {
-      return read(this, "readUnsignedByte");
-    }
-    readShort(): Value {
-      return read(this, "readShort");
-    }
-    readUnsignedShort(): Value {
-      return read(this, "readUnsignedShort");
-    }
-    readInt(): Value {
-      return read(this, "readInt");
-    }
-    readUnsignedInt(): Value {
-      return read(this, "readUnsignedInt");
-    }
-    readFloat(): Value {
-      return read(this, "readFloat");
-    }
-    readDouble(): Value {
-      return read(this, "readDouble");
-    }
-    readUTF(): Value {
-      return read(this, "readUTF");
-    }
-    readUTFBytes(length: Value): Value {
-      return read(this, "readUTFBytes", length);
-    }
     readMultiByte(length: Value, charset: Value): Value {
       return read(this, "readMultiByte", length, charset);
-    }
-    readObject(): Value {
-      return read(this, "readObject");
-    }
-
-    writeBoolean(...args: Value[]): void {
-      write(this, "writeBoolean", ...args);
-    }
-    writeByte(...args: Value[]): void {
-      write(this, "writeByte", ...args);
-    }
-    writeBytes(...args: Value[]): void {
-      write(this, "writeBytes", ...args);
-    }
-    writeDouble(...args: Value[]): void {
-      write(this, "writeDouble", ...args);
-    }
-    writeFloat(...args: Value[]): void {
-      write(this, "writeFloat", ...args);
-    }
-    writeInt(...args: Value[]): void {
-      write(this, "writeInt", ...args);
-    }
-    writeMultiByte(...args: Value[]): void {
-      write(this, "writeMultiByte", ...args);
-    }
-    writeObject(...args: Value[]): void {
-      write(this, "writeObject", ...args);
-    }
-    writeShort(...args: Value[]): void {
-      write(this, "writeShort", ...args);
-    }
-    writeUnsignedInt(...args: Value[]): void {
-      write(this, "writeUnsignedInt", ...args);
-    }
-    writeUTF(...args: Value[]): void {
-      write(this, "writeUTF", ...args);
-    }
-    writeUTFBytes(...args: Value[]): void {
-      write(this, "writeUTFBytes", ...args);
     }
   }
 
   avm2.registerNativeClass(natives, "flash.filesystem::FileStream", FileStreamNatives);
+  registerDataInput(natives, "flash.filesystem::FileStream", read);
+  registerDataOutput(natives, "flash.filesystem::FileStream", write);
   return natives;
 }

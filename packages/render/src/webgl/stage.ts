@@ -1,5 +1,4 @@
 import type { GlState } from "@swf2es/context3d/device";
-import { LAYER_UNIT } from "./programs.js";
 import {
   fittingSamples,
   LAYER_IDLE_FRAMES,
@@ -26,7 +25,7 @@ export class Stage {
    * not be resolved onto (present), made as first needed.
    */
   private stageMsaa: Multisampled | null = null;
-  private stageResolved: { framebuffer: WebGLFramebuffer; texture: WebGLTexture } | null = null;
+  private stageResolved: Layer | null = null;
   /**
    * Whether the driver resolves the stage straight onto a canvas with alpha, found as it first does
    * (present): null till then. SwiftShader refuses it.
@@ -81,34 +80,12 @@ export class Stage {
       }
     }
 
-    const resolved = this.resolveTarget(width, height);
+    this.stageResolved ??= this.pool.makeLayer(width, height);
+    const resolved = this.stageResolved;
     this.state.bindFramebuffer(msaa.framebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved.framebuffer);
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     this.toCanvas(resolved.framebuffer, width, height, false);
-  }
-
-  /** The texture the stage resolves into before the canvas (present), made as first needed. */
-  private resolveTarget(
-    width: number,
-    height: number,
-  ): { framebuffer: WebGLFramebuffer; texture: WebGLTexture } {
-    if (this.stageResolved) {
-      return this.stageResolved;
-    }
-
-    const gl = this.gl;
-    const texture = gl.createTexture() as WebGLTexture;
-    this.state.bindTexture(LAYER_UNIT, texture);
-    this.state.activeTexture(LAYER_UNIT);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    const framebuffer = gl.createFramebuffer() as WebGLFramebuffer;
-    this.state.bindFramebuffer(framebuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-    this.stageResolved = { framebuffer, texture };
-    return this.stageResolved;
   }
 
   /**
@@ -181,16 +158,13 @@ export class Stage {
 
   /** The stage's multisampled buffers and their resolve let go of, as samples or size change. */
   dropStageBuffers(): void {
-    const gl = this.gl;
     if (this.stageMsaa) {
       this.pool.deleteMultisampled(this.stageMsaa);
       this.stageMsaa = null;
     }
 
     if (this.stageResolved) {
-      this.state.dropTexture(this.stageResolved.texture);
-      gl.deleteTexture(this.stageResolved.texture);
-      gl.deleteFramebuffer(this.stageResolved.framebuffer);
+      this.pool.deleteLayer(this.stageResolved);
       this.stageResolved = null;
     }
   }

@@ -13,20 +13,7 @@ export function stage3DNatives(s: Scripting): avm2.Natives {
   const natives: avm2.Natives = {};
 
   const unavailable = (target: AsObject): void => {
-    s.loads.deferHostEvent(() =>
-      dispatchEvent(
-        s,
-        target,
-        s.rt.construct(
-          s.rt.classNamed("flash.events::ErrorEvent"),
-          "error",
-          false,
-          false,
-          "Error #3702: Context3D not available.",
-          3702,
-        ) as AsObject,
-      ),
-    );
+    s.loads.deferHostEvent(() => dispatchEvent(s, target, s.errorEvent(3702)));
   };
 
   /** A position within -8192 to 8191; else ArgumentError 2006, as the corpus's `stage3d_x_y` has Flash's. */

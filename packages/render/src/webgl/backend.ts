@@ -1301,8 +1301,7 @@ export class WebGLBackend implements Backend {
     }
 
     try {
-      this.planeInto(
-        keep,
+      const layer = this.drawSampled(
         commands,
         scene,
         rows,
@@ -1315,44 +1314,14 @@ export class WebGLBackend implements Backend {
         height,
         samples,
       );
+      // A halving pass can reuse a larger texture. The mesh program filters
+      // within the bitmap's bounds, independently of the pool's previous user.
+      layer.width = width;
+      layer.height = height;
+      this.pool.keep(keep, layer);
     } catch (e) {
       this.gaveUp(e);
     }
-  }
-
-  /** drawPlane's drawing, what throws thrown on. */
-  private planeInto(
-    keep: number,
-    commands: Commands,
-    scene: SceneList,
-    rows: Rows,
-    geometries: Geometries,
-    textures: Textures,
-    filters: Filters,
-    keeps: Keeps,
-    target: Target,
-    width: number,
-    height: number,
-    samples: number,
-  ): void {
-    const layer = this.drawSampled(
-      commands,
-      scene,
-      rows,
-      geometries,
-      textures,
-      filters,
-      keeps,
-      target,
-      width,
-      height,
-      samples,
-    );
-    // A halving pass can reuse a larger texture. The mesh program filters
-    // within the bitmap's bounds, independently of the pool's previous user.
-    layer.width = width;
-    layer.height = height;
-    this.pool.keep(keep, layer);
   }
 
   /**

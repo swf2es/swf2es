@@ -5,15 +5,13 @@
 import { avm2 } from "@swf2es/runtime";
 import type { Scripting } from "../../../scripting.js";
 import {
-  availableLocales,
   type Locale,
   NO_ERROR,
   nonNull,
+  registerLocaleNatives,
   resolveLocale,
   UNSUPPORTED_ERROR,
 } from "./locale.js";
-
-type Value = avm2.Value;
 
 type Option =
   | "ignoreCase"
@@ -118,10 +116,6 @@ export function collatorNatives(s: Scripting): avm2.Natives {
   class CollatorNatives {
     declare $settings: CollatorSettings;
 
-    static getAvailableLocaleIDNames(): Value {
-      return availableLocales(s);
-    }
-
     "flash.globalization:Collator::ctor"(name: string | null, mode: string | null): void {
       const locale = resolveLocale(s, nonNull(s, name, "requestedLocaleIDName"));
       if (nonNull(s, mode, "initialMode") !== "sorting" && mode !== "matching") {
@@ -129,18 +123,6 @@ export function collatorNatives(s: Scripting): avm2.Natives {
       }
 
       this.$settings = new CollatorSettings(locale, mode === "matching");
-    }
-
-    get lastOperationStatus(): string {
-      return settings(this).status;
-    }
-
-    get requestedLocaleIDName(): string {
-      return settings(this).locale.requested;
-    }
-
-    get actualLocaleIDName(): string {
-      return settings(this).locale.actual;
     }
 
     get ignoreCase(): boolean {
@@ -201,5 +183,6 @@ export function collatorNatives(s: Scripting): avm2.Natives {
   }
 
   avm2.registerNativeClass(natives, "flash.globalization::Collator", CollatorNatives);
+  registerLocaleNatives(natives, "flash.globalization::Collator", s);
   return natives;
 }

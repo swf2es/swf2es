@@ -241,8 +241,8 @@ export function numberToExponential(n: number, digits: number): string {
   return convertDoubleToString(n, DTOSTR_EXPONENTIAL, digits);
 }
 
-// Math, and Number's copies of it.
-for (const name of [
+/** Math's functions of one number, which Number and AIR's float have too. */
+export const MATH_OF_ONE = [
   "abs",
   "acos",
   "asin",
@@ -255,7 +255,10 @@ for (const name of [
   "sin",
   "sqrt",
   "tan",
-]) {
+];
+
+// Math, and Number's copies of it.
+for (const name of MATH_OF_ONE) {
   const f = (Math as unknown as Record<string, (x: number) => number>)[name];
   const native = (rt: Runtime) => (x: Value) => f(rt.toNumber(x));
   numberNatives[`Math.${name}`] = native;

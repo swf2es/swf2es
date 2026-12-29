@@ -29,9 +29,6 @@ importers:
       '@swf2es/codegen':
         specifier: workspace:*
         version: link:../../packages/codegen
-      '@swf2es/context3d':
-        specifier: workspace:*
-        version: link:../../packages/context3d
       '@swf2es/format':
         specifier: workspace:*
         version: link:../../packages/format

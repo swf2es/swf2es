@@ -2,10 +2,10 @@
 // but its own directory, which its package holds (air.ts). They are held
 // in memory, kept in the browser's IndexedDB by the application's id where
 // the page can keep them, and read back from there when it plays again, as
-// an installed application finds its storage. The elements that play one
-// application at once share its files.
+// an installed application finds its storage (air-records.ts). The elements
+// that play one application at once share its files.
 import type { FileStat } from "@swf2es/player";
-import { log } from "./logging.js";
+import { AirRecords, type RecordStore, SharedByApplication } from "./air-records.js";
 
 interface Node {
   directory: boolean;
@@ -14,16 +14,17 @@ interface Node {
   created: number;
 }
 
-/** A node as IndexedDB keeps it, by its application's id and its path. */
+/** A node as IndexedDB keeps it, with its application's id. */
 interface Stored extends Node {
-  id: string;
   path: string;
 }
 
-const DATABASE = "swf2es-air";
-const VERSION = 1;
-const FILES = "files";
-const BY_ID = "id";
+const STORE: RecordStore = {
+  database: "swf2es-air",
+  store: "files",
+  key: "path",
+  called: "files",
+};
 const EMPTY = new Uint8Array(0);
 
 /**
@@ -33,13 +34,7 @@ const EMPTY = new Uint8Array(0);
  */
 export class AirFiles {
   readonly #nodes = new Map<string, Node>();
-  /** The paths changed since IndexedDB last had them. */
-  readonly #dirty = new Set<string>();
-  readonly #database: Promise<IDBDatabase | null>;
-  readonly #id: string;
-  /** The last save, which the next one follows. */
-  #saving: Promise<void> = Promise.resolve();
-  #scheduled = false;
+  readonly #records: AirRecords<Stored>;
   /** Resolves once what IndexedDB kept is read, or there is nothing to read. */
   readonly ready: Promise<void>;
 
@@ -54,7 +49,6 @@ export class AirFiles {
     indexedDB: IDBFactory | null,
     after: Promise<void> = Promise.resolve(),
   ) {
-    this.#id = id;
     const now = Date.now();
     for (const directory of directories) {
       for (const path of ancestors(directory)) {
@@ -62,22 +56,13 @@ export class AirFiles {
       }
     }
 
-    this.#database = indexedDB
-      ? after.then(() => open(indexedDB)).catch(() => null)
-      : Promise.resolve(null);
-    this.ready = this.#database.then(async (db) => {
-      if (!db) {
-        return;
-      }
-
-      try {
-        const index = db.transaction(FILES).objectStore(FILES).index(BY_ID);
-        for (const stored of await request<Stored[]>(index.getAll(id))) {
-          const { directory, bytes, modified, created } = stored;
-          this.#nodes.set(stored.path, { directory, bytes, modified, created });
-        }
-      } catch {
-        // What could not be read is not there.
+    this.#records = new AirRecords(STORE, id, indexedDB, after, (path) => {
+      const node = this.#nodes.get(path);
+      return node && { path, ...node };
+    });
+    this.ready = this.#records.read().then((kept) => {
+      for (const { path, directory, bytes, modified, created } of kept) {
+        this.#nodes.set(path, { directory, bytes, modified, created });
       }
     });
   }
@@ -138,7 +123,7 @@ export class AirFiles {
       modified: now,
       created: node?.created ?? now,
     });
-    this.#changed(path);
+    this.#records.changed(path);
     return true;
   }
 
@@ -154,7 +139,7 @@ export class AirFiles {
 
     for (const key of this.#under(path)) {
       this.#nodes.delete(key);
-      this.#changed(key);
+      this.#records.changed(key);
     }
 
     return true;
@@ -176,8 +161,8 @@ export class AirFiles {
       const moved = to + key.slice(from.length);
       this.#nodes.set(moved, this.#nodes.get(key) as Node);
       this.#nodes.delete(key);
-      this.#changed(key);
-      this.#changed(moved);
+      this.#records.changed(key);
+      this.#records.changed(moved);
     }
 
     return true;
@@ -185,11 +170,7 @@ export class AirFiles {
 
   /** Lets go of the database once what was written is saved: resolves then. */
   close(): Promise<void> {
-    // After the turn's changes join the saves.
-    return new Promise<void>((resolve) => setTimeout(resolve, 0))
-      .then(() => this.#saving)
-      .then(() => this.#database)
-      .then((db) => db?.close());
+    return this.#records.close();
   }
 
   /** `path` and what is under it. */
@@ -209,59 +190,15 @@ export class AirFiles {
     for (const p of chain) {
       if (!this.#nodes.has(p)) {
         this.#nodes.set(p, { directory: true, bytes: EMPTY, modified: now, created: now });
-        this.#changed(p);
+        this.#records.changed(p);
       }
     }
 
     return true;
   }
-
-  /** Marks `path` for IndexedDB, which gets the changes of a turn together. */
-  #changed(path: string): void {
-    this.#dirty.add(path);
-    if (this.#scheduled) {
-      return;
-    }
-
-    this.#scheduled = true;
-    setTimeout(() => {
-      this.#scheduled = false;
-      const paths = [...this.#dirty];
-      this.#dirty.clear();
-      this.#saving = this.#saving.then(() => this.#save(paths));
-    }, 0);
-  }
-
-  async #save(paths: string[]): Promise<void> {
-    const db = await this.#database;
-    if (!db) {
-      return;
-    }
-
-    try {
-      const tx = db.transaction(FILES, "readwrite");
-      const store = tx.objectStore(FILES);
-      for (const path of paths) {
-        const node = this.#nodes.get(path);
-        if (node) {
-          store.put({ id: this.#id, path, ...node } satisfies Stored);
-        } else {
-          store.delete([this.#id, path]);
-        }
-      }
-
-      await done(tx);
-    } catch (e) {
-      // A quota, say: the files are still in memory while the page plays.
-      log("warn", `swf2es: the AIR application's files could not be kept: ${e}`);
-    }
-  }
 }
 
-/** Shared files by application id, with how many elements play each. */
-const shared = new Map<string, { files: AirFiles; users: number }>();
-/** By application id, the last files let go of, until what they wrote is saved. */
-const closing = new Map<string, Promise<void>>();
+const shared = new SharedByApplication<AirFiles>();
 
 /**
  * The files of the application `id` for an element to play it with, with
@@ -279,36 +216,11 @@ export function airFiles(
     return { files: new AirFiles(id, directories, null), release: () => {} };
   }
 
-  let entry = shared.get(id);
-  if (!entry) {
-    entry = { files: new AirFiles(id, directories, indexedDB, closing.get(id)), users: 0 };
-    shared.set(id, entry);
-  }
-
-  entry.users++;
-  const held = entry;
-  let released = false;
-  return {
-    files: held.files,
-    release: () => {
-      if (released) {
-        return;
-      }
-
-      released = true;
-      held.users--;
-      if (held.users === 0 && shared.get(id) === held) {
-        shared.delete(id);
-        const closed = held.files.close();
-        closing.set(id, closed);
-        void closed.then(() => {
-          if (closing.get(id) === closed) {
-            closing.delete(id);
-          }
-        });
-      }
-    },
-  };
+  const { value: files, release } = shared.take(
+    id,
+    (after) => new AirFiles(id, directories, indexedDB, after),
+  );
+  return { files, release };
 }
 
 /** `path` and the directories it is in, outermost first; none for the root. */
@@ -325,48 +237,4 @@ function ancestors(path: string): string[] {
 function parent(path: string): string {
   const at = path.lastIndexOf("/");
   return at < 0 ? "" : path.slice(0, at);
-}
-
-function open(factory: IDBFactory): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    // Another tab holding an older version open blocks it: done without.
-    let late = false;
-    const timer = setTimeout(() => {
-      late = true;
-      reject(new Error(`IndexedDB ${DATABASE} did not open`));
-    }, 2000);
-    const opening = factory.open(DATABASE, VERSION);
-    opening.onupgradeneeded = () => {
-      opening.result
-        .createObjectStore(FILES, { keyPath: ["id", "path"] })
-        .createIndex(BY_ID, BY_ID);
-    };
-    opening.onsuccess = () => {
-      clearTimeout(timer);
-      if (late) {
-        opening.result.close();
-      } else {
-        resolve(opening.result);
-      }
-    };
-    opening.onerror = () => {
-      clearTimeout(timer);
-      reject(opening.error);
-    };
-  });
-}
-
-function request<T>(r: IDBRequest): Promise<T> {
-  return new Promise((resolve, reject) => {
-    r.onsuccess = () => resolve(r.result as T);
-    r.onerror = () => reject(r.error);
-  });
-}
-
-function done(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
-  });
 }

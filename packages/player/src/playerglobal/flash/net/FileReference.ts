@@ -46,24 +46,11 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
             event = response ? s.httpResponseStatus(response, text ?? "") : null;
             break;
           case "progress":
-            event = s.rt.construct(
-              s.rt.classNamed("flash.events::ProgressEvent"),
-              type,
-              false,
-              false,
-              loaded,
-              total,
-            );
+            event = s.progressEvent(loaded ?? 0, total ?? 0);
             break;
           case "ioError":
             target.$fileInto = null;
-            event = s.rt.construct(
-              s.rt.classNamed("flash.events::IOErrorEvent"),
-              type,
-              false,
-              false,
-              text,
-            );
+            event = s.ioErrorEvent(text ?? "");
             break;
           case "uploadCompleteData":
             event = s.rt.construct(

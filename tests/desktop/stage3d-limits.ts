@@ -4,8 +4,8 @@ import type { App } from "./app.ts";
 /** Exercise the desktop's actual surface factory, including its unchanged byte budget. */
 export async function textureLimits(app: App): Promise<void> {
   const result = await app.evaluate(`(async () => {
-    const { createStage3D } = await import("/renderer/stage3d.js");
-    const surface = createStage3D(0);
+    const { webglStage3D } = await import("/modules/web/stage3d-webgl.js");
+    const surface = webglStage3D(0);
     const c = surface.context, gl = surface.canvas.getContext("webgl2");
     const live = new Set();
     let created = 0;
