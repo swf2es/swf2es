@@ -19,6 +19,7 @@ import {
 } from "../display/timeline.js";
 import { loadDecoders, needsDecoders } from "../media/embedded-video.js";
 import { untimed } from "./draw-clock.js";
+import { withoutExif } from "./exif.js";
 import { decodeJpegXr, type JpegXrThreads } from "./jpegxr.js";
 import { isJpegXr, jpegXrArea } from "./jpegxr-file.js";
 
@@ -47,13 +48,14 @@ export type ImageDecode = (
  * through premultiplied values and loses low alphas' colours), or from an
  * ImageBitmap where ImageDecoder's is not (straightFrames); a JPEG,
  * opaque, and anything WebCodecs will not take, through
- * createImageBitmap and a canvas.
+ * createImageBitmap and a canvas. Neither is let turn it (withoutExif).
  */
 export async function decodeInBrowser(
-  data: Uint8Array,
+  file: Uint8Array,
   format: "jpeg" | "png" | "gif",
 ): Promise<DecodedImage | null> {
   const type = `image/${format}`;
+  const data = withoutExif(file, format);
   try {
     if (format !== "jpeg" && typeof ImageDecoder !== "undefined") {
       // What WebCodecs refuses, the canvas below may still read.
