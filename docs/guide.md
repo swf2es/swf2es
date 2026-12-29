@@ -62,7 +62,7 @@ that find one another by relative URL (`packages/swf2es`).
 One script defines the element:
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.76"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.77"></script>
 
 <swf2es-player src="movie.swf" width="800" height="600"></swf2es-player>
 ```
@@ -80,7 +80,7 @@ has one copy. Load a module beside your HTML:
 Configure the page in `player.js`, then create the player:
 
 ```js title="player.js"
-import { configure } from "https://unpkg.com/swf2es@0.1.76";
+import { configure } from "https://unpkg.com/swf2es@0.1.77";
 
 configure({
   cache: { maxBytes: 128 * 1024 * 1024 },
@@ -110,7 +110,7 @@ them with swfobject, add this line at the top of its `<head>`, before the
 page's own scripts:
 
 ```html title="index.html"
-<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
 ```
 
 See [replacing Flash tags](#replace-the-flash-tags-on-an-existing-page)
@@ -121,7 +121,7 @@ for its options, iframes, and the scripts to use for more control.
 Until 1.0 a minor release may break a page, so pin a version: on unpkg at least
 the minor one (`swf2es@0.1` redirects to the newest 0.1 release, whose
 files then load together); on jsDelivr the exact one
-(`https://cdn.jsdelivr.net/npm/swf2es@0.1.76`), as it serves a range
+(`https://cdn.jsdelivr.net/npm/swf2es@0.1.77`), as it serves a range
 without redirecting, and the files loaded later would follow the range.
 `swf2es.js` defines the element; `codegen.wasm`, the renderer and the
 workers' host load with the first player, `worker.js` for a SWF that uses
@@ -233,6 +233,25 @@ database on its account, while the page's other players share theirs.
 The attribute is read when a movie loads. Only `"false"` means anything:
 `cache="true"` does not turn the cache back on where `configure` set it
 off.
+
+A page that has no IndexedDB, such as a sandboxed frame, can keep the modules
+somewhere else. Give `cache` an object with these methods (`@swf2es/player`'s
+`ModuleCache`):
+
+```js
+configure({
+  cache: {
+    async get(key) {}, // what put was given for the key, or undefined
+    async put(key, module) {}, // { module, log, lengths }: two strings, two numbers
+    async delete(key) {},
+  },
+});
+```
+
+A key names the compiler and all that a module depends on, so an entry of an
+older version is never asked for again. A method that fails counts as a miss,
+and the player compiles. What `get` answers is run, so keep it where nobody
+else can write.
 
 ### Custom ActionScript libraries
 
@@ -605,6 +624,26 @@ configure({ avm1Warnings: true });
 // Warning: Uncaught exception, no way
 ```
 
+`debugger` goes further and plays SWFs as Flash's debug player does, which is
+what Flash's own Test Movie used:
+
+- An ActionScript 3 error has its words as well as its number, and
+  `getStackTrace()` gives the methods instead of null.
+- An uncaught error is written with that stack trace.
+- `Capabilities.isDebugger` and `System.capabilities.isDebugger` are true.
+- `avm1Warnings` is on, unless you set it to false.
+
+```js
+configure({ debugger: true });
+// swf2es: TypeError: Error #1009: Cannot access a property or method of a null object reference.
+//     at Main/broken()
+//     at Main()
+```
+
+It is for a SWF's author: some SWFs behave differently in a debug player, so
+leave it off for your visitors. It takes effect at the next SWF too, and it
+covers the background workers a SWF starts.
+
 ### Sound and unmute
 
 Browsers hold sound until a click or keypress. The player shows a
@@ -725,7 +764,7 @@ unavailable for that movie.
 #### Turn it off
 
 ```js
-import { configure } from "https://unpkg.com/swf2es@0.1.76";
+import { configure } from "https://unpkg.com/swf2es@0.1.77";
 
 configure({ stage3D: false });
 ```
@@ -777,7 +816,7 @@ For a page using the browser build from a CDN, use this import in
 `stage3d.js` instead. Keep its version the same as the browser build's:
 
 ```js
-import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.76/dist/webgl/index.js";
+import { WebGLContext3D } from "https://unpkg.com/@swf2es/context3d@0.1.77/dist/webgl/index.js";
 ```
 
 #### Load the backend on demand
@@ -857,6 +896,7 @@ interface Configuration {
   fileHost?: FileHost | null;
   fetch?: FetchHost;
   loadPolicyFile?: (url: string) => void;
+  openPage?: (page: OpenedPage) => void;
   memory?: (() => MemoryUsage) | null;
   storage?: SharedObjectStorage | null;
   sandboxType?: string;
@@ -877,6 +917,7 @@ interface Configuration {
   logLevel?: LogLevel | readonly LogLineLevel[];
   logger?: Logger | null;
   avm1Warnings?: boolean;
+  debugger?: boolean;
   build?: string;
   fullScreen?: WindowFullScreen | null;
   air?: {
@@ -892,8 +933,8 @@ are for embedders supplying their own services. Ordinary browser pages
 can use the built-in hosts and configure only the settings they need.
 
 The last item of the player's context menu names the swf2es version it
-runs, `About swf2es 0.1.76`. Set `build` to your page's own build, such as
-a short commit, and the item gives it too: `About swf2es 0.1.76 (e33d2e3c5007)`.
+runs, `About swf2es 0.1.77`. Set `build` to your page's own build, such as
+a short commit, and the item gives it too: `About swf2es 0.1.77 (e33d2e3c5007)`.
 
 ## WebAssembly and CSP
 
@@ -951,7 +992,7 @@ decodes them, the SWF waiting meanwhile, and the console says so.
 Add this line at the top of the page's `<head>`, before its own scripts:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
 ```
 
 - The page finds Flash Player 32 installed. Without that, a page that
@@ -982,7 +1023,7 @@ Set `swf2esConfig` before the script. It takes `configure`'s options
     socketProxy: (host, port) => `wss://relay.example/${host}/${port}`,
   };
 </script>
-<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
 ```
 
 `plugin: false` leaves Flash's plug-in out, for a page whose scripts would
@@ -1020,9 +1061,9 @@ alone, add `crossorigin` to the tag. Elsewhere the tag does not need it.
 For more control, use the two scripts that the one above stands for:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.76/dist/plugin.js" crossorigin></script>
+<script src="https://unpkg.com/swf2es@0.1.77/dist/plugin.js" crossorigin></script>
 <script type="module">
-  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.76";
+  import { configure, watchFlash } from "https://unpkg.com/swf2es@0.1.77";
 
   configure({ cache: { maxBytes: 128 * 1024 * 1024 } });
   watchFlash();
@@ -1756,6 +1797,8 @@ The handle has `player` and `scripting` once ready, `frames` played,
   the other two, by default; null for nowhere.
 - `avm1Warnings: true` traces what an ActionScript 1 or 2 SWF throws and
   nothing catches ("Logging"), which ends its script silently by default.
+- `debugger: true` plays the SWF as Flash's debug player does ("Logging"):
+  errors have their words and stack traces.
 - `externalInterface` takes an `ExternalInterfaceHost`; without one,
   `ExternalInterface.available` is false.
 - `drawer` takes a renderer for `BitmapData.draw` of display objects;
@@ -2108,6 +2151,40 @@ is the one Flash measured on Windows, whatever font the provider has under
 the name; other fonts' heights are the provider's. Without a provider, node
 uses approximate widths, and heights where Flash's are not known, and
 reports missing text on the frame.
+
+### Measure text as the player does
+
+A program that writes SWFs has to give a text field its size, and a page's
+own measurements are a little off: Flash moves its pen by whole pixels and
+has line heights of its own. `@swf2es/player/text` lays a text out as the
+player will, in a browser or in node, without playing anything:
+
+```ts
+import { DEFAULT_FORMAT, GUTTER, layoutText, TWIPS } from "@swf2es/player/text";
+
+const text = "Two lines\rof text"; // a line ends with \r
+const format = { ...DEFAULT_FORMAT, font: "_sans", size: 14 };
+const layout = layoutText({
+  text,
+  formats: Array(text.length).fill(format), // one for each character
+  defaultFormat: format,
+  width: 200, // in pixels, for wordWrap and alignment
+  wordWrap: false,
+  embedFonts: false,
+  fonts: null,
+  input: false,
+});
+// The smallest field that shows all of it, in pixels.
+const width = (layout.width + 2 * GUTTER) / TWIPS;
+const height = (layout.height + 2 * GUTTER) / TWIPS;
+```
+
+A layout is in twips, 20 to a pixel, and `layout.lines` has each line's
+place and characters. `deviceMetrics` gives a device font's widths and
+heights, and `cssFont` the CSS font the player draws it in. For a provider
+as above, or for fonts a SWF embeds, `fonts` is a `FontSet`:
+`new FontSet(deviceFonts)`, and its `add` takes a font as `@swf2es/format`
+reads it.
 
 ### Save a stage frame in node
 

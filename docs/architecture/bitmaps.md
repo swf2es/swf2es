@@ -662,9 +662,11 @@ each chunk's CRC through the IDATs and zlib's Adler-32, nothing after the
 last IDAT but that a byte follows it, where Chrome passes an ancillary
 chunk's wrong CRC and a wrong Adler-32; and it refuses a JPEG without a
 scan, as Flash does (the package's README has the rest).
-Flash ignores a JPEG's EXIF orientation, as Wuffs does, while the browser
-path turns such a JPEG, as `createImageBitmap` does whatever its
-`imageOrientation`.
+Flash shows an image as it is stored, whatever orientation its Exif data
+gives (Flash Player 32 and adl, a JPEG and a PNG, in a tag and loaded), as
+Wuffs does. A browser turns it, `createImageBitmap` whatever its
+`imageOrientation` and `ImageDecoder` too, so they are given the file
+without its Exif data (`bitmap/exif.ts`, the `bitmap-turned` case).
 
 What is cut short or damaged Flash Player 32 draws as far as it goes,
 whether a tag or a `Loader` brings it, and Wuffs' path does too: a JPEG,
@@ -719,8 +721,7 @@ SWF's scripts run; in a browser it is loaded for this alone, by the only
 only once a SWF has an image. A host that gives a `decodeImage` of its
 own, or null, keeps it, and the option means nothing: its answer comes
 in a promise. So where Wuffs and the browser differ (above), the option
-gives Wuffs' answer, which is Flash's for a turned JPEG and a PNG's
-checksums.
+gives Wuffs' answer, which is Flash's for a PNG's checksums.
 
 A store made of such an image (`symbolStore`) starts as a lossless
 bitmap's that let go of its pixels does, released, with a `source` that

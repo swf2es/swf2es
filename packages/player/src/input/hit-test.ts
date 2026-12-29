@@ -122,6 +122,9 @@ export function hitAreaOf(sprite: DisplayObject): DisplayObject | null {
  * is on the display list and whether or not it is visible, and its own
  * drawing counts for nothing; its interactive children still pick, unless
  * its mouseChildren is false. An area off the display list hits nothing.
+ * What clips the sprite, a mask, a scroll or a mask layer over it or over
+ * what holds it, clips the area for it; of what is over the area only its
+ * own mask and the scrolls do (Flash Player 32).
  * The area itself is left as it was, mouseEnabled and all, as adl leaves
  * it: shown and enabled, it takes the pointer itself where it is on top,
  * as Flash's documentation warns. Ruffle reads AVM2's hitArea for nothing.
@@ -257,7 +260,9 @@ export function pointerTarget(
 
     const area = hitAreas.get(d);
     const areaHit =
-      area && area !== d ? () => hitsPoint(area, x, y, true, stage, quality, "all") : null;
+      area && area !== d
+        ? () => hitsPoint(area, x, y, true, stage, quality, "area") && !clippedAt(d, probe, true)
+        : null;
     if (areaHit && d.object?.$mouseChildren === false) {
       return areaHit() ? own(d) : null;
     }

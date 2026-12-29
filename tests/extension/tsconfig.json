@@ -1,0 +1,11 @@
+{
+  // run.ts hands functions to the browser's pages and the extension's worker, so it is checked
+  // here, with the DOM's and Chrome's types, and not by the root tsconfig.json.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "chrome"]
+  },
+  "include": ["*.ts", "../../apps/relay/src/ws.d.ts"],
+  "exclude": []
+}

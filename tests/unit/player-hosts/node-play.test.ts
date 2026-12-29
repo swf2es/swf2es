@@ -887,6 +887,76 @@ test("avm1Warnings traces what an AVM1 SWF throws and nothing catches, one an AS
   }
 });
 
+test("debugger plays a SWF as Flash's debugger player does, and the release player is the default", async (t) => {
+  const as3 = swfOf(
+    "NodePlayDebugger",
+    `package {
+  import flash.display.Sprite;
+  import flash.system.Capabilities;
+  public class NodePlayDebugger extends Sprite {
+    public function NodePlayDebugger() {
+      trace(Capabilities.isDebugger);
+      try {
+        broken();
+      } catch (e:Error) {
+        trace(e);
+        trace(e.getStackTrace());
+      }
+      broken();
+    }
+
+    private function broken():void {
+      var s:Sprite = null;
+      s.x = 1;
+    }
+  }
+}`,
+  );
+  const as2 = w.swf({
+    version: 8,
+    width: 10,
+    height: 10,
+    frameRate: 25,
+    frameCount: 1,
+    tags: [
+      actions('trace(System.capabilities.isDebugger); __op("Throw", "no way");', 8),
+      w.showFrame(),
+      w.end(),
+    ],
+  });
+  let told = "";
+  t.mock.method(process.stderr, "write", (message: string) => {
+    told += message;
+    return true;
+  });
+  const play = async (
+    swf: Uint8Array,
+    options: { debugger?: boolean; avm1Warnings?: boolean },
+  ): Promise<string[]> => {
+    const lines: string[] = [];
+    told = "";
+    const player = playInNode(swf, { ...options, manual: true, trace: (line) => lines.push(line) });
+    await player.ready;
+    player.stop();
+    await player.exited;
+    return lines;
+  };
+
+  // As Flash Player 32's debug projector writes them.
+  const words =
+    "TypeError: Error #1009: Cannot access a property or method of a null object reference.";
+  const stack = "\n\tat NodePlayDebugger/broken()\n\tat NodePlayDebugger()";
+  assert.deepEqual(await play(as3, { debugger: true }), ["true", words, words + stack]);
+  assert.equal(told, `swf2es: uncaught: ${words}${stack}\n`);
+  assert.deepEqual(await play(as3, {}), ["false", "TypeError: Error #1009", "null"]);
+  assert.equal(told, "swf2es: uncaught: TypeError: Error #1009\n");
+
+  const warning = "Warning: Uncaught exception, no way";
+  assert.deepEqual(await play(as2, { debugger: true }), ["true", warning]);
+  assert.deepEqual(await play(as2, { debugger: true, avm1Warnings: false }), ["true"]);
+  assert.deepEqual(await play(as2, {}), ["false"]);
+});
+
 test("stop() ends the policy files it waits on, and tells no refusal after", async () => {
   const port = await echoServer();
   // A socket policy server that never answers.

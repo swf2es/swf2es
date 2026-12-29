@@ -276,6 +276,10 @@ pnpm --filter @swf2es/desktop start [--trace] [file.swf]   # the desktop app (ap
                               # --trace prints the SWF's trace() to the terminal,
                               # --ignore-certificate-errors[=host,...] leaves HTTPS unverified,
                               # --allow-socket=host:port[,...] opens those sockets unasked
+pnpm --filter @swf2es/relay start --extension <id> [--allow host] [--port N]   # the WebSocket relay
+                              # for the browser extension's sockets (apps/relay/README.md);
+                              # `build` makes it one file; pnpm --filter ./tests/relay test
+                              # tests it (part of pnpm test)
 pnpm --filter @swf2es/site build   # the site (apps/site: Astro + Starlight; home, player at
                               # play/, the guide from docs/guide.md at docs/, licences) into
                               # apps/site/dist/site/, as GitHub Pages serves it (after pnpm
@@ -286,6 +290,12 @@ node tests/site/run.ts [--serve]   # the built site in Chrome under SITE_BASE (/
                               # SITE_BASE=/swf2es/ for a site under a path): the player's
                               # checks, and every page and link of the guide; or served to look
                               # at (part of pnpm test)
+pnpm --filter @swf2es/extension build | dev   # the Chrome extension (apps/extension) into its
+                              # dist/extension, to load unpacked; dev builds it again as its
+                              # sources change (after pnpm build)
+node tests/extension/run.ts [group...]   # the built extension in Chrome on pages with Flash tags,
+                              # with Ruffle, across sites and with sockets through the relay (part
+                              # of pnpm test, which builds it first)
 node tests/desktop/smoke.ts         # the desktop app in headless Electron: plays, draws, loads, a
                               # socket, a drop (part of pnpm test; skipped without Electron's binary)
 node tests/desktop/raster-threads.ts   # its threads for draws into bitmaps (--raster-threads):

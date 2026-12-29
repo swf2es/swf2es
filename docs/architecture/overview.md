@@ -337,11 +337,17 @@ ActionScript 3 SWF's never run.
 
 Apps, in `apps/`, are what people run rather than import: `desktop`, the
 Electron app (see [The desktop app](desktop.md#the-desktop-app)), `site`, the demo
-site on GitHub Pages (see [The demo site](site.md#the-demo-site)), and later a
-browser extension. An app may use any package, and no package may use an app. An
+site on GitHub Pages (see [The demo site](site.md#the-demo-site)), and
+`extension`, a [browser extension](extension.md) that plays the Flash on
+websites. An app may use any package, and no package may use an app. An
 app is private, never published, but for the desktop app, which npm has as
 `@swf2es/desktop` so that `npx` runs it (`PUBLIC_APPS` in `tools/notices.ts`):
 it is run, not imported, there as here. The boundaries test checks all three.
+`relay` is a WebSocket relay that a user runs beside the browser, for the
+sockets of SWFs in the browser extension; [its README](../../apps/relay/README.md)
+has its protocol and what keeps it from being an open proxy. Of the packages
+it uses `player-hosts/addresses`, which imports nothing, and Rspack makes one
+small file of the two.
 
 Third-party C swf2es forks lives in `vendor/`, a git submodule each, kept
 apart from `packages/` because it is neither swf2es's code nor under its

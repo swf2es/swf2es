@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>swf2es settings</title>
+    <link rel="icon" href="../icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body hidden>
+    <main>
+      <h1><img src="../icon.svg" alt="" width="32" height="32" />swf2es settings</h1>
+      <section>
+        <h2>Every site</h2>
+        <label>
+          <span>
+            <b>Replace Flash objects</b>
+            <small>The page's &lt;object&gt; and &lt;embed&gt;</small>
+          </span>
+          <input type="checkbox" name="flash" />
+        </label>
+        <label>
+          <span>
+            <b>Replace Ruffle</b>
+            <small>Where a site has its own Ruffle</small>
+          </span>
+          <input type="checkbox" name="ruffle" />
+        </label>
+        <label>
+          <span>
+            <b>Smooth Animation (2×)</b>
+            <small>Up to twice the frame rate</small>
+          </span>
+          <input type="checkbox" name="smooth" />
+        </label>
+        <label>
+          <span>
+            <b>Sharp Bitmaps</b>
+            <small>Keeps what a SWF draws into a bitmap as sharp as your screen</small>
+          </span>
+          <input type="checkbox" name="sharpBitmaps" />
+        </label>
+        <label>
+          <span>
+            <b>Drawing into bitmaps</b>
+            <small>Automatic uses the CPU where a SWF reads back what it drew</small>
+          </span>
+          <select name="drawer">
+            <option value="auto">Automatic</option>
+            <option value="gpu">GPU</option>
+          </select>
+        </label>
+        <p>Smooth Animation changes at once. The others hold for pages you load from now on.</p>
+      </section>
+      <section>
+        <h2>Sites</h2>
+        <h3 id="off" tabindex="-1">Play Flash is off</h3>
+        <ul id="off-sites" aria-labelledby="off"></ul>
+        <p>On no site. The popup turns it off for the site you are on.</p>
+        <h3 id="policy" tabindex="-1">Ignore policy files is on</h3>
+        <ul id="policy-sites" aria-labelledby="policy"></ul>
+        <p>On no site. The popup turns it on for the site you are on.</p>
+      </section>
+      <section>
+        <h2 id="saves" tabindex="-1">Saves</h2>
+        <ul id="saves-sites" aria-labelledby="saves"></ul>
+        <p>No site has saved anything.</p>
+      </section>
+      <section>
+        <h2>Cache</h2>
+        <label>
+          <span>
+            <b>Keep compiled code</b>
+            <small>A large SWF starts sooner when you come back to its site</small>
+          </span>
+          <input type="checkbox" name="cache" />
+        </label>
+        <div class="row">
+          <span id="size"></span>
+          <button type="button" id="clear" class="quiet">Clear</button>
+        </div>
+      </section>
+      <section>
+        <h2 id="connections" tabindex="-1">Connections <small id="relay"></small></h2>
+        <div id="connections-part"></div>
+      </section>
+      <section>
+        <h2>Reset</h2>
+        <div class="row">
+          <span>
+            Every switch as it was at first, and no site on a list. Saves, compiled code and your
+            answers about servers stay.
+          </span>
+          <button type="button" id="reset" class="quiet">Reset</button>
+        </div>
+      </section>
+      <p role="status"></p>
+    </main>
+    <script type="module" src="./settings.js"></script>
+  </body>
+</html>

@@ -34,7 +34,6 @@ import { type AirFiles, airFiles } from "./air-files.js";
 import { type AirItems, airItems } from "./air-items.js";
 import {
   apiVersion,
-  cssLength,
   parseColor,
   parseFlashVars,
   quality,
@@ -70,7 +69,7 @@ import {
 import { type FrameListener, type Look, Playback } from "./playback.js";
 import { movieControls, type ScriptedMovie } from "./scripting.js";
 import type { Stage3DSession } from "./stage3d.js";
-import { TAG } from "./tags.js";
+import { cssLength, TAG } from "./tags.js";
 import { UncaughtReports } from "./uncaught.js";
 import { UNMUTE_STYLE, UnmutePrompt } from "./unmute.js";
 import { namesWorkers, READY_WAIT, workersOrNone } from "./workers.js";
@@ -938,7 +937,8 @@ export class Swf2esPlayerElement extends ElementBase {
           allowNetworking: networking,
           onUncaught: (error) => this.#report(session, error),
           print: (line) => log("info", line),
-          warnings: configuration().avm1Warnings,
+          debugger: configuration().debugger,
+          warnings: avm1Warnings(),
           // Asked of the calling SWF, as for an AS3 SWF: a child from another origin is not the main one.
           fsCommand: (command, args, callers) => {
             if (callers.every(allows)) {
@@ -946,6 +946,7 @@ export class Swf2esPlayerElement extends ElementBase {
             }
           },
           navigate: internal ? null : undefined,
+          openPage: configuration().openPage,
           fileHost: configuration().fileHost,
           imageDecoding: configuration().imageDecoding,
           decodeJpegXr: jpegXrDecode(logWarningOnce),
@@ -986,6 +987,7 @@ export class Swf2esPlayerElement extends ElementBase {
       session.player.showDefaultContextMenu = attribute(this, "menu")?.toLowerCase() !== "false";
       session.player.build = configuration().build ?? null;
       session.player.hostMenu = () => this.#meterMenu();
+      session.player.openPage = configuration().openPage ?? null;
       const playback = await Playback.create(
         this.#box,
         session.player,
@@ -1159,7 +1161,8 @@ export class Swf2esPlayerElement extends ElementBase {
       parameters: parseFlashVars(attribute(this, "flashvars")),
       fetch: fetchFor(session, offline),
       loadPolicyFile: configuration().loadPolicyFile,
-      avm1Warnings: configuration().avm1Warnings,
+      debugger: configuration().debugger,
+      avm1Warnings: avm1Warnings(),
       memory: configuration().memory ?? null,
       storage: configuration().storage ?? undefined,
       sandboxType: session.air ? "application" : configuration().sandboxType,
@@ -1172,6 +1175,7 @@ export class Swf2esPlayerElement extends ElementBase {
       webSocket: this.#webSocket(session, offline),
       capture: captureHost(attribute(this, "allowcapture")?.toLowerCase() !== "false"),
       navigate: internal ? null : undefined,
+      openPage: configuration().openPage,
       fileHost: configuration().fileHost,
       imageDecoding: configuration().imageDecoding,
       decodeJpegXr: jpegXrDecode(logWarningOnce),
@@ -1469,12 +1473,17 @@ export class Swf2esPlayerElement extends ElementBase {
       text = String(error);
     }
 
+    // The debugger player's stack trace; a minified module's methods have no names for one.
     const rt = session.scripting?.rt;
-    const line = session.uncaught.line(
-      text,
-      rt?.detailOf(error as never) ?? null,
-      rt?.stackOf(error as never) ?? null,
-    );
+    const trace = rt?.debugger ? rt.traceOf(error as never) : [];
+    const line =
+      trace.length > 0
+        ? session.uncaught.line(text, null, trace.join("\n"), trace.length)
+        : session.uncaught.line(
+            text,
+            rt?.detailOf(error as never) ?? null,
+            rt?.stackOf(error as never) ?? null,
+          );
     if (line !== null) {
       log("error", line);
     }
@@ -1573,6 +1582,12 @@ export class Swf2esPlayerElement extends ElementBase {
       dispatch(this, new Event("audiounblocked"));
     }
   }
+}
+
+/** Whether AVM1 writes what nothing catches: as asked, else as the debugger player does. */
+function avm1Warnings(): boolean | undefined {
+  const { avm1Warnings: asked, debugger: debug } = configuration();
+  return asked ?? debug;
 }
 
 /** Whether `value` parses as an http: or https: URL. */

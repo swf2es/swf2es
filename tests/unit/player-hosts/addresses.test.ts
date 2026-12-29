@@ -1,8 +1,9 @@
 // Where an address is (packages/player-hosts/src/addresses.ts), in every form
 // an IPv4 address takes inside an IPv6 one, and the ports never reached.
 import assert from "node:assert/strict";
+import * as net from "node:net";
 import { test } from "node:test";
-import { addressClass, badPort } from "@swf2es/player-hosts/addresses";
+import { addressClass, badPort, isIPv4, isIPv6, namesHost } from "@swf2es/player-hosts/addresses";
 
 test("addresses are this machine, a private network, the internet, or nowhere", () => {
   const cases: [string, string | null][] = [
@@ -90,4 +91,88 @@ test("the Fetch standard's bad ports are never reached", () => {
   for (const port of [80, 443, 8080, 843, 5000]) {
     assert.equal(badPort(port), false, String(port));
   }
+});
+
+/** Both held to Node's: a string one takes and the other does not would be placed as no address. */
+function asNode(text: string): void {
+  assert.equal(isIPv4(text), net.isIPv4(text), `isIPv4(${JSON.stringify(text)})`);
+  assert.equal(isIPv6(text), net.isIPv6(text), `isIPv6(${JSON.stringify(text)})`);
+}
+
+test("isIPv4 and isIPv6 judge as Node's, the odd forms too", () => {
+  for (const text of [
+    // None, or not whole.
+    ...["", ".", ":", "::", ":::", "1", "1.2.3", "1.2.3.4.5", "1.2.3.", ".1.2.3", "1..2.3"],
+    // Numbers in the forms inet_aton takes and Node does not.
+    ...["01.2.3.4", "1.2.3.04", "00.0.0.0", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "127.1"],
+    ...["1.2.3.256", "1.2.3.999", "1.2.3.1000", "1.2.3.-4", "1.2.3.+4", "1.2.3.4e0", "1.2.3.٤"],
+    ...[
+      " 1.2.3.4",
+      "1.2.3.4 ",
+      "1.2.3.4\n",
+      "\n::1",
+      "::1\n",
+      "::1 ",
+      "1.2.3.4%eth0",
+      "1.2.3.4:80",
+    ],
+    // Shortened, by "::" for one group, for none, and twice.
+    ...["::1", "1::", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8", "1::3:4:5:6:7:8"],
+    ...["1:2:3:4:5:6:7:8::", "::1:2:3:4:5:6:7:8", "1:2:3:4::5:6:7:8", "1::2::3", "1:::2", "1::2:"],
+    ...[":1::2", ":1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9"],
+    // Groups' digits: leading zeros to four, either case, and none but hex.
+    ...["0001::", "00001::", "FE80::AbC", "fe80::g", "::12345", "::-1", "::+1", "::0x1"],
+    // IPv4 inside IPv6, last and nowhere else.
+    ...["::1.2.3.4", "::ffff:1.2.3.4", "::ffff:0:1.2.3.4", "64:ff9b::1.2.3.4", "::ffff:01.2.3.4"],
+    ...["1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5::1.2.3.4", "1:2:3:4:5:6::1.2.3.4", "1:2:3:4:5:1.2.3.4"],
+    ...[
+      "1:2:3:4:5:6:7:1.2.3.4",
+      "1.2.3.4::",
+      "::1.2.3.4:5",
+      "1.2.3.4::1",
+      "::1.2.3",
+      "::1.2.3.256",
+    ],
+    ...["::ffff:1.2.3.4.5", "::ffff:", "::1.2.3.4\n"],
+    // Zones, and brackets, which are a URL's.
+    ...["fe80::1%eth0", "fe80::1%", "::%1", "%eth0", "::1%%", "::1%a%b", "::1%25eth0", "::1%a_b"],
+    ...["::1%a b", "::1%1.2.3.4", "::1%::", "::1.2.3.4%eth0", "::ffff:1.2.3.4%", "1:2%3::"],
+    ...["[::1]", "[1.2.3.4]", "[::1", "::1]", "[::1]:80", "localhost", "a.b.c.d", "::localhost"],
+  ]) {
+    asNode(text);
+  }
+
+  // And whatever else their pieces make, the same each run.
+  const pieces = [
+    ...[":", ":", "::", ".", "%", "0", "1", "00", "9", "10", "255", "256", "ffff", "F", "12345"],
+    ...["1.2.3.4", "127.0.0.1", "0:0:0:0", "1:2:3", "fe80", "eth0", "[", "]", " ", "g", "-"],
+  ];
+  let seed = 1;
+  let taken = 0;
+  for (let i = 0; i < 200_000; i++) {
+    let text = "";
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    for (let left = 1 + ((seed >>> 16) % 9); left > 0; left--) {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      text += pieces[(seed >>> 16) % pieces.length];
+    }
+
+    asNode(text);
+    taken += Number(net.isIP(text) !== 0);
+  }
+
+  assert.ok(taken > 1000, `only ${taken} of them were addresses`);
+});
+
+test("a pattern names a host, or a domain and all below it", () => {
+  for (const host of ["example.com", "a.example.com", "a.b.example.com"]) {
+    assert.ok(namesHost("*.example.com", host), host);
+  }
+
+  for (const host of ["badexample.com", "example.com.test", "com", ""]) {
+    assert.ok(!namesHost("*.example.com", host), host);
+  }
+
+  assert.ok(namesHost("example.com", "example.com"));
+  assert.ok(!namesHost("example.com", "a.example.com"));
 });

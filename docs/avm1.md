@@ -1429,6 +1429,9 @@ the corpus, where it is not what Ruffle does:
   in another clip's space 6710886.4 for good once code of SWF 8, or any
   code under a root of SWF 8, has called `getBounds` or `getRect`. What
   either gives has no prototype, so no `valueOf`, and is `==` to null.
+  In a movie an AS3 Loader holds, `hitTest`'s points are in the space of
+  the AS3 main root, `localToGlobal`'s and `globalToLocal`'s on the
+  stage, and off the stage no shape is hit (`hit-hosted`).
 - Not reproduced: `_width` of a turned clip scaled past 32768 times is
   off by a few twips, and so are the bounds of a clip turned by a script
   of a SWF 6 or 7, whose matrices are 16.16 fixed point in Flash: by a
@@ -1648,8 +1651,9 @@ removed since counts for nothing, but where another stands at its path.
 Other clips' children are searched topmost first.
 What a mask leaves out takes no pointer, a mask given by `setMask` or a
 timeline's mask layer, over the button, clip or field or over what holds
-it, wherever its `hitArea` is; a layer over the `hitArea` alone takes
-nothing away, and a script's `hitTest` minds no layer (Flash Player 32).
+it, wherever its `hitArea` is; of what is over the `hitArea` alone, its own
+mask counts, but not one of what holds it, nor a layer, and a script's
+`hitTest` minds no layer (Flash Player 32).
 A text field in the clip, in its `hitArea` or in a button's hit test
 state counts by its whole box, with text there or not (Flash Player 32's
 mouse), so a list's rows may be buttons of a field alone; in the state a
@@ -1670,7 +1674,11 @@ true; these and `hitArea` are read as code reads them, a getter
 `addProperty` gave included.
 
 `startDrag` drags one clip at a time, its centre on the pointer where it
-locks it, within its bounds in the parent's space, at whole twips.
+locks it, within its bounds in the parent's space, at whole twips. The
+bounds are cut to whole pixels and taken either way round, and one the
+method is not given, or that is no number, is 0: `startDrag(true, 20)`
+keeps the clip from 0 to 20 across and at 0 down. Only an undefined left
+leaves it unbounded, where the action's counts as 0 too (Flash Player 32).
 `_xmouse` and `_ymouse` (Ruffle's `local_mouse_position`) go through the
 matrix from the clip's twips to the screen's pixels (`Avm1.pixelRatio` a
 stage pixel), whose translation a matrix keeps in whole screen pixels,
@@ -1903,7 +1911,8 @@ and not from the main movie's, which has none (adl).
 A Sound's transform is its clip's, which every sound under the clip
 plays by, or with no target the global one; the sounds it starts are the
 timeline's kind, held to the same 32 and stopped with them, StopSounds
-included, and `onSoundComplete` runs after the frame's actions. A loaded
+included, and `onSoundComplete` runs after the frame's actions, of
+several sounds over by one frame the last started first. A loaded
 movie's own sounds stop as the movie goes, removed, unloaded or replaced
 by another load, a movie it loaded going with it: a sound of its library
 a Sound plays on a clip of it never completes (adl), though the movie
@@ -2139,10 +2148,18 @@ it, and takes what the script asks for, as Ruffle has it; with
 
 A clip's `opaqueBackground`, from SWF 8 (buttons and text fields have
 none), takes the last 24 bits of a number and is `undefined` for none, as
-anything but a number makes it, a string of digits too. Setting it keeps
-the timeline from moving the clip from SWF 9 on only
-(`avm1-opaque-background-swf8`). It draws as AS3's
+anything but a number makes it, a string of digits too. It draws as AS3's
 ([architecture/compositing.md](architecture/compositing.md#opaque-backgrounds)).
+
+What Flash Player 8 brought to a display object keeps the timeline from
+moving it, as setting `_x` does, only where the SWF it is of is of version
+9 or later: its `blendMode`, `filters`, `cacheAsBitmap`, `scrollRect` and
+`opaqueBackground`, whatever they are set to but a mode or a rectangle that
+is none, and `transform` with its matrix and colours, where `Color` always
+does (Flash Player 32, `globals/touch.ts`,
+`avm1-opaque-background-swf8`). A movie loaded into a clip counts for the
+clip, and the version of the code that sets it does not. In an earlier SWF
+the timeline's next place moves the object on, and gives it what it says.
 
 A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
 a new `flash.geom.Rectangle` each time, undefined where it has none.
@@ -2153,9 +2170,9 @@ too, or an empty one, which shows nothing. The four are cut to whole
 pixels (AS3's are rounded) and kept in 32 bits of twips, and one with a
 getter is 0, the getter not called. As AS3's it takes effect as the frame
 is rendered ([architecture/compositing.md](architecture/compositing.md#masks-and-scroll-rectangles)),
-so a script reads the clip's old size and points until the next frame;
-unlike AS3's it leaves the timeline moving the clip. All this is Flash
-Player 32's projector's; the `avm1-scroll-rect` case has what adl draws.
+so a script reads the clip's old size and points until the next frame. All
+this is Flash Player 32's projector's; the `avm1-scroll-rect` case has what
+adl draws.
 In the one frame that moves a scrolled clip, Flash hits its shape by a
 region it has moved only in part, which swf2es does not copy.
 

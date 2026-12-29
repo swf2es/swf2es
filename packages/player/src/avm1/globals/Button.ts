@@ -14,12 +14,16 @@ import {
   scriptDepth,
   tabIndexProperty,
 } from "./MovieClip.js";
+import type { SwfHost } from "./touch.js";
 
 /**
  * Button: its constructor and its prototype, as `_global.Button`, and what a
  * button's prototype gets as the button is placed or made.
  */
-export function buttonClass(set: Builtins): {
+export function buttonClass(
+  set: Builtins,
+  host: SwfHost,
+): {
   constr: avm1.Avm1Function;
   proto: avm1.Avm1Object;
   fill: (proto: avm1.Avm1Object) => void;
@@ -51,8 +55,9 @@ export function buttonClass(set: Builtins): {
     avm1.VERSION_6,
   );
   // Read-only as Ruffle declares them, which their setters still take; listed (adl).
-  filtersProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf, () => set.filterFaces);
-  cacheAsBitmapProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
-  blendModeProperty(realm, proto, avm1.READ_ONLY | avm1.VERSION_8, buttonOf);
+  const since8 = avm1.READ_ONLY | avm1.VERSION_8;
+  filtersProperty(realm, proto, since8, buttonOf, () => set.filterFaces, host);
+  cacheAsBitmapProperty(realm, proto, since8, buttonOf, host);
+  blendModeProperty(realm, proto, since8, buttonOf, host);
   return { constr, proto, fill };
 }

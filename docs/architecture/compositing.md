@@ -690,7 +690,7 @@ below (`opaque-values`). A place gives one too (PlaceObject3's
 colour, red first, its alpha last): opaque whatever its alpha, but none
 where that is 0, and only where the root SWF is of version 11 or later,
 whatever the version of the SWF it is in (`opaque-placed-swf10`,
-`opaque-loaded`).
+`opaque-loaded`), as it hides and shows an object only there.
 
 **What it covers.** The fill replaces all that is below it, in its colour
 as it is: no alpha, colour transform or blend mode of its object, nor of

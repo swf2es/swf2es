@@ -352,7 +352,12 @@ A sprite with a `hitArea` is hit where the area draws, wherever the area
 is on the display list, it and what is in it shown or not (as in a
 button's hit test state), and not by its own drawing; its
 interactive children still pick unless its `mouseChildren` is false, and
-an area off the list hits nothing. Ruffle stores AVM2's `hitArea` and
+an area off the list hits nothing. What clips the sprite clips the area
+for it, wherever the area is: a mask, a scroll rect or a mask layer over
+the sprite or over what holds it. Of what is over the area, its own mask
+and the scroll rects clip it, but no mask of what holds it nor a layer
+(Flash Player 32's projector, AVM1's `hitArea` as AS3's).
+Ruffle stores AVM2's `hitArea` and
 picks without it. adl leaves the area's own `mouseEnabled` as it was
 (`sprite-hit-area`), so a shown, enabled area on top takes the pointer
 itself, as Flash's documentation warns; `hitTestPoint` and
@@ -902,7 +907,10 @@ copy's data set on the event and the paste's read from it, which needs
 no permission. A script's write in any other gesture, a click's
 `System.setClipboard` say, goes to the host's `ClipboardHost`, by
 default the async Clipboard API's `writeText`, or `write` with HTML,
-which a browser allows during a user's activation; null in node, where
+which a browser allows during a user's activation, and, on a page over
+http, which has no such API, the older `document.execCommand("copy")`; not
+where a write is refused, as a page's Permissions-Policy may, which that
+command does not heed; null in node, where
 the clipboard is the player's memory alone and a paste without the
 host's data pastes what the SWF last copied. Nothing reads the system's
 clipboard but a paste, as in Flash. The context menu's built-in Cut,

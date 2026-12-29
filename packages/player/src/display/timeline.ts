@@ -130,8 +130,12 @@ const NO_LABELS: readonly FrameName[] = Object.freeze([]);
 const NO_FRAME_LABELS: ReadonlyMap<number, string> = new Map();
 const NO_SOUNDS: ReadonlyMap<number, readonly StartSound[]> = new Map();
 const NO_TAIL: readonly number[] = Object.freeze([]);
-/** The version of the root SWF from which Flash Player reads places' opaque backgrounds, its own and those of all it loads. */
-const BACKGROUND_VERSION = 11;
+/**
+ * The version of the root SWF from which Flash Player heeds the last of
+ * PlaceObject3's fields, whether an object is visible and its opaque
+ * background, in its own places and those of all it loads.
+ */
+const LOOKS_VERSION = 11;
 /** The scenes of a timeline without scene data. */
 const UNNAMED_SCENE: readonly FrameName[] = Object.freeze([Object.freeze({ name: "", frame: 1 })]);
 
@@ -721,8 +725,8 @@ interface Into {
   strings: Map<string, string>;
   /** Whether what would view the SWF's bytes reads copies of its tags (copiesTags). */
   copied: boolean;
-  /** Whether its places give opaque backgrounds (BACKGROUND_VERSION). */
-  backgrounds: boolean;
+  /** Whether its places hide and show, and give opaque backgrounds (LOOKS_VERSION). */
+  looks: boolean;
 }
 
 /** Whether a tag's character, or a timeline's stream, holds a view of its data, not what is read of it. */
@@ -886,7 +890,8 @@ function timelineOf(
       case tags.PlaceObject3:
       case tags.PlaceObject4: {
         const place = readPlace(bytes, t, actions ?? undefined);
-        if (!into.backgrounds) {
+        if (!into.looks) {
+          place.visible = null;
           place.opaqueBackground = null;
         }
 
@@ -1209,7 +1214,7 @@ export function readLibrary(
     store: new TimelineStore(),
     strings: new Map<string, string>(),
     copied: actions === null && copiesTags(swf),
-    backgrounds: rootVersion >= BACKGROUND_VERSION,
+    looks: rootVersion >= LOOKS_VERSION,
   };
   const root = timelineOf(
     swf.bytes,

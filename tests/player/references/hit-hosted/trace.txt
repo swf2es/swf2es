@@ -1,0 +1,22 @@
+AVM1 OffStage shape -1--1 box not asked holder false global 104,1 local 47,40 c in b 0,20 touches true,false
+AVM1 OnStage shape 74-113 box 73-113 holder false global 104,1 local 47,40 c in b 0,20 touches true,false
+AVM1 Scaled shape 107-186 box 106-186 holder true global 138,6 local 7,35 c in b 0,20 touches true,false
+AVM1 ParentScroll shape 104-120 box 103-143 holder false global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 ParentMask shape 104-143 box 103-143 holder false global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 OwnMask shape 104-120 box 103-143 holder false global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 LoaderScroll shape 104-120 box 103-143 holder false global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 HolderScroll shape 104-120 box 103-143 holder false global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 HolderMask shape 104-143 box 103-143 holder true global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 LoaderMask shape 104-143 box 103-143 holder true global 134,6 local 17,35 c in b 0,20 touches true,false
+AVM1 Plain shape 104-143 box 103-143 holder true global 134,6 local 17,35 c in b 0,20 touches true,false
+AS3 Plain 1110000
+AS3 LoaderMask 1000000
+AS3 HolderMask 1110000
+AS3 HolderScroll 1000000
+AS3 LoaderScroll 1000000
+AS3 OwnMask 1110000
+AS3 ParentMask 1110000
+AS3 ParentScroll 1110000
+AS3 Scaled 1111111
+AS3 OnStage 1110000
+AS3 OffStage 0000000

@@ -11,6 +11,11 @@ test("an uncaught error is told with its words and where it was thrown", () => {
     reports.line("TypeError: Error #1006", "Error #1006: value is not a function.", stack),
     "swf2es: TypeError: Error #1006: value is not a function.\n    at $f1 (a.js:1:1)\n    at $f2 (a.js:2:1)\nx\ny",
   );
+  // The debugger player's stack trace is told whole.
+  assert.equal(
+    new UncaughtReports().line("Error: mine", null, stack, 5),
+    `swf2es: Error: mine\n${stack}`,
+  );
   // An error a SWF made itself has no detail, and one that is no AS3 error no stack.
   assert.equal(reports.line("Error: mine", null, null), "swf2es: Error: mine");
   // A message that is not the number alone is left as it is.

@@ -648,15 +648,16 @@ test("a relative URL resolves as a browser resolves it, its characters as they a
   assert.equal(resolve("http://h.test/p/", "a b.swf"), "http://h.test/p/a b.swf");
 });
 
-test("a clip placed with an opaque background has it where the main SWF is of version 11 or later, whatever its own SWF's", async () => {
+test("a clip placed hidden or with an opaque background is so where the main SWF is of version 11 or later, whatever its own SWF's", async () => {
   // Flash Player 32's projector, the SWFs beside each other.
   const placed = [
     w.sprite(2, 1, [w.showFrame(), w.end()]),
     w.place({ depth: 1, character: 2, name: "a", opaqueBackground: 0xff00ff00 }),
+    w.place({ depth: 2, character: 2, name: "b", visible: false }),
   ];
   for (const [root, seen] of [
-    [10, "undefined undefined undefined"],
-    [11, "65280 65280 65280"],
+    [10, ["undefined undefined undefined", "true true true"]],
+    [11, ["65280 65280 65280", "false false false"]],
   ] as const) {
     const played = await play(
       `createEmptyMovieClip("h8", 5).loadMovie("8.swf");
@@ -666,6 +667,7 @@ _root.onEnterFrame = function() {
   n++;
   if (n == 3) {
     trace(a.opaqueBackground + " " + h8.a.opaqueBackground + " " + h11.a.opaqueBackground);
+    trace(b._visible + " " + h8.b._visible + " " + h11.b._visible);
   }
 };`,
       { fetch: files({ "8.swf": frames(8, [placed]), "11.swf": frames(11, [placed]) }) },
@@ -677,7 +679,7 @@ _root.onEnterFrame = function() {
       played.player.tick();
     }
 
-    assert.deepEqual(take(played), [seen], `under a root of version ${root}`);
+    assert.deepEqual(take(played), seen, `under a root of version ${root}`);
   }
 });
 

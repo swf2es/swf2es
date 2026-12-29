@@ -47,7 +47,7 @@ const square = (id: number) =>
     ],
   });
 
-/** A movie of the frames given, each a list of tags, with squares 1 and 2 defined. */
+/** A movie of the frames given, each a list of tags, with squares 1 and 2 defined, of SWF 11, whose places hide. */
 function movie(...frames: Uint8Array[][]): Player {
   const tags = [w.fileAttributes(true), square(1), square(2)];
   for (const frame of frames) {
@@ -56,7 +56,14 @@ function movie(...frames: Uint8Array[][]): Player {
 
   tags.push(w.end());
   return new Player(
-    w.swf({ width: 200, height: 100, frameRate: 24, frameCount: frames.length, tags }),
+    w.swf({
+      version: 11,
+      width: 200,
+      height: 100,
+      frameRate: 24,
+      frameCount: frames.length,
+      tags,
+    }),
   );
 }
 

@@ -1,0 +1,25 @@
+{
+  // Rspack bundles the extension (build.ts), so this only checks it. Its background, page and
+  // frame scripts are checked together: they share the DOM's types but for a few.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "target": "ES2023",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["chrome"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/player" },
+    { "path": "../../packages/player-hosts" },
+    { "path": "../../packages/web" }
+  ]
+}

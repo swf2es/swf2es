@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import * as w from "../../swf-writer.ts";
 import type { Compile } from "../scripts.ts";
 import {
+  as1,
   bare,
   innerSwf,
   type PlayerCase,
@@ -117,7 +118,8 @@ function scriptedMoves(abc: Uint8Array): Uint8Array {
   const at = (i: number, dx: number) => ({ tx: (i * 38 + dx) * 20, ty: 400 });
   const each = (f: (i: number) => Uint8Array) => Array.from({ length: count }, (_, i) => f(i));
   return w.swf({
-    version: 10,
+    // Its places hide from SWF 11 on, by the root's version: the harness's in AIR, this one's in the page.
+    version: 11,
     width: 1120,
     height: 100,
     frameRate: 24,
@@ -665,6 +667,104 @@ function loaderBytesFrames(compile: Compile): Uint8Array {
   });
 }
 
+// What a script's shape tests find under masks and scrolls, and where AVM1's
+// points are, in movies that an AS3 Loader holds (scripts/HitHosted.as). Each
+// movie is a square "b" of 40 pixels, 3 from its holder "h"'s left, and a mask
+// "k" for those that clip themselves to their left half. AIR finds none off the
+// stage by its box, where Flash Player 32 does, so that one is not asked.
+const HOSTED = {
+  Plain: "",
+  LoaderMask: "",
+  HolderMask: "",
+  HolderScroll: "",
+  LoaderScroll: "",
+  OwnMask: "h.b.setMask(k);",
+  ParentMask: "h.setMask(k);",
+  ParentScroll: "h.scrollRect = new flash.geom.Rectangle(0, 0, 20, 40);",
+  Scaled: "",
+  OnStage: "",
+  OffStage: "",
+};
+
+function hitHosted(compile: Compile): Uint8Array {
+  const movie = (name: string, clip: string) =>
+    w.swf({
+      version: 8,
+      width: 60,
+      height: 40,
+      frameRate: 24,
+      frameCount: 1,
+      tags: [
+        square(1, 0xff0000, 800),
+        w.sprite(2, 1, [w.place({ depth: 1, character: 1 }), w.showFrame(), w.end()]),
+        w.sprite(3, 1, [
+          w.place({ depth: 1, character: 2, name: "b", matrix: { tx: 60, ty: 0 } }),
+          w.place({ depth: 2, character: 2, name: "c", matrix: { a: 0.5, d: 0.5, tx: 60, ty: 0 } }),
+          w.showFrame(),
+          w.end(),
+        ]),
+        w.place({ depth: 1, character: 3, name: "h" }),
+        w.place({ depth: 2, character: 2, name: "k", matrix: { a: 0.5, tx: 0, ty: 0 } }),
+        as1(
+          `${clip}
+          k._visible = false;
+          var frames = 0;
+          function point(x, y) { var p = new Object(); p.x = x; p.y = y; return p; }
+          function row(shape) {
+            var from = -1;
+            var to = -1;
+            for (var i = -20; i < 200; i++) {
+              if (h.b.hitTest(i, 30, shape)) { if (from < 0) { from = i; } to = i; }
+            }
+            return from + "-" + to;
+          }
+          this.onEnterFrame = function () {
+            frames++;
+            if (frames != 6) { return; }
+            var p = point(1, 1);
+            h.b.localToGlobal(p);
+            var q = point(150, 40);
+            h.b.globalToLocal(q);
+            var o = h.c.getBounds(h.b);
+            h.c._x = 42;
+            var touches = h.b.hitTest(h.c);
+            h.c._x = 45;
+            touches = touches + "," + h.b.hitTest(h.c);
+            trace("AVM1 ${name} shape " + row(true) + " box " + ${name === "OffStage" ? '"not asked"' : "row(false)"} + " holder " + h.hitTest(135, 30, true) + " global " + p.x + "," + p.y + " local " + q.x + "," + q.y + " c in b " + o.xMin + "," + o.xMax + " touches " + touches);
+          };`,
+          8,
+        ),
+        w.showFrame(),
+        w.end(),
+      ],
+    });
+  const names = Object.keys(HOSTED);
+  return w.swf({
+    width: 400,
+    height: 200,
+    frameRate: 24,
+    frameCount: 14,
+    tags: [
+      w.fileAttributes(true),
+      w.backgroundColor(0xffffff),
+      ...Object.entries(HOSTED).map(([name, clip], i) => w.binaryData(i + 1, movie(name, clip))),
+      ...names.map((name) =>
+        w.doAbc(
+          compile(
+            name,
+            `package { import flash.utils.ByteArray; public class ${name} extends ByteArray { public function ${name}() { super(); } } }`,
+          ),
+          name,
+        ),
+      ),
+      w.doAbc(compile("HitHosted"), "HitHosted"),
+      w.symbolClass([...names.map((name, i): [number, string] => [i + 1, name]), [0, "HitHosted"]]),
+      ...Array.from({ length: 14 }, () => w.showFrame()),
+      w.end(),
+    ],
+  });
+}
+
 // What Crossbridge's runtime asks of the player as it starts
 // (scripts/CrossbridgeRuntime.as): a ByteArray subclass bound to
 // DefineBinaryData, as Crossbridge keeps a C program's data, among the rest.
@@ -803,11 +903,32 @@ export const scriptingCases: PlayerCase[] = [
     maxOutliers: 0,
   },
   {
+    // As the application, whose root it moves on the stage.
+    name: "hit-under",
+    swf: (abc) => bare(abc, 6, "HitUnder", 400, 300),
+    script: "HitUnder",
+    frames: 6,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
     // As the application: quality is the stage's, which the harness's SWFs would share.
     name: "hit-drawn",
     swf: (abc) => bare(abc, 18, "HitDrawn", 400, 400),
     script: "HitDrawn",
     frames: 18,
+    capture: [],
+    tolerance: 0,
+    maxOutliers: 0,
+    root: true,
+  },
+  {
+    // As the application, whose root the movies' points are in the space of.
+    name: "hit-hosted",
+    build: hitHosted,
+    frames: 14,
     capture: [],
     tolerance: 0,
     maxOutliers: 0,

@@ -1,6 +1,6 @@
 {
   "name": "@swf2es/player",
-  "version": "0.1.76",
+  "version": "0.1.77",
   "description": "Browser SWF player: display list, timeline, playerglobal and renderer adapters",
   "keywords": [
     "swf",
@@ -59,6 +59,10 @@
     "./scene": {
       "types": "./dist/scene/view.d.ts",
       "default": "./dist/scene/view.js"
+    },
+    "./text": {
+      "types": "./dist/text/index.d.ts",
+      "default": "./dist/text/index.js"
     },
     "./worker": {
       "types": "./dist/workers/thread.d.ts",

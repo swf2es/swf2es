@@ -16,6 +16,7 @@ import {
   type JpegXrDecode,
   type MemoryUsage,
   type ModuleCache,
+  type OpenPage,
   playerglobalLibrary,
   type SharedObjectStorage,
   type SocketHost,
@@ -109,6 +110,13 @@ export interface Configuration {
   /** Takes the policy files a SWF names with Security.loadPolicyFile, for such a fetch. */
   loadPolicyFile?: (url: string) => void;
   /**
+   * Opens the pages SWFs ask for (navigateToURL, getURL) and the context
+   * menu's About, in place of a new window of the browser's: for a page
+   * that may not open one, as in a sandboxed frame. It gets http and https
+   * addresses alone, none that a SWF wanted in the page's own frames.
+   */
+  openPage?: OpenPage;
+  /**
    * What flash.system.System reports of memory: none by default, where it
    * reports 0, as before. `browserMemory()` (@swf2es/player) reads
    * Chrome's performance.memory, which counts the whole page's heap, the
@@ -141,9 +149,11 @@ export interface Configuration {
    * for a page whose storage or consent policy wants that, and holds over
    * every element; an element's `cache="false"` keeps none for its own SWFs
    * alone. A browser that keeps no site data, or a database that fails or
-   * is slow to open, is no cache.
+   * is slow to open, is no cache. A ModuleCache of the embedder's own takes
+   * the page's place, as for a page without IndexedDB. What it answers is
+   * run, so it must be kept as safe as the page's own scripts.
    */
-  cache?: boolean | { maxBytes?: number };
+  cache?: boolean | { maxBytes?: number } | ModuleCache;
   /**
    * The API version the SWFs the element plays next run at, where an
    * element has no `apiversion` attribute: "latest", the default, sees
@@ -256,9 +266,18 @@ export interface Configuration {
    * catches is written among its trace() output, as Flash Player's debug
    * projector does: "Warning: Uncaught exception, " and its text. False by
    * default: it ends the script that threw it and says nothing. For a SWF's
-   * author; it takes effect at the next SWF.
+   * author; it takes effect at the next SWF. `debugger` turns it on too,
+   * unless this is false.
    */
   avm1Warnings?: boolean;
+  /**
+   * Play SWFs as Flash's debugger player does, for their authors: errors
+   * have their words ("Error #1009: Cannot access a property ..."),
+   * getStackTrace() gives the AS3 methods, an uncaught error is written with
+   * them, and Capabilities.isDebugger is true. False by default, the release
+   * player. It takes effect at the next SWF.
+   */
+  debugger?: boolean;
   /**
    * The page's build, a short commit or a version, which the context menu's
    * About item names in brackets after swf2es's version. One that starts
@@ -487,11 +506,19 @@ const CACHE_BYTES = 64 * 1024 * 1024;
  * by every player on the page, which starts opening its database when
  * first asked for. A player whose element says no (`allowed` false, its
  * `cache="false"`) gets none and leaves the database unmade, the others
- * keeping theirs.
+ * keeping theirs. A cache of the embedder's own is given as it is.
  */
 export function moduleCacheOptions(allowed: boolean): { moduleCache?: ModuleCache } {
   const cache = config.cache ?? true;
-  if (!allowed || cache === false || !hasIndexedDb()) {
+  if (!allowed || cache === false) {
+    return {};
+  }
+
+  if (typeof cache === "object" && "get" in cache) {
+    return { moduleCache: cache };
+  }
+
+  if (!hasIndexedDb()) {
     return {};
   }
 

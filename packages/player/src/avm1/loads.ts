@@ -13,7 +13,7 @@
 // are asked until they are done with: what the clip showed unloads as the
 // actions that asked end, and each arrives between frames in the order
 // asked and fills its clip, telling the loader's listeners as it goes.
-import { readSwf, type Swf } from "@swf2es/format";
+import { isSwf, readSwf, readSwfHeader, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeImageFile, decodeImages, type ImageDecode, imageFormat } from "../bitmap/images.js";
@@ -51,10 +51,6 @@ type Arrival =
   /** Bytes that are neither, which leave the clip empty, as Flash's error state. */
   | { type: "unknown"; status: number };
 
-/** Whether a file's first three bytes, `signature`, are a SWF's. */
-const isSwf = (signature: string) =>
-  signature === "FWS" || signature === "CWS" || signature === "ZWS";
-
 /** What `result`'s bytes are, read and decoded as far as a frame needs them. */
 async function arrive(
   result: FetchResult,
@@ -75,7 +71,7 @@ async function arrive(
     return { type: "image", pixels, size: bytes.length, status };
   }
 
-  if (!isSwf(String.fromCharCode(bytes[0], bytes[1], bytes[2]))) {
+  if (!isSwf(bytes)) {
     return { type: "unknown", status };
   }
 
@@ -378,10 +374,10 @@ export class MovieLoads {
         const before = loaded - chunk.length;
         if (before < header.length) {
           header.set(chunk.subarray(0, header.length - before), before);
-          const signature = String.fromCharCode(...header.subarray(0, 3));
-          if (loaded >= header.length && isSwf(signature)) {
-            length = new DataView(header.buffer).getUint32(4, true);
-            compressed = signature !== "FWS";
+          if (loaded >= header.length && isSwf(header)) {
+            const swf = readSwfHeader(header);
+            length = swf.fileLength;
+            compressed = swf.compression !== "none";
           }
         }
 

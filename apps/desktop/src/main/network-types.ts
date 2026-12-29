@@ -4,7 +4,13 @@
 
 import type { AddressClass } from "@swf2es/player-hosts/addresses";
 import { MAX_RESPONSE } from "@swf2es/player-hosts/decompress";
-import type { Requester, SocketPolicy, UrlPolicy } from "@swf2es/player-hosts/policy";
+import {
+  MAX_NAMED,
+  MAX_POLICY,
+  type Requester,
+  type SocketPolicy,
+  type UrlPolicy,
+} from "@swf2es/player-hosts/policy";
 import type { PoolLimits } from "./http-pool.ts";
 import type { HostList } from "./network-rules.ts";
 import type { ProxyConfig } from "./proxy.ts";
@@ -106,7 +112,7 @@ export const LIMITS: Limits = {
   headerBytes: 8 * 1024,
   body: 32 * 1024 * 1024,
   response: MAX_RESPONSE,
-  policy: 1024 * 1024,
+  policy: MAX_POLICY,
   redirects: 10,
   timeout: 30_000,
   deadline: 300_000,
@@ -115,7 +121,7 @@ export const LIMITS: Limits = {
   buffered: 256 * 1024 * 1024,
   concurrent: 16,
   queue: 1024,
-  policyFiles: 64,
+  policyFiles: MAX_NAMED,
   drainBytes: 64 * 1024,
   drainTime: 2_000,
 };

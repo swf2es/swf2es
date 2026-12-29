@@ -14,6 +14,7 @@ import type { BitmapStore } from "../../bitmap/bitmap.js";
 import { type DisplayObject, TRANSFORM } from "../../display/display.js";
 import { copyFilter, type Filter, type FilterKind, filterDefaults } from "../../display/filters.js";
 import { makeGeom } from "./geometry.js";
+import { type SwfHost, touchFrom9 } from "./touch.js";
 
 type Value = avm1.Value;
 type Obj = avm1.Avm1Object;
@@ -747,6 +748,7 @@ export function filtersProperty(
   flags: number,
   targetOf: (self: Obj) => DisplayObject | null,
   faces: () => FilterFaces | null,
+  host: SwfHost,
 ): void {
   const p = proto.add("filters", undefined, flags);
   p.get = realm.method((self, _, version) => {
@@ -762,6 +764,7 @@ export function filtersProperty(
   p.set = realm.method((self, args, version) => {
     const d = targetOf(self);
     if (d !== null) {
+      touchFrom9(host, d);
       setDisplayFilters(d, args[0], version);
     }
 
@@ -783,7 +786,6 @@ function setDisplayFilters(d: DisplayObject, value: Value, version: number): voi
     }
   }
 
-  d.touch();
   d.filters = list;
   d.invalidate(TRANSFORM);
 }

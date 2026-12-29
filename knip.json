@@ -14,6 +14,21 @@
       "entry": ["src/renderer/index.ts", "src/renderer/open-url.ts"],
       "ignoreDependencies": ["@swf2es/codegen"]
     },
+    "apps/extension": {
+      "entry": [
+        "src/background/main.ts",
+        "src/content/main.ts",
+        "src/content/ruffle-tags.ts",
+        "src/page/ruffle.ts",
+        "src/player/frame.ts",
+        "src/player/open.ts",
+        "src/player/player.ts",
+        "src/popup/main.ts",
+        "src/popup/question.ts",
+        "src/settings/main.ts"
+      ],
+      "ignoreDependencies": ["swf2es"]
+    },
     "apps/site": {
       "entry": [
         "src/main.ts",
@@ -43,11 +58,18 @@
       "entry": ["*.test.ts", "*-bench.ts"],
       "ignoreDependencies": ["@swf2es/desktop"]
     },
+    "tests/extension": {
+      "entry": ["*.ts"],
+      "ignoreDependencies": ["@swf2es/extension"]
+    },
     "tests/player": {
       "entry": ["*.ts", "corpus/*.ts", "render-bench/*.ts"]
     },
     "tests/programs": {
       "entry": ["*.ts"]
+    },
+    "tests/relay": {
+      "ignoreDependencies": ["@swf2es/relay"]
     },
     "tests/tamarin": {
       "entry": ["*.ts"]

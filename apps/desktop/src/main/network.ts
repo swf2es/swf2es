@@ -17,11 +17,12 @@ import { type AddressClass, addressClass, RANK } from "@swf2es/player-hosts/addr
 import { DECODED, Decompressor } from "@swf2es/player-hosts/decompress";
 import { readSocketPolicy } from "@swf2es/player-hosts/node";
 import {
-  allowsAccess,
-  allowsHeaders,
   forbiddenHeader,
   namedPolicyFile,
+  needsOf,
+  notGranted,
   type Requester,
+  requesterOf,
   type SocketPolicy,
   sitePolicies,
   socketPoliciesAllow,
@@ -588,7 +589,7 @@ export class Network {
       if (response.bytes) {
         session.origin = {
           url,
-          requester: { host: bare(url.hostname).toLowerCase(), scheme: url.protocol.slice(0, -1) },
+          requester: requesterOf(url),
           // A SWF from a name the proxy resolves stands for the internet: its place was not judged.
           rank: byName(target) ? RANK.public : target.rank,
         };
@@ -613,12 +614,12 @@ export class Network {
     let origin: string | null;
     const application = session.movie.kind === "application";
     if (application) {
-      requester = { host: null, scheme: null };
+      requester = requesterOf(null);
       // Nothing is more private than an application: it reaches its own machine too.
       rank = Number.POSITIVE_INFINITY;
       origin = null;
     } else if (session.movie.kind === "local") {
-      requester = { host: null, scheme: null };
+      requester = requesterOf(null);
       // A local SWF stands for nothing on the network: it reaches no private address of itself.
       rank = RANK.public;
       origin = null;
@@ -645,10 +646,10 @@ export class Network {
         requester.host !== null &&
         target.address === plainName(requester.host);
       const morePrivate = target.rank > rank && !ownName;
-      const custom = headers.map(([n]) => n).filter((n) => n.toLowerCase() !== "content-type");
-      const needsAccess = !application && (morePrivate || (!same && request.purpose === "data"));
-      const needsHeaders = !application && !same && custom.length > 0;
-      const needsPolicy = needsAccess || needsHeaders;
+      const names = headers.map(([name]) => name);
+      const needs = needsOf(application || same, request.purpose ?? "", names);
+      needs.access ||= morePrivate;
+      const needsPolicy = needs.access || needs.headers.length > 0;
       if (needsPolicy && policyIgnored(this.ignorePolicy, url.hostname, target.place)) {
         ignored = true;
       } else if (needsPolicy && morePrivate && byName(target)) {
@@ -658,19 +659,20 @@ export class Network {
         throw new Refused(proxyNameRefusal(url.host, target.address));
       } else if (needsPolicy) {
         const policies = await abortable(this.policiesFor(session, url, target.address), signal);
-        if (needsAccess && !allowsAccess(policies, requester, url)) {
-          throw new Refused(
-            morePrivate
-              ? `${url.host} is at ${target.address}, more private than the SWF, ` +
-                  `and no policy file there grants ${describe(requester)}` +
-                  // The switch alone never reaches it: said, so that the user knows to name it.
-                  (this.ignorePolicy ? " (--ignore-policy-files reaches it only by name)" : "")
-              : `no policy file on ${url.origin} grants ${describe(requester)}`,
-          );
-        }
-
-        if (needsHeaders && !allowsHeaders(policies, requester, url, custom)) {
-          throw new Refused(`no policy file on ${url.origin} lets it send ${custom.join(", ")}`);
+        switch (notGranted(policies, requester, url, needs)) {
+          case "access":
+            throw new Refused(
+              morePrivate
+                ? `${url.host} is at ${target.address}, more private than the SWF, ` +
+                    `and no policy file there grants ${describe(requester)}` +
+                    // The switch alone never reaches it: said, so that the user knows to name it.
+                    (this.ignorePolicy ? " (--ignore-policy-files reaches it only by name)" : "")
+                : `no policy file on ${url.origin} grants ${describe(requester)}`,
+            );
+          case "headers":
+            throw new Refused(
+              `no policy file on ${url.origin} lets it send ${needs.headers.join(", ")}`,
+            );
         }
       }
 

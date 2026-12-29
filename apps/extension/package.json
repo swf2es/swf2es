@@ -1,0 +1,23 @@
+{
+  "name": "@swf2es/extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plays the Flash on websites with swf2es, in place of dead Flash tags or of Ruffle",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.ts",
+    "dev": "node build.ts --watch"
+  },
+  "dependencies": {
+    "@swf2es/format": "workspace:*",
+    "@swf2es/player": "workspace:*",
+    "@swf2es/player-hosts": "workspace:*",
+    "@swf2es/web": "workspace:*",
+    "swf2es": "workspace:*"
+  },
+  "devDependencies": {
+    "@rspack/core": "2.3.1",
+    "@types/chrome": "0.1.43"
+  }
+}

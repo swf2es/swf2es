@@ -60,6 +60,9 @@ against without the rest of the player: `builtinLibrary` (avmplus'
 builtin.abc), `playerglobalLibrary`, swf2es's own playerglobal, and
 `airLibrary`, AIR's additions, for an AIR application.
 
+`@swf2es/player/text` lays a text out as the player will (`layoutText`),
+for a program that writes SWFs and has to size their text fields.
+
 The [guide](https://swf2es.dev/docs/) has more.
 
 Apache-2.0 ([LICENSE](LICENSE)); code from Ruffle and W3C, and its terms,

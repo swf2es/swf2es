@@ -16,7 +16,15 @@ import {
   libraryLog,
   moduleKey,
 } from "@swf2es/codegen";
-import { type ActionList, isAs3, readActions, readDoAbc, readSwf, tags } from "@swf2es/format";
+import {
+  type ActionList,
+  isAs3,
+  isSwf,
+  readActions,
+  readDoAbc,
+  readSwf,
+  tags,
+} from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
 
 export { AIR_API_VERSION, API_VERSION };
@@ -80,8 +88,6 @@ export interface Module {
   key: string | null;
 }
 
-const SIGNATURES = new Set(["FWS", "CWS", "ZWS"]);
-
 /** Input the command cannot compile, with why. */
 export class InputError extends Error {}
 
@@ -91,8 +97,7 @@ export class InputError extends Error {}
  * its code as AVM1 and never compiles its DoABCs.
  */
 export function readInput(bytes: Uint8Array): Input {
-  const signature = String.fromCharCode(...bytes.subarray(0, 3));
-  if (!SIGNATURES.has(signature)) {
+  if (!isSwf(bytes)) {
     // ABC headers name a minor and major version: 46 for Flash, 47 for AIR float.
     if (bytes.length < 4 || (bytes[2] !== 46 && bytes[2] !== 47) || bytes[3] !== 0) {
       throw new InputError("neither a SWF nor an ABC");

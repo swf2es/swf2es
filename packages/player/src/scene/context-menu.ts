@@ -2,6 +2,8 @@ import type { MenuItem } from "../input/context-menu.js";
 import type { Player } from "../player.js";
 import { VERSION } from "../version.js";
 
+const SITE = "https://swf2es.dev/";
+
 const openMenus = new WeakMap<Document, () => void>();
 
 /**
@@ -95,7 +97,10 @@ export function bindContextMenu(
       caption: aboutCaption(player.build),
       enabled: true,
       separatorBefore: own.length === 0 && group > 0,
-      select: () => window?.open("https://swf2es.dev/", "_blank", "noopener"),
+      select: () =>
+        player.openPage
+          ? player.openPage({ url: SITE, form: null })
+          : window?.open(SITE, "_blank", "noopener"),
     });
     present(items, keyboard, event.clientX, event.clientY);
   };

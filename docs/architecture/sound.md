@@ -238,7 +238,11 @@ for SyncNoMultiple, once the clock has run its length, in and out points
 and loops counted; the device may still play it, and a stop still reaches
 it until the device is done with it
 (`PlayingSound.ended`), or, for a host that cannot tell, until 100 ms
-later, when it is stopped for good. A stream stays attached until its
+later, when it is stopped for good. A script is told of an end,
+`SOUND_COMPLETE` or AVM1's `onSoundComplete`, with the frame, and of all
+over by one frame the last started first, whichever ran out first, where
+`SAMPLE_DATA` asks in the order they started (Flash Player 32). A stream
+stays attached until its
 clip passes its final block, stops, seeks, loops or is removed. The device
 ending first must not restart audio from a lagging timeline block. At
 most 32 sounds play at once, Flash's 32 channels and Ruffle's `AudioManager::MAX_SOUNDS`: a script's channels

@@ -8,6 +8,7 @@
 // contributors. Where adl parts from Ruffle, adl decides (docs/avm1.md,
 // "Clips and paths").
 
+import { IDENTITY } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
 import {
@@ -46,8 +47,15 @@ import { filtersProperty } from "./filters.js";
 import { assignTransform, type GeomHost, transformOf } from "./geom.js";
 import { makeGeom } from "./geometry.js";
 import { formVars } from "./LoadVars.js";
+import { type SwfHost, touchFrom9 } from "./touch.js";
 
 type Value = avm1.Value;
+
+/** What a movie's points are on: the stage, and the root whose space hitTest's are in. */
+export interface ShownOn {
+  readonly root: DisplayObject | null;
+  readonly stage: DisplayObject | null;
+}
 
 /** What the clips' AVM1 faces ask of the player's AVM1 (avm1.ts). */
 export interface Movie extends GeomHost {
@@ -55,6 +63,8 @@ export interface Movie extends GeomHost {
   readonly root: MovieClip;
   /** Whether an AS3 Loader holds this movie. */
   readonly hosted: boolean;
+  /** The player's stage, and the main SWF's root: an AS3 one's, where its Loader holds this movie. */
+  readonly shownOn: ShownOn;
   /** The main SWF's set of builtins. */
   readonly realm: avm1.Realm;
   /** The main SWF's version. */
@@ -522,6 +532,16 @@ export const IDENTITY_COLOR = {
 /** The display properties by name in lower case, which they are found by in any case. */
 const BY_NAME = new Map(PROPERTIES.map(([name, p]) => [name, p]));
 
+/** Whether `d` is on `stage`. */
+function isOn(stage: DisplayObject | null, d: DisplayObject): boolean {
+  let top = d;
+  while (top.parent) {
+    top = top.parent;
+  }
+
+  return top === stage;
+}
+
 /** The pointer in `d`'s space. */
 const mouse = (d: DisplayObject, movie: Movie): [number, number] =>
   pointerIn(toStage(d, movie.root.parent), movie.mouseX, movie.mouseY, movie.pixelRatio);
@@ -980,6 +1000,7 @@ export function blendModeProperty(
   proto: avm1.Avm1Object,
   flags: number,
   targetOf: (self: avm1.Avm1Object) => DisplayObject | null,
+  host: SwfHost,
 ): void {
   const p = proto.add("blendMode", undefined, flags);
   p.get = realm.method((self) => targetOf(self)?.blendMode);
@@ -987,7 +1008,7 @@ export function blendModeProperty(
     const d = targetOf(self);
     const mode = blendModeOf(args[0]);
     if (d !== null && mode !== null) {
-      d.touch();
+      touchFrom9(host, d);
       d.setBlendMode(mode);
     }
 
@@ -1006,6 +1027,7 @@ export function cacheAsBitmapProperty(
   proto: avm1.Avm1Object,
   flags: number,
   targetOf: (self: avm1.Avm1Object) => DisplayObject | null,
+  host: SwfHost,
 ): void {
   const p = proto.add("cacheAsBitmap", undefined, flags);
   p.get = realm.method((self) => {
@@ -1013,7 +1035,12 @@ export function cacheAsBitmapProperty(
     return d === null ? undefined : cached(d);
   });
   p.set = realm.method((self, args, version) => {
-    targetOf(self)?.setCachedAsBitmap(avm1.toBoolean(args[0], version));
+    const d = targetOf(self);
+    if (d !== null) {
+      touchFrom9(host, d);
+      d.setCachedAsBitmap(avm1.toBoolean(args[0], version));
+    }
+
     return undefined;
   });
 }
@@ -1021,19 +1048,20 @@ export function cacheAsBitmapProperty(
 /**
  * A clip's `opaqueBackground`, which no other class has: the last 24 bits
  * of a number set as an int, and undefined for none, which anything but a
- * number leaves it, a string of digits too. A touch from SWF 9 on, as
- * Flash Player 32 has it.
+ * number leaves it, a string of digits too.
  */
-function opaqueBackgroundProperty(realm: avm1.Realm, proto: avm1.Avm1Object, flags: number): void {
+function opaqueBackgroundProperty(
+  realm: avm1.Realm,
+  proto: avm1.Avm1Object,
+  flags: number,
+  host: SwfHost,
+): void {
   const p = proto.add("opaqueBackground", undefined, flags);
   p.get = realm.method((self) => clipOf(self)?.opaqueBackground ?? undefined);
-  p.set = realm.method((self, args, version) => {
+  p.set = realm.method((self, args) => {
     const clip = clipOf(self);
     if (clip !== null) {
-      if (version >= 9) {
-        clip.touch();
-      }
-
+      touchFrom9(host, clip);
       const color = args[0];
       clip.setOpaqueBackground(typeof color === "number" ? color & 0xffffff : null);
     }
@@ -1103,7 +1131,8 @@ const RECT_NAMES = ["x", "y", "width", "height"];
  * its own sets; so a value that is no rectangle brings back the last one,
  * all 0 before any. Each is cut to a whole pixel and kept in twips, 32 bits
  * of them, and a property with a getter is 0, unasked. Set, it takes effect
- * as the stage next renders, and leaves the timeline moving the clip.
+ * as the stage next renders; a value that is no rectangle leaves the
+ * timeline moving the clip.
  */
 function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.Avm1Object): void {
   const p = proto.add("scrollRect", undefined, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
@@ -1125,12 +1154,14 @@ function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.Avm1Obj
     }
 
     const value = args[0];
-    if (value === undefined || value === null) {
-      clip.scrollRect = null;
-    } else {
-      native.scrollRect = rectOf(value, version) ?? native.scrollRect;
-      clip.scrollRect = native.scrollRect;
+    const none = value === undefined || value === null;
+    const rect = none ? null : rectOf(value, version);
+    if (none || rect !== null) {
+      touchFrom9(movie, clip);
     }
+
+    native.scrollRect = rect ?? native.scrollRect;
+    clip.scrollRect = none ? null : native.scrollRect;
 
     movie.scrollsSet.add(clip);
     return undefined;
@@ -1264,7 +1295,7 @@ export function movieClipClass(
   pathMethod("localToGlobal", 0, undefined, (clip, args, version) => {
     const p = pointOf(args[0]);
     if (p !== null) {
-      const m = toStageTwips(clip, movie.root.parent);
+      const m = toStageTwips(clip, movie.shownOn.stage);
       const [x, y] = transformTwips(m, twips(p[1]), twips(p[2]));
       avm1.set(p[0], "x", x / 20, version);
       avm1.set(p[0], "y", y / 20, version);
@@ -1275,7 +1306,7 @@ export function movieClipClass(
   pathMethod("globalToLocal", 0, undefined, (clip, args, version) => {
     const p = pointOf(args[0]);
     if (p !== null) {
-      const m = invertTwips(toStageTwips(clip, movie.root.parent));
+      const m = invertTwips(toStageTwips(clip, movie.shownOn.stage));
       const [x, y] = m ? transformTwips(m, twips(p[1]), twips(p[2])) : [twips(p[1]), twips(p[2])];
       avm1.set(p[0], "x", x / 20, version);
       avm1.set(p[0], "y", y / 20, version);
@@ -1298,16 +1329,23 @@ export function movieClipClass(
         return false;
       }
 
-      // In the root's space, which may have moved.
-      const stage = movie.root.parent;
+      // In the main root's space, which may have moved: an AS3 one's, not this movie's own.
+      const { root, stage } = movie.shownOn;
       if (!shape) {
-        return hitsBox(clip, x, y, movie.root, stage, edges);
+        return hitsBox(clip, x, y, root, stage, edges);
+      }
+
+      // Off the stage, as in a Loader never shown, nothing is hit by its shape, though by its
+      // box it is (Flash Player 32).
+      if (movie.hosted && !isOn(stage, clip)) {
+        return false;
       }
 
       // Under a main movie before SWF 8 a half goes to the pixel after it, whatever the clip's
       // own SWF; from SWF 8 on to the even one, which hitsPoint does (Flash Player 32).
-      const [sx, sy] = apply(toStage(movie.root, stage), cutToTwips(x), cutToTwips(y));
-      const old = movie.version < 8;
+      const at = root === null ? IDENTITY : toStage(root, stage);
+      const [sx, sy] = apply(at, cutToTwips(x), cutToTwips(y));
+      const old = movie.version < 8 && !movie.hosted;
       const px = old ? Math.round(sx) : sx;
       const py = old ? Math.round(sy) : sy;
       return hitsPoint(clip, px, py, true, stage, movie.quality);
@@ -1315,7 +1353,7 @@ export function movieClipClass(
 
     if (args.length === 1) {
       const other = targetOf(movie, calledOn(self) ?? clip, args[0], version);
-      return other !== null && hitsObject(clip, other, movie.root.parent, edges);
+      return other !== null && hitsObject(clip, other, movie.shownOn.stage, edges);
     }
 
     return false;
@@ -1445,21 +1483,16 @@ export function movieClipClass(
   transform.set = realm.method((self, args, version) => {
     const clip = clipOf(self);
     if (clip !== null) {
-      assignTransform(clip, args[0], version);
+      assignTransform(clip, args[0], version, movie);
     }
 
     return undefined;
   });
-  filtersProperty(
-    realm,
-    proto,
-    avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8,
-    clipOf,
-    () => set.filterFaces,
-  );
-  blendModeProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
-  cacheAsBitmapProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8, clipOf);
-  opaqueBackgroundProperty(realm, proto, avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8);
+  const since8 = avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_8;
+  filtersProperty(realm, proto, since8, clipOf, () => set.filterFaces, movie);
+  blendModeProperty(realm, proto, since8, clipOf, movie);
+  cacheAsBitmapProperty(realm, proto, since8, clipOf, movie);
+  opaqueBackgroundProperty(realm, proto, since8, movie);
   scrollRectProperty(realm, movie, proto);
   tabIndexProperty(
     realm,
@@ -1481,7 +1514,11 @@ export function movieClipClass(
   });
   method("startDrag", 0, (clip, args, version) => {
     const lockCenter = args.length > 0 && avm1.toBoolean(args[0], version);
-    const bounds = args.length > 4 ? args.slice(1, 5).map((a) => avm1.toNumber(a, version)) : null;
+    // One bound given bounds it, the others at 0; an undefined left alone does not (Flash Player 32).
+    const bounds =
+      args.length > 1 && args[1] !== undefined
+        ? [1, 2, 3, 4].map((i) => avm1.toNumber(args[i], version))
+        : null;
     movie.startDrag(clip, lockCenter, bounds);
     return undefined;
   });

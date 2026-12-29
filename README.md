@@ -81,7 +81,7 @@ that defines the element (CSP, isolation and self-hosting in
 [the guide](docs/guide.md#from-a-cdn)):
 
 ```html
-<script type="module" src="https://unpkg.com/swf2es@0.1.76"></script>
+<script type="module" src="https://unpkg.com/swf2es@0.1.77"></script>
 ```
 
 A page that already has Flash needs one line at the top of its `<head>`.
@@ -89,7 +89,7 @@ Its scripts then find Flash Player, and each Flash `<object>` and `<embed>`
 becomes a player:
 
 ```html
-<script src="https://unpkg.com/swf2es@0.1.76/dist/polyfill.js"></script>
+<script src="https://unpkg.com/swf2es@0.1.77/dist/polyfill.js"></script>
 ```
 
 With a bundler, `watchFlash()` from `@swf2es/web` does the same for the
@@ -141,8 +141,10 @@ packages/
   context3d/     Stage3D's Context3D on WebGL 2
   cli/           the swf2es command: ahead-of-time compiler, avmshell-style runner
 apps/
+  extension/     a Chrome extension that plays the Flash on websites
   site/          the demo site on GitHub Pages
   desktop/       an Electron app that plays local SWFs (npm's @swf2es/desktop)
+  relay/         a local WebSocket relay for the sockets of SWFs in the browser extension
 ```
 
 [docs/architecture.md](docs/architecture.md) explains how it works, and

@@ -1,0 +1,166 @@
+at 0: 101-200
+container at 30: 131-230
+parent at 30: 131-200
+parent at -30: 100-170
+parent at -30, square at 100.35: 101-170
+parent at 30, container at 60: 191-260
+two parents at 30 and 20: 151-200
+parent at 1.5: 91-160
+parent turned: 71-160
+parent at 30, in one more: 131-200
+parent at 30, with a child past it: 131-200
+asked of the root: 131-230
+asked of the stage: 131-230
+field 0: 100-200
+bitmap 0: 101-200
+faint bitmap 0: 101-200
+field 30: 100-200
+bitmap 30: 101-200
+faint bitmap 30: 131-200
+scaled field: 60-160
+scaled bitmap: 121-160
+bitmap in a layer: 131-200
+square 0 masked: 141-200
+square 0, container masked: 141-200
+square 0, parent masked: 101-200
+square 0, container scrolled: 11-60
+square 0, parent scrolled: 100-110
+field 0 masked: 141-200
+field 0, container masked: 141-200
+field 0, parent masked: 100-200
+field 0, container scrolled: 10-60
+field 0, parent scrolled: 100-200
+bitmap 0 masked: 141-200
+bitmap 0, container masked: 141-200
+bitmap 0, parent masked: 101-200
+bitmap 0, container scrolled: 11-60
+bitmap 0, parent scrolled: 100-110
+square 30 masked: 171-200
+square 30, container masked: 171-200
+square 30, parent masked: 131-200
+square 30, container scrolled: 41-90
+square 30, parent scrolled: 100-140
+field 30 masked: 171-200
+field 30, container masked: 171-200
+field 30, parent masked: 100-200
+field 30, container scrolled: 31-90
+field 30, parent scrolled: 100-200
+bitmap 30 masked: 171-200
+bitmap 30, container masked: 171-200
+bitmap 30, parent masked: 131-200
+bitmap 30, container scrolled: 41-90
+bitmap 30, parent scrolled: 100-140
+parent hidden: 101-200
+parent clear: 131-200
+parent moved on: 131-200
+container moved on: 131-220
+drawn into: 111-200
+root at 45, at 0: 146-200
+root at 45, container at 30: 176-230
+root at 45, parent at 30: 176-200
+root at 45, parent at -30: 116-200
+root at 45, parent at -30, square at 100.35: 116-200
+root at 45, parent at 30, container at 60: 236-260
+root at 45, two parents at 30 and 20: 196-200
+root at 45, parent at 1.5: 136-160
+root at 45, parent turned: 116-160
+root at 45, parent at 30, in one more: 176-200
+root at 45, parent at 30, with a child past it: 176-200
+root at 45, asked of the root: 176-275
+root at 45, asked of the stage: 176-275
+root at 45, field 0: 100-200
+root at 45, bitmap 0: 101-200
+root at 45, faint bitmap 0: 146-200
+root at 45, field 30: 100-200
+root at 45, bitmap 30: 101-200
+root at 45, faint bitmap 30: 176-200
+root at 45, scaled field: 60-160
+root at 45, scaled bitmap: none
+root at 45, bitmap in a layer: 176-200
+root at 45, square 0 masked: 186-200
+root at 45, square 0, container masked: 186-200
+root at 45, square 0, parent masked: 146-200
+root at 45, square 0, container scrolled: 56-105
+root at 45, square 0, parent scrolled: 100-155
+root at 45, field 0 masked: 186-200
+root at 45, field 0, container masked: 186-200
+root at 45, field 0, parent masked: 100-200
+root at 45, field 0, container scrolled: 46-105
+root at 45, field 0, parent scrolled: 100-200
+root at 45, bitmap 0 masked: 186-200
+root at 45, bitmap 0, container masked: 186-200
+root at 45, bitmap 0, parent masked: 146-200
+root at 45, bitmap 0, container scrolled: 56-105
+root at 45, bitmap 0, parent scrolled: 100-155
+root at 45, square 30 masked: none
+root at 45, square 30, container masked: none
+root at 45, square 30, parent masked: 176-200
+root at 45, square 30, container scrolled: 86-110
+root at 45, square 30, parent scrolled: 100-185
+root at 45, field 30 masked: none
+root at 45, field 30, container masked: none
+root at 45, field 30, parent masked: 100-200
+root at 45, field 30, container scrolled: 76-110
+root at 45, field 30, parent scrolled: 100-200
+root at 45, bitmap 30 masked: none
+root at 45, bitmap 30, container masked: none
+root at 45, bitmap 30, parent masked: 176-200
+root at 45, bitmap 30, container scrolled: 86-110
+root at 45, bitmap 30, parent scrolled: 100-185
+root at 45, parent hidden: 101-200
+root at 45, parent clear: 176-200
+root at 45, parent moved on: 196-200
+root at 45, container moved on: 196-220
+root at 45, drawn into: 156-200
+new, at 0: 101-200
+new, container at 30: 131-230
+new, parent at 30: 101-200
+new, parent at -30: 101-200
+new, parent at -30, square at 100.35: 101-200
+new, parent at 30, container at 60: 161-260
+new, two parents at 30 and 20: 101-200
+new, parent at 1.5: 61-160
+new, parent turned: 61-160
+new, parent at 30, in one more: 101-200
+new, parent at 30, with a child past it: 101-200
+new, asked of the root: 131-230
+new, asked of the stage: 131-230
+new, field 0: 100-200
+new, bitmap 0: 101-200
+new, faint bitmap 0: 101-200
+new, field 30: 100-200
+new, bitmap 30: 101-200
+new, faint bitmap 30: 101-200
+new, scaled field: 60-160
+new, scaled bitmap: 61-160
+new, bitmap in a layer: 101-200
+new, square 0 masked: 141-200
+new, square 0, container masked: 141-200
+new, square 0, parent masked: 101-200
+new, square 0, container scrolled: 101-200
+new, square 0, parent scrolled: 101-200
+new, field 0 masked: 141-200
+new, field 0, container masked: 141-200
+new, field 0, parent masked: 100-200
+new, field 0, container scrolled: 100-200
+new, field 0, parent scrolled: 100-200
+new, bitmap 0 masked: 141-200
+new, bitmap 0, container masked: 141-200
+new, bitmap 0, parent masked: 101-200
+new, bitmap 0, container scrolled: 101-200
+new, bitmap 0, parent scrolled: 101-200
+new, square 30 masked: 171-200
+new, square 30, container masked: 171-200
+new, square 30, parent masked: 131-200
+new, square 30, container scrolled: 131-200
+new, square 30, parent scrolled: 131-200
+new, field 30 masked: 171-200
+new, field 30, container masked: 171-200
+new, field 30, parent masked: 100-200
+new, field 30, container scrolled: 100-200
+new, field 30, parent scrolled: 100-200
+new, bitmap 30 masked: 171-200
+new, bitmap 30, container masked: 171-200
+new, bitmap 30, parent masked: 101-200
+new, bitmap 30, container scrolled: 101-200
+new, bitmap 30, parent scrolled: 101-200

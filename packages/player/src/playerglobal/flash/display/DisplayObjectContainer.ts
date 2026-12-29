@@ -205,7 +205,7 @@ export function containerNatives(s: Scripting): avm2.Natives {
             continue;
           }
 
-          if (d.object && drawsAt(d, x, y, stage, s.quality)) {
+          if (d.object && drawsAt(d, x, y, this.$display, stage, s.quality)) {
             found.push(d.object);
           }
 

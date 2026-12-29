@@ -1,0 +1,11 @@
+{
+  "name": "@swf2es/tests-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "pnpm --filter @swf2es/relay build && node --test relay.test.ts"
+  },
+  "dependencies": {
+    "@swf2es/relay": "workspace:*"
+  }
+}
