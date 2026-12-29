@@ -2,7 +2,6 @@
 // on an object or above it leaves the probe out. A mask is hit by a sum of
 // its own, of how often the edges of all in it run around the probe
 // (mask-shapes.ts).
-import type { Matrix } from "@swf2es/format";
 import { glyphTurns } from "../text/static.js";
 import { hidden3D } from "./bounds.js";
 import {
@@ -13,7 +12,7 @@ import {
   StaticTextObject,
   VideoObject,
 } from "./display.js";
-import { apply, invert } from "./geometry.js";
+import { apply, flips, invert } from "./geometry.js";
 import { ownAt, testedShape, turnedOver } from "./own-hits.js";
 import { meshTurns, onStroke, turnsOf } from "./path-hits.js";
 import { drawnPlace } from "./picture.js";
@@ -122,11 +121,6 @@ export function inMask(mask: DisplayObject, probe: Probe): boolean {
 
   const [x, y] = apply(toLocal, from.x, from.y);
   return turnsIn(mask, x, y, from, flips(m) ? -1 : 1) !== 0;
-}
-
-/** Whether `m` turns what it is applied to over. */
-function flips(m: Matrix): boolean {
-  return m.a * m.d - m.b * m.c < 0;
 }
 
 /**

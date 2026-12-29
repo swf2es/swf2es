@@ -13,6 +13,7 @@ import {
 import {
   apply,
   contains,
+  flips,
   halfEven,
   invert,
   isProjective,
@@ -133,8 +134,7 @@ export function testedShape(d: DisplayObject, probe: Probe): ShapeCharacter | nu
 export function turnedOver(d: DisplayObject, drawn: boolean): boolean {
   let turned = false;
   for (let o: DisplayObject | null = d; o && !o.space; o = o.parent) {
-    const m = drawn ? drawnMatrix(o) : o.matrix;
-    if (m.a * m.d - m.b * m.c < 0) {
+    if (flips(drawn ? drawnMatrix(o) : o.matrix)) {
       turned = !turned;
     }
   }

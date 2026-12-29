@@ -248,6 +248,11 @@ export function overlaps(a: Rect, b: Rect): boolean {
   return a.xMin <= b.xMax && b.xMin <= a.xMax && a.yMin <= b.yMax && b.yMin <= a.yMax;
 }
 
+/** Whether `m` turns what it is applied to over. */
+export function flips(m: Matrix): boolean {
+  return m.a * m.d - m.b * m.c < 0;
+}
+
 /** Whether `m` and `n` scale, turn and skew alike: one is the other moved, if anything. */
 export function sameLinear(m: Matrix, n: Matrix): boolean {
   return m.a === n.a && m.b === n.b && m.c === n.c && m.d === n.d;
