@@ -215,7 +215,7 @@ export class Timers {
       () => movie.activationOf(root),
       (callback) => {
         fired = true;
-        movie.unqueued(callback);
+        movie.callbacks.unqueued(callback);
         movie.eventPictured();
       },
     );

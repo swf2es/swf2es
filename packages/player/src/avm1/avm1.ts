@@ -71,6 +71,7 @@ import {
 import type { DeviceFontProvider } from "../text/device-fonts.js";
 import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Builtins } from "./builtins.js";
+import { Callbacks } from "./callbacks.js";
 import { Avm1Capture } from "./capture.js";
 import {
   ClipNative,
@@ -98,7 +99,7 @@ import type { SystemSettings } from "./globals/System.js";
 import type { TextSettings } from "./globals/TextRenderer.js";
 import { isDocument } from "./globals/XML.js";
 import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
-import { ClipHandlers, ON_CONSTRUCT, ON_DATA, ON_UNLOAD } from "./handlers.js";
+import { ClipHandlers, ON_CONSTRUCT, ON_DATA } from "./handlers.js";
 import { hostOf, reachesPage } from "./host.js";
 import { ImportLinks } from "./import-links.js";
 import { Avm1Imports, type Gathered } from "./imports.js";
@@ -107,7 +108,6 @@ import { Levels } from "./levels.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import type { Avm1Options } from "./options.js";
-import { under } from "./paths.js";
 import {
   ActionQueue,
   BLOCK,
@@ -119,6 +119,7 @@ import {
   NORMAL,
   Queued,
 } from "./queue.js";
+import { Removals } from "./removals.js";
 import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
 import { Avm1Swf, handlersOf, NO_HANDLERS, readRootFrames, stopOf } from "./swf.js";
@@ -186,6 +187,10 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * loaded ones among them.
    */
   private main = new Avm1Swf(null, null, 0, "", 0);
+  /** What leaves the display list. */
+  readonly removals = new Removals(this);
+  /** The callbacks the player makes itself. */
+  readonly callbacks = new Callbacks(this);
   /** Its levels, the main SWF's root level 0. */
   readonly levels = new Levels(this);
   private readonly swfs = new WeakMap<Library, Avm1Swf>();
@@ -239,8 +244,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly sets: Builtins[] = [];
   /** The clip actions of clips being placed, by their places, until they are made. */
   private readonly places = new WeakMap<MovieClip, ClipActions>();
-  /** The clips removed with an unload handler, kept until the next frame. */
-  private pending: DisplayObject[] = [];
   /** The player's clock, the scripts' timeout and setInterval's timers. */
   readonly timers: Timers;
 
@@ -572,9 +575,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       skipped: (clip, first, last) => events.skipped(clip, first, last),
       actions: (clip, tag) => events.queueTag(clip, tag),
       occupied: (depth) => this.host.trace(`Warning: Failed to place object at depth ${depth}.`),
-      keeps: (display) => this.keeps(display),
+      keeps: (display) => this.removals.keeps(display),
     };
-    library.removing = (display) => this.removing(display);
+    library.removing = (display) => this.removals.removing(display);
     const sounds = timelineSoundsOf(this.sounds);
     library.sounds = {
       ...sounds,
@@ -740,7 +743,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       this.frameStart();
       // Before anything of the frame runs, what the network answered among it (Flash Player 32).
       this.handlers.look();
-      this.dropPending();
+      this.removals.drop();
       // What the last frame's scripts, and the events since, did to the fields' scroll.
       this.tellScrollers();
       // Sounds whose time has run are over before the clips play on, as AS3's are: a stream
@@ -811,7 +814,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * What its actions removed is gone by then (Flash Player 32).
    */
   private framePictured(): void {
-    this.dropPending();
+    this.removals.drop();
     this.rt.shared.redrawAsked = false;
     if (this.standalone) {
       pictureDrawn(this.root.parent);
@@ -858,7 +861,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
       field.toldScroll = now;
       if (field.avm1 && !this.removed(field)) {
-        this.broadcast(field.avm1, "onScroller", [field.avm1]);
+        this.callbacks.broadcast(field.avm1, "onScroller", [field.avm1]);
       }
     }
 
@@ -868,7 +871,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** Between frames: what the network answered is delivered, and the timers due by the real clock fire. */
   idle(): void {
     // What the events since the last pass removed is gone for what comes now (Flash Player 32).
-    this.dropPending();
+    this.removals.drop();
     this.network();
     this.lookAtTimers();
   }
@@ -994,19 +997,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** The text fields bound to variables. */
   readonly bindings = new VariableBindings(this);
 
-  /** `body` run in an activation of `d`, as `d`'s code would run. */
+  /** `body` run in an activation of `d`, as `d`'s code would run (callbacks.ts). */
   inActivation(d: DisplayObject, body: (cx: avm1.Activation) => void): void {
-    const cx = this.halted ? null : this.activationOf(d);
-    if (cx === null) {
-      return;
-    }
-
-    this.timers.begin();
-    try {
-      this.rt.call(cx, () => body(cx));
-    } finally {
-      this.timers.end();
-    }
+    this.callbacks.inActivation(d, body);
   }
 
   /** The frame's stack empty and its registers undefined, as each frame starts in Flash. */
@@ -1295,7 +1288,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.timers.begin();
     try {
       for (const { stageFace, broadcastVersion } of this.sets) {
-        this.unqueued(() => this.broadcast(stageFace, "onResize", [], broadcastVersion));
+        this.callbacks.unqueued(() =>
+          this.callbacks.broadcast(stageFace, "onResize", [], broadcastVersion),
+        );
       }
 
       this.queue.run();
@@ -1316,7 +1311,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.timers.begin();
     try {
-      this.unload(this.movieRoot);
+      this.removals.unload(this.movieRoot);
       this.queue.run();
     } finally {
       this.timers.end();
@@ -1328,87 +1323,19 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.net.settled();
   }
 
-  /** Whether a callback runs which the queue did not call (unqueued). */
-  private direct = false;
-
-  /**
-   * `call`, a callback the player makes itself, not through the queue: a
-   * timer's, LoadVars' and XML's, a Sound's, a connection's, onResize, a
-   * menu's, or the focus's. The clips it removes go as it returns, before
-   * the next one, and have no unload (Flash Player 32 and adl); one within
-   * what the queue runs, or within another, is a part of that. What it
-   * queues runs once those that come with it have run.
-   */
-  unqueued(call: () => void): void {
-    if (this.direct || this.queue.running) {
-      call();
-      return;
-    }
-
-    const kept = this.pending.length;
-    this.direct = true;
-    try {
-      call();
-    } finally {
-      this.dropPending(kept);
-      this.direct = false;
-    }
-  }
-
-  /**
-   * `o[name](...args)` in the root's activation, as a network callback
-   * between frames runs it: whether it ran, and ended without a throw.
-   */
+  /** `o[name](...args)`, a callback of the network's or another host object's (callbacks.ts): whether it ended without a throw. */
   callback(
     o: avm1.Avm1Object,
     name: string,
     args: Value[],
     accept?: (method: Value) => boolean,
   ): boolean {
-    const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
-    let ended = false;
-    if (cx !== null) {
-      this.unqueued(() => {
-        ended = this.rt.callMethod(cx, o, name, args, this.swfVersion, accept);
-      });
-    }
-
-    return ended;
+    return this.callbacks.callback(o, name, args, accept);
   }
 
-  /**
-   * `body`'s value, run in the root's activation as a callback is: undefined
-   * where it throws, which is told as a callback's.
-   */
+  /** `body`'s value, run as a callback is (callbacks.ts). */
   guarded(body: () => Value): Value {
-    const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
-    let value: Value;
-    if (cx !== null) {
-      this.unqueued(() =>
-        this.rt.call(cx, () => {
-          value = body();
-        }),
-      );
-    }
-
-    return value;
-  }
-
-  /**
-   * `o`'s broadcastMessage of `name` with `args`, as a callback: at the
-   * player's broadcast version, so that its listeners in the SWF 6 movies
-   * a SWF 5 movie loads hear it, or at `version`.
-   */
-  broadcast(
-    o: avm1.Avm1Object,
-    name: string,
-    args: Value[],
-    version = avm1.broadcastVersion(this.swfVersion),
-  ): void {
-    const cx = this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
-    if (cx !== null) {
-      this.rt.callMethod(cx, o, "broadcastMessage", [name, ...args], version);
-    }
+    return this.callbacks.guarded(body);
   }
 
   /**
@@ -1495,7 +1422,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     let result: Value;
     this.timers.begin();
     try {
-      this.unqueued(() =>
+      this.callbacks.unqueued(() =>
         this.rt.call(cx, () => {
           const method = avm1.get(o, name, this.version, o, false);
           result =
@@ -1555,7 +1482,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   private netDelivered(): boolean {
     const ready = this.net.take();
-    const cx = this.movieRoot === null ? null : this.activationOf(this.movieRoot);
+    const cx = this.rootActivation();
     for (const { event } of ready) {
       if (this.halted || cx === null) {
         break;
@@ -1686,7 +1613,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     this.capture.removed(target);
     for (const child of target.children) {
-      this.markPaths(child);
+      this.removals.markPaths(child);
       target.library.sounds?.removed(child);
     }
 
@@ -1736,7 +1663,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * nothing on it. False where an unload event removed it.
    */
   empty(target: MovieClip): boolean {
-    this.unload(target);
+    this.removals.unload(target);
     this.queue.run();
     if (this.removed(target)) {
       return false;
@@ -1834,15 +1761,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.rt.activation(this.st, pool, d, face, this.host, realm);
   }
 
-  /** A display object about to leave the display list: its unload, and where it and what is in it are. */
-  private removing(d: DisplayObject): void {
-    const focused = this.focusTracker.focusedObject;
-    if (focused !== null && (focused === d || under(focused, d))) {
-      this.focus(null);
-    }
-
-    this.markPaths(d);
-    this.unload(d);
+  /** An activation of code on the root, as a callback has; null before it is attached, and once the movie has halted. */
+  rootActivation(): avm1.Activation | null {
+    return this.movieRoot === null || this.halted ? null : this.activationOf(this.movieRoot);
   }
 
   /** The host's renderer for BitmapData.draw and printing. */
@@ -1938,144 +1859,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return targetOf(this, target ?? this.root, value, version);
   }
 
-  /** `d` leaving the display list: the paths references to it and to what is in it keep. */
-  private markPaths(d: DisplayObject): void {
-    this.capture.removed(d);
-    this.keepPath(d);
-    if (d instanceof MovieClip || d instanceof ButtonObject) {
-      for (let i = 0; i < d.children.length; i++) {
-        this.markPaths(d.children[i]);
-      }
-    }
-  }
-
-  /** What scripts got of `d` and of what is in it by now keeps its path, which a new name of `d`'s changes. */
-  renaming(d: DisplayObject): void {
-    // A level's name is in no path.
-    if (this.levels.levelOf(d) === null) {
-      this.keepGiven(d);
-      // What is at a path is another object from now on (ClipNative.live).
-      parentage.changes++;
-    }
-  }
-
-  private keepGiven(d: DisplayObject): void {
-    if (nativeOf(d)?.given) {
-      this.keepPath(d);
-    }
-
-    if (d instanceof MovieClip || d instanceof ButtonObject) {
-      for (const child of d.children) {
-        this.keepGiven(child);
-      }
-    }
-  }
-
-  /** The path references to `d` find a clip at once it is gone, where they have none yet. */
-  private keepPath(d: DisplayObject): void {
-    const native = nativeOf(d);
-    if (native !== null && native.kept === null) {
-      native.kept = this.levels.pathOf(d);
-    }
-  }
-
-  /** `d` and what is in it unloaded, the children first, each clip's unload dispatched once. */
-  unload(d: DisplayObject): void {
-    // Code running on a clip in it returns after the call that removed it.
-    this.rt.shared.removals++;
-    this.bindings.unloaded(d);
-    if (d instanceof MovieClip && (d === this.movieRoot || this.contents.has(d))) {
-      this.capture.unload(this.swfOf(d));
-    }
-
-    if (d instanceof Container && d.children.length > 0) {
-      for (const child of [...d.children]) {
-        this.unload(child);
-      }
-    }
-
-    const native = nativeOf(d);
-    if (d instanceof MovieClip && native !== null && !native.unloaded) {
-      native.unloaded = true;
-      if (!this.direct || this.queue.running) {
-        this.events.dispatch(d, ClipEvent.unload);
-      }
-    }
-  }
-
-  /**
-   * Whether `d`, being removed, stays until what removes it has run: a clip
-   * with an unload handler, a clip event's or, from SWF 6, an onUnload
-   * anywhere on its object, or one with such a clip in it, as Flash keeps
-   * it to run them. Its unload and theirs come now, but where a callback the
-   * queue did not call removes it (unqueued).
-   */
-  private keeps(d: DisplayObject): boolean {
-    if (this.swfOf(d).version < 5 || nativeOf(d)?.pending || !this.delays(d)) {
-      return false;
-    }
-
-    const mark = (o: DisplayObject) => {
-      const native = nativeOf(o);
-      if (native !== null) {
-        native.pending = true;
-      }
-
-      if (o instanceof Container) {
-        for (const child of o.children) {
-          mark(child);
-        }
-      }
-    };
-    mark(d);
-    this.unload(d);
-    this.pending.push(d);
-    return true;
-  }
-
   /**
    * Whether a clip of the movie has an unload handler: Flash Player 32 lets
    * a movie with one go whole once unloaded, and keeps one without listening.
    */
   hasUnloadHandler(): boolean {
-    return this.movieRoot !== null && this.swfVersion >= 5 && this.delays(this.movieRoot);
-  }
-
-  /** Whether `d` or a clip in it has an unload handler, or the page's listener for one (listeners.ts). */
-  delays(d: DisplayObject): boolean {
-    const native = nativeOf(d);
-    if (d instanceof MovieClip && native !== null) {
-      if (native.handlers?.some((h) => h.events & ClipEvent.unload)) {
-        return true;
-      }
-
-      if (this.events.methodVersion(d) >= 6 && this.handlers.has(d, ON_UNLOAD)) {
-        return true;
-      }
-    }
-
-    return (
-      d instanceof Container &&
-      d.children.length > 0 &&
-      d.children.some((child) => this.delays(child))
-    );
-  }
-
-  /** The clips kept for their unload handlers go, but the first `kept` of them. */
-  private dropPending(kept = 0): void {
-    if (this.pending.length <= kept) {
-      return;
-    }
-
-    for (const d of this.pending.splice(kept)) {
-      const parent = d.parent;
-      if (parent instanceof Container) {
-        this.markPaths(d);
-        this.rt.shared.removals++;
-        parent.removeChild(d);
-        parent.library?.sounds?.removed(d);
-      }
-    }
+    return this.movieRoot !== null && this.swfVersion >= 5 && this.removals.delays(this.movieRoot);
   }
 
   /**

@@ -22,6 +22,7 @@ import { avm1Coerce, BY_NAME, PROPERTIES } from "./display-properties.js";
 import type { GeomHost } from "./globals/geom.js";
 import type { Levels } from "./levels.js";
 import { asciiLower, type ChildNames, childByName, namesOf } from "./paths.js";
+import type { Removals } from "./removals.js";
 import type { Avm1Swf, Handler } from "./swf.js";
 
 type Value = avm1.Value;
@@ -80,8 +81,8 @@ export interface Movie extends GeomHost {
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void;
   stopDrag(): void;
   faceOf(d: DisplayObject): avm1.Avm1Object | null;
-  /** `d` about to take another name: what scripts got of it, and in it, keeps its path. */
-  renaming(d: DisplayObject): void;
+  /** What a rename tells, as a removal does. */
+  readonly removals: Pick<Removals, "renaming">;
   /** An object or path from the current action's target; null for no display object. */
   resolve(value: Value, version: number): DisplayObject | null;
   /** Whether `d` was removed from the display list, its AVM1 object a reference by path from then on. */

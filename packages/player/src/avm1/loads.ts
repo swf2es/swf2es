@@ -659,7 +659,7 @@ export class MovieLoads {
     if (load.loader !== null && !this.movie.halted) {
       // A class of SWF 7, its broadcaster hidden below (globals/MovieClipLoader.ts).
       const version = Math.max(avm1.broadcastVersion(this.movie.version), 7);
-      this.movie.broadcast(load.loader, name, args, version);
+      this.movie.callbacks.broadcast(load.loader, name, args, version);
     }
   }
 

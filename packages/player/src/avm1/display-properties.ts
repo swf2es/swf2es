@@ -257,7 +257,7 @@ export const PROPERTIES: [string, DisplayProperty][] = [
           version,
         );
         if (name !== f.target.name) {
-          f.movie.renaming(f.target);
+          f.movie.removals.renaming(f.target);
           f.target.rename(name);
         }
       },
