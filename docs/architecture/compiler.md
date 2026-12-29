@@ -86,7 +86,7 @@ three, with the same VerifyError numbers:
    goes a part at a time in the spare instance, given a few milliseconds
    a call, from a snapshot of the domain (`domainSaveBytes`), while the
    host goes on compiling in the old one, whose calls that change the
-   domain are journaled as for recovery from a panic (`createCodegen`'s
+   domain are journaled as for recovery from a panic (the wrapper's
    journal) and replayed into the spare once it has rebuilt, a compile's
    verification a part at a time as the rebuild's are
    (`replayEntryStepped`, `replayEntryStep`), the calls after it waiting,
