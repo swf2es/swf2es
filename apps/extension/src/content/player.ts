@@ -155,6 +155,7 @@ export function replace(element: Element, attributes: Attributes): boolean {
       attributes: given,
       page: `${origin}${pathname}`,
       visit: performance.timeOrigin,
+      isDark: matchMedia("(prefers-color-scheme: dark)").matches,
     };
     frame.contentWindow?.postMessage(start, target, [port2]);
     serve(port1);

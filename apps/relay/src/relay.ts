@@ -6,7 +6,7 @@ import { lookup as resolve } from "node:dns/promises";
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
-import { addressClass } from "@swf2es/player-hosts/addresses";
+import { addressClass, namesHost } from "@swf2es/player-hosts/addresses";
 import { createWebSocketStream, WebSocketServer } from "ws";
 
 /** Where the extension looks for it. */
@@ -39,9 +39,6 @@ class Refusal extends Error {
     this.status = status;
   }
 }
-
-const covers = (pattern: string, host: string) =>
-  pattern.startsWith("*.") && (host === pattern.slice(2) || host.endsWith(pattern.slice(1)));
 
 export function startRelay({
   port,
@@ -76,7 +73,7 @@ export function startRelay({
     }
 
     const named = names.includes(host);
-    if (!named && names.length > 0 && !names.some((pattern) => covers(pattern, host))) {
+    if (names.length > 0 && !names.some((pattern) => namesHost(pattern, host))) {
       throw new Refusal(403, "not an allowed server");
     }
 

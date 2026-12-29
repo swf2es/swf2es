@@ -15,7 +15,7 @@ export interface Given {
 export type Drawing = Pick<Settings, "sharpBitmaps" | "drawer">;
 
 export type ToPlayer =
-  | { kind: "start"; attributes: Record<string, string>; drawing: Drawing }
+  | { kind: "start"; attributes: Record<string, string>; drawing: Drawing; isDark: boolean }
   | { kind: "smooth"; on: boolean }
   /** What a load came to; with the movie, before it starts, its saves. */
   | { kind: "loaded"; id: number; result?: LoadResult; error?: string; given?: Given }

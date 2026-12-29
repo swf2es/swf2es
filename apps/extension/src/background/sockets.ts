@@ -1,11 +1,11 @@
 // Movies' TCP sockets, which a browser has none of, by the relay that the user runs. It connects to
 // whatever public server it is told, so the user is asked about each first (shared/servers.ts).
-import { badPort } from "@swf2es/player-hosts/addresses";
+import { badPort, namesHost } from "@swf2es/player-hosts/addresses";
 import { webSocketSocketHost } from "@swf2es/player-hosts/websocket";
 import { pieces } from "../shared/messages.ts";
 import { findRelay, RELAY } from "../shared/relay.ts";
 import { NOBODY } from "../shared/served.ts";
-import { type Asked, isAllowed } from "../shared/servers.ts";
+import { ANSWERED, type Asked, isAllowed } from "../shared/servers.ts";
 import { SOCKET_PORT, type SocketAnswer, type SocketRequest } from "../shared/sockets.ts";
 import { isLocal, Refused, socketHost } from "./addresses.ts";
 import { onPort, stayAwake } from "./ports.ts";
@@ -16,35 +16,80 @@ const relay = webSocketSocketHost(
   (host, port) => `ws://${RELAY}/${encodeURIComponent(host)}/${port}`,
 );
 
+/** A page that asks: the tab it is in, and which visit of it. */
+interface Visit {
+  tab: number;
+  visit: number;
+}
+
+/** Where something is noted of a visit, for as long as its tab is open. */
+const noteOf = ({ tab, visit }: Visit, what: "refused" | "unanswered") => `${tab}:${visit}:${what}`;
+
+/** The extension's button as a tab has it: what a click on it opens, and the mark on it. */
+const setButton = (tabId: number, popup: string, text: string) =>
+  Promise.all([
+    chrome.action.setPopup({ tabId, popup }),
+    chrome.action.setBadgeText({ tabId, text }),
+  ]).catch(() => {
+    // The tab is gone, and its button with it.
+  });
+
+/** Opens what the button does. Not for a tab that is out of sight: it would be about another's page. */
+async function openBubble(tab: number): Promise<void> {
+  const { active, windowId } = await chrome.tabs.get(tab);
+  if (active) {
+    await chrome.action.openPopup({ windowId });
+  }
+}
+
 /**
- * Asks in a window of its own, which no page can cover or click. That stores the answer itself, as
- * this worker may have been stopped by then; closed without one, it is asked again another time.
+ * Asks in the bubble at the extension's button, which is the browser's own: no page can cover or
+ * click it. That stores the answer itself, as this worker may have been stopped by then. A click
+ * elsewhere closes it, so the question stays behind the button, marked, until it is answered here or
+ * in another tab, or the movie gives up: undefined. Only the first of a visit opens by itself while
+ * none was answered, so that no page can have it open again and again.
  */
-async function ask(asked: Asked, port: number, isPublic: boolean): Promise<void> {
+async function ask(
+  asked: Asked,
+  port: number,
+  isPublic: boolean,
+  visit: Visit,
+  signal: AbortSignal,
+): Promise<boolean | undefined> {
   const query = new URLSearchParams({ asked: JSON.stringify(asked), port: String(port) });
   if (isPublic) {
     query.set("public", "");
   }
 
-  const window = await chrome.windows.create({
-    url: `popup/question.html?${query}`,
-    type: "popup",
-    width: 440,
-    height: 400,
+  const answers = new BroadcastChannel(ANSWERED);
+  const answer = new Promise<boolean | undefined>((resolve, reject) => {
+    signal.addEventListener("abort", () => resolve(undefined), { once: true });
+    const look = () =>
+      isAllowed(asked, isPublic).then((said) => said !== undefined && resolve(said), reject);
+    answers.onmessage = look;
+    // One may have come just before that.
+    void look();
   });
-  await new Promise<void>((resolve) => {
-    const closed = (id: number) => {
-      if (id === window?.id) {
-        chrome.windows.onRemoved.removeListener(closed);
-        resolve();
-      }
-    };
-    chrome.windows.onRemoved.addListener(closed);
-  });
-}
+  const unanswered = noteOf(visit, "unanswered");
+  try {
+    await setButton(visit.tab, `popup/question.html?${query}`, "?");
+    if (!(unanswered in (await chrome.storage.session.get(unanswered)))) {
+      await chrome.storage.session.set({ [unanswered]: true });
+      // Chrome opens none in a window that the user is not at: the player tells of it there.
+      await openBubble(visit.tab).catch(() => {});
+    }
 
-/** Where it is noted that the user said no on a visit of a page, as long as its tab is open. */
-const refusalOf = ({ visit }: SocketRequest, tab: number | undefined) => `${tab}:${visit}:refused`;
+    const said = await answer;
+    if (said !== undefined) {
+      await chrome.storage.session.remove(unanswered);
+    }
+
+    return said;
+  } finally {
+    answers.close();
+    await setButton(visit.tab, "popup/index.html", "");
+  }
+}
 
 export function forgetClosedTabs(): void {
   chrome.tabs.onRemoved.addListener(async (tab) => {
@@ -53,42 +98,55 @@ export function forgetClosedTabs(): void {
   });
 }
 
-// One question at a time.
-let asking: Promise<unknown> = Promise.resolve();
+/** The last question of each tab: they come one at a time. */
+const asking = new Map<number, Promise<unknown>>();
 
-/** Whether the user lets these movies reach the server, asked now if never before. */
+/** Whether the user lets these movies reach the server, asked now if never before, which `onAsk` is told. */
 function letsReach(
   asked: Asked,
   port: number,
-  refusal: string,
+  visit: Visit,
   signal: AbortSignal,
+  onAsk: () => void,
 ): Promise<boolean> {
   const isPublic = !isLocal(asked.host);
-  const answer = asking.then(async () => {
+  const refused = noteOf(visit, "refused");
+  const answer = (asking.get(visit.tab) ?? Promise.resolve()).then(async () => {
     const known = await isAllowed(asked, isPublic);
     // After a no, a page asks for nothing more until it is loaded again.
-    const wasRefused = refusal in (await chrome.storage.session.get(refusal));
+    const wasRefused = refused in (await chrome.storage.session.get(refused));
     if (known !== undefined || signal.aborted || wasRefused) {
       return known ?? false;
     }
 
-    await ask(asked, port, isPublic);
-    const said = (await isAllowed(asked, isPublic)) ?? false;
-    if (!said) {
-      await chrome.storage.session.set({ [refusal]: true });
+    onAsk();
+    const said = await ask(asked, port, isPublic, visit, signal);
+    if (said === false) {
+      await chrome.storage.session.set({ [refused]: true });
     }
 
-    return said;
+    return said ?? false;
   });
-  asking = answer.catch(() => {});
+  const settled = answer
+    .catch(() => {})
+    .then(() => {
+      if (asking.get(visit.tab) === settled) {
+        asking.delete(visit.tab);
+      }
+    });
+  asking.set(visit.tab, settled);
   return answer;
 }
+
+/** That the relay is not there for it, which the user can change. */
+class NoRelay extends Refused {}
 
 /** The host to connect to; throws a Refused unless the relay and the user let these movies reach it. */
 async function judge(
   request: SocketRequest,
   tab: number | undefined,
   signal: AbortSignal,
+  onAsk: () => void,
 ): Promise<string> {
   const host = socketHost(request.host);
   const { port, page } = request;
@@ -106,19 +164,28 @@ async function judge(
     throw new Refused("a page without an origin of its own has no sockets");
   }
 
+  if (tab === undefined) {
+    throw new Refused("it is in no tab, and so has nowhere to ask the user");
+  }
+
   const found = await findRelay();
   if (!found?.isOurs) {
-    throw new Refused("no relay runs for it: the extension's popup tells how to start one");
+    throw new NoRelay("no relay runs for it");
   }
 
   // The relay judges the address that a name has; what is plainly local is not even asked about.
   if (isLocal(host) && !found.allow.includes(host)) {
-    throw new Refused(`it is on a local network, and not named to the relay: --allow ${host}`);
+    throw new NoRelay(`it is on a local network, and not named to the relay: --allow ${host}`);
+  }
+
+  // Not to be asked about for nothing.
+  if (found.allow.length > 0 && !found.allow.some((pattern) => namesHost(pattern, host))) {
+    throw new NoRelay(`the relay was started for other servers: --allow ${host}`);
   }
 
   const origins = request.askers.map((origin) => (origin === NOBODY ? "unknown" : origin));
   const asked = { page, movies: [...new Set(origins)].sort(), host };
-  if (!(await letsReach(asked, port, refusalOf(request, tab), signal))) {
+  if (!(await letsReach(asked, port, { tab, visit: request.visit }, signal, onAsk))) {
     throw new Refused("the user did not allow it");
   }
 
@@ -162,7 +229,9 @@ export function serveSockets(): void {
 
       isAsked = true;
       try {
-        const host = await judge(message, sender.tab?.id, gone.signal);
+        const host = await judge(message, sender.tab?.id, gone.signal, () =>
+          answer({ kind: "asking" }),
+        );
         gone.signal.throwIfAborted();
         socket = relay.connect(host, message.port, {
           open() {
@@ -179,7 +248,11 @@ export function serveSockets(): void {
           close: end,
         });
       } catch (error) {
-        answer({ kind: "error", error: error instanceof Refused ? error.message : String(error) });
+        answer({
+          kind: "error",
+          error: error instanceof Refused ? error.message : String(error),
+          isRelays: error instanceof NoRelay,
+        });
         end();
       }
     });

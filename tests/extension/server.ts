@@ -49,7 +49,7 @@ export interface Seen {
 export const ADDRESS = "1.1.1.1";
 
 /** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
-const sites = (port: number) => ({
+export const sites = (port: number) => ({
   page: `http://page.test:${port}`,
   granting: `http://granting.test:${port + 1}`,
   address: `http://${ADDRESS}:${port + 1}`,
@@ -123,6 +123,10 @@ const pages = ({
     `<style>:root { color-scheme: dark; background: #008000; }</style>
     ${embed("/media/movie.swf", 'wmode="transparent"')}`,
   ],
+  missing: [embed("/media/missing.swf")],
+  // One that never comes to its end.
+  loading: [embed("/slow/endless")],
+  "loading-transparent": [embed("/slow/endless", 'wmode="transparent"')],
   // Every attribute the player takes, none of them as it is by itself.
   attributes: [
     embed(

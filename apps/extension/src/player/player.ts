@@ -209,6 +209,7 @@ async function start(
 function receive({ data }: MessageEvent<ToPlayer>): void {
   switch (data.kind) {
     case "start":
+      document.documentElement.toggleAttribute("data-dark", data.isDark);
       void start(data.attributes, data.drawing);
       break;
     case "smooth":

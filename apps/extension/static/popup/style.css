@@ -20,6 +20,14 @@ body {
   box-sizing: border-box;
 }
 
+/* Where a small window has no room for it. Not below that: Chrome starts from a bubble of no size,
+   and gives it what the page asks for. */
+@media (min-width: 200px) and (max-width: 299px) {
+  body {
+    width: 100vw;
+  }
+}
+
 header {
   display: flex;
   align-items: start;
@@ -271,11 +279,7 @@ ul:not(:empty) + p {
   display: none;
 }
 
-/* The window that asks about a server (question.html). */
-.question {
-  width: auto;
-}
-
+/* What asks about a server (question.html). */
 dl {
   display: grid;
   grid-template-columns: auto 1fr;

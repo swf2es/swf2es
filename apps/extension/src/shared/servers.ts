@@ -22,6 +22,8 @@ export interface Answer extends Omit<Asked, "host"> {
 type Key = Omit<Answer, "isAllowed">;
 
 const ANSWERS = "answers";
+/** Where the worker hears that there is one: any page of the extension's may say so. */
+export const ANSWERED = "answered";
 const open = database("servers", [ANSWERS]);
 const keyOf = ({ page, movies, host }: Key) =>
   host === null ? [page, movies] : [page, movies, host];
@@ -46,7 +48,11 @@ export async function isAllowed(asked: Asked, isPublic: boolean): Promise<boolea
   return (named ?? (isPublic ? await readAnswer({ ...asked, host: null }) : undefined))?.isAllowed;
 }
 
-export const writeAnswer = (answer: Answer) =>
-  change((answers) => answers.put(answer, keyOf(answer)));
+export async function writeAnswer(answer: Answer): Promise<void> {
+  await change((answers) => answers.put(answer, keyOf(answer)));
+  const channel = new BroadcastChannel(ANSWERED);
+  channel.postMessage(null);
+  channel.close();
+}
 
 export const forgetAnswer = (key: Key) => change((answers) => answers.delete(keyOf(key)));

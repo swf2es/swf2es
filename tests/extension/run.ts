@@ -18,8 +18,9 @@ import { chromium, type Frame, type Page } from "playwright-core";
 import { startRelay } from "../../apps/relay/src/relay.ts";
 import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
+import { findBubble } from "./bubble.ts";
 import { input, main, threads } from "./movies.ts";
-import { ADDRESS, type Seen, serve } from "./server.ts";
+import { ADDRESS, type Seen, serve, sites } from "./server.ts";
 
 const GROUPS: readonly string[] = [
   "flash",
@@ -34,6 +35,7 @@ const GROUPS: readonly string[] = [
   "ruffle",
   "sockets",
   "settings",
+  "dark",
 ];
 const asked = process.argv.slice(2);
 if (asked.length !== 1) {
@@ -73,7 +75,11 @@ const close = serve(PORT, {
 const context = await chromium.launchPersistentContext("", {
   executablePath: process.env.SWF2ES_CHROME ?? chromium.executablePath(),
   headless: true,
+  // As a user's dark Chrome has it: Playwright's own colours are the same in every frame, where
+  // Chrome gives a frame those of its element. By default, they are light.
+  ...(group === "dark" && { colorScheme: null }),
   args: [
+    ...(group === "dark" ? ["--force-dark-mode"] : []),
     `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`,
     // Every *.test is this machine; of its ports, Chrome is to take the last for local alone.
@@ -121,8 +127,8 @@ const registered = () =>
 
 declare function done<T>(request: IDBRequest<T>): Promise<T>;
 declare function database(): Promise<IDBDatabase>;
-/** The size of the window that the group "sockets" had the worker make last. */
-declare const made: { width: number; height: number };
+/** Lets the worker's requests go that the group "sockets" had it hold. */
+declare function go(): void;
 await worker.evaluate(() => {
   const done = (request: IDBRequest) =>
     new Promise((resolve, reject) => {
@@ -213,6 +219,8 @@ const state = () =>
 
 async function open(name: string, site = `page.test:${PORT}`): Promise<void> {
   requests.length = 0;
+  // Chrome runs no movie in a tab out of sight, as one that closes may leave another in front.
+  await page.bringToFront();
   await page.goto(`http://${site}/${name}`);
 }
 
@@ -282,15 +290,23 @@ const put = (store: "saves" | "sizes", key: string[] | string, value: number[] |
     },
     [store, key, value] as const,
   );
-/** Clears every save. */
+/** Clears every save. What a page before this still sends is refused, as after the user's Delete. */
 const forget = () =>
-  worker.evaluate(async () => {
-    const all = (await database()).transaction(["saves", "sizes"], "readwrite");
-    await Promise.all([
-      done(all.objectStore("saves").clear()),
-      done(all.objectStore("sizes").clear()),
-    ]);
-  });
+  worker.evaluate(
+    async (origins) => {
+      const at = origins.map((origin) => `deletions:${origin}`);
+      const before = await chrome.storage.session.get<Record<string, number>>(at);
+      await chrome.storage.session.set(
+        Object.fromEntries(at.map((key) => [key, (before[key] ?? 0) + 1])),
+      );
+      const all = (await database()).transaction(["saves", "sizes"], "readwrite");
+      await Promise.all([
+        done(all.objectStore("saves").clear()),
+        done(all.objectStore("sizes").clear()),
+      ]);
+    },
+    Object.values(sites(PORT)),
+  );
 /** Presses in the middle of a page's SWF, once it plays. */
 async function press(name: string): Promise<void> {
   await open(name);
@@ -741,8 +757,12 @@ if (group === "flash") {
       cookies: [],
       after: "?data=false&saved=true",
     });
-    const kept = (await saves()).map(([key]) => key.split("|").slice(0, 2));
-    assert.deepEqual(kept, [[here, "/media/keeper.swf"]]);
+    const [[key], ...others] = await until("its save", async () => {
+      const kept = await saves();
+      return kept.length > 0 ? kept : null;
+    });
+    assert.deepEqual(key.split("|").slice(0, 2), [here, "/media/keeper.swf"]);
+    assert.equal(others.length, 0);
   });
   await test("one that the movie's site lets read it is as one of its own", async () => {
     await forget();
@@ -1217,25 +1237,15 @@ if (group === "flash") {
       await takeOver("embed");
       await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
     };
-    /** That the movie keeps to its site's saves is written: later, it would outlast what clears them. */
-    const noted = () =>
-      until("a note of where its saves are", () =>
-        worker.evaluate(async () => {
-          const store = (await database()).transaction("saves").objectStore("saves");
-          return (await done(store.getAll())).includes("site");
-        }),
-      );
     await begin();
     await tell({ kind: "reads-saves" });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
-    await noted();
     // Read as it is asked whether it has.
     await begin();
     await playerFrame()?.evaluate(() => {
       (window as unknown as Taken).parting = ["reads-saves", "parted"];
     });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
-    await noted();
     // Data that was asked for with the cookies before it came is withheld after.
     await begin();
     const asking = ask({ url: `${here}/slow/vars.txt`, purpose: "data" });
@@ -1678,6 +1688,48 @@ if (group === "flash") {
     await plays("ruffle-tag");
     await plays("ruffle-api");
   });
+} else if (group === "dark") {
+  const colours = (frame: Frame | null | undefined, selector: string) =>
+    frame?.evaluate((selector) => {
+      const player = document.querySelector("swf2es-player");
+      const element = (player?.shadowRoot ?? document).querySelector(selector);
+      const { backgroundColor, color } = getComputedStyle(element as Element);
+      return [backgroundColor, color];
+    }, selector);
+  const night = ["rgb(13, 14, 18)", "rgb(244, 245, 247)"];
+  await test("what the player says is dark as the popup is, though its frame is not", async () => {
+    await open("missing");
+    assert.equal(await until("an end", state), "failed");
+    const isDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+    assert.deepEqual(
+      [await page.evaluate(isDark), await playerFrame()?.evaluate(isDark)],
+      [true, false],
+    );
+    assert.deepEqual(await colours(playerFrame(), "p"), ["rgb(18, 19, 24)", night[1]]);
+    const around = playerFrame()?.parentFrame();
+    assert.deepEqual(await colours(around, "#notice"), ["rgb(20, 21, 26)", night[1]]);
+    await shot("missing-dark");
+  });
+  await test("and so is the loading screen, but where the page is seen through it", async () => {
+    await open("loading");
+    const isThere = () =>
+      playerFrame()?.evaluate(
+        () => document.querySelector("swf2es-player")?.shadowRoot?.querySelector(".splash") != null,
+      );
+    await until("the loading screen", isThere);
+    assert.deepEqual(await colours(playerFrame(), ".loading"), night);
+    await shot("loading-dark");
+    await open("loading-transparent");
+    await until("the loading screen", isThere);
+    assert.deepEqual(await colours(playerFrame(), ".loading"), [
+      "rgba(0, 0, 0, 0)",
+      "rgb(0, 0, 0)",
+    ]);
+  });
+  await test("a SWF is seen through as ever", async () => {
+    await open("transparent");
+    await until("the page's green", () => shows(390, 290, [0, 128, 0]));
+  });
 } else if (group === "settings") {
   const other = `closed.test:${PORT + 1}`;
   await open("none");
@@ -2017,25 +2069,43 @@ if (group === "flash") {
   };
 
   const play = (vars: string) => open(`socket?port=${SERVER}&${vars}`);
-  const questions = () => context.pages().filter((p) => p.url().includes("/popup/question.html"));
-  /** Answers the question, or closes it, and gives what it said. */
-  const answer = async (button: "Allow" | "Block" | null) => {
-    const question = await until("the question", () => questions()[0]);
-    // Its script fills it in.
-    await question.locator("#server:not(:empty)").waitFor();
-    const said = await question.locator("dl").innerText();
-    if (button) {
-      // It closes under the click.
-      await question
-        .getByRole("button", { name: button })
-        .click()
-        .catch(() => {});
-    } else {
-      await question.close();
-    }
-
-    await until("the question to close", () => questions().length === 0);
+  /** The bubble with a question, if one is open. */
+  const question = async () => {
+    const bubble = await findBubble(page, id);
+    return bubble?.url.includes("/popup/question.html") ? bubble : null;
+  };
+  const asked = async () => {
+    const bubble = await until("the question", question);
+    // Its script, which says who asks, comes last.
+    const isThere = "Boolean(document.querySelector('#server')?.textContent)";
+    await until("the bubble's page", () => bubble.evaluate(isThere));
+    return bubble;
+  };
+  const closed = () => until("the question to close", async () => !(await question()));
+  const enabled = "!document.querySelector('#allow').disabled";
+  /** Answers the question and gives what it said. */
+  const answer = async (button: "Allow" | "Block") => {
+    const bubble = await asked();
+    await until("the bubble to take an answer", () => bubble.evaluate(enabled));
+    const said = await bubble.evaluate<string>("document.querySelector('dl').innerText");
+    await bubble.click(`#${button.toLowerCase()}`);
+    await closed();
     return said;
+  };
+  /** The mark on the extension's button over the page, and what a click on it opens. */
+  const mark = () =>
+    worker.evaluate(async (url) => {
+      const tabId = (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id;
+      const popup = new URL(await chrome.action.getPopup({ tabId })).pathname;
+      return `${popup} ${await chrome.action.getBadgeText({ tabId })}`;
+    }, page.url());
+  const unmarked = () =>
+    until("the button as it was", async () => (await mark()) === "/popup/index.html ");
+  /** What the user is told over the movie, by the frame around its player. */
+  const notice = () => {
+    const frame = page.frames().findLast((it) => it.url().endsWith("/player/frame.html"));
+    assert.ok(frame, "no player");
+    return frame.locator("#notice");
   };
   const told = () => requests.filter((r) => r.path === "/got.swf").map((r) => r.query.slice(1));
   const tells = (what: string) => until(what, () => told().includes(what));
@@ -2045,7 +2115,7 @@ if (group === "flash") {
     sent.length = 0;
     await play(vars);
     await tells("failed");
-    assert.equal(questions().length, 0, "it asked");
+    assert.equal(await question(), null, "it asked");
     assert.equal(sent.length, 0, "it connected");
   };
   /** The popup with its part on connections open. */
@@ -2071,6 +2141,14 @@ if (group === "flash") {
 
   await test("without a relay: no socket, no question, and the popup tells how to start one", async () => {
     await refused("host=server.test&say=ping");
+    const why = `This app cannot connect to server.test:${SERVER}: no relay runs for it.`;
+    await notice().getByText(why).waitFor();
+    // The bubble as it is over any page, which has the rest.
+    await notice().getByRole("button", { name: "Show how" }).click();
+    const bubble = await until("the popup", () => findBubble(page, id));
+    assert.match(bubble.url, /\/popup\/index\.html$/);
+    await notice().getByRole("button", { name: "Close" }).click();
+    assert.equal(await notice().isVisible(), false);
     const popup = await connections();
     await says(popup, "Relay not running");
     assert.equal(
@@ -2104,12 +2182,27 @@ if (group === "flash") {
     await refused("host=server.test&say=ping");
     await start();
   });
+  await test("nor is the user, of a server that the relay does not reach", async () => {
+    await start(["*.server.test", "127.0.0.1"]);
+    await refused("host=other.test&say=ping");
+    await notice().getByText("the relay was started for other servers").waitFor();
+    await start();
+  });
   await test("the user is asked, and then the movie talks to its server", async () => {
     await play("host=server.test&say=ping");
-    const question = await until("the question", () => questions()[0]);
-    assert.equal(await question.locator("#allow").isEnabled(), false, "at once");
+    const bubble = await asked();
+    assert.equal(await bubble.evaluate(enabled), false, "at once");
+    // Who goes on clicking, as in a movie, has it wait on.
+    for (let i = 0; i < 5; i++) {
+      await sleep(200);
+      await bubble.click("#allow");
+    }
+
+    assert.equal(await bubble.evaluate(enabled), false, "under quick clicks");
     if (process.env.SHOTS) {
-      await question.screenshot({ path: `${process.env.SHOTS}/question.png` });
+      await until("the bubble to take an answer", () => bubble.evaluate(enabled));
+      await bubble.screenshot(`${process.env.SHOTS}/question.png`);
+      await shot("question-page");
     }
 
     assert.equal(sent.length, 0, "it connected before the answer");
@@ -2117,6 +2210,8 @@ if (group === "flash") {
     assert.deepEqual(said.match(/http\S+|\S+:\d+$/g), [here, here, `server.test:${SERVER}`]);
     await tells("pong");
     assert.deepEqual(sent, [{ text: "ping\0", size: 5 }]);
+    await unmarked();
+    assert.equal(await notice().isVisible(), false);
   });
   await test("its socket closes with its page, and the popup tells how many are open", async () => {
     assert.equal(clients.size, 1);
@@ -2170,45 +2265,120 @@ if (group === "flash") {
     await known.waitFor({ state: "detached" });
     await popup.close();
   });
-  await test("closed without an answer, the question comes again with the page", async () => {
-    for (let i = 0; i < 2; i++) {
-      await play("host=other.test&say=ping");
-      await answer(null);
-      await tells("failed");
-    }
-
-    assert.equal(sent.length, 0);
+  await test("a click elsewhere closes the question, which waits behind the button and in the player", async () => {
+    sent.length = 0;
+    await play("host=other.test&say=ping");
+    await asked();
+    await page.mouse.click(600, 500);
+    await closed();
+    assert.equal(await mark(), "/popup/question.html ?");
+    await notice().getByText(`This app wants to connect to other.test:${SERVER}.`).waitFor();
+    await shot("notice");
+    assert.deepEqual(told(), [], "the movie was told");
+    await notice().getByRole("button", { name: "Answer" }).click();
+    await answer("Allow");
+    await tells("pong");
+    await unmarked();
+    assert.equal(await notice().isVisible(), false);
+    await forgetAll();
+  });
+  await test("no page can have it open again and again, but a new visit has it open once", async () => {
+    await play("host=other.test&say=ping");
+    await asked();
+    await page.mouse.click(600, 500);
+    await closed();
+    const again = `<embed type="application/x-shockwave-flash" width="400" height="200"
+      src="/media/socket.swf" flashvars="host=other.test&port=${SERVER}&say=ping">`;
+    await page.evaluate((tag) => {
+      document.querySelector("[data-swf2es]")?.remove();
+      document.body.insertAdjacentHTML("beforeend", tag);
+    }, again);
+    await until("the new player", () => page.frames().length === 3);
+    await notice().getByRole("button", { name: "Answer" }).waitFor();
+    await sleep(500);
+    assert.equal(await question(), null, "it opened by itself");
+    await play("host=other.test&say=ping");
+    await answer("Block");
+    await tells("failed");
+    await forgetAll();
+  });
+  await test("it does not open over another tab, and one answer is for every tab that waits", async () => {
+    // The worker hears from the relay only once the user has gone to another tab.
+    await worker.evaluate(() => {
+      const { fetch } = globalThis;
+      const gone = new Promise<void>((go) => Object.assign(globalThis, { go }));
+      globalThis.fetch = async (...request) => {
+        await gone;
+        globalThis.fetch = fetch;
+        return fetch(...request);
+      };
+    });
+    await play("host=other.test&say=ping");
+    await until("the movie", () => playerFrame()?.locator("canvas").first().isVisible());
+    await sleep(500);
+    const other = await context.newPage();
+    await worker.evaluate(() => go());
+    await until("the mark", async () => (await mark()) === "/popup/question.html ?");
+    await sleep(500);
+    assert.equal(await question(), null, "it opened over another page");
+    await other.goto(`${here}/socket?port=${SERVER}&host=other.test&say=ping`);
+    await answer("Allow");
+    await tells("pong");
+    await unmarked();
+    await other.close();
+    await page.bringToFront();
+    await until("both to connect", () => told().filter((it) => it === "pong").length === 2);
+    await forgetAll();
   });
   await test("one given by its address is asked about as one with a name is", async () => {
     await play(`host=${ADDRESS}&say=ping`);
     assert.ok((await answer("Allow")).includes(`${ADDRESS}:${SERVER}`));
     await tells("pong");
   });
-  await test("the question fits its window, with long addresses too", async () => {
+  await test("the question fits its bubble, with long addresses too", async () => {
     const long = `${"a-long-name.".repeat(5)}test`;
-    await worker.evaluate(() => {
-      const { create } = chrome.windows;
-      chrome.windows.create = ((options: typeof made) => {
-        Object.assign(globalThis, { made: options });
-        return create(options);
-      }) as typeof create;
-    });
+    // The popup's own size is set by its window's, which has it stay a small one.
+    const browser = await context.newCDPSession(page);
+    const { windowId } = await browser.send("Browser.getWindowForTarget");
+    const place = (bounds: { left: number; width?: number; height?: number }) =>
+      browser.send("Browser.setWindowBounds", { windowId, bounds });
+    await place({ left: 10, width: 1280, height: 900 });
     await start([long]);
     await open(`socket?port=${SERVER}&host=${long}&say=ping`, `${long}:${PORT}`);
-    const question = await until("the question", () => questions()[0]);
-    // Playwright gives it a size of its own; Chrome's bars take some of the one it is to have.
-    const { width, height } = await worker.evaluate(() => made);
-    await question.setViewportSize({ width, height: height - 80 });
-    const fits = () => {
+    const bubble = await asked();
+    const fits = `(() => {
       const { scrollWidth, scrollHeight } = document.documentElement;
       return scrollWidth <= innerWidth && scrollHeight <= innerHeight;
-    };
-    assert.ok(await question.evaluate(fits), `not in ${width}x${height}`);
+    })()`;
+    await until("the bubble to have its size", () => bubble.evaluate(fits));
     if (process.env.SHOTS) {
-      await question.screenshot({ path: `${process.env.SHOTS}/question-long.png` });
+      await bubble.screenshot(`${process.env.SHOTS}/question-long.png`);
     }
 
-    await answer(null);
+    const inside = await notice().evaluate((it) => {
+      const { left, right, bottom } = it.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth && bottom <= innerHeight;
+    });
+    assert.ok(inside, "the notice runs out of the player");
+    await shot("notice-long");
+    await answer("Block");
+    // Chrome gives it no more than there is of the screen to the left of its button.
+    await place({ left: -40, width: 320, height: 480 });
+    await start(["server.test"]);
+    await play("host=server.test&say=ping&narrow");
+    const narrow = await asked();
+    const room = "document.documentElement.scrollWidth <= innerWidth && innerWidth < 300";
+    await until("it to fit in less room", () => narrow.evaluate(room)).catch(async (error) => {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: evaluated in the bubble.
+      const sizes = "`${document.documentElement.scrollWidth} in ${innerWidth}x${innerHeight}`";
+      throw new Error(`${error.message}: ${await narrow.evaluate(sizes)}`);
+    });
+    if (process.env.SHOTS) {
+      await narrow.screenshot(`${process.env.SHOTS}/question-narrow.png`);
+    }
+
+    await answer("Allow");
+    await place({ left: 10 });
     await start();
   });
   await test("with the box ticked, the user is asked about no more public servers", async () => {
@@ -2217,31 +2387,33 @@ if (group === "flash") {
     await answer("Block");
     await tells("failed");
     await play("host=server.test&say=ping");
-    const question = await until("the question", () => questions()[0]);
-    const box = question.getByRole("checkbox", { name: "Allow any server for this app" });
-    assert.equal(await box.isChecked(), false);
-    assert.equal(await box.isEnabled(), false, "at once");
-    await box.check();
+    const bubble = await asked();
+    const box = "document.querySelector('[name=any]')";
+    assert.equal(await bubble.evaluate(`${box}.checked`), false);
+    assert.equal(await bubble.evaluate(`${box}.disabled`), true, "at once");
+    await until("the box", () => bubble.evaluate(`!${box}.disabled`));
+    await bubble.click("[name=any]");
+    assert.equal(await bubble.evaluate(`${box}.checked`), true);
     await answer("Allow");
     await tells("pong");
     await play(`host=${ADDRESS}&say=ping`);
     await tells("pong");
-    assert.equal(questions().length, 0, "it asked");
+    assert.equal(await question(), null, "it asked");
   });
   await test("but one blocked by name stays so, and a local one is asked about by itself", async () => {
     await refused("host=other.test&say=ping");
     await refused("host=127.0.0.1&say=ping");
     await start(["server.test", "127.0.0.1"]);
     await play("host=127.0.0.1&say=ping");
-    const question = await until("the question", () => questions()[0]);
-    assert.equal(await question.getByRole("checkbox").isVisible(), false);
+    const bubble = await asked();
+    assert.equal(await bubble.evaluate("document.querySelector('label').checkVisibility()"), false);
     await answer("Block");
     await tells("failed");
     await start();
   });
   await test("and it is for that site's alone, until it is forgotten", async () => {
     await open(`socket?port=${SERVER}&host=server.test&say=ping`, `other.test:${PORT}`);
-    await answer(null);
+    await answer("Block");
     await tells("failed");
     const popup = await connections();
     const any = popup.locator("li", { hasText: "any server" });
@@ -2254,8 +2426,9 @@ if (group === "flash") {
     await popup.close();
     await play("host=server.test&say=ping");
     // Ticked, a no is still about the one server.
-    const question = await until("the question", () => questions()[0]);
-    await question.getByRole("checkbox").check();
+    const bubble = await asked();
+    await until("the box", () => bubble.evaluate("!document.querySelector('[name=any]').disabled"));
+    await bubble.click("[name=any]");
     await answer("Block");
     await tells("failed");
     await play(`host=${ADDRESS}&say=ping`);
@@ -2280,7 +2453,7 @@ if (group === "flash") {
     await refused("host=server.test/x&say=ping");
     await open("socket-sandboxed");
     await tells("failed");
-    assert.equal(questions().length, 0);
+    assert.equal(await question(), null);
   });
   await test("what the movie sent before it closed reaches the server whole, a slow one too", async () => {
     await open("none");

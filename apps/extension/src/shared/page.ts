@@ -12,6 +12,8 @@ export interface Start {
   page: string;
   /** Which visit of the page this is: when it was loaded. A no to a socket holds as long. */
   visit: number;
+  /** Whether the user's colours are dark ones, which a frame has by its element, not by the user. */
+  isDark: boolean;
 }
 
 /** The frame to the content script. */

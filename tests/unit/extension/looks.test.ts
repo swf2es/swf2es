@@ -72,6 +72,16 @@ test("and text on them has contrast enough: 4.5 to 1, and 3 to 1 for a switch an
   }
 });
 
+test("the loading screen's by night, given outright, are among them", () => {
+  const page = file("extension/static/player/player.html");
+  for (const [given, name] of [
+    ["--swf2es-stage", "--swf2es-bg"],
+    ["--swf2es-stage-ink", "--swf2es-text"],
+  ]) {
+    assert.equal(new RegExp(`${given}: (#\\w+);`).exec(page)?.[1], pair(name)[1], given);
+  }
+});
+
 test("its logo is the website's", () => {
   assert.equal(file("extension/static/icon.svg"), file("site/static/icon.svg"));
 });
