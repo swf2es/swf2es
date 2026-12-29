@@ -145,6 +145,27 @@ test("two sprites that are each other's hitArea are each hit where the other dra
   equal(at(stage, 390, 290), stage);
 });
 
+test("a hitArea given to a sprite that stood still is hit from then on, and taken away no longer", () => {
+  const { stage, root, inner } = nested();
+  const far = sprite(300, 200, 40);
+  far.setVisible(false);
+  root.addChildAt(far, 1);
+  // Bounds are kept once nothing changed over two picks.
+  for (let picks = 0; picks < 4; picks++) {
+    equal(at(stage, 310, 210), stage);
+  }
+
+  setHitArea(inner, far);
+  equal(at(stage, 310, 210), inner);
+  for (let picks = 0; picks < 4; picks++) {
+    equal(at(stage, 60, 60) === inner, false);
+  }
+
+  setHitArea(inner, null);
+  equal(at(stage, 310, 210), stage);
+  equal(at(stage, 60, 60), inner);
+});
+
 test("what clips a sprite clips its hitArea for it, and what holds the area by its scrolls alone", () => {
   // Each as Flash Player 32's projector picks it, by the mouse over its window: whether the
   // sprite is hit within a mask or a scroll of the area's left half, and right of it.

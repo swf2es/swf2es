@@ -46,6 +46,19 @@ package
 					stage.quality = stage.quality;
 					trace("moved " + moved + ", and the quality set since " + hits(hidden));
 					break;
+				case 7:
+					trace("the root itself " + hits(this));
+					x = 40;
+					trace("as it moves on " + hits(this));
+					break;
+				case 8:
+					trace("and drawn there " + hits(this));
+					x = 0;
+					scaleX = 2;
+					break;
+				case 9:
+					trace("twice as wide " + hits(this));
+					break;
 			}
 		}
 		private function square(at:Number):Sprite
