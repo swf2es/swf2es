@@ -7,6 +7,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCodegen } from "@swf2es/codegen";
 import { Avm1 } from "../../../../packages/player/dist/avm1/avm1.js";
+import type { MovieClip } from "../../../../packages/player/dist/display/display.js";
+import { ButtonObject } from "../../../../packages/player/dist/display/display.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import { mouseMovie } from "../../../avm1-input.ts";
 import { DRAG_STEPS, DRAGS_ALONE, dragsMovie } from "../../../avm1-picks.ts";
@@ -775,5 +777,84 @@ test("startDrag's bounds are whole pixels, 0 where it is given fewer, and none w
     } finally {
       movie.player.destroy();
     }
+  }
+});
+
+test("a button disabled while pressed goes up with the next event, a clip stays, as in Flash", async () => {
+  const movie = await play(
+    `
+    function said(b, name) { trace(b._name + " " + name); }
+    for (var i in {button: 0, clip: 0}) {
+      var b = _root[i];
+      b.onRollOver = function() { said(this, "rollOver"); };
+      b.onRollOut = function() { said(this, "rollOut"); };
+      b.onPress = function() { said(this, "press"); this.enabled = false; };
+      b.onRelease = function() { said(this, "release"); };
+      b.onReleaseOutside = function() { said(this, "releaseOutside"); };
+    }
+    var listener = {onMouseWheel: function() { _root.button.enabled = true; _root.clip.enabled = true; }};
+    Mouse.addListener(listener);
+    stop();`,
+    {},
+    8,
+    [
+      w.shape({
+        id: 1,
+        bounds: [0, 400, 0, 400],
+        fills: [0x33aa22],
+        paths: [{ fill1: 1, commands: rectPath(0, 0, 20, 20) }],
+      }),
+      w.button2Records(2, [{ states: 15, character: 1 }]),
+      w.sprite(3, 3, [
+        w.frameLabel("_up"),
+        w.place({ depth: 1, character: 1 }),
+        w.doAction([0x07]),
+        w.showFrame(),
+        w.frameLabel("_over"),
+        w.showFrame(),
+        w.frameLabel("_down"),
+        w.showFrame(),
+      ]),
+      w.place({ character: 2, depth: 2, name: "button" }),
+      w.place({ character: 3, depth: 3, name: "clip", matrix: { tx: 800 } }),
+    ],
+  );
+  const pointer = movie.player.pointer;
+  assert.ok(pointer);
+  const root = movie.player.stage.children[0] as MovieClip;
+  const shown = (name: string) => {
+    const d = root.children.find((c) => c.name === name);
+    return d instanceof ButtonObject ? d.state : (d as MovieClip).currentFrame;
+  };
+  const send = (kind: "move" | "down" | "up", x: number) => {
+    pointer.handle(kind, { x, y: 10, button: 0 });
+    movie.player.tick();
+  };
+  try {
+    movie.player.tick();
+    for (const [name, x, down, after] of [
+      ["button", 10, "down", "up"],
+      ["clip", 50, 3, 3],
+    ] as const) {
+      for (const where of [x, 100]) {
+        send("move", 100);
+        take(movie);
+        send("move", x);
+        send("down", x);
+        assert.deepEqual(take(movie), [`${name} rollOver`, `${name} press`]);
+        assert.equal(shown(name), down);
+        send("up", where);
+        assert.equal(shown(name), after, `${name} let go of at ${where}`);
+        assert.deepEqual(take(movie), []);
+
+        // Enabled again under the pointer, it begins anew.
+        send("move", x);
+        pointer.wheel({ x, y: 10 }, 1);
+        movie.player.tick();
+        assert.deepEqual(take(movie), [`${name} rollOver`]);
+      }
+    }
+  } finally {
+    movie.player.destroy();
   }
 });
