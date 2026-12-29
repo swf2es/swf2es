@@ -2152,6 +2152,40 @@ the name; other fonts' heights are the provider's. Without a provider, node
 uses approximate widths, and heights where Flash's are not known, and
 reports missing text on the frame.
 
+### Measure text as the player does
+
+A program that writes SWFs has to give a text field its size, and a page's
+own measurements are a little off: Flash moves its pen by whole pixels and
+has line heights of its own. `@swf2es/player/text` lays a text out as the
+player will, in a browser or in node, without playing anything:
+
+```ts
+import { DEFAULT_FORMAT, GUTTER, layoutText, TWIPS } from "@swf2es/player/text";
+
+const text = "Two lines\rof text"; // a line ends with \r
+const format = { ...DEFAULT_FORMAT, font: "_sans", size: 14 };
+const layout = layoutText({
+  text,
+  formats: Array(text.length).fill(format), // one for each character
+  defaultFormat: format,
+  width: 200, // in pixels, for wordWrap and alignment
+  wordWrap: false,
+  embedFonts: false,
+  fonts: null,
+  input: false,
+});
+// The smallest field that shows all of it, in pixels.
+const width = (layout.width + 2 * GUTTER) / TWIPS;
+const height = (layout.height + 2 * GUTTER) / TWIPS;
+```
+
+A layout is in twips, 20 to a pixel, and `layout.lines` has each line's
+place and characters. `deviceMetrics` gives a device font's widths and
+heights, and `cssFont` the CSS font the player draws it in. For a provider
+as above, or for fonts a SWF embeds, `fonts` is a `FontSet`:
+`new FontSet(deviceFonts)`, and its `add` takes a font as `@swf2es/format`
+reads it.
+
 ### Save a stage frame in node
 
 Use the same drawer to capture the stage. With manual playback,
