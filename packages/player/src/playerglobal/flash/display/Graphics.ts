@@ -13,6 +13,7 @@ import { type GraphicsDatum, graphicsData } from "../../../display/graphicsdata.
 import { redrawing } from "../../../display/picture.js";
 import type { GradientFill, ImageFill, Paint } from "../../../display/shapes.js";
 import type { Scripting } from "../../../scripting.js";
+import { matrixObject } from "../geom/Transform.js";
 import { CHECK, COPY, kernelOfShader, shaderUse } from "./shaders.js";
 
 type AsObject = avm2.AsObject;
@@ -194,16 +195,6 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
       }
     }
   };
-  const matrixOf = (m: Matrix): AsObject =>
-    s.rt.construct(
-      s.rt.classNamed("flash.geom::Matrix"),
-      m.a,
-      m.b,
-      m.c,
-      m.d,
-      m.tx,
-      m.ty,
-    ) as AsObject;
   const vectorOf = (type: string, values: number[]): AsObject => {
     const o = s.rt.resolve(s.rt.vector(type)).$it.instance();
     o.$a = values;
@@ -222,7 +213,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
           s.rt.array(datum.colors),
           s.rt.array(datum.alphas),
           s.rt.array(datum.ratios),
-          matrixOf(datum.matrix),
+          matrixObject(s, datum.matrix),
           datum.spread,
           datum.linearRgb ? "linearRGB" : "rgb",
           datum.focal,
@@ -242,7 +233,7 @@ export function graphicsNatives(s: Scripting): avm2.Natives {
           bitmap.$store = store.clone();
         }
 
-        return make("GraphicsBitmapFill", bitmap, matrixOf(datum.matrix), true, false);
+        return make("GraphicsBitmapFill", bitmap, matrixObject(s, datum.matrix), true, false);
       }
       case "stroke":
         return datum.fill

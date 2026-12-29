@@ -41,7 +41,7 @@ const MATRIX_NAMES = MATRIX.map((k) => avm2.qname(avm2.publicNs, k));
 const COLOR_NAMES = COLOR.map(([, name]) => avm2.qname(avm2.publicNs, name));
 
 /** A new flash.geom.Matrix of `m`. */
-function matrixObject(s: Scripting, m: Linear): AsObject {
+export function matrixObject(s: Scripting, m: Linear): AsObject {
   return s.rt.construct(
     s.rt.classNamed("flash.geom::Matrix"),
     m.a,
