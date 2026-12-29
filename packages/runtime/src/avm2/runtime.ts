@@ -79,7 +79,7 @@ import {
 import { FloatValue, floatValue } from "./float.js";
 import { type ClassHook, hookedBinding, type NativesProvider, type PropertyHook } from "./hooks.js";
 import { inspectType, type TypeDescription } from "./inspect.js";
-import { findInterfaceKey, interfaceMethod } from "./interfaces.js";
+import { findInterfaceKey, interfaceMethod, methodAt } from "./interfaces.js";
 import {
   type CountedMethod,
   nativeFactory,
@@ -2527,18 +2527,12 @@ export class Runtime {
   private execName: Multiname | null = null;
 
   callInterface(iface: TypeRef, disp: number, o: Value, ...args: Value[]): Value {
-    let r: Value;
-    const cls = this.classOf(iface);
     // The interface's layout names the method; the receiver binds that name.
-    const desc = cls.$desc as ClassDesc;
-    for (const [ns, , name, b] of desc.instance.bindings) {
-      if (b >> 3 === disp && (b & 7) === BIND_Method) {
-        r = this.callProperty(o, qname(ns, name), ...args);
-        return r;
-      }
-    }
-
-    throw this.error("TypeError", 1006, "method");
+    const mn = methodAt(this, this.classOf(iface), disp);
+    // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
+    let r: Value;
+    r = this.callProperty(o, mn, ...args);
+    return r;
   }
 
   /** See interfaceMethod in interfaces.ts. */

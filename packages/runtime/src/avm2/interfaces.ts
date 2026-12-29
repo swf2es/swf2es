@@ -21,6 +21,18 @@ export function interfaceMethod(rt: Runtime, iface: AsObject, member: string): M
   throw rt.error("TypeError", 1006, "method");
 }
 
+/** The name the layout of interface `iface` gives its method of dispatch id `disp`. */
+export function methodAt(rt: Runtime, iface: AsObject, disp: number): Multiname {
+  const desc = iface.$desc as ClassDesc;
+  for (const [ns, , name, b] of desc.instance.bindings) {
+    if (b >> 3 === disp && (b & 7) === BIND_Method) {
+      return qname(ns, name);
+    }
+  }
+
+  throw rt.error("TypeError", 1006, "method");
+}
+
 /**
  * Runtime.interfaceKey where `o`'s traits have none for the interface yet,
  * or were last called through another: found by the method's name, and kept.
@@ -39,23 +51,16 @@ export function findInterfaceKey(rt: Runtime, cls: AsObject, disp: number, o: Va
   traits.lastInterfaceKeys = keys;
   let key = keys[disp];
   if (key === undefined) {
-    const desc = cls.$desc as ClassDesc;
-    for (const [ns, , name, b] of desc.instance.bindings) {
-      if (b >> 3 === disp && (b & 7) === BIND_Method) {
-        // A class that implements the interface binds its name to a
-        // method (checkInterfaces); anything else is not a function.
-        const own = traits.find(qname(ns, name));
-        if ((own & 7) !== BIND_Method) {
-          throw rt.error("TypeError", 1006, name);
-        }
-
-        key = boundKey(own >> 3);
-        keys[disp] = key;
-        return key;
-      }
+    // A class that implements the interface binds its name to a
+    // method (checkInterfaces); anything else is not a function.
+    const mn = methodAt(rt, cls, disp);
+    const own = traits.find(mn);
+    if ((own & 7) !== BIND_Method) {
+      throw rt.error("TypeError", 1006, mn.name);
     }
 
-    throw rt.error("TypeError", 1006, "method");
+    key = boundKey(own >> 3);
+    keys[disp] = key;
   }
 
   return key;
