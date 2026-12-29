@@ -2,10 +2,9 @@
 // class object from a class's (classes.ts). The Runtime finds the script and
 // runs its initializer (Runtime.initScript).
 
-import { withId } from "./classes.js";
 import type { AsObject } from "./descriptors.js";
 import type { Script } from "./domain.js";
-import { installMethod } from "./method-factories.js";
+import { installMethods } from "./method-factories.js";
 import { publicNs } from "./names.js";
 import { invalidate } from "./property-cache.js";
 import type { Runtime } from "./runtime.js";
@@ -29,11 +28,7 @@ export function newGlobal(rt: Runtime, script: Script): AsObject {
   // only what they push. Their default XML namespace is the public one,
   // whatever is set where the script is first needed, as avmplus makes a
   // script's scope chain (ScriptEnv::createScriptScope).
-  for (const [d, factory, id, , params] of script.desc.traits.methods) {
-    const method = withId(factory(rt.empty, rt.scriptSuper, publicNs), id);
-    rt.keepStatic(factory, method);
-    installMethod(rt, traits, d, method, factory, params);
-  }
+  installMethods(rt, traits, script.desc.traits.methods, rt.empty, rt.scriptSuper, publicNs);
 
   // Caches keep the methods.
   invalidate();

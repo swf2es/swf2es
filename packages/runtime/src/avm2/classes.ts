@@ -5,7 +5,7 @@
 
 import type { Abc, AsObject, ClassDesc, Method, Scope, Value } from "./descriptors.js";
 import { firstDefinition } from "./domain.js";
-import { installMethod } from "./method-factories.js";
+import { installMethods } from "./method-factories.js";
 import { noteCopy } from "./method-hooks.js";
 import { formatClassName, type Multiname, NS_Public, qualifiedName } from "./names.js";
 import { invalidate } from "./property-cache.js";
@@ -164,17 +164,8 @@ export function newClass(
   prototype.$dontEnum = new Set(["constructor"]);
 
   const iscope = rt.scope(scope, [cls], 0);
-  for (const [d, factory, id, , params] of desc.static.methods) {
-    const method = withId(factory(scope, rt.staticSuper), id);
-    rt.keepStatic(factory, method);
-    installMethod(rt, straits, d, method, factory, params);
-  }
-
-  for (const [d, factory, id, , params] of desc.instance.methods) {
-    const method = withId(factory(iscope, base), id);
-    rt.keepStatic(factory, method);
-    installMethod(rt, itraits, d, method, factory, params);
-  }
+  installMethods(rt, straits, desc.static.methods, scope, rt.staticSuper);
+  installMethods(rt, itraits, desc.instance.methods, iscope, base);
 
   // Playerglobal can declare an accessor whose setter has no ABC body.
   // Install it here so both direct bound calls and dynamic property writes reach it.
@@ -263,10 +254,4 @@ export function specializeVector(rt: Runtime, base: AsObject, param: AsObject): 
   cls.$param = rt.refOf(param);
   itraits.cls = cls;
   return cls;
-}
-
-/** `f`, a method, with its method id, which a closure of it keeps. */
-export function withId(f: Method, id: number): Method {
-  (f as Method & { $id?: number }).$id = id;
-  return f;
 }
