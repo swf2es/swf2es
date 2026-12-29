@@ -137,6 +137,28 @@ test("stack trace names are read back from compiled functions' identifiers, one 
   assert.deepEqual(avm2.stackNames("$_Test@swf2es-1.js:1:2\nhelper@runtime.js:3:4"), ["Test"]);
 });
 
+test("a function a page's minifier named as a method is none", () => {
+  const stack = [
+    "Error: no <way>",
+    "    at $_t (app-Dx3.js:1:20)",
+    "    at $_Road_fla$c$cMainTimeline$sbroken (swf2es-3.js:4:9)",
+    "    at $_e$z$u (swf2es-3.js:5:9)",
+    "    at $_e$z (swf2es-3.js:6:9)",
+    "    at $_e (app-Dx3.js:1:4242)",
+    "    at Xe.$N1 (app-Dx3.js:1:4300)",
+    "    at async $_a$ (app-Dx3.js:1:9)",
+  ];
+  assert.deepEqual(avm2.stackNames(stack.join("\n")), ["Road_fla::MainTimeline/broken", "e"]);
+  assert.deepEqual(avm2.stackNames("$_e@app-Dx3.js:1:2\n$_e$z@swf2es-1.js:3:4"), ["e"]);
+
+  // For a host, the stack begins at the first method all the same.
+  const made = Object.assign(new Error(), { stack: stack.join("\n") });
+  assert.equal(
+    avm2.createRuntime().stackOf({ $jsError: made } as never),
+    stack.slice(2).join("\n"),
+  );
+});
+
 test("natives are framed as the debugger player names them", () => {
   const rt = avm2.createRuntime({ debugger: true });
   // As Flash Player 32's debug projector traces an error of each.
