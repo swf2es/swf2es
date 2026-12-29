@@ -76,6 +76,15 @@ export function spanRect(x: number, y: number, width: number, height: number): P
   return pixelRect(x, y, width, height);
 }
 
+/** What lies in both, or null. */
+export function intersect(p: PixelRect, q: PixelRect): PixelRect | null {
+  const x0 = Math.max(p.x, q.x);
+  const y0 = Math.max(p.y, q.y);
+  const x1 = Math.min(p.x + p.width, q.x + q.width);
+  const y1 = Math.min(p.y + p.height, q.y + q.height);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
+}
+
 /** A bitmap's size. */
 interface Size {
   readonly width: number;

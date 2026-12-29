@@ -21,7 +21,7 @@ import { type PreparedColorTransform, prepareColorTransform, transformed } from 
 import { DrawGrid } from "./draw-grid.js";
 import type { WriteOrder } from "./draw-row.js";
 import { drawKernel } from "./kernel.js";
-import type { PixelRect } from "./pixel-rect.js";
+import { intersect, type PixelRect } from "./pixel-rect.js";
 
 /** An affine matrix as Flash's flash.geom.Matrix has it: x' = a x + c y + tx, y' = b x + d y + ty. */
 export interface Affine {
@@ -134,12 +134,7 @@ export function drawBitmap(
 
     let area = store.clip(bounds);
     if (area && clip) {
-      area = store.clip({
-        x: Math.max(area.x, clip.x),
-        y: Math.max(area.y, clip.y),
-        width: Math.min(area.x + area.width, clip.x + clip.width) - Math.max(area.x, clip.x),
-        height: Math.min(area.y + area.height, clip.y + clip.height) - Math.max(area.y, clip.y),
-      });
+      area = intersect(area, clip);
     }
 
     if (!area) {
