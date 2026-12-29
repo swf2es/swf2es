@@ -16,13 +16,7 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
   const rt = {
     defaultObjectEncoding: 3,
     classNamed: (name: string) => name,
-    construct: (
-      name: string,
-      type?: string,
-      _bubbles?: boolean,
-      _cancelable?: boolean,
-      text?: string,
-    ) => ({ $type: type ?? name, $text: text, $stopped: 0 }),
+    construct: (name: string) => ({ $type: name, $stopped: 0 }),
     publicName: (name: string) => name,
     getProperty: (object: Record<string, unknown>, name: string) => object[name],
     toString: String,
@@ -33,6 +27,8 @@ test("URLStream delivers fetched bytes on a frame and discards a closed request"
   const scripting = {
     rt,
     event: (type: string) => ({ $type: type, $stopped: 0 }),
+    progressEvent: () => ({ $type: "progress", $stopped: 0 }),
+    ioErrorEvent: (text: string) => ({ $type: "ioError", $text: text, $stopped: 0 }),
     httpStatus: (status: number) => ({ $type: "httpStatus", $status: status, $stopped: 0 }),
     // Flash Player content: AIR's response status is HTTPStatusEvent.test.ts's.
     httpResponseStatus: () => null,

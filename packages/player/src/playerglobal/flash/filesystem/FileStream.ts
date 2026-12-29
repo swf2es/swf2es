@@ -259,17 +259,7 @@ export function fileStreamNatives(s: Scripting): avm2.Natives {
       const end = Math.min(loaded + CHUNK, bytes.length);
       merge(stream, bytes.subarray(loaded, end), loaded);
       loaded = end;
-      event(
-        stream,
-        s.rt.construct(
-          s.rt.classNamed("flash.events::ProgressEvent"),
-          "progress",
-          false,
-          false,
-          loaded,
-          bytes.length,
-        ) as AsObject,
-      );
+      event(stream, s.progressEvent(loaded, bytes.length));
       if (!current()) {
         return;
       }

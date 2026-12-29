@@ -94,18 +94,7 @@ export class SocketConnections {
       c.transport?.close();
       c.transport = null;
       c.failed = true;
-      dispatchEvent(
-        s,
-        object,
-        s.rt.construct(
-          s.rt.classNamed("flash.events::IOErrorEvent"),
-          "ioError",
-          false,
-          false,
-          message,
-          errorID,
-        ),
-      );
+      dispatchEvent(s, object, s.ioErrorEvent(message, errorID));
     };
     if (!create) {
       s.loads.deferHostEvent(() => fail("Error #2031: Socket Error."));
@@ -146,18 +135,7 @@ export class SocketConnections {
               buffer.position = buffer.length;
               buffer.write(copy);
               buffer.position = position;
-              dispatchEvent(
-                s,
-                object,
-                s.rt.construct(
-                  s.rt.classNamed("flash.events::ProgressEvent"),
-                  "socketData",
-                  false,
-                  false,
-                  copy.length,
-                  0,
-                ),
-              );
+              dispatchEvent(s, object, s.progressEvent(copy.length, 0, "socketData"));
             });
           },
           close: () =>

@@ -236,12 +236,5 @@ export function createTemporary(
 
 /** An IOErrorEvent of `id`, its text adl's: "Error #id: message", and `suffix`. */
 export function ioErrorEvent(s: Scripting, id: number, suffix = ""): AsObject {
-  return s.rt.construct(
-    s.rt.classNamed("flash.events::IOErrorEvent"),
-    "ioError",
-    false,
-    false,
-    `${errorText(id)}${suffix}`,
-    id,
-  ) as AsObject;
+  return s.ioErrorEvent(`${errorText(id)}${suffix}`, id);
 }

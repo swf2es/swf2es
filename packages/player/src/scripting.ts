@@ -943,6 +943,18 @@ export class Scripting {
     return this.rt.construct(this.rt.classNamed("flash.events::Event"), type, bubbles, false);
   }
 
+  /** A flash.events.ProgressEvent of `type`: `loaded` bytes of `total`. */
+  progressEvent(loaded: number, total: number, type = "progress"): AsObject {
+    const cls = this.rt.classNamed("flash.events::ProgressEvent");
+    return this.rt.construct(cls, type, false, false, loaded, total);
+  }
+
+  /** A flash.events.IOErrorEvent of `text`, and of the error `id` where it has a number. */
+  ioErrorEvent(text: string, id = 0): AsObject {
+    const cls = this.rt.classNamed("flash.events::IOErrorEvent");
+    return this.rt.construct(cls, "ioError", false, false, text, id);
+  }
+
   /**
    * Flash Player's status event, after the bytes. In AIR too its response URL and headers stay
    * at their defaults; `redirected` alone tells of the response.

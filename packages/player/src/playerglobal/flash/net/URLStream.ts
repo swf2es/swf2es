@@ -51,16 +51,6 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
     }
   };
 
-  const progressEvent = (loaded: number, total: number): AsObject =>
-    s.rt.construct(
-      s.rt.classNamed("flash.events::ProgressEvent"),
-      "progress",
-      false,
-      false,
-      loaded,
-      total,
-    ) as AsObject;
-
   class URLStreamNatives {
     declare $buffer: AsObject | undefined;
     declare $generation: number | undefined;
@@ -104,7 +94,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
           buffer.position = buffer.length;
           buffer.write(chunk);
           buffer.position = at;
-          dispatchEvent(s, this, progressEvent(loaded, total));
+          dispatchEvent(s, this, s.progressEvent(loaded, total));
         },
       };
       s.loads.requestBytes(
@@ -136,18 +126,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
               return;
             }
 
-            dispatchEvent(
-              s,
-              this,
-              s.rt.construct(
-                s.rt.classNamed("flash.events::IOErrorEvent"),
-                "ioError",
-                false,
-                false,
-                s.loads.streamError(url, local),
-                2032,
-              ) as AsObject,
-            );
+            dispatchEvent(s, this, s.ioErrorEvent(s.loads.streamError(url, local), 2032));
             return;
           }
 
@@ -171,7 +150,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
 
           // An AIR application hears of no progress where no bytes came (adl, AIR 51.3).
           if ((!streamed || bytes.length === 0) && (bytes.length > 0 || !s.air)) {
-            dispatchEvent(s, this, progressEvent(bytes.length, bytes.length));
+            dispatchEvent(s, this, s.progressEvent(bytes.length, bytes.length));
             if (this.$generation !== generation) {
               return;
             }
@@ -186,14 +165,7 @@ export function urlStreamNatives(s: Scripting): avm2.Natives {
             s,
             this,
             error && !errorsComplete
-              ? (s.rt.construct(
-                  s.rt.classNamed("flash.events::IOErrorEvent"),
-                  "ioError",
-                  false,
-                  false,
-                  s.loads.streamError(url, local),
-                  2032,
-                ) as AsObject)
+              ? s.ioErrorEvent(s.loads.streamError(url, local), 2032)
               : s.event("complete"),
           );
         },

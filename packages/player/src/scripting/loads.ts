@@ -730,7 +730,11 @@ export class Loads {
     }
 
     if (pending.failed) {
-      dispatchEvent(this.s, this.loaderInfoOf(load.loader), this.ioError(this.errorText(2124)));
+      dispatchEvent(
+        this.s,
+        this.loaderInfoOf(load.loader),
+        this.s.ioErrorEvent(this.errorText(2124)),
+      );
       return;
     }
 
@@ -778,18 +782,7 @@ export class Loads {
 
   private progress(info: AsObject, loaded: number): void {
     info.$loaded = loaded;
-    dispatchEvent(
-      this.s,
-      info,
-      this.s.rt.construct(
-        this.s.rt.classNamed("flash.events::ProgressEvent"),
-        "progress",
-        false,
-        false,
-        loaded,
-        info.$total,
-      ),
-    );
+    dispatchEvent(this.s, info, this.s.progressEvent(loaded, info.$total));
   }
 
   /** A Loader's load of a URL: the host fetches it, resolved, and the load completes in a frame after the bytes arrive. */
@@ -1511,18 +1504,7 @@ export class Loads {
       }
     }
 
-    dispatchEvent(this.s, info, this.ioError(load.failed ?? ""));
-  }
-
-  /** An IOErrorEvent of `text`, as a failed load ends. */
-  private ioError(text: string): AsObject {
-    return this.s.rt.construct(
-      this.s.rt.classNamed("flash.events::IOErrorEvent"),
-      "ioError",
-      false,
-      false,
-      text,
-    );
+    dispatchEvent(this.s, info, this.s.ioErrorEvent(load.failed ?? ""));
   }
 
   private loaderInfoOf(loader: AsObject): AsObject {
