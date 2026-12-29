@@ -60,6 +60,10 @@
       "types": "./dist/scene/view.d.ts",
       "default": "./dist/scene/view.js"
     },
+    "./text": {
+      "types": "./dist/text/index.d.ts",
+      "default": "./dist/text/index.js"
+    },
     "./worker": {
       "types": "./dist/workers/thread.d.ts",
       "default": "./dist/workers/thread.js"

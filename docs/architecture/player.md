@@ -49,7 +49,8 @@ and the player's paths in this document are relative to it:
   of: shapes, morphs, drawings and what they read back as, bounds and hit
   tests, 9-slice scaling, geometry, 3D matrices, colour transforms,
   gradients' ramps, and filters as records of their values.
-- `text/`: text fields' model and layout, static text, fonts and CSS.
+- `text/`: text fields' model and layout, static text, fonts and CSS; the
+  layout is `@swf2es/player/text` for programs that make SWFs.
 - `bitmap/`: the pixel store and its operations on the CPU, bitmap
   filters, decoded images and PNG and JPEG encoding.
 - `media/`: sound: decoding and the host's device (`audio.ts`), MP3
