@@ -35,15 +35,13 @@ import {
   BitmapObject,
   Container,
   type DisplayObject,
-  EMPTY_TIMELINE,
   MovieClip,
   parentage,
   type TextObject,
-  TRANSFORM,
   takeScrolls,
 } from "../display/display.js";
 import { pictureDrawn } from "../display/picture.js";
-import type { Library, SoundCharacter } from "../display/timeline.js";
+import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
   type Drawer,
@@ -69,16 +67,10 @@ import { type BindingHost, VariableBindings } from "./bindings.js";
 import { Builtins } from "./builtins.js";
 import { Callbacks } from "./callbacks.js";
 import { Avm1Capture } from "./capture.js";
-import {
-  ClipNative,
-  type Movie,
-  NO_SCROLL,
-  nativeOf,
-  type ShownOn,
-  targetOf,
-} from "./clip-native.js";
+import { ClipNative, type Movie, type ShownOn, targetOf } from "./clip-native.js";
 import { ScriptClips } from "./clips.js";
 import { Avm1Code } from "./code.js";
+import { Contents } from "./contents.js";
 import { DEPTH_BIAS } from "./depths.js";
 import { Events } from "./events.js";
 import { ExternalCalls } from "./external.js";
@@ -105,6 +97,7 @@ import { LocalMessages } from "./local-messages.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
 import type { Avm1Options } from "./options.js";
+import { PlayingClips } from "./playing-clips.js";
 import type { StageQuality } from "./quality.js";
 import { ActionQueue } from "./queue.js";
 import { Removals } from "./removals.js";
@@ -116,21 +109,6 @@ import { avm1LabelFrame } from "./timelines.js";
 import { defaultClock, Timers } from "./timers.js";
 
 type Value = avm1.Value;
-
-/** Whether `sound` is of `library`'s SWF: its own, or one it imported, or one of a SWF it imported from. */
-function ownsSound(library: Library, sound: SoundCharacter): boolean {
-  if (library.characters.get(sound.id) === sound) {
-    return true;
-  }
-
-  for (const from of library.origins?.values() ?? []) {
-    if (from.characters.get(sound.id) === sound) {
-      return true;
-    }
-  }
-
-  return false;
-}
 
 export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly rt = new avm1.Runtime();
@@ -154,6 +132,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * loaded ones among them.
    */
   main = new Avm1Swf(null, null, 0, "", 0);
+  private readonly swfs = new WeakMap<Library, Avm1Swf>();
   /** What leaves the display list. */
   readonly removals = new Removals(this);
   /** The callbacks the player makes itself. */
@@ -163,13 +142,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly fields = new TextFields(this);
   /** Its levels, the main SWF's root level 0. */
   readonly levels = new Levels(this);
-  private readonly swfs = new WeakMap<Library, Avm1Swf>();
+  /** What loads have put in its clips. */
+  readonly contents = new Contents(this);
   /** The blocks of its SWFs. */
   readonly code: Avm1Code;
   /** What scripts make, duplicate and remove on the display list. */
   readonly scriptClips = new ScriptClips(this);
-  /** What each clip a load filled shows, the SWF's root it plays, by the clip. */
-  readonly contents = new WeakMap<MovieClip, Avm1Swf>();
   /** loadMovie's and MovieClipLoader's loads, until they are done with. */
   private readonly loads: MovieLoads;
   /** Whether its SWFs' images are decoded at their first use (images.ts' decodeAtUse). */
@@ -180,10 +158,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private readonly st: avm1.Value[] = [];
   /** Whether the SWF stops as the next frame comes, at a clip's enterFrame. */
   private stopNext = false;
-  /** The clips, in the order they were made, which play the newest first. */
-  clips: MovieClip[] = [];
-  /** The clips loads filled since the last frame, whose first frame comes with the next. */
-  private readonly filled: MovieClip[] = [];
+  /** The clips that play. */
+  readonly clips = new PlayingClips(this);
   /** Which event handlers the clips and buttons have. */
   readonly handlers = new ClipHandlers(this);
   /** What the clips queue as they enter frames and events come to them. */
@@ -482,6 +458,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
+  /** Level 0 shows `swf` now, the main one, whose version and size the movie gives; the frame rate stays the first's. */
+  replaceMain(swf: Avm1Swf): void {
+    this.main = swf;
+    if (swf.library !== null) {
+      this.swfVersion = swf.version;
+      this.swfLength = swf.length;
+    }
+
+    this.external.realmsChanged();
+  }
+
   /**
    * `$version` on a level's root, as Flash defines it on the main timeline
    * and on each SWF a load puts in a level, before its first frame's
@@ -525,32 +512,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /**
-   * The loaded movie that `character`, playing on `owner`, goes with, by the
-   * clip it fills: the nearest at or above `owner` whose own library has it.
-   * Flash stops such a sound, none completing, as that movie is removed or
-   * unloaded, though the movie removed or replaced `owner` before, until
-   * when the sound plays on (Flash Player 32). A sound of another movie
-   * plays on then too, as the parent's Sound on the clip a load fills does
-   * in adl.
-   */
-  movieOfSound(owner: DisplayObject, character: SoundCharacter): DisplayObject | null {
-    for (let o: DisplayObject | null = owner; o !== null; o = o.parent) {
-      const library = o instanceof MovieClip ? this.contents.get(o)?.library : undefined;
-      if (library && ownsSound(library, character)) {
-        return o;
-      }
-    }
-
-    return null;
-  }
-
-  /**
    * The SWF whose timeline `d` is in: its clip's, or the nearest clip's
    * above it; the main one's for none.
    */
   swfOf(d: DisplayObject | null): Avm1Swf {
     for (let o = d; o !== null; o = o.parent) {
-      const filled = o instanceof MovieClip ? this.contents.get(o) : undefined;
+      const filled = o instanceof MovieClip ? this.contents.of(o) : undefined;
       if (filled !== undefined) {
         return filled;
       }
@@ -691,8 +658,8 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       }
 
       finishTimelineSounds(this.sounds);
-      this.filledLoad();
-      const clips = this.clips;
+      this.contents.dispatchLoads();
+      const clips = this.clips.list;
       for (let i = clips.length - 1; i >= 0; i--) {
         const clip = clips[i];
         if (this.removed(clip)) {
@@ -717,7 +684,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
         }
       }
 
-      this.clips = clips.filter((clip) => !this.removed(clip));
+      this.clips.sweep(clips);
       this.handlers.sweep();
       // The timers due come with the frame, once its clips have played on and before its actions
       // run, those they queue then after its own (Flash Player 32).
@@ -1156,165 +1123,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       : [swf.size, swf.size];
   }
 
-  /**
-   * `target` made to show `swf`, as Flash keeps a clip a load fills: what
-   * it showed taken off, references to it kept by their paths, and its
-   * timeline the SWF's root's, before its first frame, which it enters as
-   * the next frame plays; one without a library shows nothing. It is the
-   * newest clip then, whose events come before the others', emptied by an
-   * unload too, but a level's keeps its place among them (Flash Player 32).
-   * What a script makes in it is of `library`'s SWF.
-   */
-  fill(
-    target: MovieClip,
-    swf: Avm1Swf,
-    frames = EMPTY_TIMELINE,
-    library = swf.library ?? target.library,
-  ): void {
-    // What it showed goes: a loaded movie's sounds with it. An arrival fills the clip twice,
-    // empty first, and the empty movie, or a clip never loaded into, has no sounds of its own.
-    if (this.contents.get(target)?.library) {
-      stopMoviesSounds(this.sounds, target);
-    }
-
-    this.capture.removed(target);
-    for (const child of target.children) {
-      this.removals.markPaths(child);
-      target.library.sounds?.removed(child);
-    }
-
-    this.rt.shared.removals++;
-    target.replaceTimeline(swf.library?.root ?? frames, library);
-
-    // Level 0's SWF is the main one, whose version and size the movie gives; the frame rate
-    // stays the first's.
-    if (target === this.root) {
-      this.main = swf;
-      if (swf.library !== null) {
-        this.swfVersion = swf.version;
-        this.swfLength = swf.length;
-      }
-
-      this.external.realmsChanged();
-    }
-
-    this.contents.set(target, swf);
-    swf.root = target;
-    this.events.newEntry(target);
-    const native = nativeOf(target);
-    if (native !== null) {
-      native.loaded = false;
-      native.unloaded = false;
-      native.pending = false;
-    }
-
-    if (target.totalFrames > 0) {
-      this.filled.push(target);
-    }
-
-    const at = this.clips.lastIndexOf(target);
-    if (at < 0) {
-      this.clips.push(target);
-    } else if (this.levels.levelOf(target) === null) {
-      this.clips.splice(at, 1);
-      this.clips.push(target);
-    }
-  }
-
-  /**
-   * `target` unloaded, before it shows another movie or none: its
-   * children's unload events and its own run, and then all scripts gave it
-   * goes, whatever its attributes, its registered class too, as Flash
-   * Player 32 empties a clip: a function saved from what it showed finds
-   * nothing on it. False where an unload event removed it.
-   */
-  empty(target: MovieClip): boolean {
-    this.removals.unload(target);
-    this.queue.run();
-    if (this.removed(target)) {
-      return false;
-    }
-
-    const face = target.avm1;
-    if (face !== null) {
-      for (const p of face.ownProperties()) {
-        face.remove(p);
-      }
-
-      face.handlers = 0;
-      if (face.display !== null) {
-        face.display.remembered = 0;
-      }
-
-      const proto = this.builtinsOf(this.swfOf(target)).clipPrototype();
-      face.define("__proto__", proto, avm1.DONT_ENUM | avm1.DONT_DELETE);
-      const watchers = face.watchers;
-      if (watchers !== null) {
-        watchers.length = 0;
-        watchers.changed?.(null);
-      }
-    }
-
-    this.clearEffects(target);
-    return true;
-  }
-
-  /**
-   * `target`'s object given the prototype of the clips of `swf`, which a
-   * load has filled it with, in place of the one it got as it was emptied
-   * (Flash Player 32), where the two sets of builtins differ and no script
-   * has given it another since.
-   */
-  givePrototype(target: MovieClip, swf: Avm1Swf): void {
-    const face = target.avm1;
-    if (face === null || this.sets.length === 1) {
-      return;
-    }
-
-    const given = face.exact("__proto__")?.value;
-    if (this.sets.some((set) => set.late !== swf.late && set.clipPrototype() === given)) {
-      const proto = this.builtinsOf(swf).clipPrototype();
-      face.define("__proto__", proto, avm1.DONT_ENUM | avm1.DONT_DELETE);
-      face.watchers?.changed?.(null);
-    }
-  }
-
-  /**
-   * What `target` was drawn with taken off, whether a script or its place
-   * gave it, as Flash Player 32 and adl empty a clip for a load, before its
-   * onLoadStart, or for an unload; one hidden shows again, and one that was
-   * masked or a mask is neither. Its place and colour stay, and so do its
-   * filters and cacheAsBitmap where the SWF it is placed in is of version 9
-   * or later, but no level's. What a script gives it from then on outlives
-   * the load.
-   */
-  private clearEffects(target: MovieClip): void {
-    target.scrollRect = null;
-    if (target.scroll !== null) {
-      target.scroll = null;
-      target.invalidate(TRANSFORM);
-    }
-
-    target.setBlendMode("normal");
-    target.unmask();
-    if (!target.visible) {
-      target.setVisible(true);
-    }
-
-    // A level is placed in no SWF.
-    const parent = this.levels.levelOf(target) !== null ? null : target.parent;
-    if (parent === null || this.swfOf(parent).version < 9) {
-      target.filters = [];
-      target.setCachedAsBitmap(false);
-    }
-
-    const native = nativeOf(target);
-    if (native !== null) {
-      native.scrollRect = NO_SCROLL;
-      native.focusRect = null;
-    }
-  }
-
   /** An activation of code on `d`, as a frame's block has: `swf`'s, by default that of the SWF `d` is in. */
   activationOf(d: DisplayObject, pool: Value[] = [], swf?: Avm1Swf): avm1.Activation | null {
     const face = d.avm1;
@@ -1431,28 +1239,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    */
   hasUnloadHandler(): boolean {
     return this.movieRoot !== null && this.swfVersion >= 5 && this.removals.delays(this.movieRoot);
-  }
-
-  /**
-   * The load events of the clips that loads filled since the last frame, in
-   * the order they came, before any clip's enterFrame (Flash Player 32).
-   */
-  private filledLoad(): void {
-    for (const clip of this.filled) {
-      const native = nativeOf(clip);
-      if (
-        native !== null &&
-        !native.loaded &&
-        clip.totalFrames > 0 &&
-        clip !== this.movieRoot &&
-        !this.removed(clip)
-      ) {
-        native.loaded = true;
-        this.events.dispatch(clip, ClipEvent.load);
-      }
-    }
-
-    this.filled.length = 0;
   }
 
   startDrag(d: DisplayObject, lockCenter: boolean, bounds: number[] | null): void {

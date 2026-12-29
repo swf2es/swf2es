@@ -561,14 +561,14 @@ export class MovieLoads {
 
     load.started = true;
     const { version, late } = this.movie.swfOf(target);
-    if (!this.movie.empty(target)) {
+    if (!this.movie.contents.empty(target)) {
       return false;
     }
 
     const loading = new Avm1Swf(null, null, version, load.url, 0);
     loading.late = late;
     loading.loading = { loaded: 0, total: -1 };
-    this.movie.fill(target, loading, NO_FRAMES);
+    this.movie.contents.fill(target, loading, NO_FRAMES);
     if (!failed) {
       const native = nativeOf(target);
       const tell = () => this.tell(load, "onLoadStart", [face]);
@@ -625,7 +625,7 @@ export class MovieLoads {
 
     // Flash's error state: no frames, none loaded, no version, and -1 bytes (the corpus's
     // movieclip_state_values).
-    const error = () => this.movie.fill(target, this.standIn(load, -1), NO_FRAMES);
+    const error = () => this.movie.contents.fill(target, this.standIn(load, -1), NO_FRAMES);
     let going = true;
     switch (arrived.type) {
       case "failed":
@@ -640,7 +640,7 @@ export class MovieLoads {
       case "image": {
         // An image is a movie of no version, its one frame the image at depth 1.
         const swf = this.standIn(load, arrived.size);
-        this.movie.fill(target, swf, IMAGE_FRAME);
+        this.movie.contents.fill(target, swf, IMAGE_FRAME);
         if (arrived.pixels !== null) {
           const { width, height } = arrived.pixels;
           swf.frameSize = { xMin: 0, yMin: 0, xMax: 20 * width, yMax: 20 * height };
@@ -665,9 +665,9 @@ export class MovieLoads {
         this.movie.external.ownCode(swf);
         this.movie.adopt(swf);
         readRootFrames(file, swf);
-        this.movie.fill(target, swf);
+        this.movie.contents.fill(target, swf);
         if (!load.settled) {
-          this.movie.givePrototype(target, swf);
+          this.movie.contents.givePrototype(target, swf);
         }
 
         // Given what it imports once it has its clip, which their #initclip runs on.
@@ -837,7 +837,7 @@ export class MovieLoads {
     const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     const swf = parent === null ? this.movie.swfOf(d) : this.movie.swfOf(parent);
     const unloading = this.movie.swfOf(d);
-    if (!this.movie.empty(d)) {
+    if (!this.movie.contents.empty(d)) {
       return;
     }
 
@@ -854,7 +854,12 @@ export class MovieLoads {
       emptied.movie = swf;
     }
 
-    this.movie.fill(d, emptied, NO_FRAMES, load ? undefined : (parent?.library ?? undefined));
-    this.movie.givePrototype(d, emptied);
+    this.movie.contents.fill(
+      d,
+      emptied,
+      NO_FRAMES,
+      load ? undefined : (parent?.library ?? undefined),
+    );
+    this.movie.contents.givePrototype(d, emptied);
   }
 }

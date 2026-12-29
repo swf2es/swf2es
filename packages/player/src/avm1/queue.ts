@@ -92,8 +92,7 @@ export class ActionQueue {
       if (this.heads[p] >= COMPACT_AT) {
         queue.splice(0, this.heads[p]);
         this.heads[p] = 0;
-        const movie = this.movie;
-        movie.clips = movie.clips.filter((clip) => !movie.removed(clip));
+        this.movie.clips.sweep();
       }
 
       if (this.heads[p] < queue.length) {

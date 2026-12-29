@@ -115,7 +115,7 @@ export class Faces {
       return;
     }
 
-    movie.clips.push(d);
+    movie.clips.add(d);
     // The SWF that places or makes it, whose clip actions it runs.
     native.swf = movie.swfOf(d);
     const place = this.places.get(d);

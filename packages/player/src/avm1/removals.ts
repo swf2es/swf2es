@@ -44,7 +44,7 @@ export class Removals {
     // Code running on a clip in it returns after the call that removed it.
     movie.rt.shared.removals++;
     movie.bindings.unloaded(d);
-    if (d instanceof MovieClip && (d === movie.root || movie.contents.has(d))) {
+    if (d instanceof MovieClip && (d === movie.root || movie.contents.of(d) !== undefined)) {
       movie.capture.unload(movie.swfOf(d));
     }
 

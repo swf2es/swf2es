@@ -902,7 +902,7 @@ test("gotos that go back and forth in a frame keep no more than a few thousand o
   const { lines, avm1 } = await play(swf, 1);
 
   assert.deepEqual(lines, ["20000"]);
-  assert.ok((avm1 as unknown as { clips: unknown[] }).clips.length < 10000);
+  assert.ok(avm1.clips.list.length < 10000);
 });
 
 test("a clip the timeline removes, and its AVM1 object, are collected where no script keeps them", async () => {

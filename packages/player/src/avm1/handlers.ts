@@ -90,7 +90,7 @@ export class ClipHandlers {
       return;
     }
 
-    for (const clip of this.movie.clips) {
+    for (const clip of this.movie.clips.list) {
       this.remember(clip);
     }
 

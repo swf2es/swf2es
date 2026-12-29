@@ -54,7 +54,7 @@ export class Levels {
     root.parent?.placeAtDepth(clip, n);
     movie.faces.made(clip);
     // It plays among the clips from its load's answer (fill), when Flash makes the level.
-    movie.clips.pop();
+    movie.clips.holdLast();
     return clip;
   }
 
@@ -99,7 +99,7 @@ export class Levels {
 
   /** Whether a SWF was loaded into `clip`, or it is of one of `version` or later. */
   private locksFrom(clip: MovieClip, version: number): boolean {
-    return this.movie.contents.has(clip) || this.movie.swfOf(clip).version >= version;
+    return this.movie.contents.of(clip) !== undefined || this.movie.swfOf(clip).version >= version;
   }
 
   /** The display object at a path now, as a removed clip's reference finds one again. */

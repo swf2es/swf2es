@@ -521,8 +521,8 @@ export class Avm1Input implements InputState {
 
     this.movie.timers.begin();
     try {
-      for (let i = this.movie.clips.length - 1; i >= 0; i--) {
-        const clip = this.movie.clips[i];
+      for (let i = this.movie.clips.list.length - 1; i >= 0; i--) {
+        const clip = this.movie.clips.list[i];
         if (!this.movie.removed(clip)) {
           this.movie.events.dispatch(clip, event);
         }
