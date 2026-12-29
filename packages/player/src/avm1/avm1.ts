@@ -106,6 +106,7 @@ import { Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
 import { Levels } from "./levels.js";
 import { MovieLoads, queryVariables } from "./loads.js";
+import { LocalMessages } from "./local-messages.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import type { Avm1Options } from "./options.js";
 import {
@@ -227,8 +228,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private movieRoot: MovieClip | null = null;
   /** Whether this plays the main movie, not an AVM1Movie an AS3 Loader loaded, which has no `$version`. */
   private standalone = true;
-  /** Whether destroy has run: a menu still open calls nothing. */
-  private destroyed = false;
   private swfVersion = 0;
   /** The version of the root SWF, this movie's own or that of the AS3 one it plays in (Library.rootVersion). */
   rootVersion = 0;
@@ -314,15 +313,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** What gives them to the movies. */
   private readonly importLinks = new ImportLinks(this);
   readonly localConnections: LocalConnections;
+  /** What its LocalConnections send and take. */
+  readonly localMessages: LocalMessages;
   readonly fileHost: FileHost | null;
   readonly fileLifetime = new AbortController();
-  /** Destroyed: nothing of it is left, its LocalConnections closed. */
-  closed = false;
-  /** Unloaded with an unload handler, its sends still to deliver: their onStatus no longer comes. */
-  private muted = false;
-  /** Its LocalConnection sends not yet delivered: an unloaded movie is kept for them. */
-  localPending = 0;
-  private readonly deferLocalTo: ((deliver: () => void) => void) | null;
+  /** Nothing of it is left, its LocalConnections closed. */
+  destroyed = false;
 
   get frameRate(): number {
     return this.rate;
@@ -362,7 +358,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // A Loader may attach a movie before its host has a renderer.
     this.drawing = options.drawing ?? { drawer: null };
     this.scrollsSet = options.scrolled ?? new Set();
-    this.deferLocalTo = options.deferLocal ?? null;
+    this.localMessages = new LocalMessages(this, options.deferLocal ?? null);
     this.storage = options.storage ?? defaultStorage();
     this.code = new Avm1Code(this, codegen, options.moduleCache ?? null);
     this.net = new Avm1Net(
@@ -1217,7 +1213,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // are still draining. No subsequent action may enter this VM.
     this.rt.disabled = true;
     this.code.releaseAll();
-    this.closed = true;
     this.localConnections.destroy(this);
     this.stop();
     if (closeAudio) {
@@ -1254,29 +1249,12 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   closeForSends(): void {
     this.stop();
     this.localConnections.destroy(this);
-    this.muted = true;
+    this.localMessages.mute();
   }
 
-  /**
-   * A LocalConnection's delivery, on the host's queue or else the
-   * network's, counted until it is made.
-   */
-  deferLocal(deliver: () => void): void {
-    if (this.closed) {
-      return;
-    }
-
-    this.localPending++;
-    const counted = () => {
-      this.localPending--;
-      deliver();
-    };
-
-    if (this.deferLocalTo) {
-      this.deferLocalTo(counted);
-    } else {
-      this.net.defer(counted);
-    }
+  /** Its LocalConnection sends not yet delivered. */
+  get localPending(): number {
+    return this.localMessages.pending;
   }
 
   /** The stage resized in noScale: Stage's listeners hear onResize, as an AS3 stage's RESIZE goes. */
@@ -1394,51 +1372,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** Stopped for good, or to be once its frame has run (fscommand's "quit"). */
   get stopped(): boolean {
     return this.halted || this.stopNext;
-  }
-
-  /**
-   * LocalConnection may enter this VM from AS3, outside its own frame's
-   * script budget. What the call queued runs after it, as a frame's
-   * script a gotoAndStop in a handler enters runs before the next frame in
-   * adl and Flash Player 32; for an unloaded movie that is its removed
-   * clips' unloads at most. `after` runs where the method ends without a
-   * throw, as a part of its call.
-   */
-  localInvoke(
-    o: avm1.Avm1Object,
-    name: string,
-    args: Value[],
-    fallback: Value = undefined,
-    after?: () => void,
-  ): Value {
-    const cx =
-      this.movieRoot === null || this.halted || this.muted
-        ? null
-        : this.activationOf(this.movieRoot);
-    if (cx === null) {
-      return undefined;
-    }
-
-    let result: Value;
-    this.timers.begin();
-    try {
-      this.callbacks.unqueued(() =>
-        this.rt.call(cx, () => {
-          const method = avm1.get(o, name, this.version, o, false);
-          result =
-            method instanceof avm1.Avm1Function
-              ? avm1.invoke(method, o, args, this.version, avm1.methodDepth(this.version))
-              : fallback;
-          after?.();
-        }),
-      );
-      this.rt.shared.called(o, name, args);
-      this.queue.run();
-    } finally {
-      this.timers.end();
-    }
-
-    return result;
   }
 
   /** LoadVars.send's page, as getURL's opens it. */
