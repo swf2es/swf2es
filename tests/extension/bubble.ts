@@ -27,7 +27,15 @@ export async function findBubble(page: Page, extension: string): Promise<Bubble 
     return null;
   }
 
-  const { sessionId } = await browser.send("Target.attachToTarget", { targetId: its.targetId });
+  // It may have closed since.
+  const attached = await browser
+    .send("Target.attachToTarget", { targetId: its.targetId })
+    .catch(() => null);
+  if (!attached) {
+    return null;
+  }
+
+  const { sessionId } = attached;
   let last = 0;
   const send = (method: string, params: object = {}) =>
     // biome-ignore lint/suspicious/noExplicitAny: whatever the protocol answers with.

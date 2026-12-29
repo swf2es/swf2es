@@ -49,7 +49,7 @@ export interface Seen {
 export const ADDRESS = "1.1.1.1";
 
 /** Other sites: one whose policy file grants page.test, one with none, and one on a local address. */
-const sites = (port: number) => ({
+export const sites = (port: number) => ({
   page: `http://page.test:${port}`,
   granting: `http://granting.test:${port + 1}`,
   address: `http://${ADDRESS}:${port + 1}`,

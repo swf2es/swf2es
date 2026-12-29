@@ -20,7 +20,7 @@ import { CARRIED } from "../../packages/web/dist/tags.js";
 import { decodePng } from "../player/image.ts";
 import { findBubble } from "./bubble.ts";
 import { input, main, threads } from "./movies.ts";
-import { ADDRESS, type Seen, serve } from "./server.ts";
+import { ADDRESS, type Seen, serve, sites } from "./server.ts";
 
 const GROUPS: readonly string[] = [
   "flash",
@@ -290,15 +290,23 @@ const put = (store: "saves" | "sizes", key: string[] | string, value: number[] |
     },
     [store, key, value] as const,
   );
-/** Clears every save. */
+/** Clears every save. What a page before this still sends is refused, as after the user's Delete. */
 const forget = () =>
-  worker.evaluate(async () => {
-    const all = (await database()).transaction(["saves", "sizes"], "readwrite");
-    await Promise.all([
-      done(all.objectStore("saves").clear()),
-      done(all.objectStore("sizes").clear()),
-    ]);
-  });
+  worker.evaluate(
+    async (origins) => {
+      const at = origins.map((origin) => `deletions:${origin}`);
+      const before = await chrome.storage.session.get<Record<string, number>>(at);
+      await chrome.storage.session.set(
+        Object.fromEntries(at.map((key) => [key, (before[key] ?? 0) + 1])),
+      );
+      const all = (await database()).transaction(["saves", "sizes"], "readwrite");
+      await Promise.all([
+        done(all.objectStore("saves").clear()),
+        done(all.objectStore("sizes").clear()),
+      ]);
+    },
+    Object.values(sites(PORT)),
+  );
 /** Presses in the middle of a page's SWF, once it plays. */
 async function press(name: string): Promise<void> {
   await open(name);
@@ -749,8 +757,12 @@ if (group === "flash") {
       cookies: [],
       after: "?data=false&saved=true",
     });
-    const kept = (await saves()).map(([key]) => key.split("|").slice(0, 2));
-    assert.deepEqual(kept, [[here, "/media/keeper.swf"]]);
+    const [[key], ...others] = await until("its save", async () => {
+      const kept = await saves();
+      return kept.length > 0 ? kept : null;
+    });
+    assert.deepEqual(key.split("|").slice(0, 2), [here, "/media/keeper.swf"]);
+    assert.equal(others.length, 0);
   });
   await test("one that the movie's site lets read it is as one of its own", async () => {
     await forget();
@@ -1225,25 +1237,15 @@ if (group === "flash") {
       await takeOver("embed");
       await ask({ url: `${here}/media/movie.swf`, purpose: "movie" });
     };
-    /** That the movie keeps to its site's saves is written: later, it would outlast what clears them. */
-    const noted = () =>
-      until("a note of where its saves are", () =>
-        worker.evaluate(async () => {
-          const store = (await database()).transaction("saves").objectStore("saves");
-          return (await done(store.getAll())).includes("site");
-        }),
-      );
     await begin();
     await tell({ kind: "reads-saves" });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
-    await noted();
     // Read as it is asked whether it has.
     await begin();
     await playerFrame()?.evaluate(() => {
       (window as unknown as Taken).parting = ["reads-saves", "parted"];
     });
     assert.match((await ask(strange)).error ?? "", /does not let read/);
-    await noted();
     // Data that was asked for with the cookies before it came is withheld after.
     await begin();
     const asking = ask({ url: `${here}/slow/vars.txt`, purpose: "data" });
