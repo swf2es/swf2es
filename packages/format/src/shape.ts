@@ -506,6 +506,22 @@ const SCALING_FLAG = 1;
 /** The first SWF version in which Flash heeds DefineShape4's winding flag (`avm1-shape-winding-swf9`). */
 const WINDING_VERSION = 10;
 
+/** The version of DefineShape that tag `code` is, 1 to 4. */
+function versionOf(code: number): number {
+  switch (code) {
+    case DefineShape:
+      return 1;
+    case DefineShape2:
+      return 2;
+    case DefineShape3:
+      return 3;
+    case DefineShape4:
+      return 4;
+    default:
+      throw new Error(`tag ${code} is not a shape`);
+  }
+}
+
 /**
  * Light scan of a DefineShape tag: its id, bounds and referenced bitmap ids,
  * skipping edges without allocating style or record objects. It must agree
@@ -517,17 +533,7 @@ export function scanShape(
   offset: number,
   length: number,
 ): ShapeSummary {
-  const version =
-    code === DefineShape ? 1 : code === DefineShape2 ? 2 : code === DefineShape3 ? 3 : 4;
-  if (
-    code !== DefineShape &&
-    code !== DefineShape2 &&
-    code !== DefineShape3 &&
-    code !== DefineShape4
-  ) {
-    throw new Error(`tag ${code} is not a shape`);
-  }
-
+  const version = versionOf(code);
   const r = new SwfReader(bytes, offset, offset + length);
   const id = r.u16();
   const bounds = r.rect();
@@ -610,17 +616,7 @@ export function readShape(
   length: number,
   swfVersion = SMOOTHED_FILLS_VERSION,
 ): Shape {
-  const version =
-    code === DefineShape ? 1 : code === DefineShape2 ? 2 : code === DefineShape3 ? 3 : 4;
-  if (
-    code !== DefineShape &&
-    code !== DefineShape2 &&
-    code !== DefineShape3 &&
-    code !== DefineShape4
-  ) {
-    throw new Error(`tag ${code} is not a shape`);
-  }
-
+  const version = versionOf(code);
   const r = new SwfReader(bytes, offset, offset + length);
   const id = r.u16();
   const bounds = r.rect();
