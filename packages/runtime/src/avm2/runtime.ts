@@ -458,49 +458,6 @@ export class Runtime {
     return mn;
   }
 
-  /** A domain whose definitions are looked up after `parent`'s, as `new ApplicationDomain(parent)`. */
-  childDomain(parent: Domain = this.root): Domain {
-    this.children = true;
-    return this.modules.newDomain(parent);
-  }
-
-  /**
-   * The domain of the innermost code on the stack that a module defines,
-   * as avmplus' AvmCore::codeContext; the root without one (see
-   * Modules.domainOf). The stack is taken here, so that it has as many of
-   * the caller's frames as the engine keeps, or more in debugger mode,
-   * whose natives have frames of their own above it (nativeFactory).
-   */
-  codeDomain(): Domain {
-    if (!this.children) {
-      return this.root;
-    }
-
-    const stack = this.debugger ? captureStack(DEBUGGER_FRAMES) : new Error().stack;
-    return this.modules.domainOf(stack) ?? this.root;
-  }
-
-  /**
-   * `f`, which loads modules, with what it loads going into `domain`;
-   * `builtin` for a player's own, whose code is not a domain's to
-   * codeDomain, as avmplus skips builtin frames for the code context.
-   */
-  loadInto<T>(domain: Domain, f: () => T, builtin = false): T {
-    const previous = this.loading;
-    const wasBuiltin = this.loadingBuiltin;
-    this.loading = domain;
-    this.loadingBuiltin = builtin;
-    try {
-      return f();
-    } finally {
-      this.loading = previous;
-      this.loadingBuiltin = wasBuiltin;
-      if (this.children) {
-        this.modules.locate();
-      }
-    }
-  }
-
   typeName(_N: Namespace[], _V: number[], _S: number[][], base: number, param: number): TypeName {
     return new TypeName(base, [param]);
   }
@@ -708,7 +665,61 @@ export class Runtime {
     return ref;
   }
 
-  // Modules and scripts.
+  // Domains, modules and scripts.
+
+  /** A domain whose definitions are looked up after `parent`'s, as `new ApplicationDomain(parent)`. */
+  childDomain(parent: Domain = this.root): Domain {
+    this.children = true;
+    return this.modules.newDomain(parent);
+  }
+
+  /**
+   * The domain of the innermost code on the stack that a module defines,
+   * as avmplus' AvmCore::codeContext; the root without one (see
+   * Modules.domainOf). The stack is taken here, so that it has as many of
+   * the caller's frames as the engine keeps, or more in debugger mode,
+   * whose natives have frames of their own above it (nativeFactory).
+   */
+  codeDomain(): Domain {
+    if (!this.children) {
+      return this.root;
+    }
+
+    const stack = this.debugger ? captureStack(DEBUGGER_FRAMES) : new Error().stack;
+    return this.modules.domainOf(stack) ?? this.root;
+  }
+
+  /**
+   * `f`, which loads modules, with what it loads going into `domain`;
+   * `builtin` for a player's own, whose code is not a domain's to
+   * codeDomain, as avmplus skips builtin frames for the code context.
+   */
+  loadInto<T>(domain: Domain, f: () => T, builtin = false): T {
+    const previous = this.loading;
+    const wasBuiltin = this.loadingBuiltin;
+    this.loading = domain;
+    this.loadingBuiltin = builtin;
+    try {
+      return f();
+    } finally {
+      this.loading = previous;
+      this.loadingBuiltin = wasBuiltin;
+      if (this.children) {
+        this.modules.locate();
+      }
+    }
+  }
+
+  /**
+   * avmshell's avmplus.Domain.currentDomain, as DomainClass::get_currentDomain:
+   * a new instance of Domain, without running its constructor, for the
+   * calling code's domain.
+   */
+  currentDomain(): AsObject {
+    const domain = this.resolve(this.cls(namespace(NS_Public, "avmplus"), "Domain")).$it.instance();
+    domain.$domain = this.codeDomain();
+    return domain;
+  }
 
   /** Load a module: its scripts' names become visible; the entry script of a non-builtin module runs. */
   abc(desc: AbcDesc): Abc {
@@ -2487,6 +2498,39 @@ export class Runtime {
   }
 
   /**
+   * A bound method called with arguments the verifier did not see: a
+   * native's count checked, as MethodEnv's argcOk does. A compiled method
+   * checks its own.
+   */
+  callBound(f: CountedMethod, o: Value, args: Value[]): Value {
+    // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
+    let r: Value;
+    const min = f.$min;
+    if (min !== undefined) {
+      const max = f.$max as number;
+      if (args.length < min || (max >= 0 && args.length > max)) {
+        throw this.argumentCountError(min, args.length, false, f);
+      }
+
+      // A native's typed parameters, coerced as avmplus coerces them on entry.
+      const types = f.$coerce;
+      if (types !== undefined) {
+        for (let i = 0; i < args.length && i < types.length; i++) {
+          const type = types[i];
+          if (typeof type === "string") {
+            args[i] = this.coerce(args[i], type);
+          } else if (type !== null) {
+            args[i] = this.coerceTo(args[i], type);
+          }
+        }
+      }
+    }
+
+    r = f.apply(o, args);
+    return r;
+  }
+
+  /**
    * A method that failed its one test on entry: given fewer arguments than
    * `required` or more than `max` (-1 for any), else called where the
    * default XML namespace is not its own (callInDxns).
@@ -3320,6 +3364,12 @@ export class Runtime {
     }
   }
 
+  isPrimitive(v: Value): boolean {
+    return (
+      v instanceof FloatValue || v === null || (typeof v !== "object" && typeof v !== "function")
+    );
+  }
+
   // Conversions.
 
   float(v: Value): FloatValue {
@@ -3807,6 +3857,11 @@ export class Runtime {
     return this.getProperty(o, this.publicName(name));
   }
 
+  /** An object's own names a for-in visits, in its order: its string names, not a Dictionary's object keys. */
+  enumerableNames(o: AsObject): string[] {
+    return ownNames(o).filter((n): n is string => typeof n === "string" && !o.$dontEnum?.has(n));
+  }
+
   // Errors.
 
   /** A new AS3 error of builtin class `name`, number `id`, with its message's arguments. */
@@ -3919,7 +3974,7 @@ export class Runtime {
     return new UnsupportedError(`swf2es: ${what} is not supported yet`);
   }
 
-  // Class aliases and the classes AMF makes (amf-classes.ts).
+  // Class aliases and the classes AMF makes (amf-classes.ts), and the Vector classes made.
 
   registerClassAlias(name: string, cls: AsObject): void {
     this.amfClasses.registerClassAlias(name, cls);
@@ -3952,22 +4007,6 @@ export class Runtime {
   readonly vectorClasses = new WeakMap<AsObject, AsObject>();
   /** Vector.<*>'s, once made. */
   anyVectorClass: AsObject | null = null;
-
-  /** An object's own names a for-in visits, in its order: its string names, not a Dictionary's object keys. */
-  enumerableNames(o: AsObject): string[] {
-    return ownNames(o).filter((n): n is string => typeof n === "string" && !o.$dontEnum?.has(n));
-  }
-
-  /**
-   * avmshell's avmplus.Domain.currentDomain, as DomainClass::get_currentDomain:
-   * a new instance of Domain, without running its constructor, for the
-   * calling code's domain.
-   */
-  currentDomain(): AsObject {
-    const domain = this.resolve(this.cls(namespace(NS_Public, "avmplus"), "Domain")).$it.instance();
-    domain.$domain = this.codeDomain();
-    return domain;
-  }
 
   // Domain memory, as avmplus' MOPS: little-endian, an address outside the
   // memory a RangeError.
@@ -4117,39 +4156,6 @@ export class Runtime {
     return nativeFactory(this, name, required, max);
   }
 
-  /**
-   * A bound method called with arguments the verifier did not see: a
-   * native's count checked, as MethodEnv's argcOk does. A compiled method
-   * checks its own.
-   */
-  callBound(f: CountedMethod, o: Value, args: Value[]): Value {
-    // biome-ignore lint/style/useConst: a const is folded into a tail call (see Runtime.getProperty)
-    let r: Value;
-    const min = f.$min;
-    if (min !== undefined) {
-      const max = f.$max as number;
-      if (args.length < min || (max >= 0 && args.length > max)) {
-        throw this.argumentCountError(min, args.length, false, f);
-      }
-
-      // A native's typed parameters, coerced as avmplus coerces them on entry.
-      const types = f.$coerce;
-      if (types !== undefined) {
-        for (let i = 0; i < args.length && i < types.length; i++) {
-          const type = types[i];
-          if (typeof type === "string") {
-            args[i] = this.coerce(args[i], type);
-          } else if (type !== null) {
-            args[i] = this.coerceTo(args[i], type);
-          }
-        }
-      }
-    }
-
-    r = f.apply(o, args);
-    return r;
-  }
-
   noBody(name: string): Factory {
     return noBodyFactory(this, name);
   }
@@ -4160,11 +4166,5 @@ export class Runtime {
 
   verifyError(id: number, ...args: Value[]): Factory {
     return verifyErrorFactory(this, id, args);
-  }
-
-  isPrimitive(v: Value): boolean {
-    return (
-      v instanceof FloatValue || v === null || (typeof v !== "object" && typeof v !== "function")
-    );
   }
 }
