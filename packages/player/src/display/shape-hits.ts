@@ -24,6 +24,7 @@ import {
   isProjective,
   overlaps,
   type Rect,
+  sameLinear,
   toStage,
   transformRect,
 } from "./geometry.js";
@@ -56,6 +57,7 @@ import { ask, asked, locally, NOWHERE, STILL, standing, underRoot } from "./prob
 import { reportedBounds, shownBounds } from "./reported-bounds.js";
 import { misses, testChecks } from "./test-bounds.js";
 import { TextLineObject } from "./textline.js";
+import type { ShapeCharacter } from "./timeline.js";
 import { isIdentity } from "./twips.js";
 
 /**
@@ -192,7 +194,7 @@ function pictured(d: DisplayObject): boolean {
     since === HIDDEN ||
     (d.drawing !== null && d.drawing.changedAt > pictures.drawnAt)
   ) {
-    const shape = d.drawing === null && d instanceof ShapeObject ? d.tested(true) : null;
+    const shape = shapeOf(d, true);
     return d.firstTest !== null && stands(d.firstTest, d, shape);
   }
 
@@ -214,8 +216,7 @@ function copied(d: DisplayObject): boolean {
     }
   }
 
-  const { a, b, c, d: down } = toStage(d, null);
-  return a === 1 && b === 0 && c === 0 && down === 1;
+  return sameLinear(toStage(d, null), IDENTITY);
 }
 
 /**
@@ -456,7 +457,7 @@ function ownAskedAt(
     }
   }
 
-  if (first !== null && stands(first, d, shape ? shape.tested(true) : null)) {
+  if (first !== null && stands(first, d, shapeOf(d, true))) {
     const back = invert(first.toStage);
     if (back === null) {
       return false;
@@ -472,13 +473,7 @@ function ownAskedAt(
   }
 
   if (!undrawn(d) && inBox(d)) {
-    const made = shape ? shape.tested(false) : null;
-    d.firstTest = {
-      at: pictureMade(),
-      toStage: toStage(d, null),
-      shape: made,
-      lasting: false,
-    };
+    makePicture(d, false);
   }
 
   return ownAt(d, nx, ny, now);
@@ -496,14 +491,19 @@ function ownUnchanged(d: DisplayObject): boolean {
 /** `d` is hit where it was last drawn, but in no picture there, hidden or out of sight: Flash makes one of it. */
 function pictureUnshown(d: DisplayObject, since: number): void {
   if (since === HIDDEN || (offStage(d) && !wasShown(d))) {
-    const shape = d.drawing === null && d instanceof ShapeObject ? d.tested(false) : null;
-    d.firstTest = {
-      at: pictureMade(),
-      toStage: toStage(d, null),
-      shape,
-      lasting: true,
-    };
+    makePicture(d, true);
   }
+}
+
+/** Notes the picture Flash makes of `d`, as and where it is by now, for a test that found it; `lasting` is FirstTest's. */
+function makePicture(d: DisplayObject, lasting: boolean): void {
+  const shape = shapeOf(d, false);
+  d.firstTest = { at: pictureMade(), toStage: toStage(d, null), shape, lasting };
+}
+
+/** What a Shape or MorphShape draws of its library, as last drawn where `drawn`, else as it is by now; null for others. */
+function shapeOf(d: DisplayObject, drawn: boolean): ShapeCharacter | null {
+  return d.drawing === null && d instanceof ShapeObject ? d.tested(drawn) : null;
 }
 
 /** The bounds of what `d` itself draws, its lines included: as last drawn where `drawn`, else as it is by now. */
