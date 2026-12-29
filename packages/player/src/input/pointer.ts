@@ -1,7 +1,6 @@
 // Browser pointer input enters here; Flash chooses targets from its display
 // list, while the canvas only supplies the pointer's position and buttons.
 import type { As3 } from "../as3/types.js";
-import { toStage } from "../display/bounds.js";
 import {
   ButtonObject,
   type ButtonState,
@@ -12,7 +11,7 @@ import {
   pickWork,
   TextObject,
 } from "../display/display.js";
-import { apply, invert, type Rect } from "../display/geometry.js";
+import { apply, invert, type Rect, toStage } from "../display/geometry.js";
 import { pictureDrawn } from "../display/picture.js";
 import { dispatchEvent, dispatchInput, heard } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";

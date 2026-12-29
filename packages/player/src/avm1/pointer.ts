@@ -8,7 +8,6 @@
 // moves, drags while the button is down, a press, and a release or a
 // release outside.
 import { ClipEvent } from "@swf2es/format";
-import { clippedAt, hitsOwnPoint, hitsPoint, probeAt, toStage } from "../display/bounds.js";
 import {
   ButtonObject,
   CONTENT,
@@ -18,8 +17,12 @@ import {
   parentage,
   TextObject,
 } from "../display/display.js";
-import { apply, invert } from "../display/geometry.js";
+import { apply, invert, toStage } from "../display/geometry.js";
+import { clippedAt } from "../display/mask-hits.js";
 import { pictureDrawn } from "../display/picture.js";
+import { hitsOwnPoint, pointerHits } from "../display/pointer-hits.js";
+import { probeAt } from "../display/probe.js";
+import { hitsPoint } from "../display/shape-hits.js";
 import { type Drag, dragTo } from "../input/drag.js";
 import type { Cursor, Pointer, PointerState } from "../input/pointer.js";
 import { caretAt } from "../input/text-editor.js";
@@ -765,7 +768,7 @@ export class Avm1Pointer implements Pointer {
       area.parent = d;
       parentage.changes++;
       try {
-        const hit = hitsPoint(area, x, y, true, this.stage, this.avm1.quality, "all");
+        const hit = pointerHits(area, x, y, this.stage, this.avm1.quality, "all");
         return hit && (mode === "content" || !this.clipped(d, x, y)) ? d : null;
       } finally {
         area.parent = parent;
@@ -786,7 +789,7 @@ export class Avm1Pointer implements Pointer {
     if (mode !== "wheel" && !drawing && this.avm1.input.buttonMode(d)) {
       const area = this.avm1.input.hitArea(d);
       const { quality } = this.avm1;
-      const hit = hitsPoint(area ?? d, x, y, true, this.stage, quality, area ? "area" : "shown");
+      const hit = pointerHits(area ?? d, x, y, this.stage, quality, area ? "area" : "shown");
       if (hit && !this.clipped(d, x, y)) {
         return d;
       }
@@ -866,7 +869,7 @@ export class Avm1Pointer implements Pointer {
       d.visible &&
       d.clipDepth === 0 &&
       !d.maskOf &&
-      hitsPoint(d, x, y, true, this.stage, this.avm1.quality, "shown")
+      pointerHits(d, x, y, this.stage, this.avm1.quality, "shown")
     );
   }
 

@@ -284,7 +284,7 @@ export function drawnPlace(d: DisplayObject): Matrix {
   return d.scroll ? shifted(matrix, d.scroll) : matrix;
 }
 
-/** toStage (bounds.ts), as it was drawn. */
+/** toStage (geometry.ts), as it was drawn. */
 export function drawnToStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
   let m = drawnPlace(d);
   for (let p = d.parent; p && p !== stage; p = p.parent) {

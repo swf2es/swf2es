@@ -5,8 +5,7 @@
 // go through it.
 import { avm2 } from "@swf2es/runtime";
 import type { As3 } from "../as3/types.js";
-import { toStage } from "../display/bounds.js";
-import { apply, invert } from "../display/geometry.js";
+import { apply, invert, toStage } from "../display/geometry.js";
 import type { Scripting } from "../scripting.js";
 import { geomSlots } from "./geom-slots.js";
 

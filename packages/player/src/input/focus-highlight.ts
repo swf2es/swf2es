@@ -3,10 +3,10 @@
 // bounds on the stage, a button's hit area's, three screen pixels wide
 // inside them, over everything, margins and all.
 
-import { bounds, toStage } from "../display/bounds.js";
+import { bounds } from "../display/bounds.js";
 import { ButtonObject, Container, type DisplayObject, parentage } from "../display/display.js";
 import { CLEAN } from "../display/displayobject.js";
-import { concat, type Rect, transformRect } from "../display/geometry.js";
+import { concat, type Rect, toStage, transformRect } from "../display/geometry.js";
 
 /** What a view draws for the focus (RenderView.highlight): the frame's outer edges on the stage, in pixels. */
 export type FocusHighlight = Rect;

@@ -4,16 +4,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ShapeRecord } from "../../../../packages/format/dist/index.js";
 import { readMorphShape, readPlace, readSwf } from "../../../../packages/format/dist/index.js";
-import {
-  bounds,
-  hitsPoint,
-  reportedBounds,
-} from "../../../../packages/player/dist/display/bounds.js";
+import { bounds } from "../../../../packages/player/dist/display/bounds.js";
 import { Container } from "../../../../packages/player/dist/display/container.js";
 import { ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { CLEAN, CONTENT } from "../../../../packages/player/dist/display/displayobject.js";
 import { blend, morphAt } from "../../../../packages/player/dist/display/morph.js";
 import { Places } from "../../../../packages/player/dist/display/places.js";
+import { pointerHits } from "../../../../packages/player/dist/display/pointer-hits.js";
+import { reportedBounds } from "../../../../packages/player/dist/display/reported-bounds.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 import { framePassed } from "../../../../packages/player/dist/display/shapeobject.js";
 import type { MorphCharacter } from "../../../../packages/player/dist/display/timeline.js";
 import { syncHidden } from "../../../../packages/player/dist/scene/hidden.js";
@@ -230,15 +229,15 @@ test("a script's shape test misses a blending MorphShape, the pointer's meets it
   framePassed();
   shape.applyPlace(ratioPlace(65535), 0);
   // Sampled an eighth of a pixel from the point: in the start, outside the end.
-  const hits = (pointer: "shown" | null) =>
-    hitsPoint(shape, 57.5, 57.5, true, root, "HIGH", pointer);
+  const scripts = () => hitsPoint(shape, 57.5, 57.5, true, root);
+  const pointers = () => pointerHits(shape, 57.5, 57.5, root, "HIGH", "shown");
 
-  assert.equal(hits(null), false);
-  assert.equal(hits("shown"), true);
+  assert.equal(scripts(), false);
+  assert.equal(pointers(), true);
 
   framePassed();
-  assert.equal(hits(null), false);
-  assert.equal(hits("shown"), false);
+  assert.equal(scripts(), false);
+  assert.equal(pointers(), false);
   assert.equal(hitsPoint(shape, 30, 30, true, root), true);
 });
 

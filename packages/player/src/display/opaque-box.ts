@@ -5,11 +5,11 @@
 
 import type { Line } from "@swf2es/format";
 import { filterRect, GLOWS, isInner } from "../bitmap/filters.js";
-import { bounds, placedRect, toStage } from "./bounds.js";
+import { bounds, placedRect } from "./bounds.js";
 import { Container } from "./container.js";
 import type { DisplayObject } from "./displayobject.js";
 import type { Filter } from "./filters.js";
-import { concat, invert, type Rect } from "./geometry.js";
+import { concat, invert, newBox, type Rect, sizeOf, toStage } from "./geometry.js";
 import { outlinePath, Writer } from "./graphicsdata.js";
 import { ownBounds } from "./own-bounds.js";
 import { cached, ShapeObject } from "./shapeobject.js";
@@ -47,15 +47,6 @@ interface Units {
   masks: DisplayObject[];
 }
 
-function nothing(): Rect {
-  return {
-    xMin: Number.POSITIVE_INFINITY,
-    yMin: Number.POSITIVE_INFINITY,
-    xMax: Number.NEGATIVE_INFINITY,
-    yMax: Number.NEGATIVE_INFINITY,
-  };
-}
-
 const empty = (r: Rect): boolean => !(r.xMax >= r.xMin && r.yMax >= r.yMin);
 
 function join(box: Rect, r: Rect): void {
@@ -79,7 +70,7 @@ export function opaqueBox(
   perPixel: number,
   upright: boolean,
 ): { box: Rect | null; outside: boolean } {
-  const box = nothing();
+  const box = newBox();
   const units = { perPixel, upright, of: o, matrix: m, outside: false, masks: [] };
   gather(o, m, units, box);
   return { box: empty(box) ? null : box, outside: units.outside };
@@ -107,15 +98,8 @@ export function ownBox(o: DisplayObject, margin: number): Rect | null {
 /** What `o`, its space taken to the units by `m`, and all in it take up, joined to `box`. */
 function gather(o: DisplayObject, m: TwipsMatrix, units: Units, box: Rect): void {
   // The scroll's size at the object's place, whatever it draws there.
-  const scroll = o.scroll;
-  if (scroll) {
-    const size = {
-      xMin: 0,
-      yMin: 0,
-      xMax: scroll.xMax - scroll.xMin,
-      yMax: scroll.yMax - scroll.yMin,
-    };
-    joinTwips(box, size, m);
+  if (o.scroll) {
+    joinTwips(box, sizeOf(o.scroll), m);
     return;
   }
 
@@ -130,7 +114,7 @@ function gather(o: DisplayObject, m: TwipsMatrix, units: Units, box: Rect): void
       continue;
     }
 
-    const r = nothing();
+    const r = newBox();
     if (child.space) {
       units.outside = true;
       const b = bounds(child, true);
@@ -171,7 +155,7 @@ function own(o: DisplayObject, m: TwipsMatrix, units: Units, box: Rect): void {
     return;
   }
 
-  const drawn = nothing();
+  const drawn = newBox();
   joinTwips(drawn, r, m);
   if (o instanceof TextObject) {
     spread(drawn, units.perPixel);
@@ -211,7 +195,7 @@ function joinLines(
   units: Units,
   together: boolean,
 ): void {
-  const paths = nothing();
+  const paths = newBox();
   const outlines = !together && layer.strokes.some(({ line }) => line.join === MITER);
   let reach = 0;
   for (const { line, paths: drawn } of layer.strokes) {
@@ -230,7 +214,7 @@ function joinLines(
       } else if (outlines) {
         joinTwips(box, r, OWN_TWIPS);
       } else {
-        const thick = nothing();
+        const thick = newBox();
         joinTwips(thick, r, m);
         spread(thick, half);
         join(box, thick);
@@ -352,7 +336,7 @@ function cutTo(child: DisplayObject, mask: DisplayObject, units: Units, r: Rect)
 
   units.outside = true;
   const back = invert(toStage(units.of, null));
-  const box = nothing();
+  const box = newBox();
   if (back) {
     const m = concat(toStage(mask, null), back);
     units.masks.push(mask);

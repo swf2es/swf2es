@@ -11,16 +11,6 @@
 import { IDENTITY } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../../bitmap/bitmap.js";
-import {
-  boxIn,
-  cutToTwips,
-  extentThrough,
-  hitsPoint,
-  NOTHING_TWIPS,
-  ownTwips,
-  scalesForSize,
-  toStage,
-} from "../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../display/box-hits.js";
 import { IDENTITY_COLOR } from "../../display/color.js";
 import {
@@ -35,9 +25,12 @@ import {
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
-import { apply, type Rect } from "../../display/geometry.js";
+import { apply, type Rect, toStage } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
+import { extentThrough, ownTwips, scalesForSize } from "../../display/reported-bounds.js";
+import { cutToTwips, hitsPoint } from "../../display/shape-hits.js";
 import { cached } from "../../display/shapeobject.js";
+import { boxIn, NOTHING_TWIPS } from "../../display/target-bounds.js";
 import { invertTwips, pointerIn, toStageTwips, transformTwips } from "../../display/twips.js";
 import type { Builtins } from "../builtins.js";
 import { asciiLower, type ChildNames, childByName, namesOf, slashPathOf } from "../paths.js";

@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { readSwf } from "@swf2es/format";
-import { hitsPoint } from "../../../../packages/player/dist/display/bounds.js";
 import { Container, ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
 import { stageMade } from "../../../../packages/player/dist/display/picture.js";
+import { hitsPoint } from "../../../../packages/player/dist/display/shape-hits.js";
 import { framePassed } from "../../../../packages/player/dist/display/shapeobject.js";
 import {
   flatten,

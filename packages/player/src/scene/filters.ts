@@ -28,7 +28,7 @@ import {
   paddedDistance,
 } from "../bitmap/filters.js";
 import type { ShaderImage } from "../bitmap/pixel-bender.js";
-import { type BitmapEdges, NO_EDGES } from "../display/bounds.js";
+import { type BitmapEdges, NO_EDGES } from "../display/bitmap-edges.js";
 import { emptyKernel, type Filter as FilterRecord, filterOffset } from "../display/filters.js";
 import { type Box, castsFar } from "./cast-cover.js";
 import { kernelGlslOf, kernelParameters } from "./pixel-bender-glsl.js";

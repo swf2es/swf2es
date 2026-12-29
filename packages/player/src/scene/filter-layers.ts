@@ -20,7 +20,7 @@ import {
 } from "@swf2es/render";
 import { rgbaInto } from "../bitmap/bitmap.js";
 import type { ShaderImage, ShaderUse } from "../bitmap/pixel-bender.js";
-import { type BitmapEdges, bitmapEdges, NO_EDGES, sameEdges } from "../display/bounds.js";
+import { type BitmapEdges, bitmapEdges, NO_EDGES, sameEdges } from "../display/bitmap-edges.js";
 import { Container } from "../display/container.js";
 import { type DisplayObject, pickWork, TRANSFORM } from "../display/displayobject.js";
 import {

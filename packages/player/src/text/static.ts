@@ -4,7 +4,8 @@
 // text that uses it (the corpus's statictext_text).
 import type { Font, Glyph } from "@swf2es/format";
 import type { Rect } from "../display/geometry.js";
-import { flatten, type Path, pointsOf, shapeLayers, windingAt } from "../display/shapes.js";
+import { turnsOf } from "../display/path-hits.js";
+import { type Path, pointsOf, shapeLayers } from "../display/shapes.js";
 import type { Character, StaticTextCharacter } from "../display/timeline.js";
 
 /** A glyph of static text: its font and glyph, its baseline origin and height in twips, its colour 0xAARRGGBB. */
@@ -194,11 +195,7 @@ function glyphsAt(
     const scale = g.height / g.font.em;
     const gx = (tx - g.x) / scale / 20;
     const gy = (ty - g.y) / scale / 20;
-    let own = 0;
-    for (const contour of outlineOf(g.glyph)) {
-      own += windingAt(flatten(contour), gx, gy);
-    }
-
+    const own = turnsOf(outlineOf(g.glyph), gx, gy);
     if (!mask && own !== 0) {
       return own;
     }
