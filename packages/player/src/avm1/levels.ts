@@ -52,7 +52,7 @@ export class Levels {
     clip.avm1Root = true;
     this.add(n, clip);
     root.parent?.placeAtDepth(clip, n);
-    movie.made(clip);
+    movie.faces.made(clip);
     // It plays among the clips from its load's answer (fill), when Flash makes the level.
     movie.clips.pop();
     return clip;

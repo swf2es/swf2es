@@ -206,7 +206,7 @@ export class ScriptClips {
       if (character !== null) {
         construct(child, character, parent.library);
       } else {
-        this.movie.made(child);
+        this.movie.faces.made(child);
         if (child instanceof MovieClip) {
           child.enterFirstFrame();
         }
