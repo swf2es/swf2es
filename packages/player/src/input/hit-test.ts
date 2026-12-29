@@ -27,9 +27,8 @@ import {
 import { clippedAt } from "../display/mask-hits.js";
 import { ownBounds } from "../display/own-bounds.js";
 import { pictures } from "../display/picture.js";
-import { hitsOwnLocal } from "../display/pointer-hits.js";
+import { hitsOwnLocal, pointerHits } from "../display/pointer-hits.js";
 import { probeAt } from "../display/probe.js";
-import { hitsPoint } from "../display/shape-hits.js";
 
 /**
  * What a pick finds: an interactive object hit, a hit that goes up to the
@@ -259,7 +258,7 @@ export function pointerTarget(
     const area = hitAreas.get(d);
     const areaHit =
       area && area !== d
-        ? () => hitsPoint(area, x, y, true, stage, quality, "area") && !clippedAt(d, probe, true)
+        ? () => pointerHits(area, x, y, stage, quality, "area") && !clippedAt(d, probe, true)
         : null;
     if (areaHit && d.object?.$mouseChildren === false) {
       return areaHit() ? own(d) : null;

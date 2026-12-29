@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Container, ShapeObject } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
+import { pointerHits } from "../../../../packages/player/dist/display/pointer-hits.js";
 import {
   axis,
   onAxis,
@@ -171,7 +172,7 @@ test("a curve across a grid line is hit where the slice draws it, its control po
   // rounds no point, and samples an eighth of a pixel down.
   let first = -1;
   for (let x = 0; x < 150 && first < 0; x += 0.5) {
-    if (hitsPoint(s, x, 2.375, true, root, "HIGH", "shown")) {
+    if (pointerHits(s, x, 2.375, root, "HIGH", "shown")) {
       first = x;
     }
   }
