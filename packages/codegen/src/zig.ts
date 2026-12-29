@@ -11,9 +11,14 @@
  * failed safety check of the ReleaseSafe build, is the module's one
  * import, env.abort, and it and any other trap are thrown as a
  * CodegenPanic, after which the instance is dead, every call on it
- * throwing one, and the wrapper (index.ts) recovers in another or loses
+ * throwing one, and the wrapper (recovery.ts) recovers in another or loses
  * its domain.
  */
+
+/** What domainState says of an application domain, but -1 of one never made. */
+export const LIVE = 0;
+export const EVICTED = 1;
+export const DROPPED = 2;
 
 /** codegen.wasm's exports, bound. */
 export interface CodegenExports {

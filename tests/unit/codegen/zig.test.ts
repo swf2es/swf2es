@@ -182,7 +182,7 @@ test("the Zig tests' ABCs are the ones the node tests build", async () => {
   ]);
 });
 
-test("index.ts asks wantsRebuild by the numbers lifetime.zig's Want gives them", async () => {
+test("compaction.ts asks wantsRebuild by the numbers lifetime.zig's Want gives them", async () => {
   const read = (path: string) =>
     readFile(new URL(`../../../packages/codegen/${path}`, import.meta.url), "utf8");
   const zig = (await read("zig/src/avm2/link/lifetime.zig")).match(
@@ -192,8 +192,8 @@ test("index.ts asks wantsRebuild by the numbers lifetime.zig's Want gives them",
   const want = new Map(
     [...zig.matchAll(/^\s*([a-z_]+) = (\d+),/gm)].map(([, name, value]) => [name, Number(value)]),
   );
-  const host = [...(await read("src/index.ts")).matchAll(/^const WANT_(\w+) = (\d+);/gm)];
-  assert.ok(host.length >= 4, "index.ts's WANT_ constants");
+  const host = [...(await read("src/compaction.ts")).matchAll(/^const WANT_(\w+) = (\d+);/gm)];
+  assert.ok(host.length >= 4, "compaction.ts's WANT_ constants");
   for (const [, name, value] of host) {
     const snake = name.replace(/(?<!^)[A-Z]/g, (c) => `_${c}`).toLowerCase();
     assert.equal(want.get(snake), Number(value), `WANT_${name} is Want.${snake}`);

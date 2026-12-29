@@ -1,4 +1,4 @@
-// Codegen.compactStep's move a part at a time (packages/codegen/src/index.ts):
+// Codegen.compactStep's move a part at a time (packages/codegen/src/move.ts):
 // the host's calls go on meanwhile and are replayed into the spare, which
 // then takes the old instance's place; any failure of the spare, and any
 // call that leaves it unable to catch up, gives the move up and leaves the
