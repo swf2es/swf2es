@@ -1,6 +1,9 @@
 // A frame of an AVM1 movie, and what comes between two (docs/avm1.md, "The
 // frame"): what the network answered, the clips playing on, the timers due
-// and the queue, in the order Flash has them.
+// and the queue, in the order Flash has them, as Ruffle's
+// (https://github.com/ruffle-rs/ruffle) Avm1::run_frame has it: MIT OR
+// Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
+// Where adl parts from Ruffle, adl decides.
 import { ClipEvent } from "@swf2es/format";
 import type { MovieClip } from "../display/display.js";
 import { pictureDrawn } from "../display/picture.js";

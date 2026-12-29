@@ -398,7 +398,7 @@ export class LoadedAvm1Input implements FocusHost {
    * The menu a right click at `p` shows over a movie: the one whose root is
    * `target`, as the host picked it (its button), or held by `target`, a
    * Loader whose content's drawing is under the pointer; null where it is
-   * no movie's or no clip of the movie there has a menu (avm1/avm1.ts menu).
+   * no movie's or no clip of the movie there has a menu (avm1/menu.ts).
    */
   menu(p: PointerState, target: DisplayObject | null): ReturnType<Avm1["menu"]> {
     let root: MovieClip | null = null;

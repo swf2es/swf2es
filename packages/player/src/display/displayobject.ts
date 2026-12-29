@@ -547,7 +547,7 @@ export class DisplayObject {
   object: avm2.AsObject | null = null;
   /** A placed AMF3 value, consumed when the timeline constructs the object. */
   metaData: Uint8Array | null = null;
-  /** In an AVM1 movie, its AS2 face, a clip's, a button's or a text field's (avm1/avm1.ts); null otherwise. */
+  /** In an AVM1 movie, its AS2 face, a clip's, a button's or a text field's (avm1/faces.ts); null otherwise. */
   avm1: avm1.Avm1Object | null = null;
   /**
    * The root of an AVM1 movie, the main SWF's, a level's or one an AS3

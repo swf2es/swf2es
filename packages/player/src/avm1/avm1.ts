@@ -1,29 +1,10 @@
-// A player's AVM1: a main AVM1 SWF's action blocks compiled to one module
-// by codegen, and run as its timelines reach them (docs/avm1.md, "The
-// frame"). Each clip, button and text field gets an AS2 face as it is made
-// (clip-native.ts). The clips play in Flash's order, the newest
-// first, each dispatching its load or enterFrame event and queueing the
-// DoAction blocks of the frame it enters in tag order, a child placed
-// before them running its first frame first; then the queue runs, its
-// initialize events first, then its constructions, then the rest, and a
-// goto in it queues the frames it enters, as Ruffle's
-// (https://github.com/ruffle-rs/ruffle) Avm1::run_frame, ActionQueue,
-// MovieClip::event_dispatch and construct_as_avm1_object have it (MIT OR
-// Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors).
-// Where adl parts from Ruffle, adl decides (docs/avm1.md, "Clip events").
-// A root frame's DoInitAction blocks run as the root enters it, before
-// its places, each sprite's once. setInterval's timers fire between
-// frames, those as long as a frame with one, by the player's clock, and
-// scripts that run past the script timeout have the movie's actions
-// disabled.
-//
-// Avm1 coordinates the frame; what changes for other reasons is in files
-// of its own, each a part the movie owns: the action queue (queue.ts),
-// the clock and timers (timers.ts), loadMovie's loads (loads.ts), what
-// scripts make and remove (clips.ts), registered classes (classes.ts),
-// the keys and pointer (input.ts), the focus (focus.ts), Sound
-// (sound.ts) and calls out to the page (external.ts); a SWF's own record
-// is swf.ts's.
+// A player's AVM1: the movie a main AVM1 SWF plays as, or one an AS3 Loader
+// loaded (docs/avm1.md, "The player's parts"). Avm1 puts its parts together
+// and is what the rest of the player, the hosts and the builtins are given.
+// Each part is in a file of its own, about one thing, and is the only one
+// that writes its state. What stays here is what they share: the main SWF
+// and the SWF each clip is of, the sets of builtins, an activation of code,
+// whether an object is off the display list, and the movie's start and end.
 
 import type { Codegen } from "@swf2es/codegen";
 import { isAs3, type Swf } from "@swf2es/format";
@@ -108,6 +89,7 @@ import { defaultClock, Timers } from "./timers.js";
 
 type Value = avm1.Value;
 
+/** An AVM1 movie: its SWFs, its parts and what they are given. */
 export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly rt = new avm1.Runtime();
   /**

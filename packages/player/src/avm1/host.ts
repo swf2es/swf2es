@@ -1,7 +1,9 @@
 // What compiled AVM1 code asks of the player (the runtime's Host), each
 // question handed to the part of the movie it is about; and what of it
 // leaves the movie: fscommand's commands, getURL's pages, and the debug
-// projector's warnings.
+// projector's warnings. A page's form is Ruffle's
+// (https://github.com/ruffle-rs/ruffle) object_into_request's: MIT OR
+// Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import { avm1 } from "@swf2es/runtime";
 import { type DisplayObject, MovieClip } from "../display/display.js";
 import { browserNavigate, type Navigate } from "../hosts.js";

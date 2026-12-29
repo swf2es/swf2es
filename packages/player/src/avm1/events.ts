@@ -36,7 +36,7 @@ export class Events {
     const native = nativeOf(clip);
     if (native !== null && !native.loaded) {
       native.loaded = true;
-      // The main movie's root gets its load once its first frame's actions run (`startScripts`).
+      // The main movie's root gets its load once its first frame's actions run (Frames.first).
       if (clip !== movie.root) {
         this.dispatch(clip, ClipEvent.load);
       }

@@ -180,7 +180,7 @@ export class TextObject extends DisplayObject {
   /**
    * Told as a script, new text or the caret may have moved its scroll or
    * how far it scrolls: an AVM1 field's onScroller comes as the frame ends,
-   * if they moved since it last came (Avm1.tellScrollers).
+   * if they moved since it last came (TextFields.tellScrollers).
    */
   scrollTold: ((field: TextObject) => void) | null = null;
   /** scrollV, maxScrollV, scrollH and maxScrollH as onScroller last told them. */

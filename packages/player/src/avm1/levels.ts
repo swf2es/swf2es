@@ -1,6 +1,9 @@
 // The levels of an AVM1 movie: the main SWF's root, level 0, and the clips
 // loadMovieNum and its like load into; and what code finds from them, its
-// `_root` and the paths of clips (docs/avm1.md, "Clips and paths").
+// `_root` and the paths of clips (docs/avm1.md, "Clips and paths"), as
+// Ruffle's (https://github.com/ruffle-rs/ruffle) get_or_create_level and
+// avm1_root have them: MIT OR
+// Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import { type DisplayObject, EMPTY_TIMELINE, MovieClip, parentage } from "../display/display.js";
 import type { Avm1 } from "./avm1.js";
 import { nativeOf } from "./clip-native.js";

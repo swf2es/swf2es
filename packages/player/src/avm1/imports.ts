@@ -1,6 +1,6 @@
 // ImportAssets and ImportAssets2 in an AVM1 SWF: the SWFs it imports from,
 // fetched, read and the images they export decoded before its first frame, theirs
-// with them, then given to its VM (Avm1.installImports), where an imported
+// with them, then given to its VM (import-links.ts), where an imported
 // clip plays its own SWF's actions.
 //
 // Every import's URL resolves against the movie's base, as the movie's own
@@ -55,7 +55,7 @@ export class Avm1Imports {
     private readonly decodeImage: ImageDecode | null,
     private readonly capture?: CaptureSession,
     private readonly deviceFonts?: DeviceFontProvider,
-    /** Looks up the module of a SWF's actions compiled ahead of time (Avm1.findModule). */
+    /** Looks up the module of a SWF's actions compiled ahead of time (Avm1Code.findModule). */
     private readonly findModule?: (
       bytes: Uint8Array,
       list: ActionList | null,
