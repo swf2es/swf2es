@@ -21,6 +21,8 @@ export interface TwipsMatrix {
 
 const f32 = Math.fround;
 
+export const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
+
 /** `m`, in pixels, as Flash keeps it. */
 export const twipsMatrix = (m: Matrix): TwipsMatrix => ({
   a: f32(m.a),

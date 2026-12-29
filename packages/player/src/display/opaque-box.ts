@@ -5,11 +5,11 @@
 
 import type { Line } from "@swf2es/format";
 import { filterRect, GLOWS, isInner } from "../bitmap/filters.js";
-import { bounds, placedRect, toStage } from "./bounds.js";
+import { bounds, placedRect } from "./bounds.js";
 import { Container } from "./container.js";
 import type { DisplayObject } from "./displayobject.js";
 import type { Filter } from "./filters.js";
-import { concat, invert, type Rect } from "./geometry.js";
+import { concat, invert, type Rect, toStage } from "./geometry.js";
 import { outlinePath, Writer } from "./graphicsdata.js";
 import { ownBounds } from "./own-bounds.js";
 import { cached, ShapeObject } from "./shapeobject.js";

@@ -1,8 +1,7 @@
 import { IDENTITY } from "@swf2es/format";
 import { avm2 } from "@swf2es/runtime";
-import { toStage } from "../../../../display/bounds.js";
 import { CONTENT } from "../../../../display/displayobject.js";
-import { apply, invert } from "../../../../display/geometry.js";
+import { apply, invert, toStage } from "../../../../display/geometry.js";
 import { TextLineObject } from "../../../../display/textline.js";
 import { listenersChanged } from "../../../../scripting/events.js";
 import type { Scripting } from "../../../../scripting.js";

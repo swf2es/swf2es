@@ -1,14 +1,7 @@
 // Hit testing: the object under a point as Flash picks it from its display
 // list, Sprite.hitArea, and the bounds a pick passes over what misses by.
 import type { Matrix } from "@swf2es/format";
-import {
-  clippedAt,
-  hidden3D,
-  hitsOwnLocal,
-  hitsPoint,
-  probeAt,
-  toStage,
-} from "../display/bounds.js";
+import { clippedAt, hidden3D, hitsOwnLocal, hitsPoint, probeAt } from "../display/bounds.js";
 import {
   BitmapObject,
   ButtonObject,
@@ -29,6 +22,7 @@ import {
   isProjective,
   type Projective,
   type Rect,
+  toStage,
 } from "../display/geometry.js";
 import { ownBounds } from "../display/own-bounds.js";
 import { pictures } from "../display/picture.js";

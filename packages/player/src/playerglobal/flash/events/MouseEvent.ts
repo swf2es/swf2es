@@ -2,8 +2,7 @@
 // its stage point follows its target. The local point's accessors are
 // Flash Player's playerglobal's natives, kept for it.
 import { avm2 } from "@swf2es/runtime";
-import { toStage } from "../../../display/bounds.js";
-import { apply } from "../../../display/geometry.js";
+import { apply, toStage } from "../../../display/geometry.js";
 import { eventFields } from "../../../scripting/events.js";
 import type { Scripting } from "../../../scripting.js";
 

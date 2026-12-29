@@ -19,7 +19,6 @@ import {
   NOTHING_TWIPS,
   ownTwips,
   scalesForSize,
-  toStage,
 } from "../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../display/box-hits.js";
 import { IDENTITY_COLOR } from "../../display/color.js";
@@ -35,7 +34,7 @@ import {
   TextObject,
   TRANSFORM,
 } from "../../display/display.js";
-import { apply, type Rect } from "../../display/geometry.js";
+import { apply, type Rect, toStage } from "../../display/geometry.js";
 import { qualitySet } from "../../display/picture.js";
 import { cached } from "../../display/shapeobject.js";
 import { invertTwips, pointerIn, toStageTwips, transformTwips } from "../../display/twips.js";

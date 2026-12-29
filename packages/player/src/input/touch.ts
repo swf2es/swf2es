@@ -6,9 +6,8 @@
 // objects; over and rolls, then a begin; an end, and a tap where it ends
 // on the object it began on. Each step's touch events come before its
 // mouse events (docs/architecture/input.md, Touch).
-import { toStage } from "../display/bounds.js";
 import type { Container, DisplayObject } from "../display/display.js";
-import { apply, invert } from "../display/geometry.js";
+import { apply, invert, toStage } from "../display/geometry.js";
 import { dispatchInput } from "../scripting/events.js";
 import type { Scripting } from "../scripting.js";
 import { Gesture } from "./gestures.js";

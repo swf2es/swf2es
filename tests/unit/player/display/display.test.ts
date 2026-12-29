@@ -10,7 +10,6 @@ import {
   hitsPoint,
   paintBounds,
   reportedBounds,
-  toStage,
 } from "../../../../packages/player/dist/display/bounds.js";
 import {
   BitmapObject,
@@ -25,6 +24,7 @@ import {
   type TextObject,
   walkList,
 } from "../../../../packages/player/dist/display/display.js";
+import { toStage } from "../../../../packages/player/dist/display/geometry.js";
 import { Player } from "../../../../packages/player/dist/player.js";
 import * as w from "../../../swf-writer.ts";
 

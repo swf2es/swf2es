@@ -13,7 +13,6 @@ import {
   heldThrough,
   hitsPoint,
   ownTwips,
-  toStage,
 } from "../../../../packages/player/dist/display/bounds.js";
 import {
   BitmapObject,
@@ -25,7 +24,7 @@ import {
   TRANSFORM,
 } from "../../../../packages/player/dist/display/display.js";
 import { Drawing } from "../../../../packages/player/dist/display/drawing.js";
-import { apply } from "../../../../packages/player/dist/display/geometry.js";
+import { apply, toStage } from "../../../../packages/player/dist/display/geometry.js";
 import { ShapeMask } from "../../../../packages/player/dist/display/mask-shapes.js";
 import {
   pictureDrawn,

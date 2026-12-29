@@ -14,7 +14,6 @@ import {
   projects,
   reportedBounds,
   scalesForSize,
-  toStage,
 } from "../../../display/bounds.js";
 import { type Edges, hitsBox, hitsObject } from "../../../display/box-hits.js";
 import { IDENTITY_COLOR } from "../../../display/color.js";
@@ -37,6 +36,7 @@ import {
   isProjective,
   type Rect,
   sameLinear,
+  toStage,
 } from "../../../display/geometry.js";
 import { stagePoint3D } from "../../../display/perspective.js";
 import { gridInside, sliceBounds } from "../../../display/scale9.js";

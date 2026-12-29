@@ -22,10 +22,14 @@ import {
   concat,
   contains,
   halfEven,
+  IDENTITY,
   invert,
   isProjective,
+  newBox,
   overlaps,
   type Rect,
+  sizeOf,
+  toStage,
   transformRect,
   union,
 } from "./geometry.js";
@@ -68,6 +72,7 @@ import {
   joinCorners,
   joinPlaced,
   joinTwips,
+  newMatrix,
   rectTwips,
   type TwipsMatrix,
   throughBoth,
@@ -78,18 +83,6 @@ import {
 } from "./twips.js";
 
 const TWIPS = 20;
-const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-
-/** The matrix from `d`'s space to the stage's (`stage` itself excluded), through every parent, scroll shifts and all. */
-export function toStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
-  let m = d.placed;
-  for (let p = d.parent; p && p !== stage; p = p.parent) {
-    m = concat(m, p.placed);
-  }
-
-  return m;
-}
-
 /**
  * `d`'s bounds in its own space, its children's included: null for an
  * object with nothing in it. A scrolled object's are its scroll's size at
@@ -101,24 +94,6 @@ export function toStage(d: DisplayObject, stage: DisplayObject | null): Matrix {
 export function bounds(d: DisplayObject, lines: boolean, drawn = false): Rect | null {
   return measure(d, lines, drawn, false);
 }
-
-/** The size of a scroll's rectangle at the origin: what a scrolled object is measured as, whatever it draws. */
-export const sizeOf = (scroll: Rect): Rect => ({
-  xMin: 0,
-  yMin: 0,
-  xMax: scroll.xMax - scroll.xMin,
-  yMax: scroll.yMax - scroll.yMin,
-});
-
-/** A box with nothing in it, until joinTwips puts something there. */
-export const newBox = (): Rect => ({
-  xMin: Number.POSITIVE_INFINITY,
-  yMin: Number.POSITIVE_INFINITY,
-  xMax: Number.NEGATIVE_INFINITY,
-  yMax: Number.NEGATIVE_INFINITY,
-});
-
-const newMatrix = (): TwipsMatrix => ({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 
 /** The matrices on the way down in joinHeld, two at most for each container. */
 const places: TwipsMatrix[] = [];

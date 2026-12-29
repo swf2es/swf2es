@@ -6,7 +6,7 @@
 // stage.focus, each move a focusOut and a focusIn; a click's and a Tab's
 // first a cancelable mouseFocusChange or keyFocusChange.
 
-import { bounds, toStage } from "../display/bounds.js";
+import { bounds } from "../display/bounds.js";
 import {
   ButtonObject,
   CONTENT,
@@ -14,7 +14,7 @@ import {
   type DisplayObject,
   TextObject,
 } from "../display/display.js";
-import { apply } from "../display/geometry.js";
+import { apply, toStage } from "../display/geometry.js";
 import type { ClipboardText } from "../hosts.js";
 import { TEXT } from "../scripting/clipboard.js";
 import { dispatchEvent, dispatchInput, heard } from "../scripting/events.js";
