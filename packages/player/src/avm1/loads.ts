@@ -218,14 +218,14 @@ export class MovieLoads {
     }
 
     if (typeof into === "number") {
-      const level = this.movie.level(into);
+      const level = this.movie.levels.level(into);
       if (url !== "") {
-        this.startLoad(level ?? this.movie.levelToLoad(into), url, form, null);
+        this.startLoad(level ?? this.movie.levels.levelToLoad(into), url, form, null);
       } else if (level !== null) {
         this.unloadMovie(level);
       }
     } else if (into instanceof MovieClip) {
-      const directory = this.movie.version < 6 && this.movie.levelOf(into) === null;
+      const directory = this.movie.version < 6 && this.movie.levels.levelOf(into) === null;
       if (url !== "" || directory) {
         this.startLoad(into, url, form, null);
       } else {
@@ -268,7 +268,7 @@ export class MovieLoads {
     const to = this.destination(target);
     // What the clip shows unloads as an unload's does, long before the answer, but a level's
     // stays until the answer begins (Flash Player 32, whatever the SWF's version).
-    if (this.movie.levelOf(target) === null) {
+    if (this.movie.levels.levelOf(target) === null) {
       this.unloads.push({ path: to.path, load: true });
     }
 
@@ -404,14 +404,14 @@ export class MovieLoads {
   }
 
   private pathOf(d: DisplayObject): NamePath {
-    return namePathOf(d, (o) => this.movie.levelOf(o));
+    return namePathOf(d, (o) => this.movie.levels.levelOf(o));
   }
 
   /** What is at `path` now: a clip removed, but kept its frame for unload handlers, is passed by. */
   private at(path: NamePath): DisplayObject | null {
     return atNamePath(
       path,
-      (n) => this.movie.level(n),
+      (n) => this.movie.levels.level(n),
       this.movie.version > 6,
       (child) => !nativeOf(child)?.pending,
     );
@@ -612,7 +612,7 @@ export class MovieLoads {
         // A level's new root has the player's version, as the main timeline has, then the URL's
         // query as its variables, as a movie's parameters.
         if (face !== undefined) {
-          if (this.movie.levelOf(target) !== null) {
+          if (this.movie.levels.levelOf(target) !== null) {
             this.movie.defineVersion(face);
           }
 
@@ -771,7 +771,7 @@ export class MovieLoads {
       }
     }
 
-    const parent = this.movie.levelOf(d) !== null ? null : d.parent;
+    const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     const swf = parent === null ? this.movie.swfOf(d) : this.movie.swfOf(parent);
     const unloading = this.movie.swfOf(d);
     if (!this.movie.empty(d)) {

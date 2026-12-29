@@ -86,7 +86,7 @@ export class Avm1Sounds implements SoundClassHost {
     // `_levelN` from that level; the rest as any target path is, a variable too.
     const movie = this.movie;
     const dot = path.indexOf(".");
-    const level = movie.atPath(dot < 0 ? path : path.slice(0, dot));
+    const level = movie.levels.atPath(dot < 0 ? path : path.slice(0, dot));
     if (level === null) {
       return movie.resolve(path, version);
     }

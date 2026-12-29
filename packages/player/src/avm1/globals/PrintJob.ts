@@ -102,7 +102,7 @@ export class Avm1Printing {
 
     const [target, rect, options, frame] = args;
     const clip =
-      typeof target === "number" ? this.movie.level(target) : this.movie.resolve(target, v);
+      typeof target === "number" ? this.movie.levels.level(target) : this.movie.resolve(target, v);
     if (!(clip instanceof MovieClip)) {
       job.failed = true;
       return false;

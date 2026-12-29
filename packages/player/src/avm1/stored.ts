@@ -46,7 +46,7 @@ export function startsOf(movie: Avm1, level: number | null): Obj[] {
     return movie.external.realms.map((realm) => realm.global);
   }
 
-  const clip = movie.level(level)?.avm1;
+  const clip = movie.levels.level(level)?.avm1;
   return clip ? [clip] : [];
 }
 

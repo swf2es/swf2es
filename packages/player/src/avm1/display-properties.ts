@@ -230,7 +230,7 @@ export const PROPERTIES: [string, DisplayProperty][] = [
       },
     },
   ],
-  ["_target", { get: (f) => f.movie.slashPath(f.target), set: null }],
+  ["_target", { get: (f) => f.movie.levels.slashPath(f.target), set: null }],
   [
     "_framesloaded",
     {
@@ -271,7 +271,7 @@ export const PROPERTIES: [string, DisplayProperty][] = [
       // Ruffle: undefined up to SWF 5).
       get: (f) => {
         const over = f.movie.dropTargetOf(f.target);
-        return over === null ? "" : slashPathOf(over, (d) => f.movie.levelOf(d));
+        return over === null ? "" : slashPathOf(over, (d) => f.movie.levels.levelOf(d));
       },
       set: null,
     },

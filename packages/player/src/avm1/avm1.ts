@@ -103,10 +103,11 @@ import { hostOf, reachesPage } from "./host.js";
 import { ImportLinks } from "./import-links.js";
 import { Avm1Imports, type Gathered } from "./imports.js";
 import { Avm1Input } from "./input.js";
+import { Levels } from "./levels.js";
 import { MovieLoads, queryVariables } from "./loads.js";
 import { Avm1Net, loadedText, textFor, untilZero } from "./net.js";
 import type { Avm1Options } from "./options.js";
-import { atPath, pathOf, slashPathOf, under } from "./paths.js";
+import { under } from "./paths.js";
 import {
   ActionQueue,
   BLOCK,
@@ -185,12 +186,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
    * loaded ones among them.
    */
   private main = new Avm1Swf(null, null, 0, "", 0);
+  /** Its levels, the main SWF's root level 0. */
+  readonly levels = new Levels(this);
   private readonly swfs = new WeakMap<Library, Avm1Swf>();
   /** The blocks of its SWFs. */
   readonly code: Avm1Code;
-  /** The levels, the main SWF's root level 0, by number, and each one's number. */
-  private readonly levels = new Map<number, MovieClip>();
-  private readonly levelNumbers = new WeakMap<DisplayObject, number>();
   /** What scripts make, duplicate and remove on the display list. */
   readonly scriptClips = new ScriptClips(this);
   /** What each clip a load filled shows, the SWF's root it plays, by the clip. */
@@ -489,9 +489,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.rootVersion = library.rootVersion ?? swf.header.version;
     this.swfLength = swf.header.fileLength;
     this.rate = frameRate;
-    this.levels.set(0, root);
-    this.levelNumbers.set(root, 0);
-    parentage.changes++;
+    this.levels.add(0, root);
     if (isAs3(swf) || !library.actions) {
       return;
     }
@@ -900,80 +898,17 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     if (native instanceof ClipNative && native.movie === this) {
       if (native.walked !== parentage.changes) {
         native.walked = parentage.changes;
-        native.gone = this.offLevels(d);
+        native.gone = this.levels.off(d);
       }
 
       return native.gone;
     }
 
-    return this.offLevels(d);
-  }
-
-  /** removed's walk up from `d` to its level. */
-  private offLevels(d: DisplayObject): boolean {
-    let top = d;
-    while (top.parent !== null && !this.levelNumbers.has(top)) {
-      top = top.parent;
-    }
-
-    return !this.levelNumbers.has(top) || this.levels.get(this.levelNumbers.get(top) ?? -1) !== top;
+    return this.levels.off(d);
   }
 
   faceOf(d: DisplayObject): avm1.Avm1Object | null {
     return d.avm1;
-  }
-
-  atPath(path: string): DisplayObject | null {
-    return atPath(path, (n) => this.levels.get(n) ?? null, this.swfVersion > 6, !this.standalone);
-  }
-
-  /** The level `d` is, null for a display object that is none. */
-  levelOf(d: DisplayObject): number | null {
-    return this.levelNumbers.get(d) ?? null;
-  }
-
-  /** The levels' clips, by number, the lowest first. */
-  levelClips(): MovieClip[] {
-    return [...this.levels.entries()].sort(([a], [b]) => a - b).map(([, clip]) => clip);
-  }
-
-  /**
-   * `_root` for code of `d`'s: the first clip from it up whose `_lockroot`
-   * is set, else its level (Ruffle's avm1_root); level 0 for one off the
-   * display list. A SWF's lock on a clip of its own counts from SWF 7,
-   * on one a SWF was loaded into in any (Flash Player 32).
-   */
-  rootOf(d: DisplayObject): MovieClip {
-    for (let o: DisplayObject | null = d; o !== null; o = o.parent) {
-      if (
-        o instanceof MovieClip &&
-        (this.levelNumbers.has(o) || (nativeOf(o)?.lockroot && this.locksFrom(o, 7)))
-      ) {
-        return this.removed(o) ? this.root : o;
-      }
-    }
-
-    return this.root;
-  }
-
-  /** Whether a SWF was loaded into `clip`, or it is of one of `version` or later. */
-  private locksFrom(clip: MovieClip, version: number): boolean {
-    return this.contents.has(clip) || this.swfOf(clip).version >= version;
-  }
-
-  /**
-   * `_target`'s path of `d`: from the first clip up whose `_lockroot` is
-   * set, itself `/`, where that clip is of a SWF 8 or later or one was
-   * loaded into it, else from its level (Flash Player 32).
-   */
-  slashPath(d: DisplayObject): string {
-    let locked: DisplayObject | null = d;
-    while (locked !== null && !this.levelNumbers.has(locked) && !nativeOf(locked)?.lockroot) {
-      locked = locked.parent;
-    }
-
-    const from = locked instanceof MovieClip && this.locksFrom(locked, 8) ? locked : null;
-    return slashPathOf(d, (o) => (o === from ? 0 : this.levelOf(o)));
   }
 
   /** What timeline actions do to `clip`. */
@@ -1104,7 +1039,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
     // Flash assigns names to clips, buttons and text fields. An unnamed video
     // has no script object (adl and the corpus's place_and_lookup).
-    if (d.name === "" && !this.levelNumbers.has(d)) {
+    if (d.name === "" && this.levels.levelOf(d) === null) {
       d.rename(`instance${++this.instances}`);
     }
 
@@ -1171,7 +1106,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     // Placed by a timeline, its class's constructor and its construct events wait too;
     // a script constructs what it makes itself, and a level's root nothing does, not even
     // for MovieClip.prototype's onConstruct (Flash Player 32).
-    if (d === this.scriptClips.scripted || this.levelNumbers.has(d)) {
+    if (d === this.scriptClips.scripted || this.levels.levelOf(d) !== null) {
       return;
     }
 
@@ -1650,7 +1585,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       return;
     }
 
-    if (url === "" && this.version > 5 && this.levelOf(clip) === null) {
+    if (url === "" && this.version > 5 && this.levels.levelOf(clip) === null) {
       return;
     }
 
@@ -1712,27 +1647,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.loads.actionsRan();
   }
 
-  /** Level `n`'s clip, null where there is none. */
-  level(n: number): MovieClip | null {
-    return this.levels.get(n) ?? null;
-  }
-
   /** Whether an AS3 Loader holds this movie, which then has no levels of its own but its root. */
   get hosted(): boolean {
     return !this.standalone;
-  }
-
-  /**
-   * The clip `_levelN` names: none in a movie an AS3 Loader holds, whose
-   * root is `_root` alone, as Flash Player 32 has `_level0` undefined there.
-   */
-  namedLevel(n: number): MovieClip | null {
-    return this.standalone ? this.level(n) : null;
-  }
-
-  /** Level `n`'s clip, an empty one made where there is none. */
-  levelToLoad(n: number): MovieClip {
-    return this.levels.get(n) ?? this.makeLevel(n);
   }
 
   /**
@@ -1744,25 +1661,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return swf.loading
       ? [swf.loading.loaded, Math.max(0, swf.loading.total)]
       : [swf.size, swf.size];
-  }
-
-  /**
-   * A level of an empty clip, the main SWF's, on the stage at depth `n`,
-   * above those below it, as a load into a level makes one before what it
-   * loads arrives (Ruffle's get_or_create_level).
-   */
-  private makeLevel(n: number): MovieClip {
-    const clip = new MovieClip(EMPTY_TIMELINE, this.root.library);
-    // A root as the main SWF's is: what is in it takes the pointer, and shape tests meet it.
-    clip.avm1Root = true;
-    this.levels.set(n, clip);
-    this.levelNumbers.set(clip, n);
-    parentage.changes++;
-    this.root.parent?.placeAtDepth(clip, n);
-    this.made(clip);
-    // It plays among the clips from its load's answer (fill), when Flash makes the level.
-    this.clips.pop();
-    return clip;
   }
 
   /**
@@ -1824,7 +1722,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     const at = this.clips.lastIndexOf(target);
     if (at < 0) {
       this.clips.push(target);
-    } else if (this.levelOf(target) === null) {
+    } else if (this.levels.levelOf(target) === null) {
       this.clips.splice(at, 1);
       this.clips.push(target);
     }
@@ -1911,7 +1809,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
 
     // A level is placed in no SWF.
-    const parent = this.levelNumbers.has(target) ? null : target.parent;
+    const parent = this.levels.levelOf(target) !== null ? null : target.parent;
     if (parent === null || this.swfOf(parent).version < 9) {
       target.filters = [];
       target.setCachedAsBitmap(false);
@@ -2015,12 +1913,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return this.focusTracker.focusable(d);
   }
 
-  private readonly levelNumber = (d: DisplayObject) => this.levelOf(d);
-
-  pathOf(d: DisplayObject): string {
-    return pathOf(d, this.levelNumber, !this.standalone);
-  }
-
   /** What has the focus Selection reads: the host's one focus, where an AS3 host loaded the movie. */
   get current(): DisplayObject | null {
     return this.focusHost !== null ? this.focusHost.current : this.focusTracker.focusedObject;
@@ -2028,7 +1920,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The path Selection gives `d`, an object of this movie's, another's or the host's. */
   focusPathOf(d: DisplayObject): string | null {
-    return this.focusHost !== null ? this.focusHost.pathOf(d) : this.pathOf(d);
+    return this.focusHost !== null ? this.focusHost.pathOf(d) : this.levels.pathOf(d);
   }
 
   /** Selection.setFocus(null): no focus in the movie, or, in a host, none anywhere. */
@@ -2060,7 +1952,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   /** What scripts got of `d` and of what is in it by now keeps its path, which a new name of `d`'s changes. */
   renaming(d: DisplayObject): void {
     // A level's name is in no path.
-    if (!this.levelNumbers.has(d)) {
+    if (this.levels.levelOf(d) === null) {
       this.keepGiven(d);
       // What is at a path is another object from now on (ClipNative.live).
       parentage.changes++;
@@ -2083,7 +1975,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   private keepPath(d: DisplayObject): void {
     const native = nativeOf(d);
     if (native !== null && native.kept === null) {
-      native.kept = this.pathOf(d);
+      native.kept = this.levels.pathOf(d);
     }
   }
 

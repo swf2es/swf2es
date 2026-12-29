@@ -141,7 +141,7 @@ export class Builtins {
       avm1.DONT_ENUM,
     );
     // Last, as Flash defines it: _global's names are enumerated from the last defined.
-    g.define("TextSnapshot", textSnapshotClass(realm, movie), avm1.DONT_ENUM);
+    g.define("TextSnapshot", textSnapshotClass(realm, movie.levels), avm1.DONT_ENUM);
   }
 
   /** `_global.flash`, its packages and their classes: what reads a display object's filters back. */

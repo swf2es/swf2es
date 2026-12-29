@@ -372,7 +372,7 @@ export function movieClipClass(
     proto,
     avm1.DONT_DELETE | avm1.DONT_ENUM | avm1.VERSION_6,
     clipOf,
-    (d) => movie.levelOf(d) !== null,
+    (d) => movie.levels.levelOf(d) !== null,
   );
   // A BitmapData, disposed or not, at a depth; anything else does nothing. pixelSnapping is
   // not read (Ruffle).

@@ -211,7 +211,7 @@ export class LoadedAvm1Input implements FocusHost {
     for (let p: DisplayObject | null = d; p !== null; p = p.parent) {
       const movie = this.keyboards.get(p as MovieClip);
       if (movie) {
-        return movie.vm.pathOf(d);
+        return movie.vm.levels.pathOf(d);
       }
     }
 

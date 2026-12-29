@@ -20,6 +20,7 @@ import {
 import type { Rect } from "../display/geometry.js";
 import { avm1Coerce, BY_NAME, PROPERTIES } from "./display-properties.js";
 import type { GeomHost } from "./globals/geom.js";
+import type { Levels } from "./levels.js";
 import { asciiLower, type ChildNames, childByName, namesOf } from "./paths.js";
 import type { Avm1Swf, Handler } from "./swf.js";
 
@@ -48,21 +49,8 @@ export interface Movie extends GeomHost {
    * which `getSWFVersion`, `_url` and `getBytesTotal` give, and its root.
    */
   swfOf(d: DisplayObject | null): Avm1Swf;
-  /**
-   * `_root` for code of `d`'s: its level, or the first clip up from it whose
-   * `_lockroot` is set.
-   */
-  rootOf(d: DisplayObject): MovieClip;
-  /** `d`'s path by slashes, from its level or the clip that locks its root, as `_target` has it. */
-  slashPath(d: DisplayObject): string;
-  /** The level `d` is, null for none. */
-  levelOf(d: DisplayObject): number | null;
-  /** Level `n`'s clip, null where there is none. */
-  level(n: number): MovieClip | null;
-  /** The clip `_levelN` names, null for none: none at all in a movie an AS3 Loader holds. */
-  namedLevel(n: number): MovieClip | null;
-  /** The dot path of `d`, as a clip converts to a string. */
-  pathOf(d: DisplayObject): string;
+  /** The levels, `_root` for a clip's code, and the paths of clips. */
+  readonly levels: Levels;
   /** The stage's quality, "LOW" to "BEST". */
   quality: string;
   /** The stage's focus rectangle's, `_focusrect` up to SWF 5 and on the root. */
@@ -98,8 +86,6 @@ export interface Movie extends GeomHost {
   resolve(value: Value, version: number): DisplayObject | null;
   /** Whether `d` was removed from the display list, its AVM1 object a reference by path from then on. */
   removed(d: DisplayObject): boolean;
-  /** The display object at a path now, as a removed clip's reference finds one again. */
-  atPath(path: string): DisplayObject | null;
   /** What timeline actions do to `clip`. */
   timeline(clip: MovieClip): avm1.Timeline;
   /** attachMovie: the character exported as `name` placed as `instance` at AVM1 depth `depth`. */
@@ -148,9 +134,9 @@ function pathProperty(face: ClipNative, name: string, version: number): Value | 
   const movie = face.movie;
   switch (key) {
     case "_root":
-      return movie.faceOf(movie.rootOf(face.target)) ?? undefined;
+      return movie.faceOf(movie.levels.rootOf(face.target)) ?? undefined;
     case "_parent": {
-      const parent = movie.levelOf(face.target) !== null ? null : face.target.parent;
+      const parent = movie.levels.levelOf(face.target) !== null ? null : face.target.parent;
       return parent === null ? undefined : (give(scriptedAs(parent, version)) ?? undefined);
     }
     case "_global":
@@ -161,7 +147,7 @@ function pathProperty(face: ClipNative, name: string, version: number): Value | 
     return avm1.ABSENT;
   }
 
-  const level = movie.namedLevel(levelOf(key.slice(6)));
+  const level = movie.levels.namedLevel(levelOf(key.slice(6)));
   return level === null ? undefined : (movie.faceOf(level) ?? undefined);
 }
 
@@ -364,7 +350,7 @@ export class ClipNative implements avm1.DisplayNative {
   }
 
   path(): string {
-    return this.movie.pathOf(this.target);
+    return this.movie.levels.pathOf(this.target);
   }
 
   live(): avm1.Avm1Object | null {
@@ -377,7 +363,7 @@ export class ClipNative implements avm1.DisplayNative {
     }
 
     const path = this.kept;
-    const d = path === null ? null : this.movie.atPath(path);
+    const d = path === null ? null : this.movie.levels.atPath(path);
     if (d === null || d === this.target) {
       this.missed = parentage.changes;
       return null;
@@ -405,8 +391,8 @@ export class ClipNative implements avm1.DisplayNative {
     }
 
     // Flash reads the path again: "" finds what holds it. One with `/` or `:` is not followed.
-    const path = movie.pathOf(target);
-    const at = /[/:]/.test(path) ? null : movie.atPath(path.replace(/(?<!\.)\.$/, ""));
+    const path = movie.levels.pathOf(target);
+    const at = /[/:]/.test(path) ? null : movie.levels.atPath(path.replace(/(?<!\.)\.$/, ""));
     return at === null ? null : movie.faceOf(at);
   }
 
@@ -421,7 +407,7 @@ export class ClipNative implements avm1.DisplayNative {
     const holder = target.parent === null ? null : nativeOf(target.parent);
     const finds =
       holder === null
-        ? movie.levelOf(target) !== null
+        ? movie.levels.levelOf(target) !== null
         : this.namesOf(target.parent as Container).at(target) === target && holder.atItsPath();
     if (!finds) {
       return false;
@@ -443,8 +429,8 @@ export class ClipNative implements avm1.DisplayNative {
         a === null ||
         b === null ||
         a.name !== b.name ||
-        this.movie.levelOf(a) !== null ||
-        this.movie.levelOf(b) !== null
+        this.movie.levels.levelOf(a) !== null ||
+        this.movie.levels.levelOf(b) !== null
       ) {
         return false;
       }

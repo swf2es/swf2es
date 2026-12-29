@@ -203,7 +203,7 @@ export class Avm1Input implements InputState {
           this.movie.events.method(d, event, false);
         }
       };
-      for (const level of this.movie.levelClips()) {
+      for (const level of this.movie.levels.levelClips()) {
         visit(level);
       }
 
@@ -301,7 +301,7 @@ export class Avm1Input implements InputState {
       return false;
     };
 
-    return this.movie.levelClips().some((level) => visit(level, false));
+    return this.movie.levels.levelClips().some((level) => visit(level, false));
   }
 
   /** Key's or Mouse's listeners told `name` with `args`, each set's, queued after what is queued now. */

@@ -114,7 +114,7 @@ export class ScriptClips {
     depth: number,
     init: avm1.Avm1Object | null,
   ): DisplayObject | null {
-    const parent = this.movie.levelOf(d) !== null ? null : d.parent;
+    const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     if (!(parent instanceof MovieClip) || this.movie.removed(d) || depth < 0 || depth > MAX_DEPTH) {
       return null;
     }
@@ -167,7 +167,7 @@ export class ScriptClips {
    * code of `version` removes from (a timeline's clip swapped there too).
    */
   remove(d: DisplayObject, version: number): void {
-    const parent = this.movie.levelOf(d) !== null ? null : d.parent;
+    const parent = this.movie.levels.levelOf(d) !== null ? null : d.parent;
     const depth = d.depth;
     if (
       !(parent instanceof Container) ||

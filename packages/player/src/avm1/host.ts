@@ -118,13 +118,13 @@ export function hostOf(movie: Avm1, options: Avm1Options): avm1.Host {
     halt: () => {
       movie.halted = true;
     },
-    root: (base) => face(movie.rootOf(base as DisplayObject)),
+    root: (base) => face(movie.levels.rootOf(base as DisplayObject)),
     heldRoot: () => (movie.hosted ? face(movie.root) : undefined),
     main: () => face(movie.root),
-    level: (level) => face(movie.namedLevel(level) ?? undefined),
+    level: (level) => face(movie.levels.namedLevel(level) ?? undefined),
     parent: (object, version) => {
       const d = display(object);
-      if (d === undefined || d.parent === null || movie.levelOf(d) !== null) {
+      if (d === undefined || d.parent === null || movie.levels.levelOf(d) !== null) {
         return undefined;
       }
 
