@@ -51,7 +51,6 @@ import {
   type SharedObjectStorage,
   screenCapabilities,
 } from "../hosts.js";
-import { readImported } from "../imports.js";
 import { LocalConnections } from "../localconnection.js";
 import { type AudioHost, browserAudioHost } from "../media/audio.js";
 import {
@@ -83,8 +82,8 @@ import { OpenObjects } from "./globals/SharedObject.js";
 import { ownStage, type StageHost } from "./globals/Stage.js";
 import type { SystemSettings } from "./globals/System.js";
 import type { TextSettings } from "./globals/TextRenderer.js";
-import { isDocument } from "./globals/XML.js";
-import { nodeOf, type Thrown, serialize as xmlString } from "./globals/XMLNode.js";
+import { documentText } from "./globals/XML.js";
+import type { Thrown } from "./globals/XMLNode.js";
 import { ClipHandlers } from "./handlers.js";
 import { hostOf, reachesPage } from "./host.js";
 import { ImportLinks } from "./import-links.js";
@@ -104,7 +103,7 @@ import { repeatable } from "./repeat.js";
 import { Avm1Sounds } from "./sound.js";
 import { Avm1Swf, readRootFrames } from "./swf.js";
 import { TextFields } from "./text-fields.js";
-import { avm1LabelFrame } from "./timelines.js";
+import { Timelines } from "./timelines.js";
 import { defaultClock, Timers } from "./timers.js";
 
 type Value = avm1.Value;
@@ -178,7 +177,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   frameRate = 24;
   private readonly host: avm1.Host;
   readonly onUncaught: (error: unknown) => void;
-  private readonly timelines = new WeakMap<MovieClip, avm1.Timeline>();
+  private readonly timelines = new Timelines(this);
   /**
    * Its sets of builtins (builtins.ts), that of the SWFs from version 7
    * first, whose listeners the player tells first (Flash Player 32).
@@ -301,7 +300,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.loads = new MovieLoads(this, decode, jpegXr);
     this.capture = new Avm1Capture(this, options.capture ?? null, options.captureSession);
     this.imports = new Avm1Imports(
-      (url) => this.readImport(url),
+      (url) => this.importLinks.read(url),
       this.net.base,
       decode,
       this.capture.session,
@@ -578,16 +577,6 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.importLinks.install(library, gathered, root);
   }
 
-  /** An imported SWF's bytes, asked for as a movie's load asks: null for none or no SWF. */
-  private async readImport(url: string): Promise<Swf | null> {
-    const result = await this.net.request(
-      { url, method: "GET", headers: [], body: null },
-      "content",
-    );
-
-    return result.bytes ? readImported(result.bytes) : null;
-  }
-
   /** The next frame (frame.ts). */
   tick(frameRate = this.frameRate): void {
     this.frameRate = frameRate;
@@ -632,31 +621,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return d.avm1;
   }
 
-  /** What timeline actions do to `clip`. */
+  /** What timeline actions do to `clip` (timelines.ts). */
   timeline(clip: MovieClip): avm1.Timeline {
-    let timeline = this.timelines.get(clip);
-    if (timeline === undefined) {
-      timeline = {
-        get currentFrame() {
-          return clip.currentFrame;
-        },
-        get totalFrames() {
-          return clip.totalFrames;
-        },
-        goto: (frame, play) => {
-          clip.playing = play;
-          // One unloaded, waiting for a load or in error has no frame to go to.
-          if (frame !== clip.currentFrame && clip.totalFrames > 0) {
-            clip.gotoFrame(frame);
-          }
-        },
-        labelFrame: (label) => avm1LabelFrame(clip.timeline, label),
-        call: (frame) => this.queue.callFrame(clip, frame),
-      };
-      this.timelines.set(clip, timeline);
-    }
-
-    return timeline;
+    return this.timelines.of(clip);
   }
 
   /** attachMovie (clips.ts). */
@@ -720,18 +687,9 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     this.callbacks.inActivation(d, body);
   }
 
-  /**
-   * An XML document's text, which a message writes it as: its toString's,
-   * but for what `thrown` keeps; undefined for an XMLNode that is none, null
-   * for anything else.
-   */
+  /** An XML document's text, which a message writes it as (globals/XML.ts). */
   xmlText(o: avm1.Avm1Object, thrown: Thrown): string | null | undefined {
-    const node = nodeOf(o);
-    if (node === null) {
-      return null;
-    }
-
-    return isDocument(o) ? xmlString(node, this.swfVersion, thrown) : undefined;
+    return documentText(o, this.swfVersion, thrown);
   }
 
   /** SharedObject writes what its scripts changed, as Flash did as a SWF closed: the page may be going. */

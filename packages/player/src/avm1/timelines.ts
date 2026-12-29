@@ -1,5 +1,9 @@
-// What a goto finds on a clip's timeline by a frame's label.
+// What AVM1's timeline actions do to a clip: play on from a frame, by its
+// number or its label, or call its actions.
+import type { avm1 } from "@swf2es/runtime";
+import type { MovieClip } from "../display/display.js";
 import type { Timeline } from "../display/timeline.js";
+import type { Avm1 } from "./avm1.js";
 import { asciiLower } from "./paths.js";
 
 /**
@@ -34,4 +38,38 @@ export function avm1LabelFrame(timeline: Timeline, label: string): number | unde
   }
 
   return frames.get(label) ?? frames.get(asciiLower(label));
+}
+
+/** The timelines of a movie's clips as code acts on them, each made as it is first asked for. */
+export class Timelines {
+  private readonly made = new WeakMap<MovieClip, avm1.Timeline>();
+
+  constructor(private readonly movie: Avm1) {}
+
+  /** What timeline actions do to `clip`. */
+  of(clip: MovieClip): avm1.Timeline {
+    let timeline = this.made.get(clip);
+    if (timeline === undefined) {
+      timeline = {
+        get currentFrame() {
+          return clip.currentFrame;
+        },
+        get totalFrames() {
+          return clip.totalFrames;
+        },
+        goto: (frame, play) => {
+          clip.playing = play;
+          // One unloaded, waiting for a load or in error has no frame to go to.
+          if (frame !== clip.currentFrame && clip.totalFrames > 0) {
+            clip.gotoFrame(frame);
+          }
+        },
+        labelFrame: (label) => avm1LabelFrame(clip.timeline, label),
+        call: (frame) => this.movie.queue.callFrame(clip, frame),
+      };
+      this.made.set(clip, timeline);
+    }
+
+    return timeline;
+  }
 }

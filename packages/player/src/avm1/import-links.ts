@@ -3,9 +3,10 @@
 // importer's, the importer takes the characters it names there, and their
 // #initclip runs as Flash reads an imported SWF whole, where the importer's
 // tags reach its ImportAssets (docs/avm1.md, "Loading movies").
+import type { Swf } from "@swf2es/format";
 import type { MovieClip } from "../display/display.js";
 import type { Library } from "../display/timeline.js";
-import { type Taken, take } from "../imports.js";
+import { readImported, type Taken, take } from "../imports.js";
 import type { Avm1 } from "./avm1.js";
 import type { Avm1Imported, Gathered } from "./imports.js";
 import { asciiLower } from "./paths.js";
@@ -115,5 +116,15 @@ export class ImportLinks {
         this.movie.queue.enqueue(INIT, new Queued(BLOCK, root, swf, block));
       }
     }
+  }
+
+  /** An imported SWF's bytes, asked for as a movie's load asks: null for none or no SWF. */
+  async read(url: string): Promise<Swf | null> {
+    const result = await this.movie.net.request(
+      { url, method: "GET", headers: [], body: null },
+      "content",
+    );
+
+    return result.bytes ? readImported(result.bytes) : null;
   }
 }
