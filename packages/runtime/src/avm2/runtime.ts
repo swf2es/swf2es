@@ -209,7 +209,6 @@ function hasWith(scopes: Value[], w: number): boolean {
   return false;
 }
 
-/** The value of `o`'s dynamic property `name`, or NOT_FOUND. */
 /** Whether k is an int atom avmplus can take as a uint: an integer of 0 to 2^32-1, -0 not, as it is a double's. */
 function uintAtom(k: Value): k is number {
   return typeof k === "number" && k >>> 0 === k && (k !== 0 || 1 / k > 0);
@@ -258,6 +257,7 @@ function hasBracketKey(d: Map<string, Value>): boolean {
   return false;
 }
 
+/** The value of `o`'s dynamic property `name`, or NOT_FOUND. */
 function dynamicValue(o: AsObject, name: string): Value {
   const d: Map<string, Value> | null | undefined = o.$d;
   if (!d) {
@@ -1870,10 +1870,6 @@ export class Runtime {
   }
 
   /**
-   * A prototype's own dynamic property `name`, or NOT_FOUND: an element
-   * too for one with elements, as Array.prototype, an Array, has them.
-   */
-  /**
    * Dynamic property `name` of a prototype of `o`, an object of dynamic
    * traits with no binding of it, or NOT_FOUND: as the full lookup goes on
    * from `o` to its prototypes.
@@ -1889,6 +1885,10 @@ export class Runtime {
     return NOT_FOUND;
   }
 
+  /**
+   * A prototype's own dynamic property `name`, or NOT_FOUND: an element
+   * too for one with elements, as Array.prototype, an Array, has them.
+   */
   private protoOwn(p: AsObject, name: string): Value {
     const a: Value[] | undefined = p.$a;
     if (a !== undefined) {
@@ -2753,8 +2753,8 @@ export class Runtime {
    * The first method each factory made for a class's or a script's
    * traits, as avmplus' AbcEnv keeps the first MethodEnv of each method
    * a vtable makes (VTable::makeMethodEnv): what callstatic calls.
+   * @internal
    */
-  /** @internal */
   readonly staticMethods = new WeakMap<Factory, Method>();
 
   /** Keep `method`, made by `factory`, for callstatic, unless it made one before. */
@@ -3065,8 +3065,8 @@ export class Runtime {
    * Where each installed method is, by the method and by its bound form,
    * for arguments.callee; and whether it is compiled, not a native, for
    * what a hook can replace (method-hooks.ts).
+   * @internal
    */
-  /** @internal */
   readonly homes = new WeakMap<Method, { traits: Traits; id: number; compiled: boolean }>();
 
   /**
@@ -4155,8 +4155,7 @@ export class Runtime {
     return caught(this, e);
   }
 
-  /** What a catch was told of already (unsupportedCaught in errors.ts). */
-  /** @internal */
+  /** @internal What a catch was told of already (unsupportedCaught in errors.ts). */
   readonly unsupportedTold = new Set<string>();
 
   catches(e: Value, type: TypeRef): boolean {
