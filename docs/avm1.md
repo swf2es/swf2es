@@ -1484,7 +1484,13 @@ follows the variables a clip loads. A clip with clip actions gets
 its `load` as it enters its first frame, before its tags run, and every
 clip its `enterFrame` each frame after, before it
 plays, whether it plays or not, and while it is empty of frames too,
-unloaded or its load failed (the `avm1-emptied-frames-swf*` cases).
+unloaded or its load failed (the `avm1-emptied-frames-swf*` cases). In a
+SWF of version 10 or later, what the first frame of a clip attached or
+duplicated by a script places, and what is placed in that, sits out the
+frame after: no `enterFrame`, and its timeline stays where it is. The clip
+itself plays on, and so does what a later frame or a goto places in it,
+even a goto right after the attach (Flash Player 32,
+`PlayingClips.wait`).
 
 A method is called only where its clip has one as the event comes, by
 what it is remembered to have (below); the function is looked up as the
