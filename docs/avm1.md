@@ -2810,7 +2810,7 @@ player's; the pointer reaches its buttons and clips by AVM1's rules
 through the parent's bridge, beside the host's own calls and callbacks,
 as the plug-in passed every movie's on; AS3 hears none of its
 fscommands, as in Flash. It has no levels, as Flash Player 32's projector
-traced it (`tests/unit/player/scripting/loads.test.ts`): its root is
+traced it (`tests/unit/player/scripting/avm1-loads.test.ts`): its root is
 `_root`, which is what it converts to and `targetPath` gives, its clips
 `_root.a.b` and `_target` `/a/b`; `_level0` and every `_levelN` are
 undefined, and the root has no `_parent`. Nothing loads into a level or
