@@ -2200,9 +2200,10 @@ What Flash Player 8 brought to a display object keeps the timeline from
 moving it, as setting `_x` does, only where the SWF it is of is of version
 9 or later: its `blendMode`, `filters`, `cacheAsBitmap`, `scrollRect` and
 `opaqueBackground`, whatever they are set to but a mode or a rectangle that
-is none, and `transform` with its matrix and colours, where `Color` always
-does (Flash Player 32, `globals/touch.ts`,
-`avm1-opaque-background-swf8`). A movie loaded into a clip counts for the
+is none, its `scale9Grid` whatever it is set to, and `transform` with its
+matrix and colours, where `Color` always does (Flash Player 32,
+`globals/touch.ts`, `avm1-opaque-background-swf8`, `avm1-scale9-swf8` and
+`-swf9`). A movie loaded into a clip counts for the
 clip, and the version of the code that sets it does not. In an earlier SWF
 the timeline's next place moves the object on, and gives it what it says.
 
@@ -2220,6 +2221,15 @@ this is Flash Player 32's projector's; the `avm1-scroll-rect` case has what
 adl draws.
 In the one frame that moves a scrolled clip, Flash hits its shape by a
 region it has moved only in part, which swf2es does not copy.
+
+A clip's or a button's `scale9Grid`, from SWF 8 (text fields have none), is
+the one its DefineScalingGrid gave it until a script sets another. It reads
+a new `Rectangle` each time, cut to whole pixels, undefined where there is
+none. One set is read as `scrollRect`'s is; anything that is no rectangle,
+or has a negative side, takes the grid away, the tag's too, and nothing asks
+that it lie within the bounds, as AS3's must. A duplicate of a clip has the
+one a script gave it, though of one taken away the tag's again (Flash
+Player 32's projector; the `avm1-scale9` cases).
 
 ### getURL and fscommand
 
@@ -3075,10 +3085,10 @@ AVM1, so nothing is expected from it.
   nothing. `Accessibility` is a stub. `NetStream` playback and publishing
   to a media server are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
-  `ASconstructor` is left out. Button's prototype has no `scale9Grid`. A
-  class a script puts in place of `_global.TextField`, `Button` or
-  `MovieClip` gives a placed object its prototype, but its constructor is
-  not called for it, as Flash Player 32 calls it.
+  `ASconstructor` is left out. A class a script puts in place of
+  `_global.TextField`, `Button` or `MovieClip` gives a placed object its
+  prototype, but its constructor is not called for it, as Flash Player 32
+  calls it.
 - **Display.** `duplicateMovieClip` copies no text field's properties.
   AVM1 does not expose `Stage.displayState`, nor MovieClip's
   undocumented `beginMeshFill`. What a clip reads of a matrix it got

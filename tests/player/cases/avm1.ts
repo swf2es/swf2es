@@ -43,6 +43,7 @@ import {
   morphBoundsTimeline,
   op,
   type PlayerCase,
+  rectPath,
   square,
 } from "./common.ts";
 
@@ -4007,6 +4008,70 @@ _root.describe("swapped");`,
   );
 }
 
+// scale9Grid as scripts read and set it (docs/avm1.md, "Clips and paths"):
+// on a clip and a button stretched after, on one whose own is taken off, and
+// on duplicates of them; and as the timeline then moves two clips, each
+// drawn again on the next frame, whether one given a grid stays where it was.
+function avm1Scale9(version: number): Uint8Array {
+  const panel = w.shape({
+    id: 1,
+    bounds: [0, 400, 0, 400],
+    fills: [0xcc0000, 0x0000cc],
+    paths: [
+      { fill1: 1, commands: rectPath(0, 0, 20, 20) },
+      { fill0: 1, fill1: 2, commands: rectPath(5, 5, 10, 10) },
+    ],
+  });
+  const placed = (depth: number, character: number, name: string, x: number, y: number) =>
+    w.place({ depth, character, name, matrix: { tx: x * 20, ty: y * 20 } });
+  return avm1Swf(
+    version,
+    [
+      panel,
+      avm1Sprite(2, [[w.place({ depth: 1, character: 1 })]]),
+      avm1Sprite(3, [[w.place({ depth: 1, character: 1 })]]),
+      w.scalingGrid(3, 104, 304, 100, 300),
+      w.button(4, 1, []),
+    ],
+    [
+      [
+        placed(1, 2, "clip", 2, 2),
+        placed(2, 4, "button", 2, 26),
+        placed(3, 3, "tagged", 2, 50),
+        placed(4, 3, "taken", 2, 74),
+        placed(5, 2, "moved", 80, 2),
+        placed(6, 2, "kept", 80, 26),
+        as1(
+          `var grid = new flash.geom.Rectangle(5, 5.5, 10, 10.9);
+clip.scale9Grid = grid;
+button.scale9Grid = {x: "5", y: 5, width: 10, height: 10};
+trace(clip.scale9Grid + " " + button.scale9Grid + " " + tagged.scale9Grid + " " + moved.scale9Grid);
+trace(clip.scale9Grid == clip.scale9Grid);
+taken.scale9Grid = 5;
+trace(taken.scale9Grid);
+clip._xscale = 180;
+button._xscale = 180;
+tagged._xscale = 180;
+taken._xscale = 180;
+clip.duplicateMovieClip("again", 10);
+taken.duplicateMovieClip("back", 11);
+trace(again.scale9Grid + " " + back.scale9Grid);
+again._x = 41;
+back._x = 41;
+back._y = 74;
+kept.scale9Grid = grid;`,
+          version,
+        ),
+      ],
+      [
+        w.place({ depth: 5, move: true, matrix: { tx: 1600, ty: 1000 } }),
+        w.place({ depth: 6, move: true, matrix: { tx: 1600, ty: 1480 } }),
+        as1(`trace(moved._y + " " + kept._y); stop();`, version),
+      ],
+    ],
+  );
+}
+
 // #initclip, the root's DoInitAction blocks (docs/avm1.md, "The frame"):
 // a frame's run as the root enters it, before its places and its actions,
 // in tag order, a sprite's once; a sprite attached before its own runs.
@@ -6250,6 +6315,17 @@ trace("avm1 hairline after _width " + c._xscale + " " + c._yscale + " " + c._wid
       traced: true,
       frames: 8,
       capture: [8],
+      tolerance: 0,
+      maxOutliers: 0,
+    }),
+  ),
+  ...[8, 9].map(
+    (version): PlayerCase => ({
+      name: `avm1-scale9-swf${version}`,
+      swf: avm1Scale9(version),
+      traced: true,
+      frames: 2,
+      capture: [2],
       tolerance: 0,
       maxOutliers: 0,
     }),

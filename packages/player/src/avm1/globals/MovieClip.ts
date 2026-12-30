@@ -35,6 +35,7 @@ import {
   blendModeProperty,
   cacheAsBitmapProperty,
   opaqueBackgroundProperty,
+  scale9GridProperty,
   scrollRectProperty,
   tabIndexProperty,
 } from "./prototype-properties.js";
@@ -367,6 +368,7 @@ export function movieClipClass(
   blendModeProperty(realm, proto, since8, clipOf, movie);
   cacheAsBitmapProperty(realm, proto, since8, clipOf, movie);
   opaqueBackgroundProperty(realm, proto, since8, movie);
+  scale9GridProperty(realm, proto, since8, clipOf, movie);
   scrollRectProperty(realm, movie, proto);
   tabIndexProperty(
     realm,

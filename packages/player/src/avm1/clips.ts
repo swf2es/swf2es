@@ -148,9 +148,10 @@ export class ScriptClips {
   /**
    * duplicateMovieClip and CloneSprite: a new one of `d`'s character, or an
    * empty clip or field for a script's, beside it at timeline depth `depth` as
-   * `name`, with its matrix, colour and clip actions, and what a script drew
-   * in it (Flash Player 32); null where `d` has no clip for a parent, the
-   * depth is out of range or what is there stays (held).
+   * `name`, with its matrix, colour and clip actions, and a clip's
+   * scale9Grid and what a script drew in it (Flash Player 32); null where
+   * `d` has no clip for a parent, the depth is out of range or what is
+   * there stays (held).
    */
   duplicate(
     d: DisplayObject,
@@ -186,6 +187,8 @@ export class ScriptClips {
     child.colorTransform = d.colorTransform === null ? null : { ...d.colorTransform };
     if (d instanceof MovieClip && child instanceof MovieClip) {
       child.drawing = duplicateDrawing(d);
+      // One a script took away the copy has again, by its character.
+      child.scale9Grid = d.scale9Grid ?? child.scale9Grid;
     }
 
     const native = nativeOf(d);
