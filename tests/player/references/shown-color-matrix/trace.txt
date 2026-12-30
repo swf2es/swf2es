@@ -1,0 +1,29 @@
+identity differ 0 sum 871765
+near differ 0 sum 783078
+grey differ 0 sum 167961
+invert differ 0 sum 171900
+tint differ 0 sum 290868
+fill differ 0 sum 173171
+huge differ 0 sum 620391
+bitmap 20 differ 0 sum 404808
+shape 20 differ 0 sum 549012
+bitmap 21 differ 0 sum 668453
+shape 21 differ 0 sum 721983
+bitmap 22 differ 0 sum 135596
+shape 22 differ 0 sum 203464
+bitmap 23 differ 0 sum 570446
+shape 23 differ 15 sum 508732
+bitmap 24 differ 0 sum 366549
+shape 24 differ 0 sum 362986
+left -8 differ 0 sum 957943
+right -8 differ 0 sum 831674
+both -8 differ 0 sum 534035
+left -6 differ 0 sum 513017
+right -6 differ 0 sum 386984
+both -6 differ 0 sum 106104
+left -4 differ 0 sum 627715
+right -4 differ 0 sum 486649
+both -4 differ 0 sum 450029
+left -2 differ 0 sum 421376
+right -2 differ 0 sum 574446
+both -2 differ 0 sum 40433

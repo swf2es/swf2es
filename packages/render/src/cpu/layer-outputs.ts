@@ -154,13 +154,18 @@ export class LayerOutputs {
     this.filterAt.clear();
   }
 
-  /** Resolve the current layer into scratch and run its chain at one texel per pixel. */
+  /**
+   * Resolve the current layer into scratch and run its chain at one texel
+   * per pixel, `cutLeft` and `cutRight` of its object's off the target.
+   */
   finish(
     filters: Filters,
     chain: number,
     textures: Textures,
     w: number,
     h: number,
+    cutLeft: number,
+    cutRight: number,
   ): RasterTexture | null {
     this.bitmaps ??= new BitmapKernel();
     const bitmaps = this.bitmaps;
@@ -180,7 +185,7 @@ export class LayerOutputs {
       return null;
     }
 
-    let output = runChain(bitmaps, filters, chain, textures, pixels, w, h);
+    let output = runChain(bitmaps, filters, chain, textures, pixels, w, h, cutLeft, cutRight);
     if (!output) {
       return null;
     }

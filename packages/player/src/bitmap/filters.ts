@@ -586,17 +586,6 @@ function moved(r: PixelRect, dx: number, dy: number): PixelRect {
   return { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height };
 }
 
-/** The matrix's offset as a byte. A tie goes to the even integer. */
-function biasByte(x: number): number {
-  const v = Math.fround(x);
-  if (!(v > 0 && v < 2147483648)) {
-    return 0;
-  }
-
-  const n = Math.round(v);
-  return Math.min(255, v === n - 0.5 ? n & ~1 : n);
-}
-
 /** Clip both ends before grouping the row into fours (pixels.zig). */
 function colorMatrix(
   dest: BitmapStore,
@@ -614,10 +603,6 @@ function colorMatrix(
     return;
   }
 
-  // A pair of clear pixels (or one in the tail) takes the constant
-  // fill. adl adds the green offset to red here, leaving green zero.
-  const red = (biasByte(m[4]) + biasByte(m[9])) & 255;
-  const empty = dest.premultiplied((biasByte(m[19]) << 24) | (red << 16) | biasByte(m[14]));
   const to = moved(shown, mx, my);
   const into = dest.pixelsIn(to);
   bitmapKernel()?.copy(
@@ -629,7 +614,7 @@ function colorMatrix(
     shown.x,
     shown.y,
     dest.transparent,
-    { op: "bitmapMatrix", matrix: m, sourceTransparent: source.transparent, empty },
+    { op: "matrix", matrix: m, sourceTransparent: source.transparent },
   );
 
   // The identity matrix copies the stored alpha, even on an opaque destination.

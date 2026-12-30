@@ -65,21 +65,18 @@ pub const PaletteParams = extern struct {
     unused: u32,
 };
 
-pub const MatrixSource = enum(u32) { stage, @"opaque", transparent, _ };
+pub const MatrixSource = enum(u32) { @"opaque", transparent, _ };
 
 /// A colour matrix filter's map of the source rows into the destination's.
-/// Only a stage layer uses (sx, sy) and `near`. BitmapData clips both
-/// rectangles before the call and takes `empty` for pairs of clear pixels.
+/// Flash maps the pixels of a row in fours from the left edge of what it
+/// filters, and in pairs within those, so the map needs where the rows
+/// lie in it: they start at its pixel `column` of `columns` across.
 pub const MatrixParams = extern struct {
     rows: Rows,
-    sx: i32,
-    sy: i32,
-    near_x: i32,
-    near_y: i32,
-    near_w: u32,
-    near_h: u32,
-    empty: u32,
+    column: u32,
+    columns: u32,
     source_kind: MatrixSource,
+    unused: u32,
     matrix: [20]f64,
 };
 
@@ -660,97 +657,6 @@ pub fn paletteMap(dst: [*]u32, src: [*]const u32, p: *const PaletteParams, table
     copied(dst, src, p.rows, false, Ctx{ .t = tables });
 }
 
-const V4 = @Vector(4, f64);
-
-/// The matrix's columns across its four rows, red's, green's, blue's and alpha's, for one product each.
-const Columns = struct {
-    c: [5]V4,
-
-    fn of(m: *const [20]f64) Columns {
-        var out: Columns = undefined;
-        inline for (0..5) |k| out.c[k] = .{ m[k], m[5 + k], m[10 + k], m[15 + k] };
-        return out;
-    }
-
-    /// Each row of straight (r, g, b, a), summed in the JS's order.
-    fn map(self: *const Columns, r: f64, g: f64, b: f64, a: f64) V4 {
-        return self.c[0] * @as(V4, @splat(r)) + self.c[1] * @as(V4, @splat(g)) + self.c[2] * @as(V4, @splat(b)) + self.c[3] * @as(V4, @splat(a)) + self.c[4];
-    }
-};
-
-/// 255 / a for each alpha, 0 for none: what a pixel's channels are scaled by to straight colour.
-const UNPREMULTIPLY: [256]f64 = blk: {
-    var t: [256]f64 = undefined;
-    t[0] = 0;
-    for (1..256) |a| t[a] = 255.0 / @as(f64, @floatFromInt(a));
-    break :blk t;
-};
-
-/// Each lane rounded as JS's Math.round does, a half up, and clamped to a byte; NaN 0.
-fn bytes(v: V4) @Vector(4, u32) {
-    const f = @floor(v);
-    const half: V4 = @splat(0.5);
-    const rounded = @select(f64, v - f >= half, f + @as(V4, @splat(1)), f);
-    const zero: V4 = @splat(0);
-    const clamped = @select(f64, rounded > zero, @select(f64, rounded < @as(V4, @splat(255)), rounded, @as(V4, @splat(255))), zero);
-    // NaN fails both comparisons and is 0.
-    return @intFromFloat(clamped);
-}
-
-/// A colour matrix's pixel `px`: its straight colour mapped, premultiplied
-/// by the new alpha and truncated.
-fn matrixOf(columns: *const Columns, px: u32) u32 {
-    const a = px >> 24;
-    const s = UNPREMULTIPLY[a];
-    const v = bytes(columns.map(
-        @as(f64, @floatFromInt((px >> 16) & 0xff)) * s,
-        @as(f64, @floatFromInt((px >> 8) & 0xff)) * s,
-        @as(f64, @floatFromInt(px & 0xff)) * s,
-        @floatFromInt(a),
-    ));
-    const na = v[3];
-    return (na << 24) | ((v[0] * na / 255) << 16) | ((v[1] * na / 255) << 8) | (v[2] * na / 255);
-}
-
-/// A display layer maps straight floating-point colour. Outside the
-/// content and its one-pixel ring, use the premultiplied clear colour.
-fn stageMatrix(dst: [*]u32, src: [*]const u32, p: *const MatrixParams) void {
-    const columns = Columns.of(&p.matrix);
-    // An opaque destination's alpha whole.
-    const opaque_alpha: u32 = if (p.rows.transparent != 0) 0 else 0xff000000;
-    var last: u32 = 0;
-    var last_map = matrixOf(&columns, 0);
-    var four: [4]u32 = undefined;
-    for (0..p.rows.h) |row| {
-        const d = dst + row * p.rows.dst_stride;
-        const s = src + row * p.rows.src_stride;
-        const y = @as(i64, p.sy) + @as(i64, @intCast(row));
-        const in_rows = p.near_w != 0 and y >= p.near_y and y < @as(i64, p.near_y) + p.near_h;
-        var col: usize = 0;
-        while (col < p.rows.w) {
-            const n: usize = if (p.rows.w - col >= 4) 4 else 1;
-            for (0..n) |k| {
-                const x = @as(i64, p.sx) + @as(i64, @intCast(col + k));
-                if (!in_rows or x < p.near_x or x >= @as(i64, p.near_x) + p.near_w) {
-                    four[k] = p.empty;
-                    continue;
-                }
-
-                const px = s[col + k];
-                if (px != last) {
-                    last = px;
-                    last_map = matrixOf(&columns, px);
-                }
-
-                four[k] = last_map;
-            }
-
-            for (0..n) |k| d[col + k] = four[k] | opaque_alpha;
-            col += n;
-        }
-    }
-}
-
 /// The conversion in AIR's colour matrix filter rounds a tie to the even
 /// integer. An invalid conversion yields the most negative signed word.
 fn nearestInt(v: f64) i32 {
@@ -766,12 +672,14 @@ const Matrix = struct {
 
     coeff: [20]i32,
     identity: bool,
+    /// What two clear pixels side by side become, or one in a row's tail.
+    empty: u32,
 
     /// Coefficients in 2048ths, the offset in quarters. Each multiply
     /// keeps its signed high word. The two added to the offset round the
     /// sum to the nearest byte, a half up.
-    fn init(m: *const [20]f64) ?Matrix {
-        var t = Matrix{ .coeff = undefined, .identity = true };
+    fn init(m: *const [20]f64, transparent: bool) ?Matrix {
+        var t = Matrix{ .coeff = undefined, .identity = true, .empty = clear(m, transparent) };
         for (0..4) |i| {
             const row = i * 5;
             // adl tests the positive and negative sums separately. The
@@ -844,13 +752,13 @@ const Matrix = struct {
         inline for (0..3) |j| channels[j] = (channels[j] * scale + bias) >> @splat(1);
         channels[3] = (channels[3] << @splat(7)) + (bias >> @splat(1));
         const mapped = t.apply(channels, p.rows.transparent != 0);
-        return @select(u32, (alpha | other) == @as(Four, @splat(0)), @as(Four, @splat(p.empty)), mapped);
+        return @select(u32, (alpha | other) == @as(Four, @splat(0)), @as(Four, @splat(t.empty)), mapped);
     }
 
     /// A row's tail divides alpha out to whole bytes before the matrix.
     fn single(t: *const Matrix, raw: u32, p: *const MatrixParams) u32 {
         if (t.identity) return raw;
-        if (p.source_kind == .transparent and raw >> 24 == 0) return p.empty;
+        if (p.source_kind == .transparent and raw >> 24 == 0) return t.empty;
         const px = if (p.source_kind == .transparent) unmultiply(raw) else raw;
         var channels: [4]Lane = undefined;
         inline for (.{ 16, 8, 0, 24 }, 0..) |shift, k| {
@@ -858,12 +766,34 @@ const Matrix = struct {
         }
         return t.apply(channels, p.rows.transparent != 0)[0];
     }
+
+    /// Pixel `x` of a row of `w` that starts or ends inside a four, with
+    /// the other of its pair, itself where the row does not hold that one.
+    fn paired(t: *const Matrix, s: [*]const u32, x: usize, w: usize, p: *const MatrixParams) u32 {
+        const right = (p.column + x) & 1 != 0;
+        const other = if (right) (if (x > 0) x - 1 else x) else if (x + 1 < w) x + 1 else x;
+        return t.four(.{ s[x], s[other], s[x], s[other] }, p)[0];
+    }
 };
+
+/// A matrix's offset as a byte, a tie to the even one.
+fn offsetByte(v: f64) u32 {
+    const f: f32 = @floatCast(v);
+    if (!(f > 0 and f < 2147483648)) return 0;
+    return @intCast(@min(255, nearestInt(f)));
+}
+
+/// What a clear pixel becomes: the offsets alone. adl adds the green one
+/// to red here, leaving green zero.
+fn clear(m: *const [20]f64, transparent: bool) u32 {
+    const red = (offsetByte(m[4]) + offsetByte(m[9])) & 255;
+    return keep(transparent, (offsetByte(m[19]) << 24) | (red << 16) | offsetByte(m[14]));
+}
 
 /// Outside the fixed point range AIR maps whole straight channels one
 /// pixel at a time, rounding both the mapping and the premultiplication.
-fn floatMatrix(raw: u32, p: *const MatrixParams) u32 {
-    if (p.source_kind == .transparent and raw >> 24 == 0) return p.empty;
+fn floatMatrix(raw: u32, empty: u32, p: *const MatrixParams) u32 {
+    if (p.source_kind == .transparent and raw >> 24 == 0) return empty;
     const px = if (p.source_kind == .transparent) unmultiply(raw) else raw;
     const r: f64 = @floatFromInt((px >> 16) & 255);
     const g: f64 = @floatFromInt((px >> 8) & 255);
@@ -882,21 +812,27 @@ fn floatMatrix(raw: u32, p: *const MatrixParams) u32 {
 /// Read a four before writing it. In place, later fours and rows must
 /// see earlier writes. The scalar path sees each earlier pixel instead.
 pub fn colorMatrix(dst: [*]u32, src: [*]const u32, p: *const MatrixParams) void {
-    if (p.source_kind == .stage) return stageMatrix(dst, src, p);
-
-    const fixed = Matrix.init(&p.matrix);
+    const transparent = p.rows.transparent != 0;
+    const w: usize = p.rows.w;
+    const fixed = Matrix.init(&p.matrix, transparent);
+    // The first pixel of the rows' that starts a four, and how many lie in fours.
+    const lead = @min(w, (4 - p.column % 4) % 4);
+    const grouped = @min(w, (p.columns & ~@as(u32, 3)) -| p.column);
     for (0..p.rows.h) |row| {
         const d = dst + row * p.rows.dst_stride;
         const s = src + row * p.rows.src_stride;
-        var x: usize = 0;
         if (fixed) |*t| {
-            while (x + 4 <= p.rows.w) : (x += 4) {
+            var x: usize = 0;
+            while (x < @min(lead, grouped)) : (x += 1) d[x] = t.paired(s, x, w, p);
+            while (x + 4 <= grouped) : (x += 4) {
                 d[x..][0..4].* = t.four(s[x..][0..4].*, p);
             }
-        }
 
-        while (x < p.rows.w) : (x += 1) {
-            d[x] = if (fixed) |*t| t.single(s[x], p) else floatMatrix(s[x], p);
+            while (x < grouped) : (x += 1) d[x] = t.paired(s, x, w, p);
+            while (x < w) : (x += 1) d[x] = t.single(s[x], p);
+        } else {
+            const empty = clear(&p.matrix, transparent);
+            for (d[0..w], s[0..w]) |*to, from| to.* = floatMatrix(from, empty, p);
         }
     }
 }
@@ -1455,4 +1391,40 @@ test "extents that a 32-bit product would wrap are refused" {
     try std.testing.expectEqual(@as(?usize, null), bytesOf(0x40000001, 4));
     try std.testing.expectEqual(@as(?usize, null), bytesOf(65536 * 65536, 4));
     try std.testing.expectEqual(@as(?usize, 16 * 4 + 8 * 4), rowsBytes(8, 2, 16));
+}
+
+test "a colour matrix over part of a row maps it as over the whole row" {
+    const w = 23;
+    var whole: [w]u32 = undefined;
+    var part: [w]u32 = undefined;
+    var src: [w]u32 = undefined;
+    for (&src, 0..) |*px, i| {
+        const n: u32 = @intCast(i);
+        px.* = premultiply(((n * 29 & 255) << 24) | ((n * 185 & 255) << 16) | ((n * 111 & 255) << 8) | (n * 37 & 255));
+    }
+
+    // Greyscale into red, green turned over, an offset and less alpha.
+    var p: MatrixParams = .{
+        .rows = .{ .w = w, .h = 1, .dst = 0, .dst_stride = w, .src = 0, .src_stride = w, .transparent = 1, .source_opaque = 0 },
+        .column = 0,
+        .columns = w,
+        .source_kind = .transparent,
+        .unused = 0,
+        .matrix = .{ 0.3086, 0.6094, 0.082, 0, 0, 0, -1, 0, 0, 255, 0.5, 0, 0.7, 0, 20.5, 0, 0, 0, 0.8, 0 },
+    };
+    colorMatrix(&whole, &src, &p);
+
+    // From every even column, which parts no pair, to every even one or the row's end.
+    var from: u32 = 0;
+    while (from < w) : (from += 2) {
+        var to = from + 2;
+        while (true) : (to += 2) {
+            const end = @min(to, w);
+            p.rows.w = end - from;
+            p.column = from;
+            colorMatrix(part[from..].ptr, src[from..].ptr, &p);
+            try std.testing.expectEqualSlices(u32, whole[from..end], part[from..end]);
+            if (to >= w) break;
+        }
+    }
 }

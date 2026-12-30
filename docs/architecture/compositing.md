@@ -407,8 +407,18 @@ as it was when the object's filters were set, as Flash copies it then
 (reading them back gives the live map, and setting them again takes it
 anew); one with no map makes no pass. In colour mode it fills half the
 scale round the object with the colour, as adl draws it.
-A colour matrix maps each pixel's straight colour, offsets in
-255ths, transparent pixels within the object's bounds too. A convolution
+A colour matrix maps a display object's pixels, transparent ones within
+its bounds too, exactly as applyFilter maps a bitmap of it (Flash Player
+32 and adl, the `shown-color-matrix` case), in the same whole numbers on
+the CPU (`pixels.zig`'s `colorMatrix`) and in the shader (`MATRIX`, its
+ints from `color-matrix.ts`). The groups of four are counted from the
+object's left edge, wherever it stands. A layer the target cuts short
+tells the filter by how much (`SceneList.objects`), so that an object
+that slides off the stage keeps its colours. Two things stay as they
+were, each a level at most: a pixel at the cut whose pair is off the
+layer is mapped as if it were its own pair, and the last three columns
+of a container go by its own width where a Shape in it makes adl's
+bitmap a pixel wider, which is not worth measuring each frame. A convolution
 filters, as applyFilter does, a bitmap of the object's pixels and one
 more right and down, its edge pixels clamped or coloured past that, and
 draws the rect so grown; each pixel's texels read its centre alike. One

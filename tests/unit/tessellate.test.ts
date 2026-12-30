@@ -256,7 +256,7 @@ test("malformed inputs and allocation failure leave the next fill usable", () =>
   });
   // This input fits the packing allocation but exhausts the native sweep arena,
   // which libtess2 reports without unwinding: the instance stays.
-  assert.equal(tess.tessellate(many.slice(0, 50), false), null);
+  assert.equal(tess.tessellate(many.slice(0, 100), false), null);
   assert.ok(tess.capacity > 0);
   assert.equal(area(tess.tessellate([square], false)), 100);
   assert.equal(tess.tessellate(many, false), null);
