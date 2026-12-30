@@ -73,11 +73,6 @@ import type { TextureSources } from "./texture-sources.js";
  */
 const STENCIL_MOST = 255;
 
-/** The flags BLEND_FRONT takes from its uMode beside the mode (render's webgl/programs.ts). */
-const FRESH = 64;
-const SOLID_FRONT = 128;
-const BELOW_STEP = 256;
-
 /** A RUN's draws in ERASE: what they cover taken away, whatever layer they are in. */
 const ERASING: RasterBlend = {
   gl: RASTER_GL_OFF,
@@ -185,22 +180,10 @@ export class CommandRunner {
    * `height` pixels at `samples` a side, before any of it is begun.
    */
   setDraw(target: Target, width: number, height: number, samples: number): void {
-    // The view the WebGL backend's drawInto sets for a draw's layer, the target's size, its
-    // corner the stage's origin moved by the target's x and y. The target is the draw's samples,
-    // `width` by `height` times `samples` (drawAlone), which the kernel's grid is too.
-    const view = this.view;
-    view[0] = (2 * target.scale) / target.width;
-    view[1] = (2 * target.scale) / target.height;
-    view[2] = -1 + (2 * target.x) / target.width;
-    view[3] = -(1 - (2 * target.y) / target.height);
+    // The target is the draw's samples, `width` by `height` times `samples` (drawAlone), which the
+    // kernel's grid is too.
+    layerViewOf(target, 0, 0, target.width, target.height, this.view, this.stage);
     this.unit = target.scale / target.pixel;
-    // And its uStage: a sample's place in the stage's pixels, which a collapsed fill reads its
-    // texture by (TARGET_TEXEL).
-    const stage = this.stage;
-    stage[0] = -target.x;
-    stage[1] = -target.y;
-    stage[2] = 1;
-    stage[3] = 1 / target.scale;
     this.drawWidth = width;
     this.drawHeight = height;
     this.drawSamples = samples;
@@ -557,17 +540,13 @@ export class CommandRunner {
     row: number,
   ): RasterBlend {
     const reads = mode !== ALPHA_MASK && readsBelow(mode, under.opaque, below);
-    const uMode =
-      (reads ? mode : NORMAL) +
-      (under.fresh ? FRESH : 0) +
-      (solid ? SOLID_FRONT : 0) +
-      below * BELOW_STEP;
     const blend = this.blend;
     blend.gl = reads ? RASTER_GL_OFF : glBlendOf(mode);
-    blend.mode = uMode & (FRESH - 1);
-    blend.fresh = (uMode & FRESH) !== 0;
-    blend.solid = (uMode & SOLID_FRONT) !== 0;
-    blend.below = Math.trunc(uMode / BELOW_STEP);
+    // What BLEND_FRONT is told in one number, uMode (webgl/programs.ts).
+    blend.mode = reads ? mode : NORMAL;
+    blend.fresh = under.fresh;
+    blend.solid = solid;
+    blend.below = below;
     blend.rows = row >= 0 ? rows.data : null;
     blend.row = row >= 0 ? row : 0;
     return blend;
@@ -755,9 +734,11 @@ export function drawsDirect(
 }
 
 /**
- * The view the WebGL backend's drawInto sets for a layer over `x`, `y`,
- * `width` and `height` of `target`'s samples, into `view`, and its stage,
- * into `stage`: its rows running down from its corner.
+ * What the WebGL backend's drawInto sets for a layer over `x`, `y`,
+ * `width` and `height` of `target`'s samples, its rows running down from
+ * its corner: into `view` its uView, and into `stage` its uStage, a
+ * sample's place in the stage's pixels, which a collapsed fill reads its
+ * texture by (TARGET_TEXEL).
  */
 function layerViewOf(
   target: Target,
