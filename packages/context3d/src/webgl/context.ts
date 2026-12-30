@@ -61,13 +61,8 @@ import {
   selectSamples,
   targetFramebuffer,
 } from "./targets.js";
-import {
-  storageFormat,
-  type TextureState,
-  uploadCompressedLevel,
-  uploadTexture,
-  uploadTextureBytes,
-} from "./textures.js";
+import { uploadCompressedLevel, uploadTexture, uploadTextureBytes } from "./texture-uploads.js";
+import { storageFormat, type TextureState } from "./textures.js";
 import { validateIndices, validateVertices } from "./validation.js";
 import { HighIndices } from "./wide-buffers.js";
 
