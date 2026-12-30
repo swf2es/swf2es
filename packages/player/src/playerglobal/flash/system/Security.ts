@@ -2,6 +2,7 @@
 // SWF's by default, which allows what a browser's would; the policy files
 // a SWF names go to the host, which judges its requests by them.
 import { avm2 } from "@swf2es/runtime";
+import { policyFile } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import { loadedSandbox } from "../../../urls.js";
 
@@ -52,7 +53,7 @@ export function securityNatives(s: Scripting): avm2.Natives {
         throw s.rt.error("TypeError", 2007, "url");
       }
 
-      s.loads.policyFile(s.rt.toString(url));
+      policyFile(s, s.rt.toString(url));
     }
 
     static showSettings(_panel: Value): void {

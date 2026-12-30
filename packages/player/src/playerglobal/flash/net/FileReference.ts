@@ -3,6 +3,7 @@ import { avm2 } from "@swf2es/runtime";
 import { type FileFilter, FileReference, type SelectedFile } from "../../../files.js";
 import type { FetchRequest } from "../../../hosts.js";
 import { dispatchEvent } from "../../../scripting/events.js";
+import { fetchRequest } from "../../../scripting/requests.js";
 import type { Scripting } from "../../../scripting.js";
 import { fileEntry } from "../filesystem/File.js";
 
@@ -188,7 +189,7 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
     }
 
     download(request: Value, name: Value = null): void {
-      const outgoing = s.loads.fetchRequest(requestOf(request), s.url, { requestHeaders: false });
+      const outgoing = fetchRequest(s, requestOf(request), s.url, { requestHeaders: false });
       const suggested =
         name == null
           ? outgoing.url.split(/[?#]/, 1)[0].split("/").pop() || "download"
@@ -197,7 +198,7 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
     }
 
     upload(request: Value, field: Value = "Filedata", test: Value = false): void {
-      const outgoing = s.loads.fetchRequest(requestOf(request), s.url, { requestHeaders: false });
+      const outgoing = fetchRequest(s, requestOf(request), s.url, { requestHeaders: false });
       if (field === null || field === undefined) {
         throw s.rt.error("TypeError", 2007, "uploadDataFieldName");
       }
@@ -216,7 +217,7 @@ export function fileReferenceNatives(s: Scripting): avm2.Natives {
 
     uploadUnencoded(request: Value): void {
       state(this).upload(
-        s.loads.fetchRequest(requestOf(request), s.url, { requestHeaders: "all" }),
+        fetchRequest(s, requestOf(request), s.url, { requestHeaders: "all" }),
         null,
       );
     }

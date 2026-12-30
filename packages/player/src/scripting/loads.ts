@@ -5,7 +5,7 @@
 // for the next frame; navigateToURL's and sendToURL's requests; and the
 // LoaderInfo of each, the main SWF's too.
 import { definesImports, fileAttributes, isAs3, readSwf, type Swf } from "@swf2es/format";
-import { avm2 } from "@swf2es/runtime";
+import type { avm2 } from "@swf2es/runtime";
 import { Avm1 } from "../avm1/avm1.js";
 import type { StageHost } from "../avm1/globals/Stage.js";
 import { getUrlNavigate } from "../avm1/host.js";
@@ -16,7 +16,7 @@ import { decodeImageFile, decodeImages, hasUndecoded, imageFormat } from "../bit
 import { jpegXrArea } from "../bitmap/jpegxr-file.js";
 import { type Container, MovieClip, rootOf, unloads } from "../display/display.js";
 import { type BitmapPixels, type Library, readLibrary } from "../display/timeline.js";
-import type { FetchProgress, FetchPurpose, FetchRequest, FetchResult } from "../hosts.js";
+import type { FetchResult } from "../hosts.js";
 import { LoadedAvm1Input } from "../input/avm1.js";
 import {
   type SoundHost,
@@ -28,10 +28,9 @@ import {
 import { type Pieces, piecesOf } from "../pieces.js";
 import type { Scripting } from "../scripting.js";
 import type { StageScaleMode } from "../stage.js";
-import { appendQuery, loadedSandbox, originOf, queryParameters, resolve } from "../urls.js";
+import { loadedSandbox, originOf, queryParameters } from "../urls.js";
 import { dispatchEvent } from "./events.js";
-
-const textEncoder = new TextEncoder();
+import { errorText, fetchRequest } from "./requests.js";
 
 type AsObject = avm2.AsObject;
 type Value = avm2.Value;
@@ -689,11 +688,7 @@ export class Loads {
     }
 
     if (pending.failed) {
-      dispatchEvent(
-        this.s,
-        this.loaderInfoOf(load.loader),
-        this.s.ioErrorEvent(this.errorText(2124)),
-      );
+      dispatchEvent(this.s, this.loaderInfoOf(load.loader), this.s.ioErrorEvent(errorText(2124)));
       return;
     }
 
@@ -758,7 +753,7 @@ export class Loads {
 
     const { info, generation, name } = begun;
     const outgoing = {
-      ...this.fetchRequest(request, info.$loaderURL),
+      ...fetchRequest(this.s, request, info.$loaderURL),
       purpose: "content" as const,
     };
     const abort = new AbortController();
@@ -870,170 +865,6 @@ export class Loads {
 
     info.$domain = load.domain;
     this.describe(info, load.bytes, load.swf);
-  }
-
-  /**
-   * A URLStream's or a Sound's host request, delivered in a frame after the bytes arrive: a Sound's
-   * is "content", a URLStream's "data". `progress`, where given, hears of the response as it
-   * comes, each in a frame after, as Loader's LoaderInfo does (progressOf), where the host tells
-   * it; then `deliver` has the whole, as from a host that does not.
-   */
-  requestBytes(
-    request: AsObject | string,
-    signal: AbortSignal,
-    deliver: (result: FetchResult, url: string) => void,
-    purpose: FetchPurpose = "data",
-    progress?: BytesProgress,
-  ): void {
-    const outgoing: FetchRequest = {
-      ...this.fetchRequest(request, this.s.url),
-      purpose,
-      // An AIR application's URLLoader and URLStream complete with an error response's body.
-      ...(this.s.air && purpose === "data" ? { errorBody: true } : {}),
-    };
-    const fetch = this.s.fetch;
-    // Attach both handlers at once; an early rejection must not be unhandled.
-    const told = progress && this.bytesProgress(progress, outgoing.url);
-    const fetched = (fetch ? fetch(outgoing, signal, told?.progress) : Promise.reject()).then(
-      (result) => {
-        told?.end(result.bytes !== null);
-        return result;
-      },
-      () => {
-        told?.end(false);
-        return { bytes: null, status: 0, headers: [] };
-      },
-    );
-    const asked = this.s.uncaughtErrors.asCaller(deliver);
-    const completed = fetched.then((result) => {
-      this.s.hostEvents.defer(() => asked(result, outgoing.url));
-    });
-    this.s.hostEvents.track(completed);
-  }
-
-  /**
-   * `progress` told in the frame after each word of the host, in pieces as
-   * a Loader's (piecesOf), the SWF that asked as the caller.
-   */
-  private bytesProgress(
-    progress: BytesProgress,
-    url: string,
-  ): { progress: FetchProgress; end(whole: boolean): void } {
-    const open = this.s.uncaughtErrors.asCaller(progress.open);
-    const data = this.s.uncaughtErrors.asCaller(progress.data);
-    return piecesOf({
-      open: (head, total) => this.s.hostEvents.defer(() => open(head, total, url)),
-      data: (chunk, loaded, total) => this.s.hostEvents.defer(() => data(chunk, loaded, total)),
-    });
-  }
-
-  /**
-   * navigateToURL's page, resolved as a load's URL is; nothing where the
-   * host opens none, or for an empty URL, which Ruffle's navigators ignore
-   * rather than open the SWF's own directory. A browser navigates only by
-   * GET or POST, so any other method goes as a GET, its data in the query,
-   * as Flash's does from a browser.
-   */
-  navigateTo(request: AsObject, window: string | null): void {
-    if (String(request.$url) === "") {
-      return;
-    }
-
-    const post = String(request.$method ?? "GET").toUpperCase() === "POST";
-    this.s.navigate?.(
-      this.fetchRequest(request, this.s.url, { method: post ? "POST" : "GET" }),
-      window,
-    );
-  }
-
-  /** sendToURL's request, sent by the host's fetch and its response dropped, as Flash ignores it. */
-  sendTo(request: AsObject): void {
-    const fetch = this.s.fetch;
-    if (!fetch || !this.s.sendToUrl) {
-      return;
-    }
-
-    fetch(
-      { ...this.fetchRequest(request, this.s.url), purpose: "send" },
-      new AbortController().signal,
-    ).catch(() => {});
-  }
-
-  /** Security.loadPolicyFile's URL, resolved as a load's is, for the host to judge requests by. */
-  policyFile(url: string): void {
-    this.s.loadPolicyFile?.(resolve(this.s.base ?? this.s.url, url));
-  }
-
-  /** Snapshot a URLRequest at load time, before scripts can change its data or headers. */
-  fetchRequest(
-    request: AsObject | string,
-    base: string,
-    options: { method?: string; requestHeaders?: boolean | "all" } = {},
-  ): FetchRequest {
-    if (typeof request === "string") {
-      return { url: resolve(this.s.base ?? base, request), method: "GET", headers: [], body: null };
-    }
-
-    let url = String(request?.$url ?? "");
-    const method = options.method ?? String(request?.$method ?? "GET");
-    const get = method.toUpperCase() === "GET";
-    const post = method.toUpperCase() === "POST";
-    const data = request?.$data as Value;
-    let body: Uint8Array | null = null;
-    if (data !== null && data !== undefined) {
-      if (typeof data === "object" && this.s.rt.traitsOf(data).name === "flash.utils::ByteArray") {
-        if (!get) {
-          const bytes = avm2.bytesOf(this.s.rt, data);
-          body = bytes.buffer.slice(0, bytes.length);
-        }
-      } else {
-        const text = this.s.rt.toString(data);
-        if (get) {
-          url = appendQuery(url, text);
-        } else {
-          body = textEncoder.encode(text);
-        }
-      }
-    }
-
-    // A POST with nothing to send goes out of Flash Player as a GET, without the request's
-    // headers where its data is null; AIR posts it (measured in Flash Player 32 and adl).
-    // A page to open, whose method navigateTo gives, keeps it: the host's window sends it.
-    const asGet = post && !this.s.air && !body?.length && options.method === undefined;
-    const headers: [string, string][] = [];
-    if (
-      ((post && !(asGet && body === null)) || options.requestHeaders === "all") &&
-      options.requestHeaders !== false
-    ) {
-      for (const header of request?.$headers?.$a ?? []) {
-        headers.push([
-          this.s.rt.toString(this.s.rt.getProperty(header, this.s.rt.publicName("name"))),
-          this.s.rt.toString(this.s.rt.getProperty(header, this.s.rt.publicName("value"))),
-        ]);
-      }
-    }
-
-    if (body && !headers.some(([name]) => name.toLowerCase() === "content-type")) {
-      headers.push([
-        "Content-Type",
-        String(request?.$contentType ?? "application/x-www-form-urlencoded"),
-      ]);
-    }
-
-    return {
-      url: resolve(this.s.base ?? base, url),
-      method: asGet ? "GET" : method,
-      headers,
-      body: asGet ? null : body,
-    };
-  }
-
-  /** The text a failed stream reports, using Flash Player's message and the resolved URL. */
-  streamError(url: string, local = false): string {
-    const text = this.errorText(2032);
-    return local
-      ? text.replace(/\.$/, "")
-      : `${text} URL: ${resolve(this.s.base ?? this.s.url, url)}`;
   }
 
   /**
@@ -1158,7 +989,7 @@ export class Loads {
     this.preparing = this.preparing.then(async () => {
       const result = await fetched;
       if (!result.bytes) {
-        load.failed = `${this.errorText(2035)} URL: ${url}`;
+        load.failed = `${errorText(2035)} URL: ${url}`;
         return;
       }
 
@@ -1210,17 +1041,12 @@ export class Loads {
     }
   }
 
-  /** "Error #id: message", as Flash's IOErrorEvent texts begin, debugger or not. */
-  private errorText(id: number): string {
-    return `Error #${id}: ${avm2.errorMessages[id]}`;
-  }
-
   /**
    * Unknown or undecodable content, or code that does not link: its bytes
    * came, as its progress tells first (completeLoad).
    */
   private noContent(load: Load): void {
-    const text = this.errorText(2124);
+    const text = errorText(2124);
     load.failed = load.url === null ? text : `${text} URL: ${load.url}`;
     load.arrived = true;
   }
@@ -1618,16 +1444,6 @@ export class Loads {
       }
     };
   }
-}
-
-/**
- * What a URLStream or a Sound hears as its response comes (requestBytes):
- * its head, with the length its headers told, 0 for none; then each piece
- * of its body, with the bytes that have come in all.
- */
-export interface BytesProgress {
-  open(head: Omit<FetchResult, "bytes">, total: number, url: string): void;
-  data(chunk: Uint8Array, loaded: number, total: number): void;
 }
 
 const NO_PARAMETERS: ReadonlyMap<string, string> = new Map();
