@@ -5,9 +5,9 @@
 export const MATRIX_INTS = 28;
 
 /** How a pass maps: in whole numbers, by the floats, past what those hold, or not at all. */
-export const FIXED = 0;
-export const BY_FLOATS = 1;
-export const IDENTITY = 2;
+const FIXED = 0;
+const BY_FLOATS = 1;
+const IDENTITY = 2;
 
 /** The nearest whole number, a tie to the even one, as an int. */
 function nearestInt(v: number): number {

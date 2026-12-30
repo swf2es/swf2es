@@ -1,6 +1,6 @@
 // What the page can ask of an AVM1 movie's objects without running its
 // code: names, and what is stored under them (docs/avm1.md, "The page's
-// reflection"). ActionScript 1 and 2 declare nothing at run time, so a
+// scripting"). ActionScript 1 and 2 declare nothing at run time, so a
 // member is what is there now, and a class one that `_global` leads to.
 import { avm1 } from "@swf2es/runtime";
 
