@@ -1,7 +1,7 @@
 // The full screen a SWF's Stage.displayState asks of an element: the
 // embedder's window, or the browser's Fullscreen API.
 import type { FullScreenHost } from "@swf2es/player";
-import { configuration } from "./config.js";
+import { configuration, type WindowFullScreen } from "./config.js";
 import { attribute, requestFullscreen } from "./dom.js";
 import type { Session } from "./session.js";
 
@@ -16,37 +16,28 @@ import type { Session } from "./session.js";
  * of what it did not ask for, as the user's Esc.
  */
 export function fullScreenHost(element: HTMLElement, session: Session): FullScreenHost {
-  const told = (fullScreen: boolean) => {
-    if (session.current()) {
-      session.scripting?.fullScreen.hostChanged(fullScreen);
-    }
-  };
-  const { signal } = session.abort;
-  // A load that goes while its SWF holds the screen gives it back.
-  const leave = (exit: () => void) =>
-    signal.addEventListener(
-      "abort",
-      () => {
-        if (session.scripting?.fullScreen.active) {
-          exit();
-        }
-      },
-      { once: true },
-    );
   const own = configuration().fullScreen;
-  if (own) {
-    signal.addEventListener("abort", own.onChange(told), { once: true });
-    leave(() => own.set(false));
-    return {
-      allowed: () => true,
-      request: () => {
-        own.set(true);
-        return true;
-      },
-      exit: () => own.set(false),
-    };
-  }
+  return own ? windowHost(own, session) : browserHost(element, session);
+}
 
+function windowHost(own: WindowFullScreen, session: Session): FullScreenHost {
+  session.abort.signal.addEventListener(
+    "abort",
+    own.onChange((fullScreen) => tell(session, fullScreen)),
+    { once: true },
+  );
+  leaveAtEnd(session, () => own.set(false));
+  return {
+    allowed: () => true,
+    request: () => {
+      own.set(true);
+      return true;
+    },
+    exit: () => own.set(false),
+  };
+}
+
+function browserHost(element: HTMLElement, session: Session): FullScreenHost {
   // The browser enters and leaves asynchronously, and its word of a change can come after
   // the SWF has changed its mind, or after a later request: what the element last asked
   // for, `wanted`, holds while any request of its own is still under way, and the browser's
@@ -94,14 +85,14 @@ export function fullScreenHost(element: HTMLElement, session: Session): FullScre
     "fullscreenchange",
     () => {
       if (wanted === null && pending === 0) {
-        told(inside());
+        tell(session, inside());
       } else {
         settle();
       }
     },
-    { signal },
+    { signal: session.abort.signal },
   );
-  leave(exit);
+  leaveAtEnd(session, exit);
   return {
     allowed: (interactive) =>
       (session.air !== null && !session.air.auto) ||
@@ -122,7 +113,7 @@ export function fullScreenHost(element: HTMLElement, session: Session): FullScre
         track(asked, () => {
           if (wanted === true) {
             wanted = null;
-            told(false);
+            tell(session, false);
           }
         });
       }
@@ -131,4 +122,24 @@ export function fullScreenHost(element: HTMLElement, session: Session): FullScre
     },
     exit,
   };
+}
+
+/** The player told of a change its SWF did not ask for. */
+function tell(session: Session, fullScreen: boolean): void {
+  if (session.current()) {
+    session.scripting?.fullScreen.hostChanged(fullScreen);
+  }
+}
+
+/** A load that goes while its SWF holds the screen gives it back. */
+function leaveAtEnd(session: Session, exit: () => void): void {
+  session.abort.signal.addEventListener(
+    "abort",
+    () => {
+      if (session.scripting?.fullScreen.active) {
+        exit();
+      }
+    },
+    { once: true },
+  );
 }
