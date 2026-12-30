@@ -272,6 +272,9 @@ const bySeq = (a: Property, b: Property) => a.seq - b.seq;
 /** The holes an array's elements may have however few are there. */
 const SOME_HOLES = 64;
 
+/** The properties of every object that has had none, shared, so never written to. */
+const NONE = new Map<string, Property>();
+
 /** The index of an object none of whose names folding changes, shared. */
 const UNCHANGED = new Map<string, Property>();
 
@@ -284,8 +287,12 @@ export class Avm1Object {
     return `Avm1Object(${this.props.size} properties)`;
   }
 
-  /** By exact name, in the order they were added. */
-  readonly props = new Map<string, Property>();
+  /**
+   * By exact name, in the order they were added. NONE before the first,
+   * as most calls' local variables are all in registers. Declared alone, as
+   * the constructor sets it once.
+   */
+  declare props: Map<string, Property>;
   /**
    * By folded name, the first added of each name folding changes, once a
    * SWF up to 6 needs it; UNCHANGED while there is none.
@@ -327,6 +334,7 @@ export class Avm1Object {
 
   /** An object whose `__proto__` is `proto`, or without one. */
   constructor(proto?: Value) {
+    this.props = proto === undefined ? NONE : new Map();
     if (proto !== undefined) {
       this.define("__proto__", proto, DONT_ENUM | DONT_DELETE);
     }
@@ -432,6 +440,10 @@ export class Avm1Object {
       if (i >= 0) {
         this.sparse();
       }
+    }
+
+    if (this.props === NONE) {
+      this.props = new Map();
     }
 
     this.props.set(name, p);
@@ -604,7 +616,7 @@ export class Avm1Object {
       return;
     }
 
-    this.props.clear();
+    this.props = new Map();
     for (const p of all) {
       this.props.set(p.name, p);
     }

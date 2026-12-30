@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  type Avm1Object,
+  Avm1Object,
   type Host,
   keys,
   Runtime,
@@ -39,6 +39,19 @@ function mapped(): Avm1Object {
 /** What a script can tell of an array: its names in order, their values, its length. */
 const seen = (a: Avm1Object) =>
   JSON.stringify([keys(a, 8).map((k) => [k, String(read(a, k))]), read(a, "length")]);
+
+test("objects without properties share one map, which none of them writes to", () => {
+  const [a, b] = [new Avm1Object(), new Avm1Object()];
+  assert.equal(a.props, b.props);
+
+  set(a, "x", 1);
+  assert.equal(read(a, "x"), 1);
+  assert.equal(b.props.size, 0);
+  assert.equal(new Avm1Object().props, b.props);
+
+  V.deleteMember(cx, "x", b);
+  assert.equal(read(a, "x"), 1);
+});
 
 test("an array filled from its end, from index 1 or after a deletion keeps its elements by index", () => {
   for (const n of [5, 150, 4096]) {
