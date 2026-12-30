@@ -414,7 +414,7 @@
   "avm1/loadmovie_flashvars": {"matched":4,"lines":4,"traced":4,"error":null},
   "avm1/loadmovie_method": {"matched":2,"lines":2,"traced":2,"error":null},
   "avm1/loadmovie_registerclass": {"matched":31,"lines":31,"traced":31,"error":null},
-  "avm1/loadmovie_replace_root": {"matched":1,"lines":6,"traced":6,"error":null},
+  "avm1/loadmovie_replace_root": {"matched":6,"lines":6,"traced":6,"error":null},
   "avm1/loadmovie_var_persistence": {"matched":8,"lines":8,"traced":8,"error":null},
   "avm1/loadmovienum": {"matched":3,"lines":3,"traced":3,"error":null},
   "avm1/loadmovienum_cross_version_prototype": {"matched":9,"lines":9,"traced":9,"error":null},

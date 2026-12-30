@@ -7,7 +7,7 @@
 // whether an object is off the display list, and the movie's start and end.
 
 import type { Codegen } from "@swf2es/codegen";
-import { isAs3, type Swf } from "@swf2es/format";
+import { isAs3, type Rect, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
@@ -62,7 +62,7 @@ import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";
 import { OpenObjects } from "./globals/SharedObject.js";
-import { ownStage, type StageHost } from "./globals/Stage.js";
+import type { StageHost } from "./globals/Stage.js";
 import type { SystemSettings } from "./globals/System.js";
 import type { TextSettings } from "./globals/TextRenderer.js";
 import { documentText } from "./globals/XML.js";
@@ -75,6 +75,7 @@ import { Avm1Input } from "./input.js";
 import { Levels } from "./levels.js";
 import { MovieLoads } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
+import { MainStage } from "./main-stage.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
 import type { Avm1Options } from "./options.js";
@@ -193,6 +194,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The stage it plays on, which each set's Stage tells of, once the SWF is attached. */
   private stage: StageHost | null = null;
+  /** That of a movie that plays by itself, for the host to lay out. */
+  mainStage: MainStage | null = null;
+  /**
+   * Told of each SWF or image a load brought, as it takes its clip's place:
+   * its frame in twips, the SWF, null for an image, and whether the place is
+   * the main one's, level 0. The player's, for a movie that plays by itself.
+   */
+  loadCame: ((frame: Rect, swf: Swf | null, main: boolean) => void) | null = null;
   /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
   private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;
@@ -395,10 +404,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     root: MovieClip,
     size = swf.header.fileLength,
     frameRate = swf.frameRate,
-    stage: StageHost = ownStage({
-      stageWidth: Math.round((swf.frameSize.xMax - swf.frameSize.xMin) / 20),
-      stageHeight: Math.round((swf.frameSize.yMax - swf.frameSize.yMin) / 20),
-    }),
+    stage: StageHost | null = null,
     standalone = true,
   ): void {
     this.movieRoot = root;
@@ -425,7 +431,16 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     main.root = root;
     readRootFrames(swf, main);
 
-    this.stage = stage;
+    if (stage === null) {
+      const { xMin, xMax, yMin, yMax } = swf.frameSize;
+      this.mainStage = new MainStage(
+        Math.round((xMax - xMin) / 20),
+        Math.round((yMax - yMin) / 20),
+        () => this.stageResized(),
+      );
+    }
+
+    this.stage = stage ?? this.mainStage;
     this.adopt(main);
     this.faces.made(root);
     const face = root.avm1;
@@ -443,7 +458,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  /** Level 0 shows `swf` now, the main one, whose version and size the movie gives; the frame rate stays the first's. */
+  /** Level 0 shows `swf` now, the main one, whose version and size the movie gives. */
   replaceMain(swf: Avm1Swf): void {
     this.main = swf;
     if (swf.library !== null) {

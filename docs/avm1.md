@@ -2149,10 +2149,29 @@ clips once, then attached.
 
 `Stage.width` and `Stage.height` read the player's stage size, for AVM1
 content AS3 loaded too, and stay as they are when scripts transform the
-root or load another SWF into a clip or level. Flash Player 32 has them
-as enumerable, deletable getters: assigning them does nothing, even
-after clearing their property flags. Stage has AsBroadcaster's listener
-methods from SWF 6.
+root or load another SWF into a clip or a level but 0. Flash Player 32
+has them as enumerable, deletable getters: assigning them does nothing,
+even after clearing their property flags. Stage has AsBroadcaster's
+listener methods from SWF 6.
+
+A movie that plays by itself has a stage of its own (`MainStage`), which
+the element lays out as it does an AS3 SWF's: `scaleMode` and `align` are
+the element's `scale` and `salign` until a script sets them, and what it
+sets places the stage before the setter returns. In noScale the stage is
+the size of the element, which `Stage.width` and `height` read; in the
+other modes it is the SWF's. `onResize` goes to Stage's listeners when a
+noScale stage has another size: within the setter as a script asks for
+noScale, and as the element is resized, but not as another mode gives the
+stage the SWF's size back (Flash Player 32, its projector in full
+screen). Without a host to lay it out, as in node, noScale's stage is the
+SWF's size too.
+
+A SWF loaded into level 0 brings its stage size and its frame rate, in
+any way of loading it and as often as one is; `onLoadStart` finds the new
+size already. An image brings its size. Scale mode, alignment and quality stay. The stage's colour
+is that of the first SWF that has a SetBackgroundColor, whether it is the
+main one or was loaded into a level or a clip, and stays from then on
+(Flash Player 32). The element keeps its own size on the page.
 
 ### flash.filters
 
@@ -2708,7 +2727,8 @@ no `Math`, `Key` or other global, nor `_x` by its name alone, where here
 it does. A clip's AS2 event methods run by the version of the SWF it
 shows, or where that has none (an image, the error state, nothing) of the
 SWF that placed or made it. Filling level 0 makes the SWF the main one,
-whose version and length the movie gives from then on.
+whose version and length the movie gives from then on, and whose size and
+frame rate the stage has ("Stage dimensions").
 
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code
@@ -3024,9 +3044,7 @@ AVM1, so nothing is expected from it.
   which Flash makes a clip;
   two loads into one clip, or a load and then an unload before its
   answer begins, where over HTTP Flash has every load arrive, the last
-  answer staying; a load into level 0 keeps the first SWF's stage size
-  and frame rate, where Flash and Ruffle take the new main movie's; a
-  clip whose `__proto__` alone an `onLoadStart` listener reads keeps that
+  answer staying; a clip whose `__proto__` alone an `onLoadStart` listener reads keeps that
   one in Flash, and here gets the loaded SWF's set's where that is
   another; an unloaded level, which Flash Player 32 takes away with no
   `onUnload`, stays, empty; it keeps the library it showed, and what that
@@ -3079,9 +3097,7 @@ AVM1, so nothing is expected from it.
   whole differs in small ways: the angle Flash works out is up to 0.0004
   degrees from the true one, which is what is read here; and a main
   movie up to SWF 7 rounds the scales to 65536ths, in the clips of its
-  own SWF and of loaded ones up to 7 (Flash Player 32). Scale mode,
-  alignment and resize events are shared with the host for AVM1 movies
-  loaded by AS3.
+  own SWF and of loaded ones up to 7 (Flash Player 32).
 - **Input and text.** Touches reach only an AS3 movie's pointer.
   `asfunction:` links and HTML parsing for SWF 6 and 7 fields still
   differ from Flash. So does `textWidth` in device fonts, whose widths are
