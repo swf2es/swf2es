@@ -30,8 +30,15 @@ and the player's paths in this document are relative to it:
   into their application domains and tells whose code runs, `sha256.ts`
   names the ABCs it compiles, `events.ts` dispatches events to AS3
   listeners, `lifecycle.ts` tells display objects they were added or
-  removed and keeps the orphans, `loads.ts` takes what Loaders and
-  URLStreams ask for through the host and gives it to a frame,
+  removed and keeps the orphans, `loads.ts` takes what Loaders ask for
+  through the host and gives it to a frame, in the order asked (a load's
+  record is in `load.ts`, what its LoaderInfo hears as its bytes come in
+  `load-progress.ts`, its content put in the Loader and taken out in
+  `load-content.ts`), `loader-infos.ts` makes and fills LoaderInfos, the
+  main SWF's and the Stage's too, `avm1-movies.ts` plays the AVM1 movies
+  Loaders hold and lets go of them, `requests.ts` sends what everything
+  else asks for (URLStreams, Sounds, `navigateToURL`), `host-events.ts`
+  keeps what the host tells between frames for the next one,
   `symbols.ts` keeps what SymbolClass
   bound classes to, the fonts registered and the sounds' shared decodes,
   `timers.ts` keeps the clock and the timers that fire by it,
@@ -127,7 +134,8 @@ placed, each in a module of its own in `scripting/` (`frame.ts`,
 (`frame`, `runFrameScripts`, `gotoCycle`, `construct`), each calling into
 them. What else scripts need that keeps state of its own is a part it
 holds, a class in `scripting/` given the `Scripting` for what they
-share: `code`, `symbols`, `lifecycle`, `loads`, `timers` and `workers`. The natives
+share: `code`, `symbols`, `lifecycle`, `loads`, `loaderInfos`,
+`avm1Movies`, `hostEvents`, `timers` and `workers`. The natives
 and the player reach a part through it, as `s.loads.requestLoad`; the
 host's own calls, `loadLibraries` and `settled`, stay on `Scripting`.
 
