@@ -50,6 +50,16 @@ import {
   playerLibraries,
   socketHost,
 } from "./config.js";
+import {
+  attribute,
+  connected,
+  dispatch,
+  focus,
+  hasAttribute,
+  idOf,
+  requestFullscreen,
+  setAttribute,
+} from "./dom.js";
 import { externalInterfaceHost, type PageBridge, type PageValue } from "./external.js";
 import { fetchFor, fetchMovie } from "./fetching.js";
 import { scaleMode } from "./layout.js";
@@ -79,33 +89,6 @@ export type SwfSource = string | URL | ArrayBuffer | Uint8Array;
 
 /** In node, which has no DOM, the module still loads, for its other exports. */
 const ElementBase = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
-
-/**
- * The DOM's own methods, taken as the module loads and called on the
- * element, never looked up on it: a SWF's callbacks live on the element,
- * and must not reach what it does for itself.
- */
-const dom = globalThis.HTMLElement
-  ? {
-      getAttribute: Element.prototype.getAttribute,
-      hasAttribute: Element.prototype.hasAttribute,
-      setAttribute: Element.prototype.setAttribute,
-      dispatchEvent: EventTarget.prototype.dispatchEvent,
-      focus: HTMLElement.prototype.focus,
-      requestFullscreen: Element.prototype.requestFullscreen,
-      isConnected: Object.getOwnPropertyDescriptor(Node.prototype, "isConnected")?.get,
-      id: Object.getOwnPropertyDescriptor(Element.prototype, "id")?.get,
-    }
-  : null;
-const attribute = (e: HTMLElement, name: string): string | null =>
-  dom?.getAttribute.call(e, name) ?? null;
-const hasAttribute = (e: HTMLElement, name: string) => dom?.hasAttribute.call(e, name) ?? false;
-const setAttribute = (e: HTMLElement, name: string, value: string) =>
-  dom?.setAttribute.call(e, name, value);
-const dispatch = (e: HTMLElement, event: Event) => dom?.dispatchEvent.call(e, event);
-const focus = (e: HTMLElement) => dom?.focus.call(e, { preventScroll: true });
-const connected = (e: HTMLElement): boolean => Boolean(dom?.isConnected?.call(e));
-const idOf = (e: HTMLElement): string => String(dom?.id?.call(e) ?? "");
 
 /** What one load holds, let go of all at once when the next load or destroy comes. */
 export interface Session {
@@ -1336,7 +1319,7 @@ export class Swf2esPlayerElement extends ElementBase {
         // left since.
         wanted = true;
         tries = 0;
-        const asked = dom?.requestFullscreen.call(this);
+        const asked = requestFullscreen(this);
         if (asked) {
           track(asked, () => {
             if (wanted === true) {
