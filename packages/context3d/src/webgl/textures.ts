@@ -116,9 +116,9 @@ export function allocateTexture(
     (format === "compressed" ? 8 : format === "compressedAlpha" ? 4 : 1);
   if (
     ctx.textures.size >= ctx.limits.maxTextures ||
-    ctx.textureCounts[kind] >= countLimit ||
-    ctx.textureQuotaBytes[kind] + quotaBytes > byteLimit ||
-    ctx.textureBytes + size > ctx.limits.maxTextureBytes
+    ctx.allocated.textures[kind] >= countLimit ||
+    ctx.allocated.textureQuotaBytes[kind] + quotaBytes > byteLimit ||
+    ctx.allocated.textureBytes + size > ctx.limits.maxTextureBytes
   ) {
     throw new Context3DError("limit", "Context3D experiment: texture count or memory limit");
   }
@@ -218,9 +218,9 @@ export function allocateTexture(
         return;
       }
 
-      ctx.textureCounts[kind]--;
+      ctx.allocated.textures[kind]--;
       ctx.drawState.forget();
-      ctx.textureQuotaBytes[kind] -= quotaBytes;
+      ctx.allocated.textureQuotaBytes[kind] -= quotaBytes;
 
       if (ctx.renderTexture === texture) {
         ctx.renderTexture = null;
@@ -237,7 +237,7 @@ export function allocateTexture(
         state.multisample = null;
       }
       if (state.depthBuffer) {
-        ctx.targetDepthBytes -= width * height * 4;
+        ctx.allocated.targetDepthBytes -= width * height * 4;
       }
       state.framebuffer = null;
       state.mipFramebuffer = null;
@@ -266,14 +266,14 @@ export function allocateTexture(
 
       gl.deleteTexture(handle);
       state.bytes = new Uint8Array(0);
-      ctx.textureBytes -= size;
+      ctx.allocated.textureBytes -= size;
     },
   };
   ctx.textures.set(texture, state);
-  ctx.textureCounts[kind]++;
-  ctx.textureQuotaBytes[kind] += quotaBytes;
+  ctx.allocated.textures[kind]++;
+  ctx.allocated.textureQuotaBytes[kind] += quotaBytes;
   ctx.textureOwners.add(texture);
-  ctx.textureBytes += size;
+  ctx.allocated.textureBytes += size;
 
   return texture;
 }

@@ -39,9 +39,9 @@ export function prepareMultisample(
   const resolveBytes = texture.cube ? texture.width * texture.height * 4 : 0;
   const newDepth = depth && (!same || !old.depth);
   if (
-    ctx.targetColorBytes + (same ? 0 : bytes - previous + (old ? 0 : resolveBytes)) >
+    ctx.allocated.targetColorBytes + (same ? 0 : bytes - previous + (old ? 0 : resolveBytes)) >
       ctx.limits.maxTargetColorBytes ||
-    ctx.targetDepthBytes + (newDepth ? bytes : 0) - (!same && old?.depth ? previous : 0) >
+    ctx.allocated.targetDepthBytes + (newDepth ? bytes : 0) - (!same && old?.depth ? previous : 0) >
       ctx.limits.maxTargetDepthBytes
   ) {
     throw new Context3DError("limit", "Context3D experiment: multisample target memory limit");
@@ -63,16 +63,16 @@ export function prepareMultisample(
   );
   if (same) {
     if (newDepth) {
-      ctx.targetDepthBytes += bytes;
+      ctx.allocated.targetDepthBytes += bytes;
     }
   } else {
     if (old) {
       releaseMultisample(ctx, texture, old);
     }
     state.multisample = target;
-    ctx.targetColorBytes += bytes + resolveBytes;
+    ctx.allocated.targetColorBytes += bytes + resolveBytes;
     if (target.depth) {
-      ctx.targetDepthBytes += bytes;
+      ctx.allocated.targetDepthBytes += bytes;
     }
   }
 }
@@ -326,9 +326,10 @@ export function releaseMultisample(
   deleteMultisample(ctx.gl, target);
 
   const bytes = texture.width * texture.height * 4 * target.samples;
-  ctx.targetColorBytes -= bytes + (target.texture ? texture.width * texture.height * 4 : 0);
+  ctx.allocated.targetColorBytes -=
+    bytes + (target.texture ? texture.width * texture.height * 4 : 0);
   if (target.depth) {
-    ctx.targetDepthBytes -= bytes;
+    ctx.allocated.targetDepthBytes -= bytes;
   }
 }
 

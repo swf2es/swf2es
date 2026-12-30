@@ -36,7 +36,7 @@ import { clearBuffers } from "./clearing.js";
 import { attachOutputs, selectColorOutput } from "./color-outputs.js";
 import { constants, uploadConstants, writeConstants } from "./constants.js";
 import { Gpu } from "./gpu.js";
-import { resourceLimits, type WebGLContext3DLimits } from "./limits.js";
+import { Allocations, resourceLimits, type WebGLContext3DLimits } from "./limits.js";
 import { seedTarget, targetFramebuffer } from "./multisample.js";
 import {
   allocateProgram,
@@ -99,29 +99,15 @@ export class WebGLContext3D implements Context3D {
   samplerFormats = true;
   profile: Profile = "baseline";
   /** @internal */
+  readonly allocated = new Allocations();
+  /** @internal */
   readonly buffers = new Map<Buffer3D, BufferState>();
-  /** @internal */
-  vertexBuffers = 0;
-  /** @internal */
-  bufferBytes = 0;
-  /** @internal */
-  vertexBufferBytes = 0;
   /** @internal */
   readonly programs = new Map<Program3D, ProgramState>();
   /** @internal */
   readonly textures = new Map<Texture3D, TextureState>();
   /** @internal */
-  readonly textureCounts = new Float64Array(3);
-  /** @internal */
-  readonly textureQuotaBytes = new Float64Array(3);
-  /** @internal */
   readonly textureOwners = new WeakSet<Texture3D>();
-  /** @internal */
-  textureBytes = 0;
-  /** @internal */
-  targetDepthBytes = 0;
-  /** @internal */
-  targetColorBytes = 0;
   /** @internal */
   copy2D: CopyProgram | null = null;
   /** @internal */

@@ -223,15 +223,22 @@ export function allocateBuffer(
   range(1, count - 1, ctx.ignoreResourceLimits ? 0x7fffffff : countLimitPerBuffer);
   range(0, stride, ctx.ignoreResourceLimits ? 0x7fffffff : 64);
   const countLimit = stride === 0 ? ctx.limits.maxIndexBuffers : ctx.limits.maxVertexBuffers;
-  const used = stride === 0 ? ctx.buffers.size - ctx.vertexBuffers : ctx.vertexBuffers;
+  const used =
+    stride === 0 ? ctx.buffers.size - ctx.allocated.vertexBuffers : ctx.allocated.vertexBuffers;
   if (ctx.buffers.size >= ctx.limits.maxBuffers || used >= countLimit) {
     throw new Context3DError("limit", "Context3D experiment: buffer limit");
   }
 
   const bytes = count * (stride === 0 ? 2 : stride * 4);
-  const usedBytes = stride === 0 ? ctx.bufferBytes - ctx.vertexBufferBytes : ctx.vertexBufferBytes;
+  const usedBytes =
+    stride === 0
+      ? ctx.allocated.bufferBytes - ctx.allocated.vertexBufferBytes
+      : ctx.allocated.vertexBufferBytes;
   const byteLimit = stride === 0 ? ctx.limits.maxIndexBufferBytes : ctx.limits.maxVertexBufferBytes;
-  if (ctx.bufferBytes + bytes > ctx.limits.maxBufferBytes || usedBytes + bytes > byteLimit) {
+  if (
+    ctx.allocated.bufferBytes + bytes > ctx.limits.maxBufferBytes ||
+    usedBytes + bytes > byteLimit
+  ) {
     throw new Context3DError("limit", "Context3D experiment: buffer memory limit");
   }
 
@@ -325,10 +332,10 @@ export function allocateBuffer(
         ctx.indexBuffer = null;
       }
       gl.deleteBuffer(handle);
-      ctx.bufferBytes -= bytes;
+      ctx.allocated.bufferBytes -= bytes;
       if (stride !== 0) {
-        ctx.vertexBuffers--;
-        ctx.vertexBufferBytes -= bytes;
+        ctx.allocated.vertexBuffers--;
+        ctx.allocated.vertexBufferBytes -= bytes;
       }
       state.wide = null;
       state.indices = null;
@@ -346,9 +353,9 @@ export function allocateBuffer(
   };
   ctx.buffers.set(buffer, state);
   if (stride !== 0) {
-    ctx.vertexBuffers++;
-    ctx.vertexBufferBytes += bytes;
+    ctx.allocated.vertexBuffers++;
+    ctx.allocated.vertexBufferBytes += bytes;
   }
-  ctx.bufferBytes += bytes;
+  ctx.allocated.bufferBytes += bytes;
   return buffer;
 }

@@ -78,7 +78,7 @@ export function selectRenderTarget(
       );
       if (singleDepth && !depthBuffer) {
         if (
-          ctx.targetDepthBytes + texture.width * texture.height * 4 >
+          ctx.allocated.targetDepthBytes + texture.width * texture.height * 4 >
           ctx.limits.maxTargetDepthBytes
         ) {
           throw new Context3DError("limit", "Context3D experiment: target depth memory limit");
@@ -144,7 +144,7 @@ export function selectRenderTarget(
     }
 
     if (depthBuffer && !state.depthBuffer) {
-      ctx.targetDepthBytes += texture.width * texture.height * 4;
+      ctx.allocated.targetDepthBytes += texture.width * texture.height * 4;
       gl.disable(gl.SCISSOR_TEST);
       gl.depthMask(true);
       gl.clearDepth(1);
