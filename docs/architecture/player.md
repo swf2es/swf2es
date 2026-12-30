@@ -68,6 +68,8 @@ and the player's paths in this document are relative to it:
   After `pnpm build`, run `node tests/player/game-input.ts` to compare a
   controller's values in a SWF with the buttons the browser reports. The
   page also offers the SWF for download.
+- `urls.ts` resolves the URLs that SWFs ask for as Flash does, reads and
+  adds to their queries, and tells the sandbox a URL puts a SWF in.
 - `printing.ts` captures each `PrintJob.addPage` from the renderer. The
   [AVM1 print actions](../avm1.md#printing) share the same renderer and
   dialog. The browser and desktop player offer one virtual printer, initially A4

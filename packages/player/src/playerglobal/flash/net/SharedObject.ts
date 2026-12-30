@@ -23,8 +23,8 @@
 // key cannot misfire.
 import { avm2 } from "@swf2es/runtime";
 import { AMF3_KEY, sharedObjectPath } from "../../../hosts.js";
-import { loadedSandbox } from "../../../scripting/loads.js";
 import type { Scripting } from "../../../scripting.js";
+import { loadedSandbox } from "../../../urls.js";
 import * as amf0 from "./amf0.js";
 
 type AsObject = avm2.AsObject;

@@ -13,7 +13,7 @@ import {
   type FetchResult,
   platformCapabilities,
 } from "../../../../packages/player/dist/hosts.js";
-import { resolve } from "../../../../packages/player/dist/scripting/loads.js";
+import { resolve } from "../../../../packages/player/dist/urls.js";
 import { flashAssembler, script } from "../../../avm1-script.ts";
 import * as w from "../../../swf-writer.ts";
 import { actions, files, frames, movie, play, playSwf, take } from "./network.ts";
