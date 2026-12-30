@@ -1,4 +1,4 @@
-// GL's names for Stage3D's depth, blend and stencil states, and what a face's stencil test is set to.
+// GL's names for Stage3D's depth, blend and stencil states, and what a face's stencil test is.
 
 import type { CompareMode, StencilAction } from "../backend.js";
 

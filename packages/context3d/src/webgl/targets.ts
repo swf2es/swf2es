@@ -1,5 +1,5 @@
-// The texture draws go to: chosen, with the framebuffers and depth it needs, and made whole again as
-// drawing into it ends, resolved and its smaller levels made.
+// The texture draws go to: chosen, with the framebuffers and depth it needs, and made whole again
+// as drawing into it ends, resolved and its smaller levels made.
 
 import { compressedFormat, type Texture3D, type TextureFormat } from "../backend.js";
 import { Context3DError } from "../errors.js";

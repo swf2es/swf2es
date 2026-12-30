@@ -73,7 +73,7 @@ export function prepareMultisample(
   }
 }
 
-/** The storage itself: what the texture has at as many samples, given depth if it lacks it, or new. */
+/** The storage itself: new, or what the texture has at as many samples, given depth if it has none. */
 function allocateMultisample(
   ctx: WebGLContext3D,
   texture: Texture3D,

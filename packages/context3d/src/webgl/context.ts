@@ -174,7 +174,7 @@ export class WebGLContext3D implements Context3D {
   readonly outputFaces = new Uint8Array(3);
   /** @internal */
   outputsChanged = false;
-  /** @internal Whether any of outputs is bound, so that a draw alone into its target looks at none. */
+  /** @internal Whether any of outputs is bound: a draw into its target alone looks at none. */
   outputsBound = false;
 
   // What draws read, and what of it GL has already.
@@ -322,8 +322,7 @@ export class WebGLContext3D implements Context3D {
     );
   }
 
-  /** Temporary attachments and separate READ/DRAW bindings bypass the hot target cache. */
-  /** @internal */
+  /** @internal Temporary attachments and separate READ/DRAW bindings bypass the target cache. */
   bindFramebuffer(target: number, framebuffer: WebGLFramebuffer | null): void {
     this.drawState.forget();
     this.gl.bindFramebuffer(target, framebuffer);
