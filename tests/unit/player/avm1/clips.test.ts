@@ -131,3 +131,34 @@ for (const version of [6, 8, 10]) {
     ]);
   });
 }
+
+test("a duplicate has what a script drew, and nothing else a script gave", async () => {
+  const field = w.editText(5, "tag", 2000, 400);
+  const holder = w.sprite(6, 1, [
+    w.place({ depth: 1, character: 5, name: "field" }),
+    w.showFrame(),
+    w.end(),
+  ]);
+  const source = `
+    c.field.text = "set"; c.field.textColor = 255; c.field._x = 7; c.field.border = true;
+    c.lineStyle(4, 0); c.moveTo(0, 0); c.lineTo(300, 30);
+    c.createEmptyMovieClip("made", 1); c.kept = 5; c._visible = false; c.blendMode = "invert";
+    c.duplicateMovieClip("d", 1);
+    trace([d.field.text, d.field.textColor, d.field._x, d.field.border, d._width].join(" "));
+    trace([d.made, d.kept, d._visible, d.blendMode].join(" "));
+    d.lineTo(400, 30); trace(d._width + " " + c._width);
+    f.text = "set"; f._x = 7; f._alpha = 50; f.type = "dynamic"; f.setTextFormat(new TextFormat("_sans", 30));
+    duplicateMovieClip(f, "g", 40000);
+    trace([g.text, g._x, g._alpha, g.type, g.getTextFormat().size].join(" "));`;
+  const place = [
+    w.place({ depth: 1, character: 6, name: "c" }),
+    w.place({ depth: 2, character: 5, name: "f" }),
+  ];
+  const played = await playSwf(frames(8, [[field, holder, ...place, actions(source, 8)]]));
+  assert.deepEqual(take(played), [
+    "tag 0 0 false 304",
+    "undefined undefined true normal",
+    "404 304",
+    "tag 7 50 input 12",
+  ]);
+});

@@ -1602,6 +1602,13 @@ the corpus, where it is not what Ruffle does:
   or a static text, which have no object, it gives the clip it is called
   on, as `getInstanceAtDepth` does; of a font, a sound or data too, which
   take the depth and show nothing (Flash Player 32).
+- A duplicate is of the character, not of what scripts made of it: it has
+  what a script drew in the clip, lines and an open fill going on in each,
+  but no clip or field a script made there, nor a variable, `_visible`,
+  `enabled`, `blendMode`, `filters` or `scrollRect` it set. A text field
+  duplicated, alone or in its clip, is as its tag has it, whatever text,
+  format or colours it was given, but for the matrix and the colour
+  transform of the one duplicated itself (Flash Player 32).
 - `onConstruct` runs for the timeline's clips too, one MovieClip's
   prototype has also for those of no class and no clip actions, but not
   for a level's root; a SWF 5's clips have none, and take no class,
@@ -3089,8 +3096,7 @@ AVM1, so nothing is expected from it.
   `_global.TextField`, `Button` or `MovieClip` gives a placed object its
   prototype, but its constructor is not called for it, as Flash Player 32
   calls it.
-- **Display.** `duplicateMovieClip` copies no text field's properties.
-  AVM1 does not expose `Stage.displayState`, nor MovieClip's
+- **Display.** AVM1 does not expose `Stage.displayState`, nor MovieClip's
   undocumented `beginMeshFill`. What a clip reads of a matrix it got
   whole differs in small ways: the angle Flash works out is up to 0.0004
   degrees from the true one, which is what is read here; and a main
