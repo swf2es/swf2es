@@ -1,52 +1,19 @@
 // The references by which types are named (ClassRef and VectorRef, in
-// traits.ts), and the classes they stand for: the class of one, found the
-// first time it is asked for; the one that stands for a class at hand; and
-// the one a name after `is` or `as` tests against.
+// traits.ts): the one that stands for a class at hand, and the one a name
+// after `is` or `as` tests against. The class of one is Runtime.resolve's.
 
-import type { Abc, AsObject, TypeRef, Value } from "./descriptors.js";
+import type { Abc, AsObject, TypeRef } from "./descriptors.js";
 import { findDefinition } from "./domain.js";
 import {
   type Multiname,
   NS_Public,
   namespace,
   publicNs,
-  qname,
   type TestType,
   TypeName,
 } from "./names.js";
 import type { Runtime } from "./runtime.js";
 import { ClassRef, VectorRef } from "./traits.js";
-
-/** The class `ref` names, which has none yet (Runtime.resolve), kept on it once it can be. */
-export function resolveRef(rt: Runtime, ref: ClassRef | VectorRef): AsObject {
-  if (ref instanceof VectorRef) {
-    const vector = rt.resolve(rt.cls(namespace(NS_Public, "__AS3__.vec"), "Vector"));
-    ref.cls = rt.applyType(vector, [ref.param === null ? null : rt.classOf(ref.param)]);
-    return ref.cls;
-  }
-
-  // Its name as a type, as avmplus finds traits (see findScript).
-  const mn = qname(ref.ns, ref.name);
-  mn.domain = ref.domain === rt.root ? null : ref.domain;
-  const script = rt.findScript(mn, true);
-  if (!script) {
-    throw rt.error("ReferenceError", 1065, mn.errorName);
-  }
-
-  let cls: Value = rt.getProperty(rt.initScript(script), mn);
-  if (cls === null || cls === undefined || !cls.$it) {
-    cls = rt.defining.get(ref.ns.uri ? `${ref.ns.uri}::${ref.name}` : ref.name);
-    if (!cls) {
-      throw rt.error("ReferenceError", 1065, mn.errorName);
-    }
-
-    // Not kept: the class is not yet where its name will find it.
-    return cls;
-  }
-
-  ref.cls = cls;
-  return cls;
-}
 
 const BUILTIN_REFS = new Set(["int", "uint", "Number", "float", "String", "Boolean", "Object"]);
 

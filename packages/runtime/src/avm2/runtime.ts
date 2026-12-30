@@ -175,7 +175,7 @@ import {
   untypedSetKey,
   VectorRef,
 } from "./traits.js";
-import { bindTestType, refOf, resolveRef } from "./type-refs.js";
+import { bindTestType, refOf } from "./type-refs.js";
 
 export { NOT_FOUND } from "./descriptors.js";
 
@@ -3054,12 +3054,36 @@ export class Runtime {
     return this.resolve(ref);
   }
 
+  /**
+   * The class `ref` names. Whole, though all but its first lines run once a
+   * reference: with them imported from another module, `is` was 2–3% slower.
+   */
   resolve(ref: ClassRef | VectorRef): AsObject {
     if (ref.cls) {
       return ref.cls;
     }
 
-    return resolveRef(this, ref);
+    if (ref instanceof VectorRef) {
+      const vector = this.resolve(this.cls(namespace(NS_Public, "__AS3__.vec"), "Vector"));
+      ref.cls = this.applyType(vector, [ref.param === null ? null : this.classOf(ref.param)]);
+      return ref.cls;
+    }
+
+    const mn = qname(ref.ns, ref.name);
+    mn.domain = ref.domain === this.root ? null : ref.domain;
+    let cls = this.typeNamed(mn);
+    if (cls === null || cls === undefined || !cls.$it) {
+      cls = this.defining.get(ref.ns.uri ? `${ref.ns.uri}::${ref.name}` : ref.name);
+      if (!cls) {
+        throw this.error("ReferenceError", 1065, mn.errorName);
+      }
+
+      // Not kept: the class is not yet where its name will find it.
+      return cls;
+    }
+
+    ref.cls = cls;
+    return cls;
   }
 
   /** See classNamed in definitions.ts. */
@@ -3112,6 +3136,16 @@ export class Runtime {
     const cls = this.getProperty(this.findDef(mn), mn);
     mn.cls = cls;
     return cls;
+  }
+
+  /** The class `mn` names as a type, as avmplus finds traits (see findScript). */
+  private typeNamed(mn: Multiname): Value {
+    const script = this.findScript(mn, true);
+    if (!script) {
+      throw this.error("ReferenceError", 1065, mn.errorName);
+    }
+
+    return this.getProperty(this.initScript(script), mn);
   }
 
   /** See refOf in type-refs.ts. */

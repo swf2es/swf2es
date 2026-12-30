@@ -22,7 +22,8 @@ layout model (`Traits`, the binding kinds, the class and Vector references);
 chain; `modules.ts`, the modules loaded into them and which module's code
 a stack is in; `definitions.ts`, definitions by qualified name, as a host
 and `ApplicationDomain.getDefinition` look them up; `type-refs.ts`, the
-class a compiled module's type reference stands for; `scopes.ts`, which
+type reference that stands for a class, and what `is` and `as` test
+against by a name; `scopes.ts`, which
 object of a captured scope chain has a name (`Runtime.findProperty`);
 `method-factories.ts`, the natives and the methods with no generated body
 as a module binds them, and the methods of a class or a script installed;
