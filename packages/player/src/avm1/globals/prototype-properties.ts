@@ -1,11 +1,11 @@
 // The properties the prototypes of MovieClip, Button and TextField give the
 // display objects of their classes: `blendMode`, `cacheAsBitmap`,
-// `tabIndex`, and a clip's own `opaqueBackground` and `scrollRect`, as
+// `scale9Grid`, `tabIndex`, and a clip's own `opaqueBackground` and `scrollRect`, as
 // Ruffle's (https://github.com/ruffle-rs/ruffle)
 // core/src/avm1/globals/movie_clip.rs and button.rs have them: MIT OR
 // Apache-2.0, Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors.
 import { avm1 } from "@swf2es/runtime";
-import type { DisplayObject } from "../../display/display.js";
+import { CONTENT, type DisplayObject } from "../../display/display.js";
 import type { Rect } from "../../display/geometry.js";
 import { cached } from "../../display/shapeobject.js";
 import { clipOf, type Movie, nativeOf } from "../clip-native.js";
@@ -144,7 +144,7 @@ export function tabIndexProperty(
   });
 }
 
-/** A Rectangle's properties, in the order `scrollRect` reads them. */
+/** A Rectangle's properties, in the order `scrollRect` and `scale9Grid` read them. */
 const RECT_NAMES = ["x", "y", "width", "height"];
 
 /**
@@ -165,9 +165,7 @@ export function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.
       return undefined;
     }
 
-    const values = [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin].map((n) => n | 0);
-    const made = makeGeom(realm.running, "Rectangle", values, version);
-    return made instanceof avm1.Avm1Object ? made : undefined;
+    return rectangle(realm, r, version);
   });
   p.set = realm.method((self, args, version) => {
     const clip = clipOf(self);
@@ -189,6 +187,45 @@ export function scrollRectProperty(realm: avm1.Realm, movie: Movie, proto: avm1.
     movie.scrollsSet.add(clip);
     return undefined;
   });
+}
+
+/**
+ * A clip's or a button's `scale9Grid` on `proto`, of `flags`, the one its
+ * DefineScalingGrid gave it by default, read cut to whole pixels: a new
+ * Rectangle each time. Set, it is what `scrollRect` would keep; what is no
+ * rectangle, or one with a negative side, takes it away, and either is a
+ * touch (Flash Player 32).
+ */
+export function scale9GridProperty(
+  realm: avm1.Realm,
+  proto: avm1.Avm1Object,
+  flags: number,
+  targetOf: (self: avm1.Avm1Object) => DisplayObject | null,
+  host: SwfHost,
+): void {
+  const p = proto.add("scale9Grid", undefined, flags);
+  p.get = realm.method((self, _, version) => {
+    const grid = targetOf(self)?.scale9Grid;
+    return grid ? rectangle(realm, grid, version) : undefined;
+  });
+  p.set = realm.method((self, args, version) => {
+    const d = targetOf(self);
+    if (d !== null) {
+      touchFrom9(host, d);
+      const grid = rectOf(args[0], version);
+      d.scale9Grid = grid === null || grid.xMax < grid.xMin || grid.yMax < grid.yMin ? null : grid;
+      d.invalidate(CONTENT);
+    }
+
+    return undefined;
+  });
+}
+
+/** `r`, each side cut to whole pixels, as a new flash.geom.Rectangle. */
+function rectangle(realm: avm1.Realm, r: Rect, version: number): Value {
+  const values = [r.xMin, r.yMin, r.xMax - r.xMin, r.yMax - r.yMin].map((n) => n | 0);
+  const made = makeGeom(realm.running, "Rectangle", values, version);
+  return made instanceof avm1.Avm1Object ? made : undefined;
 }
 
 /** An object's own x, y, width and height as `scrollRect` keeps them; null for anything without the four. */

@@ -8,6 +8,7 @@ import type { FileHost } from "../files.js";
 import type {
   AllowNetworking,
   CaptureHost,
+  ClipboardHost,
   Drawer,
   ExternalInterfaceHost,
   FetchHost,
@@ -68,6 +69,8 @@ export interface Avm1Options extends RepeatOptions {
   audio?: AudioHost | null;
   /** Device text measurement and rendering. The browser uses its canvas by default. */
   deviceFonts?: DeviceFontProvider;
+  /** Where System.setClipboard's text goes: the browser's clipboard by default, null for none. */
+  clipboard?: ClipboardHost | null;
   /** Without a host, Camera.get() and Microphone.get() return null. */
   capture?: CaptureHost | null;
   /** A movie loaded by AS3 shares its player's device list. */

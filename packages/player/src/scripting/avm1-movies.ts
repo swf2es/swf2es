@@ -142,6 +142,7 @@ export class Avm1Movies {
       deviceFonts: s.deviceFonts,
       mixer: sharedMixerOf(s),
       captureSession: s.captureSession,
+      clipboard: s.clipboard,
       quality: s,
       shownOn: s,
       drawing: s,

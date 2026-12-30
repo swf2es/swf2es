@@ -157,6 +157,8 @@ export interface TimelineActions {
   skipped(clip: MovieClip, first: number, last: number): void;
   actions(clip: MovieClip, tag: number): void;
   occupied(depth: number): void;
+  /** A rewind kept `display`, which record `place` of `places` has placed again as it does any. */
+  rewound(display: DisplayObject, places: Places, place: number): void;
   /**
    * Whether `display`, about to be removed, stays until the next frame at
    * a depth below the timeline's, as Flash keeps a clip with an unload

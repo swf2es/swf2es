@@ -14,10 +14,11 @@ import {
   TextObject,
   VideoObject,
 } from "../display/display.js";
+import type { Places } from "../display/places.js";
 import type { Library } from "../display/timeline.js";
 import type { Avm1 } from "./avm1.js";
 import type { Builtins } from "./builtins.js";
-import { ClipNative } from "./clip-native.js";
+import { ClipNative, NO_SCROLL, nativeOf } from "./clip-native.js";
 import { constructBlocks } from "./clips.js";
 import { ON_CONSTRUCT } from "./handlers.js";
 import { BLOCK, CONSTRUCT, CONSTRUCTION, HALT, INITIALIZE, Queued } from "./queue.js";
@@ -172,6 +173,31 @@ export class Faces {
       (version > 5 && movie.handlers.has(d, ON_CONSTRUCT))
     ) {
       movie.queue.enqueue(CONSTRUCT, new Queued(CONSTRUCTION, d));
+    }
+  }
+
+  /**
+   * A rewind kept `d`, which record `place` of `places` has placed again.
+   * Before SWF 9 it loses what a script gave it of what Flash Player 8
+   * brought, though a script has moved it and its matrix and colours stay:
+   * its blend mode, filters, cacheAsBitmap and opaque background are the
+   * place's, and a scrollRect goes (Flash Player 32).
+   */
+  rewound(d: DisplayObject, places: Places, place: number): void {
+    const { movie } = this;
+    const native = nativeOf(d);
+    if (native === null || movie.swfOf(d).version >= 9) {
+      return;
+    }
+
+    if (d.transformed) {
+      d.applyRare(places, place, false);
+    }
+
+    native.scrollRect = NO_SCROLL;
+    if (d.scrollRect !== null) {
+      d.scrollRect = null;
+      movie.scrollsSet.add(d);
     }
   }
 

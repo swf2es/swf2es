@@ -12,7 +12,7 @@ type Value = avm2.Value;
 export const TEXT = "air:text";
 export const HTML = "air:html";
 
-export class Clipboard {
+export class Clipboard implements ClipboardHost {
   /**
    * What it holds, by native name: "air:text", "air:html", "air:rtf" and
    * "air:url", and a script's own formats as "air:reference:" and
@@ -97,6 +97,12 @@ export class Clipboard {
     this.contents.clear();
     this.handlers.clear();
     this.version++;
+  }
+
+  /** What an AVM1 movie the player holds writes, in a user's event: held here as a paste of it is. */
+  write(data: ClipboardText): void {
+    this.receive(data);
+    this.host?.write(data);
   }
 
   /**
