@@ -1,11 +1,14 @@
-// The texels of BitmapData's textures on the GPU, whose newest pixels may be there alone: read back,
-// cleared and copied in place. The backend keeps these calls to a live context and uploads what the
-// registry holds waiting first.
+// The texels of BitmapData's textures on the GPU, whose newest pixels may be there alone: read
+// back, cleared and copied in place. The backend keeps these calls to a live context and uploads
+// what the registry holds waiting first.
 import type { GlState } from "@swf2es/context3d/device";
 import type { GpuTextures } from "./gpu-textures.js";
 import type { TargetPool } from "./targets.js";
 
-/** Reads, fills and copies of the registry's textures (GpuTextures), by their ids, through framebuffers onto them. */
+/**
+ * Reads, fills and copies of the registry's textures (GpuTextures), by their
+ * ids, through framebuffers onto them.
+ */
 export class TexturePixels {
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -100,27 +103,6 @@ export class TexturePixels {
       return false;
     }
 
-    this.clearRect(framebuffer, x, y, width, height, pixel);
-    return true;
-  }
-
-  /** A texture of one colour, `width` by `height`, made: cleared to it (GpuTextures' uploadTextures). */
-  readonly clearTexture = (id: number, width: number, height: number, pixel: number) => {
-    const framebuffer = this.gpu.framebuffer(id);
-    if (framebuffer) {
-      this.clearRect(framebuffer, 0, 0, width, height, pixel);
-    }
-  };
-
-  /** `width` by `height` texels at (x, y) of `framebuffer` cleared to `pixel`, premultiplied ARGB, exactly. */
-  private clearRect(
-    framebuffer: WebGLFramebuffer,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    pixel: number,
-  ): void {
     const gl = this.gl;
     this.state.bindFramebuffer(framebuffer);
     this.state.colorMask(15);
@@ -133,7 +115,13 @@ export class TexturePixels {
     );
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.state.scissor(null);
+    return true;
   }
+
+  /** A texture of one colour made, cleared to it whole (GpuTextures' uploadTextures). */
+  readonly clearTexture = (id: number, width: number, height: number, pixel: number) => {
+    this.fillTexture(id, 0, 0, width, height, pixel);
+  };
 
   /**
    * Texture `from`'s `width` by `height` texels at (x, y) copied to (dx, dy)
@@ -173,7 +161,10 @@ export class TexturePixels {
     return true;
   }
 
-  /** `width` by `height` texels at (x, y) of `from` blitted to (dx, dy) of `to`, the state cache's binding `to` after. */
+  /**
+   * `width` by `height` texels at (x, y) of `from` blitted to (dx, dy) of
+   * `to`, which is bound after, as the state cache has it.
+   */
   blit(
     from: WebGLFramebuffer,
     x: number,

@@ -1,5 +1,5 @@
-// What BitmapData.draw drew on the GPU composited over the store's texture there, to the byte as the
-// player composites it on the CPU: nothing is read back.
+// What BitmapData.draw drew on the GPU composited over the store's texture there, to the byte as
+// the player composites it on the CPU: nothing is read back.
 import { type GlState, linkProgram } from "@swf2es/context3d/device";
 import type { Tint } from "../backend.js";
 import {
@@ -252,7 +252,10 @@ export class StoreCompositor {
     this.pool.giveLayer(below);
   }
 
-  /** compositeOver's program for `mode`: linked ahead, its link finished now if not yet, or linked now. */
+  /**
+   * compositeOver's program for `mode`: linked ahead, its link finished now
+   * if not yet, or linked now.
+   */
   private overProgramFor(mode: number): OverProgram {
     if (mode > LAYER) {
       if (!this.blendProgram && !this.programs.take("blend")) {
