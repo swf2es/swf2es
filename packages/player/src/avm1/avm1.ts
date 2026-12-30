@@ -7,7 +7,7 @@
 // whether an object is off the display list, and the movie's start and end.
 
 import type { Codegen } from "@swf2es/codegen";
-import { isAs3, type Swf } from "@swf2es/format";
+import { isAs3, type Rect, type Swf } from "@swf2es/format";
 import { avm1 } from "@swf2es/runtime";
 import type { BitmapStore } from "../bitmap/bitmap.js";
 import { decodeAtUse, imageDecoder } from "../bitmap/images.js";
@@ -25,6 +25,8 @@ import {
 import type { Library } from "../display/timeline.js";
 import { browserFileHost, type FileHost } from "../files.js";
 import {
+  browserClipboard,
+  type ClipboardHost,
   type Drawer,
   defaultStorage,
   type PlatformCapabilities,
@@ -62,7 +64,7 @@ import { Remoting } from "./globals/NetConnection.js";
 import { Avm1Printing } from "./globals/PrintJob.js";
 import type { FocusState } from "./globals/Selection.js";
 import { OpenObjects } from "./globals/SharedObject.js";
-import { ownStage, type StageHost } from "./globals/Stage.js";
+import type { StageHost } from "./globals/Stage.js";
 import type { SystemSettings } from "./globals/System.js";
 import type { TextSettings } from "./globals/TextRenderer.js";
 import { documentText } from "./globals/XML.js";
@@ -75,6 +77,7 @@ import { Avm1Input } from "./input.js";
 import { Levels } from "./levels.js";
 import { MovieLoads } from "./loads.js";
 import { LocalMessages } from "./local-messages.js";
+import { MainStage } from "./main-stage.js";
 import { menuFor, type ShownMenu } from "./menu.js";
 import { Avm1Net, textFor } from "./net.js";
 import type { Avm1Options } from "./options.js";
@@ -193,6 +196,14 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   /** The stage it plays on, which each set's Stage tells of, once the SWF is attached. */
   private stage: StageHost | null = null;
+  /** That of a movie that plays by itself, for the host to lay out. */
+  mainStage: MainStage | null = null;
+  /**
+   * Told of each SWF or image a load brought, as it takes its clip's place:
+   * its frame in twips, the SWF, null for an image, and whether the place is
+   * the main one's, level 0. The player's, for a movie that plays by itself.
+   */
+  loadCame: ((frame: Rect, swf: Swf | null, main: boolean) => void) | null = null;
   /** What keeps the stage's quality: the AS3 player that loaded the movie, or the movie's own. */
   private readonly stageQuality: StageQuality;
   private readonly sharedStage: ShownOn | null;
@@ -226,6 +237,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   readonly media: Avm1Sounds;
   readonly capture: Avm1Capture;
   readonly deviceFonts?: DeviceFontProvider;
+  private readonly clipboard: ClipboardHost | null;
 
   /** What System.capabilities and `$version` report. */
   readonly platform: PlatformCapabilities;
@@ -270,6 +282,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       options.loadPolicyFile ?? null,
     );
     this.deviceFonts = options.deviceFonts;
+    this.clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
     this.audio = options.audio === undefined ? browserAudioHost() : options.audio;
     const decode = imageDecoder(options);
     this.imagesAtUse = decode === decodeAtUse;
@@ -329,6 +342,24 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
 
   set quality(quality: string) {
     this.stageQuality.quality = quality;
+  }
+
+  /**
+   * System.setClipboard: only while a user's event is handled, as AS3's,
+   * though with no error. Flash Player 32's projector writes it whenever it
+   * is asked to; its plug-in, on a page, needed the user since 10.
+   */
+  setClipboard(text: string): void {
+    if (!this.printing.gesturing) {
+      return;
+    }
+
+    // A host that throws must not take the key or press's handling with it.
+    try {
+      this.clipboard?.write({ text });
+    } catch {
+      // The system's clipboard keeps what it had.
+    }
   }
 
   /** The host's renderer for BitmapData.draw and printing. */
@@ -395,10 +426,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     root: MovieClip,
     size = swf.header.fileLength,
     frameRate = swf.frameRate,
-    stage: StageHost = ownStage({
-      stageWidth: Math.round((swf.frameSize.xMax - swf.frameSize.xMin) / 20),
-      stageHeight: Math.round((swf.frameSize.yMax - swf.frameSize.yMin) / 20),
-    }),
+    stage: StageHost | null = null,
     standalone = true,
   ): void {
     this.movieRoot = root;
@@ -425,7 +453,16 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     main.root = root;
     readRootFrames(swf, main);
 
-    this.stage = stage;
+    if (stage === null) {
+      const { xMin, xMax, yMin, yMax } = swf.frameSize;
+      this.mainStage = new MainStage(
+        Math.round((xMax - xMin) / 20),
+        Math.round((yMax - yMin) / 20),
+        () => this.stageResized(),
+      );
+    }
+
+    this.stage = stage ?? this.mainStage;
     this.adopt(main);
     this.faces.made(root);
     const face = root.avm1;
@@ -443,7 +480,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     }
   }
 
-  /** Level 0 shows `swf` now, the main one, whose version and size the movie gives; the frame rate stays the first's. */
+  /** Level 0 shows `swf` now, the main one, whose version and size the movie gives. */
   replaceMain(swf: Avm1Swf): void {
     this.main = swf;
     if (swf.library !== null) {
@@ -483,6 +520,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
       skipped: (clip, first, last) => events.skipped(clip, first, last),
       actions: (clip, tag) => events.queueTag(clip, tag),
       occupied: (depth) => this.host.trace(`Warning: Failed to place object at depth ${depth}.`),
+      rewound: (display, places, place) => faces.rewound(display, places, place),
       keeps: (display) => this.removals.keeps(display),
     };
     library.removing = (display) => this.removals.removing(display);
@@ -730,7 +768,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
   }
 
   /** createEmptyMovieClip (clips.ts). */
-  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject {
+  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject | null {
     return this.scriptClips.createEmptyMovieClip(parent, instance, depth);
   }
 
@@ -740,7 +778,7 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     instance: string,
     depth: number,
     rect: [number, number, number, number],
-  ): DisplayObject {
+  ): DisplayObject | null {
     return this.scriptClips.createTextField(parent, instance, depth, rect);
   }
 
@@ -776,11 +814,11 @@ export class Avm1 implements Movie, FocusState, BitmapHost, BindingHost {
     return character.late || character.pixels ? symbolStore(character, true) : null;
   }
 
-  /** attachBitmap: `store` shown in `parent` at AVM1 depth `depth`, as a bitmap with no AVM1 object of its own. */
+  /** attachBitmap: `store` shown in `parent` at AVM1 depth `depth` (clips.ts). */
   attachBitmap(parent: MovieClip, store: BitmapStore, depth: number, smoothing: boolean): void {
     const bitmap = new BitmapObject(store);
     bitmap.smoothing = smoothing;
-    parent.placeAtDepth(bitmap, (depth + DEPTH_BIAS) | 0);
+    this.scriptClips.placeBitmap(parent, bitmap, (depth + DEPTH_BIAS) | 0);
   }
 
   /** The stage a clip is on, which flash.geom.Transform measures to. */

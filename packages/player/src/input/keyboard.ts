@@ -144,6 +144,7 @@ export function setFocus(s: Scripting, next: DisplayObject | null, highlight = f
   for (const d of [previous, next]) {
     if (d instanceof TextObject) {
       d.focused = d === next;
+      d.airSelection = s.air;
       d.invalidate(CONTENT);
     }
   }

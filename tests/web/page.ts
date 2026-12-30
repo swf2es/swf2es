@@ -1208,10 +1208,10 @@ document.addEventListener("copy", (e) => {
 });
 
 /** The clipboard SWF in an element of its own, and a textarea of the page's beside it: where each is. */
-async function clipboardPlayer() {
+async function clipboardPlayer(src = "/web-test/clipboard.swf") {
   const p = await newPlayer();
   p.id = "clip";
-  p.setAttribute("src", "/web-test/clipboard.swf");
+  p.setAttribute("src", src);
   p.setAttribute("allowscriptaccess", "always");
   document.body.append(p);
   const seed = document.createElement("textarea");
@@ -1255,6 +1255,7 @@ function clipState() {
 
 function clipDestroy() {
   element("clip").destroy();
+  element("clip").remove();
   document.getElementById("seed")?.remove();
   return true;
 }

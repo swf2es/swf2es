@@ -169,6 +169,7 @@ export {
   fileAttributes,
   isAs3,
   isSwf,
+  ownBackground,
   type Rect,
   readSwf,
   readSwfHeader,

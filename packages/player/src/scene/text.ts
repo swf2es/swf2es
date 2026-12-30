@@ -8,7 +8,7 @@ import type { StaticTextObject, TextObject } from "../display/display.js";
 import type { shapeLayers } from "../display/shapes.js";
 import { same } from "../display/value-lists.js";
 import { type DeviceItem, deviceMetrics } from "../text/fonts.js";
-import { GUTTER, type LaidChar, shownLines, type TextLayout } from "../text/layout.js";
+import { GUTTER, type LaidChar, type Line, shownLines, type TextLayout } from "../text/layout.js";
 import { plainText } from "./device-glyphs.js";
 
 /**
@@ -155,9 +155,9 @@ export function glyphShape(glyph: Glyph): Parameters<typeof shapeLayers>[0] {
  * A TextField's items: its background and border; each line from the
  * first scrolled to that fits, a character of an embedded font as its
  * glyph at its size and in its colour, a run of a device font in one
- * format as one item on the line's baseline; then, focused, its selection
- * and caret. `omitted` learns what is
- * left out.
+ * format as one item on the line's baseline, what is selected in one
+ * colour over its highlight; then, focused, its caret. `omitted` learns
+ * what is left out.
  */
 export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
   const items: TextItem[] = [];
@@ -191,6 +191,11 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
   let bottom = 0;
   let right = 0;
   let left = Number.POSITIVE_INFINITY;
+  const selected = shownSelection(o);
+  if (selected) {
+    highlight(o, selected, first, last, dx, dy, items);
+  }
+
   const textFrom = items.length;
 
   for (let l = first; l <= last; l++) {
@@ -224,8 +229,14 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
 
       // A device font's character joins the run; a tab ends it, unless a password shows it as *.
       const device = !c.font && (o.displayAsPassword || o.model.text.charCodeAt(c.index) !== 9);
-      if (from >= 0 && (!device || chars[from].format !== c.format)) {
-        items.push(deviceRun(o, layout, l, chars, from, i, dx, baseline));
+      // It ends where the selection does or starts too, whose text is of another colour.
+      if (
+        from >= 0 &&
+        (!device ||
+          chars[from].format !== c.format ||
+          (selected !== null && within(chars[from], selected) !== within(c, selected)))
+      ) {
+        items.push(deviceRun(o, layout, l, chars, from, i, dx, baseline, selected));
         from = -1;
       }
 
@@ -240,13 +251,13 @@ export function fieldItems(o: TextObject, omitted: TextOmissions): TextItem[] {
           glyph: c.glyph,
           em: c.font.em,
           m: { a: s, b: 0, c: 0, d: s, tx: (dx + c.x + c.kern) / 20, ty: baseline },
-          color: 0xff000000 | c.format.color,
+          color: inked(c, selected),
         });
       }
     }
 
     if (from >= 0) {
-      items.push(deviceRun(o, layout, l, chars, from, chars.length, dx, baseline));
+      items.push(deviceRun(o, layout, l, chars, from, chars.length, dx, baseline, selected));
     }
 
     bottom = Math.max(bottom, dy + line.y + line.ascent + line.descent);
@@ -376,13 +387,111 @@ function rect(x: number, y: number, width: number, height: number, color: number
   return { kind: "rect", x, y, width, height, color: color >>> 0 };
 }
 
+/** What of a field's text is selected, [begin, end) of it, and its colours, ARGB straight. */
+interface ShownSelection {
+  begin: number;
+  end: number;
+  /** The highlight's. */
+  fill: number;
+  /** The selected text's, whatever its format's; its underline keeps that. */
+  ink: number;
+}
+
 /**
- * A focused input field's caret, a pixel wide and its line's height, in
- * the colour of the text before it, and its selection shaded under it,
- * as adl draws them.
+ * The selection a field shows: with the focus, or without it where it
+ * shows it always, one that cannot be selected by hand too, white on black
+ * and on dark grey (Flash Player 32). AIR's is black on a light blue and on
+ * a light grey: adl draws the grey, its window being hidden.
+ */
+function shownSelection(o: TextObject): ShownSelection | null {
+  if (!o.focused && !o.alwaysShowSelection) {
+    return null;
+  }
+
+  const [begin, end] = o.selection;
+  if (begin === end) {
+    return null;
+  }
+
+  return o.airSelection
+    ? { begin, end, fill: o.focused ? 0xffb5d5ff : 0xffd4d4d4, ink: 0xff000000 }
+    : { begin, end, fill: o.focused ? 0xff000000 : 0xff555555, ink: 0xffffffff };
+}
+
+/** Whether a character is selected. */
+function within(c: LaidChar, selected: ShownSelection): boolean {
+  return c.index >= selected.begin && c.index < selected.end;
+}
+
+/** The colour a character is drawn in, ARGB straight. */
+function inked(c: LaidChar, selected: ShownSelection | null): number {
+  return selected && within(c, selected) ? selected.ink : (0xff000000 | c.format.color) >>> 0;
+}
+
+/** The line that place `i` of the text is on, and how far along it, in twips in the field's text. */
+function placeOf(lines: readonly Line[], i: number): { line: number; x: number } {
+  let l = lines.findIndex((line) => i < line.end);
+  if (l < 0) {
+    l = lines.length - 1;
+  }
+
+  const c = lines[l].chars[i - lines[l].start];
+  return { line: l, x: c ? c.x : endOf(lines[l]) };
+}
+
+/** Where a line's shown characters end, those it wraps after too. */
+function endOf(line: Line): number {
+  for (let i = line.chars.length - 1; i >= 0; i--) {
+    const c = line.chars[i];
+    if (c.shown) {
+      return c.x + c.advance;
+    }
+  }
+
+  return line.x;
+}
+
+/**
+ * The highlight of the selection's lines among those shown, `first` to
+ * `last`, inside the field's gutters: each its line's height, with its
+ * leading where the selection goes on to the next (Flash Player 32).
+ */
+function highlight(
+  o: TextObject,
+  selected: ShownSelection,
+  first: number,
+  last: number,
+  dx: number,
+  dy: number,
+  items: TextItem[],
+): void {
+  const lines = o.layout.lines;
+  const from = placeOf(lines, selected.begin);
+  const to = placeOf(lines, selected.end);
+  const left = o.left + GUTTER / 20;
+  const right = o.left + o.width - GUTTER / 20;
+  const bottom = o.top + o.textClipBottom(first);
+  for (let l = Math.max(from.line, first); l <= Math.min(to.line, last); l++) {
+    const line = lines[l];
+    const a = Math.max(left, (dx + (l === from.line ? from.x : line.x)) / 20);
+    const b = Math.min(right, (dx + (l === to.line ? to.x : endOf(line))) / 20);
+    const y = (dy + line.y) / 20;
+    const height = (line.ascent + line.descent + (l < to.line ? line.leading : 0)) / 20;
+    if (b > a) {
+      items.push(rect(a, y, b - a, Math.max(0, Math.min(height, bottom - y)), selected.fill));
+    }
+  }
+}
+
+/**
+ * A focused input field's caret while its blinking shows it, a pixel wide
+ * and its line's height, in the colour of the text before it; none while
+ * it has a selection, nor in a field that is not selectable (Flash Player
+ * 32).
  */
 function caret(o: TextObject, items: TextItem[]): void {
-  if (!o.focused || !(o.type === "input" || o.selectable)) {
+  const has = o.focused && o.type === "input" && o.selectable;
+  if (!has || !o.caretShown || o.anchor !== o.caret) {
     return;
   }
 
@@ -393,57 +502,19 @@ function caret(o: TextObject, items: TextItem[]): void {
 
   const first = Math.min(Math.max(0, o.scrollV - 1), lines.length - 1);
   const last = first + shownLines(o, first) - 1;
-  const dx = o.left * 20 - o.scrollH * 20;
-  const dy = o.top * 20 - (lines[first].y - GUTTER);
-  const inner = { left: o.left + GUTTER / 20, right: o.left + o.width - GUTTER / 20 };
-  const place = (i: number) => {
-    const line = lines.find((l) => i < l.end) ?? lines[lines.length - 1];
-    const c = line.chars[i - line.start];
-    const shown = line.chars.filter((ch) => ch.shown);
-    const end = shown[shown.length - 1];
-    const x = c ? c.x : end ? end.x + end.advance : line.x;
-    return { line, x: (dx + x) / 20 };
-  };
-  const [begin, end] = o.selection;
-  if (begin < end) {
-    const from = place(begin);
-    const to = place(end);
-    const a = lines.indexOf(from.line);
-    const b = lines.indexOf(to.line);
-    for (let i = Math.max(a, first); i <= Math.min(b, last); i++) {
-      const line = lines[i];
-      const leftX = i === a ? from.x : (dx + line.x) / 20;
-      const shown = line.chars.filter((ch) => ch.shown);
-      const lastShown = shown.length > 0 ? shown[shown.length - 1] : null;
-      const rightX =
-        i === b ? to.x : (dx + (lastShown ? lastShown.x + lastShown.advance : line.x)) / 20;
-      const l = Math.max(leftX, inner.left);
-      const r = Math.min(rightX, inner.right);
-      // 0x3399ff at 0.4.
-      items.push(
-        rect(
-          l,
-          (dy + line.y) / 20,
-          Math.max(0, r - l),
-          (line.ascent + line.descent) / 20,
-          0x663399ff,
-        ),
-      );
-    }
-  }
-
-  const at = place(o.caret);
-  const index = lines.indexOf(at.line);
+  const at = placeOf(lines, o.caret);
+  const x = o.left - o.scrollH + at.x / 20;
   if (
-    o.type === "input" &&
-    index >= first &&
-    index <= last &&
-    at.x >= inner.left &&
-    at.x <= inner.right
+    at.line >= first &&
+    at.line <= last &&
+    x >= o.left + GUTTER / 20 &&
+    x <= o.left + o.width - GUTTER / 20
   ) {
+    const line = lines[at.line];
+    const y = o.top + (line.y - lines[first].y + GUTTER) / 20;
     const format = o.model.formats[Math.max(0, o.caret - 1)] ?? o.model.defaultFormat;
-    const height = Math.max(1, (at.line.ascent + at.line.descent) / 20);
-    items.push(rect(at.x, (dy + at.line.y) / 20, 1, height, 0xff000000 | format.color));
+    const height = Math.max(1, (line.ascent + line.descent) / 20);
+    items.push(rect(x, y, 1, height, 0xff000000 | format.color));
   }
 }
 
@@ -454,17 +525,33 @@ function caret(o: TextObject, items: TextItem[]): void {
  * again each frame. Kept by field, not by layout, so that a field that
  * takes new text each frame adds no entry each frame.
  */
-const deviceRuns = new WeakMap<
-  TextObject,
-  { layout: TextLayout; lines: (DeviceItem | undefined)[][] }
->();
+const deviceRuns = new WeakMap<TextObject, KeptRuns>();
 
-/** The runs kept of `o`'s lines, from the first that another layout does not share forgotten (layoutText). */
-function runsOf(o: TextObject, layout: TextLayout): (DeviceItem | undefined)[][] {
+interface KeptRuns {
+  layout: TextLayout;
+  lines: (DeviceItem | undefined)[][];
+  /** The selection they were made with, at whose ends they stop. */
+  begin: number;
+  end: number;
+  ink: number;
+}
+
+/**
+ * The runs kept of `o`'s lines: from the first that another layout does not
+ * share forgotten (layoutText), or all once another selection shows.
+ */
+function runsOf(
+  o: TextObject,
+  layout: TextLayout,
+  selected: ShownSelection | null,
+): (DeviceItem | undefined)[][] {
+  const begin = selected?.begin ?? 0;
+  const end = selected?.end ?? 0;
+  const ink = selected?.ink ?? 0;
   const kept = deviceRuns.get(o);
-  if (!kept) {
+  if (!kept || kept.begin !== begin || kept.end !== end || kept.ink !== ink) {
     const lines: (DeviceItem | undefined)[][] = [];
-    deviceRuns.set(o, { layout, lines });
+    deviceRuns.set(o, { layout, lines, begin, end, ink });
     return lines;
   }
 
@@ -498,10 +585,11 @@ function deviceRun(
   to: number,
   dx: number,
   baseline: number,
+  selected: ShownSelection | null,
 ): DeviceItem {
   const first = chars[from];
   const x = (dx + first.x) / 20;
-  const runs = runsOf(o, layout);
+  const runs = runsOf(o, layout, selected);
   let line = runs[l];
   if (!line) {
     line = [];
@@ -541,7 +629,7 @@ function deviceRun(
     size,
     bold: f.bold,
     italic: f.italic,
-    color: (0xff000000 | f.color) >>> 0,
+    color: inked(first, selected),
     letterSpacing: Number.isFinite(f.letterSpacing) ? f.letterSpacing : 0,
     ascent: metrics.ascent,
     descent: metrics.descent,

@@ -66,6 +66,11 @@ export class Avm1Printing {
     }
   }
 
+  /** Whether a user's event is being handled, in which alone scripts may print or write the clipboard. */
+  get gesturing(): boolean {
+    return this.inGesture;
+  }
+
   private available(): boolean {
     return (
       this.inGesture && !this.active && !!this.movie.drawer && canPrint() && !PrintDocument.busy

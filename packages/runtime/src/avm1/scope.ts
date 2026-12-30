@@ -285,8 +285,10 @@ export function variablePlace(
 
 /**
  * SetVariable: a path's object takes the name, the first a scope resolves
- * it to; a name without one is set where the scope chain has it, else on
- * the target's clip. `this` from SWF 5 sets the activation's `this`.
+ * it to; a name without one is set where the scope chain has it, a `with`'s
+ * object only where it takes it, not where it inherits a value (adl and
+ * Flash Player 32), else on the target's clip. `this` from SWF 5 sets the
+ * activation's `this`.
  */
 export function setVariable(cx: Variables, name: string, value: Value, version: number): void {
   if (name === "") {
@@ -319,12 +321,17 @@ export function setVariable(cx: Variables, name: string, value: Value, version: 
 
   let s = cx.scope;
   for (;;) {
-    if (s.kind === SCOPE_Target || has(s.object, name, version) || s.parent === null) {
-      set(s.object, name, value, version);
+    const { kind, object, parent } = s;
+    if (
+      kind === SCOPE_Target ||
+      parent === null ||
+      (kind === SCOPE_With ? takes(object, name, version) : has(object, name, version))
+    ) {
+      set(object, name, value, version);
       return;
     }
 
-    s = s.parent;
+    s = parent;
   }
 }
 

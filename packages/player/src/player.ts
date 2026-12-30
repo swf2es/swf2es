@@ -3,7 +3,7 @@
 // display list advance their timelines (a clip made in this frame does not
 // advance until the next); with scripts, the frame's events and scripts
 // follow, or an AVM1 SWF's actions; then the frame is drawn.
-import { backgroundColor, definesImports, readSwf, type Swf } from "@swf2es/format";
+import { definesImports, ownBackground, readSwf, type Swf } from "@swf2es/format";
 import type { Avm1 } from "./avm1/avm1.js";
 import { Avm1Keyboard } from "./avm1/keyboard.js";
 import { Avm1Pointer } from "./avm1/pointer.js";
@@ -11,12 +11,14 @@ import { decodeAtUse, decodeImage, decodeImages, type ImageDecoding } from "./bi
 import { drawKernelFrame, drawKernelLetGo, drawKernelUsed } from "./bitmap/kernel.js";
 import { AdvanceWalk, walkChecks } from "./display/advance.js";
 import { Container, type DisplayObject, MovieClip, unloads } from "./display/display.js";
+import type { Rect } from "./display/geometry.js";
 import { setStageSize } from "./display/perspective.js";
-import { pictureDrawn, stageMade } from "./display/picture.js";
+import { pictureDrawn, stageFramed, stageMade } from "./display/picture.js";
 import { framePassed } from "./display/shapeobject.js";
-import { settleFits } from "./display/textobjects.js";
+import { settleFits, TextObject } from "./display/textobjects.js";
 import { type Library, readLibrary } from "./display/timeline.js";
 import type { OpenPage } from "./hosts.js";
+import { CaretBlink } from "./input/caret-blink.js";
 import { customContextMenu, type MenuItem } from "./input/context-menu.js";
 import { type FocusHighlight, Highlights } from "./input/focus-highlight.js";
 import { highlighted, type Keyboard, KeyboardInput } from "./input/keyboard.js";
@@ -62,8 +64,9 @@ export class Player {
    */
   readonly stage = new Container();
   readonly library: Library;
-  readonly width: number;
-  readonly height: number;
+  /** The stage's size, the main SWF's: that of the one an AVM1 movie last loaded in its place, level 0. */
+  width = 0;
+  height = 0;
   /**
    * Where the SWF's frame starts, in pixels: (0, 0) as a rule, but Flash
    * honours a header whose rectangle starts elsewhere. The stage's
@@ -71,13 +74,15 @@ export class Player {
    * the frame's rectangle: a host draws the stage from this point (a view's
    * setViewport) and takes the pointer by it.
    */
-  readonly originX: number;
-  readonly originY: number;
-  frameRate: number;
-  private readonly swfBackground: number;
+  originX = 0;
+  originY = 0;
+  /** Frames a second, the main SWF's until a script sets it. */
+  frameRate = 24;
+  /** The SWFs' own background: that of the first that has one. */
+  private swfBackground: number | null;
   /** The stage's colour, 0xRRGGBB: the SWF's SetBackgroundColor until a script sets Stage.color; a host that reads it each frame follows that. */
   get background(): number {
-    return this.scripting?.stageColor ?? this.swfBackground;
+    return this.scripting?.stageColor ?? this.swfBackground ?? 0xffffff;
   }
 
   /**
@@ -156,13 +161,9 @@ export class Player {
     );
     // The audio device opens while the page waits for the movie, not at its first sound.
     warmAudioFor(scripting?.audio ?? avm1?.audio ?? null, this.library);
-    this.width = Math.round((this.swf.frameSize.xMax - this.swf.frameSize.xMin) / 20);
-    this.height = Math.round((this.swf.frameSize.yMax - this.swf.frameSize.yMin) / 20);
-    this.originX = this.swf.frameSize.xMin / 20;
-    this.originY = this.swf.frameSize.yMin / 20;
-    setStageSize(this.stage, this.width, this.height);
+    this.takeFrame(this.swf.frameSize);
     this.frameRate = this.swf.frameRate || 24;
-    this.swfBackground = backgroundColor(this.swf);
+    this.swfBackground = ownBackground(this.swf);
     drawKernelUsed();
     const keyboard = scripting ? new KeyboardInput(this.stage, scripting) : null;
     // An AVM1 SWF's keys go to Key, its buttons and its clips.
@@ -181,14 +182,59 @@ export class Player {
     }
     this.root = new MovieClip(this.library.root, this.library);
     this.stage.addChildAt(this.root, 0);
-    const { originX: xMin, originY: yMin } = this;
-    const frame = { xMin, yMin, xMax: xMin + this.width, yMax: yMin + this.height };
-    stageMade(this.stage, frame, avm1 !== null && scripting === null);
+    stageMade(this.stage, this.shownFrame(), avm1 !== null && scripting === null);
     // An AVM1 SWF's clips play through its AVM1, from the first frame on.
     avm1?.attach(this.swf, this.library, this.root, bytes.length);
+    if (avm1 && !scripting) {
+      avm1.loadCame = (frame, swf, main) => this.loadCame(frame, swf, main);
+    }
+
     // One that imports enters it once its imports are in (start), as its first frame may place them.
     if (!scripting && !(avm1 && definesImports(this.swf))) {
       this.root.enterFirstFrame();
+    }
+  }
+
+  /** The stage has the size and the corner of the main SWF's frame, in twips. */
+  private takeFrame({ xMin, xMax, yMin, yMax }: Rect): void {
+    this.width = Math.round((xMax - xMin) / 20);
+    this.height = Math.round((yMax - yMin) / 20);
+    this.originX = xMin / 20;
+    this.originY = yMin / 20;
+    setStageSize(this.stage, this.width, this.height);
+  }
+
+  /** The part of the stage that is shown, in pixels. */
+  private shownFrame(): Rect {
+    const { originX: xMin, originY: yMin } = this;
+    return { xMin, yMin, xMax: xMin + this.width, yMax: yMin + this.height };
+  }
+
+  /**
+   * An AVM1 movie loaded `swf`, or an image: the first of the SWFs with a
+   * background gives the stage its own, wherever it plays; what took the
+   * `main` one's place, level 0, its size, and a SWF its frame rate too
+   * (Flash Player 32).
+   */
+  private loadCame(frame: Rect, swf: Swf | null, main: boolean): void {
+    if (swf) {
+      this.swfBackground ??= ownBackground(swf);
+    }
+
+    if (!main) {
+      return;
+    }
+
+    this.takeFrame(frame);
+    if (swf) {
+      this.frameRate = swf.frameRate || 24;
+    }
+
+    stageFramed(this.stage, this.shownFrame());
+    if (this.avm1) {
+      // Its first frame's timers go by it, before the next tick tells it.
+      this.avm1.frameRate = this.frameRate;
+      this.avm1.mainStage?.resizeMovie(this.width, this.height);
     }
   }
 
@@ -211,6 +257,7 @@ export class Player {
 
       // Its first frame's actions, once its code is loaded.
       if (this.avm1) {
+        this.avm1.mainStage?.onStageLayout?.();
         this.avm1.frameRate = this.frameRate;
         this.avm1.external.beforeFrame?.(this.avm1.timers.time);
         if (this.stopped) {
@@ -231,7 +278,7 @@ export class Player {
     s.stageWidth = this.width;
     s.stageHeight = this.height;
     s.onStageLayout?.();
-    s.stageColor = this.swfBackground;
+    s.stageColor = this.background;
     s.frameRate = this.frameRate;
     s.unrated = this.swf.frameRate === 0;
     s.constructAs(this.stage, s.rt.classNamed("flash.display::Stage"));
@@ -537,6 +584,7 @@ export class Player {
     this.pointer?.flush();
     this.touch?.flush();
     const passed = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this.caretBlink.passed(passed);
     const frame = 1000 / this.frameRate;
     const typical = this.typicalInterval(passed);
     const overran = this.lastRan > 0 && busy / this.lastRan > frame;
@@ -768,6 +816,7 @@ export class Player {
 
     this.drawOwed = !render;
     this.played++;
+    this.caretBlink.frame(1000 / this.frameRate, this.focusedField());
     this.drawersFrame();
     embeddedVideosFrame();
     // An AVM1 SWF's clips play in its order, the newest first.
@@ -804,6 +853,17 @@ export class Player {
 
     // The fits a set size left pending happen before the frame is drawn, as in Flash.
     settleFits();
+  }
+
+  private readonly caretBlink = new CaretBlink();
+
+  /** The text field that has the focus, a loaded AVM1 movie's too. */
+  private focusedField(): TextObject | null {
+    const s = this.scripting;
+    const focused = s
+      ? (s.focus ?? s.avm1Input?.focused()?.focused)
+      : this.avm1?.focusTracker.focusedObject;
+    return focused instanceof TextObject ? focused : null;
   }
 
   /** The frame told to the drawers of BitmapData.draw (Drawer.frame), each once. */

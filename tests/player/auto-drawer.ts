@@ -78,6 +78,11 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     // Checked draws keep a separate source for comparison. Prove that
     // the normal view composites directly and that a missed reservation
     // uses the same snapshot fallback exactly once.
+    //
+    // Its draws are timed, and two slow ones in a row on a busy machine
+    // give WebGL the next, as they should: no time passes in these blocks.
+    // Not 0, which stands for a draw that is not timed.
+    Object.defineProperty(performance, "now", { configurable: true, value: () => 1 });
     const direct = new RenderView({ ...auto, checked: false });
     assert(await direct.drawerReady, "no direct drawer");
     try {
@@ -218,6 +223,7 @@ const { value, exception } = await withPage("runSwf", (evaluate) =>
     } finally {
       stamps.destroy();
     }
+    delete performance.now;
 
     // Small bitmaps drawn and read later: the first read brings 48 others, each its own
     // pixels, but for those drawn, filled or copied into since, which hold what they do now.

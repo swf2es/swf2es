@@ -97,15 +97,15 @@ export interface Movie extends GeomHost {
     depth: number,
     init: avm1.Avm1Object | null,
   ): DisplayObject | null;
-  /** createEmptyMovieClip: an empty clip as `instance` at AVM1 depth `depth`. */
-  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject;
+  /** createEmptyMovieClip: an empty clip as `instance` at AVM1 depth `depth`; null where what is there stays. */
+  createEmptyMovieClip(parent: MovieClip, instance: string, depth: number): DisplayObject | null;
   /** createTextField: an empty text field as `instance` at AVM1 depth `depth`, at (x, y), width by height. */
   createTextField(
     parent: MovieClip,
     instance: string,
     depth: number,
     rect: [x: number, y: number, width: number, height: number],
-  ): DisplayObject;
+  ): DisplayObject | null;
   /** duplicateMovieClip: `d` again as `name` at timeline depth `depth`. */
   duplicate(
     d: DisplayObject,

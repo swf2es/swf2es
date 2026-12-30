@@ -8,6 +8,7 @@ import {
   bindTextInput,
   type Player,
   type Scripting,
+  type StageLayout,
   type TextInput,
 } from "@swf2es/player";
 import type { RenderView } from "@swf2es/player/scene";
@@ -105,6 +106,8 @@ export class Playback {
   private dpr = 0;
   private readonly resize: ResizeObserver;
   private readonly unbind: (() => void)[] = [];
+  /** The stage that scripts have placed, null for a SWF without any. */
+  private readonly stage: StageLayout | null;
   /** The hidden textarea that takes an IME's text, focused while an input field has focus. */
   private readonly textInput: TextInput;
   private destroyed = false;
@@ -141,7 +144,11 @@ export class Playback {
     box.append(canvas);
     if (scripting) {
       scripting.drawer = view;
-      scripting.onStageLayout = this.stageLayout;
+    }
+
+    this.stage = scripting ?? player.avm1?.mainStage ?? null;
+    if (this.stage) {
+      this.stage.onStageLayout = this.stageLayout;
     }
 
     // An AVM1 movie's BitmapData draws display objects by it too.
@@ -511,8 +518,8 @@ export class Playback {
    */
   private readonly stageLayout = () => {
     this.layout();
-    const scripting = this.scripting;
-    if (!scripting) {
+    const stage = this.stage;
+    if (!stage) {
       return;
     }
 
@@ -521,7 +528,7 @@ export class Playback {
         return;
       }
 
-      const detail = { scaleMode: scripting.stageScaleMode, align: scripting.stageAlign };
+      const detail = { scaleMode: stage.stageScaleMode, align: stage.stageAlign };
       this.box.dispatchEvent(
         new CustomEvent("stagelayout", { bubbles: true, composed: true, detail }),
       );
@@ -535,14 +542,14 @@ export class Playback {
     }
 
     const look = this.look();
-    const scripting = this.scripting;
-    scripting?.setStageDefaults(look.scale, look.salign ?? "");
-    const mode = scripting?.stageScaleMode ?? look.scale;
-    const align = scripting?.stageAlign ?? look.salign;
+    const { scripting, stage } = this;
+    stage?.setStageDefaults(look.scale, look.salign ?? "");
+    const mode = stage?.stageScaleMode ?? look.scale;
+    const align = stage?.stageAlign ?? look.salign;
     // In full screen with a fullScreenSourceRect, that part of the stage alone is shown.
     const rect = scripting?.fullScreen.rect ?? null;
     // Live noScale makes the stage the box's size, or the source rect's; every other mode keeps the SWF's.
-    const noScale = !!scripting && mode === "noScale";
+    const noScale = !!stage && mode === "noScale";
     const stageWidth = noScale ? (rect?.width ?? this.box.clientWidth) : this.player.width;
     const stageHeight = noScale ? (rect?.height ?? this.box.clientHeight) : this.player.height;
     this.dpr = devicePixelRatio || 1;
@@ -594,7 +601,7 @@ export class Playback {
     this.dirty = true;
     // Dispatch only after placement is current: a resize listener may set
     // another layout or reconfigure its Stage3D back buffer synchronously.
-    scripting?.resizeStage(stageWidth, stageHeight);
+    stage?.resizeStage(stageWidth, stageHeight);
   }
 
   /** Stop the loop and let go of the renderer, its GL context, the canvas and the input. */
@@ -614,8 +621,8 @@ export class Playback {
     if (this.scripting?.drawer === this.view) {
       this.scripting.drawer = null;
     }
-    if (this.scripting?.onStageLayout === this.stageLayout) {
-      this.scripting.onStageLayout = null;
+    if (this.stage?.onStageLayout === this.stageLayout) {
+      this.stage.onStageLayout = null;
     }
 
     if (this.player.avm1?.drawer === this.view) {

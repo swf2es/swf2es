@@ -720,7 +720,11 @@ though a SetVariable path in a timeline's code takes no `this`: adl sets
 nothing for `this.x` there, where a function's sets it. adl keeps a
 frame's `this` as a variable that `Delete2` can remove, which is not
 reproduced. A variable set without a path goes where the chain has it,
-else on the target's clip; `DefineLocal` makes a function's local
+else on the target's clip. A `with`'s object takes it where it has the
+name of its own, as a display property or by a setter it may inherit; one
+that only inherits a value is passed by, so that
+`with (clip) { enabled = false; }` sets the timeline's `enabled` (adl and
+Flash Player 32 at SWF 5 to 9). `DefineLocal` makes a function's local
 variable, and sets a timeline's so. `Delete2` takes the first object on
 the chain that has the name itself, a DontDelete one stopping it, and
 passes over one that inherits it or has a child of the name.
@@ -1222,7 +1226,9 @@ HTML a field already has changes nothing, its formats included, unless
 `TextField.StyleSheet` keeps each style copied in `_css` and its
 TextFormat in `_styles`; a field with a sheet reads its text as HTML
 styled by it and gives back the HTML as set, and a new sheet styles that
-HTML again. `StyleSheet.load` loads as `LoadVars.load` does, but with no
+HTML again, or what the first one found in the field, though the field
+has been without a sheet and given other text since (Flash Player 32).
+`StyleSheet.load` loads as `LoadVars.load` does, but with no
 `onHTTPStatus` (adl), its default `onData` calling the overridable
 `parse`, false for a missing or empty response or invalid CSS.
 
@@ -1351,6 +1357,12 @@ more, `loadPolicyFile`, which gives the host the file as AS3's does
 AVM1 SWF an AS3 one loaded from the network), which reports and gates
 nothing;
 `useCodepage` false; and from SWF 6 `exactSettings`, true from SWF 7.
+`setClipboard` puts its argument, as a string, on the system's clipboard
+by the host AS3's goes through (architecture/input.md), but only while a
+mouse button, key or menu selection is handled: a page's plug-in needed
+that from Flash Player 10, though the projector writes at any time. It
+returns undefined and tells no refusal, and an empty string or no
+argument leaves the clipboard as it was (Flash Player 32).
 
 What adl traces of clips at SWF 4 to 8 (the `avm1-clips-swf*`,
 `avm1-gotos-swf*`, `avm1-paths-swf*` and `avm1-scopes-swf*` cases), and
@@ -1592,8 +1604,23 @@ the corpus, where it is not what Ruffle does:
   the init object's come before the `construct` events, so that an
   `onConstruct` sees them only there. Its `initialize` events wait in the
   queue. Ruffle runs neither event for such a clip, and `onConstruct`
-  only for `createEmptyMovieClip`'s. `attachMovie`, like
-  `duplicateMovieClip`, gives a SWF 5 nothing back.
+  only for `createEmptyMovieClip`'s. Until its constructor has returned
+  nothing a script does takes it, or a clip it is in, off the display
+  list: `this.removeMovieClip()` in an `onConstruct` does nothing, nor
+  does an `attachMovie`, a `duplicateMovieClip` or the like onto its
+  depth, which gives undefined (Flash Player 32 at SWF 6 to 10; a
+  timeline's clip goes as at any other time). `attachMovie`, like
+  `duplicateMovieClip`, gives a SWF 5 nothing back. Of a shape, a bitmap
+  or a static text, which have no object, it gives the clip it is called
+  on, as `getInstanceAtDepth` does; of a font, a sound or data too, which
+  take the depth and show nothing (Flash Player 32).
+- A duplicate is of the character, not of what scripts made of it: it has
+  what a script drew in the clip, lines and an open fill going on in each,
+  but no clip or field a script made there, nor a variable, `_visible`,
+  `enabled`, `blendMode`, `filters` or `scrollRect` it set. A text field
+  duplicated, alone or in its clip, is as its tag has it, whatever text,
+  format or colours it was given, but for the matrix and the colour
+  transform of the one duplicated itself (Flash Player 32).
 - `onConstruct` runs for the timeline's clips too, one MovieClip's
   prototype has also for those of no class and no clip actions, but not
   for a level's root; a SWF 5's clips have none, and take no class,
@@ -1745,9 +1772,12 @@ for `rollOut` and `releaseOutside`, `_over` for `rollOver`, `release`
 and `dragOut`, `_down` for `press` and `dragOver`), then queues its clip
 actions and method, itself their target.
 
-A key pressed goes, as Ruffle orders it, to every clip's `keyDown` clip
-actions, as they are drawn, the lowest first and what is in one before
-it (a clip's `onKeyDown` waits for focus), then to Key's listeners'
+A key pressed goes to every clip's `keyDown` clip actions, the newest clip
+first as a mouse event does (Flash Player 32 at SWF 5 to 9; Ruffle has
+them as they are drawn), the focused clip's `onKeyDown` after its own
+(another's waits for focus, and a focused button's comes before every
+clip's, where Flash has it at the button's own place among them), then to
+Key's listeners'
 `onKeyDown`; then, if the key is a keyPress, to the first button or
 clip, in drawing order, whose keyPress it is: a button's condition
 blocks with that key, enabled or not, or a clip's `on (keyPress)`. A
@@ -2149,10 +2179,29 @@ clips once, then attached.
 
 `Stage.width` and `Stage.height` read the player's stage size, for AVM1
 content AS3 loaded too, and stay as they are when scripts transform the
-root or load another SWF into a clip or level. Flash Player 32 has them
-as enumerable, deletable getters: assigning them does nothing, even
-after clearing their property flags. Stage has AsBroadcaster's listener
-methods from SWF 6.
+root or load another SWF into a clip or a level but 0. Flash Player 32
+has them as enumerable, deletable getters: assigning them does nothing,
+even after clearing their property flags. Stage has AsBroadcaster's
+listener methods from SWF 6.
+
+A movie that plays by itself has a stage of its own (`MainStage`), which
+the element lays out as it does an AS3 SWF's: `scaleMode` and `align` are
+the element's `scale` and `salign` until a script sets them, and what it
+sets places the stage before the setter returns. In noScale the stage is
+the size of the element, which `Stage.width` and `height` read; in the
+other modes it is the SWF's. `onResize` goes to Stage's listeners when a
+noScale stage has another size: within the setter as a script asks for
+noScale, and as the element is resized, but not as another mode gives the
+stage the SWF's size back (Flash Player 32, its projector in full
+screen). Without a host to lay it out, as in node, noScale's stage is the
+SWF's size too.
+
+A SWF loaded into level 0 brings its stage size and its frame rate, in
+any way of loading it and as often as one is; `onLoadStart` finds the new
+size already. An image brings its size. Scale mode, alignment and quality stay. The stage's colour
+is that of the first SWF that has a SetBackgroundColor, whether it is the
+main one or was loaded into a level or a clip, and stays from then on
+(Flash Player 32). The element keeps its own size on the page.
 
 ### flash.filters
 
@@ -2192,11 +2241,18 @@ What Flash Player 8 brought to a display object keeps the timeline from
 moving it, as setting `_x` does, only where the SWF it is of is of version
 9 or later: its `blendMode`, `filters`, `cacheAsBitmap`, `scrollRect` and
 `opaqueBackground`, whatever they are set to but a mode or a rectangle that
-is none, and `transform` with its matrix and colours, where `Color` always
-does (Flash Player 32, `globals/touch.ts`,
-`avm1-opaque-background-swf8`). A movie loaded into a clip counts for the
+is none, its `scale9Grid` whatever it is set to, and `transform` with its
+matrix and colours, where `Color` always does (Flash Player 32,
+`globals/touch.ts`, `avm1-opaque-background-swf8`, `avm1-scale9-swf8` and
+`-swf9`). A movie loaded into a clip counts for the
 clip, and the version of the code that sets it does not. In an earlier SWF
 the timeline's next place moves the object on, and gives it what it says.
+A rewind that keeps the object takes away more there, though a script has
+set its `_x` or its matrix, which stay with its colours, its variables and
+its `scale9Grid`: its `blendMode`, `filters` and `cacheAsBitmap` are its
+place's again, and a clip's `opaqueBackground`, which its place may give
+too, and `scrollRect`. One at a script's depth is no part of it (Flash
+Player 32 and adl; the `avm1-rewind-looks` cases).
 
 A clip's `scrollRect`, from SWF 8 (buttons and text fields have none), reads
 a new `flash.geom.Rectangle` each time, undefined where it has none.
@@ -2212,6 +2268,15 @@ this is Flash Player 32's projector's; the `avm1-scroll-rect` case has what
 adl draws.
 In the one frame that moves a scrolled clip, Flash hits its shape by a
 region it has moved only in part, which swf2es does not copy.
+
+A clip's or a button's `scale9Grid`, from SWF 8 (text fields have none), is
+the one its DefineScalingGrid gave it until a script sets another. It reads
+a new `Rectangle` each time, cut to whole pixels, undefined where there is
+none. One set is read as `scrollRect`'s is; anything that is no rectangle,
+or has a negative side, takes the grid away, the tag's too, and nothing asks
+that it lie within the bounds, as AS3's must. A duplicate of a clip has the
+one a script gave it, though of one taken away the tag's again (Flash
+Player 32's projector; the `avm1-scale9` cases).
 
 ### getURL and fscommand
 
@@ -2708,7 +2773,8 @@ no `Math`, `Key` or other global, nor `_x` by its name alone, where here
 it does. A clip's AS2 event methods run by the version of the SWF it
 shows, or where that has none (an image, the error state, nothing) of the
 SWF that placed or made it. Filling level 0 makes the SWF the main one,
-whose version and length the movie gives from then on.
+whose version and length the movie gives from then on, and whose size and
+frame rate the stage has ("Stage dimensions").
 
 A level is a clip on the stage at its number as depth; a load into a
 level that is not there makes it empty at once, of the SWF whose code
@@ -3024,9 +3090,7 @@ AVM1, so nothing is expected from it.
   which Flash makes a clip;
   two loads into one clip, or a load and then an unload before its
   answer begins, where over HTTP Flash has every load arrive, the last
-  answer staying; a load into level 0 keeps the first SWF's stage size
-  and frame rate, where Flash and Ruffle take the new main movie's; a
-  clip whose `__proto__` alone an `onLoadStart` listener reads keeps that
+  answer staying; a clip whose `__proto__` alone an `onLoadStart` listener reads keeps that
   one in Flash, and here gets the loaded SWF's set's where that is
   another; an unloaded level, which Flash Player 32 takes away with no
   `onUnload`, stays, empty; it keeps the library it showed, and what that
@@ -3041,14 +3105,12 @@ AVM1, so nothing is expected from it.
   here; "LoadNeverCompleted", which a load that breaks off gives in Flash;
   `System.useCodepage`'s guess of a file's encoding; and a frame that
   imports, past the first: Flash halts there until the SWF has come (the
-  projector), which here comes before the first frame. attachMovie of a
-  name that is no sprite's (a shape's, a bitmap's) gives the clip it is
-  called on in Flash (the projector), and undefined here.
+  projector), which here comes before the first frame.
 - **Events.** A constructor's throw ends the actions that called
   `attachMovie` in Flash, and here it goes on; a class registered by a
   SWF 5's code is taken by a SWF 6's clips here, and by none in Flash
-  Player 32; `this.removeMovieClip()` in an `onConstruct` leaves the clip
-  there and removes it here. The constructions that wait as a function
+  Player 32; a goto that takes away the clip a script is making, or one
+  it is in, leaves it there in Flash, and takes it here. The constructions that wait as a function
   of the SWF's returns also run as `unloadMovie`, `loadMovie`,
   `loadVariables` and `getURL` do, called as methods, in Flash Player 32,
   but not as `removeMovieClip`, `stop` or `gotoAndPlay` do: with
@@ -3056,32 +3118,26 @@ AVM1, so nothing is expected from it.
   `onLoad` for a clip in B comes before the next frame's script there,
   and after it here. `initialize` clip events and DoInitAction blocks of
   one frame of a SWF without imports run in the order of their tags in
-  Flash (adl), and here all the `initialize` events first; a key's go to
-  the clips the newest first in Flash Player 32's plug-in, and here the
-  lowest first, as in Ruffle.
-- **Scopes.** `SetVariable` in a With's body whose object only inherits a
-  plain value of the name sets it on that object, where Flash (adl and
-  Flash Player 32) goes on to the next scope, as `DefineLocal` on a
-  timeline does here: `with (clip) { enabled = false; }` sets the
-  timeline's `enabled` there.
-- **Classes and natives.** `System` has no `setClipboard`,
-  `showSettings`, `privateBytes` or `Product`, and `useCodepage` changes
+  Flash (adl), and here all the `initialize` events first.
+- **Classes and natives.** `System` has no `showSettings`,
+  `privateBytes` or `Product`, and `useCodepage` changes
   nothing. `Accessibility` is a stub. `NetStream` playback and publishing
   to a media server are missing. ASnative's display,
   text, sound and I/O tables give functions that do nothing, and
-  `ASconstructor` is left out. Button's prototype has no `scale9Grid`. A
-  class a script puts in place of `_global.TextField`, `Button` or
-  `MovieClip` gives a placed object its prototype, but its constructor is
-  not called for it, as Flash Player 32 calls it.
-- **Display.** `duplicateMovieClip` copies no text field's properties.
-  AVM1 does not expose `Stage.displayState`, nor MovieClip's
+  `ASconstructor` is left out. A class a script puts in place of
+  `_global.TextField`, `Button` or `MovieClip` gives a placed object its
+  prototype, but its constructor is not called for it, as Flash Player 32
+  calls it.
+- **Display.** In a SWF 8, a move with a list of filters takes a clip's
+  `scrollRect` and `opaqueBackground` away in Flash Player 32, and leaves
+  them here; two clips of one character that swapped depths keep their
+  names through a rewind there, and take their places' here. AVM1 does
+  not expose `Stage.displayState`, nor MovieClip's
   undocumented `beginMeshFill`. What a clip reads of a matrix it got
   whole differs in small ways: the angle Flash works out is up to 0.0004
   degrees from the true one, which is what is read here; and a main
   movie up to SWF 7 rounds the scales to 65536ths, in the clips of its
-  own SWF and of loaded ones up to 7 (Flash Player 32). Scale mode,
-  alignment and resize events are shared with the host for AVM1 movies
-  loaded by AS3.
+  own SWF and of loaded ones up to 7 (Flash Player 32).
 - **Input and text.** Touches reach only an AS3 movie's pointer.
   `asfunction:` links and HTML parsing for SWF 6 and 7 fields still
   differ from Flash. So does `textWidth` in device fonts, whose widths are

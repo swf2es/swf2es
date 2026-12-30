@@ -27,6 +27,42 @@ t.styleSheet = _root; trace(t.styleSheet + " " + t.htmlText);`,
   );
 });
 
+test("a sheet set again styles the HTML kept from the one before, whatever was set without one", async () => {
+  // As Flash Player 32's projector traced it.
+  const played = await play(`css = function (c) {
+  var s = new TextField.StyleSheet();
+  s.setStyle("p", {color: c, fontSize: "20"});
+  return s;
+};
+show = function (n) {
+  var f = t.getTextFormat(0, 1);
+  trace(n + " " + t.text + " " + f.color + " " + f.size + " " + (t.htmlText == src));
+};
+src = "<p>one</p>";
+createTextField("t", 1, 0, 0, 300, 50); t.html = true;
+t.styleSheet = css("#ff0000"); t.htmlText = src; show("set");
+t.styleSheet = null; show("off");
+t.styleSheet = css("#0000ff"); show("on");
+t.styleSheet = 5; t.text = "plain"; show("text");
+t.styleSheet = css("#0000ff"); show("on");
+t.styleSheet = undefined; t.htmlText = "<p>new</p>"; show("html");
+t.styleSheet = css("#ff0000"); show("on");
+createTextField("t", 1, 0, 0, 300, 50); t.html = true;
+t.text = "first"; t.styleSheet = css("#ff0000"); show("first");
+t.styleSheet = null; t.text = "second"; t.styleSheet = css("#0000ff"); show("again");`);
+  assert.deepEqual(take(played), [
+    "set one 16711680 20 true",
+    "off one 16711680 20 false",
+    "on one 255 20 true",
+    "text plain 0 12 false",
+    "on one 255 20 true",
+    "html new 0 12 false",
+    "on one 16711680 20 true",
+    "first first 0 12 false",
+    "again first 0 12 false",
+  ]);
+});
+
 test("StyleSheet loads CSS between frames, preserves existing styles, and sends no HTTP status event", async () => {
   const asked: FetchRequest[] = [];
   const css = "\uFEFFp { color: #123456; font-size: 20px; }";
